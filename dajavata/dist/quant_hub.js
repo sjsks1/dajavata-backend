@@ -156,9 +156,6 @@
     window.openInDajavataScanner = function (code, name) {
         if (!code || code === 'MACRO') return;
         if (window.ChartScanner && typeof window.ChartScanner.show === 'function') {
-            if (typeof window._dajavataUpdateUrlState === 'function') {
-                window._dajavataUpdateUrlState({ view: 'scanner', code: code, id: null, name: null, tab: null, action: null, market: null, page: null });
-            }
             window.ChartScanner.show();
             if (typeof window.ChartScanner.selectStock === 'function') {
                 setTimeout(() => {
@@ -2767,9 +2764,6 @@
             btn.addEventListener('click', () => {
                 state.market = btn.getAttribute('data-mkt');
                 state.peerSearch = '';
-                if (typeof window._dajavataUpdateUrlState === 'function') {
-                    window._dajavataUpdateUrlState({ view: 'quant', tab: state.currentTab, market: state.market }, true);
-                }
                 if (state.market === 'US') {
                     syncQuantHubLiveUsQuotes(false);
                 }
@@ -2781,9 +2775,6 @@
         container.querySelectorAll('.qh-mod-tab').forEach(btn => {
             btn.addEventListener('click', () => {
                 const tabId = btn.getAttribute('data-tab');
-                if (typeof window._dajavataUpdateUrlState === 'function') {
-                    window._dajavataUpdateUrlState({ view: 'quant', tab: tabId, market: state.market, id: null, name: null, action: null, page: null });
-                }
                 window.QuantHub.navigate(tabId);
             });
         });
