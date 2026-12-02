@@ -4124,10 +4124,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 const prev = activeCandles.length >= 2 ? activeCandles[activeCandles.length - 2] : last;
 
                 if (tf === 'dayCandle' && last && last.close > 0) {
+                    const isUsModal = !/^\d{6}$/.test(String(stock.code || '').trim());
+                    const hasOfficialDay1 = !isUsModal && stock.day1 !== undefined && stock.day1 !== null && !isNaN(Number(stock.day1));
                     const candleChg = (prev && prev.close > 0) ? (((last.close - prev.close) / prev.close) * 100) : (stock.day1 || 0);
+                    const finalDay1 = hasOfficialDay1 ? Number(stock.day1) : candleChg;
                     stock.current_price = last.close;
-                    stock.day1 = candleChg;
-                    updateModalHeroPrice(last.close, candleChg, stock.day3);
+                    stock.day1 = finalDay1;
+                    updateModalHeroPrice(last.close, finalDay1, stock.day3);
                 }
                 if (tf === 'dayCandle') {
                     computeAndRenderTargets(stock, activeCandles);

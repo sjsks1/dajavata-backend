@@ -1400,6 +1400,8 @@
                 stock.price = live.current_price;
                 const chg = live.day1 !== null && live.day1 !== undefined ? parseFloat(live.day1) : stock.changeRate;
                 stock.changeRate = chg;
+                stock.dailyChangeRate = chg;
+                stock._hasLiveDay1 = true;
                 stock.change = Math.round(stock.price * (chg / 100));
                 if (live.marcap) {
                     stock.tradeAmount = `시총 ${(live.marcap / 1e12).toFixed(1)}조`;
@@ -1450,6 +1452,8 @@
                 price: price,
                 change: Math.round(price * (chgRate / 100)),
                 changeRate: chgRate,
+                dailyChangeRate: chgRate,
+                _hasLiveDay1: true,
                 volume: '실시간',
                 tradeAmount: `시총 ${marcapTrillion}`,
                 strategy: strategy,
@@ -1479,15 +1483,24 @@
 
         state.stocksList = combined;
 
-        // 4. 현재 선택된 종목이 있다면 최신 가격 반영하여 헤더 재렌더링
+        // 4. 현재 선택된 종목이 있다면 최신 가격·공식 KRX 전일비(rawMap.day1 최우선) 반영하여 헤더 재렌더링
         if (state.currentStock) {
-            // 이미 실시간 캔들이 로드되어 차트와 연동 중이라면 일봉(1D)일 때만 일일 변동폭을 최신 캔들로 동기화
-            if (state.currentCandles && state.currentCandles.length > 0) {
+            const currentLive = rawMap.get(state.currentStock.code);
+            if (currentLive && currentLive.current_price) {
+                state.currentStock.price = currentLive.current_price;
+                if (currentLive.day1 !== null && currentLive.day1 !== undefined) {
+                    const chg = parseFloat(currentLive.day1);
+                    state.currentStock.changeRate = chg;
+                    state.currentStock.dailyChangeRate = chg;
+                    state.currentStock._hasLiveDay1 = true;
+                    state.currentStock.change = Math.round(state.currentStock.price * (chg / 100));
+                }
+            } else if (state.currentCandles && state.currentCandles.length > 0) {
                 const lastC = state.currentCandles[state.currentCandles.length - 1];
                 if (lastC && lastC.close) {
                     state.currentStock.price = lastC.close;
                 }
-                if (state.activeTimeframe === '1D' && state.currentCandles.length >= 2) {
+                if (state.activeTimeframe === '1D' && !state.currentStock._hasLiveDay1 && state.currentCandles.length >= 2) {
                     const prevC = state.currentCandles[state.currentCandles.length - 2];
                     if (prevC && prevC.close) {
                         const diff = lastC.close - prevC.close;
@@ -1497,17 +1510,7 @@
                         state.currentStock.dailyChangeRate = dChg;
                     }
                 }
-            } else {
-                const currentLive = rawMap.get(state.currentStock.code);
-                if (currentLive && currentLive.current_price) {
-                    state.currentStock.price = currentLive.current_price;
-                    const chg = currentLive.day1 !== null && currentLive.day1 !== undefined ? parseFloat(currentLive.day1) : state.currentStock.changeRate;
-                    state.currentStock.changeRate = chg;
-                    state.currentStock.dailyChangeRate = chg;
-                    state.currentStock.change = Math.round(state.currentStock.price * (chg / 100));
-                }
             }
-            const currentLive = rawMap.get(state.currentStock.code);
             if (currentLive && currentLive.marcap) {
                 state.currentStock.tradeAmount = `시총 ${(currentLive.marcap / 1e12).toFixed(1)}조`;
             }
@@ -1759,8 +1762,9 @@
                         const diff = lastCandle.close - prevCandle.close;
                         tfChangeRate = parseFloat(((diff / prevCandle.close) * 100).toFixed(2));
                         stock.tfChangeRates[tf] = tfChangeRate;
-                        // 일봉(1D)일 때만 좌측 리스트 기준인 전일대비 등락률(dailyChangeRate/changeRate)을 갱신
-                        if (tf === '1D') {
+                        // 좌측 리스트의 전일비(dailyChangeRate)는 all_stocks/실시간 기준을 일관 유지하고,
+                        // 값이 전혀 없는 해외 신규 티커 등에 한해 일봉(1D) 캔들로 초기 보강
+                        if (tf === '1D' && !stock._hasLiveDay1) {
                             stock.change = diff;
                             stock.changeRate = tfChangeRate;
                             stock.dailyChangeRate = tfChangeRate;
@@ -1798,7 +1802,7 @@
                 if (!matchInList.tfChangeRates) matchInList.tfChangeRates = {};
                 if (tfChangeRate !== null) matchInList.tfChangeRates[tf] = tfChangeRate;
                 matchInList.price = stock.price;
-                if (tf === '1D' && tfChangeRate !== null) {
+                if (tf === '1D' && tfChangeRate !== null && !matchInList._hasLiveDay1) {
                     matchInList.change = stock.change;
                     matchInList.changeRate = tfChangeRate;
                     matchInList.dailyChangeRate = tfChangeRate;
@@ -1812,7 +1816,7 @@
                 if (!matchInUs.tfChangeRates) matchInUs.tfChangeRates = {};
                 if (tfChangeRate !== null) matchInUs.tfChangeRates[tf] = tfChangeRate;
                 matchInUs.price = stock.price;
-                if (tf === '1D' && tfChangeRate !== null) {
+                if (tf === '1D' && tfChangeRate !== null && !matchInUs._hasLiveDay1) {
                     matchInUs.change = stock.change;
                     matchInUs.changeRate = tfChangeRate;
                     matchInUs.dailyChangeRate = tfChangeRate;
@@ -5054,6 +5058,8 @@
                             price: price,
                             change: Math.round(price * (chg / 100)),
                             changeRate: chg,
+                            dailyChangeRate: chg,
+                            _hasLiveDay1: true,
                             volume: '실시간',
                             tradeAmount: s.marcap ? `시총 ${(s.marcap / 1e12).toFixed(1)}조` : '-',
                             strategy: 'support-bounce',
@@ -5208,6 +5214,7 @@
                     stock.price = livePrice;
                     stock.changeRate = liveChg;
                     stock.dailyChangeRate = liveChg;
+                    stock._hasLiveDay1 = true;
                     stock.change = Math.round(livePrice * (liveChg / 100));
                     if (u.marcap) {
                         stock.tradeAmount = `시총 ${(u.marcap / 1e12).toFixed(1)}조`;
@@ -5222,6 +5229,8 @@
                         price: livePrice,
                         change: Math.round(livePrice * (liveChg / 100)),
                         changeRate: liveChg,
+                        dailyChangeRate: liveChg,
+                        _hasLiveDay1: true,
                         volume: '실시간',
                         tradeAmount: u.marcap ? `시총 ${(u.marcap / 1e12).toFixed(1)}조` : '-',
                         strategy: 'support-bounce',
@@ -5334,12 +5343,15 @@
         const headerEl = document.getElementById('cs-stock-header');
         if (!headerEl) return;
 
-        // 상단 차트 헤더는 현재 선택된 봉([일봉]/[주봉]/[월봉]/[년봉])의 정확한 등락률 표시
-        const headerChg = (dataset && dataset.tfChangeRate !== null && dataset.tfChangeRate !== undefined)
-            ? Number(dataset.tfChangeRate)
-            : ((stock.tfChangeRates && stock.tfChangeRates[state.activeTimeframe] !== undefined)
-                ? Number(stock.tfChangeRates[state.activeTimeframe])
-                : (stock.dailyChangeRate !== undefined ? Number(stock.dailyChangeRate) : Number(stock.changeRate || 0)));
+        // 상단 차트 헤더: 일봉(1D)은 네이버/KRX 공식 전일비(dailyChangeRate)와 100% 일치시키고,
+        // 주봉/월봉/년봉/분봉은 해당 봉 기준 등락률(tfChangeRate) 표시
+        const headerChg = (state.activeTimeframe === '1D' && stock._hasLiveDay1 && stock.dailyChangeRate !== undefined)
+            ? Number(stock.dailyChangeRate)
+            : ((dataset && dataset.tfChangeRate !== null && dataset.tfChangeRate !== undefined)
+                ? Number(dataset.tfChangeRate)
+                : ((stock.tfChangeRates && stock.tfChangeRates[state.activeTimeframe] !== undefined)
+                    ? Number(stock.tfChangeRates[state.activeTimeframe])
+                    : (stock.dailyChangeRate !== undefined ? Number(stock.dailyChangeRate) : Number(stock.changeRate || 0))));
         const isUp = headerChg >= 0;
         const colorClass = isUp ? 'text-up' : 'text-down';
         const sign = isUp ? '+' : '';
