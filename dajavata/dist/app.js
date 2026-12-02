@@ -2225,8 +2225,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             let filteredThemes = [...window.allThemes];
-            if (action === 'rising') filteredThemes = filteredThemes.filter(t => t.day1Pos);
-            else if (action === 'falling') filteredThemes = filteredThemes.filter(t => !t.day1Pos);
+            const parseThemeDay1 = (t) => {
+                const v = parseFloat(String(t.day1 || '0').replace(/[%+,]/g, ''));
+                return isNaN(v) ? 0 : v;
+            };
+            if (action === 'rising') filteredThemes = filteredThemes.filter(t => parseThemeDay1(t) > 0);
+            else if (action === 'falling') filteredThemes = filteredThemes.filter(t => parseThemeDay1(t) < 0);
             else if (action === 'high-return') filteredThemes.sort((a, b) => parseFloat(b.expReturn) - parseFloat(a.expReturn));
             else if (action === 'neglected') filteredThemes.sort((a, b) => parseFloat(b.neglect52) - parseFloat(a.neglect52));
 
@@ -4553,12 +4557,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 const rawClose = briefingData.closePrice || (ti.now && ti.now.value) || (ti.closePrice && ti.closePrice.value);
                 const rawRatio = briefingData.fluctuationsRatio || (ti.fluctuationsRatio && ti.fluctuationsRatio.value);
                 if (rawClose) {
-                    const liveP = parseFloat(String(rawClose).replace(/,/g, ''));
-                    const liveR = rawRatio != null ? parseFloat(String(rawRatio).replace(/,/g, '').replace(/%/g, '')) : null;
-                    if (liveP > 0) {
+                    const liveP = parseFloat(String(rawClose).replace(/[$,원\s]/g, ''));
+                    const liveR = rawRatio != null ? parseFloat(String(rawRatio).replace(/[,%\s]/g, '')) : null;
+                    if (!isNaN(liveP) && liveP > 0) {
                         stock.current_price = liveP;
-                        if (liveR != null) stock.day1 = liveR;
-                        updateModalHeroPrice(liveP, liveR != null ? liveR : stock.day1, stock.day3);
+                        if (liveR != null && !isNaN(liveR)) stock.day1 = liveR;
+                        updateModalHeroPrice(liveP, (liveR != null && !isNaN(liveR)) ? liveR : stock.day1, stock.day3);
 
                         // 일봉 모드이고 오늘 날짜 캔들이라면, 실시간 체결가로 캔들 종가 및 지지/저항/손절 라인 동기화
                         if (activeTimeframe === 'dayCandle' && activeCandles && activeCandles.length > 0) {
@@ -4592,7 +4596,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             const cnsTarget = briefingData.consensus && briefingData.consensus.priceTargetMean;
             if (document.getElementById('sb-m-target')) {
-                document.getElementById('sb-m-target').textContent = cnsTarget ? `${cnsTarget}원` : '컨센서스 없음';
+                const cnsStr = cnsTarget ? String(cnsTarget).trim() : '';
+                const hasUnit = cnsStr.startsWith('$') || cnsStr.endsWith('원');
+                document.getElementById('sb-m-target').textContent = cnsStr ? (hasUnit ? cnsStr : `${cnsStr}원`) : '컨센서스 없음';
             }
 
             // 투자자별 매매동향 표 렌더링
@@ -4616,7 +4622,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     return `
                         <tr>
                             <td>${dtStr}</td>
-                            <td style="color:#fff; font-weight:700;">${d.closePrice || '-'}원</td>
+                            <td style="color:#fff; font-weight:700;">${d.closePrice ? (String(d.closePrice).startsWith('$') || String(d.closePrice).endsWith('원') ? d.closePrice : `${d.closePrice}원`) : '-'}</td>
                             <td>${fmtSigned(d.foreignerPureBuyQuant)}</td>
                             <td>${fmtSigned(d.organPureBuyQuant)}</td>
                             <td>${fmtSigned(d.individualPureBuyQuant)}</td>

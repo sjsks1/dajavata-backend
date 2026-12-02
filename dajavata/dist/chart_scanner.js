@@ -1188,36 +1188,39 @@
                 usMap.set(s.code, { ...s });
             });
 
-            // 2. Market View US (S&P 500, NASDAQ 100, DOW 30 등 주요 대형/중형주)
-            const mvUs = (qHub.market_view && qHub.market_view.us) || {};
-            ['sp500', 'nasdaq', 'dow'].forEach(idxKey => {
-                const rows = (mvUs[idxKey] && mvUs[idxKey].rows) || [];
-                rows.forEach(r => {
-                    const sym = String(r.symbol || r.s || '').trim().toUpperCase();
-                    if (!sym) return;
-                    const existing = usMap.get(sym);
-                    if (existing) {
-                        if (r.price) existing.price = parseFloat(r.price);
-                        if (r.changePct !== undefined && r.changePct !== null) {
-                            existing.changeRate = parseFloat(r.changePct);
-                            existing.change = parseFloat((existing.price * (existing.changeRate / 100)).toFixed(2));
-                        }
-                        if (r.marketCap) {
-                            existing.marketCap = parseFloat(r.marketCap);
-                            existing.tradeAmount = formatUsCapLabel(existing.marketCap);
-                        }
-                    } else {
-                        usMap.set(sym, {
-                            code: sym,
-                            name: r.name || sym,
-                            market: idxKey === 'nasdaq' ? 'NASDAQ' : 'NYSE',
-                            price: r.price || 100,
-                            changeRate: r.changePct || 0,
-                            marketCap: r.marketCap || 0,
-                            theme: r.sector || (idxKey === 'nasdaq' ? 'NASDAQ 100 주요 종목' : 'S&P 500 핵심 우량주')
-                        });
+            // 2. Market View US (배열 형태 711개 전 종목 및 구버전 객체 형태 모두 지원)
+            const mvUs = (qHub.market_view && qHub.market_view.us) || [];
+            const mvUsList = Array.isArray(mvUs)
+                ? mvUs
+                : ['sp500', 'nasdaq', 'dow'].flatMap(k => ((mvUs[k] && mvUs[k].rows) || []));
+            mvUsList.forEach(r => {
+                const sym = String(r.ticker || r.symbol || r.s || '').trim().toUpperCase();
+                if (!sym) return;
+                const pxVal = parseFloat(r.price);
+                const chgVal = (r.chg !== undefined && r.chg !== null) ? parseFloat(r.chg)
+                    : ((r.changePct !== undefined && r.changePct !== null) ? parseFloat(r.changePct) : null);
+                const existing = usMap.get(sym);
+                if (existing) {
+                    if (!isNaN(pxVal) && pxVal > 0) existing.price = pxVal;
+                    if (chgVal !== null && !isNaN(chgVal)) {
+                        existing.changeRate = chgVal;
+                        existing.change = parseFloat((existing.price * (existing.changeRate / 100)).toFixed(2));
                     }
-                });
+                    if (r.marketCap) {
+                        existing.marketCap = parseFloat(r.marketCap);
+                        existing.tradeAmount = formatUsCapLabel(existing.marketCap);
+                    }
+                } else {
+                    usMap.set(sym, {
+                        code: sym,
+                        name: r.name || sym,
+                        market: (Array.isArray(r.indexes) && r.indexes.some(x => String(x).includes('NASDAQ'))) ? 'NASDAQ' : 'NYSE/NASDAQ',
+                        price: (!isNaN(pxVal) && pxVal > 0) ? pxVal : 100,
+                        changeRate: (chgVal !== null && !isNaN(chgVal)) ? chgVal : 0,
+                        marketCap: r.marketCap || 0,
+                        theme: r.sector || '미국 핵심 우량주'
+                    });
+                }
             });
 
             // 3. Rising Stocks US (급등 초입 포착 복합 시그널 및 6대 카테고리 종목)
@@ -1271,20 +1274,24 @@
                 });
             });
 
-            // 5. ETF Finder US (미국 대표 ETF)
-            const etfRows = (qHub.etf_finder && qHub.etf_finder.us && qHub.etf_finder.us.rows) || [];
+            // 5. ETF Finder US (배열 500개 및 구버전 객체 형태 모두 지원)
+            const etfUsRaw = qHub.etf_finder && qHub.etf_finder.us;
+            const etfRows = Array.isArray(etfUsRaw) ? etfUsRaw : ((etfUsRaw && etfUsRaw.rows) || []);
             etfRows.forEach(r => {
-                const sym = String(r.symbol || r.s || '').trim().toUpperCase();
+                const sym = String(r.ticker || r.symbol || r.s || '').trim().toUpperCase();
                 if (!sym || usMap.has(sym)) return;
+                const pxVal = parseFloat(r.price);
+                const chgVal = (r.chg !== undefined && r.chg !== null) ? parseFloat(r.chg) : 0;
+                const mcVal = parseFloat(r.marketCap || r.aum || 0);
                 usMap.set(sym, {
                     code: sym,
                     name: r.name || sym,
                     market: 'US ETF',
-                    price: r.price || 100,
-                    changeRate: r.return1m ? parseFloat((r.return1m / 10).toFixed(2)) : 0,
-                    marketCap: r.aum || 0,
-                    tradeAmount: r.aum ? `AUM ${formatUsCapLabel(r.aum).replace('시총 ', '')}` : '미국 상장 ETF',
-                    theme: `ETF · ${r.category || r.issuer || '글로벌 자산배분'}`
+                    price: (!isNaN(pxVal) && pxVal > 0) ? pxVal : 100,
+                    changeRate: !isNaN(chgVal) ? chgVal : 0,
+                    marketCap: mcVal,
+                    tradeAmount: mcVal ? `AUM ${formatUsCapLabel(mcVal).replace('시총 ', '')}` : '미국 상장 ETF',
+                    theme: `ETF · ${r.type || r.category || r.issuer || '글로벌 자산배분'}`
                 });
             });
 
@@ -5793,6 +5800,7 @@
             const scannerContainer = document.getElementById('chart-scanner-container');
             const quantHubContainer = document.getElementById('quant-hub-container');
             const communityContainer = document.getElementById('community-hub-container');
+            const proContainer = document.getElementById('pro-workspace-container');
 
             if (!scannerContainer) return;
 
@@ -5800,6 +5808,7 @@
             if (traderWorkspace) traderWorkspace.style.display = 'none';
             if (quantHubContainer) quantHubContainer.style.display = 'none';
             if (communityContainer) communityContainer.style.display = 'none';
+            if (proContainer) proContainer.style.display = 'none';
 
             scannerContainer.style.display = 'flex';
 

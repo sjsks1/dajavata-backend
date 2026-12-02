@@ -2179,6 +2179,7 @@
             const scannerContainer = document.getElementById('chart-scanner-container');
             const quantHubContainer = document.getElementById('quant-hub-container');
             const communityContainer = document.getElementById('community-hub-container');
+            const proContainer = document.getElementById('pro-workspace-container');
 
             if (!communityContainer) return;
 
@@ -2186,6 +2187,7 @@
             if (traderWorkspace) traderWorkspace.style.display = 'none';
             if (scannerContainer) scannerContainer.style.display = 'none';
             if (quantHubContainer) quantHubContainer.style.display = 'none';
+            if (proContainer) proContainer.style.display = 'none';
             communityContainer.style.display = 'flex';
 
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
@@ -2571,6 +2573,7 @@
             });
             US_SECTOR_TREE.forEach(sec => {
                 sec.stocks.forEach(st => {
+                    if (st._liveLocked) return;
                     const found = umap.get(st.code);
                     if (found) {
                         if (found.price > 0) st.price = Number(found.price);
@@ -2655,7 +2658,7 @@
             }
         });
 
-        // 5. quant_hub_cache.json 비동기 로드
+        // 5. quant_hub_cache.json 비동기 로드 (전체 711개 US 종목 시세 반영)
         if (!homeState.quantCache) {
             const cb = Math.floor(Date.now() / 180000);
             fetch(`data/quant_hub_cache.json?t=${cb}`)
@@ -2664,9 +2667,56 @@
                     if (d) {
                         homeState.quantCache = d;
                         syncMainHomeLivePrices(false);
+                        const box = document.getElementById('main-home-dashboard');
+                        if (box && box.style.display !== 'none' && homeState.heatmapTab === 'US') {
+                            renderMainHomeDashboard();
+                        }
                     }
                 })
                 .catch(() => {});
+        }
+
+        // 5-B. 미국 198종목 히트맵 실시간 달러 시세 동기화 (/api/stocks/realtime-us, 50개 단위 분할)
+        if (!homeState.usLiveSyncStarted || forceFetch) {
+            homeState.usLiveSyncStarted = true;
+            const allUsCodes = [];
+            US_SECTOR_TREE.forEach(sec => sec.stocks.forEach(s => {
+                if (s && s.code) allUsCodes.push(s.code);
+            }));
+            const usChunks = [];
+            for (let i = 0; i < allUsCodes.length; i += 50) {
+                usChunks.push(allUsCodes.slice(i, i + 50));
+            }
+            Promise.all(usChunks.map(ch =>
+                fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`)
+                    .then(r => r.ok ? r.json() : null)
+                    .catch(() => null)
+            )).then(results => {
+                const mergedUs = {};
+                results.forEach(res => {
+                    if (res && res.realtime) Object.assign(mergedUs, res.realtime);
+                });
+                if (Object.keys(mergedUs).length > 0) {
+                    let usUpdated = false;
+                    US_SECTOR_TREE.forEach(sec => {
+                        sec.stocks.forEach(st => {
+                            const info = mergedUs[st.code];
+                            if (info && info.price > 0) {
+                                st.price = Number(info.price);
+                                if (info.day1 !== null && info.day1 !== undefined) {
+                                    st.chg = Number(info.day1);
+                                }
+                                st._liveLocked = true;
+                                usUpdated = true;
+                            }
+                        });
+                    });
+                    const box = document.getElementById('main-home-dashboard');
+                    if (usUpdated && box && box.style.display !== 'none' && homeState.heatmapTab === 'US') {
+                        renderMainHomeDashboard();
+                    }
+                }
+            }).catch(() => {});
         }
 
         // 6. 60초 주기로 장중 실시간 지수·히트맵 자동 갱신 타이머 가동
@@ -2691,28 +2741,33 @@
                     const n = parseFloat(String(t.day1 || '0').replace(/[%+,]/g, ''));
                     return isNaN(n) ? 0 : n;
                 };
+                // 265개 전체 테마를 단 1개도 누락하지 않고 등락률 구간별 6개 섹터로 완전 매핑 (0.00% 보합 포함)
                 const sorted = [...themes].sort((a, b) => parseD1(b) - parseD1(a));
-                const g1 = sorted.filter(t => parseD1(t) >= 3.5).slice(0, 26).map((t, i) => ({
-                    code: t.name, name: t.name, weight: Math.max(10, 26 - i * 0.5), chg: parseD1(t), isTheme: true
+                const g1 = sorted.filter(t => parseD1(t) >= 3.0).map((t, i) => ({
+                    code: t.name, name: t.name, weight: Math.max(12, 28 - i * 0.4), chg: parseD1(t), isTheme: true
                 }));
-                const g2 = sorted.filter(t => parseD1(t) >= 1.8 && parseD1(t) < 3.5).slice(0, 28).map((t, i) => ({
-                    code: t.name, name: t.name, weight: Math.max(9, 22 - i * 0.4), chg: parseD1(t), isTheme: true
+                const g2 = sorted.filter(t => parseD1(t) >= 1.2 && parseD1(t) < 3.0).map((t, i) => ({
+                    code: t.name, name: t.name, weight: Math.max(10, 22 - i * 0.3), chg: parseD1(t), isTheme: true
                 }));
-                const g3 = sorted.filter(t => parseD1(t) >= 0.8 && parseD1(t) < 1.8).slice(0, 28).map((t, i) => ({
-                    code: t.name, name: t.name, weight: Math.max(8, 20 - i * 0.35), chg: parseD1(t), isTheme: true
+                const g3 = sorted.filter(t => parseD1(t) > 0 && parseD1(t) < 1.2).map((t, i) => ({
+                    code: t.name, name: t.name, weight: Math.max(9, 18 - i * 0.15), chg: parseD1(t), isTheme: true
                 }));
-                const g4 = sorted.filter(t => parseD1(t) > 0 && parseD1(t) < 0.8).slice(0, 26).map((t, i) => ({
-                    code: t.name, name: t.name, weight: Math.max(8, 18 - i * 0.3), chg: parseD1(t), isTheme: true
+                const g4 = sorted.filter(t => parseD1(t) >= -1.0 && parseD1(t) <= 0).map((t, i) => ({
+                    code: t.name, name: t.name, weight: Math.max(9, 17 - i * 0.1), chg: parseD1(t), isTheme: true
                 }));
-                const g5 = [...themes].filter(t => parseD1(t) < 0).sort((a, b) => parseD1(a) - parseD1(b)).slice(0, 32).map((t, i) => ({
-                    code: t.name, name: t.name, weight: Math.max(8, 22 - i * 0.35), chg: parseD1(t), isTheme: true
+                const g5 = sorted.filter(t => parseD1(t) >= -2.5 && parseD1(t) < -1.0).map((t, i) => ({
+                    code: t.name, name: t.name, weight: Math.max(9, 18 - i * 0.12), chg: parseD1(t), isTheme: true
+                }));
+                const g6 = sorted.filter(t => parseD1(t) < -2.5).sort((a, b) => parseD1(a) - parseD1(b)).map((t, i) => ({
+                    code: t.name, name: t.name, weight: Math.max(10, 22 - i * 0.25), chg: parseD1(t), isTheme: true
                 }));
                 const groups = [];
                 if (g1.length) groups.push({ sector: `🚀 초강세 급등 주도 테마 (${g1.length}개)`, weight: sumWeights(g1), stocks: g1 });
                 if (g2.length) groups.push({ sector: `🔥 강세 수급 유입 테마 (${g2.length}개)`, weight: sumWeights(g2), stocks: g2 });
-                if (g3.length) groups.push({ sector: `📈 순환매 상승 테마 (${g3.length}개)`, weight: sumWeights(g3), stocks: g3 });
-                if (g4.length) groups.push({ sector: `🌱 완만한 강보합 테마 (${g4.length}개)`, weight: sumWeights(g4), stocks: g4 });
-                if (g5.length) groups.push({ sector: `📉 차익실현 · 조정 테마 (${g5.length}개)`, weight: sumWeights(g5), stocks: g5 });
+                if (g3.length) groups.push({ sector: `📈 완만한 상승 테마 (${g3.length}개)`, weight: sumWeights(g3), stocks: g3 });
+                if (g4.length) groups.push({ sector: `⚖️ 보합 · 소폭 조정 테마 (${g4.length}개)`, weight: sumWeights(g4), stocks: g4 });
+                if (g5.length) groups.push({ sector: `📉 약세 · 차익실현 테마 (${g5.length}개)`, weight: sumWeights(g5), stocks: g5 });
+                if (g6.length) groups.push({ sector: `🔻 급락 · 과매도 조정 테마 (${g6.length}개)`, weight: sumWeights(g6), stocks: g6 });
                 if (groups.length > 0) return groups;
             }
         }
@@ -2891,7 +2946,7 @@
                                 🇺🇸 미장 섹터별 (198종목)
                             </button>
                             <button type="button" class="al-pill-btn ${homeState.heatmapTab === 'THEME' ? 'active' : ''}" data-mh-hm-tab="THEME">
-                                🔥 주도 테마별 (140+테마)
+                                🔥 주도 테마별 (전체 ${Array.isArray(window.allThemes) && window.allThemes.length > 0 ? window.allThemes.length : 265}테마)
                             </button>
                         </div>
                     </div>

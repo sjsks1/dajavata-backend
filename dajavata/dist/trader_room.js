@@ -3938,14 +3938,16 @@
             const scannerView = document.getElementById('chart-scanner-container');
             const quantHubView = document.getElementById('quant-hub-container');
             const communityView = document.getElementById('community-hub-container');
+            const proView = document.getElementById('pro-workspace-container');
 
             if (!workspace || !defaultView) return;
 
-            // 기존 테마 테이블 뷰, 차트 스캐너 뷰, 퀀트 허브 뷰, 커뮤니티 뷰는 감추고 트레이더 룸 표시
+            // 기존 테마 테이블 뷰, 차트 스캐너 뷰, 퀀트 허브 뷰, 커뮤니티 뷰, 프로 뷰는 감추고 트레이더 룸 표시
             defaultView.style.display = 'none';
             if (scannerView) scannerView.style.display = 'none';
             if (quantHubView) quantHubView.style.display = 'none';
             if (communityView) communityView.style.display = 'none';
+            if (proView) proView.style.display = 'none';
             workspace.style.display = 'flex';
 
             // 사이드바 활성 상태 동기화

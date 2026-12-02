@@ -339,8 +339,8 @@ def build_kr_peer_groups(theme_cache, theme_details, all_stocks):
     if not isinstance(theme_cache, list):
         return groups
 
-    # 상위 60개 핵심 테마/산업군에 대해 총 시가총액, 상승종목 수, 평균 등락률 및 대표 동종업계 종목 구성
-    for t in theme_cache[:80]:
+    # 전체 265개 국내 테마/산업군 100% 수록 + 각 테마별 전체 구성종목 100% 수록 (좌측 종목수 == 우측 리스트수 일치)
+    for t in theme_cache:
         t_name = t.get("name")
         if not t_name:
             continue
@@ -378,13 +378,13 @@ def build_kr_peer_groups(theme_cache, theme_details, all_stocks):
             avg_chg = 0.0
         groups.append({
             "name": t_name,
-            "count": len(st_list),
+            "count": len(peers),
             "chg": round(avg_chg, 2),
             "amt": total_mc,
             "hot": rising_cnt,
-            "peers": peers[:15]
+            "peers": peers
         })
-    # 시가총액 규모 및 활성도 순 정렬
+    # 시가총액 규모 및 활성도 순 정렬 (코리아 밸류업·S7·반도체·HBM 등 초대형 테마 최상단 고정)
     groups.sort(key=lambda x: x["amt"], reverse=True)
     return groups
 
@@ -782,19 +782,88 @@ def main():
         if isinstance(row, list) and len(row) >= 2:
             turnover_map[row[0]] = row[1]
 
+    # GoodStock123 market-view는 알파벳 순(A~Z)으로 반환하므로 711개 전 종목 보존 후 시가총액 내림차순 정렬 (NVDA·MSFT·META·TSLA 등 M~Z 빅테크 누락 해결)
     us_mv_rows = []
-    for r in us_mv_raw.get("rows", [])[:350]:
+    for r in us_mv_raw.get("rows", []):
         tk = r.get("ticker")
         r["guruCount"] = guru_count_map.get(tk, 0)
         r["turnover1M"] = turnover_map.get(tk, r.get("amount", 0))
         us_mv_rows.append(r)
+    us_mv_rows.sort(key=lambda x: float(x.get("marketCap") or 0), reverse=True)
 
-    # 3. US ETF Finder (Top 500 by Market Cap across all categories + SPY/QQQ history)
-    print("[3/5] Fetching US ETF Finder & Benchmark History...")
+    # 3. US ETF Finder (Top 500 by Market Cap + Yahoo Finance 실시간 현재가 병렬 채우기)
+    print("[3/5] Fetching US ETF Finder & Live Yahoo Prices for Top US Stocks/ETFs...")
     us_etf_raw = fetch_json("https://goodstock123.com/api/fundamentals/etf-finder?v=6", default={})
     us_etf_rows = us_etf_raw.get("rows", [])
     us_etf_rows.sort(key=lambda x: float(x.get("marketCap") or 0), reverse=True)
     us_etfs_top = us_etf_rows[:500]
+
+    # Yahoo Finance v8 병렬 조회로 상위 미국 ETF(150개) 누락된 현재가 채우기 + 상위 미국 빅테크(60개) 최신 시세 반영
+    def _fetch_yf_quote(sym):
+        import urllib.parse
+        yf_sym = str(sym).strip().upper().replace(".", "-")
+        if not yf_sym:
+            return sym, None
+        try:
+            r = requests.get(
+                f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?interval=1d&range=5d",
+                headers=HEADERS,
+                timeout=4,
+            )
+            if r.status_code == 200:
+                res_arr = (r.json().get("chart") or {}).get("result") or []
+                if res_arr:
+                    m = res_arr[0].get("meta") or {}
+                    px = m.get("regularMarketPrice")
+                    prev = m.get("chartPreviousClose") or m.get("previousClose") or px
+                    if px and float(px) > 0:
+                        px_f = round(float(px), 2)
+                        chg_f = round(((float(px) - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else None
+                        return sym, (px_f, chg_f)
+        except Exception:
+            pass
+        return sym, None
+
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        top_us_syms = []
+        seen_us = set()
+        for it in us_etfs_top[:150]:
+            tk = str(it.get("ticker") or "").strip().upper()
+            if tk and tk not in seen_us:
+                seen_us.add(tk)
+                top_us_syms.append(tk)
+        for it in us_mv_rows[:60]:
+            tk = str(it.get("ticker") or "").strip().upper()
+            if tk and tk not in seen_us:
+                seen_us.add(tk)
+                top_us_syms.append(tk)
+
+        yf_price_map = {}
+        with ThreadPoolExecutor(max_workers=12) as ex_yf:
+            for sym, val in ex_yf.map(_fetch_yf_quote, top_us_syms):
+                if val:
+                    yf_price_map[sym] = val
+
+        etf_filled = 0
+        for it in us_etfs_top:
+            tk = str(it.get("ticker") or "").strip().upper()
+            if tk in yf_price_map:
+                it["price"] = yf_price_map[tk][0]
+                if yf_price_map[tk][1] is not None:
+                    it["chg"] = yf_price_map[tk][1]
+                etf_filled += 1
+        mv_filled = 0
+        for it in us_mv_rows:
+            tk = str(it.get("ticker") or "").strip().upper()
+            if tk in yf_price_map:
+                it["price"] = yf_price_map[tk][0]
+                if yf_price_map[tk][1] is not None:
+                    it["chg"] = yf_price_map[tk][1]
+                mv_filled += 1
+        print(f"  -> Yahoo live price sync: {etf_filled} US ETFs, {mv_filled} top US stocks filled.")
+    except Exception as yf_e:
+        print(f"  [WARN] Yahoo US price sync warning: {yf_e}")
 
     # 4. US Gurus & Top Holdings
     print("[4/5] Fetching US Guru Directory & Representative Holdings...")

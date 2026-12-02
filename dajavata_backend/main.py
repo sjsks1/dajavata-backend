@@ -1630,6 +1630,79 @@ def get_stocks_realtime(codes: str):
     return {"realtime": realtime_map}
 
 
+_us_realtime_cache = {}
+
+@app.get("/api/stocks/realtime-us")
+def get_us_stocks_realtime(codes: str):
+    """
+    미국 주식·ETF 실시간 시세 배치 프록시 (Yahoo Finance v8 병렬 조회 + 60초 메모리 캐시)
+    -> 메인 홈 미장 히트맵 198종목, 퀀트 허브 US, 차트 스캐너 US 피드, 워치리스트 US 알림에서 공용 사용
+    """
+    import urllib.parse
+    raw_list = [c.strip().upper() for c in str(codes or "").split(",") if c.strip()]
+    # 중복 제거 & 요청당 최대 65종목 제한
+    seen = set()
+    code_list = []
+    for c in raw_list:
+        if c not in seen and len(code_list) < 65:
+            seen.add(c)
+            code_list.append(c)
+    if not code_list:
+        return {"realtime": {}}
+
+    now_ts = time.time()
+    out_map = {}
+    to_fetch = []
+    for c in code_list:
+        hit = _us_realtime_cache.get(c)
+        if hit and (now_ts - hit["ts"] < 60):
+            out_map[c] = hit["data"]
+        else:
+            to_fetch.append(c)
+
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+    def _fetch_one_us(sym):
+        yf_sym = sym.replace(".", "-")
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?interval=1d&range=5d"
+        try:
+            r = requests.get(url, headers=headers, timeout=4)
+            if r.status_code == 200:
+                res_arr = (r.json().get("chart") or {}).get("result") or []
+                if res_arr:
+                    m = res_arr[0].get("meta") or {}
+                    px = m.get("regularMarketPrice")
+                    prev = m.get("chartPreviousClose") or m.get("previousClose") or px
+                    if px and float(px) > 0:
+                        px_f = round(float(px), 2)
+                        chg_f = round(((float(px) - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
+                        return sym, {
+                            "code": sym,
+                            "name": m.get("shortName") or m.get("longName") or sym,
+                            "current_price": px_f,
+                            "price": px_f,
+                            "day1": chg_f,
+                            "chg": chg_f,
+                            "market": m.get("exchangeName") or "US"
+                        }
+        except Exception:
+            pass
+        return sym, None
+
+    if to_fetch:
+        try:
+            with ThreadPoolExecutor(max_workers=10) as ex_us:
+                for sym, info in ex_us.map(_fetch_one_us, to_fetch):
+                    if info:
+                        _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
+                        out_map[sym] = info
+            _prune_ttl_cache(_us_realtime_cache, max_size=1500, ttl_sec=300)
+        except Exception as e:
+            print(f"[US Realtime API Error]: {e}")
+
+    return {"realtime": out_map}
+
+
 _heatmap_live_cache = {"ts": 0, "data": None}
 
 GLOBAL_INDEX_YAHOO_SYMBOLS = {

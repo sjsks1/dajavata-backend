@@ -137,7 +137,8 @@
 
         if (map.size < 50) {
             try {
-                const r = await fetch('data/quant_hub_cache.json', { cache: 'force-cache' });
+                const cb = Math.floor(Date.now() / 180000);
+                const r = await fetch(`data/quant_hub_cache.json?t=${cb}`, { cache: 'no-cache' });
                 if (r.ok) {
                     const qh = await r.json();
                     const addRows = (arr, kSym, kName, kPx, kChg) => {
@@ -409,6 +410,7 @@
                                 <button type="button" class="pro-cmdk-act-btn" data-sub="default">브리핑</button>
                                 <button type="button" class="pro-cmdk-act-btn" data-sub="chart">AI차트</button>
                                 <button type="button" class="pro-cmdk-act-btn" data-sub="calc">계산기</button>
+                                <button type="button" class="pro-cmdk-act-btn" data-sub="watch">+감시</button>
                             </div>
                         </div>
                     `;
@@ -931,14 +933,16 @@
             if (opts.memo !== undefined) existing.memo = String(opts.memo || '');
             if (curPx > 0) existing.lastPrice = curPx;
         } else {
+            const isUs = !/^\d{6}$/.test(code);
+            const roundPx = (v) => isUs ? Number(v.toFixed(2)) : Math.round(v);
             list.unshift({
                 id: 'wl_' + Date.now(),
                 code,
                 name: stockObj.name || code,
                 avgPrice: Number(opts.avgPrice || 0),
                 qty: Number(opts.qty || 0),
-                targetPrice: Number(opts.targetPrice || (curPx > 0 ? Math.round(curPx * 1.1) : 0)),
-                stopPrice: Number(opts.stopPrice || (curPx > 0 ? Math.round(curPx * 0.95) : 0)),
+                targetPrice: Number(opts.targetPrice || (curPx > 0 ? roundPx(curPx * 1.1) : 0)),
+                stopPrice: Number(opts.stopPrice || (curPx > 0 ? roundPx(curPx * 0.95) : 0)),
                 memo: String(opts.memo || ''),
                 lastPrice: curPx,
                 lastDay1: Number(stockObj.day1 || stockObj.chg || 0),
@@ -954,21 +958,39 @@
         if (list.length === 0) return;
 
         const krCodes = list.filter(x => /^\d{6}$/.test(x.code)).map(x => x.code);
-        if (krCodes.length === 0) return;
+        const usCodes = list.filter(x => !/^\d{6}$/.test(x.code)).map(x => x.code);
+        if (krCodes.length === 0 && usCodes.length === 0) return;
 
         try {
-            const res = await fetch(`${API_BASE}/api/stocks/realtime?codes=${krCodes.join(',')}`, { cache: 'no-cache' });
-            if (!res.ok) return;
-            const data = await res.json();
-            const rmap = data.realtime || {};
+            const rmap = {};
+            const reqs = [];
+            if (krCodes.length > 0) {
+                reqs.push(
+                    fetch(`${API_BASE}/api/stocks/realtime?codes=${encodeURIComponent(krCodes.join(','))}`, { cache: 'no-cache' })
+                        .then(r => r.ok ? r.json() : null)
+                        .then(d => { if (d && d.realtime) Object.assign(rmap, d.realtime); })
+                        .catch(() => {})
+                );
+            }
+            if (usCodes.length > 0) {
+                reqs.push(
+                    fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usCodes.join(','))}`, { cache: 'no-cache' })
+                        .then(r => r.ok ? r.json() : null)
+                        .then(d => { if (d && d.realtime) Object.assign(rmap, d.realtime); })
+                        .catch(() => {})
+                );
+            }
+            await Promise.all(reqs);
             let changed = false;
 
             list.forEach(item => {
                 const live = rmap[item.code];
-                if (live && live.current_price > 0) {
-                    item.lastPrice = Number(live.current_price);
+                const livePx = live ? Number(live.current_price || live.price || 0) : 0;
+                if (live && livePx > 0) {
+                    const isUs = !/^\d{6}$/.test(item.code);
+                    item.lastPrice = livePx;
                     if (live.day1 !== null && live.day1 !== undefined) item.lastDay1 = Number(live.day1);
-                    if (live.name) item.name = live.name;
+                    if (live.name && (!isUs || item.name === item.code)) item.name = live.name;
                     changed = true;
 
                     // 목표가 도달 / 손절가 이탈 판정
@@ -978,9 +1000,10 @@
 
                     if (notifyAlerts && statusNow !== 'WAIT' && proState.alertedStates[item.code] !== statusNow) {
                         proState.alertedStates[item.code] = statusNow;
+                        const pxFmt = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
                         const msg = statusNow === 'TP'
-                            ? `🎯 [목표가 도달] ${item.name}(${item.code}) 현재가 ${fmtNum(item.lastPrice)}원 ≥ 목표 ${fmtNum(item.targetPrice)}원`
-                            : `🚨 [손절선 이탈] ${item.name}(${item.code}) 현재가 ${fmtNum(item.lastPrice)}원 ≤ 손절 ${fmtNum(item.stopPrice)}원`;
+                            ? `🎯 [목표가 도달] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ≥ 목표 ${pxFmt(item.targetPrice)}`
+                            : `🚨 [손절선 이탈] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ≤ 손절 ${pxFmt(item.stopPrice)}`;
                         showProToast(msg, statusNow === 'SL');
                         if (proState.watchlistSound) playAlertBeep(statusNow === 'TP');
                         if (window.Notification && Notification.permission === 'granted') {
@@ -1014,26 +1037,36 @@
     }
 
     async function renderWatchlistView(container, doLiveFetch = true) {
-        await ensureStocksLoaded();
+        await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
         const list = loadWatchlist();
 
-        let totalCost = 0;
-        let totalValue = 0;
+        let totalCostKR = 0, totalValueKR = 0;
+        let totalCostUS = 0, totalValueUS = 0;
         let tpHits = 0;
         let slHits = 0;
 
         list.forEach(item => {
+            const isUs = !/^\d{6}$/.test(String(item.code || ''));
             const px = Number(item.lastPrice || 0);
             if (item.avgPrice > 0 && item.qty > 0 && px > 0) {
-                totalCost += item.avgPrice * item.qty;
-                totalValue += px * item.qty;
+                if (isUs) {
+                    totalCostUS += item.avgPrice * item.qty;
+                    totalValueUS += px * item.qty;
+                } else {
+                    totalCostKR += item.avgPrice * item.qty;
+                    totalValueKR += px * item.qty;
+                }
             }
             if (item.targetPrice > 0 && px > 0 && px >= item.targetPrice) tpHits++;
             if (item.stopPrice > 0 && px > 0 && px <= item.stopPrice) slHits++;
         });
 
-        const totalPnl = totalValue - totalCost;
-        const totalPnlPct = totalCost > 0 ? ((totalPnl / totalCost) * 100) : 0;
+        const totalPnlKR = totalValueKR - totalCostKR;
+        const totalPnlPctKR = totalCostKR > 0 ? ((totalPnlKR / totalCostKR) * 100) : 0;
+        const totalPnlUS = totalValueUS - totalCostUS;
+        const totalPnlPctUS = totalCostUS > 0 ? ((totalPnlUS / totalCostUS) * 100) : 0;
+        const hasKR = totalCostKR > 0;
+        const hasUS = totalCostUS > 0;
         const notifPerm = (window.Notification && Notification.permission) || 'unsupported';
 
         container.innerHTML = `
@@ -1065,18 +1098,28 @@
                 </div>
                 <div class="pro-kpi-box">
                     <div class="k-lbl">보유 종목 총 매입금액</div>
-                    <div class="k-val">${fmtNum(totalCost)}원</div>
-                    <div class="k-sub">매수가·수량 입력 종목 기준</div>
+                    <div class="k-val">${hasKR || !hasUS ? `${fmtNum(totalCostKR)}원` : `$${fmtNum(totalCostUS, 2)}`}</div>
+                    <div class="k-sub">${hasKR && hasUS ? `🇺🇸 미국 보유: $${fmtNum(totalCostUS, 2)}` : '매수가·수량 입력 종목 기준'}</div>
                 </div>
                 <div class="pro-kpi-box">
                     <div class="k-lbl">실시간 총 평가금액</div>
-                    <div class="k-val">${fmtNum(totalValue)}원</div>
-                    <div class="k-sub">네이버 실시간 호가 연동</div>
+                    <div class="k-val">${hasKR || !hasUS ? `${fmtNum(totalValueKR)}원` : `$${fmtNum(totalValueUS, 2)}`}</div>
+                    <div class="k-sub">${hasKR && hasUS ? `🇺🇸 미국 평가: $${fmtNum(totalValueUS, 2)}` : '한·미 실시간 시세 연동'}</div>
                 </div>
                 <div class="pro-kpi-box">
                     <div class="k-lbl">실시간 평가손익 (Unrealized P&L)</div>
-                    <div class="k-val ${totalPnl >= 0 ? 'pro-pos' : 'pro-neg'}">${totalPnl >= 0 ? '+' : ''}${fmtNum(totalPnl)}원</div>
-                    <div class="k-sub ${totalPnl >= 0 ? 'pro-pos' : 'pro-neg'}">${totalCost > 0 ? `${totalPnlPct >= 0 ? '+' : ''}${totalPnlPct.toFixed(2)}%` : '보유 수량 입력 시 자동 계산'}</div>
+                    <div class="k-val ${(hasKR || !hasUS ? totalPnlKR : totalPnlUS) >= 0 ? 'pro-pos' : 'pro-neg'}">
+                        ${hasKR || !hasUS
+                            ? `${totalPnlKR >= 0 ? '+' : '-'}${fmtNum(Math.abs(totalPnlKR))}원`
+                            : `${totalPnlUS >= 0 ? '+' : '-'}$${fmtNum(Math.abs(totalPnlUS), 2)}`}
+                    </div>
+                    <div class="k-sub ${(hasKR || !hasUS ? totalPnlKR : totalPnlUS) >= 0 ? 'pro-pos' : 'pro-neg'}">
+                        ${hasKR && hasUS
+                            ? `KR ${totalPnlPctKR >= 0 ? '+' : ''}${totalPnlPctKR.toFixed(2)}% · US ${totalPnlUS >= 0 ? '+' : '-'}$${fmtNum(Math.abs(totalPnlUS), 2)} (${totalPnlPctUS >= 0 ? '+' : ''}${totalPnlPctUS.toFixed(2)}%)`
+                            : (hasKR
+                                ? `${totalPnlPctKR >= 0 ? '+' : ''}${totalPnlPctKR.toFixed(2)}%`
+                                : (hasUS ? `${totalPnlPctUS >= 0 ? '+' : ''}${totalPnlPctUS.toFixed(2)}%` : '보유 수량 입력 시 자동 계산'))}
+                    </div>
                 </div>
             </div>
 
@@ -1084,27 +1127,27 @@
                 <div style="font-size:13px; font-weight:800; color:#f8fafc; margin-bottom:10px;"><i class="ph ph-plus-circle" style="color:#38bdf8;"></i> 감시 종목 및 목표가/손절가 등록</div>
                 <div class="pro-watch-add-grid">
                     <div class="pro-filter-field pro-ac-wrap">
-                        <label>종목명 또는 종목코드 *</label>
-                        <input type="text" class="pro-input" id="pro-wl-search" placeholder="예: 삼성전자, 005930" autocomplete="off">
+                        <label>종목명 · 코드 · 미국티커 *</label>
+                        <input type="text" class="pro-input" id="pro-wl-search" placeholder="예: 삼성전자, 005930, NVDA, TSLA" autocomplete="off">
                         <input type="hidden" id="pro-wl-code">
                         <input type="hidden" id="pro-wl-name">
                         <div class="pro-ac-list" id="pro-wl-ac"></div>
                     </div>
                     <div class="pro-filter-field">
-                        <label>매수가 (원, 선택)</label>
-                        <input type="number" class="pro-input" id="pro-wl-avg" placeholder="예: 72000">
+                        <label>매수가 (원/$, 선택)</label>
+                        <input type="number" step="any" class="pro-input" id="pro-wl-avg" placeholder="예: 72000 또는 150.5">
                     </div>
                     <div class="pro-filter-field">
                         <label>수량 (주, 선택)</label>
-                        <input type="number" class="pro-input" id="pro-wl-qty" placeholder="예: 50">
+                        <input type="number" step="any" class="pro-input" id="pro-wl-qty" placeholder="예: 50">
                     </div>
                     <div class="pro-filter-field">
                         <label>목표가 알림 (TP)</label>
-                        <input type="number" class="pro-input" id="pro-wl-tp" placeholder="도달 시 알림">
+                        <input type="number" step="any" class="pro-input" id="pro-wl-tp" placeholder="도달 시 알림">
                     </div>
                     <div class="pro-filter-field">
                         <label>손절가 경고 (SL)</label>
-                        <input type="number" class="pro-input" id="pro-wl-sl" placeholder="이탈 시 경고">
+                        <input type="number" step="any" class="pro-input" id="pro-wl-sl" placeholder="이탈 시 경고">
                     </div>
                     <div class="pro-filter-field">
                         <label>메모 (선택)</label>
@@ -1133,6 +1176,8 @@
                         ${list.length === 0 ? `
                             <tr><td colspan="9" style="text-align:center; padding:36px; color:#64748b;">등록된 실시간 감시 종목이 없습니다. 위 입력창이나 <code>Ctrl+K</code> 통합검색에서 [+감시] 버튼으로 종목을 추가하세요.</td></tr>
                         ` : list.map(it => {
+                            const isUs = !/^\d{6}$/.test(String(it.code || ''));
+                            const fmtWlPx = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
                             const px = Number(it.lastPrice || 0);
                             const d1 = Number(it.lastDay1 || 0);
                             const hasPos = it.avgPrice > 0 && it.qty > 0 && px > 0;
@@ -1153,18 +1198,18 @@
                                         <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(it.code)}</span>
                                     </td>
                                     <td class="right">
-                                        <strong>${px > 0 ? fmtNum(px) + '원' : '-'}</strong>
+                                        <strong>${px > 0 ? fmtWlPx(px) : '-'}</strong>
                                         <div style="font-size:11px;" class="${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</div>
                                     </td>
                                     <td class="right">
-                                        ${it.avgPrice > 0 ? `${fmtNum(it.avgPrice)}원` : '-'}
+                                        ${it.avgPrice > 0 ? fmtWlPx(it.avgPrice) : '-'}
                                         <div style="font-size:11px; color:#64748b;">${it.qty > 0 ? `${fmtNum(it.qty)}주` : ''}</div>
                                     </td>
                                     <td class="right ${hasPos ? (pnl >= 0 ? 'pro-pos' : 'pro-neg') : ''}">
-                                        ${hasPos ? `${pnl >= 0 ? '+' : ''}${fmtNum(pnl)}원<div style="font-size:11px;">(${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)</div>` : '-'}
+                                        ${hasPos ? `${pnl >= 0 ? '+' : '-'}${isUs ? '$' + fmtNum(Math.abs(pnl), 2) : fmtNum(Math.abs(pnl)) + '원'}<div style="font-size:11px;">(${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)</div>` : '-'}
                                     </td>
-                                    <td class="right" style="color:#34d399;">${it.targetPrice > 0 ? fmtNum(it.targetPrice) + '원' : '-'}</td>
-                                    <td class="right" style="color:#f87171;">${it.stopPrice > 0 ? fmtNum(it.stopPrice) + '원' : '-'}</td>
+                                    <td class="right" style="color:#34d399;">${it.targetPrice > 0 ? fmtWlPx(it.targetPrice) : '-'}</td>
+                                    <td class="right" style="color:#f87171;">${it.stopPrice > 0 ? fmtWlPx(it.stopPrice) : '-'}</td>
                                     <td class="center">${statusHtml}</td>
                                     <td style="max-width:170px; overflow:hidden; text-overflow:ellipsis;" title="${esc(it.memo)}">${esc(it.memo || '-')}</td>
                                     <td class="center">
@@ -1189,17 +1234,25 @@
 
         sInp.addEventListener('input', () => {
             const q = sInp.value.trim().toLowerCase();
+            const qUp = q.toUpperCase();
             cHid.value = '';
             nHid.value = '';
             if (!q) { acBox.style.display = 'none'; return; }
-            const matches = (window.allStocks || []).filter(s =>
+            const krMatches = (window.allStocks || []).filter(s =>
                 String(s.name || '').toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q)
-            ).slice(0, 8);
-            if (matches.length === 0) { acBox.style.display = 'none'; return; }
-            acBox.innerHTML = matches.map(m => `
-                <div class="pro-ac-item" data-code="${esc(m.code)}" data-name="${esc(m.name)}" data-px="${Number(m.current_price || 0)}">
+            ).slice(0, 6).map(m => ({ code: m.code, name: m.name, px: Number(m.current_price || 0), isUs: false }));
+            const usMatches = (proState.usPool || []).filter(u =>
+                u.code.toLowerCase().includes(q) || String(u.name || '').toLowerCase().includes(q)
+            ).slice(0, 5).map(u => ({ code: u.code, name: u.name, px: Number(u.price || 0), isUs: true }));
+            const combined = [...krMatches, ...usMatches];
+            if (/^[A-Z]{1,6}([.-][A-Z])?$/.test(qUp) && !combined.some(x => x.code === qUp)) {
+                combined.unshift({ code: qUp, name: `${qUp} (미국 티커)`, px: 0, isUs: true });
+            }
+            if (combined.length === 0) { acBox.style.display = 'none'; return; }
+            acBox.innerHTML = combined.slice(0, 10).map(m => `
+                <div class="pro-ac-item" data-code="${esc(m.code)}" data-name="${esc(m.name)}" data-px="${m.px}" data-us="${m.isUs ? '1' : '0'}">
                     <span><strong>${esc(m.name)}</strong> <small style="color:#64748b;">${esc(m.code)}</small></span>
-                    <span>${fmtNum(m.current_price)}원</span>
+                    <span>${m.px > 0 ? (m.isUs ? '$' + fmtNum(m.px, 2) : fmtNum(m.px) + '원') : 'US 실시간'}</span>
                 </div>
             `).join('');
             acBox.style.display = 'block';
@@ -1208,12 +1261,13 @@
                     const cd = it.getAttribute('data-code');
                     const nm = it.getAttribute('data-name');
                     const px = Number(it.getAttribute('data-px') || 0);
+                    const isUs = it.getAttribute('data-us') === '1';
                     sInp.value = `${nm} (${cd})`;
                     cHid.value = cd;
                     nHid.value = nm;
                     if (px > 0) {
-                        if (!tpInp.value) tpInp.value = Math.round(px * 1.1);
-                        if (!slInp.value) slInp.value = Math.round(px * 0.95);
+                        if (!tpInp.value) tpInp.value = isUs ? Number((px * 1.1).toFixed(2)) : Math.round(px * 1.1);
+                        if (!slInp.value) slInp.value = isUs ? Number((px * 0.95).toFixed(2)) : Math.round(px * 0.95);
                     }
                     acBox.style.display = 'none';
                 });
@@ -1221,19 +1275,24 @@
         });
 
         container.querySelector('#pro-wl-add-btn').addEventListener('click', () => {
-            let code = cHid.value.trim();
+            let code = cHid.value.trim().toUpperCase();
             let name = nHid.value.trim();
             if (!code) {
                 const raw = sInp.value.trim();
+                const rawUp = raw.toUpperCase();
                 const found = (window.allStocks || []).find(s => s.code === raw || s.name === raw);
+                const foundUs = (proState.usPool || []).find(u => u.code === rawUp || String(u.name || '').toUpperCase() === rawUp);
                 if (found) { code = found.code; name = found.name; }
-                else if (/^\d{6}$/.test(raw)) { code = raw; name = raw; }
+                else if (foundUs) { code = foundUs.code; name = foundUs.name; }
+                else if (/^\d{6}$/.test(raw) || /^[A-Z]{1,6}([.-][A-Z])?$/.test(rawUp)) { code = rawUp; name = rawUp; }
             }
             if (!code) {
-                showProToast('목록에서 종목을 선택하거나 6자리 종목코드를 입력하세요.', true);
+                showProToast('목록에서 종목을 선택하거나 국내 6자리 코드 또는 미국 티커(예: NVDA)를 입력하세요.', true);
                 return;
             }
-            const foundSt = (window.allStocks || []).find(s => s.code === code) || { code, name };
+            const foundSt = (window.allStocks || []).find(s => s.code === code)
+                || (proState.usPool || []).find(u => u.code === code)
+                || { code, name };
             addToWatchlist(foundSt, {
                 avgPrice: container.querySelector('#pro-wl-avg').value,
                 qty: container.querySelector('#pro-wl-qty').value,

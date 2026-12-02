@@ -92,6 +92,7 @@
         mvSort: 'mc',                   // 'mc' | 'turnover' | 'guru'
         mvSearch: '',
         peerSelectedGroupIdx: 0,
+        peerSearch: '',
         peerExpandedGroups: { 0: true, 1: true, 2: true },
         etfCategoryKR: 'ALL',
         etfCategoryUS: 'ALL',
@@ -424,6 +425,95 @@
         } catch (e) {}
     }
 
+    // 백엔드 미국 실시간 시세 API(/api/stocks/realtime-us)로 미국 퀀트 허브 핵심 종목·ETF 즉시 동기화
+    let liveQuantUsSyncDone = false;
+    async function syncQuantHubLiveUsQuotes(force = false) {
+        if (!state.cache || (liveQuantUsSyncDone && !force)) return;
+        liveQuantUsSyncDone = true;
+
+        try {
+            const c = state.cache;
+            const syms = new Set();
+            const addSym = (s) => {
+                const k = String(s || '').trim().toUpperCase();
+                if (k && /^[A-Z0-9.\-]{1,8}$/.test(k)) syms.add(k);
+            };
+            ((c.rising && c.rising.us && c.rising.us.top) || []).slice(0, 30).forEach(r => addSym(r.s || r.ticker));
+            ((c.market_view && c.market_view.us) || []).slice(0, 60).forEach(r => addSym(r.ticker));
+            ((c.etf_finder && c.etf_finder.us) || []).slice(0, 60).forEach(r => addSym(r.ticker));
+            ((c.promising && c.promising.us) || []).slice(0, 30).forEach(r => addSym(r.s));
+
+            const allSyms = Array.from(syms).slice(0, 180);
+            if (allSyms.length === 0) return;
+
+            const chunks = [];
+            for (let i = 0; i < allSyms.length; i += 60) {
+                chunks.push(allSyms.slice(i, i + 60));
+            }
+            const results = await Promise.all(chunks.map(ch =>
+                fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`, { cache: 'no-cache' })
+                    .then(r => r.ok ? r.json() : null)
+                    .catch(() => null)
+            ));
+            const umap = {};
+            results.forEach(res => {
+                if (res && res.realtime) Object.assign(umap, res.realtime);
+            });
+            if (Object.keys(umap).length === 0) return;
+
+            let updated = false;
+            const patchUs = (obj, kSym, kPx, kChg) => {
+                const sym = String((obj && obj[kSym]) || '').trim().toUpperCase();
+                const info = umap[sym];
+                if (!info || !(info.price > 0)) return;
+                obj[kPx] = info.price;
+                if (info.day1 != null) obj[kChg] = Number(info.day1);
+                updated = true;
+            };
+
+            if (c.rising && c.rising.us) {
+                (c.rising.us.top || []).forEach(r => patchUs(r, 's', 'price', 'day1'));
+                if (c.rising.us.info) {
+                    Object.keys(c.rising.us.info).forEach(sym => {
+                        const info = umap[sym.toUpperCase()];
+                        if (info && info.price > 0) {
+                            c.rising.us.info[sym].p = info.price;
+                            if (info.day1 != null) {
+                                c.rising.us.info[sym].d = info.day1;
+                                c.rising.us.info[sym].d1 = info.day1;
+                            }
+                            updated = true;
+                        }
+                    });
+                }
+            }
+            if (c.promising && Array.isArray(c.promising.us)) {
+                c.promising.us.forEach(r => {
+                    const sym = String(r && r.s || '').trim().toUpperCase();
+                    const info = umap[sym];
+                    if (info && info.price > 0) {
+                        r.px = info.price;
+                        if (info.day1 != null) r.day1 = Number(info.day1);
+                        updated = true;
+                    }
+                });
+            }
+            if (c.market_view && Array.isArray(c.market_view.us)) {
+                c.market_view.us.forEach(r => patchUs(r, 'ticker', 'price', 'chg'));
+            }
+            if (c.etf_finder && Array.isArray(c.etf_finder.us)) {
+                c.etf_finder.us.forEach(r => patchUs(r, 'ticker', 'price', 'chg'));
+            }
+
+            if (updated) {
+                const box = document.getElementById('quant-hub-container');
+                if (box && box.style.display !== 'none' && state.market === 'US') {
+                    render();
+                }
+            }
+        } catch (e) {}
+    }
+
     // 데이터 로드 (로컬/GitHub Raw/백엔드 중 updated_at이 가장 최신인 캐시를 자동 선택 + 실시간 주가 패치)
     async function ensureDataLoaded() {
         if (state.cache) {
@@ -480,6 +570,7 @@
                 syncKrQuantWithLatestStocks(state.cache);
                 state.loading = false;
                 syncQuantHubLiveKrQuotes(false);
+                if (state.market === 'US') syncQuantHubLiveUsQuotes(false);
                 return state.cache;
             }
         } catch (e) {}
@@ -492,6 +583,7 @@
                 syncKrQuantWithLatestStocks(state.cache);
                 state.loading = false;
                 syncQuantHubLiveKrQuotes(false);
+                if (state.market === 'US') syncQuantHubLiveUsQuotes(false);
                 return state.cache;
             }
         }
@@ -604,7 +696,7 @@
                     sector: 'US Listed ($300M+)',
                     marcap: inf.c || r.marcap || 0,
                     price: inf.p || r.price || 0,
-                    d1: inf.d != null ? inf.d : 0,
+                    d1: inf.d != null ? inf.d : (r.day1 != null ? r.day1 : 0),
                     m1: inf.m1 != null ? inf.m1 : 0,
                     hits: hits,
                     score: r.score || 1.0,
@@ -797,7 +889,7 @@
                                 <th>섹터 / 대표 테마</th>
                                 <th class="right">시가총액</th>
                                 <th class="right">현재가</th>
-                                <th class="right">당일 등락</th>
+                                <th class="right">${mkt === 'KR' ? '당일 등락' : '1년 등락 (1Y)'}</th>
                                 <th class="right">52주 고점 대비 (Off High)</th>
                                 <th class="right">${mkt === 'KR' ? 'PER / PBR' : '최대 낙폭 (Max DD)'}</th>
                                 <th class="center">차트 분석</th>
@@ -970,17 +1062,24 @@
     // =========================================================================
     function renderPeerView() {
         const mkt = state.market;
-        const groups = mkt === 'KR' ? (state.cache.peer.kr || []) : (state.cache.peer.us || []);
-        const selIdx = Math.min(state.peerSelectedGroupIdx, Math.max(groups.length - 1, 0));
-        const selectedGroup = groups[selIdx] || {};
+        const allGroups = mkt === 'KR' ? (state.cache.peer.kr || []) : (state.cache.peer.us || []);
+        const q = (state.peerSearch || '').trim().toLowerCase();
+        const indexedGroups = allGroups
+            .map((g, origIdx) => ({ g, origIdx }))
+            .filter(({ g }) => !q || String(g.name || '').toLowerCase().includes(q));
+        let selIdx = state.peerSelectedGroupIdx;
+        if (!indexedGroups.some(x => x.origIdx === selIdx)) {
+            selIdx = indexedGroups.length > 0 ? indexedGroups[0].origIdx : 0;
+        }
+        const selectedGroup = allGroups[selIdx] || {};
 
         return `
             <div class="qh-split-layout">
-                <!-- 좌측: 섹터·테마 자금 쏠림 리스트 -->
+                <!-- 좌측: 섹터·테마 자금 쏠림 리스트 (전체 ${allGroups.length}개 수록 + 실시간 검색) -->
                 <div class="qh-table-card">
-                    <div style="padding:13px 16px; border-bottom:1px solid var(--border); font-weight:800; display:flex; justify-content:space-between; align-items:center;">
-                        <span><i class="ph-fill ph-tree-structure" style="color:#3b82f6;"></i> ${mkt === 'KR' ? '국내 핵심 테마·산업군 자금 분포' : '미국 11대 섹터 & 세부 산업군 (Peer Groups)'}</span>
-                        <span style="font-size:11.5px; color:var(--text-muted);">항목 클릭 시 우측 상세 비교</span>
+                    <div style="padding:11px 14px; border-bottom:1px solid var(--border); font-weight:800; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span><i class="ph-fill ph-tree-structure" style="color:#3b82f6;"></i> ${mkt === 'KR' ? `국내 전체 테마·산업군 (${indexedGroups.length}/${allGroups.length}개)` : `미국 11대 섹터 & 세부 산업군 (${indexedGroups.length}개)`}</span>
+                        <input type="text" id="qh-peer-search" class="qh-search-input" value="${esc(state.peerSearch || '')}" placeholder="테마/섹터 검색..." style="width:170px; padding:5px 10px; font-size:12px;">
                     </div>
                     <div class="qh-table-scroll" style="max-height:680px; overflow-y:auto;">
                         <table class="qh-table">
@@ -994,11 +1093,11 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                ${groups.map((g, idx) => `
-                                    <tr style="cursor:pointer; ${idx === selIdx ? 'background:rgba(37,99,235,0.16);' : ''}" data-peer-idx="${idx}">
+                                ${indexedGroups.map(({ g, origIdx }) => `
+                                    <tr style="cursor:pointer; ${origIdx === selIdx ? 'background:rgba(37,99,235,0.16);' : ''}" data-peer-idx="${origIdx}">
                                         <td>
-                                            <span style="font-weight:700; color:${idx === selIdx ? '#60a5fa' : 'var(--text-main)'};">
-                                                [${idx === selIdx ? '-' : '+'}] ${esc(g.name)}
+                                            <span style="font-weight:700; color:${origIdx === selIdx ? '#60a5fa' : 'var(--text-main)'};">
+                                                [${origIdx === selIdx ? '-' : '+'}] ${esc(g.name)}
                                             </span>
                                         </td>
                                         <td class="right">${g.count || 0}</td>
@@ -1006,7 +1105,7 @@
                                         <td class="right" style="color:#ef4444; font-weight:700;">${g.hot || 0}</td>
                                         <td class="right">${fmtPct(g.chg)}</td>
                                     </tr>
-                                `).join('')}
+                                `).join('') || '<tr><td colspan="5" class="center" style="padding:28px; color:var(--text-muted);">검색된 테마/섹터가 없습니다.</td></tr>'}
                             </tbody>
                         </table>
                     </div>
@@ -1166,7 +1265,7 @@
                                 <th style="width:55px;">순위</th>
                                 <th>티커 / ETF 종목명</th>
                                 <th>유형 분류 (Category)</th>
-                                <th class="right">${mkt === 'KR' ? '현재가 (NAV)' : '거래소'}</th>
+                                <th class="right">${mkt === 'KR' ? '현재가 (NAV)' : '현재가 / 거래소'}</th>
                                 <th class="right">1일 등락률</th>
                                 <th class="right">${mkt === 'KR' ? '3개월 수익률' : '배당수익률 (TTM)'}</th>
                                 <th class="right">순자산총액 (AUM)</th>
@@ -1186,7 +1285,9 @@
                                     <td class="right">
                                         ${mkt === 'KR'
                                             ? `<b>${fmtPrice(r.price, 'KR')}</b><div style="font-size:10.5px; color:var(--text-muted);">NAV ${Math.round(r.nav || 0).toLocaleString()}</div>`
-                                            : esc(r.exchange || 'NYSE/NASDAQ')}
+                                            : (r.price > 0
+                                                ? `<b>${fmtPrice(r.price, 'US')}</b><div style="font-size:10.5px; color:var(--text-muted);">${esc(r.exchange || 'NYSE/NASDAQ')}</div>`
+                                                : esc(r.exchange || 'NYSE/NASDAQ'))}
                                     </td>
                                     <td class="right">${fmtPct(r.chg)}</td>
                                     <td class="right">
@@ -2662,6 +2763,10 @@
         container.querySelectorAll('.qh-mkt-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 state.market = btn.getAttribute('data-mkt');
+                state.peerSearch = '';
+                if (state.market === 'US') {
+                    syncQuantHubLiveUsQuotes(false);
+                }
                 render();
             });
         });
@@ -2747,13 +2852,22 @@
             });
         }
 
-        // 6. Peer Group 선택
+        // 6. Peer Group 선택 & 테마/섹터 검색
         container.querySelectorAll('[data-peer-idx]').forEach(tr => {
             tr.addEventListener('click', () => {
                 state.peerSelectedGroupIdx = Number(tr.getAttribute('data-peer-idx'));
                 render();
             });
         });
+        const peerSearch = container.querySelector('#qh-peer-search');
+        if (peerSearch) {
+            peerSearch.addEventListener('input', (e) => {
+                state.peerSearch = e.target.value;
+                render();
+                const el = container.querySelector('#qh-peer-search');
+                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+            });
+        }
 
         // 7. ETF Finder 필터
         container.querySelectorAll('[data-etf-cat]').forEach(btn => {
@@ -2959,6 +3073,7 @@
             const scannerContainer = document.getElementById('chart-scanner-container');
             const quantHubContainer = document.getElementById('quant-hub-container');
             const communityContainer = document.getElementById('community-hub-container');
+            const proContainer = document.getElementById('pro-workspace-container');
 
             if (!quantHubContainer) return;
 
@@ -2966,6 +3081,7 @@
             if (traderWorkspace) traderWorkspace.style.display = 'none';
             if (scannerContainer) scannerContainer.style.display = 'none';
             if (communityContainer) communityContainer.style.display = 'none';
+            if (proContainer) proContainer.style.display = 'none';
             quantHubContainer.style.display = 'flex';
 
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
