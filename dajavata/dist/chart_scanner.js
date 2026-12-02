@@ -1400,8 +1400,6 @@
                 stock.price = live.current_price;
                 const chg = live.day1 !== null && live.day1 !== undefined ? parseFloat(live.day1) : stock.changeRate;
                 stock.changeRate = chg;
-                stock.dailyChangeRate = chg;
-                stock._hasLiveDay1 = true;
                 stock.change = Math.round(stock.price * (chg / 100));
                 if (live.marcap) {
                     stock.tradeAmount = `시총 ${(live.marcap / 1e12).toFixed(1)}조`;
@@ -1452,8 +1450,6 @@
                 price: price,
                 change: Math.round(price * (chgRate / 100)),
                 changeRate: chgRate,
-                dailyChangeRate: chgRate,
-                _hasLiveDay1: true,
                 volume: '실시간',
                 tradeAmount: `시총 ${marcapTrillion}`,
                 strategy: strategy,
@@ -1483,34 +1479,32 @@
 
         state.stocksList = combined;
 
-        // 4. 현재 선택된 종목이 있다면 최신 가격·공식 KRX 전일비(rawMap.day1 최우선) 반영하여 헤더 재렌더링
+        // 4. 현재 선택된 종목이 있다면 최신 가격 반영하여 헤더 재렌더링
         if (state.currentStock) {
-            const currentLive = rawMap.get(state.currentStock.code);
-            if (currentLive && currentLive.current_price) {
-                state.currentStock.price = currentLive.current_price;
-                if (currentLive.day1 !== null && currentLive.day1 !== undefined) {
-                    const chg = parseFloat(currentLive.day1);
-                    state.currentStock.changeRate = chg;
-                    state.currentStock.dailyChangeRate = chg;
-                    state.currentStock._hasLiveDay1 = true;
-                    state.currentStock.change = Math.round(state.currentStock.price * (chg / 100));
-                }
-            } else if (state.currentCandles && state.currentCandles.length > 0) {
+            // 이미 실시간 캔들이 로드되어 차트와 연동 중이라면 차트 캔들 종가 및 일일 변동폭을 최우선 기준으로 유지
+            if (state.currentCandles && state.currentCandles.length > 0) {
                 const lastC = state.currentCandles[state.currentCandles.length - 1];
                 if (lastC && lastC.close) {
                     state.currentStock.price = lastC.close;
                 }
-                if (state.activeTimeframe === '1D' && !state.currentStock._hasLiveDay1 && state.currentCandles.length >= 2) {
+                if (state.currentCandles.length >= 2) {
                     const prevC = state.currentCandles[state.currentCandles.length - 2];
                     if (prevC && prevC.close) {
                         const diff = lastC.close - prevC.close;
-                        const dChg = parseFloat(((diff / prevC.close) * 100).toFixed(2));
                         state.currentStock.change = diff;
-                        state.currentStock.changeRate = dChg;
-                        state.currentStock.dailyChangeRate = dChg;
+                        state.currentStock.changeRate = parseFloat(((diff / prevC.close) * 100).toFixed(2));
                     }
                 }
+            } else {
+                const currentLive = rawMap.get(state.currentStock.code);
+                if (currentLive && currentLive.current_price) {
+                    state.currentStock.price = currentLive.current_price;
+                    const chg = currentLive.day1 !== null && currentLive.day1 !== undefined ? parseFloat(currentLive.day1) : state.currentStock.changeRate;
+                    state.currentStock.changeRate = chg;
+                    state.currentStock.change = Math.round(state.currentStock.price * (chg / 100));
+                }
             }
+            const currentLive = rawMap.get(state.currentStock.code);
             if (currentLive && currentLive.marcap) {
                 state.currentStock.tradeAmount = `시총 ${(currentLive.marcap / 1e12).toFixed(1)}조`;
             }
@@ -1749,26 +1743,14 @@
 
             const midIdx = Math.floor((minIdx + candles.length) / 2);
             const lastCandle = candles[candles.length - 1];
-            let tfChangeRate = null;
-            if (stock.dailyChangeRate === undefined) {
-                stock.dailyChangeRate = Number(stock.changeRate || 0);
-            }
-            if (!stock.tfChangeRates) stock.tfChangeRates = {};
             if (lastCandle && lastCandle.close) {
                 stock.price = lastCandle.close;
                 if (candles.length >= 2) {
                     const prevCandle = candles[candles.length - 2];
                     if (prevCandle && prevCandle.close) {
                         const diff = lastCandle.close - prevCandle.close;
-                        tfChangeRate = parseFloat(((diff / prevCandle.close) * 100).toFixed(2));
-                        stock.tfChangeRates[tf] = tfChangeRate;
-                        // 좌측 리스트의 전일비(dailyChangeRate)는 all_stocks/실시간 기준을 일관 유지하고,
-                        // 값이 전혀 없는 해외 신규 티커 등에 한해 일봉(1D) 캔들로 초기 보강
-                        if (tf === '1D' && !stock._hasLiveDay1) {
-                            stock.change = diff;
-                            stock.changeRate = tfChangeRate;
-                            stock.dailyChangeRate = tfChangeRate;
-                        }
+                        stock.change = diff;
+                        stock.changeRate = parseFloat(((diff / prevCandle.close) * 100).toFixed(2));
                     }
                 }
             }
@@ -1798,40 +1780,20 @@
 
             const matchInList = state.stocksList.find(s => s.code === stock.code);
             if (matchInList) {
-                if (matchInList.dailyChangeRate === undefined) matchInList.dailyChangeRate = Number(matchInList.changeRate || 0);
-                if (!matchInList.tfChangeRates) matchInList.tfChangeRates = {};
-                if (tfChangeRate !== null) matchInList.tfChangeRates[tf] = tfChangeRate;
                 matchInList.price = stock.price;
-                if (tf === '1D' && tfChangeRate !== null && !matchInList._hasLiveDay1) {
-                    matchInList.change = stock.change;
-                    matchInList.changeRate = tfChangeRate;
-                    matchInList.dailyChangeRate = tfChangeRate;
-                }
+                matchInList.change = stock.change;
+                matchInList.changeRate = stock.changeRate;
                 matchInList.stopPrice = stock.stopPrice;
                 matchInList.targetPrice = stock.targetPrice;
             }
             const matchInUs = state.overseasUniverse.find(s => s.code === stock.code);
             if (matchInUs) {
-                if (matchInUs.dailyChangeRate === undefined) matchInUs.dailyChangeRate = Number(matchInUs.changeRate || 0);
-                if (!matchInUs.tfChangeRates) matchInUs.tfChangeRates = {};
-                if (tfChangeRate !== null) matchInUs.tfChangeRates[tf] = tfChangeRate;
                 matchInUs.price = stock.price;
-                if (tf === '1D' && tfChangeRate !== null && !matchInUs._hasLiveDay1) {
-                    matchInUs.change = stock.change;
-                    matchInUs.changeRate = tfChangeRate;
-                    matchInUs.dailyChangeRate = tfChangeRate;
-                }
+                matchInUs.change = stock.change;
+                matchInUs.changeRate = stock.changeRate;
                 matchInUs.stopPrice = stock.stopPrice;
                 matchInUs.targetPrice = stock.targetPrice;
             }
-            return {
-                candles,
-                supportLine,
-                touchPoints,
-                isIntraday,
-                isOverseas,
-                tfChangeRate
-            };
         }
 
         return {
@@ -1839,8 +1801,7 @@
             supportLine,
             touchPoints,
             isIntraday,
-            isOverseas,
-            tfChangeRate: null
+            isOverseas
         };
     }
 
@@ -5058,8 +5019,6 @@
                             price: price,
                             change: Math.round(price * (chg / 100)),
                             changeRate: chg,
-                            dailyChangeRate: chg,
-                            _hasLiveDay1: true,
                             volume: '실시간',
                             tradeAmount: s.marcap ? `시총 ${(s.marcap / 1e12).toFixed(1)}조` : '-',
                             strategy: 'support-bounce',
@@ -5148,8 +5107,7 @@
         }
 
         listContainer.innerHTML = displayList.map(stock => {
-            const listChg = stock.dailyChangeRate !== undefined ? Number(stock.dailyChangeRate) : Number(stock.changeRate || 0);
-            const isUp = listChg >= 0;
+            const isUp = stock.changeRate >= 0;
             const colorClass = isUp ? 'text-up' : 'text-down';
             const sign = isUp ? '+' : '';
             const isActive = stock.code === state.selectedStockCode ? 'active' : '';
@@ -5171,7 +5129,7 @@
                             <span class="cs-theme-badge">${stock.theme}</span>
                         </div>
                         <div class="cs-stock-item-chg ${colorClass}">
-                            ${sign}${listChg.toFixed(2)}%
+                            ${sign}${stock.changeRate.toFixed(2)}%
                         </div>
                     </div>
                     <div class="cs-stock-item-bottom">
@@ -5195,10 +5153,8 @@
     // -------------------------------------------------------------
     // 12. 단일 종목 선택 & 차트/지표/브리핑 갱신
     // -------------------------------------------------------------
-    let selectStockSeq = 0;
     async function selectStock(code, optionalName = '') {
         if (!code) return;
-        const mySeq = ++selectStockSeq;
         const cleanCode = String(code).trim().toUpperCase();
         state.selectedStockCode = cleanCode;
         const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
@@ -5213,8 +5169,6 @@
                 if (stock) {
                     stock.price = livePrice;
                     stock.changeRate = liveChg;
-                    stock.dailyChangeRate = liveChg;
-                    stock._hasLiveDay1 = true;
                     stock.change = Math.round(livePrice * (liveChg / 100));
                     if (u.marcap) {
                         stock.tradeAmount = `시총 ${(u.marcap / 1e12).toFixed(1)}조`;
@@ -5229,8 +5183,6 @@
                         price: livePrice,
                         change: Math.round(livePrice * (liveChg / 100)),
                         changeRate: liveChg,
-                        dailyChangeRate: liveChg,
-                        _hasLiveDay1: true,
                         volume: '실시간',
                         tradeAmount: u.marcap ? `시총 ${(u.marcap / 1e12).toFixed(1)}조` : '-',
                         strategy: 'support-bounce',
@@ -5275,9 +5227,8 @@
             }
         });
 
-        // 캔들 데이터셋 로드 (빠른 연속 클릭 시 이전 종목 응답 무시)
+        // 캔들 데이터셋 로드
         const dataset = await fetchLiveChartDataset(stock, state.activeTimeframe);
-        if (mySeq !== selectStockSeq) return;
         state.currentCandles = dataset.candles;
 
         // ICT 및 RSI 알고리즘 연산 (고확률 모드 state.strictMode 반영)
@@ -5326,16 +5277,15 @@
         if (listItemName && stock.name) {
             listItemName.textContent = stock.name;
         }
-        const listDailyChg = stock.dailyChangeRate !== undefined ? Number(stock.dailyChangeRate) : Number(stock.changeRate || 0);
         const listItemPrice = document.querySelector(`.cs-stock-item[data-code='${stock.code}'] .cs-stock-item-price`);
         if (listItemPrice) {
             listItemPrice.textContent = formatPrice(stock.price, dataset.isOverseas);
-            listItemPrice.className = `cs-stock-item-price ${listDailyChg >= 0 ? 'text-up' : 'text-down'}`;
+            listItemPrice.className = `cs-stock-item-price ${stock.changeRate >= 0 ? 'text-up' : 'text-down'}`;
         }
         const listItemChg = document.querySelector(`.cs-stock-item[data-code='${stock.code}'] .cs-stock-item-chg`);
         if (listItemChg) {
-            listItemChg.textContent = `${listDailyChg >= 0 ? '+' : ''}${listDailyChg.toFixed(2)}%`;
-            listItemChg.className = `cs-stock-item-chg ${listDailyChg >= 0 ? 'text-up' : 'text-down'}`;
+            listItemChg.textContent = `${stock.changeRate >= 0 ? '+' : ''}${stock.changeRate.toFixed(2)}%`;
+            listItemChg.className = `cs-stock-item-chg ${stock.changeRate >= 0 ? 'text-up' : 'text-down'}`;
         }
     }
 
@@ -5343,16 +5293,7 @@
         const headerEl = document.getElementById('cs-stock-header');
         if (!headerEl) return;
 
-        // 상단 차트 헤더: 일봉(1D)은 네이버/KRX 공식 전일비(dailyChangeRate)와 100% 일치시키고,
-        // 주봉/월봉/년봉/분봉은 해당 봉 기준 등락률(tfChangeRate) 표시
-        const headerChg = (state.activeTimeframe === '1D' && stock._hasLiveDay1 && stock.dailyChangeRate !== undefined)
-            ? Number(stock.dailyChangeRate)
-            : ((dataset && dataset.tfChangeRate !== null && dataset.tfChangeRate !== undefined)
-                ? Number(dataset.tfChangeRate)
-                : ((stock.tfChangeRates && stock.tfChangeRates[state.activeTimeframe] !== undefined)
-                    ? Number(stock.tfChangeRates[state.activeTimeframe])
-                    : (stock.dailyChangeRate !== undefined ? Number(stock.dailyChangeRate) : Number(stock.changeRate || 0))));
-        const isUp = headerChg >= 0;
+        const isUp = stock.changeRate >= 0;
         const colorClass = isUp ? 'text-up' : 'text-down';
         const sign = isUp ? '+' : '';
         const tfLabel = getTimeframeLabel(state.activeTimeframe);
@@ -5377,7 +5318,7 @@
                 <span class="cs-sh-name">${stock.name}</span>
                 <span class="cs-sh-code">${stock.code} · ${stock.market} [${tfLabel}]</span>
                 <span class="cs-sh-price ${colorClass}">${formatPrice(stock.price, isOverseas)}</span>
-                <span class="cs-sh-change ${colorClass}">(${sign}${headerChg.toFixed(2)}%)</span>
+                <span class="cs-sh-change ${colorClass}">(${sign}${stock.changeRate.toFixed(2)}%)</span>
                 
                 <div class="cs-sh-meta">
                     <span class="cs-sh-meta-item">거래대금 <strong>${stock.tradeAmount || '실시간'}</strong></span>
