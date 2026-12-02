@@ -254,7 +254,10 @@
                     r.px = st.current_price;
                     if (st.day1 != null) r.chg = Number(st.day1);
                     if (st.marcap > 0) r.mc = st.marcap;
-                    if (st.low52 != null && st.low52 < 0) r.fh = Number(st.low52);
+                    if (st.high52 != null && Number(st.high52) >= 0) {
+                        const h52 = Number(st.high52);
+                        r.fh = Number((-100 * h52 / (100 + h52)).toFixed(2));
+                    }
                 }
             });
         }
@@ -270,6 +273,7 @@
                     if (st.marcap > 0) r.marketCap = st.marcap;
                 }
             });
+            krMv.sort((a, b) => (Number(b.marketCap) || 0) - (Number(a.marketCap) || 0));
         }
 
         // 4) KR Guru Holdings
@@ -281,10 +285,143 @@
                     if (st && st.current_price > 0) {
                         h.price = st.current_price;
                         if (st.day1 != null) h.chg = Number(st.day1);
+                        if (st.marcap > 0) h.value = st.marcap;
                     }
                 });
             });
         }
+
+        // 5) KR Peer Groups (동종업계 비교 시세·등락률·시총 최신화)
+        const krPeers = cacheObj.peer && cacheObj.peer.kr;
+        if (Array.isArray(krPeers)) {
+            krPeers.forEach(grp => {
+                if (Array.isArray(grp.peers)) {
+                    grp.peers.forEach(pr => {
+                        const st = smap.get(String(pr.code || ''));
+                        if (st && st.current_price > 0) {
+                            pr.price = st.current_price;
+                            if (st.day1 != null) pr.chg = Number(st.day1);
+                            if (st.marcap > 0) pr.marcap = st.marcap;
+                        }
+                    });
+                    grp.peers.sort((a, b) => (Number(b.marcap) || 0) - (Number(a.marcap) || 0));
+                }
+            });
+        }
+    }
+
+    // 백엔드 실시간 시세 API(/api/market/heatmap-live + /api/stocks/realtime)로 국내 퀀트 허브 전 종목 즉시 동기화
+    let liveQuantSyncDone = false;
+    async function syncQuantHubLiveKrQuotes(force = false) {
+        if (!state.cache || (liveQuantSyncDone && !force)) return;
+        liveQuantSyncDone = true;
+
+        const applyPriceMap = (pmap) => {
+            if (!pmap || Object.keys(pmap).length === 0 || !state.cache) return false;
+            let touched = false;
+            const c = state.cache;
+
+            const patchObj = (obj, codeKey, pxKey, chgKey, mcKey) => {
+                const cd = String(obj && obj[codeKey] || '');
+                const info = pmap[cd];
+                if (!info || !(info.price > 0)) return;
+                obj[pxKey] = info.price;
+                if (info.chg != null) obj[chgKey] = Number(info.chg);
+                if (mcKey && info.marcap > 0) obj[mcKey] = info.marcap;
+                touched = true;
+            };
+
+            if (c.rising && c.rising.kr) {
+                (c.rising.kr.top || []).forEach(r => patchObj(r, 's', 'price', 'day1', 'marcap'));
+                Object.values(c.rising.kr.lists || {}).forEach(arr => {
+                    if (Array.isArray(arr)) arr.forEach(r => patchObj(r, 's', 'price', 'day1', 'marcap'));
+                });
+            }
+            if (c.promising && Array.isArray(c.promising.kr)) {
+                c.promising.kr.forEach(r => patchObj(r, 's', 'px', 'chg', 'mc'));
+            }
+            if (c.market_view && Array.isArray(c.market_view.kr)) {
+                c.market_view.kr.forEach(r => patchObj(r, 'ticker', 'price', 'chg', 'marketCap'));
+                c.market_view.kr.sort((a, b) => (Number(b.marketCap) || 0) - (Number(a.marketCap) || 0));
+            }
+            if (c.peer && Array.isArray(c.peer.kr)) {
+                c.peer.kr.forEach(grp => {
+                    (grp.peers || []).forEach(pr => patchObj(pr, 'code', 'price', 'chg', 'marcap'));
+                    if (Array.isArray(grp.peers)) {
+                        grp.peers.sort((a, b) => (Number(b.marcap) || 0) - (Number(a.marcap) || 0));
+                    }
+                });
+            }
+            if (c.guru && Array.isArray(c.guru.kr)) {
+                c.guru.kr.forEach(g => {
+                    (g.holdings || []).forEach(h => patchObj(h, 'symbol', 'price', 'chg', 'value'));
+                });
+            }
+            if (c.etf_finder && Array.isArray(c.etf_finder.kr)) {
+                c.etf_finder.kr.forEach(e => patchObj(e, 'ticker', 'price', 'chg', null));
+            }
+            // 전역 window.allStocks도 함께 최신화하여 타 메뉴와 100% 일치
+            if (Array.isArray(window.allStocks)) {
+                window.allStocks.forEach(s => patchObj(s, 'code', 'current_price', 'day1', 'marcap'));
+            }
+            return touched;
+        };
+
+        try {
+            const pmap = {};
+            // 1차: 시총 상위 600종목 일괄 실시간 조회 (1회 호출로 대형주·Peer·MarketView·Guru 거의 100% 커버)
+            const r1 = await fetch(`${API_BASE}/api/market/heatmap-live`, { cache: 'no-cache' });
+            if (r1.ok) {
+                const d1 = await r1.json();
+                const stObj = (d1 && d1.stocks) || {};
+                Object.keys(stObj).forEach(code => {
+                    const it = stObj[code];
+                    if (it && it.price > 0) {
+                        pmap[code] = {
+                            price: Number(it.price),
+                            chg: it.chg != null ? Number(it.chg) : null,
+                            marcap: Number(it.marcap_eok || 0) * 1e8
+                        };
+                    }
+                });
+            }
+
+            // 2차: 현재 캐시의 Rising Top / 선택된 Peer / 선택된 Guru 중 1차에 없는 중소형주만 추가 실시간 조회
+            const missingCodes = new Set();
+            const collect = (code) => {
+                const s = String(code || '');
+                if (/^\d{6}$/.test(s) && !pmap[s]) missingCodes.add(s);
+            };
+            ((state.cache.rising && state.cache.rising.kr && state.cache.rising.kr.top) || []).forEach(r => collect(r.s));
+            ((state.cache.peer && state.cache.peer.kr) || []).slice(0, 10).forEach(g => (g.peers || []).forEach(p => collect(p.code)));
+            ((state.cache.guru && state.cache.guru.kr) || []).forEach(g => (g.holdings || []).forEach(h => collect(h.symbol)));
+
+            const missArr = Array.from(missingCodes).slice(0, 120);
+            if (missArr.length > 0) {
+                const r2 = await fetch(`${API_BASE}/api/stocks/realtime?codes=${missArr.join(',')}`, { cache: 'no-cache' });
+                if (r2.ok) {
+                    const d2 = await r2.json();
+                    const rt = (d2 && d2.realtime) || {};
+                    Object.keys(rt).forEach(code => {
+                        const it = rt[code];
+                        if (it && it.current_price > 0) {
+                            pmap[code] = {
+                                price: Number(it.current_price),
+                                chg: it.day1 != null ? Number(it.day1) : null,
+                                marcap: 0
+                            };
+                        }
+                    });
+                }
+            }
+
+            if (applyPriceMap(pmap)) {
+                const box = document.getElementById('quant-hub-container');
+                if (box && box.style.display !== 'none' && state.market === 'KR') {
+                    render();
+                }
+            }
+        } catch (e) {}
     }
 
     // 데이터 로드 (로컬/GitHub Raw/백엔드 중 updated_at이 가장 최신인 캐시를 자동 선택 + 실시간 주가 패치)
@@ -342,6 +479,7 @@
                 }
                 syncKrQuantWithLatestStocks(state.cache);
                 state.loading = false;
+                syncQuantHubLiveKrQuotes(false);
                 return state.cache;
             }
         } catch (e) {}
@@ -353,6 +491,7 @@
                 state.cache = parsed;
                 syncKrQuantWithLatestStocks(state.cache);
                 state.loading = false;
+                syncQuantHubLiveKrQuotes(false);
                 return state.cache;
             }
         }

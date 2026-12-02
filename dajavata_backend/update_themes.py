@@ -405,11 +405,13 @@ async def main():
         print("⚠️ 테마 또는 종목 상세 데이터가 비어있어(0건) 파일 덮어쓰기를 건너뜁니다 (기존 데이터 100% 보존).")
     else:
         print("Saving to JSON files...")
-        target_dirs = []
-        for cand in ['data', '../data', 'dajavata_backend/data', 'dajavata/dist/data', '../dajavata/dist/data']:
-            if os.path.exists(cand) or cand in ['data', 'dajavata_backend/data']:
-                if cand not in target_dirs:
-                    target_dirs.append(cand)
+        _script_dir = os.path.dirname(os.path.abspath(__file__))
+        _base_dir = os.path.dirname(_script_dir) if os.path.basename(_script_dir) == 'dajavata_backend' else _script_dir
+        target_dirs = [
+            os.path.join(_base_dir, 'data'),
+            os.path.join(_base_dir, 'dajavata_backend', 'data'),
+            os.path.join(_base_dir, 'dajavata', 'dist', 'data'),
+        ]
         
         for t_dir in target_dirs:
             os.makedirs(t_dir, exist_ok=True)

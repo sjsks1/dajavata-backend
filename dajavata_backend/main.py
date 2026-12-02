@@ -1325,6 +1325,116 @@ def get_themes():
     now_kst = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
     return {"themes": sanitize(themes), "updated_at": now_kst.strftime("%Y-%m-%d %H:%M:%S")}
 
+_live_krx_market_cache = {"ts": 0.0, "map": {}}
+_live_krx_market_lock = threading.Lock()
+
+def get_live_krx_market_map(max_age_sec: int = 120):
+    """
+    네이버 증권 KOSPI/KOSDAQ 전 종목 실시간 시세(현재가·등락률·시가총액) 병렬 스냅샷 (2분 메모리 캐시)
+    -> /api/stocks/fundamentals, /api/themes/detail, /api/quant/hub 전 카테고리에 실시간 가격 자동 오버레이
+    """
+    now_ts = time.time()
+    if _live_krx_market_cache["map"] and (now_ts - _live_krx_market_cache["ts"] < max_age_sec):
+        return _live_krx_market_cache["map"]
+
+    with _live_krx_market_lock:
+        now_ts = time.time()
+        if _live_krx_market_cache["map"] and (now_ts - _live_krx_market_cache["ts"] < max_age_sec):
+            return _live_krx_market_cache["map"]
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Referer": "https://m.stock.naver.com/"
+        }
+
+        def _pnum(v, default=0.0):
+            if v is None:
+                return default
+            try:
+                return float(str(v).replace(",", "").replace("%", "").strip())
+            except Exception:
+                return default
+
+        def _parse_stocks_page(items):
+            out = {}
+            for it in (items or []):
+                c = it.get("itemCode")
+                if not c:
+                    continue
+                px = _pnum(it.get("closePriceRaw") or it.get("closePrice"))
+                pct = _pnum(it.get("fluctuationsRatioRaw") or it.get("fluctuationsRatio"))
+                cdir = str((it.get("compareToPreviousPrice") or {}).get("code") or "")
+                if cdir in ("4", "5") and pct > 0:
+                    pct = -pct
+                mc_eok = _pnum(it.get("marketValue"))
+                if px > 0:
+                    out[str(c)] = {
+                        "price": px,
+                        "day1": round(pct, 2),
+                        "marcap": mc_eok * 1e8 if mc_eok > 0 else 0.0
+                    }
+            return out
+
+        def _fetch_page(pair):
+            mkt, page = pair
+            try:
+                r = requests.get(
+                    f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
+                    headers=headers,
+                    timeout=4
+                )
+                if r.status_code == 200:
+                    return r.json()
+            except Exception:
+                pass
+            return {}
+
+        merged = {}
+        try:
+            # 1페이지 먼저 병렬 조회해 전체 페이지 수(totalCount) 파악
+            with ThreadPoolExecutor(max_workers=2) as ex1:
+                first_kospi, first_kosdaq = list(ex1.map(_fetch_page, [("KOSPI", 1), ("KOSDAQ", 1)]))
+
+            more_tasks = []
+            for mkt, first_json in [("KOSPI", first_kospi), ("KOSDAQ", first_kosdaq)]:
+                merged.update(_parse_stocks_page(first_json.get("stocks")))
+                total_cnt = int(first_json.get("totalCount") or 0)
+                total_pages = min(20, (total_cnt + 99) // 100) if total_cnt > 0 else 10
+                for p in range(2, total_pages + 1):
+                    more_tasks.append((mkt, p))
+
+            if more_tasks:
+                with ThreadPoolExecutor(max_workers=10) as ex2:
+                    for pj in ex2.map(_fetch_page, more_tasks):
+                        merged.update(_parse_stocks_page(pj.get("stocks")))
+        except Exception as e:
+            print(f"[Live KRX Snapshot] Warning: {e}")
+
+        if len(merged) > 200:
+            _live_krx_market_cache["map"] = merged
+            _live_krx_market_cache["ts"] = time.time()
+            return merged
+        return _live_krx_market_cache["map"]
+
+
+def _overlay_live_krx_on_stock_list(stock_items, live_map, update_str=None):
+    if not live_map or not stock_items:
+        return stock_items
+    for s in stock_items:
+        if not isinstance(s, dict):
+            continue
+        c = str(s.get("code") or "")
+        live = live_map.get(c)
+        if live:
+            s["current_price"] = live["price"]
+            s["day1"] = live["day1"]
+            if live.get("marcap", 0) > 0:
+                s["marcap"] = live["marcap"]
+        if update_str:
+            s["update"] = update_str
+    return stock_items
+
+
 def resolve_theme_details(theme_name: str):
     import urllib.parse
     cleaned_names = [
@@ -1348,17 +1458,22 @@ def resolve_theme_details(theme_name: str):
                 if not data or len(data) == 0:
                     continue
                 
+                live_map = get_live_krx_market_map()
+                upd_s = now_kst().strftime("%m.%d %H:%M") if live_map else None
+
                 # 1. Exact match
                 for name in cleaned_names:
                     if name in data:
-                        return {"theme": name, "stocks": sanitize(data[name])}
+                        rows = _overlay_live_krx_on_stock_list([dict(x) for x in data[name]], live_map, upd_s)
+                        return {"theme": name, "stocks": sanitize(rows)}
                 
                 # 2. Case-insensitive / whitespace-stripped match
                 for name in cleaned_names:
                     norm_target = name.replace(' ', '').lower()
                     for k in data.keys():
                         if k.replace(' ', '').lower() == norm_target:
-                            return {"theme": k, "stocks": sanitize(data[k])}
+                            rows = _overlay_live_krx_on_stock_list([dict(x) for x in data[k]], live_map, upd_s)
+                            return {"theme": k, "stocks": sanitize(rows)}
             except Exception as e:
                 print(f"[Theme Detail] Error reading {file_path}:", e)
                 
@@ -1383,7 +1498,7 @@ _live_fundamentals_time = 0
 def get_stocks_fundamentals():
     global _live_fundamentals_cache, _live_fundamentals_time
     now = time.time()
-    if _live_fundamentals_cache and (now - _live_fundamentals_time < 30):
+    if _live_fundamentals_cache and (now - _live_fundamentals_time < 60):
         return _live_fundamentals_cache
 
     candidate_paths = [
@@ -1407,8 +1522,17 @@ def get_stocks_fundamentals():
 
             with open(file_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            for s in data:
-                s["update"] = update_str
+
+            # 국내 전 종목 실시간 시세·등락률·시가총액 자동 오버레이
+            live_map = get_live_krx_market_map()
+            if live_map:
+                now_k = now_kst()
+                update_str = now_k.strftime("%m.%d %H:%M")
+                updated_iso = now_k.strftime("%Y-%m-%d %H:%M:%S")
+                _overlay_live_krx_on_stock_list(data, live_map, update_str)
+            else:
+                for s in data:
+                    s["update"] = update_str
             
             result = {"stocks": sanitize(data), "updated_at": updated_iso}
             _live_fundamentals_cache = result
@@ -1452,9 +1576,9 @@ def get_stocks_fundamentals():
             except Exception as e:
                 print(f"[Fundamentals Fallback] Error reading {d_path}:", e)
 
-    now_kst = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
-    fallback_stocks = [{"code": s.get("code"), "name": s.get("name"), "current_price": 0, "day1": 0, "day3": 0, "marcap": 0, "update": now_kst.strftime("%m.%d %H:%M")} for s in stock_list]
-    return {"stocks": sanitize(fallback_stocks), "updated_at": now_kst.strftime("%Y-%m-%d %H:%M:%S")}
+    now_kst_fb = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+    fallback_stocks = [{"code": s.get("code"), "name": s.get("name"), "current_price": 0, "day1": 0, "day3": 0, "marcap": 0, "update": now_kst_fb.strftime("%m.%d %H:%M")} for s in stock_list]
+    return {"stocks": sanitize(fallback_stocks), "updated_at": now_kst_fb.strftime("%Y-%m-%d %H:%M:%S")}
 
 @app.get("/api/stocks/realtime")
 def get_stocks_realtime(codes: str):
@@ -2123,9 +2247,15 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+_quant_hub_live_cache = {"ts": 0.0, "data": None}
+
 @app.get("/api/quant/hub")
 def get_quant_hub():
-    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 반환"""
+    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 + 국내 전 종목 실시간 시세 자동 오버레이 반환"""
+    now_ts = time.time()
+    if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
+        return _quant_hub_live_cache["data"]
+
     candidates = [
         "data/quant_hub_cache.json",
         "dajavata_backend/data/quant_hub_cache.json",
@@ -2133,14 +2263,95 @@ def get_quant_hub():
         os.path.join(os.path.dirname(__file__), "data", "quant_hub_cache.json"),
         os.path.join(os.path.dirname(__file__), "..", "data", "quant_hub_cache.json"),
     ]
+    payload = None
     for p in candidates:
         if os.path.exists(p) and os.path.getsize(p) > 500:
             try:
                 with open(p, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    payload = json.load(f)
+                break
             except Exception as e:
                 print(f"[QuantHub API] Error reading {p}: {e}")
-    return {"error": "Quant Hub cache not found"}
+
+    if not payload:
+        return {"error": "Quant Hub cache not found"}
+
+    # 국내 전 종목 실시간 현재가·등락률·시가총액 & 네이버 실시간 테마 등락률 자동 오버레이
+    live_map = get_live_krx_market_map()
+    live_themes = fetch_live_naver_theme_rankings()
+    if live_map:
+        try:
+            # 1) Rising KR
+            kr_rising = (payload.get("rising") or {}).get("kr") or {}
+            for item in (kr_rising.get("top") or []):
+                lv = live_map.get(str(item.get("s") or ""))
+                if lv:
+                    item["price"] = lv["price"]
+                    item["day1"] = lv["day1"]
+                    if lv["marcap"] > 0:
+                        item["marcap"] = lv["marcap"]
+            for lst in (kr_rising.get("lists") or {}).values():
+                for item in (lst or []):
+                    lv = live_map.get(str(item.get("s") or ""))
+                    if lv:
+                        item["price"] = lv["price"]
+                        item["day1"] = lv["day1"]
+                        if lv["marcap"] > 0:
+                            item["marcap"] = lv["marcap"]
+
+            # 2) Promising KR
+            for item in ((payload.get("promising") or {}).get("kr") or []):
+                lv = live_map.get(str(item.get("s") or ""))
+                if lv:
+                    item["px"] = lv["price"]
+                    item["chg"] = lv["day1"]
+                    if lv["marcap"] > 0:
+                        item["mc"] = lv["marcap"]
+
+            # 3) Market View KR
+            mv_kr = (payload.get("market_view") or {}).get("kr") or []
+            for item in mv_kr:
+                lv = live_map.get(str(item.get("ticker") or ""))
+                if lv:
+                    item["price"] = lv["price"]
+                    item["chg"] = lv["day1"]
+                    if lv["marcap"] > 0:
+                        item["marketCap"] = lv["marcap"]
+            mv_kr.sort(key=lambda x: float(x.get("marketCap") or 0), reverse=True)
+
+            # 4) Peer Groups KR
+            for grp in ((payload.get("peer") or {}).get("kr") or []):
+                t_nm = grp.get("name", "")
+                if live_themes and t_nm in live_themes:
+                    grp["chg"] = round(float(live_themes[t_nm].get("day1Pos") or 0), 2)
+                peers = grp.get("peers") or []
+                for pr in peers:
+                    lv = live_map.get(str(pr.get("code") or ""))
+                    if lv:
+                        pr["price"] = lv["price"]
+                        pr["chg"] = lv["day1"]
+                        if lv["marcap"] > 0:
+                            pr["marcap"] = lv["marcap"]
+                peers.sort(key=lambda x: float(x.get("marcap") or 0), reverse=True)
+
+            # 5) Guru KR
+            for g in ((payload.get("guru") or {}).get("kr") or []):
+                for h in (g.get("holdings") or []):
+                    lv = live_map.get(str(h.get("symbol") or ""))
+                    if lv:
+                        h["price"] = lv["price"]
+                        h["chg"] = lv["day1"]
+                        if lv["marcap"] > 0:
+                            h["value"] = lv["marcap"]
+
+            payload["updated_at"] = now_kst().strftime("%Y-%m-%d %H:%M:%S")
+            payload["live_synced"] = True
+        except Exception as oe:
+            print(f"[QuantHub Live Overlay Warning]: {oe}")
+
+    _quant_hub_live_cache["ts"] = now_ts
+    _quant_hub_live_cache["data"] = payload
+    return payload
 
 
 @app.get("/api/quant/guru-holdings")

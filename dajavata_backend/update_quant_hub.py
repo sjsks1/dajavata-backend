@@ -619,11 +619,139 @@ def fetch_us_calendar_for_month(year: int, month: int):
     }
 
 
+def overlay_live_naver_krx_prices(all_stocks, theme_cache, theme_details):
+    """
+    all_stocks.json / theme_cache.json이 며칠 전 캐시더라도,
+    quant_hub_cache.json 생성 직전에 네이버 KOSPI/KOSDAQ 전 종목 실시간 시세·등락률·시총과
+    네이버 실시간 테마 등락률을 병렬 조회해 최신 가격을 100% 선반영
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _pnum(v, default=0.0):
+        if v is None:
+            return default
+        try:
+            return float(str(v).replace(",", "").replace("%", "").strip())
+        except Exception:
+            return default
+
+    def _fetch_page(pair):
+        mkt, page = pair
+        try:
+            r = requests.get(
+                f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
+                headers={**HEADERS, "Referer": "https://m.stock.naver.com/"},
+                timeout=5,
+            )
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            pass
+        return {}
+
+    def _parse_page(items):
+        out = {}
+        for it in (items or []):
+            c = it.get("itemCode")
+            if not c:
+                continue
+            px = _pnum(it.get("closePriceRaw") or it.get("closePrice"))
+            pct = _pnum(it.get("fluctuationsRatioRaw") or it.get("fluctuationsRatio"))
+            cdir = str((it.get("compareToPreviousPrice") or {}).get("code") or "")
+            if cdir in ("4", "5") and pct > 0:
+                pct = -pct
+            mc_eok = _pnum(it.get("marketValue"))
+            if px > 0:
+                out[str(c)] = {
+                    "price": px,
+                    "day1": round(pct, 2),
+                    "marcap": mc_eok * 1e8 if mc_eok > 0 else 0.0,
+                }
+        return out
+
+    live_map = {}
+    try:
+        with ThreadPoolExecutor(max_workers=2) as ex1:
+            f_kospi, f_kosdaq = list(ex1.map(_fetch_page, [("KOSPI", 1), ("KOSDAQ", 1)]))
+        more_tasks = []
+        for mkt, fj in [("KOSPI", f_kospi), ("KOSDAQ", f_kosdaq)]:
+            live_map.update(_parse_page(fj.get("stocks")))
+            tc = int(fj.get("totalCount") or 0)
+            pages = min(22, (tc + 99) // 100) if tc > 0 else 10
+            for p in range(2, pages + 1):
+                more_tasks.append((mkt, p))
+        if more_tasks:
+            with ThreadPoolExecutor(max_workers=10) as ex2:
+                for pj in ex2.map(_fetch_page, more_tasks):
+                    live_map.update(_parse_page(pj.get("stocks")))
+    except Exception as e:
+        print(f"  [WARN] Live KRX marketValue overlay failed: {e}")
+
+    # 네이버 실시간 테마 등락률 조회
+    live_themes = {}
+    try:
+        cursor = None
+        for _ in range(4):
+            u = "https://stock.naver.com/api/stockSecurity/rankings/v2/domestic/themes?sortType=changeRate&size=100&period=daily"
+            if cursor:
+                u += f"&cursor={cursor}"
+            rt = requests.get(u, headers=HEADERS, timeout=5)
+            if rt.status_code != 200:
+                break
+            td = rt.json()
+            for it in (td.get("items") or []):
+                nm = it.get("name")
+                if nm:
+                    live_themes[nm] = _pnum(it.get("changeRate"))
+            cursor = td.get("cursor")
+            if not cursor:
+                break
+    except Exception as e:
+        print(f"  [WARN] Live Naver themes overlay failed: {e}")
+
+    patched_stocks = 0
+    if live_map:
+        for s in (all_stocks or []):
+            c = str(s.get("code") or "")
+            lv = live_map.get(c)
+            if lv:
+                s["current_price"] = lv["price"]
+                s["day1"] = lv["day1"]
+                if lv["marcap"] > 0:
+                    s["marcap"] = lv["marcap"]
+                patched_stocks += 1
+        if isinstance(theme_details, dict):
+            for st_list in theme_details.values():
+                if not isinstance(st_list, list):
+                    continue
+                for s in st_list:
+                    lv = live_map.get(str(s.get("code") or ""))
+                    if lv:
+                        s["current_price"] = lv["price"]
+                        s["day1"] = lv["day1"]
+                        if lv["marcap"] > 0:
+                            s["marcap"] = lv["marcap"]
+
+    patched_themes = 0
+    if live_themes and isinstance(theme_cache, list):
+        for t in theme_cache:
+            nm = t.get("name")
+            if nm in live_themes:
+                t["day1Pos"] = live_themes[nm]
+                patched_themes += 1
+        theme_cache.sort(key=lambda x: float(x.get("day1Pos") or -999), reverse=True)
+
+    print(f"[0/5] Live Naver Pre-Sync applied: {patched_stocks} KR stocks, {patched_themes} KR themes updated.")
+
+
 def main():
     print("=== Updating Dajavata Quant Hub Cache (KRX + US) ===")
     all_stocks = load_local_json("data/all_stocks.json", default=[])
     theme_cache = load_local_json("data/theme_cache.json", default=[])
     theme_details = load_local_json("data/theme_details.json", default={})
+
+    # 0. Pre-sync latest KRX stock prices, market caps, and theme change rates from Naver
+    overlay_live_naver_krx_prices(all_stocks, theme_cache, theme_details)
 
     # 1. Domestic (KR) Computation
     print("[1/5] Building KR Rising, Promising, Market View, Peer Groups, ETFs, and Gurus...")
