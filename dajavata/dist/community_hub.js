@@ -2585,16 +2585,10 @@
             });
         }
 
-        if (homeState.liveSyncStarted && !forceFetch) {
-            if (homeState.heatmapTab === 'US' && !homeState.usLiveSyncStarted) {
-                syncUsHeatmapLivePrices(false);
-            }
-            return;
-        }
+        if (homeState.liveSyncStarted && !forceFetch) return;
         homeState.liveSyncStarted = true;
 
         // 3. 백엔드 일괄 실시간 히트맵 & 28대 글로벌 지수 API (/api/market/heatmap-live) 호출
-        //    (Render 무료 0.1 CPU 부하를 막기 위해 1회 통합 호출 후 누락된 소수 종목만 최소 보강)
         fetch(`${API_BASE}/api/market/heatmap-live`)
             .then(r => r.ok ? r.json() : null)
             .then(data => {
@@ -2623,40 +2617,48 @@
                 if (updated && box && box.style.display !== 'none') {
                     renderMainHomeDashboard();
                 }
-
-                // 4. 누락된 소수 KR 종목(시총 600위 밖)만 최대 25개 단위로 경량 보강 (기존 9개 동시 폭격 제거)
-                const missingKr = [];
-                KR_SECTOR_TREE.forEach(sec => sec.stocks.forEach(s => {
-                    if (!s._liveLocked && s.code) missingKr.push(s.code);
-                }));
-                if (missingKr.length > 0 && missingKr.length <= 60) {
-                    fetch(`${API_BASE}/api/stocks/realtime?codes=${missingKr.slice(0, 40).join(',')}`)
-                        .then(r => r.ok ? r.json() : null)
-                        .then(res => {
-                            const rt = res && res.realtime;
-                            if (!rt || Object.keys(rt).length === 0) return;
-                            let patchUpdated = false;
-                            KR_SECTOR_TREE.forEach(sec => {
-                                sec.stocks.forEach(st => {
-                                    const info = rt[st.code];
-                                    if (info && info.current_price > 0) {
-                                        st.price = info.current_price;
-                                        if (info.day1 !== null && info.day1 !== undefined) st.chg = Number(info.day1);
-                                        st._liveLocked = true;
-                                        patchUpdated = true;
-                                    }
-                                });
-                            });
-                            const b2 = document.getElementById('main-home-dashboard');
-                            if (patchUpdated && b2 && b2.style.display !== 'none' && homeState.heatmapTab === 'KR') {
-                                renderMainHomeDashboard();
-                            }
-                        }).catch(() => {});
-                }
             })
             .catch(() => {});
 
-        // 5. quant_hub_cache.json 비동기 로드 (정적 JSON — 서버 CPU 부하 0으로 711개 US 종목 시세 즉시 반영)
+        // 4. 폴백: 25종목씩 분할하여 /api/stocks/realtime 병렬 호출
+        const allKrCodes = [];
+        KR_SECTOR_TREE.forEach(sec => sec.stocks.forEach(s => allKrCodes.push(s.code)));
+        const chunks = [];
+        for (let i = 0; i < allKrCodes.length; i += 25) {
+            chunks.push(allKrCodes.slice(i, i + 25));
+        }
+        Promise.all(chunks.map(ch =>
+            fetch(`${API_BASE}/api/stocks/realtime?codes=${ch.join(',')}`)
+                .then(r => r.ok ? r.json() : null)
+                .catch(() => null)
+        )).then(results => {
+            let updated = false;
+            const mergedRealtime = {};
+            results.forEach(res => {
+                if (res && res.realtime) Object.assign(mergedRealtime, res.realtime);
+            });
+            if (Object.keys(mergedRealtime).length > 0) {
+                KR_SECTOR_TREE.forEach(sec => {
+                    sec.stocks.forEach(st => {
+                        const info = mergedRealtime[st.code];
+                        if (info) {
+                            if (info.current_price > 0) st.price = info.current_price;
+                            if (info.day1 !== null && info.day1 !== undefined) {
+                                st.chg = Number(info.day1);
+                                st._liveLocked = true;
+                                updated = true;
+                            }
+                        }
+                    });
+                });
+                const box = document.getElementById('main-home-dashboard');
+                if (updated && box && box.style.display !== 'none' && homeState.heatmapTab === 'KR') {
+                    renderMainHomeDashboard();
+                }
+            }
+        });
+
+        // 5. quant_hub_cache.json 비동기 로드 (전체 711개 US 종목 시세 반영)
         if (!homeState.quantCache) {
             const cb = Math.floor(Date.now() / 180000);
             fetch(`data/quant_hub_cache.json?t=${cb}`)
@@ -2674,59 +2676,58 @@
                 .catch(() => {});
         }
 
-        // 5-B. 미국 히트맵 실시간 동기화는 사용자가 '🇺🇸 미장 섹터별' 탭을 열었을 때만 지연 실행
-        if (homeState.heatmapTab === 'US') {
-            syncUsHeatmapLivePrices(forceFetch);
+        // 5-B. 미국 198종목 히트맵 실시간 달러 시세 동기화 (/api/stocks/realtime-us, 50개 단위 분할)
+        if (!homeState.usLiveSyncStarted || forceFetch) {
+            homeState.usLiveSyncStarted = true;
+            const allUsCodes = [];
+            US_SECTOR_TREE.forEach(sec => sec.stocks.forEach(s => {
+                if (s && s.code) allUsCodes.push(s.code);
+            }));
+            const usChunks = [];
+            for (let i = 0; i < allUsCodes.length; i += 50) {
+                usChunks.push(allUsCodes.slice(i, i + 50));
+            }
+            Promise.all(usChunks.map(ch =>
+                fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`)
+                    .then(r => r.ok ? r.json() : null)
+                    .catch(() => null)
+            )).then(results => {
+                const mergedUs = {};
+                results.forEach(res => {
+                    if (res && res.realtime) Object.assign(mergedUs, res.realtime);
+                });
+                if (Object.keys(mergedUs).length > 0) {
+                    let usUpdated = false;
+                    US_SECTOR_TREE.forEach(sec => {
+                        sec.stocks.forEach(st => {
+                            const info = mergedUs[st.code];
+                            if (info && info.price > 0) {
+                                st.price = Number(info.price);
+                                if (info.day1 !== null && info.day1 !== undefined) {
+                                    st.chg = Number(info.day1);
+                                }
+                                st._liveLocked = true;
+                                usUpdated = true;
+                            }
+                        });
+                    });
+                    const box = document.getElementById('main-home-dashboard');
+                    if (usUpdated && box && box.style.display !== 'none' && homeState.heatmapTab === 'US') {
+                        renderMainHomeDashboard();
+                    }
+                }
+            }).catch(() => {});
         }
 
-        // 6. 3분 주기로 현재 보고 있는 탭만 경량 자동 갱신 (Render 무료 서버 차트 응답 속도 보호)
+        // 6. 60초 주기로 장중 실시간 지수·히트맵 자동 갱신 타이머 가동
         if (!homeState.autoRefreshTimer) {
             homeState.autoRefreshTimer = setInterval(() => {
                 const box = document.getElementById('main-home-dashboard');
                 if (box && box.style.display !== 'none') {
                     syncMainHomeLivePrices(true);
                 }
-            }, 180000);
+            }, 60000);
         }
-    }
-
-    async function syncUsHeatmapLivePrices(forceFetch = false) {
-        if (homeState.usLiveSyncStarted && !forceFetch) return;
-        homeState.usLiveSyncStarted = true;
-        try {
-            const allUsCodes = [];
-            US_SECTOR_TREE.forEach(sec => sec.stocks.forEach(s => {
-                if (s && s.code) allUsCodes.push(s.code);
-            }));
-            // 서버 과부하 방지를 위해 60종목씩 순차 호출 (한 번에 4개 병렬 폭격 금지)
-            for (let i = 0; i < allUsCodes.length; i += 60) {
-                const boxCheck = document.getElementById('main-home-dashboard');
-                if (!boxCheck || boxCheck.style.display === 'none' || homeState.heatmapTab !== 'US') break;
-                const ch = allUsCodes.slice(i, i + 60);
-                const res = await fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`)
-                    .then(r => r.ok ? r.json() : null)
-                    .catch(() => null);
-                const rt = res && res.realtime;
-                if (rt && Object.keys(rt).length > 0) {
-                    let usUpdated = false;
-                    US_SECTOR_TREE.forEach(sec => {
-                        sec.stocks.forEach(st => {
-                            const info = rt[st.code];
-                            if (info && info.price > 0) {
-                                st.price = Number(info.price);
-                                if (info.day1 !== null && info.day1 !== undefined) st.chg = Number(info.day1);
-                                st._liveLocked = true;
-                                usUpdated = true;
-                            }
-                        });
-                    });
-                    const bNow = document.getElementById('main-home-dashboard');
-                    if (usUpdated && bNow && bNow.style.display !== 'none' && homeState.heatmapTab === 'US') {
-                        renderMainHomeDashboard();
-                    }
-                }
-            }
-        } catch (e) {}
     }
 
     function buildActiveSectorTree() {

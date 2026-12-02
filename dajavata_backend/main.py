@@ -2090,22 +2090,8 @@ def get_stock_briefing(code: str):
     _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=600)
     return result
 
-_stock_chart_cache = {}  # key: f"{clean_code}:{periodType}" -> {"ts": float, "data": dict}
-
 @app.get("/api/chart/{code}")
 def get_stock_chart(code: str, periodType: str = "dayCandle"):
-    clean_key = f"{code.strip().upper()}:{periodType}"
-    now_ts = time.time()
-    cached = _stock_chart_cache.get(clean_key)
-    if cached and (now_ts - cached["ts"] < 90):
-        return cached["data"]
-    result = _fetch_stock_chart_uncached(code, periodType)
-    if isinstance(result, dict) and result.get("priceInfos"):
-        _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
-        _prune_ttl_cache(_stock_chart_cache, max_size=400, ttl_sec=180)
-    return result
-
-def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
     try:
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
