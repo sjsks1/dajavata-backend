@@ -187,6 +187,9 @@
         if (!stockObj || !window.TraderRoom) return;
         const isUs = !/^\d{6}$/.test(String(stockObj.code || ''));
         const px = Number(stockObj.current_price || stockObj.price || 0);
+        if (typeof window._dajavataUpdateUrlState === 'function') {
+            window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', id: null, name: null, action: null, market: null, page: null });
+        }
         window.TraderRoom.navigate('trader-calc', {
             assetType: isUs ? 'us' : 'krx',
             stockName: stockObj.name || stockObj.code,
@@ -1365,9 +1368,21 @@
         proState.activeView = null;
     }
 
-    function navigateProView(viewName) {
+    function navigateProView(viewName, pushHistory = true) {
         const box = document.getElementById('pro-workspace-container');
         if (!box) return;
+
+        if (pushHistory && typeof window._dajavataUpdateUrlState === 'function') {
+            window._dajavataUpdateUrlState({
+                view: viewName === 'custom-screener' ? 'screener' : 'watchlist',
+                action: null,
+                id: null,
+                name: null,
+                tab: null,
+                market: null,
+                page: null
+            });
+        }
 
         // 기존 5개 컨테이너 안전 숨김
         ['default-view-container', 'trader-workspace-container', 'chart-scanner-container', 'quant-hub-container', 'community-hub-container'].forEach(id => {
@@ -1446,8 +1461,8 @@
         try {
             const params = new URLSearchParams(window.location.search);
             const v = params.get('view');
-            if (v === 'screener') navigateProView('custom-screener');
-            else if (v === 'watchlist') navigateProView('pro-watchlist');
+            if (v === 'screener') navigateProView('custom-screener', false);
+            else if (v === 'watchlist') navigateProView('pro-watchlist', false);
         } catch (e) {}
     });
 })();
