@@ -1,0 +1,20 @@
+{
+  "name": "DAJAVATA - 주식 테마 수급 분석 & AI 차트 스캐너",
+  "short_name": "DAJAVATA",
+  "description": "실시간 국내외 주식 테마 수급 분석, AI 차트 스캐너, 글로벌 퀀트 허브 및 트레이더 룸",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a0b10",
+  "theme_color": "#0a0b10",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -447,6 +447,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return window.allLearningPosts || [];
     }
 
+    window.loadAllStocks = loadAllStocks;
     let allStocksPromise = loadAllStocks();
 
     // 테마 상세 저장소 백그라운드 사전 로드 (지연 시간 0ms 달성)
@@ -2110,6 +2111,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const scanner = document.getElementById('chart-scanner-container');
         const quantHub = document.getElementById('quant-hub-container');
         const communityHub = document.getElementById('community-hub-container');
+        const proBox = document.getElementById('pro-workspace-container');
         if (defaultView) defaultView.style.display = 'flex';
         if (mainHomeBox) mainHomeBox.style.display = isHome ? 'flex' : 'none';
         if (tableSection) tableSection.style.display = isHome ? 'none' : 'block';
@@ -2117,6 +2119,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (scanner) scanner.style.display = 'none';
         if (quantHub) quantHub.style.display = 'none';
         if (communityHub) communityHub.style.display = 'none';
+        if (proBox) proBox.style.display = 'none';
     }
 
     function showMainHomeView(pushHistory = true) {
@@ -2920,7 +2923,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (data.token) {
                         sessionStorage.setItem('dajavata_admin_token', data.token);
                     }
-                    sessionStorage.setItem('dajavata_admin_key', pin);
+                    sessionStorage.removeItem('dajavata_admin_key');
                     updateAdminUI();
                     closeAuthModal();
                     showToast('관리자 인증이 완료되었습니다.');
@@ -3470,7 +3473,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 };
 
                 const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                const adminKey = sessionStorage.getItem('dajavata_admin_key') || '';
 
                 if (category === 'company') {
                     // === 기업 개요 및 차트 분석 저장 (자체 CMS & 3-디렉터리 동기화) ===
@@ -3493,7 +3495,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
                                 token: adminToken,
-                                pin: adminKey,
                                 post: newPost
                             })
                         });
@@ -3532,7 +3533,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
                                 token: adminToken,
-                                pin: adminKey,
                                 post: newPost
                             })
                         });
@@ -3571,7 +3571,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
                                 token: adminToken,
-                                pin: adminKey,
                                 post: newPost
                             })
                         });
@@ -3606,11 +3605,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             try {
                 const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                const adminKey = sessionStorage.getItem('dajavata_admin_key') || '';
                 await fetch(`${API_BASE}/api/insights/delete`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: adminToken, pin: adminKey, id: id })
+                    body: JSON.stringify({ token: adminToken, id: id })
                 });
                 showToast('칼럼이 삭제되었습니다.');
             } catch (e) {
@@ -3634,11 +3632,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             try {
                 const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                const adminKey = sessionStorage.getItem('dajavata_admin_key') || '';
                 await fetch(`${API_BASE}/api/company/delete`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: adminToken, pin: adminKey, id: id })
+                    body: JSON.stringify({ token: adminToken, id: id })
                 });
                 showToast('기업 개요 글이 삭제되었습니다.');
             } catch (err) {
@@ -3662,11 +3659,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             try {
                 const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                const adminKey = sessionStorage.getItem('dajavata_admin_key') || '';
                 await fetch(`${API_BASE}/api/learning/delete`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: adminToken, pin: adminKey, id: id })
+                    body: JSON.stringify({ token: adminToken, id: id })
                 });
                 showToast('학습 자료가 삭제되었습니다.');
             } catch (err) {
@@ -3702,7 +3698,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                     <div class="sb-header-actions">
                         <button type="button" class="sb-action-btn primary" id="sb-btn-open-scanner" title="AI 차트 스캐너 전체화면에서 15종 작도 도구와 ICT 구름대로 정밀 분석">
-                            <i class="ph ph-CornersOut"></i> AI 차트 스캐너 크게 열기
+                            <i class="ph ph-corners-out"></i> AI 차트 스캐너 크게 열기
                         </button>
                         <button type="button" class="sb-action-btn calc" id="sb-btn-open-calc" title="현재가·손절가·목표가를 트레이더 룸 리스크 계산기로 즉시 전송하여 적정 매수 주식 수 계산">
                             <i class="ph ph-calculator"></i> 리스크 계산기로 타점 전송
@@ -3858,15 +3854,17 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!activeStock) return;
             closeBriefingModal();
             if (window.TraderRoom) {
-                const price = Math.round(activeTargets.entry || activeStock.current_price || 0);
-                const stopP = Math.round(activeTargets.stop || price * 0.96);
-                const targetP = Math.round(activeTargets.tp1 || price * 1.08);
+                const isUs = !/^\d{6}$/.test(String(activeStock.code || '').trim());
+                const rawP = Number(activeTargets.entry || activeStock.current_price || 0);
+                const price = isUs ? Number(rawP.toFixed(2)) : Math.round(rawP);
+                const stopP = isUs ? Number((activeTargets.stop || rawP * 0.96).toFixed(2)) : Math.round(activeTargets.stop || rawP * 0.96);
+                const targetP = isUs ? Number((activeTargets.tp1 || rawP * 1.08).toFixed(2)) : Math.round(activeTargets.tp1 || rawP * 1.08);
                 window.TraderRoom.navigate('trader-calc', {
-                    assetType: 'krx',
+                    assetType: isUs ? 'us' : 'krx',
                     stockName: activeStock.name,
-                    symbol: activeStock.name,
+                    symbol: activeStock.code,
                     code: activeStock.code,
-                    market: activeTargets.market || 'KOSDAQ',
+                    market: isUs ? 'US' : (activeTargets.market || 'KOSDAQ'),
                     entryPrice: price,
                     stopPrice: stopP,
                     targetPrice: targetP
@@ -4029,7 +4027,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function computeAndRenderTargets(stock, candles) {
-            const fmt = (n) => new Intl.NumberFormat('ko-KR').format(Math.round(n || 0));
+            const isUs = !/^\d{6}$/.test(String(stock.code || '').trim());
+            const fmt = (n) => isUs
+                ? `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : `${new Intl.NumberFormat('ko-KR').format(Math.round(n || 0))}원`;
+            const roundPx = (v) => isUs ? Number(v.toFixed(2)) : Math.round(v);
             const last = candles[candles.length - 1];
             const prev = candles.length >= 2 ? candles[candles.length - 2] : last;
             const curPrice = last ? last.close : (stock.current_price || 0);
@@ -4051,13 +4053,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const swingHigh = Math.max(...recent15.map(c => c.high));
 
             // 1차 지지선 & 손절가 & 목표가 산출
-            const support = Math.round(Math.max(swingLow, curPrice - atr * 1.15));
-            let stopLoss = Math.round(Math.min(curPrice * 0.965, Math.max(curPrice * 0.91, curPrice - atr * 1.7)));
-            if (stopLoss >= curPrice) stopLoss = Math.round(curPrice * 0.96);
+            const support = roundPx(Math.max(swingLow, curPrice - atr * 1.15));
+            let stopLoss = roundPx(Math.min(curPrice * 0.965, Math.max(curPrice * 0.91, curPrice - atr * 1.7)));
+            if (stopLoss >= curPrice) stopLoss = roundPx(curPrice * 0.96);
 
             const riskPerShare = Math.max(curPrice - stopLoss, curPrice * 0.03);
-            const tp1 = Math.round(curPrice + riskPerShare * 2.0);
-            const tp2 = Math.round(Math.max(swingHigh, curPrice + riskPerShare * 3.2));
+            const tp1 = roundPx(curPrice + riskPerShare * 2.0);
+            const tp2 = roundPx(Math.max(swingHigh, curPrice + riskPerShare * 3.2));
 
             activeTargets.entry = curPrice;
             activeTargets.support = support;
@@ -4080,14 +4082,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 : (isAligned ? '단기 상승추세' : (curPrice < ma20 && curPrice >= support ? '눌림목 지지권' : '역배열/조정권'));
 
             // 상단 4개 타점 박스 업데이트
-            document.getElementById('sb-val-entry').textContent = `${fmt(support)} ~ ${fmt(curPrice)}원`;
-            document.getElementById('sb-sub-entry').textContent = `1차 핵심 지지선: ${fmt(support)}원 (20일선 ${fmt(ma20)}원)`;
+            document.getElementById('sb-val-entry').textContent = `${fmt(support)} ~ ${fmt(curPrice)}`;
+            document.getElementById('sb-sub-entry').textContent = `1차 핵심 지지선: ${fmt(support)} (20일선 ${fmt(ma20)})`;
 
-            document.getElementById('sb-val-stop').textContent = `${fmt(stopLoss)}원 (${stopPct}%)`;
-            document.getElementById('sb-sub-stop').textContent = `이탈 시 추세 무효화 · 1주 손실폭 ${fmt(curPrice - stopLoss)}원`;
+            document.getElementById('sb-val-stop').textContent = `${fmt(stopLoss)} (${stopPct}%)`;
+            document.getElementById('sb-sub-stop').textContent = `이탈 시 추세 무효화 · 1주 손실폭 ${fmt(curPrice - stopLoss)}`;
 
-            document.getElementById('sb-val-target').textContent = `1차 ${fmt(tp1)}원 (+${tp1Pct}%)`;
-            document.getElementById('sb-sub-target').textContent = `2차 목표가: ${fmt(tp2)}원 (+${tp2Pct}%) · 손익비 1 : 2.0`;
+            document.getElementById('sb-val-target').textContent = `1차 ${fmt(tp1)} (+${tp1Pct}%)`;
+            document.getElementById('sb-sub-target').textContent = `2차 목표가: ${fmt(tp2)} (+${tp2Pct}%) · 손익비 1 : 2.0`;
 
             const neglect52 = stock.neglect52 !== undefined ? Math.round(stock.neglect52) : '-';
             document.getElementById('sb-val-tech').innerHTML = `RSI <span style="color:${rsi >= 70 ? '#f87171' : (rsi <= 35 ? '#38bdf8' : '#34d399')}">${rsi.toFixed(1)}</span> · 거래량 <span style="color:${volRatio >= 200 ? '#fbbf24' : '#e2e8f0'}">${volRatio}%</span>`;
@@ -4678,11 +4680,13 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
-                function updateModalHeroPrice(price, day1, day3) {
-            const fmt = (n) => new Intl.NumberFormat('ko-KR').format(Math.round(n || 0));
+        function updateModalHeroPrice(price, day1, day3) {
+            const isUs = activeStock && !/^\d{6}$/.test(String(activeStock.code || '').trim());
             const heroPriceEl = document.getElementById('sb-price-hero');
             if (heroPriceEl && price > 0) {
-                heroPriceEl.textContent = `${fmt(price)}원`;
+                heroPriceEl.textContent = isUs
+                    ? `$${Number(price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : `${new Intl.NumberFormat('ko-KR').format(Math.round(price || 0))}원`;
                 if (day1 != null) {
                     heroPriceEl.style.color = Number(day1) >= 0 ? '#f87171' : '#60a5fa';
                 }
@@ -4691,7 +4695,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (chgEl && day1 != null) {
                 const num1 = Number(day1);
                 const s1 = num1 > 0 ? '+' : '';
-                const d3 = (day3 !== undefined && day3 !== null) ? Number(day3) : null;
+                const d3 = (day3 !== undefined && day3 !== null && !isUs) ? Number(day3) : null;
                 const s3 = (d3 !== null) ? (d3 > 0 ? `+${d3.toFixed(2)}` : d3.toFixed(2)) : '';
                 chgEl.innerHTML = `<span class="${num1 >= 0 ? 'pos' : 'neg'}">${s1}${num1.toFixed(2)}%</span> ${s3 ? `<span style="color:#94a3b8; font-size:12px; font-weight:600; margin-left:4px;">(3일합산 ${s3}%)</span>` : ''}`;
             }
@@ -4723,14 +4727,21 @@ document.addEventListener('DOMContentLoaded', () => {
             const day1 = stock.day1 !== undefined ? Number(stock.day1) : 0;
             const day3 = stock.day3 !== undefined ? Number(stock.day3) : 0;
 
+            const isUs = !/^\d{6}$/.test(String(stock.code || '').trim());
             document.getElementById('sb-stock-name').textContent = stock.name || stock.code;
             document.getElementById('sb-stock-code').textContent = stock.code;
-            document.getElementById('sb-market-badge').textContent = stock.market || 'KRX';
+            document.getElementById('sb-market-badge').textContent = stock.market || (isUs ? 'US MARKET' : 'KRX');
             updateModalHeroPrice(stock.current_price, day1, day3);
 
             const extLink = document.getElementById('sb-naver-External-link');
             if (extLink) {
-                extLink.href = `https://finance.naver.com/item/main.naver?code=${stock.code}`;
+                if (isUs) {
+                    extLink.href = `https://finance.yahoo.com/quote/${encodeURIComponent(stock.code)}`;
+                    extLink.textContent = 'Yahoo Finance 원문 ↗';
+                } else {
+                    extLink.href = `https://finance.naver.com/item/main.naver?code=${stock.code}`;
+                    extLink.textContent = '네이버 금융 원문 ↗';
+                }
             }
 
             const tbodyEl = document.getElementById('sb-flow-tbody');

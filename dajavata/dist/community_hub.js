@@ -157,9 +157,10 @@
 
         const cb = Math.floor(Date.now() / 60000);
         const isAdm = sessionStorage.getItem('dajavata_admin') === '1';
+        const admToken = isAdm ? (sessionStorage.getItem('dajavata_admin_token') || '') : '';
         const uid = state.user ? state.user.id : '';
         const urls = [
-            `${API_BASE}/api/community/data?user_id=${encodeURIComponent(uid)}&is_admin=${isAdm}`,
+            `${API_BASE}/api/community/data?user_id=${encodeURIComponent(uid)}`,
             `data/community_db.json?t=${cb}`,
             `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/community_db.json?t=${cb}`
         ];
@@ -168,7 +169,11 @@
             try {
                 const ctrl = new AbortController();
                 const tid = setTimeout(() => ctrl.abort(), 2800);
-                const r = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
+                const fetchOpts = { cache: 'no-cache', signal: ctrl.signal };
+                if (admToken && u.startsWith(API_BASE)) {
+                    fetchOpts.headers = { 'X-Admin-Token': admToken };
+                }
+                const r = await fetch(u, fetchOpts);
                 clearTimeout(tid);
                 if (r.ok) {
                     const d = await r.json();
@@ -520,6 +525,13 @@
         return '기타 외부 링크 (Referral)';
     }
 
+    function getLocalDateStr(d = new Date()) {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+
     function getOrInitLocalAnalytics() {
         try {
             localStorage.removeItem('dajavata_admin_analytics_v1');
@@ -533,7 +545,7 @@
         for (let i = 13; i >= 0; i--) {
             const d = new Date(now);
             d.setDate(now.getDate() - i);
-            const k = d.toISOString().slice(0, 10);
+            const k = getLocalDateStr(d);
             daily[k] = { uv: 0, pv: 0 };
         }
         const initObj = {
@@ -551,7 +563,7 @@
     function trackVisitorActivity(viewLabel, isInitialLanding = false) {
         try {
             const now = new Date();
-            const dateStr = now.toISOString().slice(0, 10);
+            const dateStr = getLocalDateStr(now);
             const hrStr = String(now.getHours()).padStart(2, '0');
             const timeStr = now.toTimeString().slice(0, 8);
             const params = new URLSearchParams(window.location.search);
@@ -635,11 +647,10 @@
         let data = null;
         try {
             const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-            const adminPin = sessionStorage.getItem('dajavata_admin_key') || '';
             const r = await fetch(`${API_BASE}/api/analytics/admin-summary`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ token: adminToken, pin: adminPin })
+                body: JSON.stringify({ token: adminToken })
             });
             if (r.ok) {
                 const srv = await r.json();
@@ -649,7 +660,7 @@
 
         const localAdb = getOrInitLocalAnalytics();
         const dailyKeys = Object.keys(localAdb.daily).sort().slice(-14);
-        const todayKey = dailyKeys[dailyKeys.length - 1] || new Date().toISOString().slice(0, 10);
+        const todayKey = dailyKeys[dailyKeys.length - 1] || getLocalDateStr();
         const yestKey = dailyKeys[dailyKeys.length - 2] || todayKey;
 
         const todayObj = data ? data.today : (localAdb.daily[todayKey] || { uv: 0, pv: 0 });
@@ -816,11 +827,10 @@
                 sessionStorage.removeItem('dajavata_entry_tracked');
                 try {
                     const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                    const adminPin = sessionStorage.getItem('dajavata_admin_key') || '';
                     await fetch(`${API_BASE}/api/analytics/admin-summary`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ token: adminToken, pin: adminPin, reset: true })
+                        body: JSON.stringify({ token: adminToken, reset: true })
                     });
                 } catch (e) {}
                 modal.close();
@@ -1638,7 +1648,7 @@
                 }
                 recomputeAllTiers();
                 saveLocalCommunityDb();
-                postCommunityApi({ action: 'accept_research_answer', requestId: r.id, answerId: aid });
+                postCommunityApi({ action: 'accept_research_answer', requestId: r.id, answerId: aid, requesterId: state.user ? state.user.id : '' });
                 modal.close();
                 render();
                 notify(`답변이 채택되어 ${ans.authorNick}님에게 현상금 ${r.rewardPass} 패스와 +3 AP가 지급되었습니다!`);
@@ -1859,15 +1869,15 @@
                 e.preventDefault();
                 const rep = modal.querySelector('#al-admin-reply-text').value.trim();
                 t.staffReply = rep;
-                t.staffReplyAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
+                const nowLoc = new Date();
+                t.staffReplyAt = `${getLocalDateStr(nowLoc)} ${String(nowLoc.getHours()).padStart(2, '0')}:${String(nowLoc.getMinutes()).padStart(2, '0')}`;
                 t.status = 'answered';
                 saveLocalCommunityDb();
                 postCommunityApi({
                     action: 'admin_reply_ticket',
                     ticketId: t.id,
                     reply: rep,
-                    token: sessionStorage.getItem('dajavata_admin_token') || '',
-                    pin: sessionStorage.getItem('dajavata_admin_key') || ''
+                    token: sessionStorage.getItem('dajavata_admin_token') || ''
                 });
                 modal.close();
                 openSupportTicketModal(t.id);
@@ -2541,7 +2551,7 @@
                 sec.stocks.forEach(st => {
                     const found = smap.get(st.code);
                     if (found) {
-                        if (String(found.update || '').startsWith('11.18') || st._liveLocked) {
+                        if (st._liveLocked) {
                             found.current_price = st.price;
                             found.day1 = st.chg;
                         } else if (found.current_price > 0 && found.day1 != null) {
@@ -2794,6 +2804,9 @@
         const hmHeight = homeState.heatmapHeight || 1280;
 
         box.innerHTML = `
+            <!-- [0단] AI 데일리 마감/모닝 시황 브리핑 배너 (daily_briefing.json 존재 시 자동 노출) -->
+            <div id="mh-daily-ai-slot" style="display:none;"></div>
+
             <!-- [1단] 당일 실시간 국내·글로벌 주요 증시 상황판 (참고 이미지 2 스타일) -->
             <div class="mh-section-block">
                 <div class="mh-sec-header">
@@ -2925,21 +2938,37 @@
                     return;
                 }
 
-                if (/^\d{6}$/.test(code) && typeof window.openStockBriefingModal === 'function') {
-                    let found = (window.allStocks || []).find(s => s && s.code === code);
-                    let hmStock = null;
-                    KR_SECTOR_TREE.forEach(sec => {
-                        sec.stocks.forEach(st => { if (st.code === code) hmStock = st; });
-                    });
-                    if (found || hmStock) {
-                        const mergedStock = {
-                            ...(found || { code, name }),
+                if (typeof window.openStockBriefingModal === 'function') {
+                    if (/^\d{6}$/.test(code)) {
+                        let found = (window.allStocks || []).find(s => s && s.code === code);
+                        let hmStock = null;
+                        KR_SECTOR_TREE.forEach(sec => {
+                            sec.stocks.forEach(st => { if (st.code === code) hmStock = st; });
+                        });
+                        if (found || hmStock) {
+                            const mergedStock = {
+                                ...(found || { code, name }),
+                                code,
+                                name: (found && found.name) || name,
+                                current_price: (hmStock && hmStock.price) || (found && found.current_price) || 0,
+                                day1: (hmStock && hmStock.chg != null) ? hmStock.chg : (found ? found.day1 : 0)
+                            };
+                            window.openStockBriefingModal(mergedStock);
+                            return;
+                        }
+                    } else {
+                        let usStock = null;
+                        US_SECTOR_TREE.forEach(sec => {
+                            sec.stocks.forEach(st => { if (st.code === code) usStock = st; });
+                        });
+                        window.openStockBriefingModal({
                             code,
-                            name: (found && found.name) || name,
-                            current_price: (hmStock && hmStock.price) || (found && found.current_price) || 0,
-                            day1: (hmStock && hmStock.chg != null) ? hmStock.chg : (found ? found.day1 : 0)
-                        };
-                        window.openStockBriefingModal(mergedStock);
+                            name: (usStock && (usStock.fullName || usStock.name)) || name || code,
+                            market: 'US MARKET',
+                            isOverseas: true,
+                            current_price: (usStock && usStock.price) || 0,
+                            day1: (usStock && usStock.chg != null) ? usStock.chg : 0
+                        });
                         return;
                     }
                 }
@@ -2948,6 +2977,50 @@
                 }
             });
         });
+
+        loadDailyAiBriefingBanner();
+    }
+
+    let dailyBriefingCache = undefined;
+    async function loadDailyAiBriefingBanner() {
+        const slot = document.getElementById('mh-daily-ai-slot');
+        if (!slot) return;
+        if (dailyBriefingCache === undefined) {
+            dailyBriefingCache = null;
+            const cb = Math.floor(Date.now() / 300000);
+            for (const u of [`data/daily_briefing.json?t=${cb}`, `${API_BASE}/api/market/daily-briefing`]) {
+                try {
+                    const r = await fetch(u, { cache: 'no-cache' });
+                    if (r.ok) {
+                        const d = await r.json();
+                        if (d && (d.summary || d.headline) && d.available !== false) {
+                            dailyBriefingCache = d;
+                            break;
+                        }
+                    }
+                } catch (e) {}
+            }
+        }
+        if (!dailyBriefingCache) {
+            slot.style.display = 'none';
+            return;
+        }
+        const b = dailyBriefingCache;
+        const bullets = Array.isArray(b.bullets) ? b.bullets.slice(0, 4) : [];
+        slot.style.display = 'block';
+        slot.innerHTML = `
+            <div class="mh-daily-ai-banner">
+                <div class="mh-daily-ai-head">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span class="mh-daily-ai-badge"><i class="ph-fill ph-sparkle"></i> DAJAVATA AI 데일리 시황</span>
+                        <strong style="font-size:14px; color:#f8fafc;">${esc(b.headline || '오늘의 증시 마감 핵심 요약')}</strong>
+                    </div>
+                    <span style="font-size:11.5px; color:#94a3b8; font-family:monospace;">${esc(b.date || '')} ${esc(b.updated_at || '')}</span>
+                </div>
+                ${b.summary ? `<div style="font-size:12.5px; color:#cbd5e1; line-height:1.55;">${esc(b.summary)}</div>` : ''}
+                ${bullets.length > 0 ? `<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:2px;">${bullets.map(x => `<span style="font-size:11.5px; color:#93c5fd; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.28); padding:3px 9px; border-radius:6px;">${esc(x)}</span>`).join('')}</div>` : ''}
+            </div>
+        `;
     }
 
     window.MainHome = {

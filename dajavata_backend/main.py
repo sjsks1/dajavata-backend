@@ -1,11 +1,15 @@
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
+import math
 import secrets
+import threading
 import re
 import shutil
 import requests
@@ -132,13 +136,43 @@ async def startup_event():
     loop.call_later(2.0, lambda: loop.run_in_executor(None, load_stocks_sync))
     background_task_ref = asyncio.create_task(periodic_update())
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_KST_TZ = datetime.timezone(datetime.timedelta(hours=9))
+_JSON_IO_LOCK = threading.Lock()
+
+def now_kst() -> datetime.datetime:
+    return datetime.datetime.now(_KST_TZ)
+
+def _write_json_atomic(path: str, payload, indent: int = 2):
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp_path = f"{path}.tmp.{threading.get_ident()}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=indent)
+    os.replace(tmp_path, path)
+
+def _prune_ttl_cache(cache_dict: dict, max_size: int, ttl_sec: float = 0.0):
+    now_ts = time.time()
+    if ttl_sec > 0:
+        expired = [k for k, v in list(cache_dict.items()) if isinstance(v, dict) and (now_ts - float(v.get("ts", 0)) > ttl_sec)]
+        for k in expired:
+            cache_dict.pop(k, None)
+    if len(cache_dict) > max_size:
+        ordered = sorted(
+            cache_dict.items(),
+            key=lambda kv: float(kv[1].get("ts", 0)) if isinstance(kv[1], dict) else 0.0
+        )
+        for k, _ in ordered[:len(cache_dict) - max_size]:
+            cache_dict.pop(k, None)
 
 def fetch_block_children(block_id: str) -> list:
     """블록의 하위 블록(children)을 전부 가져온다 (페이지네이션 포함)."""
@@ -152,7 +186,7 @@ def fetch_block_children(block_id: str) -> list:
         url = f"https://api.notion.com/v1/blocks/{block_id}/children?page_size=100"
         if cursor:
             url += f"&start_cursor={cursor}"
-        r = requests.get(url, headers=headers)
+        r = requests.get(url, headers=headers, timeout=8)
         r.raise_for_status()
         data = r.json()
         results.extend(data.get("results", []))
@@ -254,14 +288,47 @@ def verify_pin_secure(input_pin: str) -> bool:
     input_hash = hashlib.sha256(input_pin.encode("utf-8")).hexdigest()
     return hmac.compare_digest(input_hash, TARGET_ADMIN_PIN_HASH)
 
+def _sign_admin_token(exp_ts: int, nonce: str) -> str:
+    msg = f"{exp_ts}.{nonce}".encode("utf-8")
+    key = hashlib.sha256(f"dajavata_tok_v1:{TARGET_ADMIN_PIN_HASH}".encode("utf-8")).digest()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
+
+def issue_admin_token(ttl_seconds: int = 4 * 3600) -> str:
+    now_ts = int(time.time())
+    exp_ts = now_ts + ttl_seconds
+    nonce = secrets.token_hex(12)
+    sig = _sign_admin_token(exp_ts, nonce)
+    token = f"{exp_ts}.{nonce}.{sig}"
+    # 만료 토큰 정리 후 메모리에도 기록
+    for k, exp in list(ACTIVE_ADMIN_TOKENS.items()):
+        if now_ts >= exp:
+            ACTIVE_ADMIN_TOKENS.pop(k, None)
+    if len(ACTIVE_ADMIN_TOKENS) > 100:
+        ACTIVE_ADMIN_TOKENS.clear()
+    ACTIVE_ADMIN_TOKENS[token] = float(exp_ts)
+    return token
+
 def is_authorized_admin(token: Optional[str] = None, pin: Optional[str] = None) -> bool:
-    """세션 토큰 또는 PIN 해시를 통한 관리자 인가 확인"""
+    """세션 토큰(메모리 + 서버 재시작 내성 HMAC 무상태 토큰) 또는 PIN 해시를 통한 관리자 인가 확인"""
     now = time.time()
-    if token and token in ACTIVE_ADMIN_TOKENS:
-        if now < ACTIVE_ADMIN_TOKENS[token]:
-            return True
-        else:
-            del ACTIVE_ADMIN_TOKENS[token]
+    if token:
+        if token in ACTIVE_ADMIN_TOKENS:
+            if now < ACTIVE_ADMIN_TOKENS[token]:
+                return True
+            else:
+                ACTIVE_ADMIN_TOKENS.pop(token, None)
+        # Stateless HMAC-SHA256 토큰 검증 (Render 슬립/재시작 후에도 4시간 유효)
+        parts = str(token).split(".")
+        if len(parts) == 3:
+            try:
+                exp_ts = int(parts[0])
+                nonce, sig = parts[1], parts[2]
+                if now < exp_ts and len(nonce) >= 16:
+                    expected_sig = _sign_admin_token(exp_ts, nonce)
+                    if hmac.compare_digest(expected_sig, sig):
+                        return True
+            except Exception:
+                pass
             
     if pin and verify_pin_secure(pin):
         return True
@@ -327,21 +394,16 @@ def load_local_insights_db():
 
 def save_local_insights_db(data):
     """insights_db.json에 칼럼 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
-    os.makedirs(os.path.dirname(INSIGHTS_DB_PATH), exist_ok=True)
-    temp_path = INSIGHTS_DB_PATH + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    shutil.move(temp_path, INSIGHTS_DB_PATH)
-
-    try:
-        root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "insights_db.json"))
-        dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "insights_db.json"))
-        for target_p in [root_data_path, dist_data_path]:
-            if os.path.exists(os.path.dirname(target_p)):
-                with open(target_p, "w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
-    except Exception as sync_e:
-        print(f"Error syncing insights_db: {sync_e}")
+    with _JSON_IO_LOCK:
+        _write_json_atomic(INSIGHTS_DB_PATH, data, indent=2)
+        try:
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "insights_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "insights_db.json"))
+            for target_p in [root_data_path, dist_data_path]:
+                if os.path.exists(os.path.dirname(target_p)):
+                    _write_json_atomic(target_p, data, indent=2)
+        except Exception as sync_e:
+            print(f"Error syncing insights_db: {sync_e}")
 
 @app.get("/api/insights")
 def get_insights():
@@ -435,11 +497,16 @@ def verify_admin(req: AdminVerifyRequest, request: Request):
             detail=f"비밀번호 연속 5회 오류로 차단되었습니다. {remain}초 후 다시 시도해주세요."
         )
         
+    # 오래된 시도 기록 정리 (메모리 무한 증가 방지)
+    if len(ADMIN_AUTH_ATTEMPTS) > 500:
+        for k, v in list(ADMIN_AUTH_ATTEMPTS.items()):
+            if now >= v.get("lockout_until", 0.0) and v.get("fails", 0) == 0:
+                ADMIN_AUTH_ATTEMPTS.pop(k, None)
+
     # 2. PIN 해시 비교
     if verify_pin_secure(req.pin):
         ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": 0.0}
-        token = secrets.token_hex(24)
-        ACTIVE_ADMIN_TOKENS[token] = now + (4 * 3600)
+        token = issue_admin_token(4 * 3600)
         return {"success": True, "token": token, "message": "Admin authenticated"}
         
     # 3. 실패 시 카운트 증가
@@ -483,19 +550,8 @@ def save_insight_post(req: AdminSavePostRequest):
         posts.insert(0, post)
 
     db["posts"] = posts
-    db["updated_at"] = datetime.datetime.now().isoformat()
+    db["updated_at"] = now_kst().isoformat()
     save_local_insights_db(db)
-
-    # 3개 디렉터리 동기화 (루트 data, dist data)
-    try:
-        root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "insights_db.json"))
-        dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "insights_db.json"))
-        for target_p in [root_data_path, dist_data_path]:
-            if os.path.exists(os.path.dirname(target_p)):
-                with open(target_p, "w", encoding="utf-8") as f:
-                    json.dump(db, f, ensure_ascii=False, indent=2)
-    except Exception as sync_e:
-        print(f"Error syncing insights_db: {sync_e}")
 
     return {"success": True, "post": post, "total": len(posts)}
 
@@ -509,19 +565,8 @@ def delete_insight_post(req: AdminDeletePostRequest):
     posts = [p for p in posts if str(p.get("id")) != str(req.id)]
 
     db["posts"] = posts
-    db["updated_at"] = datetime.datetime.now().isoformat()
+    db["updated_at"] = now_kst().isoformat()
     save_local_insights_db(db)
-
-    # 3개 디렉터리 동기화
-    try:
-        root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "insights_db.json"))
-        dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "insights_db.json"))
-        for target_p in [root_data_path, dist_data_path]:
-            if os.path.exists(os.path.dirname(target_p)):
-                with open(target_p, "w", encoding="utf-8") as f:
-                    json.dump(db, f, ensure_ascii=False, indent=2)
-    except Exception as sync_e:
-        print(f"Error syncing insights_db: {sync_e}")
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
 
@@ -544,21 +589,16 @@ def load_local_company_db():
 
 def save_local_company_db(data):
     """company_db.json에 기업개요 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
-    os.makedirs(os.path.dirname(COMPANY_DB_PATH), exist_ok=True)
-    temp_path = COMPANY_DB_PATH + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    shutil.move(temp_path, COMPANY_DB_PATH)
-
-    try:
-        root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "company_db.json"))
-        dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "company_db.json"))
-        for target_p in [root_data_path, dist_data_path]:
-            if os.path.exists(os.path.dirname(target_p)):
-                with open(target_p, "w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
-    except Exception as sync_e:
-        print(f"Error syncing company_db: {sync_e}")
+    with _JSON_IO_LOCK:
+        _write_json_atomic(COMPANY_DB_PATH, data, indent=2)
+        try:
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "company_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "company_db.json"))
+            for target_p in [root_data_path, dist_data_path]:
+                if os.path.exists(os.path.dirname(target_p)):
+                    _write_json_atomic(target_p, data, indent=2)
+        except Exception as sync_e:
+            print(f"Error syncing company_db: {sync_e}")
 
 @app.get("/api/company")
 def get_company():
@@ -590,7 +630,7 @@ def save_company_post(req: AdminSavePostRequest):
         posts.insert(0, post)
 
     db["posts"] = posts
-    db["updated_at"] = datetime.datetime.now().isoformat()
+    db["updated_at"] = now_kst().isoformat()
     save_local_company_db(db)
 
     return {"success": True, "post": post, "total": len(posts)}
@@ -604,7 +644,7 @@ def delete_company_post(req: AdminDeletePostRequest):
     posts = db.get("posts", [])
     posts = [p for p in posts if str(p.get("id")) != str(req.id)]
     db["posts"] = posts
-    db["updated_at"] = datetime.datetime.now().isoformat()
+    db["updated_at"] = now_kst().isoformat()
     save_local_company_db(db)
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
@@ -628,21 +668,16 @@ def load_local_learning_db():
 
 def save_local_learning_db(data):
     """learning_db.json에 학습 자료 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
-    os.makedirs(os.path.dirname(LEARNING_DB_PATH), exist_ok=True)
-    temp_path = LEARNING_DB_PATH + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    shutil.move(temp_path, LEARNING_DB_PATH)
-
-    try:
-        root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "learning_db.json"))
-        dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "learning_db.json"))
-        for target_p in [root_data_path, dist_data_path]:
-            if os.path.exists(os.path.dirname(target_p)):
-                with open(target_p, "w", encoding="utf-8") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
-    except Exception as sync_e:
-        print(f"Error syncing learning_db: {sync_e}")
+    with _JSON_IO_LOCK:
+        _write_json_atomic(LEARNING_DB_PATH, data, indent=2)
+        try:
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "learning_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "learning_db.json"))
+            for target_p in [root_data_path, dist_data_path]:
+                if os.path.exists(os.path.dirname(target_p)):
+                    _write_json_atomic(target_p, data, indent=2)
+        except Exception as sync_e:
+            print(f"Error syncing learning_db: {sync_e}")
 
 @app.get("/api/learning")
 def get_learning():
@@ -674,7 +709,7 @@ def save_learning_post(req: AdminSavePostRequest):
         posts.insert(0, post)
 
     db["posts"] = posts
-    db["updated_at"] = datetime.datetime.now().isoformat()
+    db["updated_at"] = now_kst().isoformat()
     save_local_learning_db(db)
 
     return {"success": True, "post": post, "total": len(posts)}
@@ -689,7 +724,7 @@ def delete_learning_post(req: AdminDeletePostRequest):
     posts = [p for p in posts if str(p.get("id")) != str(req.id)]
 
     db["posts"] = posts
-    db["updated_at"] = datetime.datetime.now().isoformat()
+    db["updated_at"] = now_kst().isoformat()
     save_local_learning_db(db)
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
@@ -865,13 +900,13 @@ def get_zigzags(df, pct_change=0.15):
 def get_auto_chart(symbol: str):
     import io
     import matplotlib
+    matplotlib.use('Agg')
     import matplotlib.pyplot as plt
     df = fetch_stock_data(symbol, count=400)
     if df is None:
         raise HTTPException(status_code=404, detail="Stock not found")
 
     setup_korean_font()
-    matplotlib.use('Agg')
     
     fig = plt.figure(figsize=(14, 8), facecolor='#0B0F19')
     ax1 = fig.add_subplot(111)
@@ -1057,8 +1092,6 @@ def calculate_theme_metrics():
             continue
             
     return results
-
-import math
 
 def sanitize(obj):
     if isinstance(obj, dict):
@@ -1612,37 +1645,47 @@ def get_market_heatmap_live():
         except Exception:
             pass
 
-    # 2. KOSPI / KOSDAQ 시총 상위 600종목 실시간 등락률
-    for mkt in ("KOSPI", "KOSDAQ"):
-        for page in (1, 2, 3):
-            try:
-                rs = requests.get(
-                    f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
-                    headers=headers,
-                    timeout=4
-                )
-                if rs.status_code == 200:
-                    for it in rs.json().get("stocks", []):
-                        code = it.get("itemCode")
-                        if not code:
-                            continue
-                        px = _pnum(it.get("closePrice"))
-                        pct = _pnum(it.get("fluctuationsRatio"))
-                        cdir = str((it.get("compareToPreviousPrice") or {}).get("code") or "")
-                        if cdir in ("4", "5") and pct > 0:
-                            pct = -pct
-                        mc_eok = _pnum(it.get("marketValue"))
-                        stocks_out[code] = {
-                            "price": px,
-                            "chg": round(pct, 2),
-                            "marcap_eok": mc_eok
-                        }
-            except Exception:
-                pass
+    # 2. KOSPI / KOSDAQ 시총 상위 600종목 실시간 등락률 (6페이지 병렬 조회로 응답시간 5배 단축)
+    def _fetch_mkt_page(pair):
+        mkt, page = pair
+        page_out = {}
+        try:
+            rs = requests.get(
+                f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
+                headers=headers,
+                timeout=4
+            )
+            if rs.status_code == 200:
+                for it in rs.json().get("stocks", []):
+                    code = it.get("itemCode")
+                    if not code:
+                        continue
+                    px = _pnum(it.get("closePrice"))
+                    pct = _pnum(it.get("fluctuationsRatio"))
+                    cdir = str((it.get("compareToPreviousPrice") or {}).get("code") or "")
+                    if cdir in ("4", "5") and pct > 0:
+                        pct = -pct
+                    mc_eok = _pnum(it.get("marketValue"))
+                    page_out[code] = {
+                        "price": px,
+                        "chg": round(pct, 2),
+                        "marcap_eok": mc_eok
+                    }
+        except Exception:
+            pass
+        return page_out
+
+    try:
+        mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
+        with ThreadPoolExecutor(max_workers=6) as ex_mkt:
+            for chunk_map in ex_mkt.map(_fetch_mkt_page, mkt_tasks):
+                stocks_out.update(chunk_map)
+    except Exception:
+        pass
 
     res_payload = {
         "ok": True,
-        "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
         "indices": indices_out,
         "stocks": stocks_out
     }
@@ -1656,8 +1699,9 @@ _stock_briefing_cache = {}
 @app.get("/api/stocks/briefing/{code}")
 def get_stock_briefing(code: str):
     """
-    개별 종목 클릭 시 매수/매도 판단에 필요한 종합 브리핑(외인·기관 수급, 핵심 투자지표, 목표주가, 증권사 리포트, 실시간 특징주 뉴스)을 반환
+    개별 종목 클릭 시 매수/매도 판단에 필요한 종합 브리핑(국내: 외인·기관 수급/지표/리포트/뉴스, 미국: Yahoo+GoodStock 지표/뉴스)을 병렬 수집하여 반환
     """
+    import urllib.parse
     clean_code = code.strip().upper()
     now_ts = time.time()
     cached = _stock_briefing_cache.get(clean_code)
@@ -1668,10 +1712,13 @@ def get_stock_briefing(code: str):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         'Referer': 'https://m.stock.naver.com/'
     }
+    is_korean = (len(clean_code) == 6 and any(ch.isdigit() for ch in clean_code[:3])) or clean_code.isdigit()
+
     result = {
         "code": clean_code,
         "name": clean_code,
-        "market": "KRX",
+        "market": "KRX" if is_korean else "US",
+        "isOverseas": not is_korean,
         "closePrice": None,
         "fluctuationsRatio": None,
         "totalInfos": {},
@@ -1681,66 +1728,169 @@ def get_stock_briefing(code: str):
         "news": []
     }
 
-    try:
-        r_basic = requests.get(f"https://m.stock.naver.com/api/stock/{clean_code}/basic", headers=headers, timeout=4)
-        if r_basic.status_code == 200:
-            b_data = r_basic.json()
-            result["name"] = b_data.get("stockName") or clean_code
-            result["market"] = b_data.get("stockExchangeName") or b_data.get("sosok") or "KRX"
-            result["closePrice"] = b_data.get("closePrice")
-            result["fluctuationsRatio"] = b_data.get("fluctuationsRatio")
-    except Exception as e:
-        print(f"[Briefing Basic Error] {clean_code}: {e}")
+    if not is_korean:
+        base_sym = clean_code.split(".")[0] if clean_code.endswith((".O", ".N", ".K", ".A")) else clean_code
+        yf_sym = base_sym.replace(".", "-")
+        us_headers = {'User-Agent': headers['User-Agent']}
 
-    try:
-        r_integ = requests.get(f"https://m.stock.naver.com/api/stock/{clean_code}/integration", headers=headers, timeout=4)
-        if r_integ.status_code == 200:
-            i_data = r_integ.json()
-            if i_data.get("stockName"):
-                result["name"] = i_data.get("stockName")
-            info_map = {}
-            for item in i_data.get("totalInfos", []):
-                k = item.get("code") or item.get("key")
-                if k:
-                    info_map[k] = {
-                        "label": item.get("key") or k,
-                        "value": item.get("value")
-                    }
-            result["totalInfos"] = info_map
-            result["dealTrends"] = i_data.get("dealTrendInfos", [])[:10]
-            result["consensus"] = i_data.get("consensusInfo") or {}
-            result["researches"] = i_data.get("researches", [])[:5]
-    except Exception as e:
-        print(f"[Briefing Integration Error] {clean_code}: {e}")
+        def _us_chart_meta():
+            try:
+                r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?interval=1d&range=5d", headers=us_headers, timeout=4)
+                if r.status_code == 200:
+                    res0 = ((r.json().get("chart") or {}).get("result") or [None])[0]
+                    return (res0 or {}).get("meta") or {}
+            except Exception:
+                pass
+            return {}
 
-    try:
-        r_news = requests.get(f"https://m.stock.naver.com/api/news/stock/{clean_code}?pageSize=6&page=1", headers=headers, timeout=4)
-        if r_news.status_code == 200:
-            n_data = r_news.json()
-            news_items = []
-            for group in (n_data if isinstance(n_data, list) else []):
-                for it in group.get("items", []):
-                    dt_raw = str(it.get("datetime", ""))
-                    dt_fmt = f"{dt_raw[4:6]}.{dt_raw[6:8]} {dt_raw[8:10]}:{dt_raw[10:12]}" if len(dt_raw) >= 12 else dt_raw
-                    oid = it.get("officeId", "")
-                    aid = it.get("articleId", "")
-                    url = it.get("mobileNewsUrl") or (f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else "#")
-                    news_items.append({
-                        "title": it.get("titleFull") or it.get("title") or "",
-                        "office": it.get("officeName") or "",
-                        "datetime": dt_fmt,
-                        "body": (it.get("body") or "")[:140],
-                        "url": url
-                    })
-                    if len(news_items) >= 6:
-                        break
+        def _us_stats():
+            try:
+                r = requests.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={urllib.parse.quote(base_sym)}", headers=us_headers, timeout=4)
+                if r.status_code == 200:
+                    return r.json() or {}
+            except Exception:
+                pass
+            return {}
+
+        def _us_news():
+            items = []
+            try:
+                r = requests.get(f"https://query1.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(base_sym)}&quotesCount=0&newsCount=6", headers=us_headers, timeout=4)
+                if r.status_code == 200:
+                    for it in (r.json().get("news") or [])[:6]:
+                        ts_p = it.get("providerPublishTime")
+                        dt_s = datetime.datetime.fromtimestamp(ts_p, tz=_KST_TZ).strftime("%m.%d %H:%M") if ts_p else ""
+                        items.append({
+                            "title": it.get("title") or "",
+                            "office": it.get("publisher") or "Yahoo Finance",
+                            "datetime": dt_s,
+                            "body": "",
+                            "url": it.get("link") or f"https://finance.yahoo.com/quote/{yf_sym}"
+                        })
+            except Exception:
+                pass
+            return items
+
+        with ThreadPoolExecutor(max_workers=3) as ex_us:
+            f_meta = ex_us.submit(_us_chart_meta)
+            f_stats = ex_us.submit(_us_stats)
+            f_news = ex_us.submit(_us_news)
+            meta = f_meta.result()
+            stats = f_stats.result()
+            news_list = f_news.result()
+
+        if meta:
+            px = meta.get("regularMarketPrice")
+            prev = meta.get("chartPreviousClose") or meta.get("previousClose") or px
+            pct = round(((px - prev) / prev) * 100, 2) if (px and prev) else None
+            result["name"] = meta.get("shortName") or meta.get("longName") or base_sym
+            result["market"] = meta.get("exchangeName") or "NASDAQ/NYSE"
+            result["closePrice"] = f"${px:,.2f}" if px else None
+            result["fluctuationsRatio"] = f"{pct:+.2f}" if pct is not None else None
+            if meta.get("fiftyTwoWeekHigh"):
+                result["totalInfos"]["highPriceOf52Weeks"] = {"label": "52주 최고", "value": f"${float(meta['fiftyTwoWeekHigh']):,.2f}"}
+            if meta.get("fiftyTwoWeekLow"):
+                result["totalInfos"]["lowPriceOf52Weeks"] = {"label": "52주 최저", "value": f"${float(meta['fiftyTwoWeekLow']):,.2f}"}
+
+        if isinstance(stats, dict) and stats:
+            mc_v = stats.get("marketCap") or stats.get("mc")
+            if mc_v:
+                mc_f = float(mc_v)
+                mc_str = f"${mc_f/1e12:.2f}T" if mc_f >= 1e12 else (f"${mc_f/1e9:.1f}B" if mc_f >= 1e9 else f"${mc_f/1e6:.0f}M")
+                result["totalInfos"]["marketValue"] = {"label": "시가총액", "value": mc_str}
+            per_v = stats.get("pe") or stats.get("per") or stats.get("peRatio")
+            if per_v:
+                result["totalInfos"]["per"] = {"label": "PER", "value": f"{float(per_v):.1f}배"}
+            pbr_v = stats.get("pb") or stats.get("pbr")
+            if pbr_v:
+                result["totalInfos"]["pbr"] = {"label": "PBR", "value": f"{float(pbr_v):.2f}배"}
+
+        result["news"] = news_list
+        _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
+        _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=600)
+        return result
+
+    def _kr_basic():
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/stock/{clean_code}/basic", headers=headers, timeout=4)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            print(f"[Briefing Basic Error] {clean_code}: {e}")
+        return None
+
+    def _kr_integ():
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/stock/{clean_code}/integration", headers=headers, timeout=4)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            print(f"[Briefing Integration Error] {clean_code}: {e}")
+        return None
+
+    def _kr_news():
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/news/stock/{clean_code}?pageSize=6&page=1", headers=headers, timeout=4)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            print(f"[Briefing News Error] {clean_code}: {e}")
+        return None
+
+    with ThreadPoolExecutor(max_workers=3) as ex_kr:
+        fb = ex_kr.submit(_kr_basic)
+        fi = ex_kr.submit(_kr_integ)
+        fn = ex_kr.submit(_kr_news)
+        b_data = fb.result()
+        i_data = fi.result()
+        n_data = fn.result()
+
+    if b_data:
+        result["name"] = b_data.get("stockName") or clean_code
+        result["market"] = b_data.get("stockExchangeName") or b_data.get("sosok") or "KRX"
+        result["closePrice"] = b_data.get("closePrice")
+        result["fluctuationsRatio"] = b_data.get("fluctuationsRatio")
+
+    if i_data:
+        if i_data.get("stockName"):
+            result["name"] = i_data.get("stockName")
+        info_map = {}
+        for item in i_data.get("totalInfos", []):
+            k = item.get("code") or item.get("key")
+            if k:
+                info_map[k] = {
+                    "label": item.get("key") or k,
+                    "value": item.get("value")
+                }
+        result["totalInfos"] = info_map
+        result["dealTrends"] = i_data.get("dealTrendInfos", [])[:10]
+        result["consensus"] = i_data.get("consensusInfo") or {}
+        result["researches"] = i_data.get("researches", [])[:5]
+
+    if n_data:
+        news_items = []
+        for group in (n_data if isinstance(n_data, list) else []):
+            for it in group.get("items", []):
+                dt_raw = str(it.get("datetime", ""))
+                dt_fmt = f"{dt_raw[4:6]}.{dt_raw[6:8]} {dt_raw[8:10]}:{dt_raw[10:12]}" if len(dt_raw) >= 12 else dt_raw
+                oid = it.get("officeId", "")
+                aid = it.get("articleId", "")
+                url = it.get("mobileNewsUrl") or (f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else "#")
+                news_items.append({
+                    "title": it.get("titleFull") or it.get("title") or "",
+                    "office": it.get("officeName") or "",
+                    "datetime": dt_fmt,
+                    "body": (it.get("body") or "")[:140],
+                    "url": url
+                })
                 if len(news_items) >= 6:
                     break
-            result["news"] = news_items
-    except Exception as e:
-        print(f"[Briefing News Error] {clean_code}: {e}")
+            if len(news_items) >= 6:
+                break
+        result["news"] = news_items
 
     _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
+    _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=600)
     return result
 
 @app.get("/api/chart/{code}")
@@ -1754,9 +1904,18 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
         is_korean = (len(clean_code) == 6 and any(ch.isdigit() for ch in clean_code[:3])) or clean_code.isdigit()
         is_overseas = not is_korean
         if is_overseas:
+            import urllib.parse
             ticker = clean_code
-            base_ticker = ticker.split('.')[0] if ticker.endswith(('.O', '.N', '.K', '.A')) else ticker
-            yf_ticker = base_ticker.replace('.', '-')
+            idx_alias = {"KOSPI": "^KS11", "KOSDAQ": "^KQ11", "NASDAQ": "^IXIC", "SP500": "^GSPC", "SOX": "^SOX", "DOW": "^DJI"}
+            if ticker in idx_alias:
+                base_ticker = ticker
+                yf_ticker = urllib.parse.quote(idx_alias[ticker])
+            elif ticker.startswith("^"):
+                base_ticker = ticker
+                yf_ticker = urllib.parse.quote(ticker)
+            else:
+                base_ticker = ticker.split('.')[0] if ticker.endswith(('.O', '.N', '.K', '.A')) else ticker
+                yf_ticker = base_ticker.replace('.', '-')
 
             # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원)
             yf_interval = "1d"
@@ -1770,8 +1929,16 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
             elif periodType in ("yearCandle", "year"):
                 yf_interval = "3mo"
                 yf_range = "max"
-            elif periodType in ("1m", "2m", "5m", "15m", "30m", "60m", "1h"):
-                yf_interval = "60m" if periodType == "1h" else periodType
+            elif periodType in ("1m", "2m", "5m", "15m", "30m", "60m", "1h", "minute1", "minute5", "minute15", "minute30", "minute60"):
+                min_map = {
+                    "1h": "60m",
+                    "minute1": "1m",
+                    "minute5": "5m",
+                    "minute15": "15m",
+                    "minute30": "30m",
+                    "minute60": "60m",
+                }
+                yf_interval = min_map.get(periodType, periodType)
                 yf_range = "5d" if yf_interval in ("1m", "2m", "5m") else "1mo"
             elif periodType == "day":
                 yf_interval = "5m"
@@ -1806,7 +1973,7 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
                                     h_val = float(highs[idx_t]) if (idx_t < len(highs) and highs[idx_t] is not None) else max(o_val, c_val)
                                     l_val = float(lows[idx_t]) if (idx_t < len(lows) and lows[idx_t] is not None) else min(o_val, c_val)
                                     v_val = int(vols[idx_t]) if (idx_t < len(vols) and vols[idx_t] is not None) else 0
-                                    dt_obj = datetime.datetime.utcfromtimestamp(ts)
+                                    dt_obj = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
                                     if is_intra:
                                         priceInfos.append({
                                             "localDateTime": dt_obj.strftime("%Y%m%d%H%M"),
@@ -1951,6 +2118,8 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
                 print(f"[Chart API] fchart 폴백 실패 ({code}):", fe)
 
         raise HTTPException(status_code=404, detail="Chart data not found")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -2041,11 +2210,15 @@ def get_quant_calendar_month(year: int = None, month: int = None):
             pass
         return {}
 
-    earn_raw = _get(f"https://goodstock123.com/api/fundamentals/calendar-earnings?from={m_start}&to={m_end}&v=2")
-    ipo_raw = _get(f"https://goodstock123.com/api/fundamentals/calendar-ipos?from={m_start}&to={m_end}&v=1")
-    split_raw = _get(f"https://goodstock123.com/api/fundamentals/calendar-splits?board=1&from={m_start}&to={m_end}&v=1")
-    div_raw = _get(f"https://goodstock123.com/api/fundamentals/calendar-dividends?board=1&from={m_start}&to={m_end}&v=2")
-    econ_raw = _get(f"https://goodstock123.com/api/fundamentals/calendar-economic?from={m_start}&to={m_end}&v=1")
+    cal_urls = [
+        f"https://goodstock123.com/api/fundamentals/calendar-earnings?from={m_start}&to={m_end}&v=2",
+        f"https://goodstock123.com/api/fundamentals/calendar-ipos?from={m_start}&to={m_end}&v=1",
+        f"https://goodstock123.com/api/fundamentals/calendar-splits?board=1&from={m_start}&to={m_end}&v=1",
+        f"https://goodstock123.com/api/fundamentals/calendar-dividends?board=1&from={m_start}&to={m_end}&v=2",
+        f"https://goodstock123.com/api/fundamentals/calendar-economic?from={m_start}&to={m_end}&v=1",
+    ]
+    with ThreadPoolExecutor(max_workers=5) as ex_cal:
+        earn_raw, ipo_raw, split_raw, div_raw, econ_raw = list(ex_cal.map(_get, cal_urls))
 
     earn_by_date = {}
     earn_counts = {}
@@ -2123,7 +2296,29 @@ def get_quant_calendar_month(year: int = None, month: int = None):
         "economic": deduped_economic
     }
     _calendar_month_cache[ym_key] = {"ts": time.time(), "data": data}
+    _prune_ttl_cache(_calendar_month_cache, max_size=36, ttl_sec=7200)
     return data
+
+
+@app.get("/api/market/daily-briefing")
+def get_daily_market_briefing():
+    """텔레그램 마감 브리핑 봇(daily_market_analysis.py)이 생성한 AI 데일리 시황 요약 반환"""
+    candidates = [
+        os.path.join(os.path.dirname(__file__), "data", "daily_briefing.json"),
+        "data/daily_briefing.json",
+        "../data/daily_briefing.json",
+        os.path.join(os.path.dirname(__file__), "..", "data", "daily_briefing.json"),
+    ]
+    for p in candidates:
+        if os.path.exists(p) and os.path.getsize(p) > 20:
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                if isinstance(d, dict) and (d.get("summary") or d.get("headline")):
+                    return {"available": True, **d}
+            except Exception:
+                pass
+    return {"available": False}
 
 
 @app.get("/")
@@ -2165,15 +2360,37 @@ def _load_json_first(paths, default_factory):
 
 
 def _save_json_all(paths, payload):
-    for p in paths:
-        try:
-            d = os.path.dirname(p)
-            if d:
-                os.makedirs(d, exist_ok=True)
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+    with _JSON_IO_LOCK:
+        for p in paths:
+            try:
+                _write_json_atomic(p, payload, indent=2)
+            except Exception:
+                pass
+
+
+def _save_community_db(payload):
+    """커뮤니티 DB 저장 시 공개 정적 디렉토리(dist/data)에는 비밀글 본문·비밀번호 해시를 마스킹하여 유출 방지"""
+    public_payload = dict(payload)
+    public_tickets = []
+    for t in (payload.get("supportTickets") or []):
+        tc = dict(t)
+        tc.pop("password", None)
+        tc.pop("passwordHash", None)
+        if tc.get("isSecret"):
+            tc["body"] = "🔒 작성자와 다자바타 운영 데스크만 열람할 수 있는 비밀 문의글입니다."
+            tc["contact"] = ""
+            tc["locked"] = True
+        public_tickets.append(tc)
+    public_payload["supportTickets"] = public_tickets
+
+    with _JSON_IO_LOCK:
+        for p in COMMUNITY_DB_PATHS:
+            try:
+                norm_p = p.replace("\\", "/")
+                to_write = public_payload if "/dist/data/" in norm_p else payload
+                _write_json_atomic(p, to_write, indent=2)
+            except Exception:
+                pass
 
 
 def _recompute_user_tiers(profiles_map: dict):
@@ -2202,9 +2419,9 @@ def _recompute_user_tiers(profiles_map: dict):
 
 
 @app.get("/api/community/data")
-def get_community_data(user_id: Optional[str] = None, is_admin: Optional[bool] = False):
+def get_community_data(request: Request, user_id: Optional[str] = None, is_admin: Optional[bool] = False, admin_token: Optional[str] = None):
     db = _load_json_first(COMMUNITY_DB_PATHS, lambda: {
-        "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M"),
         "profiles": {},
         "vaultItems": [],
         "loungePosts": [],
@@ -2214,13 +2431,19 @@ def get_community_data(user_id: Optional[str] = None, is_admin: Optional[bool] =
     profiles = db.get("profiles") or {}
     _recompute_user_tiers(profiles)
 
-    # 비밀 문의글 마스킹 보호 (작성자 본인 또는 관리자만 본문 열람 가능)
+    # 관리자 열람 권한은 단순 쿼리(?is_admin=true)가 아닌 실제 서명 토큰 검증으로만 허용
+    hdr_token = request.headers.get("x-admin-token") or admin_token
+    verified_admin = is_authorized_admin(token=hdr_token)
+
+    # 비밀 문의글 마스킹 보호 (작성자 본인 또는 토큰 검증된 관리자만 본문 열람 가능)
     safe_tickets = []
     for t in (db.get("supportTickets") or []):
         t_copy = dict(t)
         t_copy.pop("password", None)
-        if t_copy.get("isSecret") and not is_admin and (not user_id or t_copy.get("authorId") != user_id):
+        t_copy.pop("passwordHash", None)
+        if t_copy.get("isSecret") and not verified_admin and (not user_id or t_copy.get("authorId") != user_id):
             t_copy["body"] = "🔒 작성자와 다자바타 운영 데스크만 열람할 수 있는 비밀 문의글입니다."
+            t_copy["contact"] = ""
             t_copy["locked"] = True
         else:
             t_copy["locked"] = False
@@ -2249,7 +2472,7 @@ async def post_community_action(req: Request):
         "supportTickets": [],
     })
     profiles = db.setdefault("profiles", {})
-    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    now_str = now_kst().strftime("%Y-%m-%d %H:%M")
     today_str = now_str[:10]
 
     if action == "register_profile":
@@ -2282,7 +2505,7 @@ async def post_community_action(req: Request):
                     prof["passes"] = 3
         _recompute_user_tiers(profiles)
         db["updated_at"] = now_str
-        _save_json_all(COMMUNITY_DB_PATHS, db)
+        _save_community_db(db)
         return {"ok": True, "profile": profiles[uid]}
 
     elif action == "share_vault":
@@ -2326,7 +2549,7 @@ async def post_community_action(req: Request):
         }
         db.setdefault("vaultItems", []).insert(0, new_item)
         db["updated_at"] = now_str
-        _save_json_all(COMMUNITY_DB_PATHS, db)
+        _save_community_db(db)
         return {"ok": True, "item": new_item, "profile": prof}
 
     elif action == "import_vault":
@@ -2342,7 +2565,7 @@ async def post_community_action(req: Request):
                     profiles[uid]["passes"] = max(0, int(profiles[uid].get("passes") or 0) - 1)
                 _recompute_user_tiers(profiles)
                 db["updated_at"] = now_str
-                _save_json_all(COMMUNITY_DB_PATHS, db)
+                _save_community_db(db)
                 return {"ok": True, "item": it, "profile": profiles.get(uid)}
         raise HTTPException(status_code=404, detail="Vault item not found")
 
@@ -2367,7 +2590,7 @@ async def post_community_action(req: Request):
         }
         db.setdefault("loungePosts", []).insert(0, new_post)
         db["updated_at"] = now_str
-        _save_json_all(COMMUNITY_DB_PATHS, db)
+        _save_community_db(db)
         return {"ok": True, "post": new_post}
 
     elif action == "like_item":
@@ -2378,7 +2601,7 @@ async def post_community_action(req: Request):
             if it.get("id") == t_id:
                 it["likes"] = int(it.get("likes") or 0) + 1
                 db["updated_at"] = now_str
-                _save_json_all(COMMUNITY_DB_PATHS, db)
+                _save_community_db(db)
                 return {"ok": True, "likes": it["likes"]}
         return {"ok": False}
 
@@ -2398,7 +2621,7 @@ async def post_community_action(req: Request):
                 }
                 p.setdefault("comments", []).append(new_c)
                 db["updated_at"] = now_str
-                _save_json_all(COMMUNITY_DB_PATHS, db)
+                _save_community_db(db)
                 return {"ok": True, "comment": new_c}
         raise HTTPException(status_code=404, detail="Post not found")
 
@@ -2426,7 +2649,7 @@ async def post_community_action(req: Request):
         }
         db.setdefault("researchRequests", []).insert(0, new_req)
         db["updated_at"] = now_str
-        _save_json_all(COMMUNITY_DB_PATHS, db)
+        _save_community_db(db)
         return {"ok": True, "request": new_req, "profile": prof}
 
     elif action == "submit_research_answer":
@@ -2446,15 +2669,18 @@ async def post_community_action(req: Request):
                 }
                 rq.setdefault("answers", []).append(ans)
                 db["updated_at"] = now_str
-                _save_json_all(COMMUNITY_DB_PATHS, db)
+                _save_community_db(db)
                 return {"ok": True, "answer": ans}
         raise HTTPException(status_code=404, detail="Request not found")
 
     elif action == "accept_research_answer":
         req_id = str(body.get("requestId") or "")
         ans_id = str(body.get("answerId") or "")
+        requester_id = str(body.get("requesterId") or body.get("userId") or "").strip()
         for rq in (db.get("researchRequests") or []):
             if rq.get("id") == req_id and rq.get("status") == "open":
+                if rq.get("authorId") and requester_id and rq.get("authorId") != requester_id:
+                    raise HTTPException(status_code=403, detail="요청 작성자 본인만 답변을 채택할 수 있습니다.")
                 for ans in (rq.get("answers") or []):
                     if ans.get("id") == ans_id:
                         ans["isAccepted"] = True
@@ -2466,11 +2692,13 @@ async def post_community_action(req: Request):
                             profiles[ans_uid]["passes"] = int(profiles[ans_uid].get("passes") or 0) + int(rq.get("rewardPass") or 1)
                             _recompute_user_tiers(profiles)
                         db["updated_at"] = now_str
-                        _save_json_all(COMMUNITY_DB_PATHS, db)
+                        _save_community_db(db)
                         return {"ok": True, "request": rq}
         raise HTTPException(status_code=400, detail="Cannot accept answer")
 
     elif action == "create_ticket":
+        raw_pw = str(body.get("password") or "")[:32]
+        pw_hash = hashlib.sha256(raw_pw.encode("utf-8")).hexdigest() if raw_pw else ""
         new_tkt = {
             "id": f"tkt-{int(time.time() * 1000)}",
             "category": str(body.get("category") or "feature"),
@@ -2481,7 +2709,7 @@ async def post_community_action(req: Request):
             "authorNick": sanitize_html_content(str(body.get("authorNick") or "방문자"))[:24],
             "authorTier": int(body.get("authorTier") or 1),
             "isSecret": bool(body.get("isSecret")),
-            "password": str(body.get("password") or "")[:32],
+            "passwordHash": pw_hash,
             "status": "open",
             "created_at": now_str,
             "staffReply": None,
@@ -2489,8 +2717,9 @@ async def post_community_action(req: Request):
         }
         db.setdefault("supportTickets", []).insert(0, new_tkt)
         db["updated_at"] = now_str
-        _save_json_all(COMMUNITY_DB_PATHS, db)
-        return {"ok": True, "ticket": new_tkt}
+        _save_community_db(db)
+        safe_tkt = {k: v for k, v in new_tkt.items() if k not in ("password", "passwordHash")}
+        return {"ok": True, "ticket": safe_tkt}
 
     elif action == "admin_reply_ticket":
         if not is_authorized_admin(token=body.get("token"), pin=body.get("pin")):
@@ -2503,8 +2732,9 @@ async def post_community_action(req: Request):
                 t["staffReplyAt"] = now_str
                 t["status"] = "answered"
                 db["updated_at"] = now_str
-                _save_json_all(COMMUNITY_DB_PATHS, db)
-                return {"ok": True, "ticket": t}
+                _save_community_db(db)
+                safe_t = {k: v for k, v in t.items() if k not in ("password", "passwordHash")}
+                return {"ok": True, "ticket": safe_t}
         raise HTTPException(status_code=404, detail="Ticket not found")
 
     return {"ok": False, "detail": "Unknown action"}
@@ -2520,7 +2750,7 @@ async def post_trader_cloud_sync(req: Request):
         raise HTTPException(status_code=400, detail="Missing userId")
     cloud_db = _load_json_first(TRADER_CLOUD_DB_PATHS, lambda: {"users": {}})
     users_map = cloud_db.setdefault("users", {})
-    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = now_kst().strftime("%Y-%m-%d %H:%M:%S")
 
     if mode == "push":
         users_map[uid] = {

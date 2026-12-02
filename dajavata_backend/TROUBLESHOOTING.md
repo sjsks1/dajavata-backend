@@ -376,6 +376,17 @@
 - **원인:** 트리맵 분할 함수가 실제 픽셀 크기 대신 퍼센트(`100 × 100`)로 계산하여 가로로 넓은 업종 박스를 세로로 또 쪼개면서 높이 15px짜리 납작한 띠 모양이 생성됨.
 - **해결:** 실제 픽셀 종횡비(`wPx >= hPx`) 기반 `computePixelTreemap()` 알고리즘으로 교체하고, 히트맵 기본 높이를 `1,280px`(`920px` / `1,280px` / `1,680px` 선택 가능)로 확장하며 `#default-view-container` 및 `.main-home-dashboard`에 `flex: 1; min-height: 0;`을 적용.
 
-### 🌐 4. `dajavata.com` 도메인 등록처(Registrar) 확인 결과
+### 🚨 4. 새벽 시간대(한국장 마감·미국/유럽장 개장 시간)에 한국 지수가 '실시간'으로 뜨고 미국·유럽 지수가 '장마감'으로 뜨던 문제 해결 (`community_hub.js?v=9`, `dajavata_backend/main.py`)
+- **원인:**
+  1. `INDEX_GROUPS.GLOBAL` 및 `INDEX_GROUPS.EUROPE`에 `status: '실시간'`(코스피/코스닥)과 `status: '장마감'`(해외 지수 전체)이 고정 문자열로 하드코딩되어 있어 실제 접속 시각(예: 새벽 01:00 KST)의 거래소 개장 여부를 반영하지 못함.
+  2. 백엔드 `/api/market/heatmap-live`가 국내 KOSPI/KOSDAQ 2개 지수만 조회하고 해외 26개 지수(미국 5대 지수, 유럽 15개국 지수, 닛케이, 대만 가권, 환율, 국채금리, 금, WTI 원유)는 실시간 갱신하지 못했음.
+- **해결:**
+  1. **전 세계 거래소 현지 시각 기반 장 상태 자동 판별 엔진 (`getLiveMarketStatus(mktType, apiStatus)` & `renderStatusBadgeHtml()`):**
+     - `Intl.DateTimeFormat`으로 서울(`Asia/Seoul`), 뉴욕(`America/New_York`, 서머타임 자동 계산), 베를린(`Europe/Berlin`, CET/CEST 자동 계산), 도쿄(`Asia/Tokyo`) 현지 요일과 시·분을 산출하여 대형 스파크라인 카드와 소형 2×2 페어 카드 모두에 실시간 상태 배지(`🟢 장중 · 실시간`, `🟢 선물 실시간`, `🟢 24H 실시간`, `🟡 프리마켓`, `🟡 장마감 (시간외)`, `⚪ 애프터마켓 · 정규장마감`, `⚪ 장마감`)를 자동 표시.
+  2. **28개 글로벌 지수 실시간 시세 & 당일 15분봉 스파크라인 병렬 수집 (`GLOBAL_INDEX_YAHOO_SYMBOLS` in `main.py` & `applyLiveIndicesToGroups` in `community_hub.js`):**
+     - 백엔드 `/api/market/heatmap-live`에서 Yahoo Finance v8 Chart API(`interval=15m&range=1d`) 10개 병렬 스레드로 28개 전 지수의 현재가, 전일 종가, 등락폭, 등락률, 당일 고가/저가, 52주 최고/최저, 당일 15분봉 스파크라인 배열(`series`)을 0.3초 만에 수집하고, 코스피·코스닥은 네이버 실시간 지수 API로 오버레이.
+     - 메인 홈 활성화 중 **60초 주기 자동 새로고침 타이머(`homeState.liveRefreshTimer`)**로 지수와 히트맵 시세를 상시 동기화.
+
+### 🌐 5. `dajavata.com` 도메인 등록처(Registrar) 확인 결과
 - **등록 대행사:** **`Cloudflare, Inc.` (`https://dash.cloudflare.com/`, IANA ID: `1910`)**
 - **등록일 / 만료일:** `2026-08-26` 등록 ~ `2027-08-26` 만료 (네임서버: `merlin.ns.cloudflare.com`, `oaklyn.ns.cloudflare.com`).

@@ -15,7 +15,12 @@
     <meta property="og:title" content="DAJAVATA(다자바타) - 주식 테마 수급 분석 & AI 차트 스캐너">
     <meta property="og:description" content="실시간 국내외 주식 테마 수급 분석, AI 차트 스캐너, ICT 스마트 머니 시그널 및 심층 기업 분석 칼럼 제공">
     <meta property="og:url" content="https://www.dajavata.com/">
+    <meta property="og:image" content="https://www.dajavata.com/og-image.svg">
+    <meta name="twitter:card" content="summary_large_image">
     <meta name="theme-color" content="#0a0b10">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="manifest.json">
 
     <!-- Brand Favicon (SVG Vector Mark) -->
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -41,6 +46,7 @@
     <link rel="stylesheet" href="chart_scanner.css?v=9">
     <link rel="stylesheet" href="quant_hub.css?v=3">
     <link rel="stylesheet" href="community_hub.css?v=4">
+    <link rel="stylesheet" href="dajavata_pro.css?v=1">
     <!-- TradingView Lightweight Charts -->
     <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
 </head>
@@ -141,6 +147,12 @@
                         <li data-action="stock-low-per"><a href="#"><i class="ph ph-calculator"></i> PER 낮은 종목</a></li>
                         <li data-action="stock-high-marcap"><a href="#"><i class="ph ph-money"></i> 시가총액 높은 종목</a></li>
                         <li data-action="stock-high52"><a href="#"><i class="ph ph-crown"></i> 신고점 돌파 종목 (52주)</a></li>
+                        <li data-action="custom-screener">
+                            <a href="#"><i class="ph-fill ph-sliders-horizontal" style="color: #38bdf8;"></i> 나만의 조건검색식
+                                <span
+                                    style="background: linear-gradient(135deg, #0284c7, #2563eb); color: white; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-left: 4px;">PRO</span>
+                            </a>
+                        </li>
                     </ul>
                 </div>
 
@@ -168,7 +180,7 @@
                                     style="background: linear-gradient(135deg, #f59e0b, #d97706); color: white; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-left: 4px;">HOT</span>
                             </a>
                         </li>
-                        <li data-action="quant-promising"><a href="#"><i class="ph ph-arrows-Clockwise"></i> 낙폭과대 우량주
+                        <li data-action="quant-promising"><a href="#"><i class="ph ph-arrows-clockwise"></i> 낙폭과대 우량주
                                 랭킹</a></li>
                         <li data-action="quant-market-view"><a href="#"><i class="ph ph-globe-hemisphere-west"></i> 글로벌
                                 마켓 뷰 (수급/회전율)</a></li>
@@ -177,7 +189,7 @@
                         <li data-action="quant-etf-finder"><a href="#"><i class="ph ph-funnel"></i> 한·미 ETF 파인더</a></li>
                         <li data-action="quant-calendar"><a href="#"><i class="ph ph-calendar-check"></i> 증시 일정 캘린더</a>
                         </li>
-                        <li data-action="quant-guru"><a href="#"><i class="ph ph-Strategy"></i> 대가·큰손 포트폴리오 (Guru)</a>
+                        <li data-action="quant-guru"><a href="#"><i class="ph ph-strategy"></i> 대가·큰손 포트폴리오 (Guru)</a>
                         </li>
                         <li data-action="quant-money-flow"><a href="#"><i class="ph ph-currency-circle-dollar"></i> 머니
                                 플로우 (IPO·금리·유동성)</a></li>
@@ -195,6 +207,12 @@
                         <li data-action="trader-analytics"><a href="#"><i class="ph ph-chart-line-up"></i> 성과 분석실</a>
                         </li>
                         <li data-action="trader-vault"><a href="#"><i class="ph ph-hard-drive"></i> 데이터 보관함</a></li>
+                        <li data-action="pro-watchlist">
+                            <a href="#"><i class="ph-fill ph-bell-ringing" style="color: #fbbf24;"></i> 실시간 워치리스트·알림
+                                <span
+                                    style="background: linear-gradient(135deg, #d97706, #b45309); color: white; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-left: 4px;">LIVE</span>
+                            </a>
+                        </li>
                     </ul>
                 </div>
 
@@ -288,6 +306,9 @@
 
             <!-- 신규: 다자바타 알파 라운지 & 집단지성 커뮤니티 전용 뷰 컨테이너 (초기에는 숨김) -->
             <div id="community-hub-container" class="community-hub-container" style="display: none;"></div>
+
+            <!-- 신규: 다자바타 PRO 워크스페이스 컨테이너 (커스텀 조건검색식 · 실시간 워치리스트/알림) -->
+            <div id="pro-workspace-container" class="pro-workspace-container" style="display: none;"></div>
 
             <!-- 글로벌 하단 푸터 바 (Image 4 스타일) -->
             <footer class="dajavata-global-footer">
@@ -701,11 +722,21 @@
         </div>
     </div>
 
-    <script src="chart_scanner.js?v=20"></script>
-    <script src="trader_room.js?v=9"></script>
+    <script src="chart_scanner.js?v=22"></script>
+    <script src="trader_room.js?v=10"></script>
     <script src="quant_hub.js?v=11"></script>
-    <script src="community_hub.js?v=9"></script>
-    <script src="app.js?v=37"></script>
+    <script src="community_hub.js?v=11"></script>
+    <script src="app.js?v=39"></script>
+    <script src="dajavata_pro.js?v=1"></script>
+
+    <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->
+    <script>
+        if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register('sw.js').catch(function () {});
+            });
+        }
+    </script>
 
     <!-- Hidden Google Translate Element -->
     <div id="google_translate_element" style="display:none;" class="notranslate"></div>

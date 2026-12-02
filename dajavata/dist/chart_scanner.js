@@ -2384,6 +2384,23 @@
                                     <button class="cs-tf-btn" data-tf="1M">월봉</button>
                                     <button class="cs-tf-btn" data-tf="1Y">년봉</button>
                                 </div>
+
+                                <!-- 상대강도(RS) 벤치마크/대장주 비교 오버레이 -->
+                                <div style="display:inline-flex; align-items:center; gap:6px; margin-left:4px;">
+                                    <select id="cs-compare-select" title="벤치마크 또는 대장주 상대수익률 비교 오버레이"
+                                        style="background:rgba(15,23,42,0.85); color:#fbbf24; border:1px solid rgba(251,191,36,0.35); border-radius:6px; padding:4px 8px; font-size:11.5px; font-weight:700; cursor:pointer; outline:none; font-family:inherit;">
+                                        <option value="">📊 비교 오버레이 (OFF)</option>
+                                        <option value="KOSPI">🇰🇷 KOSPI 지수 비교</option>
+                                        <option value="KOSDAQ">🇰🇷 KOSDAQ 지수 비교</option>
+                                        <option value="NASDAQ">🇺🇸 NASDAQ 지수 비교</option>
+                                        <option value="SP500">🇺🇸 S&amp;P 500 비교</option>
+                                        <option value="SOX">🇺🇸 필라델피아 반도체(SOX)</option>
+                                        <option value="005930">🔥 삼성전자 (005930)</option>
+                                        <option value="000660">🔥 SK하이닉스 (000660)</option>
+                                        <option value="NVDA">🇺🇸 엔비디아 (NVDA)</option>
+                                    </select>
+                                    <span id="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 7px; border-radius:5px; font-family:monospace;"></span>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -3049,8 +3066,10 @@
             }
         });
 
-        // 단축키 바인딩 (Alt+F: 피보나치 되돌림, ESC: 작도 취소)
+        // 단축키 바인딩 (Alt+F: 피보나치 되돌림, ESC: 작도 취소) - 스캐너가 화면에 열려 있을 때만 동작
         window.addEventListener('keydown', (e) => {
+            const scannerEl = document.getElementById('chart-scanner-container');
+            if (!scannerEl || scannerEl.style.display === 'none') return;
             if (e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF')) {
                 e.preventDefault();
                 selectTool('fibonacci');
@@ -3066,7 +3085,7 @@
                 return;
             }
             if (e.key === 'Delete' || e.key === 'Backspace') {
-                if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) return;
+                if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.isContentEditable)) return;
                 if (state.userDrawings.length > 0) {
                     state.userDrawings.pop();
                     redrawDrawings();
@@ -4836,6 +4855,104 @@
                 updateStockList();
             });
         }
+
+        // 상대강도(RS) 벤치마크/대장주 비교 오버레이 바인딩
+        const compareSelect = container.querySelector('#cs-compare-select');
+        if (compareSelect) {
+            compareSelect.addEventListener('change', (e) => {
+                state.compareSymbol = e.target.value || '';
+                applyCompareOverlay(state.compareSymbol);
+            });
+        }
+    }
+
+    async function applyCompareOverlay(compareSym) {
+        const badge = document.getElementById('cs-compare-alpha-badge');
+        if (state.compareSeries && state.chartInstance) {
+            try { state.chartInstance.removeSeries(state.compareSeries); } catch (e) {}
+            state.compareSeries = null;
+        }
+        if (!compareSym || !state.chartInstance || !state.currentCandles || state.currentCandles.length < 5) {
+            if (badge) badge.style.display = 'none';
+            return;
+        }
+
+        const apiHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+            ? 'http://localhost:8001'
+            : 'https://dajavata-backend.onrender.com';
+        const tf = state.activeTimeframe || '1D';
+        const ptMap = { '1D': 'dayCandle', '1W': 'weekCandle', '1M': 'monthCandle', '1Y': 'yearCandle', '1h': '60m', '5m': '5m', '15m': '15m', '30m': '30m' };
+        const periodType = ptMap[tf] || 'dayCandle';
+
+        try {
+            const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}`);
+            if (!res.ok) return;
+            const data = await res.json();
+            const raw = data.priceInfos || [];
+            if (raw.length < 5) return;
+
+            const compByDate = new Map();
+            raw.forEach(it => {
+                const rawDt = String(it.localDate || it.localDateTime || '');
+                const closeVal = Number(it.closePrice || it.close || 0);
+                if (rawDt.length >= 8 && closeVal > 0) {
+                    const key = `${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)}`;
+                    compByDate.set(key, closeVal);
+                }
+            });
+
+            const baseCandles = state.currentCandles;
+            const matched = [];
+            for (const c of baseCandles) {
+                const tStr = typeof c.time === 'string'
+                    ? c.time.slice(0, 10)
+                    : new Date(Number(c.time) * 1000).toISOString().slice(0, 10);
+                const cv = compByDate.get(tStr);
+                if (cv && cv > 0) {
+                    matched.push({ time: c.time, stockClose: c.close, compClose: cv });
+                }
+            }
+            if (matched.length < 3) {
+                if (badge) {
+                    badge.style.display = 'inline-block';
+                    badge.style.background = 'rgba(148,163,184,0.18)';
+                    badge.style.color = '#cbd5e1';
+                    badge.textContent = `${compareSym} 날짜 매칭 부족`;
+                }
+                return;
+            }
+
+            const firstStock = matched[0].stockClose;
+            const firstComp = matched[0].compClose;
+            const scaledPoints = matched.map(m => ({
+                time: m.time,
+                value: Number((firstStock * (m.compClose / firstComp)).toFixed(2))
+            }));
+
+            state.compareSeries = state.chartInstance.addLineSeries({
+                color: '#fbbf24',
+                lineWidth: 2,
+                lineStyle: 2,
+                title: `비교: ${compareSym}`,
+                priceLineVisible: false,
+                lastValueVisible: true
+            });
+            state.compareSeries.setData(scaledPoints);
+
+            const lastM = matched[matched.length - 1];
+            const stockRet = ((lastM.stockClose / firstStock) - 1) * 100;
+            const compRet = ((lastM.compClose / firstComp) - 1) * 100;
+            const alpha = stockRet - compRet;
+            if (badge) {
+                badge.style.display = 'inline-block';
+                badge.style.background = alpha >= 0 ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)';
+                badge.style.color = alpha >= 0 ? '#34d399' : '#f87171';
+                badge.title = `기간 수익률: 현재종목 ${stockRet >= 0 ? '+' : ''}${stockRet.toFixed(1)}% vs ${compareSym} ${compRet >= 0 ? '+' : ''}${compRet.toFixed(1)}%`;
+                badge.textContent = `RS Alpha ${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p`;
+            }
+        } catch (e) {
+            if (badge) badge.style.display = 'none';
+        }
     }
 
     function clearTimeframeActiveStates() {
@@ -5145,6 +5262,9 @@
         renderBriefingAndTables(stock);
         renderChart(stock, dataset);
         resizeDrawingOverlay();
+        if (state.compareSymbol) {
+            applyCompareOverlay(state.compareSymbol);
+        }
 
         const listItemName = document.querySelector(`.cs-stock-item[data-code='${stock.code}'] .cs-stock-item-name span:first-child`);
         if (listItemName && stock.name) {
@@ -5687,7 +5807,24 @@
             const scannerMenuItem = document.querySelector('.menu-section li[data-action="chart-scanner"]');
             if (scannerMenuItem) scannerMenuItem.classList.add('active');
 
-            renderScanner(scannerContainer);
+            if (!state.isMounted || !scannerContainer.querySelector('#cs-chart-canvas')) {
+                state.isMounted = true;
+                renderScanner(scannerContainer);
+            } else {
+                // 이미 마운트되어 있으면 리스너·차트 재생성 없이 크기 및 드로잉 오버레이만 재동기화
+                requestAnimationFrame(() => {
+                    const chartCanvasBox = scannerContainer.querySelector('#cs-chart-canvas');
+                    const chartWrapper = scannerContainer.querySelector('#cs-chart-wrapper');
+                    if (state.chartInstance && chartCanvasBox && chartWrapper) {
+                        state.chartInstance.applyOptions({
+                            width: Math.max(300, chartCanvasBox.clientWidth),
+                            height: Math.max(300, chartWrapper.clientHeight)
+                        });
+                    }
+                    if (typeof resizeDrawingOverlay === 'function') resizeDrawingOverlay();
+                    if (typeof redrawDrawings === 'function') redrawDrawings();
+                });
+            }
         },
 
         hide() {

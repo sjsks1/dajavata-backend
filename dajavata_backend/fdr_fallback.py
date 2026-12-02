@@ -43,17 +43,25 @@ def StockListing(market='KRX'):
             
             for s in stocks:
                 try:
-                    fluctuationsRatio = float(s.get('fluctuationsRatio', 0))
+                    fluctuationsRatio = float(str(s.get('fluctuationsRatio', 0)).replace(',', '').replace('%', ''))
                 except (ValueError, TypeError):
                     fluctuationsRatio = 0.0
+                try:
+                    marcap_val = int(float(str(s.get('marketValueRaw', 0) or 0).replace(',', '')))
+                except (ValueError, TypeError):
+                    marcap_val = 0
+                try:
+                    close_val = int(float(str(s.get('closePriceRaw', 0) or 0).replace(',', '')))
+                except (ValueError, TypeError):
+                    close_val = 0
                     
                 all_data.append({
                     'Code': s.get('itemCode'),
                     'Name': s.get('stockName'),
                     'Market': m,
                     'ChagesRatio': fluctuationsRatio, # Note: deliberate typo ChagesRatio to match FDR
-                    'Marcap': int(s.get('marketValueRaw', 0) or 0),
-                    'Close': int(s.get('closePriceRaw', 0) or 0)
+                    'Marcap': marcap_val,
+                    'Close': close_val
                 })
                 
             total_count = res.get('totalCount', 0)

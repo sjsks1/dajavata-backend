@@ -110,9 +110,27 @@ def build_kr_rising_and_promising(all_stocks, theme_details):
         themes = stock_themes.get(code, [])
         primary_sector = themes[0] if themes else "일반산업"
 
-        # all_stocks.json에서 high52는 '52주 고점까지 남은 상승여력(%)', low52는 '52주 고점 대비 하락률(%)'
-        off_high52 = low52 if low52 < 0 else (-100.0 * high52 / (100.0 + max(high52, 0.0)))
-        off_high3y = float(s.get("low3y") if s.get("low3y") is not None else off_high52)
+        # all_stocks.json의 high52/high3y는 '((고점/현재가)-1)*100'(고점까지 상승여력, >=0)
+        # -> 고점 대비 하락률(off_high, <=0) = -100 * upside / (100 + upside)
+        # (거래정지 등으로 High=0이 되어 high52 <= -99.9로 깨진 이상치는 0.0 처리해 낙폭과대 오염 방지)
+        if high52 >= 0:
+            off_high52 = -100.0 * high52 / (100.0 + high52)
+        elif high52 > -99.0:
+            off_high52 = high52
+        else:
+            off_high52 = 0.0
+
+        if high3y >= 0:
+            off_high3y = -100.0 * high3y / (100.0 + high3y)
+        elif high3y > -99.0:
+            off_high3y = high3y
+        else:
+            off_high3y = off_high52
+
+        # low52 역시 무거래일 Low=0 이상치(-100%) 방어
+        clean_low52 = low52 if low52 > -99.5 else 0.0
+        # 저점 대비 상승률(%) = (현재가/저점 - 1)*100 = -100 * low52 / (100 + low52)
+        from_low52 = (-100.0 * clean_low52 / (100.0 + clean_low52)) if (-99.5 < clean_low52 < 0) else 0.0
 
         valid_stocks.append({
             "code": code,
@@ -123,7 +141,7 @@ def build_kr_rising_and_promising(all_stocks, theme_details):
             "day3": day3,
             "high52": round(off_high52, 2),      # 고점 대비 하락률 (음수, 예: -35.2%)
             "upside52": round(high52, 2),        # 고점까지 상승여력 (양수, 예: +54.3%)
-            "low52": low52,
+            "low52": round(from_low52, 2),       # 저점 대비 상승률 (양수, 예: +28.4%)
             "neglect52": neglect52,
             "high3y": round(off_high3y, 2),
             "PER": per,
@@ -354,7 +372,8 @@ def build_kr_peer_groups(theme_cache, theme_details, all_stocks):
             })
         peers.sort(key=lambda x: x["marcap"], reverse=True)
         try:
-            avg_chg = float(str(t.get("day1", "0")).replace("%", "").replace("+", ""))
+            raw_chg = t.get("day1Pos") if t.get("day1Pos") is not None else t.get("day1", "0")
+            avg_chg = float(str(raw_chg).replace("%", "").replace("+", "").replace(",", ""))
         except Exception:
             avg_chg = 0.0
         groups.append({
@@ -490,7 +509,15 @@ def build_kr_gurus(all_stocks):
             "size_tier": "W",
             "aum_label": "60조 원 ($45B+)",
             "desc": "52주 신고가 권역에서 강력한 수출 성장세를 기록 중인 K-주도주 포트폴리오",
-            "holdings": pick_holdings(lambda s: float(s.get("marcap") or 0) >= 800000000000 and float(s.get("high52") or -50) >= -12.0, 18)
+            "holdings": pick_holdings(
+                lambda s: float(s.get("marcap") or 0) >= 800000000000
+                and s.get("high52") is not None
+                and (
+                    (0.0 <= float(s.get("high52")) <= 13.64)
+                    or (-12.0 <= float(s.get("high52")) < 0.0)
+                ),
+                18
+            )
         }
     ]
     return kr_gurus
@@ -1180,7 +1207,22 @@ def main():
         "money_flow": money_flow_data
     }
 
-    # Save and sync to all 3 data directories (Rule #1.4 in AGENTS.md)
+    # Safeguard: 외부 API 장애로 US 주요 섹션이 빈 경우 기존 정상 캐시에서 해당 섹션 보존
+    prev_cache = load_local_json("data/quant_hub_cache.json", default={}) or {}
+    if not payload["rising"]["us"].get("top") and (prev_cache.get("rising") or {}).get("us", {}).get("top"):
+        payload["rising"]["us"] = prev_cache["rising"]["us"]
+    if not payload["promising"]["us"] and (prev_cache.get("promising") or {}).get("us"):
+        payload["promising"]["us"] = prev_cache["promising"]["us"]
+    if not payload["market_view"]["us"] and (prev_cache.get("market_view") or {}).get("us"):
+        payload["market_view"]["us"] = prev_cache["market_view"]["us"]
+    if not payload["peer"]["us"] and (prev_cache.get("peer") or {}).get("us"):
+        payload["peer"]["us"] = prev_cache["peer"]["us"]
+    if not payload["etf_finder"]["us"] and (prev_cache.get("etf_finder") or {}).get("us"):
+        payload["etf_finder"]["us"] = prev_cache["etf_finder"]["us"]
+    if not payload["guru"]["us"].get("items") and (prev_cache.get("guru") or {}).get("us", {}).get("items"):
+        payload["guru"]["us"] = prev_cache["guru"]["us"]
+
+    # Save and sync to all 3 data directories atomically (Rule #1.4 in AGENTS.md)
     target_dirs = [
         os.path.join(BASE_DIR, "data"),
         os.path.join(BASE_DIR, "dajavata_backend", "data"),
@@ -1189,8 +1231,10 @@ def main():
     for d in target_dirs:
         os.makedirs(d, exist_ok=True)
         out_file = os.path.join(d, "quant_hub_cache.json")
-        with open(out_file, "w", encoding="utf-8") as f:
+        tmp_file = out_file + ".tmp"
+        with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp_file, out_file)
         size_kb = os.path.getsize(out_file) / 1024
         print(f"Saved: {out_file} ({size_kb:.1f} KB)")
 

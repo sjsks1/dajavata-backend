@@ -152,28 +152,36 @@ def calculate_stock_metrics(code, df_krx):
             return None
             
         current_price = df['Close'].iloc[-1]
+        if not current_price or current_price <= 0:
+            return None
         
         # 1일 등락률
-        day1 = ((current_price / df['Close'].iloc[-2]) - 1) * 100 if len(df) >= 2 else 0
+        day1 = ((current_price / df['Close'].iloc[-2]) - 1) * 100 if len(df) >= 2 and df['Close'].iloc[-2] > 0 else 0
         
         # 3일 합산
-        day3 = ((current_price / df['Close'].iloc[-4]) - 1) * 100 if len(df) >= 4 else 0
+        day3 = ((current_price / df['Close'].iloc[-4]) - 1) * 100 if len(df) >= 4 and df['Close'].iloc[-4] > 0 else 0
         
-        # 52주
+        # 52주 (거래정지/무거래일의 High=0, Low=0 이상치 제외)
         if len(df) > 250:
             cutoff = df.index.max() - pd.DateOffset(weeks=52)
             df_52w = df[df.index >= cutoff]
         else:
             df_52w = df
-        high52 = df_52w['High'].max()
-        low52 = df_52w['Low'].min()
+        valid_h52 = df_52w.loc[df_52w['High'] > 0, 'High']
+        valid_l52 = df_52w.loc[df_52w['Low'] > 0, 'Low']
+        valid_c52 = df_52w.loc[df_52w['Close'] > 0, 'Close']
+        high52 = valid_h52.max() if not valid_h52.empty else (valid_c52.max() if not valid_c52.empty else current_price)
+        low52 = valid_l52.min() if not valid_l52.empty else (valid_c52.min() if not valid_c52.empty else current_price)
         high52_change = ((high52 / current_price) - 1) * 100
         low52_change = ((low52 / current_price) - 1) * 100
         neglect52 = ((current_price - low52) / (high52 - low52)) * 100 if high52 != low52 else 0
         
-        # 3년
-        high3y = df['High'].max()
-        low3y = df['Low'].min()
+        # 3년 (거래정지/무거래일의 High=0, Low=0 이상치 제외)
+        valid_h3y = df.loc[df['High'] > 0, 'High']
+        valid_l3y = df.loc[df['Low'] > 0, 'Low']
+        valid_c3y = df.loc[df['Close'] > 0, 'Close']
+        high3y = valid_h3y.max() if not valid_h3y.empty else (valid_c3y.max() if not valid_c3y.empty else current_price)
+        low3y = valid_l3y.min() if not valid_l3y.empty else (valid_c3y.min() if not valid_c3y.empty else current_price)
         high3y_change = ((high3y / current_price) - 1) * 100
         low3y_change = ((low3y / current_price) - 1) * 100
         neglect3y = ((current_price - low3y) / (high3y - low3y)) * 100 if high3y != low3y else 0
@@ -292,14 +300,14 @@ async def main():
     kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
     kst_update_str = kst_now.strftime("%m.%d %H:%M")
 
-    # 5.5. 네이버 실시간 호가/현재가 일괄 동기화 (100개씩 배치 호출하여 100% 실시간 시세 반영)
+    # 5.5. 네이버 실시간 호가/현재가 일괄 동기화 (20개씩 안전 배치 호출 + 하락 부호 보정)
     print("Fetching live real-time prices & change rates from Naver Polling API...")
     async with aiohttp.ClientSession() as poll_session:
-        batch_size = 100
+        batch_size = 20
         for i in range(0, len(unique_codes), batch_size):
             batch = unique_codes[i:i+batch_size]
             url = f"https://polling.finance.naver.com/api/realtime/domestic/stock/{','.join(batch)}"
-            headers = {'User-Agent': 'Mozilla/5.0'}
+            headers = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.naver.com'}
             try:
                 async with poll_session.get(url, headers=headers, timeout=10) as p_res:
                     if p_res.status == 200:
@@ -315,7 +323,10 @@ async def main():
                             except:
                                 live_price = None
                             try:
-                                live_day1 = float(str(ratio_raw).replace('%', '').replace('+', ''))
+                                live_day1 = float(str(ratio_raw).replace('%', '').replace('+', '').replace(',', ''))
+                                cmp_code = str((item.get('compareToPreviousPrice') or {}).get('code') or item.get('rf') or '')
+                                if cmp_code in ('4', '5') and live_day1 > 0:
+                                    live_day1 = -live_day1
                             except:
                                 live_day1 = None
                             
@@ -410,7 +421,7 @@ async def main():
                 target_path = os.path.join(t_dir, fname)
                 tmp_path = target_path + '.tmp'
                 with open(tmp_path, 'w', encoding='utf-8') as f:
-                    json.dump(payload, f, ensure_ascii=False, indent=2)
+                    json.dump(payload, f, ensure_ascii=False, separators=(',', ':'))
                 if os.path.exists(target_path):
                     os.replace(tmp_path, target_path)
                 else:

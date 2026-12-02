@@ -8,6 +8,15 @@
 
     const DB_KEY = 'dajavata_trader_db_v1';
 
+    function escHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     // 기본 초기 데이터 (최초 접속 시 빈 화면 대신 실전 가이드용 데이터 제공)
     const DEFAULT_DATA = {
         profile: {
@@ -911,13 +920,13 @@
                                             ${activePlans.map(p => `
                                                 <tr>
                                                     <td>
-                                                        <strong style="color:#fff;">${p.stockName}</strong> 
-                                                        <span style="font-size:11px; color:var(--text-muted);">${p.stockCode || ''}</span>
+                                                        <strong style="color:#fff;">${escHtml(p.stockName)}</strong> 
+                                                        <span style="font-size:11px; color:var(--text-muted);">${escHtml(p.stockCode || '')}</span>
                                                     </td>
-                                                    <td>${p.setup || '-'}</td>
-                                                    <td>${p.timeframe || '-'}</td>
+                                                    <td>${escHtml(p.setup || '-')}</td>
+                                                    <td>${escHtml(p.timeframe || '-')}</td>
                                                     <td><strong class="pos">1 : ${p.riskCalc ? formatNumber(p.riskCalc.rrRatio, 1) : '-'}</strong></td>
-                                                    <td><span class="tw-badge tw-badge-status-active">${p.status}</span></td>
+                                                    <td><span class="tw-badge tw-badge-status-active">${escHtml(p.status)}</span></td>
                                                     <td>
                                                         <button class="tw-btn tw-btn-secondary tw-btn-sm btn-open-plan" data-id="${p.id}">열기</button>
                                                     </td>
@@ -955,9 +964,9 @@
                                         <tbody>
                                             ${journal.slice(0, 4).map(j => `
                                                 <tr>
-                                                    <td>${j.exitDate || j.entryDate}</td>
-                                                    <td><strong style="color:#fff;">${j.stockName}</strong></td>
-                                                    <td>${j.setup || '-'}</td>
+                                                    <td>${escHtml(j.exitDate || j.entryDate)}</td>
+                                                    <td><strong style="color:#fff;">${escHtml(j.stockName)}</strong></td>
+                                                    <td>${escHtml(j.setup || '-')}</td>
                                                     <td class="${j.pnlAmount >= 0 ? 'pos' : 'neg'}"><strong>${j.pnlAmount >= 0 ? '+' : ''}${formatKRW(j.pnlAmount)}</strong></td>
                                                     <td class="${j.realizedR >= 0 ? 'pos' : 'neg'}"><strong>${j.realizedR >= 0 ? '+' : ''}${formatNumber(j.realizedR, 2)}R</strong></td>
                                                     <td>
@@ -986,7 +995,7 @@
                                     <div class="tw-focus-item ${f.done ? 'done' : ''}" data-id="${f.id}">
                                         <div class="tw-focus-item-left">
                                             <input type="checkbox" class="focus-chk" ${f.done ? 'checked' : ''}>
-                                            <span>${f.text}</span>
+                                            <span>${escHtml(f.text)}</span>
                                         </div>
                                         <div class="tw-focus-item-actions">
                                             <button class="tw-icon-btn btn-del-focus" title="삭제"><i class="ph ph-trash"></i></button>
@@ -2450,12 +2459,12 @@
                                 ${plans.map(p => `
                                     <tr>
                                         <td>
-                                            <strong style="color:#fff;">${p.stockName}</strong>
-                                            <div style="font-size:11px; color:var(--text-muted);">${p.stockCode || ''}</div>
+                                            <strong style="color:#fff;">${escHtml(p.stockName)}</strong>
+                                            <div style="font-size:11px; color:var(--text-muted);">${escHtml(p.stockCode || '')}</div>
                                         </td>
-                                        <td>${p.market || '국내주식'}</td>
-                                        <td>${p.setup || '-'}</td>
-                                        <td><span class="tw-badge tw-badge-long">${p.direction || 'Long'}</span></td>
+                                        <td>${escHtml(p.market || '국내주식')}</td>
+                                        <td>${escHtml(p.setup || '-')}</td>
+                                        <td><span class="tw-badge tw-badge-long">${escHtml(p.direction || 'Long')}</span></td>
                                         <td><strong class="pos">1 : ${p.riskCalc ? formatNumber(p.riskCalc.rrRatio, 1) : '-'}</strong></td>
                                         <td><span style="font-size:12px; color:var(--text-muted);">${p.version || 'v1'}</span></td>
                                         <td>
@@ -2784,8 +2793,8 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-arrow-left"></i> <a href="#" id="link-back-plans" style="color:inherit; text-decoration:none;">시나리오 목록으로</a></div>
-                        <h1>${plan.stockName} 매매 시나리오 상세 (${plan.version || 'v1'})</h1>
-                        <p class="tw-desc">작성일시: ${new Date(plan.createdAt).toLocaleString()} | 상태: <strong style="color:#fff;">${plan.status}</strong></p>
+                        <h1>${escHtml(plan.stockName)} 매매 시나리오 상세 (${escHtml(plan.version || 'v1')})</h1>
+                        <p class="tw-desc">작성일시: ${new Date(plan.createdAt).toLocaleString()} | 상태: <strong style="color:#fff;">${escHtml(plan.status)}</strong></p>
                     </div>
                     <div class="tw-header-right">
                         <button class="tw-btn tw-btn-primary tw-btn-sm" id="btn-convert-to-journal">
@@ -2801,23 +2810,23 @@
 
                     <div class="tw-calc-result-row">
                         <span class="k">시장 / 전략 기법</span>
-                        <span class="v">${plan.market} | ${plan.setup}</span>
+                        <span class="v">${escHtml(plan.market)} | ${escHtml(plan.setup)}</span>
                     </div>
                     <div class="tw-calc-result-row">
                         <span class="k">타임프레임</span>
-                        <span class="v">${plan.timeframe}</span>
+                        <span class="v">${escHtml(plan.timeframe)}</span>
                     </div>
                     <div class="tw-calc-result-row">
                         <span class="k">주요 가격대 (Key Level)</span>
-                        <span class="v">${plan.keyLevel || '-'}</span>
+                        <span class="v">${escHtml(plan.keyLevel || '-')}</span>
                     </div>
                     <div class="tw-calc-result-row highlight">
                         <span class="k" style="color:#fff; font-weight:700;">원칙 손절 기준 (무효화 조건)</span>
-                        <span class="v" style="color:var(--pos);">${plan.invalidation}</span>
+                        <span class="v" style="color:var(--pos);">${escHtml(plan.invalidation)}</span>
                     </div>
                     <div class="tw-calc-result-row">
                         <span class="k">매수 확정 타점 (진입 트리거)</span>
-                        <span class="v">${plan.entryTrigger}</span>
+                        <span class="v">${escHtml(plan.entryTrigger)}</span>
                     </div>
                     ${plan.riskCalc ? `
                         <div class="tw-calc-result-row">
@@ -2910,9 +2919,9 @@
                                 <tbody>
                                     ${journal.map(j => `
                                         <tr>
-                                            <td>${j.entryDate} ~ ${j.exitDate || '-'}</td>
-                                            <td><strong style="color:#fff;">${j.stockName}</strong></td>
-                                            <td>${j.setup || '-'}</td>
+                                            <td>${escHtml(j.entryDate)} ~ ${escHtml(j.exitDate || '-')}</td>
+                                            <td><strong style="color:#fff;">${escHtml(j.stockName)}</strong></td>
+                                            <td>${escHtml(j.setup || '-')}</td>
                                             <td>${formatKRW(j.entryPrice)} → ${formatKRW(j.exitPrice)}</td>
                                             <td>${(j.shares || 0).toLocaleString()}주</td>
                                             <td class="${j.pnlAmount >= 0 ? 'pos' : 'neg'}"><strong>${j.pnlAmount >= 0 ? '+' : ''}${formatKRW(j.pnlAmount)}</strong></td>
@@ -2957,8 +2966,8 @@
                                 <tbody>
                                     ${journal.filter(j => !j.reviewed).map(j => `
                                         <tr>
-                                            <td>${j.exitDate}</td>
-                                            <td><strong style="color:#fff;">${j.stockName}</strong></td>
+                                            <td>${escHtml(j.exitDate)}</td>
+                                            <td><strong style="color:#fff;">${escHtml(j.stockName)}</strong></td>
                                             <td class="${j.pnlAmount >= 0 ? 'pos' : 'neg'}">${j.pnlAmount >= 0 ? '+' : ''}${formatKRW(j.pnlAmount)}</td>
                                             <td><span class="tw-badge tw-badge-status-draft">복기 필요</span></td>
                                             <td>
@@ -2997,10 +3006,10 @@
                                 <tbody>
                                     ${db.skipLogs.map(s => `
                                         <tr>
-                                            <td>${s.date}</td>
-                                            <td><strong style="color:#fff;">${s.stockName}</strong></td>
-                                            <td style="color:var(--text-muted);">${s.intendedSetup || '-'}</td>
-                                            <td><strong>${s.reason}</strong></td>
+                                            <td>${escHtml(s.date)}</td>
+                                            <td><strong style="color:#fff;">${escHtml(s.stockName)}</strong></td>
+                                            <td style="color:var(--text-muted);">${escHtml(s.intendedSetup || '-')}</td>
+                                            <td><strong>${escHtml(s.reason)}</strong></td>
                                         </tr>
                                     `).join('')}
                                 </tbody>
@@ -3271,7 +3280,7 @@
             modal.innerHTML = `
                 <div class="tw-modal">
                     <div class="tw-modal-header">
-                        <h3><i class="ph ph-note-pencil" style="color:var(--pos);"></i> 매매 복기: ${trade.stockName}</h3>
+                        <h3><i class="ph ph-note-pencil" style="color:var(--pos);"></i> 매매 복기: ${escHtml(trade.stockName)}</h3>
                         <button class="tw-icon-btn btn-close-modal"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="tw-modal-body">
@@ -3299,7 +3308,7 @@
 
                         <div class="tw-form-group">
                             <label>이번 거래에서 배운 핵심 교훈 (Key Takeaway)</label>
-                            <textarea class="tw-note-textarea" id="review-notes-input" placeholder="다음 매매를 위해 개선할 점을 솔직하게 기록하세요...">${trade.notes || ''}</textarea>
+                            <textarea class="tw-note-textarea" id="review-notes-input" placeholder="다음 매매를 위해 개선할 점을 솔직하게 기록하세요...">${escHtml(trade.notes || '')}</textarea>
                         </div>
                     </div>
                     <div class="tw-modal-footer">
@@ -3619,11 +3628,11 @@
                                 <div class="tw-section-card" style="margin-bottom:0; padding:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08);">
                                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                                         <div style="display:flex; align-items:center; gap:8px;">
-                                            <strong style="font-size:15px; color:#fff;">${t.stockName}</strong>
+                                            <strong style="font-size:15px; color:#fff;">${escHtml(t.stockName)}</strong>
                                             <span class="tw-badge ${t.ruleCompliance === 'Yes' ? 'tw-badge-status-active' : 'tw-badge-status-cancel'}">
                                                 ${t.ruleCompliance === 'Yes' ? '원칙 준수' : '원칙 미준수'}
                                             </span>
-                                            <span style="font-size:11px; color:var(--text-muted);">${t.setup || '일반 매매'}</span>
+                                            <span style="font-size:11px; color:var(--text-muted);">${escHtml(t.setup || '일반 매매')}</span>
                                         </div>
                                         <div class="${t.pnlAmount >= 0 ? 'pos' : 'neg'}" style="font-size:14px; font-weight:700;">
                                             ${t.pnlAmount >= 0 ? '+' : ''}${formatKRW(t.pnlAmount)} (${t.realizedR >= 0 ? '+' : ''}${formatNumber(t.realizedR, 2)}R)
@@ -3636,12 +3645,12 @@
                                     </div>
                                     ${(t.mistakes && t.mistakes.length > 0) ? `
                                         <div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px;">
-                                            ${t.mistakes.map(m => `<span class="tw-badge" style="background:rgba(249,77,93,0.15); color:var(--pos); font-size:10px;">${m}</span>`).join('')}
+                                            ${t.mistakes.map(m => `<span class="tw-badge" style="background:rgba(249,77,93,0.15); color:var(--pos); font-size:10px;">${escHtml(m)}</span>`).join('')}
                                         </div>
                                     ` : ''}
                                     ${t.notes ? `
                                         <div style="background:rgba(0,0,0,0.25); border-radius:6px; padding:8px 10px; font-size:12px; color:#e2e8f0; line-height:1.4; margin-bottom:8px;">
-                                            ${t.notes}
+                                            ${escHtml(t.notes)}
                                         </div>
                                     ` : ''}
                                     <div style="display:flex; justify-content:flex-end;">
