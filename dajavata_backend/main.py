@@ -2146,12 +2146,13 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
     clean_key = f"{code.strip().upper()}:{periodType}"
     now_ts = time.time()
     cached = _stock_chart_cache.get(clean_key)
-    if cached and (now_ts - cached["ts"] < 90):
+    cache_ttl = 60 if any(k in periodType for k in ("m", "h", "day")) and periodType != "dayCandle" else 240
+    if cached and (now_ts - cached["ts"] < cache_ttl):
         return cached["data"]
     result = _fetch_stock_chart_uncached(code, periodType)
     if isinstance(result, dict) and result.get("priceInfos"):
         _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
-        _prune_ttl_cache(_stock_chart_cache, max_size=400, ttl_sec=180)
+        _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=300)
     return result
 
 def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):

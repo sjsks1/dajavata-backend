@@ -1526,8 +1526,16 @@
     // -------------------------------------------------------------
     // 6. 캔들 차트 데이터셋 로드 (국내 네이버 API & 실시간 SMC 엔진 폴백)
     // -------------------------------------------------------------
+    const liveChartMemCache = new Map();
+    const LIVE_CHART_CACHE_TTL_MS = 180000;
+
     async function fetchLiveChartDataset(stock, tf) {
         const isOverseas = isOverseasStock(stock.code, stock.market);
+        const cacheKey = `${String(stock.code || '').trim().toUpperCase()}:${tf}`;
+        const cachedEntry = liveChartMemCache.get(cacheKey);
+        if (cachedEntry && (Date.now() - cachedEntry.ts) < LIVE_CHART_CACHE_TTL_MS && cachedEntry.dataset && cachedEntry.dataset.candles && cachedEntry.dataset.candles.length >= 5) {
+            return cachedEntry.dataset;
+        }
 
         let periodType = 'dayCandle';
         if (tf.endsWith('m') || tf.endsWith('h')) periodType = tf;
@@ -1536,34 +1544,47 @@
         else if (tf === '1M') periodType = 'monthCandle';
         else if (tf === '1Y') periodType = 'yearCandle';
 
-        // 1차 엔드포인트: 백엔드 멀티 소스 실시간 차트 API (Yahoo Finance v8 / 네이버 / GoodStock / FDR)
-        // Render 콜드 스타트 시 무한 대기 방지용 타임아웃 적용
+        const saveAndReturn = (ds) => {
+            if (ds && !ds.isUnavailable && Array.isArray(ds.candles) && ds.candles.length >= 5) {
+                liveChartMemCache.set(cacheKey, { ts: Date.now(), dataset: ds });
+            }
+            return ds;
+        };
+
+        // 1차 엔드포인트: 백엔드 멀티 소스 실시간 차트 API (Render 워밍업/해외→한국 왕복 지연 대응 18초 타임아웃 + 실패 시 1회 자동 재시도)
         const endpoints = [];
         if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
             endpoints.push(`http://localhost:8001/api/chart/${stock.code}?periodType=${periodType}`);
         }
         endpoints.push(`https://dajavata-backend.onrender.com/api/chart/${stock.code}?periodType=${periodType}`);
 
-        for (const ep of endpoints) {
-            try {
-                const ctrl = new AbortController();
-                const tid = setTimeout(() => ctrl.abort(), 5500);
-                const res = await fetch(ep, { signal: ctrl.signal });
-                clearTimeout(tid);
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data && data.priceInfos && data.priceInfos.length > 0) {
-                        if (isOverseas && data.shortName && (stock.name === stock.code || stock.name === `${stock.code} (${stock.code})`)) {
-                            stock.name = `${data.shortName} (${stock.code})`;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            for (const ep of endpoints) {
+                try {
+                    const ctrl = new AbortController();
+                    const tid = setTimeout(() => ctrl.abort(), attempt === 0 ? 18000 : 22000);
+                    const res = await fetch(ep, { signal: ctrl.signal });
+                    clearTimeout(tid);
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (data && data.priceInfos && data.priceInfos.length > 0) {
+                            if (isOverseas && data.shortName && (stock.name === stock.code || stock.name === `${stock.code} (${stock.code})`)) {
+                                stock.name = `${data.shortName} (${stock.code})`;
+                            }
+                            if (isOverseas && data.exchangeName && !stock.market) {
+                                stock.market = data.exchangeName === 'NMS' ? 'NASDAQ' : (data.exchangeName === 'NYQ' ? 'NYSE' : data.exchangeName);
+                            }
+                            return saveAndReturn(parseLivePriceInfos(data.priceInfos, tf, stock, isOverseas));
                         }
-                        if (isOverseas && data.exchangeName && !stock.market) {
-                            stock.market = data.exchangeName === 'NMS' ? 'NASDAQ' : (data.exchangeName === 'NYQ' ? 'NYSE' : data.exchangeName);
-                        }
-                        return parseLivePriceInfos(data.priceInfos, tf, stock, isOverseas);
                     }
+                } catch (err) {
+                    // fall through
                 }
-            } catch (err) {
-                // fall through
+            }
+            // 미국 종목은 1차 실패 시 즉시 GoodStock123 직결 폴백으로 이동
+            if (isOverseas) break;
+            if (attempt === 0) {
+                await new Promise(r => setTimeout(r, 900));
             }
         }
 
@@ -1573,7 +1594,7 @@
             try {
                 const gsRange = (tf === '1W' || tf === '1M' || tf === '1Y') ? '5Y' : '1Y';
                 const ctrl = new AbortController();
-                const tid = setTimeout(() => ctrl.abort(), 5000);
+                const tid = setTimeout(() => ctrl.abort(), 8000);
                 const gsRes = await fetch(`https://goodstock123.com/api/fundamentals/price-history?symbol=${baseSym}&range=${gsRange}`, { signal: ctrl.signal });
                 clearTimeout(tid);
                 if (gsRes.ok) {
@@ -1603,7 +1624,7 @@
                             }
                         }
                         if (dates.length >= 5) {
-                            return parseSmcChartDataset({ dates, ohlc }, tf, stock, true);
+                            return saveAndReturn(parseSmcChartDataset({ dates, ohlc }, tf, stock, true));
                         }
                     }
                 }
@@ -1621,13 +1642,13 @@
             for (const ep of smcEndpoints) {
                 try {
                     const ctrl = new AbortController();
-                    const tid = setTimeout(() => ctrl.abort(), 5000);
+                    const tid = setTimeout(() => ctrl.abort(), 14000);
                     const res = await fetch(ep, { signal: ctrl.signal });
                     clearTimeout(tid);
                     if (res.ok) {
                         const data = await res.json();
                         if (data && data.dates && data.dates.length > 0 && data.ohlc && data.ohlc.length > 0) {
-                            return parseSmcChartDataset(data, tf, stock, isOverseas);
+                            return saveAndReturn(parseSmcChartDataset(data, tf, stock, isOverseas));
                         }
                     }
                 } catch (err) {
@@ -1655,7 +1676,7 @@
                         const candles = candleList.map(c => ({
                             time: c.time, open: c.open, high: c.high, low: c.low, close: c.close
                         }));
-                        return finalizeProcessedCandles(candles, tf, stock, true, false);
+                        return saveAndReturn(finalizeProcessedCandles(candles, tf, stock, true, false));
                     }
                 }
             } catch (err) {
@@ -1663,7 +1684,16 @@
             }
         }
 
-        return generateFallbackDataset(stock, tf, isOverseas);
+        // 절대 가짜 사인파 캔들을 실제 차트처럼 속여 그리지 않고, 정직한 재시도 상태 반환
+        return {
+            candles: [],
+            supportLine: [],
+            touchPoints: [],
+            isIntraday: tf.endsWith('m') || tf.endsWith('h'),
+            isOverseas,
+            tfChangeRate: null,
+            isUnavailable: true
+        };
     }
 
     function isOverseasStock(code, market) {
@@ -6006,9 +6036,55 @@
             }
         });
 
+        // 로딩 인디케이터(0.35초 이상 소요 시에만 자연스럽게 표시)
+        const chartWrapEl = document.getElementById('cs-chart-wrapper');
+        let loadBanner = document.getElementById('cs-chart-loading-pill');
+        let loadTimer = setTimeout(() => {
+            if (mySeq !== selectStockSeq || !chartWrapEl) return;
+            if (!loadBanner) {
+                loadBanner = document.createElement('div');
+                loadBanner.id = 'cs-chart-loading-pill';
+                loadBanner.style.cssText = 'position:absolute; top:14px; left:50%; transform:translateX(-50%); z-index:30; background:rgba(15,23,42,0.92); border:1px solid rgba(56,189,248,0.45); color:#e2e8f0; padding:7px 14px; border-radius:999px; font-size:12px; font-weight:700; box-shadow:0 8px 24px rgba(0,0,0,0.45); pointer-events:none;';
+                chartWrapEl.appendChild(loadBanner);
+            }
+            loadBanner.textContent = `⏳ ${stock.name} 실시간 캔들 데이터 불러오는 중...`;
+            loadBanner.style.display = 'block';
+        }, 350);
+
         // 캔들 데이터셋 로드 (빠른 연속 클릭 시 이전 종목 응답 무시)
         const dataset = await fetchLiveChartDataset(stock, state.activeTimeframe);
+        clearTimeout(loadTimer);
+        const existingPill = document.getElementById('cs-chart-loading-pill');
+        if (existingPill) existingPill.style.display = 'none';
         if (mySeq !== selectStockSeq) return;
+
+        // 모든 실시간 API 응답 지연 시 가짜 사인파 차트 대신 정직한 재시도 안내 표시
+        if (dataset.isUnavailable || !dataset.candles || dataset.candles.length === 0) {
+            renderStockHeader(stock, dataset);
+            const tvBox = document.getElementById('cs-tv-chart');
+            if (tvBox) {
+                if (state.chartInstance) {
+                    try { state.chartInstance.remove(); } catch (e) {}
+                    state.chartInstance = null;
+                }
+                tvBox.innerHTML = `
+                    <div style="height:100%; min-height:420px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; color:#cbd5e1; text-align:center; padding:24px;">
+                        <i class="ph-fill ph-cloud-warning" style="font-size:38px; color:#fbbf24;"></i>
+                        <div style="font-size:15px; font-weight:800; color:#f8fafc;">실시간 차트 서버 응답이 일시 지연되고 있습니다</div>
+                        <div style="font-size:12.5px; color:#94a3b8; max-width:420px; line-height:1.5;">
+                            왜곡된 가상 캔들을 표시하지 않도록 보호 중입니다. 무료 백엔드 웨이크업이 완료되면 실제 시세 캔들이 바로 로드됩니다.
+                        </div>
+                        <button type="button" id="cs-btn-retry-chart" style="margin-top:4px; padding:8px 18px; border-radius:8px; background:#2563eb; color:#fff; border:none; font-size:13px; font-weight:700; cursor:pointer;">
+                            🔄 실시간 차트 다시 불러오기
+                        </button>
+                    </div>
+                `;
+                const rBtn = tvBox.querySelector('#cs-btn-retry-chart');
+                if (rBtn) rBtn.addEventListener('click', () => selectStock(stock.code, stock.name));
+            }
+            return;
+        }
+
         state.currentCandles = dataset.candles;
 
         // ICT 및 RSI 알고리즘 연산 (고확률 모드 state.strictMode 반영)
