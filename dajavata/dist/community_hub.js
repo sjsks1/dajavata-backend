@@ -3174,7 +3174,8 @@
 
     window.MainHome = {
         render: renderMainHomeDashboard,
-        syncLivePrices: syncMainHomeLivePrices
+        syncLivePrices: syncMainHomeLivePrices,
+        getSectorTrees: () => ({ kr: KR_SECTOR_TREE, us: US_SECTOR_TREE })
     };
 
     document.addEventListener('DOMContentLoaded', () => {

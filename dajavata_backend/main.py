@@ -2166,7 +2166,20 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
         if is_overseas:
             import urllib.parse
             ticker = clean_code
-            idx_alias = {"KOSPI": "^KS11", "KOSDAQ": "^KQ11", "NASDAQ": "^IXIC", "SP500": "^GSPC", "SOX": "^SOX", "DOW": "^DJI"}
+            idx_alias = {
+                "KOSPI": "^KS11",
+                "KOSDAQ": "^KQ11",
+                "NASDAQ": "^IXIC",
+                "SP500": "^GSPC",
+                "SOX": "^SOX",
+                "DOW": "^DJI",
+                "NBI": "^NBI",
+                "RUT": "^RUT",
+                "WTI": "CL=F",
+                "GOLD": "GC=F",
+                "USDKRW": "KRW=X",
+                "BTC": "BTC-USD",
+            }
             if ticker in idx_alias:
                 base_ticker = ticker
                 yf_ticker = urllib.parse.quote(idx_alias[ticker])

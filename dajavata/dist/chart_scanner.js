@@ -4866,17 +4866,610 @@
             });
         }
 
-        // 상대강도(RS) 벤치마크/대장주 비교 오버레이 바인딩
+        // 상대강도(RS) 종목별 스마트 비교 오버레이 바인딩
         const compareSelect = container.querySelector('#cs-compare-select');
         if (compareSelect) {
             compareSelect.addEventListener('change', (e) => {
-                state.compareSymbol = e.target.value || '';
-                applyCompareOverlay(state.compareSymbol);
+                const val = e.target.value || '';
+                if (val === '__CUSTOM__') {
+                    const raw = window.prompt('비교할 국내 종목명/코드(예: 에스엠, 041510) 또는 미국 티커/ETF(예: DIS, XBI, SOXX)를 입력하세요:', '');
+                    if (!raw || !raw.trim()) {
+                        compareSelect.value = state.compareSymbol || '';
+                        return;
+                    }
+                    const resolved = resolveCustomCompareInput(raw.trim());
+                    if (!resolved) {
+                        compareSelect.value = state.compareSymbol || '';
+                        return;
+                    }
+                    state.customCompareEntry = resolved;
+                    state.compareSymbol = resolved.code;
+                    state.compareLabelMap = state.compareLabelMap || {};
+                    state.compareLabelMap[resolved.code] = resolved.label;
+                    if (state.currentStock) {
+                        updateSmartCompareDropdown(state.currentStock);
+                    }
+                    applyCompareOverlay(resolved.code, resolved.label);
+                    return;
+                }
+                state.compareSymbol = val;
+                const opt = compareSelect.options[compareSelect.selectedIndex];
+                const optLabel = opt ? (opt.getAttribute('data-short-label') || opt.textContent.trim()) : val;
+                applyCompareOverlay(state.compareSymbol, optLabel);
             });
         }
     }
 
-    async function applyCompareOverlay(compareSym) {
+    // -------------------------------------------------------------
+    // 10-B. 종목별 연관 피어 · 섹터 ETF · 벤치마크 지수 스마트 비교 오버레이 엔진
+    // -------------------------------------------------------------
+    const BENCHMARK_SET = new Set(['KOSPI', 'KOSDAQ', 'NASDAQ', 'SP500', 'DOW', 'RUT', 'SOX', 'NBI', 'WTI', 'GOLD', 'USDKRW']);
+    const GENERIC_THEME_RE = /밸류업|지주사|배당|저PBR|코스피|코스닥|우량주|대형주|중소형|우선주|자사주|고배당|스팩|리츠|신규상장/i;
+
+    const COMPARE_SECTOR_RULES = [
+        {
+            id: 'ent',
+            re: /엔터|음원|음반|미디어|드라마|영상|영화|웹툰|콘텐츠|연예|K-POP|방송|광고|Communication Services/i,
+            kr: [
+                { code: '228810', label: 'TIGER 미디어컨텐츠 (ETF)' },
+                { code: 'NFLX', label: '🇺🇸 넷플릭스 (NFLX)' },
+                { code: 'SPOT', label: '🇺🇸 스포티파이 (SPOT)' },
+                { code: 'XLC', label: '🇺🇸 미 커뮤니케이션 ETF (XLC)' }
+            ],
+            us: [
+                { code: 'XLC', label: '🇺🇸 미 커뮤니케이션 ETF (XLC)' },
+                { code: 'NFLX', label: '🇺🇸 넷플릭스 (NFLX)' },
+                { code: 'SPOT', label: '🇺🇸 스포티파이 (SPOT)' },
+                { code: 'DIS', label: '🇺🇸 디즈니 (DIS)' }
+            ]
+        },
+        {
+            id: 'bio',
+            re: /바이오|제약|헬스|신약|항암|비만|치매|의료|임상|진단|백신|유전자|미용기기|Healthcare/i,
+            kr: [
+                { code: '244580', label: 'KODEX 바이오 (ETF)' },
+                { code: 'NBI', label: '🇺🇸 나스닥 바이오 지수 (NBI)' },
+                { code: 'XBI', label: '🇺🇸 미 바이오 ETF (XBI)' },
+                { code: 'LLY', label: '🇺🇸 일라이릴리 (LLY)' }
+            ],
+            us: [
+                { code: 'XLV', label: '🇺🇸 미 헬스케어 ETF (XLV)' },
+                { code: 'NBI', label: '🇺🇸 나스닥 바이오 지수 (NBI)' },
+                { code: 'XBI', label: '🇺🇸 미 바이오 ETF (XBI)' },
+                { code: 'LLY', label: '🇺🇸 일라이릴리 (LLY)' }
+            ]
+        },
+        {
+            id: 'semi',
+            re: /반도체|HBM|웨이퍼|파운드리|CXL|온디바이스|유리기판|소부장|메모리|칩|Semiconductor/i,
+            kr: [
+                { code: '091160', label: 'KODEX 반도체 (ETF)' },
+                { code: 'SOX', label: '🇺🇸 필라델피아 반도체 (SOX)' },
+                { code: 'NVDA', label: '🇺🇸 엔비디아 (NVDA)' },
+                { code: 'TSM', label: '🇺🇸 TSMC (TSM)' }
+            ],
+            us: [
+                { code: 'SOX', label: '🇺🇸 필라델피아 반도체 (SOX)' },
+                { code: 'SMH', label: '🇺🇸 미 반도체 ETF (SMH)' },
+                { code: 'NVDA', label: '🇺🇸 엔비디아 (NVDA)' },
+                { code: 'TSM', label: '🇺🇸 TSMC (TSM)' }
+            ]
+        },
+        {
+            id: 'battery',
+            re: /2차전지|이차전지|배터리|리튬|양극재|음극재|전해질|분리막|전고체|ESS/i,
+            kr: [
+                { code: '305720', label: 'KODEX 2차전지산업 (ETF)' },
+                { code: 'LIT', label: '🇺🇸 리튬·배터리 ETF (LIT)' },
+                { code: 'TSLA', label: '🇺🇸 테슬라 (TSLA)' }
+            ],
+            us: [
+                { code: 'LIT', label: '🇺🇸 리튬·배터리 ETF (LIT)' },
+                { code: 'TSLA', label: '🇺🇸 테슬라 (TSLA)' }
+            ]
+        },
+        {
+            id: 'auto',
+            re: /자동차|전기차|자율주행|모빌리티|타이어|전장|운송장비/i,
+            kr: [
+                { code: '091180', label: 'KODEX 자동차 (ETF)' },
+                { code: 'TSLA', label: '🇺🇸 테슬라 (TSLA)' },
+                { code: 'TM', label: '🇺🇸 도요타 (TM)' }
+            ],
+            us: [
+                { code: 'XLY', label: '🇺🇸 미 경기소비재 ETF (XLY)' },
+                { code: 'TSLA', label: '🇺🇸 테슬라 (TSLA)' },
+                { code: 'TM', label: '🇺🇸 도요타 (TM)' }
+            ]
+        },
+        {
+            id: 'defense',
+            re: /방산|방위|우주|항공우주|위성|드론|전투기|무기|미사일|Defense|Aerospace/i,
+            kr: [
+                { code: '449450', label: 'PLUS K방산 (ETF)' },
+                { code: 'ITA', label: '🇺🇸 미 방산·우주 ETF (ITA)' },
+                { code: 'LMT', label: '🇺🇸 록히드마틴 (LMT)' }
+            ],
+            us: [
+                { code: 'ITA', label: '🇺🇸 미 방산·우주 ETF (ITA)' },
+                { code: 'LMT', label: '🇺🇸 록히드마틴 (LMT)' },
+                { code: 'RTX', label: '🇺🇸 RTX (RTX)' }
+            ]
+        },
+        {
+            id: 'ship',
+            re: /조선|해운|선박|LNG선|컨테이너|벌크/i,
+            kr: [
+                { code: '466920', label: 'SOL 조선TOP3플러스 (ETF)' },
+                { code: 'XLI', label: '🇺🇸 미 산업재 ETF (XLI)' },
+                { code: 'USDKRW', label: '💵 원/달러 환율 (USD/KRW)' }
+            ],
+            us: [
+                { code: 'XLI', label: '🇺🇸 미 산업재 ETF (XLI)' },
+                { code: 'WTI', label: '🛢️ WTI 원유 선물' }
+            ]
+        },
+        {
+            id: 'power',
+            re: /전력|변압기|전선|원자력|원전|태양광|풍력|신재생|유틸리티|Utilities/i,
+            kr: [
+                { code: '487240', label: 'KODEX AI전력핵심설비 (ETF)' },
+                { code: 'XLU', label: '🇺🇸 미 유틸리티 ETF (XLU)' },
+                { code: 'GEV', label: '🇺🇸 GE버노바 (GEV)' }
+            ],
+            us: [
+                { code: 'XLU', label: '🇺🇸 미 유틸리티 ETF (XLU)' },
+                { code: 'GEV', label: '🇺🇸 GE버노바 (GEV)' },
+                { code: 'CEG', label: '🇺🇸 컨스텔레이션 에너지 (CEG)' }
+            ]
+        },
+        {
+            id: 'game',
+            re: /게임|메타버스|e스포츠|VR|AR/i,
+            kr: [
+                { code: '300950', label: 'TIGER K게임 (ETF)' },
+                { code: 'ESPO', label: '🇺🇸 글로벌 게임 ETF (ESPO)' },
+                { code: 'TTWO', label: '🇺🇸 테이크투 (TTWO)' }
+            ],
+            us: [
+                { code: 'ESPO', label: '🇺🇸 글로벌 게임 ETF (ESPO)' },
+                { code: 'TTWO', label: '🇺🇸 테이크투 (TTWO)' }
+            ]
+        },
+        {
+            id: 'finance',
+            re: /금융|은행|증권|보험|카드|캐피탈|Financials/i,
+            kr: [
+                { code: '091170', label: 'KODEX 은행 (ETF)' },
+                { code: 'XLF', label: '🇺🇸 미 금융 ETF (XLF)' },
+                { code: 'JPM', label: '🇺🇸 JP모건 (JPM)' }
+            ],
+            us: [
+                { code: 'XLF', label: '🇺🇸 미 금융 ETF (XLF)' },
+                { code: 'JPM', label: '🇺🇸 JP모건 (JPM)' },
+                { code: 'GS', label: '🇺🇸 골드만삭스 (GS)' }
+            ]
+        },
+        {
+            id: 'beauty',
+            re: /화장품|뷰티|코스메틱|미용|스킨케어/i,
+            kr: [
+                { code: '228790', label: 'TIGER 화장품 (ETF)' },
+                { code: 'EL', label: '🇺🇸 에스티로더 (EL)' },
+                { code: 'XLP', label: '🇺🇸 미 필수소비재 ETF (XLP)' }
+            ],
+            us: [
+                { code: 'XLP', label: '🇺🇸 미 필수소비재 ETF (XLP)' },
+                { code: 'EL', label: '🇺🇸 에스티로더 (EL)' }
+            ]
+        },
+        {
+            id: 'food',
+            re: /음식료|식품|라면|제과|주류|음료|수산|농업|사료|Consumer Staples/i,
+            kr: [
+                { code: 'XLP', label: '🇺🇸 미 필수소비재 ETF (XLP)' },
+                { code: 'KO', label: '🇺🇸 코카콜라 (KO)' },
+                { code: 'PEP', label: '🇺🇸 펩시코 (PEP)' }
+            ],
+            us: [
+                { code: 'XLP', label: '🇺🇸 미 필수소비재 ETF (XLP)' },
+                { code: 'WMT', label: '🇺🇸 월마트 (WMT)' },
+                { code: 'COST', label: '🇺🇸 코스트코 (COST)' }
+            ]
+        },
+        {
+            id: 'travel',
+            re: /여행|항공|호텔|카지노|면세|레저|관광/i,
+            kr: [
+                { code: '228800', label: 'TIGER 여행레저 (ETF)' },
+                { code: 'JETS', label: '🇺🇸 글로벌 항공 ETF (JETS)' },
+                { code: 'USDKRW', label: '💵 원/달러 환율 (USD/KRW)' }
+            ],
+            us: [
+                { code: 'JETS', label: '🇺🇸 글로벌 항공 ETF (JETS)' },
+                { code: 'BKNG', label: '🇺🇸 부킹홀딩스 (BKNG)' }
+            ]
+        },
+        {
+            id: 'energy',
+            re: /정유|석유|가스|에너지|화학|석유화학|Energy/i,
+            kr: [
+                { code: 'XLE', label: '🇺🇸 미 에너지 ETF (XLE)' },
+                { code: 'WTI', label: '🛢️ WTI 원유 선물' },
+                { code: 'XOM', label: '🇺🇸 엑슨모빌 (XOM)' }
+            ],
+            us: [
+                { code: 'XLE', label: '🇺🇸 미 에너지 ETF (XLE)' },
+                { code: 'WTI', label: '🛢️ WTI 원유 선물' },
+                { code: 'XOM', label: '🇺🇸 엑슨모빌 (XOM)' }
+            ]
+        },
+        {
+            id: 'materials',
+            re: /철강|비철|구리|금속|광물|알루미늄|시멘트|제지|Materials/i,
+            kr: [
+                { code: 'XLB', label: '🇺🇸 미 소재 ETF (XLB)' },
+                { code: 'GOLD', label: '🪙 국제 금 선물 (GOLD)' },
+                { code: 'FCX', label: '🇺🇸 프리포트맥모란 (FCX)' }
+            ],
+            us: [
+                { code: 'XLB', label: '🇺🇸 미 소재 ETF (XLB)' },
+                { code: 'GOLD', label: '🪙 국제 금 선물 (GOLD)' }
+            ]
+        },
+        {
+            id: 'robot_ind',
+            re: /로봇|기계|건설|중공업|플랜트|인프라|물류|Industrials/i,
+            kr: [
+                { code: 'BOTZ', label: '🇺🇸 글로벌 AI·로봇 ETF (BOTZ)' },
+                { code: 'XLI', label: '🇺🇸 미 산업재 ETF (XLI)' },
+                { code: 'CAT', label: '🇺🇸 캐터필러 (CAT)' }
+            ],
+            us: [
+                { code: 'XLI', label: '🇺🇸 미 산업재 ETF (XLI)' },
+                { code: 'BOTZ', label: '🇺🇸 글로벌 AI·로봇 ETF (BOTZ)' },
+                { code: 'CAT', label: '🇺🇸 캐터필러 (CAT)' }
+            ]
+        },
+        {
+            id: 'retail',
+            re: /유통|백화점|마트|리테일|커머스|패션|의류|Consumer Discretionary/i,
+            kr: [
+                { code: 'XLY', label: '🇺🇸 미 경기소비재 ETF (XLY)' },
+                { code: 'AMZN', label: '🇺🇸 아마존 (AMZN)' },
+                { code: 'WMT', label: '🇺🇸 월마트 (WMT)' }
+            ],
+            us: [
+                { code: 'XLY', label: '🇺🇸 미 경기소비재 ETF (XLY)' },
+                { code: 'AMZN', label: '🇺🇸 아마존 (AMZN)' }
+            ]
+        },
+        {
+            id: 'crypto',
+            re: /가상화폐|비트코인|블록체인|STO|핀테크|암호화폐/i,
+            kr: [
+                { code: 'BTC', label: '🪙 비트코인 (BTC-USD)' },
+                { code: 'COIN', label: '🇺🇸 코인베이스 (COIN)' },
+                { code: 'MSTR', label: '🇺🇸 스트래티지 (MSTR)' }
+            ],
+            us: [
+                { code: 'BTC', label: '🪙 비트코인 (BTC-USD)' },
+                { code: 'COIN', label: '🇺🇸 코인베이스 (COIN)' }
+            ]
+        },
+        {
+            id: 'it_ai',
+            re: /인터넷|플랫폼|소프트웨어|클라우드|보안|AI|인공지능|챗봇|IT|통신|5G|Technology/i,
+            kr: [
+                { code: 'XLK', label: '🇺🇸 미 테크 ETF (XLK)' },
+                { code: 'IGV', label: '🇺🇸 미 소프트웨어 ETF (IGV)' },
+                { code: 'MSFT', label: '🇺🇸 마이크로소프트 (MSFT)' },
+                { code: 'META', label: '🇺🇸 메타 (META)' }
+            ],
+            us: [
+                { code: 'XLK', label: '🇺🇸 미 테크 ETF (XLK)' },
+                { code: 'IGV', label: '🇺🇸 미 소프트웨어 ETF (IGV)' },
+                { code: 'QQQ', label: '🇺🇸 나스닥100 ETF (QQQ)' }
+            ]
+        }
+    ];
+
+    let _compareThemeDetailsPromise = null;
+    async function ensureCompareThemeStore() {
+        if (window.globalThemeDetailsStore && Object.keys(window.globalThemeDetailsStore).length > 10) {
+            return window.globalThemeDetailsStore;
+        }
+        if (!_compareThemeDetailsPromise) {
+            _compareThemeDetailsPromise = (async () => {
+                const cb = Math.floor(Date.now() / 300000);
+                for (const u of [`data/theme_details.json?t=${cb}`, `/data/theme_details.json?t=${cb}`]) {
+                    try {
+                        const r = await fetch(u, { cache: 'no-cache' });
+                        if (r.ok) {
+                            const d = await r.json();
+                            if (d && Object.keys(d).length > 10) {
+                                window.globalThemeDetailsStore = d;
+                                return d;
+                            }
+                        }
+                    } catch (e) {}
+                }
+                return null;
+            })();
+        }
+        return _compareThemeDetailsPromise;
+    }
+
+    function resolveCustomCompareInput(rawInput) {
+        const q = String(rawInput || '').trim();
+        if (!q) return null;
+        const qUp = q.toUpperCase();
+        if (BENCHMARK_SET.has(qUp) || qUp.startsWith('^')) {
+            return { code: qUp, label: qUp };
+        }
+        if (/^\d{6}$/.test(qUp)) {
+            const pool = (Array.isArray(window.allStocks) && window.allStocks.length) ? window.allStocks : (state.universeStocks || []);
+            const found = pool.find(s => s && String(s.code).toUpperCase() === qUp);
+            return { code: qUp, label: found ? `${found.name} (${qUp})` : qUp };
+        }
+        // 국내 종목명 검색 (정확 일치 우선, 부분 일치 폴백)
+        const krPools = [
+            ...(Array.isArray(window.allStocks) ? window.allStocks : []),
+            ...(Array.isArray(state.universeStocks) ? state.universeStocks : []),
+            ...(Array.isArray(state.stocksList) ? state.stocksList : [])
+        ];
+        const exactKr = krPools.find(s => s && s.name && String(s.name).trim().toLowerCase() === q.toLowerCase());
+        if (exactKr) return { code: String(exactKr.code).toUpperCase(), label: `${exactKr.name} (${exactKr.code})` };
+        const partKr = krPools.find(s => s && s.name && String(s.name).toLowerCase().includes(q.toLowerCase()));
+        if (partKr) return { code: String(partKr.code).toUpperCase(), label: `${partKr.name} (${partKr.code})` };
+
+        // 미국 티커 또는 영문 기업명 검색
+        const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
+        const foundUs = usPool.find(u => u && (String(u.code).toUpperCase() === qUp || String(u.name || '').toLowerCase().includes(q.toLowerCase())));
+        if (foundUs) return { code: String(foundUs.code).toUpperCase(), label: `${foundUs.name} (${foundUs.code})` };
+        if (/^[A-Z]{1,6}([.-][A-Z])?$/.test(qUp)) {
+            return { code: qUp, label: qUp };
+        }
+        return null;
+    }
+
+    function buildSmartCompareGroups(stock) {
+        const cleanCode = String(stock.code || '').trim().toUpperCase();
+        const isUs = isOverseasStock(cleanCode, stock.market);
+        const trees = (window.MainHome && typeof window.MainHome.getSectorTrees === 'function')
+            ? window.MainHome.getSectorTrees()
+            : { kr: [], us: [] };
+
+        const peers = [];
+        const usedCodes = new Set([cleanCode]);
+        let primaryGroupLabel = '';
+        let matchTextParts = [String(stock.name || ''), String(stock.theme || '')];
+
+        if (!isUs) {
+            // 1-A. KR_SECTOR_TREE (18개 핵심 업종)에서 본업 탐지 + theme_details.json에서 본업 키워드와 일치하는 세부 테마(예: 게임·엔터 중 '엔터테인먼트') 최우선 매칭
+            let primarySecMatch = null;
+            if (Array.isArray(trees.kr)) {
+                primarySecMatch = trees.kr.find(sec => (sec.stocks || []).some(st => String(st.code).toUpperCase() === cleanCode));
+            }
+            const td = window.globalThemeDetailsStore;
+            const matchedThemes = [];
+            if (td && typeof td === 'object') {
+                const secTokens = primarySecMatch
+                    ? primarySecMatch.sector.split(/[·\s,/]+/).filter(w => w.length >= 2)
+                    : [];
+                Object.entries(td).forEach(([tName, arr]) => {
+                    if (!Array.isArray(arr) || arr.length < 2) return;
+                    if (arr.some(s => s && String(s.code).toUpperCase() === cleanCode)) {
+                        const isGeneric = GENERIC_THEME_RE.test(tName);
+                        const alignedWithSector = secTokens.length > 0 && secTokens.some(tok => tName.includes(tok));
+                        const specificity = (isGeneric ? 1000 : 0) + (alignedWithSector ? -200 : 0) + Math.abs(arr.length - 14);
+                        matchedThemes.push({ tName, arr, alignedWithSector, specificity });
+                    }
+                });
+                matchedThemes.sort((a, b) => a.specificity - b.specificity);
+            }
+
+            // 본업과 일치하는 세부 테마가 있으면(예: 하이브 -> '엔터테인먼트') 그 세부 테마 대장주를 1순위로!
+            if (matchedThemes.length > 0 && matchedThemes[0].alignedWithSector) {
+                primaryGroupLabel = matchedThemes[0].tName;
+                matchTextParts.unshift(matchedThemes[0].tName);
+                const sortedSub = [...matchedThemes[0].arr]
+                    .filter(s => s && s.code && !usedCodes.has(String(s.code).toUpperCase()))
+                    .sort((a, b) => (Number(b.marcap || 0) - Number(a.marcap || 0)) || (Number(b.day1 || 0) - Number(a.day1 || 0)));
+                for (const p of sortedSub.slice(0, 3)) {
+                    const pc = String(p.code).toUpperCase();
+                    if (usedCodes.has(pc)) continue;
+                    usedCodes.add(pc);
+                    peers.push({ code: pc, shortLabel: p.name, label: `🔥 ${p.name} (${pc})` });
+                }
+            }
+
+            // KR_SECTOR_TREE 본업 대장주로 채움 (예: 현대차 -> 기아/현대모비스, 알테오젠 -> 삼성바이오/셀트리온)
+            if (primarySecMatch) {
+                if (!primaryGroupLabel) primaryGroupLabel = primarySecMatch.sector;
+                matchTextParts.push(primarySecMatch.sector);
+                const sortedSec = [...(primarySecMatch.stocks || [])]
+                    .filter(st => st && st.code && !usedCodes.has(String(st.code).toUpperCase()))
+                    .sort((a, b) => Number(b.weight || 0) - Number(a.weight || 0));
+                for (const st of sortedSec) {
+                    if (peers.length >= 4) break;
+                    const pc = String(st.code).toUpperCase();
+                    usedCodes.add(pc);
+                    peers.push({ code: pc, shortLabel: st.name, label: `🔥 ${st.name} (${pc})` });
+                }
+            }
+
+            // 아직 4개 미만이면(218종목 외 중소형주 포함) theme_details.json 일반 테마 피어로 보강
+            if (peers.length < 4 && matchedThemes.length > 0) {
+                if (!primaryGroupLabel) primaryGroupLabel = matchedThemes[0].tName;
+                matchedThemes.slice(0, 2).forEach(mt => matchTextParts.push(mt.tName));
+                for (const mt of matchedThemes.slice(0, 2)) {
+                    const sortedPeers = [...mt.arr]
+                        .filter(s => s && s.code && !usedCodes.has(String(s.code).toUpperCase()))
+                        .sort((a, b) => (Number(b.marcap || 0) - Number(a.marcap || 0)) || (Number(b.day1 || 0) - Number(a.day1 || 0)));
+                    for (const p of sortedPeers) {
+                        if (peers.length >= 4) break;
+                        const pc = String(p.code).toUpperCase();
+                        if (usedCodes.has(pc)) continue;
+                        usedCodes.add(pc);
+                        peers.push({ code: pc, shortLabel: p.name, label: `🔥 ${p.name} (${pc})` });
+                    }
+                    if (peers.length >= 4) break;
+                }
+            }
+        } else {
+            // 미국 주식: US_SECTOR_TREE (10대 섹터 198종목)에서 같은 섹터 동종 피어 추출
+            if (Array.isArray(trees.us)) {
+                const secMatch = trees.us.find(sec => (sec.stocks || []).some(st => String(st.code).toUpperCase() === cleanCode));
+                if (secMatch) {
+                    primaryGroupLabel = secMatch.sector;
+                    matchTextParts.push(secMatch.sector);
+                    const sortedSec = [...(secMatch.stocks || [])]
+                        .filter(st => st && st.code && !usedCodes.has(String(st.code).toUpperCase()))
+                        .sort((a, b) => Number(b.weight || 0) - Number(a.weight || 0));
+                    for (const st of sortedSec.slice(0, 4)) {
+                        const pc = String(st.code).toUpperCase();
+                        usedCodes.add(pc);
+                        const nm = st.fullName || st.name || pc;
+                        peers.push({ code: pc, shortLabel: nm, label: `🔥 ${nm} (${pc})` });
+                    }
+                }
+            }
+        }
+
+        // 2. 관련 섹터 ETF · 글로벌 대표 피어 매칭 (본업 primaryGroupLabel 최우선 매칭 -> 전체 키워드 폴백)
+        const sectorItems = [];
+        const matchedRule = (primaryGroupLabel && COMPARE_SECTOR_RULES.find(r => r.re.test(primaryGroupLabel)))
+            || COMPARE_SECTOR_RULES.find(r => r.re.test(matchTextParts.join(' ')));
+        if (matchedRule) {
+            const list = isUs ? matchedRule.us : matchedRule.kr;
+            for (const it of list) {
+                if (usedCodes.has(it.code)) continue;
+                usedCodes.add(it.code);
+                sectorItems.push({ code: it.code, shortLabel: it.label.replace(/^[^\w가-힣]+\s*/, ''), label: `📡 ${it.label}` });
+                if (sectorItems.length >= 4) break;
+            }
+        }
+
+        // 3. 기본 시장 벤치마크 지수 (현재 종목의 소속 시장 최우선)
+        const isKosdaq = !isUs && (String(stock.market || '').toUpperCase().includes('KOSDAQ') || (!String(stock.market || '').toUpperCase().includes('KOSPI') && !cleanCode.startsWith('0')));
+        const benchmarks = isUs
+            ? [
+                { code: 'NASDAQ', shortLabel: 'NASDAQ 지수', label: '🇺🇸 NASDAQ 지수' },
+                { code: 'SP500', shortLabel: 'S&P 500', label: '🇺🇸 S&P 500 지수' },
+                { code: 'DOW', shortLabel: '다우존스(DOW)', label: '🇺🇸 다우존스 산업 (DOW)' },
+                { code: 'RUT', shortLabel: '러셀 2000', label: '🇺🇸 러셀 2000 (RUT)' }
+            ]
+            : (isKosdaq
+                ? [
+                    { code: 'KOSDAQ', shortLabel: 'KOSDAQ 지수', label: '🇰🇷 KOSDAQ 지수 (소속시장)' },
+                    { code: 'KOSPI', shortLabel: 'KOSPI 지수', label: '🇰🇷 KOSPI 지수' },
+                    { code: 'NASDAQ', shortLabel: 'NASDAQ 지수', label: '🇺🇸 NASDAQ 지수' },
+                    { code: 'SP500', shortLabel: 'S&P 500', label: '🇺🇸 S&P 500 지수' }
+                ]
+                : [
+                    { code: 'KOSPI', shortLabel: 'KOSPI 지수', label: '🇰🇷 KOSPI 지수 (소속시장)' },
+                    { code: 'KOSDAQ', shortLabel: 'KOSDAQ 지수', label: '🇰🇷 KOSDAQ 지수' },
+                    { code: 'SP500', shortLabel: 'S&P 500', label: '🇺🇸 S&P 500 지수' },
+                    { code: 'NASDAQ', shortLabel: 'NASDAQ 지수', label: '🇺🇸 NASDAQ 지수' }
+                ]);
+
+        return {
+            primaryGroupLabel: primaryGroupLabel || (isUs ? '동종 섹터 대장주' : '연관 테마 대장주'),
+            peers,
+            sectorItems,
+            benchmarks: benchmarks.filter(b => !usedCodes.has(b.code))
+        };
+    }
+
+    function updateSmartCompareDropdown(stock) {
+        const sel = document.getElementById('cs-compare-select');
+        if (!sel || !stock) return;
+
+        const cleanCode = String(stock.code || '').trim().toUpperCase();
+        const groups = buildSmartCompareGroups(stock);
+        state.compareLabelMap = state.compareLabelMap || {};
+
+        const escAttr = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const makeOpt = (it) => {
+            state.compareLabelMap[it.code] = it.shortLabel || it.label;
+            return `<option value="${escAttr(it.code)}" data-short-label="${escAttr(it.shortLabel || it.label)}">${escAttr(it.label)}</option>`;
+        };
+
+        let html = `<option value="">📊 비교 오버레이 (OFF)</option>`;
+
+        if (groups.peers.length > 0) {
+            html += `<optgroup label="🔥 ${escAttr(groups.primaryGroupLabel)} · 동종 대장주">${groups.peers.map(makeOpt).join('')}</optgroup>`;
+        }
+        if (groups.sectorItems.length > 0) {
+            html += `<optgroup label="📡 관련 섹터 ETF · 글로벌 피어">${groups.sectorItems.map(makeOpt).join('')}</optgroup>`;
+        }
+        html += `<optgroup label="📊 기본 시장 벤치마크 지수">${groups.benchmarks.map(makeOpt).join('')}</optgroup>`;
+
+        // 사용자가 직접 입력한 커스텀 비교 종목이 있으면 유지 노출
+        if (state.customCompareEntry && state.customCompareEntry.code && state.customCompareEntry.code !== cleanCode) {
+            const cc = state.customCompareEntry;
+            state.compareLabelMap[cc.code] = cc.label;
+            html += `<optgroup label="⭐ 직접 지정 비교 대상"><option value="${escAttr(cc.code)}" data-short-label="${escAttr(cc.label)}">⭐ ${escAttr(cc.label)}</option></optgroup>`;
+        }
+        html += `<optgroup label="🔍 커스텀 비교"><option value="__CUSTOM__">🔍 직접 종목명/티커 입력 비교...</option></optgroup>`;
+
+        sel.innerHTML = html;
+
+        // 종목 전환 시 지능형 비교 유지/정리:
+        // 1) 자기 자신과 비교 중이면 자동 해제
+        // 2) 벤치마크 지수나 새 종목 목록에 존재하는 심볼이면 유지, 완전히 무관한 타 업종 개별주면 깔끔히 해제
+        const curSym = String(state.compareSymbol || '').trim().toUpperCase();
+        if (!curSym || curSym === cleanCode) {
+            state.compareSymbol = '';
+            sel.value = '';
+        } else {
+            const hasOpt = Array.from(sel.options).some(o => o.value === curSym);
+            if (hasOpt) {
+                sel.value = curSym;
+            } else if (BENCHMARK_SET.has(curSym)) {
+                sel.value = curSym;
+            } else {
+                state.compareSymbol = '';
+                sel.value = '';
+            }
+        }
+    }
+
+    function calcPearsonCorrelation(matched) {
+        if (!matched || matched.length < 6) return null;
+        const rx = [];
+        const ry = [];
+        for (let i = 1; i < matched.length; i++) {
+            const p0 = matched[i - 1].stockClose;
+            const p1 = matched[i].stockClose;
+            const c0 = matched[i - 1].compClose;
+            const c1 = matched[i].compClose;
+            if (p0 > 0 && c0 > 0) {
+                rx.push((p1 - p0) / p0);
+                ry.push((c1 - c0) / c0);
+            }
+        }
+        const n = rx.length;
+        if (n < 5) return null;
+        const meanX = rx.reduce((a, b) => a + b, 0) / n;
+        const meanY = ry.reduce((a, b) => a + b, 0) / n;
+        let num = 0, dx2 = 0, dy2 = 0;
+        for (let i = 0; i < n; i++) {
+            const dx = rx[i] - meanX;
+            const dy = ry[i] - meanY;
+            num += dx * dy;
+            dx2 += dx * dx;
+            dy2 += dy * dy;
+        }
+        const denom = Math.sqrt(dx2 * dy2);
+        if (denom <= 1e-12) return null;
+        return Math.max(-1, Math.min(1, num / denom));
+    }
+
+    let compareReqSeq = 0;
+    async function applyCompareOverlay(compareSym, displayLabel = '') {
+        const myCompareSeq = ++compareReqSeq;
         const badge = document.getElementById('cs-compare-alpha-badge');
         if (state.compareSeries && state.chartInstance) {
             try { state.chartInstance.removeSeries(state.compareSeries); } catch (e) { }
@@ -4887,6 +5480,7 @@
             return;
         }
 
+        const niceLabel = displayLabel || (state.compareLabelMap && state.compareLabelMap[compareSym]) || compareSym;
         const apiHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
             ? 'http://localhost:8001'
             : 'https://dajavata-backend.onrender.com';
@@ -4896,8 +5490,10 @@
 
         try {
             const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}`);
+            if (myCompareSeq !== compareReqSeq) return;
             if (!res.ok) return;
             const data = await res.json();
+            if (myCompareSeq !== compareReqSeq) return;
             const raw = data.priceInfos || [];
             if (raw.length < 5) return;
 
@@ -4960,7 +5556,7 @@
                     badge.style.display = 'inline-block';
                     badge.style.background = 'rgba(148,163,184,0.18)';
                     badge.style.color = '#cbd5e1';
-                    badge.textContent = `${compareSym} 날짜 매칭 부족`;
+                    badge.textContent = `${niceLabel} 날짜 매칭 부족`;
                 }
                 return;
             }
@@ -4976,7 +5572,7 @@
                 color: '#fbbf24',
                 lineWidth: 2,
                 lineStyle: 2,
-                title: `비교: ${compareSym}`,
+                title: `비교: ${niceLabel}`,
                 priceLineVisible: false,
                 lastValueVisible: true
             });
@@ -4986,12 +5582,15 @@
             const stockRet = ((lastM.stockClose / firstStock) - 1) * 100;
             const compRet = ((lastM.compClose / firstComp) - 1) * 100;
             const alpha = stockRet - compRet;
+            const corr = calcPearsonCorrelation(matched);
+            const corrText = corr !== null ? ` · 상관 ${corr.toFixed(2)}` : '';
+            const corrTip = corr !== null ? ` · 수익률 동조화 상관계수 r=${corr.toFixed(2)}` : '';
             if (badge) {
                 badge.style.display = 'inline-block';
                 badge.style.background = alpha >= 0 ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)';
                 badge.style.color = alpha >= 0 ? '#34d399' : '#f87171';
-                badge.title = `기간 수익률: 현재종목 ${stockRet >= 0 ? '+' : ''}${stockRet.toFixed(1)}% vs ${compareSym} ${compRet >= 0 ? '+' : ''}${compRet.toFixed(1)}%`;
-                badge.textContent = `RS Alpha ${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p`;
+                badge.title = `기간 수익률: 현재종목 ${stockRet >= 0 ? '+' : ''}${stockRet.toFixed(1)}% vs ${niceLabel} ${compRet >= 0 ? '+' : ''}${compRet.toFixed(1)}%${corrTip}`;
+                badge.textContent = `RS Alpha ${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p${corrText}`;
             }
         } catch (e) {
             if (badge) badge.style.display = 'none';
@@ -5345,8 +5944,21 @@
         renderBriefingAndTables(stock);
         renderChart(stock, dataset);
         resizeDrawingOverlay();
+
+        // 종목별 동종 피어 · 관련 섹터 ETF · 벤치마크 지수 스마트 비교 드롭다운 갱신
+        updateSmartCompareDropdown(stock);
+        if (!dataset.isOverseas && (!window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 10)) {
+            ensureCompareThemeStore().then(() => {
+                if (state.currentStock && state.currentStock.code === stock.code) {
+                    updateSmartCompareDropdown(stock);
+                }
+            });
+        }
         if (state.compareSymbol) {
             applyCompareOverlay(state.compareSymbol);
+        } else {
+            const cmpBadge = document.getElementById('cs-compare-alpha-badge');
+            if (cmpBadge) cmpBadge.style.display = 'none';
         }
 
         const listItemName = document.querySelector(`.cs-stock-item[data-code='${stock.code}'] .cs-stock-item-name span:first-child`);
