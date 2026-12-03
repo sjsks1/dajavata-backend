@@ -3000,19 +3000,26 @@
             }
         });
 
-        const renderQuadCard = (title, sub, color, list) => `
-            <div style="background:rgba(15,23,42,0.72); border:1px solid ${color}44; border-top:3px solid ${color}; border-radius:10px; padding:12px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                    <strong style="font-size:13px; color:${color};">${title} (${list.length})</strong>
-                    <span style="font-size:11px; color:#94a3b8;">${sub}</span>
+        const renderQuadCard = (qKey, title, sub, color, list) => `
+            <div class="mh-rrg-quad-card" data-rrg-quad-card="${qKey}" style="background:rgba(15,23,42,0.72); border:1px solid ${color}44; border-top:3px solid ${color}; border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                    <strong style="font-size:13px; color:${color};">${title} (<span data-rrg-qcount="${qKey}">${list.length}</span>)</strong>
+                    <div style="display:flex; align-items:center; gap:6px;">
+                        <span style="font-size:11px; color:#94a3b8;">${sub}</span>
+                        <button type="button" data-rrg-expand="${qKey}" style="font-size:10.5px; font-weight:700; color:#cbd5e1; background:rgba(148,163,184,0.14); border:1px solid rgba(148,163,184,0.28); border-radius:5px; padding:2px 7px; cursor:pointer;">펼치기</button>
+                    </div>
                 </div>
-                <div style="display:flex; flex-direction:column; gap:5px;">
-                    ${list.slice(0, 5).map(p => `
-                        <button type="button" data-rrg-theme="${esc(p.name)}"
-                            style="display:flex; justify-content:space-between; align-items:center; gap:6px; background:rgba(30,41,59,0.65); border:1px solid rgba(148,163,184,0.14); border-radius:6px; padding:6px 9px; color:#e2e8f0; font-size:12px; cursor:pointer; text-align:left;">
-                            <span style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(p.name)}</span>
-                            <span style="font-family:monospace; font-weight:800; color:${p.d1 >= 0 ? '#f43f5e' : '#38bdf8'}; flex-shrink:0;">
-                                ${p.d1 >= 0 ? '+' : ''}${p.d1.toFixed(2)}%
+                <div class="mh-rrg-quad-list" data-rrg-list="${qKey}" style="display:flex; flex-direction:column; gap:5px; max-height:340px; overflow-y:auto; padding-right:4px;">
+                    ${list.map((p, idx) => `
+                        <button type="button" class="mh-rrg-list-row" data-rrg-theme="${esc(p.name)}" data-rrg-search-key="${esc(p.name.toLowerCase())}"
+                            style="display:flex; justify-content:space-between; align-items:center; gap:6px; background:rgba(30,41,59,0.65); border:1px solid rgba(148,163,184,0.14); border-radius:6px; padding:6px 9px; color:#e2e8f0; font-size:12px; cursor:pointer; text-align:left; flex-shrink:0;">
+                            <span style="display:flex; align-items:center; gap:6px; min-width:0; overflow:hidden;">
+                                <span style="font-family:monospace; font-size:10.5px; color:#64748b; min-width:18px;">${idx + 1}</span>
+                                <span style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(p.name)}">${esc(p.name)}</span>
+                            </span>
+                            <span style="display:flex; align-items:center; gap:6px; flex-shrink:0; font-family:monospace; font-size:11.5px;">
+                                <span style="font-weight:800; color:${p.d1 >= 0 ? '#f43f5e' : '#38bdf8'};">${p.d1 >= 0 ? '+' : ''}${p.d1.toFixed(2)}%</span>
+                                <span style="font-size:10.5px; color:#64748b;" title="3일 등락률">(${p.d3 >= 0 ? '+' : ''}${p.d3.toFixed(1)}%)</span>
                             </span>
                         </button>
                     `).join('') || '<span style="font-size:12px; color:#64748b;">해당 테마 없음</span>'}
@@ -3054,11 +3061,23 @@
                     </div>
                 </div>
 
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px;">
-                    ${renderQuadCard('🚀 선도 (Leading)', '시장 대비 주도 강세', '#10b981', byQuad.LEADING)}
-                    ${renderQuadCard('🌱 개선 (Improving)', '바닥 탈출 · 수급 유입', '#38bdf8', byQuad.IMPROVING)}
-                    ${renderQuadCard('⚠️ 약화 (Weakening)', '고점 숨고르기', '#f59e0b', byQuad.WEAKENING)}
-                    ${renderQuadCard('❄️ 침체 (Lagging)', '과매도 소외 구간', '#94a3b8', byQuad.LAGGING)}
+                <!-- 4사분면 전체 테마 검색 및 전체 펼치기 툴바 -->
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:220px; max-width:420px;">
+                        <input type="text" id="mh-rrg-list-search" placeholder="🔍 4사분면 전체 ${pts.length}개 테마 검색 (예: 반도체, 바이오, 엔터)"
+                            style="width:100%; padding:7px 12px; border-radius:8px; background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.28); color:#f8fafc; font-size:12.5px; outline:none;">
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <span style="font-size:11.5px; color:#94a3b8;">각 박스 안에서 스크롤하거나 [전체 펼치기]로 ${pts.length}개 테마 모두 확인 · 괄호는 3일 등락률</span>
+                        <button type="button" id="mh-rrg-expand-all" style="font-size:11.5px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.35); border-radius:7px; padding:5px 11px; cursor:pointer;">전체 펼치기</button>
+                    </div>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:12px; align-items:start;">
+                    ${renderQuadCard('LEADING', '🚀 선도 (Leading)', '시장 대비 주도 강세', '#10b981', byQuad.LEADING)}
+                    ${renderQuadCard('IMPROVING', '🌱 개선 (Improving)', '바닥 탈출 · 수급 유입', '#38bdf8', byQuad.IMPROVING)}
+                    ${renderQuadCard('WEAKENING', '⚠️ 약화 (Weakening)', '고점 숨고르기', '#f59e0b', byQuad.WEAKENING)}
+                    ${renderQuadCard('LAGGING', '❄️ 침체 (Lagging)', '과매도 소외 구간', '#94a3b8', byQuad.LAGGING)}
                 </div>
             </div>
         `;
@@ -3424,6 +3443,57 @@
                 });
                 dot.addEventListener('mouseleave', () => {
                     rrgTip.style.display = 'none';
+                });
+            });
+        }
+
+        // 4사분면 전체 테마 검색(DOM 보존형) 및 개별/전체 펼치기 토글
+        const rrgSearchInp = box.querySelector('#mh-rrg-list-search');
+        if (rrgSearchInp) {
+            const applyRrgFilter = () => {
+                const q = rrgSearchInp.value.trim().toLowerCase();
+                box.querySelectorAll('[data-rrg-quad-card]').forEach(card => {
+                    const qKey = card.getAttribute('data-rrg-quad-card');
+                    let visCount = 0;
+                    card.querySelectorAll('.mh-rrg-list-row').forEach(row => {
+                        const key = row.getAttribute('data-rrg-search-key') || '';
+                        const match = !q || key.includes(q);
+                        row.style.display = match ? 'flex' : 'none';
+                        if (match) visCount++;
+                    });
+                    const cntEl = card.querySelector(`[data-rrg-qcount="${qKey}"]`);
+                    if (cntEl) cntEl.textContent = String(visCount);
+                });
+            };
+            rrgSearchInp.addEventListener('input', applyRrgFilter);
+        }
+
+        box.querySelectorAll('[data-rrg-expand]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const qKey = btn.getAttribute('data-rrg-expand');
+                const listEl = box.querySelector(`[data-rrg-list="${qKey}"]`);
+                if (!listEl) return;
+                const isExpanded = listEl.dataset.expanded === '1';
+                listEl.dataset.expanded = isExpanded ? '0' : '1';
+                listEl.style.maxHeight = isExpanded ? '340px' : 'none';
+                listEl.style.overflowY = isExpanded ? 'auto' : 'visible';
+                btn.textContent = isExpanded ? '펼치기' : '접기';
+            });
+        });
+
+        const expandAllBtn = box.querySelector('#mh-rrg-expand-all');
+        if (expandAllBtn) {
+            expandAllBtn.addEventListener('click', () => {
+                const nextExpand = expandAllBtn.dataset.expanded !== '1';
+                expandAllBtn.dataset.expanded = nextExpand ? '1' : '0';
+                expandAllBtn.textContent = nextExpand ? '전체 접기 (스크롤 보기)' : '전체 펼치기';
+                box.querySelectorAll('.mh-rrg-quad-list').forEach(listEl => {
+                    listEl.dataset.expanded = nextExpand ? '1' : '0';
+                    listEl.style.maxHeight = nextExpand ? 'none' : '340px';
+                    listEl.style.overflowY = nextExpand ? 'visible' : 'auto';
+                });
+                box.querySelectorAll('[data-rrg-expand]').forEach(b => {
+                    b.textContent = nextExpand ? '접기' : '펼치기';
                 });
             });
         }
