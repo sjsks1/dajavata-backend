@@ -135,12 +135,13 @@
             });
         } catch (e) {}
 
-        if (map.size < 50) {
+        if (!proState.quantCache) {
             try {
                 const cb = Math.floor(Date.now() / 180000);
                 const r = await fetch(`data/quant_hub_cache.json?t=${cb}`, { cache: 'no-cache' });
                 if (r.ok) {
                     const qh = await r.json();
+                    proState.quantCache = qh;
                     const addRows = (arr, kSym, kName, kPx, kChg) => {
                         (arr || []).forEach(it => {
                             const sym = String(it[kSym] || '').trim().toUpperCase();
@@ -1239,6 +1240,141 @@
         });
     }
 
+    function buildWatchlistInsightsHtml(list) {
+        if (!Array.isArray(list) || list.length === 0) return '';
+
+        // 1. 보유/감시 종목 섹터 비중 및 편중도 계산 (MainHome 업종 트리 기반)
+        const trees = (window.MainHome && typeof window.MainHome.getSectorTrees === 'function')
+            ? window.MainHome.getSectorTrees()
+            : { kr: [], us: [] };
+        const codeToSector = new Map();
+        (trees.kr || []).forEach(sec => (sec.stocks || []).forEach(st => codeToSector.set(String(st.code).toUpperCase(), sec.sector)));
+        (trees.us || []).forEach(sec => (sec.stocks || []).forEach(st => codeToSector.set(String(st.code).toUpperCase(), sec.sector)));
+
+        const hasPositions = list.some(it => Number(it.qty || 0) > 0 && Number(it.lastPrice || it.avgPrice || 0) > 0);
+        const secWeights = new Map();
+        let totalW = 0;
+        list.forEach(it => {
+            const cd = String(it.code || '').toUpperCase();
+            const isUs = !/^\d{6}$/.test(cd);
+            const sec = codeToSector.get(cd) || (isUs ? '미국 기타 섹터' : '국내 기타 업종');
+            const w = hasPositions
+                ? (Number(it.qty || 0) > 0 ? Number(it.lastPrice || it.avgPrice || 1) * Number(it.qty) * (isUs ? 1350 : 1) : 0)
+                : 1;
+            if (w > 0) {
+                secWeights.set(sec, (secWeights.get(sec) || 0) + w);
+                totalW += w;
+            }
+        });
+
+        const secList = Array.from(secWeights.entries())
+            .map(([sector, val]) => ({ sector, pct: totalW > 0 ? (val / totalW) * 100 : 0 }))
+            .sort((a, b) => b.pct - a.pct);
+        const topSec = secList[0];
+        const isConcentrated = list.length >= 2 && topSec && topSec.pct >= 60;
+        const barColors = ['#3b82f6', '#10b981', '#f59e0b', '#a855f7', '#ec4899', '#64748b'];
+
+        // 2. quant_hub_cache.json 캘린더에서 워치리스트 종목의 다가오는 실적발표/배당락 일정 자동 매칭
+        const watchSet = new Set(list.map(x => String(x.code || '').toUpperCase()));
+        const watchNameMap = new Map(list.map(x => [String(x.code || '').toUpperCase(), x.name || x.code]));
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const upcoming = [];
+        const seenEv = new Set();
+
+        const collectEventsFromMonth = (mObj) => {
+            if (!mObj || typeof mObj !== 'object') return;
+            const scanArr = (arr, kindLabel, badgeColor) => {
+                if (!Array.isArray(arr)) return;
+                arr.forEach(ev => {
+                    const sym = String(ev.symbol || ev.ticker || ev.code || ev.s || '').trim().toUpperCase();
+                    if (!sym || !watchSet.has(sym)) return;
+                    const dtStr = String(ev.date || ev.d || ev.exDate || '').slice(0, 10);
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) return;
+                    const dtObj = new Date(dtStr + 'T00:00:00');
+                    const diffDays = Math.round((dtObj.getTime() - today.getTime()) / 86400000);
+                    if (diffDays < 0 || diffDays > 60) return;
+                    const key = `${sym}_${kindLabel}_${dtStr}`;
+                    if (seenEv.has(key)) return;
+                    seenEv.add(key);
+                    upcoming.push({
+                        sym,
+                        name: watchNameMap.get(sym) || sym,
+                        kind: kindLabel,
+                        date: dtStr,
+                        diffDays,
+                        color: badgeColor
+                    });
+                });
+            };
+            if (mObj.earnings && typeof mObj.earnings === 'object' && !Array.isArray(mObj.earnings)) {
+                Object.entries(mObj.earnings).forEach(([dt, arr]) => {
+                    if (Array.isArray(arr)) scanArr(arr.map(x => ({ ...x, date: x.date || dt })), '실적발표', '#38bdf8');
+                });
+            } else {
+                scanArr(mObj.earnings, '실적발표', '#38bdf8');
+            }
+            if (mObj.dividends && typeof mObj.dividends === 'object' && !Array.isArray(mObj.dividends)) {
+                Object.entries(mObj.dividends).forEach(([dt, arr]) => {
+                    if (Array.isArray(arr)) scanArr(arr.map(x => ({ ...x, date: x.date || dt })), '배당락', '#34d399');
+                });
+            } else {
+                scanArr(mObj.dividends, '배당락', '#34d399');
+            }
+        };
+
+        const cal = proState.quantCache && proState.quantCache.calendar;
+        if (cal) {
+            ['us', 'kr'].forEach(mk => {
+                const sub = cal[mk];
+                if (!sub) return;
+                collectEventsFromMonth(sub);
+                if (sub.months && typeof sub.months === 'object') {
+                    Object.values(sub.months).forEach(collectEventsFromMonth);
+                }
+            });
+        }
+        upcoming.sort((a, b) => a.diffDays - b.diffDays);
+
+        return `
+            <div class="pro-card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; padding:12px 14px;">
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+                        <strong class="pro-strong-title" style="font-size:12.5px;"><i class="ph-fill ph-chart-pie-slice" style="color:#38bdf8;"></i> 포트폴리오 업종 비중 (${hasPositions ? '평가금액 기준' : '종목수 기준'})</strong>
+                        ${isConcentrated ? `<span style="font-size:11px; font-weight:800; color:#fbbf24; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); padding:2px 8px; border-radius:999px;">⚠️ ${esc(topSec.sector)} ${topSec.pct.toFixed(0)}% 집중 주의</span>` : `<span style="font-size:11px; color:#34d399;">✓ 업종 분산 양호</span>`}
+                    </div>
+                    <div style="display:flex; height:10px; border-radius:999px; overflow:hidden; background:rgba(148,163,184,0.15); margin-bottom:8px;">
+                        ${secList.slice(0, 6).map((s, i) => `<div title="${esc(s.sector)} ${s.pct.toFixed(1)}%" style="width:${s.pct.toFixed(1)}%; background:${barColors[i % barColors.length]};"></div>`).join('')}
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                        ${secList.slice(0, 5).map((s, i) => `
+                            <span style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:#94a3b8; background:rgba(148,163,184,0.1); padding:2px 8px; border-radius:5px;">
+                                <span style="width:7px; height:7px; border-radius:50%; background:${barColors[i % barColors.length]};"></span>
+                                <span>${esc(s.sector)} <b>${s.pct.toFixed(0)}%</b></span>
+                            </span>
+                        `).join('')}
+                    </div>
+                </div>
+
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <strong class="pro-strong-title" style="font-size:12.5px;"><i class="ph-fill ph-calendar-check" style="color:#fbbf24;"></i> 내 관심종목 다가오는 일정 (60일 내)</strong>
+                        <span style="font-size:11px; color:#64748b;">캘린더 자동 연동</span>
+                    </div>
+                    ${upcoming.length > 0 ? `
+                        <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                            ${upcoming.slice(0, 6).map(ev => `
+                                <span style="font-size:11.5px; font-weight:700; color:${ev.color}; background:rgba(15,23,42,0.55); border:1px solid ${ev.color}44; padding:4px 9px; border-radius:6px; font-family:monospace;">
+                                    ${ev.diffDays === 0 ? 'D-DAY' : `D-${ev.diffDays}`} · ${esc(ev.name)} ${esc(ev.kind)} (${esc(ev.date.slice(5))})
+                                </span>
+                            `).join('')}
+                        </div>
+                    ` : `<div style="font-size:12px; color:#64748b; padding-top:4px;">향후 60일 이내 등록된 실적발표·배당락 일정이 없습니다.</div>`}
+                </div>
+            </div>
+        `;
+    }
+
     function updateWatchlistPartial(container, list) {
         const kpiEl = container.querySelector('#pro-wl-kpi-grid');
         const tbodyEl = container.querySelector('#pro-wl-tbody');
@@ -1246,6 +1382,8 @@
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);
         kpiEl.innerHTML = kpiHtml;
         tbodyEl.innerHTML = rowsHtml;
+        const insEl = container.querySelector('#pro-wl-insights-slot');
+        if (insEl) insEl.innerHTML = buildWatchlistInsightsHtml(list);
         const syncEl = container.querySelector('#pro-wl-sync-time');
         if (syncEl && proState.watchlistLastUpdated) {
             syncEl.textContent = `· 최근 동기화 ${proState.watchlistLastUpdated}`;
@@ -1282,6 +1420,8 @@
             </div>
 
             <div class="pro-kpi-grid" id="pro-wl-kpi-grid">${kpiHtml}</div>
+
+            <div id="pro-wl-insights-slot">${buildWatchlistInsightsHtml(list)}</div>
 
             <div class="pro-card" id="pro-wl-add-card">
                 <div class="pro-strong-title" style="font-size:13px; font-weight:800; margin-bottom:10px;"><i class="ph ph-plus-circle" style="color:#38bdf8;"></i> 감시 종목 및 목표가/손절가 등록</div>

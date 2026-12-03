@@ -231,6 +231,89 @@ def collect_market_snapshot():
     }
 
 
+def build_daily_briefing(payload, base_dir):
+    """
+    28대 글로벌 지수 + 시총 상위 600종목 + theme_cache.json을 종합해
+    메인 홈 최상단 AI 데일리 시황 배너용 `daily_briefing.json` 자동 생성
+    """
+    idx = payload.get("indices") or {}
+    stocks = payload.get("stocks") or {}
+    kospi = idx.get("KOSPI") or {}
+    kosdaq = idx.get("KOSDAQ") or {}
+    nasdaq = idx.get("NASDAQ") or {}
+    sp500 = idx.get("SP500") or {}
+    usdkrw = idx.get("USDKRW") or {}
+
+    def fmt_idx(name, d):
+        if not d or not d.get("price"):
+            return ""
+        pct = float(d.get("chgPct") or 0)
+        sign = "+" if pct >= 0 else ""
+        return f"{name} {float(d['price']):,.2f} ({sign}{pct:.2f}%)"
+
+    # 상승/하락 종목 비중 집계 (상위 600종목)
+    up_cnt = sum(1 for v in stocks.values() if float(v.get("chg") or 0) > 0)
+    dn_cnt = sum(1 for v in stocks.values() if float(v.get("chg") or 0) < 0)
+
+    # 최신 theme_cache.json에서 강세 주도 테마 TOP 4 추출
+    top_themes = []
+    for cand in (
+        os.path.join(base_dir, "data", "theme_cache.json"),
+        os.path.join(base_dir, "dajavata_backend", "data", "theme_cache.json"),
+    ):
+        if os.path.exists(cand) and os.path.getsize(cand) > 500:
+            try:
+                with open(cand, "r", encoding="utf-8") as tf:
+                    t_arr = json.load(tf)
+                if isinstance(t_arr, list):
+                    def _d1(t):
+                        v = t.get("day1Pos") if t.get("day1Pos") is not None else t.get("day1", 0)
+                        try:
+                            return float(str(v).replace("%", "").replace("+", "").replace(",", ""))
+                        except Exception:
+                            return 0.0
+                    sorted_t = sorted(t_arr, key=_d1, reverse=True)
+                    for t in sorted_t[:4]:
+                        nm = t.get("name")
+                        v1 = _d1(t)
+                        if nm:
+                            top_themes.append({"name": nm, "day1": round(v1, 2)})
+                break
+            except Exception:
+                pass
+
+    kp_pct = float(kospi.get("chgPct") or 0)
+    kd_pct = float(kosdaq.get("chgPct") or 0)
+    if kp_pct >= 1.5 and kd_pct >= 1.5:
+        mood = "국내 양대 증시 동반 강세 · 위험자산 선호 확대"
+    elif kp_pct >= 0 and kd_pct >= 0:
+        mood = "코스피·코스닥 견조한 상승 흐름 유지"
+    elif kp_pct < 0 and kd_pct < 0:
+        mood = "국내 증시 동반 숨고르기 · 업종별 차별화 장세"
+    else:
+        mood = "코스피·코스닥 혼조세 · 주도 테마 중심 순환매"
+
+    headline = f"{mood} ({fmt_idx('KOSPI', kospi)} · {fmt_idx('KOSDAQ', kosdaq)})"
+    us_parts = [p for p in (fmt_idx("나스닥", nasdaq), fmt_idx("S&P500", sp500), fmt_idx("원/달러", usdkrw)) if p]
+    theme_str = ", ".join([f"{t['name']}({t['day1']:+.2f}%)" for t in top_themes[:3]]) if top_themes else "주요 섹터 순환매 진행"
+    summary = (
+        f"국내 시총 상위 600종목 중 상승 {up_cnt}종목 · 하락 {dn_cnt}종목 기록. "
+        f"당일 주도 테마는 {theme_str} 순으로 수급이 집중되고 있습니다."
+        + (f" 글로벌 지표: {' / '.join(us_parts)}." if us_parts else "")
+    )
+    bullets = [f"🔥 {t['name']} {t['day1']:+.2f}%" for t in top_themes[:4]]
+    now_str = payload.get("updated_at") or datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    return {
+        "available": True,
+        "date": now_str[:10],
+        "updated_at": now_str[11:16] + " KST",
+        "headline": headline,
+        "summary": summary,
+        "bullets": bullets,
+        "topThemes": top_themes[:4],
+    }
+
+
 def save_snapshot(payload):
     if not payload or (len(payload.get("indices") or {}) < 5 and len(payload.get("stocks") or {}) < 20):
         print("[MarketIndices] Empty payload, skipping overwrite.")
@@ -243,15 +326,20 @@ def save_snapshot(payload):
         os.path.join(base_dir, "dajavata_backend", "data"),
         os.path.join(base_dir, "dajavata", "dist", "data"),
     ]
+    briefing_payload = build_daily_briefing(payload, base_dir)
     for t_dir in target_dirs:
         os.makedirs(t_dir, exist_ok=True)
-        target_path = os.path.join(t_dir, "market_indices_cache.json")
-        tmp_path = target_path + ".tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
-        os.replace(tmp_path, target_path)
+        for fname, obj in (
+            ("market_indices_cache.json", payload),
+            ("daily_briefing.json", briefing_payload),
+        ):
+            target_path = os.path.join(t_dir, fname)
+            tmp_path = target_path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+            os.replace(tmp_path, target_path)
     print(
-        f"[MarketIndices] Saved {len(payload['indices'])} indices & {len(payload['stocks'])} KR stocks "
+        f"[MarketIndices] Saved {len(payload['indices'])} indices, {len(payload['stocks'])} KR stocks & daily_briefing.json "
         f"(updated_at={payload['updated_at']}) to 3 data dirs."
     )
     return True

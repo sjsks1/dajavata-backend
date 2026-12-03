@@ -2485,6 +2485,9 @@
                             <!-- 종목 헤더 동적 렌더링 -->
                         </div>
 
+                        <!-- 1:1 펀더멘털 & 상대강도 대결 비교 바 (비교 오버레이 활성화 시 자동 노출) -->
+                        <div id="cs-compare-duel-bar" style="display:none; margin:0 0 8px 0; padding:10px 14px; background:rgba(15,23,42,0.86); border:1px solid rgba(251,191,36,0.32); border-radius:10px;"></div>
+
                         <!-- 차트 범례 및 지표 토글 바 (app3.py 연동) -->
                         <div class="cs-chart-legend-bar">
                             <div class="cs-legend-top-row">
@@ -5467,16 +5470,116 @@
         return Math.max(-1, Math.min(1, num / denom));
     }
 
+    function lookupFundamentalSnapshot(code) {
+        const clean = String(code || '').trim().toUpperCase();
+        if (!clean || BENCHMARK_SET.has(clean)) return null;
+        const isUs = isOverseasStock(clean);
+        if (!isUs) {
+            const krPools = [
+                ...(Array.isArray(window.allStocks) ? window.allStocks : []),
+                ...(Array.isArray(state.universeStocks) ? state.universeStocks : [])
+            ];
+            const f = krPools.find(s => s && String(s.code).toUpperCase() === clean);
+            if (f) {
+                return {
+                    code: clean,
+                    name: f.name || clean,
+                    isUs: false,
+                    price: Number(f.current_price || 0),
+                    day1: f.day1 != null ? Number(f.day1) : null,
+                    marcapText: f.marcap ? `${(Number(f.marcap) / 1e12).toFixed(1)}조` : '-',
+                    per: Number(f.PER || 0) > 0 ? Number(f.PER).toFixed(1) : '-',
+                    pbr: Number(f.PBR || 0) > 0 ? Number(f.PBR).toFixed(2) : '-',
+                    high52: f.high52 != null ? `${Number(f.high52).toFixed(1)}%` : '-'
+                };
+            }
+        } else {
+            const trees = (window.MainHome && typeof window.MainHome.getSectorTrees === 'function') ? window.MainHome.getSectorTrees() : { us: [] };
+            let usMeta = null;
+            (trees.us || []).forEach(sec => (sec.stocks || []).forEach(st => {
+                if (String(st.code).toUpperCase() === clean) usMeta = st;
+            }));
+            const usFound = (state.overseasUniverse || []).find(u => u && String(u.code).toUpperCase() === clean);
+            if (usMeta || usFound) {
+                const capB = (usMeta && usMeta.marcapB) || 0;
+                return {
+                    code: clean,
+                    name: (usMeta && (usMeta.fullName || usMeta.name)) || (usFound && usFound.name) || clean,
+                    isUs: true,
+                    price: Number((usMeta && usMeta.price) || (usFound && usFound.price) || 0),
+                    day1: (usMeta && usMeta.chg != null) ? Number(usMeta.chg) : ((usFound && usFound.changeRate != null) ? Number(usFound.changeRate) : null),
+                    marcapText: capB >= 1000 ? `$${(capB / 1000).toFixed(2)}T` : (capB > 0 ? `$${Math.round(capB)}B` : '-'),
+                    per: '-',
+                    pbr: '-',
+                    high52: '-'
+                };
+            }
+        }
+        return null;
+    }
+
+    function renderCompareDuelBar(compareSym, niceLabel, stockRet, compRet, alpha, corr) {
+        const bar = document.getElementById('cs-compare-duel-bar');
+        if (!bar) return;
+        const curStock = state.currentStock;
+        if (!compareSym || !curStock) {
+            bar.style.display = 'none';
+            return;
+        }
+        const aMeta = lookupFundamentalSnapshot(curStock.code) || {
+            code: curStock.code,
+            name: curStock.name,
+            isUs: isOverseasStock(curStock.code, curStock.market),
+            price: Number(curStock.price || 0),
+            day1: curStock.dailyChangeRate != null ? Number(curStock.dailyChangeRate) : Number(curStock.changeRate || 0),
+            marcapText: curStock.tradeAmount || '-',
+            per: '-',
+            pbr: '-',
+            high52: '-'
+        };
+        const bMeta = lookupFundamentalSnapshot(compareSym);
+        const escH = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const fmtPx = (m) => m.price > 0 ? (m.isUs ? `$${m.price.toFixed(2)}` : `${Math.round(m.price).toLocaleString()}원`) : '-';
+        const fmtRet = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+        const aWinRet = stockRet >= compRet;
+        const corrStr = corr !== null ? `r = ${corr.toFixed(2)}` : '-';
+        const corrDesc = corr === null ? '' : (corr >= 0.7 ? '강한 동조화' : (corr >= 0.35 ? '부분 동조화' : '독자 행보(디커플링)'));
+
+        bar.style.display = 'block';
+        bar.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:12px;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span style="background:rgba(251,191,36,0.16); color:#fbbf24; border:1px solid rgba(251,191,36,0.35); padding:2px 8px; border-radius:999px; font-weight:800; font-size:11px;">⚔️ 1:1 비교</span>
+                    <strong style="color:#f8fafc;">${escH(aMeta.name)}</strong>
+                    <span style="color:#64748b;">vs</span>
+                    <strong style="color:#fbbf24;">${escH(bMeta ? bMeta.name : niceLabel)}</strong>
+                </div>
+                <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-family:monospace;">
+                    <span>기간수익률: <b style="color:${aWinRet ? '#34d399' : '#cbd5e1'};">${fmtRet(stockRet)}</b> vs <b style="color:${!aWinRet ? '#fbbf24' : '#94a3b8'};">${fmtRet(compRet)}</b></span>
+                    <span>RS Alpha: <b style="color:${alpha >= 0 ? '#34d399' : '#f87171'};">${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p</b></span>
+                    <span>동조화: <b style="color:#38bdf8;">${corrStr}</b>${corrDesc ? ` <span style="font-family:inherit; font-size:11px; color:#94a3b8;">(${corrDesc})</span>` : ''}</span>
+                    ${bMeta ? `
+                        <span>시총: <b style="color:#e2e8f0;">${escH(aMeta.marcapText)}</b> vs <b style="color:#fbbf24;">${escH(bMeta.marcapText)}</b></span>
+                        ${(aMeta.per !== '-' || bMeta.per !== '-') ? `<span>PER: <b style="color:#e2e8f0;">${escH(aMeta.per)}</b> vs <b style="color:#fbbf24;">${escH(bMeta.per)}</b></span>` : ''}
+                        ${(aMeta.pbr !== '-' || bMeta.pbr !== '-') ? `<span>PBR: <b style="color:#e2e8f0;">${escH(aMeta.pbr)}</b> vs <b style="color:#fbbf24;">${escH(bMeta.pbr)}</b></span>` : ''}
+                    ` : `<span>현재가: <b style="color:#e2e8f0;">${fmtPx(aMeta)}</b></span>`}
+                </div>
+            </div>
+        `;
+    }
+
     let compareReqSeq = 0;
     async function applyCompareOverlay(compareSym, displayLabel = '') {
         const myCompareSeq = ++compareReqSeq;
         const badge = document.getElementById('cs-compare-alpha-badge');
+        const duelBar = document.getElementById('cs-compare-duel-bar');
         if (state.compareSeries && state.chartInstance) {
             try { state.chartInstance.removeSeries(state.compareSeries); } catch (e) { }
             state.compareSeries = null;
         }
         if (!compareSym || !state.chartInstance || !state.currentCandles || state.currentCandles.length < 5) {
             if (badge) badge.style.display = 'none';
+            if (duelBar) duelBar.style.display = 'none';
             return;
         }
 
@@ -5592,8 +5695,10 @@
                 badge.title = `기간 수익률: 현재종목 ${stockRet >= 0 ? '+' : ''}${stockRet.toFixed(1)}% vs ${niceLabel} ${compRet >= 0 ? '+' : ''}${compRet.toFixed(1)}%${corrTip}`;
                 badge.textContent = `RS Alpha ${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p${corrText}`;
             }
+            renderCompareDuelBar(compareSym, niceLabel, stockRet, compRet, alpha, corr);
         } catch (e) {
             if (badge) badge.style.display = 'none';
+            if (duelBar) duelBar.style.display = 'none';
         }
     }
 
@@ -5959,6 +6064,8 @@
         } else {
             const cmpBadge = document.getElementById('cs-compare-alpha-badge');
             if (cmpBadge) cmpBadge.style.display = 'none';
+            const duelBar = document.getElementById('cs-compare-duel-bar');
+            if (duelBar) duelBar.style.display = 'none';
         }
 
         const listItemName = document.querySelector(`.cs-stock-item[data-code='${stock.code}'] .cs-stock-item-name span:first-child`);
@@ -6290,7 +6397,175 @@
                     ${zonesTableHtml}
                 </div>
             </div>
+
+            <!-- 시그널 실전 승률 백테스터 (로컬 캔들 시뮬레이션 · 서버 부하 0) -->
+            <div id="cs-backtest-panel" class="cs-table-card" style="margin-top:14px;">
+                ${renderSignalBacktestHtml(stock)}
+            </div>
         `;
+
+        bindSignalBacktestEvents(stock);
+    }
+
+    function runSignalBacktestOnCandles(candles, entryIndices, tpPct, slPct, maxHold) {
+        if (!candles || candles.length < 15 || !entryIndices || entryIndices.length === 0) {
+            return { trades: 0, winRate: 0, cumRet: 0, avgRR: 0, mdd: 0 };
+        }
+        const sortedIdx = Array.from(new Set(entryIndices)).sort((a, b) => a - b);
+        let equity = 100;
+        let peak = 100;
+        let maxDd = 0;
+        let wins = 0;
+        let totalGain = 0;
+        let totalLoss = 0;
+        let lossCnt = 0;
+        let trades = 0;
+        let nextAllowedIdx = 0;
+
+        for (const idx of sortedIdx) {
+            if (idx < nextAllowedIdx || idx >= candles.length - 2) continue;
+            const entryPx = Number(candles[idx].close || 0);
+            if (entryPx <= 0) continue;
+            const tpPx = entryPx * (1 + tpPct / 100);
+            const slPx = entryPx * (1 - slPct / 100);
+            let exitIdx = Math.min(candles.length - 1, idx + maxHold);
+            let exitPx = Number(candles[exitIdx].close || entryPx);
+
+            for (let j = idx + 1; j <= exitIdx; j++) {
+                const c = candles[j];
+                if (c.low <= slPx) {
+                    exitPx = slPx;
+                    exitIdx = j;
+                    break;
+                }
+                if (c.high >= tpPx) {
+                    exitPx = tpPx;
+                    exitIdx = j;
+                    break;
+                }
+            }
+            const ret = ((exitPx - entryPx) / entryPx) * 100;
+            trades += 1;
+            nextAllowedIdx = exitIdx + 1;
+            if (ret > 0) {
+                wins += 1;
+                totalGain += ret;
+            } else {
+                lossCnt += 1;
+                totalLoss += Math.abs(ret);
+            }
+            equity = equity * (1 + ret / 100);
+            if (equity > peak) peak = equity;
+            const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
+            if (dd > maxDd) maxDd = dd;
+        }
+
+        const winRate = trades > 0 ? (wins / trades) * 100 : 0;
+        const avgWin = wins > 0 ? totalGain / wins : 0;
+        const avgLoss = lossCnt > 0 ? totalLoss / lossCnt : 0;
+        const avgRR = avgLoss > 0 ? (avgWin / avgLoss) : (avgWin > 0 ? 3.0 : 0);
+        return {
+            trades,
+            winRate,
+            cumRet: equity - 100,
+            avgRR,
+            mdd: maxDd
+        };
+    }
+
+    function renderSignalBacktestHtml(stock) {
+        const candles = state.currentCandles || [];
+        const preset = state.backtestPreset || 'swing';
+        const rules = {
+            short: { label: '단기 (TP +5% / SL -3% · 7봉)', tp: 5, sl: 3, hold: 7 },
+            swing: { label: '스윙 (TP +8% / SL -4% · 15봉)', tp: 8, sl: 4, hold: 15 },
+            trend: { label: '추세 (TP +15% / SL -6% · 30봉)', tp: 15, sl: 6, hold: 30 }
+        };
+        const cfg = rules[preset] || rules.swing;
+
+        const timeToIdx = new Map();
+        candles.forEach((c, i) => timeToIdx.set(String(c.time), i));
+
+        const ictEntries = (state.currentICTSignals || [])
+            .filter(s => s.type === 'Buy')
+            .map(s => timeToIdx.get(String(s.time)))
+            .filter(i => i !== undefined);
+
+        const htsEntries = (state.currentHTSSignals || [])
+            .filter(s => s.type && (s.type.includes('상승') || s.type.includes('SSL')))
+            .map(s => timeToIdx.get(String(s.time)))
+            .filter(i => i !== undefined);
+
+        const rsiEntries = [];
+        if (state.currentRSIInfo && state.currentRSIInfo.rsiList && state.currentRSIInfo.maList) {
+            const { rsiList, maList } = state.currentRSIInfo;
+            for (let i = 15; i < candles.length - 1; i++) {
+                if (rsiList[i] && rsiList[i - 1] && maList[i] && maList[i - 1]) {
+                    if (rsiList[i] > maList[i] && rsiList[i - 1] <= maList[i - 1] && rsiList[i] < 60) {
+                        rsiEntries.push(i);
+                    }
+                }
+            }
+        }
+        const combinedEntries = [...ictEntries, ...htsEntries, ...rsiEntries];
+
+        const strategies = [
+            { name: '🎯 ICT 매수 시그널', res: runSignalBacktestOnCandles(candles, ictEntries, cfg.tp, cfg.sl, cfg.hold) },
+            { name: '⚡ HTS 4대 급소 (매수)', res: runSignalBacktestOnCandles(candles, htsEntries, cfg.tp, cfg.sl, cfg.hold) },
+            { name: '📊 Wilder RSI 골든크로스', res: runSignalBacktestOnCandles(candles, rsiEntries, cfg.tp, cfg.sl, cfg.hold) },
+            { name: '🔥 3대 시그널 종합 매매', res: runSignalBacktestOnCandles(candles, combinedEntries, cfg.tp, cfg.sl, cfg.hold), highlight: true }
+        ];
+
+        const btnStyle = (k) => `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; border:1px solid ${preset === k ? '#38bdf8' : 'rgba(148,163,184,0.22)'}; background:${preset === k ? 'rgba(56,189,248,0.18)' : 'rgba(15,23,42,0.5)'}; color:${preset === k ? '#38bdf8' : '#94a3b8'};`;
+
+        return `
+            <div class="cs-table-header" style="flex-wrap:wrap; gap:8px;">
+                <span><i class="ph-fill ph-chart-bar" style="color:#a78bfa;"></i> 시그널 실전 승률 백테스터 (${candles.length}봉 시뮬레이션)</span>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <button type="button" data-bt-preset="short" style="${btnStyle('short')}">단기 +5%/-3%</button>
+                    <button type="button" data-bt-preset="swing" style="${btnStyle('swing')}">스윙 +8%/-4%</button>
+                    <button type="button" data-bt-preset="trend" style="${btnStyle('trend')}">추세 +15%/-6%</button>
+                </div>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; padding:12px;">
+                ${strategies.map(st => {
+                    const r = st.res;
+                    const retColor = r.cumRet > 0 ? '#34d399' : (r.cumRet < 0 ? '#f87171' : '#94a3b8');
+                    const wrColor = r.winRate >= 55 ? '#34d399' : (r.winRate >= 45 ? '#fbbf24' : '#94a3b8');
+                    return `
+                        <div style="background:${st.highlight ? 'rgba(56,189,248,0.08)' : 'rgba(15,23,42,0.65)'}; border:1px solid ${st.highlight ? 'rgba(56,189,248,0.35)' : 'rgba(148,163,184,0.14)'}; border-radius:9px; padding:11px 13px;">
+                            <div style="font-size:12px; font-weight:800; color:#e2e8f0; margin-bottom:6px; display:flex; justify-content:space-between;">
+                                <span>${st.name}</span>
+                                <span style="font-family:monospace; color:#94a3b8;">${r.trades}회</span>
+                            </div>
+                            ${r.trades > 0 ? `
+                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:11.5px;">
+                                    <div><span style="color:#64748b;">승률</span> <strong style="color:${wrColor}; font-family:monospace;">${r.winRate.toFixed(1)}%</strong></div>
+                                    <div><span style="color:#64748b;">누적</span> <strong style="color:${retColor}; font-family:monospace;">${r.cumRet >= 0 ? '+' : ''}${r.cumRet.toFixed(1)}%</strong></div>
+                                    <div><span style="color:#64748b;">손익비</span> <strong style="color:#cbd5e1; font-family:monospace;">1:${r.avgRR.toFixed(2)}</strong></div>
+                                    <div><span style="color:#64748b;">MDD</span> <strong style="color:#f87171; font-family:monospace;">-${r.mdd.toFixed(1)}%</strong></div>
+                                </div>
+                            ` : `<div style="font-size:11.5px; color:#64748b; padding:6px 0;">해당 기간 발생 시그널 없음</div>`}
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+            <div style="padding:0 12px 10px; font-size:11px; color:#64748b;">
+                * ${cfg.label} 기준 과거 차트 캔들 시뮬레이션 참고치이며, 수수료·슬리피지 및 미래 수익을 보장하지 않습니다.
+            </div>
+        `;
+    }
+
+    function bindSignalBacktestEvents(stock) {
+        const panel = document.getElementById('cs-backtest-panel');
+        if (!panel) return;
+        panel.querySelectorAll('[data-bt-preset]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.backtestPreset = btn.getAttribute('data-bt-preset') || 'swing';
+                panel.innerHTML = renderSignalBacktestHtml(stock);
+                bindSignalBacktestEvents(stock);
+            });
+        });
     }
 
     // -------------------------------------------------------------
