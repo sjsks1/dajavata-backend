@@ -2848,63 +2848,157 @@
             return isNaN(n) ? 0 : n;
         };
 
-        // 각 테마의 X(중기 상대강도 0~100: 52주 바닥 탈출/위치) 및 Y(단기 수급 모멘텀: 1일+3일 가중) 산출
-        const pts = themes.map(t => {
+        // 1. 각 테마의 원시 중기 강도(rawX) 및 단기 모멘텀(rawY) 계산
+        const rawPts = themes.map(t => {
             const d1 = pNum(t.day1);
             const d3 = pNum(t.day3);
-            const neg52 = pNum(t.neglect52); // 높을수록 52주 바닥권 소외, 낮을수록 고점권 강세
+            const neg52 = pNum(t.neglect52); // 높을수록 바닥권, 낮을수록 고점권
             const rsiD = pNum(t.rsi_d);
-            // X: 중기 강도 (52주 위치 반전 + RSI 보정, 50이 중립)
-            const basePos = Math.max(5, Math.min(95, 100 - neg52));
-            const xVal = rsiD > 10 ? (basePos * 0.65 + rsiD * 0.35) : basePos;
-            // Y: 단기 모멘텀 (-6% ~ +6% 범위)
-            const yVal = Math.max(-6.5, Math.min(6.5, d1 * 0.6 + d3 * 0.4));
+            const basePos = 100 - neg52;
+            const rawX = rsiD > 10 ? (basePos * 0.65 + rsiD * 0.35) : basePos;
+            const rawY = d1 * 0.6 + d3 * 0.4;
+            return { name: t.name, d1, d3, neg52, rawX, rawY };
+        });
+
+        if (rawPts.length === 0) {
+            return `<div style="padding:40px; text-align:center; color:#64748b;">테마 데이터를 불러오는 중입니다...</div>`;
+        }
+
+        // 2. 진정한 기관식 상대 로테이션(RRG): 시장 중앙값/표준편차 대비 상대 Z-Score 정규화
+        //    (시장 전체가 +3% 급등한 날에도 천장에 몰리지 않고 4사분면에 균형 있게 분산)
+        const calcStats = (arr) => {
+            const sorted = [...arr].sort((a, b) => a - b);
+            const med = sorted[Math.floor(sorted.length / 2)] || 0;
+            const mean = arr.reduce((s, v) => s + v, 0) / (arr.length || 1);
+            const variance = arr.reduce((s, v) => s + Math.pow(v - mean, 2), 0) / (arr.length || 1);
+            const std = Math.max(0.25, Math.sqrt(variance));
+            return { med, mean, std };
+        };
+        const xStats = calcStats(rawPts.map(p => p.rawX));
+        const yStats = calcStats(rawPts.map(p => p.rawY));
+
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        const pts = rawPts.map(p => {
+            const zX = clamp((p.rawX - xStats.med) / xStats.std, -2.2, 2.2);
+            const zY = clamp((p.rawY - yStats.med) / yStats.std, -2.2, 2.2);
+            const xNorm = 50 + (zX / 2.2) * 44; // 6 ~ 94
+            const yNorm = 50 + (zY / 2.2) * 42; // 8 ~ 92 (상단/하단 헤더 여백 확보)
             let quad = 'LAGGING';
-            if (xVal >= 50 && yVal >= 0) quad = 'LEADING';
-            else if (xVal < 50 && yVal >= 0) quad = 'IMPROVING';
-            else if (xVal >= 50 && yVal < 0) quad = 'WEAKENING';
-            return { name: t.name, d1, d3, xVal, yVal, quad, score: Math.abs(xVal - 50) * 0.4 + Math.abs(yVal) * 8 };
+            if (zX >= 0 && zY >= 0) quad = 'LEADING';
+            else if (zX < 0 && zY >= 0) quad = 'IMPROVING';
+            else if (zX >= 0 && zY < 0) quad = 'WEAKENING';
+            const dist = Math.hypot(zX, zY);
+            return {
+                ...p,
+                relMom: p.rawY - yStats.med,
+                zX,
+                zY,
+                xNorm,
+                yNorm,
+                quad,
+                dist
+            };
         });
 
         const byQuad = {
-            LEADING: pts.filter(p => p.quad === 'LEADING').sort((a, b) => (b.yVal + (b.xVal - 50) * 0.05) - (a.yVal + (a.xVal - 50) * 0.05)),
-            IMPROVING: pts.filter(p => p.quad === 'IMPROVING').sort((a, b) => b.yVal - a.yVal),
-            WEAKENING: pts.filter(p => p.quad === 'WEAKENING').sort((a, b) => a.yVal - b.yVal),
-            LAGGING: pts.filter(p => p.quad === 'LAGGING').sort((a, b) => a.yVal - b.yVal)
+            LEADING: pts.filter(p => p.quad === 'LEADING').sort((a, b) => (b.zY + b.zX * 0.6) - (a.zY + a.zX * 0.6)),
+            IMPROVING: pts.filter(p => p.quad === 'IMPROVING').sort((a, b) => b.zY - a.zY),
+            WEAKENING: pts.filter(p => p.quad === 'WEAKENING').sort((a, b) => a.zY - b.zY),
+            LAGGING: pts.filter(p => p.quad === 'LAGGING').sort((a, b) => (a.zY + a.zX * 0.5) - (b.zY + b.zX * 0.5))
         };
 
-        // 4사분면 각 상위 22개(총 최대 88개) 대표 테마를 SVG에 깔끔하게 플롯
+        // 4사분면 각 상위 26개(총 최대 104개) 대표 테마 플롯
         const plotPts = [
-            ...byQuad.LEADING.slice(0, 24),
-            ...byQuad.IMPROVING.slice(0, 24),
-            ...byQuad.WEAKENING.slice(0, 20),
-            ...byQuad.LAGGING.slice(0, 20)
+            ...byQuad.LEADING.slice(0, 26),
+            ...byQuad.IMPROVING.slice(0, 26),
+            ...byQuad.WEAKENING.slice(0, 26),
+            ...byQuad.LAGGING.slice(0, 26)
         ];
 
-        const W = 960, H = 460, padL = 56, padR = 32, padT = 32, padB = 40;
+        const W = 980, H = 520, padL = 58, padR = 36, padT = 44, padB = 46;
         const innerW = W - padL - padR;
         const innerH = H - padT - padB;
         const midX = padL + innerW / 2;
         const midY = padT + innerH / 2;
-        const xOf = (v) => padL + (Math.max(4, Math.min(96, v)) / 100) * innerW;
-        const yOf = (v) => padT + (1 - (Math.max(-6, Math.min(6, v)) + 6) / 12) * innerH;
-        const qColor = { LEADING: '#10b981', IMPROVING: '#38bdf8', WEAKENING: '#f59e0b', LAGGING: '#64748b' };
+        const xOf = (v) => padL + (clamp(v, 4, 96) / 100) * innerW;
+        const yOf = (v) => padT + (1 - clamp(v, 6, 94) / 100) * innerH;
+        const qColor = { LEADING: '#10b981', IMPROVING: '#38bdf8', WEAKENING: '#f59e0b', LAGGING: '#94a3b8' };
+        const qKo = { LEADING: '🚀 선도', IMPROVING: '🌱 개선', WEAKENING: '⚠️ 약화', LAGGING: '❄️ 침체' };
 
-        const dotsSvg = plotPts.map((p, idx) => {
-            const cx = xOf(p.xVal).toFixed(1);
-            const cy = yOf(p.yVal).toFixed(1);
+        // 3. 2D 충돌 회피 라벨 배치 엔진 (4개 사분면 헤더 + 기존 라벨과 0% 겹침 보장)
+        const placedBoxes = [
+            // 사분면 코너 헤더 보호 영역
+            { x1: padL, y1: padT, x2: padL + 280, y2: padT + 30 },
+            { x1: W - padR - 270, y1: padT, x2: W - padR, y2: padT + 30 },
+            { x1: padL, y1: H - padB - 30, x2: padL + 270, y2: H - padB },
+            { x1: W - padR - 270, y1: H - padB - 30, x2: W - padR, y2: H - padB }
+        ];
+        const boxesOverlap = (a, b) => !(a.x2 + 4 < b.x1 || a.x1 - 4 > b.x2 || a.y2 + 3 < b.y1 || a.y1 - 3 > b.y2);
+
+        const labelCandidates = new Set();
+        ['LEADING', 'IMPROVING', 'WEAKENING', 'LAGGING'].forEach(qk => {
+            byQuad[qk].slice(0, 6).forEach(p => labelCandidates.add(p.name));
+        });
+
+        const dotsOnly = [];
+        const labelsOnly = [];
+
+        // 먼저 대표 라벨 후보(중요도 높은 순)에 충돌 없는 좌표 배정
+        plotPts.forEach(p => {
+            const cx = xOf(p.xNorm);
+            const cy = yOf(p.yNorm);
             const c = qColor[p.quad];
-            const isTopLabel = (byQuad[p.quad].indexOf(p) < 5);
-            const r = isTopLabel ? 6.5 : 4.2;
-            const tip = `[${p.quad}] ${p.name} · 1일 ${p.d1 >= 0 ? '+' : ''}${p.d1.toFixed(2)}% / 3일 ${p.d3 >= 0 ? '+' : ''}${p.d3.toFixed(2)}%`;
-            return `
-                <g class="mh-rrg-dot" data-rrg-theme="${esc(p.name)}" style="cursor:pointer;">
-                    <title>${esc(tip)}</title>
-                    <circle cx="${cx}" cy="${cy}" r="${r}" fill="${c}" fill-opacity="${isTopLabel ? '0.92' : '0.58'}" stroke="#0f172a" stroke-width="1.2"/>
-                    ${isTopLabel ? `<text x="${Number(cx) + 8}" y="${Number(cy) + 3.5}" fill="#e2e8f0" font-size="11" font-weight="700">${esc(p.name.slice(0, 12))}</text>` : ''}
-                </g>
-            `;
-        }).join('');
+            const isMajor = labelCandidates.has(p.name);
+            const r = isMajor ? 6 : 4.2;
+
+            dotsOnly.push(`
+                <circle class="mh-rrg-dot"
+                    cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}"
+                    fill="${c}" fill-opacity="${isMajor ? '0.94' : '0.52'}"
+                    stroke="#0b0f19" stroke-width="1.3"
+                    data-rrg-theme="${esc(p.name)}"
+                    data-rrg-quad="${esc(qKo[p.quad])}"
+                    data-rrg-d1="${p.d1 >= 0 ? '+' : ''}${p.d1.toFixed(2)}%"
+                    data-rrg-d3="${p.d3 >= 0 ? '+' : ''}${p.d3.toFixed(2)}%"
+                    data-rrg-rel="${p.relMom >= 0 ? '+' : ''}${p.relMom.toFixed(2)}%p"
+                    style="cursor:pointer;"/>
+            `);
+
+            if (isMajor) {
+                const shortTxt = p.name.length > 10 ? p.name.slice(0, 10) + '…' : p.name;
+                const estW = shortTxt.length * 10.2 + 14;
+                const estH = 20;
+                // 10개 방향(가까운 위치 -> 약간 먼 위치) 순회하며 겹치지 않는 첫 자리 선택
+                const offsets = [
+                    [10, -10], [-estW - 10, -10], [10, 14], [-estW - 10, 14],
+                    [-estW / 2, -26], [-estW / 2, 16],
+                    [16, -24], [-estW - 16, -24], [16, 24], [-estW - 16, 24]
+                ];
+                let chosen = null;
+                for (const [ox, oy] of offsets) {
+                    const bx1 = cx + ox;
+                    const by1 = cy + oy;
+                    const box = { x1: bx1, y1: by1, x2: bx1 + estW, y2: by1 + estH };
+                    if (box.x1 < padL + 4 || box.x2 > W - padR - 4 || box.y1 < padT + 4 || box.y2 > H - padB - 4) continue;
+                    if (!placedBoxes.some(pb => boxesOverlap(box, pb))) {
+                        chosen = box;
+                        placedBoxes.push(box);
+                        break;
+                    }
+                }
+                if (chosen) {
+                    const lx = (chosen.x1 + chosen.x2) / 2;
+                    const ly = (chosen.y1 + chosen.y2) / 2;
+                    labelsOnly.push(`
+                        <g class="mh-rrg-label" data-rrg-theme="${esc(p.name)}" style="cursor:pointer;">
+                            <line x1="${cx.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${c}" stroke-opacity="0.45" stroke-width="1"/>
+                            <rect x="${chosen.x1.toFixed(1)}" y="${chosen.y1.toFixed(1)}" width="${estW.toFixed(1)}" height="${estH}" rx="4" fill="rgba(11,15,25,0.92)" stroke="${c}" stroke-opacity="0.55" stroke-width="1"/>
+                            <text x="${(chosen.x1 + 7).toFixed(1)}" y="${(chosen.y1 + 13.8).toFixed(1)}" fill="#f1f5f9" font-size="10.8" font-weight="700">${esc(shortTxt)}</text>
+                        </g>
+                    `);
+                }
+            }
+        });
 
         const renderQuadCard = (title, sub, color, list) => `
             <div style="background:rgba(15,23,42,0.72); border:1px solid ${color}44; border-top:3px solid ${color}; border-radius:10px; padding:12px;">
@@ -2928,38 +3022,43 @@
 
         return `
             <div style="padding:14px; display:flex; flex-direction:column; gap:14px;">
-                <div style="background:rgba(11,15,25,0.88); border:1px solid rgba(148,163,184,0.16); border-radius:12px; padding:12px; overflow-x:auto;">
-                    <svg viewBox="0 0 ${W} ${H}" style="width:100%; min-width:640px; height:auto; display:block;">
+                <div style="position:relative; background:rgba(11,15,25,0.88); border:1px solid rgba(148,163,184,0.16); border-radius:12px; padding:12px; overflow-x:auto;">
+                    <div id="mh-rrg-hover-tip" style="display:none; position:absolute; pointer-events:none; z-index:20; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.5); border-radius:8px; padding:8px 11px; font-size:11.5px; color:#f8fafc; box-shadow:0 8px 24px rgba(0,0,0,0.45); white-space:nowrap;"></div>
+                    <svg viewBox="0 0 ${W} ${H}" style="width:100%; min-width:680px; height:auto; display:block;">
                         <!-- 4사분면 배경 영역 -->
                         <rect x="${padL}" y="${padT}" width="${innerW / 2}" height="${innerH / 2}" fill="rgba(56,189,248,0.06)"/>
                         <rect x="${midX}" y="${padT}" width="${innerW / 2}" height="${innerH / 2}" fill="rgba(16,185,129,0.08)"/>
                         <rect x="${padL}" y="${midY}" width="${innerW / 2}" height="${innerH / 2}" fill="rgba(100,116,139,0.07)"/>
                         <rect x="${midX}" y="${midY}" width="${innerW / 2}" height="${innerH / 2}" fill="rgba(245,158,11,0.06)"/>
 
-                        <!-- 중심 십자선 -->
+                        <!-- 중심 십자선 (시장 중앙값 기준선) -->
                         <line x1="${midX}" y1="${padT}" x2="${midX}" y2="${H - padB}" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 4"/>
                         <line x1="${padL}" y1="${midY}" x2="${W - padR}" y2="${midY}" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 4"/>
                         <rect x="${padL}" y="${padT}" width="${innerW}" height="${innerH}" fill="none" stroke="rgba(148,163,184,0.22)"/>
 
                         <!-- 사분면 라벨 -->
                         <text x="${padL + 12}" y="${padT + 20}" fill="#38bdf8" font-size="12.5" font-weight="800">🌱 개선 (Improving · 바닥 탈출 수급 유입)</text>
-                        <text x="${W - padR - 12}" y="${padT + 20}" fill="#10b981" font-size="12.5" font-weight="800" text-anchor="end">🚀 선도 (Leading · 주도 강세 섹터)</text>
+                        <text x="${W - padR - 12}" y="${padT + 20}" fill="#10b981" font-size="12.5" font-weight="800" text-anchor="end">🚀 선도 (Leading · 시장 대비 주도 강세)</text>
                         <text x="${padL + 12}" y="${H - padB - 10}" fill="#94a3b8" font-size="12.5" font-weight="800">❄️ 침체 (Lagging · 과매도 소외 구간)</text>
-                        <text x="${W - padR - 12}" y="${H - padB - 10}" fill="#f59e0b" font-size="12.5" font-weight="800" text-anchor="end">⚠️ 약화 (Weakening · 고점 차익실현)</text>
+                        <text x="${W - padR - 12}" y="${H - padB - 10}" fill="#f59e0b" font-size="12.5" font-weight="800" text-anchor="end">⚠️ 약화 (Weakening · 고점 숨고르기)</text>
 
                         <!-- 축 라벨 -->
-                        <text x="${midX}" y="${H - 12}" fill="#94a3b8" font-size="11.5" font-weight="700" text-anchor="middle">중기 상대강도 (52주 위치 · RSI 기반) →</text>
-                        <text x="18" y="${midY}" fill="#94a3b8" font-size="11.5" font-weight="700" text-anchor="middle" transform="rotate(-90, 18, ${midY})">단기 모멘텀 (1일·3일 수급) →</text>
+                        <text x="${midX}" y="${H - 14}" fill="#94a3b8" font-size="11.5" font-weight="700" text-anchor="middle">중기 상대강도 (시장 중앙값 대비 52주 위치 · RSI) →</text>
+                        <text x="18" y="${midY}" fill="#94a3b8" font-size="11.5" font-weight="700" text-anchor="middle" transform="rotate(-90, 18, ${midY})">단기 상대 모멘텀 (시장 평균 대비 초과 수급) →</text>
 
-                        ${dotsSvg}
+                        ${dotsOnly.join('')}
+                        ${labelsOnly.join('')}
                     </svg>
+                    <div style="margin-top:6px; font-size:11px; color:#64748b; text-align:right;">
+                        * 점 위에 마우스를 올리면 전체 테마 상세 수치가 표시되며, 클릭하면 해당 테마 구성종목으로 즉시 이동합니다 (시장 중앙값 기준 상대 분포)
+                    </div>
                 </div>
 
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px;">
-                    ${renderQuadCard('🚀 선도 (Leading)', '주도 강세', '#10b981', byQuad.LEADING)}
-                    ${renderQuadCard('🌱 개선 (Improving)', '바닥 반등 포착', '#38bdf8', byQuad.IMPROVING)}
+                    ${renderQuadCard('🚀 선도 (Leading)', '시장 대비 주도 강세', '#10b981', byQuad.LEADING)}
+                    ${renderQuadCard('🌱 개선 (Improving)', '바닥 탈출 · 수급 유입', '#38bdf8', byQuad.IMPROVING)}
                     ${renderQuadCard('⚠️ 약화 (Weakening)', '고점 숨고르기', '#f59e0b', byQuad.WEAKENING)}
-                    ${renderQuadCard('❄️ 침체 (Lagging)', '과매도 소외', '#64748b', byQuad.LAGGING)}
+                    ${renderQuadCard('❄️ 침체 (Lagging)', '과매도 소외 구간', '#94a3b8', byQuad.LAGGING)}
                 </div>
             </div>
         `;
@@ -3302,6 +3401,32 @@
                 }
             });
         });
+
+        const rrgTip = box.querySelector('#mh-rrg-hover-tip');
+        if (rrgTip) {
+            const tipParent = rrgTip.parentElement;
+            box.querySelectorAll('circle.mh-rrg-dot').forEach(dot => {
+                dot.addEventListener('mouseenter', () => {
+                    const nm = dot.getAttribute('data-rrg-theme') || '';
+                    const qd = dot.getAttribute('data-rrg-quad') || '';
+                    const d1 = dot.getAttribute('data-rrg-d1') || '';
+                    const d3 = dot.getAttribute('data-rrg-d3') || '';
+                    const rel = dot.getAttribute('data-rrg-rel') || '';
+                    rrgTip.innerHTML = `<div style="font-weight:800; color:#f8fafc; margin-bottom:3px;">${esc(qd)} · ${esc(nm)}</div><div style="font-family:monospace; color:#cbd5e1;">1일 <b>${esc(d1)}</b> · 3일 <b>${esc(d3)}</b> · 시장대비 <b style="color:#38bdf8;">${esc(rel)}</b></div>`;
+                    rrgTip.style.display = 'block';
+                });
+                dot.addEventListener('mousemove', (ev) => {
+                    const rect = tipParent.getBoundingClientRect();
+                    const x = Math.min(rect.width - 240, Math.max(10, ev.clientX - rect.left + 14));
+                    const y = Math.max(10, ev.clientY - rect.top - 48);
+                    rrgTip.style.left = `${x}px`;
+                    rrgTip.style.top = `${y}px`;
+                });
+                dot.addEventListener('mouseleave', () => {
+                    rrgTip.style.display = 'none';
+                });
+            });
+        }
 
         loadDailyAiBriefingBanner();
     }
