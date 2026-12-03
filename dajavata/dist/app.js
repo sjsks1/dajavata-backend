@@ -85,9 +85,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     let isHandlingPopState = false;
+    window._dajavataUserNavigated = false;
 
     function updateUrlState(params, replace = false) {
         if (isHandlingPopState) return;
+        if (!replace) window._dajavataUserNavigated = true;
         try {
             const url = new URL(window.location.href);
             // 퀀트 허브가 아닌 화면으로 이동 시 잔여 market 파라미터 자동 정리
@@ -146,11 +148,30 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // KST(한국시간 UTC+9) 변환 및 평일 08:15~20:15 매시 15분 정기 슬롯 동기화 헬퍼 함수
     function getRawKstDate(d) {
+        const nowBase = new Date();
+        const nowKst = new Date(nowBase.getTime() + (nowBase.getTimezoneOffset() * 60000) + (9 * 3600000));
         if (typeof d === 'string') {
             const m = d.trim().match(/^(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})$/);
             if (m) {
-                const curYear = new Date().getFullYear();
-                return new Date(curYear, parseInt(m[1], 10) - 1, parseInt(m[2], 10), parseInt(m[3], 10), parseInt(m[4], 10));
+                const mo = parseInt(m[1], 10) - 1;
+                const dd = parseInt(m[2], 10);
+                const hh = parseInt(m[3], 10);
+                const mi = parseInt(m[4], 10);
+                let yr = nowKst.getFullYear();
+                // 연도 경계 보정 (예: 1월 초에 12월 말 스냅샷 파싱 시 전년도 처리)
+                if (mo === 11 && nowKst.getMonth() === 0) yr -= 1;
+                return new Date(yr, mo, dd, hh, mi);
+            }
+            const isoKst = d.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+            if (isoKst) {
+                return new Date(
+                    parseInt(isoKst[1], 10),
+                    parseInt(isoKst[2], 10) - 1,
+                    parseInt(isoKst[3], 10),
+                    parseInt(isoKst[4], 10),
+                    parseInt(isoKst[5], 10),
+                    parseInt(isoKst[6] || '0', 10)
+                );
             }
         }
         const base = d ? (d instanceof Date ? d : new Date(d)) : new Date();
@@ -232,56 +253,64 @@ document.addEventListener('DOMContentLoaded', () => {
         badgeText.textContent = formatFullKstHeader(targetDate);
     }
 
-    // 전체 종목 데이터를 로드하는 Promise (백엔드 API + 로컬/CDN 다단계 폴백)
+    // 전체 종목 데이터를 로드하는 Promise (백엔드 API + 로컬/GitHub Raw 병렬 초고속 폴백)
     async function loadAllStocks() {
-        // 1. 백엔드 API 시도
-        try {
-            const response = await fetchWithTimeout(`${API_BASE}/api/stocks/fundamentals`, {}, 2000);
-            if (response.ok) {
-                const serverDate = response.headers.get('date');
-                const data = await response.json();
-                if (data && data.stocks && data.stocks.length > 50) {
-                    window.allStocks = data.stocks;
-                    if (data.updated_at) {
-                        window._stockUpdatedAt = new Date(data.updated_at);
-                    } else if (serverDate) {
-                        window._stockUpdatedAt = new Date(serverDate);
-                    }
-                    updateHeaderBadge();
-                    return window.allStocks;
-                }
+        const cacheBuster = Math.floor(Date.now() / 180000);
+        const isLocalHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+        const tryFetchJson = async (url, timeoutMs) => {
+            try {
+                const res = await fetchWithTimeout(url, { cache: 'no-cache' }, timeoutMs);
+                if (!res || !res.ok) return null;
+                const serverDate = res.headers.get('date');
+                const text = await res.text();
+                if (text.trim().startsWith('<')) return null;
+                const parsed = JSON.parse(text);
+                const list = Array.isArray(parsed) ? parsed : (parsed.stocks || []);
+                if (!list || list.length <= 50) return null;
+                const sampleUpd = parsed.updated_at || (list[0] && list[0].update) || serverDate || null;
+                return { list, updated: sampleUpd };
+            } catch (e) {
+                return null;
             }
-        } catch (e) {
-            console.warn('API fundamentals fetch failed, trying static fallbacks...', e);
+        };
+
+        // 1. 백엔드 API + 로컬 정적 JSON + (운영환경) GitHub Raw 동시 병렬 조회 (0.05~2초 내 최속·최신 확보)
+        const reqs = [
+            tryFetchJson(`${API_BASE}/api/stocks/fundamentals`, 2000),
+            tryFetchJson(`data/all_stocks.json?t=${cacheBuster}`, 2000)
+        ];
+        if (!isLocalHost) {
+            reqs.push(tryFetchJson(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/all_stocks.json?t=${cacheBuster}`, 3000));
         }
 
-        // 2. GitHub Raw 최신 자동 갱신 캐시 최우선 조회 (GitHub Actions가 매시간 갱신하는 최신본 우선 적용)
-        const cacheBuster = Math.floor(Date.now() / 180000);
-        const fallbackUrls = [
-            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/all_stocks.json?t=${cacheBuster}`,
-            'data/all_stocks.json',
-            '/data/all_stocks.json',
-            `https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/all_stocks.json?t=${cacheBuster}`
-        ];
-
-        for (const url of fallbackUrls) {
-            try {
-                const res = await fetch(url, { cache: 'no-cache' });
-                if (res.ok) {
-                    const text = await res.text();
-                    if (!text.trim().startsWith('<')) {
-                        const parsed = JSON.parse(text);
-                        const list = Array.isArray(parsed) ? parsed : (parsed.stocks || []);
-                        if (list && list.length > 50) {
-                            window.allStocks = list;
-                            const sampleUpd = list[0] && list[0].update ? list[0].update : null;
-                            window._stockUpdatedAt = getKstDate(sampleUpd || new Date());
-                            updateHeaderBadge();
-                            return window.allStocks;
-                        }
-                    }
+        const results = await Promise.all(reqs);
+        let best = null;
+        for (const r of results) {
+            if (!r) continue;
+            if (!best) {
+                best = r;
+            } else {
+                const rDt = r.updated ? getRawKstDate(r.updated) : null;
+                const bDt = best.updated ? getRawKstDate(best.updated) : null;
+                if (rDt && bDt && rDt.getTime() > bDt.getTime()) {
+                    best = r;
                 }
-            } catch (err) {}
+            }
+        }
+
+        if (!best) {
+            best = await tryFetchJson(`https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/all_stocks.json?t=${cacheBuster}`, 3500);
+        }
+
+        if (best && best.list && best.list.length > 50) {
+            window.allStocks = best.list;
+            window._stockUpdatedAt = getKstDate(best.updated || new Date());
+            updateHeaderBadge();
+            if (window.MainHome && typeof window.MainHome.syncLivePrices === 'function') {
+                window.MainHome.syncLivePrices(false);
+            }
+            return window.allStocks;
         }
 
         return window.allStocks || [];
@@ -671,7 +700,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
                 const activeThemeLi = document.querySelector(`#theme-menu-list li[data-action="${previousState.themeAction || 'all'}"]`);
                 if (activeThemeLi) activeThemeLi.classList.add('active');
-                loadThemeDetails(decodeURIComponent(name));
+                await loadThemeDetails(decodeURIComponent(name));
                 return true;
             }
 
@@ -725,8 +754,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (view === 'scanner') {
                 if (window.ChartScanner) {
                     window.ChartScanner.show();
-                    const codeParam = params.get('code');
-                    if (codeParam && typeof window.ChartScanner.selectStock === 'function') {
+                    const codeParam = params.get('code') || params.get('symbol');
+                    const curState = typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
+                    const alreadySelected = curState && codeParam && String(curState.selectedStockCode || '').toUpperCase() === String(codeParam).trim().toUpperCase();
+                    if (codeParam && !alreadySelected && typeof window.ChartScanner.selectStock === 'function') {
                         setTimeout(() => window.ChartScanner.selectStock(codeParam, ''), 80);
                     }
                     setPageSeo("AI 차트 스캐너", "다자바타 AI 실시간 차트 분석 및 시그널 랩");
@@ -858,55 +889,92 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
+    function filterThemesByAction(themes, themeAction) {
+        const list = [...(themes || [])];
+        const parseThemeDay1 = (t) => {
+            const v = parseFloat(String(t.day1 || '0').replace(/[%+,]/g, ''));
+            return isNaN(v) ? 0 : v;
+        };
+        if (themeAction === 'rising') return list.filter(t => parseThemeDay1(t) > 0);
+        if (themeAction === 'falling') return list.filter(t => parseThemeDay1(t) < 0);
+        if (themeAction === 'high-return') return list.sort((a, b) => parseFloat(b.expReturn) - parseFloat(a.expReturn));
+        if (themeAction === 'neglected') return list.sort((a, b) => parseFloat(b.neglect52) - parseFloat(a.neglect52));
+        return list;
+    }
+
     async function fetchThemesWithFallback(isBackgroundRefresh = false) {
         let bestThemes = [];
         let bestUpdatedAt = null;
 
-        // 1. 백엔드 API 호출 (4.5초 타임아웃: Render 콜드 슬립 시 UI 지연 방지)
-        try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 2000);
-            const response = await fetch(API_URL, { cache: 'no-cache', signal: controller.signal });
-            clearTimeout(timeoutId);
-            if (response.ok) {
-                const serverDate = response.headers.get('date');
-                const data = await response.json();
-                if (data && Array.isArray(data.themes) && data.themes.length > 0) {
-                    bestThemes = data.themes;
-                    bestUpdatedAt = data.updated_at ? new Date(data.updated_at) : (serverDate ? new Date(serverDate) : new Date());
-                }
+        const considerCandidate = (themesArr, updatedDateObj) => {
+            if (!Array.isArray(themesArr) || themesArr.length <= 20) return;
+            const candDt = updatedDateObj ? getRawKstDate(updatedDateObj) : null;
+            const curDt = bestUpdatedAt ? getRawKstDate(bestUpdatedAt) : null;
+            if (!bestThemes.length || (candDt && curDt && candDt.getTime() > curDt.getTime())) {
+                bestThemes = themesArr;
+                if (candDt) bestUpdatedAt = candDt;
             }
-        } catch (err) {
-            console.warn('Primary API_URL fetch failed/timeout, checking live GitHub Raw/CDN...', err);
+        };
+
+        const cacheBuster = Math.floor(Date.now() / 60000);
+        const fetchWithAbort = async (url, timeoutMs) => {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+            try {
+                const res = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
+                clearTimeout(tid);
+                return res;
+            } catch (e) {
+                clearTimeout(tid);
+                return null;
+            }
+        };
+
+        // 1. 로컬 정적 캐시(50ms), 백엔드 API(2.2초), GitHub Raw 최신본(3초)을 병렬 조회하여 최속·최신 데이터 확보
+        const [apiRes, localRes, rawRes] = await Promise.all([
+            fetchWithAbort(API_URL, 2200),
+            fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000),
+            fetchWithAbort(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/theme_cache.json?t=${cacheBuster}`, 3000)
+        ]);
+
+        if (apiRes && apiRes.ok) {
+            try {
+                const serverDate = apiRes.headers.get('date');
+                const data = await apiRes.json();
+                if (data && Array.isArray(data.themes) && data.themes.length > 0) {
+                    const dt = data.updated_at ? new Date(data.updated_at) : (serverDate ? new Date(serverDate) : new Date());
+                    considerCandidate(data.themes, dt);
+                }
+            } catch (e) {}
         }
 
-        // 2. GitHub Raw 최신 theme_cache.json 병행 비교 (캐시버스팅 + 최신 타임스탬프 우선 채택)
-        const cacheBuster = Date.now();
-        const rawUrls = [
-            'data/theme_cache.json',
-            '/data/theme_cache.json',
-            `https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/theme_cache.json?t=${cacheBuster}`,
-            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/theme_cache.json?t=${cacheBuster}`
-        ];
-        for (const rUrl of rawUrls) {
+        for (const rRes of [localRes, rawRes]) {
+            if (!rRes || !rRes.ok) continue;
             try {
-                const rRes = await fetch(rUrl, { cache: 'no-cache' });
-                if (rRes.ok) {
-                    const txt = await rRes.text();
-                    if (!txt.trim().startsWith('<')) {
-                        const rawArr = JSON.parse(txt);
-                        if (Array.isArray(rawArr) && rawArr.length > 20) {
-                            const sampleUpd = rawArr[0] && rawArr[0].update ? rawArr[0].update : null;
-                            const rawDt = sampleUpd ? getRawKstDate(sampleUpd) : null;
-                            const curDt = bestUpdatedAt ? getRawKstDate(bestUpdatedAt) : null;
-                            if (!bestThemes.length || (rawDt && curDt && rawDt.getTime() > curDt.getTime())) {
-                                bestThemes = rawArr.map(item => normalizeRawTheme(item, sampleUpd)).filter(Boolean);
-                                if (rawDt) bestUpdatedAt = rawDt;
-                            }
-                        }
+                const txt = await rRes.text();
+                if (!txt.trim().startsWith('<')) {
+                    const rawArr = JSON.parse(txt);
+                    if (Array.isArray(rawArr) && rawArr.length > 20) {
+                        const sampleUpd = rawArr[0] && rawArr[0].update ? rawArr[0].update : null;
+                        const norm = rawArr.map(item => normalizeRawTheme(item, sampleUpd)).filter(Boolean);
+                        considerCandidate(norm, sampleUpd);
                     }
                 }
             } catch (e) {}
+        }
+
+        // 모든 1차 소스 실패 시 CDN 폴백
+        if (bestThemes.length === 0) {
+            const cdnRes = await fetchWithAbort(`https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/theme_cache.json?t=${cacheBuster}`, 3500);
+            if (cdnRes && cdnRes.ok) {
+                try {
+                    const rawArr = await cdnRes.json();
+                    if (Array.isArray(rawArr) && rawArr.length > 20) {
+                        const sampleUpd = rawArr[0] && rawArr[0].update ? rawArr[0].update : null;
+                        considerCandidate(rawArr.map(item => normalizeRawTheme(item, sampleUpd)).filter(Boolean), sampleUpd);
+                    }
+                } catch (e) {}
+            }
         }
 
         if (bestThemes.length > 0) {
@@ -914,20 +982,23 @@ document.addEventListener('DOMContentLoaded', () => {
             window._themeUpdatedAt = getKstDate(bestUpdatedAt || new Date());
             updateHeaderBadge();
             if (!isBackgroundRefresh) {
-                const dispatched = await dispatchRouteFromUrl(true);
-                if (!dispatched) {
-                    renderTable(window.allThemes, 'themes');
-                    showMainHomeView(false);
+                // 사용자가 이미 초기 로딩 도중 다른 메뉴를 클릭했다면 강제 화면 덮어쓰기 차단
+                if (!window._dajavataUserNavigated) {
+                    const dispatched = await dispatchRouteFromUrl(true);
+                    if (!dispatched) {
+                        renderTable(window.allThemes, 'themes');
+                        showMainHomeView(false);
+                    }
                 }
             } else if (currentMode === 'home') {
                 if (window.MainHome && typeof window.MainHome.render === 'function') {
                     window.MainHome.render();
                 }
             } else if (currentMode === 'themes' && !isThemeDetail) {
-                currentDataList = window.allThemes;
+                currentDataList = filterThemesByAction(window.allThemes, previousState && previousState.themeAction ? previousState.themeAction : 'all');
                 renderCurrentPage();
             }
-        } else if (!isBackgroundRefresh) {
+        } else if (!isBackgroundRefresh && !window._dajavataUserNavigated) {
             tbody.innerHTML = '<tr><td colspan="15" class="center">데이터를 불러올 수 없습니다. API 연결을 확인해주세요.</td></tr>';
         }
     }
@@ -2253,7 +2324,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (headerTitle) headerTitle.textContent = "다자바타 마켓 커맨드 센터";
         if (themeBadge) themeBadge.textContent = "MAIN HOME";
         if (pushHistory) {
-            updateUrlState({ view: null, id: null, name: null, tab: null, action: null });
+            updateUrlState({ view: null, id: null, name: null, tab: null, action: null, code: null, market: null, page: null });
+        } else {
+            // 메인 홈인데 URL에 잔여 ?code= 파라미터만 남아있는 경우 주소창 깔끔히 정리
+            try {
+                const sp = new URLSearchParams(window.location.search);
+                if (!sp.get('view') && (sp.get('code') || sp.get('market') || sp.get('page'))) {
+                    updateUrlState({ view: null, id: null, name: null, tab: null, action: null, code: null, market: null, page: null }, true);
+                }
+            } catch (e) {}
         }
         setPageSeo();
         if (window.updateAdminUI) window.updateAdminUI();
@@ -3995,6 +4074,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const price = isUs ? Number(rawP.toFixed(2)) : Math.round(rawP);
                 const stopP = isUs ? Number((activeTargets.stop || rawP * 0.96).toFixed(2)) : Math.round(activeTargets.stop || rawP * 0.96);
                 const targetP = isUs ? Number((activeTargets.tp1 || rawP * 1.08).toFixed(2)) : Math.round(activeTargets.tp1 || rawP * 1.08);
+                updateUrlState({ view: 'trader', tab: 'trader-calc', code: activeStock.code, id: null, name: null, action: null });
                 window.TraderRoom.navigate('trader-calc', {
                     assetType: isUs ? 'us' : 'krx',
                     stockName: activeStock.name,
@@ -4029,8 +4109,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 const raw = localStorage.getItem(dbKey);
                 const db = raw ? JSON.parse(raw) : { focusList: [] };
                 if (!Array.isArray(db.focusList)) db.focusList = [];
-                const fmt = (n) => new Intl.NumberFormat('ko-KR').format(Math.round(n || 0));
-                const memoText = `[관심종목] ${activeStock.name}(${activeStock.code}) · 현재가 ${fmt(activeTargets.entry)}원 | 손절 ${fmt(activeTargets.stop)}원 | 1차목표 ${fmt(activeTargets.tp1)}원`;
+                const isUsFocus = !/^\d{6}$/.test(String(activeStock.code || '').trim());
+                const fmtFocusPrice = (n) => isUsFocus
+                    ? `$${Number(n || 0).toFixed(2)}`
+                    : `${new Intl.NumberFormat('ko-KR').format(Math.round(n || 0))}원`;
+                const memoText = `[관심종목] ${activeStock.name}(${activeStock.code}) · 현재가 ${fmtFocusPrice(activeTargets.entry)} | 손절 ${fmtFocusPrice(activeTargets.stop)} | 1차목표 ${fmtFocusPrice(activeTargets.tp1)}`;
                 db.focusList.unshift({
                     id: Date.now(),
                     text: memoText,
@@ -4305,6 +4388,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const candles = activeCandles;
             const n = candles.length;
 
+            const isUsCanvas = !!(activeStock && !/^\d{6}$/.test(String(activeStock.code || '').trim()));
+            const fmtAxis = (v) => isUsCanvas
+                ? `$${Number(v || 0).toFixed(2)}`
+                : new Intl.NumberFormat('ko-KR').format(Math.round(v || 0));
+
             // 가격 범위 산출 (타점 라인 포함)
             let minP = Math.min(...candles.map(c => c.low));
             let maxP = Math.max(...candles.map(c => c.high));
@@ -4312,7 +4400,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (activeTargets.stop > 0) minP = Math.min(minP, activeTargets.stop * 0.99);
                 if (activeTargets.tp1 > 0) maxP = Math.max(maxP, activeTargets.tp1 * 1.01);
             }
-            const rangeP = Math.max(maxP - minP, minP * 0.02, 1);
+            const rangeP = Math.max(maxP - minP, minP * 0.02, isUsCanvas ? 0.05 : 1);
             minP -= rangeP * 0.05;
             maxP += rangeP * 0.05;
             const finalRange = maxP - minP;
@@ -4334,7 +4422,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 ctx.fillStyle = '#64748b';
                 ctx.font = '10.5px sans-serif';
                 ctx.textAlign = 'left';
-                ctx.fillText(new Intl.NumberFormat('ko-KR').format(Math.round(gp)), padLeft + plotW + 6, gy + 3);
+                ctx.fillText(fmtAxis(gp), padLeft + plotW + 6, gy + 3);
             }
 
             // ICT 매물대/FVG 구름대 (최근 상승/하락 FVG 자동 감지)
@@ -4438,19 +4526,24 @@ document.addEventListener('DOMContentLoaded', () => {
                 ctx.restore();
             };
 
-            const fmtCompact = (p) => new Intl.NumberFormat('ko-KR').format(Math.round(p));
+            const fmtCompact = (p) => fmtAxis(p);
             drawPriceLine(activeTargets.tp1, `TP1 ${fmtCompact(activeTargets.tp1)}`, '#34d399', [4, 3]);
             drawPriceLine(activeTargets.support, `지지 ${fmtCompact(activeTargets.support)}`, '#38bdf8', [3, 3]);
             drawPriceLine(activeTargets.stop, `손절 ${fmtCompact(activeTargets.stop)}`, '#f87171', [4, 3]);
 
-            // X축 날짜 라벨
+            // X축 날짜/시간 라벨
             ctx.fillStyle = '#64748b';
             ctx.font = '10.5px sans-serif';
             ctx.textAlign = 'center';
             const stepLabel = Math.max(1, Math.floor(n / 6));
             for (let i = 0; i < n; i += stepLabel) {
                 const rawDt = candles[i].dt;
-                const lbl = rawDt.length >= 8 ? `${rawDt.slice(4, 6)}.${rawDt.slice(6, 8)}` : rawDt;
+                let lbl = rawDt;
+                if (rawDt.length >= 12 && activeTimeframe !== 'dayCandle' && activeTimeframe !== 'weekCandle') {
+                    lbl = `${rawDt.slice(4, 6)}.${rawDt.slice(6, 8)} ${rawDt.slice(8, 10)}:${rawDt.slice(10, 12)}`;
+                } else if (rawDt.length >= 8) {
+                    lbl = `${rawDt.slice(4, 6)}.${rawDt.slice(6, 8)}`;
+                }
                 const cx = padLeft + (i + 0.5) * stepX;
                 ctx.fillText(lbl, cx, H - 7);
             }
@@ -4460,7 +4553,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const hc = candles[targetIdx];
             const prevC = targetIdx > 0 ? candles[targetIdx - 1] : hc;
             const chgPct = prevC.close > 0 ? (((hc.close - prevC.close) / prevC.close) * 100).toFixed(2) : '0.00';
-            const fmt = (v) => new Intl.NumberFormat('ko-KR').format(Math.round(v || 0));
+            const fmtVol = (v) => new Intl.NumberFormat('ko-KR').format(Math.round(v || 0));
 
             if (hoverIndex >= 0 && hoverIndex < n) {
                 const hx = padLeft + (hoverIndex + 0.5) * stepX;
@@ -4474,9 +4567,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const tooltip = document.getElementById('sb-chart-tooltip');
             if (tooltip && hc) {
-                const dtStr = hc.dt.length >= 8 ? `${hc.dt.slice(0, 4)}.${hc.dt.slice(4, 6)}.${hc.dt.slice(6, 8)}` : hc.dt;
+                const dtStr = hc.dt.length >= 12 && activeTimeframe !== 'dayCandle' && activeTimeframe !== 'weekCandle'
+                    ? `${hc.dt.slice(0, 4)}.${hc.dt.slice(4, 6)}.${hc.dt.slice(6, 8)} ${hc.dt.slice(8, 10)}:${hc.dt.slice(10, 12)}`
+                    : (hc.dt.length >= 8 ? `${hc.dt.slice(0, 4)}.${hc.dt.slice(4, 6)}.${hc.dt.slice(6, 8)}` : hc.dt);
                 const frnStr = hc.frnRate != null && !isNaN(hc.frnRate) ? ` · 외인 ${hc.frnRate.toFixed(2)}%` : '';
-                tooltip.innerHTML = `<b>${dtStr}</b> &nbsp; 시: ${fmt(hc.open)} &nbsp; 고: <span style="color:#f87171">${fmt(hc.high)}</span> &nbsp; 저: <span style="color:#60a5fa">${fmt(hc.low)}</span> &nbsp; 종: <b>${fmt(hc.close)}원 (${chgPct >= 0 ? '+' : ''}${chgPct}%)</b> &nbsp; 거래량: ${fmt(hc.volume)}${frnStr}`;
+                const closeSuffix = isUsCanvas ? '' : '원';
+                tooltip.innerHTML = `<b>${dtStr}</b> &nbsp; 시: ${fmtAxis(hc.open)} &nbsp; 고: <span style="color:#f87171">${fmtAxis(hc.high)}</span> &nbsp; 저: <span style="color:#60a5fa">${fmtAxis(hc.low)}</span> &nbsp; 종: <b>${fmtAxis(hc.close)}${closeSuffix} (${chgPct >= 0 ? '+' : ''}${chgPct}%)</b> &nbsp; 거래량: ${fmtVol(hc.volume)}${frnStr}`;
             }
         }
 
@@ -4663,8 +4759,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (sessionId !== briefingSessionId) return;
             }
 
-            // 2차: 백엔드 미배포 시 브라우저 CORS 프록시로 네이버 모바일 API 직접 조회
-            if (!briefingData || (!briefingData.dealTrends?.length && !briefingData.news?.length)) {
+            // 2차: 국내 종목이면서 백엔드 미배포 시에만 브라우저 CORS 프록시로 네이버 모바일 API 직접 조회 (미국 종목은 절대 네이버 국내 API 호출 금지)
+            const isKrCodeForProxy = /^\d{6}$/.test(String(stock.code || '').trim());
+            if (isKrCodeForProxy && (!briefingData || (!briefingData.dealTrends?.length && !briefingData.news?.length))) {
                 const fetchViaProxy = async (targetUrl) => {
                     const proxies = [
                         `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,

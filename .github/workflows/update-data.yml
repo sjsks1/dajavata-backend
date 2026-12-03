@@ -34,6 +34,7 @@ jobs:
       - name: Run update script
         working-directory: dajavata_backend
         run: |
+          python update_market_indices.py || true
           python update_themes.py
           python update_quant_hub.py || true
 

@@ -429,6 +429,12 @@ async def main():
                 else:
                     os.rename(tmp_path, target_path)
         print(f"Data saved successfully to {target_dirs} ({len(final_themes)} themes, {len(theme_details)} details, {len(all_stocks_list)} stocks).")
+
+    try:
+        from update_market_indices import collect_market_snapshot, save_snapshot
+        save_snapshot(collect_market_snapshot())
+    except Exception as mie:
+        print(f"[MarketIndices] Update warning: {mie}")
         
     print("Update complete! You can run this script daily.")
 

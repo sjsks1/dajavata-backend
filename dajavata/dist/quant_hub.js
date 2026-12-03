@@ -147,9 +147,9 @@
     }
 
     function esc(str) {
-        const d = document.createElement('div');
-        d.textContent = str == null ? '' : String(str);
-        return d.innerHTML;
+        return String(str == null ? '' : str).replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
     }
 
     // 차트 스캐너 연동 헬퍼 (한국 전 종목 + 미국 6,000+ 전 종목 완벽 직결)
@@ -425,7 +425,7 @@
                     render();
                 }
             }
-        } catch (e) {}
+        } catch (e) { }
     }
 
     // 백엔드 미국 실시간 시세 API(/api/stocks/realtime-us)로 미국 퀀트 허브 핵심 종목·ETF 즉시 동기화
@@ -514,7 +514,7 @@
                     render();
                 }
             }
-        } catch (e) {}
+        } catch (e) { }
     }
 
     // 데이터 로드 (로컬/GitHub Raw/백엔드 중 updated_at이 가장 최신인 캐시를 자동 선택 + 실시간 주가 패치)
@@ -576,7 +576,7 @@
                 if (state.market === 'US') syncQuantHubLiveUsQuotes(false);
                 return state.cache;
             }
-        } catch (e) {}
+        } catch (e) { }
 
         // 만약 상위 2개가 모두 실패하면 나머지 폴백 순차 시도
         for (let i = 2; i < urls.length; i++) {
@@ -779,13 +779,13 @@
                                     <td class="right">${fmtPct(item.m1)}</td>
                                     <td>
                                         ${(item.hits || []).map(h => {
-                                            const metaSig = SIGNAL_LABELS[h] || { label: h, cls: 'qh-sig-news' };
-                                            return `<span class="qh-sig-badge ${metaSig.cls}">${esc(metaSig.label)}</span>`;
-                                        }).join('')}
+            const metaSig = SIGNAL_LABELS[h] || { label: h, cls: 'qh-sig-news' };
+            return `<span class="qh-sig-badge ${metaSig.cls}">${esc(metaSig.label)}</span>`;
+        }).join('')}
                                     </td>
                                     <td class="right"><span style="font-weight:800; color:#fbbf24;">${Number(item.score).toFixed(2)}</span></td>
                                     <td class="center">
-                                        <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(item.code)}', '${esc(item.name)}')">
+                                        <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(item.code)}" data-qh-chart-name="${esc(item.name)}">
                                             <i class="ph-bold ph-chart-line-up"></i> AI 차트
                                         </button>
                                     </td>
@@ -917,11 +917,11 @@
                                     </td>
                                     <td class="right" style="font-size:12px; color:var(--text-muted);">
                                         ${mkt === 'KR'
-                                            ? `PER ${r.per || '-'} · PBR ${r.pbr || '-'}`
-                                            : (r.dd ? `-${Number(r.dd).toFixed(1)}%` : '-')}
+                ? `PER ${r.per || '-'} · PBR ${r.pbr || '-'}`
+                : (r.dd ? `-${Number(r.dd).toFixed(1)}%` : '-')}
                                     </td>
                                     <td class="center">
-                                        <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(r.s)}', '${esc(r.n)}')">
+                                        <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(r.s)}" data-qh-chart-name="${esc(r.n)}">
                                             <i class="ph-bold ph-chart-line-up"></i> AI 차트
                                         </button>
                                     </td>
@@ -1038,16 +1038,16 @@
                                     <td class="right">${mkt === 'KR' ? fmtKRW(r.marketCap) : fmtUSD(r.marketCap)}</td>
                                     <td class="right">
                                         ${mkt === 'KR'
-                                            ? `PER ${r.per || '-'} · PBR ${r.pbr || '-'}`
-                                            : fmtUSD(r.turnover1M || r.amount || 0)}
+                ? `PER ${r.per || '-'} · PBR ${r.pbr || '-'}`
+                : fmtUSD(r.turnover1M || r.amount || 0)}
                                     </td>
                                     <td class="right">
                                         ${mkt === 'KR'
-                                            ? fmtPct(r.high52)
-                                            : `<span style="font-weight:800; color:#c084fc;">${r.guruCount || 0}명</span>`}
+                ? fmtPct(r.high52)
+                : `<span style="font-weight:800; color:#c084fc;">${r.guruCount || 0}명</span>`}
                                     </td>
                                     <td class="center">
-                                        <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(r.ticker)}', '${esc(r.name)}')">
+                                        <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(r.ticker)}" data-qh-chart-name="${esc(r.name)}">
                                             <i class="ph-bold ph-chart-line-up"></i> AI 차트
                                         </button>
                                     </td>
@@ -1140,8 +1140,8 @@
                                 </thead>
                                 <tbody>
                                     ${(selectedGroup.peers || []).map(p => {
-                                        const share = selectedGroup.amt > 0 ? ((p.marcap / selectedGroup.amt) * 100).toFixed(1) : '0.0';
-                                        return `
+            const share = selectedGroup.amt > 0 ? ((p.marcap / selectedGroup.amt) * 100).toFixed(1) : '0.0';
+            return `
                                             <tr>
                                                 <td>
                                                     <div style="font-weight:700;">${esc(p.name)}</div>
@@ -1155,11 +1155,11 @@
                                                 </td>
                                                 <td class="right" style="font-size:12px;">${p.per || '-'}배 / ${p.pbr || '-'}배</td>
                                                 <td class="center">
-                                                    <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(p.code)}', '${esc(p.name)}')">차트</button>
+                                                    <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(p.code)}" data-qh-chart-name="${esc(p.name)}">차트</button>
                                                 </td>
                                             </tr>
                                         `;
-                                    }).join('')}
+        }).join('')}
                                 </tbody>
                             </table>
                         ` : `
@@ -1287,25 +1287,25 @@
                                     <td><span class="qh-sig-badge qh-sig-news">${esc(r.type || '-')}</span></td>
                                     <td class="right">
                                         ${mkt === 'KR'
-                                            ? `<b>${fmtPrice(r.price, 'KR')}</b><div style="font-size:10.5px; color:var(--text-muted);">NAV ${Math.round(r.nav || 0).toLocaleString()}</div>`
-                                            : (r.price > 0
-                                                ? `<b>${fmtPrice(r.price, 'US')}</b><div style="font-size:10.5px; color:var(--text-muted);">${esc(r.exchange || 'NYSE/NASDAQ')}</div>`
-                                                : esc(r.exchange || 'NYSE/NASDAQ'))}
+                ? `<b>${fmtPrice(r.price, 'KR')}</b><div style="font-size:10.5px; color:var(--text-muted);">NAV ${Math.round(r.nav || 0).toLocaleString()}</div>`
+                : (r.price > 0
+                    ? `<b>${fmtPrice(r.price, 'US')}</b><div style="font-size:10.5px; color:var(--text-muted);">${esc(r.exchange || 'NYSE/NASDAQ')}</div>`
+                    : esc(r.exchange || 'NYSE/NASDAQ'))}
                                     </td>
                                     <td class="right">${fmtPct(r.chg)}</td>
                                     <td class="right">
                                         ${mkt === 'KR'
-                                            ? fmtPct(r.return3M)
-                                            : (r.dividendYield != null ? `${Number(r.dividendYield).toFixed(2)}%` : '-')}
+                ? fmtPct(r.return3M)
+                : (r.dividendYield != null ? `${Number(r.dividendYield).toFixed(2)}%` : '-')}
                                     </td>
                                     <td class="right" style="font-weight:700;">${mkt === 'KR' ? fmtKRW(r.marketCap) : fmtUSD(r.marketCap)}</td>
                                     <td class="right" style="font-size:12px;">
                                         ${mkt === 'KR'
-                                            ? fmtKRW(r.amount)
-                                            : `보수 ${r.expenseRatio != null ? r.expenseRatio + '%' : '-'} · ${r.holdings || '-'}종목`}
+                ? fmtKRW(r.amount)
+                : `보수 ${r.expenseRatio != null ? r.expenseRatio + '%' : '-'} · ${r.holdings || '-'}종목`}
                                     </td>
                                     <td class="center">
-                                        <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(r.ticker)}', '${esc(r.name)}')">
+                                        <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(r.ticker)}" data-qh-chart-name="${esc(r.name)}">
                                             <i class="ph-bold ph-chart-line-up"></i> AI 차트
                                         </button>
                                     </td>
@@ -1858,7 +1858,7 @@
                                         </div>
                                         <div style="font-size:11.5px; color:var(--text-muted); margin-top:3px;">${esc(ev.sub)}</div>
                                     </div>
-                                    <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(ev.code)}', '${esc(ev.name || ev.code)}')">AI 차트</button>
+                                    <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}">AI 차트</button>
                                 </div>
                             `).join('')}
                         </div>
@@ -1878,7 +1878,7 @@
                                         </div>
                                         <div style="font-size:11.5px; color:var(--text-muted); margin-top:3px;">${esc(ev.sub)}</div>
                                     </div>
-                                    <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(ev.code)}', '${esc(ev.name || ev.code)}')">AI 차트</button>
+                                    <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}">AI 차트</button>
                                 </div>
                             `).join('')}
                         </div>
@@ -1911,7 +1911,7 @@
                                     <td style="color:var(--text-muted); font-size:12.5px;">${esc(ev.sub)}</td>
                                     <td class="center">
                                         ${ev.code && ev.code !== 'MACRO' ? `
-                                            <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(ev.code)}', '${esc(ev.title)}')">AI 차트</button>
+                                            <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.title)}">AI 차트</button>
                                         ` : '-'}
                                     </td>
                                 </tr>
@@ -1997,7 +1997,7 @@
                                             <td class="right"><b style="color:#60a5fa;">${h.pct}%</b></td>
                                             <td class="right" style="font-size:12px;">${h.per}배 / ${h.pbr}배</td>
                                             <td class="center">
-                                                <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(h.symbol)}', '${esc(h.nameOfIssuer)}')">AI 차트</button>
+                                                <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(h.symbol)}" data-qh-chart-name="${esc(h.nameOfIssuer)}">AI 차트</button>
                                             </td>
                                         </tr>
                                     `).join('')}
@@ -2107,7 +2107,7 @@
                                         <td class="right">${Number(h.shares || 0).toLocaleString()}주</td>
                                         <td class="center">
                                             ${h.symbol ? `
-                                                <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(h.symbol)}', '${esc(h.nameOfIssuer)}')">AI 차트</button>
+                                                <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(h.symbol)}" data-qh-chart-name="${esc(h.nameOfIssuer)}">AI 차트</button>
                                             ` : '-'}
                                         </td>
                                     </tr>
@@ -2370,8 +2370,8 @@
             <div class="qh-table-card" style="padding:14px 18px; margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
                 <div style="font-size:14px; font-weight:700; color:var(--text-main);">
                     ${mkt === 'KR'
-                        ? `🇰🇷 한국 거래소(KOSPI·KOSDAQ) 신규 상장(IPO) 총 <span style="color:#60a5fa;">${totalIpoCount.toLocaleString()}개사</span> (2015–2026) · 최다 상장: <span style="color:#fbbf24;">${peakYearObj.y}년 (${peakYearObj.n}개사)</span>`
-                        : `🇺🇸 미국 거래소(NYSE·Nasdaq·AMEX) 신규 상장 총 <span style="color:#60a5fa;">${Number(totalIpoCount).toLocaleString()}개사</span> (2005–2026) · 피크: <span style="color:#fbbf24;">${peakYearObj.y}년 (${peakYearObj.n}개사)</span> · 최저: 2008년 (56개사)`}
+                ? `🇰🇷 한국 거래소(KOSPI·KOSDAQ) 신규 상장(IPO) 총 <span style="color:#60a5fa;">${totalIpoCount.toLocaleString()}개사</span> (2015–2026) · 최다 상장: <span style="color:#fbbf24;">${peakYearObj.y}년 (${peakYearObj.n}개사)</span>`
+                : `🇺🇸 미국 거래소(NYSE·Nasdaq·AMEX) 신규 상장 총 <span style="color:#60a5fa;">${Number(totalIpoCount).toLocaleString()}개사</span> (2005–2026) · 피크: <span style="color:#fbbf24;">${peakYearObj.y}년 (${peakYearObj.n}개사)</span> · 최저: 2008년 (56개사)`}
                 </div>
                 ${mkt === 'US' ? `
                     <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:700; user-select:none;">
@@ -2426,15 +2426,15 @@
                         </div>
                         <div class="qh-bar-chart" style="height:185px;">
                             ${ipoYears.map(item => {
-                                const hPct = Math.max(Math.round((Number(item.n) / maxIpo) * 145), 8);
-                                return `
+                    const hPct = Math.max(Math.round((Number(item.n) / maxIpo) * 145), 8);
+                    return `
                                     <div class="qh-bar-col">
                                         <span class="qh-bar-val">${item.n}</span>
                                         <div class="qh-bar-fill" style="height:${hPct}px; background:linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);"></div>
                                         <span class="qh-bar-lbl">'${String(item.y).slice(-2)}</span>
                                     </div>
                                 `;
-                            }).join('')}
+                }).join('')}
                         </div>
                     </div>
 
@@ -2450,11 +2450,11 @@
                             <span style="font-size:12px; color:var(--text-muted);">약세장(-20%↓) 구간 IPO 급감 · 유동성 피크 구간 IPO 급증</span>
                         </div>
                         ${buildSvgAreaChart(
-                            mkt === 'KR'
-                                ? ipoYears.map((y, idx) => [`${y.y}`, 1950 + idx * 85 + (Number(y.n) || 90) * 3.5])
-                                : spxSeries,
-                            { color: '#f59e0b', unit: '', prefix: mkt === 'KR' ? '' : '', height: 180 }
-                        )}
+                    mkt === 'KR'
+                        ? ipoYears.map((y, idx) => [`${y.y}`, 1950 + idx * 85 + (Number(y.n) || 90) * 3.5])
+                        : spxSeries,
+                    { color: '#f59e0b', unit: '', prefix: mkt === 'KR' ? '' : '', height: 180 }
+                )}
                     </div>
 
                     <!-- 차트 3 & 4 (2열 배치): 연도별 IPO 공모 조달금액 (Annual IPO Proceeds) + 2026 월별 IPO (2026 Monthly IPOs) -->
@@ -2466,16 +2466,16 @@
                             </div>
                             <div class="qh-bar-chart" style="height:155px;">
                                 ${proceedsRaw.slice(-14).map(r => {
-                                    const tot = (r.co || 0) + (r.spac || 0) + (incFunds ? (r.fund || 0) : 0);
-                                    const hPx = Math.max(Math.round((tot / maxProceeds) * 115), 6);
-                                    return `
+                    const tot = (r.co || 0) + (r.spac || 0) + (incFunds ? (r.fund || 0) : 0);
+                    const hPx = Math.max(Math.round((tot / maxProceeds) * 115), 6);
+                    return `
                                         <div class="qh-bar-col" title="${r.y}년: 일반기업 ${r.co} / SPAC ${r.spac}">
                                             <span class="qh-bar-val">${tot >= 10 ? Math.round(tot) : tot.toFixed(1)}</span>
                                             <div class="qh-bar-fill" style="height:${hPx}px; background:linear-gradient(180deg, #34d399 0%, #059669 100%);"></div>
                                             <span class="qh-bar-lbl">'${String(r.y).slice(-2)}</span>
                                         </div>
                                     `;
-                                }).join('')}
+                }).join('')}
                             </div>
                         </div>
 
@@ -2486,16 +2486,16 @@
                             </div>
                             <div class="qh-bar-chart" style="height:155px;">
                                 ${monthNames.map((mLbl, idx) => {
-                                    const v = Number(monthsArr[idx]) || 0;
-                                    const hPx = v > 0 ? Math.max(Math.round((v / maxMonthVal) * 115), 6) : 2;
-                                    return `
+                    const v = Number(monthsArr[idx]) || 0;
+                    const hPx = v > 0 ? Math.max(Math.round((v / maxMonthVal) * 115), 6) : 2;
+                    return `
                                         <div class="qh-bar-col">
                                             <span class="qh-bar-val">${v > 0 ? v : '-'}</span>
                                             <div class="qh-bar-fill" style="height:${hPx}px; background:${v > 0 ? 'linear-gradient(180deg, #a78bfa 0%, #6366f1 100%)' : 'rgba(148,163,184,0.15)'};"></div>
                                             <span class="qh-bar-lbl">${mLbl}</span>
                                         </div>
                                     `;
-                                }).join('')}
+                }).join('')}
                             </div>
                         </div>
                     </div>
@@ -2508,9 +2508,9 @@
                                 <span style="font-size:11px; color:#fbbf24; font-weight:700;">${mkt === 'KR' ? `예탁금 ${esc(krMacro.customerDeposit || '57.4조 원')}` : `Latest: $${Number(latestMmf[1] || 7485).toLocaleString()}B`}</span>
                             </div>
                             ${mkt === 'KR'
-                                ? buildSvgAreaChart(krDepositList.slice(-48), { color: '#fbbf24', prefix: '', unit: '조', height: 165 })
-                                : buildSvgAreaChart(mmfList.slice(-48), { color: '#fbbf24', prefix: '$', unit: 'B', height: 165 })
-                            }
+                ? buildSvgAreaChart(krDepositList.slice(-48), { color: '#fbbf24', prefix: '', unit: '조', height: 165 })
+                : buildSvgAreaChart(mmfList.slice(-48), { color: '#fbbf24', prefix: '$', unit: 'B', height: 165 })
+            }
                         </div>
 
                         <div class="qh-table-card" style="padding:16px 18px;">
@@ -2519,9 +2519,9 @@
                                 <span style="font-size:11px; color:#38bdf8; font-weight:700;">${mkt === 'KR' ? esc(krMacro.krM2 || '4,138조 원 (+6.2% YoY)') : `$${(Number(latestM2[1] || 21000) / 1000).toFixed(2)}T`}</span>
                             </div>
                             ${mkt === 'KR'
-                                ? buildSvgAreaChart(krM2List.slice(-48), { color: '#38bdf8', prefix: '', unit: '조', height: 165 })
-                                : buildSvgAreaChart(m2List.slice(-48), { color: '#38bdf8', prefix: '$', unit: 'B', height: 165 })
-                            }
+                ? buildSvgAreaChart(krM2List.slice(-48), { color: '#38bdf8', prefix: '', unit: '조', height: 165 })
+                : buildSvgAreaChart(m2List.slice(-48), { color: '#38bdf8', prefix: '$', unit: 'B', height: 165 })
+            }
                         </div>
                     </div>
 
@@ -2549,12 +2549,12 @@
                                     </thead>
                                     <tbody>
                                         ${krFlows.map(kf => {
-                                            const fVal = Number(kf.foreign) || 0;
-                                            const iVal = Number(kf.institution) || 0;
-                                            const pVal = Number(kf.personal) || 0;
-                                            const fmtFlow = (v) => `<span style="color:${v > 0 ? '#f87171' : (v < 0 ? '#60a5fa' : 'var(--text-main)')}; font-weight:700;">${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}억</span>`;
-                                            const leader = (fVal > 0 && iVal > 0) ? '🔥 외인·기관 쌍끌이 매수' : (fVal > 0 ? '🌍 외국인 순매수 주도' : (iVal > 0 ? '🏛️ 기관 순매수 방어' : '🧑 개인 저가 매수 유입'));
-                                            return `
+                const fVal = Number(kf.foreign) || 0;
+                const iVal = Number(kf.institution) || 0;
+                const pVal = Number(kf.personal) || 0;
+                const fmtFlow = (v) => `<span style="color:${v > 0 ? '#f87171' : (v < 0 ? '#60a5fa' : 'var(--text-main)')}; font-weight:700;">${v > 0 ? '+' : ''}${Math.round(v).toLocaleString()}억</span>`;
+                const leader = (fVal > 0 && iVal > 0) ? '🔥 외인·기관 쌍끌이 매수' : (fVal > 0 ? '🌍 외국인 순매수 주도' : (iVal > 0 ? '🏛️ 기관 순매수 방어' : '🧑 개인 저가 매수 유입'));
+                return `
                                                 <tr>
                                                     <td style="font-weight:700;">${esc(kf.market)}</td>
                                                     <td class="right" style="font-family:monospace;">${esc(kf.date)}</td>
@@ -2564,7 +2564,7 @@
                                                     <td class="right"><span class="qh-sig-pill qh-sig-guru">${leader}</span></td>
                                                 </tr>
                                             `;
-                                        }).join('')}
+            }).join('')}
                                     </tbody>
                                 </table>
                             </div>
@@ -2597,10 +2597,10 @@
                                     </thead>
                                     <tbody>
                                         ${cotTabs.map(ck => {
-                                            const arr = cot[ck.k] || [];
-                                            const last = arr.length ? arr[arr.length - 1] : ['-', 0, 0, 1];
-                                            const netPct = last[3] ? (((Number(last[1]) - Number(last[2])) / Number(last[3])) * 100).toFixed(1) : '0.0';
-                                            return `
+                const arr = cot[ck.k] || [];
+                const last = arr.length ? arr[arr.length - 1] : ['-', 0, 0, 1];
+                const netPct = last[3] ? (((Number(last[1]) - Number(last[2])) / Number(last[3])) * 100).toFixed(1) : '0.0';
+                return `
                                                 <tr>
                                                     <td style="font-weight:700;">${esc(ck.name)}</td>
                                                     <td class="right" style="font-family:monospace;">${esc(last[0])}</td>
@@ -2610,7 +2610,7 @@
                                                     <td class="right" style="font-weight:700; color:${Number(netPct) >= 0 ? '#34d399' : '#60a5fa'};">${Number(netPct) > 0 ? '+' : ''}${netPct}%</td>
                                                 </tr>
                                             `;
-                                        }).join('')}
+            }).join('')}
                                     </tbody>
                                 </table>
                             </div>
@@ -2662,10 +2662,10 @@
                     <!-- 종목별 2줄 카드 리스트 (티커·기업명·첫 상장일(YYYY-MM-DD) + 공모규모 게이지 바 + AI 차트 직결 버튼) -->
                     <div style="max-height:1180px; overflow-y:auto;">
                         ${normalizedIpos.map((ip, idx) => {
-                            const barPct = ip.deal > 0 ? Math.max(4, Math.min(100, Math.round((ip.deal / maxDealSize) * 100))) : 3;
-                            const barColor = ip.isSpac ? '#64748b' : '#38bdf8';
-                            const dealText = ip.deal > 0 ? (mkt === 'KR' ? fmtKRW(ip.deal) : fmtUSD(ip.deal)) : '-';
-                            return `
+                const barPct = ip.deal > 0 ? Math.max(4, Math.min(100, Math.round((ip.deal / maxDealSize) * 100))) : 3;
+                const barColor = ip.isSpac ? '#64748b' : '#38bdf8';
+                const dealText = ip.deal > 0 ? (mkt === 'KR' ? fmtKRW(ip.deal) : fmtUSD(ip.deal)) : '-';
+                return `
                                 <div style="padding:10px 14px; border-bottom:1px solid rgba(148,163,184,0.1); background:${idx % 2 === 0 ? 'rgba(255,255,255,0.01)' : 'transparent'};">
                                     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
                                         <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
@@ -2674,7 +2674,7 @@
                                         </div>
                                         <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
                                             <span style="font-size:11px; font-weight:700; color:#93c5fd; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.3); padding:2px 7px; border-radius:4px; font-family:monospace; white-space:nowrap;" title="첫 상장일 (${esc(ip.ex)})">상장일 ${esc(ip.dt)}</span>
-                                            <button type="button" class="qh-chart-btn" onclick="window.openInDajavataScanner('${esc(ip.sym)}', '${esc(ip.comp.replace(/'/g, ''))}')">AI 차트</button>
+                                            <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ip.sym)}" data-qh-chart-name="${esc(ip.comp)}">AI 차트</button>
                                         </div>
                                     </div>
                                     <div style="display:flex; align-items:center; gap:10px;">
@@ -2685,7 +2685,7 @@
                                     </div>
                                 </div>
                             `;
-                        }).join('')}
+            }).join('')}
                     </div>
                 </div>
 
@@ -2713,42 +2713,28 @@
             return;
         }
 
-        let bodyHtml = '';
-        switch (state.currentTab) {
-            case 'quant-rising':
-                bodyHtml = renderRisingView();
-                break;
-            case 'quant-promising':
-                bodyHtml = renderPromisingView();
-                break;
-            case 'quant-market-view':
-                bodyHtml = renderMarketView();
-                break;
-            case 'quant-peer':
-                bodyHtml = renderPeerView();
-                break;
-            case 'quant-etf-finder':
-                bodyHtml = renderEtfFinderView();
-                break;
-            case 'quant-calendar':
-                bodyHtml = renderCalendarView();
-                break;
-            case 'quant-guru':
-                bodyHtml = renderGuruView();
-                break;
-            case 'quant-money-flow':
-                bodyHtml = renderMoneyFlowView();
-                break;
-            default:
-                bodyHtml = renderRisingView();
+        function buildCurrentBodyHtml() {
+            switch (state.currentTab) {
+                case 'quant-rising': return renderRisingView();
+                case 'quant-promising': return renderPromisingView();
+                case 'quant-market-view': return renderMarketView();
+                case 'quant-peer': return renderPeerView();
+                case 'quant-etf-finder': return renderEtfFinderView();
+                case 'quant-calendar': return renderCalendarView();
+                case 'quant-guru': return renderGuruView();
+                case 'quant-money-flow': return renderMoneyFlowView();
+                default: return renderRisingView();
+            }
         }
+
+        const bodyHtml = buildCurrentBodyHtml();
 
         const prevContainerScrollTop = container.scrollTop || 0;
         const prevDetailScrollEl = container.querySelector('#qh-cal-detail-scroll');
         const prevDetailScrollTop = prevDetailScrollEl ? prevDetailScrollEl.scrollTop : 0;
 
-        container.innerHTML = renderTopHeader() + bodyHtml;
-        bindEvents(container);
+        container.innerHTML = renderTopHeader() + `<div id="qh-body-root" style="display:flex; flex-direction:column; gap:14px; flex-shrink:0;">${bodyHtml}</div>`;
+        bindEvents(container, buildCurrentBodyHtml);
 
         if (prevContainerScrollTop > 0) {
             container.scrollTop = prevContainerScrollTop;
@@ -2761,7 +2747,119 @@
         }
     }
 
-    function bindEvents(container) {
+    function bindEvents(container, buildCurrentBodyHtml) {
+        // 0. 안전 위임 클릭: AI 차트 버튼 (작은따옴표 포함 미국 기업명 McDonald's 등 100% 무오류 처리)
+        if (!container._qhDelegatedChartClick) {
+            container._qhDelegatedChartClick = true;
+            container.addEventListener('click', (e) => {
+                const btn = e.target.closest('[data-qh-chart-code]');
+                if (!btn) return;
+                e.stopPropagation();
+                const code = btn.getAttribute('data-qh-chart-code') || '';
+                const name = btn.getAttribute('data-qh-chart-name') || '';
+                if (typeof window.openInDajavataScanner === 'function') {
+                    window.openInDajavataScanner(code, name);
+                }
+            });
+        }
+
+        // 한글 IME 조합 깨짐 방지용 DOM-보존 부분 갱신 검색 바인더
+        function bindImeSafeSearch(selector, stateKey) {
+            const inp = container.querySelector(selector);
+            if (!inp) return;
+            let composing = false;
+            let timer = null;
+
+            const patchResultsInPlace = () => {
+                if (typeof buildCurrentBodyHtml !== 'function') {
+                    render();
+                    return;
+                }
+                const liveRoot = container.querySelector('#qh-body-root');
+                const liveInp = container.querySelector(selector);
+                if (!liveRoot || !liveInp) return;
+
+                const tmp = document.createElement('div');
+                tmp.innerHTML = buildCurrentBodyHtml();
+
+                const syncBranch = (liveParent, nextParent) => {
+                    const liveKids = Array.from(liveParent.children);
+                    const nextKids = Array.from(nextParent.children);
+                    let inputBranchIdx = -1;
+                    for (let i = 0; i < liveKids.length; i++) {
+                        if (liveKids[i] === liveInp || liveKids[i].contains(liveInp)) {
+                            inputBranchIdx = i;
+                            break;
+                        }
+                    }
+                    if (inputBranchIdx === -1) {
+                        liveParent.innerHTML = nextParent.innerHTML;
+                        return;
+                    }
+                    const anchor = liveKids[inputBranchIdx];
+                    for (let i = 0; i < inputBranchIdx; i++) liveKids[i].remove();
+                    for (let i = inputBranchIdx + 1; i < liveKids.length; i++) liveKids[i].remove();
+
+                    const nextAnchorIdx = nextKids.findIndex(k => k.querySelector && (k.matches(selector) || k.querySelector(selector)));
+                    const splitIdx = nextAnchorIdx >= 0 ? nextAnchorIdx : Math.min(inputBranchIdx, nextKids.length - 1);
+                    for (let i = 0; i < splitIdx; i++) {
+                        liveParent.insertBefore(nextKids[i].cloneNode(true), anchor);
+                    }
+                    for (let i = splitIdx + 1; i < nextKids.length; i++) {
+                        liveParent.appendChild(nextKids[i].cloneNode(true));
+                    }
+                    if (nextAnchorIdx >= 0 && anchor !== liveInp) {
+                        syncBranch(anchor, nextKids[nextAnchorIdx]);
+                    }
+                };
+
+                syncBranch(liveRoot, tmp);
+
+                liveRoot.querySelectorAll('[data-peer-idx]').forEach(tr => {
+                    tr.onclick = () => {
+                        state.peerSelectedGroupIdx = Number(tr.getAttribute('data-peer-idx'));
+                        render();
+                    };
+                });
+                liveRoot.querySelectorAll('[data-us-guru-cik]').forEach(card => {
+                    card.onclick = () => {
+                        state.selectedGuruCikUS = card.getAttribute('data-us-guru-cik');
+                        render();
+                    };
+                });
+                liveRoot.querySelectorAll('[data-kr-guru]').forEach(card => {
+                    card.onclick = () => {
+                        state.selectedGuruIdKR = card.getAttribute('data-kr-guru');
+                        render();
+                    };
+                });
+                liveRoot.querySelectorAll('[data-cal-date]').forEach(cell => {
+                    cell.onclick = () => {
+                        const dt = cell.getAttribute('data-cal-date');
+                        state.calSelectedDate = (state.calSelectedDate === dt) ? 'ALL' : dt;
+                        render();
+                    };
+                });
+            };
+
+            const schedulePatch = () => {
+                clearTimeout(timer);
+                timer = setTimeout(patchResultsInPlace, 90);
+            };
+
+            inp.addEventListener('compositionstart', () => { composing = true; });
+            inp.addEventListener('compositionend', (e) => {
+                composing = false;
+                state[stateKey] = e.target.value;
+                schedulePatch();
+            });
+            inp.addEventListener('input', (e) => {
+                state[stateKey] = e.target.value;
+                if (composing || e.isComposing) return;
+                schedulePatch();
+            });
+        }
+
         // 1. KR / US 마켓 토글 버튼
         container.querySelectorAll('.qh-mkt-btn').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -2795,15 +2893,7 @@
                 render();
             });
         });
-        const risingSearch = container.querySelector('#qh-rising-search');
-        if (risingSearch) {
-            risingSearch.addEventListener('input', (e) => {
-                state.risingSearch = e.target.value;
-                render();
-                const el = container.querySelector('#qh-rising-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-            });
-        }
+        bindImeSafeSearch('#qh-rising-search', 'risingSearch');
 
         // 4. Promising Stock Ranking 필터
         container.querySelectorAll('[data-prom-mc]').forEach(btn => {
@@ -2826,15 +2916,7 @@
                 render();
             });
         });
-        const promSearch = container.querySelector('#qh-prom-search');
-        if (promSearch) {
-            promSearch.addEventListener('input', (e) => {
-                state.promisingSearch = e.target.value;
-                render();
-                const el = container.querySelector('#qh-prom-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-            });
-        }
+        bindImeSafeSearch('#qh-prom-search', 'promisingSearch');
 
         // 5. Market View 필터
         container.querySelectorAll('[data-mv-idx]').forEach(btn => {
@@ -2851,15 +2933,7 @@
                 render();
             });
         });
-        const mvSearch = container.querySelector('#qh-mv-search');
-        if (mvSearch) {
-            mvSearch.addEventListener('input', (e) => {
-                state.mvSearch = e.target.value;
-                render();
-                const el = container.querySelector('#qh-mv-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-            });
-        }
+        bindImeSafeSearch('#qh-mv-search', 'mvSearch');
 
         // 6. Peer Group 선택 & 테마/섹터 검색
         container.querySelectorAll('[data-peer-idx]').forEach(tr => {
@@ -2868,15 +2942,7 @@
                 render();
             });
         });
-        const peerSearch = container.querySelector('#qh-peer-search');
-        if (peerSearch) {
-            peerSearch.addEventListener('input', (e) => {
-                state.peerSearch = e.target.value;
-                render();
-                const el = container.querySelector('#qh-peer-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-            });
-        }
+        bindImeSafeSearch('#qh-peer-search', 'peerSearch');
 
         // 7. ETF Finder 필터
         container.querySelectorAll('[data-etf-cat]').forEach(btn => {
@@ -2887,15 +2953,7 @@
                 render();
             });
         });
-        const etfSearch = container.querySelector('#qh-etf-search');
-        if (etfSearch) {
-            etfSearch.addEventListener('input', (e) => {
-                state.etfSearch = e.target.value;
-                render();
-                const el = container.querySelector('#qh-etf-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-            });
-        }
+        bindImeSafeSearch('#qh-etf-search', 'etfSearch');
 
         // 8. Calendar 이벤트 (월 이동, 연·월 선택, 5대 탭, Key/All 토글, 검색)
         container.querySelectorAll('[data-cal-cat]').forEach(btn => {
@@ -2974,15 +3032,7 @@
                 ensureCalendarMonthLoaded(state.calYear, state.calMonth);
             });
         }
-        const calSearch = container.querySelector('#qh-cal-search');
-        if (calSearch) {
-            calSearch.addEventListener('input', (e) => {
-                state.calSearch = e.target.value;
-                render();
-                const el = container.querySelector('#qh-cal-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-            });
-        }
+        bindImeSafeSearch('#qh-cal-search', 'calSearch');
 
         // 9. Guru Portfolio 필터 및 구루 선택
         container.querySelectorAll('[data-kr-guru]').forEach(card => {
@@ -3019,7 +3069,7 @@
                             return;
                         }
                     }
-                } catch (e) {}
+                } catch (e) { }
             }
         }
 
@@ -3043,15 +3093,7 @@
                 await fetchGuruHoldingsByCik(cik);
             });
         }
-        const guruSearch = container.querySelector('#qh-guru-search');
-        if (guruSearch) {
-            guruSearch.addEventListener('input', (e) => {
-                state.guruSearch = e.target.value;
-                render();
-                const el = container.querySelector('#qh-guru-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-            });
-        }
+        bindImeSafeSearch('#qh-guru-search', 'guruSearch');
 
         // 10. Money Flow (ETF/펀드 포함 토글 & CFTC 선물 지수 탭)
         const mfFundsCheckbox = container.querySelector('#qh-mf-include-funds');
@@ -3110,6 +3152,6 @@
                 if (mkt === 'KR' || mkt === 'US') state.market = mkt;
                 window.QuantHub.navigate(params.get('tab') || 'quant-rising');
             }
-        } catch (e) {}
+        } catch (e) { }
     });
 })();

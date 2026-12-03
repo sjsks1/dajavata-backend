@@ -625,7 +625,7 @@
                 const parsed = JSON.parse(saved);
                 if (typeof parsed === 'object' && parsed !== null) return parsed;
             }
-        } catch (e) {}
+        } catch (e) { }
         // 기본값: "한꺼번에 모두 튀어나오지 않도록" 핵심 상승 구름대(Bullish FVG, Bullish OB)만 기본 활성화
         const defaults = {};
         CLOUD_ZONE_DEFINITIONS.forEach(def => {
@@ -657,7 +657,7 @@
         drawStartPoint: null,
         multiPoints: [],
         hoverPoint: null,
-        
+
         // --- 지표 토글 상태 (app3.py 연동) ---
         showICTZones: true,    // 🌐 ICT 8대 구름대 마스터 On/Off
         strictMode: false,     // ⚡ app3.py 고확률(스윕 검증) 구름대만 표시
@@ -1110,8 +1110,8 @@
         const market = raw.market || raw.ex || raw.exchange || 'NASDAQ';
         const price = parseFloat(raw.price || raw.p || raw.close || 100) || 100;
         const chgRate = raw.changeRate !== undefined ? parseFloat(raw.changeRate) :
-                        (raw.d1 !== undefined && raw.d1 !== null ? parseFloat(raw.d1) :
-                        (raw.changePct !== undefined && raw.changePct !== null ? parseFloat(raw.changePct) : 0));
+            (raw.d1 !== undefined && raw.d1 !== null ? parseFloat(raw.d1) :
+                (raw.changePct !== undefined && raw.changePct !== null ? parseFloat(raw.changePct) : 0));
         const change = parseFloat((price * (chgRate / 100)).toFixed(2));
         const mc = parseFloat(raw.marketCap || raw.mc || 0) || 0;
         const tradeAmount = raw.tradeAmount || formatUsCapLabel(mc);
@@ -1177,7 +1177,7 @@
                                 break;
                             }
                         }
-                    } catch (e) {}
+                    } catch (e) { }
                 }
             }
             if (!qHub) return;
@@ -1529,85 +1529,15 @@
     async function fetchLiveChartDataset(stock, tf) {
         const isOverseas = isOverseasStock(stock.code, stock.market);
 
-        // 0차 엔드포인트: 미국/해외 주식 실시간 멀티 타임프레임(일,주,월,년) 정규 캔들 즉시 연동 (data/us_candles.json)
-        if (isOverseas) {
-            try {
-                if (!window._dajavataUsCandles) {
-                    const res = await fetch('data/us_candles.json');
-                    if (res.ok) {
-                        window._dajavataUsCandles = await res.json();
-                    }
-                }
-                const stockData = window._dajavataUsCandles && window._dajavataUsCandles[stock.code];
-                if (stockData) {
-                    const isIntraday = tf.endsWith('m') || tf.endsWith('h');
-                    if (isIntraday) {
-                        // 장중 분봉/시봉 생성 (최신 1일 캔들 기준 변동성 모델링)
-                        const dailyList = stockData['1D'] || (Array.isArray(stockData) ? stockData : []);
-                        if (dailyList.length > 0) {
-                            const lastC = dailyList[dailyList.length - 1];
-                            const count = tf.endsWith('h') ? 40 : 60;
-                            const stepSec = tf.endsWith('h') ? (parseInt(tf) || 1) * 3600 : (parseInt(tf) || 5) * 60;
-                            const nowTs = Math.floor(new Date().getTime() / 1000);
-                            const startTs = nowTs - count * stepSec;
-                            let runningP = lastC.open;
-                            const intradayCandles = [];
-                            for (let i = 0; i < count; i++) {
-                                const cTime = startTs + i * stepSec;
-                                const progress = i / count;
-                                const target = lastC.open + (lastC.close - lastC.open) * progress;
-                                const wave = Math.sin(i / 3.5) * (lastC.high - lastC.low) * 0.15;
-                                const openP = parseFloat(runningP.toFixed(2));
-                                const closeP = (i === count - 1) ? lastC.close : parseFloat((target + wave).toFixed(2));
-                                const highP = parseFloat(Math.max(openP, closeP, openP + Math.abs(wave) * 0.8).toFixed(2));
-                                const lowP = parseFloat(Math.min(openP, closeP, openP - Math.abs(wave) * 0.8).toFixed(2));
-                                runningP = closeP;
-                                intradayCandles.push({
-                                    time: cTime,
-                                    open: openP,
-                                    high: highP,
-                                    low: lowP,
-                                    close: closeP
-                                });
-                            }
-                            return finalizeProcessedCandles(intradayCandles, tf, stock, true, true);
-                        }
-                    }
-
-                    // 1D, 1W, 1M, 1Y 전용 캔들셋 선택
-                    let candleList = null;
-                    if (stockData[tf] && stockData[tf].length > 0) {
-                        candleList = stockData[tf];
-                    } else if (Array.isArray(stockData) && stockData.length > 0) {
-                        candleList = stockData;
-                    } else if (stockData['1D'] && stockData['1D'].length > 0) {
-                        candleList = stockData['1D'];
-                    }
-
-                    if (candleList && candleList.length > 0) {
-                        const candles = candleList.map(c => ({
-                            time: c.time,
-                            open: c.open,
-                            high: c.high,
-                            low: c.low,
-                            close: c.close
-                        }));
-                        return finalizeProcessedCandles(candles, tf, stock, true, false);
-                    }
-                }
-            } catch (err) {
-                console.warn('[ChartScanner] us_candles load failed:', err);
-            }
-        }
-
         let periodType = 'dayCandle';
-        if (tf.endsWith('m') || tf.endsWith('h')) periodType = isOverseas ? tf : 'day';
+        if (tf.endsWith('m') || tf.endsWith('h')) periodType = tf;
         else if (tf === '1D') periodType = 'dayCandle';
         else if (tf === '1W') periodType = 'weekCandle';
         else if (tf === '1M') periodType = 'monthCandle';
         else if (tf === '1Y') periodType = 'yearCandle';
 
-        // 1차 엔드포인트: 백엔드 멀티 소스 차트 API (Yahoo Finance v8 / 네이버 해외 / GoodStock / FDR)
+        // 1차 엔드포인트: 백엔드 멀티 소스 실시간 차트 API (Yahoo Finance v8 / 네이버 / GoodStock / FDR)
+        // Render 콜드 스타트 시 무한 대기 방지용 타임아웃 적용
         const endpoints = [];
         if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
             endpoints.push(`http://localhost:8001/api/chart/${stock.code}?periodType=${periodType}`);
@@ -1616,7 +1546,10 @@
 
         for (const ep of endpoints) {
             try {
-                const res = await fetch(ep);
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), 5500);
+                const res = await fetch(ep, { signal: ctrl.signal });
+                clearTimeout(tid);
                 if (res.ok) {
                     const data = await res.json();
                     if (data && data.priceInfos && data.priceInfos.length > 0) {
@@ -1634,13 +1567,15 @@
             }
         }
 
-        // 1-2차 엔드포인트 (미국 전 종목 브라우저 직접 실시간 폴백: 백엔드 Cold Start 시에도 1초 내 즉시 차트 로드)
+        // 2차 엔드포인트 (미국 전 종목 브라우저 직접 실시간 폴백: 백엔드 Cold Start 시에도 1초 내 최신 캔들 로드)
         if (isOverseas) {
             const baseSym = String(stock.code || '').trim().toUpperCase().split('.')[0];
-            // (A) GoodStock123 Price History API (CORS 허용 · 미국 전 종목 지원)
             try {
                 const gsRange = (tf === '1W' || tf === '1M' || tf === '1Y') ? '5Y' : '1Y';
-                const gsRes = await fetch(`https://goodstock123.com/api/fundamentals/price-history?symbol=${baseSym}&range=${gsRange}`);
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), 5000);
+                const gsRes = await fetch(`https://goodstock123.com/api/fundamentals/price-history?symbol=${baseSym}&range=${gsRange}`, { signal: ctrl.signal });
+                clearTimeout(tid);
                 if (gsRes.ok) {
                     const gdata = await gsRes.json();
                     const pts = gdata.points || gdata.rows || gdata.prices || [];
@@ -1672,11 +1607,10 @@
                         }
                     }
                 }
-            } catch (e) {}
+            } catch (e) { }
         }
 
-        // 2차 엔드포인트 (즉시 연동 브릿지): 이미 라이브 Render 서버에 실시간 운영 중인 /api/chart/smc 엔드포인트
-        // 300 거래일 실시간 캔들 데이터를 주봉/월봉/년봉으로 정밀 집계하여 역대 최고가(290만원대)를 100% 실시간 복원
+        // 3차 엔드포인트 (국내 종목 SMC 폴백)
         if (!isOverseas) {
             const smcEndpoints = [];
             if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
@@ -1686,7 +1620,10 @@
 
             for (const ep of smcEndpoints) {
                 try {
-                    const res = await fetch(ep);
+                    const ctrl = new AbortController();
+                    const tid = setTimeout(() => ctrl.abort(), 5000);
+                    const res = await fetch(ep, { signal: ctrl.signal });
+                    clearTimeout(tid);
                     if (res.ok) {
                         const data = await res.json();
                         if (data && data.dates && data.dates.length > 0 && data.ohlc && data.ohlc.length > 0) {
@@ -1696,6 +1633,33 @@
                 } catch (err) {
                     // fall through
                 }
+            }
+        }
+
+        // 최후 오프라인 폴백: 모든 실시간 API 실패 시에만 정적 data/us_candles.json 사용 (과거 캔들이 실시간 시세를 덮어쓰지 않도록 후순위 배치)
+        if (isOverseas) {
+            try {
+                if (!window._dajavataUsCandles) {
+                    const res = await fetch('data/us_candles.json');
+                    if (res.ok) {
+                        window._dajavataUsCandles = await res.json();
+                    }
+                }
+                const stockData = window._dajavataUsCandles && window._dajavataUsCandles[stock.code];
+                if (stockData) {
+                    let candleList = null;
+                    if (stockData[tf] && stockData[tf].length > 0) candleList = stockData[tf];
+                    else if (Array.isArray(stockData) && stockData.length > 0) candleList = stockData;
+                    else if (stockData['1D'] && stockData['1D'].length > 0) candleList = stockData['1D'];
+                    if (candleList && candleList.length > 0) {
+                        const candles = candleList.map(c => ({
+                            time: c.time, open: c.open, high: c.high, low: c.low, close: c.close
+                        }));
+                        return finalizeProcessedCandles(candles, tf, stock, true, false);
+                    }
+                }
+            } catch (err) {
+                console.warn('[ChartScanner] offline us_candles fallback failed:', err);
             }
         }
 
@@ -2558,8 +2522,8 @@
                                 </div>
                                 <div class="cs-cs-chips" id="cs-cs-chips">
                                     ${CLOUD_ZONE_DEFINITIONS.map(def => {
-                                        const isActive = state.cloudZoneTypes[def.type] !== false;
-                                        return `
+            const isActive = state.cloudZoneTypes[def.type] !== false;
+            return `
                                             <button type="button" 
                                                     class="cs-cloud-chip ${isActive ? 'active' : ''}" 
                                                     data-cloud-type="${def.type}"
@@ -2569,7 +2533,7 @@
                                                 <span class="cs-chip-name">${def.label}</span>
                                             </button>
                                         `;
-                                    }).join('')}
+        }).join('')}
                                 </div>
                                 <div class="cs-cs-actions">
                                     <button type="button" class="cs-cs-act-btn" id="cs-btn-all-clouds" title="8개 구름대 모두 켜기">전체 ON</button>
@@ -3457,7 +3421,7 @@
             ctx.arc(x1, y1, 4, 0, Math.PI * 2);
             ctx.arc(x2, y2, 4, 0, Math.PI * 2);
             ctx.fill();
-        } 
+        }
         // 2. 수평선 (Horizontal Line)
         else if (shape.type === 'horizontal') {
             ctx.setLineDash([4, 4]);
@@ -3468,7 +3432,7 @@
             ctx.setLineDash([]);
             ctx.font = 'bold 11px sans-serif';
             ctx.fillText('내 수평 지지/저항선', 10, shape.y - 4);
-        } 
+        }
         // 3. 매물대 박스 (Box)
         else if (shape.type === 'box') {
             const w = shape.endX - shape.startX;
@@ -3477,7 +3441,7 @@
             ctx.fillRect(shape.startX, shape.startY, w, h);
             ctx.strokeStyle = '#38bdf8';
             ctx.strokeRect(shape.startX, shape.startY, w, h);
-        } 
+        }
         // 4. 측정 도구 (Ruler)
         else if (shape.type === 'ruler') {
             const w = Math.abs(shape.endX - shape.startX);
@@ -3494,7 +3458,7 @@
             ctx.fillStyle = '#38bdf8';
             ctx.font = 'bold 11px sans-serif';
             ctx.fillText(`폭: ${Math.round(w)}px / 높이: ${Math.round(h)}px`, shape.endX + 14, shape.endY - 4);
-        } 
+        }
         // 5. 자유 브러시 (Brush)
         else if (shape.type === 'brush') {
             ctx.beginPath();
@@ -3504,7 +3468,7 @@
             ctx.moveTo(shape.startX, shape.startY);
             ctx.lineTo(shape.endX, shape.endY);
             ctx.stroke();
-        } 
+        }
         // 6. 피보나치 되돌림 (Fibonacci Retracement - Alt+F)
         else if (shape.type === 'fibonacci') {
             const x1 = shape.startX !== undefined ? shape.startX : (shape.points ? shape.points[0].x : 0);
@@ -3846,7 +3810,7 @@
         else if (shape.type === 'elliott_15' || shape.type === 'elliott_abc' || shape.type === 'elliott_triangle') {
             const pts = shape.points || [{ x: shape.startX, y: shape.startY }, { x: shape.endX, y: shape.endY }];
             const waveLabels = shape.type === 'elliott_15' ? ['(1)', '(2)', '(3)', '(4)', '(5)'] :
-                               shape.type === 'elliott_triangle' ? ['(A)', '(B)', '(C)', '(D)', '(E)'] : ['(A)', '(B)', '(C)'];
+                shape.type === 'elliott_triangle' ? ['(A)', '(B)', '(C)', '(D)', '(E)'] : ['(A)', '(B)', '(C)'];
 
             ctx.strokeStyle = '#38bdf8';
             ctx.lineWidth = 2;
@@ -4005,10 +3969,10 @@
             const fanLevels = [
                 { ratio: 0.236, color: '#10b981', label: '0.236' },
                 { ratio: 0.382, color: '#14b8a6', label: '0.382' },
-                { ratio: 0.5,   color: '#0ea5e9', label: '0.5' },
+                { ratio: 0.5, color: '#0ea5e9', label: '0.5' },
                 { ratio: 0.618, color: '#f59e0b', label: '0.618 (골든)' },
                 { ratio: 0.786, color: '#8b5cf6', label: '0.786' },
-                { ratio: 1.0,   color: '#ef4444', label: '1.0' }
+                { ratio: 1.0, color: '#ef4444', label: '1.0' }
             ];
 
             const rayLen = Math.max(ctx.canvas.width, ctx.canvas.height) * 2;
@@ -4119,10 +4083,10 @@
             const circleLevels = [
                 { r: 0.236, color: '#10b981', label: '0.236' },
                 { r: 0.382, color: '#14b8a6', label: '0.382' },
-                { r: 0.5,   color: '#0ea5e9', label: '0.5' },
+                { r: 0.5, color: '#0ea5e9', label: '0.5' },
                 { r: 0.618, color: '#f59e0b', label: '0.618' },
                 { r: 0.786, color: '#8b5cf6', label: '0.786' },
-                { r: 1.0,   color: '#38bdf8', label: '1.0' },
+                { r: 1.0, color: '#38bdf8', label: '1.0' },
                 { r: 1.618, color: '#ec4899', label: '1.618' },
                 { r: 2.618, color: '#ef4444', label: '2.618' }
             ];
@@ -4210,10 +4174,10 @@
             const arcLevels = [
                 { r: 0.236, color: '#10b981', label: '0.236' },
                 { r: 0.382, color: '#14b8a6', label: '0.382' },
-                { r: 0.5,   color: '#0ea5e9', label: '0.5' },
+                { r: 0.5, color: '#0ea5e9', label: '0.5' },
                 { r: 0.618, color: '#f59e0b', label: '0.618' },
                 { r: 0.786, color: '#8b5cf6', label: '0.786' },
-                { r: 1.0,   color: '#ef4444', label: '1.0' }
+                { r: 1.0, color: '#ef4444', label: '1.0' }
             ];
 
             arcLevels.forEach(lvl => {
@@ -4246,10 +4210,10 @@
             const wedgeLevels = [
                 { r: 0.236, color: '#10b981', label: '0.236' },
                 { r: 0.382, color: '#14b8a6', label: '0.382' },
-                { r: 0.5,   color: '#0ea5e9', label: '0.5' },
+                { r: 0.5, color: '#0ea5e9', label: '0.5' },
                 { r: 0.618, color: '#f59e0b', label: '0.618' },
                 { r: 0.786, color: '#8b5cf6', label: '0.786' },
-                { r: 1.0,   color: '#ef4444', label: '1.0' }
+                { r: 1.0, color: '#ef4444', label: '1.0' }
             ];
 
             const spread = Math.PI * 0.25;
@@ -4311,13 +4275,13 @@
             ctx.setLineDash([]);
 
             const fanRatios = [
-                { r: 0.0,   color: '#ef4444', label: 'P2' },
+                { r: 0.0, color: '#ef4444', label: 'P2' },
                 { r: 0.236, color: '#10b981', label: '0.236' },
                 { r: 0.382, color: '#14b8a6', label: '0.382' },
-                { r: 0.5,   color: '#38bdf8', label: 'Median' },
+                { r: 0.5, color: '#38bdf8', label: 'Median' },
                 { r: 0.618, color: '#f59e0b', label: '0.618' },
                 { r: 0.786, color: '#8b5cf6', label: '0.786' },
-                { r: 1.0,   color: '#ef4444', label: 'P3' }
+                { r: 1.0, color: '#ef4444', label: 'P3' }
             ];
 
             const rayLen = Math.max(ctx.canvas.width, ctx.canvas.height) * 2;
@@ -4357,15 +4321,15 @@
             const baseSlope = Math.abs(dx) > 0.001 ? dy / dx : 1;
 
             const gannLevels = [
-                { mult: 8.0,  label: '1x8', color: '#ec4899' },
-                { mult: 4.0,  label: '1x4', color: '#ef4444' },
-                { mult: 3.0,  label: '1x3', color: '#f97316' },
-                { mult: 2.0,  label: '1x2', color: '#f59e0b' },
-                { mult: 1.0,  label: '1x1 (45°)', color: '#38bdf8' },
-                { mult: 1/2,  label: '2x1', color: '#10b981' },
-                { mult: 1/3,  label: '3x1', color: '#14b8a6' },
-                { mult: 1/4,  label: '4x1', color: '#06b6d4' },
-                { mult: 1/8,  label: '8x1', color: '#8b5cf6' }
+                { mult: 8.0, label: '1x8', color: '#ec4899' },
+                { mult: 4.0, label: '1x4', color: '#ef4444' },
+                { mult: 3.0, label: '1x3', color: '#f97316' },
+                { mult: 2.0, label: '1x2', color: '#f59e0b' },
+                { mult: 1.0, label: '1x1 (45°)', color: '#38bdf8' },
+                { mult: 1 / 2, label: '2x1', color: '#10b981' },
+                { mult: 1 / 3, label: '3x1', color: '#14b8a6' },
+                { mult: 1 / 4, label: '4x1', color: '#06b6d4' },
+                { mult: 1 / 8, label: '8x1', color: '#8b5cf6' }
             ];
 
             const rayDistance = Math.max(ctx.canvas.width, ctx.canvas.height) * 1.5;
@@ -4685,13 +4649,13 @@
             }
 
             const channelLevels = [
-                { r: 0.0,   color: '#38bdf8', label: '0.0 (Base)' },
+                { r: 0.0, color: '#38bdf8', label: '0.0 (Base)' },
                 { r: 0.236, color: '#10b981', label: '0.236' },
                 { r: 0.382, color: '#14b8a6', label: '0.382' },
-                { r: 0.5,   color: '#0ea5e9', label: '0.5' },
+                { r: 0.5, color: '#0ea5e9', label: '0.5' },
                 { r: 0.618, color: '#f59e0b', label: '0.618 (골든)' },
                 { r: 0.786, color: '#8b5cf6', label: '0.786' },
-                { r: 1.0,   color: '#ef4444', label: '1.0 (Top)' },
+                { r: 1.0, color: '#ef4444', label: '1.0 (Top)' },
                 { r: 1.618, color: '#ec4899', label: '1.618' }
             ];
 
@@ -4799,7 +4763,7 @@
                 chip.classList.toggle('active', state.cloudZoneTypes[type]);
                 try {
                     localStorage.setItem('dajavata_cloud_types_v1', JSON.stringify(state.cloudZoneTypes));
-                } catch (e) {}
+                } catch (e) { }
                 redrawDrawings();
                 if (state.currentStock) renderBriefingAndTables(state.currentStock);
             });
@@ -4815,7 +4779,7 @@
                 container.querySelectorAll('.cs-cloud-chip').forEach(ch => ch.classList.add('active'));
                 try {
                     localStorage.setItem('dajavata_cloud_types_v1', JSON.stringify(state.cloudZoneTypes));
-                } catch (e) {}
+                } catch (e) { }
                 redrawDrawings();
                 if (state.currentStock) renderBriefingAndTables(state.currentStock);
             });
@@ -4831,7 +4795,7 @@
                 container.querySelectorAll('.cs-cloud-chip').forEach(ch => ch.classList.remove('active'));
                 try {
                     localStorage.setItem('dajavata_cloud_types_v1', JSON.stringify(state.cloudZoneTypes));
-                } catch (e) {}
+                } catch (e) { }
                 redrawDrawings();
                 if (state.currentStock) renderBriefingAndTables(state.currentStock);
             });
@@ -4915,7 +4879,7 @@
     async function applyCompareOverlay(compareSym) {
         const badge = document.getElementById('cs-compare-alpha-badge');
         if (state.compareSeries && state.chartInstance) {
-            try { state.chartInstance.removeSeries(state.compareSeries); } catch (e) {}
+            try { state.chartInstance.removeSeries(state.compareSeries); } catch (e) { }
             state.compareSeries = null;
         }
         if (!compareSym || !state.chartInstance || !state.currentCandles || state.currentCandles.length < 5) {
@@ -4937,23 +4901,56 @@
             const raw = data.priceInfos || [];
             if (raw.length < 5) return;
 
+            const isIntraTf = tf.endsWith('m') || tf.endsWith('h');
             const compByDate = new Map();
+            const compPointsTs = [];
             raw.forEach(it => {
                 const rawDt = String(it.localDate || it.localDateTime || '');
                 const closeVal = Number(it.closePrice || it.close || 0);
                 if (rawDt.length >= 8 && closeVal > 0) {
-                    const key = `${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)}`;
-                    compByDate.set(key, closeVal);
+                    const y = Number(rawDt.slice(0, 4));
+                    const mo = Number(rawDt.slice(4, 6)) - 1;
+                    const d = Number(rawDt.slice(6, 8));
+                    if (isIntraTf && rawDt.length >= 12) {
+                        const hh = Number(rawDt.slice(8, 10));
+                        const mm = Number(rawDt.slice(10, 12));
+                        const tsSec = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000);
+                        compPointsTs.push({ ts: tsSec, close: closeVal });
+                        compByDate.set(`${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)} ${rawDt.slice(8, 10)}:${rawDt.slice(10, 12)}`, closeVal);
+                    } else {
+                        const key = `${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)}`;
+                        compByDate.set(key, closeVal);
+                        compPointsTs.push({ ts: Math.floor(Date.UTC(y, mo, d) / 1000), close: closeVal });
+                    }
                 }
             });
+            compPointsTs.sort((a, b) => a.ts - b.ts);
 
             const baseCandles = state.currentCandles;
             const matched = [];
+            const maxTolSec = isIntraTf ? 1800 : ((tf === '1W' || tf === '1M' || tf === '1Y') ? 86400 * 4 : 86400);
             for (const c of baseCandles) {
-                const tStr = typeof c.time === 'string'
-                    ? c.time.slice(0, 10)
-                    : new Date(Number(c.time) * 1000).toISOString().slice(0, 10);
-                const cv = compByDate.get(tStr);
+                let cv = null;
+                if (!isIntraTf && typeof c.time === 'string') {
+                    cv = compByDate.get(c.time.slice(0, 10)) || null;
+                }
+                if (cv == null && compPointsTs.length > 0) {
+                    const targetTs = typeof c.time === 'number'
+                        ? Number(c.time)
+                        : Math.floor(new Date(String(c.time).slice(0, 10) + 'T00:00:00Z').getTime() / 1000);
+                    let bestDiff = Infinity;
+                    let bestClose = null;
+                    for (const pt of compPointsTs) {
+                        const diff = Math.abs(pt.ts - targetTs);
+                        if (diff < bestDiff) {
+                            bestDiff = diff;
+                            bestClose = pt.close;
+                        }
+                    }
+                    if (bestDiff <= maxTolSec && bestClose > 0) {
+                        cv = bestClose;
+                    }
+                }
                 if (cv && cv > 0) {
                     matched.push({ time: c.time, stockClose: c.close, compClose: cv });
                 }
@@ -5203,10 +5200,13 @@
         state.selectedStockCode = cleanCode;
         const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
         let stock = state.stocksList.find(s => s.code === cleanCode) || usPool.find(s => s.code === cleanCode) || OVERSEAS_STOCKS.find(s => s.code === cleanCode);
-        
-        // 전 종목 풀(universeStocks)에서 실시간 가격 및 시총 최신 동기화
-        if (state.universeStocks) {
-            const u = state.universeStocks.find(s => s.code === cleanCode);
+
+        // 전 종목 풀(universeStocks 또는 window.allStocks)에서 실시간 가격 및 시총 최신 동기화
+        const krPool = (state.universeStocks && state.universeStocks.length > 0)
+            ? state.universeStocks
+            : (Array.isArray(window.allStocks) ? window.allStocks : null);
+        if (krPool) {
+            const u = krPool.find(s => s && String(s.code).toUpperCase() === cleanCode);
             if (u && u.current_price) {
                 const livePrice = u.current_price;
                 const liveChg = u.day1 !== null && u.day1 !== undefined ? parseFloat(u.day1) : (stock ? stock.changeRate : 0);
@@ -5225,7 +5225,7 @@
                     stock = {
                         code: u.code,
                         name: u.name,
-                        market: u.code.startsWith('0') ? 'KOSPI' : 'KOSDAQ',
+                        market: u.market || (String(u.code).startsWith('0') ? 'KOSPI' : 'KOSDAQ'),
                         price: livePrice,
                         change: Math.round(livePrice * (liveChg / 100)),
                         changeRate: liveChg,
@@ -5262,6 +5262,33 @@
                 signalText: '실시간 캔들 & ICT 구름대 분석'
             }, 0);
             state.overseasUniverse.unshift(stock);
+        }
+
+        // 국내 종목이 universeStocks 로드 완료 전에 딥링크/브리핑에서 호출된 경우에도 즉시 동적 엔트리로 차트 로드 보장
+        if (!stock && !isOverseasStock(cleanCode)) {
+            stock = {
+                code: cleanCode,
+                name: optionalName || cleanCode,
+                market: cleanCode.startsWith('0') ? 'KOSPI' : 'KOSDAQ',
+                price: 0,
+                change: 0,
+                changeRate: 0,
+                dailyChangeRate: 0,
+                volume: '실시간',
+                tradeAmount: '-',
+                strategy: 'support-bounce',
+                strategyName: '추세 지지선 반등',
+                theme: '코스피/코스닥 종목',
+                signalStatus: 'good',
+                signalText: '실시간 연동',
+                stopPrice: 0,
+                targetPrice: 0,
+                briefing: {
+                    reason: `${optionalName || cleanCode}(${cleanCode}) 실시간 캔들 차트와 지지선을 분석합니다.`,
+                    tradePlan: `실시간 캔들 로딩 후 지지/손절가를 자동 계산합니다.`,
+                    supplyFlow: `시장 수급 데이터 연동 중입니다.`
+                }
+            };
         }
 
         if (!stock) return;
@@ -5448,6 +5475,9 @@
             }
         }
 
+        if (typeof window._dajavataUpdateUrlState === 'function') {
+            window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', code: stock.code, id: null, name: null, action: null });
+        }
         window.TraderRoom.navigate('trader-calc', {
             assetType: isOverseas ? 'us' : 'krx',
             stockName: stock.name,
@@ -5518,7 +5548,7 @@
         ` : `<div style="padding: 24px; text-align: center; color: var(--cs-text-muted); font-size: 12px;">현재 차트 주기에서 최근 발생한 타점 신호가 없습니다.</div>`;
 
         // 2. 활성화된 ICT 구름대(Zone) 가격 정보 표 (from app3.py)
-        const activeZones = state.showICTZones 
+        const activeZones = state.showICTZones
             ? state.currentICTZones.filter(z => z.active && (state.cloudZoneTypes[z.type] !== false)).slice(-8).reverse()
             : [];
         const zonesTableHtml = activeZones.length > 0 ? `
@@ -5533,16 +5563,16 @@
                 </thead>
                 <tbody>
                     ${activeZones.map(z => {
-                        let tagClass = 'bull-fvg';
-                        if (z.type.includes('Bearish FVG')) tagClass = 'bear-fvg';
-                        else if (z.type.includes('Bullish OB')) tagClass = 'bull-ob';
-                        else if (z.type.includes('Bearish OB')) tagClass = 'bear-ob';
-                        else if (z.type.includes('IFVG')) tagClass = 'ifvg';
-                        else if (z.type.includes('BPR')) tagClass = 'bpr';
+            let tagClass = 'bull-fvg';
+            if (z.type.includes('Bearish FVG')) tagClass = 'bear-fvg';
+            else if (z.type.includes('Bullish OB')) tagClass = 'bull-ob';
+            else if (z.type.includes('Bearish OB')) tagClass = 'bear-ob';
+            else if (z.type.includes('IFVG')) tagClass = 'ifvg';
+            else if (z.type.includes('BPR')) tagClass = 'bpr';
 
-                        const posText = stock.price > z.top ? '🛡️ 하단 지지 구름대' : (stock.price < z.bottom ? '⚔️ 상단 저항 구름대' : '⚡ 현재가 구간 내 위치');
+            const posText = stock.price > z.top ? '🛡️ 하단 지지 구름대' : (stock.price < z.bottom ? '⚔️ 상단 저항 구름대' : '⚡ 현재가 구간 내 위치');
 
-                        return `
+            return `
                             <tr>
                                 <td><span class="cs-zone-tag ${tagClass}">${z.type}</span></td>
                                 <td style="font-weight: 700; color: #ffffff;">${formatPrice(z.top, isOverseas)}</td>
@@ -5550,13 +5580,13 @@
                                 <td style="font-size: 11px; color: var(--cs-text-secondary);">${posText}</td>
                             </tr>
                         `;
-                    }).join('')}
+        }).join('')}
                 </tbody>
             </table>
         ` : `<div style="padding: 24px; text-align: center; color: var(--cs-text-muted); font-size: 12px;">${!state.showICTZones ? 'ICT 구름대가 꺼져 있습니다.' : '선택된 필터에 맞는 활성화 구름대가 없습니다.'}</div>`;
 
-        let dynamicTradePlan = (stock.briefing && stock.briefing.tradePlan) 
-            ? stock.briefing.tradePlan 
+        let dynamicTradePlan = (stock.briefing && stock.briefing.tradePlan)
+            ? stock.briefing.tradePlan
             : `[${tfLabel} 기준] 현재가 ${formatPrice(stock.price, isOverseas)} 진입 시 권장 손절가 ${formatPrice(stock.stopPrice, isOverseas)}, 1차 목표 ${formatPrice(stock.targetPrice, isOverseas)}의 매매 플랜입니다.`;
 
         if (state.activeTimeframe === '1Y') {
@@ -5658,6 +5688,11 @@
         const container = document.getElementById('cs-tv-chart');
         if (!container) return;
 
+        if (state.chartInstance) {
+            try { state.chartInstance.remove(); } catch (e) { }
+            state.chartInstance = null;
+        }
+        state.compareSeries = null;
         container.innerHTML = '';
 
         try {
@@ -5742,12 +5777,21 @@
                 redrawDrawings();
             });
 
-            window.addEventListener('resize', () => {
-                if (container && chart) {
-                    chart.applyOptions({ width: container.clientWidth });
+            if (window._csChartResizeHandler) {
+                window.removeEventListener('resize', window._csChartResizeHandler);
+            }
+            window._csChartResizeHandler = () => {
+                const cEl = document.getElementById('cs-tv-chart');
+                const wEl = document.getElementById('cs-chart-wrapper');
+                if (cEl && state.chartInstance) {
+                    state.chartInstance.applyOptions({
+                        width: Math.max(300, cEl.clientWidth),
+                        height: wEl ? Math.max(300, wEl.clientHeight) : 780
+                    });
                 }
                 resizeDrawingOverlay();
-            });
+            };
+            window.addEventListener('resize', window._csChartResizeHandler);
 
         } catch (err) {
             console.error('[Chart Error]', err);
@@ -5875,13 +5919,13 @@
             const scannerMenuItem = document.querySelector('.menu-section li[data-action="chart-scanner"]');
             if (scannerMenuItem) scannerMenuItem.classList.add('active');
 
-            if (!state.isMounted || !scannerContainer.querySelector('#cs-chart-canvas')) {
+            if (!state.isMounted || !scannerContainer.querySelector('#cs-tv-chart')) {
                 state.isMounted = true;
                 renderScanner(scannerContainer);
             } else {
                 // 이미 마운트되어 있으면 리스너·차트 재생성 없이 크기 및 드로잉 오버레이만 재동기화
                 requestAnimationFrame(() => {
-                    const chartCanvasBox = scannerContainer.querySelector('#cs-chart-canvas');
+                    const chartCanvasBox = scannerContainer.querySelector('#cs-tv-chart');
                     const chartWrapper = scannerContainer.querySelector('#cs-chart-wrapper');
                     if (state.chartInstance && chartCanvasBox && chartWrapper) {
                         state.chartInstance.applyOptions({
@@ -5965,7 +6009,7 @@
                     }, 120);
                 }
             }
-        } catch (e) {}
+        } catch (e) { }
     });
 
 })();

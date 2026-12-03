@@ -578,7 +578,15 @@
     border: 1px solid rgba(56, 189, 248, 0.35);
 }
 
+.pro-strong-title {
+    color: #f8fafc;
+}
+
 /* Light Theme Compatibility */
+body.light-theme .pro-strong-title {
+    color: #0f172a !important;
+}
+
 body.light-theme .pro-workspace-container {
     background: #f8fafc;
     color: #0f172a;
@@ -586,8 +594,15 @@ body.light-theme .pro-workspace-container {
 
 body.light-theme .pro-header h1,
 body.light-theme .pro-kpi-box .k-val,
-body.light-theme .pro-table td {
+body.light-theme .pro-table td,
+body.light-theme .pro-table td strong {
     color: #0f172a;
+}
+
+body.light-theme .pro-header-sub,
+body.light-theme .pro-kpi-box .k-lbl,
+body.light-theme .pro-kpi-box .k-sub {
+    color: #475569;
 }
 
 body.light-theme .pro-card,
@@ -608,7 +623,8 @@ body.light-theme .pro-input {
     border-color: #cbd5e1;
 }
 
-body.light-theme .pro-btn {
+body.light-theme .pro-btn,
+body.light-theme .pro-chip {
     background: #ffffff;
     color: #1e293b;
     border-color: #cbd5e1;
@@ -618,4 +634,55 @@ body.light-theme .pro-cmdk-trigger {
     background: #ffffff;
     color: #334155;
     border-color: #cbd5e1;
+}
+
+body.light-theme .pro-cmdk-dialog {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+body.light-theme .pro-cmdk-head {
+    border-bottom-color: #e2e8f0;
+}
+
+body.light-theme .pro-cmdk-input {
+    color: #0f172a;
+}
+
+body.light-theme .pro-cmdk-item {
+    color: #1e293b;
+}
+
+body.light-theme .pro-cmdk-item:hover,
+body.light-theme .pro-cmdk-item.active {
+    background: #eff6ff;
+}
+
+body.light-theme .pro-cmdk-item strong {
+    color: #0f172a;
+}
+
+body.light-theme .pro-ac-list {
+    background: #ffffff;
+    border-color: #cbd5e1;
+}
+
+body.light-theme .pro-ac-item {
+    color: #0f172a;
+    border-bottom-color: #f1f5f9;
+}
+
+body.light-theme .pro-ac-item:hover {
+    background: #eff6ff;
+}
+
+body.light-theme .mh-daily-ai-banner {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+body.light-theme .mh-daily-ai-banner strong {
+    color: #0f172a !important;
 }

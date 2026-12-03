@@ -44,6 +44,9 @@ def StockListing(market='KRX'):
             for s in stocks:
                 try:
                     fluctuationsRatio = float(str(s.get('fluctuationsRatio', 0)).replace(',', '').replace('%', ''))
+                    cmp_code = str((s.get('compareToPreviousPrice') or {}).get('code') or '')
+                    if cmp_code in ('4', '5') and fluctuationsRatio > 0:
+                        fluctuationsRatio = -fluctuationsRatio
                 except (ValueError, TypeError):
                     fluctuationsRatio = 0.0
                 try:

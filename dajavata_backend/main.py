@@ -1766,58 +1766,78 @@ def get_market_heatmap_live():
     def _fetch_yahoo_idx(item_pair):
         k, sym = item_pair
         enc = urllib.parse.quote(sym)
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{enc}?interval=15m&range=1d"
-        try:
-            r = requests.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=4)
-            if r.status_code == 200:
-                res = (r.json().get("chart") or {}).get("result")
-                if res:
-                    m = res[0].get("meta") or {}
-                    q = ((res[0].get("indicators") or {}).get("quote") or [{}])[0]
-                    closes = [round(float(x), 2) for x in (q.get("close") or []) if x is not None]
-                    highs = [float(x) for x in (q.get("high") or []) if x is not None]
-                    lows = [float(x) for x in (q.get("low") or []) if x is not None]
-                    price = float(m.get("regularMarketPrice") or (closes[-1] if closes else 0))
-                    prev = float(m.get("chartPreviousClose") or m.get("previousClose") or (closes[0] if closes else price))
-                    chg = round(price - prev, 2)
-                    chg_pct = round((chg / prev) * 100, 2) if prev else 0.0
-                    day_high = float(m.get("regularMarketDayHigh") or (max(highs) if highs else price))
-                    day_low = float(m.get("regularMarketDayLow") or (min(lows) if lows else price))
-                    h52 = float(m.get("fiftyTwoWeekHigh") or max(price, day_high))
-                    l52 = float(m.get("fiftyTwoWeekLow") or min(price, day_low))
-                    if len(closes) > 12:
-                        step = max(1, len(closes) // 12)
-                        series = closes[::step][:11] + [round(price, 2)]
-                    elif len(closes) >= 2:
-                        series = closes
-                    else:
-                        series = [round(prev, 2), round(price, 2)]
-                    return k, {
-                        "price": round(price, 2),
-                        "prev": round(prev, 2),
-                        "chg": chg,
-                        "chgPct": chg_pct,
-                        "high": round(day_high, 2),
-                        "low": round(day_low, 2),
-                        "high52": round(h52, 2),
-                        "low52": round(l52, 2),
-                        "series": series
-                    }
-        except Exception:
-            pass
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=1d"
+            try:
+                r = requests.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=3.5)
+                if r.status_code == 200:
+                    res = (r.json().get("chart") or {}).get("result")
+                    if res:
+                        m = res[0].get("meta") or {}
+                        q = ((res[0].get("indicators") or {}).get("quote") or [{}])[0]
+                        closes = [round(float(x), 2) for x in (q.get("close") or []) if x is not None]
+                        highs = [float(x) for x in (q.get("high") or []) if x is not None]
+                        lows = [float(x) for x in (q.get("low") or []) if x is not None]
+                        price = float(m.get("regularMarketPrice") or (closes[-1] if closes else 0))
+                        if price <= 0:
+                            continue
+                        prev = float(m.get("chartPreviousClose") or m.get("previousClose") or (closes[0] if closes else price))
+                        chg = round(price - prev, 2)
+                        chg_pct = round((chg / prev) * 100, 2) if prev else 0.0
+                        day_high = float(m.get("regularMarketDayHigh") or (max(highs) if highs else price))
+                        day_low = float(m.get("regularMarketDayLow") or (min(lows) if lows else price))
+                        h52 = float(m.get("fiftyTwoWeekHigh") or max(price, day_high))
+                        l52 = float(m.get("fiftyTwoWeekLow") or min(price, day_low))
+                        if len(closes) > 12:
+                            step = max(1, len(closes) // 12)
+                            series = closes[::step][:11] + [round(price, 2)]
+                        elif len(closes) >= 2:
+                            series = closes
+                        else:
+                            series = [round(prev, 2), round(price, 2)]
+                        return k, {
+                            "price": round(price, 2),
+                            "prev": round(prev, 2),
+                            "chg": chg,
+                            "chgPct": chg_pct,
+                            "high": round(day_high, 2),
+                            "low": round(day_low, 2),
+                            "high52": round(h52, 2),
+                            "low52": round(l52, 2),
+                            "series": series
+                        }
+            except Exception:
+                continue
         return k, None
+
+    # 0. 정적 market_indices_cache.json 시드 로드 (일부 Yahoo 심볼 지연/차단 시에도 최신 스냅샷 보장)
+    for m_cand in (
+        os.path.join(os.path.dirname(__file__), "data", "market_indices_cache.json"),
+        "data/market_indices_cache.json",
+        "../data/market_indices_cache.json",
+    ):
+        if os.path.exists(m_cand) and os.path.getsize(m_cand) > 200:
+            try:
+                with open(m_cand, "r", encoding="utf-8") as mf:
+                    seed_snap = json.load(mf)
+                if isinstance(seed_snap.get("indices"), dict):
+                    indices_out.update(seed_snap["indices"])
+                break
+            except Exception:
+                pass
 
     # 1. 28개 글로벌 지수 병렬 조회
     try:
-        with ThreadPoolExecutor(max_workers=10) as ex:
+        with ThreadPoolExecutor(max_workers=14) as ex:
             for k, val in ex.map(_fetch_yahoo_idx, GLOBAL_INDEX_YAHOO_SYMBOLS.items()):
                 if val:
                     indices_out[k] = val
     except Exception:
         pass
 
-    # 1-2. KOSPI / KOSDAQ 네이버 실시간 지수 오버레이
+    # 1-2. KOSPI / KOSDAQ 네이버 실시간 지수 + integration(전일/고가/저가/52주) + 분봉 스파크라인 완전 오버레이
     for idx_code in ("KOSPI", "KOSDAQ"):
+        cur_obj = dict(indices_out.get(idx_code) or {})
         try:
             ri = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/basic", headers=headers, timeout=3)
             if ri.status_code == 200:
@@ -1830,17 +1850,46 @@ def get_market_heatmap_live():
                     chg = -abs(chg)
                     pct = -abs(pct)
                 if price > 0:
-                    cur_obj = indices_out.get(idx_code) or {}
                     cur_obj.update({
-                        "price": price,
+                        "price": round(price, 2),
                         "prev": round(price - chg, 2),
                         "chg": round(chg, 2),
                         "chgPct": round(pct, 2),
                         "marketStatus": d.get("marketStatus") or ""
                     })
-                    indices_out[idx_code] = cur_obj
         except Exception:
             pass
+        try:
+            rint = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/integration", headers=headers, timeout=3)
+            if rint.status_code == 200:
+                info_map = {it.get("code"): it.get("value") for it in (rint.json().get("totalInfos") or []) if isinstance(it, dict)}
+                if info_map.get("lastClosePrice"):
+                    cur_obj["prev"] = round(_pnum(info_map["lastClosePrice"]), 2)
+                if info_map.get("highPrice"):
+                    cur_obj["high"] = round(_pnum(info_map["highPrice"]), 2)
+                if info_map.get("lowPrice"):
+                    cur_obj["low"] = round(_pnum(info_map["lowPrice"]), 2)
+                if info_map.get("highPriceOf52Weeks"):
+                    cur_obj["high52"] = round(_pnum(info_map["highPriceOf52Weeks"]), 2)
+                if info_map.get("lowPriceOf52Weeks"):
+                    cur_obj["low52"] = round(_pnum(info_map["lowPriceOf52Weeks"]), 2)
+        except Exception:
+            pass
+        if not cur_obj.get("series") or len(cur_obj.get("series", [])) < 2:
+            try:
+                rc = requests.get(f"https://api.stock.naver.com/chart/domestic/index/{idx_code}?periodType=day", headers=headers, timeout=3)
+                if rc.status_code == 200:
+                    pts = rc.json().get("priceInfos") or []
+                    vals = [round(_pnum(p.get("currentPrice") or p.get("closePrice")), 2) for p in pts if p.get("currentPrice") or p.get("closePrice")]
+                    if len(vals) > 12:
+                        step = max(1, len(vals) // 12)
+                        cur_obj["series"] = vals[::step][:11] + [vals[-1]]
+                    elif len(vals) >= 2:
+                        cur_obj["series"] = vals
+            except Exception:
+                pass
+        if cur_obj.get("price", 0) > 0:
+            indices_out[idx_code] = cur_obj
 
     # 2. KOSPI / KOSDAQ 시총 상위 600종목 실시간 등락률 (6페이지 병렬 조회로 응답시간 5배 단축)
     def _fetch_mkt_page(pair):
@@ -2286,6 +2335,107 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 print(f"[Chart API] FDR 해외 주식 조회 실패 ({ticker}):", fe)
         else:
             # 국내 주식 (코스피 / 코스닥)
+            intra_min_map = {
+                'minute60': (60, '60m', '1mo'),
+                '60m': (60, '60m', '1mo'),
+                '1h': (60, '60m', '1mo'),
+                'minute30': (30, '30m', '1mo'),
+                '30m': (30, '30m', '1mo'),
+                'minute15': (15, '15m', '5d'),
+                '15m': (15, '15m', '5d'),
+                'minute5': (5, '5m', '5d'),
+                '5m': (5, '5m', '5d'),
+                'minute1': (1, '1m', '1d'),
+                '1m': (1, '1m', '1d'),
+            }
+            if periodType in intra_min_map:
+                bucket_min, y_int, y_rng = intra_min_map[periodType]
+                # 1차: Yahoo Finance KRX 분봉 (.KS / .KQ) — 최근 5일~1개월 분봉 OHLCV 확보
+                if bucket_min >= 5:
+                    kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+                    for sfx in (".KS", ".KQ"):
+                        try:
+                            y_url = f"https://query1.finance.yahoo.com/v8/finance/chart/{code}{sfx}?interval={y_int}&range={y_rng}"
+                            yr = requests.get(y_url, headers={'User-Agent': headers['User-Agent']}, timeout=4)
+                            if yr.status_code == 200:
+                                y_res = (yr.json().get("chart") or {}).get("result")
+                                if y_res:
+                                    res0 = y_res[0]
+                                    ts_list = res0.get("timestamp") or []
+                                    q0 = ((res0.get("indicators") or {}).get("quote") or [{}])[0]
+                                    opens = q0.get("open") or []
+                                    highs = q0.get("high") or []
+                                    lows = q0.get("low") or []
+                                    closes = q0.get("close") or []
+                                    vols = q0.get("volume") or []
+                                    priceInfos = []
+                                    for idx_t, ts in enumerate(ts_list):
+                                        if idx_t >= len(closes) or closes[idx_t] is None:
+                                            continue
+                                        c_val = float(closes[idx_t])
+                                        o_val = float(opens[idx_t]) if (idx_t < len(opens) and opens[idx_t] is not None) else c_val
+                                        h_val = float(highs[idx_t]) if (idx_t < len(highs) and highs[idx_t] is not None) else max(o_val, c_val)
+                                        l_val = float(lows[idx_t]) if (idx_t < len(lows) and lows[idx_t] is not None) else min(o_val, c_val)
+                                        v_val = int(vols[idx_t]) if (idx_t < len(vols) and vols[idx_t] is not None) else 0
+                                        dt_kst = datetime.datetime.fromtimestamp(ts, tz=kst_tz)
+                                        priceInfos.append({
+                                            "localDateTime": dt_kst.strftime("%Y%m%d%H%M"),
+                                            "openPrice": round(o_val, 2),
+                                            "highPrice": round(h_val, 2),
+                                            "lowPrice": round(l_val, 2),
+                                            "closePrice": round(c_val, 2),
+                                            "accumulatedTradingVolume": v_val
+                                        })
+                                    if len(priceInfos) >= 5:
+                                        return {"priceInfos": priceInfos[-250:], "periodType": periodType}
+                        except Exception:
+                            pass
+
+                # 2차: 네이버 국내 장중 1분봉(periodType=day)을 요청 분봉 단위로 정확히 리샘플링
+                try:
+                    nr = requests.get(f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType=day", headers=headers, timeout=5)
+                    if nr.status_code == 200:
+                        raw_pts = nr.json().get("priceInfos") or []
+                        if raw_pts:
+                            buckets = {}
+                            order_keys = []
+                            for pt in raw_pts:
+                                dt_s = str(pt.get("localDateTime") or "")
+                                if len(dt_s) < 12:
+                                    continue
+                                hh = int(dt_s[8:10])
+                                mm = int(dt_s[10:12])
+                                b_mm = (mm // bucket_min) * bucket_min
+                                b_key = f"{dt_s[:8]}{hh:02d}{b_mm:02d}"
+                                c_p = float(pt.get("currentPrice") or pt.get("closePrice") or 0)
+                                if c_p <= 0:
+                                    continue
+                                o_p = float(pt.get("openPrice") or c_p)
+                                h_p = float(pt.get("highPrice") or max(o_p, c_p))
+                                l_p = float(pt.get("lowPrice") or min(o_p, c_p))
+                                vol = int(pt.get("accumulatedTradingVolume") or 0)
+                                if b_key not in buckets:
+                                    buckets[b_key] = {
+                                        "localDateTime": b_key,
+                                        "openPrice": o_p,
+                                        "highPrice": h_p,
+                                        "lowPrice": l_p,
+                                        "closePrice": c_p,
+                                        "accumulatedTradingVolume": vol
+                                    }
+                                    order_keys.append(b_key)
+                                else:
+                                    b = buckets[b_key]
+                                    b["highPrice"] = max(b["highPrice"], h_p)
+                                    b["lowPrice"] = min(b["lowPrice"], l_p)
+                                    b["closePrice"] = c_p
+                                    b["accumulatedTradingVolume"] = max(b["accumulatedTradingVolume"], vol)
+                            resampled = [buckets[k] for k in order_keys]
+                            if len(resampled) >= 2:
+                                return {"priceInfos": resampled[-250:], "periodType": periodType}
+                except Exception:
+                    pass
+
             url = f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType={periodType}"
             try:
                 r = requests.get(url, headers=headers, timeout=6)
