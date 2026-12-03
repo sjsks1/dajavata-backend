@@ -4028,8 +4028,17 @@ document.addEventListener('DOMContentLoaded', () => {
         let activeCandles = [];
         let activeTargets = { entry: 0, support: 0, stop: 0, tp1: 0, tp2: 0, market: 'KOSDAQ' };
         let hoverIndex = -1;
+        let briefingSessionId = 0;
+        let chartAbortCtrl = null;
+        let briefingAbortCtrl = null;
+        const briefingChartCache = new Map();  // key: `${code}_${tf}` -> { ts, candles }
+        const briefingDetailCache = new Map(); // key: code -> { ts, data }
+        const BRIEFING_CACHE_TTL_MS = 180000;
 
         function closeBriefingModal() {
+            briefingSessionId++;
+            if (chartAbortCtrl) { try { chartAbortCtrl.abort(); } catch (e) {} chartAbortCtrl = null; }
+            if (briefingAbortCtrl) { try { briefingAbortCtrl.abort(); } catch (e) {} briefingAbortCtrl = null; }
             overlay.classList.remove('active');
         }
 
@@ -4124,7 +4133,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 btn.classList.add('active');
                 activeTimeframe = btn.getAttribute('data-tf') || 'dayCandle';
                 if (activeStock) {
-                    loadAndDrawChart(activeStock, activeTimeframe);
+                    loadAndDrawChart(activeStock, activeTimeframe, briefingSessionId);
                 }
             });
         });
@@ -4189,14 +4198,51 @@ document.addEventListener('DOMContentLoaded', () => {
             return recent.reduce((a, b) => a + b, 0) / (recent.length || 1);
         }
 
-        async function loadAndDrawChart(stock, tf) {
+        async function loadAndDrawChart(stock, tf, sessionId = briefingSessionId) {
             const tooltip = document.getElementById('sb-chart-tooltip');
+            const applyCandles = (parsed) => {
+                if (sessionId !== briefingSessionId) return;
+                activeCandles = parsed.slice(-75);
+                const last = activeCandles[activeCandles.length - 1];
+                const prev = activeCandles.length >= 2 ? activeCandles[activeCandles.length - 2] : last;
+
+                if (tf === 'dayCandle' && last && last.close > 0) {
+                    const isUsModal = !/^\d{6}$/.test(String(stock.code || '').trim());
+                    const hasOfficialDay1 = !isUsModal && stock.day1 !== undefined && stock.day1 !== null && !isNaN(Number(stock.day1));
+                    const candleChg = (prev && prev.close > 0) ? (((last.close - prev.close) / prev.close) * 100) : (stock.day1 || 0);
+                    const finalDay1 = hasOfficialDay1 ? Number(stock.day1) : candleChg;
+                    stock.current_price = last.close;
+                    stock.day1 = finalDay1;
+                    updateModalHeroPrice(last.close, finalDay1, stock.day3);
+                }
+                if (tf === 'dayCandle') {
+                    computeAndRenderTargets(stock, activeCandles);
+                    renderChartFallbackFlowsIfNeeded(activeCandles);
+                }
+                drawBriefingCanvas();
+            };
+
+            const cacheKey = `${stock.code}_${tf}`;
+            const cached = briefingChartCache.get(cacheKey);
+            if (cached && (Date.now() - cached.ts) < BRIEFING_CACHE_TTL_MS && cached.candles.length > 0) {
+                applyCandles(cached.candles);
+                return;
+            }
+
             if (tooltip) tooltip.textContent = '차트 데이터를 불러오는 중입니다...';
 
+            if (chartAbortCtrl) { try { chartAbortCtrl.abort(); } catch (e) {} }
+            chartAbortCtrl = new AbortController();
+
             try {
-                const res = await fetch(`${API_BASE}/api/chart/${stock.code}?periodType=${tf}`, { cache: 'no-cache' });
+                const res = await fetch(`${API_BASE}/api/chart/${stock.code}?periodType=${tf}`, {
+                    cache: 'no-cache',
+                    signal: chartAbortCtrl.signal
+                });
+                if (sessionId !== briefingSessionId) return;
                 if (res.ok) {
                     const data = await res.json();
+                    if (sessionId !== briefingSessionId) return;
                     const rawList = data.priceInfos || data.datas || [];
                     const parsed = rawList.map(it => {
                         const dt = String(it.localDate || it.localDateTime || it.dt || '');
@@ -4210,30 +4256,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     }).filter(c => c.close > 0 && c.high > 0 && c.low > 0);
 
                     if (parsed.length > 0) {
-                        activeCandles = parsed.slice(-75);
-                        const last = activeCandles[activeCandles.length - 1];
-                        const prev = activeCandles.length >= 2 ? activeCandles[activeCandles.length - 2] : last;
-
-                        // 일봉 모드일 경우: 차트의 오늘자 최신 캔들 종가 및 등락률로 모달 상단 헤더 실시간 동기화
-                        if (tf === 'dayCandle' && last && last.close > 0) {
-                            const candleChg = (prev && prev.close > 0) ? (((last.close - prev.close) / prev.close) * 100) : (stock.day1 || 0);
-                            stock.current_price = last.close;
-                            stock.day1 = candleChg;
-                            updateModalHeroPrice(last.close, candleChg, stock.day3);
-                        }
-
-                        if (tf === 'dayCandle') {
-                            computeAndRenderTargets(stock, activeCandles);
-                            renderChartFallbackFlowsIfNeeded(activeCandles);
-                        }
-                        drawBriefingCanvas();
+                        briefingChartCache.set(cacheKey, { ts: Date.now(), candles: parsed });
+                        applyCandles(parsed);
                         return;
                     }
                 }
             } catch (err) {
+                if (err && err.name === 'AbortError') return;
                 console.warn('Chart fetch failed:', err);
             }
-            if (tooltip) tooltip.textContent = '차트 데이터를 불러올 수 없습니다.';
+            if (sessionId === briefingSessionId && tooltip) tooltip.textContent = '차트 데이터를 불러올 수 없습니다.';
         }
 
         function computeAndRenderTargets(stock, candles) {
@@ -4545,12 +4577,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // 소속 테마 & 대장주 순위 렌더링
-        async function renderThemeLeadership(stock) {
+        async function renderThemeLeadership(stock, sessionId = briefingSessionId) {
             const chipsEl = document.getElementById('sb-theme-chips');
             const badgeEl = document.getElementById('sb-theme-count-badge');
             if (!chipsEl) return;
 
             const store = await getThemeDetailsStore();
+            if (sessionId !== briefingSessionId) return;
             if (!store) {
                 chipsEl.innerHTML = `<span style="color:#64748b; font-size:12.5px;">소속 테마 정보를 불러올 수 없습니다.</span>`;
                 return;
@@ -4663,8 +4696,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }).join('');
         }
 
-        // 수급·투자지표·뉴스·리포트 종합 로드 (백엔드 API + 브라우저 프록시 하이브리드)
-        async function loadStockBriefingDetails(stock) {
+        // 수급·투자지표·뉴스·리포트 종합 로드 (백엔드 API + 브라우저 프록시 하이브리드 + 세션/캐시 보호)
+        async function loadStockBriefingDetails(stock, sessionId = briefingSessionId) {
             const tbodyEl = document.getElementById('sb-flow-tbody');
             const flowBadge = document.getElementById('sb-flow-summary-badge');
             const metricsBar = document.getElementById('sb-key-metrics-bar');
@@ -4701,14 +4734,30 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             let briefingData = null;
+            const cachedDet = briefingDetailCache.get(stock.code);
+            if (cachedDet && (Date.now() - cachedDet.ts) < BRIEFING_CACHE_TTL_MS) {
+                briefingData = cachedDet.data;
+            }
 
-            // 1차: 백엔드 /api/stocks/briefing/{code} 호출
-            try {
-                const res = await fetch(`${API_BASE}/api/stocks/briefing/${stock.code}`, { cache: 'no-cache' });
-                if (res.ok) {
-                    briefingData = await res.json();
+            if (!briefingData) {
+                if (briefingAbortCtrl) { try { briefingAbortCtrl.abort(); } catch (e) {} }
+                briefingAbortCtrl = new AbortController();
+
+                // 1차: 백엔드 /api/stocks/briefing/{code} 호출
+                try {
+                    const res = await fetch(`${API_BASE}/api/stocks/briefing/${stock.code}`, {
+                        cache: 'no-cache',
+                        signal: briefingAbortCtrl.signal
+                    });
+                    if (sessionId !== briefingSessionId) return;
+                    if (res.ok) {
+                        briefingData = await res.json();
+                    }
+                } catch (e) {
+                    if (e && e.name === 'AbortError') return;
                 }
-            } catch (e) {}
+                if (sessionId !== briefingSessionId) return;
+            }
 
             // 2차: 국내 종목이면서 백엔드 미배포 시에만 브라우저 CORS 프록시로 네이버 모바일 API 직접 조회 (미국 종목은 절대 네이버 국내 API 호출 금지)
             const isKrCodeForProxy = /^\d{6}$/.test(String(stock.code || '').trim());
@@ -4771,7 +4820,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
 
+            if (sessionId !== briefingSessionId) return;
             if (briefingData) {
+                briefingDetailCache.set(stock.code, { ts: Date.now(), data: briefingData });
                 // 네이버 실시간 체결가 및 등락률로 모달 상단 및 당일 캔들 즉시 동기화
                 const ti = briefingData.totalInfos || {};
                 const rawClose = briefingData.closePrice || (ti.now && ti.now.value) || (ti.closePrice && ti.closePrice.value);
@@ -4936,7 +4987,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         window.openStockBriefingModal = function(stock) {
             if (!stock || !stock.code) return;
-                        // 0. 최신 실시간 시세가 메모리 풀에 있으면 우선 반영
+            briefingSessionId++;
+            const mySessionId = briefingSessionId;
+            if (chartAbortCtrl) { try { chartAbortCtrl.abort(); } catch (e) {} chartAbortCtrl = null; }
+            if (briefingAbortCtrl) { try { briefingAbortCtrl.abort(); } catch (e) {} briefingAbortCtrl = null; }
+
+            // 0. 최신 실시간 시세가 메모리 풀에 있으면 우선 반영
             const pool = [...(window.allStocks || []), ...(currentDataList || [])];
             const fresh = pool.find(s => s && s.code === stock.code && s.current_price > 0);
             if (fresh && fresh.current_price > 0) {
@@ -4948,7 +5004,28 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             activeStock = stock;
+            activeCandles = [];
             hoverIndex = -1;
+
+            // 이전 종목 차트/타점 잔상 즉시 초기화 (종목 섞임 원천 차단)
+            const oldCanvas = document.getElementById('sb-chart-canvas');
+            if (oldCanvas) {
+                const octx = oldCanvas.getContext('2d');
+                if (octx) octx.clearRect(0, 0, oldCanvas.width, oldCanvas.height);
+            }
+            ['sb-val-entry', 'sb-val-stop', 'sb-val-target', 'sb-val-tech'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = '-';
+            });
+            const vBadge = document.getElementById('sb-verdict-badge');
+            if (vBadge) {
+                vBadge.textContent = 'AI 분석 중...';
+                vBadge.style.cssText = '';
+            }
+            const newsEl = document.getElementById('sb-news-list');
+            if (newsEl) newsEl.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b; font-size:12.5px;">실시간 종목 뉴스를 불러오는 중입니다...</div>';
+            const resBox = document.getElementById('sb-research-box');
+            if (resBox) resBox.innerHTML = '';
 
             const day1 = stock.day1 !== undefined ? Number(stock.day1) : 0;
             const day3 = stock.day3 !== undefined ? Number(stock.day3) : 0;
@@ -4985,11 +5062,11 @@ document.addEventListener('DOMContentLoaded', () => {
             overlay.classList.add('active');
 
             // 1) 차트 및 타점 계산 로드
-            loadAndDrawChart(stock, 'dayCandle');
+            loadAndDrawChart(stock, 'dayCandle', mySessionId);
             // 2) 소속 테마 & 대장주 판별 로드
-            renderThemeLeadership(stock);
+            renderThemeLeadership(stock, mySessionId);
             // 3) 외인·기관 수급, 컨센서스, 뉴스 로드
-            loadStockBriefingDetails(stock);
+            loadStockBriefingDetails(stock, mySessionId);
         };
     }
 
