@@ -27,6 +27,25 @@
         overflow-x: clip;
     }
 
+    /* 모바일 사이드바 동적 뷰포트(100dvh) 대응 및 하단 여백 확보 */
+    .sidebar {
+        height: 100dvh !important;
+        padding-bottom: 52px !important;
+        box-sizing: border-box;
+    }
+
+    /* 아이폰(iOS Safari) 입력창 터치 시 화면 자동 확대(Auto-Zoom) 원천 방지 */
+    input[type="text"],
+    input[type="number"],
+    input[type="search"],
+    input[type="password"],
+    input[type="email"],
+    input[type="date"],
+    textarea,
+    select {
+        font-size: 16px !important;
+    }
+
     .main-content {
         width: 100%;
         min-width: 0;
@@ -171,6 +190,17 @@
         max-width: 100%;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    /* 라이트 테마 모바일 헤더 어두운 그라데이션 잔상 제거 */
+    body.light-theme .content-header {
+        background: #ffffff !important;
+        background-image: none !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+    }
+
+    body.light-theme .header-title h1 {
+        color: #0f172a !important;
     }
 
     /* ------------------------------------------------------------------------
@@ -411,8 +441,7 @@
 
     .cs-controls-right {
         width: 100%;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
+        overflow: visible !important;
         padding-bottom: 2px;
     }
 
@@ -424,6 +453,18 @@
         align-items: center;
     }
 
+    .cs-tf-dropdown-wrap {
+        position: relative !important;
+    }
+
+    /* 분봉/시봉 드롭다운: 모바일 좌측 기준 정렬 + 클리핑 해제 */
+    .cs-tf-menu {
+        left: 0 !important;
+        right: auto !important;
+        z-index: 900 !important;
+        min-width: 138px;
+    }
+
     .cs-tf-btn,
     .cs-tf-dropdown-btn {
         padding: 5px 8px !important;
@@ -432,9 +473,8 @@
     }
 
     #cs-compare-select {
-        max-width: 185px;
-        font-size: 11px !important;
-        padding: 4px 6px !important;
+        max-width: 100%;
+        padding: 4px 8px !important;
     }
 
     /* 전략 필터 칩 바: 가로 스와이프 전용 (페이지 넘침 완전 제거) */
@@ -599,9 +639,15 @@
         gap: 6px !important;
     }
 
+    /* 데스크톱 전용 차트 높이 드래그 안내 문구 숨김 */
+    .cs-legend-top-row > div:last-child {
+        display: none !important;
+    }
+
     .cs-indicator-toolbar {
         flex-wrap: wrap !important;
         gap: 5px !important;
+        width: 100%;
     }
 
     .cs-ind-btn {
@@ -609,9 +655,32 @@
         font-size: 11px !important;
     }
 
+    /* 8대 구름대: 2열 그리드로 압축하여 세로 공간 절반 단축 */
     .cs-cloud-selector-bar {
-        flex-wrap: wrap !important;
-        gap: 5px !important;
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 8px !important;
+        padding: 8px 10px !important;
+    }
+
+    .cs-cs-chips {
+        display: grid !important;
+        grid-template-columns: repeat(2, 1fr) !important;
+        gap: 6px !important;
+        width: 100%;
+    }
+
+    .cs-cloud-chip {
+        justify-content: flex-start !important;
+        padding: 6px 8px !important;
+        font-size: 11.5px !important;
+    }
+
+    .cs-cs-actions {
+        display: flex !important;
+        justify-content: flex-end !important;
+        gap: 6px !important;
+        width: 100%;
     }
 
     .cs-chart-wrapper {
@@ -713,14 +782,18 @@
         font-size: 11px !important;
     }
 
-    /* 히트맵: PC용 min-height: 920px 해제하여 모바일에서 한눈에 보기 & 스크롤 용이 */
+    /* 히트맵: PC용 높이 버튼(920/1280/1680px) 숨기고 모바일 520px 맞춤 고정 */
+    .al-pill-group[title="히트맵 세로 높이 조절"] {
+        display: none !important;
+    }
+
     .mh-treemap-viewport {
         min-height: 460px !important;
         height: 520px !important;
         max-height: 620px !important;
     }
 
-    /* RRG 4분면 레이더: 가로 스와이프 안내 & 하단 4사분면 카드 1열 정리 */
+    /* RRG 4분면 레이더: 가로 스와이프 안내 & 하단 4사분면 카드 정확한 1열 정리 */
     #mh-rrg-viewport {
         max-width: 100%;
         overflow: hidden;
@@ -735,19 +808,35 @@
         margin-bottom: 6px;
     }
 
-    #mh-rrg-viewport > div > div:last-child {
+    #mh-rrg-viewport :has(> [data-rrg-quad-card]) {
         grid-template-columns: 1fr !important;
+        gap: 10px !important;
+    }
+
+    .mh-rrg-quad-card {
+        min-width: 0 !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    #mh-rrg-expand-all {
+        white-space: nowrap !important;
+        flex-shrink: 0 !important;
     }
 
     #mh-rrg-list-search {
         min-width: 0 !important;
         width: 100% !important;
-        font-size: 12px !important;
     }
 
-    /* 데일리 AI 브리핑 배너 모바일 패딩 정리 */
+    /* 데일리 AI 브리핑 배너 모바일 패딩 및 라이트 테마 본문 대비 보강 */
     .mh-daily-ai-banner {
         padding: 12px !important;
+    }
+
+    body.light-theme .mh-daily-ai-banner p,
+    body.light-theme .mh-daily-ai-banner div {
+        color: #334155 !important;
     }
 
     /* ------------------------------------------------------------------------
@@ -921,6 +1010,13 @@
 
     .pro-card {
         padding: 12px !important;
+    }
+
+    #pro-wl-add-btn {
+        grid-column: 1 / -1 !important;
+        width: 100% !important;
+        justify-content: center;
+        height: 40px !important;
     }
 
     .pro-table-wrap {
