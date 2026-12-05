@@ -1599,7 +1599,10 @@
         const sb = document.getElementById('sidebar');
         const ov = document.getElementById('sidebar-overlay');
         if (sb) sb.classList.remove('open');
-        if (ov) ov.classList.remove('active');
+        if (ov) {
+            ov.classList.remove('visible');
+            ov.classList.remove('active');
+        }
         if (document.body) document.body.style.overflow = '';
     }
 

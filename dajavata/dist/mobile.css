@@ -1,0 +1,1130 @@
+/* ============================================================================
+ * DAJAVATA MOBILE OPTIMIZATION STYLESHEET (ZERO-REGRESSION ISOLATED)
+ * - PC (> 768px): 모바일 전용 요소만 display: none 처리하며 기존 스타일 무변경
+ * - Mobile (<= 768px): 헤더, 푸터, 하단 퀵바, AI 차트 스캐너, 퀀트 허브,
+ *   PRO 스크리너/워치리스트, 메인 홈(지수·히트맵·RRG), 트레이더 룸, 모달 최적화
+ * ============================================================================ */
+
+/* PC 화면에서는 모바일 전용 UI 완전 숨김 */
+.mobile-bottom-nav,
+.mobile-topbar-actions .mobile-search-btn,
+.cs-mobile-drawer-bar,
+.mobile-scroll-hint {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    /* ------------------------------------------------------------------------
+       1. 전역 레이아웃 · 안전 영역 · 가로 넘침 완전 차단
+       ------------------------------------------------------------------------ */
+    html, body {
+        max-width: 100vw;
+        overflow-x: hidden !important;
+        -webkit-text-size-adjust: 100%;
+    }
+
+    .app-container {
+        overflow-x: clip;
+    }
+
+    .main-content {
+        width: 100%;
+        min-width: 0;
+        overflow-x: clip;
+        padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    }
+
+    #default-view-container {
+        height: auto !important;
+        min-height: calc(100vh - 116px);
+        overflow-x: clip;
+    }
+
+    /* ------------------------------------------------------------------------
+       2. 모바일 상단바 (.mobile-topbar) 개선
+       ------------------------------------------------------------------------ */
+    .mobile-topbar {
+        padding: 10px 12px;
+        gap: 8px;
+        min-height: 52px;
+        box-sizing: border-box;
+    }
+
+    .mobile-logo {
+        cursor: pointer;
+        user-select: none;
+    }
+
+    .mobile-topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+    }
+
+    .mobile-topbar-actions .mobile-search-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        background: rgba(59, 130, 246, 0.14);
+        border: 1px solid rgba(96, 165, 250, 0.35);
+        color: #93c5fd;
+        padding: 5px 9px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        font-family: inherit;
+        white-space: nowrap;
+    }
+
+    body.light-theme .mobile-topbar-actions .mobile-search-btn {
+        background: #eff6ff;
+        border-color: #bfdbfe;
+        color: #1d4ed8;
+    }
+
+    /* ------------------------------------------------------------------------
+       3. 메인 컨텐츠 헤더 (.content-header) 2단 정리 (세로 찌그러짐 완전 해결)
+       ------------------------------------------------------------------------ */
+    .content-header {
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        justify-content: flex-start !important;
+        padding: 12px 12px 10px !important;
+        gap: 8px !important;
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .header-title {
+        width: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        min-width: 0;
+    }
+
+    .header-title .theme-badge {
+        flex-shrink: 0;
+        font-size: 10.5px;
+        padding: 3px 7px;
+        white-space: nowrap;
+    }
+
+    .header-title h1 {
+        font-size: 17px !important;
+        line-height: 1.3;
+        margin: 0;
+        word-break: keep-all;
+        white-space: normal;
+        flex: 1;
+        min-width: 160px;
+    }
+
+    .header-meta-group {
+        width: 100%;
+        display: flex !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        justify-content: flex-start !important;
+        gap: 6px !important;
+        min-width: 0;
+    }
+
+    /* 모바일 상단바에 이미 EN 토글이 있으므로 헤더 내 중복 EN 버튼 숨김 */
+    #header-lang-btn {
+        display: none !important;
+    }
+
+    /* 통합검색 버튼: 키보드 단축키(Ctrl+K) 숨기고 1줄 콤팩트 버튼화 */
+    .pro-cmdk-trigger {
+        padding: 5px 10px !important;
+        font-size: 11.5px !important;
+        white-space: nowrap !important;
+        flex-shrink: 0;
+    }
+
+    .pro-cmdk-trigger kbd {
+        display: none !important;
+    }
+
+    /* 카카오 로그인 버튼 및 유저 배지: 세로 깨짐 방지 */
+    .header-meta-group button,
+    .header-meta-group a,
+    #kakao-login-btn,
+    .kakao-login-btn {
+        white-space: nowrap !important;
+        flex-shrink: 0;
+        height: auto !important;
+        padding: 5px 10px !important;
+        font-size: 11.5px !important;
+        line-height: 1.25 !important;
+    }
+
+    .header-update-badge {
+        font-size: 10.5px !important;
+        padding: 4px 8px !important;
+        white-space: nowrap;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* ------------------------------------------------------------------------
+       4. 글로벌 푸터 (.dajavata-global-footer) 모바일 멀티라인 깔끔 정리
+       ------------------------------------------------------------------------ */
+    .dajavata-global-footer {
+        height: auto !important;
+        min-height: 0 !important;
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        justify-content: flex-start !important;
+        padding: 12px 14px 16px !important;
+        gap: 8px !important;
+        box-sizing: border-box;
+    }
+
+    .footer-left {
+        width: 100%;
+        flex-wrap: wrap;
+    }
+
+    .footer-copy {
+        font-size: 11px !important;
+        white-space: normal;
+        line-height: 1.4;
+    }
+
+    .footer-right {
+        width: 100%;
+        flex-wrap: wrap !important;
+        gap: 6px 8px !important;
+        align-items: center;
+    }
+
+    .footer-link-btn,
+    .footer-lang-toggle,
+    .footer-theme-toggle {
+        white-space: nowrap !important;
+        font-size: 11.5px !important;
+        padding: 4px 6px !important;
+    }
+
+    /* ------------------------------------------------------------------------
+       5. 모바일 전용 하단 고정 퀵 내비게이션 바 (.mobile-bottom-nav)
+       ------------------------------------------------------------------------ */
+    .mobile-bottom-nav {
+        display: flex !important;
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        z-index: 240;
+        height: calc(58px + env(safe-area-inset-bottom, 0px));
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background: rgba(11, 15, 25, 0.96);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-top: 1px solid rgba(148, 163, 184, 0.18);
+        box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
+        align-items: stretch;
+        justify-content: space-around;
+        box-sizing: border-box;
+    }
+
+    body.light-theme .mobile-bottom-nav {
+        background: rgba(255, 255, 255, 0.96);
+        border-top-color: #e2e8f0;
+        box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+    }
+
+    .mobile-bnav-btn {
+        flex: 1;
+        border: none;
+        background: transparent;
+        color: #94a3b8;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 6px 2px;
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: -0.2px;
+        transition: color 0.15s ease, background 0.15s ease;
+        -webkit-tap-highlight-color: transparent;
+        position: relative;
+    }
+
+    .mobile-bnav-btn i {
+        font-size: 20px;
+        line-height: 1;
+    }
+
+    .mobile-bnav-btn.active {
+        color: #38bdf8;
+    }
+
+    .mobile-bnav-btn.active::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 22%;
+        right: 22%;
+        height: 2.5px;
+        border-radius: 0 0 3px 3px;
+        background: linear-gradient(90deg, #3b82f6, #38bdf8);
+    }
+
+    body.light-theme .mobile-bnav-btn {
+        color: #64748b;
+    }
+
+    body.light-theme .mobile-bnav-btn.active {
+        color: #2563eb;
+    }
+
+    /* ------------------------------------------------------------------------
+       6. 공통 데이터 테이블: 첫 열(종목명/테마명) 좌측 고정 + 부드러운 가로 스와이프
+       ------------------------------------------------------------------------ */
+    .table-container {
+        padding: 10px 10px 18px !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .table-container::before,
+    .qh-table-wrap::before,
+    .pro-table-wrap::before {
+        content: "← 좌우로 밀어 전체 지표를 확인하세요 →";
+        display: block;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #64748b;
+        padding: 0 0 6px 2px;
+        letter-spacing: -0.2px;
+    }
+
+    #theme-table th,
+    #theme-table td {
+        padding: 9px 10px !important;
+        font-size: 12.5px !important;
+        white-space: nowrap;
+    }
+
+    #theme-table th:first-child,
+    #theme-table td:first-child,
+    .qh-table th:first-child,
+    .qh-table td:first-child,
+    .pro-table th:first-child,
+    .pro-table td:first-child {
+        position: sticky;
+        left: 0;
+        z-index: 3;
+        background: #0d121d;
+        box-shadow: 3px 0 8px rgba(0, 0, 0, 0.32);
+        max-width: 145px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    #theme-table th:first-child,
+    .qh-table th:first-child,
+    .pro-table th:first-child {
+        z-index: 5;
+        background: #131a29;
+    }
+
+    body.light-theme #theme-table td:first-child,
+    body.light-theme .qh-table td:first-child,
+    body.light-theme .pro-table td:first-child {
+        background: #ffffff;
+        box-shadow: 3px 0 8px rgba(15, 23, 42, 0.08);
+    }
+
+    body.light-theme #theme-table th:first-child,
+    body.light-theme .qh-table th:first-child,
+    body.light-theme .pro-table th:first-child {
+        background: #f1f5f9;
+    }
+
+    .pagination-container {
+        padding: 12px 8px !important;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    /* ------------------------------------------------------------------------
+       7. AI 차트 스캐너 (모바일 차트 최우선 배치 + 접이식 종목 서랍 & 지표 바)
+       ------------------------------------------------------------------------ */
+    #chart-scanner-container,
+    .chart-scanner-container {
+        height: auto !important;
+        min-height: calc(100vh - 116px);
+        overflow-y: visible !important;
+        overflow-x: hidden !important;
+        max-width: 100%;
+    }
+
+    .cs-header-section {
+        padding: 10px 10px 8px !important;
+        gap: 8px !important;
+    }
+
+    .cs-header-top {
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 8px !important;
+    }
+
+    .cs-title-wrap {
+        width: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .cs-title-wrap h1 {
+        font-size: 16px !important;
+        white-space: nowrap !important;
+        margin: 0 !important;
+    }
+
+    .cs-title-badge {
+        font-size: 10px !important;
+        padding: 2px 6px !important;
+        white-space: nowrap;
+    }
+
+    .cs-subtitle {
+        display: none !important;
+    }
+
+    .cs-controls-right {
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 2px;
+    }
+
+    .cs-timeframe-toolbar {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 5px !important;
+        width: 100%;
+        align-items: center;
+    }
+
+    .cs-tf-btn,
+    .cs-tf-dropdown-btn {
+        padding: 5px 8px !important;
+        font-size: 11.5px !important;
+        white-space: nowrap;
+    }
+
+    #cs-compare-select {
+        max-width: 185px;
+        font-size: 11px !important;
+        padding: 4px 6px !important;
+    }
+
+    /* 전략 필터 칩 바: 가로 스와이프 전용 (페이지 넘침 완전 제거) */
+    .cs-strategy-bar {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        gap: 6px !important;
+        width: 100%;
+        max-width: 100%;
+        padding-bottom: 4px;
+        scrollbar-width: none;
+    }
+
+    .cs-strategy-bar::-webkit-scrollbar {
+        display: none;
+    }
+
+    .cs-strategy-chip {
+        flex-shrink: 0 !important;
+        white-space: nowrap !important;
+        padding: 5px 10px !important;
+        font-size: 11.5px !important;
+    }
+
+    /* 모바일 전용 차트 스캐너 서랍/지표 토글 바 */
+    .cs-mobile-drawer-bar {
+        display: flex !important;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        background: rgba(15, 23, 42, 0.9);
+        border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    body.light-theme .cs-mobile-drawer-bar {
+        background: #f8fafc;
+        border-bottom-color: #e2e8f0;
+    }
+
+    .cs-mob-toggle-btn {
+        flex: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(59, 130, 246, 0.35);
+        background: rgba(37, 99, 235, 0.14);
+        color: #93c5fd;
+        font-size: 12px;
+        font-weight: 700;
+        font-family: inherit;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.15s ease;
+    }
+
+    .cs-mob-toggle-btn.active {
+        background: #2563eb;
+        border-color: #3b82f6;
+        color: #ffffff;
+    }
+
+    body.light-theme .cs-mob-toggle-btn {
+        background: #eff6ff;
+        color: #1d4ed8;
+        border-color: #bfdbfe;
+    }
+
+    body.light-theme .cs-mob-toggle-btn.active {
+        background: #2563eb;
+        color: #ffffff;
+    }
+
+    /* 메인 본문: 기본은 종목 리스트 접고 차트를 바로 최상단에 노출 */
+    .cs-main-body {
+        flex-direction: column !important;
+        height: auto !important;
+        overflow: visible !important;
+    }
+
+    .cs-resizer-h,
+    .cs-resizer-v,
+    .cs-splitter-tooltip {
+        display: none !important;
+    }
+
+    .cs-stock-panel {
+        display: none !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        max-height: 360px !important;
+        border-right: none !important;
+        border-bottom: 1px solid rgba(59, 130, 246, 0.35) !important;
+        overflow: hidden;
+    }
+
+    .cs-stock-panel.mobile-open {
+        display: flex !important;
+        flex-direction: column !important;
+    }
+
+    .cs-stock-list {
+        max-height: 240px !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .cs-market-tabs {
+        overflow-x: auto;
+        flex-wrap: nowrap;
+    }
+
+    .cs-market-tab-btn {
+        white-space: nowrap;
+        font-size: 11px !important;
+        padding: 7px 8px !important;
+    }
+
+    .cs-chart-panel {
+        width: 100% !important;
+        min-width: 0 !important;
+        height: auto !important;
+        overflow: visible !important;
+        padding-bottom: 16px;
+    }
+
+    .cs-stock-header {
+        padding: 10px 12px !important;
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 8px !important;
+    }
+
+    .cs-stock-header button {
+        white-space: nowrap !important;
+        padding: 6px 10px !important;
+        font-size: 11.5px !important;
+    }
+
+    /* 지표/구름대 툴바: 기본 접힘, [지표·구름대] 버튼 누를 때 깔끔하게 펼침 */
+    .cs-chart-legend-bar {
+        display: none !important;
+        padding: 8px 10px !important;
+    }
+
+    .cs-chart-legend-bar.mobile-open {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 8px !important;
+    }
+
+    .cs-legend-top-row {
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 6px !important;
+    }
+
+    .cs-indicator-toolbar {
+        flex-wrap: wrap !important;
+        gap: 5px !important;
+    }
+
+    .cs-ind-btn {
+        padding: 5px 8px !important;
+        font-size: 11px !important;
+    }
+
+    .cs-cloud-selector-bar {
+        flex-wrap: wrap !important;
+        gap: 5px !important;
+    }
+
+    .cs-chart-wrapper {
+        height: 360px !important;
+        min-height: 320px !important;
+        max-height: 440px !important;
+        touch-action: pan-y;
+    }
+
+    /* 모바일에서는 좌측 작도 툴바가 차트를 가리지 않도록 슬림화 */
+    .cs-drawing-toolbar {
+        width: 34px !important;
+        padding: 4px 2px !important;
+    }
+
+    .cs-briefing-section,
+    .cs-briefing-panel {
+        padding: 10px !important;
+    }
+
+    .cs-briefing-grid {
+        grid-template-columns: 1fr !important;
+        gap: 10px !important;
+    }
+
+    #cs-compare-duel-bar {
+        margin: 6px 10px !important;
+        padding: 10px !important;
+        overflow-x: auto;
+    }
+
+    /* ------------------------------------------------------------------------
+       8. 메인 홈 (글로벌 지수 카드 · 히트맵 · RRG 4분면 레이더)
+       ------------------------------------------------------------------------ */
+    .main-home-dashboard {
+        padding: 10px 10px 24px !important;
+        gap: 14px !important;
+        overflow-x: clip !important;
+    }
+
+    .mh-section-block {
+        padding: 12px 10px !important;
+        border-radius: 12px;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .mh-sec-header {
+        gap: 8px !important;
+    }
+
+    .mh-sec-title {
+        font-size: 14.5px !important;
+    }
+
+    /* 2x2 미니 지수 카드: 상태 배지 줄바꿈 방지 및 텍스트 깔끔 정리 */
+    .mh-idx-pair-grid {
+        gap: 7px !important;
+    }
+
+    .mh-idx-mini-cell {
+        padding: 8px 8px !important;
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    .mh-idx-mini-cell .mh-idx-name-row {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        flex-wrap: nowrap !important;
+        gap: 4px !important;
+        font-size: 11px !important;
+        min-width: 0;
+    }
+
+    .mh-idx-mini-cell .mh-idx-name-row > span:first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+    }
+
+    .mh-idx-status {
+        white-space: nowrap !important;
+        flex-shrink: 0 !important;
+        font-size: 9.5px !important;
+    }
+
+    .mh-idx-price {
+        font-size: 16.5px !important;
+    }
+
+    .mh-idx-mini-cell .mh-idx-price {
+        font-size: 14px !important;
+    }
+
+    .mh-idx-chg {
+        font-size: 11px !important;
+    }
+
+    /* 히트맵: PC용 min-height: 920px 해제하여 모바일에서 한눈에 보기 & 스크롤 용이 */
+    .mh-treemap-viewport {
+        min-height: 460px !important;
+        height: 520px !important;
+        max-height: 620px !important;
+    }
+
+    /* RRG 4분면 레이더: 가로 스와이프 안내 & 하단 4사분면 카드 1열 정리 */
+    #mh-rrg-viewport {
+        max-width: 100%;
+        overflow: hidden;
+    }
+
+    #mh-rrg-viewport::before {
+        content: "← 차트를 좌우로 밀어 4사분면 전체를 확인하세요 →";
+        display: block;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #64748b;
+        margin-bottom: 6px;
+    }
+
+    #mh-rrg-viewport > div > div:last-child {
+        grid-template-columns: 1fr !important;
+    }
+
+    #mh-rrg-list-search {
+        min-width: 0 !important;
+        width: 100% !important;
+        font-size: 12px !important;
+    }
+
+    /* 데일리 AI 브리핑 배너 모바일 패딩 정리 */
+    .mh-daily-ai-banner {
+        padding: 12px !important;
+    }
+
+    /* ------------------------------------------------------------------------
+       9. 글로벌 퀀트 허브 (<= 768px 신규 브레이크포인트)
+       ------------------------------------------------------------------------ */
+    .quant-hub-container {
+        padding: 10px 10px 24px !important;
+        gap: 12px !important;
+        height: auto !important;
+        overflow-x: hidden !important;
+    }
+
+    .qh-topbar {
+        padding: 12px !important;
+        gap: 10px !important;
+    }
+
+    .qh-title-row {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .qh-title-row h1 {
+        font-size: 16.5px !important;
+    }
+
+    .qh-controls-right,
+    .qh-market-switch {
+        width: 100%;
+    }
+
+    .qh-mkt-btn {
+        flex: 1;
+        justify-content: center;
+        padding: 7px 8px !important;
+        font-size: 12px !important;
+        white-space: nowrap;
+    }
+
+    /* 8대 모듈 탭: 세로로 길게 쌓이지 않고 가로 스와이프 1줄 바 */
+    .qh-module-tabs {
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        padding: 6px 8px !important;
+        gap: 5px !important;
+        scrollbar-width: none;
+    }
+
+    .qh-module-tabs::-webkit-scrollbar {
+        display: none;
+    }
+
+    .qh-mod-tab {
+        flex-shrink: 0 !important;
+        white-space: nowrap !important;
+        padding: 6px 10px !important;
+        font-size: 11.5px !important;
+    }
+
+    .qh-filter-bar {
+        padding: 10px !important;
+        gap: 8px !important;
+    }
+
+    .qh-filter-group {
+        width: 100%;
+        flex-wrap: wrap;
+        gap: 5px;
+    }
+
+    .qh-table-wrap {
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        max-width: 100%;
+    }
+
+    .qh-table th,
+    .qh-table td {
+        padding: 8px 9px !important;
+        font-size: 12px !important;
+        white-space: nowrap;
+    }
+
+    .qh-guru-grid {
+        grid-template-columns: 1fr !important;
+    }
+
+    /* 증시 일정 캘린더 7열 그리드: 360~390px 폭 안에 가로 넘침 없이 콤팩트 배치 */
+    .qh-cal-grid {
+        gap: 3px !important;
+        width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+
+    .qh-cal-day-header {
+        font-size: 10px !important;
+        padding: 4px 0 !important;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .qh-cal-cell {
+        min-height: 54px !important;
+        padding: 4px 3px !important;
+        border-radius: 6px !important;
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    .qh-cal-date {
+        font-size: 11px !important;
+    }
+
+    .qh-cal-badge {
+        font-size: 9px !important;
+        padding: 1px 3px !important;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
+    }
+
+    /* ------------------------------------------------------------------------
+       10. PRO 워크스페이스 (나만의 조건검색식 · 실시간 워치리스트)
+       ------------------------------------------------------------------------ */
+    .pro-workspace-container {
+        padding: 12px 10px 28px !important;
+        height: auto !important;
+        overflow-x: hidden !important;
+    }
+
+    .pro-header h1 {
+        font-size: 17px !important;
+    }
+
+    .pro-preset-bar {
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 4px;
+        scrollbar-width: none;
+    }
+
+    .pro-preset-bar::-webkit-scrollbar {
+        display: none;
+    }
+
+    .pro-preset-bar > * {
+        flex-shrink: 0 !important;
+        white-space: nowrap !important;
+    }
+
+    .pro-preset-chip {
+        flex-shrink: 0 !important;
+        white-space: nowrap !important;
+        font-size: 11.5px !important;
+    }
+
+    .pro-filter-grid {
+        grid-template-columns: 1fr !important;
+        gap: 10px !important;
+    }
+
+    .pro-kpi-grid {
+        grid-template-columns: repeat(2, 1fr) !important;
+        gap: 8px !important;
+    }
+
+    .pro-card {
+        padding: 12px !important;
+    }
+
+    .pro-table-wrap {
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        max-width: 100%;
+    }
+
+    .pro-cmdk-overlay {
+        padding-top: 6vh;
+    }
+
+    .pro-cmdk-dialog {
+        width: 95vw;
+        max-height: 82vh;
+    }
+
+    .pro-cmdk-item {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 6px;
+        padding: 10px 10px;
+    }
+
+    .pro-cmdk-item-main {
+        width: 100%;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .pro-cmdk-name {
+        font-size: 13px;
+        white-space: nowrap;
+    }
+
+    .pro-cmdk-meta {
+        font-size: 11px;
+        white-space: nowrap;
+    }
+
+    .pro-cmdk-actions {
+        width: 100%;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 5px;
+    }
+
+    .pro-cmdk-act-btn {
+        padding: 4px 9px;
+        font-size: 11px;
+    }
+
+    .pro-cmdk-footer {
+        display: none;
+    }
+
+    /* ------------------------------------------------------------------------
+       11. 트레이더 룸 · 알파 라운지 모바일 미세 폴리싱
+       ------------------------------------------------------------------------ */
+    .trader-workspace-container {
+        padding: 12px 10px 28px !important;
+        height: auto !important;
+        overflow-x: hidden !important;
+    }
+
+    .tw-tab-nav {
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+
+    .tw-tab-nav::-webkit-scrollbar {
+        display: none;
+    }
+
+    .tw-tab-item {
+        flex-shrink: 0 !important;
+        white-space: nowrap !important;
+    }
+
+    .tw-market-tabs {
+        gap: 6px !important;
+        margin-bottom: 14px !important;
+    }
+
+    .tw-market-tab-btn {
+        min-width: 108px !important;
+        flex: 1 0 auto;
+        padding: 8px 10px !important;
+    }
+
+    .tw-market-tab-btn .name {
+        font-size: 12px !important;
+        white-space: nowrap;
+    }
+
+    .tw-quick-risk-group {
+        flex-wrap: wrap !important;
+        gap: 5px !important;
+    }
+
+    .tw-risk-pill {
+        white-space: nowrap !important;
+        padding: 4px 9px !important;
+        font-size: 11px !important;
+    }
+
+    .community-hub-container {
+        padding: 12px 10px 28px !important;
+        height: auto !important;
+        overflow-x: hidden !important;
+    }
+
+    /* ------------------------------------------------------------------------
+       12. 모달 (종목 브리핑 모달 · 서비스 정책 모달 · 관리자 모달) 96vw 최적화
+       ------------------------------------------------------------------------ */
+    .dajavata-modal-overlay:not(.active) {
+        visibility: hidden;
+    }
+
+    #stock-briefing-modal-overlay {
+        padding: 8px !important;
+    }
+
+    .sb-modal-card {
+        width: 96vw !important;
+        max-width: 100% !important;
+        max-height: 92vh !important;
+        border-radius: 12px !important;
+    }
+
+    .sb-modal-header {
+        padding: 12px 46px 12px 14px !important;
+        gap: 8px !important;
+    }
+
+    .sb-stock-name,
+    .sb-price-hero {
+        font-size: 1.05rem !important;
+    }
+
+    .sb-close-btn {
+        top: 10px !important;
+        right: 10px !important;
+        width: 32px !important;
+        height: 32px !important;
+    }
+
+    .sb-action-btn {
+        padding: 6px 9px !important;
+        font-size: 11.5px !important;
+    }
+
+    .sb-modal-body {
+        padding: 12px 10px 20px !important;
+        gap: 12px !important;
+    }
+
+    .sb-target-grid {
+        grid-template-columns: repeat(2, 1fr) !important;
+        gap: 8px !important;
+    }
+
+    .sb-target-box {
+        padding: 10px !important;
+    }
+
+    .sb-target-box .val {
+        font-size: 0.98rem !important;
+    }
+
+    .sb-section-card {
+        max-width: 100% !important;
+        min-width: 0 !important;
+        padding: 10px 10px !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        box-sizing: border-box;
+    }
+
+    .sb-flow-table {
+        width: 100% !important;
+        min-width: 420px;
+        font-size: 11.5px !important;
+    }
+
+    .dajavata-modal-box {
+        width: 96vw !important;
+        max-height: 90vh !important;
+    }
+
+    .dajavata-modal-tabs {
+        overflow-x: auto;
+        flex-wrap: nowrap;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .modal-tab-btn {
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    #pane-sources > div {
+        grid-template-columns: 1fr !important;
+    }
+}

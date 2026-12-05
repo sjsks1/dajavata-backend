@@ -1,0 +1,268 @@
+/* ============================================================================
+ * DAJAVATA MOBILE UX ENHANCER (ZERO-REGRESSION NON-INVASIVE WRAPPER)
+ * - PC (> 768px) 화면/로직에 일체 영향을 주지 않고 모바일 UX만 보강합니다.
+ * - 1) 모바일 하단 고정 퀵바 (홈 · 테마 · AI차트 · 퀀트 · 전체메뉴)
+ * - 2) 모바일 상단바 로고 홈 이동 & 통합검색 퀵 버튼
+ * - 3) AI 차트 스캐너 모바일 접이식 [종목 변경/검색] & [지표·구름대] 서랍
+ * ============================================================================ */
+(function () {
+    'use strict';
+
+    const MOBILE_BP = 768;
+    const isMobileView = () => window.innerWidth <= MOBILE_BP;
+
+    function triggerSidebarAction(selector) {
+        const target = document.querySelector(selector);
+        if (!target) return false;
+        const link = target.querySelector('a');
+        if (link) link.click();
+        else target.click();
+        return true;
+    }
+
+    function closeMobileSidebar() {
+        const sb = document.getElementById('sidebar');
+        const ov = document.getElementById('sidebar-overlay');
+        if (sb) sb.classList.remove('open');
+        if (ov) {
+            ov.classList.remove('visible');
+            ov.classList.remove('active');
+        }
+        if (document.body) document.body.style.overflow = '';
+    }
+
+    function syncBottomNavActive() {
+        const nav = document.getElementById('mobile-bottom-nav');
+        if (!nav) return;
+
+        const sidebar = document.getElementById('sidebar');
+        const isSidebarOpen = !!(sidebar && sidebar.classList.contains('open'));
+
+        const isVisible = (id) => {
+            const el = document.getElementById(id);
+            return !!(el && getComputedStyle(el).display !== 'none');
+        };
+
+        let activeKey = 'home';
+        if (isSidebarOpen) {
+            activeKey = 'menu';
+        } else if (isVisible('chart-scanner-container')) {
+            activeKey = 'scanner';
+        } else if (isVisible('quant-hub-container')) {
+            activeKey = 'quant';
+        } else if (isVisible('default-view-container')) {
+            const mainHome = document.getElementById('main-home-dashboard');
+            const homeVisible = !!(mainHome && getComputedStyle(mainHome).display !== 'none');
+            activeKey = homeVisible ? 'home' : 'themes';
+        } else {
+            // trader / pro / community 등 기타 메뉴 활성화 시 메뉴 탭 강조
+            activeKey = 'menu';
+        }
+
+        nav.querySelectorAll('.mobile-bnav-btn').forEach((btn) => {
+            const key = btn.getAttribute('data-bnav');
+            const active = key === activeKey;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-current', active ? 'page' : 'false');
+        });
+    }
+
+    function initMobileTopbarEnhancements() {
+        // 1. 모바일 상단바 로고 터치 시 메인 홈으로 즉시 이동
+        const mobileLogo = document.querySelector('.mobile-topbar .mobile-logo');
+        if (mobileLogo && !mobileLogo.dataset.mobileHomeBound) {
+            mobileLogo.dataset.mobileHomeBound = '1';
+            mobileLogo.addEventListener('click', () => {
+                closeMobileSidebar();
+                triggerSidebarAction('#home-menu-list li[data-action="main-home"]');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+        }
+
+        // 2. 모바일 상단바 통합검색 퀵 버튼 연결
+        const mobileSearchBtn = document.getElementById('mobile-quick-search-btn');
+        if (mobileSearchBtn && !mobileSearchBtn.dataset.bound) {
+            mobileSearchBtn.dataset.bound = '1';
+            mobileSearchBtn.addEventListener('click', () => {
+                closeMobileSidebar();
+                if (window.DajavataPro && typeof window.DajavataPro.openCommandPalette === 'function') {
+                    window.DajavataPro.openCommandPalette();
+                } else {
+                    const hdrBtn = document.getElementById('pro-cmdk-header-btn');
+                    if (hdrBtn) hdrBtn.click();
+                }
+            });
+        }
+    }
+
+    function initBottomQuickNav() {
+        const nav = document.getElementById('mobile-bottom-nav');
+        if (!nav || nav.dataset.bound) return;
+        nav.dataset.bound = '1';
+
+        nav.addEventListener('click', (e) => {
+            const btn = e.target.closest('.mobile-bnav-btn');
+            if (!btn) return;
+            const action = btn.getAttribute('data-bnav');
+
+            if (action === 'menu') {
+                const sb = document.getElementById('sidebar');
+                if (sb && sb.classList.contains('open')) {
+                    closeMobileSidebar();
+                } else {
+                    const toggleBtn = document.getElementById('menu-toggle-btn');
+                    if (toggleBtn) toggleBtn.click();
+                }
+                setTimeout(syncBottomNavActive, 60);
+                return;
+            }
+
+            closeMobileSidebar();
+            if (action === 'home') {
+                triggerSidebarAction('#home-menu-list li[data-action="main-home"]');
+            } else if (action === 'themes') {
+                triggerSidebarAction('#theme-menu-list li[data-action="all"]');
+            } else if (action === 'scanner') {
+                triggerSidebarAction('#scanner-menu-list li[data-action="chart-scanner"]');
+            } else if (action === 'quant') {
+                triggerSidebarAction('#quant-menu-list li[data-action="quant-rising"]');
+            }
+
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            setTimeout(syncBottomNavActive, 100);
+        });
+
+        // 6개 메인 뷰 컨테이너 + 사이드바 변화 감지 -> 하단 퀵바 active 자동 동기화
+        const watchIds = [
+            'default-view-container',
+            'main-home-dashboard',
+            'chart-scanner-container',
+            'quant-hub-container',
+            'trader-workspace-container',
+            'pro-workspace-container',
+            'community-hub-container',
+            'sidebar'
+        ];
+        const observer = new MutationObserver(() => {
+            syncBottomNavActive();
+            if (isMobileView()) {
+                ensureScannerMobileDrawer();
+            }
+        });
+        watchIds.forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) {
+                observer.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+            }
+        });
+
+        syncBottomNavActive();
+    }
+
+    function ensureScannerMobileDrawer() {
+        const scannerRoot = document.getElementById('chart-scanner-container');
+        if (!scannerRoot) return;
+        const mainBody = scannerRoot.querySelector('#cs-main-body');
+        if (!mainBody) return;
+
+        // 이미 주입되어 있으면 스킵
+        if (!scannerRoot.querySelector('#cs-mobile-drawer-bar')) {
+            const bar = document.createElement('div');
+            bar.id = 'cs-mobile-drawer-bar';
+            bar.className = 'cs-mobile-drawer-bar';
+            bar.innerHTML = `
+                <button type="button" class="cs-mob-toggle-btn" id="cs-mob-btn-stocks" aria-expanded="false">
+                    <i class="ph-bold ph-magnifying-glass"></i>
+                    <span>종목 변경 · 검색</span>
+                </button>
+                <button type="button" class="cs-mob-toggle-btn" id="cs-mob-btn-indicators" aria-expanded="false">
+                    <i class="ph-bold ph-sliders-horizontal"></i>
+                    <span>지표 · 구름대</span>
+                </button>
+            `;
+            mainBody.parentNode.insertBefore(bar, mainBody);
+
+            const btnStocks = bar.querySelector('#cs-mob-btn-stocks');
+            const btnInd = bar.querySelector('#cs-mob-btn-indicators');
+
+            btnStocks.addEventListener('click', () => {
+                const stockPanel = scannerRoot.querySelector('#cs-stock-panel');
+                if (!stockPanel) return;
+                const open = stockPanel.classList.toggle('mobile-open');
+                btnStocks.classList.toggle('active', open);
+                btnStocks.setAttribute('aria-expanded', open ? 'true' : 'false');
+                if (open) {
+                    const searchInput = stockPanel.querySelector('#cs-search-input');
+                    if (searchInput) setTimeout(() => searchInput.focus(), 120);
+                }
+                setTimeout(() => window.dispatchEvent(new Event('resize')), 120);
+            });
+
+            btnInd.addEventListener('click', () => {
+                const legendBar = scannerRoot.querySelector('.cs-chart-legend-bar');
+                if (!legendBar) return;
+                const open = legendBar.classList.toggle('mobile-open');
+                btnInd.classList.toggle('active', open);
+                btnInd.setAttribute('aria-expanded', open ? 'true' : 'false');
+                setTimeout(() => window.dispatchEvent(new Event('resize')), 120);
+            });
+
+            // 모바일에서 종목 리스트 항목 터치 시 서랍 자동 닫고 차트 즉시 표시
+            const stockList = scannerRoot.querySelector('#cs-stock-list');
+            if (stockList && !stockList.dataset.mobileAutoClose) {
+                stockList.dataset.mobileAutoClose = '1';
+                stockList.addEventListener('click', (e) => {
+                    if (!isMobileView()) return;
+                    const item = e.target.closest('.cs-stock-item, [data-code]');
+                    if (!item) return;
+                    const stockPanel = scannerRoot.querySelector('#cs-stock-panel');
+                    if (stockPanel && stockPanel.classList.contains('mobile-open')) {
+                        stockPanel.classList.remove('mobile-open');
+                        btnStocks.classList.remove('active');
+                        btnStocks.setAttribute('aria-expanded', 'false');
+                        setTimeout(() => {
+                            window.dispatchEvent(new Event('resize'));
+                            const hdr = scannerRoot.querySelector('#cs-stock-header');
+                            if (hdr) hdr.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }, 160);
+                    }
+                });
+            }
+        }
+    }
+
+    function watchScannerMount() {
+        const scannerRoot = document.getElementById('chart-scanner-container');
+        if (!scannerRoot) return;
+        const obs = new MutationObserver(() => {
+            ensureScannerMobileDrawer();
+        });
+        obs.observe(scannerRoot, { childList: true });
+        ensureScannerMobileDrawer();
+    }
+
+    function boot() {
+        initMobileTopbarEnhancements();
+        initBottomQuickNav();
+        watchScannerMount();
+
+        window.addEventListener('popstate', () => {
+            setTimeout(syncBottomNavActive, 120);
+        });
+        window.addEventListener('resize', () => {
+            if (!isMobileView()) {
+                // PC 해상도로 돌아오면 모바일 서랍 상태 안전 초기화
+                const stockPanel = document.querySelector('#cs-stock-panel.mobile-open');
+                const legendBar = document.querySelector('.cs-chart-legend-bar.mobile-open');
+                if (stockPanel) stockPanel.classList.remove('mobile-open');
+                if (legendBar) legendBar.classList.remove('mobile-open');
+            }
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+    } else {
+        boot();
+    }
+})();
