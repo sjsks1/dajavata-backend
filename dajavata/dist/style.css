@@ -1247,6 +1247,7 @@ tr.stock-clickable-row:hover .stock-briefing-pill {
 .sb-modal-body {
     padding: 18px 22px 24px;
     overflow-y: auto;
+    overflow-x: hidden;
     display: flex;
     flex-direction: column;
     gap: 16px;
@@ -1353,10 +1354,10 @@ tr.stock-clickable-row:hover .stock-briefing-pill {
     z-index: 5;
 }
 
-/* 하단 2단 그리드: 수급/테마 + 뉴스/리포트 */
+/* 하단 영역: 수급/투자지표 + 하단 풀폭 뉴스/리포트 (PC/모바일 일관 상하 배치) */
 .sb-bottom-grid {
     display: grid;
-    grid-template-columns: 1.15fr 0.85fr;
+    grid-template-columns: 1fr;
     gap: 14px;
 }
 .sb-section-card {
@@ -1364,6 +1365,7 @@ tr.stock-clickable-row:hover .stock-briefing-pill {
     border: 1px solid rgba(148, 163, 184, 0.15);
     border-radius: 10px;
     padding: 14px 16px;
+    min-width: 0;
 }
 .sb-section-title {
     font-size: 13.5px;
@@ -1392,6 +1394,7 @@ tr.stock-clickable-row:hover .stock-briefing-pill {
 }
 .sb-flow-table {
     width: 100%;
+    min-width: 0;
     border-collapse: collapse;
     font-size: 12px;
 }
@@ -1416,19 +1419,23 @@ tr.stock-clickable-row:hover .stock-briefing-pill {
     color: #94a3b8;
 }
 .sb-news-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+.sb-news-list > div:only-child {
+    grid-column: 1 / -1;
 }
 .sb-news-item {
     display: block;
-    padding: 9px 11px;
+    padding: 10px 12px;
     border-radius: 8px;
     background: rgba(30, 41, 59, 0.55);
     border: 1px solid rgba(148, 163, 184, 0.12);
     text-decoration: none;
     color: #e2e8f0;
     transition: all 0.15s ease;
+    min-width: 0;
 }
 .sb-news-item:hover {
     border-color: #3b82f6;
@@ -1439,6 +1446,9 @@ tr.stock-clickable-row:hover .stock-briefing-pill {
         grid-template-columns: repeat(2, 1fr);
     }
     .sb-bottom-grid {
+        grid-template-columns: 1fr;
+    }
+    .sb-news-list {
         grid-template-columns: 1fr;
     }
 }
