@@ -610,8 +610,8 @@
     const CLOUD_ZONE_DEFINITIONS = [
         { type: 'Bullish FVG', label: '상승 FVG', short: 'Bull FVG', color: '#10b981', default: true },
         { type: 'Bearish FVG', label: '하락 FVG', short: 'Bear FVG', color: '#ef4444', default: false },
-        { type: 'Bullish OB', label: '상승 OB', short: 'Bull OB', color: '#3b82f6', default: true },
-        { type: 'Bearish OB', label: '하락 OB', short: 'Bear OB', color: '#f59e0b', default: false },
+        { type: 'Bullish OB', label: '상승 OB', short: 'Bull OB', color: '#f59e0b', default: true },
+        { type: 'Bearish OB', label: '하락 OB', short: 'Bear OB', color: '#3b82f6', default: false },
         { type: 'Bullish IFVG', label: '상승 IFVG', short: 'Bull IFVG', color: '#8b5cf6', default: false },
         { type: 'Bearish IFVG', label: '하락 IFVG', short: 'Bear IFVG', color: '#ec4899', default: false },
         { type: 'Bullish BPR', label: '상승 BPR', short: 'Bull BPR', color: '#14b8a6', default: false },
@@ -803,6 +803,7 @@
                         top: l3,
                         bottom: h1,
                         time: candles[i - 1].time,
+                        originIdx: i,
                         active: true
                     });
                     // Bullish OB
@@ -813,6 +814,7 @@
                                 top: candles[j].high,
                                 bottom: candles[j].low,
                                 time: candles[j].time,
+                                originIdx: i,
                                 active: true
                             });
                             break;
@@ -829,6 +831,7 @@
                         top: l1,
                         bottom: h3,
                         time: candles[i - 1].time,
+                        originIdx: i,
                         active: true
                     });
                     // Bearish OB
@@ -839,6 +842,7 @@
                                 top: candles[j].high,
                                 bottom: candles[j].low,
                                 time: candles[j].time,
+                                originIdx: i,
                                 active: true
                             });
                             break;
@@ -849,54 +853,82 @@
             }
         }
 
-        // IFVG (Inversion FVG) 판별
-        zones.forEach(z => {
-            const startIdx = candles.findIndex(c => c.time === z.time);
-            if (startIdx === -1) return;
+        // 정통 SMC 무효화(Mitigation) & IFVG (Inversion FVG) 판별 (O(1) 인덱스 직접 참조로 고속 연산)
+        const newIfvgs = [];
+        for (let zi = 0; zi < zones.length; zi++) {
+            const z = zones[zi];
+            const startIdx = typeof z.originIdx === 'number' ? z.originIdx : -1;
+            if (startIdx < 0) continue;
+
             if (z.type === 'Bullish FVG') {
-                for (let i = startIdx + 1; i < candles.length; i++) {
-                    if (candles[i].close < z.bottom) {
+                for (let k = startIdx + 1; k < candles.length; k++) {
+                    if (candles[k].close < z.bottom) {
                         z.active = false;
-                        zones.push({
+                        newIfvgs.push({
                             type: 'Bearish IFVG',
                             top: z.top,
                             bottom: z.bottom,
-                            time: candles[i].time,
+                            time: candles[k].time,
+                            originIdx: k,
                             active: true
                         });
                         break;
                     }
                 }
             } else if (z.type === 'Bearish FVG') {
-                for (let i = startIdx + 1; i < candles.length; i++) {
-                    if (candles[i].close > z.top) {
+                for (let k = startIdx + 1; k < candles.length; k++) {
+                    if (candles[k].close > z.top) {
                         z.active = false;
-                        zones.push({
+                        newIfvgs.push({
                             type: 'Bullish IFVG',
                             top: z.top,
                             bottom: z.bottom,
-                            time: candles[i].time,
+                            time: candles[k].time,
+                            originIdx: k,
                             active: true
                         });
                         break;
                     }
                 }
+            } else if (z.type === 'Bullish OB') {
+                // 정통 SMC: Bullish OB 형성(변위 완성) 이후 종가가 하단을 완전 이탈하면 무효화(Mitigated)
+                for (let k = startIdx + 1; k < candles.length; k++) {
+                    if (candles[k].close < z.bottom) {
+                        z.active = false;
+                        break;
+                    }
+                }
+            } else if (z.type === 'Bearish OB') {
+                // 정통 SMC: Bearish OB 형성(변위 완성) 이후 종가가 상단을 완전 돌파하면 무효화(Mitigated)
+                for (let k = startIdx + 1; k < candles.length; k++) {
+                    if (candles[k].close > z.top) {
+                        z.active = false;
+                        break;
+                    }
+                }
             }
-        });
+        }
+        if (newIfvgs.length > 0) {
+            zones.push(...newIfvgs);
+        }
 
-        // BPR (Balanced Price Range)
+        // BPR (Balanced Price Range): 근접 구간(120봉 이내)의 상승·하락 FVG 교집합만 산출하여 3년치 속도 및 실전 정밀도 확보
         const bullFVGs = zones.filter(z => z.type === 'Bullish FVG');
         const bearFVGs = zones.filter(z => z.type === 'Bearish FVG');
         bullFVGs.forEach(bf => {
             bearFVGs.forEach(brf => {
+                if (Math.abs((bf.originIdx || 0) - (brf.originIdx || 0)) > 120) return;
                 const overlapTop = Math.min(bf.top, brf.top);
                 const overlapBottom = Math.max(bf.bottom, brf.bottom);
                 if (overlapTop > overlapBottom) {
+                    const bfIdx = bf.originIdx || 0;
+                    const brfIdx = brf.originIdx || 0;
                     zones.push({
-                        type: bf.time < brf.time ? 'Bearish BPR' : 'Bullish BPR',
+                        type: bfIdx < brfIdx ? 'Bearish BPR' : 'Bullish BPR',
                         top: overlapTop,
                         bottom: overlapBottom,
-                        time: bf.time < brf.time ? brf.time : bf.time,
+                        time: bfIdx < brfIdx ? brf.time : bf.time,
+                        originIdx: Math.max(bfIdx, brfIdx),
                         active: true
                     });
                 }
@@ -904,6 +936,73 @@
         });
 
         return zones;
+    }
+
+    // 종류별 공정 쿼터 + 실제 발생 시각·현재가 근접도 우선 선별 (중복 ON 시 기존 구름대 밀려남 원천 방지)
+    function selectDisplayICTZones(zones, mode = 'chart') {
+        if (!zones || zones.length === 0) return [];
+        const enabledTypes = CLOUD_ZONE_DEFINITIONS
+            .map(d => d.type)
+            .filter(t => state.cloudZoneTypes[t] !== false);
+        if (enabledTypes.length === 0) return [];
+
+        const candles = state.currentCandles || [];
+        const lastCandle = candles.length > 0 ? candles[candles.length - 1] : null;
+        const curPrice = lastCandle ? lastCandle.close : (state.currentStock ? state.currentStock.price : 0);
+        const toTs = (t) => (typeof t === 'number' ? t : new Date(t).getTime());
+
+        // ON된 종류 수에 따라 각 종류별 공정 슬롯 배정 (예: 8종 전부 ON 시 종류당 2개씩 = 최대 16개)
+        const nTypes = enabledTypes.length;
+        let perTypeLimit;
+        if (mode === 'table') {
+            perTypeLimit = nTypes <= 2 ? 6 : (nTypes <= 4 ? 3 : 2);
+        } else {
+            perTypeLimit = nTypes === 1 ? 10 : (nTypes === 2 ? 6 : (nTypes <= 4 ? 4 : (nTypes <= 6 ? 3 : 2)));
+        }
+
+        const byType = new Map();
+        enabledTypes.forEach(t => byType.set(t, []));
+        for (let i = 0; i < zones.length; i++) {
+            const z = zones[i];
+            if (!z || !z.active) continue;
+            const bucket = byType.get(z.type);
+            if (bucket) bucket.push(z);
+        }
+
+        const picked = [];
+        enabledTypes.forEach(type => {
+            const list = byType.get(type) || [];
+            if (list.length === 0) return;
+
+            // 현재가 ±35% 이내 유효 구간 우선, 같은 티어 내에서는 실제 발생 시각 최신순 정렬
+            list.sort((a, b) => {
+                if (curPrice > 0) {
+                    const midA = (a.top + a.bottom) * 0.5;
+                    const midB = (b.top + b.bottom) * 0.5;
+                    const nearA = Math.abs(midA - curPrice) / curPrice <= 0.35 ? 1 : 0;
+                    const nearB = Math.abs(midB - curPrice) / curPrice <= 0.35 ? 1 : 0;
+                    if (nearA !== nearB) return nearB - nearA;
+                }
+                return toTs(b.time) - toTs(a.time);
+            });
+
+            // 동일 종류 내 거의 겹치는 가격대(0.8% 이내) 중복 제거 후 쿼터만큼 채택
+            const chosen = [];
+            for (let i = 0; i < list.length && chosen.length < perTypeLimit; i++) {
+                const cand = list[i];
+                const midC = (cand.top + cand.bottom) * 0.5;
+                const isDup = chosen.some(ex => {
+                    const midE = (ex.top + ex.bottom) * 0.5;
+                    return midE > 0 && Math.abs(midC - midE) / midE < 0.008;
+                });
+                if (!isDup) chosen.push(cand);
+            }
+            picked.push(...chosen);
+        });
+
+        // 차트 렌더링은 시간 오름차순(최신 구간이 위 레이어), 하단 표는 최신순(내림차순)
+        picked.sort((a, b) => mode === 'table' ? (toTs(b.time) - toTs(a.time)) : (toTs(a.time) - toTs(b.time)));
+        return picked;
     }
 
     // (3) ICT 유동성 스윕 & 타점 신호 (Mitigation Buy/Sell)
@@ -3318,15 +3417,15 @@
         const colors = {
             'Bullish FVG': { fill: 'rgba(16, 185, 129, 0.20)', stroke: '#10b981', label: 'Bullish FVG' },
             'Bearish FVG': { fill: 'rgba(239, 68, 68, 0.20)', stroke: '#ef4444', label: 'Bearish FVG' },
-            'Bullish OB': { fill: 'rgba(59, 130, 246, 0.22)', stroke: '#3b82f6', label: 'Bullish OB' },
-            'Bearish OB': { fill: 'rgba(245, 158, 11, 0.22)', stroke: '#f59e0b', label: 'Bearish OB' },
+            'Bullish OB': { fill: 'rgba(245, 158, 11, 0.22)', stroke: '#f59e0b', label: 'Bullish OB' },
+            'Bearish OB': { fill: 'rgba(59, 130, 246, 0.22)', stroke: '#3b82f6', label: 'Bearish OB' },
             'Bullish IFVG': { fill: 'rgba(139, 92, 246, 0.22)', stroke: '#8b5cf6', label: 'Bullish IFVG' },
             'Bearish IFVG': { fill: 'rgba(236, 72, 153, 0.22)', stroke: '#ec4899', label: 'Bearish IFVG' },
             'Bullish BPR': { fill: 'rgba(20, 184, 166, 0.28)', stroke: '#14b8a6', label: 'Bullish BPR' },
             'Bearish BPR': { fill: 'rgba(225, 29, 72, 0.28)', stroke: '#e11d48', label: 'Bearish BPR' }
         };
 
-        const activeZones = zones.filter(z => z.active && (state.cloudZoneTypes[z.type] !== false)).slice(-12);
+        const activeZones = selectDisplayICTZones(zones, 'chart');
         const isOverseas = anyAlphabet(state.selectedStockCode);
 
         activeZones.forEach(z => {
@@ -6393,9 +6492,9 @@
             </table>
         ` : `<div style="padding: 24px; text-align: center; color: var(--cs-text-muted); font-size: 12px;">현재 차트 주기에서 최근 발생한 타점 신호가 없습니다.</div>`;
 
-        // 2. 활성화된 ICT 구름대(Zone) 가격 정보 표 (from app3.py)
+        // 2. 활성화된 ICT 구름대(Zone) 가격 정보 표 (차트와 동일한 종류별 공정 쿼터 동기화)
         const activeZones = state.showICTZones
-            ? state.currentICTZones.filter(z => z.active && (state.cloudZoneTypes[z.type] !== false)).slice(-8).reverse()
+            ? selectDisplayICTZones(state.currentICTZones, 'table')
             : [];
         const zonesTableHtml = activeZones.length > 0 ? `
             <table class="cs-data-table">
