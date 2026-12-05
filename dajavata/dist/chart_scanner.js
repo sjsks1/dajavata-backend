@@ -646,6 +646,7 @@
         selectedStockCode: '000660',
         searchQuery: '',
         activeTimeframe: '1D',
+        dayRangeBars: 135, // 일봉 기본 표시 구간 (63=3개월, 135=6개월, 252=1년, 0=3년 전체)
         chartInstance: null,
         candlestickSeries: null,
         supportLineSeries: null,
@@ -1592,7 +1593,7 @@
         if (isOverseas) {
             const baseSym = String(stock.code || '').trim().toUpperCase().split('.')[0];
             try {
-                const gsRange = (tf === '1W' || tf === '1M' || tf === '1Y') ? '5Y' : '1Y';
+                const gsRange = (tf === '1W' || tf === '1M' || tf === '1Y') ? '5Y' : '3Y';
                 const ctrl = new AbortController();
                 const tid = setTimeout(() => ctrl.abort(), 8000);
                 const gsRes = await fetch(`https://goodstock123.com/api/fundamentals/price-history?symbol=${baseSym}&range=${gsRange}`, { signal: ctrl.signal });
@@ -2423,6 +2424,14 @@
                                     <button class="cs-tf-btn" data-tf="1W">주봉</button>
                                     <button class="cs-tf-btn" data-tf="1M">월봉</button>
                                     <button class="cs-tf-btn" data-tf="1Y">년봉</button>
+                                </div>
+
+                                <!-- 일봉 전용 원클릭 기간 뷰 버튼 (3년치 데이터 내 0.001초 즉시 줌 · 재요청 0회) -->
+                                <div class="cs-range-pill-group" id="cs-day-range-group" title="일봉 표시 기간 즉시 전환 (3년치 데이터 내 즉시 줌)">
+                                    <button type="button" class="cs-range-btn" data-bars="63">3개월</button>
+                                    <button type="button" class="cs-range-btn active" data-bars="135">6개월</button>
+                                    <button type="button" class="cs-range-btn" data-bars="252">1년</button>
+                                    <button type="button" class="cs-range-btn" data-bars="0">3년</button>
                                 </div>
 
                                 <!-- 상대강도(RS) 벤치마크/대장주 비교 오버레이 -->
@@ -4844,6 +4853,22 @@
             });
         });
 
+        // 일봉 전용 3개월·6개월·1년·3년 원클릭 기간 줌 버튼 (API 재호출 없이 즉시 줌)
+        const rangeBtns = container.querySelectorAll('#cs-day-range-group .cs-range-btn');
+        rangeBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const bars = parseInt(btn.getAttribute('data-bars') || '135', 10);
+                state.dayRangeBars = isNaN(bars) ? 135 : bars;
+                rangeBtns.forEach(b => b.classList.toggle('active', b === btn));
+                if (state.chartInstance && state.currentCandles && state.currentCandles.length > 0) {
+                    refreshMarkersAndSeries();
+                    applyDailyVisibleRange(state.chartInstance, state.currentCandles.length);
+                    setTimeout(() => redrawDrawings(), 40);
+                }
+            });
+        });
+        syncDayRangeVisibility();
+
         const btnMin = container.querySelector('#btn-tf-min');
         const menuMin = container.querySelector('#menu-tf-min');
         const btnHour = container.querySelector('#btn-tf-hour');
@@ -5740,8 +5765,34 @@
         if (btnHour) btnHour.classList.remove('active');
     }
 
+    function syncDayRangeVisibility() {
+        const grp = document.getElementById('cs-day-range-group');
+        if (!grp) return;
+        const isDaily = state.activeTimeframe === '1D';
+        grp.style.display = isDaily ? 'inline-flex' : 'none';
+        if (isDaily) {
+            grp.querySelectorAll('.cs-range-btn').forEach(b => {
+                const bars = parseInt(b.getAttribute('data-bars') || '135', 10);
+                b.classList.toggle('active', bars === state.dayRangeBars);
+            });
+        }
+    }
+
+    function applyDailyVisibleRange(chart, candlesLen) {
+        if (!chart || !candlesLen) return;
+        if (state.activeTimeframe === '1D' && state.dayRangeBars > 0 && candlesLen > state.dayRangeBars) {
+            chart.timeScale().setVisibleLogicalRange({
+                from: Math.max(0, candlesLen - state.dayRangeBars),
+                to: candlesLen + 5
+            });
+        } else {
+            chart.timeScale().fitContent();
+        }
+    }
+
     function setTimeframe(tf) {
         state.activeTimeframe = tf;
+        syncDayRangeVisibility();
         selectStock(state.selectedStockCode);
     }
 
@@ -6733,7 +6784,7 @@
 
             refreshMarkersAndSeries();
 
-            chart.timeScale().fitContent();
+            applyDailyVisibleRange(chart, dataset.candles.length);
 
             // 줌 및 팬 이동 시 ICT 구름대 실시간 동기화
             chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
@@ -6766,74 +6817,88 @@
         if (!state.candlestickSeries || !state.currentCandles || state.currentCandles.length === 0) return;
 
         const markers = [];
+        const candles = state.currentCandles;
+        // 일봉 3년 전체(0) 줌아웃 시 마커 텍스트 겹침 방지: 3년 전체 보기에서는 캔들 추세·구름대·지지선 중심으로 깔끔하게 표시,
+        // 1년(252) 보기에서는 핵심 ICT/지지 반등만 표시, 3~6개월 보기에서는 전체 정밀 시그널 표시 (백테스터는 항상 전체 3년치 유지)
+        const isDaily3YView = state.activeTimeframe === '1D' && state.dayRangeBars === 0 && candles.length > 300;
+        const isDaily1YView = state.activeTimeframe === '1D' && state.dayRangeBars >= 250 && candles.length > 250;
+        const markerWindow = isDaily1YView ? 250 : 160;
+        const markerStartIdx = Math.max(0, candles.length - markerWindow);
+        const toTs = (t) => (typeof t === 'number' ? t : new Date(t).getTime());
+        const markerMinTs = candles[markerStartIdx] ? toTs(candles[markerStartIdx].time) : 0;
 
-        // 1. AI 지지선 반등 마커
-        if (state.showSupportLine) {
-            const candles = state.currentCandles;
-            const midIdx = Math.floor(candles.length / 2);
-            if (candles[midIdx]) {
-                markers.push({
-                    time: candles[midIdx].time,
-                    position: 'belowBar',
-                    color: '#10b981',
-                    shape: 'arrowUp',
-                    text: '지지 반등'
+        if (!isDaily3YView) {
+            // 1. AI 지지선 반등 마커
+            if (state.showSupportLine) {
+                const anchorIdx = candles.length > 200 ? Math.max(0, candles.length - 65) : Math.floor(candles.length / 2);
+                if (candles[anchorIdx]) {
+                    markers.push({
+                        time: candles[anchorIdx].time,
+                        position: 'belowBar',
+                        color: '#10b981',
+                        shape: 'arrowUp',
+                        text: '지지 반등'
+                    });
+                }
+            }
+
+            // 2. ICT 타점 신호 마커 (from app3.py)
+            if (state.showICTSignals && state.currentICTSignals) {
+                state.currentICTSignals.forEach(s => {
+                    if (toTs(s.time) < markerMinTs) return;
+                    markers.push({
+                        time: s.time,
+                        position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
+                        color: s.type === 'Buy' ? '#00e676' : '#ff1744',
+                        shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
+                        text: `ICT ${s.type}`
+                    });
                 });
             }
-        }
 
-        // 2. ICT 타점 신호 마커 (from app3.py)
-        if (state.showICTSignals && state.currentICTSignals) {
-            state.currentICTSignals.forEach(s => {
-                markers.push({
-                    time: s.time,
-                    position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
-                    color: s.type === 'Buy' ? '#00e676' : '#ff1744',
-                    shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
-                    text: `ICT ${s.type}`
+            // 3. HTS 4대 급소 신호 마커 (1년 줌아웃 시 과밀 방지를 위해 최근 90봉만 표시)
+            if (state.showHTSSignals && state.currentHTSSignals) {
+                const htsMinIdx = Math.max(0, candles.length - (isDaily1YView ? 90 : 160));
+                const htsMinTs = candles[htsMinIdx] ? toTs(candles[htsMinIdx].time) : 0;
+                state.currentHTSSignals.forEach(h => {
+                    if (toTs(h.time) < htsMinTs) return;
+                    markers.push({
+                        time: h.time,
+                        position: h.type.includes('상승') || h.type.includes('SSL') ? 'belowBar' : 'aboveBar',
+                        color: h.color,
+                        shape: h.symbol,
+                        text: h.type.replace('HTS ', '')
+                    });
                 });
-            });
-        }
+            }
 
-        // 3. HTS 4대 급소 신호 마커 (from app3.py)
-        if (state.showHTSSignals && state.currentHTSSignals) {
-            state.currentHTSSignals.forEach(h => {
-                markers.push({
-                    time: h.time,
-                    position: h.type.includes('상승') || h.type.includes('SSL') ? 'belowBar' : 'aboveBar',
-                    color: h.color,
-                    shape: h.symbol,
-                    text: h.type.replace('HTS ', '')
-                });
-            });
-        }
-
-        // 4. Wilder RSI 골든크로스 / 데드크로스 마커
-        if (state.showWilderRSI && state.currentRSIInfo) {
-            const { rsiList, maList } = state.currentRSIInfo;
-            const candles = state.currentCandles;
-            for (let i = 15; i < candles.length; i++) {
-                const curRSI = rsiList[i];
-                const prevRSI = rsiList[i - 1];
-                const curMA = maList[i];
-                const prevMA = maList[i - 1];
-                if (curRSI && prevRSI && curMA && prevMA) {
-                    if (curRSI > curMA && prevRSI <= prevMA && curRSI < 60) {
-                        markers.push({
-                            time: candles[i].time,
-                            position: 'belowBar',
-                            color: '#f59e0b',
-                            shape: 'circle',
-                            text: 'RSI 골든'
-                        });
-                    } else if (curRSI < curMA && prevRSI >= prevMA && curRSI > 60) {
-                        markers.push({
-                            time: candles[i].time,
-                            position: 'aboveBar',
-                            color: '#818cf8',
-                            shape: 'circle',
-                            text: 'RSI 데드'
-                        });
+            // 4. Wilder RSI 골든크로스 / 데드크로스 마커 (1년 줌아웃 시 과밀 방지를 위해 최근 90봉만 표시)
+            if (state.showWilderRSI && state.currentRSIInfo) {
+                const { rsiList, maList } = state.currentRSIInfo;
+                const rsiStart = Math.max(15, candles.length - (isDaily1YView ? 90 : 160));
+                for (let i = rsiStart; i < candles.length; i++) {
+                    const curRSI = rsiList[i];
+                    const prevRSI = rsiList[i - 1];
+                    const curMA = maList[i];
+                    const prevMA = maList[i - 1];
+                    if (curRSI && prevRSI && curMA && prevMA) {
+                        if (curRSI > curMA && prevRSI <= prevMA && curRSI < 60) {
+                            markers.push({
+                                time: candles[i].time,
+                                position: 'belowBar',
+                                color: '#f59e0b',
+                                shape: 'circle',
+                                text: 'RSI 골든'
+                            });
+                        } else if (curRSI < curMA && prevRSI >= prevMA && curRSI > 60) {
+                            markers.push({
+                                time: candles[i].time,
+                                position: 'aboveBar',
+                                color: '#818cf8',
+                                shape: 'circle',
+                                text: 'RSI 데드'
+                            });
+                        }
                     }
                 }
             }

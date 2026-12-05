@@ -2191,9 +2191,9 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 base_ticker = ticker.split('.')[0] if ticker.endswith(('.O', '.N', '.K', '.A')) else ticker
                 yf_ticker = base_ticker.replace('.', '-')
 
-            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원)
+            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 3년치)
             yf_interval = "1d"
-            yf_range = "1y"
+            yf_range = "3y"
             if periodType in ("weekCandle", "week"):
                 yf_interval = "1wk"
                 yf_range = "5y"
@@ -2277,7 +2277,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                         "shortName": meta.get("shortName") or meta.get("longName") or base_ticker,
                                         "exchangeName": meta.get("exchangeName") or "US",
                                         "regularMarketPrice": meta.get("regularMarketPrice"),
-                                        "priceInfos": priceInfos[-250:]
+                                        "priceInfos": priceInfos[-250:] if is_intra else priceInfos[-800:]
                                     }
                 except Exception as ye:
                     pass
@@ -2298,7 +2298,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
 
             # 3차: GoodStock123 Price History API 폴백
             try:
-                gs_url = f"https://goodstock123.com/api/fundamentals/price-history?symbol={base_ticker}&range=1Y"
+                gs_range = "5Y" if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year") else "3Y"
+                gs_url = f"https://goodstock123.com/api/fundamentals/price-history?symbol={base_ticker}&range={gs_range}"
                 gr = requests.get(gs_url, headers=headers, timeout=5)
                 if gr.status_code == 200:
                     gdata = gr.json()
@@ -2323,7 +2324,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     "volume": int(pt.get("volume") or pt.get("v") or 0)
                                 })
                         if priceInfos:
-                            return {"priceInfos": priceInfos[-200:]}
+                            return {"priceInfos": priceInfos[-800:]}
             except Exception:
                 pass
             
@@ -2333,7 +2334,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 clean_ticker = base_ticker
                 df = fdr.DataReader(clean_ticker)
                 if not df.empty:
-                    df = df.tail(150)
+                    df = df.tail(750)
                     priceInfos = []
                     for dt, row in df.iterrows():
                         priceInfos.append({
@@ -2450,6 +2451,45 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 except Exception:
                     pass
 
+            # 국내 일봉(dayCandle): 1차로 만 3년(약 750거래일) 기간 지정 API 호출 (약 0.2초, 외인보유율 포함)
+            if periodType == "dayCandle":
+                try:
+                    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+                    end_dt_s = kst_now.strftime("%Y%m%d") + "0000"
+                    start_dt_s = (kst_now - datetime.timedelta(days=1120)).strftime("%Y%m%d") + "0000"
+                    range_url = f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={start_dt_s}&endDateTime={end_dt_s}"
+                    rr = requests.get(range_url, headers=headers, timeout=5)
+                    if rr.status_code == 200:
+                        rdata = rr.json()
+                        raw_items = rdata if isinstance(rdata, list) else (rdata.get("priceInfos") or [])
+                        if raw_items and len(raw_items) >= 5:
+                            return {"priceInfos": raw_items}
+                except Exception:
+                    pass
+
+                # 국내 일봉 2차 고속 폴백: 네이버 fchart XML 750봉 (~0.07초)
+                try:
+                    fchart_day_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count=750&requestType=0"
+                    fr_day = requests.get(fchart_day_url, timeout=5)
+                    if fr_day.status_code == 200:
+                        root_day = ET.fromstring(fr_day.text)
+                        items_day = root_day.findall('.//item')
+                        if items_day:
+                            priceInfos = []
+                            for item in items_day:
+                                parts = item.attrib['data'].split('|')
+                                priceInfos.append({
+                                    "localDate": parts[0],
+                                    "openPrice": float(parts[1]),
+                                    "highPrice": float(parts[2]),
+                                    "lowPrice": float(parts[3]),
+                                    "closePrice": float(parts[4]),
+                                    "accumulatedTradingVolume": int(parts[5])
+                                })
+                            return {"priceInfos": priceInfos}
+                except Exception as fe_day:
+                    print(f"[Chart API] 일봉 fchart 폴백 실패 ({code}):", fe_day)
+
             url = f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType={periodType}"
             try:
                 r = requests.get(url, headers=headers, timeout=6)
@@ -2469,7 +2509,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 'yearCandle': 'month'
             }
             tf = tf_map.get(periodType, 'day')
-            count = 120 if tf == 'month' else (250 if tf == 'week' else 300)
+            count = 120 if tf == 'month' else (250 if tf == 'week' else 750)
             fchart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe={tf}&count={count}&requestType=0"
             try:
                 fr = requests.get(fchart_url, timeout=5)

@@ -227,6 +227,61 @@
     color: #ffffff;
 }
 
+/* 일봉 전용 3개월·6개월·1년·3년 원클릭 기간 뷰 버튼 */
+.cs-range-pill-group {
+    display: inline-flex;
+    align-items: center;
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.28);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+}
+
+.cs-range-btn {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+}
+
+.cs-range-btn:hover {
+    color: #e2e8f0;
+    background: rgba(16, 185, 129, 0.14);
+}
+
+.cs-range-btn.active {
+    background: #10b981;
+    color: #06131f;
+    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.32);
+}
+
+body.light-theme .cs-range-pill-group {
+    background: #ecfdf5;
+    border-color: #a7f3d0;
+}
+
+body.light-theme .cs-range-btn {
+    color: #475569;
+}
+
+body.light-theme .cs-range-btn:hover {
+    color: #0f172a;
+    background: #d1fae5;
+}
+
+body.light-theme .cs-range-btn.active {
+    background: #059669;
+    color: #ffffff;
+}
+
 /* 전략 칩 바 (가로 스크롤 가능) */
 .cs-strategy-bar {
     display: flex;

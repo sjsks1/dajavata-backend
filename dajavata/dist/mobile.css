@@ -472,6 +472,15 @@
         white-space: nowrap;
     }
 
+    .cs-range-pill-group {
+        padding: 2px !important;
+    }
+
+    .cs-range-btn {
+        padding: 4px 7px !important;
+        font-size: 11px !important;
+    }
+
     #cs-compare-select {
         max-width: 100%;
         padding: 4px 8px !important;
