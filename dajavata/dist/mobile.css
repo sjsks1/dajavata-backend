@@ -1185,6 +1185,11 @@
         gap: 12px !important;
     }
 
+    /* flex-shrink: 0 보장으로 소속 테마 & 대장주 판별기 카드 세로 찌그러짐 원천 방지 */
+    .sb-modal-body > * {
+        flex-shrink: 0 !important;
+    }
+
     .sb-target-grid {
         grid-template-columns: repeat(2, 1fr) !important;
         gap: 8px !important;
@@ -1201,16 +1206,47 @@
     .sb-section-card {
         max-width: 100% !important;
         min-width: 0 !important;
-        padding: 10px 10px !important;
-        overflow-x: auto !important;
-        -webkit-overflow-scrolling: touch;
+        padding: 12px 10px !important;
+        overflow: visible !important;
+        flex-shrink: 0 !important;
         box-sizing: border-box;
+    }
+
+    .sb-section-title {
+        flex-wrap: wrap !important;
+        gap: 4px 8px !important;
+        font-size: 12.5px !important;
+        line-height: 1.4;
+    }
+
+    .sb-theme-chips {
+        display: grid !important;
+        grid-template-columns: 1fr !important;
+        gap: 8px !important;
+    }
+
+    .sb-theme-card {
+        min-width: 0 !important;
+        width: 100% !important;
+        box-sizing: border-box;
+    }
+
+    /* 핵심 투자지표 4칸 바 -> 모바일 2x2 깔끔한 그리드 */
+    #sb-key-metrics-bar {
+        grid-template-columns: repeat(2, 1fr) !important;
+        gap: 6px !important;
     }
 
     .sb-flow-table {
         width: 100% !important;
-        min-width: 420px;
+        min-width: 440px;
         font-size: 11.5px !important;
+    }
+
+    .sb-flow-table th,
+    .sb-flow-table td {
+        white-space: nowrap !important;
+        padding: 6px 7px !important;
     }
 
     .dajavata-modal-box {

@@ -669,6 +669,9 @@
 
         // ☁️ 8대 구름대 개별 선택 상태 (Bullish FVG, Bullish OB 등 8종)
         cloudZoneTypes: getInitialCloudZonePreferences(),
+        showAllCloudZones: (() => {
+            try { return localStorage.getItem('dajavata_cloud_show_all_v1') === '1'; } catch (e) { return false; }
+        })(),
 
         // 계산된 최신 데이터
         currentStock: null,
@@ -951,10 +954,13 @@
         const curPrice = lastCandle ? lastCandle.close : (state.currentStock ? state.currentStock.price : 0);
         const toTs = (t) => (typeof t === 'number' ? t : new Date(t).getTime());
 
-        // ON된 종류 수에 따라 각 종류별 공정 슬롯 배정 (예: 8종 전부 ON 시 종류당 2개씩 = 최대 16개)
+        // ON된 종류 수에 따라 각 종류별 공정 슬롯 배정 (단, [♾️ 전체 표시] ON 시 차트는 무제한 전부 표시)
         const nTypes = enabledTypes.length;
+        const unlimitedMode = !!state.showAllCloudZones;
         let perTypeLimit;
-        if (mode === 'table') {
+        if (unlimitedMode) {
+            perTypeLimit = mode === 'table' ? Math.max(5, Math.ceil(40 / nTypes)) : 9999;
+        } else if (mode === 'table') {
             perTypeLimit = nTypes <= 2 ? 6 : (nTypes <= 4 ? 3 : 2);
         } else {
             perTypeLimit = nTypes === 1 ? 10 : (nTypes === 2 ? 6 : (nTypes <= 4 ? 4 : (nTypes <= 6 ? 3 : 2)));
@@ -986,23 +992,28 @@
                 return toTs(b.time) - toTs(a.time);
             });
 
-            // 동일 종류 내 거의 겹치는 가격대(0.8% 이내) 중복 제거 후 쿼터만큼 채택
-            const chosen = [];
-            for (let i = 0; i < list.length && chosen.length < perTypeLimit; i++) {
-                const cand = list[i];
-                const midC = (cand.top + cand.bottom) * 0.5;
-                const isDup = chosen.some(ex => {
-                    const midE = (ex.top + ex.bottom) * 0.5;
-                    return midE > 0 && Math.abs(midC - midE) / midE < 0.008;
-                });
-                if (!isDup) chosen.push(cand);
+            if (unlimitedMode && mode === 'chart') {
+                // 전체 표시 모드: 누락 없이 유효 구름대 100% 유지
+                picked.push(...list);
+            } else {
+                // 동일 종류 내 거의 겹치는 가격대(0.8% 이내) 중복 제거 후 쿼터만큼 채택
+                const chosen = [];
+                for (let i = 0; i < list.length && chosen.length < perTypeLimit; i++) {
+                    const cand = list[i];
+                    const midC = (cand.top + cand.bottom) * 0.5;
+                    const isDup = chosen.some(ex => {
+                        const midE = (ex.top + ex.bottom) * 0.5;
+                        return midE > 0 && Math.abs(midC - midE) / midE < 0.008;
+                    });
+                    if (!isDup) chosen.push(cand);
+                }
+                picked.push(...chosen);
             }
-            picked.push(...chosen);
         });
 
-        // 차트 렌더링은 시간 오름차순(최신 구간이 위 레이어), 하단 표는 최신순(내림차순)
+        // 차트 렌더링은 시간 오름차순(최신 구간이 위 레이어), 하단 표는 최신순(내림차순, 전체모드 최대 40행)
         picked.sort((a, b) => mode === 'table' ? (toTs(b.time) - toTs(a.time)) : (toTs(a.time) - toTs(b.time)));
-        return picked;
+        return (mode === 'table' && unlimitedMode) ? picked.slice(0, 40) : picked;
     }
 
     // (3) ICT 유동성 스윕 & 타점 신호 (Mitigation Buy/Sell)
@@ -2677,6 +2688,7 @@
         }).join('')}
                                 </div>
                                 <div class="cs-cs-actions">
+                                    <button type="button" class="cs-cs-act-btn cs-cs-all-mode-btn ${state.showAllCloudZones ? 'active' : ''}" id="cs-btn-show-all-zones" title="ON 시 개수 제한 없이 선택된 구름대의 유효 구간을 누락 없이 전부 표시">♾️ 전체 표시</button>
                                     <button type="button" class="cs-cs-act-btn" id="cs-btn-all-clouds" title="8개 구름대 모두 켜기">전체 ON</button>
                                     <button type="button" class="cs-cs-act-btn" id="cs-btn-none-clouds" title="8개 구름대 모두 끄기">전체 OFF</button>
                                 </div>
@@ -3427,6 +3439,7 @@
 
         const activeZones = selectDisplayICTZones(zones, 'chart');
         const isOverseas = anyAlphabet(state.selectedStockCode);
+        const canvasH = ctx.canvas.height || 800;
 
         activeZones.forEach(z => {
             const yTop = series.priceToCoordinate(z.top);
@@ -3439,6 +3452,9 @@
             const width = Math.max(10, rightCoord - x0);
             const height = Math.abs(yBottom - yTop);
             const topY = Math.min(yTop, yBottom);
+
+            // Viewport Culling: 현재 화면 위/아래를 완전히 벗어난 박스는 스킵하여 3년치 전체 표시 시에도 60fps 유지
+            if (topY > canvasH + 10 || topY + Math.max(height, 3) < -10) return;
 
             const col = colors[z.type] || { fill: 'rgba(56, 189, 248, 0.15)', stroke: '#38bdf8', label: z.type };
 
@@ -4910,6 +4926,20 @@
             });
         });
 
+        // 8대 구름대 [♾️ 전체 표시] (개수 제한 해제 ON/OFF) 버튼
+        const btnShowAllZones = container.querySelector('#cs-btn-show-all-zones');
+        if (btnShowAllZones) {
+            btnShowAllZones.addEventListener('click', () => {
+                state.showAllCloudZones = !state.showAllCloudZones;
+                btnShowAllZones.classList.toggle('active', state.showAllCloudZones);
+                try {
+                    localStorage.setItem('dajavata_cloud_show_all_v1', state.showAllCloudZones ? '1' : '0');
+                } catch (e) { }
+                redrawDrawings();
+                if (state.currentStock) renderBriefingAndTables(state.currentStock);
+            });
+        }
+
         // 8대 구름대 [전체 ON] 버튼
         const btnAllClouds = container.querySelector('#cs-btn-all-clouds');
         if (btnAllClouds) {
@@ -4960,9 +4990,11 @@
                 state.dayRangeBars = isNaN(bars) ? 135 : bars;
                 rangeBtns.forEach(b => b.classList.toggle('active', b === btn));
                 if (state.chartInstance && state.currentCandles && state.currentCandles.length > 0) {
-                    refreshMarkersAndSeries();
                     applyDailyVisibleRange(state.chartInstance, state.currentCandles.length);
-                    setTimeout(() => redrawDrawings(), 40);
+                    setTimeout(() => {
+                        refreshMarkersAndSeries();
+                        redrawDrawings();
+                    }, 40);
                 }
             });
         });
@@ -6881,13 +6913,26 @@
             ]);
             state.stoplossLineSeries = stoplossSeries;
 
-            refreshMarkersAndSeries();
-
             applyDailyVisibleRange(chart, dataset.candles.length);
 
-            // 줌 및 팬 이동 시 ICT 구름대 실시간 동기화
-            chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+            refreshMarkersAndSeries();
+
+            // 줌 및 팬 이동 시 ICT 구름대 실시간 동기화 + 3년치 줌/팬 이동 시 마커 자동 갱신
+            let markerSyncTimer = null;
+            let lastMarkerRangeKey = '';
+            chart.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
                 redrawDrawings();
+                if (lr && state.currentCandles && state.currentCandles.length > 200) {
+                    const visBars = Math.round(lr.to - lr.from);
+                    const tier = visBars > 340 ? 'wide' : 'detail';
+                    const bucketFrom = Math.floor(Math.max(0, lr.from) / 40);
+                    const rangeKey = `${tier}:${bucketFrom}`;
+                    if (rangeKey !== lastMarkerRangeKey) {
+                        lastMarkerRangeKey = rangeKey;
+                        if (markerSyncTimer) clearTimeout(markerSyncTimer);
+                        markerSyncTimer = setTimeout(() => refreshMarkersAndSeries(), 110);
+                    }
+                }
             });
 
             if (window._csChartResizeHandler) {
@@ -6917,87 +6962,116 @@
 
         const markers = [];
         const candles = state.currentCandles;
-        // 일봉 3년 전체(0) 줌아웃 시 마커 텍스트 겹침 방지: 3년 전체 보기에서는 캔들 추세·구름대·지지선 중심으로 깔끔하게 표시,
-        // 1년(252) 보기에서는 핵심 ICT/지지 반등만 표시, 3~6개월 보기에서는 전체 정밀 시그널 표시 (백테스터는 항상 전체 3년치 유지)
-        const isDaily3YView = state.activeTimeframe === '1D' && state.dayRangeBars === 0 && candles.length > 300;
-        const isDaily1YView = state.activeTimeframe === '1D' && state.dayRangeBars >= 250 && candles.length > 250;
-        const markerWindow = isDaily1YView ? 250 : 160;
-        const markerStartIdx = Math.max(0, candles.length - markerWindow);
         const toTs = (t) => (typeof t === 'number' ? t : new Date(t).getTime());
-        const markerMinTs = candles[markerStartIdx] ? toTs(candles[markerStartIdx].time) : 0;
 
-        if (!isDaily3YView) {
-            // 1. AI 지지선 반등 마커
-            if (state.showSupportLine) {
-                const anchorIdx = candles.length > 200 ? Math.max(0, candles.length - 65) : Math.floor(candles.length / 2);
-                if (candles[anchorIdx]) {
-                    markers.push({
-                        time: candles[anchorIdx].time,
-                        position: 'belowBar',
-                        color: '#10b981',
-                        shape: 'arrowUp',
-                        text: '지지 반등'
-                    });
+        // 실제 현재 화면에 보이는 캔들 구간 측정 (마우스 휠 줌인/드래그 이동에도 항상 정확히 연동)
+        const vr = state.chartInstance ? state.chartInstance.timeScale().getVisibleLogicalRange() : null;
+        const fallbackBars = (state.activeTimeframe === '1D' && state.dayRangeBars > 0) ? state.dayRangeBars : candles.length;
+        const visBars = vr ? Math.max(1, vr.to - vr.from) : fallbackBars;
+        const isWideZoomOut = visBars > 340 && candles.length > 340;
+
+        // 줌인 상태(3개월/6개월/1년 또는 3년에서 마우스 휠 확대): 현재 보이는 구간(좌우 +60봉 여유) 전체 마커를 누락 없이 표시
+        // 3년 전체 줌아웃 상태(visBars > 340): 마커를 0개로 숨기지 않고, 겹침만 방지하도록 간격(14봉)을 두고 핵심 타점 유지
+        const idxFrom = isWideZoomOut
+            ? 0
+            : (vr ? Math.max(0, Math.floor(vr.from) - 60) : Math.max(0, candles.length - 260));
+        const idxTo = isWideZoomOut
+            ? candles.length - 1
+            : (vr ? Math.min(candles.length - 1, Math.ceil(vr.to) + 60) : candles.length - 1);
+        const minTs = candles[idxFrom] ? toTs(candles[idxFrom].time) : 0;
+        const maxTs = candles[idxTo] ? toTs(candles[idxTo].time) : Infinity;
+
+        // 빠른 인덱스 조회용 맵 (넓은 줌아웃 간격 제어용)
+        const timeToIdx = isWideZoomOut ? new Map(candles.map((c, idx) => [c.time, idx])) : null;
+        const minGapBars = isWideZoomOut ? 14 : 0;
+
+        // 1. AI 지지선 반등 마커
+        if (state.showSupportLine) {
+            const anchorIdx = candles.length > 200 ? Math.max(0, candles.length - 65) : Math.floor(candles.length / 2);
+            if (candles[anchorIdx]) {
+                markers.push({
+                    time: candles[anchorIdx].time,
+                    position: 'belowBar',
+                    color: '#10b981',
+                    shape: 'arrowUp',
+                    text: '지지 반등'
+                });
+            }
+        }
+
+        // 2. ICT 타점 신호 마커 (ON 상태면 3년 모드에서도 항상 표시)
+        if (state.showICTSignals && state.currentICTSignals) {
+            let lastIdx = -999;
+            state.currentICTSignals.forEach(s => {
+                const ts = toTs(s.time);
+                if (ts < minTs || ts > maxTs) return;
+                if (isWideZoomOut) {
+                    const curIdx = timeToIdx.has(s.time) ? timeToIdx.get(s.time) : 0;
+                    if (curIdx - lastIdx < minGapBars) return;
+                    lastIdx = curIdx;
                 }
-            }
-
-            // 2. ICT 타점 신호 마커 (from app3.py)
-            if (state.showICTSignals && state.currentICTSignals) {
-                state.currentICTSignals.forEach(s => {
-                    if (toTs(s.time) < markerMinTs) return;
-                    markers.push({
-                        time: s.time,
-                        position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
-                        color: s.type === 'Buy' ? '#00e676' : '#ff1744',
-                        shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
-                        text: `ICT ${s.type}`
-                    });
+                markers.push({
+                    time: s.time,
+                    position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
+                    color: s.type === 'Buy' ? '#00e676' : '#ff1744',
+                    shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
+                    text: `ICT ${s.type}`
                 });
-            }
+            });
+        }
 
-            // 3. HTS 4대 급소 신호 마커 (1년 줌아웃 시 과밀 방지를 위해 최근 90봉만 표시)
-            if (state.showHTSSignals && state.currentHTSSignals) {
-                const htsMinIdx = Math.max(0, candles.length - (isDaily1YView ? 90 : 160));
-                const htsMinTs = candles[htsMinIdx] ? toTs(candles[htsMinIdx].time) : 0;
-                state.currentHTSSignals.forEach(h => {
-                    if (toTs(h.time) < htsMinTs) return;
-                    markers.push({
-                        time: h.time,
-                        position: h.type.includes('상승') || h.type.includes('SSL') ? 'belowBar' : 'aboveBar',
-                        color: h.color,
-                        shape: h.symbol,
-                        text: h.type.replace('HTS ', '')
-                    });
+        // 3. HTS 4대 급소 신호 마커 (ON 상태면 3년 모드에서도 항상 표시)
+        if (state.showHTSSignals && state.currentHTSSignals) {
+            let lastIdx = -999;
+            state.currentHTSSignals.forEach(h => {
+                const ts = toTs(h.time);
+                if (ts < minTs || ts > maxTs) return;
+                if (isWideZoomOut) {
+                    const curIdx = timeToIdx.has(h.time) ? timeToIdx.get(h.time) : 0;
+                    if (curIdx - lastIdx < minGapBars) return;
+                    lastIdx = curIdx;
+                }
+                markers.push({
+                    time: h.time,
+                    position: h.type.includes('상승') || h.type.includes('SSL') ? 'belowBar' : 'aboveBar',
+                    color: h.color,
+                    shape: h.symbol,
+                    text: h.type.replace('HTS ', '')
                 });
-            }
+            });
+        }
 
-            // 4. Wilder RSI 골든크로스 / 데드크로스 마커 (1년 줌아웃 시 과밀 방지를 위해 최근 90봉만 표시)
-            if (state.showWilderRSI && state.currentRSIInfo) {
-                const { rsiList, maList } = state.currentRSIInfo;
-                const rsiStart = Math.max(15, candles.length - (isDaily1YView ? 90 : 160));
-                for (let i = rsiStart; i < candles.length; i++) {
-                    const curRSI = rsiList[i];
-                    const prevRSI = rsiList[i - 1];
-                    const curMA = maList[i];
-                    const prevMA = maList[i - 1];
-                    if (curRSI && prevRSI && curMA && prevMA) {
-                        if (curRSI > curMA && prevRSI <= prevMA && curRSI < 60) {
-                            markers.push({
-                                time: candles[i].time,
-                                position: 'belowBar',
-                                color: '#f59e0b',
-                                shape: 'circle',
-                                text: 'RSI 골든'
-                            });
-                        } else if (curRSI < curMA && prevRSI >= prevMA && curRSI > 60) {
-                            markers.push({
-                                time: candles[i].time,
-                                position: 'aboveBar',
-                                color: '#818cf8',
-                                shape: 'circle',
-                                text: 'RSI 데드'
-                            });
-                        }
+        // 4. Wilder RSI 골든크로스 / 데드크로스 마커 (ON 상태면 3년 모드에서도 항상 표시)
+        if (state.showWilderRSI && state.currentRSIInfo) {
+            const { rsiList, maList } = state.currentRSIInfo;
+            const rsiStart = Math.max(15, idxFrom);
+            let lastIdx = -999;
+            for (let i = rsiStart; i <= idxTo; i++) {
+                const curRSI = rsiList[i];
+                const prevRSI = rsiList[i - 1];
+                const curMA = maList[i];
+                const prevMA = maList[i - 1];
+                if (curRSI && prevRSI && curMA && prevMA) {
+                    if (curRSI > curMA && prevRSI <= prevMA && curRSI < 60) {
+                        if (isWideZoomOut && i - lastIdx < minGapBars) continue;
+                        lastIdx = i;
+                        markers.push({
+                            time: candles[i].time,
+                            position: 'belowBar',
+                            color: '#f59e0b',
+                            shape: 'circle',
+                            text: 'RSI 골든'
+                        });
+                    } else if (curRSI < curMA && prevRSI >= prevMA && curRSI > 60) {
+                        if (isWideZoomOut && i - lastIdx < minGapBars) continue;
+                        lastIdx = i;
+                        markers.push({
+                            time: candles[i].time,
+                            position: 'aboveBar',
+                            color: '#818cf8',
+                            shape: 'circle',
+                            text: 'RSI 데드'
+                        });
                     }
                 }
             }

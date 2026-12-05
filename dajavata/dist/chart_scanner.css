@@ -1450,6 +1450,26 @@ body.light-theme .cs-range-btn.active {
     border: 1px solid rgba(59, 130, 246, 0.4);
 }
 
+/* 구름대 [♾️ 전체 표시] ON/OFF 토글 버튼 강조 스타일 */
+.cs-cs-all-mode-btn {
+    border-color: rgba(56, 189, 248, 0.35) !important;
+    color: #94a3b8;
+    font-weight: 700;
+}
+
+.cs-cs-all-mode-btn:hover {
+    color: #e2e8f0;
+    border-color: #38bdf8 !important;
+    background: rgba(56, 189, 248, 0.14) !important;
+}
+
+.cs-cs-all-mode-btn.active {
+    background: linear-gradient(135deg, #0284c7, #2563eb) !important;
+    border-color: #38bdf8 !important;
+    color: #ffffff !important;
+    box-shadow: 0 2px 10px rgba(56, 189, 248, 0.35);
+}
+
 .cs-zone-tag.ifvg {
     background-color: rgba(139, 92, 246, 0.2);
     color: #a78bfa;
