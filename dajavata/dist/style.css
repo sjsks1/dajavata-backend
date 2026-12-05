@@ -730,7 +730,8 @@ tbody tr:hover td {
     font-size: 20px;
 }
 
-.modal-title-group h2 {
+.modal-title-group h2,
+.modal-title-group .modal-title-heading {
     font-size: 17px;
     font-weight: 700;
     color: #f8fafc;
