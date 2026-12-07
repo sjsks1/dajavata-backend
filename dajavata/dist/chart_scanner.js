@@ -1270,25 +1270,48 @@
     async function loadOverseasUniverseStocks() {
         try {
             let qHub = window._dajavataQuantHubCache || null;
+            if (!qHub && window._dajavataQuantHubPromise) {
+                try { qHub = await window._dajavataQuantHubPromise; } catch (e) {}
+            }
             if (!qHub) {
-                const urls = [
-                    'data/quant_hub_cache.json',
-                    '/data/quant_hub_cache.json',
-                    'https://dajavata-backend.onrender.com/api/quant/hub',
-                    'https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json'
-                ];
-                for (const u of urls) {
+                const cb = Math.floor(Date.now() / 180000);
+                const fetchQ = async (u) => {
+                    const ctrl = new AbortController();
+                    const tid = setTimeout(() => ctrl.abort(), 4000);
                     try {
-                        const r = await fetch(u);
-                        if (r.ok) {
-                            const parsed = await r.json();
-                            if (parsed && (parsed.market_view || parsed.rising)) {
-                                qHub = parsed;
-                                window._dajavataQuantHubCache = parsed;
-                                break;
-                            }
+                        const r = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
+                        if (!r.ok) return null;
+                        const parsed = await r.json();
+                        return (parsed && (parsed.market_view || parsed.rising)) ? parsed : null;
+                    } catch (e) {
+                        return null;
+                    } finally {
+                        clearTimeout(tid);
+                    }
+                };
+                const [rawQ, localQ] = await Promise.all([
+                    fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`),
+                    fetchQ(`data/quant_hub_cache.json?t=${cb}`)
+                ]);
+                const valid = [rawQ, localQ].filter(Boolean);
+                if (valid.length > 0) {
+                    valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+                    qHub = valid[0];
+                    window._dajavataQuantHubCache = qHub;
+                } else {
+                    const fallbackUrls = [
+                        `/data/quant_hub_cache.json?t=${cb}`,
+                        'https://dajavata-backend.onrender.com/api/quant/hub',
+                        `https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/quant_hub_cache.json?t=${cb}`
+                    ];
+                    for (const u of fallbackUrls) {
+                        const parsed = await fetchQ(u);
+                        if (parsed) {
+                            qHub = parsed;
+                            window._dajavataQuantHubCache = parsed;
+                            break;
                         }
-                    } catch (e) { }
+                    }
                 }
             }
             if (!qHub) return;
@@ -5371,9 +5394,16 @@
         if (!_compareThemeDetailsPromise) {
             _compareThemeDetailsPromise = (async () => {
                 const cb = Math.floor(Date.now() / 300000);
-                for (const u of [`data/theme_details.json?t=${cb}`, `/data/theme_details.json?t=${cb}`]) {
+                const urls = [
+                    `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/theme_details.json?t=${cb}`,
+                    `data/theme_details.json?t=${cb}`,
+                    `/data/theme_details.json?t=${cb}`
+                ];
+                for (const u of urls) {
+                    const ctrl = new AbortController();
+                    const tid = setTimeout(() => ctrl.abort(), 4000);
                     try {
-                        const r = await fetch(u, { cache: 'no-cache' });
+                        const r = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
                         if (r.ok) {
                             const d = await r.json();
                             if (d && Object.keys(d).length > 10) {
@@ -5381,7 +5411,10 @@
                                 return d;
                             }
                         }
-                    } catch (e) {}
+                    } catch (e) {
+                    } finally {
+                        clearTimeout(tid);
+                    }
                 }
                 return null;
             })();

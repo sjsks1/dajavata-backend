@@ -2755,22 +2755,44 @@
                 }
             });
 
-        // 5. quant_hub_cache.json 비동기 로드 (정적 JSON — 서버 CPU 부하 0으로 711개 US 종목 시세 즉시 반영)
+        // 5. quant_hub_cache.json 비동기 로드 (GitHub Raw 최신본 vs 로컬 정적 파일 병렬 비교 + 전역 캐시 공유)
         if (!homeState.quantCache) {
-            const cb = Math.floor(Date.now() / 180000);
-            fetch(`data/quant_hub_cache.json?t=${cb}`)
-                .then(r => r.ok ? r.json() : null)
-                .then(d => {
-                    if (d) {
-                        homeState.quantCache = d;
-                        syncMainHomeLivePrices(false);
-                        const box = document.getElementById('main-home-dashboard');
-                        if (box && box.style.display !== 'none' && homeState.heatmapTab === 'US') {
-                            renderMainHomeDashboard();
-                        }
-                    }
-                })
-                .catch(() => {});
+            const applyQuantCache = (d) => {
+                if (!d) return;
+                homeState.quantCache = d;
+                syncMainHomeLivePrices(false);
+                const box = document.getElementById('main-home-dashboard');
+                if (box && box.style.display !== 'none' && homeState.heatmapTab === 'US') {
+                    renderMainHomeDashboard();
+                }
+            };
+            if (window._dajavataQuantHubCache) {
+                applyQuantCache(window._dajavataQuantHubCache);
+            } else {
+                if (!window._dajavataQuantHubPromise) {
+                    const cb = Math.floor(Date.now() / 180000);
+                    const fetchQ = (u) => {
+                        const ctrl = new AbortController();
+                        const tid = setTimeout(() => ctrl.abort(), 4000);
+                        return fetch(u, { cache: 'no-cache', signal: ctrl.signal })
+                            .then(r => r.ok ? r.json() : null)
+                            .then(p => (p && (p.market_view || p.rising)) ? p : null)
+                            .catch(() => null)
+                            .finally(() => clearTimeout(tid));
+                    };
+                    window._dajavataQuantHubPromise = Promise.all([
+                        fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`),
+                        fetchQ(`data/quant_hub_cache.json?t=${cb}`)
+                    ]).then(([rawD, localD]) => {
+                        const valid = [rawD, localD].filter(Boolean);
+                        if (!valid.length) return null;
+                        valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+                        window._dajavataQuantHubCache = valid[0];
+                        return valid[0];
+                    }).catch(() => null);
+                }
+                window._dajavataQuantHubPromise.then(applyQuantCache).catch(() => {});
+            }
         }
 
         // 5-B. 미국 히트맵 실시간 동기화는 사용자가 '🇺🇸 미장 섹터별' 탭을 열었을 때만 지연 실행
@@ -2784,6 +2806,7 @@
                 const box = document.getElementById('main-home-dashboard');
                 if (box && box.style.display !== 'none') {
                     syncMainHomeLivePrices(true);
+                    loadDailyAiBriefingBanner(true);
                 }
             }, 180000);
         }
@@ -3502,27 +3525,62 @@
     }
 
     let dailyBriefingCache = undefined;
-    async function loadDailyAiBriefingBanner() {
+    let dailyBriefingFetchedAt = 0;
+    let dailyBriefingInFlight = null;
+    async function loadDailyAiBriefingBanner(forceRefresh = false) {
         const slot = document.getElementById('mh-daily-ai-slot');
         if (!slot) return;
-        if (dailyBriefingCache === undefined) {
-            dailyBriefingCache = null;
-            const cb = Math.floor(Date.now() / 180000);
-            for (const u of [`data/daily_briefing.json?t=${cb}`, `${API_BASE}/api/market/daily-briefing`]) {
-                try {
+        const needFetch = (dailyBriefingCache === undefined) || forceRefresh || (Date.now() - dailyBriefingFetchedAt > 180000);
+        if (needFetch) {
+            if (!dailyBriefingInFlight) {
+                const cb = Math.floor(Date.now() / 60000);
+                const urls = [
+                    `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/daily_briefing.json?t=${cb}`,
+                    `data/daily_briefing.json?t=${cb}`,
+                    `${API_BASE}/api/market/daily-briefing?t=${cb}`
+                ];
+                const fetchOne = async (u) => {
                     const ctrl = new AbortController();
-                    const tid = setTimeout(() => ctrl.abort(), 2500);
-                    const r = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
-                    clearTimeout(tid);
-                    if (r.ok) {
+                    const tid = setTimeout(() => ctrl.abort(), 3500);
+                    try {
+                        const r = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
+                        if (!r.ok) return null;
                         const d = await r.json();
-                        if (d && (d.summary || d.headline) && d.available !== false) {
-                            dailyBriefingCache = d;
-                            break;
-                        }
+                        if (d && (d.summary || d.headline) && d.available !== false) return d;
+                    } catch (e) {
+                    } finally {
+                        clearTimeout(tid);
                     }
-                } catch (e) {}
+                    return null;
+                };
+                dailyBriefingInFlight = Promise.all(urls.map(fetchOne))
+                    .then((results) => {
+                        const valid = results.filter(Boolean);
+                        if (valid.length > 0) {
+                            const stamp = (x) => {
+                                const ds = String(x.date || '');
+                                const us = String(x.updated_at || '');
+                                const dm = ds.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/) || us.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+                                const tm = us.match(/(\d{1,2}):(\d{2})/);
+                                const ymd = dm ? `${dm[1]}${dm[2].padStart(2, '0')}${dm[3].padStart(2, '0')}` : '00000000';
+                                const hm = tm ? `${tm[1].padStart(2, '0')}${tm[2]}` : '0000';
+                                return `${ymd}${hm}`;
+                            };
+                            valid.sort((a, b) => stamp(b).localeCompare(stamp(a)));
+                            dailyBriefingCache = valid[0];
+                        } else if (dailyBriefingCache === undefined) {
+                            dailyBriefingCache = null;
+                        }
+                        dailyBriefingFetchedAt = Date.now();
+                    })
+                    .catch(() => {
+                        if (dailyBriefingCache === undefined) dailyBriefingCache = null;
+                    })
+                    .finally(() => {
+                        dailyBriefingInFlight = null;
+                    });
             }
+            await dailyBriefingInFlight;
         }
         if (!dailyBriefingCache) {
             slot.style.display = 'none';

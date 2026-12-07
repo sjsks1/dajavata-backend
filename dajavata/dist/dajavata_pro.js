@@ -137,10 +137,38 @@
 
         if (!proState.quantCache) {
             try {
-                const cb = Math.floor(Date.now() / 180000);
-                const r = await fetch(`data/quant_hub_cache.json?t=${cb}`, { cache: 'no-cache' });
-                if (r.ok) {
-                    const qh = await r.json();
+                let qh = window._dajavataQuantHubCache || null;
+                if (!qh && window._dajavataQuantHubPromise) {
+                    qh = await window._dajavataQuantHubPromise;
+                }
+                if (!qh) {
+                    const cb = Math.floor(Date.now() / 180000);
+                    const fetchQ = async (u) => {
+                        const ctrl = new AbortController();
+                        const tid = setTimeout(() => ctrl.abort(), 4000);
+                        try {
+                            const r = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
+                            if (!r.ok) return null;
+                            const d = await r.json();
+                            return (d && (d.market_view || d.rising)) ? d : null;
+                        } catch (e) {
+                            return null;
+                        } finally {
+                            clearTimeout(tid);
+                        }
+                    };
+                    const [rawQh, localQh] = await Promise.all([
+                        fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`),
+                        fetchQ(`data/quant_hub_cache.json?t=${cb}`)
+                    ]);
+                    const valid = [rawQh, localQh].filter(Boolean);
+                    if (valid.length > 0) {
+                        valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+                        qh = valid[0];
+                        window._dajavataQuantHubCache = qh;
+                    }
+                }
+                if (qh) {
                     proState.quantCache = qh;
                     const addRows = (arr, kSym, kName, kPx, kChg) => {
                         (arr || []).forEach(it => {

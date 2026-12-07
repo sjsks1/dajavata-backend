@@ -2802,9 +2802,30 @@ def get_quant_calendar_month(year: int = None, month: int = None):
     return data
 
 
+_daily_briefing_cache = {"ts": 0.0, "data": None}
+_DAILY_BRIEFING_RAW_URL = "https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/daily_briefing.json"
+
+
 @app.get("/api/market/daily-briefing")
 def get_daily_market_briefing():
-    """텔레그램 마감 브리핑 봇(daily_market_analysis.py)이 생성한 AI 데일리 시황 요약 반환"""
+    """텔레그램 마감 브리핑 봇·GitHub Actions가 생성한 최신 AI 데일리 시황 요약 반환 (로컬 vs GitHub Raw 최신 시각 비교)"""
+    now = time.time()
+    cached = _daily_briefing_cache.get("data")
+    if cached and (now - _daily_briefing_cache.get("ts", 0.0) < 180):
+        return cached
+
+    def _stamp(obj):
+        if not isinstance(obj, dict):
+            return ""
+        ds = str(obj.get("date") or "")
+        us = str(obj.get("updated_at") or "")
+        dm = re.search(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", ds) or re.search(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", us)
+        tm = re.search(r"(\d{1,2}):(\d{2})", us)
+        ymd = f"{dm.group(1)}{int(dm.group(2)):02d}{int(dm.group(3)):02d}" if dm else "00000000"
+        hm = f"{int(tm.group(1)):02d}{tm.group(2)}" if tm else "0000"
+        return f"{ymd}{hm}"
+
+    best = None
     candidates = [
         os.path.join(os.path.dirname(__file__), "data", "daily_briefing.json"),
         "data/daily_briefing.json",
@@ -2817,9 +2838,26 @@ def get_daily_market_briefing():
                 with open(p, "r", encoding="utf-8") as f:
                     d = json.load(f)
                 if isinstance(d, dict) and (d.get("summary") or d.get("headline")):
-                    return {"available": True, **d}
+                    if best is None or _stamp(d) > _stamp(best):
+                        best = d
             except Exception:
                 pass
+
+    try:
+        r = requests.get(_DAILY_BRIEFING_RAW_URL, timeout=4, headers={"Cache-Control": "no-cache"})
+        if r.status_code == 200:
+            raw_d = r.json()
+            if isinstance(raw_d, dict) and (raw_d.get("summary") or raw_d.get("headline")):
+                if best is None or _stamp(raw_d) > _stamp(best):
+                    best = raw_d
+    except Exception:
+        pass
+
+    if best:
+        result = {"available": True, **best}
+        _daily_briefing_cache["ts"] = now
+        _daily_briefing_cache["data"] = result
+        return result
     return {"available": False}
 
 
