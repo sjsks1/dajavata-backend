@@ -1377,7 +1377,36 @@
                 }
             }
         });
-        return orderKeys.map(k => dedupMap.get(k));
+        const deduped = orderKeys.map(k => dedupMap.get(k));
+        // 직전 1~4일 내 동일 이벤트명 + 동일 previous 값으로 이미 actual 발표 완료된 항목이
+        // 뒤따라 actual: null 유령 중복 일정(예: 금요일 CFTC가 월요일에 중복 등록)으로 생성된 경우 자동 제거
+        const toDayNum = (ds) => {
+            const m = String(ds || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+            return m ? Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000) : null;
+        };
+        const releasedByEvPrev = new Map();
+        deduped.forEach(r => {
+            if (r.actual != null && r.previous != null) {
+                const dn = toDayNum(String(r.t || '').slice(0, 10));
+                const ev = String(r.event || '').trim().toLowerCase();
+                if (dn !== null && ev) {
+                    const rk = `${ev}|${String(r.previous)}`;
+                    if (!releasedByEvPrev.has(rk)) releasedByEvPrev.set(rk, []);
+                    releasedByEvPrev.get(rk).push(dn);
+                }
+            }
+        });
+        return deduped.filter(r => {
+            if (r.actual == null && r.previous != null) {
+                const dn = toDayNum(String(r.t || '').slice(0, 10));
+                const ev = String(r.event || '').trim().toLowerCase();
+                const prevDays = releasedByEvPrev.get(`${ev}|${String(r.previous)}`);
+                if (dn !== null && prevDays && prevDays.some(pd => dn > pd && (dn - pd) <= 4)) {
+                    return false;
+                }
+            }
+            return true;
+        });
     }
 
     function buildKrCalendarForMonth(year, month) {

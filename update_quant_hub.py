@@ -603,7 +603,34 @@ def fetch_us_calendar_for_month(year: int, month: int):
                 if not existing.get("unit") and r.get("unit"):
                     existing["unit"] = r.get("unit")
 
-    deduped_economic = [econ_dedup_map[k] for k in econ_order]
+    deduped_economic_raw = [econ_dedup_map[k] for k in econ_order]
+    # 직전 1~4일 내 동일 이벤트명 + 동일 previous 값으로 이미 actual 발표 완료된 항목의
+    # actual: None 유령 중복 일정(예: 금요일 CFTC가 월요일에 중복 생성) 자동 제거
+    released_ev_prev = {}
+    for row in deduped_economic_raw:
+        if row.get("actual") is not None and row.get("previous") is not None:
+            dt_s = str(row.get("t") or "")[:10]
+            ev_l = str(row.get("event") or "").strip().lower()
+            if len(dt_s) == 10 and ev_l:
+                try:
+                    d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+                    released_ev_prev.setdefault((ev_l, str(row.get("previous"))), []).append(d_ord)
+                except Exception:
+                    pass
+    deduped_economic = []
+    for row in deduped_economic_raw:
+        if row.get("actual") is None and row.get("previous") is not None:
+            dt_s = str(row.get("t") or "")[:10]
+            ev_l = str(row.get("event") or "").strip().lower()
+            prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
+            if len(dt_s) == 10 and prev_ords:
+                try:
+                    d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+                    if any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
+                        continue
+                except Exception:
+                    pass
+        deduped_economic.append(row)
 
     return {
         "ym": f"{year:04d}-{month:02d}",
