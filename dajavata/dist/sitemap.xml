@@ -1,67 +1,67 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://www.dajavata.com/</loc>
+    <loc>https://dajavata.com/</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=insights</loc>
+    <loc>https://dajavata.com/?view=insights</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=scanner</loc>
+    <loc>https://dajavata.com/?view=scanner</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=screener</loc>
+    <loc>https://dajavata.com/?view=screener</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=watchlist</loc>
+    <loc>https://dajavata.com/?view=watchlist</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=trader</loc>
+    <loc>https://dajavata.com/?view=trader</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=community</loc>
+    <loc>https://dajavata.com/?view=community</loc>
     <lastmod>2026-12-02</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=company</loc>
+    <loc>https://dajavata.com/?view=company</loc>
     <lastmod>2026-12-09</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=company-detail&amp;id=comp_20261208_005930</loc>
+    <loc>https://dajavata.com/?view=company-detail&amp;id=comp_20261208_005930</loc>
     <lastmod>2026-12-08</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=company-detail&amp;id=post-mvx3l4ov-hh7k13</loc>
+    <loc>https://dajavata.com/?view=company-detail&amp;id=post-mvx3l4ov-hh7k13</loc>
     <lastmod>2026-11-01</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://www.dajavata.com/?view=company-detail&amp;id=comp_20261209_281740</loc>
+    <loc>https://dajavata.com/?view=company-detail&amp;id=comp_20261209_281740</loc>
     <lastmod>2026-12-09</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>

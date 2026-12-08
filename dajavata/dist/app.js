@@ -56,7 +56,55 @@ document.addEventListener('DOMContentLoaded', () => {
     const DEFAULT_SITE_TITLE = "DAJAVATA(다자바타) - 주식 테마 수급 분석 & AI 차트 스캐너";
     const DEFAULT_SITE_DESC = "실시간 국내외 주식 테마 수급 분석, AI 차트 스캐너, ICT 스마트 머니 시그널 및 심층 기업 분석 칼럼 제공";
 
-    function setPageSeo(title, desc, canonicalUrl) {
+    function buildCanonicalUrl(explicitUrl) {
+        if (explicitUrl) return String(explicitUrl).replace(/^https?:\/\/www\.dajavata\.com/i, 'https://dajavata.com');
+        try {
+            const cur = new URL(window.location.href);
+            const keep = ['view', 'id', 'tab', 'action', 'name', 'code', 'market'];
+            const clean = new URLSearchParams();
+            keep.forEach(k => {
+                const v = cur.searchParams.get(k);
+                if (v) clean.set(k, v);
+            });
+            const q = clean.toString();
+            return `https://dajavata.com/${q ? ('?' + q) : ''}`;
+        } catch (e) {
+            return 'https://dajavata.com/';
+        }
+    }
+
+    function setArticleJsonLd(post, urlStr, descStr) {
+        try {
+            const old = document.getElementById('dajavata-article-jsonld');
+            if (!post) {
+                if (old) old.remove();
+                return;
+            }
+            const firstImg = (post.blocks || []).find(b => b && b.type === 'image' && b.url);
+            const imgUrl = firstImg
+                ? (String(firstImg.url).startsWith('http') ? firstImg.url : `https://dajavata.com/${String(firstImg.url).replace(/^\/+/, '')}`)
+                : 'https://dajavata.com/og-image.svg';
+            const schema = {
+                '@context': 'https://schema.org',
+                '@type': 'Article',
+                headline: post.title || DEFAULT_SITE_TITLE,
+                description: descStr || DEFAULT_SITE_DESC,
+                datePublished: post.date || new Date().toISOString().slice(0, 10),
+                dateModified: post.date || new Date().toISOString().slice(0, 10),
+                mainEntityOfPage: { '@type': 'WebPage', '@id': urlStr },
+                image: [imgUrl],
+                author: { '@type': 'Organization', name: 'DAJAVATA' },
+                publisher: { '@type': 'Organization', name: 'DAJAVATA', url: 'https://dajavata.com/' }
+            };
+            const el = old || document.createElement('script');
+            el.type = 'application/ld+json';
+            el.id = 'dajavata-article-jsonld';
+            el.textContent = JSON.stringify(schema);
+            if (!old) document.head.appendChild(el);
+        } catch (e) {}
+    }
+
+    function setPageSeo(title, desc, canonicalUrl, articlePost = null) {
         try {
             document.title = title ? `${title} | DAJAVATA(다자바타)` : DEFAULT_SITE_TITLE;
             
@@ -68,6 +116,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             metaDesc.content = desc || DEFAULT_SITE_DESC;
 
+            const finalCanon = buildCanonicalUrl(canonicalUrl);
+
             let ogTitle = document.querySelector('meta[property="og:title"]');
             if (ogTitle) ogTitle.content = document.title;
             
@@ -75,10 +125,12 @@ document.addEventListener('DOMContentLoaded', () => {
             if (ogDesc) ogDesc.content = desc || DEFAULT_SITE_DESC;
 
             let ogUrl = document.querySelector('meta[property="og:url"]');
-            if (ogUrl) ogUrl.content = canonicalUrl || window.location.href;
+            if (ogUrl) ogUrl.content = finalCanon;
 
             let linkCanon = document.querySelector('link[rel="canonical"]');
-            if (linkCanon) linkCanon.href = canonicalUrl || window.location.href;
+            if (linkCanon) linkCanon.href = finalCanon;
+
+            setArticleJsonLd(articlePost, finalCanon, desc || DEFAULT_SITE_DESC);
         } catch (e) {
             console.warn('setPageSeo failed:', e);
         }
@@ -1867,10 +1919,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const formattedContent = blocksToHtml(post.blocks);
         
         const summaryText = getBlocksText(post.blocks).substring(0, 140).replace(/\s+/g, ' ');
-        setPageSeo(post.title, summaryText || `${post.title} - 다자바타 기업 개요 및 차트 분석`);
         if (updateHistory) {
             updateUrlState({ view: 'company-detail', id: post.id });
         }
+        const postCanon = `https://dajavata.com/?view=company-detail&id=${encodeURIComponent(post.id)}`;
+        setPageSeo(post.title, summaryText || `${post.title} - 다자바타 기업 개요 및 차트 분석`, postCanon, post);
 
         tr.innerHTML = `
             <td colspan="10" style="padding: 24px 20px;">
