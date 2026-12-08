@@ -804,24 +804,26 @@ def main():
         yf_sym = str(sym).strip().upper().replace(".", "-")
         if not yf_sym:
             return sym, None
-        try:
-            r = requests.get(
-                f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?interval=1d&range=5d",
-                headers=HEADERS,
-                timeout=4,
-            )
-            if r.status_code == 200:
-                res_arr = (r.json().get("chart") or {}).get("result") or []
-                if res_arr:
-                    m = res_arr[0].get("meta") or {}
-                    px = m.get("regularMarketPrice")
-                    prev = m.get("chartPreviousClose") or m.get("previousClose") or px
-                    if px and float(px) > 0:
-                        px_f = round(float(px), 2)
-                        chg_f = round(((float(px) - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else None
-                        return sym, (px_f, chg_f)
-        except Exception:
-            pass
+        enc_sym = urllib.parse.quote(yf_sym)
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            try:
+                r = requests.get(
+                    f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d",
+                    headers=HEADERS,
+                    timeout=4,
+                )
+                if r.status_code == 200:
+                    res_arr = (r.json().get("chart") or {}).get("result") or []
+                    if res_arr:
+                        m = res_arr[0].get("meta") or {}
+                        px = m.get("regularMarketPrice")
+                        prev = m.get("previousClose") or m.get("chartPreviousClose") or px
+                        if px and float(px) > 0:
+                            px_f = round(float(px), 2)
+                            chg_f = round(((float(px) - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else None
+                            return sym, (px_f, chg_f)
+            except Exception:
+                continue
         return sym, None
 
     try:

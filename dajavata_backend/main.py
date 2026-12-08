@@ -1664,29 +1664,31 @@ def get_us_stocks_realtime(codes: str):
 
     def _fetch_one_us(sym):
         yf_sym = sym.replace(".", "-")
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?interval=1d&range=5d"
-        try:
-            r = requests.get(url, headers=headers, timeout=4)
-            if r.status_code == 200:
-                res_arr = (r.json().get("chart") or {}).get("result") or []
-                if res_arr:
-                    m = res_arr[0].get("meta") or {}
-                    px = m.get("regularMarketPrice")
-                    prev = m.get("chartPreviousClose") or m.get("previousClose") or px
-                    if px and float(px) > 0:
-                        px_f = round(float(px), 2)
-                        chg_f = round(((float(px) - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
-                        return sym, {
-                            "code": sym,
-                            "name": m.get("shortName") or m.get("longName") or sym,
-                            "current_price": px_f,
-                            "price": px_f,
-                            "day1": chg_f,
-                            "chg": chg_f,
-                            "market": m.get("exchangeName") or "US"
-                        }
-        except Exception:
-            pass
+        enc_sym = urllib.parse.quote(yf_sym)
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d"
+            try:
+                r = requests.get(url, headers=headers, timeout=4)
+                if r.status_code == 200:
+                    res_arr = (r.json().get("chart") or {}).get("result") or []
+                    if res_arr:
+                        m = res_arr[0].get("meta") or {}
+                        px = m.get("regularMarketPrice")
+                        prev = m.get("previousClose") or m.get("chartPreviousClose") or px
+                        if px and float(px) > 0:
+                            px_f = round(float(px), 2)
+                            chg_f = round(((float(px) - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
+                            return sym, {
+                                "code": sym,
+                                "name": m.get("shortName") or m.get("longName") or sym,
+                                "current_price": px_f,
+                                "price": px_f,
+                                "day1": chg_f,
+                                "chg": chg_f,
+                                "market": m.get("exchangeName") or "US"
+                            }
+            except Exception:
+                continue
         return sym, None
 
     if to_fetch:
@@ -1980,13 +1982,16 @@ def get_stock_briefing(code: str):
         us_headers = {'User-Agent': headers['User-Agent']}
 
         def _us_chart_meta():
-            try:
-                r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(yf_sym)}?interval=1d&range=5d", headers=us_headers, timeout=4)
-                if r.status_code == 200:
-                    res0 = ((r.json().get("chart") or {}).get("result") or [None])[0]
-                    return (res0 or {}).get("meta") or {}
-            except Exception:
-                pass
+            enc_sym = urllib.parse.quote(yf_sym)
+            for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+                try:
+                    r = requests.get(f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d", headers=us_headers, timeout=4)
+                    if r.status_code == 200:
+                        res0 = ((r.json().get("chart") or {}).get("result") or [None])[0]
+                        if res0 and res0.get("meta"):
+                            return res0.get("meta") or {}
+                except Exception:
+                    continue
             return {}
 
         def _us_stats():
@@ -2027,7 +2032,7 @@ def get_stock_briefing(code: str):
 
         if meta:
             px = meta.get("regularMarketPrice")
-            prev = meta.get("chartPreviousClose") or meta.get("previousClose") or px
+            prev = meta.get("previousClose") or meta.get("chartPreviousClose") or px
             pct = round(((px - prev) / prev) * 100, 2) if (px and prev) else None
             result["name"] = meta.get("shortName") or meta.get("longName") or base_sym
             result["market"] = meta.get("exchangeName") or "NASDAQ/NYSE"

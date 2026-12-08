@@ -2813,21 +2813,33 @@
     }
 
     async function syncUsHeatmapLivePrices(forceFetch = false) {
+        if (homeState.usLiveSyncInFlight) return;
         if (homeState.usLiveSyncStarted && !forceFetch) return;
-        homeState.usLiveSyncStarted = true;
+        homeState.usLiveSyncInFlight = true;
+        let fetchedCount = 0;
+        let abortedByTab = false;
         try {
             const allUsCodes = [];
             US_SECTOR_TREE.forEach(sec => sec.stocks.forEach(s => {
                 if (s && s.code) allUsCodes.push(s.code);
             }));
-            // 서버 과부하 방지를 위해 60종목씩 순차 호출 (한 번에 4개 병렬 폭격 금지)
+            // 서버 과부하 방지를 위해 60종목씩 순차 호출 (청크별 12초 타임아웃 + 실패 시 자동 재시도)
             for (let i = 0; i < allUsCodes.length; i += 60) {
                 const boxCheck = document.getElementById('main-home-dashboard');
-                if (!boxCheck || boxCheck.style.display === 'none' || homeState.heatmapTab !== 'US') break;
+                if (!boxCheck || boxCheck.style.display === 'none' || homeState.heatmapTab !== 'US') {
+                    abortedByTab = true;
+                    break;
+                }
                 const ch = allUsCodes.slice(i, i + 60);
-                const res = await fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`)
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), 12000);
+                const res = await fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`, {
+                    cache: 'no-cache',
+                    signal: ctrl.signal
+                })
                     .then(r => r.ok ? r.json() : null)
-                    .catch(() => null);
+                    .catch(() => null)
+                    .finally(() => clearTimeout(tid));
                 const rt = res && res.realtime;
                 if (rt && Object.keys(rt).length > 0) {
                     let usUpdated = false;
@@ -2839,6 +2851,7 @@
                                 if (info.day1 !== null && info.day1 !== undefined) st.chg = Number(info.day1);
                                 st._liveLocked = true;
                                 usUpdated = true;
+                                fetchedCount += 1;
                             }
                         });
                     });
@@ -2848,7 +2861,23 @@
                     }
                 }
             }
-        } catch (e) {}
+            if (!abortedByTab && fetchedCount >= 80) {
+                homeState.usLiveSyncStarted = true;
+                homeState.usLiveRetryCount = 0;
+            } else if (!abortedByTab && (homeState.usLiveRetryCount || 0) < 2) {
+                homeState.usLiveRetryCount = (homeState.usLiveRetryCount || 0) + 1;
+                const delayMs = homeState.usLiveRetryCount === 1 ? 10000 : 20000;
+                setTimeout(() => {
+                    const bRetry = document.getElementById('main-home-dashboard');
+                    if (bRetry && bRetry.style.display !== 'none' && homeState.heatmapTab === 'US' && !homeState.usLiveSyncStarted) {
+                        syncUsHeatmapLivePrices(true);
+                    }
+                }, delayMs);
+            }
+        } catch (e) {
+        } finally {
+            homeState.usLiveSyncInFlight = false;
+        }
     }
 
     function sortSectorTreeByMarketCap(tree, isUs) {
@@ -3197,16 +3226,22 @@
                 else if (st.wPx >= 32 && st.hPx >= 15) { nameSize = 9; showChg = false; }
                 else { showName = false; showChg = false; }
 
+                const priceLabel = st.isTheme
+                    ? ''
+                    : (homeState.heatmapTab === 'US'
+                        ? (Number(st.price) > 0 ? `$${Number(st.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '')
+                        : (Number(st.price) > 0 ? `${Math.round(Number(st.price)).toLocaleString()}원` : ''));
                 const capLabel = st.isTheme
                     ? ''
                     : (homeState.heatmapTab === 'US'
                         ? (st.marcapB >= 1000 ? `$${(st.marcapB / 1000).toFixed(2)}T` : (st.marcapB > 0 ? `$${Math.round(st.marcapB)}B` : ''))
                         : (st.marcapEok >= 10000 ? `${(st.marcapEok / 10000).toFixed(1)}조` : (st.marcapEok > 0 ? `${Math.round(st.marcapEok).toLocaleString()}억` : '')));
-                const pxInfo = st.isTheme ? '' : (homeState.heatmapTab === 'US' ? ` · $${st.price}` : ` · ${Number(st.price || 0).toLocaleString()}원`);
+                const pxInfo = priceLabel ? ` · 주가 ${priceLabel}` : '';
                 const capInfo = capLabel ? ` · 시총 ${capLabel}` : '';
                 const fullLabel = st.fullName ? `${st.fullName} (${st.name})` : st.name;
                 const tip = `[${sec.sector}] ${fullLabel} · ${chgStr}${pxInfo}${capInfo}`;
-                const showCapInside = !st.isTheme && capLabel && minDim >= 84 && tileArea >= 10500;
+                const showPriceInside = !st.isTheme && priceLabel && minDim >= 76 && tileArea >= 8500;
+                const showCapInside = !st.isTheme && capLabel && minDim >= 104 && tileArea >= 14500;
 
                 return `
                     <div class="mh-tm-tile"
@@ -3217,7 +3252,8 @@
                          style="left:${stLeftPct.toFixed(2)}%; top:${stTopPct.toFixed(2)}%; width:${stWidthPct.toFixed(2)}%; height:${stHeightPct.toFixed(2)}%; background:${bg};">
                         ${showName ? `<span class="tm-name" style="font-size:${nameSize}px;">${esc(st.name)}</span>` : ''}
                         ${showChg ? `<span class="tm-chg" style="font-size:${chgSize}px;">${chgStr}</span>` : ''}
-                        ${showCapInside ? `<span style="font-size:10px; opacity:0.82; font-family:monospace; margin-top:2px;">${esc(capLabel)}</span>` : ''}
+                        ${showPriceInside ? `<span style="font-size:10.5px; font-weight:700; opacity:0.92; font-family:monospace; margin-top:2px;">${esc(priceLabel)}</span>` : ''}
+                        ${showCapInside ? `<span style="font-size:9.5px; opacity:0.74; font-family:monospace; margin-top:1px;">시총 ${esc(capLabel)}</span>` : ''}
                     </div>
                 `;
             }).join('');
