@@ -826,6 +826,53 @@ def main():
                 continue
         return sym, None
 
+    def _fetch_yf_spark_batch(sym_batch):
+        import urllib.parse
+        yf_to_orig = {}
+        yf_syms = []
+        for orig in sym_batch:
+            s = str(orig).strip().upper()
+            if not s:
+                continue
+            yfs = s.replace(".", "-")
+            yf_to_orig[yfs] = s
+            yf_syms.append(yfs)
+        if not yf_syms:
+            return {}
+        q_syms = urllib.parse.quote(",".join(yf_syms), safe=",")
+        out = {}
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            try:
+                r = requests.get(
+                    f"https://{host}/v8/finance/spark?symbols={q_syms}&range=1d&interval=1d",
+                    headers=HEADERS,
+                    timeout=6,
+                )
+                if r.status_code == 200:
+                    payload = r.json() or {}
+                    if isinstance(payload, dict) and payload:
+                        for yfs, orig in yf_to_orig.items():
+                            item = payload.get(yfs)
+                            if not isinstance(item, dict):
+                                continue
+                            closes = [float(x) for x in (item.get("close") or []) if x is not None]
+                            px = item.get("fulldayPrice") or (closes[-1] if closes else None)
+                            if not px or float(px) <= 0:
+                                continue
+                            px_f = round(float(px), 2)
+                            pct_raw = item.get("fulldayChangePercent")
+                            if pct_raw is not None:
+                                chg_f = round(float(pct_raw), 2)
+                            else:
+                                prev = item.get("previousClose") or item.get("chartPreviousClose") or px_f
+                                chg_f = round(((px_f - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else None
+                            out[orig] = (px_f, chg_f)
+                        if out:
+                            return out
+            except Exception:
+                continue
+        return out
+
     try:
         from concurrent.futures import ThreadPoolExecutor
         top_us_syms = []
@@ -835,17 +882,24 @@ def main():
             if tk and tk not in seen_us:
                 seen_us.add(tk)
                 top_us_syms.append(tk)
-        for it in us_mv_rows[:60]:
+        for it in us_mv_rows[:220]:
             tk = str(it.get("ticker") or "").strip().upper()
             if tk and tk not in seen_us:
                 seen_us.add(tk)
                 top_us_syms.append(tk)
 
         yf_price_map = {}
-        with ThreadPoolExecutor(max_workers=12) as ex_yf:
-            for sym, val in ex_yf.map(_fetch_yf_quote, top_us_syms):
-                if val:
-                    yf_price_map[sym] = val
+        spark_chunks = [top_us_syms[i:i + 20] for i in range(0, len(top_us_syms), 20)]
+        with ThreadPoolExecutor(max_workers=6) as ex_sp:
+            for batch_map in ex_sp.map(_fetch_yf_spark_batch, spark_chunks):
+                yf_price_map.update(batch_map)
+
+        missing_us = [s for s in top_us_syms if s not in yf_price_map][:30]
+        if missing_us:
+            with ThreadPoolExecutor(max_workers=8) as ex_yf:
+                for sym, val in ex_yf.map(_fetch_yf_quote, missing_us):
+                    if val:
+                        yf_price_map[sym] = val
 
         etf_filled = 0
         for it in us_etfs_top:

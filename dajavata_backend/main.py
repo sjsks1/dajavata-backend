@@ -1662,6 +1662,55 @@ def get_us_stocks_realtime(codes: str):
 
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
+    def _fetch_spark_batch(sym_batch):
+        """Yahoo Finance v8 Spark 배치 조회 (20종목을 HTTP 1회·약 1초 만에 일괄 조회)"""
+        yf_to_orig = {}
+        yf_syms = []
+        for orig in sym_batch:
+            yfs = orig.replace(".", "-")
+            yf_to_orig[yfs] = orig
+            yf_syms.append(yfs)
+        q_syms = urllib.parse.quote(",".join(yf_syms), safe=",")
+        batch_out = {}
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/spark?symbols={q_syms}&range=1d&interval=1d"
+            try:
+                r = requests.get(url, headers=headers, timeout=5)
+                if r.status_code == 200:
+                    payload = r.json() or {}
+                    if isinstance(payload, dict) and payload:
+                        for yfs, orig in yf_to_orig.items():
+                            item = payload.get(yfs)
+                            if not isinstance(item, dict):
+                                continue
+                            closes = [float(x) for x in (item.get("close") or []) if x is not None]
+                            px = item.get("fulldayPrice")
+                            if not px or float(px) <= 0:
+                                px = closes[-1] if closes else None
+                            if not px or float(px) <= 0:
+                                continue
+                            px_f = round(float(px), 2)
+                            pct_raw = item.get("fulldayChangePercent")
+                            if pct_raw is not None:
+                                chg_f = round(float(pct_raw), 2)
+                            else:
+                                prev = item.get("previousClose") or item.get("chartPreviousClose") or px_f
+                                chg_f = round(((px_f - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
+                            batch_out[orig] = {
+                                "code": orig,
+                                "name": orig,
+                                "current_price": px_f,
+                                "price": px_f,
+                                "day1": chg_f,
+                                "chg": chg_f,
+                                "market": "US"
+                            }
+                        if batch_out:
+                            return batch_out
+            except Exception:
+                continue
+        return batch_out
+
     def _fetch_one_us(sym):
         yf_sym = sym.replace(".", "-")
         enc_sym = urllib.parse.quote(yf_sym)
@@ -1693,11 +1742,22 @@ def get_us_stocks_realtime(codes: str):
 
     if to_fetch:
         try:
-            with ThreadPoolExecutor(max_workers=10) as ex_us:
-                for sym, info in ex_us.map(_fetch_one_us, to_fetch):
-                    if info:
+            # 1차: 20종목씩 묶어 Spark 배치 병렬 조회 (60종목 = 단 3회 HTTP 호출, ~1초 완료)
+            spark_chunks = [to_fetch[i:i + 20] for i in range(0, len(to_fetch), 20)]
+            with ThreadPoolExecutor(max_workers=min(4, len(spark_chunks))) as ex_spark:
+                for batch_res in ex_spark.map(_fetch_spark_batch, spark_chunks):
+                    for sym, info in batch_res.items():
                         _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
                         out_map[sym] = info
+
+            # 2차: Spark에서 누락된 소수 종목(최대 12개)만 개별 chart API로 보강
+            missing = [c for c in to_fetch if c not in out_map][:12]
+            if missing:
+                with ThreadPoolExecutor(max_workers=min(6, len(missing))) as ex_us:
+                    for sym, info in ex_us.map(_fetch_one_us, missing):
+                        if info:
+                            _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
+                            out_map[sym] = info
             _prune_ttl_cache(_us_realtime_cache, max_size=1500, ttl_sec=300)
         except Exception as e:
             print(f"[US Realtime API Error]: {e}")

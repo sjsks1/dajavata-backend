@@ -2832,7 +2832,7 @@
                 }
                 const ch = allUsCodes.slice(i, i + 60);
                 const ctrl = new AbortController();
-                const tid = setTimeout(() => ctrl.abort(), 12000);
+                const tid = setTimeout(() => ctrl.abort(), 18000);
                 const res = await fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`, {
                     cache: 'no-cache',
                     signal: ctrl.signal
