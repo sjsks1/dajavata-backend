@@ -1605,7 +1605,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button class="admin-delete-company-btn" data-id="${post.id}" style="margin-left: 6px; background: rgba(239,68,68,0.15); border: 1px solid #ef4444; color: #f87171; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><i class="ph ph-trash"></i> 삭제</button>
                 ` : '';
 
-                const postHref = `/company/${encodeURIComponent(post.id)}.html`;
+                const postHref = `/company/${encodeURIComponent(post.id)}`;
                 tr.innerHTML = `
                     <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${post.date}</td>
                     <td style="padding: 20px 10px;">
@@ -2007,7 +2007,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (updateHistory) {
             updateUrlState({ view: 'company-detail', id: post.id });
         }
-        const postCanon = `https://dajavata.com/company/${encodeURIComponent(post.id)}.html`;
+        const postCanon = `https://dajavata.com/company/${encodeURIComponent(post.id)}`;
         setPageSeo(post.title, summaryText || `${post.title} - 다자바타 기업 개요 및 차트 분석`, postCanon, post);
 
         tr.innerHTML = `
@@ -2140,7 +2140,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (updateHistory) {
             updateUrlState({ view: 'learning-detail', id: post.id });
         }
-        const learnCanon = `https://dajavata.com/learning/${encodeURIComponent(post.id)}.html`;
+        const learnCanon = `https://dajavata.com/learning/${encodeURIComponent(post.id)}`;
         setPageSeo(post.title, summaryText || `${post.title} - 다자바타 학습 자료`, learnCanon, post);
 
         tr.innerHTML = `

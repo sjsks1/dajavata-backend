@@ -28,7 +28,7 @@
                     canon = 'https://dajavata.com/company/';
                 } else if (viewParam === 'company-detail' && idParam) {
                     if (/^[A-Za-z0-9._-]+$/.test(idParam)) {
-                        canon = 'https://dajavata.com/company/' + encodeURIComponent(idParam) + '.html';
+                        canon = 'https://dajavata.com/company/' + encodeURIComponent(idParam);
                     } else {
                         canon = 'https://dajavata.com/company/';
                         if (isRoot) {
@@ -41,7 +41,7 @@
                 } else if (viewParam === 'learning') {
                     canon = 'https://dajavata.com/learning/';
                 } else if (viewParam === 'learning-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
-                    canon = 'https://dajavata.com/learning/' + encodeURIComponent(idParam) + '.html';
+                    canon = 'https://dajavata.com/learning/' + encodeURIComponent(idParam);
                 } else {
                     var keep = ['view', 'id', 'tab', 'action', 'name', 'code', 'market'];
                     var clean = new URLSearchParams();
@@ -408,17 +408,17 @@
                     <span class="footer-copy">© 2026 DAJAVATA · 자동 수집·재배포 금지</span>
                 </div>
                 <div class="footer-right">
-                    <a href="/about.html" class="footer-static-link" style="color:inherit; text-decoration:none; font-size:11.5px;">사이트 소개</a>
+                    <a href="/about" class="footer-static-link" style="color:inherit; text-decoration:none; font-size:11.5px;">사이트 소개</a>
                     <span class="footer-dot">·</span>
-                    <a href="/terms.html" class="footer-link-btn" data-legal="terms" style="text-decoration:none;">이용약관</a>
+                    <a href="/terms" class="footer-link-btn" data-legal="terms" style="text-decoration:none;">이용약관</a>
                     <span class="footer-dot">·</span>
-                    <a href="/privacy.html" class="footer-link-btn" data-legal="privacy" style="text-decoration:none;">개인정보처리방침</a>
+                    <a href="/privacy" class="footer-link-btn" data-legal="privacy" style="text-decoration:none;">개인정보처리방침</a>
                     <span class="footer-dot">·</span>
-                    <a href="/terms.html" class="footer-link-btn" data-legal="disclaimer" style="text-decoration:none;">면책</a>
+                    <a href="/terms" class="footer-link-btn" data-legal="disclaimer" style="text-decoration:none;">면책</a>
                     <span class="footer-dot">·</span>
-                    <a href="/contact.html" class="footer-link-btn" data-legal="support" style="text-decoration:none;">고객 지원</a>
+                    <a href="/contact" class="footer-link-btn" data-legal="support" style="text-decoration:none;">고객 지원</a>
                     <span class="footer-dot">·</span>
-                    <a href="/about.html" class="footer-link-btn" data-legal="sources" style="text-decoration:none;">데이터 출처</a>
+                    <a href="/about" class="footer-link-btn" data-legal="sources" style="text-decoration:none;">데이터 출처</a>
                     <span class="footer-dot" id="footer-admin-dot" style="display: none;">·</span>
                     <button type="button" class="footer-admin-logout-btn" id="footer-admin-btn"
                         style="display: none; background: transparent; border: none; color: #f87171; font-size: 11px; cursor: pointer; align-items: center; gap: 4px;"
@@ -550,7 +550,7 @@
 
                     <h3 class="legal-section-title"><i class="ph-bold ph-megaphone"></i> 제4조 (Google AdSense 제3자 광고 쿠키 고지)
                     </h3>
-                    <p>본 서비스는 무료 운영을 위해 Google 등 제3자 광고 공급업체의 광고를 게재할 수 있으며, 이 과정에서 이전 방문 기록에 기반한 맞춤형 광고 제공을 위해 광고 쿠키가 사용될 수 있습니다. 이용자는 언제든지 <a href="https://adssettings.google.com/" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:underline;">Google 광고 설정</a>에서 맞춤형 광고를 해제할 수 있습니다. 자세한 내용은 <a href="/privacy.html" style="color:#38bdf8; text-decoration:underline;">개인정보처리방침 전문</a>을 확인해 주세요.</p>
+                    <p>본 서비스는 무료 운영을 위해 Google 등 제3자 광고 공급업체의 광고를 게재할 수 있으며, 이 과정에서 이전 방문 기록에 기반한 맞춤형 광고 제공을 위해 광고 쿠키가 사용될 수 있습니다. 이용자는 언제든지 <a href="https://adssettings.google.com/" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:underline;">Google 광고 설정</a>에서 맞춤형 광고를 해제할 수 있습니다. 자세한 내용은 <a href="/privacy" style="color:#38bdf8; text-decoration:underline;">개인정보처리방침 전문</a>을 확인해 주세요.</p>
                 </div>
 
                 <!-- 탭 3: 면책 고지 -->
@@ -849,8 +849,8 @@
     <script src="chart_scanner.js?v=36"></script>
     <script src="trader_room.js?v=11"></script>
     <script src="quant_hub.js?v=17"></script>
-    <script src="community_hub.js?v=24"></script>
-    <script src="app.js?v=49"></script>
+    <script src="community_hub.js?v=25"></script>
+    <script src="app.js?v=50"></script>
     <script src="dajavata_pro.js?v=8"></script>
     <script src="mobile_ux.js?v=1"></script>
 

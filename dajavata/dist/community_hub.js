@@ -3306,7 +3306,7 @@
             <div class="mh-company-grid">
                 ${topPosts.map(p => {
                     const pid = String(p.id || '');
-                    const href = `/company/${encodeURIComponent(pid)}.html`;
+                    const href = `/company/${encodeURIComponent(pid)}`;
                     const excerpt = extractCompanySummary(p.blocks);
                     return `
                         <a href="${href}" class="mh-company-card" data-comp-id="${esc(pid)}">
