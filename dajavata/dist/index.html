@@ -21,14 +21,33 @@
                     document.head.appendChild(nm);
                 }
                 var sp = new URLSearchParams(window.location.search || '');
-                var keep = ['view', 'id', 'tab', 'action', 'name', 'code', 'market'];
-                var clean = new URLSearchParams();
-                for (var i = 0; i < keep.length; i++) {
-                    var v = sp.get(keep[i]);
-                    if (v) clean.set(keep[i], v);
+                var viewParam = sp.get('view');
+                var idParam = sp.get('id');
+                var canon = 'https://dajavata.com/';
+                if (viewParam === 'company') {
+                    canon = 'https://dajavata.com/company/';
+                } else if (viewParam === 'company-detail' && idParam) {
+                    if (/^[A-Za-z0-9._-]+$/.test(idParam)) {
+                        canon = 'https://dajavata.com/company/' + encodeURIComponent(idParam) + '.html';
+                    } else {
+                        canon = 'https://dajavata.com/company/';
+                        if (isRoot) {
+                            var badNm = document.createElement('meta');
+                            badNm.name = 'robots';
+                            badNm.content = 'noindex, follow';
+                            document.head.appendChild(badNm);
+                        }
+                    }
+                } else {
+                    var keep = ['view', 'id', 'tab', 'action', 'name', 'code', 'market'];
+                    var clean = new URLSearchParams();
+                    for (var i = 0; i < keep.length; i++) {
+                        var v = sp.get(keep[i]);
+                        if (v) clean.set(keep[i], v);
+                    }
+                    var q = clean.toString();
+                    canon = 'https://dajavata.com/' + (q ? ('?' + q) : '');
                 }
-                var q = clean.toString();
-                var canon = 'https://dajavata.com/' + (q ? ('?' + q) : '');
                 var el = document.getElementById('dajavata-canonical');
                 if (el) el.href = canon;
             } catch (e) {}
@@ -148,7 +167,7 @@
                     <h3>메인 대시보드</h3>
                     <ul id="home-menu-list">
                         <li class="active" data-action="main-home">
-                            <a href="#"><i class="ph-fill ph-house-line" style="color: #38bdf8;"></i> 메인 홈 · 마켓 브리핑
+                            <a href="/"><i class="ph-fill ph-house-line" style="color: #38bdf8;"></i> 메인 홈 · 마켓 브리핑
                                 <span
                                     style="background: linear-gradient(135deg, #10b981, #059669); color: white; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-left: 4px;">HOME</span>
                             </a>
@@ -158,20 +177,20 @@
                 <div class="menu-section">
                     <h3>테마 보기</h3>
                     <ul id="theme-menu-list">
-                        <li data-action="all"><a href="#"><i class="ph ph-squares-four"></i> 전체 테마</a>
+                        <li data-action="all"><a href="/?view=themes&amp;action=all"><i class="ph ph-squares-four"></i> 전체 테마</a>
                         </li>
-                        <li data-action="rising"><a href="#"><i class="ph ph-trend-up"></i> 상승중인 테마</a></li>
-                        <li data-action="falling"><a href="#"><i class="ph ph-trend-down"></i> 하락중인 테마</a></li>
-                        <li data-action="high-return"><a href="#"><i class="ph ph-rocket"></i> 기대수익률 높은 테마</a></li>
-                        <li data-action="neglected"><a href="#"><i class="ph ph-ghost"></i> 많이 소외된 테마</a></li>
+                        <li data-action="rising"><a href="/?view=themes&amp;action=rising"><i class="ph ph-trend-up"></i> 상승중인 테마</a></li>
+                        <li data-action="falling"><a href="/?view=themes&amp;action=falling"><i class="ph ph-trend-down"></i> 하락중인 테마</a></li>
+                        <li data-action="high-return"><a href="/?view=themes&amp;action=high-return"><i class="ph ph-rocket"></i> 기대수익률 높은 테마</a></li>
+                        <li data-action="neglected"><a href="/?view=themes&amp;action=neglected"><i class="ph ph-ghost"></i> 많이 소외된 테마</a></li>
                     </ul>
                 </div>
                 <div class="menu-section">
                     <h3>종목 소개</h3>
                     <ul id="insight-menu-list">
-                        <li data-action="insights"><a href="#"><i class="ph ph-folder-simple-star"></i> 이것저것</a></li>
-                        <li data-action="company"><a href="#"><i class="ph ph-chart-line-up"></i> 기업개요 및 차트분석</a></li>
-                        <li data-action="learning"><a href="#"><i class="ph ph-book-open"></i> 학습 자료</a></li>
+                        <li data-action="insights"><a href="/?view=insights"><i class="ph ph-folder-simple-star"></i> 이것저것</a></li>
+                        <li data-action="company"><a href="/company/"><i class="ph ph-chart-line-up"></i> 기업개요 및 차트분석</a></li>
+                        <li data-action="learning"><a href="/?view=learning"><i class="ph ph-book-open"></i> 학습 자료</a></li>
                     </ul>
                 </div>
 
@@ -199,7 +218,7 @@
                     <h3>차트 분석 & 스캐너</h3>
                     <ul id="scanner-menu-list">
                         <li data-action="chart-scanner">
-                            <a href="#">
+                            <a href="/?view=scanner">
                                 <i class="ph-fill ph-trend-up" style="color: #3b82f6;"></i> AI 차트 스캐너
                                 <span
                                     style="background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: white; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; margin-left: 6px;">NEW</span>
@@ -793,7 +812,7 @@
     <script src="trader_room.js?v=11"></script>
     <script src="quant_hub.js?v=17"></script>
     <script src="community_hub.js?v=22"></script>
-    <script src="app.js?v=46"></script>
+    <script src="app.js?v=47"></script>
     <script src="dajavata_pro.js?v=8"></script>
     <script src="mobile_ux.js?v=1"></script>
 

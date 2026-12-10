@@ -104,8 +104,27 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (e) {}
     }
 
+    function setRobotsMeta(content) {
+        try {
+            const p = window.location.pathname || '/';
+            const isRoot = (p === '/' || p === '/index.html');
+            let el = document.querySelector('meta[name="robots"]');
+            if (content) {
+                if (!el) {
+                    el = document.createElement('meta');
+                    el.name = 'robots';
+                    document.head.appendChild(el);
+                }
+                el.content = content;
+            } else if (el && isRoot) {
+                el.remove();
+            }
+        } catch (e) {}
+    }
+
     function setPageSeo(title, desc, canonicalUrl, articlePost = null) {
         try {
+            setRobotsMeta(null);
             document.title = title ? `${title} | DAJAVATA(다자바타)` : DEFAULT_SITE_TITLE;
             
             let metaDesc = document.querySelector('meta[name="description"]');
@@ -433,20 +452,62 @@ document.addEventListener('DOMContentLoaded', () => {
             return window.allCompanyPosts;
         }
 
-        // 1. 백엔드 실시간 API 최우선 호출 (새로고침 시 최신 작성글 100% 영구 보존)
+        // 백그라운드에서 최신 Render API와 조용히 동기화 (관리자 방금 작성 글 반영, 초기 렌더 블로킹 0ms)
+        const syncApiInBackground = () => {
+            if (window._companyApiSyncStarted) return;
+            window._companyApiSyncStarted = true;
+            fetchWithTimeout(`${API_BASE}/api/company`, { cache: 'no-cache' }, 3000)
+                .then(res => (res && res.ok ? res.json() : null))
+                .then(data => {
+                    if (data && Array.isArray(data.posts) && data.posts.length > 0) {
+                        const curLen = (window.allCompanyPosts || []).length;
+                        if (data.posts.length >= curLen) {
+                            window.allCompanyPosts = data.posts;
+                            try { localStorage.setItem('dajavata_local_company_db', JSON.stringify(data)); } catch (e) {}
+                        }
+                    }
+                })
+                .catch(() => {});
+        };
+
+        // 1. Cloudflare 정적 JSON (data/company_db.json, ~50ms) 최우선 즉시 로드 (Googlebot & 방문자 체감 0.1초)
+        const staticUrls = [
+            'data/company_db.json',
+            '/data/company_db.json',
+            'https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/company_db.json'
+        ];
+        for (const url of staticUrls) {
+            try {
+                const res = await fetchWithTimeout(url, { cache: 'no-cache' }, 2500);
+                if (res.ok) {
+                    const text = await res.text();
+                    if (!text.trim().startsWith('<')) {
+                        const data = JSON.parse(text);
+                        if (data && Array.isArray(data.posts) && data.posts.length > 0) {
+                            window.allCompanyPosts = data.posts;
+                            try { localStorage.setItem('dajavata_local_company_db', JSON.stringify(data)); } catch (e) {}
+                            syncApiInBackground();
+                            return window.allCompanyPosts;
+                        }
+                    }
+                }
+            } catch (err) {}
+        }
+
+        // 2. 정적 파일 실패 시 백엔드 실시간 API 폴백
         try {
-            const res = await fetchWithTimeout(`${API_BASE}/api/company`, { cache: 'no-cache' }, 2000);
+            const res = await fetchWithTimeout(`${API_BASE}/api/company`, { cache: 'no-cache' }, 2500);
             if (res.ok) {
                 const data = await res.json();
                 if (data && Array.isArray(data.posts)) {
                     window.allCompanyPosts = data.posts;
-                    localStorage.setItem('dajavata_local_company_db', JSON.stringify(data));
+                    try { localStorage.setItem('dajavata_local_company_db', JSON.stringify(data)); } catch (e) {}
                     return window.allCompanyPosts;
                 }
             }
         } catch (e) {}
 
-        // 2. 브라우저 로컬 저장소 확인 (오프라인 즉시 로드)
+        // 3. 오프라인 로컬 저장소 폴백
         try {
             const localSaved = localStorage.getItem('dajavata_local_company_db');
             if (localSaved) {
@@ -457,28 +518,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
         } catch (e) {}
-
-        // 3. 정적 JSON (data/company_db.json) Fallback
-        const staticUrls = [
-            'data/company_db.json',
-            '/data/company_db.json',
-            'https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/company_db.json'
-        ];
-        for (const url of staticUrls) {
-            try {
-                const res = await fetch(url, { cache: 'no-cache' });
-                if (res.ok) {
-                    const text = await res.text();
-                    if (!text.trim().startsWith('<')) {
-                        const data = JSON.parse(text);
-                        if (data && Array.isArray(data.posts)) {
-                            window.allCompanyPosts = data.posts;
-                            return window.allCompanyPosts;
-                        }
-                    }
-                }
-            } catch (err) {}
-        }
 
         return window.allCompanyPosts || [];
     }
@@ -670,6 +709,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const compLi = document.querySelector('#insight-menu-list li[data-action="company"]');
                 if (compLi) compLi.classList.add('active');
 
+                headerTitle.textContent = "기업개요 및 차트분석";
+                themeBadge.textContent = "기업분석";
                 tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">기업 개요 분석을 불러오는 중입니다...</td></tr>';
                 const posts = (window.allCompanyPosts && window.allCompanyPosts.length > 0) ? window.allCompanyPosts : await loadCompanyPosts();
                 const targetPost = posts.find(p => String(p.id) === String(id) || (p.title && p.title.includes(id)));
@@ -677,6 +718,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     renderSingleCompany(targetPost, false);
                     return true;
                 } else {
+                    if (previousState) {
+                        previousState.mode = 'company';
+                        previousState.headerTitle = "기업개요 및 차트분석";
+                        previousState.themeBadge = "기업분석";
+                    }
+                    setPageSeo("기업개요 및 차트분석", "다자바타 기업 개요 및 차트 분석 자료실", "https://dajavata.com/company/");
+                    setRobotsMeta('noindex, follow');
                     renderTable(posts, 'company');
                     return true;
                 }
@@ -697,7 +745,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     previousState.headerTitle = headerTitle.textContent;
                     previousState.themeBadge = themeBadge.textContent;
                 }
-                setPageSeo("기업개요 및 차트분석", "다자바타 기업 개요 및 차트 분석 자료실");
+                setPageSeo("기업개요 및 차트분석", "다자바타 기업 개요 및 차트 분석 자료실", "https://dajavata.com/company/");
                 tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">기업 개요 데이터를 불러오는 중입니다...</td></tr>';
                 const posts = (window.allCompanyPosts && window.allCompanyPosts.length > 0) ? window.allCompanyPosts : await loadCompanyPosts();
                 renderTable(posts, 'company');
@@ -1034,8 +1082,8 @@ document.addEventListener('DOMContentLoaded', () => {
             window._themeUpdatedAt = getKstDate(bestUpdatedAt || new Date());
             updateHeaderBadge();
             if (!isBackgroundRefresh) {
-                // 사용자가 이미 초기 로딩 도중 다른 메뉴를 클릭했다면 강제 화면 덮어쓰기 차단
-                if (!window._dajavataUserNavigated) {
+                // 사용자가 이미 초기 로딩 도중 다른 메뉴를 클릭했거나 초기 딥링크가 이미 실행됐다면 덮어쓰기 차단
+                if (!window._dajavataUserNavigated && !initialDeepLinkDispatched) {
                     const dispatched = await dispatchRouteFromUrl(true);
                     if (!dispatched) {
                         renderTable(window.allThemes, 'themes');
@@ -1050,10 +1098,27 @@ document.addEventListener('DOMContentLoaded', () => {
                 currentDataList = filterThemesByAction(window.allThemes, previousState && previousState.themeAction ? previousState.themeAction : 'all');
                 renderCurrentPage();
             }
-        } else if (!isBackgroundRefresh && !window._dajavataUserNavigated) {
+        } else if (!isBackgroundRefresh && !window._dajavataUserNavigated && !initialDeepLinkDispatched) {
             tbody.innerHTML = '<tr><td colspan="15" class="center">데이터를 불러올 수 없습니다. API 연결을 확인해주세요.</td></tr>';
         }
     }
+
+    // 테마 데이터 없이 즉시 렌더링 가능한 딥링크(?view=company, company-detail 등)는 0ms 즉시 최우선 실행
+    let initialDeepLinkDispatched = false;
+    (function bootstrapFastDeepLink() {
+        try {
+            const v = new URLSearchParams(window.location.search).get('view');
+            const fastViews = new Set([
+                'company', 'company-detail',
+                'insights', 'insight', 'etc',
+                'learning', 'learning-detail'
+            ]);
+            if (v && fastViews.has(v)) {
+                initialDeepLinkDispatched = true;
+                dispatchRouteFromUrl(true);
+            }
+        } catch (e) {}
+    })();
 
     fetchThemesWithFallback(false);
 
@@ -1523,13 +1588,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button class="admin-delete-company-btn" data-id="${post.id}" style="margin-left: 6px; background: rgba(239,68,68,0.15); border: 1px solid #ef4444; color: #f87171; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><i class="ph ph-trash"></i> 삭제</button>
                 ` : '';
 
+                const postHref = `/company/${encodeURIComponent(post.id)}.html`;
                 tr.innerHTML = `
                     <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${post.date}</td>
                     <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${post.title}</h3>
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;"><a href="${postHref}" class="read-company-btn" data-id="${post.id}" style="color: inherit; text-decoration: none;">${post.title}</a></h3>
                         <div style="line-height: 1.6; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; margin-top: 15px;">
-                            <button class="read-company-btn" data-id="${post.id}" style="background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer;">자세히 읽기</button>
+                            <a href="${postHref}" class="read-company-btn" data-id="${post.id}" style="display: inline-block; background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer; text-decoration: none; font-size: 13.5px;">자세히 읽기</a>
                             ${adminBtnsHtml}
                         </div>
                     </td>
@@ -1537,9 +1603,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 tbody.appendChild(tr);
             });
 
-            // Bind read company buttons
+            // Bind read company links (SPA instant open on left-click, real static href for crawlers & new-tab)
             document.querySelectorAll('.read-company-btn').forEach(btn => {
                 btn.addEventListener('click', (e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
                     const id = e.currentTarget.getAttribute('data-id');
                     const post = (window.allCompanyPosts || []).find(p => String(p.id) === String(id));
                     if (post) {
@@ -1922,7 +1990,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (updateHistory) {
             updateUrlState({ view: 'company-detail', id: post.id });
         }
-        const postCanon = `https://dajavata.com/?view=company-detail&id=${encodeURIComponent(post.id)}`;
+        const postCanon = `https://dajavata.com/company/${encodeURIComponent(post.id)}.html`;
         setPageSeo(post.title, summaryText || `${post.title} - 다자바타 기업 개요 및 차트 분석`, postCanon, post);
 
         tr.innerHTML = `
@@ -2572,7 +2640,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 updateUrlState({ view: 'company', id: null, name: null, tab: null, action: null });
-                setPageSeo("기업개요 및 차트분석", "다자바타 기업 개요 및 차트 분석 자료실");
+                setPageSeo("기업개요 및 차트분석", "다자바타 기업 개요 및 차트 분석 자료실", "https://dajavata.com/company/");
                 if (window.updateAdminUI) window.updateAdminUI();
 
                 const thead = document.querySelector('#theme-table thead');
