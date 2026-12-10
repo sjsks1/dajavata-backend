@@ -395,20 +395,55 @@ document.addEventListener('DOMContentLoaded', () => {
             return window.allInsights;
         }
 
-        // 1. 백엔드 실시간 API 최우선 호출 (노션 및 백엔드 최신 상태 최우선 신뢰)
+        // 1. Cloudflare 정적 JSON (data/insights_db.json, ~50ms) 최우선 로드 (불필요한 Render 2초 타임아웃 제거)
+        const staticUrls = [
+            'data/insights_db.json',
+            '/data/insights_db.json',
+            'https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/insights_db.json'
+        ];
+        for (const url of staticUrls) {
+            try {
+                const res = await fetchWithTimeout(url, { cache: 'no-cache' }, 2500);
+                if (res.ok) {
+                    const text = await res.text();
+                    if (!text.trim().startsWith('<')) {
+                        const data = JSON.parse(text);
+                        if (data && Array.isArray(data.posts)) {
+                            window.allInsights = data.posts;
+                            try { localStorage.setItem('dajavata_local_insights_db', JSON.stringify(data)); } catch (e) {}
+                            if (!window._insightsApiSyncStarted) {
+                                window._insightsApiSyncStarted = true;
+                                fetchWithTimeout(INSIGHTS_API_URL, { cache: 'no-cache' }, 3000)
+                                    .then(r => (r && r.ok ? r.json() : null))
+                                    .then(d => {
+                                        if (d && Array.isArray(d.posts) && d.posts.length > (window.allInsights || []).length) {
+                                            window.allInsights = d.posts;
+                                            try { localStorage.setItem('dajavata_local_insights_db', JSON.stringify(d)); } catch (e) {}
+                                        }
+                                    })
+                                    .catch(() => {});
+                            }
+                            return window.allInsights;
+                        }
+                    }
+                }
+            } catch (err) {}
+        }
+
+        // 2. 백엔드 실시간 API 폴백
         try {
-            const response = await fetchWithTimeout(INSIGHTS_API_URL, { cache: 'no-cache' }, 2000);
+            const response = await fetchWithTimeout(INSIGHTS_API_URL, { cache: 'no-cache' }, 2500);
             if (response.ok) {
                 const data = await response.json();
                 if (data && Array.isArray(data.posts)) {
                     window.allInsights = data.posts;
-                    localStorage.setItem('dajavata_local_insights_db', JSON.stringify(data));
+                    try { localStorage.setItem('dajavata_local_insights_db', JSON.stringify(data)); } catch (e) {}
                     return window.allInsights;
                 }
             }
         } catch (error) {}
 
-        // 2. 브라우저 로컬 저장소 확인 (오프라인 모드)
+        // 3. 브라우저 로컬 저장소 확인 (오프라인 폴백)
         try {
             const localSaved = localStorage.getItem('dajavata_local_insights_db');
             if (localSaved) {
@@ -419,28 +454,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
         } catch (e) {}
-
-        // 3. 정적 JSON (data/insights_db.json) Fallback (서버 다운 시만 최후 실행)
-        const staticUrls = [
-            'data/insights_db.json',
-            '/data/insights_db.json',
-            'https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/insights_db.json'
-        ];
-        for (const url of staticUrls) {
-            try {
-                const res = await fetch(url, { cache: 'no-cache' });
-                if (res.ok) {
-                    const text = await res.text();
-                    if (!text.trim().startsWith('<')) {
-                        const data = JSON.parse(text);
-                        if (data && Array.isArray(data.posts)) {
-                            window.allInsights = data.posts;
-                            return window.allInsights;
-                        }
-                    }
-                }
-            } catch (err) {}
-        }
 
         return window.allInsights || [];
     }
@@ -2122,12 +2135,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const tr = document.createElement('tr');
         const formattedContent = blocksToHtml(post.blocks);
         
-        // SEO 메타태그 및 딥링크 URL 갱신
+        // SEO 메타태그, JSON-LD Article 및 정적 canonical 연동
         const summaryText = getBlocksText(post.blocks).substring(0, 140).replace(/\s+/g, ' ');
-        setPageSeo(post.title, summaryText || `${post.title} - 다자바타 학습 자료`);
         if (updateHistory) {
             updateUrlState({ view: 'learning-detail', id: post.id });
         }
+        const learnCanon = `https://dajavata.com/learning/${encodeURIComponent(post.id)}.html`;
+        setPageSeo(post.title, summaryText || `${post.title} - 다자바타 학습 자료`, learnCanon, post);
 
         tr.innerHTML = `
             <td colspan="10" style="padding: 24px 20px;">
@@ -2681,7 +2695,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 updateUrlState({ view: 'learning', id: null, name: null, tab: null, action: null });
-                setPageSeo("학습 자료", "다자바타 실전 주식 투자 및 차트 분석 학습 자료실");
+                setPageSeo("학습 자료", "다자바타 실전 주식 투자 및 차트 분석 학습 자료실", "https://dajavata.com/learning/");
                 if (window.updateAdminUI) window.updateAdminUI();
 
                 const thead = document.querySelector('#theme-table thead');

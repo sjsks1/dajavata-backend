@@ -38,6 +38,10 @@
                             document.head.appendChild(badNm);
                         }
                     }
+                } else if (viewParam === 'learning') {
+                    canon = 'https://dajavata.com/learning/';
+                } else if (viewParam === 'learning-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+                    canon = 'https://dajavata.com/learning/' + encodeURIComponent(idParam) + '.html';
                 } else {
                     var keep = ['view', 'id', 'tab', 'action', 'name', 'code', 'market'];
                     var clean = new URLSearchParams();
@@ -68,9 +72,37 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="manifest" href="manifest.json">
 
-    <!-- Brand Favicon (SVG Vector Mark) -->
+    <!-- Brand Favicon & PWA Touch Icon -->
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="apple-touch-icon" href="favicon.svg">
+    <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+
+    <!-- Site-wide Structured Data (WebSite + Organization) -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Organization",
+          "@id": "https://dajavata.com/#organization",
+          "name": "DAJAVATA",
+          "alternateName": "다자바타",
+          "url": "https://dajavata.com/",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://dajavata.com/icon-512.png"
+          }
+        },
+        {
+          "@type": "WebSite",
+          "@id": "https://dajavata.com/#website",
+          "name": "DAJAVATA(다자바타)",
+          "url": "https://dajavata.com/",
+          "inLanguage": "ko-KR",
+          "publisher": { "@id": "https://dajavata.com/#organization" }
+        }
+      ]
+    }
+    </script>
 
     <!-- Naver Search Advisor Verification -->
     <meta name="naver-site-verification" content="a1d0cd66cffb04852538f6e36f7de2f1aa10083a" />
@@ -91,7 +123,7 @@
     <link rel="stylesheet" href="trader_room.css?v=7">
     <link rel="stylesheet" href="chart_scanner.css?v=12">
     <link rel="stylesheet" href="quant_hub.css?v=3">
-    <link rel="stylesheet" href="community_hub.css?v=4">
+    <link rel="stylesheet" href="community_hub.css?v=5">
     <link rel="stylesheet" href="dajavata_pro.css?v=2">
     <link rel="stylesheet" href="mobile.css?v=4">
     <!-- TradingView Lightweight Charts -->
@@ -190,7 +222,7 @@
                     <ul id="insight-menu-list">
                         <li data-action="insights"><a href="/?view=insights"><i class="ph ph-folder-simple-star"></i> 이것저것</a></li>
                         <li data-action="company"><a href="/company/"><i class="ph ph-chart-line-up"></i> 기업개요 및 차트분석</a></li>
-                        <li data-action="learning"><a href="/?view=learning"><i class="ph ph-book-open"></i> 학습 자료</a></li>
+                        <li data-action="learning"><a href="/learning/"><i class="ph ph-book-open"></i> 학습 자료</a></li>
                     </ul>
                 </div>
 
@@ -465,7 +497,7 @@
                 <!-- 탭 1: 이용약관 -->
                 <div class="modal-tab-pane active" id="pane-terms">
                     <h3 class="legal-section-title"><i class="ph-bold ph-article"></i> 제1조 (목적 및 서비스 개요)</h3>
-                    <p>본 약관은 <strong>다자바타(DAJAVATA)</strong>가 웹사이트(www.dajavata.com)를 통해 제공하는 국내 코스피·코스닥 4,200+ 전종목 및 미국
+                    <p>본 약관은 <strong>다자바타(DAJAVATA)</strong>가 웹사이트(dajavata.com)를 통해 제공하는 국내 코스피·코스닥 4,200+ 전종목 및 미국
                         대표 주식의 차트 분석, ICT 스마트 머니 시그널, 테마 수급 동향, 트레이더 룸 등의 제반 서비스 이용과 관련하여 회사와 이용자 간의 권리, 의무 및 책임사항을 규정함을
                         목적으로 합니다.</p>
 
@@ -817,8 +849,8 @@
     <script src="chart_scanner.js?v=36"></script>
     <script src="trader_room.js?v=11"></script>
     <script src="quant_hub.js?v=17"></script>
-    <script src="community_hub.js?v=23"></script>
-    <script src="app.js?v=48"></script>
+    <script src="community_hub.js?v=24"></script>
+    <script src="app.js?v=49"></script>
     <script src="dajavata_pro.js?v=8"></script>
     <script src="mobile_ux.js?v=1"></script>
 

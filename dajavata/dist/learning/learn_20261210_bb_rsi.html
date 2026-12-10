@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>[실전 차트 가이드] 볼린저밴드(%B · 밴드폭)와 Wilder RSI(14) 모멘텀 해석법 | DAJAVATA(다자바타)</title>
+  <meta name="description" content="볼린저밴드는 20일 이동평균선을 중심선으로 삼고 위아래에 표준편차의 2배(±2σ)를 더해 가격의 통계적 변동 범위를 시각화한 지표입니다. 변동성이 줄어 밴드 폭(Bandwidth)이 좁아지는 스퀴즈(Squeeze) 구간 이후에는 방향성을 동반한 변동성 확장이 나타나는 경우가 많...">
+  <link rel="canonical" href="https://dajavata.com/learning/learn_20261210_bb_rsi.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="DAJAVATA">
+  <meta property="og:title" content="[실전 차트 가이드] 볼린저밴드(%B · 밴드폭)와 Wilder RSI(14) 모멘텀 해석법 | DAJAVATA(다자바타)">
+  <meta property="og:description" content="볼린저밴드는 20일 이동평균선을 중심선으로 삼고 위아래에 표준편차의 2배(±2σ)를 더해 가격의 통계적 변동 범위를 시각화한 지표입니다. 변동성이 줄어 밴드 폭(Bandwidth)이 좁아지는 스퀴즈(Squeeze) 구간 이후에는 방향성을 동반한 변동성 확장이 나타나는 경우가 많...">
+  <meta property="og:url" content="https://dajavata.com/learning/learn_20261210_bb_rsi.html">
+  <meta property="og:image" content="https://dajavata.com/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0a0b10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "Article", "headline": "[실전 차트 가이드] 볼린저밴드(%B · 밴드폭)와 Wilder RSI(14) 모멘텀 해석법", "description": "볼린저밴드는 20일 이동평균선을 중심선으로 삼고 위아래에 표준편차의 2배(±2σ)를 더해 가격의 통계적 변동 범위를 시각화한 지표입니다. 변동성이 줄어 밴드 폭(Bandwidth)이 좁아지는 스퀴즈(Squeeze) 구간 이후에는 방향성을 동반한 변동성 확장이 나타나는 경우가 많...", "datePublished": "2026-12-10", "dateModified": "2026-12-10", "mainEntityOfPage": {"@type": "WebPage", "@id": "https://dajavata.com/learning/learn_20261210_bb_rsi.html"}, "image": ["https://dajavata.com/og-image.png"], "author": {"@type": "Organization", "name": "DAJAVATA"}, "publisher": {"@type": "Organization", "name": "DAJAVATA", "url": "https://dajavata.com/"}}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "DAJAVATA 홈", "item": "https://dajavata.com/"}, {"@type": "ListItem", "position": 2, "name": "학습 자료", "item": "https://dajavata.com/learning/"}, {"@type": "ListItem", "position": 3, "name": "[실전 차트 가이드] 볼린저밴드(%B · 밴드폭)와 Wilder RSI(14) 모멘텀 해석법", "item": "https://dajavata.com/learning/learn_20261210_bb_rsi.html"}]}</script>
+  <style>:root {
+  --bg: #0a0b10;
+  --surface: #111622;
+  --surface-2: #171d2d;
+  --border: rgba(148, 163, 184, 0.16);
+  --text: #e2e8f0;
+  --text-strong: #ffffff;
+  --muted: #94a3b8;
+  --accent: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --emerald: #10b981;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Pretendard Variable', 'Pretendard', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, sans-serif;
+  line-height: 1.75;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: #60a5fa; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: rgba(10, 11, 16, 0.92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+.topbar-inner {
+  max-width: 1020px;
+  margin: 0 auto;
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-strong);
+  font-weight: 900;
+  font-size: 16px;
+  letter-spacing: 0.8px;
+  text-decoration: none;
+}
+.brand:hover { text-decoration: none; opacity: 0.92; }
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.nav-links a {
+  color: #cbd5e1;
+  padding: 5px 10px;
+  border-radius: 6px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.nav-links a:hover, .nav-links a.active {
+  background: var(--accent-soft);
+  color: #93c5fd;
+  text-decoration: none;
+}
+.nav-links a.cta {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #ffffff;
+  padding: 6px 12px;
+}
+.nav-links a.cta:hover { opacity: 0.92; color: #ffffff; }
+.container {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 28px 20px 64px;
+}
+.breadcrumb {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.breadcrumb a { color: var(--muted); }
+.breadcrumb a:hover { color: #93c5fd; }
+.article-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 32px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--accent-soft);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.28);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+.article-header h1 {
+  margin: 12px 0 14px;
+  font-size: clamp(22px, 3.2vw, 30px);
+  line-height: 1.38;
+  color: var(--text-strong);
+  word-break: keep-all;
+}
+.meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 18px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted);
+}
+.app-open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.app-open-link:hover {
+  background: var(--accent-soft);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: #93c5fd;
+  text-decoration: none;
+}
+.article-body h2 {
+  font-size: 20px;
+  line-height: 1.4;
+  margin: 30px 0 12px;
+  color: var(--text-strong);
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+.article-body h3 {
+  font-size: 17px;
+  line-height: 1.45;
+  margin: 22px 0 10px;
+  color: #f1f5f9;
+}
+.article-body p {
+  margin: 0 0 15px;
+  color: #cbd5e1;
+  font-size: 15.5px;
+  line-height: 1.82;
+  word-break: keep-all;
+}
+.article-body ul, .article-body ol {
+  margin: 8px 0 18px 22px;
+  padding: 0;
+}
+.article-body li {
+  margin-bottom: 8px;
+  color: #e2e8f0;
+  font-size: 15px;
+  line-height: 1.72;
+}
+.article-body figure {
+  margin: 20px 0;
+  text-align: center;
+}
+.article-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #0f141e;
+}
+.article-body figcaption {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.table-wrap {
+  overflow-x: auto;
+  margin: 18px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.article-body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  text-align: left;
+}
+.article-body th, .article-body td {
+  border: 1px solid var(--border);
+  padding: 10px 14px;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+.article-body th {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font-weight: 700;
+}
+.callout {
+  background: rgba(59, 130, 246, 0.1);
+  border-left: 4px solid var(--accent);
+  padding: 14px 18px;
+  border-radius: 8px;
+  margin: 18px 0;
+  color: #e2e8f0;
+  font-size: 14.5px;
+}
+.article-body blockquote {
+  border-left: 3px solid #64748b;
+  padding: 4px 0 4px 14px;
+  margin: 18px 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.article-body hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 24px 0;
+}
+.disclaimer {
+  margin-top: 32px;
+  padding: 18px 20px;
+  background: rgba(245, 158, 11, 0.07);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 10px;
+  font-size: 13px;
+  color: #cbd5e1;
+  line-height: 1.7;
+}
+.disclaimer-title {
+  color: #fbbf24;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.related-section {
+  margin-top: 36px;
+}
+.related-section h2 {
+  font-size: 18px;
+  color: var(--text-strong);
+  margin: 0 0 14px;
+}
+.post-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+.post-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.post-card:hover {
+  border-color: rgba(59, 130, 246, 0.5);
+  transform: translateY(-2px);
+  text-decoration: none;
+}
+.post-card-date {
+  font-size: 12px;
+  color: var(--muted);
+}
+.post-card-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--text-strong);
+  line-height: 1.45;
+  word-break: keep-all;
+}
+.post-card-excerpt {
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.index-hero {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.14), rgba(16, 185, 129, 0.08));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 28px;
+  margin-bottom: 24px;
+}
+.index-hero h1 {
+  margin: 10px 0 10px;
+  font-size: clamp(22px, 3vw, 28px);
+  color: var(--text-strong);
+}
+.index-hero p {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 14.5px;
+  line-height: 1.75;
+}
+.index-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.index-item {
+  display: block;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 22px 24px;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.index-item:hover {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.index-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.index-item h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  color: var(--text-strong);
+  line-height: 1.45;
+  word-break: keep-all;
+}
+.index-item p {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: #94a3b8;
+  line-height: 1.65;
+}
+.index-item-more {
+  font-size: 13px;
+  font-weight: 700;
+  color: #60a5fa;
+}
+.site-footer {
+  border-top: 1px solid var(--border);
+  background: rgba(15, 20, 30, 0.8);
+  padding: 24px 20px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.footer-inner {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.footer-links {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.footer-links a { color: var(--muted); }
+.footer-links a:hover { color: #e2e8f0; }
+@media (max-width: 640px) {
+  .article-card { padding: 20px 16px; }
+  .index-hero { padding: 20px 16px; }
+  .index-item { padding: 18px 16px; }
+  .topbar-inner { padding: 10px 14px; }
+  .container { padding: 18px 14px 48px; }
+}</style>
+</head>
+<body>
+  <header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 256 256" aria-hidden="true"><rect x="8" y="8" width="240" height="240" rx="54" fill="#131826" stroke="rgba(96,165,250,0.28)" stroke-width="8"/><path fill="#3b82f6" d="M 56 48 H 132 C 182 48 216 81 216 128 C 216 175 182 208 132 208 H 56 C 51.6 208 48 204.4 48 200 V 56 C 48 51.6 51.6 48 56 48 Z M 76 76 V 180 H 130 C 164 180 188 158 188 128 C 188 98 164 76 130 76 H 76 Z"/><rect x="92" y="136" width="16" height="30" rx="4" fill="#60a5fa"/><rect x="116" y="116" width="16" height="50" rx="4" fill="#38bdf8"/><rect x="140" y="94" width="16" height="72" rx="4" fill="#f94d5d"/></svg><span>DAJAVATA</span></a>
+    <nav class="nav-links" aria-label="주요 메뉴">
+      <a href="/">마켓 브리핑</a>
+      <a href="/company/">기업개요 및 차트분석</a>
+      <a href="/learning/" class="active">학습 자료</a>
+      <a href="/?view=scanner">AI 차트 스캐너</a>
+      <a href="/about.html">소개</a>
+      <a class="cta" href="/">실시간 플랫폼 열기</a>
+    </nav>
+  </div>
+</header>
+  <main class="container">
+    <nav class="breadcrumb" aria-label="경로">
+      <a href="/">홈</a><span>›</span>
+      <a href="/learning/">학습 자료</a><span>›</span>
+      <span>[실전 차트 가이드] 볼린저밴드(%B · 밴드폭)와 Wilder RSI(14) 모멘텀 해석법</span>
+    </nav>
+    <article class="article-card">
+      <header class="article-header">
+        <span class="badge">차트 · 퀀트 아카데미</span>
+        <h1>[실전 차트 가이드] 볼린저밴드(%B · 밴드폭)와 Wilder RSI(14) 모멘텀 해석법</h1>
+        <div class="meta-row">
+          <span>작성일: <time datetime="2026-12-10">2026-12-10</time> · 작성: DAJAVATA 리서치</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a class="app-open-link" href="/?view=scanner">AI 차트 스캐너에서 실습 →</a>
+            <a class="app-open-link" href="/company/">기업분석 리포트 보기</a>
+          </div>
+        </div>
+      </header>
+      <div class="article-body">
+        <h2>1. 볼린저밴드(20, 2)로 읽는 변동성 수축과 확장</h2>
+<p>볼린저밴드는 20일 이동평균선을 중심선으로 삼고 위아래에 표준편차의 2배(±2σ)를 더해 가격의 통계적 변동 범위를 시각화한 지표입니다. 변동성이 줄어 밴드 폭(Bandwidth)이 좁아지는 스퀴즈(Squeeze) 구간 이후에는 방향성을 동반한 변동성 확장이 나타나는 경우가 많습니다.</p>
+<ul>
+<li>%B 지표: 현재 주가가 하단밴드(0%)와 상단밴드(100%) 사이 어디에 위치하는지를 수치화합니다. 100% 초과는 상단밴드 돌파(강한 단기 탄력 또는 과열), 0% 미만은 하단밴드 이탈 상태를 뜻합니다.</li>
+<li>밴드폭(Bandwidth): (상단밴드 - 하단밴드) ÷ 중심선으로 계산되며, 최근 변동성이 역사적으로 압축된 상태인지 과도하게 확장된 상태인지 판단하는 데 유용합니다.</li>
+</ul>
+<h2>2. Wilder RSI(14)와 시그널선(RSI MA 9)의 정확한 이해</h2>
+<p>RSI(Relative Strength Index)는 일정 기간(표준 14일) 동안의 상승폭과 하락폭의 상대적 강도를 0~100 사이로 나타낸 모멘텀 지표입니다. 다자바타는 단순 이동평균이 아닌 J. Welles Wilder의 정통 평활 방식(Wilder&#x27;s Smoothing, RMA)을 사용해 글로벌 차트 플랫폼(TradingView 등)과 동일한 수치를 산출합니다.</p>
+<ul>
+<li>70 이상 / 30 이하 영역: 일반적으로 70 이상은 단기 과매수(강한 매수 쏠림), 30 이하는 단기 과매도 영역으로 분류하지만, 강한 추세장에서는 70 이상 구간이 장기간 유지되기도 합니다.</li>
+<li>RSI와 RSI MA(9) 교차: RSI가 9일 이동평균선을 상향 돌파(골든크로스)하거나 하향 이탈(데드크로스)할 때 단기 모멘텀의 기울기 변화를 보조적으로 확인할 수 있습니다.</li>
+</ul>
+<div class="callout">핵심 체크포인트: 과매수·과매도 수치만으로 기계적 반전을 단정하기보다, 추세(차트 1)와 지지·저항 가격 구조(차트 2) 안에서 모멘텀 강도를 보조 해석하는 것이 바람직합니다.</div>
+      </div>
+      <aside class="disclaimer" aria-label="투자 유의사항">
+        <div class="disclaimer-title">투자 유의사항 및 법적 면책 고지 (Disclaimer)</div>
+        본 학습 자료는 기술적 분석 지표와 시장 데이터 해석 원리를 이해하기 위한 교육 목적의 콘텐츠이며, 특정 종목에 대한 투자 권유나 자문이 아닙니다.
+      </aside>
+    </article>
+    <section class="related-section" aria-label="다른 학습 가이드">
+      <h2>함께 읽으면 좋은 실전 차트 가이드</h2>
+      <div class="post-grid"><a class="post-card" href="/learning/learn_20261210_ict_smc.html"><span class="post-card-date">2026-12-10</span><span class="post-card-title">[실전 차트 가이드] ICT·SMC 스마트머니 8대 구조(OB·FVG·IFVG·BPR) 완전 이해하기</span><span class="post-card-excerpt">ICT(Inner Circle Trader)와 SMC(Smart Money Concepts)는 대규모 기관·외국인 자금이 시장에 남기는 가격 불균형(Imbalan...</span></a><a class="post-card" href="/learning/learn_20261210_ma_volume.html"><span class="post-card-date">2026-12-10</span><span class="post-card-title">[실전 차트 가이드] 이동평균선(5·20·60·120·240일) 배열과 거래량으로 추세 읽기</span><span class="post-card-excerpt">이동평균선(Moving Average)은 일정 기간 동안 종가의 평균을 이어 그린 선으로, 해당 기간 시장 참여자들의 평균 매입 단가와 추세 기울기를 동시에 보여...</span></a></div>
+    </section>
+  </main>
+  <footer class="site-footer">
+  <div class="footer-inner">
+    <div>© 2026 DAJAVATA(다자바타) · 금융 데이터 분석 및 기업 리서치 플랫폼</div>
+    <div class="footer-links">
+      <a href="/">메인 홈</a>
+      <a href="/company/">기업분석 전체 목록</a>
+      <a href="/about.html">사이트 소개</a>
+      <a href="/privacy.html">개인정보처리방침</a>
+      <a href="/terms.html">이용약관·면책</a>
+      <a href="/contact.html">고객 지원</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

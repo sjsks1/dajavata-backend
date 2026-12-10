@@ -850,3 +850,99 @@
         height: 520px;
     }
 }
+
+/* [3단] 메인 홈 최신 심층 기업분석 리포트 카드 (다크 · 라이트 테마 완전 대응) */
+.mh-company-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+}
+
+.mh-company-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    border-radius: 10px;
+    background: rgba(17, 22, 34, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mh-company-card:hover {
+    border-color: rgba(59, 130, 246, 0.55);
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+}
+
+.mh-company-card-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: #94a3b8;
+}
+
+.mh-company-card-badge {
+    background: rgba(59, 130, 246, 0.15);
+    color: #60a5fa;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-weight: 700;
+}
+
+.mh-company-card-title {
+    font-size: 14.5px;
+    font-weight: 800;
+    color: #f8fafc;
+    line-height: 1.45;
+    word-break: keep-all;
+}
+
+.mh-company-card-excerpt {
+    font-size: 12.5px;
+    color: #94a3b8;
+    line-height: 1.6;
+    flex: 1;
+}
+
+.mh-company-card-more {
+    font-size: 12px;
+    font-weight: 700;
+    color: #60a5fa;
+}
+
+body.light-theme .mh-company-card {
+    background: #ffffff;
+    border-color: #e2e8f0;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+body.light-theme .mh-company-card:hover {
+    border-color: #2563eb;
+    box-shadow: 0 8px 20px rgba(37, 99, 235, 0.12);
+}
+
+body.light-theme .mh-company-card-meta {
+    color: #64748b;
+}
+
+body.light-theme .mh-company-card-badge {
+    background: rgba(37, 99, 235, 0.1);
+    color: #1d4ed8;
+}
+
+body.light-theme .mh-company-card-title {
+    color: #0f172a;
+}
+
+body.light-theme .mh-company-card-excerpt {
+    color: #475569;
+}
+
+body.light-theme .mh-company-card-more {
+    color: #2563eb;
+}

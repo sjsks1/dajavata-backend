@@ -3303,21 +3303,20 @@
                     전체 리포트 보기 (${posts.length}편) →
                 </a>
             </div>
-            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px;">
+            <div class="mh-company-grid">
                 ${topPosts.map(p => {
                     const pid = String(p.id || '');
                     const href = `/company/${encodeURIComponent(pid)}.html`;
                     const excerpt = extractCompanySummary(p.blocks);
                     return `
-                        <a href="${href}" class="mh-company-card" data-comp-id="${esc(pid)}"
-                           style="display:flex; flex-direction:column; gap:8px; padding:16px; border-radius:10px; background:rgba(17,22,34,0.85); border:1px solid rgba(148,163,184,0.16); text-decoration:none; color:inherit; transition:border-color 0.15s ease, transform 0.15s ease;">
-                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11px; color:#94a3b8;">
-                                <span style="background:rgba(59,130,246,0.15); color:#60a5fa; padding:2px 7px; border-radius:4px; font-weight:700;">기업분석</span>
+                        <a href="${href}" class="mh-company-card" data-comp-id="${esc(pid)}">
+                            <div class="mh-company-card-meta">
+                                <span class="mh-company-card-badge">기업분석</span>
                                 <span>${esc(p.date || '')}</span>
                             </div>
-                            <div style="font-size:14.5px; font-weight:800; color:#f8fafc; line-height:1.45; word-break:keep-all;">${esc(p.title || '')}</div>
-                            <div style="font-size:12.5px; color:#94a3b8; line-height:1.6; flex:1;">${esc(excerpt)}</div>
-                            <div style="font-size:12px; font-weight:700; color:#60a5fa;">심층 리포트 읽기 →</div>
+                            <div class="mh-company-card-title">${esc(p.title || '')}</div>
+                            <div class="mh-company-card-excerpt">${esc(excerpt)}</div>
+                            <div class="mh-company-card-more">심층 리포트 읽기 →</div>
                         </a>
                     `;
                 }).join('')}

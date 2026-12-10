@@ -1,0 +1,17 @@
+/*
+  X-Frame-Options: SAMEORIGIN
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), microphone=(), camera=()
+
+/data/*.json
+  Cache-Control: public, max-age=0, must-revalidate
+
+/data/company_images/*
+  Cache-Control: public, max-age=604800, immutable
+
+/og-image.png
+  Cache-Control: public, max-age=86400
+
+/icon-*.png
+  Cache-Control: public, max-age=604800
