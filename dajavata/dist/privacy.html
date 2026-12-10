@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>개인정보처리방침 | DAJAVATA(다자바타)</title>
+  <meta name="description" content="다자바타(DAJAVATA)의 개인정보처리방침입니다. 무회원 Local-First 저장 원칙, 쿠키 사용, Google AdSense 제3자 광고 쿠키 및 광고 설정 해제 방법을 안내합니다.">
+  <link rel="canonical" href="https://dajavata.com/privacy.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAJAVATA">
+  <meta property="og:title" content="개인정보처리방침 | DAJAVATA(다자바타)">
+  <meta property="og:description" content="다자바타(DAJAVATA)의 개인정보처리방침입니다. 무회원 Local-First 저장 원칙, 쿠키 사용, Google AdSense 제3자 광고 쿠키 및 광고 설정 해제 방법을 안내합니다.">
+  <meta property="og:url" content="https://dajavata.com/privacy.html">
+  <meta property="og:image" content="https://dajavata.com/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0a0b10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+  <style>:root {
+  --bg: #0a0b10; --surface: #111622; --border: rgba(148,163,184,0.16);
+  --text: #e2e8f0; --strong: #ffffff; --muted: #94a3b8; --accent: #3b82f6;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: 'Pretendard Variable','Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;
+  line-height: 1.8;
+}
+a { color: #60a5fa; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topbar {
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(10,11,16,0.92); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+.topbar-inner {
+  max-width: 1020px; margin: 0 auto; padding: 12px 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+}
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--strong); font-weight: 900; font-size: 16px; letter-spacing: 0.8px; }
+.brand:hover { text-decoration: none; }
+.nav { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13.5px; font-weight: 600; }
+.nav a { color: #cbd5e1; padding: 5px 10px; border-radius: 6px; }
+.nav a:hover, .nav a.active { background: rgba(59,130,246,0.15); color: #93c5fd; text-decoration: none; }
+.container { max-width: 920px; margin: 0 auto; padding: 30px 20px 64px; }
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 34px;
+}
+.badge {
+  display: inline-block; padding: 3px 10px; border-radius: 999px;
+  background: rgba(59,130,246,0.14); border: 1px solid rgba(59,130,246,0.3);
+  color: #60a5fa; font-size: 12px; font-weight: 700;
+}
+h1 { margin: 12px 0 10px; font-size: clamp(22px,3vw,29px); color: var(--strong); line-height: 1.38; }
+.lead { color: var(--muted); font-size: 14.5px; margin: 0 0 24px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+h2 { font-size: 19px; color: var(--strong); margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid rgba(148,163,184,0.14); }
+p { margin: 0 0 14px; color: #cbd5e1; font-size: 15px; word-break: keep-all; }
+ul { margin: 8px 0 16px 20px; padding: 0; }
+li { margin-bottom: 8px; color: #e2e8f0; font-size: 14.8px; }
+.box {
+  background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.28);
+  border-radius: 10px; padding: 16px 18px; margin: 18px 0;
+}
+.warn {
+  background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.3);
+  border-radius: 10px; padding: 16px 18px; margin: 18px 0;
+}
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 16px 0; }
+.mini-card {
+  background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+  border-radius: 10px; padding: 16px;
+}
+.mini-card strong { color: #93c5fd; display: block; margin-bottom: 6px; }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
+.btn {
+  display: inline-block; padding: 10px 18px; border-radius: 8px; font-weight: 700; font-size: 14px;
+  background: linear-gradient(135deg,#2563eb,#1d4ed8); color: #fff;
+}
+.btn.secondary { background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: #e2e8f0; }
+.btn:hover { text-decoration: none; opacity: 0.92; }
+footer {
+  border-top: 1px solid var(--border); background: rgba(15,20,30,0.85);
+  padding: 24px 20px; font-size: 12.5px; color: var(--muted);
+}
+.footer-inner {
+  max-width: 920px; margin: 0 auto; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.footer-links { display: flex; gap: 14px; flex-wrap: wrap; }
+.footer-links a { color: var(--muted); }
+.footer-links a:hover { color: #e2e8f0; }
+@media (max-width: 640px) { .card { padding: 20px 16px; } .container { padding: 18px 14px 48px; } }</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 256 256" aria-hidden="true"><rect x="8" y="8" width="240" height="240" rx="54" fill="#131826" stroke="rgba(96,165,250,0.28)" stroke-width="8"/><path fill="#3b82f6" d="M 56 48 H 132 C 182 48 216 81 216 128 C 216 175 182 208 132 208 H 56 C 51.6 208 48 204.4 48 200 V 56 C 48 51.6 51.6 48 56 48 Z M 76 76 V 180 H 130 C 164 180 188 158 188 128 C 188 98 164 76 130 76 H 76 Z"/><rect x="92" y="136" width="16" height="30" rx="4" fill="#60a5fa"/><rect x="116" y="116" width="16" height="50" rx="4" fill="#38bdf8"/><rect x="140" y="94" width="16" height="72" rx="4" fill="#f94d5d"/></svg><span>DAJAVATA</span></a>
+      <nav class="nav" aria-label="주요 메뉴">
+        <a href="/">마켓 브리핑</a>
+        <a href="/company/">기업개요 및 차트분석</a>
+        <a href="/?view=scanner">AI 차트 스캐너</a>
+        <a href="/about.html">사이트 소개</a>
+        <a href="/contact.html">문의하기</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    <article class="card">
+      <span class="badge">PRIVACY POLICY</span>
+      <h1>다자바타 개인정보처리방침</h1>
+      <p class="lead">시행일: 2026년 12월 10일 · 다자바타(DAJAVATA)는 이용자의 개인정보를 소중히 보호하며 관련 법령을 준수합니다.</p>
+      
+    <div class="box">
+      <strong>핵심 원칙 (Zero-PII · 무회원 Local-First 아키텍처)</strong>
+      <p style="margin:6px 0 0;">다자바타는 회원가입 절차를 운영하지 않으며, 이용자의 성명·주민등록번호·전화번호·비밀번호·계좌정보 등 민감한 개인식별정보(PII)를 서버에 수집하거나 저장하지 않습니다.</p>
+    </div>
+
+    <h2>제1조 (트레이더 룸 및 화면 설정 데이터의 브라우저 로컬 저장)</h2>
+    <p>이용자가 트레이더 룸(매매 시나리오, 리스크 계산기, 매매일지, 관심종목)에 입력하는 모든 기록과 화면 테마(다크/라이트), 언어 설정 등은 이용자 기기의 웹 브라우저 로컬 저장소(<code>localStorage</code>)에만 보관됩니다. 해당 데이터는 다자바타 서버나 제3자에게 전송되지 않으며, 브라우저 캐시 삭제 시 함께 삭제될 수 있습니다.</p>
+
+    <h2>제2조 (자동 수집 항목 및 접속 로그)</h2>
+    <p>서비스 안정성 확보와 트래픽 통계 분석을 위해 Cloudflare 등 인프라 제공자 및 웹 서버 로그에 비식별 접속 정보(방문 페이지 경로, 리퍼러, 브라우저 유형, 기기 해상도)가 일시적으로 처리될 수 있습니다. 이는 서비스 품질 개선 및 부정 트래픽 방지 목적 외에는 사용되지 않습니다.</p>
+
+    <h2>제3조 (쿠키(Cookie) 및 Google AdSense 제3자 광고 게재 안내)</h2>
+    <p>다자바타는 무료 서비스 운영을 위해 Google AdSense 등 제3자 광고 네트워크의 광고를 게재할 수 있으며, 이 과정에서 다음과 같이 쿠키가 사용될 수 있습니다.</p>
+    <ul>
+      <li>Google을 포함한 제3자 공급업체는 쿠키를 사용하여 이용자의 본 웹사이트 및 다른 웹사이트 이전 방문 기록을 바탕으로 맞춤형 광고를 게재할 수 있습니다.</li>
+      <li>Google은 광고 쿠키(DoubleClick 쿠키 등)를 사용함으로써 본 사이트 및 인터넷상의 다른 사이트 방문 데이터를 기반으로 이용자에게 적합한 광고를 제공할 수 있습니다.</li>
+      <li><strong>맞춤형 광고 수신 거부(Opt-out):</strong> 이용자는 언제든지 <a href="https://adssettings.google.com/" target="_blank" rel="noopener noreferrer">Google 광고 설정(adssettings.google.com)</a>에 방문하여 맞춤형 광고를 비활성화하거나, <a href="https://www.aboutads.info/choices/" target="_blank" rel="noopener noreferrer">aboutads.info</a>를 통해 제3자 공급업체의 맞춤형 광고 쿠키 사용을 해제할 수 있습니다.</li>
+      <li>브라우저 설정(설정 &gt; 개인정보 보호 및 보안 &gt; 쿠키)에서 쿠키 저장을 거부하거나 삭제할 수도 있습니다.</li>
+    </ul>
+
+    <h2>제4조 (외부 링크 및 제3자 서비스)</h2>
+    <p>본 사이트에는 공시 원문, 뉴스 기사 등 외부 웹사이트로 연결되는 링크가 포함될 수 있습니다. 외부 사이트의 개인정보 처리 정책은 해당 사이트의 운영 주체가 관리하며 다자바타의 책임 범위에 속하지 않습니다.</p>
+
+    <h2>제5조 (개인정보 보호 문의처)</h2>
+    <p>본 개인정보처리방침과 관련한 문의, 권리 행사 또는 오류 제보는 아래 공식 연락처로 접수해 주시면 신속히 안내해 드리겠습니다.</p>
+    <ul>
+      <li><strong>운영 주체:</strong> DAJAVATA(다자바타)</li>
+      <li><strong>공식 이메일:</strong> <a href="mailto:dkqk_485@naver.com">dkqk_485@naver.com</a></li>
+    </ul>
+    
+    </article>
+  </main>
+  <footer>
+    <div class="footer-inner">
+      <div>© 2026 DAJAVATA(다자바타) · 금융 데이터 분석 및 기업 리서치 플랫폼</div>
+      <div class="footer-links">
+        <a href="/">메인 홈</a>
+        <a href="/company/">기업분석 리포트</a>
+        <a href="/about.html">사이트 소개</a>
+        <a href="/privacy.html">개인정보처리방침</a>
+        <a href="/terms.html">이용약관·면책</a>
+        <a href="/contact.html">고객 지원</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -346,10 +346,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         };
 
-        // 1. 백엔드 API + 로컬 정적 JSON + (운영환경) GitHub Raw 동시 병렬 조회 (0.05~2초 내 최속·최신 확보)
+        // 1. 로컬 정적 JSON(50ms) + (운영환경) GitHub Raw 동시 병렬 조회 (매시 15분 자동 갱신본 최속 확보, Render 슬립 ERR_ABORTED 방지)
         const reqs = [
-            tryFetchJson(`${API_BASE}/api/stocks/fundamentals`, 2000),
-            tryFetchJson(`data/all_stocks.json?t=${cacheBuster}`, 2000)
+            tryFetchJson(`data/all_stocks.json?t=${cacheBuster}`, 2500)
         ];
         if (!isLocalHost) {
             reqs.push(tryFetchJson(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/all_stocks.json?t=${cacheBuster}`, 3000));
@@ -370,6 +369,10 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
+        // 정적/Raw 모두 실패한 경우에만 백엔드 API 및 jsDelivr CDN 폴백
+        if (!best) {
+            best = await tryFetchJson(`${API_BASE}/api/stocks/fundamentals`, 3000);
+        }
         if (!best) {
             best = await tryFetchJson(`https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/all_stocks.json?t=${cacheBuster}`, 3500);
         }
@@ -532,20 +535,43 @@ document.addEventListener('DOMContentLoaded', () => {
             return window.allLearningPosts;
         }
 
-        // 1. 백엔드 실시간 API 최우선 호출 (새로고침 시 최신 작성글 100% 영구 보존)
+        // 1. 정적 JSON (data/learning_db.json, ~50ms) 최우선 즉시 로드
+        const staticUrls = [
+            'data/learning_db.json',
+            '/data/learning_db.json',
+            'https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/learning_db.json'
+        ];
+        for (const url of staticUrls) {
+            try {
+                const res = await fetchWithTimeout(url, { cache: 'no-cache' }, 2500);
+                if (res.ok) {
+                    const text = await res.text();
+                    if (!text.trim().startsWith('<')) {
+                        const data = JSON.parse(text);
+                        if (data && Array.isArray(data.posts) && data.posts.length > 0) {
+                            window.allLearningPosts = data.posts;
+                            try { localStorage.setItem('dajavata_local_learning_db', JSON.stringify(data)); } catch (e) {}
+                            return window.allLearningPosts;
+                        }
+                    }
+                }
+            } catch (err) {}
+        }
+
+        // 2. 백엔드 실시간 API 폴백
         try {
-            const res = await fetchWithTimeout(`${API_BASE}/api/learning`, { cache: 'no-cache' }, 2000);
+            const res = await fetchWithTimeout(`${API_BASE}/api/learning`, { cache: 'no-cache' }, 2500);
             if (res.ok) {
                 const data = await res.json();
                 if (data && Array.isArray(data.posts)) {
                     window.allLearningPosts = data.posts;
-                    localStorage.setItem('dajavata_local_learning_db', JSON.stringify(data));
+                    try { localStorage.setItem('dajavata_local_learning_db', JSON.stringify(data)); } catch (e) {}
                     return window.allLearningPosts;
                 }
             }
         } catch (e) {}
 
-        // 2. 브라우저 로컬 저장소 확인 (오프라인 즉시 로드)
+        // 3. 브라우저 로컬 저장소 확인 (오프라인 폴백)
         try {
             const localSaved = localStorage.getItem('dajavata_local_learning_db');
             if (localSaved) {
@@ -556,28 +582,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
         } catch (e) {}
-
-        // 3. 정적 JSON (data/learning_db.json) Fallback
-        const staticUrls = [
-            'data/learning_db.json',
-            '/data/learning_db.json',
-            'https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/learning_db.json'
-        ];
-        for (const url of staticUrls) {
-            try {
-                const res = await fetch(url, { cache: 'no-cache' });
-                if (res.ok) {
-                    const text = await res.text();
-                    if (!text.trim().startsWith('<')) {
-                        const data = JSON.parse(text);
-                        if (data && Array.isArray(data.posts)) {
-                            window.allLearningPosts = data.posts;
-                            return window.allLearningPosts;
-                        }
-                    }
-                }
-            } catch (err) {}
-        }
 
         return window.allLearningPosts || [];
     }
@@ -2656,7 +2660,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const posts = await loadCompanyPosts();
 
                 if (!posts || posts.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">등록된 기업 개요 글이 없습니다. 상단 [기업분석 글 작성]을 눌러 첫 기업 분석 글을 작성해보세요!</td></tr>';
+                    const msg = window.isDajavataAdmin
+                        ? '등록된 기업 개요 글이 없습니다. 상단 [기업분석 글 작성]을 눌러 첫 기업 분석 글을 작성해보세요!'
+                        : '새로운 기업개요 및 차트분석 리포트를 준비 중입니다.';
+                    tbody.innerHTML = `<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">${msg}</td></tr>`;
                     return;
                 }
                 renderTable(posts, 'company');
@@ -2690,7 +2697,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const posts = await loadLearningPosts();
 
                 if (!posts || posts.length === 0) {
-                    tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">등록된 학습 자료가 없습니다. 상단 [학습 자료 작성]을 눌러 첫 학습 자료를 등록해보세요!</td></tr>';
+                    const msg = window.isDajavataAdmin
+                        ? '등록된 학습 자료가 없습니다. 상단 [학습 자료 작성]을 눌러 첫 학습 자료를 등록해보세요!'
+                        : '차트 및 재무 분석 학습 자료를 업데이트 중입니다. <a href="/company/" style="color:#60a5fa; text-decoration:underline; margin-left:6px;">최신 기업분석 리포트 보기 →</a>';
+                    tbody.innerHTML = `<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">${msg}</td></tr>`;
                     return;
                 }
                 renderTable(posts, 'learning');
@@ -2719,12 +2729,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 </tr>
             `;
 
-            tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">노션에서 데이터를 불러오는 중입니다...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">칼럼 데이터를 불러오는 중입니다...</td></tr>';
 
             const insights = await loadInsights();
 
             if (!insights || insights.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">등록된 이것저것 칼럼 글이 없습니다. 상단 [새 칼럼 작성]을 눌러 글을 등록해보세요!</td></tr>';
+                const msg = window.isDajavataAdmin
+                    ? '등록된 이것저것 칼럼 글이 없습니다. 상단 [새 칼럼 작성]을 눌러 글을 등록해보세요!'
+                    : '시장 인사이트 칼럼을 순차적으로 준비하고 있습니다. <a href="/company/" style="color:#60a5fa; text-decoration:underline; margin-left:6px;">기업개요 및 차트분석 리포트 보기 →</a>';
+                tbody.innerHTML = `<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">${msg}</td></tr>`;
                 return;
             }
             renderTable(insights, 'insights');
@@ -2852,6 +2865,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     footerLinkBtns.forEach(btn => {
         btn.addEventListener('click', (e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();
             const tabId = btn.getAttribute('data-legal');
             openLegalModal(tabId);

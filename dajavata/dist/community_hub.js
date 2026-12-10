@@ -3267,6 +3267,108 @@
         }).join('');
     }
 
+    function extractCompanySummary(blocks) {
+        if (!Array.isArray(blocks)) return '';
+        const parts = [];
+        for (let i = 0; i < blocks.length; i++) {
+            const b = blocks[i];
+            if (b && (b.type === 'paragraph' || b.type === 'callout') && b.text) {
+                parts.push(String(b.text).trim());
+                if (parts.join(' ').length >= 110) break;
+            }
+        }
+        const s = parts.join(' ').replace(/\s+/g, ' ').trim();
+        return s.length > 105 ? s.slice(0, 105) + '...' : s;
+    }
+
+    function renderCompanyReportsIntoSlot(posts) {
+        const slot = document.getElementById('mh-company-reports-slot');
+        if (!slot) return;
+        if (!Array.isArray(posts) || posts.length === 0) {
+            slot.style.display = 'none';
+            return;
+        }
+        slot.style.display = '';
+        const topPosts = posts.slice(0, 4);
+        slot.innerHTML = `
+            <div class="mh-sec-header">
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <h2 class="mh-sec-title">
+                        <i class="ph-fill ph-article" style="color:#60a5fa;"></i>
+                        <span>최신 심층 기업개요 · ICT/SMC 차트분석 리포트</span>
+                    </h2>
+                    <span style="font-size:11.5px; color:#94a3b8;">OpenDART 공시 재무 · 동종 피어 밸류에이션 · 2년 8대 스마트머니 차트</span>
+                </div>
+                <a href="/company/" class="al-pill-btn mh-open-company-all" style="text-decoration:none; display:inline-flex; align-items:center; gap:5px;">
+                    전체 리포트 보기 (${posts.length}편) →
+                </a>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:12px;">
+                ${topPosts.map(p => {
+                    const pid = String(p.id || '');
+                    const href = `/company/${encodeURIComponent(pid)}.html`;
+                    const excerpt = extractCompanySummary(p.blocks);
+                    return `
+                        <a href="${href}" class="mh-company-card" data-comp-id="${esc(pid)}"
+                           style="display:flex; flex-direction:column; gap:8px; padding:16px; border-radius:10px; background:rgba(17,22,34,0.85); border:1px solid rgba(148,163,184,0.16); text-decoration:none; color:inherit; transition:border-color 0.15s ease, transform 0.15s ease;">
+                            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11px; color:#94a3b8;">
+                                <span style="background:rgba(59,130,246,0.15); color:#60a5fa; padding:2px 7px; border-radius:4px; font-weight:700;">기업분석</span>
+                                <span>${esc(p.date || '')}</span>
+                            </div>
+                            <div style="font-size:14.5px; font-weight:800; color:#f8fafc; line-height:1.45; word-break:keep-all;">${esc(p.title || '')}</div>
+                            <div style="font-size:12.5px; color:#94a3b8; line-height:1.6; flex:1;">${esc(excerpt)}</div>
+                            <div style="font-size:12px; font-weight:700; color:#60a5fa;">심층 리포트 읽기 →</div>
+                        </a>
+                    `;
+                }).join('')}
+            </div>
+        `;
+        slot.querySelectorAll('a.mh-company-card').forEach(a => {
+            a.addEventListener('click', (e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                if (window.DajavataApp && typeof window.DajavataApp.openArticle === 'function') {
+                    e.preventDefault();
+                    window.DajavataApp.openArticle('company', a.getAttribute('data-comp-id'));
+                }
+            });
+        });
+        const allBtn = slot.querySelector('a.mh-open-company-all');
+        if (allBtn) {
+            allBtn.addEventListener('click', (e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                const li = document.querySelector('#insight-menu-list li[data-action="company"]');
+                if (li) {
+                    e.preventDefault();
+                    li.click();
+                }
+            });
+        }
+    }
+
+    function hydrateMainHomeCompanyReports() {
+        if (Array.isArray(homeState.companyReportsCache) && homeState.companyReportsCache.length > 0) {
+            renderCompanyReportsIntoSlot(homeState.companyReportsCache);
+            return;
+        }
+        if (Array.isArray(window.allCompanyPosts) && window.allCompanyPosts.length > 0) {
+            homeState.companyReportsCache = window.allCompanyPosts;
+            renderCompanyReportsIntoSlot(homeState.companyReportsCache);
+            return;
+        }
+        if (homeState.companyReportsFetching) return;
+        homeState.companyReportsFetching = true;
+        fetch('data/company_db.json', { cache: 'no-cache' })
+            .then(res => (res && res.ok ? res.json() : null))
+            .then(data => {
+                homeState.companyReportsFetching = false;
+                if (data && Array.isArray(data.posts) && data.posts.length > 0) {
+                    homeState.companyReportsCache = data.posts;
+                    renderCompanyReportsIntoSlot(data.posts);
+                }
+            })
+            .catch(() => { homeState.companyReportsFetching = false; });
+    }
+
     function renderMainHomeDashboard() {
         const box = document.getElementById('main-home-dashboard');
         if (!box) return;
@@ -3394,7 +3496,12 @@
                     : `<div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
                 }
             </div>
+
+            <!-- [3단] 최신 심층 기업개요 및 ICT·SMC 차트분석 리포트 (홈 → 리포트 직통 내부 링크) -->
+            <div class="mh-section-block" id="mh-company-reports-slot"></div>
         `;
+
+        hydrateMainHomeCompanyReports();
 
         // 이벤트 바인딩
         box.querySelectorAll('[data-mh-idx-region]').forEach(btn => {

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>고객 지원 및 문의하기 | DAJAVATA(다자바타)</title>
+  <meta name="description" content="다자바타(DAJAVATA) 공식 이메일 문의처, 시세 및 기업분석 데이터 오류 제보, 기능 제안 및 자주 묻는 질문(FAQ)을 확인하세요.">
+  <link rel="canonical" href="https://dajavata.com/contact.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAJAVATA">
+  <meta property="og:title" content="고객 지원 및 문의하기 | DAJAVATA(다자바타)">
+  <meta property="og:description" content="다자바타(DAJAVATA) 공식 이메일 문의처, 시세 및 기업분석 데이터 오류 제보, 기능 제안 및 자주 묻는 질문(FAQ)을 확인하세요.">
+  <meta property="og:url" content="https://dajavata.com/contact.html">
+  <meta property="og:image" content="https://dajavata.com/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0a0b10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+  <style>:root {
+  --bg: #0a0b10; --surface: #111622; --border: rgba(148,163,184,0.16);
+  --text: #e2e8f0; --strong: #ffffff; --muted: #94a3b8; --accent: #3b82f6;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: 'Pretendard Variable','Pretendard','Malgun Gothic',-apple-system,BlinkMacSystemFont,sans-serif;
+  line-height: 1.8;
+}
+a { color: #60a5fa; text-decoration: none; }
+a:hover { text-decoration: underline; }
+.topbar {
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(10,11,16,0.92); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+.topbar-inner {
+  max-width: 1020px; margin: 0 auto; padding: 12px 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+}
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--strong); font-weight: 900; font-size: 16px; letter-spacing: 0.8px; }
+.brand:hover { text-decoration: none; }
+.nav { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13.5px; font-weight: 600; }
+.nav a { color: #cbd5e1; padding: 5px 10px; border-radius: 6px; }
+.nav a:hover, .nav a.active { background: rgba(59,130,246,0.15); color: #93c5fd; text-decoration: none; }
+.container { max-width: 920px; margin: 0 auto; padding: 30px 20px 64px; }
+.card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 34px;
+}
+.badge {
+  display: inline-block; padding: 3px 10px; border-radius: 999px;
+  background: rgba(59,130,246,0.14); border: 1px solid rgba(59,130,246,0.3);
+  color: #60a5fa; font-size: 12px; font-weight: 700;
+}
+h1 { margin: 12px 0 10px; font-size: clamp(22px,3vw,29px); color: var(--strong); line-height: 1.38; }
+.lead { color: var(--muted); font-size: 14.5px; margin: 0 0 24px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+h2 { font-size: 19px; color: var(--strong); margin: 28px 0 10px; padding-bottom: 6px; border-bottom: 1px solid rgba(148,163,184,0.14); }
+p { margin: 0 0 14px; color: #cbd5e1; font-size: 15px; word-break: keep-all; }
+ul { margin: 8px 0 16px 20px; padding: 0; }
+li { margin-bottom: 8px; color: #e2e8f0; font-size: 14.8px; }
+.box {
+  background: rgba(59,130,246,0.08); border: 1px solid rgba(59,130,246,0.28);
+  border-radius: 10px; padding: 16px 18px; margin: 18px 0;
+}
+.warn {
+  background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.3);
+  border-radius: 10px; padding: 16px 18px; margin: 18px 0;
+}
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 16px 0; }
+.mini-card {
+  background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+  border-radius: 10px; padding: 16px;
+}
+.mini-card strong { color: #93c5fd; display: block; margin-bottom: 6px; }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
+.btn {
+  display: inline-block; padding: 10px 18px; border-radius: 8px; font-weight: 700; font-size: 14px;
+  background: linear-gradient(135deg,#2563eb,#1d4ed8); color: #fff;
+}
+.btn.secondary { background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: #e2e8f0; }
+.btn:hover { text-decoration: none; opacity: 0.92; }
+footer {
+  border-top: 1px solid var(--border); background: rgba(15,20,30,0.85);
+  padding: 24px 20px; font-size: 12.5px; color: var(--muted);
+}
+.footer-inner {
+  max-width: 920px; margin: 0 auto; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.footer-links { display: flex; gap: 14px; flex-wrap: wrap; }
+.footer-links a { color: var(--muted); }
+.footer-links a:hover { color: #e2e8f0; }
+@media (max-width: 640px) { .card { padding: 20px 16px; } .container { padding: 18px 14px 48px; } }</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 256 256" aria-hidden="true"><rect x="8" y="8" width="240" height="240" rx="54" fill="#131826" stroke="rgba(96,165,250,0.28)" stroke-width="8"/><path fill="#3b82f6" d="M 56 48 H 132 C 182 48 216 81 216 128 C 216 175 182 208 132 208 H 56 C 51.6 208 48 204.4 48 200 V 56 C 48 51.6 51.6 48 56 48 Z M 76 76 V 180 H 130 C 164 180 188 158 188 128 C 188 98 164 76 130 76 H 76 Z"/><rect x="92" y="136" width="16" height="30" rx="4" fill="#60a5fa"/><rect x="116" y="116" width="16" height="50" rx="4" fill="#38bdf8"/><rect x="140" y="94" width="16" height="72" rx="4" fill="#f94d5d"/></svg><span>DAJAVATA</span></a>
+      <nav class="nav" aria-label="주요 메뉴">
+        <a href="/">마켓 브리핑</a>
+        <a href="/company/">기업개요 및 차트분석</a>
+        <a href="/?view=scanner">AI 차트 스캐너</a>
+        <a href="/about.html">사이트 소개</a>
+        <a href="/contact.html" class="active">문의하기</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    <article class="card">
+      <span class="badge">CONTACT &amp; SUPPORT</span>
+      <h1>고객 지원 및 공식 문의처</h1>
+      <p class="lead">데이터 오류 제보, 기업분석 요청, 기술 제휴 및 서비스 관련 문의는 아래 공식 채널로 접수해 주세요.</p>
+      
+    <div class="box">
+      <strong>📬 공식 문의 채널</strong>
+      <ul style="margin-top:10px;">
+        <li><strong>이메일:</strong> <a href="mailto:dkqk_485@naver.com">dkqk_485@naver.com</a></li>
+        <li><strong>운영 시간:</strong> 평일 09:00 ~ 18:00 (KST, 주말·공휴일 제외)</li>
+        <li><strong>접수 가능 항목:</strong> 시세·재무 데이터 오류 제보, 신규 지표·기능 제안, 저작권·정책 문의, 파트너십</li>
+      </ul>
+    </div>
+
+    <h2>자주 묻는 질문 (FAQ)</h2>
+    <div class="mini-card" style="margin-bottom:12px;">
+      <strong>Q. 기업분석 리포트와 시세 데이터는 얼마나 자주 업데이트되나요?</strong>
+      <p style="margin:0;">국내외 주요 지수와 테마·시황 데이터는 장중·장마감 기준 매시간 자동 동기화되며, 기업개요 및 차트분석 리포트는 OpenDART 공시와 최신 2년 일봉 데이터를 바탕으로 지속 발행됩니다.</p>
+    </div>
+    <div class="mini-card" style="margin-bottom:12px;">
+      <strong>Q. 트레이더 룸에 입력한 매매일지는 안전하게 보관되나요?</strong>
+      <p style="margin:0;">네. 다자바타는 개인정보를 서버로 전송하지 않는 Local-First 구조를 채택하여 입력하신 모든 기록이 브라우저 내부에만 보관됩니다. 기기 이전 시 트레이더 룸의 '데이터 보관함' 백업/복원 기능을 이용해 주세요.</p>
+    </div>
+    <div class="mini-card">
+      <strong>Q. 리포트 내 특정 수치가 정정 공시와 다른 경우 어떻게 제보하나요?</strong>
+      <p style="margin:0;">해당 페이지 URL과 정정 공시 내용을 <a href="mailto:dkqk_485@naver.com">dkqk_485@naver.com</a>으로 보내주시면 확인 후 신속히 반영해 드립니다.</p>
+    </div>
+    <div class="btn-row">
+      <a class="btn" href="mailto:dkqk_485@naver.com">이메일로 문의하기</a>
+      <a class="btn secondary" href="/company/">기업분석 리포트 보기</a>
+    </div>
+    
+    </article>
+  </main>
+  <footer>
+    <div class="footer-inner">
+      <div>© 2026 DAJAVATA(다자바타) · 금융 데이터 분석 및 기업 리서치 플랫폼</div>
+      <div class="footer-links">
+        <a href="/">메인 홈</a>
+        <a href="/company/">기업분석 리포트</a>
+        <a href="/about.html">사이트 소개</a>
+        <a href="/privacy.html">개인정보처리방침</a>
+        <a href="/terms.html">이용약관·면책</a>
+        <a href="/contact.html">고객 지원</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
