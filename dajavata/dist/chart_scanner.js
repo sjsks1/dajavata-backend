@@ -667,6 +667,32 @@
         showWilderRSI: true,   // 📊 Wilder RSI(14)
         showSupportLine: true, // 🛡️ AI 자동 지지선
 
+        // 🏦 외국인·기관 매집 가격대 & 추정 평단가 On/Off 상태
+        showInvestorAccum: (() => {
+            try { return localStorage.getItem('dajavata_show_investor_accum_v1') === '1'; } catch (e) { return false; }
+        })(),
+        investorAccumEntities: (() => {
+            try {
+                const raw = localStorage.getItem('dajavata_accum_entities_v1');
+                if (raw) {
+                    const p = JSON.parse(raw);
+                    if (p && typeof p === 'object') return { foreign: p.foreign !== false, inst: p.inst !== false, major: !!p.major };
+                }
+            } catch (e) {}
+            return { foreign: true, inst: true, major: false };
+        })(),
+        investorAccumPeriod: (() => {
+            try {
+                const v = localStorage.getItem('dajavata_accum_period_v1');
+                if (v && ['auto', '60', '120', '240'].includes(v)) return v;
+            } catch (e) {}
+            return 'auto';
+        })(),
+        investorAccumLoading: false,
+        investorAccumError: '',
+        currentInvestorFlows: null,
+        currentInvestorAccum: null,
+
         // ☁️ 8대 구름대 개별 선택 상태 (Bullish FVG, Bullish OB 등 8종)
         cloudZoneTypes: getInitialCloudZonePreferences(),
         showAllCloudZones: (() => {
@@ -2682,11 +2708,44 @@
                                     <button class="cs-ind-btn ${state.showSupportLine ? 'active' : ''}" data-ind="support-line" title="AI 실시간 자동 스윙 지지선">
                                         <i class="ph-fill ph-shield-check"></i> 🛡️ AI 지지선
                                     </button>
+                                    <label class="cs-ind-btn cs-accum-check-btn ${state.showInvestorAccum ? 'active' : ''}" id="cs-accum-master-label" title="KRX 일별 순매수 기반 외국인·기관 매집 가격대 및 추정 평단가 On/Off (미국주식은 대량거래 VPVR 자동 전환)">
+                                        <input type="checkbox" id="cs-chk-investor-accum" ${state.showInvestorAccum ? 'checked' : ''}>
+                                        <span>🏦 외인·기관 매집대</span>
+                                    </label>
                                 </div>
 
                                 <div style="font-size: 11px; color: var(--cs-text-muted); display: flex; align-items: center; gap: 8px;">
                                     <span id="cs-rsi-status-badge"></span>
                                     <span><i class="ph ph-arrows-out-line-vertical"></i> 하단 경계선 드래그로 차트 높이 자유 조절</span>
+                                </div>
+                            </div>
+
+                            <!-- 🏦 외국인·기관 매집 가격대 세부 컨트롤 바 (ON일 때만 깔끔하게 표시) -->
+                            <div class="cs-accum-control-bar" id="cs-accum-control-bar" style="${state.showInvestorAccum ? '' : 'display: none;'}">
+                                <div class="cs-accum-left">
+                                    <span class="cs-accum-bar-title"><i class="ph-fill ph-bank" style="color:#22d3ee;"></i> 수급 매집대:</span>
+                                    <label class="cs-accum-entity-chk ${state.investorAccumEntities.foreign ? 'active' : ''}" style="--ent-color:#22d3ee;">
+                                        <input type="checkbox" data-accum-entity="foreign" ${state.investorAccumEntities.foreign ? 'checked' : ''}>
+                                        <span class="cs-accum-dot"></span><span>외국인</span>
+                                    </label>
+                                    <label class="cs-accum-entity-chk ${state.investorAccumEntities.inst ? 'active' : ''}" style="--ent-color:#c084fc;">
+                                        <input type="checkbox" data-accum-entity="inst" ${state.investorAccumEntities.inst ? 'checked' : ''}>
+                                        <span class="cs-accum-dot"></span><span>기관</span>
+                                    </label>
+                                    <label class="cs-accum-entity-chk ${state.investorAccumEntities.major ? 'active' : ''}" style="--ent-color:#fbbf24;">
+                                        <input type="checkbox" data-accum-entity="major" ${state.investorAccumEntities.major ? 'checked' : ''}>
+                                        <span class="cs-accum-dot"></span><span>외인+기관 합산</span>
+                                    </label>
+                                    <span class="cs-accum-sep"></span>
+                                    <div class="cs-accum-period-group" id="cs-accum-period-group">
+                                        <button type="button" class="cs-accum-period-btn ${state.investorAccumPeriod === 'auto' ? 'active' : ''}" data-accum-period="auto" title="누적 순매수 최저점(매집 시작일)부터 자동 계산">자동(매집저점)</button>
+                                        <button type="button" class="cs-accum-period-btn ${state.investorAccumPeriod === '60' ? 'active' : ''}" data-accum-period="60">60일</button>
+                                        <button type="button" class="cs-accum-period-btn ${state.investorAccumPeriod === '120' ? 'active' : ''}" data-accum-period="120">120일</button>
+                                        <button type="button" class="cs-accum-period-btn ${state.investorAccumPeriod === '240' ? 'active' : ''}" data-accum-period="240">1년(240일)</button>
+                                    </div>
+                                </div>
+                                <div class="cs-accum-summary-pills" id="cs-accum-summary-pills">
+                                    <span style="color:#94a3b8; font-size:11px;">KRX 일별 순매수 기반 추정치</span>
                                 </div>
                             </div>
 
@@ -3432,6 +3491,11 @@
         const ctx = overlay.getContext('2d');
         ctx.clearRect(0, 0, overlay.width, overlay.height);
 
+        // 0. 외국인·기관 매집 가격대 & 추정 평단가 오버레이 (ON 상태일 때만 캔들/구름대 뒤 레이어에 렌더링)
+        if (state.showInvestorAccum && state.chartInstance && state.candlestickSeries && state.currentInvestorAccum) {
+            renderInvestorAccumOnCanvas(ctx, state.chartInstance, state.candlestickSeries, state.currentInvestorAccum);
+        }
+
         // 1. 스마트 머니 ICT 8대 구름대 렌더링 (from app3.py)
         if (state.showICTZones && state.chartInstance && state.candlestickSeries && state.currentICTZones.length > 0) {
             renderICTZonesOnCanvas(ctx, state.chartInstance, state.candlestickSeries, state.currentICTZones);
@@ -3441,6 +3505,610 @@
         state.userDrawings.forEach(shape => {
             drawSingleShape(ctx, shape, false);
         });
+    }
+
+    // -------------------------------------------------------------
+    // 🏦 외국인·기관 매집 가격대(Investor Volume Profile) & 추정 평단가 엔진
+    // -------------------------------------------------------------
+    const investorFlowMemCache = new Map(); // code -> { ts, data }
+
+    async function fetchInvestorFlowData(code) {
+        const cleanCode = String(code || '').trim().toUpperCase();
+        const isKr = /^\d{6}$/.test(cleanCode);
+        if (!isKr) {
+            return { code: cleanCode, market: 'US', supported: false, flows: [] };
+        }
+        const now = Date.now();
+        const cached = investorFlowMemCache.get(cleanCode);
+        if (cached && (now - cached.ts < 600000)) {
+            return cached.data;
+        }
+        const endpoints = [];
+        if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+            endpoints.push(`http://localhost:8001/api/stocks/investor-flow/${cleanCode}?days=240`);
+        }
+        endpoints.push(`https://dajavata-backend.onrender.com/api/stocks/investor-flow/${cleanCode}?days=240`);
+
+        for (const url of endpoints) {
+            try {
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), 11000);
+                const res = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
+                clearTimeout(tid);
+                if (res && res.ok) {
+                    const data = await res.json();
+                    if (data && Array.isArray(data.flows)) {
+                        investorFlowMemCache.set(cleanCode, { ts: now, data });
+                        return data;
+                    }
+                }
+            } catch (e) {}
+        }
+        return null;
+    }
+
+    function computeEntityAccumProfile(rows, entityKey, currentPrice) {
+        if (!rows || rows.length === 0) return null;
+        const getNet = (r) => {
+            if (entityKey === 'foreign') return Number(r.foreign || 0);
+            if (entityKey === 'inst') return Number(r.inst || 0);
+            return Number(r.foreign || 0) + Number(r.inst || 0);
+        };
+
+        // 기간 슬라이스 ('auto'는 누적 순매수 최저점 = 매집 시작일 자동 탐지)
+        let sliceStart = 0;
+        if (state.investorAccumPeriod === 'auto') {
+            let cum = 0;
+            let minCum = Infinity;
+            let minIdx = 0;
+            for (let i = 0; i < rows.length; i++) {
+                cum += getNet(rows[i]);
+                if (cum <= minCum) {
+                    minCum = cum;
+                    minIdx = i;
+                }
+            }
+            // 최저점이 너무 최근(마지막 15거래일 이내)이면 최근 60거래일로 안전 폴백
+            if (rows.length - minIdx < 15) {
+                sliceStart = Math.max(0, rows.length - 60);
+            } else {
+                sliceStart = minIdx;
+            }
+        } else {
+            const nDays = parseInt(state.investorAccumPeriod, 10) || 120;
+            sliceStart = Math.max(0, rows.length - nDays);
+        }
+
+        const sub = rows.slice(sliceStart);
+        if (sub.length === 0) return null;
+
+        // 1. Running Inventory (잔고 추적형 평균 매입단가) + 순매수일 전용 보조 평단가
+        let invQty = 0;
+        let invCost = 0;
+        let buyOnlyQty = 0;
+        let buyOnlyCost = 0;
+        let netTotal = 0;
+        let minP = Infinity;
+        let maxP = -Infinity;
+
+        for (let i = 0; i < sub.length; i++) {
+            const r = sub[i];
+            const net = getNet(r);
+            netTotal += net;
+            const high = r.high || r.close;
+            const low = r.low || r.close;
+            const close = r.close;
+            const typical = (high + low + close * 2) / 4;
+            if (low > 0 && low < minP) minP = low;
+            if (high > 0 && high > maxP) maxP = high;
+
+            if (net > 0) {
+                invCost += net * typical;
+                invQty += net;
+                buyOnlyCost += net * typical;
+                buyOnlyQty += net;
+            } else if (net < 0 && invQty > 0) {
+                const curAvg = invCost / invQty;
+                invQty = Math.max(0, invQty + net);
+                invCost = invQty * curAvg;
+            }
+        }
+
+        if (!isFinite(minP) || !isFinite(maxP) || maxP <= 0) return null;
+        if (maxP === minP) {
+            minP *= 0.98;
+            maxP *= 1.02;
+        }
+
+        const isNetSell = invQty <= 0;
+        const avgPrice = invQty > 0
+            ? invCost / invQty
+            : (buyOnlyQty > 0 ? buyOnlyCost / buyOnlyQty : 0);
+
+        // 2. 30구간 투자자별 가격대 매집 프로파일 (Investor Volume Profile)
+        const numBins = 30;
+        const binSize = (maxP - minP) / numBins;
+        const bins = new Array(numBins).fill(0);
+
+        for (let i = 0; i < sub.length; i++) {
+            const r = sub[i];
+            const net = getNet(r);
+            if (net === 0) continue;
+            const hi = r.high || r.close;
+            const lo = r.low || r.close;
+            const bodyLo = Math.min(r.open || r.close, r.close);
+            const bodyHi = Math.max(r.open || r.close, r.close);
+
+            const bStart = Math.max(0, Math.min(numBins - 1, Math.floor((lo - minP) / binSize)));
+            const bEnd = Math.max(0, Math.min(numBins - 1, Math.floor((hi - minP) / binSize)));
+
+            let weightSum = 0;
+            const weights = [];
+            for (let b = bStart; b <= bEnd; b++) {
+                const bMid = minP + (b + 0.5) * binSize;
+                const inBody = (bMid >= bodyLo && bMid <= bodyHi);
+                const w = inBody ? 2.2 : 1.0;
+                weights.push([b, w]);
+                weightSum += w;
+            }
+            if (weightSum <= 0) continue;
+            for (let k = 0; k < weights.length; k++) {
+                const [bIdx, w] = weights[k];
+                const share = (Math.abs(net) * w) / weightSum;
+                if (net > 0) {
+                    bins[bIdx] += share;
+                } else {
+                    bins[bIdx] = Math.max(0, bins[bIdx] - share * 0.5);
+                }
+            }
+        }
+
+        let maxBinVal = 0;
+        let pocIdx = 0;
+        let totalBinVol = 0;
+        for (let b = 0; b < numBins; b++) {
+            totalBinVol += bins[b];
+            if (bins[b] > maxBinVal) {
+                maxBinVal = bins[b];
+                pocIdx = b;
+            }
+        }
+
+        // Value Area 70% (POC 중심 상·하 확장)
+        let vaLowIdx = pocIdx;
+        let vaHighIdx = pocIdx;
+        let accVol = bins[pocIdx];
+        const targetVol = totalBinVol * 0.7;
+        while (accVol < targetVol && (vaLowIdx > 0 || vaHighIdx < numBins - 1)) {
+            const upVal = vaHighIdx < numBins - 1 ? bins[vaHighIdx + 1] : -1;
+            const dnVal = vaLowIdx > 0 ? bins[vaLowIdx - 1] : -1;
+            if (upVal >= dnVal && upVal >= 0) {
+                vaHighIdx++;
+                accVol += bins[vaHighIdx];
+            } else if (dnVal >= 0) {
+                vaLowIdx--;
+                accVol += bins[vaLowIdx];
+            } else {
+                break;
+            }
+        }
+
+        const pocPrice = minP + (pocIdx + 0.5) * binSize;
+        const vaLow = minP + vaLowIdx * binSize;
+        const vaHigh = minP + (vaHighIdx + 1) * binSize;
+        const refClose = currentPrice || sub[sub.length - 1].close;
+        const gapPct = avgPrice > 0 && refClose > 0 ? ((refClose - avgPrice) / avgPrice) * 100 : null;
+        const netAmountEok = Math.round((netTotal * (avgPrice || refClose)) / 1e8);
+
+        return {
+            entity: entityKey,
+            startDate: sub[0].date,
+            endDate: sub[sub.length - 1].date,
+            daysCount: sub.length,
+            avgPrice,
+            isNetSell,
+            netTotal,
+            netAmountEok,
+            gapPct,
+            pocPrice,
+            vaLow,
+            vaHigh,
+            minP,
+            maxP,
+            binSize,
+            bins,
+            maxBinVal
+        };
+    }
+
+    function calculateUsVolumeProfile(candles, currentPrice) {
+        if (!candles || candles.length < 15) return null;
+        const nDays = state.investorAccumPeriod === 'auto' ? 120 : (parseInt(state.investorAccumPeriod, 10) || 120);
+        const sub = candles.slice(-Math.min(candles.length, nDays));
+        let avgVol = 0;
+        sub.forEach(c => { avgVol += Number(c.volume || 1); });
+        avgVol = avgVol / Math.max(1, sub.length);
+
+        let minP = Infinity, maxP = -Infinity;
+        let vwapNum = 0, vwapDen = 0;
+        sub.forEach(c => {
+            if (c.low < minP) minP = c.low;
+            if (c.high > maxP) maxP = c.high;
+            const vol = Number(c.volume || 1);
+            const typ = (c.high + c.low + c.close * 2) / 4;
+            vwapNum += typ * vol;
+            vwapDen += vol;
+        });
+        if (!isFinite(minP) || !isFinite(maxP) || maxP <= minP) return null;
+
+        const numBins = 30;
+        const binSize = (maxP - minP) / numBins;
+        const bins = new Array(numBins).fill(0);
+        sub.forEach(c => {
+            const vol = Number(c.volume || 1);
+            const isHeavy = vol >= avgVol * 1.35;
+            const mult = isHeavy ? 1.8 : 0.7;
+            const bStart = Math.max(0, Math.min(numBins - 1, Math.floor((c.low - minP) / binSize)));
+            const bEnd = Math.max(0, Math.min(numBins - 1, Math.floor((c.high - minP) / binSize)));
+            const span = Math.max(1, bEnd - bStart + 1);
+            for (let b = bStart; b <= bEnd; b++) {
+                bins[b] += (vol * mult) / span;
+            }
+        });
+
+        let maxBinVal = 0, pocIdx = 0, totalBinVol = 0;
+        for (let b = 0; b < numBins; b++) {
+            totalBinVol += bins[b];
+            if (bins[b] > maxBinVal) { maxBinVal = bins[b]; pocIdx = b; }
+        }
+        let vaLowIdx = pocIdx, vaHighIdx = pocIdx, accVol = bins[pocIdx];
+        while (accVol < totalBinVol * 0.7 && (vaLowIdx > 0 || vaHighIdx < numBins - 1)) {
+            const u = vaHighIdx < numBins - 1 ? bins[vaHighIdx + 1] : -1;
+            const d = vaLowIdx > 0 ? bins[vaLowIdx - 1] : -1;
+            if (u >= d && u >= 0) { vaHighIdx++; accVol += bins[vaHighIdx]; }
+            else if (d >= 0) { vaLowIdx--; accVol += bins[vaLowIdx]; }
+            else break;
+        }
+
+        const avgPrice = vwapDen > 0 ? vwapNum / vwapDen : (currentPrice || sub[sub.length - 1].close);
+        const refClose = currentPrice || sub[sub.length - 1].close;
+        return {
+            mode: 'US_VPVR',
+            startDate: String(sub[0].time),
+            endDate: String(sub[sub.length - 1].time),
+            vpvr: {
+                entity: 'vpvr',
+                avgPrice,
+                gapPct: avgPrice > 0 ? ((refClose - avgPrice) / avgPrice) * 100 : null,
+                pocPrice: minP + (pocIdx + 0.5) * binSize,
+                vaLow: minP + vaLowIdx * binSize,
+                vaHigh: minP + (vaHighIdx + 1) * binSize,
+                minP, maxP, binSize, bins, maxBinVal,
+                daysCount: sub.length
+            }
+        };
+    }
+
+    function buildInvestorAccumResult(stock, candles, flowPayload) {
+        const isOverseas = anyAlphabet(stock && stock.code);
+        const curPrice = (stock && stock.price) || (candles && candles.length ? candles[candles.length - 1].close : 0);
+        if (isOverseas || !flowPayload || !flowPayload.supported) {
+            return calculateUsVolumeProfile(candles, curPrice);
+        }
+        const flows = flowPayload.flows || [];
+        if (flows.length === 0) return null;
+
+        // 일봉 캔들이 있으면 날짜별 OHLC 매칭 (분봉/시봉이어도 flow.close 기반 정상 동작)
+        const ohlcByDate = new Map();
+        (candles || []).forEach(c => {
+            if (typeof c.time === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.time)) {
+                ohlcByDate.set(c.time, c);
+            }
+        });
+
+        const merged = flows.map(f => {
+            const c = ohlcByDate.get(f.date);
+            return {
+                ...f,
+                open: c ? c.open : f.close,
+                high: c ? c.high : f.close,
+                low: c ? c.low : f.close,
+                close: c ? c.close : f.close
+            };
+        }).filter(r => r.close > 0);
+
+        return {
+            mode: 'KR_FLOW',
+            code: stock.code,
+            foreign: computeEntityAccumProfile(merged, 'foreign', curPrice),
+            inst: computeEntityAccumProfile(merged, 'inst', curPrice),
+            major: computeEntityAccumProfile(merged, 'major', curPrice)
+        };
+    }
+
+    function updateAccumSummaryBar() {
+        const pillsBox = document.getElementById('cs-accum-summary-pills');
+        const entityChecks = document.querySelectorAll('.cs-accum-entity-chk');
+        if (!pillsBox) return;
+
+        if (state.investorAccumLoading) {
+            pillsBox.innerHTML = '<span style="color:#38bdf8; font-size:11px;"><i class="ph ph-spinner"></i> KRX 투자자별 매집 가격대 계산 중...</span>';
+            return;
+        }
+        if (state.investorAccumError) {
+            pillsBox.innerHTML = `<span style="color:#f87171; font-size:11px;">${state.investorAccumError}</span>`;
+            return;
+        }
+        const res = state.currentInvestorAccum;
+        if (!res) {
+            pillsBox.innerHTML = '<span style="color:#94a3b8; font-size:11px;">KRX 일별 순매수 기반 추정치</span>';
+            return;
+        }
+
+        const isOverseas = res.mode === 'US_VPVR';
+        entityChecks.forEach(el => {
+            el.style.opacity = isOverseas ? '0.4' : '1';
+            el.style.pointerEvents = isOverseas ? 'none' : 'auto';
+        });
+
+        if (isOverseas && res.vpvr) {
+            const v = res.vpvr;
+            const gSign = v.gapPct >= 0 ? '+' : '';
+            const gCol = v.gapPct >= 0 ? '#f87171' : '#60a5fa';
+            pillsBox.innerHTML = `
+                <span class="cs-accum-pill" style="border-color:rgba(56,189,248,0.4); color:#7dd3fc;">
+                    🇺🇸 대량거래 VPVR · Anchor VWAP <b>${formatPrice(v.avgPrice, true)}</b>
+                    <span style="color:${gCol};">(${gSign}${(v.gapPct || 0).toFixed(1)}%)</span>
+                </span>
+                <span class="cs-accum-pill" style="border-color:rgba(251,191,36,0.35); color:#fde68a;">
+                    핵심 매물대 ${formatPrice(v.vaLow, true)} ~ ${formatPrice(v.vaHigh, true)}
+                </span>
+            `;
+            return;
+        }
+
+        const items = [];
+        const specs = [
+            { key: 'foreign', label: '외인 평단', color: '#22d3ee', bg: 'rgba(6,182,212,0.12)', bd: 'rgba(6,182,212,0.4)' },
+            { key: 'inst', label: '기관 평단', color: '#c084fc', bg: 'rgba(168,85,247,0.12)', bd: 'rgba(168,85,247,0.4)' },
+            { key: 'major', label: '메이저 합산', color: '#fbbf24', bg: 'rgba(245,158,11,0.12)', bd: 'rgba(245,158,11,0.4)' }
+        ];
+        specs.forEach(sp => {
+            if (!state.investorAccumEntities[sp.key]) return;
+            const p = res[sp.key];
+            if (!p || !p.avgPrice) return;
+            const g = p.gapPct != null ? `${p.gapPct >= 0 ? '+' : ''}${p.gapPct.toFixed(1)}%` : '-';
+            const gCol = (p.gapPct || 0) >= 0 ? '#f87171' : '#60a5fa';
+            const tagNote = p.isNetSell ? ' (순매도 우세)' : '';
+            items.push(`
+                <span class="cs-accum-pill" style="background:${sp.bg}; border-color:${sp.bd}; color:${sp.color};" title="기준: ${p.startDate}~${p.endDate} (${p.daysCount}거래일) · POC ${formatPrice(p.pocPrice, false)} · 핵심 매집대 ${formatPrice(p.vaLow, false)}~${formatPrice(p.vaHigh, false)}">
+                    ${sp.label} <b>${formatPrice(p.avgPrice, false)}</b>
+                    <span style="color:${gCol}; font-weight:700;">(${g})</span>${tagNote}
+                </span>
+            `);
+        });
+        if (items.length === 0) {
+            pillsBox.innerHTML = '<span style="color:#94a3b8; font-size:11px;">주체(외국인/기관/합산)를 1개 이상 체크하세요</span>';
+        } else {
+            pillsBox.innerHTML = items.join('');
+        }
+    }
+
+    async function loadAndRenderInvestorAccum(stock) {
+        if (!stock) return;
+        const targetCode = stock.code;
+        state.investorAccumLoading = true;
+        state.investorAccumError = '';
+        updateAccumSummaryBar();
+
+        const flowData = await fetchInvestorFlowData(targetCode);
+        if (!state.currentStock || state.currentStock.code !== targetCode) return;
+
+        state.investorAccumLoading = false;
+        if (!flowData && !anyAlphabet(targetCode)) {
+            state.currentInvestorFlows = null;
+            state.currentInvestorAccum = null;
+            state.investorAccumError = '수급 서버 응답 지연 — 잠시 후 다시 켜주세요';
+            updateAccumSummaryBar();
+            return;
+        }
+        state.currentInvestorFlows = flowData;
+        state.currentInvestorAccum = buildInvestorAccumResult(stock, state.currentCandles, flowData);
+        updateAccumSummaryBar();
+        redrawDrawings();
+        renderBriefingAndTables(stock);
+    }
+
+    function renderInvestorAccumOnCanvas(ctx, chart, series, accumData) {
+        if (!accumData || !chart || !series) return;
+        const W = ctx.canvas.width;
+        const H = ctx.canvas.height;
+        const rightAxisX = W - 64;
+        const maxBarW = Math.min(125, Math.max(60, W * 0.14));
+        const isOverseas = accumData.mode === 'US_VPVR';
+
+        const activeProfiles = [];
+        if (isOverseas && accumData.vpvr) {
+            activeProfiles.push({
+                prof: accumData.vpvr,
+                label: 'Anchor VWAP',
+                pocLabel: 'VPVR POC',
+                color: '#38bdf8',
+                barFill: 'rgba(56, 189, 248, 0.28)',
+                pocFill: 'rgba(251, 191, 36, 0.52)',
+                vaFill: 'rgba(56, 189, 248, 0.06)',
+                dash: [5, 4]
+            });
+        } else {
+            if (state.investorAccumEntities.foreign && accumData.foreign) {
+                activeProfiles.push({
+                    prof: accumData.foreign,
+                    label: '외인 평단',
+                    pocLabel: '외인 최다매집',
+                    color: '#22d3ee',
+                    barFill: 'rgba(6, 182, 212, 0.26)',
+                    pocFill: 'rgba(34, 211, 238, 0.55)',
+                    vaFill: 'rgba(6, 182, 212, 0.06)',
+                    dash: [6, 4]
+                });
+            }
+            if (state.investorAccumEntities.inst && accumData.inst) {
+                activeProfiles.push({
+                    prof: accumData.inst,
+                    label: '기관 평단',
+                    pocLabel: '기관 최다매집',
+                    color: '#c084fc',
+                    barFill: 'rgba(168, 85, 247, 0.24)',
+                    pocFill: 'rgba(192, 132, 252, 0.55)',
+                    vaFill: 'rgba(168, 85, 247, 0.055)',
+                    dash: [4, 4]
+                });
+            }
+            if (state.investorAccumEntities.major && accumData.major) {
+                activeProfiles.push({
+                    prof: accumData.major,
+                    label: '메이저 평단',
+                    pocLabel: '메이저 최다매집',
+                    color: '#fbbf24',
+                    barFill: 'rgba(245, 158, 11, 0.26)',
+                    pocFill: 'rgba(251, 191, 36, 0.6)',
+                    vaFill: 'rgba(245, 158, 11, 0.07)',
+                    dash: []
+                });
+            }
+        }
+        if (activeProfiles.length === 0) return;
+
+        // 1. 핵심 매집 밴드 (Value Area 70%) & 우측 가격대 가로 히스토그램
+        activeProfiles.forEach((item, idx) => {
+            const p = item.prof;
+            if (!p || !p.bins || p.maxBinVal <= 0) return;
+
+            // (a) Value Area 70% 반투명 띠 (첫 번째 또는 합산 주체만 캔들 배경에 은은히 표시)
+            if (idx === 0 || p.entity === 'major') {
+                const yVaTop = series.priceToCoordinate(p.vaHigh);
+                const yVaBot = series.priceToCoordinate(p.vaLow);
+                if (yVaTop !== null && yVaBot !== null && !isNaN(yVaTop) && !isNaN(yVaBot)) {
+                    const topY = Math.min(yVaTop, yVaBot);
+                    const bandH = Math.max(4, Math.abs(yVaBot - yVaTop));
+                    ctx.save();
+                    ctx.fillStyle = item.vaFill;
+                    ctx.fillRect(46, topY, Math.max(10, rightAxisX - 46), bandH);
+                    ctx.strokeStyle = item.color;
+                    ctx.globalAlpha = 0.28;
+                    ctx.lineWidth = 1;
+                    ctx.setLineDash([2, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(46, topY);
+                    ctx.lineTo(rightAxisX, topY);
+                    ctx.moveTo(46, topY + bandH);
+                    ctx.lineTo(rightAxisX, topY + bandH);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            }
+
+            // (b) 우측 가격축 가로 매집 히스토그램 (여러 주체가 동시에 켜져 있으면 막대 세로 분할)
+            const splitCount = activeProfiles.length;
+            for (let b = 0; b < p.bins.length; b++) {
+                const val = p.bins[b];
+                if (val <= 0) continue;
+                const bLow = p.minP + b * p.binSize;
+                const bHigh = bLow + p.binSize;
+                const y1 = series.priceToCoordinate(bHigh);
+                const y2 = series.priceToCoordinate(bLow);
+                if (y1 === null || y2 === null || isNaN(y1) || isNaN(y2)) continue;
+                const topY = Math.min(y1, y2);
+                const rawH = Math.max(2, Math.abs(y2 - y1));
+                if (topY > H + 10 || topY + rawH < -10) continue;
+
+                const subH = Math.max(1.5, (rawH - 1) / splitCount);
+                const drawY = topY + idx * subH;
+                const barW = Math.max(2, (val / p.maxBinVal) * maxBarW);
+                const isPoc = Math.abs((bLow + bHigh) / 2 - p.pocPrice) < p.binSize * 0.6;
+
+                ctx.save();
+                ctx.fillStyle = isPoc ? item.pocFill : item.barFill;
+                ctx.fillRect(rightAxisX - barW, drawY, barW, subH);
+                ctx.restore();
+            }
+        });
+
+        // 2. 추정 평단선 수평선 + 겹침 회피(Collision Avoidance) 가격 알약 라벨
+        const labelQueue = [];
+        activeProfiles.forEach(item => {
+            const p = item.prof;
+            if (!p || !p.avgPrice || p.avgPrice <= 0) return;
+            const y = series.priceToCoordinate(p.avgPrice);
+            if (y === null || isNaN(y) || y < 8 || y > H - 8) return;
+
+            ctx.save();
+            ctx.strokeStyle = item.color;
+            ctx.lineWidth = p.entity === 'major' ? 2 : 1.6;
+            ctx.setLineDash(item.dash);
+            ctx.beginPath();
+            ctx.moveTo(46, y);
+            ctx.lineTo(rightAxisX, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+
+            const gapTxt = p.gapPct != null ? ` (${p.gapPct >= 0 ? '+' : ''}${p.gapPct.toFixed(1)}%)` : '';
+            const suffix = p.isNetSell ? '·매도' : '';
+            labelQueue.push({
+                rawY: y,
+                drawY: y,
+                color: item.color,
+                text: `${item.label} ${formatPrice(p.avgPrice, isOverseas)}${gapTxt}${suffix}`
+            });
+        });
+
+        // 라벨 Y좌표 겹침 방지 (최소 21px 간격 보장)
+        labelQueue.sort((a, b) => a.rawY - b.rawY);
+        for (let i = 1; i < labelQueue.length; i++) {
+            if (labelQueue[i].drawY - labelQueue[i - 1].drawY < 21) {
+                labelQueue[i].drawY = Math.min(H - 14, labelQueue[i - 1].drawY + 21);
+            }
+        }
+
+        labelQueue.forEach(lb => {
+            ctx.save();
+            ctx.font = 'bold 11px Pretendard Variable, sans-serif';
+            const tw = ctx.measureText(lb.text).width;
+            const padX = 8;
+            const boxW = tw + padX * 2;
+            const boxH = 19;
+            const bx = rightAxisX - boxW - 6;
+            const by = Math.max(4, Math.min(H - boxH - 4, lb.drawY - boxH / 2));
+
+            ctx.fillStyle = 'rgba(11, 15, 25, 0.92)';
+            ctx.fillRect(bx, by, boxW, boxH);
+            ctx.strokeStyle = lb.color;
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(bx, by, boxW, boxH);
+
+            ctx.fillStyle = lb.color;
+            ctx.textBaseline = 'middle';
+            ctx.fillText(lb.text, bx + padX, by + boxH / 2);
+            ctx.restore();
+        });
+
+        // 3. 좌측 상단 기준기간·면책 소형 범례
+        const refProf = activeProfiles[0].prof;
+        if (refProf && refProf.startDate) {
+            const note = isOverseas
+                ? `🇺🇸 대량거래 VPVR · Anchor VWAP (${refProf.daysCount}봉 기준)`
+                : `🏦 KRX 일별 순매수 추정 매집대 (${refProf.startDate}~${refProf.endDate} · 실제 계좌 평단가와 차이 존재)`;
+            ctx.save();
+            ctx.font = '600 10.5px Pretendard Variable, sans-serif';
+            const nw = ctx.measureText(note).width + 14;
+            ctx.fillStyle = 'rgba(11, 15, 25, 0.78)';
+            ctx.fillRect(52, 8, nw, 20);
+            ctx.fillStyle = '#94a3b8';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(note, 59, 18);
+            ctx.restore();
+        }
     }
 
     // 캔버스 위에 ICT 구름대 박스 및 레이블 드로잉
@@ -4892,7 +5560,7 @@
         });
 
         // 지표 On/Off 토글 버튼 (from app3.py)
-        const indBtns = container.querySelectorAll('.cs-ind-btn');
+        const indBtns = container.querySelectorAll('button.cs-ind-btn');
         indBtns.forEach(btn => {
             btn.addEventListener('click', () => {
                 const ind = btn.getAttribute('data-ind');
@@ -4928,6 +5596,69 @@
                 redrawDrawings();
                 refreshMarkersAndSeries();
                 if (ind === 'ict-zones' && state.currentStock) {
+                    renderBriefingAndTables(state.currentStock);
+                }
+            });
+        });
+
+        // 🏦 외국인·기관 매집 가격대 마스터 ON/OFF 체크박스
+        const chkAccum = container.querySelector('#cs-chk-investor-accum');
+        const accumLabel = container.querySelector('#cs-accum-master-label');
+        const accumBar = container.querySelector('#cs-accum-control-bar');
+        if (chkAccum) {
+            chkAccum.addEventListener('change', () => {
+                state.showInvestorAccum = chkAccum.checked;
+                if (accumLabel) accumLabel.classList.toggle('active', state.showInvestorAccum);
+                if (accumBar) accumBar.style.display = state.showInvestorAccum ? '' : 'none';
+                try {
+                    localStorage.setItem('dajavata_show_investor_accum_v1', state.showInvestorAccum ? '1' : '0');
+                } catch (e) {}
+
+                if (state.showInvestorAccum && state.currentStock) {
+                    if (state.currentInvestorFlows && state.currentInvestorFlows.code === state.currentStock.code) {
+                        state.currentInvestorAccum = buildInvestorAccumResult(state.currentStock, state.currentCandles, state.currentInvestorFlows);
+                        updateAccumSummaryBar();
+                        redrawDrawings();
+                        renderBriefingAndTables(state.currentStock);
+                    } else {
+                        loadAndRenderInvestorAccum(state.currentStock);
+                    }
+                } else {
+                    redrawDrawings();
+                    if (state.currentStock) renderBriefingAndTables(state.currentStock);
+                }
+            });
+        }
+
+        // 🏦 수급 매집대 주체별 체크박스 (외국인 / 기관 / 합산)
+        container.querySelectorAll('input[data-accum-entity]').forEach(el => {
+            el.addEventListener('change', () => {
+                const key = el.getAttribute('data-accum-entity');
+                state.investorAccumEntities[key] = el.checked;
+                const parentLbl = el.closest('.cs-accum-entity-chk');
+                if (parentLbl) parentLbl.classList.toggle('active', el.checked);
+                try {
+                    localStorage.setItem('dajavata_accum_entities_v1', JSON.stringify(state.investorAccumEntities));
+                } catch (e) {}
+                updateAccumSummaryBar();
+                redrawDrawings();
+                if (state.currentStock) renderBriefingAndTables(state.currentStock);
+            });
+        });
+
+        // 🏦 수급 매집대 기준 기간 버튼 (자동 / 60일 / 120일 / 240일)
+        container.querySelectorAll('.cs-accum-period-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const period = btn.getAttribute('data-accum-period');
+                state.investorAccumPeriod = period;
+                container.querySelectorAll('.cs-accum-period-btn').forEach(b => b.classList.toggle('active', b === btn));
+                try {
+                    localStorage.setItem('dajavata_accum_period_v1', period);
+                } catch (e) {}
+                if (state.currentStock) {
+                    state.currentInvestorAccum = buildInvestorAccumResult(state.currentStock, state.currentCandles, state.currentInvestorFlows);
+                    updateAccumSummaryBar();
+                    redrawDrawings();
                     renderBriefingAndTables(state.currentStock);
                 }
             });
@@ -6341,6 +7072,21 @@
         renderChart(stock, dataset);
         resizeDrawingOverlay();
 
+        // 🏦 외국인·기관 매집대 ON 상태이면 선택된 종목의 수급 매집 가격대 즉시 계산/로드
+        if (state.showInvestorAccum) {
+            if (state.currentInvestorFlows && state.currentInvestorFlows.code === stock.code) {
+                state.currentInvestorAccum = buildInvestorAccumResult(stock, state.currentCandles, state.currentInvestorFlows);
+                updateAccumSummaryBar();
+                redrawDrawings();
+                renderBriefingAndTables(stock);
+            } else {
+                state.currentInvestorAccum = null;
+                loadAndRenderInvestorAccum(stock);
+            }
+        } else {
+            state.currentInvestorAccum = null;
+        }
+
         // 종목별 동종 피어 · 관련 섹터 ETF · 벤치마크 지수 스마트 비교 드롭다운 갱신
         updateSmartCompareDropdown(stock);
         if (!dataset.isOverseas && (!window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 10)) {
@@ -6661,6 +7407,28 @@
                     </div>
                     <div class="cs-card-desc">
                         ${(stock.briefing && stock.briefing.supplyFlow) ? stock.briefing.supplyFlow : `외국인/기관 수급 및 주요 이평선/구름대 지지선에서 추세 추종 흐름이 확인됩니다.`}
+                        ${(() => {
+                            const acc = state.showInvestorAccum ? state.currentInvestorAccum : null;
+                            if (!acc) return '';
+                            if (acc.mode === 'US_VPVR' && acc.vpvr) {
+                                const v = acc.vpvr;
+                                const g = v.gapPct != null ? `${v.gapPct >= 0 ? '+' : ''}${v.gapPct.toFixed(1)}%` : '-';
+                                return `<div class="cs-accum-brief-box"><b>🇺🇸 대량거래 매물대(VPVR):</b> Anchor VWAP ${formatPrice(v.avgPrice, true)} (${g}) · 핵심 매물대 ${formatPrice(v.vaLow, true)} ~ ${formatPrice(v.vaHigh, true)}</div>`;
+                            }
+                            const rows = [];
+                            if (acc.foreign && acc.foreign.avgPrice) {
+                                const f = acc.foreign;
+                                const fg = f.gapPct != null ? `${f.gapPct >= 0 ? '+' : ''}${f.gapPct.toFixed(1)}%` : '-';
+                                rows.push(`<div><span style="color:#22d3ee; font-weight:700;">● 외국인 추정 평단:</span> ${formatPrice(f.avgPrice, false)} (${fg}) · 핵심 매집대 ${formatPrice(f.vaLow, false)}~${formatPrice(f.vaHigh, false)}</div>`);
+                            }
+                            if (acc.inst && acc.inst.avgPrice) {
+                                const ins = acc.inst;
+                                const ig = ins.gapPct != null ? `${ins.gapPct >= 0 ? '+' : ''}${ins.gapPct.toFixed(1)}%` : '-';
+                                rows.push(`<div><span style="color:#c084fc; font-weight:700;">● 기관 추정 평단:</span> ${formatPrice(ins.avgPrice, false)} (${ig}) · 핵심 매집대 ${formatPrice(ins.vaLow, false)}~${formatPrice(ins.vaHigh, false)}</div>`);
+                            }
+                            if (!rows.length) return '';
+                            return `<div class="cs-accum-brief-box">${rows.join('')}<div style="font-size:10.5px; color:#64748b; margin-top:4px;">※ KRX 일별 순매수·OHLC 기반 추정치로 실제 계좌 평단가와 차이가 있을 수 있습니다.</div></div>`;
+                        })()}
                     </div>
                 </div>
             </div>

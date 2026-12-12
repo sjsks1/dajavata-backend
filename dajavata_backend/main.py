@@ -2204,6 +2204,118 @@ def get_stock_briefing(code: str):
     _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=600)
     return result
 
+
+_investor_flow_cache = {}  # key: clean_code -> {"ts": float, "data": dict}
+
+
+def _parse_int_safe(val) -> int:
+    if val is None:
+        return 0
+    s = str(val).replace(",", "").replace("+", "").strip()
+    if not s or s == "-":
+        return 0
+    try:
+        return int(float(s))
+    except Exception:
+        return 0
+
+
+def _parse_float_safe(val) -> float:
+    if val is None:
+        return 0.0
+    s = str(val).replace(",", "").replace("%", "").replace("+", "").strip()
+    if not s or s == "-":
+        return 0.0
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+
+@app.get("/api/stocks/investor-flow/{code}")
+def get_stock_investor_flow(code: str, days: int = 240):
+    """KRX 일별 외국인·기관·개인 순매수 수량 (최대 240거래일, 매집 가격대 추정용)"""
+    clean_code = code.strip().upper()
+    if not re.match(r"^\d{6}$", clean_code):
+        return {
+            "code": clean_code,
+            "market": "US",
+            "supported": False,
+            "flows": [],
+            "note": "미국 증시는 일별 투자자 주체별 순매수를 공시하지 않아 거래량 매물대(VPVR) 모드를 사용합니다."
+        }
+
+    target_days = max(60, min(int(days or 240), 240))
+    now_ts = time.time()
+    cached = _investor_flow_cache.get(clean_code)
+    if cached and (now_ts - cached["ts"] < 900):
+        c_data = cached["data"]
+        flows_all = c_data.get("flows", [])
+        if len(flows_all) >= target_days or c_data.get("complete"):
+            return {**c_data, "flows": flows_all[-target_days:]}
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
+        "Referer": f"https://m.stock.naver.com/domestic/stock/{clean_code}/investor"
+    }
+
+    by_date = {}
+    cursor_bizdate = None
+    max_pages = max(1, (target_days + 59) // 60)
+    complete = False
+
+    for _ in range(max_pages):
+        url = f"https://m.stock.naver.com/api/stock/{clean_code}/trend?pageSize=60"
+        if cursor_bizdate:
+            url += f"&bizdate={cursor_bizdate}"
+        try:
+            r = requests.get(url, headers=headers, timeout=6)
+            if r.status_code != 200:
+                break
+            rows = r.json()
+            if not isinstance(rows, list) or len(rows) == 0:
+                complete = True
+                break
+            oldest_raw = None
+            added = 0
+            for row in rows:
+                bdate = str(row.get("bizdate") or "").strip()
+                if len(bdate) != 8 or not bdate.isdigit():
+                    continue
+                oldest_raw = bdate
+                iso_date = f"{bdate[:4]}-{bdate[4:6]}-{bdate[6:8]}"
+                if iso_date not in by_date:
+                    by_date[iso_date] = {
+                        "date": iso_date,
+                        "foreign": _parse_int_safe(row.get("foreignerPureBuyQuant")),
+                        "inst": _parse_int_safe(row.get("organPureBuyQuant")),
+                        "retail": _parse_int_safe(row.get("individualPureBuyQuant")),
+                        "close": _parse_int_safe(row.get("closePrice")),
+                        "volume": _parse_int_safe(row.get("accumulatedTradingVolume")),
+                        "foreignRatio": _parse_float_safe(row.get("foreignerHoldRatio")),
+                    }
+                    added += 1
+            if not oldest_raw or added == 0 or len(rows) < 60:
+                complete = True
+                break
+            cursor_bizdate = oldest_raw
+        except Exception:
+            break
+
+    flows_sorted = [by_date[k] for k in sorted(by_date.keys())]
+    payload = {
+        "code": clean_code,
+        "market": "KR",
+        "supported": True,
+        "count": len(flows_sorted),
+        "complete": complete or len(flows_sorted) >= 240,
+        "flows": flows_sorted,
+    }
+    if flows_sorted:
+        _investor_flow_cache[clean_code] = {"ts": now_ts, "data": payload}
+        _prune_ttl_cache(_investor_flow_cache, max_size=300, ttl_sec=900)
+    return {**payload, "flows": flows_sorted[-target_days:]}
+
 _stock_chart_cache = {}  # key: f"{clean_code}:{periodType}" -> {"ts": float, "data": dict}
 
 @app.get("/api/chart/{code}")
