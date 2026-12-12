@@ -1988,33 +1988,91 @@ document.addEventListener('DOMContentLoaded', () => {
         const postCanon = `https://dajavata.com/company/${encodeURIComponent(post.id)}`;
         setPageSeo(post.title, summaryText || `${post.title} - 다자바타 기업 개요 및 차트 분석`, postCanon, post);
 
+        // Quick Scan 요약, 예상 읽기 시간, 종목코드 추출 (정적 SEO 리포트와 동일 디자인·데이터)
+        const postBlocks = Array.isArray(post.blocks) ? post.blocks : [];
+        let charsNoSpace = 0;
+        let metricsLine = '';
+        let closingLine = '';
+        postBlocks.forEach((blk) => {
+            if (!blk || typeof blk !== 'object') return;
+            const bt = blk.type;
+            const txt = String(blk.text || '').trim();
+            if (txt && (bt === 'heading' || bt === 'paragraph' || bt === 'bulleted_list_item' || bt === 'numbered_list_item' || bt === 'callout' || bt === 'quote')) {
+                charsNoSpace += txt.replace(/\s+/g, '').length;
+            }
+            if (bt === 'callout' && txt) {
+                if (txt.startsWith('핵심 관전 포인트 요약:')) {
+                    closingLine = txt.slice('핵심 관전 포인트 요약:'.length).trim();
+                } else if (!metricsLine && (txt.includes('|') || /시가총액|PER|PBR/.test(txt))) {
+                    metricsLine = txt;
+                }
+            }
+        });
+        const readMin = Math.max(1, Math.round(charsNoSpace / 550));
+        const quickSummaryText = closingLine || summaryText;
+        const quickScanHtml = (metricsLine || quickSummaryText) ? `
+            <section class="company-quick-scan" aria-label="리포트 핵심 요약">
+                <div class="company-quick-scan-title">📌 리포트 핵심 요약 (Quick Scan)</div>
+                ${metricsLine ? `<div class="company-quick-scan-metrics">${escapeHtml(metricsLine)}</div>` : ''}
+                ${quickSummaryText ? `<p class="company-quick-scan-text">${escapeHtml(quickSummaryText)}</p>` : ''}
+            </section>
+        ` : '';
+
+        const idCodeMatch = String(post.id || '').match(/_(\d[0-9A-Za-z]{5})$/);
+        const titleCodeMatch = String(post.title || '').match(/\(\s*(\d[0-9A-Za-z]{5})\s*\)/);
+        const tickerCode = (idCodeMatch ? idCodeMatch[1] : (titleCodeMatch ? titleCodeMatch[1] : '')).toUpperCase();
+        const nameMatch = tickerCode ? String(post.title || '').match(new RegExp(`([가-힣A-Za-z0-9·&]+)\\s*\\(\\s*${tickerCode}\\s*\\)`)) : null;
+        const tickerName = nameMatch ? nameMatch[1].trim() : '';
+
+        const learningClusterHtml = `
+            <aside class="company-toc-box company-learning-cluster" aria-label="리포트 지표 학습 가이드">
+                <div class="company-toc-title">📖 이 리포트에 쓰인 차트 지표 해설 (인터랙티브 학습 가이드)</div>
+                <ul class="company-toc-list">
+                    <li><a href="/?view=learning-detail&id=learn_20261213_investor_accum" class="company-learn-jump" data-learn-id="learn_20261213_investor_accum">외국인·기관 매집 가격대(추정 평단가) &amp; 미국 VPVR 원리</a></li>
+                    <li><a href="/?view=learning-detail&id=learn_20261210_ict_smc" class="company-learn-jump" data-learn-id="learn_20261210_ict_smc">ICT·SMC 스마트머니 8대 구조(OB·FVG·IFVG·BPR) 해석법</a></li>
+                    <li><a href="/?view=learning-detail&id=learn_20261210_ma_volume" class="company-learn-jump" data-learn-id="learn_20261210_ma_volume">이동평균선(5·20·60·120·240일) 배열과 거래량 추세 읽기</a></li>
+                    <li><a href="/?view=learning-detail&id=learn_20261210_bb_rsi" class="company-learn-jump" data-learn-id="learn_20261210_bb_rsi">볼린저밴드(%B·밴드폭)와 Wilder RSI(14) 모멘텀 해석법</a></li>
+                </ul>
+            </aside>
+        `;
+
         tr.innerHTML = `
             <td colspan="10" style="padding: 24px 20px;">
                 <div class="insight-article-container">
                     <div class="insight-meta-bar">
-                        <div style="display:flex; align-items:center; gap:6px;">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                             <i class="ph ph-calendar"></i>
-                            <span>작성일: ${post.date || '-'}</span>
-                            <span style="background:rgba(59,130,246,0.15); color:#60a5fa; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:700; margin-left:6px;">기업분석</span>
+                            <span>작성일: ${escapeHtml(post.date || '-')} · 작성: DAJAVATA 리서치 · 읽기 약 ${readMin}분</span>
+                            <span style="background:rgba(59,130,246,0.15); color:#60a5fa; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:700; margin-left:4px;">기업분석</span>
                         </div>
-                        <div style="display:flex; align-items:center; gap:8px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            ${tickerCode ? `
+                                <button id="company-open-scanner-btn" type="button" class="company-scanner-btn">
+                                    실시간 AI 차트 분석 →
+                                </button>
+                            ` : ''}
                             <button id="copy-company-link-btn" style="background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--text-main); padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                 <i class="ph ph-share-network"></i> 링크 복사
                             </button>
                             ${window.isDajavataAdmin ? `
-                                <button id="single-admin-edit-company-btn" data-id="${post.id}" style="background:rgba(59,130,246,0.18); border:1px solid #3b82f6; color:#93c5fd; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                <button id="single-admin-edit-company-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(59,130,246,0.18); border:1px solid #3b82f6; color:#93c5fd; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                     <i class="ph ph-pencil-simple"></i> 수정
                                 </button>
-                                <button id="single-admin-delete-company-btn" data-id="${post.id}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                <button id="single-admin-delete-company-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                     <i class="ph ph-trash"></i> 삭제
                                 </button>
                             ` : ''}
                         </div>
                     </div>
 
+                    ${quickScanHtml}
+                    <div id="company-spa-toc-slot"></div>
+
                     <div class="insight-body-content">
                         ${formattedContent}
                     </div>
+
+                    ${learningClusterHtml}
 
                     <!-- 법적 면책 고지 카드 -->
                     <div class="insight-disclaimer-card">
@@ -2030,6 +2088,74 @@ document.addEventListener('DOMContentLoaded', () => {
             </td>
         `;
         tbody.appendChild(tr);
+
+        // 목차 (바로가기) 동적 생성 및 부드러운 섹션 이동
+        const tocSlot = tr.querySelector('#company-spa-toc-slot');
+        const bodyH2s = Array.from(tr.querySelectorAll('.insight-body-content h2'));
+        if (tocSlot && bodyH2s.length >= 3) {
+            const tocNav = document.createElement('nav');
+            tocNav.className = 'company-toc-box';
+            tocNav.setAttribute('aria-label', '리포트 목차');
+            const tocTitle = document.createElement('div');
+            tocTitle.className = 'company-toc-title';
+            tocTitle.textContent = '목차 (바로가기)';
+            const tocUl = document.createElement('ul');
+            tocUl.className = 'company-toc-list';
+            bodyH2s.forEach((h2El, idx) => {
+                const secId = `company-spa-sec-${idx + 1}`;
+                h2El.id = secId;
+                h2El.style.scrollMarginTop = '24px';
+                const li = document.createElement('li');
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = (h2El.textContent || '').trim();
+                btn.addEventListener('click', () => {
+                    h2El.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
+                li.appendChild(btn);
+                tocUl.appendChild(li);
+            });
+            tocNav.appendChild(tocTitle);
+            tocNav.appendChild(tocUl);
+            tocSlot.appendChild(tocNav);
+        }
+
+        // 실시간 AI 차트 분석 원클릭 이동
+        const scannerJumpBtn = tr.querySelector('#company-open-scanner-btn');
+        if (scannerJumpBtn && tickerCode) {
+            scannerJumpBtn.addEventListener('click', () => {
+                if (typeof window.openInDajavataScanner === 'function') {
+                    window.openInDajavataScanner(tickerCode, tickerName || tickerCode);
+                } else {
+                    window.location.href = `/?view=scanner&code=${encodeURIComponent(tickerCode)}`;
+                }
+            });
+        }
+
+        // 하단 4대 인터랙티브 학습 가이드 원클릭 SPA 이동
+        tr.querySelectorAll('.company-learn-jump').forEach((linkEl) => {
+            linkEl.addEventListener('click', async (ev) => {
+                const learnId = linkEl.getAttribute('data-learn-id');
+                if (!learnId) return;
+                ev.preventDefault();
+                try {
+                    if (!Array.isArray(window.allLearningPosts) || window.allLearningPosts.length === 0) {
+                        if (typeof loadLearningPosts === 'function') {
+                            await loadLearningPosts();
+                        }
+                    }
+                    const foundLearn = (window.allLearningPosts || []).find((p) => p && p.id === learnId);
+                    if (foundLearn) {
+                        document.querySelectorAll('.menu-list li').forEach((el) => el.classList.remove('active'));
+                        const learnLi = document.querySelector('.menu-list li[data-action="learning"]');
+                        if (learnLi) learnLi.classList.add('active');
+                        renderSingleLearning(foundLearn, true);
+                        return;
+                    }
+                } catch (e) {}
+                window.location.href = `/?view=learning-detail&id=${encodeURIComponent(learnId)}`;
+            });
+        });
 
         // 링크 복사
         const copyBtn = document.getElementById('copy-company-link-btn');

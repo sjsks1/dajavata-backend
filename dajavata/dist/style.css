@@ -1601,4 +1601,149 @@ select:focus-visible {
     }
 }
 
+/* =========================================================================
+   [기업개요 및 차트분석 SPA 상세 뷰 강화] Quick Scan · 목차 · 학습 가이드 박스
+   ========================================================================= */
+.company-scanner-btn {
+    background: rgba(59, 130, 246, 0.14);
+    border: 1px solid rgba(59, 130, 246, 0.38);
+    color: #93c5fd;
+    padding: 4px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: all 0.18s ease;
+    font-family: inherit;
+}
+.company-scanner-btn:hover {
+    background: rgba(59, 130, 246, 0.26);
+    border-color: rgba(96, 165, 250, 0.7);
+    color: #ffffff;
+}
+.company-quick-scan {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.09), rgba(59, 130, 246, 0.09));
+    border: 1px solid rgba(59, 130, 246, 0.28);
+    border-left: 4px solid #10b981;
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin: 0 0 18px 0;
+}
+.company-quick-scan-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #34d399;
+    margin: 0 0 10px 0;
+    letter-spacing: 0.2px;
+}
+.company-quick-scan-metrics {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    background: rgba(15, 23, 42, 0.58);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 9px 13px;
+    margin: 0 0 10px 0;
+    line-height: 1.55;
+    word-break: keep-all;
+}
+.company-quick-scan-text {
+    margin: 0;
+    font-size: 14.5px;
+    color: #e2e8f0;
+    line-height: 1.72;
+    word-break: keep-all;
+}
+.company-toc-box {
+    background: rgba(15, 23, 42, 0.62);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 20px;
+    margin: 0 0 24px 0;
+}
+.company-toc-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: #93c5fd;
+    margin: 0 0 10px 0;
+    letter-spacing: 0.2px;
+}
+.company-toc-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 7px 20px;
+}
+.company-toc-list li button,
+.company-toc-list li a {
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0;
+    text-align: left;
+    font-family: inherit;
+    font-size: 13.5px;
+    color: #cbd5e1;
+    line-height: 1.5;
+    cursor: pointer;
+    text-decoration: none;
+    transition: color 0.15s ease;
+    word-break: keep-all;
+}
+.company-toc-list li button:hover,
+.company-toc-list li a:hover {
+    color: #60a5fa;
+    text-decoration: underline;
+}
+.company-learning-cluster {
+    margin: 26px 0 18px 0;
+}
+body.light-theme .company-scanner-btn {
+    background: rgba(37, 99, 235, 0.1);
+    border-color: rgba(37, 99, 235, 0.35);
+    color: #1d4ed8;
+}
+body.light-theme .company-scanner-btn:hover {
+    background: #2563eb;
+    color: #ffffff;
+}
+body.light-theme .company-quick-scan {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(59, 130, 246, 0.06));
+    border-color: rgba(37, 99, 235, 0.25);
+    border-left-color: #059669;
+}
+body.light-theme .company-quick-scan-title {
+    color: #047857;
+}
+body.light-theme .company-quick-scan-metrics {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.12);
+}
+body.light-theme .company-quick-scan-text {
+    color: #1e293b;
+}
+body.light-theme .company-toc-box {
+    background: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.12);
+}
+body.light-theme .company-toc-title {
+    color: #1d4ed8;
+}
+body.light-theme .company-toc-list li button,
+body.light-theme .company-toc-list li a {
+    color: #334155;
+}
+body.light-theme .company-toc-list li button:hover,
+body.light-theme .company-toc-list li a:hover {
+    color: #2563eb;
+}
+
+
 
