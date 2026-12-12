@@ -2123,8 +2123,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // 인터랙티브 3D 아이소메트릭 도해 동일 출처 격리 임베드 (기존 SPA CSS/JS와 완전 분리)
         const ANATOMY_LEARNING_EMBEDS = {
-            'learn_20261210_ict_smc': '/learning/embed_ict_smc.html',
-            'learn_20261213_investor_accum': '/learning/embed_investor_accum.html'
+            'learn_20261210_ict_smc': '/learning/embed_ict_smc?v=2',
+            'learn_20261213_investor_accum': '/learning/embed_investor_accum?v=2'
         };
         const embedSrc = ANATOMY_LEARNING_EMBEDS[String(post.id || '')] || '';
         const anatomyEmbedHtml = embedSrc ? `
@@ -2134,9 +2134,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     data-anatomy-id="${escapeHtml(post.id)}"
                     src="${embedSrc}"
                     title="${escapeHtml(post.title)} 인터랙티브 3D 도해"
-                    loading="lazy"
                     scrolling="no"
-                    style="width:100%; height:640px; border:none; border-radius:12px; display:block; background:transparent; overflow:hidden;"
+                    style="width:100%; height:700px; border:1px solid rgba(148,163,184,0.18); border-radius:12px; display:block; background:#101521; overflow:hidden;"
                 ></iframe>
             </div>
         ` : '';
