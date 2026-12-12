@@ -213,7 +213,7 @@
                         </li>
                         <li data-action="rising"><a href="/?view=themes&amp;action=rising"><i class="ph ph-trend-up"></i> 상승중인 테마</a></li>
                         <li data-action="falling"><a href="/?view=themes&amp;action=falling"><i class="ph ph-trend-down"></i> 하락중인 테마</a></li>
-                        <li data-action="high-return"><a href="/?view=themes&amp;action=high-return"><i class="ph ph-rocket"></i> 기대수익률 높은 테마</a></li>
+                        <li data-action="high-return" title="52주 고점 대비 복귀 여력(거리) 기준 정렬"><a href="/?view=themes&amp;action=high-return"><i class="ph ph-rocket"></i> 기대수익률 높은 테마</a></li>
                         <li data-action="neglected"><a href="/?view=themes&amp;action=neglected"><i class="ph ph-ghost"></i> 많이 소외된 테마</a></li>
                     </ul>
                 </div>
@@ -534,11 +534,10 @@
                             불필요한 회원가입 절차 없이 익명으로 안전하게 활용하실 수 있습니다.</p>
                     </div>
 
-                    <h3 class="legal-section-title"><i class="ph-bold ph-hard-drive"></i> 제1조 (트레이더 룸 데이터의 브라우저 로컬 격리)
+                    <h3 class="legal-section-title"><i class="ph-bold ph-hard-drive"></i> 제1조 (트레이더 룸 데이터의 브라우저 로컬 격리 · 선택적 백업)
                     </h3>
-                    <p>이용자가 트레이더 룸(매매 시나리오, 손익 및 비중 계산기, 매매일지 및 복기, 관심종목 포커스 리스트)에 입력하는 일체의 투자 데이터는 <strong>오직 이용자의 기기
-                            브라우저 로컬 저장소(localStorage: <code>dajavata_trader_db_v1</code>)에만 안전하게 보관</strong>됩니다. 다자바타의
-                        중앙 서버나 제3자 데이터베이스로 결코 전송되지 않으므로, 데이터 유출이나 해킹 위험으로부터 100% 안전합니다.</p>
+                    <p>이용자가 트레이더 룸(매매 시나리오, 손익 및 비중 계산기, 매매일지 및 복기, 관심종목 포커스 리스트)에 입력하는 일체의 투자 데이터는 <strong>기본적으로 이용자의 기기
+                            브라우저 로컬 저장소(localStorage: <code>dajavata_trader_db_v1</code>)에만 안전하게 보관</strong>되며 서버로 자동 전송되지 않습니다. 다만 이용자가 직접 <strong>[클라우드 백업]</strong> 버튼을 눌러 실행한 경우에 한해 기기 소유권 인증 토큰으로 보호된 상태로 백업 스냅샷이 서버에 보관될 수 있습니다.</p>
 
                     <h3 class="legal-section-title"><i class="ph-bold ph-database"></i> 제2조 (데이터의 보관 및 백업/삭제)</h3>
                     <p>로컬 데이터는 사용자의 브라우저 캐시 삭제 시 함께 정리될 수 있습니다. 중요한 매매 기록의 영구 보존을 위해 트레이더 룸의 '데이터 보관함' 탭에서 언제든지 JSON 백업
@@ -846,12 +845,12 @@
         </div>
     </div>
 
-    <script src="chart_scanner.js?v=37"></script>
+    <script src="chart_scanner.js?v=38"></script>
     <script src="trader_room.js?v=11"></script>
     <script src="quant_hub.js?v=17"></script>
-    <script src="community_hub.js?v=25"></script>
-    <script src="app.js?v=50"></script>
-    <script src="dajavata_pro.js?v=8"></script>
+    <script src="community_hub.js?v=26"></script>
+    <script src="app.js?v=51"></script>
+    <script src="dajavata_pro.js?v=9"></script>
     <script src="mobile_ux.js?v=1"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->

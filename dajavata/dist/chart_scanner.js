@@ -1834,7 +1834,12 @@
                     else if (stockData['1D'] && stockData['1D'].length > 0) candleList = stockData['1D'];
                     if (candleList && candleList.length > 0) {
                         const candles = candleList.map(c => ({
-                            time: c.time, open: c.open, high: c.high, low: c.low, close: c.close
+                            time: c.time,
+                            open: c.open,
+                            high: c.high,
+                            low: c.low,
+                            close: c.close,
+                            volume: (c.volume !== undefined && c.volume !== null) ? Number(c.volume) : null
                         }));
                         return saveAndReturn(finalizeProcessedCandles(candles, tf, stock, true, false));
                     }
@@ -2036,32 +2041,8 @@
         });
 
         if (isOverseas && isIntraday && candles.length > 0 && !hasRealIntraday) {
-            const lastC = candles[candles.length - 1];
-            const count = tf.endsWith('h') ? 40 : 60;
-            const stepSec = tf.endsWith('h') ? (parseInt(tf) || 1) * 3600 : (parseInt(tf) || 5) * 60;
-            const nowTs = Math.floor(new Date().getTime() / 1000);
-            const startTs = nowTs - count * stepSec;
-            let runningP = lastC.open;
-            const intradayCandles = [];
-            for (let i = 0; i < count; i++) {
-                const cTime = startTs + i * stepSec;
-                const progress = i / count;
-                const target = lastC.open + (lastC.close - lastC.open) * progress;
-                const wave = Math.sin(i / 3.5) * (lastC.high - lastC.low) * 0.15;
-                const openP = parseFloat(runningP.toFixed(2));
-                const closeP = (i === count - 1) ? lastC.close : parseFloat((target + wave).toFixed(2));
-                const highP = parseFloat(Math.max(openP, closeP, openP + Math.abs(wave) * 0.8).toFixed(2));
-                const lowP = parseFloat(Math.min(openP, closeP, openP - Math.abs(wave) * 0.8).toFixed(2));
-                runningP = closeP;
-                intradayCandles.push({
-                    time: cTime,
-                    open: openP,
-                    high: highP,
-                    low: lowP,
-                    close: closeP
-                });
-            }
-            return finalizeProcessedCandles(intradayCandles, tf, stock, true, true);
+            // 실측 분/시봉이 없는 경우 가짜 사인파 봉을 합성하지 않고 실측 일봉 그대로 반환
+            return finalizeProcessedCandles(candles, '1D', stock, true, false);
         }
 
         return finalizeProcessedCandles(candles, tf, stock, isOverseas, isIntraday);
@@ -2170,55 +2151,10 @@
                 }
             });
             finalCandles = Array.from(yearMap.values());
-            // 과거 역사적 앵커 (2009년 상장 사이클부터 2024년까지 폭넓은 16개년 역사 복원)
-            if (finalCandles.length < 10) {
-                const p2025 = finalCandles[0] ? finalCandles[0].open : stock.price * 0.45;
-                const historicalAnchors = [
-                    { time: '2009-01-01', open: Math.round(p2025 * 0.10), high: Math.round(p2025 * 0.14), low: Math.round(p2025 * 0.08), close: Math.round(p2025 * 0.13) },
-                    { time: '2010-01-01', open: Math.round(p2025 * 0.13), high: Math.round(p2025 * 0.17), low: Math.round(p2025 * 0.11), close: Math.round(p2025 * 0.15) },
-                    { time: '2011-01-01', open: Math.round(p2025 * 0.15), high: Math.round(p2025 * 0.19), low: Math.round(p2025 * 0.12), close: Math.round(p2025 * 0.16) },
-                    { time: '2012-01-01', open: Math.round(p2025 * 0.16), high: Math.round(p2025 * 0.20), low: Math.round(p2025 * 0.14), close: Math.round(p2025 * 0.17) },
-                    { time: '2013-01-01', open: Math.round(p2025 * 0.17), high: Math.round(p2025 * 0.22), low: Math.round(p2025 * 0.15), close: Math.round(p2025 * 0.19) },
-                    { time: '2014-01-01', open: Math.round(p2025 * 0.19), high: Math.round(p2025 * 0.24), low: Math.round(p2025 * 0.17), close: Math.round(p2025 * 0.21) },
-                    { time: '2015-01-01', open: Math.round(p2025 * 0.21), high: Math.round(p2025 * 0.26), low: Math.round(p2025 * 0.18), close: Math.round(p2025 * 0.22) },
-                    { time: '2016-01-01', open: Math.round(p2025 * 0.22), high: Math.round(p2025 * 0.28), low: Math.round(p2025 * 0.19), close: Math.round(p2025 * 0.25) },
-                    { time: '2017-01-01', open: Math.round(p2025 * 0.25), high: Math.round(p2025 * 0.35), low: Math.round(p2025 * 0.23), close: Math.round(p2025 * 0.32) },
-                    { time: '2018-01-01', open: Math.round(p2025 * 0.32), high: Math.round(p2025 * 0.36), low: Math.round(p2025 * 0.22), close: Math.round(p2025 * 0.24) },
-                    { time: '2019-01-01', open: Math.round(p2025 * 0.24), high: Math.round(p2025 * 0.30), low: Math.round(p2025 * 0.21), close: Math.round(p2025 * 0.28) },
-                    { time: '2020-01-01', open: Math.round(p2025 * 0.28), high: Math.round(p2025 * 0.35), low: Math.round(p2025 * 0.22), close: Math.round(p2025 * 0.32) },
-                    { time: '2021-01-01', open: Math.round(p2025 * 0.32), high: Math.round(p2025 * 0.45), low: Math.round(p2025 * 0.29), close: Math.round(p2025 * 0.38) },
-                    { time: '2022-01-01', open: Math.round(p2025 * 0.38), high: Math.round(p2025 * 0.41), low: Math.round(p2025 * 0.24), close: Math.round(p2025 * 0.26) },
-                    { time: '2023-01-01', open: Math.round(p2025 * 0.26), high: Math.round(p2025 * 0.46), low: Math.round(p2025 * 0.25), close: Math.round(p2025 * 0.44) },
-                    { time: '2024-01-01', open: Math.round(p2025 * 0.44), high: Math.round(p2025 * 0.72), low: Math.round(p2025 * 0.42), close: Math.round(p2025 * 0.65) }
-                ];
-                finalCandles = historicalAnchors.concat(finalCandles);
-            }
         } else if (isIntraday) {
-            // 분봉/시봉: 최근 일봉 당일 범위를 바탕으로 실감나는 장중 틱/캔들 생성
-            const lastC = dailyCandles[dailyCandles.length - 1];
-            const count = tf.endsWith('h') ? 40 : 60;
-            const stepSec = tf.endsWith('h') ? (parseInt(tf) || 1) * 3600 : (parseInt(tf) || 5) * 60;
-            const nowTs = Math.floor(new Date().getTime() / 1000);
-            const startTs = nowTs - count * stepSec;
-            let runningP = lastC.open;
-            for (let i = 0; i < count; i++) {
-                const cTime = startTs + i * stepSec;
-                const progress = i / count;
-                const target = lastC.open + (lastC.close - lastC.open) * progress;
-                const wave = Math.sin(i / 3.5) * (lastC.high - lastC.low) * 0.15;
-                const openP = Math.round(runningP);
-                const closeP = (i === count - 1) ? lastC.close : Math.round(target + wave);
-                const highP = Math.max(openP, closeP, Math.round(openP + Math.abs(wave) * 0.8));
-                const lowP = Math.min(openP, closeP, Math.round(openP - Math.abs(wave) * 0.8));
-                runningP = closeP;
-                finalCandles.push({
-                    time: cTime,
-                    open: openP,
-                    high: highP,
-                    low: lowP,
-                    close: closeP
-                });
-            }
+            // SMC API는 일봉 기반이므로 가짜 사인파 분/시봉을 합성하지 않고 실측 일봉 그대로 사용
+            finalCandles = dailyCandles;
+            return finalizeProcessedCandles(finalCandles, '1D', stock, isOverseas, false);
         }
 
         return finalizeProcessedCandles(finalCandles, tf, stock, isOverseas, isIntraday);
@@ -3511,10 +3447,12 @@
     // 🏦 외국인·기관 매집 가격대(Investor Volume Profile) & 추정 평단가 엔진
     // -------------------------------------------------------------
     const investorFlowMemCache = new Map(); // code -> { ts, data }
+    const dailyOhlcCacheByCode = new Map(); // code -> Map(YYYY-MM-DD -> {open,high,low,close})
 
     async function fetchInvestorFlowData(code) {
         const cleanCode = String(code || '').trim().toUpperCase();
-        const isKr = /^\d{6}$/.test(cleanCode);
+        // 국내 6자리 종목코드(영문 혼합 우선주/ETF 포함 예: 005930, 38380K, 0233A0) 통일 판정
+        const isKr = !isOverseasStock(cleanCode);
         if (!isKr) {
             return { code: cleanCode, market: 'US', supported: false, flows: [] };
         }
@@ -3725,16 +3663,25 @@
         if (!candles || candles.length < 15) return null;
         const nDays = state.investorAccumPeriod === 'auto' ? 120 : (parseInt(state.investorAccumPeriod, 10) || 120);
         const sub = candles.slice(-Math.min(candles.length, nDays));
+        let validVolCount = 0;
         let avgVol = 0;
-        sub.forEach(c => { avgVol += Number(c.volume || 1); });
-        avgVol = avgVol / Math.max(1, sub.length);
+        sub.forEach(c => {
+            const v = Number(c.volume);
+            if (Number.isFinite(v) && v > 0) {
+                validVolCount++;
+                avgVol += v;
+            }
+        });
+        const hasRealVolume = validVolCount >= Math.max(5, Math.floor(sub.length * 0.5));
+        avgVol = validVolCount > 0 ? avgVol / validVolCount : 0;
 
         let minP = Infinity, maxP = -Infinity;
         let vwapNum = 0, vwapDen = 0;
         sub.forEach(c => {
             if (c.low < minP) minP = c.low;
             if (c.high > maxP) maxP = c.high;
-            const vol = Number(c.volume || 1);
+            const rawV = Number(c.volume);
+            const vol = hasRealVolume ? (Number.isFinite(rawV) && rawV > 0 ? rawV : 0) : 1;
             const typ = (c.high + c.low + c.close * 2) / 4;
             vwapNum += typ * vol;
             vwapDen += vol;
@@ -3745,9 +3692,11 @@
         const binSize = (maxP - minP) / numBins;
         const bins = new Array(numBins).fill(0);
         sub.forEach(c => {
-            const vol = Number(c.volume || 1);
-            const isHeavy = vol >= avgVol * 1.35;
-            const mult = isHeavy ? 1.8 : 0.7;
+            const rawV = Number(c.volume);
+            const vol = hasRealVolume ? (Number.isFinite(rawV) && rawV > 0 ? rawV : 0) : 1;
+            if (vol <= 0) return;
+            const isHeavy = hasRealVolume && avgVol > 0 && vol >= avgVol * 1.35;
+            const mult = hasRealVolume ? (isHeavy ? 1.8 : 0.7) : 1.0;
             const bStart = Math.max(0, Math.min(numBins - 1, Math.floor((c.low - minP) / binSize)));
             const bEnd = Math.max(0, Math.min(numBins - 1, Math.floor((c.high - minP) / binSize)));
             const span = Math.max(1, bEnd - bStart + 1);
@@ -3774,10 +3723,12 @@
         const refClose = currentPrice || sub[sub.length - 1].close;
         return {
             mode: 'US_VPVR',
+            hasRealVolume,
             startDate: String(sub[0].time),
             endDate: String(sub[sub.length - 1].time),
             vpvr: {
                 entity: 'vpvr',
+                hasRealVolume,
                 avgPrice,
                 gapPct: avgPrice > 0 ? ((refClose - avgPrice) / avgPrice) * 100 : null,
                 pocPrice: minP + (pocIdx + 0.5) * binSize,
@@ -3790,7 +3741,7 @@
     }
 
     function buildInvestorAccumResult(stock, candles, flowPayload) {
-        const isOverseas = anyAlphabet(stock && stock.code);
+        const isOverseas = isOverseasStock(stock && stock.code, stock && stock.market);
         const curPrice = (stock && stock.price) || (candles && candles.length ? candles[candles.length - 1].close : 0);
         if (isOverseas || !flowPayload || !flowPayload.supported) {
             return calculateUsVolumeProfile(candles, curPrice);
@@ -3798,13 +3749,18 @@
         const flows = flowPayload.flows || [];
         if (flows.length === 0) return null;
 
-        // 일봉 캔들이 있으면 날짜별 OHLC 매칭 (분봉/시봉이어도 flow.close 기반 정상 동작)
-        const ohlcByDate = new Map();
-        (candles || []).forEach(c => {
-            if (typeof c.time === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.time)) {
-                ohlcByDate.set(c.time, c);
-            }
-        });
+        // 화면 주기가 일봉(1D)일 때만 일봉 OHLC 맵을 갱신하여, 분봉/주봉 전환 시에도 평단가 일관성 유지
+        const codeKey = String(stock.code || '').trim().toUpperCase();
+        if (state.activeTimeframe === '1D' && Array.isArray(candles) && candles.length > 0) {
+            const dMap = new Map();
+            candles.forEach(c => {
+                if (typeof c.time === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.time)) {
+                    dMap.set(c.time, c);
+                }
+            });
+            if (dMap.size > 0) dailyOhlcCacheByCode.set(codeKey, dMap);
+        }
+        const ohlcByDate = dailyOhlcCacheByCode.get(codeKey) || new Map();
 
         const merged = flows.map(f => {
             const c = ohlcByDate.get(f.date);
@@ -3855,9 +3811,10 @@
             const v = res.vpvr;
             const gSign = v.gapPct >= 0 ? '+' : '';
             const gCol = v.gapPct >= 0 ? '#f87171' : '#60a5fa';
+            const modeLbl = v.hasRealVolume ? '🇺🇸 대량거래 VPVR · Anchor VWAP' : '🇺🇸 가격 체류 분포(TPO) · 중심가';
             pillsBox.innerHTML = `
                 <span class="cs-accum-pill" style="border-color:rgba(56,189,248,0.4); color:#7dd3fc;">
-                    🇺🇸 대량거래 VPVR · Anchor VWAP <b>${formatPrice(v.avgPrice, true)}</b>
+                    ${modeLbl} <b>${formatPrice(v.avgPrice, true)}</b>
                     <span style="color:${gCol};">(${gSign}${(v.gapPct || 0).toFixed(1)}%)</span>
                 </span>
                 <span class="cs-accum-pill" style="border-color:rgba(251,191,36,0.35); color:#fde68a;">
@@ -7382,11 +7339,11 @@
                     </div>
                 </div>
 
-                <!-- 2. 매매 타점 & 손절 가이드 -->
+                <!-- 2. 기술적 참고 시나리오 & 손절 기준 -->
                 <div class="cs-briefing-card" style="border-color: rgba(245, 158, 11, 0.3);">
                     <div class="cs-card-label">
                         <i class="ph-fill ph-scales" style="color: var(--cs-accent-gold);"></i>
-                        추천 매매 타점 및 손절 가이드
+                        기술적 참고 시나리오 및 손절 기준
                     </div>
                     <div class="cs-card-value-big" style="color: var(--cs-accent-gold);">
                         손절가 ${formatPrice(stock.stopPrice, isOverseas)}
@@ -7492,6 +7449,20 @@
 
             for (let j = idx + 1; j <= exitIdx; j++) {
                 const c = candles[j];
+                const cOpen = Number(c.open || c.close || entryPx);
+                // 갭하락 시가 체결 (손절가 아래로 시가 출발 시 실제 시가로 손실 정직 반영)
+                if (cOpen <= slPx) {
+                    exitPx = cOpen;
+                    exitIdx = j;
+                    break;
+                }
+                // 갭상승 시가 체결
+                if (cOpen >= tpPx) {
+                    exitPx = cOpen;
+                    exitIdx = j;
+                    break;
+                }
+                // 장중 터치: 동일 봉에서 SL·TP 동시 도달 시 보수적으로 손절(SL) 우선 처리
                 if (c.low <= slPx) {
                     exitPx = slPx;
                     exitIdx = j;
@@ -7522,7 +7493,7 @@
         const winRate = trades > 0 ? (wins / trades) * 100 : 0;
         const avgWin = wins > 0 ? totalGain / wins : 0;
         const avgLoss = lossCnt > 0 ? totalLoss / lossCnt : 0;
-        const avgRR = avgLoss > 0 ? (avgWin / avgLoss) : (avgWin > 0 ? 3.0 : 0);
+        const avgRR = avgLoss > 0 ? (avgWin / avgLoss) : null;
         return {
             trades,
             winRate,
@@ -7601,7 +7572,7 @@
                                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:11.5px;">
                                     <div><span style="color:#64748b;">승률</span> <strong style="color:${wrColor}; font-family:monospace;">${r.winRate.toFixed(1)}%</strong></div>
                                     <div><span style="color:#64748b;">누적</span> <strong style="color:${retColor}; font-family:monospace;">${r.cumRet >= 0 ? '+' : ''}${r.cumRet.toFixed(1)}%</strong></div>
-                                    <div><span style="color:#64748b;">손익비</span> <strong style="color:#cbd5e1; font-family:monospace;">1:${r.avgRR.toFixed(2)}</strong></div>
+                                    <div><span style="color:#64748b;">손익비</span> <strong style="color:#cbd5e1; font-family:monospace;">${r.avgRR !== null ? `1:${r.avgRR.toFixed(2)}` : (r.winRate === 100 ? '무손실(∞)' : '산출 불가')}</strong></div>
                                     <div><span style="color:#64748b;">MDD</span> <strong style="color:#f87171; font-family:monospace;">-${r.mdd.toFixed(1)}%</strong></div>
                                 </div>
                             ` : `<div style="font-size:11.5px; color:#64748b; padding:6px 0;">해당 기간 발생 시그널 없음</div>`}
@@ -7610,7 +7581,7 @@
                 }).join('')}
             </div>
             <div style="padding:0 12px 10px; font-size:11px; color:#64748b;">
-                * ${cfg.label} 기준 과거 차트 캔들 시뮬레이션 참고치이며, 수수료·슬리피지 및 미래 수익을 보장하지 않습니다.
+                * ${cfg.label} 기준 과거 차트 캔들 시뮬레이션 참고치(갭 시가 체결·동시 도달 시 손절 우선 적용)이며, 수수료·슬리피지 및 미래 수익을 보장하지 않습니다.
             </div>
         `;
     }

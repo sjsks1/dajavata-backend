@@ -146,6 +146,26 @@
         syncHeaderAuthWidget();
     }
 
+    // 기기 고유 256비트 소유권 시크릿 (비밀 문의·클라우드 백업 본인 검증용, 로컬에만 보관)
+    function getDeviceOwnerSecret() {
+        const KEY = 'dajavata_owner_secret_v1';
+        try {
+            let s = localStorage.getItem(KEY);
+            if (s && s.length >= 32) return s;
+            const buf = new Uint8Array(24);
+            if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+                window.crypto.getRandomValues(buf);
+            } else {
+                for (let i = 0; i < buf.length; i++) buf[i] = Math.floor(Math.random() * 256);
+            }
+            s = Array.from(buf, b => b.toString(16).padStart(2, '0')).join('');
+            localStorage.setItem(KEY, s);
+            return s;
+        } catch (e) {
+            return '';
+        }
+    }
+
     // 커뮤니티 DB 로드 (백엔드 -> 로컬 정적 JSON -> GitHub Raw -> localStorage 오버레이)
     async function ensureCommunityDataLoaded() {
         let localOverride = null;
@@ -158,6 +178,7 @@
         const cb = Math.floor(Date.now() / 60000);
         const isAdm = sessionStorage.getItem('dajavata_admin') === '1';
         const admToken = isAdm ? (sessionStorage.getItem('dajavata_admin_token') || '') : '';
+        const ownerSecret = getDeviceOwnerSecret();
         const uid = state.user ? state.user.id : '';
         const urls = [
             `${API_BASE}/api/community/data?user_id=${encodeURIComponent(uid)}`,
@@ -170,8 +191,11 @@
                 const ctrl = new AbortController();
                 const tid = setTimeout(() => ctrl.abort(), 2800);
                 const fetchOpts = { cache: 'no-cache', signal: ctrl.signal };
-                if (admToken && u.startsWith(API_BASE)) {
-                    fetchOpts.headers = { 'X-Admin-Token': admToken };
+                if (u.startsWith(API_BASE)) {
+                    const hdrs = {};
+                    if (admToken) hdrs['X-Admin-Token'] = admToken;
+                    if (ownerSecret) hdrs['X-Owner-Secret'] = ownerSecret;
+                    if (Object.keys(hdrs).length > 0) fetchOpts.headers = hdrs;
                 }
                 const r = await fetch(u, fetchOpts);
                 clearTimeout(tid);
@@ -455,55 +479,70 @@
             statusEl.textContent = '클라우드 서버에 안전하게 백업 중입니다...';
             const traderRaw = localStorage.getItem('dajavata_trader_db_v1');
             const traderDb = traderRaw ? JSON.parse(traderRaw) : {};
+            const ownerSecret = getDeviceOwnerSecret();
             try {
                 const r = await fetch(`${API_BASE}/api/trader/cloud-sync`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'X-Owner-Secret': ownerSecret },
                     body: JSON.stringify({
                         mode: 'push',
                         userId: state.user.id,
+                        ownerSecret,
                         nickname: state.user.nickname,
                         traderDb: traderDb
                     })
                 });
                 if (r.ok) {
                     const d = await r.json();
-                    statusEl.innerHTML = `<span style="color:#34d399; font-weight:700;">✓ 클라우드 백업 완료! (${esc(d.updated_at)})</span>`;
-                    notify('트레이더 룸 데이터가 클라우드에 백업되었습니다!');
+                    if (d && d.ok) {
+                        statusEl.innerHTML = `<span style="color:#34d399; font-weight:700;">✓ 클라우드 서버 백업 완료! (${esc(d.updated_at)})</span>`;
+                        notify('트레이더 룸 데이터가 클라우드 서버에 백업되었습니다!');
+                        return;
+                    }
+                } else if (r.status === 403) {
+                    statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 다른 기기에서 생성된 백업은 덮어쓸 수 없습니다.</span>`;
                     return;
                 }
             } catch (e) {}
-            localStorage.setItem('dajavata_cloud_backup_' + state.user.id, JSON.stringify({ updated_at: new Date().toLocaleString('ko-KR'), traderDb }));
-            statusEl.innerHTML = `<span style="color:#34d399; font-weight:700;">✓ 계정 동기화 스냅샷 저장 완료!</span>`;
-            notify('계정 백업 스냅샷이 저장되었습니다.');
+            try {
+                localStorage.setItem('dajavata_cloud_backup_' + state.user.id, JSON.stringify({ updated_at: new Date().toLocaleString('ko-KR'), traderDb }));
+                statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">⚠ 클라우드 서버 연결 실패 — 이 기기(브라우저)에만 임시 백업되었습니다.</span>`;
+                notify('서버 연결 실패로 현재 브라우저에만 임시 백업되었습니다.');
+            } catch (e) {
+                statusEl.innerHTML = `<span style="color:#f87171;">백업 저장에 실패했습니다. 브라우저 저장공간을 확인해 주세요.</span>`;
+            }
         });
 
         modal.querySelector('#al-cloud-pull-btn').addEventListener('click', async () => {
             statusEl.textContent = '클라우드 백업 데이터를 조회 중입니다...';
+            const ownerSecret = getDeviceOwnerSecret();
             try {
                 const r = await fetch(`${API_BASE}/api/trader/cloud-sync`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ mode: 'pull', userId: state.user.id })
+                    headers: { 'Content-Type': 'application/json', 'X-Owner-Secret': ownerSecret },
+                    body: JSON.stringify({ mode: 'pull', userId: state.user.id, ownerSecret })
                 });
                 if (r.ok) {
                     const d = await r.json();
                     if (d && d.hasBackup && d.record && d.record.traderDb) {
                         localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(d.record.traderDb));
-                        statusEl.innerHTML = `<span style="color:#38bdf8; font-weight:700;">✓ 복원 완료! (백업 일시: ${esc(d.record.updated_at)})</span>`;
+                        statusEl.innerHTML = `<span style="color:#38bdf8; font-weight:700;">✓ 클라우드 서버 복원 완료! (백업 일시: ${esc(d.record.updated_at)})</span>`;
                         notify('클라우드 백업 데이터가 현재 기기의 트레이더 룸에 복원되었습니다!');
                         return;
                     }
+                } else if (r.status === 403) {
+                    statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 백업을 생성한 기기에서만 복원할 수 있습니다.</span>`;
+                    return;
                 }
             } catch (e) {}
             const localSnap = localStorage.getItem('dajavata_cloud_backup_' + state.user.id);
             if (localSnap) {
                 const parsed = JSON.parse(localSnap);
                 localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(parsed.traderDb));
-                statusEl.innerHTML = `<span style="color:#38bdf8; font-weight:700;">✓ 스냅샷 복원 완료! (${esc(parsed.updated_at)})</span>`;
-                notify('백업 스냅샷이 복원되었습니다!');
+                statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">✓ 이 기기 임시 스냅샷 복원 완료! (${esc(parsed.updated_at)})</span>`;
+                notify('이 기기에 임시 저장된 스냅샷이 복원되었습니다!');
             } else {
-                statusEl.innerHTML = `<span style="color:#f87171;">아직 이 계정으로 저장된 클라우드 백업이 없습니다. 먼저 [백업]을 눌러주세요.</span>`;
+                statusEl.innerHTML = `<span style="color:#f87171;">아직 이 기기/계정으로 저장된 백업이 없습니다. 먼저 [백업]을 눌러주세요.</span>`;
             }
         });
     }
@@ -1949,7 +1988,7 @@
             };
             state.db.supportTickets.unshift(newTkt);
             saveLocalCommunityDb();
-            postCommunityApi({ action: 'create_ticket', ...newTkt });
+            postCommunityApi({ action: 'create_ticket', ...newTkt, ownerSecret: getDeviceOwnerSecret() });
             modal.close();
             render();
             notify('문의가 접수되었습니다.');

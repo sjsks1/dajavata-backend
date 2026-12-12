@@ -252,42 +252,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function getKstDate(d) {
-        const parsed = getRawKstDate(d);
-        const nowBase = new Date();
-        const nowUtc = nowBase.getTime() + (nowBase.getTimezoneOffset() * 60000);
-        const nowKst = new Date(nowUtc + (9 * 3600000));
-        const day = nowKst.getDay(); // 0=일, 1=월 ~ 5=금, 6=토
-
-        if (day >= 1 && day <= 5) {
-            const hr = nowKst.getHours();
-            const mi = nowKst.getMinutes();
-            let slotKst = null;
-            if (hr > 20 || (hr === 20 && mi >= 15)) {
-                slotKst = new Date(nowKst.getFullYear(), nowKst.getMonth(), nowKst.getDate(), 20, 15, 0);
-            } else if (hr > 8 || (hr === 8 && mi >= 15)) {
-                const slotHr = mi >= 15 ? hr : (hr - 1);
-                slotKst = new Date(nowKst.getFullYear(), nowKst.getMonth(), nowKst.getDate(), slotHr, 15, 0);
-            } else {
-                // 평일 00:00 ~ 08:14 사이: 전 영업일 20:15(마감 정산) 슬롯으로 동기화
-                const prevDay = new Date(nowKst);
-                const daysBack = (day === 1) ? 3 : 1; // 월요일이면 금요일, 화~금이면 전일
-                prevDay.setDate(prevDay.getDate() - daysBack);
-                slotKst = new Date(prevDay.getFullYear(), prevDay.getMonth(), prevDay.getDate(), 20, 15, 0);
-            }
-            if (slotKst && slotKst.getTime() > parsed.getTime()) {
-                return slotKst;
-            }
-        } else {
-            // 주말(토, 일): 직전 금요일 20:15 마감 정산 슬롯으로 동기화
-            const prevFri = new Date(nowKst);
-            const daysBack = (day === 0) ? 2 : 1; // 일요일이면 2일 전, 토요일이면 1일 전
-            prevFri.setDate(prevFri.getDate() - daysBack);
-            const slotKst = new Date(prevFri.getFullYear(), prevFri.getMonth(), prevFri.getDate(), 20, 15, 0);
-            if (slotKst && slotKst.getTime() > parsed.getTime()) {
-                return slotKst;
-            }
-        }
-        return parsed;
+        // 실제 데이터 수집 원본 시각을 그대로 존중하여, 배치 지연·휴장 시 과거 시세가 최신처럼 왜곡되지 않도록 유지
+        return getRawKstDate(d);
     }
 
     function formatKstTime(rawVal, fallbackDate) {
@@ -1487,32 +1453,44 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 tr.classList.add('stock-clickable-row');
-                tr.title = `${stock.name} (${stock.code}) 클릭 시 매수·매도 타점 차트 및 수급·테마·뉴스 종합 브리핑 열기`;
+                tr.setAttribute('tabindex', '0');
+                tr.setAttribute('role', 'button');
+                const safeName = escapeHtml(stock.name || '');
+                const safeCode = escapeHtml(stock.code || '');
+                tr.title = `${stock.name} (${stock.code}) 클릭 시 기술적 차트 및 수급·테마·뉴스 종합 브리핑 열기`;
                 tr.innerHTML = `
                     <td>
                         <div class="theme-name-cell">
-                            <span class="stock-name" style="font-weight: 600;">${stock.name}</span>
-                            <span style="font-size: 11px; color: var(--text-muted); margin-left: 5px;">${stock.code}</span>
-                            <span class="stock-briefing-pill"><i class="ph ph-chart-line-up"></i> 타점·수급</span>
+                            <span class="stock-name" style="font-weight: 600;">${safeName}</span>
+                            <span style="font-size: 11px; color: var(--text-muted); margin-left: 5px;">${safeCode}</span>
+                            <span class="stock-briefing-pill"><i class="ph ph-chart-line-up"></i> 차트·수급</span>
                         </div>
                     </td>
-                    <td class="right"><span class="price-main cell-stock-price" style="color: white;">${price}</span></td>
+                    <td class="right"><span class="price-main cell-stock-price" style="color: var(--text-main);">${price}</span></td>
                     <td class="right"><span class="${day1Class} price-main cell-stock-day1">${day1Sign}${day1}%</span></td>
                     <td class="right"><span class="${day3Class} price-main">${day3Sign}${day3}%</span></td>
-                    <td class="right"><span class="price-main"><span class="pos">+${high52}%</span> / <span class="neg">${low52}%</span></span></td>
+                    <td class="right" title="52주 고점까지 복귀 여력(+) / 52주 저점 대비 이격(-)"><span class="price-main"><span class="pos">+${high52}%</span> / <span class="neg">${low52}%</span></span></td>
                     <td class="center"><span class="price-main" style="color: var(--text-main); font-weight: 800;">${neglect52}</span></td>
-                    <td class="right"><span class="price-main"><span class="pos">+${high3y}%</span> / <span class="neg">${low3y}%</span></span></td>
+                    <td class="right" title="3년 고점까지 복귀 여력(+) / 3년 저점 대비 이격(-)"><span class="price-main"><span class="pos">+${high3y}%</span> / <span class="neg">${low3y}%</span></span></td>
                     <td class="center"><span class="price-main" style="color: var(--text-main); font-weight: 800;">${neglect3y}</span></td>
                     <td class="right"><span class="price-main">${pbr}</span></td>
                     <td class="right"><span class="price-main">${per}</span></td>
                     <td class="right"><span class="price-main">${eps}</span></td>
                     <td class="right"><span class="price-main" style="font-size: 12px; color: var(--text-muted);">${marcapStr}</span></td>
-                    <td class="center" style="color: var(--text-muted); font-size: 12px;" title="데이터 업데이트 시간 (한국시간)">${formatKstTime(stock.update, window._stockUpdatedAt)}</td>
+                    <td class="center" style="color: var(--text-muted); font-size: 12px;" title="실제 데이터 수집 기준 시각 (한국시간)">${formatKstTime(stock.update, window._stockUpdatedAt)}</td>
                 `;
                 tr.addEventListener('click', (e) => {
                     e.preventDefault();
                     if (window.openStockBriefingModal) {
                         window.openStockBriefingModal(stock);
+                    }
+                });
+                tr.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (window.openStockBriefingModal) {
+                            window.openStockBriefingModal(stock);
+                        }
                     }
                 });
                 tbody.appendChild(tr);
@@ -1607,12 +1585,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const postHref = `/company/${encodeURIComponent(post.id)}`;
                 tr.innerHTML = `
-                    <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${post.date}</td>
+                    <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date || '')}</td>
                     <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;"><a href="${postHref}" class="read-company-btn" data-id="${post.id}" style="color: inherit; text-decoration: none;">${post.title}</a></h3>
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;"><a href="${postHref}" class="read-company-btn" data-id="${escapeHtml(post.id)}" style="color: inherit; text-decoration: none;">${escapeHtml(post.title || '')}</a></h3>
                         <div style="line-height: 1.6; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; margin-top: 15px;">
-                            <a href="${postHref}" class="read-company-btn" data-id="${post.id}" style="display: inline-block; background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer; text-decoration: none; font-size: 13.5px;">자세히 읽기</a>
+                            <a href="${postHref}" class="read-company-btn" data-id="${escapeHtml(post.id)}" style="display: inline-block; background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer; text-decoration: none; font-size: 13.5px;">자세히 읽기</a>
                             ${adminBtnsHtml}
                         </div>
                     </td>

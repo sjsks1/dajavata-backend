@@ -288,9 +288,13 @@ def verify_pin_secure(input_pin: str) -> bool:
     input_hash = hashlib.sha256(input_pin.encode("utf-8")).hexdigest()
     return hmac.compare_digest(input_hash, TARGET_ADMIN_PIN_HASH)
 
+# 관리자 세션 토큰 서명용 독립 시크릿 (환경변수 우선, 미설정 시 부팅 시점 256비트 무작위 생성 — PIN 해시와 분리)
+ADMIN_SESSION_SECRET = os.getenv("ADMIN_SESSION_SECRET") or secrets.token_hex(32)
+
+
 def _sign_admin_token(exp_ts: int, nonce: str) -> str:
     msg = f"{exp_ts}.{nonce}".encode("utf-8")
-    key = hashlib.sha256(f"dajavata_tok_v1:{TARGET_ADMIN_PIN_HASH}".encode("utf-8")).digest()
+    key = hashlib.sha256(f"dajavata_tok_v2:{ADMIN_SESSION_SECRET}".encode("utf-8")).digest()
     return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
 
 def issue_admin_token(ttl_seconds: int = 4 * 3600) -> str:
@@ -1798,6 +1802,9 @@ GLOBAL_INDEX_YAHOO_SYMBOLS = {
     "WTI": "CL=F",
 }
 
+_heatmap_refresh_lock = threading.Lock()
+
+
 @app.get("/api/market/heatmap-live")
 def get_market_heatmap_live():
     """
@@ -1809,6 +1816,24 @@ def get_market_heatmap_live():
     now_ts = time.time()
     if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 45):
         return _heatmap_live_cache["data"]
+
+    # 동시 만료 시 중복 외부 갱신 방지 (이미 다른 요청이 갱신 중이고 기존 캐시가 있으면 즉시 제공)
+    if not _heatmap_refresh_lock.acquire(blocking=False):
+        if _heatmap_live_cache["data"]:
+            return _heatmap_live_cache["data"]
+        _heatmap_refresh_lock.acquire()
+
+    try:
+        now_ts = time.time()
+        if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 45):
+            return _heatmap_live_cache["data"]
+        return _fetch_heatmap_live_locked(urllib.parse, now_ts)
+    finally:
+        _heatmap_refresh_lock.release()
+
+
+def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
+    urllib = type("_U", (), {"parse": urllib_parse})()
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -2236,7 +2261,8 @@ def _parse_float_safe(val) -> float:
 def get_stock_investor_flow(code: str, days: int = 240):
     """KRX 일별 외국인·기관·개인 순매수 수량 (최대 240거래일, 매집 가격대 추정용)"""
     clean_code = code.strip().upper()
-    if not re.match(r"^\d{6}$", clean_code):
+    is_kr_code = bool(re.match(r"^[0-9A-Z]{6}$", clean_code) and any(ch.isdigit() for ch in clean_code[:3]))
+    if not is_kr_code:
         return {
             "code": clean_code,
             "market": "US",
@@ -2317,6 +2343,20 @@ def get_stock_investor_flow(code: str, days: int = 240):
     return {**payload, "flows": flows_sorted[-target_days:]}
 
 _stock_chart_cache = {}  # key: f"{clean_code}:{periodType}" -> {"ts": float, "data": dict}
+_chart_inflight_locks = {}
+_chart_locks_guard = threading.Lock()
+
+
+def _get_chart_key_lock(key: str) -> threading.Lock:
+    with _chart_locks_guard:
+        if len(_chart_inflight_locks) > 400:
+            _chart_inflight_locks.clear()
+        lk = _chart_inflight_locks.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _chart_inflight_locks[key] = lk
+        return lk
+
 
 @app.get("/api/chart/{code}")
 def get_stock_chart(code: str, periodType: str = "dayCandle"):
@@ -2326,11 +2366,17 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
     cache_ttl = 60 if any(k in periodType for k in ("m", "h", "day")) and periodType != "dayCandle" else 240
     if cached and (now_ts - cached["ts"] < cache_ttl):
         return cached["data"]
-    result = _fetch_stock_chart_uncached(code, periodType)
-    if isinstance(result, dict) and result.get("priceInfos"):
-        _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
-        _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=300)
-    return result
+    key_lock = _get_chart_key_lock(clean_key)
+    with key_lock:
+        now_ts = time.time()
+        cached = _stock_chart_cache.get(clean_key)
+        if cached and (now_ts - cached["ts"] < cache_ttl):
+            return cached["data"]
+        result = _fetch_stock_chart_uncached(code, periodType)
+        if isinstance(result, dict) and result.get("priceInfos"):
+            _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
+            _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=300)
+        return result
 
 def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
     try:
@@ -3103,23 +3149,43 @@ def _load_json_first(paths, default_factory):
     return default_factory()
 
 
-def _save_json_all(paths, payload):
+def _save_json_all(paths, payload) -> bool:
+    saved_any = False
     with _JSON_IO_LOCK:
         for p in paths:
             try:
                 _write_json_atomic(p, payload, indent=2)
-            except Exception:
-                pass
+                saved_any = True
+            except Exception as exc:
+                print(f"[JSON SAVE WARN] {p}: {exc}")
+    return saved_any
+
+
+def _hash_owner_secret(secret_val: str) -> str:
+    s = str(secret_val or "").strip()
+    if len(s) < 16:
+        return ""
+    return hashlib.sha256(f"dajavata_owner_v1:{s}".encode("utf-8")).hexdigest()
+
+
+def _verify_owner_secret(provided_secret: str, stored_hash: str) -> bool:
+    if not provided_secret or not stored_hash:
+        return False
+    cand = _hash_owner_secret(provided_secret)
+    if not cand:
+        return False
+    return hmac.compare_digest(cand, stored_hash)
 
 
 def _save_community_db(payload):
-    """커뮤니티 DB 저장 시 공개 정적 디렉토리(dist/data)에는 비밀글 본문·비밀번호 해시를 마스킹하여 유출 방지"""
+    """커뮤니티 DB 저장 시 공개 정적 디렉토리(dist/data)에는 비밀글 본문·비밀번호 해시·소유권 해시를 마스킹하여 유출 방지"""
     public_payload = dict(payload)
     public_tickets = []
     for t in (payload.get("supportTickets") or []):
         tc = dict(t)
         tc.pop("password", None)
         tc.pop("passwordHash", None)
+        tc.pop("ownerSecretHash", None)
         if tc.get("isSecret"):
             tc["body"] = "🔒 작성자와 다자바타 운영 데스크만 열람할 수 있는 비밀 문의글입니다."
             tc["contact"] = ""
@@ -3178,14 +3244,21 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
     # 관리자 열람 권한은 단순 쿼리(?is_admin=true)가 아닌 실제 서명 토큰 검증으로만 허용
     hdr_token = request.headers.get("x-admin-token") or admin_token
     verified_admin = is_authorized_admin(token=hdr_token)
+    owner_secret = request.headers.get("x-owner-secret") or ""
 
-    # 비밀 문의글 마스킹 보호 (작성자 본인 또는 토큰 검증된 관리자만 본문 열람 가능)
+    # 비밀 문의글 마스킹 보호 (토큰 검증된 관리자 또는 작성자 본인의 소유권 시크릿 일치 시에만 열람 가능)
     safe_tickets = []
     for t in (db.get("supportTickets") or []):
         t_copy = dict(t)
+        stored_owner_hash = str(t_copy.pop("ownerSecretHash", "") or "")
         t_copy.pop("password", None)
         t_copy.pop("passwordHash", None)
-        if t_copy.get("isSecret") and not verified_admin and (not user_id or t_copy.get("authorId") != user_id):
+        is_verified_author = bool(
+            user_id
+            and t_copy.get("authorId") == user_id
+            and _verify_owner_secret(owner_secret, stored_owner_hash)
+        )
+        if t_copy.get("isSecret") and not verified_admin and not is_verified_author:
             t_copy["body"] = "🔒 작성자와 다자바타 운영 데스크만 열람할 수 있는 비밀 문의글입니다."
             t_copy["contact"] = ""
             t_copy["locked"] = True
@@ -3443,6 +3516,8 @@ async def post_community_action(req: Request):
     elif action == "create_ticket":
         raw_pw = str(body.get("password") or "")[:32]
         pw_hash = hashlib.sha256(raw_pw.encode("utf-8")).hexdigest() if raw_pw else ""
+        owner_secret_raw = str(body.get("ownerSecret") or req.headers.get("x-owner-secret") or "").strip()
+        owner_secret_hash = _hash_owner_secret(owner_secret_raw)
         new_tkt = {
             "id": f"tkt-{int(time.time() * 1000)}",
             "category": str(body.get("category") or "feature"),
@@ -3454,6 +3529,7 @@ async def post_community_action(req: Request):
             "authorTier": int(body.get("authorTier") or 1),
             "isSecret": bool(body.get("isSecret")),
             "passwordHash": pw_hash,
+            "ownerSecretHash": owner_secret_hash,
             "status": "open",
             "created_at": now_str,
             "staffReply": None,
@@ -3462,7 +3538,7 @@ async def post_community_action(req: Request):
         db.setdefault("supportTickets", []).insert(0, new_tkt)
         db["updated_at"] = now_str
         _save_community_db(db)
-        safe_tkt = {k: v for k, v in new_tkt.items() if k not in ("password", "passwordHash")}
+        safe_tkt = {k: v for k, v in new_tkt.items() if k not in ("password", "passwordHash", "ownerSecretHash")}
         return {"ok": True, "ticket": safe_tkt}
 
     elif action == "admin_reply_ticket":
@@ -3484,30 +3560,47 @@ async def post_community_action(req: Request):
     return {"ok": False, "detail": "Unknown action"}
 
 
-# --- 카카오 계정 기반 트레이더 룸 & 차트 작도 클라우드 백업/복원 API ---
+# --- 트레이더 룸 & 차트 작도 클라우드 백업/복원 API (기기 소유권 시크릿 검증 필수) ---
 @app.post("/api/trader/cloud-sync")
 async def post_trader_cloud_sync(req: Request):
     body = await req.json()
     uid = str(body.get("userId") or "").strip()
     mode = str(body.get("mode") or "pull").strip()
+    owner_secret = str(body.get("ownerSecret") or req.headers.get("x-owner-secret") or "").strip()
     if not uid:
         raise HTTPException(status_code=400, detail="Missing userId")
+    owner_hash = _hash_owner_secret(owner_secret)
+    if not owner_hash:
+        raise HTTPException(status_code=401, detail="소유권 인증 토큰이 필요합니다.")
+
     cloud_db = _load_json_first(TRADER_CLOUD_DB_PATHS, lambda: {"users": {}})
     users_map = cloud_db.setdefault("users", {})
+    existing = users_map.get(uid)
     now_str = now_kst().strftime("%Y-%m-%d %H:%M:%S")
 
     if mode == "push":
+        if existing:
+            stored_hash = str(existing.get("ownerSecretHash") or "")
+            if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
+                raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
         users_map[uid] = {
             "updated_at": now_str,
             "nickname": str(body.get("nickname") or ""),
+            "ownerSecretHash": owner_hash,
             "traderDb": body.get("traderDb") or {},
             "scannerDrawings": body.get("scannerDrawings") or {},
         }
-        _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db)
+        if not _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db):
+            raise HTTPException(status_code=500, detail="서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.")
         return {"ok": True, "updated_at": now_str}
     else:
-        record = users_map.get(uid)
-        return {"ok": True, "hasBackup": bool(record), "record": record}
+        if not existing:
+            return {"ok": True, "hasBackup": False, "record": None}
+        stored_hash = str(existing.get("ownerSecretHash") or "")
+        if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
+            raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
+        safe_rec = {k: v for k, v in existing.items() if k != "ownerSecretHash"}
+        return {"ok": True, "hasBackup": True, "record": safe_rec}
 
 
 # --- 관리자 전용 방문자 수 & 유입 경로(Referrer/UTM) 트래킹 엔진 (일반 방문자에게는 100% 비공개) ---

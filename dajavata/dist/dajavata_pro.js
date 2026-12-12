@@ -14,6 +14,17 @@
     const WATCHLIST_KEY = 'dajavata_watchlist_v1';
     const SCREENER_PRESETS_KEY = 'dajavata_custom_screeners_v1';
 
+    // 국내 6자리 종목코드(숫자 6자리 + 영문 혼합 우선주/ETF 예: 005930, 38380K, 0233A0) 공용 판정
+    function isKrStockCode(code) {
+        const c = String(code || '').trim().toUpperCase();
+        if (/^\d{6}$/.test(c)) return true;
+        return /^[0-9A-Z]{6}$/.test(c) && /\d/.test(c.slice(0, 3));
+    }
+
+    function isUsStockCode(code) {
+        return !isKrStockCode(code);
+    }
+
     function esc(s) {
         return String(s ?? '')
             .replace(/&/g, '&amp;')
@@ -214,7 +225,7 @@
 
     function sendStockToCalc(stockObj) {
         if (!stockObj || !window.TraderRoom) return;
-        const isUs = !/^\d{6}$/.test(String(stockObj.code || ''));
+        const isUs = isUsStockCode(stockObj.code);
         const px = Number(stockObj.current_price || stockObj.price || 0);
         if (typeof window._dajavataUpdateUrlState === 'function') {
             window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', id: null, name: null, action: null, market: null, page: null });
@@ -1012,7 +1023,7 @@
             if (opts.memo !== undefined) existing.memo = String(opts.memo || '');
             if (curPx > 0) existing.lastPrice = curPx;
         } else {
-            const isUs = !/^\d{6}$/.test(code);
+            const isUs = isUsStockCode(code);
             const roundPx = (v) => isUs ? Number(v.toFixed(2)) : Math.round(v);
             list.unshift({
                 id: 'wl_' + Date.now(),
@@ -1036,8 +1047,8 @@
         const list = loadWatchlist();
         if (list.length === 0) return;
 
-        const krCodes = list.filter(x => /^\d{6}$/.test(x.code)).map(x => x.code);
-        const usCodes = list.filter(x => !/^\d{6}$/.test(x.code)).map(x => x.code);
+        const krCodes = list.filter(x => isKrStockCode(x.code)).map(x => x.code);
+        const usCodes = list.filter(x => isUsStockCode(x.code)).map(x => x.code);
         if (krCodes.length === 0 && usCodes.length === 0) return;
 
         try {
@@ -1066,7 +1077,7 @@
                 const live = rmap[item.code];
                 const livePx = live ? Number(live.current_price || live.price || 0) : 0;
                 if (live && livePx > 0) {
-                    const isUs = !/^\d{6}$/.test(item.code);
+                    const isUs = isUsStockCode(item.code);
                     item.lastPrice = livePx;
                     if (live.day1 !== null && live.day1 !== undefined) item.lastDay1 = Number(live.day1);
                     if (live.name && (!isUs || item.name === item.code)) item.name = live.name;
@@ -1125,7 +1136,7 @@
         let slHits = 0;
 
         list.forEach(item => {
-            const isUs = !/^\d{6}$/.test(String(item.code || ''));
+            const isUs = isUsStockCode(item.code);
             const px = Number(item.lastPrice || 0);
             if (item.avgPrice > 0 && item.qty > 0 && px > 0) {
                 if (isUs) {
@@ -1182,7 +1193,7 @@
         const rowsHtml = list.length === 0 ? `
             <tr><td colspan="9" style="text-align:center; padding:36px; color:#64748b;">등록된 실시간 감시 종목이 없습니다. 위 입력창이나 <code>Ctrl+K</code> 통합검색에서 [+감시] 버튼으로 종목을 추가하세요.</td></tr>
         ` : list.map(it => {
-            const isUs = !/^\d{6}$/.test(String(it.code || ''));
+            const isUs = isUsStockCode(it.code);
             const fmtWlPx = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
             const px = Number(it.lastPrice || 0);
             const d1 = Number(it.lastDay1 || 0);
@@ -1233,7 +1244,7 @@
         container.querySelectorAll('[data-wl-brief]').forEach(el => {
             el.addEventListener('click', () => {
                 const cd = el.getAttribute('data-wl-brief');
-                const isUs = !/^\d{6}$/.test(String(cd || ''));
+                const isUs = isUsStockCode(cd);
                 const wlItem = list.find(x => x.code === cd);
                 const st = (window.allStocks || []).find(s => s.code === cd) || wlItem;
                 if (st) {
@@ -1284,7 +1295,7 @@
         let totalW = 0;
         list.forEach(it => {
             const cd = String(it.code || '').toUpperCase();
-            const isUs = !/^\d{6}$/.test(cd);
+            const isUs = isUsStockCode(cd);
             const sec = codeToSector.get(cd) || (isUs ? '미국 기타 섹터' : '국내 기타 업종');
             const w = hasPositions
                 ? (Number(it.qty || 0) > 0 ? Number(it.lastPrice || it.avgPrice || 1) * Number(it.qty) * (isUs ? 1350 : 1) : 0)
@@ -1565,7 +1576,7 @@
                 const foundUs = (proState.usPool || []).find(u => u.code === rawUp || String(u.name || '').toUpperCase() === rawUp);
                 if (found) { code = found.code; name = found.name; }
                 else if (foundUs) { code = foundUs.code; name = foundUs.name; }
-                else if (/^\d{6}$/.test(raw) || /^[A-Z]{1,6}([.-][A-Z])?$/.test(rawUp)) { code = rawUp; name = rawUp; }
+                else if (isKrStockCode(rawUp) || /^[A-Z]{1,6}([.-][A-Z])?$/.test(rawUp)) { code = rawUp; name = rawUp; }
             }
             if (!code) {
                 showProToast('목록에서 종목을 선택하거나 국내 6자리 코드 또는 미국 티커(예: NVDA)를 입력하세요.', true);
