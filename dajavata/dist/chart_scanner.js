@@ -2028,6 +2028,8 @@
             const closeP = p.closePrice || p.currentPrice;
             const highP = p.highPrice || Math.max(openP, closeP);
             const lowP = p.lowPrice || Math.min(openP, closeP);
+            const rawVol = p.volume !== undefined ? p.volume : (p.accumulatedTradingVolume !== undefined ? p.accumulatedTradingVolume : p.tradingVolume);
+            const volNum = (rawVol !== undefined && rawVol !== null && rawVol !== '') ? Number(rawVol) : null;
 
             if (timeVal && openP && closeP) {
                 candles.push({
@@ -2035,7 +2037,8 @@
                     open: openP,
                     high: highP,
                     low: lowP,
-                    close: closeP
+                    close: closeP,
+                    volume: (Number.isFinite(volNum) && volNum > 0) ? volNum : null
                 });
             }
         });

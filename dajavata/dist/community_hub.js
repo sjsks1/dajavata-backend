@@ -166,6 +166,18 @@
         }
     }
 
+    function setDeviceOwnerSecret(newSecret) {
+        const KEY = 'dajavata_owner_secret_v1';
+        const clean = String(newSecret || '').trim();
+        if (clean.length < 16) return false;
+        try {
+            localStorage.setItem(KEY, clean);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
     // 커뮤니티 DB 로드 (백엔드 -> 로컬 정적 JSON -> GitHub Raw -> localStorage 오버레이)
     async function ensureCommunityDataLoaded() {
         let localOverride = null;
@@ -459,11 +471,30 @@
             openKakaoLoginModal(() => openCloudSyncModal());
             return;
         }
+        const curSecret = getDeviceOwnerSecret();
         const modal = openModal('☁️ 내 트레이더 룸 & 차트 작도 클라우드 동기화', `
             <div style="font-size:13px; color:#cbd5e1; line-height:1.6;">
-                현재 연결된 계정(<strong style="color:#fbbf24;">${esc(state.user.nickname)}</strong> · ID: <code>${esc(state.user.id)}</code>)으로 브라우저의 <b>트레이더 룸 데이터(오늘의 관심종목, 매매 시나리오, 매매일지)</b>를 클라우드에 백업하거나 다른 기기(집 PC·회사 PC·모바일)에서 그대로 복원할 수 있습니다.
+                현재 연결된 계정(<strong style="color:#fbbf24;">${esc(state.user.nickname)}</strong> · ID: <code>${esc(state.user.id)}</code>)으로 브라우저의 <b>트레이더 룸 데이터(오늘의 관심종목, 매매 시나리오, 매매일지)</b>를 클라우드에 백업하거나, 아래 <b>소유권 복원 키</b>를 이용해 다른 기기(집 PC·회사 PC·모바일)에서도 안전하게 복원할 수 있습니다.
             </div>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:6px;">
+            <div style="margin-top:8px; padding:11px 12px; border-radius:10px; background:rgba(15,23,42,0.75); border:1px solid rgba(148,163,184,0.2); display:flex; flex-direction:column; gap:8px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:12px; font-weight:700; color:#93c5fd;">🔐 기기 소유권 복원 키 (타 기기 복원 시 필요 · 외부 유출 금지)</span>
+                    <button type="button" class="al-ghost-btn" id="al-copy-secret-btn" style="padding:4px 10px; font-size:11.5px;">
+                        <i class="ph-bold ph-copy"></i> 내 복원 키 복사
+                    </button>
+                </div>
+                <div style="display:flex; gap:6px; align-items:center;">
+                    <input type="password" id="al-owner-secret-input" value="${esc(curSecret)}" autocomplete="off" spellcheck="false"
+                        placeholder="다른 기기에서 복사한 복원 키를 붙여넣으세요"
+                        style="flex:1; min-width:0; padding:7px 10px; border-radius:8px; border:1px solid rgba(148,163,184,0.28); background:rgba(2,6,23,0.75); color:#e2e8f0; font-family:monospace; font-size:12px;" />
+                    <button type="button" class="al-ghost-btn" id="al-toggle-secret-btn" style="padding:7px 10px; font-size:11.5px; white-space:nowrap;">보기</button>
+                    <button type="button" class="al-ghost-btn" id="al-apply-secret-btn" style="padding:7px 10px; font-size:11.5px; white-space:nowrap; border-color:#34d399; color:#34d399;">적용</button>
+                </div>
+                <div style="font-size:11.5px; color:#94a3b8; line-height:1.45;">
+                    · 같은 기기에서는 별도 입력 없이 바로 백업/복원됩니다. 다른 기기에서 복원할 때는 백업한 기기의 <b>[내 복원 키 복사]</b> 값을 위 칸에 붙여넣고 <b>[복원]</b>을 누르세요.
+                </div>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:8px;">
                 <button type="button" class="al-primary-btn" id="al-cloud-push-btn" style="justify-content:center; padding:14px;">
                     <i class="ph-bold ph-cloud-arrow-up"></i> 현재 기기 데이터 클라우드 백업
                 </button>
@@ -475,11 +506,66 @@
         `);
 
         const statusEl = modal.querySelector('#al-cloud-status');
+        const secretInput = modal.querySelector('#al-owner-secret-input');
+        const toggleSecretBtn = modal.querySelector('#al-toggle-secret-btn');
+        const copySecretBtn = modal.querySelector('#al-copy-secret-btn');
+        const applySecretBtn = modal.querySelector('#al-apply-secret-btn');
+
+        const resolveActiveSecret = () => {
+            const typed = String(secretInput ? secretInput.value : '').trim();
+            return typed.length >= 16 ? typed : getDeviceOwnerSecret();
+        };
+
+        if (toggleSecretBtn && secretInput) {
+            toggleSecretBtn.addEventListener('click', () => {
+                const isPwd = secretInput.type === 'password';
+                secretInput.type = isPwd ? 'text' : 'password';
+                toggleSecretBtn.textContent = isPwd ? '숨김' : '보기';
+            });
+        }
+
+        if (copySecretBtn && secretInput) {
+            copySecretBtn.addEventListener('click', async () => {
+                const val = resolveActiveSecret();
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(val);
+                    } else {
+                        const prevType = secretInput.type;
+                        secretInput.type = 'text';
+                        secretInput.select();
+                        document.execCommand('copy');
+                        secretInput.type = prevType;
+                    }
+                    statusEl.innerHTML = `<span style="color:#34d399; font-weight:700;">✓ 소유권 복원 키가 클립보드에 복사되었습니다. 다른 기기에 붙여넣어 복원하세요.</span>`;
+                    notify('소유권 복원 키가 복사되었습니다.');
+                } catch (e) {
+                    secretInput.type = 'text';
+                    if (toggleSecretBtn) toggleSecretBtn.textContent = '숨김';
+                    secretInput.select();
+                    statusEl.innerHTML = `<span style="color:#fbbf24;">자동 복사가 제한되었습니다. 선택된 키를 직접 복사(Ctrl+C)해 주세요.</span>`;
+                }
+            });
+        }
+
+        if (applySecretBtn && secretInput) {
+            applySecretBtn.addEventListener('click', () => {
+                const typed = String(secretInput.value || '').trim();
+                if (typed.length < 16) {
+                    statusEl.innerHTML = `<span style="color:#f87171;">유효한 복원 키(16자 이상)를 입력해 주세요.</span>`;
+                    return;
+                }
+                setDeviceOwnerSecret(typed);
+                statusEl.innerHTML = `<span style="color:#34d399; font-weight:700;">✓ 복원 키가 이 기기에 적용되었습니다. 이제 [복원] 또는 [백업]을 실행할 수 있습니다.</span>`;
+                notify('소유권 복원 키가 이 기기에 저장되었습니다.');
+            });
+        }
+
         modal.querySelector('#al-cloud-push-btn').addEventListener('click', async () => {
             statusEl.textContent = '클라우드 서버에 안전하게 백업 중입니다...';
             const traderRaw = localStorage.getItem('dajavata_trader_db_v1');
             const traderDb = traderRaw ? JSON.parse(traderRaw) : {};
-            const ownerSecret = getDeviceOwnerSecret();
+            const ownerSecret = resolveActiveSecret();
             try {
                 const r = await fetch(`${API_BASE}/api/trader/cloud-sync`, {
                     method: 'POST',
@@ -495,12 +581,13 @@
                 if (r.ok) {
                     const d = await r.json();
                     if (d && d.ok) {
+                        setDeviceOwnerSecret(ownerSecret);
                         statusEl.innerHTML = `<span style="color:#34d399; font-weight:700;">✓ 클라우드 서버 백업 완료! (${esc(d.updated_at)})</span>`;
                         notify('트레이더 룸 데이터가 클라우드 서버에 백업되었습니다!');
                         return;
                     }
                 } else if (r.status === 403) {
-                    statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 다른 기기에서 생성된 백업은 덮어쓸 수 없습니다.</span>`;
+                    statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 다른 기기에서 생성된 백업입니다. 기존 기기의 [내 복원 키 복사] 값을 위 입력란에 붙여넣고 다시 시도해 주세요.</span>`;
                     return;
                 }
             } catch (e) {}
@@ -515,7 +602,7 @@
 
         modal.querySelector('#al-cloud-pull-btn').addEventListener('click', async () => {
             statusEl.textContent = '클라우드 백업 데이터를 조회 중입니다...';
-            const ownerSecret = getDeviceOwnerSecret();
+            const ownerSecret = resolveActiveSecret();
             try {
                 const r = await fetch(`${API_BASE}/api/trader/cloud-sync`, {
                     method: 'POST',
@@ -525,13 +612,14 @@
                 if (r.ok) {
                     const d = await r.json();
                     if (d && d.hasBackup && d.record && d.record.traderDb) {
+                        setDeviceOwnerSecret(ownerSecret);
                         localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(d.record.traderDb));
                         statusEl.innerHTML = `<span style="color:#38bdf8; font-weight:700;">✓ 클라우드 서버 복원 완료! (백업 일시: ${esc(d.record.updated_at)})</span>`;
                         notify('클라우드 백업 데이터가 현재 기기의 트레이더 룸에 복원되었습니다!');
                         return;
                     }
                 } else if (r.status === 403) {
-                    statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 백업을 생성한 기기에서만 복원할 수 있습니다.</span>`;
+                    statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 기존 기기에서 [내 복원 키 복사]를 누른 뒤, 위 입력란에 붙여넣고 다시 [복원]을 눌러 주세요.</span>`;
                     return;
                 }
             } catch (e) {}
