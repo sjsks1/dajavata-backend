@@ -4,11 +4,48 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), microphone=(), camera=()
 
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+
 /data/*.json
   Cache-Control: public, max-age=0, must-revalidate
 
 /data/company_images/*
   Cache-Control: public, max-age=604800, immutable
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600
+
+/*.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/app.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/chart_scanner.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/trader_room.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/quant_hub.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/community_hub.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/dajavata_pro.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/mobile_ux.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/favicon.svg
+  Cache-Control: public, max-age=604800
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=604800
 
 /og-image.png
   Cache-Control: public, max-age=86400
