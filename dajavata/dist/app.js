@@ -2121,6 +2121,38 @@ document.addEventListener('DOMContentLoaded', () => {
         const learnCanon = `https://dajavata.com/learning/${encodeURIComponent(post.id)}`;
         setPageSeo(post.title, summaryText || `${post.title} - 다자바타 학습 자료`, learnCanon, post);
 
+        // 인터랙티브 3D 아이소메트릭 도해 동일 출처 격리 임베드 (기존 SPA CSS/JS와 완전 분리)
+        const ANATOMY_LEARNING_EMBEDS = {
+            'learn_20261210_ict_smc': '/learning/embed_ict_smc.html',
+            'learn_20261213_investor_accum': '/learning/embed_investor_accum.html'
+        };
+        const embedSrc = ANATOMY_LEARNING_EMBEDS[String(post.id || '')] || '';
+        const anatomyEmbedHtml = embedSrc ? `
+            <div class="dajavata-anatomy-embed-wrap" style="margin: 0 0 24px 0;">
+                <iframe
+                    class="dajavata-anatomy-frame"
+                    data-anatomy-id="${escapeHtml(post.id)}"
+                    src="${embedSrc}"
+                    title="${escapeHtml(post.title)} 인터랙티브 3D 도해"
+                    loading="lazy"
+                    scrolling="no"
+                    style="width:100%; height:640px; border:none; border-radius:12px; display:block; background:transparent; overflow:hidden;"
+                ></iframe>
+            </div>
+        ` : '';
+        if (embedSrc && !window._dajavataAnatomyMsgBound) {
+            window._dajavataAnatomyMsgBound = true;
+            window.addEventListener('message', (ev) => {
+                if (ev.origin !== window.location.origin) return;
+                const d = ev.data;
+                if (!d || d.type !== 'dajavata_anatomy_height' || !d.id) return;
+                const h = Math.max(360, Math.min(920, Number(d.height) || 0));
+                if (!h) return;
+                const fr = document.querySelector(`iframe.dajavata-anatomy-frame[data-anatomy-id="${CSS.escape(String(d.id))}"]`);
+                if (fr) fr.style.height = `${h}px`;
+            });
+        }
+
         tr.innerHTML = `
             <td colspan="10" style="padding: 24px 20px;">
                 <div class="insight-article-container">
@@ -2146,6 +2178,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
 
                     <div class="insight-body-content">
+                        ${anatomyEmbedHtml}
                         ${formattedContent}
                     </div>
 
