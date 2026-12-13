@@ -496,7 +496,84 @@
     line-height: 1.55;
 }
 
+/* HS 10대 품목 12개월 수출 바차트 그리드 */
+.mn-hs-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.mn-hs-card {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px 15px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.mn-hs-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.mn-hs-title {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: var(--text-main);
+    line-height: 1.35;
+}
+
+.mn-hs-code {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    background: rgba(148, 163, 184, 0.14);
+    padding: 1px 6px;
+    border-radius: 5px;
+    margin-left: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.mn-hs-rel {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+.mn-hs-metrics {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.mn-hs-amt {
+    font-size: 16.5px;
+    font-weight: 900;
+    color: var(--text-main);
+    font-variant-numeric: tabular-nums;
+}
+
+.mn-hs-amt small {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.mn-hs-mom {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
 /* Light Theme Overrides */
+body.light-theme .mn-hs-card { background: #f8fafc; }
 body.light-theme .mn-tab-btn { background: #f1f5f9; color: #475569; }
 body.light-theme .mn-tab-btn.active { color: #ffffff; }
 body.light-theme .mn-search-input { background: #ffffff; color: #0f172a; }
@@ -516,7 +593,8 @@ body.light-theme .mn-chart-btn:hover { color: #ffffff; }
     #market-note-container {
         padding: 12px 12px 92px;
     }
-    .mn-grid-2 {
+    .mn-grid-2,
+    .mn-hs-grid {
         grid-template-columns: 1fr;
     }
     .mn-card-grid {

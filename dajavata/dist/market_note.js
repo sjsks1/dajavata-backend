@@ -388,6 +388,46 @@
         `;
     }
 
+    function renderHsBarChartSvg(series) {
+        if (!Array.isArray(series) || !series.length) return '';
+        const W = 360, H = 114, padL = 8, padR = 8, padT = 18, padB = 20;
+        const n = series.length;
+        const maxV = Math.max(1, ...series.map(x => Number(x.expMusd) || 0));
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        const slotW = plotW / n;
+        const barW = Math.max(8, Math.min(20, slotW * 0.62));
+
+        const bars = series.map((pt, i) => {
+            const val = Number(pt.expMusd) || 0;
+            const bh = Math.max(3, (val / maxV) * plotH);
+            const x = padL + i * slotW + (slotW - barW) / 2;
+            const y = padT + (plotH - bh);
+            const isLast = i === n - 1;
+            const fill = isLast ? '#ef4444' : '#3b82f6';
+            const opacity = isLast ? '1' : '0.82';
+            const mo = String(pt.ym || '').slice(5);
+            const lbl = (i === 0 || isLast || i % 2 === 1) ? `${mo}월` : '';
+            const valText = val >= 1000 ? `${(val / 1000).toFixed(1)}B` : `${Math.round(val)}M`;
+            return `
+                <g>
+                    <title>${esc(pt.ym)}: $${fmtNum(val, 1)}M</title>
+                    <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${fill}" opacity="${opacity}"/>
+                    ${isLast ? `<text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(11, y - 4).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#f87171">${esc(valText)}</text>` : ''}
+                    ${lbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="${isLast ? '#f87171' : '#94a3b8'}" font-weight="${isLast ? '700' : '400'}">${esc(lbl)}</text>` : ''}
+                </g>
+            `;
+        }).join('');
+
+        return `
+            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:122px; display:block;" aria-hidden="true">
+                <line x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}" stroke="rgba(148,163,184,0.16)" stroke-dasharray="3 3" stroke-width="1"/>
+                <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.28)" stroke-width="1"/>
+                ${bars}
+            </svg>
+        `;
+    }
+
     // ---------- 7 Tab Renderers ----------
     function renderOvernightTab() {
         const ob = (state.data && state.data.overnight_board) || {};
@@ -718,20 +758,50 @@
 
         const noticesHtml = (ct.provisionalNotices || []).map(n => `<li style="margin-bottom:4px;">${esc(n)}</li>`).join('');
 
+        const hsCardsHtml = hsItems.map(h => {
+            const eokUsd = (Number(h.latestMusd) || 0) / 100.0;
+            const yoyBadgeCls = Number(h.yoyPct) >= 20 ? 'mn-badge-high' : (Number(h.yoyPct) >= 0 ? 'mn-badge-low' : 'mn-badge-blue');
+            return `
+                <div class="mn-hs-card">
+                    <div class="mn-hs-head">
+                        <div>
+                            <div class="mn-hs-title">${esc(h.name)} <span class="mn-hs-code">HS ${esc(h.hs)}</span></div>
+                            ${h.related ? `<div class="mn-hs-rel">관련주: ${esc(h.related)}</div>` : ''}
+                        </div>
+                        <span class="mn-badge-risk ${yoyBadgeCls}">YoY ${h.yoyPct != null ? fmtChg(h.yoyPct) : '-'}</span>
+                    </div>
+                    <div class="mn-hs-metrics">
+                        <span class="mn-hs-amt">$${fmtNum(h.latestMusd, 1)}M <small>(${fmtNum(eokUsd, 1)}억$)</small></span>
+                        <span class="mn-hs-mom">기준 ${esc(h.latestYm)} · MoM <strong class="${chgClass(h.momPct)}">${h.momPct != null ? fmtChg(h.momPct) : '-'}</strong></span>
+                    </div>
+                    ${renderHsBarChartSvg(h.series)}
+                </div>
+            `;
+        }).join('');
+
         const hsSection = hsItems.length ? `
             <div class="mn-panel">
-                <h3><span>📦 관세청 HS 10대 주도 품목 월간 수출 실적 (공공데이터 공식 연동)</span></h3>
+                <h3>
+                    <span>📦 관세청 10대 주도 품목 12개월 수출 추이 (공공데이터 공식 연동)</span>
+                    <span style="font-size:11.5px; color:var(--text-muted);"><strong style="color:#3b82f6;">■ 과거월</strong> · <strong style="color:#ef4444;">■ 최신월 (${esc((hsItems[0] || {}).latestYm || '-')})</strong></span>
+                </h3>
+                <div class="mn-hs-grid">${hsCardsHtml}</div>
+            </div>
+            <div class="mn-panel">
+                <h3><span>📊 10대 주도 품목 월간 수출·무역수지 요약표</span></h3>
                 <div class="mn-table-wrap">
                     <table class="mn-table">
-                        <thead><tr><th>품목 (HS)</th><th>기준월</th><th>당월 수출(백만$)</th><th>전월비(MoM)</th><th>전년동월비(YoY)</th></tr></thead>
+                        <thead><tr><th>품목 (HS)</th><th>관련 대표주</th><th>기준월</th><th>당월 수출(백만$)</th><th>전월비(MoM)</th><th>전년동월비(YoY)</th><th>무역수지(백만$)</th></tr></thead>
                         <tbody>
                             ${hsItems.map(h => `
                                 <tr>
                                     <td><strong>${esc(h.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(h.hs)})</span></td>
+                                    <td style="font-size:12px; color:var(--text-muted);">${esc(h.related || '-')}</td>
                                     <td>${esc(h.latestYm)}</td>
                                     <td><strong>$${fmtNum(h.latestMusd, 1)}M</strong></td>
                                     <td class="${chgClass(h.momPct)}">${h.momPct != null ? fmtChg(h.momPct) : '-'}</td>
                                     <td class="${chgClass(h.yoyPct)}">${h.yoyPct != null ? fmtChg(h.yoyPct) : '-'}</td>
+                                    <td class="${chgClass(h.latestBalMusd)}">${h.latestBalMusd != null ? `${h.latestBalMusd > 0 ? '+' : ''}$${fmtNum(h.latestBalMusd, 1)}M` : '-'}</td>
                                 </tr>
                             `).join('')}
                         </tbody>
@@ -762,6 +832,7 @@
                     <span class="mn-kpi-sub">${esc(ct.crudeOilNote || '관세청 공식 집계')}</span>
                 </div>
             </div>
+            ${hsSection}
             <div class="mn-grid-2">
                 <div class="mn-panel">
                     <h3><span>📈 연도별 대한민국 수출·수입 추이</span><span style="font-size:11.5px; color:var(--text-muted);">파랑: 수출 · 빨강: 수입</span></h3>
@@ -784,7 +855,6 @@
                     <ul style="margin:0; padding-left:18px; font-size:13px; color:var(--text-muted);">${noticesHtml}</ul>
                 </div>
             ` : ''}
-            ${hsSection}
         `;
     }
 

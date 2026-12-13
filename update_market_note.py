@@ -34,6 +34,28 @@ ROOT_DIR = Path(__file__).resolve().parent
 if ROOT_DIR.name == "dajavata_backend":
     ROOT_DIR = ROOT_DIR.parent
 
+
+def _load_local_env() -> None:
+    """Safely load key=value pairs from ROOT_DIR/.env without overwriting existing env vars."""
+    env_file = ROOT_DIR / ".env"
+    if not env_file.is_file():
+        return
+    try:
+        for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            v = v.strip().strip('"').strip("'")
+            if k and v:
+                os.environ.setdefault(k, v)
+    except Exception:
+        pass
+
+
+_load_local_env()
+
 SYNC_PATHS = [
     ROOT_DIR / "data" / "market_note_cache.json",
     ROOT_DIR / "dajavata_backend" / "data" / "market_note_cache.json",
@@ -961,57 +983,86 @@ def collect_customs_trade() -> Dict[str, Any]:
     except Exception as exc:
         print(f"[WARN] tradedata.go.kr scrape failed: {exc}")
 
-    # Optional: If DATA_GO_KR_API_KEY is configured, also fetch 10 HS-code monthly export series from apis.data.go.kr!
+    # Official Korea Customs OpenAPI: 10 HS-code monthly export series (Itemtrade/getItemtradeList XML, <=12mo per call)
     api_key = os.getenv("DATA_GO_KR_API_KEY", "").strip() or os.getenv("CUSTOMS_API_KEY", "").strip()
     if api_key:
         result["hsApiConfigured"] = True
         hs_targets = [
-            ("854232", "DRAM·메모리반도체"),
-            ("854231", "비메모리·프로세서"),
-            ("852351", "SSD·반도체저장매체"),
-            ("848620", "반도체 제조장비"),
-            ("853224", "MLCC (적층세라믹콘덴서)"),
-            ("853400", "PCB (인쇄회로기판)"),
-            ("330499", "K-뷰티 화장품"),
-            ("190230", "K-푸드 라면"),
-            ("850423", "초고압 변압기"),
-            ("870380", "친환경 전기차"),
+            ("854232", "DRAM·메모리반도체 (HBM포함)", "삼성전자 · SK하이닉스"),
+            ("854231", "비메모리·시스템반도체", "DB하이텍 · 리노공업"),
+            ("852351", "SSD·반도체저장매체", "SK하이닉스 · 삼성전자"),
+            ("848620", "반도체 제조장비", "한미반도체 · 원익IPS · HPSP"),
+            ("853224", "MLCC (적층세라믹콘덴서)", "삼성전기 · 삼화콘덴서"),
+            ("853400", "PCB (인쇄회로기판)", "이수페타시스 · 대덕전자"),
+            ("330499", "K-뷰티 화장품", "에이피알 · 실리콘투 · 아모레퍼시픽"),
+            ("190230", "K-푸드 라면", "삼양식품 · 농심 · 오뚜기"),
+            ("850423", "초고압 변압기 (전력기기)", "HD현대일렉트릭 · 효성중공업 · LS일렉트릭"),
+            ("870380", "친환경 전기차 (EV)", "현대차 · 기아 · 에코프로비엠"),
         ]
         cur_year = datetime.now(KST).year
-        for hs_code, label in hs_targets:
-            try:
+
+        def _fetch_hs_item(spec: tuple[str, str, str]) -> Optional[Dict[str, Any]]:
+            hs_code, label, related = spec
+            by_ym: Dict[str, List[float]] = {}  # ym -> [expDlr, impDlr, balDlr]
+            for yr in (cur_year - 1, cur_year):
                 q = urllib.parse.urlencode({
                     "serviceKey": api_key,
-                    "strtYymm": f"{cur_year - 1}01",
-                    "endYymm": f"{cur_year}12",
+                    "strtYymm": f"{yr}01",
+                    "endYymm": f"{yr}12",
                     "hsSgn": hs_code,
-                    "type": "json",
                 })
-                raw = json.loads(_http_get(f"https://apis.data.go.kr/1220000/nitemtrade/getNitemtradeList?{q}", timeout=10))
-                items_raw = raw.get("response", {}).get("body", {}).get("items", {}).get("item") or []
-                if isinstance(items_raw, dict):
-                    items_raw = [items_raw]
-                monthly = []
-                for r in items_raw:
-                    ym = str(r.get("year") or "").replace(".", "-")
-                    if re.match(r"^\d{4}-\d{2}$", ym):
-                        monthly.append({"ym": ym, "expMusd": round(_to_float(r.get("expDlr")) / 1e6, 1)})
-                monthly.sort(key=lambda x: x["ym"])
-                if monthly:
-                    latest = monthly[-1]
-                    prev_m = monthly[-2] if len(monthly) >= 2 else None
-                    prev_y = next((x for x in monthly if x["ym"] == f"{int(latest['ym'][:4])-1}{latest['ym'][4:]}"), None)
-                    result["hsItems"].append({
-                        "hs": hs_code,
-                        "name": label,
-                        "latestYm": latest["ym"],
-                        "latestMusd": latest["expMusd"],
-                        "momPct": round((latest["expMusd"] - prev_m["expMusd"]) / prev_m["expMusd"] * 100, 1) if (prev_m and prev_m["expMusd"] > 0) else None,
-                        "yoyPct": round((latest["expMusd"] - prev_y["expMusd"]) / prev_y["expMusd"] * 100, 1) if (prev_y and prev_y["expMusd"] > 0) else None,
-                        "series": monthly[-12:],
-                    })
-            except Exception:
-                continue
+                url = f"https://apis.data.go.kr/1220000/Itemtrade/getItemtradeList?{q}"
+                try:
+                    xml_txt = _http_get(url, timeout=12)
+                    root = ET.fromstring(xml_txt.encode("utf-8"))
+                    if root.findtext(".//resultCode") not in ("00", "0", None):
+                        continue
+                    for it in root.findall(".//item"):
+                        ym_raw = (it.findtext("year") or "").strip().replace(".", "-")
+                        if not re.match(r"^\d{4}-\d{2}$", ym_raw):
+                            continue
+                        acc = by_ym.setdefault(ym_raw, [0.0, 0.0, 0.0])
+                        acc[0] += _to_float(it.findtext("expDlr"))
+                        acc[1] += _to_float(it.findtext("impDlr"))
+                        acc[2] += _to_float(it.findtext("balPayments"))
+                except Exception:
+                    continue
+
+            if not by_ym:
+                return None
+            monthly = [
+                {
+                    "ym": ym,
+                    "expMusd": round(vals[0] / 1e6, 1),
+                    "impMusd": round(vals[1] / 1e6, 1),
+                    "balMusd": round(vals[2] / 1e6, 1),
+                }
+                for ym, vals in sorted(by_ym.items())
+            ]
+            latest = monthly[-1]
+            prev_m = monthly[-2] if len(monthly) >= 2 else None
+            prev_y_key = f"{int(latest['ym'][:4]) - 1}{latest['ym'][4:]}"
+            prev_y = next((x for x in monthly if x["ym"] == prev_y_key), None)
+            return {
+                "hs": hs_code,
+                "name": label,
+                "related": related,
+                "latestYm": latest["ym"],
+                "latestMusd": latest["expMusd"],
+                "latestImpMusd": latest["impMusd"],
+                "latestBalMusd": latest["balMusd"],
+                "momPct": round((latest["expMusd"] - prev_m["expMusd"]) / prev_m["expMusd"] * 100.0, 1)
+                if (prev_m and prev_m["expMusd"] > 0)
+                else None,
+                "yoyPct": round((latest["expMusd"] - prev_y["expMusd"]) / prev_y["expMusd"] * 100.0, 1)
+                if (prev_y and prev_y["expMusd"] > 0)
+                else None,
+                "series": monthly[-12:],
+            }
+
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            fetched = list(ex.map(_fetch_hs_item, hs_targets))
+        result["hsItems"] = [x for x in fetched if x is not None]
 
     return result
 
@@ -1047,6 +1098,11 @@ def main() -> None:
         ipo_sub = existing["ipo_subscription"]
     if not customs.get("annual") and existing.get("customs_trade"):
         customs = existing["customs_trade"]
+    else:
+        prev_hs = (existing.get("customs_trade") or {}).get("hsItems") or []
+        if not customs.get("hsItems") and prev_hs:
+            customs["hsItems"] = prev_hs
+            customs["hsApiConfigured"] = True
 
     payload = {
         "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST"),
@@ -1067,7 +1123,7 @@ def main() -> None:
         f"KR_FG={sentiment['krFearGreed']['score']} | US_FG={sentiment['usFearGreed']['score']} | "
         f"KOSPI_ADR={sentiment['kospiAdrNow']} | KOSDAQ_ADR={sentiment['kosdaqAdrNow']} | "
         f"lockup={lockup['count']} | ipo_sub={ipo_sub['count']} | "
-        f"customs_annual={len(customs.get('annual', []))}"
+        f"customs_annual={len(customs.get('annual', []))} | customs_hs={len(customs.get('hsItems', []))}"
     )
 
 
