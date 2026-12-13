@@ -1827,6 +1827,61 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(doReset, 150);
     }
 
+    function buildArticleQuickScanHtml(post) {
+        const blocks = Array.isArray(post && post.blocks) ? post.blocks : [];
+        let charsNoSpace = 0;
+        blocks.forEach((blk) => {
+            if (!blk || typeof blk !== 'object') return;
+            const t = String(blk.text || '').trim();
+            if (t && ['heading', 'paragraph', 'bulleted_list_item', 'numbered_list_item', 'callout', 'quote'].includes(blk.type)) {
+                charsNoSpace += t.replace(/\s+/g, '').length;
+            }
+        });
+        const readMin = Math.max(1, Math.round(charsNoSpace / 550));
+        const qs = post && post.quick_scan && typeof post.quick_scan === 'object' ? post.quick_scan : null;
+        const hl = qs ? String(qs.highlight || '').trim() : '';
+        const sm = qs ? String(qs.summary || '').trim() : '';
+        const html = (hl || sm) ? `
+            <section class="company-quick-scan" aria-label="핵심 요약">
+                <div class="company-quick-scan-title">📌 핵심 요약 (Quick Scan)</div>
+                ${hl ? `<div class="company-quick-scan-metrics">${escapeHtml(hl)}</div>` : ''}
+                ${sm ? `<p class="company-quick-scan-text">${escapeHtml(sm)}</p>` : ''}
+            </section>
+        ` : '';
+        return { readMin, quickScanHtml: html };
+    }
+
+    function mountArticleToc(containerEl, slotSelector, prefix) {
+        if (!containerEl) return;
+        const tocSlot = containerEl.querySelector(slotSelector);
+        const bodyH2s = Array.from(containerEl.querySelectorAll('.insight-body-content h2'));
+        if (!tocSlot || bodyH2s.length < 2) return;
+        const tocNav = document.createElement('nav');
+        tocNav.className = 'company-toc-box';
+        tocNav.setAttribute('aria-label', '글 목차');
+        const tocTitle = document.createElement('div');
+        tocTitle.className = 'company-toc-title';
+        tocTitle.textContent = '목차 (바로가기)';
+        const tocUl = document.createElement('ul');
+        tocUl.className = 'company-toc-list';
+        bodyH2s.forEach((h2El, idx) => {
+            h2El.id = `${prefix}-sec-${idx + 1}`;
+            h2El.style.scrollMarginTop = '24px';
+            const li = document.createElement('li');
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = (h2El.textContent || '').trim();
+            btn.addEventListener('click', () => {
+                h2El.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+            li.appendChild(btn);
+            tocUl.appendChild(li);
+        });
+        tocNav.appendChild(tocTitle);
+        tocNav.appendChild(tocUl);
+        tocSlot.appendChild(tocNav);
+    }
+
     function renderSingleInsight(post, updateHistory = true) {
         if (!post) return;
         currentMode = 'insights';
@@ -1852,6 +1907,8 @@ document.addEventListener('DOMContentLoaded', () => {
             updateUrlState({ view: 'insight', id: post.id });
         }
 
+        const { readMin: insReadMin, quickScanHtml: insQuickScanHtml } = buildArticleQuickScanHtml(post);
+
         tr.innerHTML = `
             <td colspan="10" style="padding: 24px 20px;">
                 <div class="insight-article-container">
@@ -1861,24 +1918,27 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
 
                     <div class="insight-meta-bar">
-                        <div style="display:flex; align-items:center; gap:6px;">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                             <i class="ph ph-calendar"></i>
-                            <span>작성일: ${post.date || '-'}</span>
+                            <span>작성일: ${escapeHtml(post.date || '-')} · 읽기 약 ${insReadMin}분</span>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
                             <button id="copy-insight-link-btn" style="background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--text-main); padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                 <i class="ph ph-share-network"></i> 링크 복사
                             </button>
                             ${window.isDajavataAdmin ? `
-                                <button id="single-admin-edit-btn" data-id="${post.id}" style="background:rgba(59,130,246,0.18); border:1px solid #3b82f6; color:#93c5fd; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                <button id="single-admin-edit-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(59,130,246,0.18); border:1px solid #3b82f6; color:#93c5fd; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                     <i class="ph ph-pencil-simple"></i> 칼럼 수정
                                 </button>
-                                <button id="single-admin-delete-btn" data-id="${post.id}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                <button id="single-admin-delete-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                     <i class="ph ph-trash"></i> 삭제
                                 </button>
                             ` : ''}
                         </div>
                     </div>
+
+                    ${insQuickScanHtml}
+                    <div id="insight-spa-toc-slot"></div>
 
                     <div class="insight-body-content">
                         ${formattedContent}
@@ -1902,6 +1962,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </td>
         `;
         tbody.appendChild(tr);
+        mountArticleToc(tr, '#insight-spa-toc-slot', 'insight-spa');
 
         // 링크 복사 이벤트 바인딩
         const copyBtn = document.getElementById('copy-insight-link-btn');
@@ -2284,13 +2345,15 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
+        const { readMin: learnReadMin, quickScanHtml: learnQuickScanHtml } = buildArticleQuickScanHtml(post);
+
         tr.innerHTML = `
             <td colspan="10" style="padding: 24px 20px;">
                 <div class="insight-article-container">
                     <div class="insight-meta-bar">
-                        <div style="display:flex; align-items:center; gap:6px;">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                             <i class="ph ph-calendar"></i>
-                            <span>작성일: ${post.date || '-'}</span>
+                            <span>작성일: ${escapeHtml(post.date || '-')} · 읽기 약 ${learnReadMin}분</span>
                             <span style="background:rgba(59,130,246,0.15); color:#60a5fa; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:700; margin-left:6px;">학습자료</span>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
@@ -2298,15 +2361,18 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <i class="ph ph-share-network"></i> 링크 복사
                             </button>
                             ${window.isDajavataAdmin ? `
-                                <button id="single-admin-edit-learning-btn" data-id="${post.id}" style="background:rgba(59,130,246,0.18); border:1px solid #3b82f6; color:#93c5fd; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                <button id="single-admin-edit-learning-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(59,130,246,0.18); border:1px solid #3b82f6; color:#93c5fd; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                     <i class="ph ph-pencil-simple"></i> 학습자료 수정
                                 </button>
-                                <button id="single-admin-delete-learning-btn" data-id="${post.id}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                <button id="single-admin-delete-learning-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                     <i class="ph ph-trash"></i> 삭제
                                 </button>
                             ` : ''}
                         </div>
                     </div>
+
+                    ${learnQuickScanHtml}
+                    <div id="learning-spa-toc-slot"></div>
 
                     <div class="insight-body-content">
                         ${anatomyEmbedHtml}
@@ -2327,6 +2393,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </td>
         `;
         tbody.appendChild(tr);
+        mountArticleToc(tr, '#learning-spa-toc-slot', 'learning-spa');
 
         // 링크 복사
         const copyBtn = document.getElementById('copy-learning-link-btn');
