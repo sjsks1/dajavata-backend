@@ -216,6 +216,35 @@ def _parse_spark_item(sym: str, raw: Dict[str, Any], name: str, group: str, unit
     }
 
 
+def _fetch_naver_usdkrw() -> Optional[Dict[str, Any]]:
+    """Fetch official Hana Bank USD/KRW exchange rate via Naver Finance (single source of truth across DAJAVATA)."""
+    try:
+        raw = json.loads(
+            _http_get(
+                "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
+                timeout=8,
+            )
+        )
+        res = raw.get("result") or {}
+        price = _to_float(res.get("closePrice"))
+        if price <= 0:
+            return None
+        chg = _to_float(res.get("fluctuations"))
+        pct = _to_float(res.get("fluctuationsRatio"))
+        ft_code = str((res.get("fluctuationsType") or {}).get("code") or "")
+        if ft_code in ("4", "5"):
+            chg = -abs(chg)
+            pct = -abs(pct)
+        return {
+            "price": round(price, 2),
+            "prevClose": round(price - chg, 2),
+            "chg": round(chg, 2),
+            "changePct": round(pct, 2),
+        }
+    except Exception:
+        return None
+
+
 def collect_overnight_board() -> Dict[str, Any]:
     """Collect overnight futures, Korea ETF proxy, US semiconductor 6 + Samsung/SK Hynix."""
     specs = [
@@ -223,7 +252,7 @@ def collect_overnight_board() -> Dict[str, Any]:
         ("ES=F", "S&P500 선물", "futures", "pt"),
         ("EWY", "MSCI 한국 ETF (야간)", "korea_proxy", "$"),
         ("^KS200", "코스피 200", "korea_proxy", "pt"),
-        ("KRW=X", "원/달러 환율", "korea_proxy", "원"),
+        ("KRW=X", "원/달러 환율 (하나은행)", "korea_proxy", "원"),
         ("SOXX", "미국 반도체 ETF", "semi_us", "$"),
         ("NVDA", "엔비디아", "semi_us", "$"),
         ("MU", "마이크론 (메모리)", "semi_us", "$"),
@@ -235,11 +264,31 @@ def collect_overnight_board() -> Dict[str, Any]:
         ("000660.KS", "SK하이닉스", "semi_kr", "원"),
     ]
     raw = _fetch_yahoo_spark([s[0] for s in specs], range_str="1d", interval="15m")
+    hana_fx = _fetch_naver_usdkrw()
     items: List[Dict[str, Any]] = []
     for sym, name, group, unit in specs:
         parsed = _parse_spark_item(sym, raw, name, group, unit)
         if not parsed:
             parsed = _fetch_yahoo_single_1d_fallback(sym, name, group, unit)
+        if sym == "KRW=X" and hana_fx:
+            if parsed:
+                parsed["price"] = hana_fx["price"]
+                parsed["prevClose"] = hana_fx["prevClose"]
+                parsed["changePct"] = hana_fx["changePct"]
+                if parsed.get("spark"):
+                    parsed["spark"][-1] = hana_fx["price"]
+            else:
+                parsed = {
+                    "symbol": sym,
+                    "name": name,
+                    "group": group,
+                    "unit": unit,
+                    "price": hana_fx["price"],
+                    "prevClose": hana_fx["prevClose"],
+                    "changePct": hana_fx["changePct"],
+                    "spark": [hana_fx["prevClose"], hana_fx["price"]],
+                    "lastTs": int(datetime.now(KST).timestamp()),
+                }
         if parsed:
             items.append(parsed)
 
@@ -509,6 +558,12 @@ def collect_sentiment_and_adr(existing_cache: Dict[str, Any]) -> Dict[str, Any]:
     kq11_cl = _series_closes("^KQ11")
     dxy_cl = _series_closes("DX-Y.NYB")
     krw_cl = _series_closes("KRW=X")
+    hana_fx_s = _fetch_naver_usdkrw()
+    if hana_fx_s and hana_fx_s.get("price", 0) > 0:
+        if krw_cl:
+            krw_cl[-1] = hana_fx_s["price"]
+        else:
+            krw_cl = [hana_fx_s["prevClose"], hana_fx_s["price"]]
 
     vix_now = vix_cl[-1] if vix_cl else 18.0
     # US 5-factor Fear & Greed
@@ -537,7 +592,7 @@ def collect_sentiment_and_adr(existing_cache: Dict[str, Any]) -> Dict[str, Any]:
                 {"name": "코스피 20일 ADR", "value": f"{kp_adr_now:.1f}%", "score": kr_f_adr},
                 {"name": "코스피 120일 모멘텀", "value": f"{_ma_diff_pct(ks11_cl, 120):+.2f}%", "score": kr_f_mom},
                 {"name": "코스닥 50일 추세", "value": f"{_ma_diff_pct(kq11_cl, 50):+.2f}%", "score": kr_f_kq},
-                {"name": "원/달러 환율 압력", "value": f"{krw_cl[-1]:,.1f}원" if krw_cl else "-", "score": kr_f_fx},
+                {"name": "원/달러 환율 압력", "value": f"{krw_cl[-1]:,.2f}원" if krw_cl else "-", "score": kr_f_fx},
                 {"name": "외국인 순매수 강도", "value": f"{foreign_eok:+,.0f}억", "score": kr_f_flow},
             ],
         },

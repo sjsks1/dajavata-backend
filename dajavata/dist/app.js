@@ -873,8 +873,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (view === 'market-note' && window.MarketNote) {
                 if (window.ChartScanner) window.ChartScanner.hide();
-                window.MarketNote.open(tab || 'overnight', false);
-                setPageSeo("전업 트레이더 증시노트", "야간선물·반도체, ADR·공포탐욕, SEIBro 보호예수 해제, 공모주 청약, 시장 밸류에이션, 관세청 수출입");
+                window.MarketNote.open(tab || 'pulse', false);
+                setPageSeo("마켓 인텔리전스 (PULSE)", "장전 반도체 상관, 한·미 공포탐욕·20일 ADR, 관세청 10대 수출 모멘텀, SEIBro 의무보유 해제, 공모주 청약, 5년 시장 밸류에이션");
                 return true;
             }
             // 6. 테마 목록 (?view=themes&action=all|rising|falling|high-return|neglected)
@@ -2634,7 +2634,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window._dajavataUserNavigated = true;
                 currentMode = 'market-note';
                 if (window.updateAdminUI) window.updateAdminUI();
-                setPageSeo('전업 트레이더 증시노트', '야간선물·반도체 상관 보드, ADR·공포탐욕, SEIBro 보호예수 해제, 공모주 청약, 시장 밸류에이션, 관세청 수출입');
+                setPageSeo('마켓 인텔리전스 (PULSE)', '장전 반도체 상관, 한·미 공포탐욕·20일 ADR, 관세청 10대 수출 모멘텀, SEIBro 의무보유 해제, 공모주 청약, 5년 시장 밸류에이션');
                 if (window.MarketNote) window.MarketNote.open(undefined, true);
                 const sidebar = document.querySelector('.sidebar');
                 if (sidebar && sidebar.classList.contains('mobile-open')) sidebar.classList.remove('mobile-open');

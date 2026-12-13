@@ -578,7 +578,7 @@
         // Right: Compact Macro Futures & Korea Proxy Matrix
         const macroItems = items.filter(x => x.group === 'futures' || x.group === 'korea_proxy');
         const matrixCards = macroItems.map(it => {
-            const digits = it.unit === '원' ? 0 : 2;
+            const digits = (it.symbol === 'KRW=X' || it.unit !== '원') ? 2 : 0;
             const priceDisp = it.unit === '$' ? `$${fmtNum(it.price, digits)}` : `${fmtNum(it.price, digits)}${it.unit === '원' ? '원' : ''}`;
             const clickable = !it.symbol.includes('=') && !it.symbol.startsWith('^');
             return `

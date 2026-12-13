@@ -173,6 +173,38 @@ def overlay_naver_kr_index(idx_code, existing=None):
     return cur_obj if cur_obj.get("price", 0) > 0 else None
 
 
+def overlay_naver_usdkrw(existing=None):
+    """Overlay official Hana Bank USD/KRW exchange rate so Main Home & PULSE match Korean official rate."""
+    cur_obj = dict(existing or {})
+    try:
+        r = requests.get(
+            "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
+            headers=HEADERS,
+            timeout=4,
+        )
+        if r.status_code == 200:
+            res = r.json().get("result") or {}
+            price = _pnum(res.get("closePrice"))
+            chg = _pnum(res.get("fluctuations"))
+            pct = _pnum(res.get("fluctuationsRatio"))
+            ft_code = str((res.get("fluctuationsType") or {}).get("code") or "")
+            if ft_code in ("4", "5"):
+                chg = -abs(chg)
+                pct = -abs(pct)
+            if price > 0:
+                cur_obj.update({
+                    "price": round(price, 2),
+                    "prev": round(price - chg, 2),
+                    "chg": round(chg, 2),
+                    "chgPct": round(pct, 2),
+                })
+                if isinstance(cur_obj.get("series"), list) and cur_obj["series"]:
+                    cur_obj["series"][-1] = round(price, 2)
+    except Exception:
+        pass
+    return cur_obj if cur_obj.get("price", 0) > 0 else None
+
+
 def fetch_kr_mkt_page(pair):
     mkt, page = pair
     page_out = {}
@@ -217,6 +249,10 @@ def collect_market_snapshot():
         merged = overlay_naver_kr_index(idx_code, indices_out.get(idx_code))
         if merged:
             indices_out[idx_code] = merged
+
+    fx_merged = overlay_naver_usdkrw(indices_out.get("USDKRW"))
+    if fx_merged:
+        indices_out["USDKRW"] = fx_merged
 
     mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
     with ThreadPoolExecutor(max_workers=6) as ex_mkt:

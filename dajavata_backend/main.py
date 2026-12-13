@@ -1978,6 +1978,36 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         if cur_obj.get("price", 0) > 0:
             indices_out[idx_code] = cur_obj
 
+    # 1-3. 원/달러 환율(USDKRW) 네이버 하나은행 공식 매매기준율 오버레이 (메인 홈·PULSE 전 구간 동일 기준 통일)
+    try:
+        rfx = requests.get(
+            "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
+            headers=headers,
+            timeout=3,
+        )
+        if rfx.status_code == 200:
+            fres = rfx.json().get("result") or {}
+            fpx = _pnum(fres.get("closePrice"))
+            fchg = _pnum(fres.get("fluctuations"))
+            fpct = _pnum(fres.get("fluctuationsRatio"))
+            ftc = str((fres.get("fluctuationsType") or {}).get("code") or "")
+            if ftc in ("4", "5"):
+                fchg = -abs(fchg)
+                fpct = -abs(fpct)
+            if fpx > 0:
+                fx_obj = dict(indices_out.get("USDKRW") or {})
+                fx_obj.update({
+                    "price": round(fpx, 2),
+                    "prev": round(fpx - fchg, 2),
+                    "chg": round(fchg, 2),
+                    "chgPct": round(fpct, 2),
+                })
+                if isinstance(fx_obj.get("series"), list) and fx_obj["series"]:
+                    fx_obj["series"][-1] = round(fpx, 2)
+                indices_out["USDKRW"] = fx_obj
+    except Exception:
+        pass
+
     # 2. KOSPI / KOSDAQ 시총 상위 600종목 실시간 등락률 (6페이지 병렬 조회로 응답시간 5배 단축)
     def _fetch_mkt_page(pair):
         mkt, page = pair
