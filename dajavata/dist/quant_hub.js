@@ -1816,8 +1816,8 @@
                 <div class="qh-filter-group">
                     <input type="text" class="qh-search-input" id="qh-cal-search" placeholder="티커·기업명·키워드 검색 (예: CPI, AAPL, 삼성전자)..." value="${esc(state.calSearch)}" style="min-width:240px;">
                     <button type="button" class="qh-pill ${state.calListMode ? 'active' : ''}" id="qh-cal-list-toggle" title="월간 달력 대신 스크롤 리스트로 한눈에 보기">${state.calListMode ? '📅 달력 보기' : '📋 리스트 보기'}</button>
-                    <button type="button" class="qh-pill" data-mn-jump="lockup" style="border-color:rgba(245,158,11,0.45); color:#fbbf24;">🔒 보호예수 해제</button>
-                    <button type="button" class="qh-pill" data-mn-jump="ipo" style="border-color:rgba(59,130,246,0.45); color:#93c5fd;">🎟️ 공모주 청약</button>
+                    <button type="button" class="qh-pill" data-mn-jump="lockup" style="border-color:rgba(16,185,129,0.45); color:#34d399;">🔒 의무보유 해제 레이더</button>
+                    <button type="button" class="qh-pill" data-mn-jump="ipo" style="border-color:rgba(56,189,248,0.45); color:#7dd3fc;">🎟️ IPO 청약 레이더</button>
                 </div>
             </div>
 

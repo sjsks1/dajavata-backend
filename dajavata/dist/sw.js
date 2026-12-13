@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Network-First for Data & API) */
-const SW_CACHE = 'dajavata-static-v32';
+const SW_CACHE = 'dajavata-static-v33';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();

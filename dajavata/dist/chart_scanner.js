@@ -2652,9 +2652,9 @@
                                         <input type="checkbox" id="cs-chk-investor-accum" ${state.showInvestorAccum ? 'checked' : ''}>
                                         <span>🏦 외인·기관 매집대</span>
                                     </label>
-                                    <label class="cs-ind-btn cs-accum-check-btn ${state.invertPriceScale ? 'active' : ''}" id="cs-invert-master-label" title="차트 Y축을 상하 반전(거꾸로 보기)하여 편향 없이 돌파·눌림목 구조를 검증합니다 (국내·미국 전 종목 지원)">
+                                    <label class="cs-ind-btn cs-accum-check-btn ${state.invertPriceScale ? 'active' : ''}" id="cs-invert-master-label" title="차트 가격 축(Y축)을 상하 반전하여 확증 편향 없이 지지·저항과 추세 이탈 구조를 검증합니다 (국내·미국 전 종목 지원)">
                                         <input type="checkbox" id="cs-chk-invert-scale" ${state.invertPriceScale ? 'checked' : ''}>
-                                        <span>🔄 거꾸로 차트</span>
+                                        <span>⇅ Y축 반전 뷰</span>
                                     </label>
                                 </div>
 

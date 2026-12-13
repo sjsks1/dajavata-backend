@@ -1,9 +1,10 @@
 /* =========================================================================
-   DAJAVATA 전업 트레이더 증시노트 (Market Note Pro) — window.MarketNote
-   7대 실전 모듈:
-   1. 야간선물·반도체 상관 보드  2. 공포·탐욕 & 20일 ADR  3. 보호예수 해제(SEIBro)
-   4. 공모주 청약(유통·공모규모) 5. 시장 밸류에이션 & 자금추이
-   6. 관세청 수출입 무역통계     7. 익일 코스피 롱/숏 투표 & 거꾸로 차트
+   DAJAVATA 마켓 인텔리전스 (Market Intelligence · PULSE) — window.MarketNote
+   4대 통합 워크플로우 데스크 + 6대 다자바타 오리지널 시각화:
+   1. pulse     : 매크로·심리 펄스 (반도체 랭킹 바 · 야간 매트릭스 · 270° 링 공포탐욕 · 듀얼 ADR)
+   2. exports   : K-수출 모멘텀 (관세청 10대 품목 에어리어 추세 · 카테고리/정렬 · 대표주 스캐너 연동)
+   3. events    : 수급 이벤트 레이더 (SEIBro 의무보유 D-Day·비중 바 + KRX 공모주 청약)
+   4. valuation : 시장 밸류·컨센서스 (5년 백분위 슬라이더 · 신용/예탁 비율 · 코스피 서베이 · Y축 반전 뷰)
    ========================================================================= */
 (function () {
     'use strict';
@@ -12,17 +13,42 @@
     const OWNER_SECRET_KEY = 'dajavata_owner_secret_v1';
     const LOCAL_VOTE_CACHE_KEY = 'dajavata_long_short_local_v1';
 
+    // K-Export 관련 대표주 → KRX 종목코드 매핑 (클릭 시 AI 차트 스캐너 직행)
+    const RELATED_STOCK_CODES = {
+        '삼성전자': '005930', 'SK하이닉스': '000660', 'DB하이텍': '000990', '리노공업': '058470',
+        '한미반도체': '042700', '원익IPS': '240810', 'HPSP': '403870', '삼성전기': '009150',
+        '삼화콘덴서': '001820', '이수페타시스': '007660', '대덕전자': '353200',
+        '에이피알': '278470', '실리콘투': '257720', '아모레퍼시픽': '090430',
+        '삼양식품': '003230', '농심': '004370', '오뚜기': '007310',
+        'HD현대일렉트릭': '267260', '효성중공업': '298040', 'LS일렉트릭': '010120',
+        '현대차': '005380', '기아': '000270', '에코프로비엠': '247540',
+    };
+
+    const HS_CATEGORY_MAP = {
+        '854232': 'semi', '854231': 'semi', '852351': 'semi', '848620': 'semi',
+        '853224': 'parts', '853400': 'parts',
+        '330499': 'consumer', '190230': 'consumer',
+        '850423': 'power_ev', '870380': 'power_ev',
+    };
+
     const state = {
-        activeTab: 'overnight', // overnight | sentiment | lockup | ipo | valuation | customs | vote
+        activeDesk: 'pulse',     // pulse | exports | events | valuation
+        pendingAnchor: null,     // optional scroll target for legacy 7-tab deep links
         data: null,
         loading: false,
+        // Exports desk controls
+        hsCategory: 'all',       // all | semi | parts | consumer | power_ev
+        hsSort: 'yoy',           // yoy | size | default
+        // Events desk controls
+        eventsSub: 'all',        // all | lockup | ipo
         lockupQuery: '',
         lockupRiskOnly: false,
         ipoQuery: '',
         ipoStatus: 'all',
         ipoHideSpac: true,
-        valMarket: 'kospi', // kospi | kosdaq
-        valMetric: 'pbr',   // pbr | per | marcapJo
+        // Valuation desk controls
+        valMarket: 'kospi',      // kospi | kosdaq
+        valMetric: 'pbr',        // pbr | per | marcapJo
         voteData: null,
         voteSubmitting: false,
     };
@@ -62,14 +88,46 @@
         return n > 0 ? 'mn-chg-up' : (n < 0 ? 'mn-chg-down' : 'mn-chg-flat');
     }
 
-    function fmtChg(v) {
+    function fmtChg(v, digits = 2) {
         const n = Number(v);
         if (!Number.isFinite(n)) return '0.00%';
-        return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
+        return `${n > 0 ? '+' : ''}${n.toFixed(digits)}%`;
     }
 
     function parseTsKey(str) {
         return String(str || '').replace(/\D/g, '').slice(0, 14) || '0';
+    }
+
+    function getKstTodayIso() {
+        try {
+            const parts = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
+            }).format(new Date());
+            return parts;
+        } catch (e) {
+            return new Date().toISOString().slice(0, 10);
+        }
+    }
+
+    function diffDaysFromToday(isoDate) {
+        if (!isoDate || isoDate.length < 10) return null;
+        const t0 = new Date(`${getKstTodayIso()}T00:00:00+09:00`).getTime();
+        const t1 = new Date(`${isoDate.slice(0, 10)}T00:00:00+09:00`).getTime();
+        if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null;
+        return Math.round((t1 - t0) / 86400000);
+    }
+
+    function mapTabToDesk(tabId) {
+        const t = String(tabId || '').toLowerCase();
+        if (t === 'pulse' || t === 'overnight') return { desk: 'pulse', anchor: null };
+        if (t === 'sentiment') return { desk: 'pulse', anchor: 'mn-sec-sentiment' };
+        if (t === 'exports' || t === 'customs') return { desk: 'exports', anchor: null };
+        if (t === 'events') return { desk: 'events', sub: 'all', anchor: null };
+        if (t === 'lockup') return { desk: 'events', sub: 'lockup', anchor: null };
+        if (t === 'ipo') return { desk: 'events', sub: 'ipo', anchor: null };
+        if (t === 'valuation') return { desk: 'valuation', anchor: null };
+        if (t === 'vote') return { desk: 'valuation', anchor: 'mn-sec-consensus' };
+        return { desk: 'pulse', anchor: null };
     }
 
     async function loadMarketNoteData(force = false) {
@@ -101,9 +159,7 @@
             } catch (e) {}
         }));
 
-        if (best) {
-            state.data = best;
-        }
+        if (best) state.data = best;
         state.loading = false;
         return state.data;
     }
@@ -126,7 +182,6 @@
                 }
             }
         } catch (e) {}
-        // Graceful local fallback while Render wakes up
         if (!state.voteData) {
             let local = null;
             try { local = JSON.parse(localStorage.getItem(LOCAL_VOTE_CACHE_KEY) || 'null'); } catch (e) {}
@@ -135,19 +190,10 @@
             while (next.getDay() === 0 || next.getDay() === 6) next.setDate(next.getDate() + 1);
             const td = next.toISOString().slice(0, 10);
             state.voteData = (local && local.targetDate === td) ? local : {
-                ok: true,
-                offlineFallback: true,
-                targetDate: td,
-                cutoffNote: '매일 23:30 KST 마감 (익일 KOSPI 종가 기준 자동 정산)',
-                longCount: 0,
-                shortCount: 0,
-                totalVotes: 0,
-                longPct: 50,
-                shortPct: 50,
-                myVote: null,
-                accuracyPct: null,
-                settledCount: 0,
-                history: [],
+                ok: true, offlineFallback: true, targetDate: td,
+                cutoffNote: '매일 23:30 KST 마감 · 익일 KOSPI 종가 기준 자동 정산',
+                longCount: 0, shortCount: 0, totalVotes: 0, longPct: 50, shortPct: 50,
+                myVote: null, accuracyPct: null, settledCount: 0, history: [],
             };
         }
         return state.voteData;
@@ -156,15 +202,13 @@
     async function submitVote(side) {
         if (state.voteSubmitting) return;
         state.voteSubmitting = true;
-        // Optimistic instant UI update (0ms feedback even during Render cold boot)
         if (!state.voteData) {
             const now = new Date();
             const next = new Date(now.getTime() + 86400000);
             while (next.getDay() === 0 || next.getDay() === 6) next.setDate(next.getDate() + 1);
             state.voteData = {
-                ok: true,
-                targetDate: next.toISOString().slice(0, 10),
-                cutoffNote: '매일 23:30 KST 마감 (익일 KOSPI 종가 기준 자동 정산)',
+                ok: true, targetDate: next.toISOString().slice(0, 10),
+                cutoffNote: '매일 23:30 KST 마감 · 익일 KOSPI 종가 기준 자동 정산',
                 longCount: 0, shortCount: 0, totalVotes: 0, longPct: 50, shortPct: 50,
                 myVote: null, accuracyPct: null, settledCount: 0, history: [],
             };
@@ -179,7 +223,7 @@
             cur.longPct = cur.totalVotes ? +(cur.longCount / cur.totalVotes * 100).toFixed(1) : 50;
             cur.shortPct = cur.totalVotes ? +(cur.shortCount / cur.totalVotes * 100).toFixed(1) : 50;
             try { localStorage.setItem(LOCAL_VOTE_CACHE_KEY, JSON.stringify(cur)); } catch (e) {}
-            renderActiveTabBody();
+            renderActiveDeskBody();
         }
 
         const secret = getOwnerSecret();
@@ -202,7 +246,7 @@
                     state.voteData = d;
                     try { localStorage.setItem(LOCAL_VOTE_CACHE_KEY, JSON.stringify(d)); } catch (e) {}
                     state.voteSubmitting = false;
-                    renderActiveTabBody();
+                    renderActiveDeskBody();
                     return;
                 }
             }
@@ -221,94 +265,157 @@
         }
     }
 
-    // ---------- SVG Helpers ----------
-    function renderSparkSvg(arr, isUp) {
+    // ---------- Original DAJAVATA SVG Visualizations ----------
+    function renderMiniSparkSvg(arr, isUp) {
         if (!Array.isArray(arr) || arr.length < 2) {
-            return '<svg width="100%" height="34" viewBox="0 0 140 34"></svg>';
+            return '<svg width="100%" height="28" viewBox="0 0 120 28"></svg>';
         }
         const min = Math.min(...arr);
         const max = Math.max(...arr);
         const span = max - min || 1;
-        const w = 140, h = 34, pad = 3;
+        const w = 120, h = 28, pad = 2.5;
         const pts = arr.map((v, i) => {
             const x = pad + (i / (arr.length - 1)) * (w - pad * 2);
             const y = h - pad - ((v - min) / span) * (h - pad * 2);
             return `${x.toFixed(1)},${y.toFixed(1)}`;
         });
-        const stroke = isUp ? '#f87171' : '#60a5fa';
-        const fill = isUp ? 'rgba(248,113,113,0.14)' : 'rgba(96,165,250,0.14)';
+        const stroke = isUp ? '#10b981' : '#38bdf8';
+        const fill = isUp ? 'rgba(16,185,129,0.14)' : 'rgba(56,189,248,0.14)';
         const area = `${pad},${h - pad} ${pts.join(' ')} ${w - pad},${h - pad}`;
         return `
-            <svg width="100%" height="34" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+            <svg width="100%" height="28" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
                 <polygon points="${area}" fill="${fill}"></polygon>
-                <polyline points="${pts.join(' ')}" fill="none" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+                <polyline points="${pts.join(' ')}" fill="none" stroke="${stroke}" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"></polyline>
             </svg>
         `;
     }
 
-    function renderGaugeSvg(score, label) {
+    // 270-degree Circular Ring Donut Score (replaces 180-deg needle speedometer)
+    function renderRingDonutSvg(score, label, uid) {
         const s = Math.max(0, Math.min(100, Number(score) || 0));
-        const angle = -180 + (s / 100) * 180; // -180 (left) to 0 (right)
-        const rad = (angle * Math.PI) / 180;
-        const cx = 120, cy = 110, r = 84;
-        const nx = cx + Math.cos(rad) * 68;
-        const ny = cy + Math.sin(rad) * 68;
-        const col = s <= 24 ? '#3b82f6' : (s <= 44 ? '#38bdf8' : (s <= 55 ? '#94a3b8' : (s <= 75 ? '#f59e0b' : '#ef4444')));
+        const r = 52;
+        const circ = 2 * Math.PI * r;
+        const arcLen = circ * 0.75; // 270 deg
+        const fillLen = arcLen * (s / 100);
+        const col = s <= 24 ? '#38bdf8' : (s <= 44 ? '#0ea5e9' : (s <= 55 ? '#94a3b8' : (s <= 75 ? '#f59e0b' : '#f43f5e')));
         return `
-            <svg viewBox="0 0 240 132" width="230" height="126" aria-label="${esc(label)} ${s}">
+            <svg viewBox="0 0 144 144" width="140" height="140" aria-label="${esc(label)} ${s}">
                 <defs>
-                    <linearGradient id="mn-fg-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-                        <stop offset="0%" stop-color="#3b82f6"/>
-                        <stop offset="30%" stop-color="#38bdf8"/>
-                        <stop offset="50%" stop-color="#94a3b8"/>
-                        <stop offset="72%" stop-color="#f59e0b"/>
-                        <stop offset="100%" stop-color="#ef4444"/>
+                    <linearGradient id="mn-ring-${uid}" x1="0%" y1="100%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#38bdf8"/>
+                        <stop offset="50%" stop-color="#10b981"/>
+                        <stop offset="100%" stop-color="${col}"/>
                     </linearGradient>
                 </defs>
-                <path d="M 36 110 A 84 84 0 0 1 204 110" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="16" stroke-linecap="round"/>
-                <path d="M 36 110 A 84 84 0 0 1 204 110" fill="none" stroke="url(#mn-fg-grad)" stroke-width="14" stroke-linecap="round" opacity="0.88"/>
-                <line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="${col}" stroke-width="4" stroke-linecap="round"/>
-                <circle cx="${cx}" cy="${cy}" r="6" fill="${col}"/>
-                <text x="${cx}" y="86" text-anchor="middle" font-size="26" font-weight="900" fill="${col}">${s}</text>
-                <text x="${cx}" y="128" text-anchor="middle" font-size="13" font-weight="800" fill="currentColor">${esc(label)}</text>
-                <text x="26" y="126" font-size="10" fill="#60a5fa">0 공포</text>
-                <text x="214" y="126" text-anchor="end" font-size="10" fill="#f87171">100 탐욕</text>
+                <circle cx="72" cy="72" r="${r}" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="11"
+                    stroke-dasharray="${arcLen.toFixed(1)} ${circ.toFixed(1)}" stroke-linecap="round"
+                    transform="rotate(135 72 72)"/>
+                <circle cx="72" cy="72" r="${r}" fill="none" stroke="url(#mn-ring-${uid})" stroke-width="11"
+                    stroke-dasharray="${fillLen.toFixed(1)} ${circ.toFixed(1)}" stroke-linecap="round"
+                    transform="rotate(135 72 72)"/>
+                <text x="72" y="70" text-anchor="middle" font-size="28" font-weight="900" fill="${col}">${s}</text>
+                <text x="72" y="88" text-anchor="middle" font-size="11.5" font-weight="800" fill="currentColor">${esc(label)}</text>
+                <text x="72" y="126" text-anchor="middle" font-size="9.5" fill="#94a3b8">0 공포 · 50 중립 · 100 탐욕</text>
             </svg>
         `;
     }
 
-    function renderAdrChartSvg(series, title) {
-        if (!Array.isArray(series) || series.length < 2) {
+    // Unified Dual-Overlay KOSPI & KOSDAQ 20-day ADR Chart
+    function renderDualAdrChartSvg(kpSeries, kqSeries) {
+        const kp = Array.isArray(kpSeries) ? kpSeries : [];
+        const kq = Array.isArray(kqSeries) ? kqSeries : [];
+        const base = kp.length >= kq.length ? kp : kq;
+        if (base.length < 2) {
             return '<div style="padding:24px; text-align:center; color:var(--text-muted); font-size:13px;">ADR 시계열을 수집 중입니다.</div>';
         }
-        const W = 520, H = 190, padL = 42, padR = 16, padT = 16, padB = 26;
-        const vals = series.map(x => Number(x.adr) || 100);
-        const minV = Math.min(60, Math.floor(Math.min(...vals) / 10) * 10);
-        const maxV = Math.max(140, Math.ceil(Math.max(...vals) / 10) * 10);
+        const W = 760, H = 200, padL = 44, padR = 20, padT = 16, padB = 26;
+        const allVals = [...kp.map(x => Number(x.adr) || 100), ...kq.map(x => Number(x.adr) || 100)];
+        const minV = Math.min(60, Math.floor(Math.min(...allVals) / 10) * 10);
+        const maxV = Math.max(135, Math.ceil(Math.max(...allVals) / 10) * 10);
         const yOf = (v) => padT + (1 - (v - minV) / (maxV - minV || 1)) * (H - padT - padB);
-        const xOf = (i) => padL + (i / Math.max(1, series.length - 1)) * (W - padL - padR);
+        const xOf = (i, len) => padL + (i / Math.max(1, len - 1)) * (W - padL - padR);
 
-        const y120 = yOf(120);
-        const y100 = yOf(100);
-        const y75 = yOf(75);
-        const pts = series.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.adr).toFixed(1)}`).join(' ');
-        const last = series[series.length - 1];
-        const lineCol = last.adr >= 120 ? '#ef4444' : (last.adr <= 75 ? '#3b82f6' : '#10b981');
+        const y120 = yOf(120), y100 = yOf(100), y75 = yOf(75);
+        const kpPts = kp.map((d, i) => `${xOf(i, kp.length).toFixed(1)},${yOf(d.adr).toFixed(1)}`).join(' ');
+        const kqPts = kq.map((d, i) => `${xOf(i, kq.length).toFixed(1)},${yOf(d.adr).toFixed(1)}`).join(' ');
+        const kpLast = kp[kp.length - 1];
+        const kqLast = kq[kq.length - 1];
 
         return `
-            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:210px; display:block;" aria-label="${esc(title)}">
-                <rect x="${padL}" y="${padT}" width="${W - padL - padR}" height="${Math.max(0, y120 - padT)}" fill="rgba(239,68,68,0.11)"/>
-                <rect x="${padL}" y="${y75}" width="${W - padL - padR}" height="${Math.max(0, H - padB - y75)}" fill="rgba(59,130,246,0.12)"/>
-                <line x1="${padL}" y1="${y120}" x2="${W - padR}" y2="${y120}" stroke="#ef4444" stroke-dasharray="4 3" stroke-width="1"/>
-                <line x1="${padL}" y1="${y100}" x2="${W - padR}" y2="${y100}" stroke="rgba(148,163,184,0.35)" stroke-dasharray="2 3" stroke-width="1"/>
-                <line x1="${padL}" y1="${y75}" x2="${W - padR}" y2="${y75}" stroke="#3b82f6" stroke-dasharray="4 3" stroke-width="1"/>
-                <text x="${padL - 5}" y="${y120 + 3}" text-anchor="end" font-size="10" fill="#f87171">120</text>
-                <text x="${padL - 5}" y="${y100 + 3}" text-anchor="end" font-size="10" fill="#94a3b8">100</text>
-                <text x="${padL - 5}" y="${y75 + 3}" text-anchor="end" font-size="10" fill="#60a5fa">75</text>
-                <polyline points="${pts}" fill="none" stroke="${lineCol}" stroke-width="2.4" stroke-linejoin="round"/>
-                <circle cx="${xOf(series.length - 1)}" cy="${yOf(last.adr)}" r="4.2" fill="${lineCol}"/>
-                <text x="${padL}" y="${H - 6}" font-size="10" fill="#94a3b8">${esc(series[0].date.slice(5))}</text>
-                <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="#94a3b8">${esc(last.date.slice(5))}</text>
+            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:215px; display:block;" aria-label="코스피 코스닥 20일 ADR 비교 차트">
+                <rect x="${padL}" y="${padT}" width="${W - padL - padR}" height="${Math.max(0, y120 - padT)}" fill="rgba(244,63,94,0.10)"/>
+                <rect x="${padL}" y="${y75}" width="${W - padL - padR}" height="${Math.max(0, H - padB - y75)}" fill="rgba(56,189,248,0.10)"/>
+                <line x1="${padL}" y1="${y120}" x2="${W - padR}" y2="${y120}" stroke="#f43f5e" stroke-dasharray="4 3" stroke-width="1"/>
+                <line x1="${padL}" y1="${y100}" x2="${W - padR}" y2="${y100}" stroke="rgba(148,163,184,0.3)" stroke-dasharray="2 3" stroke-width="1"/>
+                <line x1="${padL}" y1="${y75}" x2="${W - padR}" y2="${y75}" stroke="#38bdf8" stroke-dasharray="4 3" stroke-width="1"/>
+                <text x="${padL - 6}" y="${y120 + 3}" text-anchor="end" font-size="10" fill="#fb7185">120 과열</text>
+                <text x="${padL - 6}" y="${y100 + 3}" text-anchor="end" font-size="10" fill="#94a3b8">100</text>
+                <text x="${padL - 6}" y="${y75 + 3}" text-anchor="end" font-size="10" fill="#38bdf8">75 침체</text>
+                ${kpPts ? `<polyline points="${kpPts}" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linejoin="round"/>` : ''}
+                ${kqPts ? `<polyline points="${kqPts}" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-dasharray="5 3" stroke-linejoin="round"/>` : ''}
+                ${kpLast ? `<circle cx="${xOf(kp.length - 1, kp.length).toFixed(1)}" cy="${yOf(kpLast.adr).toFixed(1)}" r="4.5" fill="#38bdf8" stroke="#0f172a" stroke-width="1.5"/>` : ''}
+                ${kqLast ? `<circle cx="${xOf(kq.length - 1, kq.length).toFixed(1)}" cy="${yOf(kqLast.adr).toFixed(1)}" r="4.2" fill="#f59e0b" stroke="#0f172a" stroke-width="1.5"/>` : ''}
+                <text x="${padL}" y="${H - 6}" font-size="10" fill="#94a3b8">${esc((base[0].date || '').slice(5))}</text>
+                <text x="${(W / 2).toFixed(0)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#94a3b8">${esc((base[Math.floor(base.length / 2)].date || '').slice(5))}</text>
+                <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="#94a3b8">${esc((base[base.length - 1].date || '').slice(5))}</text>
+            </svg>
+        `;
+    }
+
+    // DAJAVATA Signature Emerald-Cyan Area Trend Chart for K-Exports (replaces blue+red vertical bars)
+    function renderHsAreaChartSvg(series, hsCode) {
+        if (!Array.isArray(series) || series.length < 2) return '';
+        const W = 380, H = 118, padL = 10, padR = 14, padT = 20, padB = 20;
+        const vals = series.map(x => Number(x.expMusd) || 0);
+        const minV = Math.min(...vals) * 0.85;
+        const maxV = Math.max(1, Math.max(...vals) * 1.08);
+        const avgV = vals.reduce((a, b) => a + b, 0) / vals.length;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        const xOf = (i) => padL + (i / (series.length - 1)) * plotW;
+        const yOf = (v) => padT + (1 - (v - minV) / (maxV - minV || 1)) * plotH;
+
+        const pts = series.map((pt, i) => `${xOf(i).toFixed(1)},${yOf(Number(pt.expMusd) || 0).toFixed(1)}`);
+        const area = `${padL},${padT + plotH} ${pts.join(' ')} ${(padL + plotW).toFixed(1)},${padT + plotH}`;
+        const yAvg = yOf(avgV);
+        const lastIdx = series.length - 1;
+        const lx = xOf(lastIdx);
+        const ly = yOf(vals[lastIdx]);
+        const lastVal = vals[lastIdx];
+        const lastText = lastVal >= 1000 ? `$${(lastVal / 1000).toFixed(1)}B` : `$${Math.round(lastVal)}M`;
+        const gid = `mn-hs-grad-${String(hsCode || 'x').replace(/\W/g, '')}`;
+
+        const dots = series.map((pt, i) => {
+            const x = xOf(i), y = yOf(Number(pt.expMusd) || 0);
+            const isLast = i === lastIdx;
+            const mo = String(pt.ym || '').slice(5);
+            const showTick = i === 0 || isLast || i === Math.floor(series.length / 2);
+            return `
+                <g>
+                    <title>${esc(pt.ym)}: $${fmtNum(pt.expMusd, 1)}M</title>
+                    <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${isLast ? '4.5' : '2.4'}"
+                        fill="${isLast ? '#10b981' : '#38bdf8'}" stroke="${isLast ? '#ecfdf5' : 'none'}" stroke-width="${isLast ? '1.8' : '0'}"/>
+                    ${showTick ? `<text x="${x.toFixed(1)}" y="${H - 5}" text-anchor="${i === 0 ? 'start' : (isLast ? 'end' : 'middle')}" font-size="9.2" fill="${isLast ? '#34d399' : '#94a3b8'}" font-weight="${isLast ? '800' : '500'}">${esc(String(pt.ym || '').slice(2))}</text>` : ''}
+                </g>
+            `;
+        }).join('');
+
+        return `
+            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:124px; display:block;" aria-hidden="true">
+                <defs>
+                    <linearGradient id="${gid}" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stop-color="#10b981" stop-opacity="0.34"/>
+                        <stop offset="65%" stop-color="#38bdf8" stop-opacity="0.10"/>
+                        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0"/>
+                    </linearGradient>
+                </defs>
+                <line x1="${padL}" y1="${yAvg.toFixed(1)}" x2="${W - padR}" y2="${yAvg.toFixed(1)}" stroke="rgba(148,163,184,0.34)" stroke-dasharray="3 3" stroke-width="1"/>
+                <text x="${padL + 2}" y="${Math.max(11, yAvg - 3).toFixed(1)}" font-size="8.8" fill="#94a3b8">12M 평균 $${avgV >= 1000 ? `${(avgV / 1000).toFixed(1)}B` : `${Math.round(avgV)}M`}</text>
+                <polygon points="${area}" fill="url(#${gid})"/>
+                <polyline points="${pts.join(' ')}" fill="none" stroke="#2dd4bf" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"/>
+                <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="9" fill="rgba(16,185,129,0.22)"/>
+                <text x="${Math.min(W - padR, lx).toFixed(1)}" y="${Math.max(12, ly - 8).toFixed(1)}" text-anchor="end" font-size="10" font-weight="900" fill="#34d399">${esc(lastText)}</text>
+                ${dots}
             </svg>
         `;
     }
@@ -317,7 +424,7 @@
         if (!Array.isArray(series) || series.length < 3) {
             return '<div style="padding:24px; text-align:center; color:var(--text-muted);">밸류에이션 시계열 데이터가 없습니다.</div>';
         }
-        const W = 680, H = 220, padL = 52, padR = 52, padT = 16, padB = 28;
+        const W = 720, H = 215, padL = 52, padR = 52, padT = 16, padB = 26;
         const vals = series.map(x => Number(x[metric]) || 0);
         const idxs = series.map(x => Number(x.index) || 0);
         const minV = Math.min(...vals) * 0.92;
@@ -330,25 +437,33 @@
 
         const ptsV = series.map((d, i) => `${xOf(i).toFixed(1)},${yV(d[metric]).toFixed(1)}`).join(' ');
         const ptsI = series.map((d, i) => `${xOf(i).toFixed(1)},${yI(d.index).toFixed(1)}`).join(' ');
+        const areaV = `${padL},${H - padB} ${ptsV} ${W - padR},${H - padB}`;
         const hasBand = metric !== 'marcapJo' && lowBand > 0 && highBand > lowBand;
         const yHigh = hasBand ? yV(highBand) : padT;
         const yLow = hasBand ? yV(lowBand) : H - padB;
         const unit = metric === 'marcapJo' ? '조' : '배';
 
         return `
-            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:240px; display:block;">
+            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:230px; display:block;">
+                <defs>
+                    <linearGradient id="mn-val-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.24"/>
+                        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0"/>
+                    </linearGradient>
+                </defs>
                 ${hasBand ? `
-                    <rect x="${padL}" y="${padT}" width="${W - padL - padR}" height="${Math.max(0, yHigh - padT)}" fill="rgba(239,68,68,0.10)"/>
-                    <rect x="${padL}" y="${yLow}" width="${W - padL - padR}" height="${Math.max(0, H - padB - yLow)}" fill="rgba(16,185,129,0.11)"/>
-                    <line x1="${padL}" y1="${yHigh}" x2="${W - padR}" y2="${yHigh}" stroke="#ef4444" stroke-dasharray="4 3" stroke-width="1"/>
+                    <rect x="${padL}" y="${padT}" width="${W - padL - padR}" height="${Math.max(0, yHigh - padT)}" fill="rgba(244,63,94,0.09)"/>
+                    <rect x="${padL}" y="${yLow}" width="${W - padL - padR}" height="${Math.max(0, H - padB - yLow)}" fill="rgba(16,185,129,0.10)"/>
+                    <line x1="${padL}" y1="${yHigh}" x2="${W - padR}" y2="${yHigh}" stroke="#f43f5e" stroke-dasharray="4 3" stroke-width="1"/>
                     <line x1="${padL}" y1="${yLow}" x2="${W - padR}" y2="${yLow}" stroke="#10b981" stroke-dasharray="4 3" stroke-width="1"/>
-                    <text x="${padL + 6}" y="${Math.max(padT + 11, yHigh - 4)}" font-size="10" fill="#f87171">역사적 상위 20% 고평가권 (${highBand}${unit})</text>
-                    <text x="${padL + 6}" y="${Math.min(H - padB - 4, yLow + 12)}" font-size="10" fill="#34d399">역사적 하위 20% 저평가권 (${lowBand}${unit})</text>
+                    <text x="${padL + 6}" y="${Math.max(padT + 11, yHigh - 4)}" font-size="10" fill="#fb7185">상위 20% 고평가권 (${highBand}${unit})</text>
+                    <text x="${padL + 6}" y="${Math.min(H - padB - 4, yLow + 12)}" font-size="10" fill="#34d399">하위 20% 저평가권 (${lowBand}${unit})</text>
                 ` : ''}
-                <polyline points="${ptsI}" fill="none" stroke="rgba(148,163,184,0.45)" stroke-width="1.6" stroke-dasharray="3 2"/>
-                <polyline points="${ptsV}" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linejoin="round"/>
-                <text x="${padL - 6}" y="${padT + 8}" text-anchor="end" font-size="10" fill="#93c5fd">${maxV.toFixed(1)}${unit}</text>
-                <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="#93c5fd">${minV.toFixed(1)}${unit}</text>
+                <polygon points="${areaV}" fill="url(#mn-val-grad)"/>
+                <polyline points="${ptsI}" fill="none" stroke="rgba(148,163,184,0.45)" stroke-width="1.5" stroke-dasharray="3 2"/>
+                <polyline points="${ptsV}" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linejoin="round"/>
+                <text x="${padL - 6}" y="${padT + 8}" text-anchor="end" font-size="10" fill="#7dd3fc">${maxV.toFixed(1)}${unit}</text>
+                <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="#7dd3fc">${minV.toFixed(1)}${unit}</text>
                 <text x="${W - padR + 6}" y="${padT + 8}" font-size="10" fill="#94a3b8">${Math.round(maxI).toLocaleString()}</text>
                 <text x="${W - padR + 6}" y="${H - padB}" font-size="10" fill="#94a3b8">${Math.round(minI).toLocaleString()}</text>
                 <text x="${padL}" y="${H - 6}" font-size="10" fill="#94a3b8">${esc(series[0].date)}</text>
@@ -358,9 +473,9 @@
         `;
     }
 
-    function renderDualLineSvg(series, k1, l1, c1, k2, l2, c2) {
+    function renderDualLineSvg(series, k1, l1, c1, k2, l2, c2, unit = '조 원') {
         if (!Array.isArray(series) || series.length < 2) return '';
-        const W = 680, H = 190, padL = 48, padR = 48, padT = 16, padB = 26;
+        const W = 720, H = 185, padL = 48, padR = 48, padT = 16, padB = 24;
         const a1 = series.map(x => Number(x[k1]) || 0);
         const a2 = series.map(x => Number(x[k2]) || 0);
         const min1 = Math.min(...a1) * 0.96, max1 = Math.max(...a1) * 1.04;
@@ -371,117 +486,121 @@
         const p1 = series.map((d, i) => `${xOf(i).toFixed(1)},${y1(d[k1]).toFixed(1)}`).join(' ');
         const p2 = series.map((d, i) => `${xOf(i).toFixed(1)},${y2(d[k2]).toFixed(1)}`).join(' ');
         return `
-            <div style="display:flex; gap:14px; font-size:12px; color:var(--text-muted);">
-                <span><strong style="color:${c1};">● ${esc(l1)}</strong> (좌축, 조 원)</span>
-                <span><strong style="color:${c2};">● ${esc(l2)}</strong> (우축, 조 원)</span>
+            <div style="display:flex; gap:14px; font-size:12px; color:var(--text-muted); flex-wrap:wrap;">
+                <span><strong style="color:${c1};">● ${esc(l1)}</strong> (좌축, ${esc(unit)})</span>
+                <span><strong style="color:${c2};">● ${esc(l2)}</strong> (우축, ${esc(unit)})</span>
             </div>
-            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:200px; display:block;">
+            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:195px; display:block;">
                 <polyline points="${p1}" fill="none" stroke="${c1}" stroke-width="2.3"/>
-                <polyline points="${p2}" fill="none" stroke="${c2}" stroke-width="2.3"/>
+                <polyline points="${p2}" fill="none" stroke="${c2}" stroke-width="2.3" stroke-dasharray="4 2"/>
                 <text x="${padL - 5}" y="${padT + 8}" text-anchor="end" font-size="10" fill="${c1}">${max1.toFixed(1)}</text>
                 <text x="${padL - 5}" y="${H - padB}" text-anchor="end" font-size="10" fill="${c1}">${min1.toFixed(1)}</text>
                 <text x="${W - padR + 5}" y="${padT + 8}" font-size="10" fill="${c2}">${max2.toFixed(1)}</text>
                 <text x="${W - padR + 5}" y="${H - padB}" font-size="10" fill="${c2}">${min2.toFixed(1)}</text>
-                <text x="${padL}" y="${H - 6}" font-size="10" fill="#94a3b8">${esc(series[0].date.slice(5))}</text>
-                <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="#94a3b8">${esc(series[series.length - 1].date.slice(5))}</text>
+                <text x="${padL}" y="${H - 5}" font-size="10" fill="#94a3b8">${esc(String(series[0].date || '').slice(5))}</text>
+                <text x="${W - padR}" y="${H - 5}" text-anchor="end" font-size="10" fill="#94a3b8">${esc(String(series[series.length - 1].date || '').slice(5))}</text>
             </svg>
         `;
     }
 
-    function renderHsBarChartSvg(series) {
-        if (!Array.isArray(series) || !series.length) return '';
-        const W = 360, H = 114, padL = 8, padR = 8, padT = 18, padB = 20;
-        const n = series.length;
-        const maxV = Math.max(1, ...series.map(x => Number(x.expMusd) || 0));
-        const plotW = W - padL - padR;
-        const plotH = H - padT - padB;
-        const slotW = plotW / n;
-        const barW = Math.max(8, Math.min(20, slotW * 0.62));
+    // ---------- Top 4-Metric Macro Pulse Strip ----------
+    function updatePulseStrip() {
+        const strip = document.getElementById('mn-pulse-strip');
+        if (!strip || !state.data) return;
+        const ob = state.data.overnight_board || {};
+        const sent = state.data.sentiment_adr || {};
+        const mv = state.data.market_valuation || {};
+        const lock = state.data.lockup_schedule || {};
+        const semiAvg = Number(ob.semiAvgPct || 0);
+        const krFg = sent.krFearGreed || { score: 50, label: '중립' };
+        const d7Cnt = (lock.items || []).filter(it => {
+            const d = diffDaysFromToday(it.date);
+            return d != null && d >= 0 && d <= 7;
+        }).length;
 
-        const bars = series.map((pt, i) => {
-            const val = Number(pt.expMusd) || 0;
-            const bh = Math.max(3, (val / maxV) * plotH);
-            const x = padL + i * slotW + (slotW - barW) / 2;
-            const y = padT + (plotH - bh);
-            const isLast = i === n - 1;
-            const fill = isLast ? '#ef4444' : '#3b82f6';
-            const opacity = isLast ? '1' : '0.82';
-            const mo = String(pt.ym || '').slice(5);
-            const lbl = (i === 0 || isLast || i % 2 === 1) ? `${mo}월` : '';
-            const valText = val >= 1000 ? `${(val / 1000).toFixed(1)}B` : `${Math.round(val)}M`;
+        strip.innerHTML = `
+            <div class="mn-pulse-chip" data-mn-desk="pulse">
+                <span class="mn-pc-lbl">미국 반도체 6인방 평균</span>
+                <div class="mn-pc-val"><span class="${chgClass(semiAvg)}">${fmtChg(semiAvg)}</span><span class="mn-pc-sub">장전 시그널</span></div>
+            </div>
+            <div class="mn-pulse-chip" data-mn-desk="pulse" data-mn-anchor="mn-sec-sentiment">
+                <span class="mn-pc-lbl">한국 공포 · 탐욕 (ADR ${fmtNum(sent.kospiAdrNow, 1)}%)</span>
+                <div class="mn-pc-val"><span>${krFg.score}점</span><span class="mn-pc-sub">${esc(krFg.label)}</span></div>
+            </div>
+            <div class="mn-pulse-chip" data-mn-desk="valuation">
+                <span class="mn-pc-lbl">KRX 당일 거래대금</span>
+                <div class="mn-pc-val"><span>${fmtNum(mv.krxTodayTradingValueJo, 1)}조 원</span><span class="mn-pc-sub">PBR ${fmtNum((mv.kospi || {}).pbr, 2)}배</span></div>
+            </div>
+            <div class="mn-pulse-chip" data-mn-desk="events" data-events-sub="lockup">
+                <span class="mn-pc-lbl">D-7 의무보유 해제 임박</span>
+                <div class="mn-pc-val"><span class="${d7Cnt > 0 ? 'mn-chg-up' : ''}">${d7Cnt}건</span><span class="mn-pc-sub">전체 ${fmtNum(lock.count)}건</span></div>
+            </div>
+        `;
+    }
+
+    // ---------- Desk 1: Macro & Sentiment Pulse ----------
+    function renderPulseDesk() {
+        const ob = (state.data && state.data.overnight_board) || {};
+        const s = (state.data && state.data.sentiment_adr) || {};
+        const items = ob.items || [];
+
+        // Left: Semiconductor Diverging Horizontal Ranking Bar (US 6 + SOXX + KR Top 2)
+        const semiItems = items
+            .filter(x => x.group === 'semi_us' || x.group === 'semi_kr')
+            .slice()
+            .sort((a, b) => (Number(b.changePct) || 0) - (Number(a.changePct) || 0));
+        const maxAbs = Math.max(2.0, ...semiItems.map(x => Math.abs(Number(x.changePct) || 0)));
+
+        const rankRows = semiItems.map(it => {
+            const pct = Number(it.changePct) || 0;
+            const widthPct = Math.min(48, (Math.abs(pct) / maxAbs) * 48);
+            const leftPct = pct >= 0 ? 50 : (50 - widthPct);
+            const barCol = pct >= 0 ? 'linear-gradient(90deg, #f87171, #ef4444)' : 'linear-gradient(90deg, #0284c7, #38bdf8)';
+            const digits = it.unit === '원' ? 0 : 2;
+            const priceDisp = it.unit === '$' ? `$${fmtNum(it.price, digits)}` : `${fmtNum(it.price, digits)}원`;
+            const mktTag = it.group === 'semi_kr' ? 'KRX' : 'US';
             return `
-                <g>
-                    <title>${esc(pt.ym)}: $${fmtNum(val, 1)}M</title>
-                    <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${fill}" opacity="${opacity}"/>
-                    ${isLast ? `<text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(11, y - 4).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#f87171">${esc(valText)}</text>` : ''}
-                    ${lbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle" font-size="9" fill="${isLast ? '#f87171' : '#94a3b8'}" font-weight="${isLast ? '700' : '400'}">${esc(lbl)}</text>` : ''}
-                </g>
+                <div class="mn-rank-row" data-mn-scan="${esc(it.symbol)}" data-mn-name="${esc(it.name)}" title="클릭하여 AI 차트 스캐너에서 분석">
+                    <div class="mn-rank-name">
+                        <strong>${esc(it.name)}</strong>
+                        <span>${mktTag} · ${esc(it.symbol.replace('.KS', ''))}</span>
+                    </div>
+                    <div class="mn-div-track">
+                        <div class="mn-div-mid"></div>
+                        <div class="mn-div-bar" style="left:${leftPct.toFixed(1)}%; width:${Math.max(1.5, widthPct).toFixed(1)}%; background:${barCol};"></div>
+                    </div>
+                    <span class="mn-rank-price">${esc(priceDisp)}</span>
+                    <span class="mn-rank-chg ${chgClass(pct)}">${fmtChg(pct)}</span>
+                </div>
             `;
         }).join('');
 
-        return `
-            <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:122px; display:block;" aria-hidden="true">
-                <line x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}" stroke="rgba(148,163,184,0.16)" stroke-dasharray="3 3" stroke-width="1"/>
-                <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.28)" stroke-width="1"/>
-                ${bars}
-            </svg>
-        `;
-    }
-
-    // ---------- 7 Tab Renderers ----------
-    function renderOvernightTab() {
-        const ob = (state.data && state.data.overnight_board) || {};
-        const items = ob.items || [];
-        const groups = [
-            { key: 'futures', title: '🌐 미국 주요 지수 선물 (장전 방향성 기준)' },
-            { key: 'korea_proxy', title: '🇰🇷 한국 야간 대리지표 · 코스피200 · 원/달러' },
-            { key: 'semi_us', title: '💻 미국 반도체 · 메모리 핵심 6인방 + SOXX' },
-            { key: 'semi_kr', title: '🏭 국내 반도체 투톱 (삼성전자 · SK하이닉스)' },
-        ];
-
-        const tlHtml = (ob.timelineMarkers || []).map(m => `
-            <div class="mn-tl-step">
-                <span class="mn-tl-time">${esc(m.time)}</span>
-                <span class="mn-tl-label">${esc(m.label)}</span>
-            </div>
-        `).join('');
-
-        const secHtml = groups.map(g => {
-            const list = items.filter(x => x.group === g.key);
-            if (!list.length) return '';
-            const cards = list.map(it => {
-                const digits = it.unit === '원' ? 0 : 2;
-                const priceDisp = it.unit === '$' ? `$${fmtNum(it.price, digits)}` : `${fmtNum(it.price, digits)}${it.unit === '원' ? '원' : ''}`;
-                const clickable = !it.symbol.includes('=') && !it.symbol.startsWith('^');
-                return `
-                    <div class="mn-ticker-card" ${clickable ? `data-mn-scan="${esc(it.symbol)}" data-mn-name="${esc(it.name)}"` : ''}>
-                        <div class="mn-tc-head">
-                            <span class="mn-tc-name">${esc(it.name)}</span>
-                            <span class="mn-tc-sym">${esc(it.symbol.replace('.KS', ''))}</span>
-                        </div>
-                        <div class="mn-tc-price-row">
-                            <span class="mn-tc-price">${esc(priceDisp)}</span>
-                            <span class="${chgClass(it.changePct)}">${fmtChg(it.changePct)}</span>
-                        </div>
-                        ${renderSparkSvg(it.spark, it.changePct >= 0)}
+        // Right: Compact Macro Futures & Korea Proxy Matrix
+        const macroItems = items.filter(x => x.group === 'futures' || x.group === 'korea_proxy');
+        const matrixCards = macroItems.map(it => {
+            const digits = it.unit === '원' ? 0 : 2;
+            const priceDisp = it.unit === '$' ? `$${fmtNum(it.price, digits)}` : `${fmtNum(it.price, digits)}${it.unit === '원' ? '원' : ''}`;
+            const clickable = !it.symbol.includes('=') && !it.symbol.startsWith('^');
+            return `
+                <div class="mn-matrix-card" ${clickable ? `data-mn-scan="${esc(it.symbol)}" data-mn-name="${esc(it.name)}"` : ''}>
+                    <div class="mn-mc-top">
+                        <strong>${esc(it.name)}</strong>
+                        <span>${esc(it.symbol)}</span>
                     </div>
-                `;
-            }).join('');
-            return `<div class="mn-section-title"><span>${g.title}</span></div><div class="mn-card-grid">${cards}</div>`;
+                    <div class="mn-mc-val-row">
+                        <span class="mn-mc-val">${esc(priceDisp)}</span>
+                        <span class="${chgClass(it.changePct)}">${fmtChg(it.changePct)}</span>
+                    </div>
+                    ${renderMiniSparkSvg(it.spark, it.changePct >= 0)}
+                </div>
+            `;
         }).join('');
 
-        return `
-            <div class="mn-banner">
-                <strong>🌙 장전 상관 브리핑:</strong> ${esc(ob.diagnosis || '데이터를 불러오는 중입니다.')}
-            </div>
-            <div class="mn-timeline-bar">${tlHtml}</div>
-            ${secHtml}
-            <div class="mn-disclaimer">※ 미국 선물·반도체·MSCI 한국 ETF(EWY) 공식 시세(Yahoo Finance)를 기반으로 제공되며, 주말 비공식 DEX 추정가는 제외하고 평일 정규·야간장 공식 체결가만 표기합니다. 종목 카드를 클릭하면 AI 차트 스캐너로 바로 이동합니다.</div>
-        `;
-    }
+        const sessionPills = (ob.timelineMarkers || []).map(m =>
+            `<span class="mn-session-pill"><strong>${esc(m.time)}</strong>${esc(m.label)}</span>`
+        ).join('');
 
-    function renderSentimentTab() {
-        const s = (state.data && state.data.sentiment_adr) || {};
+        // Sentiment 270-deg Ring + Factor Spectrum + Unified Dual ADR
         const kr = s.krFearGreed || { score: 50, label: '중립', factors: [] };
         const us = s.usFearGreed || { score: 50, label: '중립', factors: [] };
         const kpToday = s.kospiToday || {};
@@ -490,256 +609,215 @@
         const kqAdr = Number(s.kosdaqAdrNow || 100);
 
         const adrBadge = (v) => v >= 120
-            ? '<span class="mn-badge-risk mn-badge-high">🔥 과열권 (120↑)</span>'
-            : (v <= 75 ? '<span class="mn-badge-risk mn-badge-blue">❄️ 침체·바닥권 (75↓)</span>' : '<span class="mn-badge-risk mn-badge-low">⚖️ 중립 구간</span>');
+            ? '<span class="mn-badge-risk mn-badge-high">과열권 (120↑)</span>'
+            : (v <= 75 ? '<span class="mn-badge-risk mn-badge-blue">침체·바닥권 (75↓)</span>' : '<span class="mn-badge-risk mn-badge-low">중립 구간</span>');
 
-        const renderFactors = (factors) => (factors || []).map(f => {
-            const col = f.score >= 65 ? '#ef4444' : (f.score <= 35 ? '#3b82f6' : '#10b981');
+        const renderFactorMatrix = (factors) => (factors || []).map(f => {
+            const col = f.score >= 65 ? 'linear-gradient(90deg,#f59e0b,#f43f5e)' : (f.score <= 35 ? 'linear-gradient(90deg,#0284c7,#38bdf8)' : 'linear-gradient(90deg,#0ea5e9,#10b981)');
             return `
                 <div class="mn-factor-row">
-                    <span>${esc(f.name)}</span>
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <strong style="font-variant-numeric:tabular-nums;">${esc(f.value)}</strong>
-                        <div class="mn-factor-bar"><div class="mn-factor-fill" style="width:${f.score}%; background:${col};"></div></div>
+                    <div class="mn-factor-meta">
+                        <span>${esc(f.name)}</span>
+                        <strong>${esc(f.value)} <small style="color:var(--text-muted); font-weight:600;">(${f.score})</small></strong>
                     </div>
+                    <div class="mn-spec-track"><div class="mn-spec-fill" style="width:${f.score}%; background:${col};"></div></div>
                 </div>
             `;
         }).join('');
 
         return `
-            <div class="mn-grid-2">
-                <div class="mn-panel">
-                    <h3><span>🇰🇷 한국 공포 · 탐욕 지수</span><span style="font-size:11.5px; color:var(--text-muted);">5대 실측 팩터 합산</span></h3>
-                    <div class="mn-gauge-wrap">${renderGaugeSvg(kr.score, kr.label)}</div>
-                    <div class="mn-factor-list">${renderFactors(kr.factors)}</div>
-                </div>
-                <div class="mn-panel">
-                    <h3><span>🇺🇸 미국 공포 · 탐욕 지수</span><span style="font-size:11.5px; color:var(--text-muted);">VIX · 모멘텀 · 변동성 · 달러</span></h3>
-                    <div class="mn-gauge-wrap">${renderGaugeSvg(us.score, us.label)}</div>
-                    <div class="mn-factor-list">${renderFactors(us.factors)}</div>
-                </div>
-            </div>
-            <div class="mn-grid-2">
+            <div class="mn-split-terminal">
                 <div class="mn-panel">
                     <h3>
-                        <span>📊 코스피 20일 ADR: <strong>${kpAdr.toFixed(1)}%</strong></span>
-                        ${adrBadge(kpAdr)}
+                        <span>💻 글로벌 반도체 vs 국내 투톱 상대강도 랭킹</span>
+                        <span style="font-size:11.5px; color:var(--text-muted);">종목 클릭 → AI 차트 스캐너</span>
                     </h3>
-                    ${renderAdrChartSvg(s.kospiAdrSeries, '코스피 20일 ADR')}
-                    <div style="font-size:12.5px; color:var(--text-muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
-                        <span>최근 거래일(${esc(kpToday.bizdate || '-')}) 상승 <strong class="mn-chg-up">${fmtNum(kpToday.rise)}</strong> · 하락 <strong class="mn-chg-down">${fmtNum(kpToday.fall)}</strong> · 보합 ${fmtNum(kpToday.steady)}</span>
-                        <span>거래대금 <strong>${fmtNum(kpToday.tradingValueJo, 2)}조 원</strong></span>
-                    </div>
+                    <div class="mn-rank-list">${rankRows}</div>
                 </div>
                 <div class="mn-panel">
                     <h3>
-                        <span>📊 코스닥 20일 ADR: <strong>${kqAdr.toFixed(1)}%</strong></span>
-                        ${adrBadge(kqAdr)}
+                        <span>🌐 야간 선물 · 한국 대리지표 매트릭스</span>
+                        <span class="mn-badge-risk mn-badge-blue">반도체 평균 ${fmtChg(ob.semiAvgPct)}</span>
                     </h3>
-                    ${renderAdrChartSvg(s.kosdaqAdrSeries, '코스닥 20일 ADR')}
-                    <div style="font-size:12.5px; color:var(--text-muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
-                        <span>최근 거래일(${esc(kqToday.bizdate || '-')}) 상승 <strong class="mn-chg-up">${fmtNum(kqToday.rise)}</strong> · 하락 <strong class="mn-chg-down">${fmtNum(kqToday.fall)}</strong> · 보합 ${fmtNum(kqToday.steady)}</span>
-                        <span>거래대금 <strong>${fmtNum(kqToday.tradingValueJo, 2)}조 원</strong></span>
+                    <div class="mn-signal-box">
+                        <strong>⚡ AI 디커플링 시그널 진단:</strong> ${esc(ob.diagnosis || '공식 시세를 불러오는 중입니다.')}
+                    </div>
+                    <div class="mn-compact-matrix">${matrixCards}</div>
+                    <div class="mn-session-strip">${sessionPills}</div>
+                </div>
+            </div>
+
+            <div class="mn-grid-2" id="mn-sec-sentiment">
+                <div class="mn-panel">
+                    <h3><span>🇰🇷 한국 공포 · 탐욕 스코어</span><span style="font-size:11.5px; color:var(--text-muted);">5대 실측 팩터 합산</span></h3>
+                    <div class="mn-ring-layout">
+                        <div class="mn-ring-box">${renderRingDonutSvg(kr.score, kr.label, 'kr')}</div>
+                        <div class="mn-factor-list">${renderFactorMatrix(kr.factors)}</div>
+                    </div>
+                </div>
+                <div class="mn-panel">
+                    <h3><span>🇺🇸 미국 공포 · 탐욕 스코어</span><span style="font-size:11.5px; color:var(--text-muted);">VIX · 모멘텀 · 변동성 · 달러</span></h3>
+                    <div class="mn-ring-layout">
+                        <div class="mn-ring-box">${renderRingDonutSvg(us.score, us.label, 'us')}</div>
+                        <div class="mn-factor-list">${renderFactorMatrix(us.factors)}</div>
                     </div>
                 </div>
             </div>
-            <div class="mn-disclaimer">※ ADR(등락비율) = 최근 20거래일 상승 종목 비율 합계 ÷ 하락 종목 비율 합계 × 100. 지수가 대형주 영향으로 오르더라도 ADR이 75% 이하이면 종목 쏠림 착시 구간으로 해석할 수 있으며, 120% 이상은 단기 과열 점검 구간입니다.</div>
-        `;
-    }
 
-    function renderLockupRowsHtml() {
-        const lock = (state.data && state.data.lockup_schedule) || {};
-        const q = (state.lockupQuery || '').trim().toLowerCase();
-        const filtered = (lock.items || []).filter(it => {
-            if (state.lockupRiskOnly && Number(it.ratioPct) < 5.0) return false;
-            if (q && !(String(it.name).toLowerCase().includes(q) || String(it.code).toLowerCase().includes(q) || String(it.reason).toLowerCase().includes(q) || String(it.date).includes(q))) return false;
-            return true;
-        });
-        if (!filtered.length) {
-            return '<tr><td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">조건에 맞는 의무보유 해제 일정이 없습니다.</td></tr>';
-        }
-        return filtered.map(it => {
-            const ratio = Number(it.ratioPct || 0);
-            const cls = ratio >= 10 ? 'mn-badge-high' : (ratio >= 5 ? 'mn-badge-mid' : 'mn-badge-low');
-            return `
-                <tr>
-                    <td><strong>${esc(it.date)}</strong></td>
-                    <td><strong>${esc(it.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(it.code)})</span></td>
-                    <td>${esc(it.market)}</td>
-                    <td>${esc(it.period)}</td>
-                    <td>${fmtNum(it.releaseQty)}주</td>
-                    <td><span class="mn-badge-risk ${cls}">${ratio.toFixed(2)}%</span></td>
-                    <td>${esc(it.reason)}</td>
-                    <td>${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button>` : '-'}</td>
-                </tr>
-            `;
-        }).join('');
-    }
-
-    function renderLockupTab() {
-        const lock = (state.data && state.data.lockup_schedule) || {};
-        const highCnt = (lock.items || []).filter(x => Number(x.ratioPct) >= 5.0).length;
-        return `
-            <div class="mn-banner">
-                <strong>🔒 한국예탁결제원(SEIBro) 공식 의무보유등록 해제 일정 (${esc(lock.range || '')})</strong> — 총 <strong>${fmtNum(lock.count)}건</strong> 중 발행주식 대비 <strong>5% 이상 대량 해제 주의 종목 ${highCnt}건</strong>. 종가베팅·스윙 보유 전 익일 물량 출회 리스크를 점검하세요.
-            </div>
-            <div class="mn-toolbar">
-                <input type="text" id="mn-lockup-search" class="mn-search-input" value="${esc(state.lockupQuery)}" placeholder="종목명 · 종목코드 · 날짜(YYYY-MM-DD) · 사유 검색..." autocomplete="off">
-                <button type="button" class="mn-pill-btn ${!state.lockupRiskOnly ? 'active' : ''}" data-lockup-risk="0">전체 (${fmtNum(lock.count)})</button>
-                <button type="button" class="mn-pill-btn ${state.lockupRiskOnly ? 'active' : ''}" data-lockup-risk="1">⚠️ 5% 이상 고위험 (${highCnt})</button>
-            </div>
-            <div class="mn-table-wrap">
-                <table class="mn-table">
-                    <thead>
-                        <tr>
-                            <th>해제일</th>
-                            <th>종목명 (코드)</th>
-                            <th>시장</th>
-                            <th>예탁기간</th>
-                            <th>해제 주식수</th>
-                            <th>총발행 대비 비중</th>
-                            <th>의무보유 사유</th>
-                            <th>차트</th>
-                        </tr>
-                    </thead>
-                    <tbody id="mn-lockup-tbody">${renderLockupRowsHtml()}</tbody>
-                </table>
-            </div>
-        `;
-    }
-
-    function renderIpoRowsHtml() {
-        const ipo = (state.data && state.data.ipo_subscription) || {};
-        const q = (state.ipoQuery || '').trim().toLowerCase();
-        const filtered = (ipo.items || []).filter(it => {
-            if (state.ipoHideSpac && it.isSpac) return false;
-            if (state.ipoStatus !== 'all' && !String(it.status).includes(state.ipoStatus)) return false;
-            if (q && !(String(it.name).toLowerCase().includes(q) || String(it.sector).toLowerCase().includes(q) || String(it.underwriter).toLowerCase().includes(q))) return false;
-            return true;
-        });
-        if (!filtered.length) {
-            return '<tr><td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">조건에 맞는 공모주 일정이 없습니다.</td></tr>';
-        }
-        return filtered.map(it => {
-            const stCls = it.status.includes('청약') ? 'mn-badge-high' : (it.status.includes('수요예측완료') ? 'mn-badge-mid' : 'mn-badge-blue');
-            const subPeriod = it.poStartDate ? `${it.poStartDate.slice(5)} ~ ${(it.poEndDate || '').slice(5)}` : '-';
-            const priceDisp = it.fixPrice > 0 ? `<strong>${fmtNum(it.fixPrice)}원</strong>` : `<span style="color:var(--text-muted);">${esc(it.hopeRange)}</span>`;
-            const compDisp = it.competition >= 0 ? `${fmtNum(it.competition, 1)}:1` : '-';
-            return `
-                <tr>
-                    <td><span class="mn-badge-risk ${stCls}">${esc(it.status)}</span></td>
-                    <td><strong>${esc(it.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">${esc(it.market)}</span></td>
-                    <td><strong>${esc(subPeriod)}</strong></td>
-                    <td>${esc(it.listingDate || '-')}</td>
-                    <td>${priceDisp}</td>
-                    <td>${it.offeringEok > 0 ? `<strong>${fmtNum(it.offeringEok, 1)}억</strong>` : '-'}</td>
-                    <td>${esc(compDisp)}</td>
-                    <td style="white-space:normal; min-width:150px; font-size:12px; color:var(--text-muted);">${esc(it.underwriter)} · ${esc(it.sector)}</td>
-                </tr>
-            `;
-        }).join('');
-    }
-
-    function renderIpoTab() {
-        const ipo = (state.data && state.data.ipo_subscription) || {};
-        return `
-            <div class="mn-banner">
-                <strong>🎟️ 네이버 금융 · KRX 공모주 청약 공식 일정</strong> — 청약 기간, 확정·희망 공모가, 공모 규모(억 원), 경쟁률, 주관사를 한눈에 비교합니다. 공모 금액이 작고 업종 모멘텀이 뚜렷한 종목일수록 상장 초기 수급 탄력이 큰 경향이 있습니다.
-            </div>
-            <div class="mn-toolbar">
-                <input type="text" id="mn-ipo-search" class="mn-search-input" value="${esc(state.ipoQuery)}" placeholder="종목명 · 업종 · 주관사 검색..." autocomplete="off">
-                ${['all', '청약', '수요예측', '심사'].map(st => `
-                    <button type="button" class="mn-pill-btn ${state.ipoStatus === st ? 'active' : ''}" data-ipo-st="${st}">${st === 'all' ? '전체' : st}</button>
-                `).join('')}
-                <button type="button" class="mn-pill-btn ${state.ipoHideSpac ? 'active' : ''}" id="mn-ipo-spac-toggle">${state.ipoHideSpac ? '✓ 스팩 제외중' : '스팩 포함'}</button>
-            </div>
-            <div class="mn-table-wrap">
-                <table class="mn-table">
-                    <thead>
-                        <tr>
-                            <th>진행상태</th>
-                            <th>종목명</th>
-                            <th>청약 일정</th>
-                            <th>상장 예정일</th>
-                            <th>확정/희망 공모가</th>
-                            <th>공모 금액</th>
-                            <th>경쟁률</th>
-                            <th>주관사 · 업종</th>
-                        </tr>
-                    </thead>
-                    <tbody id="mn-ipo-tbody">${renderIpoRowsHtml()}</tbody>
-                </table>
-            </div>
-        `;
-    }
-
-    function renderValuationTab() {
-        const mv = (state.data && state.data.market_valuation) || {};
-        const cur = mv[state.valMarket] || {};
-        const funds = mv.fundFlows60d || [];
-        const latestFund = funds[funds.length - 1] || {};
-        const lowB = state.valMetric === 'per' ? cur.perLow : (state.valMetric === 'pbr' ? cur.pbrLow : 0);
-        const highB = state.valMetric === 'per' ? cur.perHigh : (state.valMetric === 'pbr' ? cur.pbrHigh : 0);
-
-        return `
-            <div class="mn-kpi-grid">
-                <div class="mn-kpi-card">
-                    <span class="mn-kpi-lbl">KRX 합산 당일 거래대금</span>
-                    <span class="mn-kpi-val">${fmtNum(mv.krxTodayTradingValueJo, 2)}조 원</span>
-                    <span class="mn-kpi-sub">코스피 ${fmtNum((mv.kospi || {}).todayTradingValueJo, 2)}조 · 코스닥 ${fmtNum((mv.kosdaq || {}).todayTradingValueJo, 2)}조</span>
-                </div>
-                <div class="mn-kpi-card">
-                    <span class="mn-kpi-lbl">고객예탁금 (${esc(latestFund.date || '-')})</span>
-                    <span class="mn-kpi-val">${fmtNum(latestFund.depositJo, 2)}조 원</span>
-                    <span class="mn-kpi-sub">주식형 수익증권 ${fmtNum(latestFund.stockFundJo, 1)}조</span>
-                </div>
-                <div class="mn-kpi-card">
-                    <span class="mn-kpi-lbl">신용거래 융자잔고</span>
-                    <span class="mn-kpi-val">${fmtNum(latestFund.creditJo, 2)}조 원</span>
-                    <span class="mn-kpi-sub">급감 시 반대매매 소진·매물 경량화 체크</span>
-                </div>
-                <div class="mn-kpi-card">
-                    <span class="mn-kpi-lbl">${state.valMarket === 'kospi' ? '코스피' : '코스닥'} 시총가중 PER / PBR</span>
-                    <span class="mn-kpi-val">${fmtNum(cur.per, 2)}배 / ${fmtNum(cur.pbr, 2)}배</span>
-                    <span class="mn-kpi-sub">상위 ${fmtNum(cur.count)}종목 시총 ${fmtNum(cur.marcapJo, 1)}조 원</span>
-                </div>
-            </div>
             <div class="mn-panel">
                 <h3>
-                    <span>⚖️ 5년 장기 시장 밸류에이션 밴드 (${state.valMarket === 'kospi' ? 'KOSPI' : 'KOSDAQ'})</span>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        <button type="button" class="mn-pill-btn ${state.valMarket === 'kospi' ? 'active' : ''}" data-val-mkt="kospi">코스피</button>
-                        <button type="button" class="mn-pill-btn ${state.valMarket === 'kosdaq' ? 'active' : ''}" data-val-mkt="kosdaq">코스닥</button>
-                        <button type="button" class="mn-pill-btn ${state.valMetric === 'pbr' ? 'active' : ''}" data-val-met="pbr">PBR</button>
-                        <button type="button" class="mn-pill-btn ${state.valMetric === 'per' ? 'active' : ''}" data-val-met="per">PER</button>
-                        <button type="button" class="mn-pill-btn ${state.valMetric === 'marcapJo' ? 'active' : ''}" data-val-met="marcapJo">시가총액</button>
-                    </div>
+                    <span>📊 코스피 · 코스닥 20일 등락비율(ADR) 통합 비교</span>
+                    <span style="font-size:12px; color:var(--text-muted);">
+                        <strong style="color:#38bdf8;">━ 코스피 ${kpAdr.toFixed(1)}%</strong> ·
+                        <strong style="color:#f59e0b;">┅ 코스닥 ${kqAdr.toFixed(1)}%</strong>
+                    </span>
                 </h3>
-                ${renderValBandSvg(cur.series, state.valMetric, lowB, highB)}
-                <div style="font-size:11.5px; color:var(--text-muted);">파란 실선: 선택 지표(좌축) · 회색 점선: 실제 월말 지수 추이(우축) · ${esc(mv.source || '')}</div>
+                ${renderDualAdrChartSvg(s.kospiAdrSeries, s.kosdaqAdrSeries)}
+                <div class="mn-adr-summary">
+                    <div class="mn-adr-mini">
+                        <div class="mn-adr-mini-top">
+                            <strong>코스피 (${esc(kpToday.bizdate || '-')}) · 거래대금 ${fmtNum(kpToday.tradingValueJo, 2)}조</strong>
+                            ${adrBadge(kpAdr)}
+                        </div>
+                        <span>상승 <strong class="mn-chg-up">${fmtNum(kpToday.rise)}</strong> · 하락 <strong class="mn-chg-down">${fmtNum(kpToday.fall)}</strong> · 보합 ${fmtNum(kpToday.steady)}</span>
+                    </div>
+                    <div class="mn-adr-mini">
+                        <div class="mn-adr-mini-top">
+                            <strong>코스닥 (${esc(kqToday.bizdate || '-')}) · 거래대금 ${fmtNum(kqToday.tradingValueJo, 2)}조</strong>
+                            ${adrBadge(kqAdr)}
+                        </div>
+                        <span>상승 <strong class="mn-chg-up">${fmtNum(kqToday.rise)}</strong> · 하락 <strong class="mn-chg-down">${fmtNum(kqToday.fall)}</strong> · 보합 ${fmtNum(kqToday.steady)}</span>
+                    </div>
+                </div>
             </div>
-            <div class="mn-panel">
-                <h3><span>💰 증시 자금추이 (최근 60영업일 고객예탁금 vs 신용융자 잔고)</span></h3>
-                ${renderDualLineSvg(funds, 'depositJo', '고객예탁금', '#10b981', 'creditJo', '신용융자 잔고', '#f59e0b')}
-            </div>
+
+            <div class="mn-disclaimer">※ Yahoo Finance 공식 선물·반도체 시세 및 네이버·KRX 공식 등락 종목 데이터를 기반으로 자동 산출됩니다. 주말 비공식 DEX 추정가는 제외하고 공식 체결가만 표기합니다.</div>
         `;
     }
 
-    function renderCustomsTab() {
+    // ---------- Desk 2: K-Exports Momentum (Korea Customs) ----------
+    function renderRelatedChips(relatedStr) {
+        if (!relatedStr) return '';
+        const names = String(relatedStr).split('·').map(s => s.trim()).filter(Boolean);
+        return names.map(nm => {
+            const code = RELATED_STOCK_CODES[nm];
+            if (code) {
+                return `<button type="button" class="mn-stock-chip" data-mn-scan="${esc(code)}" data-mn-name="${esc(nm)}" title="${esc(nm)} AI 차트 스캐너 열기">${esc(nm)} ↗</button>`;
+            }
+            return `<span class="mn-stock-chip" style="cursor:default;">${esc(nm)}</span>`;
+        }).join('');
+    }
+
+    function renderExportsDesk() {
         const ct = (state.data && state.data.customs_trade) || {};
         const hl = ct.headline || {};
         const annual = ct.annual || [];
         const countries = ct.countries || [];
         const freight = ct.freightUsEu || [];
-        const hsItems = ct.hsItems || [];
+        const allHs = ct.hsItems || [];
+
+        // Filter & sort HS items
+        let filteredHs = allHs.filter(h => state.hsCategory === 'all' || HS_CATEGORY_MAP[h.hs] === state.hsCategory);
+        if (state.hsSort === 'yoy') {
+            filteredHs = filteredHs.slice().sort((a, b) => (Number(b.yoyPct) || -999) - (Number(a.yoyPct) || -999));
+        } else if (state.hsSort === 'size') {
+            filteredHs = filteredHs.slice().sort((a, b) => (Number(b.latestMusd) || 0) - (Number(a.latestMusd) || 0));
+        }
+
+        const catBtns = [
+            { id: 'all', label: `전체 (${allHs.length})` },
+            { id: 'semi', label: '반도체 (4)' },
+            { id: 'parts', label: '부품·소재 (2)' },
+            { id: 'consumer', label: 'K-소비재 (2)' },
+            { id: 'power_ev', label: '전력·EV (2)' },
+        ];
+        const sortBtns = [
+            { id: 'yoy', label: 'YoY 성장률 순' },
+            { id: 'size', label: '수출 규모 순' },
+            { id: 'default', label: '기본 순서' },
+        ];
+
+        const hsCardsHtml = filteredHs.map((h, idx) => {
+            const eokUsd = (Number(h.latestMusd) || 0) / 100.0;
+            const yoyVal = Number(h.yoyPct);
+            const yoyCls = yoyVal >= 50 ? 'mn-badge-low' : (yoyVal >= 0 ? 'mn-badge-blue' : 'mn-badge-high');
+            return `
+                <div class="mn-hs-card">
+                    <div class="mn-hs-head">
+                        <div class="mn-hs-title">
+                            ${state.hsSort === 'yoy' ? `<span class="mn-hs-rank">#${idx + 1}</span>` : ''}
+                            ${esc(h.name)}
+                            <span class="mn-hs-code">HS ${esc(h.hs)}</span>
+                        </div>
+                        <span class="mn-badge-risk ${yoyCls}">YoY ${h.yoyPct != null ? fmtChg(h.yoyPct, 1) : '-'}</span>
+                    </div>
+                    <div class="mn-hs-metrics">
+                        <span class="mn-hs-amt">$${fmtNum(h.latestMusd, 1)}M <small>(${fmtNum(eokUsd, 1)}억$)</small></span>
+                        <span class="mn-hs-mom">${esc(h.latestYm)} · MoM <strong class="${chgClass(h.momPct)}">${h.momPct != null ? fmtChg(h.momPct, 1) : '-'}</strong></span>
+                    </div>
+                    ${renderHsAreaChartSvg(h.series, h.hs)}
+                    ${h.related ? `<div class="mn-stock-chips">${renderRelatedChips(h.related)}</div>` : ''}
+                </div>
+            `;
+        }).join('');
+
+        const maxYoyAbs = Math.max(50, ...allHs.map(x => Math.abs(Number(x.yoyPct) || 0)));
+
+        const hsSection = allHs.length ? `
+            <div class="mn-panel">
+                <h3>
+                    <span>📦 K-수출 10대 주도 품목 12개월 모멘텀 (관세청 공식 API)</span>
+                    <span style="font-size:11.5px; color:var(--text-muted);">에메랄드 에어리어: 월간 추이 · 점선: 12M 평균 · 대표주 클릭 시 차트 스캐너 직행</span>
+                </h3>
+                <div class="mn-toolbar">
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; flex:1;">
+                        ${catBtns.map(c => `<button type="button" class="mn-pill-btn ${state.hsCategory === c.id ? 'active' : ''}" data-hs-cat="${c.id}">${c.label}</button>`).join('')}
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        ${sortBtns.map(sb => `<button type="button" class="mn-pill-btn ${state.hsSort === sb.id ? 'active' : ''}" data-hs-sort="${sb.id}">${sb.label}</button>`).join('')}
+                    </div>
+                </div>
+                <div class="mn-hs-grid">${hsCardsHtml}</div>
+            </div>
+            <div class="mn-panel">
+                <h3><span>📊 10대 주도 품목 수출·무역수지 모멘텀 리더보드</span></h3>
+                <div class="mn-table-wrap">
+                    <table class="mn-table">
+                        <thead><tr><th>품목 (HS)</th><th>기준월</th><th>당월 수출(백만$)</th><th>전월비(MoM)</th><th>전년동월비(YoY)</th><th>무역수지(백만$)</th><th>관련 대표주</th></tr></thead>
+                        <tbody>
+                            ${filteredHs.map(h => {
+                                const yoyW = Math.min(100, (Math.abs(Number(h.yoyPct) || 0) / maxYoyAbs) * 100);
+                                const yoyBarCol = Number(h.yoyPct) >= 0 ? '#10b981' : '#38bdf8';
+                                return `
+                                    <tr>
+                                        <td><strong>${esc(h.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(h.hs)})</span></td>
+                                        <td>${esc(h.latestYm)}</td>
+                                        <td><strong>$${fmtNum(h.latestMusd, 1)}M</strong></td>
+                                        <td class="${chgClass(h.momPct)}">${h.momPct != null ? fmtChg(h.momPct, 1) : '-'}</td>
+                                        <td>
+                                            <div class="mn-inline-bar-wrap">
+                                                <span class="mn-inline-bar"><span class="mn-inline-bar-fill" style="width:${yoyW.toFixed(0)}%; background:${yoyBarCol};"></span></span>
+                                                <strong class="${chgClass(h.yoyPct)}">${h.yoyPct != null ? fmtChg(h.yoyPct, 1) : '-'}</strong>
+                                            </div>
+                                        </td>
+                                        <td class="${chgClass(h.latestBalMusd)}">${h.latestBalMusd != null ? `${h.latestBalMusd > 0 ? '+' : ''}$${fmtNum(h.latestBalMusd, 1)}M` : '-'}</td>
+                                        <td><div class="mn-stock-chips">${renderRelatedChips(h.related)}</div></td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        ` : `<div class="mn-disclaimer">관세청 10대 품목 데이터를 동기화 중입니다.</div>`;
 
         const maxAnn = Math.max(1, ...annual.map(x => Math.max(x.exportBillionUsd, x.importBillionUsd)));
         const annBars = annual.map(a => `
             <div style="display:grid; grid-template-columns:82px 1fr 90px; align-items:center; gap:10px; font-size:12.5px;">
                 <strong>${esc(a.year)}</strong>
                 <div style="display:flex; flex-direction:column; gap:4px;">
-                    <div style="height:10px; border-radius:4px; background:#3b82f6; width:${(a.exportBillionUsd / maxAnn * 100).toFixed(1)}%;"></div>
-                    <div style="height:8px; border-radius:4px; background:#f87171; opacity:0.8; width:${(a.importBillionUsd / maxAnn * 100).toFixed(1)}%;"></div>
+                    <div style="height:9px; border-radius:4px; background:linear-gradient(90deg,#0284c7,#38bdf8); width:${(a.exportBillionUsd / maxAnn * 100).toFixed(1)}%;"></div>
+                    <div style="height:7px; border-radius:4px; background:rgba(148,163,184,0.45); width:${(a.importBillionUsd / maxAnn * 100).toFixed(1)}%;"></div>
                 </div>
                 <span style="text-align:right; font-variant-numeric:tabular-nums;">${fmtNum(a.exportBillionUsd, 0)}억$</span>
             </div>
@@ -749,70 +827,14 @@
         const ctyBars = countries.map(c => `
             <div style="display:grid; grid-template-columns:68px 1fr 120px; align-items:center; gap:10px; font-size:12.5px;">
                 <strong>${esc(c.country)}</strong>
-                <div style="height:12px; border-radius:6px; background:rgba(148,163,184,0.14); overflow:hidden;">
-                    <div style="height:100%; background:linear-gradient(90deg, #2563eb, #38bdf8); width:${(c.exportBillionUsd / maxCty * 100).toFixed(1)}%;"></div>
+                <div style="height:11px; border-radius:6px; background:rgba(148,163,184,0.14); overflow:hidden;">
+                    <div style="height:100%; background:linear-gradient(90deg, #0d9488, #2dd4bf); width:${(c.exportBillionUsd / maxCty * 100).toFixed(1)}%;"></div>
                 </div>
                 <span style="text-align:right; font-variant-numeric:tabular-nums;">수출 ${fmtNum(c.exportBillionUsd, 1)}억$</span>
             </div>
         `).join('');
 
         const noticesHtml = (ct.provisionalNotices || []).map(n => `<li style="margin-bottom:4px;">${esc(n)}</li>`).join('');
-
-        const hsCardsHtml = hsItems.map(h => {
-            const eokUsd = (Number(h.latestMusd) || 0) / 100.0;
-            const yoyBadgeCls = Number(h.yoyPct) >= 20 ? 'mn-badge-high' : (Number(h.yoyPct) >= 0 ? 'mn-badge-low' : 'mn-badge-blue');
-            return `
-                <div class="mn-hs-card">
-                    <div class="mn-hs-head">
-                        <div>
-                            <div class="mn-hs-title">${esc(h.name)} <span class="mn-hs-code">HS ${esc(h.hs)}</span></div>
-                            ${h.related ? `<div class="mn-hs-rel">관련주: ${esc(h.related)}</div>` : ''}
-                        </div>
-                        <span class="mn-badge-risk ${yoyBadgeCls}">YoY ${h.yoyPct != null ? fmtChg(h.yoyPct) : '-'}</span>
-                    </div>
-                    <div class="mn-hs-metrics">
-                        <span class="mn-hs-amt">$${fmtNum(h.latestMusd, 1)}M <small>(${fmtNum(eokUsd, 1)}억$)</small></span>
-                        <span class="mn-hs-mom">기준 ${esc(h.latestYm)} · MoM <strong class="${chgClass(h.momPct)}">${h.momPct != null ? fmtChg(h.momPct) : '-'}</strong></span>
-                    </div>
-                    ${renderHsBarChartSvg(h.series)}
-                </div>
-            `;
-        }).join('');
-
-        const hsSection = hsItems.length ? `
-            <div class="mn-panel">
-                <h3>
-                    <span>📦 관세청 10대 주도 품목 12개월 수출 추이 (공공데이터 공식 연동)</span>
-                    <span style="font-size:11.5px; color:var(--text-muted);"><strong style="color:#3b82f6;">■ 과거월</strong> · <strong style="color:#ef4444;">■ 최신월 (${esc((hsItems[0] || {}).latestYm || '-')})</strong></span>
-                </h3>
-                <div class="mn-hs-grid">${hsCardsHtml}</div>
-            </div>
-            <div class="mn-panel">
-                <h3><span>📊 10대 주도 품목 월간 수출·무역수지 요약표</span></h3>
-                <div class="mn-table-wrap">
-                    <table class="mn-table">
-                        <thead><tr><th>품목 (HS)</th><th>관련 대표주</th><th>기준월</th><th>당월 수출(백만$)</th><th>전월비(MoM)</th><th>전년동월비(YoY)</th><th>무역수지(백만$)</th></tr></thead>
-                        <tbody>
-                            ${hsItems.map(h => `
-                                <tr>
-                                    <td><strong>${esc(h.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(h.hs)})</span></td>
-                                    <td style="font-size:12px; color:var(--text-muted);">${esc(h.related || '-')}</td>
-                                    <td>${esc(h.latestYm)}</td>
-                                    <td><strong>$${fmtNum(h.latestMusd, 1)}M</strong></td>
-                                    <td class="${chgClass(h.momPct)}">${h.momPct != null ? fmtChg(h.momPct) : '-'}</td>
-                                    <td class="${chgClass(h.yoyPct)}">${h.yoyPct != null ? fmtChg(h.yoyPct) : '-'}</td>
-                                    <td class="${chgClass(h.latestBalMusd)}">${h.latestBalMusd != null ? `${h.latestBalMusd > 0 ? '+' : ''}$${fmtNum(h.latestBalMusd, 1)}M` : '-'}</td>
-                                </tr>
-                            `).join('')}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        ` : `
-            <div class="mn-disclaimer">
-                💡 <strong>HS 10대 품목(DRAM·HBM·SSD·반도체장비·MLCC·화장품·라면·변압기) 월간 세부 차트 자동 확장 준비 완료:</strong> 공공데이터포털(<code>data.go.kr</code>)에서 무료 <code>관세청_품목별 수출입실적</code> 인증키를 발급해 <code>DATA_GO_KR_API_KEY</code> 환경변수/GitHub Secret에 등록하시면 위 10대 품목 월간 YoY·MoM 표가 자동으로 활성화됩니다.
-            </div>
-        `;
 
         return `
             <div class="mn-kpi-grid">
@@ -835,7 +857,7 @@
             ${hsSection}
             <div class="mn-grid-2">
                 <div class="mn-panel">
-                    <h3><span>📈 연도별 대한민국 수출·수입 추이</span><span style="font-size:11.5px; color:var(--text-muted);">파랑: 수출 · 빨강: 수입</span></h3>
+                    <h3><span>📈 연도별 대한민국 수출·수입 추이</span><span style="font-size:11.5px; color:var(--text-muted);">시안: 수출 · 슬레이트: 수입</span></h3>
                     <div style="display:flex; flex-direction:column; gap:10px;">${annBars}</div>
                 </div>
                 <div class="mn-panel">
@@ -846,7 +868,7 @@
             ${freight.length ? `
                 <div class="mn-panel">
                     <h3><span>🚢 관세청 수출입 해상운임 추이 (미국 · 유럽연합, 최근 12개월)</span></h3>
-                    ${renderDualLineSvg(freight.map(x => ({ date: x.ym, us: x.us, eu: x.eu })), 'us', '미국 해상운임(원)', '#38bdf8', 'eu', 'EU 해상운임(원)', '#10b981')}
+                    ${renderDualLineSvg(freight.map(x => ({ date: x.ym, us: x.us, eu: x.eu })), 'us', '미국 해상운임', '#38bdf8', 'eu', 'EU 해상운임', '#10b981', '원')}
                 </div>
             ` : ''}
             ${noticesHtml ? `
@@ -858,63 +880,318 @@
         `;
     }
 
-    function renderVoteTab() {
+    // ---------- Desk 3: Supply Events Radar (SEIBro Lockup + KRX IPO) ----------
+    function renderLockupRowsHtml() {
+        const lock = (state.data && state.data.lockup_schedule) || {};
+        const q = (state.lockupQuery || '').trim().toLowerCase();
+        const filtered = (lock.items || []).filter(it => {
+            if (state.lockupRiskOnly && Number(it.ratioPct) < 5.0) return false;
+            if (q && !(String(it.name).toLowerCase().includes(q) || String(it.code).toLowerCase().includes(q) || String(it.reason).toLowerCase().includes(q) || String(it.date).includes(q))) return false;
+            return true;
+        }).slice().sort((a, b) => {
+            const da = diffDaysFromToday(a.date);
+            const db = diffDaysFromToday(b.date);
+            const upA = da != null && da >= 0 ? 0 : 1;
+            const upB = db != null && db >= 0 ? 0 : 1;
+            if (upA !== upB) return upA - upB;
+            return upA === 0 ? String(a.date).localeCompare(String(b.date)) : String(b.date).localeCompare(String(a.date));
+        });
+        if (!filtered.length) {
+            return '<tr><td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">조건에 맞는 의무보유 해제 일정이 없습니다.</td></tr>';
+        }
+        return filtered.map(it => {
+            const ratio = Number(it.ratioPct || 0);
+            const cls = ratio >= 10 ? 'mn-badge-high' : (ratio >= 5 ? 'mn-badge-mid' : 'mn-badge-low');
+            const barCol = ratio >= 10 ? '#ef4444' : (ratio >= 5 ? '#f59e0b' : '#10b981');
+            const barW = Math.min(100, ratio * 3.2);
+            const dday = diffDaysFromToday(it.date);
+            let dChip = '';
+            if (dday === 0) dChip = '<span class="mn-dday-chip mn-dday-urgent">오늘</span>';
+            else if (dday != null && dday > 0 && dday <= 7) dChip = `<span class="mn-dday-chip mn-dday-urgent">D-${dday}</span>`;
+            else if (dday != null && dday > 7 && dday <= 21) dChip = `<span class="mn-dday-chip mn-dday-soon">D-${dday}</span>`;
+            else if (dday != null && dday < 0) dChip = `<span class="mn-dday-chip mn-dday-normal">경과</span>`;
+
+            return `
+                <tr>
+                    <td><strong>${esc(it.date)}</strong>${dChip}</td>
+                    <td><strong>${esc(it.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(it.code)})</span></td>
+                    <td>${esc(it.market)}</td>
+                    <td>${esc(it.period)}</td>
+                    <td style="font-variant-numeric:tabular-nums;">${fmtNum(it.releaseQty)}주</td>
+                    <td>
+                        <div class="mn-inline-bar-wrap">
+                            <span class="mn-inline-bar"><span class="mn-inline-bar-fill" style="width:${barW.toFixed(0)}%; background:${barCol};"></span></span>
+                            <span class="mn-badge-risk ${cls}">${ratio.toFixed(2)}%</span>
+                        </div>
+                    </td>
+                    <td>${esc(it.reason)}</td>
+                    <td>${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button>` : '-'}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderIpoRowsHtml() {
+        const ipo = (state.data && state.data.ipo_subscription) || {};
+        const q = (state.ipoQuery || '').trim().toLowerCase();
+        const filtered = (ipo.items || []).filter(it => {
+            if (state.ipoHideSpac && it.isSpac) return false;
+            if (state.ipoStatus !== 'all' && !String(it.status).includes(state.ipoStatus)) return false;
+            if (q && !(String(it.name).toLowerCase().includes(q) || String(it.sector).toLowerCase().includes(q) || String(it.underwriter).toLowerCase().includes(q))) return false;
+            return true;
+        });
+        if (!filtered.length) {
+            return '<tr><td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">조건에 맞는 공모주 일정이 없습니다.</td></tr>';
+        }
+        const maxEok = Math.max(100, ...filtered.map(x => Number(x.offeringEok) || 0));
+        return filtered.map(it => {
+            const stCls = it.status.includes('청약') ? 'mn-badge-high' : (it.status.includes('수요예측완료') ? 'mn-badge-mid' : 'mn-badge-blue');
+            const subPeriod = it.poStartDate ? `${it.poStartDate.slice(5)} ~ ${(it.poEndDate || '').slice(5)}` : '-';
+            const priceDisp = it.fixPrice > 0 ? `<strong>${fmtNum(it.fixPrice)}원</strong>` : `<span style="color:var(--text-muted);">${esc(it.hopeRange)}</span>`;
+            const compDisp = it.competition >= 0 ? `${fmtNum(it.competition, 1)}:1` : '-';
+            const eokW = Math.min(100, ((Number(it.offeringEok) || 0) / maxEok) * 100);
+            return `
+                <tr>
+                    <td><span class="mn-badge-risk ${stCls}">${esc(it.status)}</span></td>
+                    <td><strong>${esc(it.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">${esc(it.market)}</span></td>
+                    <td><strong>${esc(subPeriod)}</strong></td>
+                    <td>${esc(it.listingDate || '-')}</td>
+                    <td>${priceDisp}</td>
+                    <td>
+                        ${it.offeringEok > 0 ? `
+                            <div class="mn-inline-bar-wrap">
+                                <span class="mn-inline-bar"><span class="mn-inline-bar-fill" style="width:${eokW.toFixed(0)}%; background:#38bdf8;"></span></span>
+                                <strong>${fmtNum(it.offeringEok, 1)}억</strong>
+                            </div>
+                        ` : '-'}
+                    </td>
+                    <td>${esc(compDisp)}</td>
+                    <td style="white-space:normal; min-width:150px; font-size:12px; color:var(--text-muted);">${esc(it.underwriter)} · ${esc(it.sector)}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderEventsDesk() {
+        const lock = (state.data && state.data.lockup_schedule) || {};
+        const ipo = (state.data && state.data.ipo_subscription) || {};
+        const lockItems = lock.items || [];
+        const ipoItems = ipo.items || [];
+
+        const d7Cnt = lockItems.filter(it => { const d = diffDaysFromToday(it.date); return d != null && d >= 0 && d <= 7; }).length;
+        const r10Cnt = lockItems.filter(it => Number(it.ratioPct) >= 10.0).length;
+        const r5Cnt = lockItems.filter(it => Number(it.ratioPct) >= 5.0).length;
+        const activeIpoCnt = ipoItems.filter(it => !it.isSpac && (String(it.status).includes('청약') || String(it.status).includes('수요예측'))).length;
+
+        const showLockup = state.eventsSub === 'all' || state.eventsSub === 'lockup';
+        const showIpo = state.eventsSub === 'all' || state.eventsSub === 'ipo';
+
+        return `
+            <div class="mn-kpi-grid">
+                <div class="mn-kpi-card">
+                    <span class="mn-kpi-lbl">D-7 의무보유 해제 임박</span>
+                    <span class="mn-kpi-val ${d7Cnt > 0 ? 'mn-chg-up' : ''}">${d7Cnt}건</span>
+                    <span class="mn-kpi-sub">7일 이내 물량 출회 예정</span>
+                </div>
+                <div class="mn-kpi-card">
+                    <span class="mn-kpi-lbl">10% 이상 초고위험 해제</span>
+                    <span class="mn-kpi-val mn-chg-up">${r10Cnt}건</span>
+                    <span class="mn-kpi-sub">총발행주식 10%↑ 대량 해제</span>
+                </div>
+                <div class="mn-kpi-card">
+                    <span class="mn-kpi-lbl">5% 이상 주의 종목</span>
+                    <span class="mn-kpi-val">${r5Cnt}건</span>
+                    <span class="mn-kpi-sub">전체 ${fmtNum(lock.count)}건 (${esc(lock.range || '')})</span>
+                </div>
+                <div class="mn-kpi-card">
+                    <span class="mn-kpi-lbl">청약 · 수요예측 진행 IPO</span>
+                    <span class="mn-kpi-val" style="color:#38bdf8;">${activeIpoCnt}건</span>
+                    <span class="mn-kpi-sub">스팩 제외 실기업 기준</span>
+                </div>
+            </div>
+
+            <div class="mn-seg-bar">
+                <button type="button" class="mn-pill-btn ${state.eventsSub === 'all' ? 'active' : ''}" data-events-sub="all">통합 레이더 (의무보유 + 공모주)</button>
+                <button type="button" class="mn-pill-btn ${state.eventsSub === 'lockup' ? 'active' : ''}" data-events-sub="lockup">🔒 의무보유 해제 집중 (${fmtNum(lock.count)})</button>
+                <button type="button" class="mn-pill-btn ${state.eventsSub === 'ipo' ? 'active' : ''}" data-events-sub="ipo">🎟️ 공모주 청약 집중 (${fmtNum(ipo.count)})</button>
+            </div>
+
+            ${showLockup ? `
+                <div class="mn-panel">
+                    <h3><span>🔒 한국예탁결제원(SEIBro) 의무보유등록 해제 레이더</span><span style="font-size:11.5px; color:var(--text-muted);">${esc(lock.range || '')}</span></h3>
+                    <div class="mn-toolbar">
+                        <input type="text" id="mn-lockup-search" class="mn-search-input" value="${esc(state.lockupQuery)}" placeholder="종목명 · 종목코드 · 날짜(YYYY-MM-DD) · 사유 검색..." autocomplete="off">
+                        <button type="button" class="mn-pill-btn ${!state.lockupRiskOnly ? 'active' : ''}" data-lockup-risk="0">전체 (${fmtNum(lock.count)})</button>
+                        <button type="button" class="mn-pill-btn ${state.lockupRiskOnly ? 'active' : ''}" data-lockup-risk="1">⚠️ 5% 이상 고위험 (${r5Cnt})</button>
+                    </div>
+                    <div class="mn-table-wrap">
+                        <table class="mn-table">
+                            <thead>
+                                <tr><th>해제일 · D-Day</th><th>종목명 (코드)</th><th>시장</th><th>예탁기간</th><th>해제 주식수</th><th>총발행 대비 비중</th><th>의무보유 사유</th><th>차트</th></tr>
+                            </thead>
+                            <tbody id="mn-lockup-tbody">${renderLockupRowsHtml()}</tbody>
+                        </table>
+                    </div>
+                </div>
+            ` : ''}
+
+            ${showIpo ? `
+                <div class="mn-panel">
+                    <h3><span>🎟️ KRX · 네이버 금융 공모주 청약 레이더</span><span style="font-size:11.5px; color:var(--text-muted);">공모규모 · 확정가 · 경쟁률 비교</span></h3>
+                    <div class="mn-toolbar">
+                        <input type="text" id="mn-ipo-search" class="mn-search-input" value="${esc(state.ipoQuery)}" placeholder="종목명 · 업종 · 주관사 검색..." autocomplete="off">
+                        ${['all', '청약', '수요예측', '심사'].map(st => `
+                            <button type="button" class="mn-pill-btn ${state.ipoStatus === st ? 'active' : ''}" data-ipo-st="${st}">${st === 'all' ? '전체' : st}</button>
+                        `).join('')}
+                        <button type="button" class="mn-pill-btn ${state.ipoHideSpac ? 'active' : ''}" id="mn-ipo-spac-toggle">${state.ipoHideSpac ? '✓ 스팩 제외중' : '스팩 포함'}</button>
+                    </div>
+                    <div class="mn-table-wrap">
+                        <table class="mn-table">
+                            <thead>
+                                <tr><th>진행상태</th><th>종목명</th><th>청약 일정</th><th>상장 예정일</th><th>확정/희망 공모가</th><th>공모 금액</th><th>경쟁률</th><th>주관사 · 업종</th></tr>
+                            </thead>
+                            <tbody id="mn-ipo-tbody">${renderIpoRowsHtml()}</tbody>
+                        </table>
+                    </div>
+                </div>
+            ` : ''}
+        `;
+    }
+
+    // ---------- Desk 4: Market Valuation & Alpha Consensus ----------
+    function renderValuationDesk() {
+        const mv = (state.data && state.data.market_valuation) || {};
+        const cur = mv[state.valMarket] || {};
+        const funds = mv.fundFlows60d || [];
+        const latestFund = funds[funds.length - 1] || {};
+        const lowB = state.valMetric === 'per' ? cur.perLow : (state.valMetric === 'pbr' ? cur.pbrLow : 0);
+        const highB = state.valMetric === 'per' ? cur.perHigh : (state.valMetric === 'pbr' ? cur.pbrHigh : 0);
+
+        // Compute 5-year historical percentile for current selected metric
+        const ser = cur.series || [];
+        const vals = ser.map(x => Number(x[state.valMetric]) || 0).filter(v => v > 0);
+        const curMetricVal = state.valMetric === 'per' ? Number(cur.per || 0) : (state.valMetric === 'pbr' ? Number(cur.pbr || 0) : Number(cur.marcapJo || 0));
+        let pctPos = 50;
+        if (vals.length >= 3 && curMetricVal > 0) {
+            const below = vals.filter(v => v <= curMetricVal).length;
+            pctPos = Math.round((below / vals.length) * 100);
+        }
+        const pctZone = pctPos <= 25 ? '역사적 저평가권' : (pctPos >= 75 ? '역사적 고평가권' : '역사적 중립 구간');
+
+        // Leverage ratio: Credit / Customer Deposit %
+        const levRatio = (Number(latestFund.depositJo) > 0 && Number(latestFund.creditJo) > 0)
+            ? (Number(latestFund.creditJo) / Number(latestFund.depositJo) * 100.0)
+            : null;
+
+        // Consensus Vote Data
         const v = state.voteData || {
             targetDate: '-',
-            cutoffNote: '매일 23:30 KST 마감 (익일 KOSPI 종가 기준 자동 정산)',
+            cutoffNote: '매일 23:30 KST 마감 · 익일 KOSPI 종가 기준 자동 정산',
             longCount: 0, shortCount: 0, totalVotes: 0, longPct: 50, shortPct: 50,
             myVote: null, accuracyPct: null, settledCount: 0, history: [],
         };
         const histRows = (v.history || []).map(h => `
             <tr>
                 <td><strong>${esc(h.date)}</strong></td>
-                <td>${h.majority === 'long' ? '<span class="mn-chg-up">상승(Long)</span>' : (h.majority === 'short' ? '<span class="mn-chg-down">하락(Short)</span>' : '동률')} (${h.longCount}:${h.shortCount})</td>
+                <td>${h.majority === 'long' ? '<span style="color:#34d399; font-weight:800;">강세 우위</span>' : (h.majority === 'short' ? '<span style="color:#38bdf8; font-weight:800;">약세 경계</span>' : '동률')} (${h.longCount}:${h.shortCount})</td>
                 <td class="${chgClass(h.kospiChangePct)}">${fmtChg(h.kospiChangePct)}</td>
                 <td>${h.hit === true ? '<span class="mn-badge-risk mn-badge-low">적중</span>' : (h.hit === false ? '<span class="mn-badge-risk mn-badge-high">빗나감</span>' : '-')}</td>
             </tr>
-        `).join('') || '<tr><td colspan="4" style="text-align:center; padding:18px; color:var(--text-muted);">아직 정산된 과거 회차가 없습니다. 오늘 첫 투표를 남겨보세요!</td></tr>';
+        `).join('') || '<tr><td colspan="4" style="text-align:center; padding:16px; color:var(--text-muted);">아직 정산된 과거 회차가 없습니다. 오늘 첫 전망을 남겨보세요!</td></tr>';
 
         return `
-            <div class="mn-grid-2">
+            <div class="mn-kpi-grid">
+                <div class="mn-kpi-card">
+                    <span class="mn-kpi-lbl">KRX 합산 당일 거래대금</span>
+                    <span class="mn-kpi-val">${fmtNum(mv.krxTodayTradingValueJo, 2)}조 원</span>
+                    <span class="mn-kpi-sub">코스피 ${fmtNum((mv.kospi || {}).todayTradingValueJo, 2)}조 · 코스닥 ${fmtNum((mv.kosdaq || {}).todayTradingValueJo, 2)}조</span>
+                </div>
+                <div class="mn-kpi-card">
+                    <span class="mn-kpi-lbl">고객예탁금 (${esc(latestFund.date || '-')})</span>
+                    <span class="mn-kpi-val">${fmtNum(latestFund.depositJo, 2)}조 원</span>
+                    <span class="mn-kpi-sub">주식형 수익증권 ${fmtNum(latestFund.stockFundJo, 1)}조</span>
+                </div>
+                <div class="mn-kpi-card">
+                    <span class="mn-kpi-lbl">신용융자 · 예탁금 대비 비율</span>
+                    <span class="mn-kpi-val">${fmtNum(latestFund.creditJo, 2)}조 <small style="font-size:13px; color:#f59e0b;">(${levRatio != null ? `${levRatio.toFixed(1)}%` : '-'})</small></span>
+                    <span class="mn-kpi-sub">신용÷예탁금 비율 상승 시 레버리지 과열 주의</span>
+                </div>
+                <div class="mn-kpi-card">
+                    <span class="mn-kpi-lbl">${state.valMarket === 'kospi' ? '코스피' : '코스닥'} 시총가중 PER / PBR</span>
+                    <span class="mn-kpi-val">${fmtNum(cur.per, 2)}배 / ${fmtNum(cur.pbr, 2)}배</span>
+                    <span class="mn-kpi-sub">상위 ${fmtNum(cur.count)}종목 시총 ${fmtNum(cur.marcapJo, 1)}조 원</span>
+                </div>
+            </div>
+
+            <div class="mn-panel">
+                <h3>
+                    <span>📐 5년 장기 시장 밸류에이션 밴드 (${state.valMarket === 'kospi' ? 'KOSPI' : 'KOSDAQ'})</span>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="mn-pill-btn ${state.valMarket === 'kospi' ? 'active' : ''}" data-val-mkt="kospi">코스피</button>
+                        <button type="button" class="mn-pill-btn ${state.valMarket === 'kosdaq' ? 'active' : ''}" data-val-mkt="kosdaq">코스닥</button>
+                        <button type="button" class="mn-pill-btn ${state.valMetric === 'pbr' ? 'active' : ''}" data-val-met="pbr">PBR</button>
+                        <button type="button" class="mn-pill-btn ${state.valMetric === 'per' ? 'active' : ''}" data-val-met="per">PER</button>
+                        <button type="button" class="mn-pill-btn ${state.valMetric === 'marcapJo' ? 'active' : ''}" data-val-met="marcapJo">시가총액</button>
+                    </div>
+                </h3>
+                <div class="mn-pct-box">
+                    <div class="mn-pct-head">
+                        <span><strong>5년 역사적 위치:</strong> 상위 ${(100 - pctPos)}% (백분위 <strong>${pctPos}%</strong>)</span>
+                        <span class="mn-badge-risk ${pctPos <= 25 ? 'mn-badge-low' : (pctPos >= 75 ? 'mn-badge-high' : 'mn-badge-blue')}">${pctZone}</span>
+                    </div>
+                    <div class="mn-pct-track"><div class="mn-pct-marker" style="left:${Math.max(3, Math.min(97, pctPos))}%;"></div></div>
+                    <div class="mn-pct-scale"><span>0% 역사적 저평가</span><span>50% 중립</span><span>100% 역사적 고평가</span></div>
+                </div>
+                ${renderValBandSvg(cur.series, state.valMetric, lowB, highB)}
+                <div style="font-size:11.5px; color:var(--text-muted);">시안 에어리어: 선택 지표(좌축) · 회색 점선: 실제 월말 지수 추이(우축) · ${esc(mv.source || '')}</div>
+            </div>
+
+            <div class="mn-panel">
+                <h3><span>💰 증시 유동성 추이 (최근 60영업일 고객예탁금 vs 신용융자 잔고)</span></h3>
+                ${renderDualLineSvg(funds, 'depositJo', '고객예탁금', '#10b981', 'creditJo', '신용융자 잔고', '#f59e0b', '조 원')}
+            </div>
+
+            <div class="mn-grid-2" id="mn-sec-consensus">
                 <div class="mn-panel">
                     <h3>
-                        <span>🎯 익일 코스피(${esc(v.targetDate)}) 롱/숏 심리 투표</span>
-                        <span class="mn-badge-risk mn-badge-blue">Zero-PII · 1일 1표</span>
+                        <span>🎯 익일 코스피(${esc(v.targetDate)}) 방향성 컨센서스</span>
+                        <span class="mn-badge-risk mn-badge-blue">Zero-PII · 1일 1회</span>
                     </h3>
-                    <div style="font-size:12.5px; color:var(--text-muted);">${esc(v.cutoffNote)}</div>
-                    <div class="mn-vote-actions">
-                        <button type="button" class="mn-vote-btn mn-vote-long ${v.myVote === 'long' ? 'selected' : ''}" data-mn-vote="long">
-                            <span>📈 상승 (LONG)</span>
-                            <span style="font-size:12px; opacity:0.9;">${fmtNum(v.longCount)}표 (${v.longPct}%)</span>
+                    <div style="font-size:12.3px; color:var(--text-muted);">${esc(v.cutoffNote)}</div>
+                    <div class="mn-consensus-cards">
+                        <button type="button" class="mn-cons-btn mn-cons-bull ${v.myVote === 'long' ? 'selected' : ''}" data-mn-vote="long">
+                            <strong style="font-size:14.5px; color:#34d399;">📈 강세 우위 (Bullish)</strong>
+                            <span style="font-size:12px; color:var(--text-muted);">익일 상승 마감 전망 · <strong>${fmtNum(v.longCount)}표 (${v.longPct}%)</strong></span>
                         </button>
-                        <button type="button" class="mn-vote-btn mn-vote-short ${v.myVote === 'short' ? 'selected' : ''}" data-mn-vote="short">
-                            <span>📉 하락 (SHORT)</span>
-                            <span style="font-size:12px; opacity:0.9;">${fmtNum(v.shortCount)}표 (${v.shortPct}%)</span>
+                        <button type="button" class="mn-cons-btn mn-cons-bear ${v.myVote === 'short' ? 'selected' : ''}" data-mn-vote="short">
+                            <strong style="font-size:14.5px; color:#38bdf8;">📉 약세 경계 (Bearish)</strong>
+                            <span style="font-size:12px; color:var(--text-muted);">익일 하락·조정 전망 · <strong>${fmtNum(v.shortCount)}표 (${v.shortPct}%)</strong></span>
                         </button>
                     </div>
                     <div class="mn-vote-bar">
-                        <div class="mn-vote-bar-long" style="width:${v.longPct}%;"></div>
-                        <div class="mn-vote-bar-short" style="width:${v.shortPct}%;"></div>
+                        <div class="mn-vote-bar-bull" style="width:${v.longPct}%;"></div>
+                        <div class="mn-vote-bar-bear" style="width:${v.shortPct}%;"></div>
                     </div>
-                    <div style="display:flex; justify-content:space-between; font-size:12.5px; color:var(--text-muted);">
-                        <span>총 참여: <strong>${fmtNum(v.totalVotes)}명</strong> ${v.myVote ? `· 내 선택: <strong>${v.myVote === 'long' ? '상승(LONG)' : '하락(SHORT)'}</strong>` : ''}</span>
-                        <span>다수의견 누적 적중률: <strong>${v.accuracyPct != null ? `${v.accuracyPct}% (${v.settledCount}회)` : '집계 대기중'}</strong></span>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-muted); flex-wrap:wrap; gap:6px;">
+                        <span>총 참여: <strong>${fmtNum(v.totalVotes)}명</strong> ${v.myVote ? `· 내 전망: <strong>${v.myVote === 'long' ? '강세 우위' : '약세 경계'}</strong>` : ''}</span>
+                        <span>누적 적중 트랙레코드: <strong>${v.accuracyPct != null ? `${v.accuracyPct}% (${v.settledCount}회)` : '집계 대기중'}</strong></span>
                     </div>
                 </div>
+
                 <div class="mn-panel">
-                    <h3><span>🔄 거꾸로 차트(Y축 반전) 바로가기</span><span class="mn-badge-risk mn-badge-low">전 종목 10,200+ 지원</span></h3>
-                    <p style="margin:0; font-size:13px; color:var(--text-muted); line-height:1.6;">
-                        트레이더들이 상승·하락 확증 편향을 없애기 위해 차트를 상하로 뒤집어 돌파·눌림목 자리를 객관적으로 검증하는 기법입니다. 아래 버튼으로 바로 거꾸로 차트 모드를 열거나, AI 차트 스캐너 상단의 <strong>[🔄 거꾸로 차트]</strong> 체크박스를 언제든 켜고 끌 수 있습니다.
+                    <h3><span>⇅ Y축 반전 뷰 (역방향 구조 분석)</span><span class="mn-badge-risk mn-badge-low">10,200+ 전 종목</span></h3>
+                    <p style="margin:0; font-size:12.8px; color:var(--text-muted); line-height:1.6;">
+                        확증 편향을 차단하기 위해 가격 축(Y축)을 상하로 뒤집어 지지·저항과 추세 이탈 구조를 객관적으로 검증하는 프로 기법입니다. 아래 대표 종목을 바로 반전 모드로 열거나, AI 차트 스캐너 상단의 <strong>[⇅ Y축 반전 뷰]</strong> 체크박스로 언제든 전환할 수 있습니다.
                     </p>
                     <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                        <button type="button" class="mn-chart-btn" data-mn-invert="005930" data-mn-name="삼성전자">🔄 삼성전자 거꾸로 차트</button>
-                        <button type="button" class="mn-chart-btn" data-mn-invert="000660" data-mn-name="SK하이닉스">🔄 SK하이닉스 거꾸로 차트</button>
-                        <button type="button" class="mn-chart-btn" data-mn-invert="NVDA" data-mn-name="엔비디아">🔄 엔비디아 거꾸로 차트</button>
-                        <button type="button" class="mn-chart-btn" data-mn-invert="MU" data-mn-name="마이크론">🔄 마이크론 거꾸로 차트</button>
+                        <button type="button" class="mn-chart-btn" data-mn-invert="005930" data-mn-name="삼성전자">⇅ 삼성전자 반전 뷰</button>
+                        <button type="button" class="mn-chart-btn" data-mn-invert="000660" data-mn-name="SK하이닉스">⇅ SK하이닉스 반전 뷰</button>
+                        <button type="button" class="mn-chart-btn" data-mn-invert="NVDA" data-mn-name="엔비디아">⇅ 엔비디아 반전 뷰</button>
+                        <button type="button" class="mn-chart-btn" data-mn-invert="MU" data-mn-name="마이크론">⇅ 마이크론 반전 뷰</button>
                     </div>
-                    <div class="mn-table-wrap" style="margin-top:4px;">
+                    <div class="mn-table-wrap" style="margin-top:2px;">
                         <table class="mn-table">
-                            <thead><tr><th>거래일</th><th>다수의견 (롱:숏)</th><th>KOSPI 실제</th><th>결과</th></tr></thead>
+                            <thead><tr><th>거래일</th><th>컨센서스 (강세:약세)</th><th>KOSPI 실제</th><th>정산</th></tr></thead>
                             <tbody>${histRows}</tbody>
                         </table>
                     </div>
@@ -923,26 +1200,34 @@
         `;
     }
 
-    function renderActiveTabBody() {
+    function renderActiveDeskBody() {
         const body = document.getElementById('mn-body-root');
         if (!body) return;
         if (!state.data) {
-            body.innerHTML = '<div class="mn-panel" style="text-align:center; padding:36px;">데이터를 불러오는 중입니다...</div>';
+            body.innerHTML = '<div class="mn-panel" style="text-align:center; padding:36px;">실시간 공식 데이터를 동기화하는 중입니다...</div>';
             return;
         }
         const badge = document.getElementById('mn-updated-badge');
         if (badge && state.data.updated_at) {
-            badge.textContent = `기준: ${state.data.updated_at}`;
+            badge.textContent = `SYNC ${state.data.updated_at}`;
         }
-        if (state.activeTab === 'overnight') body.innerHTML = renderOvernightTab();
-        else if (state.activeTab === 'sentiment') body.innerHTML = renderSentimentTab();
-        else if (state.activeTab === 'lockup') body.innerHTML = renderLockupTab();
-        else if (state.activeTab === 'ipo') body.innerHTML = renderIpoTab();
-        else if (state.activeTab === 'valuation') body.innerHTML = renderValuationTab();
-        else if (state.activeTab === 'customs') body.innerHTML = renderCustomsTab();
-        else if (state.activeTab === 'vote') body.innerHTML = renderVoteTab();
+        updatePulseStrip();
+
+        if (state.activeDesk === 'pulse') body.innerHTML = renderPulseDesk();
+        else if (state.activeDesk === 'exports') body.innerHTML = renderExportsDesk();
+        else if (state.activeDesk === 'events') body.innerHTML = renderEventsDesk();
+        else if (state.activeDesk === 'valuation') body.innerHTML = renderValuationDesk();
 
         bindBodyInputs();
+
+        if (state.pendingAnchor) {
+            const targetId = state.pendingAnchor;
+            state.pendingAnchor = null;
+            setTimeout(() => {
+                const el = document.getElementById(targetId);
+                if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 90);
+        }
     }
 
     function bindBodyInputs() {
@@ -982,54 +1267,65 @@
         }
     }
 
+    function switchDesk(deskId, opts = {}) {
+        const valid = ['pulse', 'exports', 'events', 'valuation'];
+        if (!valid.includes(deskId)) deskId = 'pulse';
+        state.activeDesk = deskId;
+        if (opts.eventsSub) state.eventsSub = opts.eventsSub;
+        else if (deskId === 'events') state.eventsSub = 'all';
+        if (opts.anchor) state.pendingAnchor = opts.anchor;
+
+        const root = document.getElementById('market-note-container');
+        if (root) {
+            root.querySelectorAll('.mn-tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-mn-desk') === deskId));
+        }
+        try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('view', 'market-note');
+            url.searchParams.set('tab', deskId);
+            window.history.replaceState({}, '', url.toString());
+        } catch (e) {}
+
+        if (deskId === 'valuation') {
+            loadVoteData().then(() => renderActiveDeskBody());
+        }
+        renderActiveDeskBody();
+    }
+
     function ensureShell() {
         const root = document.getElementById('market-note-container');
         if (!root) return null;
         if (!root.dataset.initialized) {
-            const tabs = [
-                { id: 'overnight', label: '🌙 야간선물 · 반도체' },
-                { id: 'sentiment', label: '🌡️ 공포탐욕 · ADR' },
-                { id: 'lockup', label: '🔒 보호예수 해제' },
-                { id: 'ipo', label: '🎟️ 공모주 청약' },
-                { id: 'valuation', label: '⚖️ 시장 밸류 · 자금' },
-                { id: 'customs', label: '🚢 관세청 수출입' },
-                { id: 'vote', label: '🎯 롱/숏 투표 · 거꾸로차트' },
+            const desks = [
+                { id: 'pulse', label: '⚡ 매크로 · 심리 펄스' },
+                { id: 'exports', label: '📦 K-수출 모멘텀' },
+                { id: 'events', label: '🗓️ 수급 이벤트 레이더' },
+                { id: 'valuation', label: '📐 시장 밸류 · 컨센서스' },
             ];
             root.innerHTML = `
                 <div class="mn-header-card">
                     <div class="mn-header-top">
                         <div class="mn-title-wrap">
-                            <h2>📓 전업 트레이더 증시노트 <span class="mn-badge-risk mn-badge-blue">LIVE 공식 데이터</span></h2>
-                            <p class="mn-subtitle">장전 야간선물·반도체 상관 보드, 코스피·코스닥 20일 ADR·공포탐욕, SEIBro 보호예수 해제, 공모주 청약, 시장 밸류에이션, 관세청 수출입, 익일 롱/숏 투표를 한 화면에 통합 제공합니다.</p>
+                            <h2>DAJAVATA 마켓 인텔리전스 <span class="mn-pulse-tag">PULSE</span></h2>
+                            <p class="mn-subtitle">장전 반도체 상관·한미 공포탐욕·20일 ADR·관세청 10대 수출 모멘텀·SEIBro 의무보유·공모주·5년 시장 밸류에이션을 다자바타 퀀트 터미널로 통합 분석합니다.</p>
                         </div>
                         <span id="mn-updated-badge" class="mn-updated-badge">데이터 동기화 중...</span>
                     </div>
-                    <div class="mn-tabs" id="mn-tabs-bar">
-                        ${tabs.map(t => `<button type="button" class="mn-tab-btn ${state.activeTab === t.id ? 'active' : ''}" data-mn-tab="${t.id}">${t.label}</button>`).join('')}
+                    <div class="mn-pulse-strip" id="mn-pulse-strip"></div>
+                    <div class="mn-desk-tabs" id="mn-tabs-bar">
+                        ${desks.map(d => `<button type="button" class="mn-tab-btn ${state.activeDesk === d.id ? 'active' : ''}" data-mn-desk="${d.id}">${d.label}</button>`).join('')}
                     </div>
                 </div>
                 <div class="mn-body" id="mn-body-root"></div>
             `;
 
-            // Single delegated click listener on container (zero inline onclick, zero apostrophe bugs)
             root.addEventListener('click', (ev) => {
-                const tabBtn = ev.target.closest('[data-mn-tab]');
-                if (tabBtn) {
-                    const tid = tabBtn.getAttribute('data-mn-tab');
-                    if (tid) {
-                        state.activeTab = tid;
-                        root.querySelectorAll('.mn-tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-mn-tab') === tid));
-                        try {
-                            const url = new URL(window.location.href);
-                            url.searchParams.set('view', 'market-note');
-                            url.searchParams.set('tab', tid);
-                            window.history.replaceState({}, '', url.toString());
-                        } catch (e) {}
-                        if (tid === 'vote') {
-                            loadVoteData().then(() => renderActiveTabBody());
-                        }
-                        renderActiveTabBody();
-                    }
+                const deskEl = ev.target.closest('[data-mn-desk]');
+                if (deskEl) {
+                    const did = deskEl.getAttribute('data-mn-desk');
+                    const evSub = deskEl.getAttribute('data-events-sub');
+                    const anc = deskEl.getAttribute('data-mn-anchor');
+                    switchDesk(did, { eventsSub: evSub || undefined, anchor: anc || undefined });
                     return;
                 }
                 const scanEl = ev.target.closest('[data-mn-scan]');
@@ -1042,33 +1338,51 @@
                     openScanner(invEl.getAttribute('data-mn-invert'), invEl.getAttribute('data-mn-name'), true);
                     return;
                 }
+                const hsCat = ev.target.closest('[data-hs-cat]');
+                if (hsCat) {
+                    state.hsCategory = hsCat.getAttribute('data-hs-cat') || 'all';
+                    renderActiveDeskBody();
+                    return;
+                }
+                const hsSort = ev.target.closest('[data-hs-sort]');
+                if (hsSort) {
+                    state.hsSort = hsSort.getAttribute('data-hs-sort') || 'yoy';
+                    renderActiveDeskBody();
+                    return;
+                }
+                const evSubBtn = ev.target.closest('[data-events-sub]');
+                if (evSubBtn) {
+                    state.eventsSub = evSubBtn.getAttribute('data-events-sub') || 'all';
+                    renderActiveDeskBody();
+                    return;
+                }
                 const riskBtn = ev.target.closest('[data-lockup-risk]');
                 if (riskBtn) {
                     state.lockupRiskOnly = riskBtn.getAttribute('data-lockup-risk') === '1';
-                    renderActiveTabBody();
+                    renderActiveDeskBody();
                     return;
                 }
                 const ipoSt = ev.target.closest('[data-ipo-st]');
                 if (ipoSt) {
                     state.ipoStatus = ipoSt.getAttribute('data-ipo-st') || 'all';
-                    renderActiveTabBody();
+                    renderActiveDeskBody();
                     return;
                 }
                 if (ev.target.closest('#mn-ipo-spac-toggle')) {
                     state.ipoHideSpac = !state.ipoHideSpac;
-                    renderActiveTabBody();
+                    renderActiveDeskBody();
                     return;
                 }
                 const vmBtn = ev.target.closest('[data-val-mkt]');
                 if (vmBtn) {
                     state.valMarket = vmBtn.getAttribute('data-val-mkt') || 'kospi';
-                    renderActiveTabBody();
+                    renderActiveDeskBody();
                     return;
                 }
                 const vmetBtn = ev.target.closest('[data-val-met]');
                 if (vmetBtn) {
                     state.valMetric = vmetBtn.getAttribute('data-val-met') || 'pbr';
-                    renderActiveTabBody();
+                    renderActiveDeskBody();
                     return;
                 }
                 const voteBtn = ev.target.closest('[data-mn-vote]');
@@ -1091,14 +1405,17 @@
     }
 
     window.MarketNote = {
-        async open(tabId = 'overnight', updateUrl = true) {
-            const validTabs = ['overnight', 'sentiment', 'lockup', 'ipo', 'valuation', 'customs', 'vote'];
-            if (validTabs.includes(tabId)) state.activeTab = tabId;
+        async open(tabId = 'pulse', updateUrl = true) {
+            const mapped = mapTabToDesk(tabId);
+            state.activeDesk = mapped.desk;
+            if (mapped.sub) state.eventsSub = mapped.sub;
+            if (mapped.anchor) state.pendingAnchor = mapped.anchor;
+
             hideOtherViews();
             const root = ensureShell();
             if (!root) return;
             root.style.display = 'flex';
-            root.querySelectorAll('.mn-tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-mn-tab') === state.activeTab));
+            root.querySelectorAll('.mn-tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-mn-desk') === state.activeDesk));
 
             document.querySelectorAll('.menu-group li').forEach(li => li.classList.remove('active'));
             const mnLi = document.querySelector('#home-menu-list li[data-action="market-note"]');
@@ -1108,18 +1425,18 @@
                 try {
                     const url = new URL(window.location.href);
                     url.searchParams.set('view', 'market-note');
-                    url.searchParams.set('tab', state.activeTab);
+                    url.searchParams.set('tab', state.activeDesk);
                     ['id', 'action', 'name', 'code', 'market'].forEach(k => url.searchParams.delete(k));
                     window.history.pushState({}, '', url.toString());
                 } catch (e) {}
             }
 
-            renderActiveTabBody();
+            renderActiveDeskBody();
             await loadMarketNoteData();
-            if (state.activeTab === 'vote') {
+            if (state.activeDesk === 'valuation') {
                 await loadVoteData();
             }
-            renderActiveTabBody();
+            renderActiveDeskBody();
         },
 
         hide() {
@@ -1132,7 +1449,7 @@
         try {
             const sp = new URLSearchParams(window.location.search);
             if (sp.get('view') === 'market-note') {
-                const tab = sp.get('tab') || 'overnight';
+                const tab = sp.get('tab') || 'pulse';
                 setTimeout(() => window.MarketNote.open(tab, false), 60);
             }
         } catch (e) {}
