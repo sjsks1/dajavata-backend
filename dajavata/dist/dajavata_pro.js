@@ -1665,8 +1665,8 @@
             });
         }
 
-        // 기존 5개 컨테이너 안전 숨김
-        ['default-view-container', 'trader-workspace-container', 'chart-scanner-container', 'quant-hub-container', 'community-hub-container'].forEach(id => {
+        // 기존 6개 컨테이너 안전 숨김
+        ['default-view-container', 'trader-workspace-container', 'chart-scanner-container', 'quant-hub-container', 'community-hub-container', 'market-note-container'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';
         });

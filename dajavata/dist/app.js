@@ -871,6 +871,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 setPageSeo("다자바타 알파 라운지", "다자바타 알파 차트·시나리오 볼트 및 투자자 집단지성 커뮤니티");
                 return true;
             }
+            if (view === 'market-note' && window.MarketNote) {
+                if (window.ChartScanner) window.ChartScanner.hide();
+                window.MarketNote.open(tab || 'overnight', false);
+                setPageSeo("전업 트레이더 증시노트", "야간선물·반도체, ADR·공포탐욕, SEIBro 보호예수 해제, 공모주 청약, 시장 밸류에이션, 관세청 수출입");
+                return true;
+            }
             // 6. 테마 목록 (?view=themes&action=all|rising|falling|high-return|neglected)
             if (view === 'themes' || action) {
                 const themeAction = action || 'all';
@@ -2580,6 +2586,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const quantHub = document.getElementById('quant-hub-container');
         const communityHub = document.getElementById('community-hub-container');
         const proBox = document.getElementById('pro-workspace-container');
+        const marketNoteBox = document.getElementById('market-note-container');
         if (defaultView) defaultView.style.display = 'flex';
         if (mainHomeBox) mainHomeBox.style.display = isHome ? 'flex' : 'none';
         if (tableSection) tableSection.style.display = isHome ? 'none' : 'block';
@@ -2588,6 +2595,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (quantHub) quantHub.style.display = 'none';
         if (communityHub) communityHub.style.display = 'none';
         if (proBox) proBox.style.display = 'none';
+        if (marketNoteBox) marketNoteBox.style.display = 'none';
     }
 
     function showMainHomeView(pushHistory = true) {
@@ -2616,11 +2624,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // 메인 홈 메뉴 및 좌측 상단 브랜드 로고 클릭 이벤트
+    // 메인 홈 메뉴 및 전업 트레이더 증시노트 · 좌측 상단 브랜드 로고 클릭 이벤트
     const homeMenus = document.querySelectorAll('#home-menu-list li');
     homeMenus.forEach(menu => {
         menu.addEventListener('click', (e) => {
             e.preventDefault();
+            const act = menu.getAttribute('data-action');
+            if (act === 'market-note') {
+                window._dajavataUserNavigated = true;
+                currentMode = 'market-note';
+                if (window.updateAdminUI) window.updateAdminUI();
+                setPageSeo('전업 트레이더 증시노트', '야간선물·반도체 상관 보드, ADR·공포탐욕, SEIBro 보호예수 해제, 공모주 청약, 시장 밸류에이션, 관세청 수출입');
+                if (window.MarketNote) window.MarketNote.open(undefined, true);
+                const sidebar = document.querySelector('.sidebar');
+                if (sidebar && sidebar.classList.contains('mobile-open')) sidebar.classList.remove('mobile-open');
+                return;
+            }
             showMainHomeView(true);
         });
     });

@@ -1520,6 +1520,13 @@ def main():
 
     print("=== Quant Hub Cache Update Complete! ===")
 
+    # Auto-refresh Trader Market Note cache (overnight semi, ADR/FG, SEIBro lockup, IPO sub, valuation, customs)
+    try:
+        import update_market_note
+        update_market_note.main()
+    except Exception as mn_err:
+        print(f"[MarketNote hook] skipped: {mn_err}")
+
 
 if __name__ == "__main__":
     main()

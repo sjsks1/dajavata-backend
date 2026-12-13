@@ -666,6 +666,7 @@
         showHTSSignals: true,  // 🧪 HTS 4대 급소 신호
         showWilderRSI: true,   // 📊 Wilder RSI(14)
         showSupportLine: true, // 🛡️ AI 자동 지지선
+        invertPriceScale: false, // 🔄 차트 Y축 상하 반전 (거꾸로 보기, 기본 OFF)
 
         // 🏦 외국인·기관 매집 가격대 & 추정 평단가 On/Off 상태
         showInvestorAccum: (() => {
@@ -2650,6 +2651,10 @@
                                     <label class="cs-ind-btn cs-accum-check-btn ${state.showInvestorAccum ? 'active' : ''}" id="cs-accum-master-label" title="KRX 일별 순매수 기반 외국인·기관 매집 가격대 및 추정 평단가 On/Off (미국주식은 대량거래 VPVR 자동 전환)">
                                         <input type="checkbox" id="cs-chk-investor-accum" ${state.showInvestorAccum ? 'checked' : ''}>
                                         <span>🏦 외인·기관 매집대</span>
+                                    </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn ${state.invertPriceScale ? 'active' : ''}" id="cs-invert-master-label" title="차트 Y축을 상하 반전(거꾸로 보기)하여 편향 없이 돌파·눌림목 구조를 검증합니다 (국내·미국 전 종목 지원)">
+                                        <input type="checkbox" id="cs-chk-invert-scale" ${state.invertPriceScale ? 'checked' : ''}>
+                                        <span>🔄 거꾸로 차트</span>
                                     </label>
                                 </div>
 
@@ -5561,6 +5566,22 @@
             });
         });
 
+        // 🔄 차트 Y축 상하 반전 (거꾸로 보기) 토글
+        const chkInvert = container.querySelector('#cs-chk-invert-scale');
+        const invertLabel = container.querySelector('#cs-invert-master-label');
+        if (chkInvert) {
+            chkInvert.addEventListener('change', () => {
+                state.invertPriceScale = chkInvert.checked;
+                if (invertLabel) invertLabel.classList.toggle('active', state.invertPriceScale);
+                if (state.chartInstance) {
+                    try {
+                        state.chartInstance.priceScale('right').applyOptions({ invertScale: state.invertPriceScale });
+                    } catch (e) {}
+                }
+                requestAnimationFrame(() => redrawDrawings());
+            });
+        }
+
         // 🏦 외국인·기관 매집 가격대 마스터 ON/OFF 체크박스
         const chkAccum = container.querySelector('#cs-chk-investor-accum');
         const accumLabel = container.querySelector('#cs-accum-master-label');
@@ -7636,6 +7657,7 @@
                 },
                 rightPriceScale: {
                     borderColor: 'rgba(255, 255, 255, 0.1)',
+                    invertScale: !!state.invertPriceScale,
                     scaleMargins: {
                         top: 0.08,
                         bottom: 0.12
@@ -7880,6 +7902,7 @@
             const quantHubContainer = document.getElementById('quant-hub-container');
             const communityContainer = document.getElementById('community-hub-container');
             const proContainer = document.getElementById('pro-workspace-container');
+            const marketNoteContainer = document.getElementById('market-note-container');
 
             if (!scannerContainer) return;
 
@@ -7888,6 +7911,7 @@
             if (quantHubContainer) quantHubContainer.style.display = 'none';
             if (communityContainer) communityContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
+            if (marketNoteContainer) marketNoteContainer.style.display = 'none';
 
             scannerContainer.style.display = 'flex';
 
@@ -7956,6 +7980,20 @@
                 updateStockList();
             }
             return selectStock(cleanCode, optionalName);
+        },
+
+        setInvertScale(enabled) {
+            state.invertPriceScale = !!enabled;
+            const chk = document.getElementById('cs-chk-invert-scale');
+            const lbl = document.getElementById('cs-invert-master-label');
+            if (chk) chk.checked = state.invertPriceScale;
+            if (lbl) lbl.classList.toggle('active', state.invertPriceScale);
+            if (state.chartInstance) {
+                try {
+                    state.chartInstance.priceScale('right').applyOptions({ invertScale: state.invertPriceScale });
+                } catch (e) {}
+            }
+            requestAnimationFrame(() => redrawDrawings());
         },
 
         setMarketFilter(filter) {

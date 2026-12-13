@@ -41,6 +41,9 @@
 /mobile_ux.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/market_note.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /favicon.svg
   Cache-Control: public, max-age=604800
 

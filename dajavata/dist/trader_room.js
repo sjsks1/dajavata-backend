@@ -3939,6 +3939,7 @@
             const quantHubView = document.getElementById('quant-hub-container');
             const communityView = document.getElementById('community-hub-container');
             const proView = document.getElementById('pro-workspace-container');
+            const marketNoteView = document.getElementById('market-note-container');
 
             if (!workspace || !defaultView) return;
 
@@ -3948,6 +3949,7 @@
             if (quantHubView) quantHubView.style.display = 'none';
             if (communityView) communityView.style.display = 'none';
             if (proView) proView.style.display = 'none';
+            if (marketNoteView) marketNoteView.style.display = 'none';
             workspace.style.display = 'flex';
 
             // 사이드바 활성 상태 동기화

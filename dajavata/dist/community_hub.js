@@ -2327,6 +2327,7 @@
             const quantHubContainer = document.getElementById('quant-hub-container');
             const communityContainer = document.getElementById('community-hub-container');
             const proContainer = document.getElementById('pro-workspace-container');
+            const marketNoteContainer = document.getElementById('market-note-container');
 
             if (!communityContainer) return;
 
@@ -2335,6 +2336,7 @@
             if (scannerContainer) scannerContainer.style.display = 'none';
             if (quantHubContainer) quantHubContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
+            if (marketNoteContainer) marketNoteContainer.style.display = 'none';
             communityContainer.style.display = 'flex';
 
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));

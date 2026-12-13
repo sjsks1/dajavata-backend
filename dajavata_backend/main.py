@@ -3774,3 +3774,185 @@ async def get_admin_analytics_summary(req: Request):
         "recentVisits": (adb.get("recentVisits") or [])[:50],
     }
 
+
+# =============================================================================
+# [전업 트레이더 증시노트 API] 야간선물·ADR·공포탐욕·보호예수·공모주·밸류·관세청 & 익일 롱/숏 투표
+# =============================================================================
+MARKET_NOTE_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "market_note_cache.json"),
+    os.path.join(os.path.dirname(__file__), "..", "data", "market_note_cache.json"),
+    os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "market_note_cache.json"),
+]
+LONG_SHORT_DB_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "long_short_votes_db.json"),
+    os.path.join(os.path.dirname(__file__), "..", "data", "long_short_votes_db.json"),
+    os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "long_short_votes_db.json"),
+]
+_market_note_mem_cache = {"ts": 0.0, "data": None}
+
+
+@app.get("/api/market/note")
+def get_market_note():
+    """증시노트 통합 캐시 (야간선물·반도체, ADR·공포탐욕, SEIBro 보호예수, 공모주 청약, 시장 밸류에이션, 관세청 수출입)"""
+    now_ts = time.time()
+    if _market_note_mem_cache["data"] and (now_ts - _market_note_mem_cache["ts"] < 120):
+        return _market_note_mem_cache["data"]
+
+    payload = _load_json_first(MARKET_NOTE_PATHS, lambda: {})
+    if not payload:
+        return {"error": "market_note_cache.json not found"}
+    _market_note_mem_cache["data"] = payload
+    _market_note_mem_cache["ts"] = now_ts
+    return payload
+
+
+def _get_next_krx_target_date(kst_now: datetime.datetime) -> tuple[str, bool]:
+    """Return (target_trading_date_YYYY_MM_DD, is_open_for_voting). Voting closes 23:30 KST before trading day."""
+    d = kst_now.date()
+    hm = kst_now.hour * 60 + kst_now.minute
+    # Before 23:30 KST on Sun..Thu -> target is next weekday; after 23:30 -> voting rolls to following weekday
+    cand = d + datetime.timedelta(days=1)
+    if hm >= 23 * 60 + 30:
+        cand = cand + datetime.timedelta(days=1)
+    while cand.weekday() >= 5:  # skip Sat(5)/Sun(6)
+        cand = cand + datetime.timedelta(days=1)
+    return cand.strftime("%Y-%m-%d"), True
+
+
+def _settle_past_long_short_sessions(db: dict) -> bool:
+    """Auto-settle past sessions against real Naver KOSPI daily close ratio (zero fabricated outcomes)."""
+    sessions = db.get("sessions") or {}
+    kst_today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d")
+    unsettled_dates = [dt for dt, s in sessions.items() if dt <= kst_today and not s.get("settled") and (s.get("longCount", 0) + s.get("shortCount", 0)) > 0]
+    if not unsettled_dates:
+        return False
+    try:
+        r = requests.get("https://m.stock.naver.com/api/index/KOSPI/price?pageSize=30&page=1", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        if r.status_code != 200:
+            return False
+        price_map = {}
+        for row in r.json() or []:
+            dt = str(row.get("localTradedAt") or "").strip()
+            ratio = str(row.get("fluctuationsRatio") or "0").replace(",", "")
+            try:
+                price_map[dt] = float(ratio)
+            except Exception:
+                pass
+        changed = False
+        for dt in unsettled_dates:
+            if dt in price_map:
+                chg = price_map[dt]
+                sess = sessions[dt]
+                actual = "long" if chg > 0 else ("short" if chg < 0 else "flat")
+                lc = int(sess.get("longCount", 0))
+                sc = int(sess.get("shortCount", 0))
+                majority = "long" if lc > sc else ("short" if sc > lc else "tie")
+                sess["actual"] = actual
+                sess["kospiChangePct"] = round(chg, 2)
+                sess["majority"] = majority
+                sess["hit"] = (majority == actual) if (majority in ("long", "short") and actual in ("long", "short")) else None
+                sess["settled"] = True
+                changed = True
+        return changed
+    except Exception:
+        return False
+
+
+def _format_long_short_response(db: dict, target_date: str, owner_hash: str) -> dict:
+    sessions = db.get("sessions") or {}
+    cur = sessions.get(target_date) or {"longCount": 0, "shortCount": 0, "voters": {}}
+    lc = int(cur.get("longCount", 0))
+    sc = int(cur.get("shortCount", 0))
+    tot = lc + sc
+    my_vote = (cur.get("voters") or {}).get(owner_hash) if owner_hash else None
+
+    history = []
+    hits = 0
+    decided = 0
+    for dt in sorted(sessions.keys(), reverse=True):
+        s = sessions[dt]
+        if not s.get("settled"):
+            continue
+        if s.get("hit") is True:
+            hits += 1
+            decided += 1
+        elif s.get("hit") is False:
+            decided += 1
+        history.append({
+            "date": dt,
+            "longCount": int(s.get("longCount", 0)),
+            "shortCount": int(s.get("shortCount", 0)),
+            "majority": s.get("majority"),
+            "actual": s.get("actual"),
+            "kospiChangePct": s.get("kospiChangePct"),
+            "hit": s.get("hit"),
+        })
+
+    return {
+        "ok": True,
+        "targetDate": target_date,
+        "cutoffNote": "매일 23:30 KST 마감 (익일 KOSPI 종가 기준 자동 정산)",
+        "longCount": lc,
+        "shortCount": sc,
+        "totalVotes": tot,
+        "longPct": round(lc / tot * 100.0, 1) if tot > 0 else 50.0,
+        "shortPct": round(sc / tot * 100.0, 1) if tot > 0 else 50.0,
+        "myVote": my_vote,
+        "accuracyPct": round(hits / decided * 100.0, 1) if decided > 0 else None,
+        "settledCount": decided,
+        "history": history[:20],
+    }
+
+
+@app.get("/api/market/long-short")
+def get_long_short_status(req: Request):
+    """익일 국내 증시(KOSPI) 롱/숏 심리 투표 현황 및 다수의견 누적 적중률 조회 (Zero-PII)"""
+    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+    target_date, _ = _get_next_krx_target_date(kst_now)
+    db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+    if _settle_past_long_short_sessions(db):
+        _save_json_all(LONG_SHORT_DB_PATHS, db)
+    secret = (req.headers.get("X-Owner-Secret") or "").strip()
+    owner_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24] if secret else ""
+    return _format_long_short_response(db, target_date, owner_hash)
+
+
+@app.post("/api/market/long-short/vote")
+async def cast_long_short_vote(req: Request):
+    """익일 국내 증시(KOSPI) 롱/숏 1일 1표 익명 투표 (Zero-PII 기기 해시 중복 방지)"""
+    body = await req.json()
+    side = str(body.get("side") or "").strip().lower()
+    if side not in ("long", "short"):
+        raise HTTPException(status_code=400, detail="side는 'long' 또는 'short'여야 합니다.")
+
+    secret = (req.headers.get("X-Owner-Secret") or body.get("ownerSecret") or "").strip()
+    if len(secret) < 8:
+        client_ip = req.client.host if req.client else "anon"
+        secret = f"ip-fallback-{client_ip}"
+    owner_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24]
+
+    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+    target_date, _ = _get_next_krx_target_date(kst_now)
+    db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+    _settle_past_long_short_sessions(db)
+
+    sessions = db.setdefault("sessions", {})
+    sess = sessions.setdefault(target_date, {"longCount": 0, "shortCount": 0, "voters": {}, "settled": False})
+    voters = sess.setdefault("voters", {})
+    prev_vote = voters.get(owner_hash)
+    if prev_vote != side:
+        if prev_vote == "long":
+            sess["longCount"] = max(0, int(sess.get("longCount", 0)) - 1)
+        elif prev_vote == "short":
+            sess["shortCount"] = max(0, int(sess.get("shortCount", 0)) - 1)
+        voters[owner_hash] = side
+        if side == "long":
+            sess["longCount"] = int(sess.get("longCount", 0)) + 1
+        else:
+            sess["shortCount"] = int(sess.get("shortCount", 0)) + 1
+        if not _save_json_all(LONG_SHORT_DB_PATHS, db):
+            raise HTTPException(status_code=500, detail="투표 저장에 실패했습니다.")
+
+    return _format_long_short_response(db, target_date, owner_hash)
+
+

@@ -1814,7 +1814,10 @@
                     `).join('')}
                 </div>
                 <div class="qh-filter-group">
-                    <input type="text" class="qh-search-input" id="qh-cal-search" placeholder="티커 또는 기업명 검색 (예: AAPL, LLY, 삼성전자)..." value="${esc(state.calSearch)}" style="min-width:250px;">
+                    <input type="text" class="qh-search-input" id="qh-cal-search" placeholder="티커·기업명·키워드 검색 (예: CPI, AAPL, 삼성전자)..." value="${esc(state.calSearch)}" style="min-width:240px;">
+                    <button type="button" class="qh-pill ${state.calListMode ? 'active' : ''}" id="qh-cal-list-toggle" title="월간 달력 대신 스크롤 리스트로 한눈에 보기">${state.calListMode ? '📅 달력 보기' : '📋 리스트 보기'}</button>
+                    <button type="button" class="qh-pill" data-mn-jump="lockup" style="border-color:rgba(245,158,11,0.45); color:#fbbf24;">🔒 보호예수 해제</button>
+                    <button type="button" class="qh-pill" data-mn-jump="ipo" style="border-color:rgba(59,130,246,0.45); color:#93c5fd;">🎟️ 공모주 청약</button>
                 </div>
             </div>
 
@@ -1837,7 +1840,8 @@
                 </div>
             </div>
 
-            <!-- 3. 월간 달력 그리드 -->
+            <!-- 3. 월간 달력 그리드 (리스트 보기 모드에서는 숨김) -->
+            ${state.calListMode ? '' : `
             <div class="qh-cal-grid">
                 <div class="qh-cal-day-header" style="color:#ef4444;">Sun (일)</div>
                 <div class="qh-cal-day-header">Mon (월)</div>
@@ -1848,6 +1852,7 @@
                 <div class="qh-cal-day-header" style="color:#3b82f6;">Sat (토)</div>
                 ${cellsHtml.join('')}
             </div>
+            `}
 
             <!-- 4. 선택 일자 타이틀 & Key / All 전환 바 -->
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; background:var(--bg-card); border:1px solid var(--border); border-radius:10px;">
@@ -3005,6 +3010,20 @@
                 render();
             });
         }
+        const calListToggle = container.querySelector('#qh-cal-list-toggle');
+        if (calListToggle) {
+            calListToggle.addEventListener('click', () => {
+                state.calListMode = !state.calListMode;
+                if (state.calListMode) state.calSelectedDate = 'ALL';
+                render();
+            });
+        }
+        container.querySelectorAll('[data-mn-jump]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const targetTab = btn.getAttribute('data-mn-jump');
+                if (window.MarketNote && targetTab) window.MarketNote.open(targetTab, true);
+            });
+        });
         container.querySelectorAll('.qh-cal-mode-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 state.calFilterMode = btn.getAttribute('data-cal-mode');
@@ -3154,6 +3173,7 @@
             const quantHubContainer = document.getElementById('quant-hub-container');
             const communityContainer = document.getElementById('community-hub-container');
             const proContainer = document.getElementById('pro-workspace-container');
+            const marketNoteContainer = document.getElementById('market-note-container');
 
             if (!quantHubContainer) return;
 
@@ -3162,6 +3182,7 @@
             if (scannerContainer) scannerContainer.style.display = 'none';
             if (communityContainer) communityContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
+            if (marketNoteContainer) marketNoteContainer.style.display = 'none';
             quantHubContainer.style.display = 'flex';
 
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
