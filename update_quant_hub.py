@@ -1447,7 +1447,7 @@ def main():
     }
 
     payload = {
-        "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "updated_at": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S"),
         "rising": {
             "kr": kr_rising,
             "us": us_rising_compact

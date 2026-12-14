@@ -2810,8 +2810,21 @@
         }
 
         if ((homeState.liveSyncStarted || homeState.liveSyncInFlight) && !forceFetch) {
-            if (homeState.heatmapTab === 'US' && !homeState.usLiveSyncStarted) {
-                syncUsHeatmapLivePrices(false);
+            if (homeState.heatmapTab === 'US') {
+                if (!homeState.quantCache && typeof window.dajavataLoadQuantHubCache === 'function') {
+                    window.dajavataLoadQuantHubCache().then(d => {
+                        if (!d) return;
+                        homeState.quantCache = d;
+                        syncMainHomeLivePrices(false);
+                        const bUs = document.getElementById('main-home-dashboard');
+                        if (bUs && bUs.style.display !== 'none' && homeState.heatmapTab === 'US') {
+                            renderMainHomeDashboard();
+                        }
+                    }).catch(() => {});
+                }
+                if (!homeState.usLiveSyncStarted) {
+                    syncUsHeatmapLivePrices(false);
+                }
             }
             return;
         }
@@ -2884,7 +2897,52 @@
                 }
             });
 
-        // 5. quant_hub_cache.json 비동기 로드 (GitHub Raw 최신본 vs 로컬 정적 파일 병렬 비교 + 전역 캐시 공유)
+        // 5. quant_hub_cache.json 통합 싱글톤 로더 (동일 출처 Fresh-First + 구버전/장애 시에만 GitHub Raw 폴백)
+        if (!window.dajavataLoadQuantHubCache) {
+            window.dajavataLoadQuantHubCache = function () {
+                if (window._dajavataQuantHubCache) return Promise.resolve(window._dajavataQuantHubCache);
+                if (window._dajavataQuantHubPromise) return window._dajavataQuantHubPromise;
+                const cb = Math.floor(Date.now() / 180000);
+                const isFreshKst = (ts) => {
+                    if (!ts) return false;
+                    const m = String(ts).match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+                    if (!m) return false;
+                    const dtMs = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`);
+                    if (isNaN(dtMs)) return false;
+                    const ageMin = (Date.now() - dtMs) / 60000;
+                    const kstNow = new Date(Date.now() + 9 * 3600000);
+                    const day = kstNow.getUTCDay();
+                    const mins = kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes();
+                    const isMarketWindow = (day >= 1 && day <= 5 && mins >= 480 && mins <= 1290);
+                    return ageMin <= (isMarketWindow ? 75 : 840);
+                };
+                const fetchQ = (u, ms = 4000) => {
+                    const ctrl = new AbortController();
+                    const tid = setTimeout(() => ctrl.abort(), ms);
+                    return fetch(u, { cache: 'no-cache', signal: ctrl.signal })
+                        .then(r => r.ok ? r.json() : null)
+                        .then(p => (p && (p.market_view || p.rising)) ? p : null)
+                        .catch(() => null)
+                        .finally(() => clearTimeout(tid));
+                };
+                window._dajavataQuantHubPromise = (async () => {
+                    const localD = await fetchQ(`data/quant_hub_cache.json?t=${cb}`, 3500);
+                    const localHasMf = !!(localD && localD.money_flow && ((localD.money_flow.mmf && localD.money_flow.mmf.length) || (localD.money_flow.krDepositSeries && localD.money_flow.krDepositSeries.length)));
+                    if (localD && isFreshKst(localD.updated_at) && localHasMf) {
+                        window._dajavataQuantHubCache = localD;
+                        return localD;
+                    }
+                    const rawD = await fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`, 4500);
+                    const valid = [rawD, localD].filter(Boolean);
+                    if (!valid.length) return null;
+                    valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+                    window._dajavataQuantHubCache = valid[0];
+                    return valid[0];
+                })().catch(() => null);
+                return window._dajavataQuantHubPromise;
+            };
+        }
+
         if (!homeState.quantCache) {
             const applyQuantCache = (d) => {
                 if (!d) return;
@@ -2895,32 +2953,22 @@
                     renderMainHomeDashboard();
                 }
             };
-            if (window._dajavataQuantHubCache) {
-                applyQuantCache(window._dajavataQuantHubCache);
-            } else {
-                if (!window._dajavataQuantHubPromise) {
-                    const cb = Math.floor(Date.now() / 180000);
-                    const fetchQ = (u) => {
-                        const ctrl = new AbortController();
-                        const tid = setTimeout(() => ctrl.abort(), 4000);
-                        return fetch(u, { cache: 'no-cache', signal: ctrl.signal })
-                            .then(r => r.ok ? r.json() : null)
-                            .then(p => (p && (p.market_view || p.rising)) ? p : null)
-                            .catch(() => null)
-                            .finally(() => clearTimeout(tid));
-                    };
-                    window._dajavataQuantHubPromise = Promise.all([
-                        fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`),
-                        fetchQ(`data/quant_hub_cache.json?t=${cb}`)
-                    ]).then(([rawD, localD]) => {
-                        const valid = [rawD, localD].filter(Boolean);
-                        if (!valid.length) return null;
-                        valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-                        window._dajavataQuantHubCache = valid[0];
-                        return valid[0];
-                    }).catch(() => null);
-                }
-                window._dajavataQuantHubPromise.then(applyQuantCache).catch(() => {});
+            const triggerQuantLoad = () => {
+                window.dajavataLoadQuantHubCache().then(applyQuantCache).catch(() => {});
+            };
+            if (window._dajavataQuantHubCache || homeState.heatmapTab === 'US') {
+                triggerQuantLoad();
+            } else if (!homeState.quantIdleScheduled) {
+                homeState.quantIdleScheduled = true;
+                setTimeout(() => {
+                    if (!homeState.quantCache) {
+                        if (typeof window.requestIdleCallback === 'function') {
+                            window.requestIdleCallback(triggerQuantLoad, { timeout: 3000 });
+                        } else {
+                            triggerQuantLoad();
+                        }
+                    }
+                }, 4800);
             }
         }
 

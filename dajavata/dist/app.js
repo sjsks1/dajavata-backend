@@ -290,8 +290,13 @@ document.addEventListener('DOMContentLoaded', () => {
         badgeText.textContent = formatFullKstHeader(targetDate);
     }
 
-    // 전체 종목 데이터를 로드하는 Promise (백엔드 API + 로컬/GitHub Raw 병렬 초고속 폴백)
+    // 전체 종목 데이터를 로드하는 Promise (동일 출처 Fresh-First + 싱글톤 중복 방지 + 폴백)
+    let _allStocksInFlight = null;
     async function loadAllStocks() {
+        if (window.allStocks && window.allStocks.length > 50) return window.allStocks;
+        if (_allStocksInFlight) return _allStocksInFlight;
+
+        _allStocksInFlight = (async () => {
         const cacheBuster = Math.floor(Date.now() / 180000);
         const isLocalHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
@@ -312,25 +317,30 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         };
 
-        // 1. 로컬 정적 JSON(50ms) + (운영환경) GitHub Raw 동시 병렬 조회 (매시 15분 자동 갱신본 최속 확보, Render 슬립 ERR_ABORTED 방지)
-        const reqs = [
-            tryFetchJson(`data/all_stocks.json?t=${cacheBuster}`, 2500)
-        ];
-        if (!isLocalHost) {
-            reqs.push(tryFetchJson(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/all_stocks.json?t=${cacheBuster}`, 3000));
-        }
+        const isFreshStockSnapshot = (upd) => {
+            const dt = upd ? getRawKstDate(upd) : null;
+            if (!dt || isNaN(dt.getTime())) return false;
+            const ageMin = (Date.now() - dt.getTime()) / 60000;
+            const kstNow = new Date(Date.now() + 9 * 3600000);
+            const day = kstNow.getUTCDay();
+            const mins = kstNow.getUTCHours() * 60 + kstNow.getUTCMinutes();
+            const isMarketWindow = (day >= 1 && day <= 5 && mins >= 480 && mins <= 1290);
+            return ageMin <= (isMarketWindow ? 75 : 840);
+        };
 
-        const results = await Promise.all(reqs);
-        let best = null;
-        for (const r of results) {
-            if (!r) continue;
-            if (!best) {
-                best = r;
-            } else {
-                const rDt = r.updated ? getRawKstDate(r.updated) : null;
-                const bDt = best.updated ? getRawKstDate(best.updated) : null;
-                if (rDt && bDt && rDt.getTime() > bDt.getTime()) {
-                    best = r;
+        // 1. Cloudflare 동일 출처 정적 JSON(50ms) 우선 조회 → 최신이면 GitHub Raw 중복 다운로드 생략
+        let best = await tryFetchJson(`data/all_stocks.json?t=${cacheBuster}`, 2500);
+        if (!isLocalHost && (!best || !isFreshStockSnapshot(best.updated))) {
+            const rawRes = await tryFetchJson(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/all_stocks.json?t=${cacheBuster}`, 3000);
+            if (rawRes) {
+                if (!best) {
+                    best = rawRes;
+                } else {
+                    const rDt = rawRes.updated ? getRawKstDate(rawRes.updated) : null;
+                    const bDt = best.updated ? getRawKstDate(best.updated) : null;
+                    if (rDt && bDt && rDt.getTime() > bDt.getTime()) {
+                        best = rawRes;
+                    }
                 }
             }
         }
@@ -354,6 +364,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         return window.allStocks || [];
+        })();
+        try {
+            return await _allStocksInFlight;
+        } finally {
+            _allStocksInFlight = null;
+        }
     }
 
     async function loadInsights() {
@@ -579,9 +595,9 @@ document.addEventListener('DOMContentLoaded', () => {
         themeDetailsStorePromise = (async () => {
             const cb = Math.floor(Date.now() / 180000);
             const cdnUrls = [
+                `data/theme_details.json?t=${cb}`,
+                `/data/theme_details.json?t=${cb}`,
                 `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/theme_details.json?t=${cb}`,
-                'data/theme_details.json',
-                '/data/theme_details.json',
                 'https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/theme_details.json',
                 'https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/dajavata_backend/data/theme_details.json',
                 'https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/dajavata_backend/data/theme_details.json'
@@ -605,8 +621,16 @@ document.addEventListener('DOMContentLoaded', () => {
         })();
         return themeDetailsStorePromise;
     }
-    // 즉시 백그라운드 프리페치 시작
-    getThemeDetailsStore();
+    // 초기 메인 홈 대역폭 보호: 4.5초 유휴 시 백그라운드 프리페치 (테마/브리핑 클릭 시에는 즉시 로드)
+    setTimeout(() => {
+        if (!window.globalThemeDetailsStore) {
+            if (typeof window.requestIdleCallback === 'function') {
+                window.requestIdleCallback(() => getThemeDetailsStore(), { timeout: 3000 });
+            } else {
+                getThemeDetailsStore();
+            }
+        }
+    }, 4500);
 
     // Pagination State
     let currentDataList = [];
@@ -2970,10 +2994,21 @@ document.addEventListener('DOMContentLoaded', () => {
             const insights = await loadInsights();
 
             if (!insights || insights.length === 0) {
-                const msg = window.isDajavataAdmin
-                    ? '등록된 이것저것 칼럼 글이 없습니다. 상단 [새 칼럼 작성]을 눌러 글을 등록해보세요!'
-                    : '시장 인사이트 칼럼을 순차적으로 준비하고 있습니다. <a href="/company/" style="color:#60a5fa; text-decoration:underline; margin-left:6px;">기업개요 및 차트분석 리포트 보기 →</a>';
-                tbody.innerHTML = `<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">${msg}</td></tr>`;
+                const adminNote = window.isDajavataAdmin
+                    ? '<div style="margin-bottom:16px; color:#60a5fa; font-weight:700;">관리자 안내: 상단 [새 칼럼 작성] 또는 로컬 글 발행 스튜디오에서 새 글을 등록할 수 있습니다.</div>'
+                    : '';
+                tbody.innerHTML = `<tr><td colspan="10" style="padding: 36px 20px;">
+                    <div style="max-width:680px; margin:0 auto; text-align:center; background:rgba(148,163,184,0.06); border:1px solid var(--border); border-radius:14px; padding:28px 22px;">
+                        ${adminNote}
+                        <div style="font-size:16px; font-weight:800; color:var(--text-main); margin-bottom:8px;">시장 인사이트 칼럼을 순차적으로 준비하고 있습니다</div>
+                        <p style="font-size:13.5px; color:var(--text-muted); margin:0 0 20px; line-height:1.65;">새 인사이트 글이 게시되기 전, 다자바타의 최신 기업분석 리포트와 인터랙티브 차트 학습 가이드를 먼저 살펴보세요.</p>
+                        <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center;">
+                            <a href="/company/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:linear-gradient(135deg,#2563eb,#1d4ed8); color:#fff; font-weight:700; font-size:13px; text-decoration:none;">📊 기업개요 및 차트분석 보기 →</a>
+                            <a href="/learning/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.35); color:#10b981; font-weight:700; font-size:13px; text-decoration:none;">📘 3D 도해 학습 자료 보기 →</a>
+                            <a href="/?view=market-note" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(56,189,248,0.12); border:1px solid rgba(56,189,248,0.35); color:#38bdf8; font-weight:700; font-size:13px; text-decoration:none;">⚡ 마켓 인텔리전스 (PULSE) →</a>
+                        </div>
+                    </div>
+                </td></tr>`;
                 return;
             }
             renderTable(insights, 'insights');
@@ -5485,8 +5520,12 @@ document.addEventListener('DOMContentLoaded', () => {
             if (footerBtn) footerBtn.title = titleText;
         }
 
-        // 초기 UI 상태 반영
-        updateUI(isEnglishActive());
+        // 초기 UI 상태 반영 (영어 모드일 때만 Google Translate 지연 로드)
+        const initialEn = isEnglishActive();
+        updateUI(initialEn);
+        if (initialEn && typeof window.loadGoogleTranslateWidget === 'function') {
+            window.loadGoogleTranslateWidget();
+        }
 
         function switchLanguage(targetLang) {
             const host = window.location.hostname;
@@ -5515,7 +5554,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     window.location.reload();
                 }, 200);
             } else {
-                // 영어 전환
+                // 영어 전환 (On-Demand Google Translate 지연 로드)
                 document.cookie = `googtrans=/ko/en; path=/;`;
                 document.cookie = `googtrans=/ko/en; domain=${host}; path=/;`;
                 if (rootDomain !== host) {
@@ -5524,16 +5563,27 @@ document.addEventListener('DOMContentLoaded', () => {
                 localStorage.setItem('dajavata_user_lang', 'en');
                 showToast('영어로 전환 중입니다. (English Mode Activated)');
 
-                const combo = document.querySelector('.goog-te-combo');
-                if (combo) {
-                    combo.value = 'en';
-                    combo.dispatchEvent(new Event('change'));
-                    updateUI(true);
-                } else {
-                    // 구글 위젯이 아직 로딩 중이면 250ms 후 새로고침하여 적용
-                    setTimeout(() => {
-                        window.location.reload();
-                    }, 250);
+                const applyEn = () => {
+                    const combo = document.querySelector('.goog-te-combo');
+                    if (combo) {
+                        combo.value = 'en';
+                        combo.dispatchEvent(new Event('change'));
+                        updateUI(true);
+                        return true;
+                    }
+                    return false;
+                };
+
+                if (!applyEn()) {
+                    if (typeof window.loadGoogleTranslateWidget === 'function') {
+                        window.loadGoogleTranslateWidget(() => {
+                            setTimeout(() => {
+                                if (!applyEn()) window.location.reload();
+                            }, 350);
+                        });
+                    } else {
+                        setTimeout(() => window.location.reload(), 250);
+                    }
                 }
             }
         }

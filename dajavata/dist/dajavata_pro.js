@@ -152,6 +152,9 @@
                 if (!qh && window._dajavataQuantHubPromise) {
                     qh = await window._dajavataQuantHubPromise;
                 }
+                if (!qh && typeof window.dajavataLoadQuantHubCache === 'function') {
+                    qh = await window.dajavataLoadQuantHubCache();
+                }
                 if (!qh) {
                     const cb = Math.floor(Date.now() / 180000);
                     const fetchQ = async (u) => {
@@ -168,16 +171,9 @@
                             clearTimeout(tid);
                         }
                     };
-                    const [rawQh, localQh] = await Promise.all([
-                        fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`),
-                        fetchQ(`data/quant_hub_cache.json?t=${cb}`)
-                    ]);
-                    const valid = [rawQh, localQh].filter(Boolean);
-                    if (valid.length > 0) {
-                        valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-                        qh = valid[0];
-                        window._dajavataQuantHubCache = qh;
-                    }
+                    qh = await fetchQ(`data/quant_hub_cache.json?t=${cb}`)
+                        || await fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`);
+                    if (qh) window._dajavataQuantHubCache = qh;
                 }
                 if (qh) {
                     proState.quantCache = qh;

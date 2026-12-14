@@ -42,15 +42,11 @@
                     canon = 'https://dajavata.com/learning/';
                 } else if (viewParam === 'learning-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
                     canon = 'https://dajavata.com/learning/' + encodeURIComponent(idParam);
+                } else if (viewParam === 'insights-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+                    canon = 'https://dajavata.com/insights/' + encodeURIComponent(idParam);
                 } else {
-                    var keep = ['view', 'id', 'tab', 'action', 'name', 'code', 'market'];
-                    var clean = new URLSearchParams();
-                    for (var i = 0; i < keep.length; i++) {
-                        var v = sp.get(keep[i]);
-                        if (v) clean.set(keep[i], v);
-                    }
-                    var q = clean.toString();
-                    canon = 'https://dajavata.com/' + (q ? ('?' + q) : '');
+                    // SPA 기능 뷰(?view=scanner, market-note, quant, themes 등)는 루트 표준 URL로 통합하여 GSC 중복/대체 페이지 방지
+                    canon = 'https://dajavata.com/';
                 }
                 var el = document.getElementById('dajavata-canonical');
                 if (el) el.href = canon;
@@ -226,7 +222,7 @@
 
             <div class="search-box">
                 <i class="ph ph-magnifying-glass"></i>
-                <input type="text" placeholder="검색어를 입력하세요">
+                <input type="text" placeholder="검색어를 입력하세요" aria-label="종목명, 티커 또는 테마 검색">
             </div>
 
             <nav class="menu-group">
@@ -891,12 +887,12 @@
 
     <!-- TradingView Lightweight Charts (preloaded in <head>, executed strictly before chart_scanner.js) -->
     <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
-    <script src="chart_scanner.js?v=41"></script>
+    <script src="chart_scanner.js?v=42"></script>
     <script src="trader_room.js?v=12"></script>
-    <script src="quant_hub.js?v=19"></script>
-    <script src="community_hub.js?v=28"></script>
-    <script src="app.js?v=57"></script>
-    <script src="dajavata_pro.js?v=10"></script>
+    <script src="quant_hub.js?v=20"></script>
+    <script src="community_hub.js?v=29"></script>
+    <script src="app.js?v=58"></script>
+    <script src="dajavata_pro.js?v=11"></script>
     <script src="mobile_ux.js?v=1"></script>
     <script src="market_note.js?v=4"></script>
 
@@ -909,9 +905,10 @@
         }
     </script>
 
-    <!-- Hidden Google Translate Element -->
+    <!-- Hidden Google Translate Element (On-Demand Lazy Load: 영어 모드 활성 또는 [EN] 버튼 클릭 시에만 로드) -->
     <div id="google_translate_element" style="display:none;" class="notranslate"></div>
     <script type="text/javascript">
+        window._dajavataTranslateReadyCallbacks = [];
         function googleTranslateElementInit() {
             if (window.google && window.google.translate) {
                 new window.google.translate.TranslateElement({
@@ -919,11 +916,26 @@
                     includedLanguages: 'ko,en',
                     autoDisplay: false
                 }, 'google_translate_element');
+                window._dajavataTranslateReady = true;
+                var cbs = window._dajavataTranslateReadyCallbacks.splice(0);
+                cbs.forEach(function (fn) { try { fn(); } catch (e) { } });
             }
         }
+        window.loadGoogleTranslateWidget = function (onReady) {
+            if (window._dajavataTranslateReady) {
+                if (typeof onReady === 'function') onReady();
+                return;
+            }
+            if (typeof onReady === 'function') window._dajavataTranslateReadyCallbacks.push(onReady);
+            if (window._dajavataTranslateLoading) return;
+            window._dajavataTranslateLoading = true;
+            var s = document.createElement('script');
+            s.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+            s.async = true;
+            s.defer = true;
+            document.body.appendChild(s);
+        };
     </script>
-    <script type="text/javascript"
-        src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit" async defer></script>
 </body>
 
 </html>

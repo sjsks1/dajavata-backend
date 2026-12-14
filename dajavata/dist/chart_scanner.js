@@ -1302,31 +1302,27 @@
             }
             if (!qHub) {
                 const cb = Math.floor(Date.now() / 180000);
-                const fetchQ = async (u) => {
-                    const ctrl = new AbortController();
-                    const tid = setTimeout(() => ctrl.abort(), 4000);
-                    try {
-                        const r = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
-                        if (!r.ok) return null;
-                        const parsed = await r.json();
-                        return (parsed && (parsed.market_view || parsed.rising)) ? parsed : null;
-                    } catch (e) {
-                        return null;
-                    } finally {
-                        clearTimeout(tid);
-                    }
-                };
-                const [rawQ, localQ] = await Promise.all([
-                    fetchQ(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`),
-                    fetchQ(`data/quant_hub_cache.json?t=${cb}`)
-                ]);
-                const valid = [rawQ, localQ].filter(Boolean);
-                if (valid.length > 0) {
-                    valid.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-                    qHub = valid[0];
-                    window._dajavataQuantHubCache = qHub;
-                } else {
+                if (typeof window.dajavataLoadQuantHubCache === 'function') {
+                    qHub = await window.dajavataLoadQuantHubCache();
+                }
+                if (!qHub) {
+                    const fetchQ = async (u) => {
+                        const ctrl = new AbortController();
+                        const tid = setTimeout(() => ctrl.abort(), 4000);
+                        try {
+                            const r = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
+                            if (!r.ok) return null;
+                            const parsed = await r.json();
+                            return (parsed && (parsed.market_view || parsed.rising)) ? parsed : null;
+                        } catch (e) {
+                            return null;
+                        } finally {
+                            clearTimeout(tid);
+                        }
+                    };
                     const fallbackUrls = [
+                        `data/quant_hub_cache.json?t=${cb}`,
+                        `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`,
                         `/data/quant_hub_cache.json?t=${cb}`,
                         'https://dajavata-backend.onrender.com/api/quant/hub',
                         `https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/quant_hub_cache.json?t=${cb}`

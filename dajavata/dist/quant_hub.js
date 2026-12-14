@@ -551,7 +551,28 @@
             return null;
         };
 
-        // 상위 2개 소스(GitHub Raw 최신본 vs 로컬 정적 파일)를 병렬 조회하여 updated_at이 더 최신인 데이터를 채택
+        // 통합 싱글톤 캐시가 이미 준비/진행 중이면 재사용 (중복 3MB 다운로드 방지)
+        if (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising) {
+            state.cache = window._dajavataQuantHubCache;
+            syncKrQuantWithLatestStocks(state.cache);
+            state.loading = false;
+            syncQuantHubLiveKrQuotes(false);
+            return state.cache;
+        }
+        if (typeof window.dajavataLoadQuantHubCache === 'function') {
+            try {
+                const shared = await window.dajavataLoadQuantHubCache();
+                if (shared && shared.rising) {
+                    state.cache = shared;
+                    syncKrQuantWithLatestStocks(state.cache);
+                    state.loading = false;
+                    syncQuantHubLiveKrQuotes(false);
+                    return state.cache;
+                }
+            } catch (e) {}
+        }
+
+        // 상위 2개 소스(로컬 정적 파일 / GitHub Raw) 폴백 조회
         try {
             const fastResults = await Promise.all([fetchCandidate(urls[0]), fetchCandidate(urls[1])]);
             const validFast = fastResults.filter(Boolean);
