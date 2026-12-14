@@ -60,14 +60,20 @@ document.addEventListener('DOMContentLoaded', () => {
         if (explicitUrl) return String(explicitUrl).replace(/^https?:\/\/www\.dajavata\.com/i, 'https://dajavata.com');
         try {
             const cur = new URL(window.location.href);
-            const keep = ['view', 'id', 'tab', 'action', 'name', 'code', 'market'];
-            const clean = new URLSearchParams();
-            keep.forEach(k => {
-                const v = cur.searchParams.get(k);
-                if (v) clean.set(k, v);
-            });
-            const q = clean.toString();
-            return `https://dajavata.com/${q ? ('?' + q) : ''}`;
+            const viewParam = cur.searchParams.get('view');
+            const idParam = cur.searchParams.get('id');
+            if (viewParam === 'company') return 'https://dajavata.com/company/';
+            if (viewParam === 'company-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+                return `https://dajavata.com/company/${encodeURIComponent(idParam)}`;
+            }
+            if (viewParam === 'learning') return 'https://dajavata.com/learning/';
+            if (viewParam === 'learning-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+                return `https://dajavata.com/learning/${encodeURIComponent(idParam)}`;
+            }
+            if (viewParam === 'insights-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+                return `https://dajavata.com/insights/${encodeURIComponent(idParam)}`;
+            }
+            return 'https://dajavata.com/';
         } catch (e) {
             return 'https://dajavata.com/';
         }
@@ -83,7 +89,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const firstImg = (post.blocks || []).find(b => b && b.type === 'image' && b.url);
             const imgUrl = firstImg
                 ? (String(firstImg.url).startsWith('http') ? firstImg.url : `https://dajavata.com/${String(firstImg.url).replace(/^\/+/, '')}`)
-                : 'https://dajavata.com/og-image.svg';
+                : 'https://dajavata.com/og-image.png';
             const schema = {
                 '@context': 'https://schema.org',
                 '@type': 'Article',
