@@ -733,6 +733,86 @@ def delete_learning_post(req: AdminDeletePostRequest):
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
 
+# ==============================================================================
+# 수학 아카이브 (수학 자료실) 전용 독립 DB & API
+# ==============================================================================
+MATH_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "math_db.json")
+
+def load_local_math_db():
+    """로컬 math_db.json에서 수학 자료 목록을 즉각 로드"""
+    if os.path.exists(MATH_DB_PATH):
+        try:
+            with open(MATH_DB_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if data and isinstance(data.get("posts"), list):
+                    return data
+        except Exception as e:
+            print(f"Error loading math_db.json: {e}")
+    return {"posts": []}
+
+def save_local_math_db(data):
+    """math_db.json에 수학 자료 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
+    with _JSON_IO_LOCK:
+        _write_json_atomic(MATH_DB_PATH, data, indent=2)
+        try:
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "math_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "math_db.json"))
+            for target_p in [root_data_path, dist_data_path]:
+                if os.path.exists(os.path.dirname(target_p)):
+                    _write_json_atomic(target_p, data, indent=2)
+        except Exception as sync_e:
+            print(f"Error syncing math_db: {sync_e}")
+
+@app.get("/api/math")
+def get_math_posts():
+    return load_local_math_db()
+
+@app.post("/api/math/save")
+def save_math_post(req: AdminSavePostRequest):
+    if not is_authorized_admin(token=req.token, pin=req.pin):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
+    post = req.post
+    if not post or not post.get("title"):
+        raise HTTPException(status_code=400, detail="Title is required")
+
+    post = sanitize_insight_post(post)
+
+    db = load_local_math_db()
+    posts = db.get("posts", [])
+
+    post_id = post.get("id")
+    if not post_id:
+        post_id = f"math_{int(time.time())}"
+        post["id"] = post_id
+
+    existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+    if existing_idx >= 0:
+        posts[existing_idx] = post
+    else:
+        posts.insert(0, post)
+
+    db["posts"] = posts
+    db["updated_at"] = now_kst().isoformat()
+    save_local_math_db(db)
+
+    return {"success": True, "post": post, "total": len(posts)}
+
+@app.post("/api/math/delete")
+def delete_math_post(req: AdminDeletePostRequest):
+    if not is_authorized_admin(token=req.token, pin=req.pin):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
+    db = load_local_math_db()
+    posts = db.get("posts", [])
+    posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+
+    db["posts"] = posts
+    db["updated_at"] = now_kst().isoformat()
+    save_local_math_db(db)
+
+    return {"success": True, "deleted_id": req.id, "total": len(posts)}
+
 def is_valid_num(val):
     if val is None:
         return False

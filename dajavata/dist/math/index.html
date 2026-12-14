@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>수학 자료실 | DAJAVATA(다자바타)</title>
+<meta name="description" content="DAJAVATA 수학 아카이브(수학 자료실) — 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 정리 모음">
+<link rel="canonical" href="https://dajavata.com/math/">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<style>
+:root { --bg:#0a0b10; --surface:#111622; --surface-2:#171d2d; --border:rgba(148,163,184,0.16); --text:#e2e8f0; --strong:#ffffff; --muted:#94a3b8; --accent:#3b82f6; --emerald:#10b981; }
+*{box-sizing:border-box} html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font-family:'Pretendard Variable','Pretendard','Malgun Gothic',-apple-system,sans-serif;line-height:1.78;-webkit-font-smoothing:antialiased}
+a{color:#60a5fa;text-decoration:none} a:hover{text-decoration:underline}
+.topbar{position:sticky;top:0;z-index:50;background:rgba(10,11,16,0.92);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.topbar-inner{max-width:1020px;margin:0 auto;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.brand{display:inline-flex;align-items:center;gap:10px;color:var(--strong);font-weight:900;font-size:16px;letter-spacing:.8px}
+.brand:hover{text-decoration:none;opacity:.92}
+.nav-links{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;font-weight:600}
+.nav-links a{color:#cbd5e1;padding:5px 10px;border-radius:6px}
+.nav-links a:hover,.nav-links a.active{background:rgba(59,130,246,0.15);color:#93c5fd;text-decoration:none}
+.nav-links a.cta{background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;padding:6px 12px}
+.container{max-width:960px;margin:0 auto;padding:28px 20px 64px}
+.breadcrumb{font-size:12.5px;color:var(--muted);margin-bottom:14px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.article-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:32px}
+.badge{display:inline-flex;align-items:center;background:rgba(59,130,246,0.14);color:#60a5fa;border:1px solid rgba(59,130,246,0.28);font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px}
+.article-header h1{margin:12px 0 14px;font-size:clamp(22px,3.2vw,30px);line-height:1.38;color:var(--strong);word-break:keep-all}
+.meta-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:16px;margin-bottom:22px;border-bottom:1px solid var(--border);font-size:13px;color:var(--muted)}
+.btn-app{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;background:rgba(59,130,246,0.16);border:1px solid rgba(59,130,246,0.4);color:#93c5fd;font-size:12.5px;font-weight:700}
+.btn-app:hover{background:#2563eb;color:#fff;text-decoration:none}
+.quick-scan{background:linear-gradient(135deg,rgba(16,185,129,0.08),rgba(59,130,246,0.07));border:1px solid rgba(16,185,129,0.26);border-left:4px solid #10b981;border-radius:12px;padding:18px 20px;margin:0 0 18px}
+.quick-scan-title{font-size:13.5px;font-weight:800;color:#34d399;margin:0 0 10px}
+.quick-scan-metrics{font-size:13px;font-weight:700;color:#f1f5f9;background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:8px;padding:9px 13px;margin-bottom:10px}
+.quick-scan-text{margin:0;font-size:14.2px;color:#e2e8f0;line-height:1.7}
+.toc-box{background:rgba(15,23,42,0.45);border:1px solid var(--border);border-radius:12px;padding:16px 20px;margin:0 0 26px}
+.toc-title{font-size:13px;font-weight:800;color:#93c5fd;margin-bottom:10px}
+.toc-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px 16px}
+.toc-list a{font-size:13px;color:#cbd5e1;display:block;padding:4px 0}
+.toc-list a:hover{color:#60a5fa;text-decoration:none}
+.article-body h2{font-size:20px;color:var(--strong);margin:32px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--border);scroll-margin-top:78px}
+.article-body p{margin:0 0 16px;font-size:15.5px;color:#dbe4f0}
+.article-body ul,.article-body ol{margin:0 0 18px;padding-left:22px}
+.article-body li{margin-bottom:7px;font-size:15px}
+.article-body figure{margin:22px 0;text-align:center}
+.article-body figure img{max-width:100%;height:auto;border-radius:10px;border:1px solid var(--border);display:block;margin:0 auto}
+.article-body figcaption{font-size:12.5px;color:var(--muted);margin-top:8px}
+.article-body .callout{background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.28);border-left:4px solid #3b82f6;border-radius:10px;padding:14px 16px;margin:18px 0;font-size:14.5px;color:#e2e8f0}
+.article-body blockquote{margin:18px 0;padding:12px 16px;border-left:3px solid #64748b;background:rgba(255,255,255,0.03);border-radius:0 8px 8px 0;color:#cbd5e1;font-size:14px}
+.article-body hr{border:none;border-top:1px solid var(--border);margin:24px 0}
+.tbl-wrap{overflow-x:auto;margin:18px 0;border:1px solid var(--border);border-radius:10px}
+.article-body table{width:100%;border-collapse:collapse;font-size:14px}
+.article-body th,.article-body td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left}
+.article-body th{background:rgba(255,255,255,0.05);color:#f1f5f9;font-weight:700}
+.disclaimer{margin-top:30px;padding:16px 18px;background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.22);border-radius:10px;font-size:12.5px;color:var(--muted);line-height:1.65}
+.post-grid{display:flex;flex-direction:column;gap:14px}
+.post-item{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px 22px;display:block;transition:border-color .16s}
+.post-item:hover{border-color:rgba(59,130,246,0.5);text-decoration:none}
+.post-item h2{margin:6px 0 8px;font-size:18px;color:var(--strong)}
+.post-item p{margin:0;font-size:13.8px;color:var(--muted)}
+.footer{margin-top:40px;padding-top:20px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+@media(max-width:680px){.article-card{padding:20px 16px}.container{padding:18px 14px 48px}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="/"><svg width="26" height="26" viewBox="0 0 256 256" aria-hidden="true"><rect x="8" y="8" width="240" height="240" rx="54" fill="#131826" stroke="rgba(96,165,250,0.28)" stroke-width="8"/><path fill="#3b82f6" d="M 56 48 H 132 C 182 48 216 81 216 128 C 216 175 182 208 132 208 H 56 C 51.6 208 48 204.4 48 200 V 56 C 48 51.6 51.6 48 56 48 Z M 76 76 V 180 H 130 C 164 180 188 158 188 128 C 188 98 164 76 130 76 H 76 Z"/><rect x="92" y="136" width="16" height="30" rx="4" fill="#60a5fa"/><rect x="116" y="116" width="16" height="50" rx="4" fill="#38bdf8"/><rect x="140" y="94" width="16" height="72" rx="4" fill="#f94d5d"/></svg><span>DAJAVATA</span></a>
+    <nav class="nav-links">
+      <a href="/">마켓 브리핑</a>
+      <a href="/math/" class="active">수학 자료실</a>
+      <a href="/company/">기업분석</a>
+      <a href="/learning/" class="">학습 자료</a>
+      <a href="/insights/" class="">이것저것</a>
+      <a class="cta" href="/?view=math">실시간 플랫폼 열기</a>
+    </nav>
+  </div>
+</header>
+<main class="container">
+  <div class="breadcrumb"><a href="/">홈</a> <span>›</span> <span>수학 자료실</span></div>
+  <h1 style="margin:0 0 18px;font-size:26px;color:#fff;">수학 자료실</h1>
+  <div class="post-grid"><div class="article-card">아직 등록된 게시글이 없습니다.</div></div>
+  <footer class="footer">
+    <span>© 2026 DAJAVATA</span>
+    <span><a href="/about">사이트 소개</a> · <a href="/privacy">개인정보처리방침</a> · <a href="/terms">이용약관</a> · <a href="/contact">문의</a></span>
+  </footer>
+</main>
+</body>
+</html>

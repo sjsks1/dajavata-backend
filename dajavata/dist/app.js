@@ -70,6 +70,10 @@ document.addEventListener('DOMContentLoaded', () => {
             if (viewParam === 'learning-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
                 return `https://dajavata.com/learning/${encodeURIComponent(idParam)}`;
             }
+            if (viewParam === 'math') return 'https://dajavata.com/math/';
+            if (viewParam === 'math-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+                return `https://dajavata.com/math/${encodeURIComponent(idParam)}`;
+            }
             if (viewParam === 'insights-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
                 return `https://dajavata.com/insights/${encodeURIComponent(idParam)}`;
             }
@@ -587,6 +591,112 @@ document.addEventListener('DOMContentLoaded', () => {
         return window.allLearningPosts || [];
     }
 
+    // =========================================================================
+    // [수학 아카이브 (수학 자료실)] 독립 데이터 로더 & 온디맨드 KaTeX 수식 렌더러
+    // =========================================================================
+    window.allMathPosts = [];
+
+    async function loadMathPosts(forceReload = false) {
+        if (!forceReload && window.allMathPosts && Array.isArray(window.allMathPosts) && window.allMathPosts.length > 0) {
+            return window.allMathPosts;
+        }
+        const cb = Math.floor(Date.now() / 60000);
+        const staticUrls = [
+            `data/math_db.json?t=${cb}`,
+            `/data/math_db.json?t=${cb}`,
+            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/math_db.json?t=${cb}`
+        ];
+        for (const url of staticUrls) {
+            try {
+                const res = await fetchWithTimeout(url, { cache: 'no-cache' }, 2500);
+                if (res.ok) {
+                    const text = await res.text();
+                    if (!text.trim().startsWith('<')) {
+                        const data = JSON.parse(text);
+                        if (data && Array.isArray(data.posts)) {
+                            window.allMathPosts = data.posts;
+                            try { localStorage.setItem('dajavata_local_math_db', JSON.stringify(data)); } catch (e) {}
+                            return window.allMathPosts;
+                        }
+                    }
+                }
+            } catch (err) {}
+        }
+        try {
+            const res = await fetchWithTimeout(`${API_BASE}/api/math`, { cache: 'no-cache' }, 2500);
+            if (res.ok) {
+                const data = await res.json();
+                if (data && Array.isArray(data.posts)) {
+                    window.allMathPosts = data.posts;
+                    try { localStorage.setItem('dajavata_local_math_db', JSON.stringify(data)); } catch (e) {}
+                    return window.allMathPosts;
+                }
+            }
+        } catch (e) {}
+        try {
+            const localSaved = localStorage.getItem('dajavata_local_math_db');
+            if (localSaved) {
+                const parsed = JSON.parse(localSaved);
+                if (parsed && Array.isArray(parsed.posts)) {
+                    window.allMathPosts = parsed.posts;
+                    return window.allMathPosts;
+                }
+            }
+        } catch (e) {}
+        return window.allMathPosts || [];
+    }
+
+    let _dajavataKatexPromise = null;
+    function loadKatexOnDemand() {
+        if (typeof window.renderMathInElement === 'function') return Promise.resolve(true);
+        if (_dajavataKatexPromise) return _dajavataKatexPromise;
+        _dajavataKatexPromise = new Promise((resolve) => {
+            if (!document.getElementById('dajavata-katex-css')) {
+                const link = document.createElement('link');
+                link.id = 'dajavata-katex-css';
+                link.rel = 'stylesheet';
+                link.href = 'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css';
+                link.crossOrigin = 'anonymous';
+                document.head.appendChild(link);
+            }
+            const loadScript = (src, cb) => {
+                const s = document.createElement('script');
+                s.src = src;
+                s.crossOrigin = 'anonymous';
+                s.onload = () => cb(true);
+                s.onerror = () => cb(false);
+                document.head.appendChild(s);
+            };
+            loadScript('https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js', (ok1) => {
+                if (!ok1) return resolve(false);
+                loadScript('https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js', (ok2) => {
+                    resolve(!!ok2 && typeof window.renderMathInElement === 'function');
+                });
+            });
+        });
+        return _dajavataKatexPromise;
+    }
+
+    function renderMathFormulasOnDemand(rootEl) {
+        if (!rootEl) return;
+        const txt = rootEl.textContent || '';
+        if (!/(\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])/.test(txt)) return;
+        loadKatexOnDemand().then((ready) => {
+            if (!ready || typeof window.renderMathInElement !== 'function') return;
+            try {
+                window.renderMathInElement(rootEl, {
+                    delimiters: [
+                        { left: '$$', right: '$$', display: true },
+                        { left: '$', right: '$', display: false },
+                        { left: '\\(', right: '\\)', display: false },
+                        { left: '\\[', right: '\\]', display: true }
+                    ],
+                    throwOnError: false
+                });
+            } catch (e) {}
+        });
+    }
+
     window.loadAllStocks = loadAllStocks;
     let allStocksPromise = loadAllStocks();
 
@@ -804,6 +914,48 @@ document.addEventListener('DOMContentLoaded', () => {
                 tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">학습 자료를 불러오는 중입니다...</td></tr>';
                 const posts = (window.allLearningPosts && window.allLearningPosts.length > 0) ? window.allLearningPosts : await loadLearningPosts();
                 renderTable(posts, 'learning');
+                return true;
+            }
+
+            // 2-5. 특정 수학 자료 단독 조회 (?view=math-detail&id=xxx)
+            if (view === 'math-detail' && id) {
+                currentMode = 'math';
+                showDefaultView();
+                document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
+                const mathLi = document.querySelector('#math-menu-list li[data-action="math"]');
+                if (mathLi) mathLi.classList.add('active');
+
+                tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">수학 자료를 불러오는 중입니다...</td></tr>';
+                const posts = (window.allMathPosts && window.allMathPosts.length > 0) ? window.allMathPosts : await loadMathPosts();
+                const targetPost = posts.find(p => String(p.id) === String(id) || (p.title && p.title.includes(id)));
+                if (targetPost) {
+                    renderSingleMath(targetPost, false);
+                    return true;
+                } else {
+                    renderTable(posts, 'math');
+                    return true;
+                }
+            }
+
+            // 2-6. 수학 자료실 목록 (?view=math)
+            if (view === 'math') {
+                currentMode = 'math';
+                showDefaultView();
+                document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
+                const mathLi = document.querySelector('#math-menu-list li[data-action="math"]');
+                if (mathLi) mathLi.classList.add('active');
+
+                headerTitle.textContent = "수학 자료실";
+                themeBadge.textContent = "수학 아카이브";
+                if (previousState) {
+                    previousState.mode = 'math';
+                    previousState.headerTitle = headerTitle.textContent;
+                    previousState.themeBadge = themeBadge.textContent;
+                }
+                setPageSeo("수학 자료실", "다자바타 수학 아카이브 — 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 자료실", "https://dajavata.com/math/");
+                tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">수학 자료를 불러오는 중입니다...</td></tr>';
+                const posts = await loadMathPosts();
+                renderTable(posts, 'math');
                 return true;
             }
 
@@ -1364,7 +1516,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
-        if (filteredList.length === 0) {
+        if (filteredList.length === 0 && displayMode !== 'math') {
             tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px;">데이터가 없습니다.</td></tr>';
             return;
         }
@@ -1730,6 +1882,70 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (window.deleteLearningPost) {
                         window.deleteLearningPost(id);
                     }
+                });
+            });
+        } else if (displayMode === 'math') {
+            thead.innerHTML = `
+                <tr>
+                    <th style="width: 15%">작성일</th>
+                    <th style="width: 85%">수학 자료실 (수학 아카이브)</th>
+                </tr>
+            `;
+
+            if (!paginatedList || paginatedList.length === 0) {
+                const adminNote = window.isDajavataAdmin
+                    ? '<div style="margin-bottom:14px; color:#a78bfa; font-weight:700;">관리자 안내: 로컬 글 발행 스튜디오(📐 수학 자료실 탭)에서 수식·이미지와 함께 첫 자료를 바로 업로드할 수 있습니다.</div>'
+                    : '';
+                tbody.innerHTML = `<tr><td colspan="10" style="padding: 36px 20px;">
+                    <div style="max-width:680px; margin:0 auto; text-align:center; background:rgba(139,92,246,0.06); border:1px solid rgba(139,92,246,0.28); border-radius:14px; padding:28px 22px;">
+                        ${adminNote}
+                        <div style="font-size:16px; font-weight:800; color:var(--text-main); margin-bottom:8px;">📐 수학 아카이브 자료를 준비하고 있습니다</div>
+                        <p style="font-size:13.5px; color:var(--text-muted); margin:0 0 18px; line-height:1.65;">핵심 수학 개념, 공식 유도, 문제 풀이와 수식 자료가 순차적으로 업데이트됩니다. (LaTeX 수식 자동 렌더링 지원)</p>
+                        <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center;">
+                            <a href="/learning/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:linear-gradient(135deg,#8b5cf6,#3b82f6); color:#fff; font-weight:700; font-size:13px; text-decoration:none;">📘 3D 도해 학습 자료 보기 →</a>
+                            <a href="/company/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.35); color:#60a5fa; font-weight:700; font-size:13px; text-decoration:none;">📊 기업개요 및 차트분석 →</a>
+                        </div>
+                    </div>
+                </td></tr>`;
+                return;
+            }
+
+            paginatedList.forEach(post => {
+                const tr = document.createElement('tr');
+                const rawText = (post.quick_scan && post.quick_scan.summary) ? post.quick_scan.summary : getBlocksText(post.blocks);
+                const textPreview = rawText.length > 200 ? rawText.substring(0, 200) + '...' : rawText;
+                const formattedContent = escapeHtml(textPreview).replace(/\n/g, '<br>');
+
+                const adminBtnsHtml = window.isDajavataAdmin ? `
+                    <button class="admin-delete-math-btn" data-id="${escapeHtml(post.id)}" style="margin-left: 8px; background: rgba(239,68,68,0.15); border: 1px solid #ef4444; color: #f87171; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><i class="ph ph-trash"></i> 삭제</button>
+                ` : '';
+
+                tr.innerHTML = `
+                    <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date || '-')}</td>
+                    <td style="padding: 20px 10px;">
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title || '')}</h3>
+                        <div class="math-preview-snippet" style="line-height: 1.65; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
+                        <div style="display: flex; align-items: center; margin-top: 15px;">
+                            <button class="read-math-btn" data-id="${escapeHtml(post.id)}" style="background: rgba(139,92,246,0.14); border: 1px solid rgba(139,92,246,0.42); color: #c4b5fd; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-weight: 700;">자세히 읽기</button>
+                            ${adminBtnsHtml}
+                        </div>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+            renderMathFormulasOnDemand(tbody);
+
+            document.querySelectorAll('.read-math-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const id = e.currentTarget.getAttribute('data-id');
+                    const post = (window.allMathPosts || []).find(p => String(p.id) === String(id));
+                    if (post) renderSingleMath(post);
+                });
+            });
+            document.querySelectorAll('.admin-delete-math-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const id = e.currentTarget.getAttribute('data-id');
+                    if (window.deleteMathPost) window.deleteMathPost(id);
                 });
             });
         }
@@ -2486,6 +2702,124 @@ document.addEventListener('DOMContentLoaded', () => {
         scrollToTopInstantly();
     }
 
+    // =========================================================================
+    // [수학 자료실 단독 상세 뷰] renderSingleMath (Quick Scan + 목차 + 온디맨드 KaTeX)
+    // =========================================================================
+    function renderSingleMath(post, updateHistory = true) {
+        if (!post) return;
+        currentMode = 'math';
+        if (typeof window.updateAdminUI === 'function') window.updateAdminUI();
+
+        headerTitle.textContent = post.title;
+        themeBadge.textContent = "수학 자료실";
+
+        const tableEl = document.getElementById('theme-table');
+        if (tableEl) tableEl.classList.add('single-insight-table');
+
+        const thead = document.querySelector('#theme-table thead');
+        if (thead) thead.innerHTML = '';
+
+        tbody.innerHTML = '';
+        const tr = document.createElement('tr');
+        const formattedContent = blocksToHtml(post.blocks);
+
+        const summaryText = (post.quick_scan && post.quick_scan.summary)
+            ? post.quick_scan.summary
+            : getBlocksText(post.blocks).substring(0, 140).replace(/\s+/g, ' ');
+        if (updateHistory) {
+            updateUrlState({ view: 'math-detail', id: post.id });
+        }
+        const mathCanon = `https://dajavata.com/math/${encodeURIComponent(post.id)}`;
+        setPageSeo(post.title, summaryText || `${post.title} - 다자바타 수학 자료실`, mathCanon, post);
+
+        const { readMin: mathReadMin, quickScanHtml: mathQuickScanHtml } = buildArticleQuickScanHtml(post);
+
+        tr.innerHTML = `
+            <td colspan="10" style="padding: 24px 20px;">
+                <div class="insight-article-container">
+                    <div class="insight-meta-bar">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <i class="ph ph-calendar"></i>
+                            <span>작성일: ${escapeHtml(post.date || '-')} · 읽기 약 ${mathReadMin}분</span>
+                            <span style="background:rgba(139,92,246,0.18); color:#c4b5fd; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:700; margin-left:6px;">수학 자료실</span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                            <button id="copy-math-link-btn" style="background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--text-main); padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                <i class="ph ph-share-network"></i> 링크 복사
+                            </button>
+                            ${window.isDajavataAdmin ? `
+                                <button id="single-admin-delete-math-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                    <i class="ph ph-trash"></i> 삭제
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+
+                    ${mathQuickScanHtml}
+                    <div id="math-spa-toc-slot"></div>
+
+                    <div class="insight-body-content" id="math-spa-body-content">
+                        ${formattedContent}
+                    </div>
+
+                    <div class="insight-disclaimer-card" style="background:rgba(56,189,248,0.06); border-color:rgba(56,189,248,0.28);">
+                        <div class="insight-disclaimer-header" style="color:#7dd3fc;">
+                            <i class="ph-bold ph-function"></i> 수학 아카이브 학습 안내
+                        </div>
+                        <p class="insight-disclaimer-text">
+                            본 수학 자료는 핵심 개념 이해, 공식 유도 및 문제 해결 능력 향상을 위한 교육·학습 목적의 정리 콘텐츠입니다.
+                        </p>
+                    </div>
+                </div>
+            </td>
+        `;
+        tbody.appendChild(tr);
+        mountArticleToc(tr, '#math-spa-toc-slot', 'math-spa');
+        renderMathFormulasOnDemand(tr);
+
+        const copyBtn = document.getElementById('copy-math-link-btn');
+        if (copyBtn) {
+            copyBtn.addEventListener('click', () => {
+                const currentUrl = window.location.href;
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(currentUrl).then(() => {
+                        showToast('수학 자료 링크가 클립보드에 복사되었습니다.');
+                    }).catch(() => {
+                        showToast('링크 복사에 실패했습니다.');
+                    });
+                }
+            });
+        }
+        const singleDelBtn = document.getElementById('single-admin-delete-math-btn');
+        if (singleDelBtn) {
+            singleDelBtn.addEventListener('click', () => {
+                if (window.deleteMathPost) window.deleteMathPost(post.id);
+            });
+        }
+
+        const footerTr = document.createElement('tr');
+        footerTr.innerHTML = `
+            <td colspan="10" class="center" style="padding: 24px 10px 40px;">
+                <button id="back-to-math" style="padding: 10px 22px; background: var(--bg-card); color: white; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s ease;">
+                    <i class="ph ph-arrow-left"></i> 수학 자료실 목록으로 돌아가기
+                </button>
+            </td>
+        `;
+        tbody.appendChild(footerTr);
+        document.getElementById('back-to-math').addEventListener('click', () => {
+            const currentTableEl = document.getElementById('theme-table');
+            if (currentTableEl) currentTableEl.classList.remove('single-insight-table');
+            headerTitle.textContent = "수학 자료실";
+            themeBadge.textContent = "수학 아카이브";
+            updateUrlState({ view: 'math', id: null });
+            setPageSeo("수학 자료실", "다자바타 수학 아카이브 — 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 자료실", "https://dajavata.com/math/");
+            scrollToTopInstantly();
+            renderTable(window.allMathPosts, 'math');
+        });
+
+        scrollToTopInstantly();
+    }
+
     // 테마 상세 로드 (3단계 장애 방지 캐싱 & 글로벌 프리페치 엔진)
     async function loadThemeDetails(themeName) {
         window.loadThemeDetails = loadThemeDetails;
@@ -2762,12 +3096,13 @@ document.addEventListener('DOMContentLoaded', () => {
             if (li) li.click();
         },
         async getAllPosts() {
-            const [company, learning, insights] = await Promise.all([
+            const [company, learning, insights, math] = await Promise.all([
                 loadCompanyPosts(),
                 loadLearningPosts(),
-                loadInsights()
+                loadInsights(),
+                loadMathPosts()
             ]);
-            return { company, learning, insights };
+            return { company, learning, insights, math };
         },
         async openArticle(cat, id) {
             showDefaultView(false);
@@ -2781,6 +3116,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 const posts = await loadLearningPosts();
                 const post = (posts || []).find(p => String(p.id) === String(id));
                 if (post) renderSingleLearning(post);
+            } else if (cat === 'math') {
+                currentMode = 'math';
+                const posts = await loadMathPosts();
+                const post = (posts || []).find(p => String(p.id) === String(id));
+                if (post) renderSingleMath(post);
             } else {
                 currentMode = 'insights';
                 const posts = await loadInsights();
@@ -3018,6 +3358,33 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             renderTable(insights, 'insights');
+        });
+    });
+
+    // 수학 아카이브 (수학 자료실) 메뉴 클릭 이벤트
+    const mathMenus = document.querySelectorAll('#math-menu-list li');
+    mathMenus.forEach(menu => {
+        menu.addEventListener('click', async (e) => {
+            e.preventDefault();
+            currentMode = 'math';
+            showDefaultView();
+            document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
+            menu.classList.add('active');
+
+            headerTitle.textContent = "수학 자료실";
+            themeBadge.textContent = "수학 아카이브";
+            if (previousState) {
+                previousState.mode = 'math';
+                previousState.headerTitle = headerTitle.textContent;
+                previousState.themeBadge = themeBadge.textContent;
+            }
+            updateUrlState({ view: 'math', id: null, name: null, tab: null, action: null });
+            setPageSeo("수학 자료실", "다자바타 수학 아카이브 — 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 자료실", "https://dajavata.com/math/");
+            if (window.updateAdminUI) window.updateAdminUI();
+
+            tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">수학 자료를 불러오는 중입니다...</td></tr>';
+            const posts = await loadMathPosts(true);
+            renderTable(posts, 'math');
         });
     });
 
@@ -4288,6 +4655,30 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             renderTable(window.allLearningPosts, 'learning');
+        };
+
+        // 13. 수학 자료 삭제 핸들러
+        window.deleteMathPost = async function(id) {
+            const post = (window.allMathPosts || []).find(p => String(p.id) === String(id));
+            const postTitle = post ? post.title : '해당';
+            if (!confirm(`"${postTitle}" 수학 자료를 정말 삭제하시겠습니까?\n삭제 후에는 복구할 수 없습니다.`)) {
+                return;
+            }
+            window.allMathPosts = (window.allMathPosts || []).filter(p => String(p.id) !== String(id));
+            const localDb = { posts: window.allMathPosts, updated_at: new Date().toISOString() };
+            safeSetLocalStorage('dajavata_local_math_db', JSON.stringify(localDb));
+            try {
+                const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
+                await fetch(`${API_BASE}/api/math/delete`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: adminToken, id: id })
+                });
+                showToast('수학 자료가 삭제되었습니다.');
+            } catch (err) {
+                showToast('로컬에서 삭제되었습니다.');
+            }
+            renderTable(window.allMathPosts, 'math');
         };
     }
 

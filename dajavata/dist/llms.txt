@@ -9,6 +9,7 @@
 - [글로벌 퀀트 허브](https://dajavata.com/?view=quant): KR/US 급등 포착, 낙폭과대 우량주, 동종업계 피어 비교, ETF 파인더, 실적·경제 캘린더, 머니 플로우
 - [기업개요 및 차트분석 아카이브](https://dajavata.com/company/): OpenDART 연결 재무제표·KRX 수급·2년 이동평균선·ICT/SMC 3단 차트 심층 리포트
 - [기술적 분석 학습 아카데미](https://dajavata.com/learning/): 인터랙티브 3D 아이소메트릭 계측기 도해 포함 실전 차트·수급 학습 가이드
+- [수학 아카이브 · 수학 자료실](https://dajavata.com/math/): 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 정리 아카이브 (LaTeX 수식 지원)
 
 ## 인터랙티브 학습 가이드 (Static HTML)
 - [외국인·기관 매집 가격대(추정 평단가) & 미국 VPVR 원리](https://dajavata.com/learning/learn_20261213_investor_accum): 잔고 추적형(Running Inventory) 평단가, 30구간 매물대, 미국 대량거래 VPVR (3D 도해 포함)
