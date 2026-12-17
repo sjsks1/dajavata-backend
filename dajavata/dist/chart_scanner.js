@@ -2544,6 +2544,7 @@
                                         <option value="NVDA">🇺🇸 엔비디아 (NVDA)</option>
                                     </select>
                                     <span id="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 7px; border-radius:5px; font-family:monospace;"></span>
+                                    <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 1200x630 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
                                 </div>
                             </div>
                         </div>
@@ -5821,6 +5822,16 @@
             searchInput.addEventListener('input', (e) => {
                 state.searchQuery = e.target.value.trim().toLowerCase();
                 updateStockList();
+            });
+        }
+
+        // 스냅샷 카드 스튜디오 버튼 바인딩
+        const snapBtn = container.querySelector('#cs-btn-snapshot');
+        if (snapBtn) {
+            snapBtn.addEventListener('click', () => {
+                if (window.DajavataSuite && typeof window.DajavataSuite.openSnapshotModal === 'function') {
+                    window.DajavataSuite.openSnapshotModal('scanner');
+                }
             });
         }
 

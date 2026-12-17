@@ -1153,6 +1153,9 @@
                     }
                 });
             }
+            if (window.DajavataSuite && typeof window.DajavataSuite.mountRoutineDesk === 'function') {
+                window.DajavataSuite.mountRoutineDesk(container);
+            }
         },
 
         // 비진입 기록 모달
@@ -3972,12 +3975,18 @@
                     break;
                 case 'trader-calc':
                     Views.renderCalculator(workspace, params);
+                    if (window.DajavataSuite && typeof window.DajavataSuite.attachCalculatorSuiteTabs === 'function') {
+                        window.DajavataSuite.attachCalculatorSuiteTabs(workspace);
+                    }
                     break;
                 case 'trader-journal':
                     Views.renderJournal(workspace, params);
                     break;
                 case 'trader-analytics':
                     Views.renderAnalytics(workspace);
+                    if (window.DajavataSuite && typeof window.DajavataSuite.attachAnalyticsXRayTabs === 'function') {
+                        window.DajavataSuite.attachAnalyticsXRayTabs(workspace);
+                    }
                     break;
                 case 'trader-vault':
                     Views.renderVault(workspace);

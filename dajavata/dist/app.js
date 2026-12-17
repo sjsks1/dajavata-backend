@@ -4776,6 +4776,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         <button type="button" class="sb-action-btn star" id="sb-btn-add-focus" title="트레이더 룸 [오늘의 매매] 관심종목 체크리스트에 즉시 추가">
                             <i class="ph ph-star"></i> 오늘의 관심종목 등록
                         </button>
+                        <button type="button" class="sb-action-btn" id="sb-btn-snapshot" title="종목 브리핑 요약 카드를 1200x630 PNG 이미지로 저장하거나 클립보드에 복사">
+                            <i class="ph ph-camera"></i> 브리핑 카드
+                        </button>
                     </div>
                 </div>
 
@@ -4966,6 +4969,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         // 3. 오늘의 매매 관심종목 등록
+        document.getElementById('sb-btn-snapshot')?.addEventListener('click', () => {
+            if (window.DajavataSuite && typeof window.DajavataSuite.openSnapshotModal === 'function') {
+                window.DajavataSuite.openSnapshotModal('briefing');
+            }
+        });
         document.getElementById('sb-btn-add-focus').addEventListener('click', () => {
             if (!activeStock) return;
             try {

@@ -4018,7 +4018,11 @@
                         <span class="mh-daily-ai-badge"><i class="ph-fill ph-sparkle"></i> DAJAVATA AI 데일리 시황</span>
                         <strong style="font-size:14px; color:#f8fafc;">${esc(dispHeadline)}</strong>
                     </div>
-                    <span style="font-size:11.5px; color:#94a3b8; font-family:monospace;">${esc(dispTime)}</span>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span style="font-size:11.5px; color:#94a3b8; font-family:monospace;">${esc(dispTime)}</span>
+                        <button type="button" class="dj-snap-trigger-btn" id="mh-btn-open-routine" title="장전·장중·장마감 1분 원스크린 루틴 데스크 열기">🧭 1분 루틴</button>
+                        <button type="button" class="dj-snap-trigger-btn" id="mh-btn-daily-snapshot" title="오늘의 시황 · 주도 테마 1200x630 브리핑 카드 저장/복사">📸 시황 카드</button>
+                    </div>
                 </div>
                 ${dispSummary ? `<div style="font-size:12.5px; color:#cbd5e1; line-height:1.55;">${esc(dispSummary)}</div>` : ''}
                 ${topThemes.length > 0
@@ -4026,6 +4030,28 @@
                     : (bullets.length > 0 ? `<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:2px;">${bullets.map(x => `<span style="font-size:11.5px; color:#93c5fd; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.28); padding:3px 9px; border-radius:6px;">${esc(x)}</span>`).join('')}</div>` : '')}
             </div>
         `;
+        const routineBtn = slot.querySelector('#mh-btn-open-routine');
+        if (routineBtn) {
+            routineBtn.addEventListener('click', () => {
+                const li = document.querySelector('#trader-menu-list li[data-action="trader-today"]');
+                if (li) li.click();
+                else if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                    window.TraderRoom.navigate('trader-today');
+                }
+            });
+        }
+        const snapDailyBtn = slot.querySelector('#mh-btn-daily-snapshot');
+        if (snapDailyBtn) {
+            snapDailyBtn.addEventListener('click', () => {
+                if (window.DajavataSuite && typeof window.DajavataSuite.openSnapshotModal === 'function') {
+                    window.DajavataSuite.openSnapshotModal('daily', {
+                        headline: dispHeadline,
+                        summary: dispSummary,
+                        themes: topThemes
+                    });
+                }
+            });
+        }
         slot.querySelectorAll('[data-ai-brief-theme]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const tn = btn.getAttribute('data-ai-brief-theme');
