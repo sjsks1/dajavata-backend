@@ -1087,6 +1087,25 @@ body.light-theme .mh-nt-headline { color: #0f172a; }
 body.light-theme .mh-nt-badge { background: #e0f2fe; color: #0369a1; border-color: #7dd3fc; }
 body.light-theme .mh-nt-nav { background: #ffffff; color: #334155; border-color: #cbd5e1; }
 body.light-theme .mh-nt-more { background: #e0f2fe; color: #0369a1; border-color: #7dd3fc; }
+body.light-theme .mh-nt-idx { color: #475569; }
+body.light-theme .mh-sec-title { color: #0f172a; }
+body.light-theme .mh-sec-header > div > span { color: #475569 !important; }
+body.light-theme .mh-sec-header .mh-sync-badge,
+body.light-theme .mh-sec-header span[style*="#34d399"] { color: #047857 !important; background: #ecfdf5 !important; border-color: #34d399 !important; }
+body.light-theme .al-pill-group { background: #f1f5f9; border-color: #cbd5e1; }
+body.light-theme .al-pill-btn { color: #334155; }
+body.light-theme .al-pill-btn.active { background: #0284c7; color: #ffffff !important; border-color: #0284c7; }
+body.light-theme #mh-btn-live-refresh { background: #f0f9ff; color: #0369a1; border-color: #7dd3fc !important; }
+body.light-theme .mh-daily-ai-banner { background: linear-gradient(135deg, #ffffff, #f0f9ff); border-color: #93c5fd; }
+body.light-theme .mh-daily-ai-banner strong { color: #0f172a !important; }
+body.light-theme .mh-daily-ai-banner div[style*="#cbd5e1"] { color: #334155 !important; }
+body.light-theme .mh-daily-ai-banner button[data-ai-brief-theme] { color: #0369a1 !important; background: #e0f2fe !important; border-color: #7dd3fc !important; }
+body.light-theme .mh-idx-card { background: #ffffff; border-color: #cbd5e1; }
+body.light-theme .mh-idx-name-row,
+body.light-theme .mh-idx-price,
+body.light-theme .mh-idx-meta-line b,
+body.light-theme .mh-idx-card div[style*="#f8fafc"],
+body.light-theme .mh-idx-card span[style*="#e2e8f0"] { color: #0f172a !important; }
 
 @media (max-width: 640px) {
     .mh-news-ticker {

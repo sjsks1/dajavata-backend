@@ -3502,19 +3502,22 @@
         endpoints.push(`https://dajavata-backend.onrender.com/api/stocks/investor-flow/${cleanCode}?days=240`);
 
         for (const url of endpoints) {
-            try {
-                const ctrl = new AbortController();
-                const tid = setTimeout(() => ctrl.abort(), 11000);
-                const res = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
-                clearTimeout(tid);
-                if (res && res.ok) {
-                    const data = await res.json();
-                    if (data && Array.isArray(data.flows)) {
-                        investorFlowMemCache.set(cleanCode, { ts: now, data });
-                        return data;
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const ctrl = new AbortController();
+                    const tid = setTimeout(() => ctrl.abort(), attempt === 0 ? 28000 : 15000);
+                    const res = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
+                    clearTimeout(tid);
+                    if (res && res.ok) {
+                        const data = await res.json();
+                        if (data && Array.isArray(data.flows)) {
+                            investorFlowMemCache.set(cleanCode, { ts: now, data });
+                            return data;
+                        }
                     }
-                }
-            } catch (e) {}
+                    break;
+                } catch (e) {}
+            }
         }
         return null;
     }

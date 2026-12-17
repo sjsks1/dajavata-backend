@@ -190,7 +190,7 @@
         const secret = getOwnerSecret();
         try {
             const ctrl = new AbortController();
-            const tm = setTimeout(() => ctrl.abort(), 7000);
+            const tm = setTimeout(() => ctrl.abort(), 25000);
             const r = await fetch(`${API_BASE}/api/market/long-short`, {
                 headers: secret ? { 'X-Owner-Secret': secret } : {},
                 signal: ctrl.signal,
@@ -251,7 +251,7 @@
         const secret = getOwnerSecret();
         try {
             const ctrl = new AbortController();
-            const tm = setTimeout(() => ctrl.abort(), 9000);
+            const tm = setTimeout(() => ctrl.abort(), 25000);
             const r = await fetch(`${API_BASE}/api/market/long-short/vote`, {
                 method: 'POST',
                 headers: {

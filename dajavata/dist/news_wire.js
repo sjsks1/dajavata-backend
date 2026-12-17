@@ -391,7 +391,7 @@
 
         try {
             const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 14000);
+            const timer = setTimeout(() => ctrl.abort(), 28000);
             const resp = await fetch(`${API_BASE}/api/news/summarize`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
