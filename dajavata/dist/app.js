@@ -1030,8 +1030,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
 
-            // 5. 트레이더 룸 (?view=trader&tab=xxx)
-            if (view === 'trader') {
+            // 5. 트레이더 룸 (?view=trader&tab=xxx 또는 ?view=trader-room 별칭 지원)
+            if (view === 'trader' || view === 'trader-room') {
                 if (window.ChartScanner) window.ChartScanner.hide();
                 if (window.TraderRoom) {
                     window.TraderRoom.navigate(tab || 'trader-today');
@@ -1207,11 +1207,10 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         };
 
-        // 1. 로컬 정적 캐시(50ms), 백엔드 API(2.2초), GitHub Raw 최신본(3초)을 병렬 조회하여 최속·최신 데이터 확보
-        const [apiRes, localRes, rawRes] = await Promise.all([
+        // 1. 로컬 정적 캐시(50ms)와 백엔드 API(2.2초)를 우선 조회 (중복 GitHub Raw 요청은 1차가 실패하거나 90분 이상 오래된 경우에만 폴백)
+        const [apiRes, localRes] = await Promise.all([
             fetchWithAbort(API_URL, 2200),
-            fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000),
-            fetchWithAbort(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/theme_cache.json?t=${cacheBuster}`, 3000)
+            fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000)
         ]);
 
         if (apiRes && apiRes.ok) {
@@ -1225,10 +1224,9 @@ document.addEventListener('DOMContentLoaded', () => {
             } catch (e) {}
         }
 
-        for (const rRes of [localRes, rawRes]) {
-            if (!rRes || !rRes.ok) continue;
+        if (localRes && localRes.ok) {
             try {
-                const txt = await rRes.text();
+                const txt = await localRes.text();
                 if (!txt.trim().startsWith('<')) {
                     const rawArr = JSON.parse(txt);
                     if (Array.isArray(rawArr) && rawArr.length > 20) {
@@ -1238,6 +1236,25 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }
             } catch (e) {}
+        }
+
+        // 1차 소스 결과가 없거나 90분 이상 오래됐을 때만 GitHub Raw 최신본 폴백 조회
+        const bestTsMs = bestUpdatedAt ? bestUpdatedAt.getTime() : 0;
+        if (bestThemes.length === 0 || !bestTsMs || (Date.now() - bestTsMs) > 90 * 60 * 1000) {
+            const rawRes = await fetchWithAbort(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/theme_cache.json?t=${cacheBuster}`, 3000);
+            if (rawRes && rawRes.ok) {
+                try {
+                    const txt = await rawRes.text();
+                    if (!txt.trim().startsWith('<')) {
+                        const rawArr = JSON.parse(txt);
+                        if (Array.isArray(rawArr) && rawArr.length > 20) {
+                            const sampleUpd = rawArr[0] && rawArr[0].update ? rawArr[0].update : null;
+                            const norm = rawArr.map(item => normalizeRawTheme(item, sampleUpd)).filter(Boolean);
+                            considerCandidate(norm, sampleUpd);
+                        }
+                    }
+                } catch (e) {}
+            }
         }
 
         // 모든 1차 소스 실패 시 CDN 폴백

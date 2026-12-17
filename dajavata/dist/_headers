@@ -47,6 +47,33 @@
 /news_wire.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/style.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/mobile.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/market_note.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/news_wire.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/chart_scanner.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/quant_hub.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/trader_room.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/community_hub.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/dajavata_pro.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /favicon.svg
   Cache-Control: public, max-age=604800
 

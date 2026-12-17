@@ -419,6 +419,99 @@
     color: #e0e7ff;
 }
 
+/* --- Hot Mentioned Tickers Bar & Compact Tape Mode --- */
+.nw-hot-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 2px 0;
+}
+
+.nw-hot-label {
+    font-size: 0.75rem;
+    font-weight: 800;
+    color: #fbbf24;
+    margin-right: 2px;
+}
+
+.nw-hot-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid rgba(251, 191, 36, 0.3);
+    background: rgba(251, 191, 36, 0.08);
+    color: #fde68a;
+    transition: all 0.14s ease;
+}
+
+.nw-hot-chip:hover,
+.nw-hot-chip.active {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: #fbbf24;
+    color: #ffffff;
+}
+
+.nw-hot-cnt {
+    font-size: 0.69rem;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.55);
+    color: #fcd34d;
+    font-variant-numeric: tabular-nums;
+}
+
+.nw-hot-clear {
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.6);
+    color: #cbd5e1;
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.nw-feed-list.nw-compact {
+    gap: 6px;
+}
+
+.nw-feed-list.nw-compact .nw-card {
+    padding: 9px 13px 8px 14px;
+    border-radius: 10px;
+}
+
+.nw-feed-list.nw-compact .nw-card-meta {
+    margin-bottom: 4px;
+    font-size: 0.71rem;
+}
+
+.nw-feed-list.nw-compact .nw-headline {
+    font-size: 0.91rem;
+    margin-bottom: 3px;
+    line-height: 1.38;
+}
+
+.nw-feed-list.nw-compact .nw-orig-title,
+.nw-feed-list.nw-compact .nw-excerpt {
+    display: none;
+}
+
+.nw-feed-list.nw-compact .nw-card-footer {
+    margin-top: 4px;
+}
+
+body.light-theme .nw-hot-label { color: #b45309; }
+body.light-theme .nw-hot-chip { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+body.light-theme .nw-hot-chip.active { background: #f59e0b; color: #ffffff; border-color: #d97706; }
+body.light-theme .nw-hot-cnt { background: rgba(255,255,255,0.75); color: #92400e; }
+body.light-theme .nw-hot-clear { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
+
 /* --- Feed List & Cards --- */
 .nw-feed-list {
     display: flex;

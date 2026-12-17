@@ -1,7 +1,7 @@
 {
   "name": "DAJAVATA - 주식 테마 수급 분석 & AI 차트 스캐너",
   "short_name": "DAJAVATA",
-  "description": "실시간 국내외 주식 테마 수급 분석, AI 차트 스캐너, 글로벌 퀀트 허브 및 트레이더 룸",
+  "description": "실시간 국내외 주식 테마 수급 분석, 실시간 속보·공시 와이어(DART·SEC), AI 차트 스캐너, 글로벌 퀀트 허브 및 트레이더 룸",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
@@ -9,6 +9,32 @@
   "background_color": "#0a0b10",
   "theme_color": "#0a0b10",
   "lang": "ko",
+  "shortcuts": [
+    {
+      "name": "실시간 속보 · 공시 (LIVE)",
+      "short_name": "속보·공시",
+      "description": "국내외 실시간 증시 속보 및 DART·SEC EDGAR 공시",
+      "url": "/?view=news-wire"
+    },
+    {
+      "name": "마켓 인텔리전스 (PULSE)",
+      "short_name": "PULSE",
+      "description": "야간선물·공포탐욕·ADR·관세청 수출·보호예수·밸류에이션",
+      "url": "/?view=market-note"
+    },
+    {
+      "name": "AI 차트 스캐너",
+      "short_name": "차트 스캐너",
+      "description": "국내 4,200+ 및 미국 6,000+ 종목 ICT·SMC · 외인/기관 매집대 분석",
+      "url": "/?view=scanner"
+    },
+    {
+      "name": "수학 자료실 (MATH)",
+      "short_name": "수학 자료실",
+      "description": "핵심 수학 개념, 공식 유도 및 퀀트 수리 아카이브",
+      "url": "/math/"
+    }
+  ],
   "icons": [
     {
       "src": "icon-192.png",

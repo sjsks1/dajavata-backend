@@ -37,6 +37,12 @@
     <priority>0.85</priority>
   </url>
   <url>
+    <loc>https://dajavata.com/math/</loc>
+    <lastmod>2026-12-17</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://dajavata.com/learning/learn_20261210_ict_smc</loc>
     <lastmod>2026-12-14</lastmod>
     <changefreq>monthly</changefreq>

@@ -3988,4 +3988,15 @@
         }
     };
 
+    document.addEventListener('DOMContentLoaded', () => {
+        try {
+            const sp = new URLSearchParams(window.location.search);
+            const v = sp.get('view');
+            if (v === 'trader' || v === 'trader-room') {
+                const tab = sp.get('tab') || 'trader-today';
+                setTimeout(() => window.TraderRoom.navigate(tab), 60);
+            }
+        } catch (e) {}
+    });
+
 })();

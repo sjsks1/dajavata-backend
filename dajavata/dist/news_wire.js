@@ -31,6 +31,7 @@
         watchTerms: [],
         autoRefresh: true,
         notifyEnabled: false,
+        compactMode: false,
         seenIds: new Set(),
         newIds: new Set(),
         aiSummaries: {},           // id -> { loading, data, open }
@@ -66,6 +67,7 @@
             if (rawP) {
                 const p = JSON.parse(rawP);
                 if (typeof p.autoRefresh === 'boolean') state.autoRefresh = p.autoRefresh;
+                if (typeof p.compactMode === 'boolean') state.compactMode = p.compactMode;
                 if (typeof p.notifyEnabled === 'boolean' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
                     state.notifyEnabled = p.notifyEnabled;
                 }
@@ -86,6 +88,7 @@
             localStorage.setItem(PREF_STORAGE_KEY, JSON.stringify({
                 autoRefresh: state.autoRefresh,
                 notifyEnabled: state.notifyEnabled,
+                compactMode: state.compactMode,
             }));
         } catch (e) {}
     }
@@ -537,6 +540,21 @@
         listEl.innerHTML = htmlStr;
     }
 
+    function computeHotTickers() {
+        const counts = new Map();
+        state.items.forEach((it) => {
+            (it.tickers || []).forEach((t) => {
+                const key = `${t.market}:${t.code}`;
+                const prev = counts.get(key);
+                if (prev) prev.count += 1;
+                else counts.set(key, { code: t.code, name: t.name, market: t.market, count: 1 });
+            });
+        });
+        return Array.from(counts.values())
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 6);
+    }
+
     function render() {
         const root = document.getElementById('news-wire-container');
         if (!root) return;
@@ -548,6 +566,7 @@
         const discCnt = dartCnt + secCnt;
         const highCnt = state.items.filter((x) => x.importance === 'high').length;
         const watchCnt = state.watchTerms.length ? state.items.filter(matchesWatchlist).length : 0;
+        const hotTickers = computeHotTickers();
 
         const unusedPresets = PRESET_KEYWORDS.filter(
             (p) => !state.watchTerms.some((t) => t.toLowerCase() === p.toLowerCase())
@@ -569,6 +588,9 @@
                         <span class="nw-meta-time" id="nw-sync-status">
                             ${state.liveRefreshing ? '실시간 동기화 중...' : (state.updatedAt ? `기준: ${esc(state.updatedAt.replace(' KST', ''))} KST` : '불러오는 중...')}
                         </span>
+                        <button type="button" class="nw-ctrl-btn${state.compactMode ? ' active' : ''}" id="nw-btn-compact" title="한 화면에 더 많은 속보를 빠르게 스캔">
+                            ☰ 컴팩트 ${state.compactMode ? 'ON' : 'OFF'}
+                        </button>
                         <button type="button" class="nw-ctrl-btn${state.autoRefresh ? ' active' : ''}" id="nw-btn-auto">
                             🔄 자동갱신 ${state.autoRefresh ? 'ON' : 'OFF'}
                         </button>
@@ -667,7 +689,20 @@
                     </div>
                 ` : ''}
 
-                <section class="nw-feed-list" id="nw-feed-list"></section>
+                ${hotTickers.length ? `
+                    <div class="nw-hot-bar" aria-label="실시간 최다 언급 종목">
+                        <span class="nw-hot-label">🔥 최다 언급</span>
+                        ${hotTickers.map((ht) => {
+                            const label = ht.market === 'KR' ? ht.name : `$${ht.code}`;
+                            const qVal = ht.market === 'KR' ? ht.name : ht.code;
+                            const isAct = (state.searchQuery || '').trim().toLowerCase() === qVal.toLowerCase();
+                            return `<button type="button" class="nw-hot-chip${isAct ? ' active' : ''}" data-nw-hot="${esc(qVal)}">${esc(label)} <span class="nw-hot-cnt">${ht.count}</span></button>`;
+                        }).join('')}
+                        ${state.searchQuery ? `<button type="button" class="nw-hot-clear" id="nw-hot-clear">필터 해제 ×</button>` : ''}
+                    </div>
+                ` : ''}
+
+                <section class="nw-feed-list${state.compactMode ? ' nw-compact' : ''}" id="nw-feed-list"></section>
 
                 <div class="nw-footer-note">
                     출처: 네이버 금융·구글 뉴스·CNBC·금융감독원 OpenDART·미국 SEC EDGAR 공식 공개 데이터 | 본 서비스는 정보 제공 목적이며 특정 종목의 매수·매도 권유가 아닙니다.
@@ -680,6 +715,15 @@
     }
 
     function bindEvents(root) {
+        const compactBtn = root.querySelector('#nw-btn-compact');
+        if (compactBtn) {
+            compactBtn.addEventListener('click', () => {
+                state.compactMode = !state.compactMode;
+                savePrefs();
+                render();
+            });
+        }
+
         const autoBtn = root.querySelector('#nw-btn-auto');
         if (autoBtn) {
             autoBtn.addEventListener('click', () => {
@@ -775,6 +819,20 @@
             const aiBtn = e.target.closest('[data-nw-ai]');
             if (aiBtn) {
                 toggleAiSummary(aiBtn.getAttribute('data-nw-ai'));
+                return;
+            }
+            const hotBtn = e.target.closest('[data-nw-hot]');
+            if (hotBtn) {
+                const qv = hotBtn.getAttribute('data-nw-hot') || '';
+                state.searchQuery = (state.searchQuery || '').trim().toLowerCase() === qv.toLowerCase() ? '' : qv;
+                state.visibleLimit = INITIAL_VISIBLE;
+                render();
+                return;
+            }
+            if (e.target.closest('#nw-hot-clear')) {
+                state.searchQuery = '';
+                state.visibleLimit = INITIAL_VISIBLE;
+                render();
                 return;
             }
             if (e.target.closest('#nw-btn-load-more')) {

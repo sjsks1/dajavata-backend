@@ -5,6 +5,7 @@
 ## 핵심 서비스
 - [메인 홈 · 글로벌 마켓 브리핑 & 시가총액 히트맵](https://dajavata.com/): 28개 글로벌 지수 상황판, 국장·미장·테마 스퀘어 트리맵 히트맵, RRG 섹터 로테이션 레이더
 - [DAJAVATA 마켓 인텔리전스 (PULSE)](https://dajavata.com/?view=market-note): 야간선물·글로벌 반도체 상관 보드, KR/US 공포·탐욕 & 20일 ADR, 관세청 10대 품목 월별 수출입 실적, SEIBro 의무보유 해제·공모주 청약 레이더, 5년 시장 밸류에이션 밴드
+- [실시간 속보 · 공시 와이어 (LIVE)](https://dajavata.com/?view=news-wire): 국내 실시간 속보·특징주·OpenDART 공시, 미국 외신 한글 자동번역, 미국 SEC EDGAR 공식 Form 8-K 주요공시·Form 4 내부자 거래 및 1클릭 종목 차트·브리핑 연동
 - [AI 차트 스캐너](https://dajavata.com/?view=scanner): 국내 4,200+ · 미국 6,000+ 종목 3년 일봉, 8대 ICT·SMC 구름대(OB·FVG·IFVG·BPR), 외인·기관 추정 매집 가격대(Running Inventory) 및 미국 대량거래 VPVR
 - [글로벌 퀀트 허브](https://dajavata.com/?view=quant): KR/US 급등 포착, 낙폭과대 우량주, 동종업계 피어 비교, ETF 파인더, 실적·경제 캘린더, 머니 플로우
 - [기업개요 및 차트분석 아카이브](https://dajavata.com/company/): OpenDART 연결 재무제표·KRX 수급·2년 이동평균선·ICT/SMC 3단 차트 심층 리포트
@@ -34,5 +35,5 @@
 - [고객 지원 및 FAQ](https://dajavata.com/contact)
 
 ## 데이터 출처 및 투자 유의사항
-- 주요 데이터 출처: 금융감독원 전자공시(OpenDART), 한국거래소(KRX) 및 네이버 금융 공개 시세·수급(하나은행 공식 매매기준율), 관세청 수출입 무역통계(공공데이터포털), 한국예탁결제원(SEIBro), Yahoo Finance, US Treasury OFR, CFTC COT, Nasdaq IPO Calendar.
+- 주요 데이터 출처: 금융감독원 전자공시(OpenDART), 미국 SEC EDGAR(Form 8-K/Form 4), 한국거래소(KRX) 및 네이버 금융 공개 시세·수급(하나은행 공식 매매기준율), 관세청 수출입 무역통계(공공데이터포털), 한국예탁결제원(SEIBro), Yahoo Finance, US Treasury OFR, CFTC COT, Nasdaq IPO Calendar.
 - 본 플랫폼의 모든 데이터, 차트 지표, 리포트는 정보 제공 및 학습 목적이며 특정 종목의 매수·매도 권유나 투자 자문이 아닙니다.

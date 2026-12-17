@@ -2783,35 +2783,35 @@
             return updated;
         };
 
-        // 2-B. 초고속 정적 스냅샷 캐시(data/market_indices_cache.json + 운영환경 GitHub Raw) 즉시 반영
-        //      Render 무료 서버가 슬립 중이어도 0.1초 내에 오늘 최신 코스피·코스닥·글로벌 28대 지수 표시
+        // 2-B. 초고속 정적 스냅샷 캐시 Same-Origin Fresh-First (동일 출처 우선 -> 오래됐거나 실패 시에만 GitHub Raw 폴백)
         if (!homeState.staticIndicesLoaded || forceFetch) {
             homeState.staticIndicesLoaded = true;
             const cbIdx = Math.floor(Date.now() / 60000);
             const isLocalHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-            const snapReqs = [
-                fetch(`data/market_indices_cache.json?t=${cbIdx}`, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null)
-            ];
-            if (!isLocalHost) {
-                snapReqs.push(
-                    fetch(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/market_indices_cache.json?t=${cbIdx}`, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).catch(() => null)
-                );
-            }
-            Promise.all(snapReqs).then(([localSnap, rawSnap]) => {
-                let bestSnap = null;
-                if (localSnap && localSnap.indices) bestSnap = localSnap;
-                if (rawSnap && rawSnap.indices) {
-                    if (!bestSnap || String(rawSnap.updated_at || '') > String(bestSnap.updated_at || '')) {
-                        bestSnap = rawSnap;
+            const isSnapFresh = (snap) => {
+                if (!snap || !snap.indices || !snap.updated_at) return false;
+                const ts = Date.parse(String(snap.updated_at).replace(' ', 'T') + '+09:00');
+                return Number.isFinite(ts) && (Date.now() - ts) < (90 * 60 * 1000);
+            };
+            fetch(`data/market_indices_cache.json?t=${cbIdx}`, { cache: 'no-cache' })
+                .then(r => r.ok ? r.json() : null)
+                .catch(() => null)
+                .then(async (localSnap) => {
+                    let bestSnap = (localSnap && localSnap.indices) ? localSnap : null;
+                    if (!isLocalHost && (!bestSnap || !isSnapFresh(bestSnap))) {
+                        const rawSnap = await fetch(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/market_indices_cache.json?t=${cbIdx}`, { cache: 'no-cache' })
+                            .then(r => r.ok ? r.json() : null).catch(() => null);
+                        if (rawSnap && rawSnap.indices && (!bestSnap || String(rawSnap.updated_at || '') > String(bestSnap.updated_at || ''))) {
+                            bestSnap = rawSnap;
+                        }
                     }
-                }
-                if (bestSnap && applySnapshotPayload(bestSnap, false)) {
-                    const box = document.getElementById('main-home-dashboard');
-                    if (box && box.style.display !== 'none') {
-                        renderMainHomeDashboard();
+                    if (bestSnap && applySnapshotPayload(bestSnap, false)) {
+                        const box = document.getElementById('main-home-dashboard');
+                        if (box && box.style.display !== 'none') {
+                            renderMainHomeDashboard();
+                        }
                     }
-                }
-            }).catch(() => {});
+                }).catch(() => {});
         }
 
         if ((homeState.liveSyncStarted || homeState.liveSyncInFlight) && !forceFetch) {
@@ -3538,16 +3538,23 @@
         }
         if (homeState.companyReportsFetching) return;
         homeState.companyReportsFetching = true;
-        fetch('data/company_db.json', { cache: 'no-cache' })
-            .then(res => (res && res.ok ? res.json() : null))
-            .then(data => {
-                homeState.companyReportsFetching = false;
-                if (data && Array.isArray(data.posts) && data.posts.length > 0) {
-                    homeState.companyReportsCache = data.posts;
-                    renderCompanyReportsIntoSlot(data.posts);
-                }
-            })
-            .catch(() => { homeState.companyReportsFetching = false; });
+        const doFetchCompanyReports = () => {
+            fetch('data/company_db.json', { cache: 'no-cache' })
+                .then(res => (res && res.ok ? res.json() : null))
+                .then(data => {
+                    homeState.companyReportsFetching = false;
+                    if (data && Array.isArray(data.posts) && data.posts.length > 0) {
+                        homeState.companyReportsCache = data.posts;
+                        renderCompanyReportsIntoSlot(data.posts);
+                    }
+                })
+                .catch(() => { homeState.companyReportsFetching = false; });
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(doFetchCompanyReports, { timeout: 1200 });
+        } else {
+            setTimeout(doFetchCompanyReports, 350);
+        }
     }
 
     function renderMainHomeDashboard() {
@@ -3569,6 +3576,9 @@
             : '';
 
         box.innerHTML = `
+            <!-- [0-A단] 초경량 실시간 속보 1줄 티커 바 (유휴 시간 지연 로드 · 클릭 시 실시간 속보 와이어 직행) -->
+            <div id="mh-news-ticker-slot" style="display:none;"></div>
+
             <!-- [0단] AI 데일리 마감/모닝 시황 브리핑 배너 (daily_briefing.json 존재 시 자동 노출) -->
             <div id="mh-daily-ai-slot" style="display:none;"></div>
 
@@ -3846,6 +3856,7 @@
         }
 
         loadDailyAiBriefingBanner();
+        scheduleMainHomeNewsTicker();
     }
 
     let dailyBriefingCache = undefined;
@@ -3858,11 +3869,6 @@
         if (needFetch) {
             if (!dailyBriefingInFlight) {
                 const cb = Math.floor(Date.now() / 60000);
-                const urls = [
-                    `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/daily_briefing.json?t=${cb}`,
-                    `data/daily_briefing.json?t=${cb}`,
-                    `${API_BASE}/api/market/daily-briefing?t=${cb}`
-                ];
                 const fetchOne = async (u) => {
                     const ctrl = new AbortController();
                     const tid = setTimeout(() => ctrl.abort(), 3500);
@@ -3877,7 +3883,15 @@
                     }
                     return null;
                 };
-                dailyBriefingInFlight = Promise.all(urls.map(fetchOne))
+                // Same-Origin Fresh-First: 동일 출처 JSON 우선 조회, 실패 시에만 GitHub Raw/API 폴백
+                dailyBriefingInFlight = (async () => {
+                    const localRes = await fetchOne(`data/daily_briefing.json?t=${cb}`);
+                    if (localRes) return [localRes];
+                    return Promise.all([
+                        fetchOne(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/daily_briefing.json?t=${cb}`),
+                        fetchOne(`${API_BASE}/api/market/daily-briefing?t=${cb}`),
+                    ]);
+                })()
                     .then((results) => {
                         const valid = results.filter(Boolean);
                         if (valid.length > 0) {
@@ -3937,6 +3951,94 @@
                 }
             });
         });
+    }
+
+    // 메인 홈 초경량 실시간 속보 1줄 티커 바 (유휴 시간 지연 로드 — 초기 렌더링 지연 0ms)
+    let mhNewsTickerItems = null;
+    let mhNewsTickerIdx = 0;
+    let mhNewsTickerTimer = null;
+    let mhNewsTickerScheduled = false;
+
+    function renderMainHomeNewsTicker() {
+        const slot = document.getElementById('mh-news-ticker-slot');
+        if (!slot || !Array.isArray(mhNewsTickerItems) || !mhNewsTickerItems.length) return;
+        const idx = ((mhNewsTickerIdx % mhNewsTickerItems.length) + mhNewsTickerItems.length) % mhNewsTickerItems.length;
+        const item = mhNewsTickerItems[idx];
+        const mktTag = item.market === 'US' ? '🇺🇸' : '🇰🇷';
+        const isRisk = item.signal === 'risk';
+        slot.style.display = 'block';
+        slot.innerHTML = `
+            <div class="mh-news-ticker${isRisk ? ' is-risk' : ''}">
+                <span class="mh-nt-live"><span class="mh-nt-dot"></span>LIVE 속보</span>
+                <button type="button" class="mh-nt-headline" id="mh-nt-open-wire" title="${esc(item.title)}">
+                    <span class="mh-nt-badge">${mktTag} ${esc(item.badge || '속보')}</span>
+                    <span class="mh-nt-text">${esc(item.title)}</span>
+                </button>
+                <div class="mh-nt-controls">
+                    <span class="mh-nt-idx">${idx + 1}/${mhNewsTickerItems.length}</span>
+                    <button type="button" class="mh-nt-nav" id="mh-nt-prev" aria-label="이전 속보">‹</button>
+                    <button type="button" class="mh-nt-nav" id="mh-nt-next" aria-label="다음 속보">›</button>
+                    <button type="button" class="mh-nt-more" id="mh-nt-all">전체 보기 →</button>
+                </div>
+            </div>
+        `;
+        const openWire = () => {
+            if (window.NewsWire && typeof window.NewsWire.open === 'function') {
+                window.NewsWire.open('all', true);
+            }
+        };
+        const hBtn = slot.querySelector('#mh-nt-open-wire');
+        const allBtn = slot.querySelector('#mh-nt-all');
+        const prevBtn = slot.querySelector('#mh-nt-prev');
+        const nextBtn = slot.querySelector('#mh-nt-next');
+        if (hBtn) hBtn.addEventListener('click', openWire);
+        if (allBtn) allBtn.addEventListener('click', openWire);
+        if (prevBtn) prevBtn.addEventListener('click', () => { mhNewsTickerIdx -= 1; renderMainHomeNewsTicker(); });
+        if (nextBtn) nextBtn.addEventListener('click', () => { mhNewsTickerIdx += 1; renderMainHomeNewsTicker(); });
+    }
+
+    function scheduleMainHomeNewsTicker() {
+        if (Array.isArray(mhNewsTickerItems) && mhNewsTickerItems.length) {
+            renderMainHomeNewsTicker();
+            return;
+        }
+        if (mhNewsTickerScheduled) return;
+        mhNewsTickerScheduled = true;
+
+        const runFetch = () => {
+            const box = document.getElementById('main-home-dashboard');
+            if (!box || box.style.display === 'none') {
+                mhNewsTickerScheduled = false;
+                return;
+            }
+            const cb = Math.floor(Date.now() / 120000);
+            fetch(`data/news_wire_cache.json?t=${cb}`, { cache: 'no-cache' })
+                .then(r => (r && r.ok ? r.json() : null))
+                .then(d => {
+                    if (!d || !Array.isArray(d.items) || !d.items.length) return;
+                    const highs = d.items.filter(x => x.importance === 'high').slice(0, 6);
+                    mhNewsTickerItems = highs.length >= 3 ? highs : d.items.slice(0, 6);
+                    renderMainHomeNewsTicker();
+                    if (!mhNewsTickerTimer) {
+                        mhNewsTickerTimer = setInterval(() => {
+                            const b = document.getElementById('main-home-dashboard');
+                            if (b && b.style.display !== 'none' && document.visibilityState !== 'hidden') {
+                                mhNewsTickerIdx += 1;
+                                renderMainHomeNewsTicker();
+                            }
+                        }, 5500);
+                    }
+                })
+                .catch(() => {});
+        };
+
+        setTimeout(() => {
+            if (typeof window.requestIdleCallback === 'function') {
+                window.requestIdleCallback(runFetch, { timeout: 2000 });
+            } else {
+                runFetch();
+            }
+        }, 1500);
     }
 
     window.MainHome = {
