@@ -553,6 +553,27 @@ def fetch_us_calendar_for_month(year: int, month: int):
             tv_econ_rows = tv_resp.json().get("result") or []
     except Exception:
         tv_econ_rows = []
+    fx_econ_rows = []
+    try:
+        fx_url = (
+            f"https://calendar-api.fxstreet.com/en/api/v1/eventDates/"
+            f"{m_start}T00:00:00Z/{m_end}T23:59:59Z"
+            f"?&volatilities=NONE&volatilities=LOW&volatilities=MEDIUM&volatilities=HIGH&countries=US"
+        )
+        fx_resp = requests.get(
+            fx_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Origin": "https://www.fxstreet.com",
+                "Referer": "https://www.fxstreet.com/",
+            },
+            timeout=10,
+        )
+        if fx_resp.status_code == 200:
+            data_fx = fx_resp.json()
+            fx_econ_rows = data_fx if isinstance(data_fx, list) else []
+    except Exception:
+        fx_econ_rows = []
 
     # 1. Earnings: 일자별로 그룹핑하여 Key 종목 100% 보존 + 일반 종목 일자별 상위 25개 보존 (월말 누락 원천 방지)
     earn_by_date = {}
@@ -624,10 +645,12 @@ def fetch_us_calendar_for_month(year: int, month: int):
 
     deduped_economic_raw = [econ_dedup_map[k] for k in econ_order]
 
-    # TradingView 공식 경제 캘린더 실제 발표치(actual) 교차 보강 (goodstock123 지연 해소)
+    # 2차 TradingView + 3차 FXStreet 공식 경제 캘린더 실제 발표치(actual) 3중 교차 보강
     import re
     def _norm_econ_title(s):
-        txt = re.sub(r"\s*\([^)]*\)", "", str(s or "").lower())
+        txt = str(s or "").lower()
+        txt = re.sub(r"\((mom|yoy|qoq)\)", r" \1 ", txt)
+        txt = re.sub(r"\s*\([^)]*\)", "", txt)
         txt = (txt.replace("producer price index", "ppi")
                   .replace("consumer price index", "cpi")
                   .replace("gross domestic product", "gdp")
@@ -635,40 +658,44 @@ def fetch_us_calendar_for_month(year: int, month: int):
         txt = re.sub(r"\b(flash|preliminary|prelim|final|est|estimate)\b", "", txt)
         return re.sub(r"[^a-z0-9]+", " ", txt).strip()
 
-    tv_exact = {}
-    tv_nomom = {}
-    for tv in tv_econ_rows:
-        dt_tv = str(tv.get("date") or "")[:10]
-        nt = _norm_econ_title(tv.get("title"))
-        if len(dt_tv) != 10 or not nt:
-            continue
-        if (dt_tv, nt) not in tv_exact or tv.get("actual") is not None:
-            tv_exact[(dt_tv, nt)] = tv
-        nt_nm = re.sub(r"\s+", " ", re.sub(r"\bmom\b", "", nt)).strip()
-        if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
-            if (dt_tv, nt_nm) not in tv_nomom or tv.get("actual") is not None:
-                tv_nomom[(dt_tv, nt_nm)] = tv
-
-    for row in deduped_economic_raw:
-        if row.get("actual") is not None:
-            continue
-        dt_s = str(row.get("t") or "")[:10]
-        nt = _norm_econ_title(row.get("event"))
-        if len(dt_s) != 10 or not nt:
-            continue
-        tv_m = tv_exact.get((dt_s, nt))
-        if not tv_m:
+    def _apply_overlay(src_rows, dt_key, title_key, est_key):
+        exact_map = {}
+        nomom_map = {}
+        for item in src_rows:
+            dt_v = str(item.get(dt_key) or "")[:10]
+            nt = _norm_econ_title(item.get(title_key))
+            if len(dt_v) != 10 or not nt:
+                continue
+            if (dt_v, nt) not in exact_map or item.get("actual") is not None:
+                exact_map[(dt_v, nt)] = item
             nt_nm = re.sub(r"\s+", " ", re.sub(r"\bmom\b", "", nt)).strip()
             if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
-                tv_m = tv_nomom.get((dt_s, nt_nm))
-        if tv_m and tv_m.get("actual") is not None:
-            row["actual"] = tv_m.get("actual")
-            if row.get("previous") is None and tv_m.get("previous") is not None:
-                row["previous"] = tv_m.get("previous")
-            if row.get("estimate") is None and tv_m.get("forecast") is not None:
-                row["estimate"] = tv_m.get("forecast")
-            if not row.get("unit") and tv_m.get("unit"):
-                row["unit"] = tv_m.get("unit")
+                if (dt_v, nt_nm) not in nomom_map or item.get("actual") is not None:
+                    nomom_map[(dt_v, nt_nm)] = item
+
+        for row in deduped_economic_raw:
+            if row.get("actual") is not None:
+                continue
+            dt_s = str(row.get("t") or "")[:10]
+            nt = _norm_econ_title(row.get("event"))
+            if len(dt_s) != 10 or not nt:
+                continue
+            hit = exact_map.get((dt_s, nt))
+            if not hit:
+                nt_nm = re.sub(r"\s+", " ", re.sub(r"\bmom\b", "", nt)).strip()
+                if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
+                    hit = nomom_map.get((dt_s, nt_nm))
+            if hit and hit.get("actual") is not None:
+                row["actual"] = hit.get("actual")
+                if row.get("previous") is None and hit.get("previous") is not None:
+                    row["previous"] = hit.get("previous")
+                if row.get("estimate") is None and hit.get(est_key) is not None:
+                    row["estimate"] = hit.get(est_key)
+                if not row.get("unit") and hit.get("unit"):
+                    row["unit"] = hit.get("unit")
+
+    _apply_overlay(tv_econ_rows, "date", "title", "forecast")
+    _apply_overlay(fx_econ_rows, "dateUtc", "name", "consensus")
 
     # 1) 후행 유령 필터(1~4일) + 2) 선행/인접 유령 필터(±3일 내 정상 행이 있는 actual=None & previous=None 임시 행 제거)
     released_ev_prev = {}
