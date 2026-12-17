@@ -517,25 +517,28 @@
         } catch (e) { }
     }
 
-    // 데이터 로드 (로컬/GitHub Raw/백엔드 중 updated_at이 가장 최신인 캐시를 자동 선택 + 실시간 주가 패치)
+    // 데이터 로드 (동일 출처 Fresh-First + 인플라이트 중복 방지 + 장애 시 GitHub Raw/백엔드/CDN 폴백)
     async function ensureDataLoaded() {
         if (state.cache) {
             syncKrQuantWithLatestStocks(state.cache);
             return state.cache;
         }
-        state.loading = true;
+        if (state.loadPromise) {
+            return state.loadPromise;
+        }
+
         const cb = Math.floor(Date.now() / 180000); // 3분 단위 캐시 버스터
         const urls = [
-            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`,
             `data/quant_hub_cache.json?t=${cb}`,
+            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/quant_hub_cache.json?t=${cb}`,
             `/data/quant_hub_cache.json?t=${cb}`,
             `${API_BASE}/api/quant/hub`,
             `https://cdn.jsdelivr.net/gh/sjsks1/dajavata-backend@main/data/quant_hub_cache.json?t=${cb}`
         ];
 
-        const fetchCandidate = async (u) => {
+        const fetchCandidate = async (u, ms = 4500) => {
             const ctrl = new AbortController();
-            const tid = setTimeout(() => ctrl.abort(), 3500);
+            const tid = setTimeout(() => ctrl.abort(), ms);
             try {
                 const res = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
                 if (!res.ok) return null;
@@ -551,37 +554,50 @@
             return null;
         };
 
-        // 통합 싱글톤 캐시가 이미 준비/진행 중이면 재사용 (중복 3MB 다운로드 방지)
-        if (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising) {
-            state.cache = window._dajavataQuantHubCache;
+        const finalizeCache = (parsed) => {
+            state.cache = parsed;
+            window._dajavataQuantHubCache = parsed;
             syncKrQuantWithLatestStocks(state.cache);
             state.loading = false;
             syncQuantHubLiveKrQuotes(false);
+            if (state.market === 'US') syncQuantHubLiveUsQuotes(false);
             return state.cache;
-        }
-        if (typeof window.dajavataLoadQuantHubCache === 'function') {
-            try {
-                const shared = await window.dajavataLoadQuantHubCache();
-                if (shared && shared.rising) {
-                    state.cache = shared;
-                    syncKrQuantWithLatestStocks(state.cache);
-                    state.loading = false;
-                    syncQuantHubLiveKrQuotes(false);
-                    return state.cache;
-                }
-            } catch (e) {}
+        };
+
+        // 통합 싱글톤 캐시가 이미 준비/진행 중이면 재사용 (중복 2.4MB 다운로드 방지)
+        if (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising) {
+            return finalizeCache(window._dajavataQuantHubCache);
         }
 
-        // 상위 2개 소스(로컬 정적 파일 / GitHub Raw) 폴백 조회
-        try {
-            const fastResults = await Promise.all([fetchCandidate(urls[0]), fetchCandidate(urls[1])]);
-            const validFast = fastResults.filter(Boolean);
+        state.loading = true;
+        const run = (async () => {
+            if (typeof window.dajavataLoadQuantHubCache === 'function') {
+                try {
+                    const shared = await window.dajavataLoadQuantHubCache();
+                    if (shared && shared.rising) {
+                        return finalizeCache(shared);
+                    }
+                } catch (e) {}
+            }
+
+            // 1차: 동일 출처 Cloudflare Pages 정적 파일 우선 조회 (불필요한 2중 다운로드 차단)
+            const localParsed = await fetchCandidate(urls[0], 4500);
+            const hasFullMf = !!(localParsed && localParsed.money_flow && (
+                (localParsed.money_flow.mmf && localParsed.money_flow.mmf.length) ||
+                (localParsed.money_flow.krDepositSeries && localParsed.money_flow.krDepositSeries.length)
+            ));
+            if (localParsed && hasFullMf) {
+                return finalizeCache(localParsed);
+            }
+
+            // 2차: 로컬 실패 또는 데이터 불완전 시 GitHub Raw 및 순차 폴백 조회
+            const rawParsed = await fetchCandidate(urls[1], 5000);
+            const validFast = [localParsed, rawParsed].filter(Boolean);
             if (validFast.length > 0) {
                 validFast.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-                state.cache = validFast[0];
-                // 만약 선택된 캐시(예: 구버전 GitHub Raw)에 money_flow.cot/mmf/krDepositSeries가 비어있고 다른 후보(로컬 최신본)에 존재하면 즉시 보강
-                if (validFast.length > 1 && state.cache.money_flow && validFast[1].money_flow) {
-                    const mf0 = state.cache.money_flow;
+                const chosen = validFast[0];
+                if (validFast.length > 1 && chosen.money_flow && validFast[1].money_flow) {
+                    const mf0 = chosen.money_flow;
                     const mf1 = validFast[1].money_flow;
                     if ((!mf0.mmf || !mf0.mmf.length) && mf1.mmf && mf1.mmf.length) mf0.mmf = mf1.mmf;
                     if ((!mf0.cot || !Object.keys(mf0.cot).length) && mf1.cot && Object.keys(mf1.cot).length) mf0.cot = mf1.cot;
@@ -591,28 +607,25 @@
                     if (mf1.ipoLatest && mf1.ipoLatest.length > (mf0.ipoLatest || []).length) mf0.ipoLatest = mf1.ipoLatest;
                     if (mf1.ipoLatestAll && mf1.ipoLatestAll.length > (mf0.ipoLatestAll || []).length) mf0.ipoLatestAll = mf1.ipoLatestAll;
                 }
-                syncKrQuantWithLatestStocks(state.cache);
-                state.loading = false;
-                syncQuantHubLiveKrQuotes(false);
-                if (state.market === 'US') syncQuantHubLiveUsQuotes(false);
-                return state.cache;
+                return finalizeCache(chosen);
             }
-        } catch (e) { }
 
-        // 만약 상위 2개가 모두 실패하면 나머지 폴백 순차 시도
-        for (let i = 2; i < urls.length; i++) {
-            const parsed = await fetchCandidate(urls[i]);
-            if (parsed) {
-                state.cache = parsed;
-                syncKrQuantWithLatestStocks(state.cache);
-                state.loading = false;
-                syncQuantHubLiveKrQuotes(false);
-                if (state.market === 'US') syncQuantHubLiveUsQuotes(false);
-                return state.cache;
+            for (let i = 2; i < urls.length; i++) {
+                const parsed = await fetchCandidate(urls[i], 4500);
+                if (parsed) {
+                    return finalizeCache(parsed);
+                }
             }
+            state.loading = false;
+            return null;
+        })();
+
+        state.loadPromise = run;
+        try {
+            return await run;
+        } finally {
+            if (state.loadPromise === run) state.loadPromise = null;
         }
-        state.loading = false;
-        return null;
     }
 
     // 상단 공통 헤더 및 8대 모듈 네비게이션 렌더링

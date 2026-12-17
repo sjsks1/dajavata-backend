@@ -891,6 +891,7 @@ body.light-theme .nw-toolbar { background: #ffffff; border-color: #e2e8f0; }
 body.light-theme .nw-tab-btn { background: #f8fafc; color: #334155; border-color: #cbd5e1; }
 body.light-theme .nw-tab-btn.active { background: #e0f2fe; color: #0369a1; border-color: #0284c7; }
 body.light-theme .nw-tab-cnt { background: #e2e8f0; color: #475569; }
+body.light-theme .nw-tab-btn.active .nw-tab-cnt { background: #bae6fd; color: #0369a1; }
 body.light-theme .nw-sub-btn { background: #f8fafc; color: #475569; border-color: #cbd5e1; }
 body.light-theme .nw-sub-btn.active { background: #e0e7ff; color: #3730a3; border-color: #6366f1; }
 body.light-theme .nw-card { background: #ffffff; border-color: #e2e8f0; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); }

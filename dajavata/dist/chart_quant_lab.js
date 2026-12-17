@@ -68,6 +68,35 @@
         return Math.round(n).toLocaleString('ko-KR') + '원';
     }
 
+    function formatCandleTime(t) {
+        if (t == null) return '-';
+        if (typeof t === 'number' && Number.isFinite(t)) {
+            const ms = t > 1e12 ? t : t * 1000;
+            const kst = new Date(ms + 9 * 3600 * 1000);
+            const mm = String(kst.getUTCMonth() + 1).padStart(2, '0');
+            const dd = String(kst.getUTCDate()).padStart(2, '0');
+            const hh = String(kst.getUTCHours()).padStart(2, '0');
+            const mi = String(kst.getUTCMinutes()).padStart(2, '0');
+            return `${mm}-${dd} ${hh}:${mi} KST`;
+        }
+        if (typeof t === 'object' && t.year && t.month && t.day) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return String(t);
+    }
+
+    let activeEscHandler = null;
+    function closeAllModals() {
+        const tm = document.getElementById('cql-tm-modal-overlay');
+        if (tm) tm.remove();
+        const gd = document.getElementById('cql-guide-modal-overlay');
+        if (gd) gd.remove();
+        if (activeEscHandler) {
+            document.removeEventListener('keydown', activeEscHandler);
+            activeEscHandler = null;
+        }
+    }
+
     function loadPrefs() {
         try {
             const raw = localStorage.getItem(PREF_KEY);
@@ -575,16 +604,22 @@
 
         // 3. Stockbee Momentum Burst (MB) & Episodic Pivot (EP)
         if (state.showStockbee && state.stockbee) {
+            const ftdTimes = new Set(
+                (state.showOneil && state.oneil && Array.isArray(state.oneil.ftdDays))
+                    ? state.oneil.ftdDays.map((f) => String(f.time))
+                    : []
+            );
             (state.stockbee.events || []).forEach((ev) => {
                 const x = timeScale.timeToCoordinate(ev.time);
                 const y = series.priceToCoordinate(ev.low);
                 if (x == null || y == null || isNaN(x) || isNaN(y) || x < 42 || x > rightX) return;
                 const isEp = ev.type === 'EP';
+                const yOffset = ftdTimes.has(String(ev.time)) ? 34 : 16;
                 drawPill(
                     ctx,
                     isEp ? `⚡EP` : `🚀MB`,
                     x,
-                    Math.min(H - 12, y + 16),
+                    Math.min(H - 12, y + yOffset),
                     isEp ? 'rgba(124, 58, 237, 0.92)' : 'rgba(2, 132, 199, 0.92)',
                     isEp ? '#c4b5fd' : '#7dd3fc',
                     '#ffffff'
@@ -636,7 +671,7 @@
                 <div class="cql-chip cql-oneil cql-tone-${esc(o.tone)}">
                     <strong>🛡️ 오닐 분배·FTD</strong>
                     <span>${tfMeta.isDaily ? '25일 분배일' : '25봉 분배봉'} ${o.activeDist25}회 (${esc(o.status)})</span>
-                    <span class="cql-sub">${o.latestFtd ? `최근 FTD: ${esc(o.latestFtd.time)} (+${o.latestFtd.pct}%)` : '최근 180봉 FTD 미탐지'}</span>
+                    <span class="cql-sub">${o.latestFtd ? `최근 FTD: ${esc(formatCandleTime(o.latestFtd.time))} (+${o.latestFtd.pct}%)` : '최근 180봉 FTD 미탐지'}</span>
                 </div>
             `);
         }
@@ -665,6 +700,18 @@
                     <strong>📊 4축 관측 스코어 ${sc.total}/100</strong>
                     <span class="cql-axes-wrap">${barsHtml}</span>
                     <span class="cql-sub">ATR ${sc.atrPct}% · ${tfMeta.isDaily ? '50일선' : '50봉선'} 이격 ${sc.extFrom50 > 0 ? '+' : ''}${sc.extFrom50}%</span>
+                </div>
+            `);
+        }
+        const metricCount = (state.showVcp && state.vcp ? 1 : 0)
+            + (state.showOneil && state.oneil ? 1 : 0)
+            + (state.showStockbee && state.stockbee ? 1 : 0)
+            + (state.showScorecard && state.scorecard ? 1 : 0);
+        if (metricCount === 0) {
+            parts.push(`
+                <div class="cql-chip cql-oneil cql-tone-warn">
+                    <strong>ℹ️ 캔들 표본 부족</strong>
+                    <span>퀀트 랩 계산에는 최소 25봉 이상이 필요합니다 (현재 ${state.candles.length}봉)</span>
                 </div>
             `);
         }
@@ -746,13 +793,60 @@
         };
     }
 
+    function openGuideModal() {
+        closeAllModals();
+        const overlay = document.createElement('div');
+        overlay.id = 'cql-guide-modal-overlay';
+        overlay.className = 'cql-modal-overlay';
+        overlay.innerHTML = `
+            <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
+                <div class="cql-modal-head">
+                    <div>
+                        <h3>❓ AI 차트 퀀트 랩 5대 지표 가이드</h3>
+                        <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
+                    </div>
+                    <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
+                </div>
+                <div class="cql-guide-list">
+                    <div class="cql-guide-item">
+                        <strong>📐 마크 미너비니 VCP &amp; Stage 2 추세</strong>
+                        <p>이동평균선 정배열·52주 고저 위치 등 8대 추세 조건과 최근 변동성 수축 구간(T1→T2→T3), 거래량 고갈 여부, 직전 수축 고점 피벗선을 표시합니다. (일봉 기준 권장)</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🛡️ 윌리엄 오닐 분배일(D) &amp; 바닥 확인일(★ FTD)</strong>
+                        <p>전일 대비 -0.2% 이상 하락하며 거래량이 증가한 날을 분배일(D)로 카운트(최근 25봉 5회 이상 시 경계)하고, 조정 후 4~10봉 내 거래량 동반 +1.5%↑ 반등일을 ★ FTD로 포착합니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🚀 Stockbee 모멘텀 버스트(MB) &amp; 에피소딕 피벗(EP)</strong>
+                        <p>거래량 급증 +4%↑ 장대양봉(MB)과 대량거래 갭/박스권 돌파(EP)를 마커로 표시하고, 해당 종목 과거 전체 캔들에서 신호 이후 5봉·20봉 평균 수익률 및 상승 비율을 집계합니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>📊 4축 정량 관측 스코어 (100점)</strong>
+                        <p>추세 구조·돌파 확인·변동성 안정·수급 참여도(각 25점)와 ATR%·50선 이격도를 중립적으로 수치화합니다. 매수/매도 신호가 아닌 현재 차트 상태의 정량 요약입니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
+                        <p>해당 종목의 실제 최근 변동성 분포에서 3,000회 무작위 경로를 추출해 지정한 손절가 vs 목표가의 선도달 비율과 기대 R값을 통계적으로 검증하며, 트레이더 룸 리스크 계산기로 1클릭 연동됩니다.</p>
+                    </div>
+                </div>
+                <div class="cql-tm-footer">
+                    <span class="cql-disclaimer">※ 모든 지표는 과거 가격·거래량 기반 객관적 관찰 도구이며, 투자 판단의 책임은 이용자 본인에게 있습니다.</span>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        overlay.querySelector('#cql-guide-close').addEventListener('click', closeAllModals);
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
+        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
+        document.addEventListener('keydown', activeEscHandler);
+    }
+
     function openTimeMachineModal() {
         if (!state.candles || state.candles.length < 25) {
             alert('시뮬레이션에 필요한 캔들 데이터가 아직 불러와지지 않았습니다.');
             return;
         }
-        const existing = document.getElementById('cql-tm-modal-overlay');
-        if (existing) existing.remove();
+        closeAllModals();
 
         const lastClose = Number(state.candles[state.candles.length - 1].close) || 0;
         const atr = computeAtr(state.candles, 14) || (lastClose * 0.025);
@@ -794,6 +888,7 @@
                         </select>
                     </label>
                 </div>
+                <div id="cql-tm-rr-preview" class="cql-tm-rr-preview"></div>
                 <div class="cql-tm-presets">
                     <button type="button" class="cql-mini-btn" id="cql-preset-atr">ATR 1.5x / 3.0x 기본값</button>
                     ${state.vcp && state.vcp.pivotPrice ? `<button type="button" class="cql-mini-btn" id="cql-preset-vcp">VCP 피벗 기준 (${esc(fmtPx(state.vcp.pivotPrice, state.isOverseas))})</button>` : ''}
@@ -846,13 +941,38 @@
             `;
         };
 
-        overlay.querySelector('#cql-tm-close').addEventListener('click', () => overlay.remove());
-        overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
-        overlay.querySelector('#cql-run-sim').addEventListener('click', renderSim);
+        const updateRrPreview = () => {
+            const pv = document.getElementById('cql-tm-rr-preview');
+            if (!pv) return;
+            const entry = Number(document.getElementById('cql-in-entry').value);
+            const stop = Number(document.getElementById('cql-in-stop').value);
+            const target = Number(document.getElementById('cql-in-target').value);
+            if (stop > 0 && entry > stop && target > entry) {
+                const riskPct = (((entry - stop) / entry) * 100).toFixed(1);
+                const rewPct = (((target - entry) / entry) * 100).toFixed(1);
+                const rr = ((target - entry) / (entry - stop)).toFixed(2);
+                pv.innerHTML = `실시간 기준폭: <b class="cql-rr-risk">손절 -${riskPct}%</b> · <b class="cql-rr-ok">목표 +${rewPct}%</b> · <b class="cql-rr-cyan">손익비 ${rr} : 1</b>`;
+            } else {
+                pv.innerHTML = `<span class="cql-rr-risk">손절가 &lt; 진입가 &lt; 목표가 순서로 입력해 주세요.</span>`;
+            }
+        };
+
+        ['#cql-in-entry', '#cql-in-stop', '#cql-in-target'].forEach((id) => {
+            const el = overlay.querySelector(id);
+            if (el) el.addEventListener('input', updateRrPreview);
+        });
+        updateRrPreview();
+
+        overlay.querySelector('#cql-tm-close').addEventListener('click', closeAllModals);
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
+        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
+        document.addEventListener('keydown', activeEscHandler);
+        overlay.querySelector('#cql-run-sim').addEventListener('click', () => { updateRrPreview(); renderSim(); });
         overlay.querySelector('#cql-preset-atr').addEventListener('click', () => {
             document.getElementById('cql-in-entry').value = defEntry;
             document.getElementById('cql-in-stop').value = defStop;
             document.getElementById('cql-in-target').value = defTarget;
+            updateRrPreview();
             renderSim();
         });
         const vcpBtn = overlay.querySelector('#cql-preset-vcp');
@@ -862,6 +982,7 @@
                 document.getElementById('cql-in-entry').value = piv;
                 document.getElementById('cql-in-stop').value = roundPx(piv * 0.93);
                 document.getElementById('cql-in-target').value = roundPx(piv * 1.18);
+                updateRrPreview();
                 renderSim();
             });
         }
@@ -869,7 +990,7 @@
             const entry = Number(document.getElementById('cql-in-entry').value);
             const stop = Number(document.getElementById('cql-in-stop').value);
             const target = Number(document.getElementById('cql-in-target').value);
-            overlay.remove();
+            closeAllModals();
             if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                 window.TraderRoom.navigate('trader-calc', {
                     code: stockCode,
@@ -925,9 +1046,18 @@
             if (tmBtn) {
                 tmBtn.addEventListener('click', openTimeMachineModal);
             }
+            const guideBtn = container.querySelector('#cs-btn-ql-guide');
+            if (guideBtn) {
+                guideBtn.addEventListener('click', openGuideModal);
+            }
             renderSummaryBar();
         },
         onCandlesLoaded(candles, stock, isOverseas, timeframe) {
+            const prevCode = state.stock && state.stock.code;
+            const nextCode = stock && stock.code;
+            if (prevCode && nextCode && prevCode !== nextCode) {
+                closeAllModals();
+            }
             state.candles = Array.isArray(candles) ? candles : [];
             state.stock = stock || null;
             state.isOverseas = !!isOverseas;
@@ -943,5 +1073,7 @@
             drawOnCanvas(ctx, chart, series);
         },
         openTimeMachine: openTimeMachineModal,
+        openGuide: openGuideModal,
+        closeModals: closeAllModals,
     };
 })();

@@ -132,36 +132,58 @@
 
     async function loadMarketNoteData(force = false) {
         if (state.data && !force) return state.data;
+        if (state.loadPromise && !force) return state.loadPromise;
         state.loading = true;
-        const t = Date.now();
-        const urls = [
-            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/market_note_cache.json?t=${t}`,
-            `data/market_note_cache.json?t=${t}`,
-        ];
-        let best = state.data;
-        let bestTs = parseTsKey(best && best.updated_at);
-
-        await Promise.all(urls.map(async (u) => {
+        const cb = force ? Date.now() : Math.floor(Date.now() / 120000);
+        const fetchOne = async (u, ms = 5000) => {
             try {
                 const ctrl = new AbortController();
-                const tm = setTimeout(() => ctrl.abort(), 6000);
-                const r = await fetch(u, { signal: ctrl.signal, cache: 'no-store' });
+                const tm = setTimeout(() => ctrl.abort(), ms);
+                const r = await fetch(u, { signal: ctrl.signal, cache: force ? 'no-store' : 'no-cache' });
                 clearTimeout(tm);
-                if (!r.ok) return;
+                if (!r.ok) return null;
                 const d = await r.json();
-                if (d && d.overnight_board) {
-                    const k = parseTsKey(d.updated_at);
+                return (d && d.overnight_board) ? d : null;
+            } catch (e) {
+                return null;
+            }
+        };
+
+        const run = (async () => {
+            let best = state.data;
+            let bestTs = parseTsKey(best && best.updated_at);
+
+            // Same-Origin Fresh-First: 동일 출처 CDN 우선 조회, 실패 또는 수동 강제갱신 시에만 GitHub Raw 폴백
+            const localData = await fetchOne(`data/market_note_cache.json?t=${cb}`, 4500);
+            if (localData) {
+                const k = parseTsKey(localData.updated_at);
+                if (!best || k >= bestTs) {
+                    best = localData;
+                    bestTs = k;
+                }
+            }
+            if (!localData || force) {
+                const rawData = await fetchOne(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/market_note_cache.json?t=${cb}`, 6000);
+                if (rawData) {
+                    const k = parseTsKey(rawData.updated_at);
                     if (!best || k >= bestTs) {
-                        best = d;
+                        best = rawData;
                         bestTs = k;
                     }
                 }
-            } catch (e) {}
-        }));
+            }
 
-        if (best) state.data = best;
-        state.loading = false;
-        return state.data;
+            if (best) state.data = best;
+            state.loading = false;
+            return state.data;
+        })();
+
+        state.loadPromise = run;
+        try {
+            return await run;
+        } finally {
+            if (state.loadPromise === run) state.loadPromise = null;
+        }
     }
 
     async function loadVoteData() {
@@ -668,8 +690,8 @@
                 <h3>
                     <span>📊 코스피 · 코스닥 20일 등락비율(ADR) 통합 비교</span>
                     <span style="font-size:12px; color:var(--text-muted);">
-                        <strong style="color:#38bdf8;">━ 코스피 ${kpAdr.toFixed(1)}%</strong> ·
-                        <strong style="color:#f59e0b;">┅ 코스닥 ${kqAdr.toFixed(1)}%</strong>
+                        <strong class="mn-adr-legend-kp">━ 코스피 ${kpAdr.toFixed(1)}%</strong> ·
+                        <strong class="mn-adr-legend-kq">┅ 코스닥 ${kqAdr.toFixed(1)}%</strong>
                     </span>
                 </h3>
                 ${renderDualAdrChartSvg(s.kospiAdrSeries, s.kosdaqAdrSeries)}

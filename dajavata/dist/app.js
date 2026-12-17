@@ -367,7 +367,10 @@ document.addEventListener('DOMContentLoaded', () => {
             window.allStocks = best.list;
             window._stockUpdatedAt = getKstDate(best.updated || new Date());
             updateHeaderBadge();
-            if (window.MainHome && typeof window.MainHome.syncLivePrices === 'function') {
+            const defViewEl = document.getElementById('default-view-container');
+            const mhEl = document.getElementById('main-home-dashboard');
+            const isHomeVis = !!(currentMode === 'home' && mhEl && mhEl.style.display !== 'none' && (!defViewEl || defViewEl.style.display !== 'none'));
+            if (isHomeVis && window.MainHome && typeof window.MainHome.syncLivePrices === 'function') {
                 window.MainHome.syncLivePrices(false);
             }
             return window.allStocks;
@@ -1010,6 +1013,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 3-2. PRO 나만의 조건검색식 / 실시간 워치리스트 (?view=screener | ?view=watchlist)
             if ((view === 'screener' || view === 'watchlist') && window.DajavataPro) {
+                currentMode = view;
                 if (window.ChartScanner) window.ChartScanner.hide();
                 window.DajavataPro.navigate(view === 'screener' ? 'custom-screener' : 'pro-watchlist', false);
                 return true;
@@ -1018,6 +1022,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // 4. AI 차트 스캐너 (?view=scanner)
             if (view === 'scanner') {
                 if (window.ChartScanner) {
+                    currentMode = 'scanner';
                     window.ChartScanner.show();
                     const codeParam = params.get('code') || params.get('symbol');
                     const curState = typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
@@ -1034,12 +1039,14 @@ document.addEventListener('DOMContentLoaded', () => {
             if (view === 'trader' || view === 'trader-room') {
                 if (window.ChartScanner) window.ChartScanner.hide();
                 if (window.TraderRoom) {
+                    currentMode = 'trader';
                     window.TraderRoom.navigate(tab || 'trader-today');
                     setPageSeo("트레이더 룸", "다자바타 트레이더 맞춤형 매매 시나리오 및 리스크 관리 도구");
                     return true;
                 }
             }
             if (view === 'quant' && window.QuantHub) {
+                currentMode = 'quant';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 const marketParam = params.get('market');
                 if (marketParam === 'KR' || marketParam === 'US') window.QuantHub.market = marketParam;
@@ -1048,18 +1055,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             }
             if (view === 'community' && window.CommunityHub) {
+                currentMode = 'community';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 window.CommunityHub.navigate(tab || 'community-vault');
                 setPageSeo("다자바타 알파 라운지", "다자바타 알파 차트·시나리오 볼트 및 투자자 집단지성 커뮤니티");
                 return true;
             }
             if (view === 'market-note' && window.MarketNote) {
+                currentMode = 'market-note';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 window.MarketNote.open(tab || 'pulse', false);
                 setPageSeo("마켓 인텔리전스 (PULSE)", "장전 반도체 상관, 한·미 공포탐욕·20일 ADR, 관세청 10대 수출 모멘텀, SEIBro 의무보유 해제, 공모주 청약, 5년 시장 밸류에이션");
                 return true;
             }
             if (view === 'news-wire' && window.NewsWire) {
+                currentMode = 'news-wire';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 window.NewsWire.open(tab || 'all', false);
                 setPageSeo("실시간 속보 · 공시 와이어 (LIVE)", "국내 실시간 주식 속보·특징주·DART 전자공시와 미국 외신 한글번역·SEC EDGAR(8-K/Form 4) 공시 통합 피드");
@@ -1285,7 +1295,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }
             } else if (currentMode === 'home') {
-                if (window.MainHome && typeof window.MainHome.render === 'function') {
+                const defViewEl = document.getElementById('default-view-container');
+                const mhDash = document.getElementById('main-home-dashboard');
+                if (mhDash && mhDash.style.display !== 'none' && (!defViewEl || defViewEl.style.display !== 'none') && window.MainHome && typeof window.MainHome.render === 'function') {
                     window.MainHome.render();
                 }
             } else if (currentMode === 'themes' && !isThemeDetail) {
