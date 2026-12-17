@@ -534,6 +534,25 @@ def fetch_us_calendar_for_month(year: int, month: int):
     split_raw = fetch_json(f"https://goodstock123.com/api/fundamentals/calendar-splits?board=1&from={m_start}&to={m_end}&v=1", timeout=8, default={}) or {}
     div_raw = fetch_json(f"https://goodstock123.com/api/fundamentals/calendar-dividends?board=1&from={m_start}&to={m_end}&v=2", timeout=10, default={}) or {}
     econ_raw = fetch_json(f"https://goodstock123.com/api/fundamentals/calendar-economic?from={m_start}&to={m_end}&v=1", timeout=8, default={}) or {}
+    tv_econ_rows = []
+    try:
+        tv_url = (
+            f"https://economic-calendar.tradingview.com/events"
+            f"?from={m_start}T00:00:00.000Z&to={m_end}T23:59:59.000Z&countries=US"
+        )
+        tv_resp = requests.get(
+            tv_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Origin": "https://www.tradingview.com",
+                "Referer": "https://www.tradingview.com/",
+            },
+            timeout=10,
+        )
+        if tv_resp.status_code == 200:
+            tv_econ_rows = tv_resp.json().get("result") or []
+    except Exception:
+        tv_econ_rows = []
 
     # 1. Earnings: 일자별로 그룹핑하여 Key 종목 100% 보존 + 일반 종목 일자별 상위 25개 보존 (월말 누락 원천 방지)
     earn_by_date = {}
@@ -604,32 +623,87 @@ def fetch_us_calendar_for_month(year: int, month: int):
                     existing["unit"] = r.get("unit")
 
     deduped_economic_raw = [econ_dedup_map[k] for k in econ_order]
-    # 직전 1~4일 내 동일 이벤트명 + 동일 previous 값으로 이미 actual 발표 완료된 항목의
-    # actual: None 유령 중복 일정(예: 금요일 CFTC가 월요일에 중복 생성) 자동 제거
-    released_ev_prev = {}
+
+    # TradingView 공식 경제 캘린더 실제 발표치(actual) 교차 보강 (goodstock123 지연 해소)
+    import re
+    def _norm_econ_title(s):
+        txt = re.sub(r"\s*\([^)]*\)", "", str(s or "").lower())
+        txt = (txt.replace("producer price index", "ppi")
+                  .replace("consumer price index", "cpi")
+                  .replace("gross domestic product", "gdp")
+                  .replace("nonfarm payrolls", "non farm payrolls"))
+        txt = re.sub(r"\b(flash|preliminary|prelim|final|est|estimate)\b", "", txt)
+        return re.sub(r"[^a-z0-9]+", " ", txt).strip()
+
+    tv_exact = {}
+    tv_nomom = {}
+    for tv in tv_econ_rows:
+        dt_tv = str(tv.get("date") or "")[:10]
+        nt = _norm_econ_title(tv.get("title"))
+        if len(dt_tv) != 10 or not nt:
+            continue
+        if (dt_tv, nt) not in tv_exact or tv.get("actual") is not None:
+            tv_exact[(dt_tv, nt)] = tv
+        nt_nm = re.sub(r"\s+", " ", re.sub(r"\bmom\b", "", nt)).strip()
+        if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
+            if (dt_tv, nt_nm) not in tv_nomom or tv.get("actual") is not None:
+                tv_nomom[(dt_tv, nt_nm)] = tv
+
     for row in deduped_economic_raw:
+        if row.get("actual") is not None:
+            continue
+        dt_s = str(row.get("t") or "")[:10]
+        nt = _norm_econ_title(row.get("event"))
+        if len(dt_s) != 10 or not nt:
+            continue
+        tv_m = tv_exact.get((dt_s, nt))
+        if not tv_m:
+            nt_nm = re.sub(r"\s+", " ", re.sub(r"\bmom\b", "", nt)).strip()
+            if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
+                tv_m = tv_nomom.get((dt_s, nt_nm))
+        if tv_m and tv_m.get("actual") is not None:
+            row["actual"] = tv_m.get("actual")
+            if row.get("previous") is None and tv_m.get("previous") is not None:
+                row["previous"] = tv_m.get("previous")
+            if row.get("estimate") is None and tv_m.get("forecast") is not None:
+                row["estimate"] = tv_m.get("forecast")
+            if not row.get("unit") and tv_m.get("unit"):
+                row["unit"] = tv_m.get("unit")
+
+    # 1) 후행 유령 필터(1~4일) + 2) 선행/인접 유령 필터(±3일 내 정상 행이 있는 actual=None & previous=None 임시 행 제거)
+    released_ev_prev = {}
+    solid_ev_days = {}
+    for row in deduped_economic_raw:
+        dt_s = str(row.get("t") or "")[:10]
+        ev_l = str(row.get("event") or "").strip().lower()
+        if len(dt_s) != 10 or not ev_l:
+            continue
+        try:
+            d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+        except Exception:
+            continue
         if row.get("actual") is not None and row.get("previous") is not None:
-            dt_s = str(row.get("t") or "")[:10]
-            ev_l = str(row.get("event") or "").strip().lower()
-            if len(dt_s) == 10 and ev_l:
-                try:
-                    d_ord = datetime.date.fromisoformat(dt_s).toordinal()
-                    released_ev_prev.setdefault((ev_l, str(row.get("previous"))), []).append(d_ord)
-                except Exception:
-                    pass
+            released_ev_prev.setdefault((ev_l, str(row.get("previous"))), []).append(d_ord)
+        if row.get("actual") is not None or row.get("previous") is not None:
+            solid_ev_days.setdefault(ev_l, []).append(d_ord)
+
     deduped_economic = []
     for row in deduped_economic_raw:
-        if row.get("actual") is None and row.get("previous") is not None:
-            dt_s = str(row.get("t") or "")[:10]
-            ev_l = str(row.get("event") or "").strip().lower()
-            prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
-            if len(dt_s) == 10 and prev_ords:
-                try:
-                    d_ord = datetime.date.fromisoformat(dt_s).toordinal()
-                    if any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
+        dt_s = str(row.get("t") or "")[:10]
+        ev_l = str(row.get("event") or "").strip().lower()
+        if len(dt_s) == 10 and ev_l:
+            try:
+                d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+                if row.get("actual") is None and row.get("previous") is not None:
+                    prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
+                    if prev_ords and any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
                         continue
-                except Exception:
-                    pass
+                if row.get("actual") is None and row.get("previous") is None:
+                    s_ords = solid_ev_days.get(ev_l)
+                    if s_ords and any(0 < abs(s_ord - d_ord) <= 3 for s_ord in s_ords):
+                        continue
+            except Exception:
+                pass
         deduped_economic.append(row)
 
     return {

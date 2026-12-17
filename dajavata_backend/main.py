@@ -3028,7 +3028,9 @@ def get_quant_calendar_month(year: int = None, month: int = None):
     ym_key = f"{y:04d}-{m:02d}"
 
     cached = _calendar_month_cache.get(ym_key)
-    if cached and (time.time() - cached["ts"] < 1800):
+    is_current_month = (y == now_dt.year and m == now_dt.month)
+    cache_ttl = 900 if is_current_month else 1800
+    if cached and (time.time() - cached["ts"] < cache_ttl):
         return cached["data"]
 
     last_day = pycal.monthrange(y, m)[1]
@@ -3045,6 +3047,24 @@ def get_quant_calendar_month(year: int = None, month: int = None):
             pass
         return {}
 
+    def _get_tv_economic():
+        try:
+            tv_url = (
+                f"https://economic-calendar.tradingview.com/events"
+                f"?from={m_start}T00:00:00.000Z&to={m_end}T23:59:59.000Z&countries=US"
+            )
+            tv_headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Origin": "https://www.tradingview.com",
+                "Referer": "https://www.tradingview.com/",
+            }
+            r = requests.get(tv_url, headers=tv_headers, timeout=8)
+            if r.status_code == 200:
+                return r.json().get("result") or []
+        except Exception:
+            pass
+        return []
+
     cal_urls = [
         f"https://goodstock123.com/api/fundamentals/calendar-earnings?from={m_start}&to={m_end}&v=2",
         f"https://goodstock123.com/api/fundamentals/calendar-ipos?from={m_start}&to={m_end}&v=1",
@@ -3052,8 +3072,10 @@ def get_quant_calendar_month(year: int = None, month: int = None):
         f"https://goodstock123.com/api/fundamentals/calendar-dividends?board=1&from={m_start}&to={m_end}&v=2",
         f"https://goodstock123.com/api/fundamentals/calendar-economic?from={m_start}&to={m_end}&v=1",
     ]
-    with ThreadPoolExecutor(max_workers=5) as ex_cal:
+    with ThreadPoolExecutor(max_workers=6) as ex_cal:
+        tv_fut = ex_cal.submit(_get_tv_economic)
         earn_raw, ipo_raw, split_raw, div_raw, econ_raw = list(ex_cal.map(_get, cal_urls))
+        tv_econ_rows = tv_fut.result()
 
     earn_by_date = {}
     earn_counts = {}
@@ -3117,32 +3139,90 @@ def get_quant_calendar_month(year: int = None, month: int = None):
                     existing["unit"] = r.get("unit")
 
     deduped_economic_raw = [econ_dedup_map[k] for k in econ_order]
-    # 직전 1~4일 내 동일 이벤트명 + 동일 previous 값으로 이미 actual 발표 완료된 항목의
-    # actual: None 유령 중복 일정(예: 금요일 CFTC가 월요일에 중복 생성) 자동 제거
-    released_ev_prev = {}
+
+    # TradingView 공식 경제 캘린더 실제 발표치(actual) 교차 보강 (goodstock123 지연 해소)
+    import re
+    def _norm_econ_title(s):
+        txt = re.sub(r"\s*\([^)]*\)", "", str(s or "").lower())
+        txt = (txt.replace("producer price index", "ppi")
+                  .replace("consumer price index", "cpi")
+                  .replace("gross domestic product", "gdp")
+                  .replace("nonfarm payrolls", "non farm payrolls"))
+        txt = re.sub(r"\b(flash|preliminary|prelim|final|est|estimate)\b", "", txt)
+        return re.sub(r"[^a-z0-9]+", " ", txt).strip()
+
+    tv_exact = {}
+    tv_nomom = {}
+    for tv in tv_econ_rows:
+        dt_tv = str(tv.get("date") or "")[:10]
+        nt = _norm_econ_title(tv.get("title"))
+        if len(dt_tv) != 10 or not nt:
+            continue
+        if (dt_tv, nt) not in tv_exact or tv.get("actual") is not None:
+            tv_exact[(dt_tv, nt)] = tv
+        nt_nm = re.sub(r"\bmom\b", "", nt).strip()
+        nt_nm = re.sub(r"\s+", " ", nt_nm)
+        if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
+            if (dt_tv, nt_nm) not in tv_nomom or tv.get("actual") is not None:
+                tv_nomom[(dt_tv, nt_nm)] = tv
+
     for row in deduped_economic_raw:
+        if row.get("actual") is not None:
+            continue
+        dt_s = str(row.get("t") or "")[:10]
+        nt = _norm_econ_title(row.get("event"))
+        if len(dt_s) != 10 or not nt:
+            continue
+        tv_m = tv_exact.get((dt_s, nt))
+        if not tv_m:
+            nt_nm = re.sub(r"\s+", " ", re.sub(r"\bmom\b", "", nt)).strip()
+            if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
+                tv_m = tv_nomom.get((dt_s, nt_nm))
+        if tv_m and tv_m.get("actual") is not None:
+            row["actual"] = tv_m.get("actual")
+            if row.get("previous") is None and tv_m.get("previous") is not None:
+                row["previous"] = tv_m.get("previous")
+            if row.get("estimate") is None and tv_m.get("forecast") is not None:
+                row["estimate"] = tv_m.get("forecast")
+            if not row.get("unit") and tv_m.get("unit"):
+                row["unit"] = tv_m.get("unit")
+
+    # 1) 후행 유령 필터: 직전 1~4일 내 동일 이벤트명 + 동일 previous 값으로 이미 actual 발표 완료된 중복 제거
+    # 2) 선행/인접 유령 필터: ±3일 내 동일 이벤트명의 정상 행(actual 또는 previous 보유)이 존재하는데
+    #    actual=None & previous=None인 불완전 임시 행(예: 12/15 S&P Global PMI 52Points) 자동 제거
+    released_ev_prev = {}
+    solid_ev_days = {}
+    for row in deduped_economic_raw:
+        dt_s = str(row.get("t") or "")[:10]
+        ev_l = str(row.get("event") or "").strip().lower()
+        if len(dt_s) != 10 or not ev_l:
+            continue
+        try:
+            d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+        except Exception:
+            continue
         if row.get("actual") is not None and row.get("previous") is not None:
-            dt_s = str(row.get("t") or "")[:10]
-            ev_l = str(row.get("event") or "").strip().lower()
-            if len(dt_s) == 10 and ev_l:
-                try:
-                    d_ord = datetime.date.fromisoformat(dt_s).toordinal()
-                    released_ev_prev.setdefault((ev_l, str(row.get("previous"))), []).append(d_ord)
-                except Exception:
-                    pass
+            released_ev_prev.setdefault((ev_l, str(row.get("previous"))), []).append(d_ord)
+        if row.get("actual") is not None or row.get("previous") is not None:
+            solid_ev_days.setdefault(ev_l, []).append(d_ord)
+
     deduped_economic = []
     for row in deduped_economic_raw:
-        if row.get("actual") is None and row.get("previous") is not None:
-            dt_s = str(row.get("t") or "")[:10]
-            ev_l = str(row.get("event") or "").strip().lower()
-            prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
-            if len(dt_s) == 10 and prev_ords:
-                try:
-                    d_ord = datetime.date.fromisoformat(dt_s).toordinal()
-                    if any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
+        dt_s = str(row.get("t") or "")[:10]
+        ev_l = str(row.get("event") or "").strip().lower()
+        if len(dt_s) == 10 and ev_l:
+            try:
+                d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+                if row.get("actual") is None and row.get("previous") is not None:
+                    prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
+                    if prev_ords and any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
                         continue
-                except Exception:
-                    pass
+                if row.get("actual") is None and row.get("previous") is None:
+                    s_ords = solid_ev_days.get(ev_l)
+                    if s_ords and any(0 < abs(s_ord - d_ord) <= 3 for s_ord in s_ords):
+                        continue
+            except Exception:
+                pass
         deduped_economic.append(row)
 
     data = {

@@ -1406,23 +1406,36 @@
             return m ? Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000) : null;
         };
         const releasedByEvPrev = new Map();
+        const solidByEv = new Map();
         deduped.forEach(r => {
+            const dn = toDayNum(String(r.t || '').slice(0, 10));
+            const ev = String(r.event || '').trim().toLowerCase();
+            if (dn === null || !ev) return;
             if (r.actual != null && r.previous != null) {
-                const dn = toDayNum(String(r.t || '').slice(0, 10));
-                const ev = String(r.event || '').trim().toLowerCase();
-                if (dn !== null && ev) {
-                    const rk = `${ev}|${String(r.previous)}`;
-                    if (!releasedByEvPrev.has(rk)) releasedByEvPrev.set(rk, []);
-                    releasedByEvPrev.get(rk).push(dn);
-                }
+                const rk = `${ev}|${String(r.previous)}`;
+                if (!releasedByEvPrev.has(rk)) releasedByEvPrev.set(rk, []);
+                releasedByEvPrev.get(rk).push(dn);
+            }
+            if (r.actual != null || r.previous != null) {
+                if (!solidByEv.has(ev)) solidByEv.set(ev, []);
+                solidByEv.get(ev).push(dn);
             }
         });
         return deduped.filter(r => {
+            const dn = toDayNum(String(r.t || '').slice(0, 10));
+            const ev = String(r.event || '').trim().toLowerCase();
+            if (dn === null || !ev) return true;
             if (r.actual == null && r.previous != null) {
-                const dn = toDayNum(String(r.t || '').slice(0, 10));
-                const ev = String(r.event || '').trim().toLowerCase();
                 const prevDays = releasedByEvPrev.get(`${ev}|${String(r.previous)}`);
-                if (dn !== null && prevDays && prevDays.some(pd => dn > pd && (dn - pd) <= 4)) {
+                if (prevDays && prevDays.some(pd => dn > pd && (dn - pd) <= 4)) {
+                    return false;
+                }
+            }
+            // ±3일 내 동일 이벤트명의 정상 행(actual 또는 previous 보유)이 존재하는데
+            // actual=null & previous=null인 불완전 임시 행(예: 하루 앞당겨진 PMI 52Points) 자동 제거
+            if (r.actual == null && r.previous == null) {
+                const solidDays = solidByEv.get(ev);
+                if (solidDays && solidDays.some(sd => sd !== dn && Math.abs(sd - dn) <= 3)) {
                     return false;
                 }
             }
@@ -1716,8 +1729,8 @@
                     if (e.actual != null) {
                         actText = `${e.actual}${unitStr}`;
                     } else if (isPast) {
-                        // 연설(Speech), 회의(Meeting), 설문 등 원래 수치 발표가 없거나 이미 종료된 일정
-                        actText = (e.previous == null && e.estimate == null) ? '일정 종료 (연설/회의 완료)' : '발표 완료';
+                        // 연설(Speech)·회의(Meeting) 등 비수치 일정은 '일정 종료', 수치 지표 미수신 시에는 '집계 대기 (미수신)'으로 정직 표기
+                        actText = (e.previous == null && e.estimate == null) ? '일정 종료 (연설/회의 완료)' : '집계 대기 (미수신)';
                     }
 
                     return {
