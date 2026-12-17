@@ -291,32 +291,57 @@ def build_daily_briefing(payload, base_dir):
     up_cnt = sum(1 for v in stocks.values() if float(v.get("chg") or 0) > 0)
     dn_cnt = sum(1 for v in stocks.values() if float(v.get("chg") or 0) < 0)
 
-    # 최신 theme_cache.json에서 강세 주도 테마 TOP 4 추출
+    # 최신 네이버 공식 실시간 테마 API에서 당일 주도 테마 TOP 4 직접 조회 (0.3초 · 낡은 로컬 theme_cache.json 혼입 원천 차단)
     top_themes = []
-    for cand in (
-        os.path.join(base_dir, "data", "theme_cache.json"),
-        os.path.join(base_dir, "dajavata_backend", "data", "theme_cache.json"),
-    ):
-        if os.path.exists(cand) and os.path.getsize(cand) > 500:
-            try:
-                with open(cand, "r", encoding="utf-8") as tf:
-                    t_arr = json.load(tf)
-                if isinstance(t_arr, list):
-                    def _d1(t):
-                        v = t.get("day1Pos") if t.get("day1Pos") is not None else t.get("day1", 0)
-                        try:
-                            return float(str(v).replace("%", "").replace("+", "").replace(",", ""))
-                        except Exception:
-                            return 0.0
-                    sorted_t = sorted(t_arr, key=_d1, reverse=True)
-                    for t in sorted_t[:4]:
-                        nm = t.get("name")
-                        v1 = _d1(t)
-                        if nm:
-                            top_themes.append({"name": nm, "day1": round(v1, 2)})
-                break
-            except Exception:
-                pass
+    try:
+        r_th = requests.get(
+            "https://stock.naver.com/api/stockSecurity/rankings/v2/domestic/themes?sortType=changeRate&size=50&period=daily",
+            headers=HEADERS,
+            timeout=5,
+        )
+        if r_th.status_code == 200:
+            items = (r_th.json() or {}).get("items") or []
+            parsed_live = []
+            for it in items:
+                nm = str(it.get("name") or "").strip()
+                if not nm:
+                    continue
+                try:
+                    chg = float(it.get("changeRate") or 0)
+                except Exception:
+                    chg = 0.0
+                parsed_live.append({"name": nm, "day1": round(chg, 2)})
+            parsed_live.sort(key=lambda x: x["day1"], reverse=True)
+            top_themes = parsed_live[:4]
+    except Exception:
+        pass
+
+    # 실시간 네이버 테마 API 일시 장애 시에만 정적 theme_cache.json 폴백
+    if not top_themes:
+        for cand in (
+            os.path.join(base_dir, "data", "theme_cache.json"),
+            os.path.join(base_dir, "dajavata_backend", "data", "theme_cache.json"),
+        ):
+            if os.path.exists(cand) and os.path.getsize(cand) > 500:
+                try:
+                    with open(cand, "r", encoding="utf-8") as tf:
+                        t_arr = json.load(tf)
+                    if isinstance(t_arr, list):
+                        def _d1(t):
+                            v = t.get("day1Pos") if t.get("day1Pos") is not None else t.get("day1", 0)
+                            try:
+                                return float(str(v).replace("%", "").replace("+", "").replace(",", ""))
+                            except Exception:
+                                return 0.0
+                        sorted_t = sorted(t_arr, key=_d1, reverse=True)
+                        for t in sorted_t[:4]:
+                            nm = t.get("name")
+                            v1 = _d1(t)
+                            if nm:
+                                top_themes.append({"name": nm, "day1": round(v1, 2)})
+                    break
+                except Exception:
+                    pass
 
     kp_pct = float(kospi.get("chgPct") or 0)
     kd_pct = float(kosdaq.get("chgPct") or 0)

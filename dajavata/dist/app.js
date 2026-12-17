@@ -1292,6 +1292,12 @@ document.addEventListener('DOMContentLoaded', () => {
             window.allThemes = bestThemes;
             window._themeUpdatedAt = getKstDate(bestUpdatedAt || new Date());
             updateHeaderBadge();
+            if (currentMode === 'home' && window.MainHome && typeof window.MainHome.refreshBriefing === 'function') {
+                const mhEl = document.getElementById('main-home-dashboard');
+                if (mhEl && mhEl.style.display !== 'none') {
+                    window.MainHome.refreshBriefing();
+                }
+            }
             if (!isBackgroundRefresh) {
                 // 사용자가 이미 초기 로딩 도중 다른 메뉴를 클릭했거나 초기 딥링크가 이미 실행됐다면 덮어쓰기 차단
                 if (!window._dajavataUserNavigated && !initialDeepLinkDispatched) {

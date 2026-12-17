@@ -2103,14 +2103,16 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             pass
         return page_out
 
-    # 1~2단계 전체 통합 병렬 실행 (28대 글로벌 지수 + KOSPI/KOSDAQ + 하나은행 환율 + 시총 600종목 6페이지 동시 수집)
+    # 1~2단계 전체 통합 병렬 실행 (28대 글로벌 지수 + KOSPI/KOSDAQ + 하나은행 환율 + 시총 600종목 6페이지 + 네이버 실시간 주도 테마 TOP 4 동시 수집)
+    top_themes_live = []
     try:
         mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
-        with ThreadPoolExecutor(max_workers=18) as ex_all:
+        with ThreadPoolExecutor(max_workers=19) as ex_all:
             f_yahoo = [ex_all.submit(_fetch_yahoo_idx, pair) for pair in GLOBAL_INDEX_YAHOO_SYMBOLS.items()]
             f_kr = [ex_all.submit(_fetch_kr_index, c) for c in ("KOSPI", "KOSDAQ")]
             f_fx = ex_all.submit(_fetch_usdkrw_naver)
             f_mkt = [ex_all.submit(_fetch_mkt_page, p) for p in mkt_tasks]
+            f_themes = ex_all.submit(fetch_live_naver_theme_rankings)
 
             for fut in f_yahoo:
                 try:
@@ -2144,6 +2146,21 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                     stocks_out.update(fut.result() or {})
                 except Exception:
                     pass
+            try:
+                live_th_map = f_themes.result() or {}
+                if live_th_map:
+                    ranked_th = sorted(
+                        live_th_map.items(),
+                        key=lambda kv: float((kv[1] or {}).get("day1Pos") or -999),
+                        reverse=True,
+                    )
+                    top_themes_live = [
+                        {"name": nm, "day1": round(float((info or {}).get("day1Pos") or 0), 2)}
+                        for nm, info in ranked_th[:4]
+                        if nm
+                    ]
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -2151,7 +2168,8 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         "ok": True,
         "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
         "indices": indices_out,
-        "stocks": stocks_out
+        "stocks": stocks_out,
+        "topThemes": top_themes_live
     }
     if len(stocks_out) > 20 or len(indices_out) > 5:
         _heatmap_live_cache["ts"] = now_ts

@@ -2775,6 +2775,10 @@
             if (data.indices && applyLiveIndicesToGroups(data.indices)) {
                 updated = true;
             }
+            if (Array.isArray(data.topThemes) && data.topThemes.length >= 2) {
+                homeState.liveTopThemes = data.topThemes.slice(0, 4);
+                updated = true;
+            }
             if (data.updated_at && (!homeState.indicesUpdatedAt || String(data.updated_at) >= String(homeState.indicesUpdatedAt))) {
                 homeState.indicesUpdatedAt = String(data.updated_at);
                 if (isLiveBackend) {
@@ -3959,11 +3963,40 @@
             return;
         }
         const b = dailyBriefingCache;
-        const topThemes = Array.isArray(b.topThemes) ? b.topThemes.slice(0, 4) : [];
         const bullets = Array.isArray(b.bullets) ? b.bullets.slice(0, 4) : [];
-        // 메인 홈 실시간 동기화 시세가 daily_briefing.json 스냅샷보다 최신이면 상단 헤드라인·시각을 실시간 시세로 자동 보정
+        // 당일 주도 테마 TOP 4 우선순위: ① /api/market/heatmap-live 실시간 네이버 테마 -> ② window.allThemes 최신 상위 4개 -> ③ daily_briefing.json 정적 폴백
+        let topThemes = [];
+        if (Array.isArray(homeState.liveTopThemes) && homeState.liveTopThemes.length >= 2) {
+            topThemes = homeState.liveTopThemes.slice(0, 4);
+        } else if (Array.isArray(window.allThemes) && window.allThemes.length >= 4) {
+            const parseD1 = (t) => {
+                const raw = (t.day1Pos !== undefined && t.day1Pos !== null) ? t.day1Pos : t.day1;
+                const v = parseFloat(String(raw == null ? '0' : raw).replace(/[%+,]/g, ''));
+                return isNaN(v) ? -999 : v;
+            };
+            topThemes = [...window.allThemes]
+                .sort((a, b2) => parseD1(b2) - parseD1(a))
+                .slice(0, 4)
+                .map(t => ({ name: t.name, day1: Number(parseD1(t).toFixed(2)) }))
+                .filter(t => t.name && t.day1 > -900);
+        }
+        if (!topThemes.length && Array.isArray(b.topThemes)) {
+            topThemes = b.topThemes.slice(0, 4);
+        }
+
+        // 메인 홈 실시간 동기화 시세가 daily_briefing.json 스냅샷보다 최신이면 상단 헤드라인·요약·시각을 실시간 시세/테마로 자동 보정
         let dispHeadline = b.headline || '오늘의 증시 마감 핵심 요약';
+        let dispSummary = b.summary || '';
         let dispTime = `${b.date || ''} ${b.updated_at || ''}`.trim();
+        if (topThemes.length >= 2 && dispSummary) {
+            const liveThemePhrase = topThemes.slice(0, 3).map(t => `${t.name}(${Number(t.day1) >= 0 ? '+' : ''}${Number(t.day1).toFixed(2)}%)`).join(', ');
+            if (/당일 주도 테마는 .*? 순으로 수급이 집중되고 있습니다\./.test(dispSummary)) {
+                dispSummary = dispSummary.replace(
+                    /당일 주도 테마는 .*? 순으로 수급이 집중되고 있습니다\./,
+                    `당일 주도 테마는 ${liveThemePhrase} 순으로 수급이 집중되고 있습니다.`
+                );
+            }
+        }
         if (homeState.liveSyncStarted && homeState.indicesUpdatedAt) {
             const kp = INDEX_GROUPS.GLOBAL.featured.find(x => x.key === 'KOSPI');
             const kq = INDEX_GROUPS.GLOBAL.featured.find(x => x.key === 'KOSDAQ');
@@ -3987,7 +4020,7 @@
                     </div>
                     <span style="font-size:11.5px; color:#94a3b8; font-family:monospace;">${esc(dispTime)}</span>
                 </div>
-                ${b.summary ? `<div style="font-size:12.5px; color:#cbd5e1; line-height:1.55;">${esc(b.summary)}</div>` : ''}
+                ${dispSummary ? `<div style="font-size:12.5px; color:#cbd5e1; line-height:1.55;">${esc(dispSummary)}</div>` : ''}
                 ${topThemes.length > 0
                     ? `<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:2px;">${topThemes.map(t => `<button type="button" data-ai-brief-theme="${esc(t.name)}" style="font-size:11.5px; font-weight:700; color:#93c5fd; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.34); padding:3px 10px; border-radius:6px; cursor:pointer;">🔥 ${esc(t.name)} ${Number(t.day1) >= 0 ? '+' : ''}${Number(t.day1).toFixed(2)}%</button>`).join('')}</div>`
                     : (bullets.length > 0 ? `<div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:2px;">${bullets.map(x => `<span style="font-size:11.5px; color:#93c5fd; background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.28); padding:3px 9px; border-radius:6px;">${esc(x)}</span>`).join('')}</div>` : '')}
@@ -4100,6 +4133,7 @@
     window.MainHome = {
         render: renderMainHomeDashboard,
         syncLivePrices: syncMainHomeLivePrices,
+        refreshBriefing: () => loadDailyAiBriefingBanner(false),
         getSectorTrees: () => ({ kr: KR_SECTOR_TREE, us: US_SECTOR_TREE })
     };
 
