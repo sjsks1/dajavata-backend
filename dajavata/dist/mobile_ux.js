@@ -177,7 +177,7 @@
                 </button>
                 <button type="button" class="cs-mob-toggle-btn" id="cs-mob-btn-indicators" aria-expanded="false">
                     <i class="ph-bold ph-sliders-horizontal"></i>
-                    <span>지표 · 구름대</span>
+                    <span>지표 · 퀀트랩</span>
                 </button>
             `;
             mainBody.parentNode.insertBefore(bar, mainBody);

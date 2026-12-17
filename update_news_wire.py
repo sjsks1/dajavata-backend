@@ -1148,6 +1148,26 @@ def save_news_wire_cache(payload: Dict[str, Any]) -> None:
         print("[NewsWire] Safeguard triggered: 0 items collected, preserving existing cache.")
         return
 
+    all_items = payload.get("items") or []
+    highs = [x for x in all_items if x.get("importance") == "high"][:8]
+    picked = highs if len(highs) >= 3 else all_items[:8]
+    ticker_payload = {
+        "updatedAt": payload.get("updatedAt", ""),
+        "updatedTs": payload.get("updatedTs", 0),
+        "items": [
+            {
+                "id": x.get("id", ""),
+                "market": x.get("market", "KR"),
+                "importance": x.get("importance", "normal"),
+                "signal": x.get("signal", ""),
+                "badge": x.get("badge", "속보"),
+                "title": x.get("title", ""),
+                "publishedAt": x.get("publishedAt", ""),
+            }
+            for x in picked
+        ],
+    }
+
     target_dirs = [
         os.path.join(BASE_DIR, "data"),
         os.path.join(BASE_DIR, "dajavata_backend", "data"),
@@ -1164,6 +1184,14 @@ def save_news_wire_cache(payload: Dict[str, Any]) -> None:
         os.replace(tmp_path, out_path)
         kb = os.path.getsize(out_path) / 1024.0
         print(f"[NewsWire] Saved {out_path} ({kb:.1f} KB, {len(payload['items'])} items)")
+
+        tick_path = os.path.join(d, "news_ticker.json")
+        tick_tmp = tick_path + ".tmp"
+        with open(tick_tmp, "w", encoding="utf-8") as f:
+            json.dump(ticker_payload, f, ensure_ascii=False)
+        os.replace(tick_tmp, tick_path)
+        tkb = os.path.getsize(tick_path) / 1024.0
+        print(f"[NewsWire] Saved {tick_path} ({tkb:.1f} KB, {len(ticker_payload['items'])} ticker items)")
 
 
 def main():

@@ -21,6 +21,7 @@
         candles: [],
         stock: null,
         isOverseas: false,
+        timeframe: '1D',
         vcp: null,
         oneil: null,
         stockbee: null,
@@ -35,6 +36,29 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
+    }
+
+    function getTfMeta(tf) {
+        const raw = String(tf || '1D').trim();
+        if (raw === '1D' || raw === 'day' || raw === 'dayCandle' || raw === '1d') {
+            return { code: '1D', isDaily: true, label: '일봉', unit: '일', barWord: '거래일' };
+        }
+        if (raw === '1W' || raw === 'week' || raw === 'weekCandle') {
+            return { code: '1W', isDaily: false, label: '주봉', unit: '봉', barWord: '봉' };
+        }
+        if (raw === '1M' || raw === 'month' || raw === 'monthCandle') {
+            return { code: '1M', isDaily: false, label: '월봉', unit: '봉', barWord: '봉' };
+        }
+        if (raw === '1Y' || raw === 'year') {
+            return { code: '1Y', isDaily: false, label: '년봉', unit: '봉', barWord: '봉' };
+        }
+        if (/^\d+m$/i.test(raw)) {
+            return { code: raw, isDaily: false, label: raw.replace(/m$/i, '분봉'), unit: '봉', barWord: '봉' };
+        }
+        if (/^\d+h$/i.test(raw)) {
+            return { code: raw, isDaily: false, label: raw.replace(/h$/i, '시간봉'), unit: '봉', barWord: '봉' };
+        }
+        return { code: raw, isDaily: false, label: raw, unit: '봉', barWord: '봉' };
     }
 
     function fmtPx(v, isOverseas) {
@@ -214,7 +238,7 @@
     // =========================================================================
     // 2. William O'Neil Distribution Days (D) & Follow-Through Days (★ FTD)
     // =========================================================================
-    function computeOneil(candles) {
+    function computeOneil(candles, isDaily = true) {
         if (!Array.isArray(candles) || candles.length < 25) return null;
         const n = candles.length;
         const distDays = [];
@@ -290,10 +314,11 @@
         }
 
         const activeDist25 = distDays.filter((d) => d.recent25).length;
+        const unit = isDaily ? '일' : '봉';
         let status = '안정 (매물 분산 적음)';
         let tone = 'ok';
-        if (activeDist25 >= 5) { status = '고점 분배 주의 (5일↑)'; tone = 'risk'; }
-        else if (activeDist25 >= 3) { status = '분배 경계 (3~4일)'; tone = 'warn'; }
+        if (activeDist25 >= 5) { status = `고점 분배 주의 (5${unit}↑)`; tone = 'risk'; }
+        else if (activeDist25 >= 3) { status = `분배 경계 (3~4${unit})`; tone = 'warn'; }
 
         return {
             activeDist25,
@@ -583,7 +608,17 @@
         }
         bar.style.display = 'flex';
 
+        const tfMeta = getTfMeta(state.timeframe);
+        const unit = tfMeta.unit;
         const parts = [];
+        if (!tfMeta.isDaily) {
+            parts.push(`
+                <div class="cql-chip cql-oneil cql-tone-warn">
+                    <strong>ℹ️ ${esc(tfMeta.label)} 기준</strong>
+                    <span>일봉 기준 권장 · 현재 ${esc(tfMeta.label)} 단위 계산</span>
+                </div>
+            `);
+        }
         if (state.showVcp && state.vcp) {
             const v = state.vcp;
             const cStr = v.contractions.length ? v.contractions.map((c) => `${c.label} -${c.depthPct}%`).join(' → ') : '수축 탐색 중';
@@ -600,15 +635,15 @@
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-${esc(o.tone)}">
                     <strong>🛡️ 오닐 분배·FTD</strong>
-                    <span>25일 분배일 ${o.activeDist25}회 (${esc(o.status)})</span>
+                    <span>${tfMeta.isDaily ? '25일 분배일' : '25봉 분배봉'} ${o.activeDist25}회 (${esc(o.status)})</span>
                     <span class="cql-sub">${o.latestFtd ? `최근 FTD: ${esc(o.latestFtd.time)} (+${o.latestFtd.pct}%)` : '최근 180봉 FTD 미탐지'}</span>
                 </div>
             `);
         }
         if (state.showStockbee && state.stockbee) {
             const s = state.stockbee;
-            const stat5 = s.avg5 !== null ? `5일평균 ${s.avg5 > 0 ? '+' : ''}${s.avg5}% (상승 ${s.win5}%)` : '표본 부족';
-            const stat20 = s.avg20 !== null ? `20일평균 ${s.avg20 > 0 ? '+' : ''}${s.avg20}% (상승 ${s.win20}%)` : '';
+            const stat5 = s.avg5 !== null ? `5${unit}평균 ${s.avg5 > 0 ? '+' : ''}${s.avg5}% (상승 ${s.win5}%)` : '표본 부족';
+            const stat20 = s.avg20 !== null ? `20${unit}평균 ${s.avg20 > 0 ? '+' : ''}${s.avg20}% (상승 ${s.win20}%)` : '';
             parts.push(`
                 <div class="cql-chip cql-stockbee">
                     <strong>🚀 Stockbee MB·EP</strong>
@@ -629,7 +664,7 @@
                 <div class="cql-chip cql-score">
                     <strong>📊 4축 관측 스코어 ${sc.total}/100</strong>
                     <span class="cql-axes-wrap">${barsHtml}</span>
-                    <span class="cql-sub">ATR ${sc.atrPct}% · 50일선 이격 ${sc.extFrom50 > 0 ? '+' : ''}${sc.extFrom50}%</span>
+                    <span class="cql-sub">ATR ${sc.atrPct}% · ${tfMeta.isDaily ? '50일선' : '50봉선'} 이격 ${sc.extFrom50 > 0 ? '+' : ''}${sc.extFrom50}%</span>
                 </div>
             `);
         }
@@ -728,6 +763,12 @@
         const defTarget = roundPx(lastClose + atr * 3.0);
         const stockName = (state.stock && (state.stock.name || state.stock.code)) || '현재 종목';
         const stockCode = (state.stock && state.stock.code) || '';
+        const tfMeta = getTfMeta(state.timeframe);
+        const tfVolText = tfMeta.isDaily ? '일별' : tfMeta.label;
+        const tfBarUnit = tfMeta.barWord;
+        const tfSubDesc = tfMeta.isDaily
+            ? `${esc(stockName)} (${esc(stockCode)}) 실제 최근 일별 변동성 기반 3,000회 부트스트랩 검증`
+            : `${esc(stockName)} (${esc(stockCode)}) 현재 ${esc(tfMeta.label)} 변동성 기반 3,000회 부트스트랩 검증 (일봉 기준 권장)`;
 
         const overlay = document.createElement('div');
         overlay.id = 'cql-tm-modal-overlay';
@@ -737,7 +778,7 @@
                 <div class="cql-modal-head">
                     <div>
                         <h3>⏱️ 타임머신 몬테카를로 시뮬레이터</h3>
-                        <p>${esc(stockName)} (${esc(stockCode)}) 실제 최근 일별 변동성 기반 3,000회 부트스트랩 검증</p>
+                        <p>${tfSubDesc}</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-tm-close" aria-label="닫기">×</button>
                 </div>
@@ -747,9 +788,9 @@
                     <label><span>목표 기준가</span><input type="number" step="any" id="cql-in-target" value="${defTarget}"></label>
                     <label><span>검증 기간</span>
                         <select id="cql-in-days">
-                            <option value="20">20거래일 (약 1개월)</option>
-                            <option value="40" selected>40거래일 (약 2개월)</option>
-                            <option value="60">60거래일 (약 3개월)</option>
+                            <option value="20">${tfMeta.isDaily ? '20거래일 (약 1개월)' : `20봉 (${esc(tfMeta.label)})`}</option>
+                            <option value="40" selected>${tfMeta.isDaily ? '40거래일 (약 2개월)' : `40봉 (${esc(tfMeta.label)})`}</option>
+                            <option value="60">${tfMeta.isDaily ? '60거래일 (약 3개월)' : `60봉 (${esc(tfMeta.label)})`}</option>
                         </select>
                     </label>
                 </div>
@@ -761,7 +802,7 @@
                 <div id="cql-tm-result" class="cql-tm-result"></div>
                 <div class="cql-tm-footer">
                     <button type="button" class="cql-mini-btn" id="cql-send-calc">🧮 트레이더 룸 리스크 계산기로 넘기기 →</button>
-                    <span class="cql-disclaimer">※ 과거 일별 변동성 분포 기반 통계 시뮬레이션이며, 미래 수익을 보장하거나 매수·매도를 권유하지 않습니다.</span>
+                    <span class="cql-disclaimer">※ 과거 ${esc(tfVolText)} 변동성 분포 기반 통계 시뮬레이션이며, 미래 수익을 보장하거나 매수·매도를 권유하지 않습니다.</span>
                 </div>
             </div>
         `;
@@ -790,7 +831,7 @@
                 <div class="cql-tm-kpis">
                     <div class="cql-tm-kpi ok"><span>목표가 선도달</span><strong>${res.targetPct}%</strong><small>+${rewPct}% 도달</small></div>
                     <div class="cql-tm-kpi risk"><span>손절가 선도달</span><strong>${res.stopPct}%</strong><small>-${riskPct}% 터치</small></div>
-                    <div class="cql-tm-kpi muted"><span>기간 내 미도달</span><strong>${res.neitherPct}%</strong><small>${res.horizonDays}거래일 종료</small></div>
+                    <div class="cql-tm-kpi muted"><span>기간 내 미도달</span><strong>${res.neitherPct}%</strong><small>${res.horizonDays}${esc(tfBarUnit)} 종료</small></div>
                     <div class="cql-tm-kpi cyan"><span>기대 R값 / 손익비</span><strong>${res.expectancyR > 0 ? '+' : ''}${res.expectancyR}R</strong><small>손익비 ${res.rrRatio} : 1</small></div>
                 </div>
                 <div class="cql-tm-bar" aria-label="시뮬레이션 도달 비율">
@@ -799,7 +840,7 @@
                     <div style="width:${res.stopPct}%; background:#ef4444;" title="손절가 선도달 ${res.stopPct}%"></div>
                 </div>
                 <div class="cql-tm-meta">
-                    표본: 최근 <b>${res.sampleDays}거래일</b> 실제 일별 변동성 × <b>${res.paths.toLocaleString()}회</b> 반복 ·
+                    표본: 최근 <b>${res.sampleDays}${esc(tfBarUnit)}</b> 실제 ${esc(tfVolText)} 변동성 × <b>${res.paths.toLocaleString()}회</b> 반복 ·
                     종료 시점 수익률 사분위: 하위 25% <b>${res.p25 > 0 ? '+' : ''}${res.p25}%</b> | 중앙값 <b>${res.p50 > 0 ? '+' : ''}${res.p50}%</b> | 상위 25% <b>${res.p75 > 0 ? '+' : ''}${res.p75}%</b>
                 </div>
             `;
@@ -886,12 +927,14 @@
             }
             renderSummaryBar();
         },
-        onCandlesLoaded(candles, stock, isOverseas) {
+        onCandlesLoaded(candles, stock, isOverseas, timeframe) {
             state.candles = Array.isArray(candles) ? candles : [];
             state.stock = stock || null;
             state.isOverseas = !!isOverseas;
+            state.timeframe = timeframe || '1D';
+            const tfMeta = getTfMeta(state.timeframe);
             state.vcp = computeVcp(state.candles);
-            state.oneil = computeOneil(state.candles);
+            state.oneil = computeOneil(state.candles, tfMeta.isDaily);
             state.stockbee = computeStockbee(state.candles);
             state.scorecard = computeScorecard(state.candles, state.vcp, state.oneil);
             renderSummaryBar();

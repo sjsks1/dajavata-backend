@@ -7048,7 +7048,7 @@
         state.currentHTSSignals = calculateHTSSignals(dataset.candles);
         state.currentRSIInfo = computeHTSRSI(dataset.candles, 14);
         if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function') {
-            window.ChartQuantLab.onCandlesLoaded(dataset.candles, stock, dataset.isOverseas);
+            window.ChartQuantLab.onCandlesLoaded(dataset.candles, stock, dataset.isOverseas, state.activeTimeframe);
         }
 
         // 실제 캔들 및 ICT 구름대·RSI 결과를 바탕으로 종목 브리핑 및 시그널 상태 실시간 최신화

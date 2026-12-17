@@ -4012,8 +4012,14 @@
                 return;
             }
             const cb = Math.floor(Date.now() / 120000);
-            fetch(`data/news_wire_cache.json?t=${cb}`, { cache: 'no-cache' })
+            fetch(`data/news_ticker.json?t=${cb}`, { cache: 'no-cache' })
                 .then(r => (r && r.ok ? r.json() : null))
+                .then(d => {
+                    if (d && Array.isArray(d.items) && d.items.length) return d;
+                    return fetch(`data/news_wire_cache.json?t=${cb}`, { cache: 'no-cache' })
+                        .then(r2 => (r2 && r2.ok ? r2.json() : null))
+                        .catch(() => null);
+                })
                 .then(d => {
                     if (!d || !Array.isArray(d.items) || !d.items.length) return;
                     const highs = d.items.filter(x => x.importance === 'high').slice(0, 6);

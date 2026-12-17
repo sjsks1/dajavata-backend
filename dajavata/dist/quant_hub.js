@@ -2729,8 +2729,8 @@
                                 <tbody>
                                     ${mf.finraShortVolume.items.map(sv => {
                                         const dVal = Number(sv.deltaPct) || 0;
-                                        const dCol = dVal >= 2.5 ? '#f87171' : (dVal <= -2.5 ? '#34d399' : '#94a3b8');
-                                        const rCol = Number(sv.shortRatioPct) >= 52 ? '#f87171' : '#e2e8f0';
+                                        const dCol = dVal >= 2.5 ? '#f87171' : (dVal <= -2.5 ? '#34d399' : 'var(--text-muted)');
+                                        const rCol = Number(sv.shortRatioPct) >= 52 ? '#f87171' : 'var(--text-main)';
                                         return `
                                             <tr>
                                                 <td><strong>${esc(sv.symbol)}</strong> <span style="font-size:11.5px; color:var(--text-muted);">${esc(sv.name)}</span></td>
