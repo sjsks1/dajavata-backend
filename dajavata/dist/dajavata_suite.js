@@ -142,28 +142,170 @@
     }
 
     // =========================================================================
-    // FEATURE 1: 장전·장중·장마감 1분 원스크린 루틴 데스크
+    // FEATURE 1: 장전·장중·장마감 1분 원스크린 루틴 데스크 (사용자 자율성·개인화 v3)
     // =========================================================================
-    const ROUTINE_CHECKLISTS = {
-        pre: [
-            { id: 'pre_semi', text: '간밤 미국 반도체(NVDA·MU·SOXX) & 나스닥 선물 방향성 체크' },
-            { id: 'pre_fx', text: '원/달러 환율 & MSCI 한국 ETF(EWY) 개장 갭 방향 확인' },
-            { id: 'pre_ev', text: '당일 의무보유 해제(D-3)·공모주 상장·핵심 경제지표 확인' },
-            { id: 'pre_risk', text: '진입 전 1회 최대 손실(-1R) 손절선과 비중 사전 확정' },
-        ],
-        intra: [
-            { id: 'intra_theme', text: '장중 실제 주도 테마 TOP 4 및 대장주 수급 집중 여부 점검' },
-            { id: 'intra_news', text: '내 관심종목 DART·SEC 공시 및 긴급 속보 발생 여부 확인' },
-            { id: 'intra_fomo', text: '기준선 이탈 시 추격매수(FOMO)·뇌동매매 금지 준수' },
-            { id: 'intra_split', text: '목표가 도달 포지션 분할 익절 또는 본절 스탑 이동' },
-        ],
-        close: [
-            { id: 'close_flow', text: '당일 코스피·코스닥 외국인·기관 수급 및 주도 테마 복기' },
-            { id: 'close_journal', text: '오늘 체결·비진입 매매 원칙 준수 여부 매매일지 기록' },
-            { id: 'close_after', text: '장마감 후 주요 공시(단일판매·유상증자·실적) 확인' },
-            { id: 'close_next', text: '내일 관심종목 3개 이하로 압축 & 진입 시나리오 작성' },
-        ],
+    const ROUTINE_PREFS_KEY = 'dajavata_routine_prefs_v1';
+
+    const STYLE_PRESETS = {
+        swing: {
+            label: '🌊 스윙·추세',
+            pre: [
+                { id: 'sw_pre_1', text: '간밤 미국 반도체(NVDA·MU·SOXX) & 나스닥 선물 방향성 체크' },
+                { id: 'sw_pre_2', text: '원/달러 환율 & MSCI 한국 ETF(EWY) 개장 갭 방향 확인' },
+                { id: 'sw_pre_3', text: '당일 의무보유 해제·공모주 상장·핵심 경제지표 확인' },
+                { id: 'sw_pre_4', text: '진입 전 1회 최대 손실(-1R) 손절선과 분할 비중 사전 확정' },
+            ],
+            intra: [
+                { id: 'sw_in_1', text: '장중 실제 주도 테마 TOP 4 및 대장주 수급 집중 여부 점검' },
+                { id: 'sw_in_2', text: '내 관심종목 DART·SEC 공시 및 긴급 속보 발생 여부 확인' },
+                { id: 'sw_in_3', text: '기준선 이탈 시 추격매수(FOMO)·뇌동매매 금지 준수' },
+                { id: 'sw_in_4', text: '목표가 도달 포지션 분할 익절 또는 본절 스탑 이동' },
+            ],
+            close: [
+                { id: 'sw_cl_1', text: '당일 코스피·코스닥 외국인·기관 수급 및 주도 테마 복기' },
+                { id: 'sw_cl_2', text: '오늘 체결·비진입 매매 원칙 준수 여부 매매일지 기록' },
+                { id: 'sw_cl_3', text: '장마감 후 주요 공시(단일판매·유상증자·실적) 확인' },
+                { id: 'sw_cl_4', text: '내일 관심종목 3개 이하로 압축 & 진입 시나리오 작성' },
+            ],
+        },
+        day: {
+            label: '⚡ 단타·돌파',
+            pre: [
+                { id: 'dy_pre_1', text: '시간외 상한가·특징주 뉴스 및 장전 갭상승 예상 후보 3종목 압축' },
+                { id: 'dy_pre_2', text: '당일 대량 의무보유 해제·유상증자 악재 종목 필터링 제외' },
+                { id: 'dy_pre_3', text: '1회 최대 손절(-2% / -1R) 및 일일 최대 손실 한도(-3R) 설정' },
+                { id: 'dy_pre_4', text: '오전 09:00~09:30 거래대금 폭발 대장주 중심 집중 대기' },
+            ],
+            intra: [
+                { id: 'dy_in_1', text: '거래대금 상위·체결강도 120%+ 돌파 종목만 선별 진입' },
+                { id: 'dy_in_2', text: '전고점·VWAP 이탈 시 미련 없이 즉시 기계적 손절 실행' },
+                { id: 'dy_in_3', text: '연속 2회 손절 발생 시 30분 강제 휴식(복구 뇌동 차단)' },
+                { id: 'dy_in_4', text: '급등 슈팅 구간(+3~5%) 절반 기계적 분할 익절 확보' },
+            ],
+            close: [
+                { id: 'dy_cl_1', text: '당일 단타 승률·손익비 및 손절 지연 실수 구간 복기' },
+                { id: 'dy_cl_2', text: '종가베팅 적합 여부(당일 주도 테마 대장주+거래대금) 판별' },
+                { id: 'dy_cl_3', text: '장후 단일판매·수주·공시 재료 체크 및 익일 시초가 후보 정리' },
+                { id: 'dy_cl_4', text: '당일 거래 수수료·세금 포함 순손익 정산 완료' },
+            ],
+        },
+        us: {
+            label: '🇺🇸 미장·야간',
+            pre: [
+                { id: 'us_pre_1', text: '나스닥100·S&P500 선물 및 미국채 10년물 금리 추이 확인' },
+                { id: 'us_pre_2', text: '오늘 발표되는 미국 거시지표(CPI·고용·FOMC) 시각 체크' },
+                { id: 'us_pre_3', text: '장전(BMO)·장후(AMC) 보유/관심 미국주 실적발표 일정 확인' },
+                { id: 'us_pre_4', text: '프리마켓 급등락(SOXX·NVDA·빅테크) 및 환율 변동성 점검' },
+            ],
+            intra: [
+                { id: 'us_in_1', text: '개장 첫 30분(ORB) 변동성 과열 구간 추격 진입 자제' },
+                { id: 'us_in_2', text: 'SEC 8-K/Form 4 내부자 매매 및 외신 속보 실시간 확인' },
+                { id: 'us_in_3', text: '필라델피아 반도체(SOX)·QQQ 상대강도(RS) 우위 종목 집중' },
+                { id: 'us_in_4', text: '취침 전 지정가 익절·손절 주문(Stop-Limit) 필수 걸어두기' },
+            ],
+            close: [
+                { id: 'us_cl_1', text: '미국 정규장 마감 주도 섹터 및 반도체 6인방 등락 복기' },
+                { id: 'us_cl_2', text: '애프터마켓 실적 발표 종목 가이던스 및 주가 반응 체크' },
+                { id: 'us_cl_3', text: '연간 미국주식 실현손익·양도세(250만 공제) 구간 점검' },
+                { id: 'us_cl_4', text: '다음 거래일 국내 연동 수혜주(삼성전자·SK하이닉스 등) 매핑' },
+            ],
+        },
+        value: {
+            label: '🛡️ 가치·배당',
+            pre: [
+                { id: 'vl_pre_1', text: '한·미 기준금리·국채금리·환율 등 거시 유동성 환경 점검' },
+                { id: 'vl_pre_2', text: '보유 종목 분기 실적 컨센서스 변화 및 배당락 일정 확인' },
+                { id: 'vl_pre_3', text: '목표 매수 밸류에이션(PER·PBR 밴드 하단) 도달 종목 체크' },
+                { id: 'vl_pre_4', text: '월 적립식(DCA) 분할 매수 예산 및 현금 비중 준수 확인' },
+            ],
+            intra: [
+                { id: 'vl_in_1', text: '단기 호가·노이즈에 흔들리지 않고 펀더멘털 훼손 여부만 확인' },
+                { id: 'vl_in_2', text: '시장 급락(공포 구간·ADR 75 이하) 시 우량주 분할 매수 기회 포착' },
+                { id: 'vl_in_3', text: '보유 기업 주요 공시(자사주 매입·소각·배당 정책) 모니터링' },
+                { id: 'vl_in_4', text: '단일 섹터 비중 과집중 여부(포트폴리오 X-Ray 상관계수) 점검' },
+            ],
+            close: [
+                { id: 'vl_cl_1', text: '장기 포트폴리오 목표 비중 대비 괴리율(리밸런싱 필요 여부) 확인' },
+                { id: 'vl_cl_2', text: '관세청 수출 실적·산업 펀더멘털 변화 추세 업데이트 점검' },
+                { id: 'vl_cl_3', text: '배당 재투자(DRIP) 및 ISA/연금 절세 계좌 한도 점검' },
+                { id: 'vl_cl_4', text: '투자 아이디어 훼손 종목 유무 체크 및 매매 원칙 복기' },
+            ],
+        },
     };
+
+    function loadRoutinePrefs() {
+        const defaults = {
+            collapsed: false,
+            signalScope: 'both',  // both | kr | us
+            eventCat: 'all',      // all | econ | earn | ipo_lock
+            eventDays: 7,         // 3 | 7 | 14
+            watchFilter: 'ALL',   // 'ALL' or specific code/name
+            customWatch: null,    // null -> auto-seed; array of { code, name }
+            stylePreset: 'swing', // swing | day | us | value
+            customChecklist: null,// { pre:[...], intra:[...], close:[...] }
+        };
+        try {
+            const raw = JSON.parse(localStorage.getItem(ROUTINE_PREFS_KEY) || 'null');
+            if (raw && typeof raw === 'object') return { ...defaults, ...raw };
+        } catch (e) {}
+        return defaults;
+    }
+
+    function saveRoutinePrefs(prefs) {
+        try {
+            localStorage.setItem(ROUTINE_PREFS_KEY, JSON.stringify(prefs));
+        } catch (e) {}
+    }
+
+    function resolveWatchItem(rawText) {
+        const q = String(rawText || '').trim();
+        if (!q) return null;
+        // 6자리 국내 코드 또는 영문 티커 직접 입력
+        if (/^\d{6}$/.test(q)) {
+            const found = Array.isArray(window.allStocks) ? window.allStocks.find(s => String(s.code) === q) : null;
+            return { code: q, name: found ? found.name : q };
+        }
+        if (/^[A-Za-z][A-Za-z0-9.\-]{0,6}$/.test(q)) {
+            return { code: q.toUpperCase(), name: q.toUpperCase() };
+        }
+        // 한글 종목명 매칭 (window.allStocks 검색)
+        if (Array.isArray(window.allStocks) && window.allStocks.length) {
+            const ql = q.toLowerCase();
+            const exact = window.allStocks.find(s => String(s.name || '').toLowerCase() === ql);
+            if (exact) return { code: String(exact.code), name: String(exact.name) };
+            const partial = window.allStocks.find(s => String(s.name || '').toLowerCase().includes(ql));
+            if (partial) return { code: String(partial.code), name: String(partial.name) };
+        }
+        // 일반 키워드 (예: HBM, 관세, 원전)
+        return { code: q, name: q };
+    }
+
+    function getActiveWatchList(prefs) {
+        if (Array.isArray(prefs.customWatch)) {
+            return { items: prefs.customWatch, isCustom: true };
+        }
+        const wl = readUserWatchlist();
+        if (wl.length > 0) {
+            return { items: wl.slice(0, 12).map(x => ({ code: x.code, name: x.name })), isCustom: false };
+        }
+        return {
+            items: [
+                { code: '005930', name: '삼성전자' },
+                { code: '000660', name: 'SK하이닉스' },
+                { code: 'NVDA', name: '엔비디아' },
+                { code: 'TSLA', name: '테슬라' },
+            ],
+            isCustom: false,
+        };
+    }
+
+    function getActiveChecklist(prefs, mode) {
+        if (prefs.customChecklist && Array.isArray(prefs.customChecklist[mode])) {
+            return prefs.customChecklist[mode];
+        }
+        const preset = STYLE_PRESETS[prefs.stylePreset] || STYLE_PRESETS.swing;
+        return (preset[mode] || STYLE_PRESETS.swing.pre).map(x => ({ ...x }));
+    }
 
     function detectRoutineMode() {
         const { hour, minute } = getKstNowParts();
@@ -185,7 +327,6 @@
             const all = JSON.parse(localStorage.getItem(ROUTINE_CHECK_KEY) || '{}');
             if (!all[ymd]) all[ymd] = {};
             all[ymd][id] = !!checked;
-            // 최근 14일만 보관
             const keys = Object.keys(all).sort();
             while (keys.length > 14) delete all[keys.shift()];
             localStorage.setItem(ROUTINE_CHECK_KEY, JSON.stringify(all));
@@ -203,13 +344,14 @@
 
         const nowParts = getKstNowParts();
         let activeMode = mount.dataset.mode || detectRoutineMode();
+        let prefs = loadRoutinePrefs();
 
         mount.innerHTML = `
             <section class="dj-routine-card">
                 <div class="dj-routine-head">
                     <div class="dj-routine-title-wrap">
-                        <h2 class="dj-routine-title">🧭 1분 원스크린 루틴 데스크 <span class="dj-suite-badge">AUTO-SYNC</span></h2>
-                        <p class="dj-routine-sub">간밤 시그널 · 내 관심종목 속보/공시 · 당일 증시 일정 · 주도 테마를 1개 화면에 동기화 중...</p>
+                        <h2 class="dj-routine-title">🧭 1분 원스크린 루틴 데스크 <span class="dj-suite-badge">CUSTOMIZABLE</span></h2>
+                        <p class="dj-routine-sub">간밤 시그널 · 내 관심종목 속보/공시 · 임박 일정 · 나만의 체크리스트를 동기화 중...</p>
                     </div>
                 </div>
             </section>
@@ -224,42 +366,91 @@
             const obItems = Array.isArray(ob.items) ? ob.items : [];
             const sent = mn.sentiment_adr || {};
             const krFg = sent.krFearGreed || { score: '-', label: '-' };
+            const usFg = sent.usFearGreed || { score: '-', label: '-' };
+            const miIdx = (memCache.marketIndices && memCache.marketIndices.indices) || {};
             const findOb = (sym) => obItems.find(x => String(x.symbol || '').toUpperCase() === sym) || null;
             const nq = findOb('NQ=F');
+            const es = findOb('ES=F');
             const fx = findOb('KRW=X');
             const ewy = findOb('EWY');
+            const ks200 = findOb('^KS200');
+            const soxx = findOb('SOXX');
+            const nvda = findOb('NVDA');
+            const mu = findOb('MU');
+            const secKr = findOb('005930.KS');
+            const hynix = findOb('000660.KS');
             const semiAvg = Number(ob.semiAvgPct || 0);
 
-            // 2) 내 관심종목 × 속보·공시 매칭
-            const userWatch = readUserWatchlist();
-            const isDefaultWatch = userWatch.length === 0;
-            const watchTerms = isDefaultWatch
-                ? [
-                    { code: '005930', name: '삼성전자' },
-                    { code: '000660', name: 'SK하이닉스' },
-                    { code: 'NVDA', name: '엔비디아' },
-                    { code: 'TSLA', name: '테슬라' },
-                ]
-                : userWatch.slice(0, 15);
+            // 1) 글로벌 · 시장 심리 6대 KPI (한·미 통합 / 국장 집중 / 미장 집중 자율 선택)
+            let signalCards = [];
+            if (prefs.signalScope === 'kr') {
+                const kp = miIdx.KOSPI || {};
+                const kq = miIdx.KOSDAQ || {};
+                signalCards = [
+                    { lbl: '코스피 (KOSPI)', val: kp.price ? `${fmtNum(kp.price, 2)} (${fmtPct(kp.chgPct)})` : '-', cls: (kp.chgPct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '코스닥 (KOSDAQ)', val: kq.price ? `${fmtNum(kq.price, 2)} (${fmtPct(kq.chgPct)})` : '-', cls: (kq.chgPct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '코스피 200', val: ks200 ? `${fmtNum(ks200.price, 2)} (${fmtPct(ks200.changePct)})` : '-', cls: (ks200?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '삼성전자', val: secKr ? `${fmtNum(secKr.price, 0)}원 (${fmtPct(secKr.changePct)})` : '-', cls: (secKr?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: 'SK하이닉스', val: hynix ? `${fmtNum(hynix.price, 0)}원 (${fmtPct(hynix.changePct)})` : '-', cls: (hynix?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '한국 공포·탐욕 / ADR', val: `${esc(krFg.score)}점 · ADR ${sent.kospiAdrNow ? `${Number(sent.kospiAdrNow).toFixed(1)}%` : '-'}`, cls: '' },
+                ];
+            } else if (prefs.signalScope === 'us') {
+                signalCards = [
+                    { lbl: '나스닥100 선물', val: nq ? fmtPct(nq.changePct) : '-', cls: (nq?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: 'S&P500 선물', val: es ? fmtPct(es.changePct) : '-', cls: (es?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '미국 반도체 ETF(SOXX)', val: soxx ? fmtPct(soxx.changePct) : '-', cls: (soxx?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '엔비디아 (NVDA)', val: nvda ? `$${fmtNum(nvda.price, 2)} (${fmtPct(nvda.changePct)})` : '-', cls: (nvda?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '마이크론 (MU)', val: mu ? `$${fmtNum(mu.price, 2)} (${fmtPct(mu.changePct)})` : '-', cls: (mu?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '미국 공포·탐욕 (CNN)', val: `${esc(usFg.score)}점 (${esc(usFg.label)})`, cls: '' },
+                ];
+            } else {
+                signalCards = [
+                    { lbl: '미 반도체 6인방', val: fmtPct(semiAvg), cls: semiAvg >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '나스닥100 선물', val: nq ? fmtPct(nq.changePct) : '-', cls: (nq?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '원/달러 환율', val: fx ? `${fmtNum(fx.price, 1)}원` : `${fmtNum(getLiveUsdKrw(), 1)}원`, cls: '' },
+                    { lbl: 'MSCI 한국(EWY)', val: ewy ? fmtPct(ewy.changePct) : '-', cls: (ewy?.changePct || 0) >= 0 ? 'dj-pos' : 'dj-neg' },
+                    { lbl: '한국 공포·탐욕', val: `${esc(krFg.score)}점 (${esc(krFg.label)})`, cls: '' },
+                    { lbl: 'KOSPI 20일 ADR', val: sent.kospiAdrNow ? `${Number(sent.kospiAdrNow).toFixed(1)}%` : '-', cls: '' },
+                ];
+            }
+
+            // 2) 내 관심종목·키워드 × 속보·공시 자율 필터링
+            const watchInfo = getActiveWatchList(prefs);
+            const watchTerms = watchInfo.items;
+            const activeWatchKey = prefs.watchFilter || 'ALL';
+            const filterTerms = activeWatchKey === 'ALL'
+                ? watchTerms
+                : watchTerms.filter(w => String(w.code).toUpperCase() === String(activeWatchKey).toUpperCase() || w.name === activeWatchKey);
+            const effectiveTerms = filterTerms.length > 0 ? filterTerms : watchTerms;
 
             const nwItems = (memCache.newsWire && Array.isArray(memCache.newsWire.items)) ? memCache.newsWire.items : [];
             const matchedNews = [];
             for (const it of nwItems) {
                 const hay = `${it.title || ''} ${it.summary || ''} ${(it.tickers || []).map(t => `${t.code || ''} ${t.name || ''}`).join(' ')}`.toUpperCase();
-                const hit = watchTerms.find(w => {
+                const hit = effectiveTerms.find(w => {
                     const c = String(w.code || '').toUpperCase();
                     const n = String(w.name || '').toUpperCase();
-                    return (c.length >= 2 && hay.includes(c)) || (n.length >= 2 && hay.includes(n));
+                    // 영문 별칭 보강 (엔비디아 <-> NVIDIA/NVDA, 테슬라 <-> TESLA/TSLA)
+                    const aliases = [];
+                    if (n === '엔비디아' || c === 'NVDA') aliases.push('NVIDIA', 'NVDA', '엔비디아');
+                    if (n === '테슬라' || c === 'TSLA') aliases.push('TESLA', 'TSLA', '테슬라');
+                    if (n === '애플' || c === 'AAPL') aliases.push('APPLE', 'AAPL', '애플');
+                    return (c.length >= 2 && hay.includes(c)) || (n.length >= 2 && hay.includes(n)) || aliases.some(a => hay.includes(a));
                 });
                 if (hit) {
-                    matchedNews.push({ ...it, matchedName: hit.name, matchedCode: hit.code });
-                    if (matchedNews.length >= 5) break;
+                    const firstTk = Array.isArray(it.tickers) && it.tickers[0] ? it.tickers[0] : null;
+                    const scanCode = (/^\d{6}$/.test(hit.code) || /^[A-Z.\-]{1,6}$/.test(hit.code))
+                        ? hit.code
+                        : (firstTk ? (firstTk.code || '') : '');
+                    matchedNews.push({ ...it, matchedName: hit.name, scanCode });
+                    if (matchedNews.length >= 6) break;
                 }
             }
 
-            // 3) 오늘·임박 증시 일정 & 의무보유·공모주 경보 (실제 스키마 키: us_economic.t, us_earnings.date, ipo.listingDate/poStartDate, lockup.ratioPct)
+            // 3) 오늘·임박 증시 일정 & 의무보유·공모주 경보 (카테고리 + 기간 자율 선택)
             const cal = (memCache.quantHub && memCache.quantHub.calendar) || {};
             const todayYmd = nowParts.ymd;
+            const maxDays = Number(prefs.eventDays) || 7;
             const upcomingEvents = [];
             const addDaysDiff = (ds) => {
                 if (!ds || String(ds).length < 10) return 999;
@@ -269,7 +460,7 @@
             };
             const curYm = todayYmd.slice(0, 7);
             const curMonthCal = (cal.months && cal.months[curYm]) || {};
-            // 경제지표 (오늘~+7일)
+            const seenEcon = new Set();
             const econList = Array.isArray(cal.us_economic) && cal.us_economic.length
                 ? cal.us_economic
                 : (Array.isArray(curMonthCal.us_economic) ? curMonthCal.us_economic : []);
@@ -279,8 +470,11 @@
                 const impStr = String(ev.impact || '').toLowerCase();
                 const isImportant = impStr === 'high' || impStr === 'medium' || Number(ev.impact || 0) >= 2
                     || /CPI|PPI|FOMC|GDP|PCE|Payroll|Jobless|Retail|Rate|Fed|PMI|ISM|고용|실업|금리/i.test(String(ev.event || ''));
-                if (diff >= 0 && diff <= 7 && isImportant) {
+                const dedupKey = `${rawDt}|${ev.event || ''}`;
+                if (diff >= 0 && diff <= maxDays && isImportant && !seenEcon.has(dedupKey)) {
+                    seenEcon.add(dedupKey);
                     upcomingEvents.push({
+                        cat: 'econ',
                         diff,
                         tag: diff === 0 ? '오늘 지표' : `지표 D-${diff}`,
                         color: impStr === 'high' ? '#f87171' : '#f59e0b',
@@ -289,15 +483,15 @@
                     });
                 }
             });
-            // 주요 미국 실적발표 (오늘~+7일, key 종목 우선)
             const earnList = Array.isArray(cal.us_earnings) && cal.us_earnings.length
                 ? cal.us_earnings
                 : (Array.isArray(curMonthCal.us_earnings) ? curMonthCal.us_earnings : []);
             earnList.forEach(er => {
                 const rawDt = String(er.date || '').slice(0, 10);
                 const diff = addDaysDiff(rawDt);
-                if (diff >= 0 && diff <= 7 && er.key) {
+                if (diff >= 0 && diff <= maxDays && er.key) {
                     upcomingEvents.push({
+                        cat: 'earn',
                         diff,
                         tag: diff === 0 ? '오늘 실적' : `실적 D-${diff}`,
                         color: '#a78bfa',
@@ -307,14 +501,14 @@
                     });
                 }
             });
-            // SEIBro 의무보유 해제 (오늘~+7일)
             const lockItems = (mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) ? mn.lockup_schedule.items : [];
             lockItems.forEach(lk => {
                 const diff = addDaysDiff(lk.date);
-                if (diff >= 0 && diff <= 7) {
+                if (diff >= 0 && diff <= maxDays) {
                     const rVal = lk.ratioPct != null ? lk.ratioPct : lk.ratio;
                     const ratio = rVal != null ? ` (${Number(rVal).toFixed(1)}%)` : '';
                     upcomingEvents.push({
+                        cat: 'ipo_lock',
                         diff,
                         tag: diff === 0 ? '오늘 해제' : `의무보유 D-${diff}`,
                         color: '#f87171',
@@ -324,7 +518,6 @@
                     });
                 }
             });
-            // 공모주 청약·상장 임박 (오늘~+7일)
             const ipoItems = (mn.ipo_subscription && Array.isArray(mn.ipo_subscription.items)) ? mn.ipo_subscription.items : [];
             ipoItems.forEach(ip => {
                 const listDt = String(ip.listingDate || '').slice(0, 10);
@@ -333,16 +526,18 @@
                 const subEnd = String(ip.poEndDate || subStart).slice(0, 10);
                 const subDiff = addDaysDiff(subStart);
                 const priceLabel = ip.fixPrice ? `${fmtNum(ip.fixPrice)}원` : (ip.hopeRange || '');
-                if (subDiff >= -2 && subDiff <= 5 && addDaysDiff(subEnd) >= 0) {
+                if (subDiff >= -2 && subDiff <= maxDays && addDaysDiff(subEnd) >= 0) {
                     upcomingEvents.push({
+                        cat: 'ipo_lock',
                         diff: Math.max(0, subDiff),
                         tag: subDiff <= 0 ? '청약 진행중' : `청약 D-${subDiff}`,
                         color: '#34d399',
                         title: `${ip.name || '-'} ${priceLabel ? `(${priceLabel})` : ''}`.trim(),
                         sub: subStart
                     });
-                } else if (listDiff >= 0 && listDiff <= 7) {
+                } else if (listDiff >= 0 && listDiff <= maxDays) {
                     upcomingEvents.push({
+                        cat: 'ipo_lock',
                         diff: listDiff,
                         tag: listDiff === 0 ? '오늘 상장' : `신규상장 D-${listDiff}`,
                         color: '#38bdf8',
@@ -352,8 +547,11 @@
                 }
             });
             upcomingEvents.sort((a, b) => (a.diff || 0) - (b.diff || 0));
+            const filteredEvents = prefs.eventCat === 'all'
+                ? upcomingEvents
+                : upcomingEvents.filter(e => e.cat === prefs.eventCat);
 
-            // 4) 주도 테마 TOP 4 (day1Pos가 boolean인 /api/themes 응답과 number인 theme_cache.json 모두 안전 파싱)
+            // 4) 주도 테마 TOP 4 + 성향별·사용자 커스텀 체크리스트
             let topThemes = [];
             if (Array.isArray(window.allThemes) && window.allThemes.length >= 4) {
                 const parseD1 = (t) => {
@@ -372,22 +570,23 @@
             }
 
             const checks = loadRoutineChecks(todayYmd);
-            const clItems = ROUTINE_CHECKLISTS[activeMode] || ROUTINE_CHECKLISTS.pre;
+            const clItems = getActiveChecklist(prefs, activeMode);
             const doneCnt = clItems.filter(c => checks[c.id]).length;
 
             const modeMeta = {
-                pre: { label: '🌅 장전 준비', desc: '개장 전 글로벌 반도체·환율·의무보유·리스크 한눈에 점검' },
-                intra: { label: '⚡ 장중 관전', desc: '장중 주도 테마·관심종목 속보/공시·뇌동 방지 실시간 점검' },
-                close: { label: '🌆 장마감 복기', desc: '당일 주도 테마·공시·매매일지 점검 및 내일 시나리오 준비' },
+                pre: { label: '🌅 장전 준비', desc: '개장 전 시그널·관심종목·일정·매매 원칙을 내 스타일대로 점검' },
+                intra: { label: '⚡ 장중 관전', desc: '장중 주도 테마·내 관심종목 속보/공시·실시간 원칙 체크' },
+                close: { label: '🌆 장마감 복기', desc: '당일 수급·공시·매매일지 점검 및 내일 관심종목 정리' },
             };
 
             mount.innerHTML = `
                 <section class="dj-routine-card">
-                    <div class="dj-routine-head">
+                    <div class="dj-routine-head" ${prefs.collapsed ? 'style="margin-bottom:0; padding-bottom:0; border-bottom:none;"' : ''}>
                         <div class="dj-routine-title-wrap">
                             <h2 class="dj-routine-title">
                                 🧭 1분 원스크린 루틴 데스크
                                 <span class="dj-suite-badge">${esc(nowParts.ymd)} ${esc(nowParts.hm)} KST</span>
+                                <span class="dj-suite-badge" style="background:rgba(16,185,129,0.16); color:#34d399;">체크 ${doneCnt}/${clItems.length}</span>
                             </h2>
                             <p class="dj-routine-sub">${esc(modeMeta[activeMode].desc)}</p>
                         </div>
@@ -395,76 +594,98 @@
                             ${['pre', 'intra', 'close'].map(m => `
                                 <button type="button" class="dj-mode-pill ${activeMode === m ? 'active' : ''}" data-dj-rmode="${m}">${modeMeta[m].label}</button>
                             `).join('')}
+                            <button type="button" class="dj-mode-pill" id="dj-rt-collapse" title="루틴 데스크 접기/펼치기">${prefs.collapsed ? '▼ 펼치기' : '▲ 접기'}</button>
                         </div>
                     </div>
 
+                    ${prefs.collapsed ? '' : `
                     <div class="dj-routine-grid">
-                        <!-- 1. 간밤 글로벌·반도체 & 시장 심리 -->
+                        <!-- 1. 글로벌·시장 심리 (한·미 통합 / 국장 / 미장 자율 전환) -->
                         <div class="dj-rbox">
                             <div class="dj-rbox-head">
-                                <strong>⚡ 글로벌 · 반도체 & 시장 심리</strong>
-                                <button type="button" class="dj-link-btn" data-dj-go="market-note">마켓 인텔리전스 →</button>
+                                <strong>⚡ 글로벌 · 시장 심리</strong>
+                                <div class="dj-subpill-bar">
+                                    ${[
+                                        { id: 'both', lbl: '🌐 통합' },
+                                        { id: 'kr', lbl: '🇰🇷 국장' },
+                                        { id: 'us', lbl: '🇺🇸 미장' },
+                                    ].map(s => `<button type="button" class="dj-subpill ${prefs.signalScope === s.id ? 'active' : ''}" data-dj-sig-scope="${s.id}">${s.lbl}</button>`).join('')}
+                                    <button type="button" class="dj-link-btn" data-dj-go="market-note">상세 →</button>
+                                </div>
                             </div>
                             <div class="dj-mini-kpi-row">
-                                <div class="dj-mini-kpi">
-                                    <span class="lbl">미 반도체 6인방</span>
-                                    <span class="val ${semiAvg >= 0 ? 'dj-pos' : 'dj-neg'}">${fmtPct(semiAvg)}</span>
-                                </div>
-                                <div class="dj-mini-kpi">
-                                    <span class="lbl">나스닥100 선물</span>
-                                    <span class="val ${nq && nq.changePct >= 0 ? 'dj-pos' : 'dj-neg'}">${nq ? fmtPct(nq.changePct) : '-'}</span>
-                                </div>
-                                <div class="dj-mini-kpi">
-                                    <span class="lbl">원/달러 환율</span>
-                                    <span class="val">${fx ? `${fmtNum(fx.price, 1)}원` : `${fmtNum(getLiveUsdKrw(), 1)}원`}</span>
-                                </div>
-                                <div class="dj-mini-kpi">
-                                    <span class="lbl">MSCI 한국(EWY)</span>
-                                    <span class="val ${ewy && ewy.changePct >= 0 ? 'dj-pos' : 'dj-neg'}">${ewy ? fmtPct(ewy.changePct) : '-'}</span>
-                                </div>
-                                <div class="dj-mini-kpi">
-                                    <span class="lbl">한국 공포·탐욕</span>
-                                    <span class="val">${esc(krFg.score)}점 (${esc(krFg.label)})</span>
-                                </div>
-                                <div class="dj-mini-kpi">
-                                    <span class="lbl">KOSPI 20일 ADR</span>
-                                    <span class="val">${sent.kospiAdrNow ? `${Number(sent.kospiAdrNow).toFixed(1)}%` : '-'}</span>
-                                </div>
+                                ${signalCards.map(sc => `
+                                    <div class="dj-mini-kpi">
+                                        <span class="lbl">${esc(sc.lbl)}</span>
+                                        <span class="val ${sc.cls}">${sc.val}</span>
+                                    </div>
+                                `).join('')}
                             </div>
                         </div>
 
-                        <!-- 2. 내 관심종목 × 오늘 속보·공시 교차 레이더 -->
+                        <!-- 2. 내 관심종목·키워드 × 속보·공시 (즉석 편집·필터링) -->
                         <div class="dj-rbox">
                             <div class="dj-rbox-head">
-                                <strong>📡 ${isDefaultWatch ? '대표 핵심주' : `내 관심종목(${watchTerms.length})`} × 속보·공시</strong>
-                                <div style="display:flex; gap:6px;">
-                                    <button type="button" class="dj-link-btn" data-dj-go="pro-watchlist">워치리스트</button>
+                                <strong>📡 내 관심종목(${watchTerms.length}) × 속보·공시</strong>
+                                <div style="display:flex; gap:5px;">
+                                    <button type="button" class="dj-link-btn" id="dj-watch-sync-wl" title="실시간 워치리스트 종목을 그대로 불러오기">🔄 워치리스트</button>
                                     <button type="button" class="dj-link-btn" data-dj-go="news-wire">속보 전체 →</button>
                                 </div>
                             </div>
+                            <div class="dj-watch-chip-bar">
+                                <button type="button" class="dj-watch-chip ${activeWatchKey === 'ALL' ? 'active' : ''}" data-dj-wfilter="ALL">전체</button>
+                                ${watchTerms.map((w, idx) => `
+                                    <span class="dj-watch-chip ${activeWatchKey === w.code || activeWatchKey === w.name ? 'active' : ''}">
+                                        <button type="button" class="dj-watch-chip-lbl" data-dj-wfilter="${esc(w.code)}">${esc(w.name)}</button>
+                                        <button type="button" class="dj-watch-chip-del" data-dj-wdel="${idx}" title="삭제">×</button>
+                                    </span>
+                                `).join('')}
+                            </div>
+                            <div class="dj-inline-add">
+                                <input type="text" class="dj-input dj-input-sm" id="dj-watch-add-input" placeholder="종목명·티커·키워드 입력 (예: 현대차, PLTR, HBM)">
+                                <button type="button" class="dj-link-btn" id="dj-watch-add-btn">+ 추가</button>
+                            </div>
                             <div class="dj-list-rows">
                                 ${matchedNews.length > 0 ? matchedNews.map(n => `
-                                    <div class="dj-list-row clickable" data-dj-scan-code="${esc(n.matchedCode)}" data-dj-scan-name="${esc(n.matchedName)}" title="클릭하여 AI 차트 스캐너에서 종목 열기">
+                                    <div class="dj-list-row">
                                         <span class="dj-suite-badge" style="flex-shrink:0;">${esc(n.matchedName)}</span>
-                                        <span class="dj-list-title">${esc(n.title || '')}</span>
-                                        <span style="font-size:11px; color:#94a3b8; flex-shrink:0;">${esc(String(n.timeStr || n.published || '').slice(-5))}</span>
+                                        ${n.url
+                                            ? `<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer" class="dj-list-title dj-news-link" title="${esc(n.title || '')}">${esc(n.title || '')}</a>`
+                                            : `<span class="dj-list-title">${esc(n.title || '')}</span>`}
+                                        <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                                            ${n.scanCode ? `<button type="button" class="dj-mini-act-btn" data-dj-scan-code="${esc(n.scanCode)}" data-dj-scan-name="${esc(n.matchedName)}">차트</button>` : ''}
+                                            <span style="font-size:10.5px; color:#94a3b8;">${esc(String(n.timeStr || n.published || '').slice(-5))}</span>
+                                        </div>
                                     </div>
                                 `).join('') : `
                                     <div class="dj-list-row" style="color:#94a3b8;">
-                                        최근 200건 속보 중 관심종목 관련 긴급 공시·속보가 없습니다. 워치리스트에 종목을 추가하면 자동 매칭됩니다.
+                                        선택한 관심종목/키워드에 해당하는 최신 속보·공시가 없습니다. 위에서 다른 종목이나 키워드(예: 반도체, AI, HBM)를 추가해보세요.
                                     </div>
                                 `}
                             </div>
                         </div>
 
-                        <!-- 3. 오늘·임박 증시 일정 & 의무보유·공모주 경보 -->
+                        <!-- 3. 오늘·임박 증시 일정 & 의무보유·공모주 경보 (카테고리·기간 선택) -->
                         <div class="dj-rbox">
                             <div class="dj-rbox-head">
-                                <strong>🗓️ 임박 일정 · 의무보유 · 공모주 경보</strong>
-                                <button type="button" class="dj-link-btn" data-dj-go="quant-calendar">증시 캘린더 →</button>
+                                <strong>🗓️ 임박 일정 · 의무보유 · 공모주 (${filteredEvents.length}건)</strong>
+                                <button type="button" class="dj-link-btn" data-dj-go="quant-calendar">캘린더 →</button>
+                            </div>
+                            <div class="dj-filter-toolbar">
+                                <div class="dj-subpill-bar">
+                                    ${[
+                                        { id: 'all', lbl: '전체' },
+                                        { id: 'econ', lbl: '경제지표' },
+                                        { id: 'earn', lbl: '주요실적' },
+                                        { id: 'ipo_lock', lbl: '공모주·의무보유' },
+                                    ].map(c => `<button type="button" class="dj-subpill ${prefs.eventCat === c.id ? 'active' : ''}" data-dj-evcat="${c.id}">${c.lbl}</button>`).join('')}
+                                </div>
+                                <div class="dj-subpill-bar">
+                                    ${[3, 7, 14].map(d => `<button type="button" class="dj-subpill ${maxDays === d ? 'active' : ''}" data-dj-evdays="${d}">${d}일</button>`).join('')}
+                                </div>
                             </div>
                             <div class="dj-list-rows">
-                                ${upcomingEvents.length > 0 ? upcomingEvents.slice(0, 5).map(ev => `
+                                ${filteredEvents.length > 0 ? filteredEvents.slice(0, 6).map(ev => `
                                     <div class="dj-list-row ${ev.code ? 'clickable' : ''}" ${ev.code ? `data-dj-scan-code="${esc(ev.code)}" data-dj-scan-name="${esc(ev.title)}"` : ''}>
                                         <span style="font-size:10.5px; font-weight:800; padding:2px 7px; border-radius:6px; background:${ev.color}22; color:${ev.color}; flex-shrink:0;">${esc(ev.tag)}</span>
                                         <span class="dj-list-title">${esc(ev.title)}</span>
@@ -472,17 +693,20 @@
                                     </div>
                                 `).join('') : `
                                     <div class="dj-list-row" style="color:#94a3b8;">
-                                        향후 3~5일 내 등록된 주요 경보 일정이 없습니다.
+                                        선택한 조건(향후 ${maxDays}일)에 등록된 일정이 없습니다. 기간을 14일로 넓히거나 '전체'를 눌러보세요.
                                     </div>
                                 `}
                             </div>
                         </div>
 
-                        <!-- 4. 오늘 주도 테마 TOP 4 + 데일리 원칙 체크리스트 -->
+                        <!-- 4. 주도 테마 TOP 4 + 성향별·커스텀 데일리 체크리스트 -->
                         <div class="dj-rbox">
                             <div class="dj-rbox-head">
-                                <strong>🔥 주도 테마 TOP 4 & 데일리 체크 (${doneCnt}/${clItems.length})</strong>
-                                <button type="button" class="dj-link-btn" data-dj-go="main-home">메인 히트맵 →</button>
+                                <strong>🔥 주도 테마 TOP 4 & 나만의 체크 (${doneCnt}/${clItems.length})</strong>
+                                <div style="display:flex; gap:5px;">
+                                    <button type="button" class="dj-link-btn" id="dj-cl-reset" title="현재 투자 성향 기본 체크리스트로 복원">↺ 기본복원</button>
+                                    <button type="button" class="dj-link-btn" data-dj-go="main-home">히트맵 →</button>
+                                </div>
                             </div>
                             <div class="dj-theme-chip-row">
                                 ${topThemes.length > 0 ? topThemes.map(t => `
@@ -491,23 +715,129 @@
                                     </button>
                                 `).join('') : '<span style="font-size:12px; color:#94a3b8;">테마 데이터 로딩 중...</span>'}
                             </div>
-                            <div class="dj-list-rows" style="margin-top:2px;">
-                                ${clItems.map(c => `
-                                    <label class="dj-check-item ${checks[c.id] ? 'done' : ''}">
-                                        <input type="checkbox" data-dj-chk="${esc(c.id)}" ${checks[c.id] ? 'checked' : ''}>
-                                        <span>${esc(c.text)}</span>
-                                    </label>
+                            <div class="dj-subpill-bar" style="margin-top:2px;">
+                                ${Object.keys(STYLE_PRESETS).map(k => `
+                                    <button type="button" class="dj-subpill ${prefs.stylePreset === k ? 'active' : ''}" data-dj-style="${k}">${STYLE_PRESETS[k].label}</button>
                                 `).join('')}
+                            </div>
+                            <div class="dj-list-rows">
+                                ${clItems.map((c, idx) => `
+                                    <div class="dj-check-item ${checks[c.id] ? 'done' : ''}">
+                                        <label style="display:flex; align-items:center; gap:9px; flex:1; cursor:pointer; min-width:0;">
+                                            <input type="checkbox" data-dj-chk="${esc(c.id)}" ${checks[c.id] ? 'checked' : ''}>
+                                            <span>${esc(c.text)}</span>
+                                        </label>
+                                        <button type="button" class="dj-chk-del" data-dj-cl-del="${idx}" title="항목 삭제">✕</button>
+                                    </div>
+                                `).join('')}
+                            </div>
+                            <div class="dj-inline-add">
+                                <input type="text" class="dj-input dj-input-sm" id="dj-cl-add-input" placeholder="나만의 매매 원칙·체크 항목 추가 후 Enter...">
+                                <button type="button" class="dj-link-btn" id="dj-cl-add-btn">+ 추가</button>
                             </div>
                         </div>
                     </div>
+                    `}
                 </section>
             `;
 
+            // --- 이벤트 바인딩 ---
             mount.querySelectorAll('[data-dj-rmode]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     activeMode = btn.getAttribute('data-dj-rmode');
                     renderDesk();
+                });
+            });
+            const collapseBtn = mount.querySelector('#dj-rt-collapse');
+            if (collapseBtn) {
+                collapseBtn.addEventListener('click', () => {
+                    prefs.collapsed = !prefs.collapsed;
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            }
+            // Box 1: 글로벌 시그널 스코프 전환
+            mount.querySelectorAll('[data-dj-sig-scope]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    prefs.signalScope = btn.getAttribute('data-dj-sig-scope');
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            });
+            // Box 2: 관심종목 필터/추가/삭제/워치리스트 동기화
+            mount.querySelectorAll('[data-dj-wfilter]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    prefs.watchFilter = btn.getAttribute('data-dj-wfilter') || 'ALL';
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            });
+            mount.querySelectorAll('[data-dj-wdel]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const idx = Number(btn.getAttribute('data-dj-wdel'));
+                    const cur = [...getActiveWatchList(prefs).items];
+                    const removed = cur.splice(idx, 1)[0];
+                    prefs.customWatch = cur;
+                    if (removed && (prefs.watchFilter === removed.code || prefs.watchFilter === removed.name)) {
+                        prefs.watchFilter = 'ALL';
+                    }
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            });
+            const addWatchAction = () => {
+                const inp = mount.querySelector('#dj-watch-add-input');
+                if (!inp) return;
+                const item = resolveWatchItem(inp.value);
+                if (!item) return;
+                const cur = [...getActiveWatchList(prefs).items];
+                if (!cur.some(x => String(x.code).toUpperCase() === String(item.code).toUpperCase() || x.name === item.name)) {
+                    cur.unshift(item);
+                }
+                prefs.customWatch = cur.slice(0, 15);
+                prefs.watchFilter = item.code;
+                saveRoutinePrefs(prefs);
+                renderDesk();
+            };
+            const watchAddBtn = mount.querySelector('#dj-watch-add-btn');
+            const watchAddInp = mount.querySelector('#dj-watch-add-input');
+            if (watchAddBtn) watchAddBtn.addEventListener('click', addWatchAction);
+            if (watchAddInp) watchAddInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addWatchAction(); } });
+            const syncWlBtn = mount.querySelector('#dj-watch-sync-wl');
+            if (syncWlBtn) {
+                syncWlBtn.addEventListener('click', () => {
+                    const wl = readUserWatchlist();
+                    prefs.customWatch = wl.length > 0 ? wl.slice(0, 12).map(x => ({ code: x.code, name: x.name })) : null;
+                    prefs.watchFilter = 'ALL';
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            }
+            // Box 3: 일정 카테고리/기간 필터
+            mount.querySelectorAll('[data-dj-evcat]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    prefs.eventCat = btn.getAttribute('data-dj-evcat') || 'all';
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            });
+            mount.querySelectorAll('[data-dj-evdays]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    prefs.eventDays = Number(btn.getAttribute('data-dj-evdays')) || 7;
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            });
+            // Box 4: 성향 프리셋 전환 & 체크리스트 추가/삭제/복원
+            mount.querySelectorAll('[data-dj-style]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const st = btn.getAttribute('data-dj-style');
+                    if (STYLE_PRESETS[st]) {
+                        prefs.stylePreset = st;
+                        prefs.customChecklist = null;
+                        saveRoutinePrefs(prefs);
+                        renderDesk();
+                    }
                 });
             });
             mount.querySelectorAll('[data-dj-chk]').forEach(inp => {
@@ -516,6 +846,42 @@
                     renderDesk();
                 });
             });
+            mount.querySelectorAll('[data-dj-cl-del]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const idx = Number(btn.getAttribute('data-dj-cl-del'));
+                    const curModeList = [...getActiveChecklist(prefs, activeMode)];
+                    curModeList.splice(idx, 1);
+                    if (!prefs.customChecklist) prefs.customChecklist = {};
+                    prefs.customChecklist[activeMode] = curModeList;
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            });
+            const addClAction = () => {
+                const inp = mount.querySelector('#dj-cl-add-input');
+                if (!inp) return;
+                const text = inp.value.trim();
+                if (!text) return;
+                const curModeList = [...getActiveChecklist(prefs, activeMode)];
+                curModeList.push({ id: `usr_${Date.now().toString(36)}`, text });
+                if (!prefs.customChecklist) prefs.customChecklist = {};
+                prefs.customChecklist[activeMode] = curModeList;
+                saveRoutinePrefs(prefs);
+                renderDesk();
+            };
+            const clAddBtn = mount.querySelector('#dj-cl-add-btn');
+            const clAddInp = mount.querySelector('#dj-cl-add-input');
+            if (clAddBtn) clAddBtn.addEventListener('click', addClAction);
+            if (clAddInp) clAddInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addClAction(); } });
+            const clResetBtn = mount.querySelector('#dj-cl-reset');
+            if (clResetBtn) {
+                clResetBtn.addEventListener('click', () => {
+                    if (prefs.customChecklist) delete prefs.customChecklist[activeMode];
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            }
+            // 공통 이동 & 스캐너 & 테마 클릭
             mount.querySelectorAll('[data-dj-go]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const target = btn.getAttribute('data-dj-go');

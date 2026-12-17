@@ -300,6 +300,152 @@
     color: #ffffff;
 }
 
+/* --- 루틴 데스크 자율성·커스터마이징 컨트롤 --- */
+.dj-subpill-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+}
+
+.dj-subpill {
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(30, 41, 59, 0.52);
+    color: #94a3b8;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.14s;
+    white-space: nowrap;
+}
+
+.dj-subpill:hover {
+    color: #f8fafc;
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+.dj-subpill.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: rgba(56, 189, 248, 0.6);
+    color: #e0f2fe;
+}
+
+.dj-filter-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.dj-watch-chip-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}
+
+.dj-watch-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    background: rgba(30, 41, 59, 0.65);
+    color: #cbd5e1;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.dj-watch-chip.active {
+    background: rgba(59, 130, 246, 0.24);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+.dj-watch-chip-lbl {
+    background: none;
+    border: none;
+    color: inherit;
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+}
+
+.dj-watch-chip-del {
+    background: none;
+    border: none;
+    color: #94a3b8;
+    font-size: 13px;
+    line-height: 1;
+    padding: 0 2px;
+    cursor: pointer;
+}
+
+.dj-watch-chip-del:hover {
+    color: #f87171;
+}
+
+.dj-inline-add {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.dj-input-sm {
+    padding: 6px 10px !important;
+    font-size: 12px !important;
+}
+
+.dj-news-link {
+    color: inherit;
+    text-decoration: none;
+}
+
+.dj-news-link:hover {
+    color: #38bdf8;
+    text-decoration: underline;
+}
+
+.dj-mini-act-btn {
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+    font-size: 10.5px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.dj-mini-act-btn:hover {
+    background: rgba(56, 189, 248, 0.28);
+    color: #ffffff;
+}
+
+.dj-chk-del {
+    background: none;
+    border: none;
+    color: #64748b;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.dj-chk-del:hover {
+    color: #f87171;
+    background: rgba(239, 68, 68, 0.12);
+}
+
 /* --- 2. 포트폴리오 X-Ray (백테스트 & 상관계수) --- */
 .dj-panel {
     background: rgba(15, 23, 42, 0.86);
@@ -732,6 +878,26 @@ body.light-theme .dj-theme-chip {
 body.light-theme .dj-link-btn {
     background: #e0f2fe;
     border-color: #7dd3fc;
+    color: #0369a1;
+}
+body.light-theme .dj-subpill,
+body.light-theme .dj-watch-chip {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .dj-subpill.active,
+body.light-theme .dj-watch-chip.active {
+    background: #2563eb;
+    border-color: #1d4ed8;
+    color: #ffffff;
+}
+body.light-theme .dj-watch-chip.active .dj-watch-chip-del {
+    color: #dbeafe;
+}
+body.light-theme .dj-mini-act-btn {
+    background: #e0f2fe;
+    border-color: #38bdf8;
     color: #0369a1;
 }
 body.light-theme .dj-warn-banner {
