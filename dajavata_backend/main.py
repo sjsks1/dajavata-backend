@@ -1886,7 +1886,7 @@ _heatmap_refresh_lock = threading.Lock()
 
 
 @app.get("/api/market/heatmap-live")
-def get_market_heatmap_live():
+def get_market_heatmap_live(refresh: bool = False):
     """
     메인 홈 히트맵 및 지수 상황판용 실시간 동기화 API:
     1) 한국·미국·유럽·아시아·환율·원자재 28대 글로벌 지수 실시간 시세·고가/저가·52주 최고/최저·당일 스파크라인(Yahoo Finance v8 + 네이버)
@@ -1894,18 +1894,18 @@ def get_market_heatmap_live():
     """
     import urllib.parse
     now_ts = time.time()
-    if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 45):
+    if not refresh and _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 45):
         return _heatmap_live_cache["data"]
 
     # 동시 만료 시 중복 외부 갱신 방지 (이미 다른 요청이 갱신 중이고 기존 캐시가 있으면 즉시 제공)
     if not _heatmap_refresh_lock.acquire(blocking=False):
-        if _heatmap_live_cache["data"]:
+        if not refresh and _heatmap_live_cache["data"]:
             return _heatmap_live_cache["data"]
         _heatmap_refresh_lock.acquire()
 
     try:
         now_ts = time.time()
-        if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 45):
+        if not refresh and _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 45):
             return _heatmap_live_cache["data"]
         return _fetch_heatmap_live_locked(urllib.parse, now_ts)
     finally:
@@ -1936,7 +1936,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
             url = f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=1d"
             try:
-                r = requests.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=3.5)
+                r = requests.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=2.6)
                 if r.status_code == 200:
                     res = (r.json().get("chart") or {}).get("result")
                     if res:
@@ -1993,20 +1993,10 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             except Exception:
                 pass
 
-    # 1. 28개 글로벌 지수 병렬 조회
-    try:
-        with ThreadPoolExecutor(max_workers=14) as ex:
-            for k, val in ex.map(_fetch_yahoo_idx, GLOBAL_INDEX_YAHOO_SYMBOLS.items()):
-                if val:
-                    indices_out[k] = val
-    except Exception:
-        pass
-
-    # 1-2. KOSPI / KOSDAQ 네이버 실시간 지수 + integration(전일/고가/저가/52주) + 분봉 스파크라인 완전 오버레이
-    for idx_code in ("KOSPI", "KOSDAQ"):
+    def _fetch_kr_index(idx_code):
         cur_obj = dict(indices_out.get(idx_code) or {})
         try:
-            ri = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/basic", headers=headers, timeout=3)
+            ri = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/basic", headers=headers, timeout=2.8)
             if ri.status_code == 200:
                 d = ri.json()
                 price = _pnum(d.get("closePrice"))
@@ -2027,7 +2017,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         except Exception:
             pass
         try:
-            rint = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/integration", headers=headers, timeout=3)
+            rint = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/integration", headers=headers, timeout=2.8)
             if rint.status_code == 200:
                 info_map = {it.get("code"): it.get("value") for it in (rint.json().get("totalInfos") or []) if isinstance(it, dict)}
                 if info_map.get("lastClosePrice"):
@@ -2044,7 +2034,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             pass
         if not cur_obj.get("series") or len(cur_obj.get("series", [])) < 2:
             try:
-                rc = requests.get(f"https://api.stock.naver.com/chart/domestic/index/{idx_code}?periodType=day", headers=headers, timeout=3)
+                rc = requests.get(f"https://api.stock.naver.com/chart/domestic/index/{idx_code}?periodType=day", headers=headers, timeout=2.8)
                 if rc.status_code == 200:
                     pts = rc.json().get("priceInfos") or []
                     vals = [round(_pnum(p.get("currentPrice") or p.get("closePrice")), 2) for p in pts if p.get("currentPrice") or p.get("closePrice")]
@@ -2055,40 +2045,35 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                         cur_obj["series"] = vals
             except Exception:
                 pass
-        if cur_obj.get("price", 0) > 0:
-            indices_out[idx_code] = cur_obj
+        return idx_code, cur_obj
 
-    # 1-3. 원/달러 환율(USDKRW) 네이버 하나은행 공식 매매기준율 오버레이 (메인 홈·PULSE 전 구간 동일 기준 통일)
-    try:
-        rfx = requests.get(
-            "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
-            headers=headers,
-            timeout=3,
-        )
-        if rfx.status_code == 200:
-            fres = rfx.json().get("result") or {}
-            fpx = _pnum(fres.get("closePrice"))
-            fchg = _pnum(fres.get("fluctuations"))
-            fpct = _pnum(fres.get("fluctuationsRatio"))
-            ftc = str((fres.get("fluctuationsType") or {}).get("code") or "")
-            if ftc in ("4", "5"):
-                fchg = -abs(fchg)
-                fpct = -abs(fpct)
-            if fpx > 0:
-                fx_obj = dict(indices_out.get("USDKRW") or {})
-                fx_obj.update({
-                    "price": round(fpx, 2),
-                    "prev": round(fpx - fchg, 2),
-                    "chg": round(fchg, 2),
-                    "chgPct": round(fpct, 2),
-                })
-                if isinstance(fx_obj.get("series"), list) and fx_obj["series"]:
-                    fx_obj["series"][-1] = round(fpx, 2)
-                indices_out["USDKRW"] = fx_obj
-    except Exception:
-        pass
+    def _fetch_usdkrw_naver():
+        try:
+            rfx = requests.get(
+                "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
+                headers=headers,
+                timeout=2.8,
+            )
+            if rfx.status_code == 200:
+                fres = rfx.json().get("result") or {}
+                fpx = _pnum(fres.get("closePrice"))
+                fchg = _pnum(fres.get("fluctuations"))
+                fpct = _pnum(fres.get("fluctuationsRatio"))
+                ftc = str((fres.get("fluctuationsType") or {}).get("code") or "")
+                if ftc in ("4", "5"):
+                    fchg = -abs(fchg)
+                    fpct = -abs(fpct)
+                if fpx > 0:
+                    return {
+                        "price": round(fpx, 2),
+                        "prev": round(fpx - fchg, 2),
+                        "chg": round(fchg, 2),
+                        "chgPct": round(fpct, 2),
+                    }
+        except Exception:
+            pass
+        return None
 
-    # 2. KOSPI / KOSDAQ 시총 상위 600종목 실시간 등락률 (6페이지 병렬 조회로 응답시간 5배 단축)
     def _fetch_mkt_page(pair):
         mkt, page = pair
         page_out = {}
@@ -2096,7 +2081,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             rs = requests.get(
                 f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
                 headers=headers,
-                timeout=4
+                timeout=3.5
             )
             if rs.status_code == 200:
                 for it in rs.json().get("stocks", []):
@@ -2118,11 +2103,47 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             pass
         return page_out
 
+    # 1~2단계 전체 통합 병렬 실행 (28대 글로벌 지수 + KOSPI/KOSDAQ + 하나은행 환율 + 시총 600종목 6페이지 동시 수집)
     try:
         mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
-        with ThreadPoolExecutor(max_workers=6) as ex_mkt:
-            for chunk_map in ex_mkt.map(_fetch_mkt_page, mkt_tasks):
-                stocks_out.update(chunk_map)
+        with ThreadPoolExecutor(max_workers=18) as ex_all:
+            f_yahoo = [ex_all.submit(_fetch_yahoo_idx, pair) for pair in GLOBAL_INDEX_YAHOO_SYMBOLS.items()]
+            f_kr = [ex_all.submit(_fetch_kr_index, c) for c in ("KOSPI", "KOSDAQ")]
+            f_fx = ex_all.submit(_fetch_usdkrw_naver)
+            f_mkt = [ex_all.submit(_fetch_mkt_page, p) for p in mkt_tasks]
+
+            for fut in f_yahoo:
+                try:
+                    k, val = fut.result()
+                    if val:
+                        indices_out[k] = val
+                except Exception:
+                    pass
+            for fut in f_kr:
+                try:
+                    c, obj = fut.result()
+                    if obj and obj.get("price", 0) > 0:
+                        # Yahoo 스파크라인이 있으면 유지하면서 네이버 실시간 시세 오버레이
+                        merged_kr = dict(indices_out.get(c) or {})
+                        merged_kr.update(obj)
+                        indices_out[c] = merged_kr
+                except Exception:
+                    pass
+            try:
+                fx_live = f_fx.result()
+                if fx_live:
+                    fx_obj = dict(indices_out.get("USDKRW") or {})
+                    fx_obj.update(fx_live)
+                    if isinstance(fx_obj.get("series"), list) and fx_obj["series"]:
+                        fx_obj["series"][-1] = fx_live["price"]
+                    indices_out["USDKRW"] = fx_obj
+            except Exception:
+                pass
+            for fut in f_mkt:
+                try:
+                    stocks_out.update(fut.result() or {})
+                except Exception:
+                    pass
     except Exception:
         pass
 
@@ -4185,15 +4206,28 @@ _NEWS_WIRE_MEM: Dict[str, Any] = {"ts": 0.0, "payload": None}
 _NEWS_SUMMARY_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
+_NEWS_WIRE_REFRESH_LOCK = threading.Lock()
+
+
 @app.get("/api/news/wire")
 def get_news_wire(refresh: bool = False):
-    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 (2.5분 메모리 캐시 + 정적 캐시 폴백)"""
+    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 (2.5분 메모리 캐시 + 단일실행 잠금 + 정적 캐시 폴백)"""
     now = time.time()
     ttl = 150.0
     if not refresh and _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < ttl:
         return _NEWS_WIRE_MEM["payload"]
 
+    if not _NEWS_WIRE_REFRESH_LOCK.acquire(blocking=False):
+        if not refresh and _NEWS_WIRE_MEM.get("payload"):
+            return _NEWS_WIRE_MEM["payload"]
+        _NEWS_WIRE_REFRESH_LOCK.acquire()
+
     try:
+        now = time.time()
+        # 방금 다른 요청이 15초 이내에 새로 수집을 끝냈다면 중복 수집 대신 최신 메모리 결과 즉시 공유
+        if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < (15.0 if refresh else ttl):
+            return _NEWS_WIRE_MEM["payload"]
+
         import update_news_wire  # lazy import for fast Render boot
         payload = update_news_wire.collect_news_wire()
         if payload and payload.get("items"):
@@ -4215,11 +4249,13 @@ def get_news_wire(refresh: bool = False):
                         "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
                         "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
                     }
-            _NEWS_WIRE_MEM["ts"] = now
+            _NEWS_WIRE_MEM["ts"] = time.time()
             _NEWS_WIRE_MEM["payload"] = payload
             return payload
     except Exception as e:
         print(f"[NewsWire API] live collect fallback: {e}")
+    finally:
+        _NEWS_WIRE_REFRESH_LOCK.release()
 
     # Fallback to pre-built static cache
     cached = _load_json_first(NEWS_WIRE_CACHE_PATHS, lambda: {"updatedAt": "", "counts": {}, "items": []})

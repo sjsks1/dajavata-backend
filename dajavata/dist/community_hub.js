@@ -2420,17 +2420,15 @@
     }
 
     function getLiveMarketStatus(mktType, apiStatus) {
-        if (apiStatus === 'OPEN') {
-            return { label: '장중 · 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
-        }
-        if (apiStatus === 'CLOSE') {
-            return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
-        }
-
+        // 주의: 과거 장중에 저장된 정적 스냅샷의 apiStatus='OPEN'이 장마감 이후까지 남아 '장중·실시간'으로 오표기되지 않도록
+        //       항상 현지 거래소 실시간 시각을 1차 기준으로 판정하고, 공휴일 장마감(apiStatus==='CLOSE')만 보조 반영합니다.
         if (mktType === 'KR') {
             const t = getTzParts('Asia/Seoul');
             if (t.isWeekend) return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
             if (t.mins >= 540 && t.mins <= 930) { // 09:00 ~ 15:30 KST
+                if (apiStatus === 'CLOSE' && homeState.liveSyncStarted) {
+                    return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+                }
                 return { label: '장중 · 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
             }
             if ((t.mins >= 480 && t.mins < 540) || (t.mins > 930 && t.mins <= 1080)) { // 08:00~09:00, 15:30~18:00
@@ -2779,6 +2777,12 @@
             }
             if (data.updated_at && (!homeState.indicesUpdatedAt || String(data.updated_at) >= String(homeState.indicesUpdatedAt))) {
                 homeState.indicesUpdatedAt = String(data.updated_at);
+                if (isLiveBackend) {
+                    window._mainHomeLiveUpdatedAt = String(data.updated_at);
+                    if (typeof window.updateDajavataHeaderBadge === 'function') {
+                        window.updateDajavataHeaderBadge();
+                    }
+                }
             }
             return updated;
         };
@@ -2836,10 +2840,11 @@
         homeState.liveSyncInFlight = true;
 
         // 3. 백엔드 일괄 실시간 히트맵 & 28대 글로벌 지수 API (/api/market/heatmap-live) 호출
-        //    실패/타임아웃 시 영구 잠금하지 않고 Render 콜드 스타트 완료 후 자동 재시도(최대 2회)
+        //    Render 콜드 부팅 + 실시간 수집 여유 타임아웃(35초) 및 실패 시 자동 재시도(최대 2회)
         const ctrlLive = new AbortController();
-        const tidLive = setTimeout(() => ctrlLive.abort(), 14000);
-        fetch(`${API_BASE}/api/market/heatmap-live`, { signal: ctrlLive.signal })
+        const tidLive = setTimeout(() => ctrlLive.abort(), 35000);
+        const liveUrl = `${API_BASE}/api/market/heatmap-live${forceFetch ? '?refresh=true&t=' + Date.now() : '?t=' + Math.floor(Date.now() / 60000)}`;
+        fetch(liveUrl, { signal: ctrlLive.signal, cache: 'no-store' })
             .then(r => {
                 clearTimeout(tidLive);
                 return r.ok ? r.json() : null;
@@ -2855,6 +2860,9 @@
                 const box = document.getElementById('main-home-dashboard');
                 if (updated && box && box.style.display !== 'none') {
                     renderMainHomeDashboard();
+                } else {
+                    const btnR = document.getElementById('mh-btn-live-refresh');
+                    if (btnR) { btnR.disabled = false; btnR.textContent = '↻ 실시간 갱신'; }
                 }
 
                 // 4. 누락된 소수 KR 종목(시총 600위 밖)만 최대 40개 단위로 경량 보강
@@ -2890,9 +2898,11 @@
             .catch(() => {
                 clearTimeout(tidLive);
                 homeState.liveSyncInFlight = false;
+                const btnR = document.getElementById('mh-btn-live-refresh');
+                if (btnR) { btnR.disabled = false; btnR.textContent = '↻ 실시간 갱신'; }
                 if (homeState.liveRetryCount < 2) {
                     homeState.liveRetryCount += 1;
-                    const delayMs = homeState.liveRetryCount === 1 ? 12000 : 25000;
+                    const delayMs = homeState.liveRetryCount === 1 ? 8000 : 18000;
                     setTimeout(() => {
                         const bRetry = document.getElementById('main-home-dashboard');
                         if (bRetry && bRetry.style.display !== 'none' && !homeState.liveSyncStarted) {
@@ -3571,9 +3581,11 @@
             ? Math.max(320, (box.clientWidth || window.innerWidth) - 24)
             : Math.max(1050, (box.clientWidth || window.innerWidth - 310) - 44);
         const hmHeight = homeState.heatmapHeight || 1280;
+        const syncLiveTag = homeState.liveSyncStarted ? ' · LIVE' : '';
         const syncTimeBadge = homeState.indicesUpdatedAt
-            ? `<span style="font-size:11px; color:#34d399; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); padding:2px 8px; border-radius:999px; font-family:monospace;">기준 ${esc(homeState.indicesUpdatedAt.slice(0, 16))} KST</span>`
+            ? `<span style="font-size:11px; color:#34d399; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); padding:2px 8px; border-radius:999px; font-family:monospace;">기준 ${esc(homeState.indicesUpdatedAt.slice(0, 16))} KST${syncLiveTag}</span>`
             : '';
+        const liveRefreshBtn = `<button type="button" id="mh-btn-live-refresh" class="al-pill-btn" style="padding:3px 10px; font-size:11px; border:1px solid rgba(56,189,248,0.35); border-radius:999px;" ${homeState.liveSyncInFlight ? 'disabled' : ''}>${homeState.liveSyncInFlight ? '⏳ 동기화 중...' : '↻ 실시간 갱신'}</button>`;
 
         box.innerHTML = `
             <!-- [0-A단] 초경량 실시간 속보 1줄 티커 바 (유휴 시간 지연 로드 · 클릭 시 실시간 속보 와이어 직행) -->
@@ -3592,6 +3604,7 @@
                         </h2>
                         <span style="font-size:11.5px; color:#94a3b8;">한국(KST) · 미국(ET) · 유럽(CET) 현지 거래소 개장 시간 자동 연동</span>
                         ${syncTimeBadge}
+                        ${liveRefreshBtn}
                     </div>
                     <div class="al-pill-group">
                         <button type="button" class="al-pill-btn ${homeState.indexRegion === 'GLOBAL' ? 'active' : ''}" data-mh-idx-region="GLOBAL">
@@ -3695,6 +3708,27 @@
         hydrateMainHomeCompanyReports();
 
         // 이벤트 바인딩
+        const mhRefreshBtn = box.querySelector('#mh-btn-live-refresh');
+        if (mhRefreshBtn) {
+            mhRefreshBtn.addEventListener('click', () => {
+                mhRefreshBtn.disabled = true;
+                mhRefreshBtn.textContent = '⏳ 동기화 중...';
+                homeState.liveSyncStarted = false;
+                homeState.liveRetryCount = 0;
+                syncMainHomeLivePrices(true);
+                loadDailyAiBriefingBanner(true);
+            });
+        }
+        if (!homeState.autoRefreshTimer) {
+            homeState.autoRefreshTimer = setInterval(() => {
+                const bAuto = document.getElementById('main-home-dashboard');
+                if (bAuto && bAuto.style.display !== 'none' && document.visibilityState !== 'hidden' && !homeState.liveSyncInFlight) {
+                    homeState.liveSyncStarted = false;
+                    syncMainHomeLivePrices(false);
+                }
+            }, 180000);
+        }
+
         box.querySelectorAll('[data-mh-idx-region]').forEach(btn => {
             btn.addEventListener('click', () => {
                 homeState.indexRegion = btn.getAttribute('data-mh-idx-region');
@@ -3927,15 +3961,31 @@
         const b = dailyBriefingCache;
         const topThemes = Array.isArray(b.topThemes) ? b.topThemes.slice(0, 4) : [];
         const bullets = Array.isArray(b.bullets) ? b.bullets.slice(0, 4) : [];
+        // 메인 홈 실시간 동기화 시세가 daily_briefing.json 스냅샷보다 최신이면 상단 헤드라인·시각을 실시간 시세로 자동 보정
+        let dispHeadline = b.headline || '오늘의 증시 마감 핵심 요약';
+        let dispTime = `${b.date || ''} ${b.updated_at || ''}`.trim();
+        if (homeState.liveSyncStarted && homeState.indicesUpdatedAt) {
+            const kp = INDEX_GROUPS.GLOBAL.featured.find(x => x.key === 'KOSPI');
+            const kq = INDEX_GROUPS.GLOBAL.featured.find(x => x.key === 'KOSDAQ');
+            if (kp && kq && kp.price > 0 && kq.price > 0) {
+                const kpS = kp.chgPct >= 0 ? `+${Number(kp.chgPct).toFixed(2)}%` : `${Number(kp.chgPct).toFixed(2)}%`;
+                const kqS = kq.chgPct >= 0 ? `+${Number(kq.chgPct).toFixed(2)}%` : `${Number(kq.chgPct).toFixed(2)}%`;
+                const mood = (kp.chgPct >= 0.3 && kq.chgPct >= 0.3) ? '코스피·코스닥 동반 강세 흐름'
+                    : (kp.chgPct <= -0.3 && kq.chgPct <= -0.3) ? '코스피·코스닥 동반 약세 흐름'
+                    : '코스피·코스닥 혼조 장세 흐름';
+                dispHeadline = `${mood} (KOSPI ${Number(kp.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${kpS}) · KOSDAQ ${Number(kq.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${kqS}))`;
+                dispTime = `${homeState.indicesUpdatedAt.slice(0, 16)} KST · LIVE`;
+            }
+        }
         slot.style.display = 'block';
         slot.innerHTML = `
             <div class="mh-daily-ai-banner">
                 <div class="mh-daily-ai-head">
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <span class="mh-daily-ai-badge"><i class="ph-fill ph-sparkle"></i> DAJAVATA AI 데일리 시황</span>
-                        <strong style="font-size:14px; color:#f8fafc;">${esc(b.headline || '오늘의 증시 마감 핵심 요약')}</strong>
+                        <strong style="font-size:14px; color:#f8fafc;">${esc(dispHeadline)}</strong>
                     </div>
-                    <span style="font-size:11.5px; color:#94a3b8; font-family:monospace;">${esc(b.date || '')} ${esc(b.updated_at || '')}</span>
+                    <span style="font-size:11.5px; color:#94a3b8; font-family:monospace;">${esc(dispTime)}</span>
                 </div>
                 ${b.summary ? `<div style="font-size:12.5px; color:#cbd5e1; line-height:1.55;">${esc(b.summary)}</div>` : ''}
                 ${topThemes.length > 0

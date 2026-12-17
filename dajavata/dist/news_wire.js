@@ -170,6 +170,7 @@
         state.items = payload.items;
         state.counts = payload.counts || {};
         state.updatedAt = payload.updatedAt || '';
+        state.updatedTs = Number(payload.updatedTs || 0);
         state.dataSource = sourceLabel || '';
         state.hasInitializedFeed = true;
 
@@ -218,23 +219,38 @@
     }
 
     async function fetchLiveApi(forceRefresh) {
-        try {
+        const tryOnce = async (useRefresh, timeoutMs) => {
             const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 14000);
-            const url = `${API_BASE}/api/news/wire${forceRefresh ? '?refresh=true' : ''}`;
-            const r = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
-            clearTimeout(timer);
-            if (!r.ok) return null;
-            const d = await r.json();
-            if (d && Array.isArray(d.items) && d.items.length) return d;
-        } catch (e) {}
-        return null;
+            const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+            try {
+                const url = `${API_BASE}/api/news/wire${useRefresh ? '?refresh=true' : ''}${useRefresh ? '&' : '?'}t=${Date.now()}`;
+                const r = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+                clearTimeout(timer);
+                if (!r.ok) return null;
+                const d = await r.json();
+                if (d && Array.isArray(d.items) && d.items.length) return d;
+            } catch (e) {
+                clearTimeout(timer);
+            }
+            return null;
+        };
+
+        // 1차 시도: Render 콜드 부팅 + 실시간 수집 여유 타임아웃 (수동 38초 / 자동 28초)
+        const first = await tryOnce(forceRefresh, forceRefresh ? 38000 : 28000);
+        if (first) return first;
+
+        // 2차 자동 재시도: 방금 깨어난 Render 메모리 캐시에서 0.5초 내 즉시 수신
+        return await tryOnce(false, 15000);
     }
+
+    let slowNoticeTimer = null;
 
     async function loadData(opts) {
         const options = opts || {};
         const forceRefresh = !!options.forceRefresh;
         const isPoll = !!options.isPoll;
+
+        if (state.liveRefreshing && forceRefresh) return;
 
         // 1. Fast paint from static cache on first open
         if (!state.items.length && !forceRefresh) {
@@ -250,18 +266,34 @@
 
         // 2. Live backend sync (non-blocking if static already painted)
         state.liveRefreshing = true;
+        state.liveSlow = false;
+        state.liveError = false;
         updateSyncIndicator();
+        if (slowNoticeTimer) clearTimeout(slowNoticeTimer);
+        slowNoticeTimer = setTimeout(() => {
+            if (state.liveRefreshing) {
+                state.liveSlow = true;
+                updateSyncIndicator();
+            }
+        }, 4000);
+
         const liveData = await fetchLiveApi(forceRefresh);
+        if (slowNoticeTimer) { clearTimeout(slowNoticeTimer); slowNoticeTimer = null; }
         state.liveRefreshing = false;
+        state.liveSlow = false;
         state.loading = false;
 
         if (liveData) {
-            // Only overwrite if live payload is at least as fresh as current or forced
-            const curTs = state.items.length ? Math.max(...state.items.slice(0, 5).map((x) => Number(x.publishedTs || 0))) : 0;
-            const liveTs = Math.max(...liveData.items.slice(0, 5).map((x) => Number(x.publishedTs || 0)));
-            if (forceRefresh || liveTs >= curTs || !state.items.length) {
+            const curTs = Number(state.updatedTs || 0);
+            const liveUpdTs = Number(liveData.updatedTs || 0);
+            const curItemTs = state.items.length ? Math.max(...state.items.slice(0, 5).map((x) => Number(x.publishedTs || 0))) : 0;
+            const liveItemTs = Math.max(...liveData.items.slice(0, 5).map((x) => Number(x.publishedTs || 0)));
+            if (forceRefresh || liveUpdTs >= curTs || liveItemTs >= curItemTs || !state.items.length) {
+                state.updatedTs = liveUpdTs;
                 applyPayload(liveData, '실시간 LIVE API', isPoll);
             }
+        } else if (forceRefresh) {
+            state.liveError = true;
         }
         render();
     }
@@ -283,16 +315,29 @@
         }
     }
 
+    function getSyncStatusText() {
+        if (state.liveRefreshing) {
+            return state.liveSlow ? 'Render 서버 연결 · 실시간 수집 중...' : '실시간 동기화 중...';
+        }
+        if (state.liveError && state.updatedAt) {
+            return `기준: ${state.updatedAt.replace(' KST', '')} KST (서버 지연 · 재시도 가능)`;
+        }
+        if (state.updatedAt) {
+            const liveTag = state.dataSource === '실시간 LIVE API' ? ' · LIVE' : '';
+            return `기준: ${state.updatedAt.replace(' KST', '')} KST${liveTag}`;
+        }
+        return '불러오는 중...';
+    }
+
     function updateSyncIndicator() {
         const el = document.getElementById('nw-sync-status');
-        if (!el) return;
-        if (state.liveRefreshing) {
-            el.textContent = '실시간 동기화 중...';
-        } else if (state.updatedAt) {
-            el.textContent = `기준: ${state.updatedAt.replace(' KST', '')} KST`;
-        } else {
-            el.textContent = '대기 중';
+        const btn = document.getElementById('nw-btn-refresh');
+        if (btn) {
+            btn.disabled = !!state.liveRefreshing;
+            btn.textContent = state.liveRefreshing ? '⏳ 갱신 중...' : '↻ 지금 갱신';
         }
+        if (!el) return;
+        el.textContent = getSyncStatusText();
     }
 
     function openTickerTarget(code, name, market, mode) {
@@ -588,7 +633,7 @@
                     </div>
                     <div class="nw-header-controls">
                         <span class="nw-meta-time" id="nw-sync-status">
-                            ${state.liveRefreshing ? '실시간 동기화 중...' : (state.updatedAt ? `기준: ${esc(state.updatedAt.replace(' KST', ''))} KST` : '불러오는 중...')}
+                            ${esc(getSyncStatusText())}
                         </span>
                         <button type="button" class="nw-ctrl-btn${state.compactMode ? ' active' : ''}" id="nw-btn-compact" title="한 화면에 더 많은 속보를 빠르게 스캔">
                             ☰ 컴팩트 ${state.compactMode ? 'ON' : 'OFF'}
@@ -599,8 +644,8 @@
                         <button type="button" class="nw-ctrl-btn${state.notifyEnabled ? ' active' : ''}" id="nw-btn-notify" title="관심 키워드 또는 긴급 속보 도착 시 브라우저 알림 (선택형)">
                             🔔 알림 ${state.notifyEnabled ? 'ON' : 'OFF'}
                         </button>
-                        <button type="button" class="nw-ctrl-btn primary" id="nw-btn-refresh">
-                            ↻ 지금 갱신
+                        <button type="button" class="nw-ctrl-btn primary" id="nw-btn-refresh"${state.liveRefreshing ? ' disabled' : ''}>
+                            ${state.liveRefreshing ? '⏳ 갱신 중...' : '↻ 지금 갱신'}
                         </button>
                     </div>
                 </section>

@@ -296,9 +296,16 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (badgeWrap) badgeWrap.style.display = 'inline-flex';
-        const targetDate = (currentMode === 'stocks') ? (window._stockUpdatedAt || window._themeUpdatedAt) : (window._themeUpdatedAt || window._stockUpdatedAt);
+        let targetDate = (currentMode === 'stocks') ? (window._stockUpdatedAt || window._themeUpdatedAt) : (window._themeUpdatedAt || window._stockUpdatedAt);
+        if (currentMode === 'home' && window._mainHomeLiveUpdatedAt) {
+            const liveDt = getKstDate(window._mainHomeLiveUpdatedAt);
+            if (!targetDate || (liveDt && liveDt.getTime() > targetDate.getTime())) {
+                targetDate = liveDt;
+            }
+        }
         badgeText.textContent = formatFullKstHeader(targetDate);
     }
+    window.updateDajavataHeaderBadge = updateHeaderBadge;
 
     // 전체 종목 데이터를 로드하는 Promise (동일 출처 Fresh-First + 싱글톤 중복 방지 + 폴백)
     let _allStocksInFlight = null;

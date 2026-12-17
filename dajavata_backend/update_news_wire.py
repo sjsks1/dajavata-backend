@@ -441,8 +441,10 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
         return ""
 
     CHUNK = 10
-    for start in range(0, len(missing_idx), CHUNK):
-        idxs = missing_idx[start:start + CHUNK]
+    chunks = [missing_idx[start:start + CHUNK] for start in range(0, len(missing_idx), CHUNK)]
+
+    def _run_chunk(idxs: List[int]) -> List[Tuple[int, str]]:
+        res_pairs: List[Tuple[int, str]] = []
         batch_lines = [texts[i].replace("\n", " ").strip() for i in idxs]
         joined = "\n".join(batch_lines)
         try:
@@ -450,18 +452,27 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
             lines = [ln.strip() for ln in translated_full.split("\n") if ln.strip()]
             if len(lines) == len(idxs):
                 for idx_pos, ko_text in zip(idxs, lines):
-                    _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
-                    out[idx_pos] = ko_text
+                    res_pairs.append((idx_pos, ko_text))
             elif translated_full:
-                # Fallback individual if line count shifted
-                for idx_pos in idxs:
-                    orig = texts[idx_pos].strip()
-                    ko1 = _call_translate(orig).strip()
-                    if ko1:
-                        _TRANSLATE_CACHE[orig] = ko1
-                        out[idx_pos] = ko1
+                with ThreadPoolExecutor(max_workers=4) as ex_fb:
+                    futs = {ex_fb.submit(_call_translate, texts[idx_pos].strip()): idx_pos for idx_pos in idxs}
+                    for fut, idx_pos in futs.items():
+                        try:
+                            ko1 = (fut.result() or "").strip()
+                            if ko1:
+                                res_pairs.append((idx_pos, ko1))
+                        except Exception:
+                            pass
         except Exception as e:
             print(f"[Translate] batch error: {e}")
+        return res_pairs
+
+    if chunks:
+        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex_tr:
+            for pairs in ex_tr.map(_run_chunk, chunks):
+                for idx_pos, ko_text in pairs:
+                    _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
+                    out[idx_pos] = ko_text
     return out
 
 
@@ -880,43 +891,64 @@ def _fmt_usd_compact(amount: float) -> str:
     return f"${amount:,.0f}"
 
 
+_FORM4_XML_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
 def _enrich_sec_form4_xml(item: Dict[str, Any]) -> None:
-    """Parse SEC Form 4 XML to distinguish real open-market insider buys (Code P) vs sales (Code S)."""
+    """Parse SEC Form 4 XML (with immutable in-memory cache) to distinguish Code P buys vs Code S sales."""
     xml_url = item.pop("_xml_url", "")
     if not xml_url:
         return
     try:
-        r = requests.get(xml_url, headers=SEC_HEADERS, timeout=5)
-        if not r.ok or len(r.content) < 100:
-            return
-        root = ET.fromstring(r.content)
-        role = (root.findtext(".//officerTitle") or "").strip()
-        if not role:
-            if (root.findtext(".//isDirector") or "").strip().lower() in ("1", "true"):
-                role = "Director"
-            elif (root.findtext(".//isTenPercentOwner") or "").strip().lower() in ("1", "true"):
-                role = "10% Owner"
+        parsed = _FORM4_XML_CACHE.get(xml_url)
+        if parsed is None:
+            r = requests.get(xml_url, headers=SEC_HEADERS, timeout=4.5)
+            if not r.ok or len(r.content) < 100:
+                return
+            root = ET.fromstring(r.content)
+            role = (root.findtext(".//officerTitle") or "").strip()
+            if not role:
+                if (root.findtext(".//isDirector") or "").strip().lower() in ("1", "true"):
+                    role = "Director"
+                elif (root.findtext(".//isTenPercentOwner") or "").strip().lower() in ("1", "true"):
+                    role = "10% Owner"
 
-        buy_shares = 0.0
-        buy_usd = 0.0
-        sell_shares = 0.0
-        sell_usd = 0.0
-        for tx in root.findall(".//nonDerivativeTransaction"):
-            code = (tx.findtext(".//transactionCode") or "").strip().upper()
-            try:
-                sh = float((tx.findtext(".//transactionShares/value") or "0").replace(",", ""))
-            except ValueError:
-                sh = 0.0
-            try:
-                px = float((tx.findtext(".//transactionPricePerShare/value") or "0").replace(",", ""))
-            except ValueError:
-                px = 0.0
-            if code == "P" and sh > 0:
-                buy_shares += sh
-                buy_usd += sh * px
-            elif code == "S" and sh > 0:
-                sell_shares += sh
-                sell_usd += sh * px
+            buy_shares = 0.0
+            buy_usd = 0.0
+            sell_shares = 0.0
+            sell_usd = 0.0
+            for tx in root.findall(".//nonDerivativeTransaction"):
+                code = (tx.findtext(".//transactionCode") or "").strip().upper()
+                try:
+                    sh = float((tx.findtext(".//transactionShares/value") or "0").replace(",", ""))
+                except ValueError:
+                    sh = 0.0
+                try:
+                    px = float((tx.findtext(".//transactionPricePerShare/value") or "0").replace(",", ""))
+                except ValueError:
+                    px = 0.0
+                if code == "P" and sh > 0:
+                    buy_shares += sh
+                    buy_usd += sh * px
+                elif code == "S" and sh > 0:
+                    sell_shares += sh
+                    sell_usd += sh * px
+            parsed = {
+                "role": role,
+                "buy_shares": buy_shares,
+                "buy_usd": buy_usd,
+                "sell_shares": sell_shares,
+                "sell_usd": sell_usd,
+            }
+            if len(_FORM4_XML_CACHE) > 400:
+                _FORM4_XML_CACHE.clear()
+            _FORM4_XML_CACHE[xml_url] = parsed
+
+        role = parsed["role"]
+        buy_shares = parsed["buy_shares"]
+        buy_usd = parsed["buy_usd"]
+        sell_shares = parsed["sell_shares"]
+        sell_usd = parsed["sell_usd"]
 
         tk = (item.get("tickers") or [{}])[0]
         ticker = tk.get("code", "")
@@ -985,13 +1017,22 @@ def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
         (f"https://efts.sec.gov/LATEST/search-index?forms=4&dateRange=custom&startdt={start_dt}&enddt={end_dt}&from=0&size=40", False),
     ]
 
-    seen_adsh = set()
-    for url, is_mega in queries:
+    def _fetch_sec_query(q_pair: Tuple[str, bool]) -> Tuple[List[Dict[str, Any]], bool]:
+        u, is_m = q_pair
         try:
-            r = requests.get(url, headers=SEC_HEADERS, timeout=8)
-            if not r.ok:
-                continue
-            hits = (r.json().get("hits") or {}).get("hits") or []
+            resp = requests.get(u, headers=SEC_HEADERS, timeout=6.5)
+            if resp.ok:
+                return ((resp.json().get("hits") or {}).get("hits") or []), is_m
+        except Exception as e:
+            print(f"[SEC EDGAR] error: {e}")
+        return [], is_m
+
+    with ThreadPoolExecutor(max_workers=3) as ex_sec:
+        query_hits = list(ex_sec.map(_fetch_sec_query, queries))
+
+    seen_adsh = set()
+    for hits, is_mega in query_hits:
+        try:
             for idx, h in enumerate(hits):
                 src = h.get("_source") or {}
                 adsh = str(src.get("adsh") or "").strip()
