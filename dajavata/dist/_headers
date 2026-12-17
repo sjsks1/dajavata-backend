@@ -26,6 +26,9 @@
 /chart_scanner.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/chart_quant_lab.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /trader_room.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 

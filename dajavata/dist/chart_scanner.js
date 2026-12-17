@@ -2652,6 +2652,25 @@
                                         <input type="checkbox" id="cs-chk-invert-scale" ${state.invertPriceScale ? 'checked' : ''}>
                                         <span>⇅ Y축 반전 뷰</span>
                                     </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-vcp" title="마크 미너비니 VCP(변동성 수축 패턴) & Stage 2 상승추세 피벗 오버레이 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-vcp">
+                                        <span>📐 VCP 패턴</span>
+                                    </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-oneil" title="윌리엄 오닐 기관 분배일(D) 및 바닥 확인일(★ FTD) 마커 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-oneil">
+                                        <span>🛡️ 오닐 FTD·분배일</span>
+                                    </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-stockbee" title="Stockbee 모멘텀 버스트(4% 돌파) & 에피소딕 피벗(EP) + 과거 5/20일 성과 통계 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-stockbee">
+                                        <span>🚀 Stockbee MB·EP</span>
+                                    </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-score" title="4축 정량 관측 스코어카드 (추세·확인·변동성·참여도) ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-score">
+                                        <span>📊 4축 스코어</span>
+                                    </label>
+                                    <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
+                                        <span>⏱️ 타임머신</span>
+                                    </button>
                                 </div>
 
                                 <div style="font-size: 11px; color: var(--cs-text-muted); display: flex; align-items: center; gap: 8px;">
@@ -2688,6 +2707,9 @@
                                     <span style="color:#94a3b8; font-size:11px;">KRX 일별 순매수 기반 추정치</span>
                                 </div>
                             </div>
+
+                            <!-- 📐 퀀트 랩 실시간 요약 스트립 (VCP · 오닐 · Stockbee · 4축 스코어 중 1개 이상 ON일 때만 표시) -->
+                            <div class="cql-summary-bar" id="cs-quant-lab-bar" style="display: none;"></div>
 
                             <!-- 8대 구름대 개별 선택 On/Off 바 (app3.py 확장) -->
                             <div class="cs-cloud-selector-bar" id="cs-cloud-selector-bar" style="${state.showICTZones ? '' : 'opacity: 0.45; pointer-events: none;'}">
@@ -3439,6 +3461,11 @@
         // 1. 스마트 머니 ICT 8대 구름대 렌더링 (from app3.py)
         if (state.showICTZones && state.chartInstance && state.candlestickSeries && state.currentICTZones.length > 0) {
             renderICTZonesOnCanvas(ctx, state.chartInstance, state.candlestickSeries, state.currentICTZones);
+        }
+
+        // 1.5. 차트 퀀트 랩 오버레이 (VCP 수축·피벗 / 오닐 분배일·FTD / Stockbee MB·EP — ON인 항목만 렌더링)
+        if (window.ChartQuantLab && state.chartInstance && state.candlestickSeries) {
+            window.ChartQuantLab.drawOnCanvas(ctx, state.chartInstance, state.candlestickSeries);
         }
 
         // 2. 사용자 인터랙티브 드로잉 렌더링
@@ -5578,6 +5605,11 @@
             });
         }
 
+        // 📐 차트 퀀트 랩 (VCP · 오닐 · Stockbee · 4축 스코어 · 타임머신) 이벤트 바인딩
+        if (window.ChartQuantLab && typeof window.ChartQuantLab.bindToolbar === 'function') {
+            window.ChartQuantLab.bindToolbar(container, redrawDrawings);
+        }
+
         // 🏦 외국인·기관 매집 가격대 마스터 ON/OFF 체크박스
         const chkAccum = container.querySelector('#cs-chk-investor-accum');
         const accumLabel = container.querySelector('#cs-accum-master-label');
@@ -7015,6 +7047,9 @@
         state.currentICTSignals = calculateICTSignals(dataset.candles);
         state.currentHTSSignals = calculateHTSSignals(dataset.candles);
         state.currentRSIInfo = computeHTSRSI(dataset.candles, 14);
+        if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function') {
+            window.ChartQuantLab.onCandlesLoaded(dataset.candles, stock, dataset.isOverseas);
+        }
 
         // 실제 캔들 및 ICT 구름대·RSI 결과를 바탕으로 종목 브리핑 및 시그널 상태 실시간 최신화
         if (dataset.candles && dataset.candles.length >= 5) {
