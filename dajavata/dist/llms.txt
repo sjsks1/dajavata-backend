@@ -19,6 +19,7 @@
 - [볼린저밴드(%B·밴드폭)와 Wilder RSI(14) 모멘텀 해석법](https://dajavata.com/learning/learn_20261210_bb_rsi): 변동성 스퀴즈·과열/침체 구간 점검 기준
 
 ## 최신 기업개요 및 차트분석 리포트 (Static HTML)
+- [한미반도체(042700) HBM 패키징 수요 확대와 2026년 실적 반등 분석](https://dajavata.com/company/comp_20261217_042700) (2026-12-17)
 - [SK스퀘어(402340), 지주사 밸류업과 자회사 가치 재평가](https://dajavata.com/company/comp_20261216_402340) (2026-12-16)
 - [휴네시온(290270), N2SF 수혜와 상한가 속 실적 흐름 점검](https://dajavata.com/company/comp_20261214_290270) (2026-12-14)
 - [이스트에이드(239340) 실적 적자 지속과 AI 신사업 반등 가능성 점검](https://dajavata.com/company/comp_20261213_239340) (2026-12-13)
