@@ -825,7 +825,8 @@
 
             const root = document.getElementById('news-wire-container');
             if (!root) return;
-            root.style.display = 'block';
+            root.style.display = 'flex';
+            root.scrollTop = 0;
 
             // Update sidebar active state
             document.querySelectorAll('.menu-group li, .menu-section li').forEach((li) => li.classList.remove('active'));

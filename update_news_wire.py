@@ -376,10 +376,34 @@ def _norm_dedup_key(title: str) -> str:
     return "".join(toks[:7])
 
 
+def _preload_translate_cache_from_static() -> None:
+    if _TRANSLATE_CACHE:
+        return
+    for p in [
+        os.path.join(BASE_DIR, "data", "news_wire_cache.json"),
+        os.path.join(BASE_DIR, "dajavata_backend", "data", "news_wire_cache.json"),
+        os.path.join(SCRIPT_DIR, "data", "news_wire_cache.json"),
+    ]:
+        if not os.path.exists(p):
+            continue
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            for it in d.get("items") or []:
+                orig = str(it.get("titleOrig") or "").strip()
+                ko = str(it.get("title") or "").strip()
+                if orig and ko and orig != ko and re.search(r"[가-힣]", ko):
+                    _TRANSLATE_CACHE[orig] = ko
+            break
+        except Exception:
+            continue
+
+
 def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
-    """Fast batched English -> Korean translation via free Google Translate endpoint with caching."""
+    """Fast batched English -> Korean translation with dual endpoints (gtx + clients5) and cache."""
     if not texts:
         return []
+    _preload_translate_cache_from_static()
     out = list(texts)
     missing_idx = []
     for i, t in enumerate(texts):
@@ -391,40 +415,51 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
         else:
             missing_idx.append(i)
 
-    # Batch 10 titles at a time separated by newline
+    def _call_translate(text_payload: str) -> str:
+        enc = urllib.parse.quote(text_payload)
+        # 1) Primary: clients5 dict-chrome-ex (works reliably even on cloud IPs)
+        try:
+            u1 = f"https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=ko&q={enc}"
+            r1 = requests.get(u1, headers=HEADERS, timeout=6)
+            if r1.ok:
+                j1 = r1.json()
+                if isinstance(j1, list) and j1 and isinstance(j1[0], str):
+                    return j1[0]
+                if isinstance(j1, list) and j1 and isinstance(j1[0], list) and j1[0]:
+                    return str(j1[0][0])
+        except Exception:
+            pass
+        # 2) Secondary: translate.googleapis.com gtx
+        try:
+            u2 = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q={enc}"
+            r2 = requests.get(u2, headers=HEADERS, timeout=6)
+            if r2.ok:
+                arr = r2.json()
+                return "".join(seg[0] for seg in (arr[0] or []) if seg and seg[0])
+        except Exception:
+            pass
+        return ""
+
     CHUNK = 10
     for start in range(0, len(missing_idx), CHUNK):
         idxs = missing_idx[start:start + CHUNK]
         batch_lines = [texts[i].replace("\n", " ").strip() for i in idxs]
         joined = "\n".join(batch_lines)
         try:
-            url = (
-                "https://translate.googleapis.com/translate_a/single"
-                "?client=gtx&sl=en&tl=ko&dt=t&q=" + urllib.parse.quote(joined)
-            )
-            r = requests.get(url, headers=HEADERS, timeout=6)
-            if r.ok:
-                arr = r.json()
-                translated_full = "".join(seg[0] for seg in (arr[0] or []) if seg and seg[0])
-                lines = [ln.strip() for ln in translated_full.split("\n") if ln.strip()]
-                if len(lines) == len(idxs):
-                    for idx_pos, ko_text in zip(idxs, lines):
-                        _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
-                        out[idx_pos] = ko_text
-                else:
-                    # Fallback individual for mismatched newline count
-                    for idx_pos in idxs:
-                        orig = texts[idx_pos].strip()
-                        try:
-                            u1 = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q=" + urllib.parse.quote(orig)
-                            r1 = requests.get(u1, headers=HEADERS, timeout=4)
-                            if r1.ok:
-                                ko1 = "".join(seg[0] for seg in (r1.json()[0] or []) if seg and seg[0]).strip()
-                                if ko1:
-                                    _TRANSLATE_CACHE[orig] = ko1
-                                    out[idx_pos] = ko1
-                        except Exception:
-                            pass
+            translated_full = _call_translate(joined)
+            lines = [ln.strip() for ln in translated_full.split("\n") if ln.strip()]
+            if len(lines) == len(idxs):
+                for idx_pos, ko_text in zip(idxs, lines):
+                    _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
+                    out[idx_pos] = ko_text
+            elif translated_full:
+                # Fallback individual if line count shifted
+                for idx_pos in idxs:
+                    orig = texts[idx_pos].strip()
+                    ko1 = _call_translate(orig).strip()
+                    if ko1:
+                        _TRANSLATE_CACHE[orig] = ko1
+                        out[idx_pos] = ko1
         except Exception as e:
             print(f"[Translate] batch error: {e}")
     return out
@@ -603,6 +638,49 @@ def fetch_naver_disclosure_fallback() -> List[Dict[str, Any]]:
             })
     except Exception as e:
         print(f"[NaverDisclosure] error: {e}")
+
+    # Secondary keyless disclosure fallback (works reliably from overseas Render/GitHub IPs)
+    if len(results) < 10:
+        try:
+            q = '("단일판매" OR "공급계약" OR "유상증자" OR "자기주식" OR "잠정실적" OR "전환사채" OR "무상증자") 공시 when:2d'
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=ko&gl=KR&ceid=KR:ko"
+            r = requests.get(url, headers=HEADERS, timeout=7)
+            if r.ok:
+                root = ET.fromstring(r.content)
+                for item in root.findall(".//item")[:22]:
+                    raw_title = html.unescape((item.findtext("title") or "").strip())
+                    if not raw_title:
+                        continue
+                    src_el = item.find("source")
+                    source_name = (src_el.text or "").strip() if src_el is not None else "공시속보"
+                    title = raw_title.rsplit(f" - {source_name}", 1)[0].strip() if (source_name and f" - {source_name}" in raw_title) else raw_title
+                    link = _safe_url((item.findtext("link") or "").strip())
+                    pub_raw = (item.findtext("pubDate") or "").strip()
+                    try:
+                        dt_obj = parsedate_to_datetime(pub_raw).astimezone(KST)
+                    except Exception:
+                        dt_obj = datetime.now(KST)
+                    imp, sig, badge = classify_importance(title, "", "", "dart")
+                    tickers = match_tickers(title, "", "KR")
+                    results.append({
+                        "id": "kr_gdisc_" + hashlib.md5(title.encode("utf-8")).hexdigest()[:10],
+                        "market": "KR",
+                        "kind": "dart",
+                        "subCategory": "국내 공시속보",
+                        "importance": imp,
+                        "signal": sig,
+                        "badge": badge,
+                        "title": f"[공시] {title}" if not title.startswith("[") else title,
+                        "titleOrig": "",
+                        "summary": "",
+                        "source": f"공시 · {source_name}",
+                        "url": link,
+                        "publishedAt": dt_obj.strftime("%Y-%m-%d %H:%M:%S"),
+                        "publishedTs": int(dt_obj.timestamp()),
+                        "tickers": tickers,
+                    })
+        except Exception as e:
+            print(f"[GoogleDisclosure] error: {e}")
     return results
 
 

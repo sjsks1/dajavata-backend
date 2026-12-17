@@ -4197,6 +4197,24 @@ def get_news_wire(refresh: bool = False):
         import update_news_wire  # lazy import for fast Render boot
         payload = update_news_wire.collect_news_wire()
         if payload and payload.get("items"):
+            # Merge static DART items if live Render env lacks DART_API_KEY
+            live_dart_cnt = sum(1 for x in payload["items"] if x.get("kind") == "dart")
+            if live_dart_cnt < 5:
+                static_fb = _load_json_first(NEWS_WIRE_CACHE_PATHS, lambda: {"items": []})
+                seen_ids = {x.get("id") for x in payload["items"]}
+                extra_dart = [x for x in (static_fb.get("items") or []) if x.get("kind") == "dart" and x.get("id") not in seen_ids]
+                if extra_dart:
+                    merged = payload["items"] + extra_dart[:30]
+                    merged.sort(key=lambda x: int(x.get("publishedTs") or 0), reverse=True)
+                    payload["items"] = merged[:220]
+                    payload["counts"] = {
+                        "all": len(payload["items"]),
+                        "krNews": sum(1 for x in payload["items"] if x.get("market") == "KR" and x.get("kind") == "news"),
+                        "usNews": sum(1 for x in payload["items"] if x.get("market") == "US" and x.get("kind") == "news"),
+                        "dart": sum(1 for x in payload["items"] if x.get("kind") == "dart"),
+                        "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
+                        "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
+                    }
             _NEWS_WIRE_MEM["ts"] = now
             _NEWS_WIRE_MEM["payload"] = payload
             return payload
