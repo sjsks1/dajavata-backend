@@ -3970,9 +3970,9 @@
             topThemes = homeState.liveTopThemes.slice(0, 4);
         } else if (Array.isArray(window.allThemes) && window.allThemes.length >= 4) {
             const parseD1 = (t) => {
-                const raw = (t.day1Pos !== undefined && t.day1Pos !== null) ? t.day1Pos : t.day1;
-                const v = parseFloat(String(raw == null ? '0' : raw).replace(/[%+,]/g, ''));
-                return isNaN(v) ? -999 : v;
+                const raw = (typeof t.day1Pos === 'number') ? t.day1Pos : t.day1;
+                const v = parseFloat(String(raw == null ? '' : raw).replace(/[%+,]/g, ''));
+                return Number.isFinite(v) ? v : -999;
             };
             topThemes = [...window.allThemes]
                 .sort((a, b2) => parseD1(b2) - parseD1(a))

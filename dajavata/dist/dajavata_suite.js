@@ -257,31 +257,65 @@
                 }
             }
 
-            // 3) 오늘·임박 증시 일정 & 의무보유·공모주 경보
+            // 3) 오늘·임박 증시 일정 & 의무보유·공모주 경보 (실제 스키마 키: us_economic.t, us_earnings.date, ipo.listingDate/poStartDate, lockup.ratioPct)
             const cal = (memCache.quantHub && memCache.quantHub.calendar) || {};
             const todayYmd = nowParts.ymd;
             const upcomingEvents = [];
             const addDaysDiff = (ds) => {
-                if (!ds || ds.length < 10) return 999;
+                if (!ds || String(ds).length < 10) return 999;
                 const d1 = new Date(`${todayYmd}T00:00:00+09:00`);
-                const d2 = new Date(`${ds.slice(0, 10)}T00:00:00+09:00`);
+                const d2 = new Date(`${String(ds).slice(0, 10)}T00:00:00+09:00`);
                 return Math.round((d2 - d1) / 86400000);
             };
-            // 경제지표 (오늘~+3일)
-            const econList = (cal.us && Array.isArray(cal.us.economic)) ? cal.us.economic : [];
+            const curYm = todayYmd.slice(0, 7);
+            const curMonthCal = (cal.months && cal.months[curYm]) || {};
+            // 경제지표 (오늘~+7일)
+            const econList = Array.isArray(cal.us_economic) && cal.us_economic.length
+                ? cal.us_economic
+                : (Array.isArray(curMonthCal.us_economic) ? curMonthCal.us_economic : []);
             econList.forEach(ev => {
-                const diff = addDaysDiff(ev.date);
-                if (diff >= 0 && diff <= 3 && (Number(ev.impact || 0) >= 2 || /CPI|PPI|FOMC|GDP|고용|실업|금리|PCE/i.test(String(ev.event || '')))) {
-                    upcomingEvents.push({ tag: diff === 0 ? '오늘 지표' : `D-${diff}`, color: '#f59e0b', title: ev.event || ev.name || '경제지표', sub: ev.date });
+                const rawDt = String(ev.date || ev.t || '').slice(0, 10);
+                const diff = addDaysDiff(rawDt);
+                const impStr = String(ev.impact || '').toLowerCase();
+                const isImportant = impStr === 'high' || impStr === 'medium' || Number(ev.impact || 0) >= 2
+                    || /CPI|PPI|FOMC|GDP|PCE|Payroll|Jobless|Retail|Rate|Fed|PMI|ISM|고용|실업|금리/i.test(String(ev.event || ''));
+                if (diff >= 0 && diff <= 7 && isImportant) {
+                    upcomingEvents.push({
+                        diff,
+                        tag: diff === 0 ? '오늘 지표' : `지표 D-${diff}`,
+                        color: impStr === 'high' ? '#f87171' : '#f59e0b',
+                        title: ev.event || ev.name || '경제지표',
+                        sub: rawDt
+                    });
                 }
             });
-            // SEIBro 의무보유 해제 (D-0 ~ D-5)
+            // 주요 미국 실적발표 (오늘~+7일, key 종목 우선)
+            const earnList = Array.isArray(cal.us_earnings) && cal.us_earnings.length
+                ? cal.us_earnings
+                : (Array.isArray(curMonthCal.us_earnings) ? curMonthCal.us_earnings : []);
+            earnList.forEach(er => {
+                const rawDt = String(er.date || '').slice(0, 10);
+                const diff = addDaysDiff(rawDt);
+                if (diff >= 0 && diff <= 7 && er.key) {
+                    upcomingEvents.push({
+                        diff,
+                        tag: diff === 0 ? '오늘 실적' : `실적 D-${diff}`,
+                        color: '#a78bfa',
+                        title: `${er.symbol || ''} ${er.name || ''}`.trim(),
+                        sub: rawDt,
+                        code: er.symbol || ''
+                    });
+                }
+            });
+            // SEIBro 의무보유 해제 (오늘~+7일)
             const lockItems = (mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) ? mn.lockup_schedule.items : [];
             lockItems.forEach(lk => {
                 const diff = addDaysDiff(lk.date);
-                if (diff >= 0 && diff <= 5) {
-                    const ratio = lk.ratio ? ` (${lk.ratio}%)` : '';
+                if (diff >= 0 && diff <= 7) {
+                    const rVal = lk.ratioPct != null ? lk.ratioPct : lk.ratio;
+                    const ratio = rVal != null ? ` (${Number(rVal).toFixed(1)}%)` : '';
                     upcomingEvents.push({
+                        diff,
                         tag: diff === 0 ? '오늘 해제' : `의무보유 D-${diff}`,
                         color: '#f87171',
                         title: `${lk.name || lk.stockName || '-'}${ratio}`,
@@ -290,20 +324,50 @@
                     });
                 }
             });
-            // 공모주 청약 임박
+            // 공모주 청약·상장 임박 (오늘~+7일)
             const ipoItems = (mn.ipo_subscription && Array.isArray(mn.ipo_subscription.items)) ? mn.ipo_subscription.items : [];
-            ipoItems.slice(0, 15).forEach(ip => {
-                if (/청약중|임박|오늘/i.test(String(ip.status || ''))) {
-                    upcomingEvents.push({ tag: '공모주 청약', color: '#34d399', title: `${ip.name || '-'} (${ip.priceRange || ip.confirmPrice || '-'})`, sub: ip.subDate || ip.date || '' });
+            ipoItems.forEach(ip => {
+                const listDt = String(ip.listingDate || '').slice(0, 10);
+                const listDiff = addDaysDiff(listDt);
+                const subStart = String(ip.poStartDate || ip.subDate || '').slice(0, 10);
+                const subEnd = String(ip.poEndDate || subStart).slice(0, 10);
+                const subDiff = addDaysDiff(subStart);
+                const priceLabel = ip.fixPrice ? `${fmtNum(ip.fixPrice)}원` : (ip.hopeRange || '');
+                if (subDiff >= -2 && subDiff <= 5 && addDaysDiff(subEnd) >= 0) {
+                    upcomingEvents.push({
+                        diff: Math.max(0, subDiff),
+                        tag: subDiff <= 0 ? '청약 진행중' : `청약 D-${subDiff}`,
+                        color: '#34d399',
+                        title: `${ip.name || '-'} ${priceLabel ? `(${priceLabel})` : ''}`.trim(),
+                        sub: subStart
+                    });
+                } else if (listDiff >= 0 && listDiff <= 7) {
+                    upcomingEvents.push({
+                        diff: listDiff,
+                        tag: listDiff === 0 ? '오늘 상장' : `신규상장 D-${listDiff}`,
+                        color: '#38bdf8',
+                        title: `${ip.name || '-'} ${priceLabel ? `(공모가 ${priceLabel})` : ''}`.trim(),
+                        sub: listDt
+                    });
                 }
             });
+            upcomingEvents.sort((a, b) => (a.diff || 0) - (b.diff || 0));
 
-            // 4) 주도 테마 TOP 4
+            // 4) 주도 테마 TOP 4 (day1Pos가 boolean인 /api/themes 응답과 number인 theme_cache.json 모두 안전 파싱)
             let topThemes = [];
             if (Array.isArray(window.allThemes) && window.allThemes.length >= 4) {
-                const parseD1 = (t) => parseFloat(String((t.day1Pos != null ? t.day1Pos : t.day1) || '0').replace(/[%+,]/g, '')) || -999;
-                topThemes = [...window.allThemes].sort((a, b) => parseD1(b) - parseD1(a)).slice(0, 4).map(t => ({ name: t.name, day1: parseD1(t) }));
-            } else if (memCache.dailyBriefing && Array.isArray(memCache.dailyBriefing.topThemes)) {
+                const parseD1 = (t) => {
+                    const raw = (typeof t.day1Pos === 'number') ? t.day1Pos : t.day1;
+                    const v = parseFloat(String(raw == null ? '' : raw).replace(/[%+,]/g, ''));
+                    return Number.isFinite(v) ? v : -999;
+                };
+                topThemes = [...window.allThemes]
+                    .map(t => ({ name: t.name, day1: parseD1(t) }))
+                    .filter(t => t.name && t.day1 > -900)
+                    .sort((a, b) => b.day1 - a.day1)
+                    .slice(0, 4);
+            }
+            if (!topThemes.length && memCache.dailyBriefing && Array.isArray(memCache.dailyBriefing.topThemes)) {
                 topThemes = memCache.dailyBriefing.topThemes.slice(0, 4);
             }
 
