@@ -68,6 +68,44 @@
     letter-spacing: 0.3px;
 }
 
+.dj-suite-badge-ok {
+    background: rgba(16, 185, 129, 0.18);
+    color: #34d399;
+}
+
+.dj-muted {
+    color: #94a3b8;
+}
+
+.dj-xray-weight-ok {
+    color: #34d399;
+}
+
+.dj-xray-weight-warn {
+    color: #fbbf24;
+}
+
+.dj-wchip-chg {
+    margin-left: 4px;
+    font-size: 10.5px;
+    font-weight: 800;
+}
+
+.dj-cl-progress-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.18);
+    overflow: hidden;
+}
+
+.dj-cl-progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #10b981, #38bdf8);
+    border-radius: 999px;
+    transition: width 0.22s ease;
+}
+
 /* --- 1. 1분 원스크린 루틴 데스크 --- */
 .dj-routine-card {
     background: linear-gradient(160deg, rgba(15, 23, 42, 0.96) 0%, rgba(17, 24, 39, 0.92) 100%);
@@ -534,7 +572,8 @@
     padding: 9px 16px;
     border-radius: 9px;
     border: none;
-    background: linear-gradient(135deg, #2563eb, #0ea5e9);
+    background-color: #2563eb;
+    background-image: linear-gradient(135deg, #2563eb, #0ea5e9);
     color: #ffffff;
     font-size: 13px;
     font-weight: 800;
@@ -899,6 +938,28 @@ body.light-theme .dj-mini-act-btn {
     background: #e0f2fe;
     border-color: #38bdf8;
     color: #0369a1;
+}
+body.light-theme .dj-suite-badge {
+    background: #e0f2fe;
+    color: #0369a1;
+}
+body.light-theme .dj-suite-badge-ok {
+    background: #d1fae5;
+    color: #047857;
+}
+body.light-theme .dj-watch-chip-del,
+body.light-theme .dj-chk-del,
+body.light-theme .dj-muted {
+    color: #475569;
+}
+body.light-theme .dj-watch-chip.active .dj-wchip-chg {
+    color: #fef08a !important;
+}
+body.light-theme .dj-xray-weight-ok {
+    color: #047857;
+}
+body.light-theme .dj-xray-weight-warn {
+    color: #b45309;
 }
 body.light-theme .dj-warn-banner {
     background: #fffbeb;

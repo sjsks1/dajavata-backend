@@ -1097,10 +1097,14 @@ body.light-theme .al-pill-btn { color: #334155; }
 body.light-theme .al-pill-btn.active { background: #0284c7; color: #ffffff !important; border-color: #0284c7; }
 body.light-theme #mh-btn-live-refresh { background: #f0f9ff; color: #0369a1; border-color: #7dd3fc !important; }
 body.light-theme .mh-daily-ai-banner { background: linear-gradient(135deg, #ffffff, #f0f9ff); border-color: #93c5fd; }
+body.light-theme .mh-daily-ai-badge { background: #e0f2fe !important; color: #0369a1 !important; border-color: #7dd3fc !important; }
+body.light-theme .mh-daily-ai-head span[style*="#94a3b8"] { color: #475569 !important; }
 body.light-theme .mh-daily-ai-banner strong { color: #0f172a !important; }
 body.light-theme .mh-daily-ai-banner div[style*="#cbd5e1"] { color: #334155 !important; }
 body.light-theme .mh-daily-ai-banner button[data-ai-brief-theme] { color: #0369a1 !important; background: #e0f2fe !important; border-color: #7dd3fc !important; }
 body.light-theme .mh-idx-card { background: #ffffff; border-color: #cbd5e1; }
+body.light-theme .mh-idx-card span[style*="#94a3b8"],
+body.light-theme .mh-idx-meta-line span { color: #475569 !important; }
 body.light-theme .mh-idx-name-row,
 body.light-theme .mh-idx-price,
 body.light-theme .mh-idx-meta-line b,

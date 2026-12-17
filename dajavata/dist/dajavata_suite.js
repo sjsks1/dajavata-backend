@@ -268,7 +268,17 @@
         if (/^[A-Za-z][A-Za-z0-9.\-]{0,6}$/.test(q)) {
             return { code: q.toUpperCase(), name: q.toUpperCase() };
         }
-        // 한글 종목명 매칭 (window.allStocks 검색)
+        // 한글 종목명 매칭 (window.allStocks 검색 + 주요 미국주 한글 별칭)
+        const usAlias = {
+            '엔비디아': 'NVDA', '테슬라': 'TSLA', '애플': 'AAPL', '마이크로소프트': 'MSFT',
+            '아마존': 'AMZN', '구글': 'GOOGL', '알파벳': 'GOOGL', '메타': 'META',
+            '마이크론': 'MU', '브로드컴': 'AVGO', '인텔': 'INTC', '팔란티어': 'PLTR',
+            '넷플릭스': 'NFLX', '아이온큐': 'IONQ', '리플': 'XRP-USD', '비트코인': 'BTC-USD',
+            '나스닥': 'QQQ', 'S&P500': 'SPY', '반도체ETF': 'SOXX',
+        };
+        if (usAlias[q]) {
+            return { code: usAlias[q], name: q };
+        }
         if (Array.isArray(window.allStocks) && window.allStocks.length) {
             const ql = q.toLowerCase();
             const exact = window.allStocks.find(s => String(s.name || '').toLowerCase() === ql);
@@ -278,6 +288,39 @@
         }
         // 일반 키워드 (예: HBM, 관세, 원전)
         return { code: q, name: q };
+    }
+
+    function lookupLiveChgPct(code, name) {
+        const c = String(code || '').trim().toUpperCase();
+        const n = String(name || '').trim();
+        // 1. market_indices_cache.stocks (KR 상위 600)
+        const miSt = memCache.marketIndices && memCache.marketIndices.stocks && memCache.marketIndices.stocks[c];
+        if (miSt && miSt.chg != null && Number.isFinite(Number(miSt.chg))) return Number(miSt.chg);
+        // 2. window.allStocks (전 종목)
+        if (Array.isArray(window.allStocks) && window.allStocks.length) {
+            const hit = window.allStocks.find(s => String(s.code || '').toUpperCase() === c || (n && s.name === n));
+            if (hit) {
+                const raw = hit.day1 != null ? hit.day1 : hit.chg;
+                const v = parseFloat(String(raw == null ? '' : raw).replace(/[%+,]/g, ''));
+                if (Number.isFinite(v)) return v;
+            }
+        }
+        // 3. market_note overnight_board (US 반도체/선물/환율/삼성/하이닉스)
+        const ob = (memCache.marketNote && memCache.marketNote.overnight_board && memCache.marketNote.overnight_board.items) || [];
+        const obHit = ob.find(x => {
+            const s = String(x.symbol || '').toUpperCase().replace(/\.(KS|KQ)$/, '');
+            return s === c || (n && x.name === n);
+        });
+        if (obHit && obHit.changePct != null && Number.isFinite(Number(obHit.changePct))) return Number(obHit.changePct);
+        // 4. quant_hub market_view.us / etf_finder.kr
+        const qh = memCache.quantHub || {};
+        const usList = (qh.market_view && Array.isArray(qh.market_view.us)) ? qh.market_view.us : [];
+        const usHit = usList.find(x => String(x.ticker || x.s || '').toUpperCase() === c);
+        if (usHit && usHit.chg != null && Number.isFinite(Number(usHit.chg))) return Number(usHit.chg);
+        const krEtf = (qh.etf_finder && Array.isArray(qh.etf_finder.kr)) ? qh.etf_finder.kr : [];
+        const etfHit = krEtf.find(x => String(x.ticker || '').toUpperCase() === c);
+        if (etfHit && etfHit.chg != null && Number.isFinite(Number(etfHit.chg))) return Number(etfHit.chg);
+        return null;
     }
 
     function getActiveWatchList(prefs) {
@@ -586,7 +629,7 @@
                             <h2 class="dj-routine-title">
                                 🧭 1분 원스크린 루틴 데스크
                                 <span class="dj-suite-badge">${esc(nowParts.ymd)} ${esc(nowParts.hm)} KST</span>
-                                <span class="dj-suite-badge" style="background:rgba(16,185,129,0.16); color:#34d399;">체크 ${doneCnt}/${clItems.length}</span>
+                                <span class="dj-suite-badge dj-suite-badge-ok">체크 ${doneCnt}/${clItems.length}</span>
                             </h2>
                             <p class="dj-routine-sub">${esc(modeMeta[activeMode].desc)}</p>
                         </div>
@@ -634,12 +677,18 @@
                             </div>
                             <div class="dj-watch-chip-bar">
                                 <button type="button" class="dj-watch-chip ${activeWatchKey === 'ALL' ? 'active' : ''}" data-dj-wfilter="ALL">전체</button>
-                                ${watchTerms.map((w, idx) => `
-                                    <span class="dj-watch-chip ${activeWatchKey === w.code || activeWatchKey === w.name ? 'active' : ''}">
-                                        <button type="button" class="dj-watch-chip-lbl" data-dj-wfilter="${esc(w.code)}">${esc(w.name)}</button>
-                                        <button type="button" class="dj-watch-chip-del" data-dj-wdel="${idx}" title="삭제">×</button>
-                                    </span>
-                                `).join('')}
+                                ${watchTerms.map((w, idx) => {
+                                    const chg = lookupLiveChgPct(w.code, w.name);
+                                    const chgBadge = chg != null
+                                        ? `<span class="dj-wchip-chg ${chg >= 0 ? 'dj-pos' : 'dj-neg'}">${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%</span>`
+                                        : '';
+                                    return `
+                                        <span class="dj-watch-chip ${activeWatchKey === w.code || activeWatchKey === w.name ? 'active' : ''}">
+                                            <button type="button" class="dj-watch-chip-lbl" data-dj-wfilter="${esc(w.code)}">${esc(w.name)}${chgBadge}</button>
+                                            <button type="button" class="dj-watch-chip-del" data-dj-wdel="${idx}" title="삭제">×</button>
+                                        </span>
+                                    `;
+                                }).join('')}
                             </div>
                             <div class="dj-inline-add">
                                 <input type="text" class="dj-input dj-input-sm" id="dj-watch-add-input" placeholder="종목명·티커·키워드 입력 (예: 현대차, PLTR, HBM)">
@@ -719,6 +768,9 @@
                                 ${Object.keys(STYLE_PRESETS).map(k => `
                                     <button type="button" class="dj-subpill ${prefs.stylePreset === k ? 'active' : ''}" data-dj-style="${k}">${STYLE_PRESETS[k].label}</button>
                                 `).join('')}
+                            </div>
+                            <div class="dj-cl-progress-track" aria-hidden="true">
+                                <div class="dj-cl-progress-fill" style="width:${clItems.length ? Math.round((doneCnt / clItems.length) * 100) : 0}%;"></div>
                             </div>
                             <div class="dj-list-rows">
                                 ${clItems.map((c, idx) => `
@@ -948,17 +1000,38 @@
         ],
     };
 
-    const xrayState = {
-        holdings: XRAY_PRESETS.barbell.map(x => ({ ...x })),
-        days: 252,         // 1년(252거래일)
-        initialMan: 1000,  // 1,000만 원
-        monthlyMan: 0,     // 월 적립금(만 원)
-        rebalance: 'none', // none | quarterly | semiannual
-        benchmark: 'SPY',  // SPY | QQQ | 069500
-        loading: false,
-        result: null,
-        error: '',
-    };
+    const XRAY_STATE_KEY = 'dajavata_xray_state_v1';
+    function loadXRayState() {
+        const def = {
+            holdings: XRAY_PRESETS.barbell.map(x => ({ ...x })),
+            days: 252,
+            initialMan: 1000,
+            monthlyMan: 0,
+            rebalance: 'none',
+            benchmark: 'SPY',
+        };
+        try {
+            const raw = JSON.parse(localStorage.getItem(XRAY_STATE_KEY) || 'null');
+            if (raw && Array.isArray(raw.holdings) && raw.holdings.length >= 1) {
+                return { ...def, ...raw, loading: false, result: null, error: '' };
+            }
+        } catch (e) {}
+        return { ...def, loading: false, result: null, error: '' };
+    }
+    function saveXRayState() {
+        try {
+            localStorage.setItem(XRAY_STATE_KEY, JSON.stringify({
+                holdings: xrayState.holdings,
+                days: xrayState.days,
+                initialMan: xrayState.initialMan,
+                monthlyMan: xrayState.monthlyMan,
+                rebalance: xrayState.rebalance,
+                benchmark: xrayState.benchmark,
+            }));
+        } catch (e) {}
+    }
+
+    const xrayState = loadXRayState();
 
     async function fetchDailyCloses(code) {
         const key = String(code || '').trim().toUpperCase();
@@ -1255,6 +1328,7 @@
     }
 
     function renderPortfolioXRay(targetEl) {
+        saveXRayState();
         const totalWeight = xrayState.holdings.reduce((s, h) => s + (Number(h.weight) || 0), 0);
         const benchNames = { SPY: 'S&P 500 (SPY)', QQQ: 'NASDAQ 100 (QQQ)', '069500': 'KOSPI 200 (KODEX)' };
 
@@ -1284,7 +1358,7 @@
                 <div class="dj-xray-rows" id="dj-xray-rows">
                     ${xrayState.holdings.map((h, idx) => `
                         <div class="dj-xray-row">
-                            <input type="text" class="dj-input" data-xr-field="code" data-xr-idx="${idx}" value="${esc(h.code)}" placeholder="종목코드 / 티커 (예: 005930, NVDA)">
+                            <input type="text" class="dj-input" data-xr-field="code" data-xr-idx="${idx}" value="${esc(h.code)}" placeholder="종목명 또는 티커 (예: 삼성전자, NVDA)">
                             <input type="text" class="dj-input" data-xr-field="name" data-xr-idx="${idx}" value="${esc(h.name)}" placeholder="종목명 표시">
                             <input type="number" class="dj-input" data-xr-field="weight" data-xr-idx="${idx}" value="${esc(h.weight)}" min="1" max="100" step="1" placeholder="비중(%)">
                             <button type="button" class="dj-btn-danger-icon" data-xr-del="${idx}" title="삭제">✕</button>
@@ -1295,7 +1369,7 @@
                 <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px;">
                     ${xrayState.holdings.length < 8 ? `<button type="button" class="dj-btn-secondary" id="dj-xr-add">+ 종목 추가 (${xrayState.holdings.length}/8)</button>` : ''}
                     <button type="button" class="dj-btn-secondary" id="dj-xr-norm">⚖️ 비중 100% 자동 균등화</button>
-                    <span style="font-size:12px; color:${Math.abs(totalWeight - 100) < 0.1 ? '#34d399' : '#fbbf24'}; font-weight:700;">현재 비중 합계: ${totalWeight.toFixed(0)}%</span>
+                    <span class="${Math.abs(totalWeight - 100) < 0.1 ? 'dj-xray-weight-ok' : 'dj-xray-weight-warn'}" style="font-size:12px; font-weight:800;">현재 비중 합계: ${totalWeight.toFixed(0)}%</span>
                 </div>
 
                 <div class="dj-controls-grid">
@@ -1334,9 +1408,12 @@
                     </div>
                 </div>
 
-                <button type="button" class="dj-btn-primary" id="dj-xr-run" ${xrayState.loading ? 'disabled' : ''}>
-                    ${xrayState.loading ? '⏳ 실제 일봉 수집 및 상관계수 연산 중...' : '🚀 포트폴리오 X-Ray 분석 실행'}
-                </button>
+                <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                    <button type="button" class="dj-btn-primary" id="dj-xr-run" ${xrayState.loading ? 'disabled' : ''}>
+                        ${xrayState.loading ? '⏳ 실제 일봉 수집 및 상관계수 연산 중...' : '🚀 포트폴리오 X-Ray 분석 실행'}
+                    </button>
+                    ${res ? `<button type="button" class="dj-snap-trigger-btn" id="dj-xr-snapshot" style="padding:8px 13px; font-size:12.5px;">📸 X-Ray 결과 카드 저장</button>` : ''}
+                </div>
                 ${xrayState.error ? `<div class="dj-warn-banner">${esc(xrayState.error)}</div>` : ''}
             </div>
 
@@ -1440,8 +1517,8 @@
                     </div>
                 </div>
             ` : `
-                <div class="dj-panel" style="text-align:center; padding:32px 16px; color:#94a3b8;">
-                    위에서 프리셋을 선택하거나 보유 종목·비중을 입력한 뒤 <strong>[🚀 포트폴리오 X-Ray 분석 실행]</strong>을 누르면 실제 일봉으로 수익률 곡선과 상관계수 히트맵을 즉시 계산합니다.
+                <div class="dj-panel dj-muted" style="text-align:center; padding:32px 16px;">
+                    위에서 프리셋을 선택하거나 보유 종목(한글 종목명·티커 모두 지원)과 비중을 입력한 뒤 <strong>[🚀 포트폴리오 X-Ray 분석 실행]</strong>을 누르면 실제 일봉으로 수익률 곡선과 상관계수 히트맵을 즉시 계산합니다.
                 </div>
             `}
         `;
@@ -1511,7 +1588,7 @@
 
         const bindSel = (id, key, isNum) => {
             const el = targetEl.querySelector(id);
-            if (el) el.addEventListener('change', () => { xrayState[key] = isNum ? Number(el.value) : el.value; });
+            if (el) el.addEventListener('change', () => { xrayState[key] = isNum ? Number(el.value) : el.value; saveXRayState(); });
         };
         bindSel('#dj-xr-days', 'days', true);
         bindSel('#dj-xr-init', 'initialMan', true);
@@ -1519,9 +1596,25 @@
         bindSel('#dj-xr-rebal', 'rebalance', false);
         bindSel('#dj-xr-bench', 'benchmark', false);
 
+        const xrSnapBtn = targetEl.querySelector('#dj-xr-snapshot');
+        if (xrSnapBtn && xrayState.result) {
+            xrSnapBtn.addEventListener('click', () => openSnapshotModal('xray', { result: xrayState.result }));
+        }
+
         const runBtn = targetEl.querySelector('#dj-xr-run');
         if (runBtn) {
             runBtn.addEventListener('click', async () => {
+                // 한글 종목명 입력 시 자동 코드/티커 변환
+                xrayState.holdings = xrayState.holdings.map(h => {
+                    const raw = String(h.code || '').trim();
+                    if (!raw) return h;
+                    const resolved = resolveWatchItem(raw);
+                    if (resolved && resolved.code !== raw) {
+                        return { code: resolved.code, name: h.name || resolved.name, weight: Number(h.weight) || 0 };
+                    }
+                    return { code: raw.toUpperCase(), name: String(h.name || raw).trim(), weight: Number(h.weight) || 0 };
+                });
+                saveXRayState();
                 const clean = xrayState.holdings
                     .map(h => ({ code: String(h.code || '').trim().toUpperCase(), name: String(h.name || h.code || '').trim(), weight: Number(h.weight) || 0 }))
                     .filter(h => h.code && h.weight > 0);
@@ -1573,10 +1666,18 @@
         workspace.appendChild(origWrap);
         workspace.appendChild(xrayWrap);
 
-        const activate = (tab) => {
+        const activate = (tab, pushUrl = true) => {
             tabBar.querySelectorAll('.dj-suite-tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-atab') === tab));
             origWrap.style.display = tab === 'journal' ? '' : 'none';
             xrayWrap.style.display = tab === 'xray' ? '' : 'none';
+            if (pushUrl) {
+                try {
+                    const u = new URL(window.location.href);
+                    if (tab === 'xray') u.searchParams.set('sub', 'xray');
+                    else u.searchParams.delete('sub');
+                    window.history.replaceState({}, '', u.toString());
+                } catch (e) {}
+            }
             if (tab === 'xray' && !xrayWrap.dataset.rendered) {
                 xrayWrap.dataset.rendered = '1';
                 renderPortfolioXRay(xrayWrap);
@@ -1584,12 +1685,12 @@
         };
 
         tabBar.querySelectorAll('.dj-suite-tab-btn').forEach(b => {
-            b.addEventListener('click', () => activate(b.getAttribute('data-atab')));
+            b.addEventListener('click', () => activate(b.getAttribute('data-atab'), true));
         });
 
         try {
             const sp = new URLSearchParams(window.location.search);
-            if (sp.get('sub') === 'xray') activate('xray');
+            if (sp.get('sub') === 'xray') activate('xray', false);
         } catch (e) {}
     }
 
@@ -1791,6 +1892,61 @@
             return { canvas, filename: `dajavata_briefing_${(code || name).replace(/[^\w가-힣-]/g, '')}_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
         }
 
+        if (mode === 'xray' && payload.result) {
+            const r = payload.result;
+            const holdStr = r.normH.map(h => `${h.name}(${Math.round(h.w * 100)}%)`).join(' · ');
+            drawCardBaseFrame(ctx, W, H, 'PORTFOLIO X-RAY', '포트폴리오 백테스트 · 상관계수 리포트', `${holdStr}  (${r.dates.length}거래일)`);
+
+            const cards = [
+                { lbl: '누적 수익률', val: fmtPct(r.cumRetPct), col: r.cumRetPct >= 0 ? '#f87171' : '#38bdf8' },
+                { lbl: '연환산 수익률 (CAGR)', val: fmtPct(r.cagr), col: r.cagr >= 0 ? '#34d399' : '#38bdf8' },
+                { lbl: '최대낙폭 (MDD)', val: `${r.maxDD.toFixed(2)}%`, col: '#38bdf8' },
+                { lbl: '샤프 비율 / 평균 상관', val: `${r.sharpe.toFixed(2)} / r=${r.avgCorr.toFixed(2)}`, col: '#fbbf24' },
+            ];
+            cards.forEach((c, idx) => {
+                const cw = 262, ch = 128;
+                const cx = 44 + idx * (cw + 21);
+                const cy = 176;
+                drawRoundRect(ctx, cx, cy, cw, ch, 14);
+                ctx.fillStyle = 'rgba(30, 41, 59, 0.78)';
+                ctx.fill();
+                ctx.strokeStyle = c.col + '66';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '700 14px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(c.lbl, cx + 18, cy + 36);
+                ctx.fillStyle = c.col;
+                ctx.font = '900 24px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(c.val, cx + 18, cy + 86);
+            });
+
+            // 종목별 성과 요약 바
+            drawRoundRect(ctx, 44, 328, W - 88, 212, 14);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+            ctx.stroke();
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('📋 종목별 비중 · 기간 수익률 · 개별 MDD', 68, 364);
+            r.assetStats.slice(0, 5).forEach((a, i) => {
+                const y = 398 + i * 28;
+                ctx.fillStyle = '#f8fafc';
+                ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(`${a.name} (${a.code})`, 68, y);
+                ctx.fillStyle = '#94a3b8';
+                ctx.fillText(`비중 ${a.weightPct.toFixed(0)}%`, 380, y);
+                ctx.fillStyle = a.totRet >= 0 ? '#f87171' : '#38bdf8';
+                ctx.fillText(`수익률 ${fmtPct(a.totRet)}`, 540, y);
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillText(`MDD ${a.mdd.toFixed(1)}%`, 760, y);
+                ctx.fillStyle = '#34d399';
+                ctx.fillText(`기여도 ${fmtPct(a.contrib)}`, 950, y);
+            });
+            return { canvas, filename: `dajavata_xray_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
+        }
+
         // mode === 'daily' (메인 홈 AI 데일리 시황 카드)
         const headline = (payload.headline || document.querySelector('.mh-daily-ai-head strong')?.textContent || 'DAJAVATA 오늘의 증시 시황').trim();
         const summary = (payload.summary || '').trim();
@@ -1890,11 +2046,17 @@
         const showToast = (msg) => { if (toast) toast.textContent = msg; };
 
         const close = () => {
-            document.removeEventListener('keydown', onEsc);
+            document.removeEventListener('keydown', onEsc, true);
             overlay.remove();
         };
-        const onEsc = (e) => { if (e.key === 'Escape') close(); };
-        document.addEventListener('keydown', onEsc);
+        const onEsc = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                close();
+            }
+        };
+        document.addEventListener('keydown', onEsc, true);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
         overlay.querySelector('#dj-snap-close').addEventListener('click', close);
 
@@ -1935,6 +2097,22 @@
     // =========================================================================
     // FEATURE 4: 실전 투자 통합 계산기 스위트 (물타기 · 미국주식 양도세 · 월배당 복리)
     // =========================================================================
+    const CALC_SUITE_KEY = 'dajavata_calc_suite_v1';
+    function loadSavedCalcSuite() {
+        try { return JSON.parse(localStorage.getItem(CALC_SUITE_KEY) || 'null') || {}; }
+        catch (e) { return {}; }
+    }
+    function saveCalcSuite() {
+        try {
+            localStorage.setItem(CALC_SUITE_KEY, JSON.stringify({
+                avg: avgCalcState,
+                tax: taxCalcState,
+                div: divCalcState,
+            }));
+        } catch (e) {}
+    }
+
+    const _savedCalc = loadSavedCalcSuite();
     const avgCalcState = {
         curPrice: 80000,
         curQty: 100,
@@ -1944,6 +2122,7 @@
         ],
         targetAvg: 70000,
         nextBuyPrice: 62000,
+        ...(_savedCalc.avg || {}),
     };
 
     const taxCalcState = {
@@ -1953,6 +2132,7 @@
             { name: 'TSLA (수익 실현)', gainUsd: 1800 },
             { name: 'INTC (손실 통산)', gainUsd: -1200 },
         ],
+        ...(_savedCalc.tax || {}),
     };
 
     const divCalcState = {
@@ -1963,9 +2143,11 @@
         years: 15,
         drip: true,
         taxFree: false, // false = 일반 15.4%, true = ISA/연금 0%
+        ...(_savedCalc.div || {}),
     };
 
     function renderAvgCalculator(el) {
+        saveCalcSuite();
         const curTot = (Number(avgCalcState.curPrice) || 0) * (Number(avgCalcState.curQty) || 0);
         let addQty = 0, addTot = 0;
         avgCalcState.stages.forEach(s => {
@@ -2088,6 +2270,7 @@
     }
 
     function renderUsTaxCalculator(el) {
+        saveCalcSuite();
         const fx = Number(taxCalcState.fxRate) || 1350;
         let totalGainUsd = 0, totalLossUsd = 0;
         taxCalcState.rows.forEach(r => {
@@ -2183,6 +2366,7 @@
     }
 
     function renderDividendCompoundCalculator(el) {
+        saveCalcSuite();
         const init = Math.max(0, Number(divCalcState.initMan) || 0) * 10000;
         const monthly = Math.max(0, Number(divCalcState.monthlyMan) || 0) * 10000;
         const yld = Math.max(0, Number(divCalcState.divYield) || 0) / 100;
@@ -2324,8 +2508,16 @@
         workspace.appendChild(origWrap);
         workspace.appendChild(subWrap);
 
-        const activate = async (tab) => {
+        const activate = async (tab, pushUrl = true) => {
             tabBar.querySelectorAll('.dj-suite-tab-btn').forEach(b => b.classList.toggle('active', b.getAttribute('data-ctab') === tab));
+            if (pushUrl) {
+                try {
+                    const u = new URL(window.location.href);
+                    if (tab && tab !== 'risk') u.searchParams.set('sub', tab);
+                    else u.searchParams.delete('sub');
+                    window.history.replaceState({}, '', u.toString());
+                } catch (e) {}
+            }
             if (tab === 'risk') {
                 origWrap.style.display = '';
                 subWrap.style.display = 'none';
@@ -2337,7 +2529,7 @@
                 renderAvgCalculator(subWrap);
             } else if (tab === 'tax') {
                 await ensureSuiteDatasets();
-                taxCalcState.fxRate = getLiveUsdKrw();
+                if (!_savedCalc.tax || !_savedCalc.tax.fxRate) taxCalcState.fxRate = getLiveUsdKrw();
                 renderUsTaxCalculator(subWrap);
             } else if (tab === 'div') {
                 renderDividendCompoundCalculator(subWrap);
@@ -2345,8 +2537,14 @@
         };
 
         tabBar.querySelectorAll('.dj-suite-tab-btn').forEach(b => {
-            b.addEventListener('click', () => activate(b.getAttribute('data-ctab')));
+            b.addEventListener('click', () => activate(b.getAttribute('data-ctab'), true));
         });
+
+        try {
+            const sp = new URLSearchParams(window.location.search);
+            const sub = sp.get('sub');
+            if (sub === 'avg' || sub === 'tax' || sub === 'div') activate(sub, false);
+        } catch (e) {}
     }
 
     // 외부 공개 API
