@@ -51,6 +51,8 @@
         valMetric: 'pbr',        // pbr | per | marcapJo
         voteData: null,
         voteSubmitting: false,
+        liveSyncDone: false,
+        liveSyncInFlight: false,
     };
 
     function esc(s) {
@@ -183,6 +185,111 @@
             return await run;
         } finally {
             if (state.loadPromise === run) state.loadPromise = null;
+        }
+    }
+
+    // 비차단 실시간 시세 오버레이: 정적 캐시 즉시 페인트 후 최신 KRX/US/환율/선물 시세 자동 반영
+    async function overlayLiveMarketNoteQuotes(force = false) {
+        if (!state.data || !state.data.overnight_board || !Array.isArray(state.data.overnight_board.items)) return;
+        if ((state.liveSyncDone && !force) || state.liveSyncInFlight) return;
+        state.liveSyncInFlight = true;
+
+        const fetchJsonTimeout = async (url, ms = 26000) => {
+            try {
+                const ctrl = new AbortController();
+                const tm = setTimeout(() => ctrl.abort(), ms);
+                const r = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
+                clearTimeout(tm);
+                if (!r.ok) return null;
+                return await r.json();
+            } catch (e) {
+                return null;
+            }
+        };
+
+        try {
+            const usSyms = 'NQ=F,ES=F,EWY,^KS200,SOXX,NVDA,MU,AMD,AVGO,INTC,TSM';
+            const [hmRes, usRes] = await Promise.all([
+                fetchJsonTimeout(`${API_BASE}/api/market/heatmap-live`, 28000),
+                fetchJsonTimeout(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usSyms)}`, 26000),
+            ]);
+
+            const hmIndices = (hmRes && hmRes.indices) || {};
+            const hmStocks = (hmRes && hmRes.stocks) || {};
+            const usRt = (usRes && usRes.realtime) || {};
+
+            let touched = 0;
+            const ob = state.data.overnight_board;
+            const patchItem = (it, px, pct) => {
+                if (!(Number(px) > 0)) return;
+                it.price = Number(px);
+                if (pct != null && Number.isFinite(Number(pct))) {
+                    it.changePct = Number(Number(pct).toFixed(2));
+                }
+                if (Array.isArray(it.spark) && it.spark.length > 0) {
+                    it.spark[it.spark.length - 1] = Number(px);
+                }
+                touched += 1;
+            };
+
+            ob.items.forEach(it => {
+                const sym = String(it.symbol || '').toUpperCase();
+                if (sym === 'KRW=X') {
+                    const fx = hmIndices.USDKRW;
+                    const fxPx = fx && (fx.price || fx.val);
+                    const fxPct = fx && (fx.chgPct != null ? fx.chgPct : fx.pct);
+                    if (fxPx && Number(fxPx) > 0) patchItem(it, fxPx, fxPct);
+                    return;
+                }
+                const krMatch = sym.match(/^(\d{6})\.(KS|KQ)$/);
+                if (krMatch) {
+                    const st = hmStocks[krMatch[1]];
+                    if (st && Number(st.price) > 0) patchItem(it, st.price, st.chg);
+                    return;
+                }
+                const u = usRt[sym];
+                if (u && Number(u.current_price || u.price) > 0) {
+                    patchItem(it, u.current_price || u.price, u.day1 != null ? u.day1 : u.chg);
+                }
+            });
+
+            if (touched > 0) {
+                const semi6 = ob.items.filter(x => x.group === 'semi_us' && String(x.symbol || '').toUpperCase() !== 'SOXX');
+                if (semi6.length > 0) {
+                    const avg = semi6.reduce((acc, x) => acc + (Number(x.changePct) || 0), 0) / semi6.length;
+                    ob.semiAvgPct = Number(avg.toFixed(2));
+                    const findPct = (s) => {
+                        const found = ob.items.find(x => String(x.symbol || '').toUpperCase() === s);
+                        return found ? Number(found.changePct || 0) : 0;
+                    };
+                    const nqChg = findPct('NQ=F');
+                    const nvdaChg = findPct('NVDA');
+                    const muChg = findPct('MU');
+                    const ewyChg = findPct('EWY');
+                    const fmtS = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+                    if (ob.semiAvgPct >= 1.2 && ewyChg >= 0.5) {
+                        ob.diagnosis = `미국 반도체 6대 핵심주 평균(${fmtS(ob.semiAvgPct)})과 MSCI 한국 ETF(${fmtS(ewyChg)})가 동반 강세입니다. 국내 반도체 대형주 및 코스피200 우호 수급 환경입니다.`;
+                    } else if (ob.semiAvgPct <= -1.2 && ewyChg <= -0.5) {
+                        ob.diagnosis = `미국 반도체 6대 핵심주 평균(${fmtS(ob.semiAvgPct)})과 MSCI 한국 ETF(${fmtS(ewyChg)})가 동반 약세입니다. 반도체 대형주 및 지수 하방 압력에 유의가 필요합니다.`;
+                    } else {
+                        ob.diagnosis = `나스닥100 선물 ${fmtS(nqChg)}, 미국 반도체 6인방 평균 ${fmtS(ob.semiAvgPct)}, 엔비디아 ${fmtS(nvdaChg)}, 마이크론 ${fmtS(muChg)}, MSCI 한국 ETF ${fmtS(ewyChg)} 흐름입니다.`;
+                    }
+                }
+                const kstTime = new Intl.DateTimeFormat('en-GB', {
+                    timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false
+                }).format(new Date());
+                const baseTs = String(state.data.updated_at || '').replace(/\s*·\s*LIVE.*$/i, '').trim();
+                state.data.updated_at = `${baseTs} · LIVE (${kstTime} KST)`;
+                state.liveSyncDone = true;
+
+                const root = document.getElementById('market-note-container');
+                if (root && root.style.display !== 'none') {
+                    renderActiveDeskBody();
+                }
+            }
+        } catch (e) {
+        } finally {
+            state.liveSyncInFlight = false;
         }
     }
 
@@ -1596,6 +1703,7 @@
                 await loadVoteData();
             }
             renderActiveDeskBody();
+            overlayLiveMarketNoteQuotes();
         },
 
         hide() {

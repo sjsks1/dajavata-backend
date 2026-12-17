@@ -314,11 +314,12 @@
         }
     }
 
-    // 백엔드 실시간 시세 API(/api/market/heatmap-live + /api/stocks/realtime)로 국내 퀀트 허브 전 종목 즉시 동기화
+    // 백엔드 실시간 시세 API(/api/market/heatmap-live + /api/stocks/realtime)로 국내 퀀트 허브 전 종목·ETF 즉시 동기화
     let liveQuantSyncDone = false;
+    let liveQuantSyncInFlight = false;
     async function syncQuantHubLiveKrQuotes(force = false) {
-        if (!state.cache || (liveQuantSyncDone && !force)) return;
-        liveQuantSyncDone = true;
+        if (!state.cache || (liveQuantSyncDone && !force) || liveQuantSyncInFlight) return;
+        liveQuantSyncInFlight = true;
 
         const applyPriceMap = (pmap) => {
             if (!pmap || Object.keys(pmap).length === 0 || !state.cache) return false;
@@ -390,7 +391,7 @@
                 });
             }
 
-            // 2차: 현재 캐시의 Rising Top / 선택된 Peer / 선택된 Guru 중 1차에 없는 중소형주만 추가 실시간 조회
+            // 2차: 현재 캐시의 Rising Top / Peer / Guru / 상위 KR ETF 60종 중 1차에 없는 종목·ETF 추가 실시간 조회
             const missingCodes = new Set();
             const collect = (code) => {
                 const s = String(code || '');
@@ -399,13 +400,20 @@
             ((state.cache.rising && state.cache.rising.kr && state.cache.rising.kr.top) || []).forEach(r => collect(r.s));
             ((state.cache.peer && state.cache.peer.kr) || []).slice(0, 10).forEach(g => (g.peers || []).forEach(p => collect(p.code)));
             ((state.cache.guru && state.cache.guru.kr) || []).forEach(g => (g.holdings || []).forEach(h => collect(h.symbol)));
+            ((state.cache.etf_finder && state.cache.etf_finder.kr) || []).slice(0, 60).forEach(e => collect(e.ticker));
 
-            const missArr = Array.from(missingCodes).slice(0, 120);
+            const missArr = Array.from(missingCodes).slice(0, 180);
             if (missArr.length > 0) {
-                const r2 = await fetch(`${API_BASE}/api/stocks/realtime?codes=${missArr.join(',')}`, { cache: 'no-cache' });
-                if (r2.ok) {
-                    const d2 = await r2.json();
-                    const rt = (d2 && d2.realtime) || {};
+                const chunks = [];
+                for (let i = 0; i < missArr.length; i += 45) {
+                    chunks.push(missArr.slice(i, i + 45));
+                }
+                const results = await Promise.allSettled(
+                    chunks.map(ch => fetch(`${API_BASE}/api/stocks/realtime?codes=${ch.join(',')}`, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null))
+                );
+                results.forEach(res => {
+                    if (res.status !== 'fulfilled' || !res.value) return;
+                    const rt = (res.value && res.value.realtime) || {};
                     Object.keys(rt).forEach(code => {
                         const it = rt[code];
                         if (it && it.current_price > 0) {
@@ -416,9 +424,12 @@
                             };
                         }
                     });
-                }
+                });
             }
 
+            if (Object.keys(pmap).length > 0) {
+                liveQuantSyncDone = true;
+            }
             if (applyPriceMap(pmap)) {
                 const box = document.getElementById('quant-hub-container');
                 if (box && box.style.display !== 'none' && state.market === 'KR') {
@@ -426,6 +437,9 @@
                 }
             }
         } catch (e) { }
+        finally {
+            liveQuantSyncInFlight = false;
+        }
     }
 
     // 백엔드 미국 실시간 시세 API(/api/stocks/realtime-us)로 미국 퀀트 허브 핵심 종목·ETF 즉시 동기화
@@ -2033,7 +2047,7 @@
             return `
                 <div class="qh-split-layout">
                     <div>
-                        <div style="margin-bottom:10px; font-weight:800; font-size:14px;">🇰🇷 대한민국 6대 메이저 큰손·기관 포트폴리오 (클릭하여 보유종목 확인)</div>
+                        <div style="margin-bottom:10px; font-weight:800; font-size:14px;">🇰🇷 대한민국 6대 메이저 큰손·기관 포트폴리오 (분기 공시·추정 비중 · 종목 시세 실시간 연동)</div>
                         <div class="qh-guru-grid">
                             ${krGurus.map(g => `
                                 <div class="qh-guru-card ${g.id === activeGuru.id ? 'active' : ''}" data-kr-guru="${esc(g.id)}">
@@ -2468,8 +2482,8 @@
             <div class="qh-kpi-grid">
                 <div class="qh-kpi-card">
                     <span class="qh-kpi-label">한·미 기준금리 & 국채금리</span>
-                    <span class="qh-kpi-val">한국 ${esc(krMacro.bokRate || '2.75%')} / 미국 ${esc(krMacro.fedRate || '3.75%')}</span>
-                    <span class="qh-kpi-sub">미국채 3M: ${latestTy[1] || '-'}% · 10Y: ${latestTy[2] || '-'}% · 30Y: ${latestTy[3] || '-'}%</span>
+                    <span class="qh-kpi-val">한국 ${esc(krMacro.bokRate || '3.25%')} / 미국 ${esc(krMacro.fedRate || '3.75%')}</span>
+                    <span class="qh-kpi-sub">${krMacro.bokRateDate ? `한은 기준일 ${esc(krMacro.bokRateDate)} · ` : ''}미국채 10Y: ${latestTy[2] || '-'}% · 30Y: ${latestTy[3] || '-'}%</span>
                 </div>
                 <div class="qh-kpi-card">
                     <span class="qh-kpi-label">${mkt === 'KR' ? '국내 증시 고객예탁금 (대기자금)' : '미국 머니마켓펀드 (Retail MMF 자산)'}</span>
@@ -2482,9 +2496,9 @@
                     <span class="qh-kpi-sub">${mkt === 'KR' ? '국내 시중 유동성 확장 국면 유지' : `연준 순유동성(Fed-TGA-RRP): $${latestNetLiq[1] || 5.80}T`}</span>
                 </div>
                 <div class="qh-kpi-card">
-                    <span class="qh-kpi-label">${mkt === 'KR' ? '코스피 변동성(VKOSPI) & 연간 IPO' : '공포지수(VIX) & 누적 IPO'}</span>
-                    <span class="qh-kpi-val">${mkt === 'KR' ? `VKOSPI ${esc(krMacro.vkospi || '18.45')}` : `VIX ${Number(latestVix[1] || 16.9).toFixed(2)}`}</span>
-                    <span class="qh-kpi-sub">${mkt === 'KR' ? `최근 12개년 누적 ${totalIpoCount}개사 신규 상장` : `2005~2026 총 ${Number(totalIpoCount).toLocaleString()}개사 상장`}</span>
+                    <span class="qh-kpi-label">${mkt === 'KR' ? '코스피 20일 변동성 (HV20) & 연간 IPO' : '공포지수(VIX) & 누적 IPO'}</span>
+                    <span class="qh-kpi-val">${mkt === 'KR' ? `HV20 ${esc(krMacro.krVol20d || krMacro.vkospi || '-')}` : `VIX ${Number(latestVix[1] || 16.9).toFixed(2)}`}</span>
+                    <span class="qh-kpi-sub">${mkt === 'KR' ? `KOSPI 20거래일 연율화 실현변동성 · 12개년 ${totalIpoCount}개사 상장` : `2005~2026 총 ${Number(totalIpoCount).toLocaleString()}개사 상장`}</span>
                 </div>
             </div>
 
@@ -2612,7 +2626,7 @@
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
                                 <div>
                                     <span class="qh-badge" style="background:rgba(16,185,129,0.18); color:#34d399;">KRX INVESTOR FLOW</span>
-                                    <strong style="margin-left:8px; font-size:15px;">🇰🇷 국내 증시(KOSPI·KOSDAQ·선물) 외국인·기관·개인 수급 포지셔닝</strong>
+                                    <strong style="margin-left:8px; font-size:15px;">🇰🇷 국내 증시(KOSPI · KOSDAQ · KOSPI 200) 외국인·기관·개인 공식 수급</strong>
                                 </div>
                                 <span style="font-size:12px; color:var(--text-muted);">단위: 억 원 (네이버 증권 실시간 매매동향 연동)</span>
                             </div>

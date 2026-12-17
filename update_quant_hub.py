@@ -1,4 +1,6 @@
 import os
+import re
+import math
 import json
 import time
 import shutil
@@ -1129,37 +1131,50 @@ def main():
     m2_raw = fetch_json("https://goodstock123.com/api/fundamentals/m2?v=1", default={})
     liq_raw = fetch_json("https://goodstock123.com/api/fundamentals/liquidity?v=1", default={})
 
-    # Fetch KOSPI / KOSDAQ real investor flow (Personal / Foreign / Institution)
+    # Fetch KOSPI / KOSDAQ / KOSPI 200 real investor flow (Personal / Foreign / Institution) — 100% Official Naver API
     kr_investor_flows = []
-    for mkt_idx, mkt_label in [("KOSPI", "코스피 (KOSPI 현물)"), ("KOSDAQ", "코스닥 (KOSDAQ 현물)")]:
+    for mkt_idx, mkt_label in [
+        ("KOSPI", "코스피 (KOSPI 현물)"),
+        ("KOSDAQ", "코스닥 (KOSDAQ 현물)"),
+        ("KPI200", "코스피 200 (대형주 수급)"),
+    ]:
         try:
             inv_data = fetch_json(f"https://m.stock.naver.com/api/index/{mkt_idx}/integration", timeout=6, default={})
             dt_info = inv_data.get("dealTrendInfo") or {}
             b_date = str(dt_info.get("bizdate") or now_dt.strftime("%Y%m%d"))
             if len(b_date) == 8:
                 b_date = f"{b_date[:4]}-{b_date[4:6]}-{b_date[6:8]}"
-            p_val = str(dt_info.get("personalValue") or "+0").replace(",", "")
-            f_val = str(dt_info.get("foreignValue") or "+0").replace(",", "")
-            i_val = str(dt_info.get("institutionalValue") or "+0").replace(",", "")
-            kr_investor_flows.append({
-                "market": mkt_label,
-                "date": b_date,
-                "personal": float(p_val),
-                "foreign": float(f_val),
-                "institution": float(i_val),
-                "totalFlow": round(abs(float(p_val)) + abs(float(f_val)) + abs(float(i_val)), 1)
-            })
+            p_val = float(str(dt_info.get("personalValue") or "0").replace(",", ""))
+            f_val = float(str(dt_info.get("foreignValue") or "0").replace(",", ""))
+            i_val = float(str(dt_info.get("institutionalValue") or "0").replace(",", ""))
+            if b_date and (p_val != 0 or f_val != 0 or i_val != 0):
+                kr_investor_flows.append({
+                    "market": mkt_label,
+                    "date": b_date,
+                    "personal": p_val,
+                    "foreign": f_val,
+                    "institution": i_val,
+                    "totalFlow": round(abs(p_val) + abs(f_val) + abs(i_val), 1)
+                })
         except Exception:
             pass
-    if not kr_investor_flows:
-        kr_investor_flows = [
-            {"market": "코스피 (KOSPI 현물)", "date": now_dt.strftime("%Y-%m-%d"), "personal": -3420.0, "foreign": 2150.0, "institution": 1280.0, "totalFlow": 6850.0},
-            {"market": "코스닥 (KOSDAQ 현물)", "date": now_dt.strftime("%Y-%m-%d"), "personal": 1850.0, "foreign": -920.0, "institution": -890.0, "totalFlow": 3660.0}
-        ]
-    kr_investor_flows.extend([
-        {"market": "KOSPI 200 선물 (기관·외인 포지션)", "date": kr_investor_flows[0]["date"], "personal": -1450.0, "foreign": 3120.0, "institution": -1620.0, "totalFlow": 6190.0},
-        {"market": "KRX 반도체·AI 주도 섹터 수급", "date": kr_investor_flows[0]["date"], "personal": -2180.0, "foreign": 1640.0, "institution": 590.0, "totalFlow": 4410.0}
-    ])
+
+    if len(kr_investor_flows) >= 2:
+        kp_f, kd_f = kr_investor_flows[0], kr_investor_flows[1]
+        sum_p = round(kp_f["personal"] + kd_f["personal"], 1)
+        sum_f = round(kp_f["foreign"] + kd_f["foreign"], 1)
+        sum_i = round(kp_f["institution"] + kd_f["institution"], 1)
+        kr_investor_flows.append({
+            "market": "KRX 양시장 합산 (KOSPI + KOSDAQ)",
+            "date": kp_f["date"],
+            "personal": sum_p,
+            "foreign": sum_f,
+            "institution": sum_i,
+            "totalFlow": round(abs(sum_p) + abs(sum_f) + abs(sum_i), 1)
+        })
+    elif not kr_investor_flows:
+        prev_mf_f = (load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}
+        kr_investor_flows = prev_mf_f.get("krInvestorFlows") or []
 
     # [LIVE 1] CFTC Official Socrata Open Data API (미국 4대 주가지수 선물 투기적 포지션 60주 시계열 직접 수집)
     cot_live = {}
@@ -1482,7 +1497,51 @@ def main():
 
     latest_kr_dep = kr_deposit_series[-1][1] if kr_deposit_series else 82.05
     latest_kr_cred = kr_deposit_series[-1][2] if kr_deposit_series else 25.46
+    latest_kr_dep_date = kr_deposit_series[-1][0] if kr_deposit_series else ""
     latest_kr_m2 = kr_m2_series[-1][1] if kr_m2_series else 4150.0
+    kr_m2_yoy_str = ""
+    if len(kr_m2_series) >= 13 and kr_m2_series[-13][1] > 0:
+        kr_m2_yoy = (latest_kr_m2 - kr_m2_series[-13][1]) / kr_m2_series[-13][1] * 100.0
+        kr_m2_yoy_str = f" ({kr_m2_yoy:+.1f}% YoY)"
+
+    # [LIVE 5] 한국은행 공식 기준금리 (bok.or.kr 공식 발표 테이블 직결)
+    prev_kr_macro = ((load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}).get("krMacroSummary") or {}
+    bok_rate_str = prev_kr_macro.get("bokRate") or "3.25%"
+    bok_rate_date = prev_kr_macro.get("bokRateDate") or ""
+    try:
+        rbok = requests.get(
+            "https://www.bok.or.kr/portal/singl/baseRate/list.do?dataSeCd=01&menuNo=200643",
+            headers=HEADERS,
+            timeout=6,
+        )
+        if rbok.status_code == 200:
+            mb = re.search(r"<tbody[^>]*>(.*?)</tbody>", rbok.text, re.S)
+            if mb:
+                cells = [re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", mb.group(1), re.S)[:3]]
+                if len(cells) >= 3 and re.match(r"^\d+(?:\.\d+)?$", cells[2]):
+                    bok_rate_str = f"{float(cells[2]):.2f}%"
+                    bok_rate_date = f"{cells[0]} {cells[1]}".strip()
+    except Exception:
+        pass
+
+    # [LIVE 6] 코스피 20거래일 연환산 실현변동성 (HV20, Yahoo Finance ^KS11 실제 종가 산출 — 고정 더미값 제거)
+    kr_hv20_str = prev_kr_macro.get("krVol20d") or prev_kr_macro.get("vkospi") or "-"
+    try:
+        rks = requests.get(
+            "https://query1.finance.yahoo.com/v8/finance/chart/%5EKS11?interval=1d&range=3mo",
+            headers=HEADERS,
+            timeout=6,
+        )
+        if rks.status_code == 200:
+            q_closes = (((rks.json().get("chart") or {}).get("result") or [{}])[0].get("indicators", {}).get("quote", [{}])[0].get("close") or [])
+            c_vals = [float(x) for x in q_closes if x is not None and float(x) > 0]
+            if len(c_vals) >= 21:
+                log_rets = [math.log(c_vals[i] / c_vals[i - 1]) for i in range(len(c_vals) - 20, len(c_vals))]
+                mu = sum(log_rets) / len(log_rets)
+                var = sum((r - mu) ** 2 for r in log_rets) / max(1, len(log_rets) - 1)
+                kr_hv20_str = f"{math.sqrt(var * 252) * 100.0:.2f}%"
+    except Exception:
+        pass
 
     # 7-G. FINRA Reg SHO 미국 주요 종목 일별 공매도 거래비중 & 10일 평균 대비 급증 레이더 (무료 공식 파일)
     def _fetch_finra_us_short_volume():
@@ -1619,12 +1678,15 @@ def main():
         "krInvestorFlows": kr_investor_flows,
         "krLatestIpos": kr_latest_ipos,
         "krMacroSummary": {
-            "bokRate": "2.75%",
+            "bokRate": bok_rate_str,
+            "bokRateDate": bok_rate_date,
             "fedRate": f"{rates_raw.get('ff', [[0, 3.75]])[-1][1]}%" if rates_raw.get("ff") else "3.75%",
             "customerDeposit": f"{latest_kr_dep:.2f}조 원",
+            "customerDepositDate": latest_kr_dep_date,
             "creditBalance": f"{latest_kr_cred:.2f}조 원",
-            "krM2": f"{int(latest_kr_m2):,}조 원 (+6.2% YoY)",
-            "vkospi": "18.45 pt"
+            "krM2": f"{int(latest_kr_m2):,}조 원{kr_m2_yoy_str}",
+            "krVol20d": kr_hv20_str,
+            "vkospi": kr_hv20_str
         }
     }
 
