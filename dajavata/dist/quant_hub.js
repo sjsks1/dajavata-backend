@@ -2704,6 +2704,53 @@
                         </div>
                     </div>
 
+                    ${mkt === 'US' && mf.finraShortVolume && Array.isArray(mf.finraShortVolume.items) && mf.finraShortVolume.items.length ? `
+                    <!-- 차트 9: FINRA Reg SHO 미국 주요 종목 일별 공매도 거래비중 & 10일 평균 대비 급증 레이더 -->
+                    <div class="qh-table-card" style="padding:16px 20px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+                            <div>
+                                <span class="qh-badge" style="background:rgba(244,63,94,0.18); color:#fda4af;">FINRA REG SHO</span>
+                                <strong style="margin-left:8px; font-size:15px;">📉 미국 주요 종목 일별 공매도 거래비중 &amp; 급증 레이더</strong>
+                            </div>
+                            <span style="font-size:12px; color:var(--text-muted);">기준일: ${esc(mf.finraShortVolume.asOf || '-')} · 최근 ${mf.finraShortVolume.daysSampled || 10}거래일 평균 대비 급증순</span>
+                        </div>
+                        <div class="qh-table-scroll">
+                            <table class="qh-table">
+                                <thead>
+                                    <tr>
+                                        <th>종목 (Ticker)</th>
+                                        <th class="right">당일 공매도 비중</th>
+                                        <th class="right">최근 평균</th>
+                                        <th class="right">평균 대비 변화</th>
+                                        <th class="right">공매도 거래량</th>
+                                        <th class="right">시그널 / 차트</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${mf.finraShortVolume.items.map(sv => {
+                                        const dVal = Number(sv.deltaPct) || 0;
+                                        const dCol = dVal >= 2.5 ? '#f87171' : (dVal <= -2.5 ? '#34d399' : '#94a3b8');
+                                        const rCol = Number(sv.shortRatioPct) >= 52 ? '#f87171' : '#e2e8f0';
+                                        return `
+                                            <tr>
+                                                <td><strong>${esc(sv.symbol)}</strong> <span style="font-size:11.5px; color:var(--text-muted);">${esc(sv.name)}</span></td>
+                                                <td class="right" style="font-weight:800; color:${rCol}; font-variant-numeric:tabular-nums;">${Number(sv.shortRatioPct).toFixed(1)}%</td>
+                                                <td class="right" style="color:var(--text-muted); font-variant-numeric:tabular-nums;">${Number(sv.avg10Pct).toFixed(1)}%</td>
+                                                <td class="right" style="font-weight:800; color:${dCol}; font-variant-numeric:tabular-nums;">${dVal > 0 ? '+' : ''}${dVal.toFixed(1)}%p</td>
+                                                <td class="right" style="font-variant-numeric:tabular-nums;">${Number(sv.shortVol || 0).toLocaleString()}주</td>
+                                                <td class="right" style="white-space:nowrap;">
+                                                    <span class="qh-sig-pill" style="margin-right:6px;">${esc(sv.signal || '보통')}</span>
+                                                    <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(sv.symbol)}" data-qh-chart-name="${esc(sv.name)}">AI 차트</button>
+                                                </td>
+                                            </tr>
+                                        `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    ` : ''}
+
                 </div>
 
                 <!-- [우측 컬럼] 최근 신규 상장 주요 IPO 종목 (GoodStock123 Latest IPOs 가로 공모규모 게이지 + AI 차트 버튼) -->

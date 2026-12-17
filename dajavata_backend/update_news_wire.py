@@ -872,8 +872,104 @@ def _parse_sec_display_name(display_names: List[str], form: str) -> Tuple[str, s
     return company, ticker, insider
 
 
+def _fmt_usd_compact(amount: float) -> str:
+    if amount >= 1_000_000:
+        return f"${amount / 1_000_000:.2f}M"
+    if amount >= 1_000:
+        return f"${amount / 1_000:.1f}K"
+    return f"${amount:,.0f}"
+
+
+def _enrich_sec_form4_xml(item: Dict[str, Any]) -> None:
+    """Parse SEC Form 4 XML to distinguish real open-market insider buys (Code P) vs sales (Code S)."""
+    xml_url = item.pop("_xml_url", "")
+    if not xml_url:
+        return
+    try:
+        r = requests.get(xml_url, headers=SEC_HEADERS, timeout=5)
+        if not r.ok or len(r.content) < 100:
+            return
+        root = ET.fromstring(r.content)
+        role = (root.findtext(".//officerTitle") or "").strip()
+        if not role:
+            if (root.findtext(".//isDirector") or "").strip().lower() in ("1", "true"):
+                role = "Director"
+            elif (root.findtext(".//isTenPercentOwner") or "").strip().lower() in ("1", "true"):
+                role = "10% Owner"
+
+        buy_shares = 0.0
+        buy_usd = 0.0
+        sell_shares = 0.0
+        sell_usd = 0.0
+        for tx in root.findall(".//nonDerivativeTransaction"):
+            code = (tx.findtext(".//transactionCode") or "").strip().upper()
+            try:
+                sh = float((tx.findtext(".//transactionShares/value") or "0").replace(",", ""))
+            except ValueError:
+                sh = 0.0
+            try:
+                px = float((tx.findtext(".//transactionPricePerShare/value") or "0").replace(",", ""))
+            except ValueError:
+                px = 0.0
+            if code == "P" and sh > 0:
+                buy_shares += sh
+                buy_usd += sh * px
+            elif code == "S" and sh > 0:
+                sell_shares += sh
+                sell_usd += sh * px
+
+        tk = (item.get("tickers") or [{}])[0]
+        ticker = tk.get("code", "")
+        disp_company = tk.get("name", ticker)
+        role_tag = f" {role}" if role else ""
+
+        if buy_shares > 0:
+            amt_str = f" {_fmt_usd_compact(buy_usd)}" if buy_usd > 0 else ""
+            item["insiderMeta"] = {
+                "action": "BUY",
+                "amountUsd": round(buy_usd, 2),
+                "shares": int(round(buy_shares)),
+                "role": role or "내부자",
+            }
+            item["importance"] = "high"
+            item["signal"] = "catalyst"
+            item["badge"] = f"🟢 내부자 직접매수{amt_str}"
+            item["title"] = f"[SEC 내부자 매수] {disp_company} ({ticker}){role_tag} 장내 직접매수{amt_str} ({int(round(buy_shares)):,}주)"
+            item["summary"] = (
+                f"미국 SEC Form 4 Code P(장내 현금 매수) · 직책: {role or '임원/주요주주'} · "
+                f"매입수량: {int(round(buy_shares)):,}주"
+                + (f" · 추정금액: {_fmt_usd_compact(buy_usd)}" if buy_usd > 0 else "")
+            )
+        elif sell_shares > 0:
+            amt_str = f" {_fmt_usd_compact(sell_usd)}" if sell_usd > 0 else ""
+            item["insiderMeta"] = {
+                "action": "SELL",
+                "amountUsd": round(sell_usd, 2),
+                "shares": int(round(sell_shares)),
+                "role": role or "내부자",
+            }
+            item["badge"] = f"SEC 내부자 매도{amt_str}"
+            item["title"] = f"[SEC 내부자 매도] {disp_company} ({ticker}){role_tag} 장내 매도{amt_str} ({int(round(sell_shares)):,}주)"
+            item["summary"] = (
+                f"미국 SEC Form 4 Code S(장내 매도) · 직책: {role or '임원/주요주주'} · "
+                f"매도수량: {int(round(sell_shares)):,}주"
+                + (f" · 추정금액: {_fmt_usd_compact(sell_usd)}" if sell_usd > 0 else "")
+            )
+        else:
+            item["insiderMeta"] = {
+                "action": "OTHER",
+                "amountUsd": 0.0,
+                "shares": 0,
+                "role": role or "내부자",
+            }
+            if role:
+                item["summary"] = f"직책: {role} · " + (item.get("summary") or "")
+    except Exception:
+        pass
+
+
 def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
-    """Fetch recent US SEC EDGAR Form 8-K (material events) and Form 4 (insider trading) filings."""
+    """Fetch recent US SEC EDGAR Form 8-K (material events) and Form 4 (insider trading + XML Code P buy parsing)."""
     results: List[Dict[str, Any]] = []
     now_kst = datetime.now(KST)
     start_dt = (now_kst - timedelta(days=7)).strftime("%Y-%m-%d")
@@ -885,8 +981,8 @@ def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
     )
     queries = [
         (f"https://efts.sec.gov/LATEST/search-index?q={mega_q}&forms=8-K,4&dateRange=custom&startdt={start_dt}&enddt={end_dt}&from=0&size=35", True),
-        (f"https://efts.sec.gov/LATEST/search-index?forms=8-K&dateRange=custom&startdt={start_dt}&enddt={end_dt}&from=0&size=30", False),
-        (f"https://efts.sec.gov/LATEST/search-index?forms=4&dateRange=custom&startdt={start_dt}&enddt={end_dt}&from=0&size=30", False),
+        (f"https://efts.sec.gov/LATEST/search-index?forms=8-K&dateRange=custom&startdt={start_dt}&enddt={end_dt}&from=0&size=25", False),
+        (f"https://efts.sec.gov/LATEST/search-index?forms=4&dateRange=custom&startdt={start_dt}&enddt={end_dt}&from=0&size=40", False),
     ]
 
     seen_adsh = set()
@@ -906,13 +1002,11 @@ def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
                     continue
                 display_names = src.get("display_names") or []
                 company, ticker, insider = _parse_sec_display_name(display_names, "4" if form.startswith("4") else "8-K")
-                # Prefer public companies with clean ticker symbols
                 if not ticker:
                     continue
                 seen_adsh.add(adsh)
 
                 ciks = src.get("ciks") or []
-                # For Form 4, issuer CIK is usually the second entry if 2 CIKs exist
                 target_cik = ciks[-1] if (form.startswith("4") and len(ciks) >= 2) else (ciks[0] if ciks else "")
                 cik_int = str(int(target_cik)) if target_cik.isdigit() else target_cik
                 adsh_nodash = adsh.replace("-", "")
@@ -920,6 +1014,13 @@ def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
                     f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{adsh_nodash}/"
                     if (cik_int and adsh_nodash)
                     else f"https://www.sec.gov/edgar/search/#/q={urllib.parse.quote(ticker)}"
+                )
+                hid = str(h.get("_id") or "")
+                xml_fname = hid.split(":", 1)[1] if ":" in hid else ""
+                xml_url = (
+                    f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{adsh_nodash}/{xml_fname}"
+                    if (form.startswith("4") and cik_int and adsh_nodash and xml_fname.lower().endswith(".xml"))
+                    else ""
                 )
 
                 file_date = str(src.get("file_date") or "").strip()
@@ -952,7 +1053,7 @@ def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
                 imp, sig, badge = classify_importance(title, title_orig, summary, kind)
                 if is_mega and imp == "normal":
                     imp = "medium"
-                results.append({
+                entry: Dict[str, Any] = {
                     "id": f"us_sec_{adsh_nodash}",
                     "market": "US",
                     "kind": kind,
@@ -968,13 +1069,30 @@ def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
                     "publishedAt": dt_obj.strftime("%Y-%m-%d %H:%M:%S"),
                     "publishedTs": int(dt_obj.timestamp()),
                     "tickers": [{"code": ticker, "name": disp_company, "market": "US"}],
-                })
+                }
+                if xml_url:
+                    entry["_xml_url"] = xml_url
+                results.append(entry)
         except Exception as e:
             print(f"[SEC EDGAR] error: {e}")
 
-    # Keep top 45 SEC filings (balanced 8-K and Form 4)
-    results.sort(key=lambda x: (1 if x["tickers"][0]["code"] in US_TICKER_NAME_MAP else 0, x["publishedTs"]), reverse=True)
-    return results[:45]
+    # Enrich up to 24 Form 4 filings with real XML transaction codes (Code P open-market buy vs Code S sale)
+    form4_targets = [x for x in results if x.get("kind") == "sec_form4" and x.get("_xml_url")][:24]
+    if form4_targets:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            list(ex.map(_enrich_sec_form4_xml, form4_targets))
+    for x in results:
+        x.pop("_xml_url", None)
+
+    # Prioritize real Code P insider buys, mega-caps, then newest
+    results.sort(
+        key=lambda x: (
+            2 if (x.get("insiderMeta") or {}).get("action") == "BUY" else (1 if x["tickers"][0]["code"] in US_TICKER_NAME_MAP else 0),
+            x["publishedTs"],
+        ),
+        reverse=True,
+    )
+    return results[:50]
 
 
 def collect_news_wire() -> Dict[str, Any]:

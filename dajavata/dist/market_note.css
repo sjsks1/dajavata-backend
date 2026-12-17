@@ -873,4 +873,83 @@ body.light-theme .mn-dday-soon { color: #b45309; }
     .mn-rank-row { grid-template-columns: 112px 1fr 68px 58px; gap: 6px; padding: 7px 8px; }
     .mn-search-input { font-size: 16px; min-width: 100%; }
     .mn-consensus-cards { grid-template-columns: 1fr; }
+    .mn-mq-odds-grid { grid-template-columns: 1fr; }
 }
+
+/* ---------- Institutional Macro Quant Pulse (VIX Term + FRED Regime + Kalshi Odds) ---------- */
+.mn-badge-warn {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.42);
+}
+
+.mn-mq-vix-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--text-muted, #94a3b8);
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.48);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+}
+.mn-mq-vix-pills strong { color: var(--text-main, #f1f5f9); font-variant-numeric: tabular-nums; }
+.mn-mq-note { font-size: 12px; color: var(--text-muted, #94a3b8); line-height: 1.5; }
+
+.mn-mq-fred-list { display: flex; flex-direction: column; gap: 7px; }
+.mn-mq-fred-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.45);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+}
+.mn-mq-fred-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mn-mq-fred-info strong { font-size: 12.5px; color: var(--text-main, #f1f5f9); }
+.mn-mq-fred-date { font-size: 10.5px; color: #94a3b8; font-family: monospace; }
+.mn-mq-fred-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+.mn-mq-fred-val { font-size: 13px; font-weight: 800; color: var(--text-main, #f8fafc); font-variant-numeric: tabular-nums; }
+
+.mn-mq-odds-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+@media (max-width: 1120px) { .mn-mq-odds-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.mn-mq-odd-card {
+    padding: 12px;
+    border-radius: 11px;
+    background: rgba(15, 23, 42, 0.48);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.mn-mq-odd-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.mn-mq-odd-cat { font-size: 11px; font-weight: 800; color: #38bdf8; }
+.mn-mq-odd-link { font-size: 11px; color: #94a3b8; text-decoration: none; }
+.mn-mq-odd-link:hover { color: #38bdf8; text-decoration: underline; }
+.mn-mq-odd-title { font-size: 12.5px; font-weight: 700; color: var(--text-main, #f1f5f9); line-height: 1.38; }
+.mn-mq-odd-bars { display: flex; flex-direction: column; gap: 6px; }
+.mn-mq-odd-row { display: flex; flex-direction: column; gap: 3px; }
+.mn-mq-odd-top { display: flex; justify-content: space-between; font-size: 11.5px; color: #cbd5e1; }
+.mn-mq-odd-top strong { color: #34d399; font-variant-numeric: tabular-nums; }
+.mn-mq-odd-track { height: 6px; border-radius: 999px; background: rgba(148, 163, 184, 0.16); overflow: hidden; }
+.mn-mq-odd-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #0ea5e9, #10b981); }
+
+body.light-theme .mn-badge-warn { background: rgba(245, 158, 11, 0.14); color: #b45309; border-color: rgba(245, 158, 11, 0.42); }
+body.light-theme .mn-mq-vix-pills,
+body.light-theme .mn-mq-fred-row,
+body.light-theme .mn-mq-odd-card { background: #f8fafc; border-color: #e2e8f0; }
+body.light-theme .mn-mq-fred-info strong,
+body.light-theme .mn-mq-fred-val,
+body.light-theme .mn-mq-odd-title,
+body.light-theme .mn-mq-vix-pills strong { color: #0f172a; }
+body.light-theme .mn-mq-odd-top { color: #334155; }
+body.light-theme .mn-mq-odd-top strong { color: #059669; }
+body.light-theme .mn-mq-odd-cat { color: #0284c7; }

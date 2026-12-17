@@ -1122,22 +1122,289 @@ def collect_customs_trade() -> Dict[str, Any]:
     return result
 
 
+# ==============================================================================
+# 7. Institutional Macro Quant Pulse (Cboe VIX Term Structure + FRED 5-Factor Regime + Kalshi Real-Money Odds)
+# ==============================================================================
+def _fast_get_text(url: str, timeout: int = 10) -> str:
+    try:
+        import requests as _req
+        r = _req.get(url, headers=UA_HEADERS, timeout=timeout)
+        r.raise_for_status()
+        return r.text
+    except ImportError:
+        return _http_get(url, timeout=timeout)
+
+
+def _fetch_cboe_vix_term() -> Dict[str, Any]:
+    """Fetch official Cboe VIX9D, VIX, VIX3M, VIX6M, VVIX history CSVs (keyless)."""
+    targets = ["VIX9D", "VIX", "VIX3M", "VIX6M", "VVIX"]
+
+    def _one(sym: str) -> Optional[Dict[str, Any]]:
+        try:
+            url = f"https://cdn.cboe.com/api/global/us_indices/daily_prices/{sym}_History.csv"
+            txt = _fast_get_text(url, timeout=10)
+            lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+            if len(lines) < 3:
+                return None
+            last_parts = lines[-1].split(",")
+            prev_parts = lines[-2].split(",")
+            val = _to_float(last_parts[-1], None)
+            prev = _to_float(prev_parts[-1], None)
+            if val is None or val <= 0:
+                return None
+            dt_str = last_parts[0].strip()
+            chg = round(val - prev, 2) if prev else 0.0
+            return {"symbol": sym, "date": dt_str, "value": round(val, 2), "change": chg}
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        res = list(ex.map(_one, targets))
+    items = [x for x in res if x is not None]
+    by_sym = {x["symbol"]: x for x in items}
+
+    vix = (by_sym.get("VIX") or {}).get("value")
+    vix3m = (by_sym.get("VIX3M") or {}).get("value")
+    vvix = (by_sym.get("VVIX") or {}).get("value")
+    ratio = round(vix / vix3m, 3) if (vix and vix3m and vix3m > 0) else None
+
+    if ratio is None:
+        structure = "데이터 대기"
+        regime_tone = "neutral"
+        note = "Cboe 변동성 곡선 데이터를 불러오는 중입니다."
+    elif ratio > 1.02:
+        structure = "백워데이션 (단기 패닉 경보)"
+        regime_tone = "risk"
+        note = f"VIX/VIX3M 비율 {ratio:.2f} (>1.02) — 단기 공포가 3개월 기대 변동성을 상회하는 역전 국면입니다."
+    elif ratio >= 0.96:
+        structure = "플랫 (변동성 경계)"
+        regime_tone = "warn"
+        note = f"VIX/VIX3M 비율 {ratio:.2f} — 변동성 곡선이 평탄화되어 단기 변동성 확대에 유의할 구간입니다."
+    else:
+        structure = "콘탱고 (정상 안정 구조)"
+        regime_tone = "ok"
+        note = f"VIX/VIX3M 비율 {ratio:.2f} (<0.96) — 정상 우상향 콘탱고 구조로 시장 변동성 심리가 안정적입니다."
+
+    return {
+        "source": "Cboe Global Indices (공식 일별 CSV)",
+        "asOf": (by_sym.get("VIX") or {}).get("date", ""),
+        "ratio": ratio,
+        "vvix": vvix,
+        "structure": structure,
+        "tone": regime_tone,
+        "note": note,
+        "points": [by_sym[s] for s in ["VIX9D", "VIX", "VIX3M", "VIX6M"] if s in by_sym],
+        "vvixObj": by_sym.get("VVIX"),
+    }
+
+
+def _fetch_fred_macro_regime() -> Dict[str, Any]:
+    """Fetch 5 institutional macro regime series from St. Louis Fed FRED public CSV (keyless)."""
+    specs = [
+        ("T10Y2Y", "미 국채 10Y-2Y 금리차", "%p", "yield"),
+        ("T10Y3M", "미 국채 10Y-3M 금리차", "%p", "yield"),
+        ("BAMLH0A0HYM2", "미국 하이일드 스프레드 (HY OAS)", "%", "hy"),
+        ("NFCI", "시카고 연은 금융여건 (NFCI)", "pt", "nfci"),
+        ("SAHMREALTIME", "삼의 법칙 (Sahm Rule 침체지표)", "%p", "sahm"),
+    ]
+
+    cosd = (datetime.now(KST) - timedelta(days=180)).strftime("%Y-%m-%d")
+    items: List[Dict[str, Any]] = []
+    sess = None
+    try:
+        import requests as _req
+        sess = _req.Session()
+        sess.headers.update({"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+    except Exception:
+        sess = None
+
+    for sid, label, unit, kind in specs:
+        try:
+            url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={cosd}"
+            if sess is not None:
+                r = sess.get(url, timeout=12)
+                r.raise_for_status()
+                txt = r.text
+            else:
+                txt = _http_get(url, timeout=12)
+            rows = [ln.strip() for ln in txt.splitlines() if ln.strip() and "," in ln and not ln.endswith(",.") and not ln.startswith("observation_date")]
+            if not rows:
+                continue
+            dt_s, v_s = rows[-1].split(",", 1)
+            val = _to_float(v_s, None)
+            if val is None:
+                continue
+            prev_val = None
+            if len(rows) >= 2:
+                prev_val = _to_float(rows[-2].split(",", 1)[1], None)
+            diff = round(val - prev_val, 3) if prev_val is not None else 0.0
+
+            if kind == "yield":
+                tone, status = ("ok", "정상 (우상향)") if val >= 0 else ("risk", "역전 (경기둔화 신호)")
+            elif kind == "hy":
+                if val < 4.0:
+                    tone, status = "ok", "신용 안정 (<4.0%)"
+                elif val < 5.5:
+                    tone, status = "warn", "신용 경계 (4.0~5.5%)"
+                else:
+                    tone, status = "risk", "신용 스트레스 (≥5.5%)"
+            elif kind == "nfci":
+                if val < 0:
+                    tone, status = "ok", "금융여건 완화 (<0)"
+                elif val < 0.5:
+                    tone, status = "warn", "금융여건 중립·긴축"
+                else:
+                    tone, status = "risk", "금융여건 경색 (≥0.5)"
+            else:  # sahm
+                if val < 0.30:
+                    tone, status = "ok", "정상 (<0.30)"
+                elif val < 0.50:
+                    tone, status = "warn", "둔화 주의 (0.30~0.50)"
+                else:
+                    tone, status = "risk", "침체 경보 (≥0.50)"
+
+            items.append({
+                "id": sid,
+                "label": label,
+                "unit": unit,
+                "date": dt_s.strip(),
+                "value": round(val, 2 if kind != "nfci" else 3),
+                "diff": diff,
+                "tone": tone,
+                "status": status,
+            })
+        except Exception:
+            continue
+    risk_cnt = sum(1 for x in items if x["tone"] == "risk")
+    warn_cnt = sum(1 for x in items if x["tone"] == "warn")
+    if risk_cnt >= 2:
+        overall, overall_tone = "방어 · 리스크 경계", "risk"
+    elif risk_cnt == 1 or warn_cnt >= 2:
+        overall, overall_tone = "혼조 · 선별 대응", "warn"
+    else:
+        overall, overall_tone = "거시 안정 · 확장 국면", "ok"
+
+    return {
+        "source": "미국 세인트루이스 연준 (FRED 공식 CSV)",
+        "overall": overall,
+        "tone": overall_tone,
+        "items": items,
+    }
+
+
+def _fetch_kalshi_macro_odds() -> Dict[str, Any]:
+    """Fetch CFTC-regulated Kalshi real-money macro prediction probabilities (keyless)."""
+    series_specs = [
+        ("KXFEDDECISION", "다음 FOMC 기준금리 결정", "fomc"),
+        ("KXRECSSNBER", "미국 경기침체 (NBER 공식 기준)", "recession"),
+        ("KXCPIYOY", "미국 소비자물가 (CPI YoY)", "cpi"),
+        ("KXGDP", "미국 실질 GDP 분기 성장률", "gdp"),
+    ]
+    ko_sub_map = {
+        "Fed maintains rate": "기준금리 동결",
+        "Cut 25bps": "25bp 인하",
+        "Cut >25bps": "50bp+ 빅컷 인하",
+        "Hike 25bps": "25bp 인상",
+        "Hike >25bps": "50bp+ 인상",
+        "Starts": "경기침체 진입",
+        "Yes": "발생 (Yes)",
+    }
+
+    def _one(spec):
+        series, ko_cat, kind = spec
+        try:
+            url = f"https://api.elections.kalshi.com/trade-api/v2/events?status=open&series_ticker={series}&with_nested_markets=true&limit=2"
+            txt = _http_get(url, timeout=8)
+            evs = (json.loads(txt) or {}).get("events") or []
+            if not evs:
+                return None
+            # Prefer the event with meaningful active probability or upcoming close
+            chosen = evs[0]
+            if series == "KXRECSSNBER" and len(evs) >= 2:
+                # If current-year recession is already ~1%, prefer next year's active recession market
+                m0 = (evs[0].get("markets") or [{}])[0]
+                p0 = _to_float(m0.get("last_price_dollars"), 0.0)
+                if p0 <= 0.02 or p0 >= 0.98:
+                    chosen = evs[1]
+
+            mkts = chosen.get("markets") or []
+            outcomes = []
+            for m in mkts:
+                prob_raw = _to_float(m.get("last_price_dollars"), None)
+                if prob_raw is None:
+                    yb = _to_float(m.get("yes_bid_dollars"), None)
+                    ya = _to_float(m.get("yes_ask_dollars"), None)
+                    if yb is not None and ya is not None:
+                        prob_raw = (yb + ya) / 2.0
+                if prob_raw is None:
+                    continue
+                prob_pct = round(max(0.0, min(100.0, prob_raw * 100.0)), 1)
+                sub = str(m.get("yes_sub_title") or m.get("no_sub_title") or m.get("title") or "").strip()
+                sub_ko = ko_sub_map.get(sub, sub)
+                sub_ko = sub_ko.replace("Above ", "초과 ").replace("Below ", "미만 ")
+                outcomes.append({"label": sub_ko, "probPct": prob_pct})
+
+            if not outcomes:
+                return None
+            outcomes.sort(key=lambda x: x["probPct"], reverse=True)
+            # For threshold ladders (CPI/GDP), pick top 3 most informative buckets around 5~95% if available
+            if kind in ("cpi", "gdp"):
+                mid = [o for o in outcomes if 3.0 <= o["probPct"] <= 97.0]
+                top_outcomes = (mid[:3] if mid else outcomes[:3])
+            else:
+                top_outcomes = outcomes[:3]
+
+            ev_ticker = str(chosen.get("event_ticker") or "").strip()
+            return {
+                "series": series,
+                "category": ko_cat,
+                "title": str(chosen.get("title") or ko_cat).strip(),
+                "outcomes": top_outcomes,
+                "url": f"https://kalshi.com/markets/{series.lower()}" if series else "https://kalshi.com/",
+                "eventTicker": ev_ticker,
+            }
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        res = list(ex.map(_one, series_specs))
+    cards = [x for x in res if x is not None]
+    return {
+        "source": "Kalshi (미 CFTC 인가 실자금 예측거래소 공식 API)",
+        "cards": cards,
+    }
+
+
+def collect_macro_quant_pulse() -> Dict[str, Any]:
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_vix = ex.submit(_fetch_cboe_vix_term)
+        f_fred = ex.submit(_fetch_fred_macro_regime)
+        f_kal = ex.submit(_fetch_kalshi_macro_odds)
+        return {
+            "vixTerm": f_vix.result(),
+            "fredRegime": f_fred.result(),
+            "predictionOdds": f_kal.result(),
+        }
+
+
 def main() -> None:
     existing = _load_existing_cache()
     print("[MarketNote] Starting official data collection...")
 
-    with ThreadPoolExecutor(max_workers=5) as ex:
+    with ThreadPoolExecutor(max_workers=6) as ex:
         fut_over = ex.submit(collect_overnight_board)
         fut_sent = ex.submit(collect_sentiment_and_adr, existing)
         fut_lock = ex.submit(collect_lockup_schedule)
         fut_ipo = ex.submit(collect_ipo_subscription)
         fut_trade = ex.submit(collect_customs_trade)
+        fut_mq = ex.submit(collect_macro_quant_pulse)
 
         overnight = fut_over.result()
         sentiment = fut_sent.result()
         lockup = fut_lock.result()
         ipo_sub = fut_ipo.result()
         customs = fut_trade.result()
+        macro_quant = fut_mq.result()
 
     valuation = collect_market_valuation_and_funds(
         sentiment.get("kospiToday") or {},
@@ -1158,6 +1425,13 @@ def main() -> None:
         if not customs.get("hsItems") and prev_hs:
             customs["hsItems"] = prev_hs
             customs["hsApiConfigured"] = True
+    prev_mq = existing.get("macro_quant_pulse") or {}
+    if not (macro_quant.get("vixTerm") or {}).get("points") and prev_mq.get("vixTerm"):
+        macro_quant["vixTerm"] = prev_mq["vixTerm"]
+    if not (macro_quant.get("fredRegime") or {}).get("items") and prev_mq.get("fredRegime"):
+        macro_quant["fredRegime"] = prev_mq["fredRegime"]
+    if not (macro_quant.get("predictionOdds") or {}).get("cards") and prev_mq.get("predictionOdds"):
+        macro_quant["predictionOdds"] = prev_mq["predictionOdds"]
 
     payload = {
         "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST"),
@@ -1167,6 +1441,7 @@ def main() -> None:
         "ipo_subscription": ipo_sub,
         "market_valuation": valuation,
         "customs_trade": customs,
+        "macro_quant_pulse": macro_quant,
     }
 
     for target in SYNC_PATHS:

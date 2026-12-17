@@ -130,7 +130,9 @@
             if (state.activeTab === 'us' && !(item.market === 'US' && item.kind === 'news')) return false;
             if (state.activeTab === 'disc') {
                 if (item.kind === 'news') return false;
-                if (state.discSub !== 'all' && item.kind !== state.discSub) return false;
+                if (state.discSub === 'sec_form4_buy') {
+                    if (!(item.kind === 'sec_form4' && item.insiderMeta && item.insiderMeta.action === 'BUY')) return false;
+                } else if (state.discSub !== 'all' && item.kind !== state.discSub) return false;
             }
             if (state.activeTab === 'watch' && !matchesWatchlist(item)) return false;
             if (state.highOnly && item.importance !== 'high') return false;
@@ -686,6 +688,7 @@
                         <button type="button" class="nw-sub-btn${state.discSub === 'dart' ? ' active' : ''}" data-nw-disc="dart">🇰🇷 국내 DART (${dartCnt})</button>
                         <button type="button" class="nw-sub-btn${state.discSub === 'sec_8k' ? ' active' : ''}" data-nw-disc="sec_8k">🇺🇸 SEC 8-K 주요공시 (${state.items.filter((x) => x.kind === 'sec_8k').length})</button>
                         <button type="button" class="nw-sub-btn${state.discSub === 'sec_form4' ? ' active' : ''}" data-nw-disc="sec_form4">🇺🇸 SEC Form 4 내부자 (${state.items.filter((x) => x.kind === 'sec_form4').length})</button>
+                        <button type="button" class="nw-sub-btn${state.discSub === 'sec_form4_buy' ? ' active' : ''}" data-nw-disc="sec_form4_buy">🟢 내부자 직접매수만 (${state.items.filter((x) => x.kind === 'sec_form4' && x.insiderMeta && x.insiderMeta.action === 'BUY').length})</button>
                     </div>
                 ` : ''}
 

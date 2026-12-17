@@ -1484,8 +1484,102 @@ def main():
     latest_kr_cred = kr_deposit_series[-1][2] if kr_deposit_series else 25.46
     latest_kr_m2 = kr_m2_series[-1][1] if kr_m2_series else 4150.0
 
+    # 7-G. FINRA Reg SHO 미국 주요 종목 일별 공매도 거래비중 & 10일 평균 대비 급증 레이더 (무료 공식 파일)
+    def _fetch_finra_us_short_volume():
+        watchlist = [
+            ("NVDA", "NVIDIA"), ("TSLA", "Tesla"), ("AAPL", "Apple"), ("MSFT", "Microsoft"),
+            ("AMZN", "Amazon"), ("META", "Meta"), ("GOOGL", "Alphabet"), ("AMD", "AMD"),
+            ("AVGO", "Broadcom"), ("MU", "Micron"), ("PLTR", "Palantir"), ("LLY", "Eli Lilly"),
+            ("SMCI", "Super Micro"), ("COIN", "Coinbase"), ("MSTR", "Strategy"), ("NFLX", "Netflix"),
+            ("INTC", "Intel"), ("UBER", "Uber"), ("IONQ", "IonQ"), ("RKLB", "Rocket Lab"),
+            ("SPY", "S&P 500 ETF"), ("QQQ", "Nasdaq 100 ETF"),
+        ]
+        sym_set = {s for s, _ in watchlist}
+        name_map = dict(watchlist)
+        cand_dates = []
+        d_cur = datetime.date.today()
+        for off in range(0, 22):
+            dt = d_cur - datetime.timedelta(days=off)
+            if dt.weekday() < 5:
+                cand_dates.append(dt.strftime("%Y%m%d"))
+
+        def _one_day(ymd):
+            url = f"https://cdn.finra.org/equity/regsho/daily/CNMSshvol{ymd}.txt"
+            try:
+                r = requests.get(url, headers=HEADERS, timeout=7)
+                if r.status_code != 200 or len(r.text) < 1000:
+                    return None
+                day_map = {}
+                for ln in r.text.splitlines()[1:]:
+                    parts = ln.split("|")
+                    if len(parts) < 5:
+                        continue
+                    sym = parts[1].strip()
+                    if sym not in sym_set:
+                        continue
+                    try:
+                        sv = float(parts[2])
+                        tv = float(parts[4])
+                        if tv > 0:
+                            day_map[sym] = (sv, tv, sv / tv * 100.0)
+                    except ValueError:
+                        continue
+                return (ymd, day_map) if day_map else None
+            except Exception:
+                return None
+
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            fetched = [x for x in ex.map(_one_day, cand_dates[:15]) if x is not None]
+        if not fetched:
+            return {"asOf": "", "source": "FINRA Reg SHO 공식 일별 공매도 통계", "items": []}
+
+        fetched.sort(key=lambda x: x[0], reverse=True)
+        latest_ymd, latest_map = fetched[0]
+        hist_maps = [m for _, m in fetched[:10]]
+        rows = []
+        for sym, disp_name in watchlist:
+            if sym not in latest_map:
+                continue
+            sv, tv, ratio = latest_map[sym]
+            ratios = [hm[sym][2] for hm in hist_maps if sym in hm]
+            avg10 = sum(ratios) / len(ratios) if ratios else ratio
+            delta = ratio - avg10
+            if delta >= 6.0 or ratio >= 55.0:
+                signal = "🔥 공매도 급증"
+            elif delta >= 2.5:
+                signal = "⚠️ 비중 상승"
+            elif delta <= -4.0:
+                signal = "🟢 공매도 완화"
+            else:
+                signal = "보통"
+            rows.append({
+                "symbol": sym,
+                "name": disp_name,
+                "shortRatioPct": round(ratio, 1),
+                "avg10Pct": round(avg10, 1),
+                "deltaPct": round(delta, 1),
+                "shortVol": int(round(sv)),
+                "totalVol": int(round(tv)),
+                "signal": signal,
+            })
+        rows.sort(key=lambda x: (x["deltaPct"], x["shortRatioPct"]), reverse=True)
+        as_of_fmt = f"{latest_ymd[:4]}-{latest_ymd[4:6]}-{latest_ymd[6:8]}"
+        return {
+            "asOf": as_of_fmt,
+            "daysSampled": len(hist_maps),
+            "source": "FINRA Reg SHO (미국 금융산업규제기구 공식 일별 공매도 파일)",
+            "items": rows,
+        }
+
+    finra_short_data = _fetch_finra_us_short_volume()
+    if not finra_short_data.get("items"):
+        prev_mf = (load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}
+        if prev_mf.get("finraShortVolume"):
+            finra_short_data = prev_mf["finraShortVolume"]
+
     money_flow_data = {
         "updated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "finraShortVolume": finra_short_data,
         "ipoYears": comp_obj.get("years", []),
         "ipoYearsAll": all_obj.get("years", []),
         "ipoMonths": comp_obj.get("months", {}),

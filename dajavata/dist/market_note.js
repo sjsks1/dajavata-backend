@@ -691,7 +691,143 @@
                 </div>
             </div>
 
-            <div class="mn-disclaimer">※ Yahoo Finance 공식 선물·반도체 시세 및 네이버·KRX 공식 등락 종목 데이터를 기반으로 자동 산출됩니다. 주말 비공식 DEX 추정가는 제외하고 공식 체결가만 표기합니다.</div>
+            ${renderMacroQuantPulseSection()}
+
+            <div class="mn-disclaimer">※ Yahoo Finance 공식 선물·반도체 시세, 네이버·KRX 공식 등락 종목, Cboe 공식 VIX 곡선, 미 연준 FRED 거시 지표 및 미 CFTC 인가 Kalshi 실자금 예측시장 공개 데이터를 기반으로 자동 산출됩니다.</div>
+        `;
+    }
+
+    function renderMacroQuantPulseSection() {
+        const mq = (state.data && state.data.macro_quant_pulse) || {};
+        const vix = mq.vixTerm || {};
+        const fred = mq.fredRegime || {};
+        const odds = mq.predictionOdds || {};
+        const vPts = Array.isArray(vix.points) ? vix.points : [];
+        const fItems = Array.isArray(fred.items) ? fred.items : [];
+        const oCards = Array.isArray(odds.cards) ? odds.cards : [];
+        if (!vPts.length && !fItems.length && !oCards.length) return '';
+
+        const toneCls = (t) => t === 'risk' ? 'mn-badge-high' : (t === 'warn' ? 'mn-badge-warn' : 'mn-badge-low');
+
+        // 1. Cboe VIX Term Structure SVG curve
+        let vixSvg = '';
+        if (vPts.length >= 2) {
+            const W = 420, H = 132, pL = 36, pR = 28, pT = 22, pB = 26;
+            const vals = vPts.map(x => Number(x.value) || 0);
+            const minV = Math.max(0, Math.min(...vals) - 2.5);
+            const maxV = Math.max(minV + 4, Math.max(...vals) + 2.5);
+            const xOf = (i) => pL + (i / (vPts.length - 1)) * (W - pL - pR);
+            const yOf = (v) => pT + (1 - (v - minV) / (maxV - minV || 1)) * (H - pT - pB);
+            const strokeCol = vix.tone === 'risk' ? '#f43f5e' : (vix.tone === 'warn' ? '#f59e0b' : '#10b981');
+            const poly = vPts.map((pt, i) => `${xOf(i).toFixed(1)},${yOf(pt.value).toFixed(1)}`).join(' ');
+            const nodes = vPts.map((pt, i) => {
+                const x = xOf(i), y = yOf(pt.value);
+                const chgSign = Number(pt.change) > 0 ? `+${pt.change}` : `${pt.change}`;
+                return `
+                    <g>
+                        <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="${strokeCol}" stroke="#0f172a" stroke-width="2"/>
+                        <text x="${x.toFixed(1)}" y="${(y - 9).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="${strokeCol}">${fmtNum(pt.value, 2)}</text>
+                        <text x="${x.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#94a3b8">${esc(pt.symbol)}</text>
+                        <title>${esc(pt.symbol)}: ${pt.value} (${chgSign})</title>
+                    </g>
+                `;
+            }).join('');
+            vixSvg = `
+                <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:136px; display:block;" aria-label="Cboe VIX 기간구조 곡선">
+                    <line x1="${pL}" y1="${H - pB}" x2="${W - pR}" y2="${H - pB}" stroke="rgba(148,163,184,0.2)" stroke-width="1"/>
+                    <polyline points="${poly}" fill="none" stroke="${strokeCol}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+                    ${nodes}
+                </svg>
+            `;
+        }
+
+        const fredRowsHtml = fItems.map(it => {
+            const valFmt = it.unit === 'pt' ? fmtNum(it.value, 3) : `${fmtNum(it.value, 2)}${esc(it.unit)}`;
+            return `
+                <div class="mn-mq-fred-row">
+                    <div class="mn-mq-fred-info">
+                        <strong>${esc(it.label)}</strong>
+                        <span class="mn-mq-fred-date">${esc(it.id)} · ${esc(it.date)}</span>
+                    </div>
+                    <div class="mn-mq-fred-right">
+                        <span class="mn-mq-fred-val">${valFmt}</span>
+                        <span class="mn-badge-risk ${toneCls(it.tone)}">${esc(it.status)}</span>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        const oddsHtml = oCards.map(c => {
+            const safeUrl = /^https?:\/\//i.test(String(c.url || '')) ? c.url : 'https://kalshi.com/';
+            const bars = (c.outcomes || []).map(o => `
+                <div class="mn-mq-odd-row">
+                    <div class="mn-mq-odd-top">
+                        <span>${esc(o.label)}</span>
+                        <strong>${fmtNum(o.probPct, 1)}%</strong>
+                    </div>
+                    <div class="mn-mq-odd-track">
+                        <div class="mn-mq-odd-fill" style="width:${Math.max(2, Math.min(100, Number(o.probPct) || 0))}%"></div>
+                    </div>
+                </div>
+            `).join('');
+            return `
+                <div class="mn-mq-odd-card">
+                    <div class="mn-mq-odd-head">
+                        <span class="mn-mq-odd-cat">${esc(c.category)}</span>
+                        <a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" class="mn-mq-odd-link">Kalshi ↗</a>
+                    </div>
+                    <div class="mn-mq-odd-title">${esc(c.title)}</div>
+                    <div class="mn-mq-odd-bars">${bars}</div>
+                </div>
+            `;
+        }).join('');
+
+        return `
+            <div class="mn-grid-2">
+                ${vPts.length ? `
+                    <div class="mn-card">
+                        <div class="mn-card-head">
+                            <div>
+                                <div class="mn-card-title">📐 Cboe VIX 기간구조 &amp; VVIX 변동성</div>
+                                <div class="mn-card-meta">${esc(vix.source || 'Cboe')} · 기준 ${esc(vix.asOf || '-')}</div>
+                            </div>
+                            <span class="mn-badge-risk ${toneCls(vix.tone)}">${esc(vix.structure || '-')}</span>
+                        </div>
+                        ${vixSvg}
+                        <div class="mn-mq-vix-pills">
+                            <span>VIX/VIX3M 비율: <strong>${vix.ratio != null ? fmtNum(vix.ratio, 3) : '-'}</strong></span>
+                            <span>VVIX (변동성의 변동성): <strong>${vix.vvix != null ? fmtNum(vix.vvix, 2) : '-'}</strong></span>
+                        </div>
+                        <div class="mn-mq-note">${esc(vix.note || '')}</div>
+                    </div>
+                ` : ''}
+
+                ${fItems.length ? `
+                    <div class="mn-card">
+                        <div class="mn-card-head">
+                            <div>
+                                <div class="mn-card-title">🚦 미 연준 FRED 5대 거시 레짐 신호등</div>
+                                <div class="mn-card-meta">${esc(fred.source || 'FRED')}</div>
+                            </div>
+                            <span class="mn-badge-risk ${toneCls(fred.tone)}">${esc(fred.overall || '-')}</span>
+                        </div>
+                        <div class="mn-mq-fred-list">${fredRowsHtml}</div>
+                    </div>
+                ` : ''}
+            </div>
+
+            ${oCards.length ? `
+                <div class="mn-card">
+                    <div class="mn-card-head">
+                        <div>
+                            <div class="mn-card-title">🎯 실자금 거시 예측시장 확률 보드 (Kalshi · 미 CFTC 인가)</div>
+                            <div class="mn-card-meta">뉴스 추측이 아닌 실제 자금이 체결된 FOMC 금리·경기침체·CPI·GDP 시장 확률</div>
+                        </div>
+                        <span class="mn-badge-risk mn-badge-blue">실시간 확률</span>
+                    </div>
+                    <div class="mn-mq-odds-grid">${oddsHtml}</div>
+                </div>
+            ` : ''}
         `;
     }
 
