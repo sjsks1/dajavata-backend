@@ -3950,6 +3950,11 @@
             if (communityView) communityView.style.display = 'none';
             if (proView) proView.style.display = 'none';
             if (marketNoteView) marketNoteView.style.display = 'none';
+            if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
+            else {
+                const nwEl = document.getElementById('news-wire-container');
+                if (nwEl) nwEl.style.display = 'none';
+            }
             workspace.style.display = 'flex';
 
             // 사이드바 활성 상태 동기화

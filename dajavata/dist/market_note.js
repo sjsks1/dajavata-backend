@@ -1398,10 +1398,11 @@
     }
 
     function hideOtherViews() {
-        ['default-view-container', 'chart-scanner-container', 'trader-workspace-container', 'quant-hub-container', 'community-hub-container'].forEach((id) => {
+        ['default-view-container', 'chart-scanner-container', 'trader-workspace-container', 'quant-hub-container', 'community-hub-container', 'pro-workspace-container', 'news-wire-container'].forEach((id) => {
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';
         });
+        if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
     }
 
     window.MarketNote = {

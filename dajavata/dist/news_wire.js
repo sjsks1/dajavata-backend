@@ -1,0 +1,876 @@
+/* =========================================================================
+   DAJAVATA 실시간 속보 · 공시 와이어 (window.NewsWire)
+   - Phase 1: KR(네이버 flashnews/mainnews, 구글 특징주/단독, DART) + US(CNBC/구글 외신 한글번역)
+   - Phase 2: 종목 자동 태깅 -> 브리핑 모달/AI 차트 스캐너 1클릭 연동 + Zero-PII 관심 종목/키워드 필터 & Opt-in 알림
+   - Phase 3: 미국 SEC EDGAR 공식 무료 API (8-K / Form 4 내부자) + 온디맨드 AI 3줄 요약
+   - Zero Cold-Load Impact: 사용자가 메뉴를 열기 전까지 네트워크 요청 0건
+   ========================================================================= */
+(function () {
+    'use strict';
+
+    const API_BASE = (window.DAJAVATA_API_BASE || 'https://dajavata-backend.onrender.com').replace(/\/$/, '');
+    const WATCH_STORAGE_KEY = 'dajavata_news_watch_v1';
+    const PREF_STORAGE_KEY = 'dajavata_news_pref_v1';
+    const POLL_INTERVAL_MS = 75000;
+    const INITIAL_VISIBLE = 50;
+
+    const PRESET_KEYWORDS = ['삼성전자', 'SK하이닉스', 'NVDA', 'TSLA', 'FOMC', '공급계약', 'HBM', '관세'];
+
+    const state = {
+        items: [],
+        counts: {},
+        updatedAt: '',
+        dataSource: '',
+        loading: false,
+        liveRefreshing: false,
+        activeTab: 'all',          // all | kr | us | disc | watch
+        discSub: 'all',            // all | dart | sec_8k | sec_form4
+        highOnly: false,
+        searchQuery: '',
+        visibleLimit: INITIAL_VISIBLE,
+        watchTerms: [],
+        autoRefresh: true,
+        notifyEnabled: false,
+        seenIds: new Set(),
+        newIds: new Set(),
+        aiSummaries: {},           // id -> { loading, data, open }
+        pollTimer: null,
+        hasInitializedFeed: false,
+        imeComposing: false,
+    };
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function safeHttpUrl(u) {
+        const s = String(u || '').trim();
+        return /^https?:\/\//i.test(s) ? s : '';
+    }
+
+    function loadSavedPrefs() {
+        try {
+            const rawW = localStorage.getItem(WATCH_STORAGE_KEY);
+            if (rawW) {
+                const arr = JSON.parse(rawW);
+                if (Array.isArray(arr)) {
+                    state.watchTerms = arr.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 25);
+                }
+            }
+            const rawP = localStorage.getItem(PREF_STORAGE_KEY);
+            if (rawP) {
+                const p = JSON.parse(rawP);
+                if (typeof p.autoRefresh === 'boolean') state.autoRefresh = p.autoRefresh;
+                if (typeof p.notifyEnabled === 'boolean' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                    state.notifyEnabled = p.notifyEnabled;
+                }
+            }
+        } catch (e) {
+            // ignore storage errors
+        }
+    }
+
+    function saveWatchTerms() {
+        try {
+            localStorage.setItem(WATCH_STORAGE_KEY, JSON.stringify(state.watchTerms));
+        } catch (e) {}
+    }
+
+    function savePrefs() {
+        try {
+            localStorage.setItem(PREF_STORAGE_KEY, JSON.stringify({
+                autoRefresh: state.autoRefresh,
+                notifyEnabled: state.notifyEnabled,
+            }));
+        } catch (e) {}
+    }
+
+    function isContainerVisible() {
+        const el = document.getElementById('news-wire-container');
+        return !!(el && el.style.display !== 'none');
+    }
+
+    function formatRelativeTime(publishedTs, publishedAt) {
+        const ts = Number(publishedTs || 0);
+        if (!ts) return String(publishedAt || '').slice(5, 16);
+        const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+        let rel = '';
+        if (diffSec < 60) rel = '방금 전';
+        else if (diffSec < 3600) rel = `${Math.floor(diffSec / 60)}분 전`;
+        else if (diffSec < 86400) rel = `${Math.floor(diffSec / 3600)}시간 전`;
+        else rel = `${Math.floor(diffSec / 86400)}일 전`;
+
+        const shortDt = String(publishedAt || '').slice(5, 16);
+        return shortDt ? `${rel} · ${shortDt}` : rel;
+    }
+
+    function matchesWatchlist(item) {
+        if (!state.watchTerms.length) return false;
+        const hay = (
+            (item.title || '') + ' ' +
+            (item.titleOrig || '') + ' ' +
+            (item.summary || '') + ' ' +
+            (item.tickers || []).map((t) => `${t.code} ${t.name}`).join(' ')
+        ).toLowerCase();
+        return state.watchTerms.some((term) => hay.includes(term.toLowerCase()));
+    }
+
+    function getFilteredItems() {
+        const q = (state.searchQuery || '').trim().toLowerCase();
+        return state.items.filter((item) => {
+            if (state.activeTab === 'kr' && !(item.market === 'KR' && item.kind === 'news')) return false;
+            if (state.activeTab === 'us' && !(item.market === 'US' && item.kind === 'news')) return false;
+            if (state.activeTab === 'disc') {
+                if (item.kind === 'news') return false;
+                if (state.discSub !== 'all' && item.kind !== state.discSub) return false;
+            }
+            if (state.activeTab === 'watch' && !matchesWatchlist(item)) return false;
+            if (state.highOnly && item.importance !== 'high') return false;
+            if (q) {
+                const hay = (
+                    (item.title || '') + ' ' +
+                    (item.titleOrig || '') + ' ' +
+                    (item.summary || '') + ' ' +
+                    (item.source || '') + ' ' +
+                    (item.badge || '') + ' ' +
+                    (item.tickers || []).map((t) => `${t.code} ${t.name}`).join(' ')
+                ).toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+    }
+
+    function applyPayload(payload, sourceLabel, isPollUpdate) {
+        if (!payload || !Array.isArray(payload.items) || !payload.items.length) return false;
+
+        const arrivedNew = [];
+        if (state.hasInitializedFeed) {
+            payload.items.forEach((it) => {
+                if (it.id && !state.seenIds.has(it.id)) {
+                    state.newIds.add(it.id);
+                    arrivedNew.push(it);
+                }
+            });
+        }
+        payload.items.forEach((it) => {
+            if (it.id) state.seenIds.add(it.id);
+        });
+
+        state.items = payload.items;
+        state.counts = payload.counts || {};
+        state.updatedAt = payload.updatedAt || '';
+        state.dataSource = sourceLabel || '';
+        state.hasInitializedFeed = true;
+
+        // Opt-in desktop notification ONLY on subsequent live polls for truly new items
+        if (isPollUpdate && state.notifyEnabled && arrivedNew.length && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            const matched = state.watchTerms.length
+                ? arrivedNew.filter((it) => matchesWatchlist(it))
+                : arrivedNew.filter((it) => it.importance === 'high');
+            if (matched.length) {
+                const top = matched[0];
+                try {
+                    const n = new Notification(`DAJAVATA 속보 · ${top.source || top.market}`, {
+                        body: top.title,
+                        tag: top.id,
+                    });
+                    n.onclick = () => {
+                        window.focus();
+                        n.close();
+                    };
+                } catch (e) {}
+            }
+        }
+        return true;
+    }
+
+    async function fetchStaticCache() {
+        const t = Date.now();
+        const urls = [
+            `data/news_wire_cache.json?t=${t}`,
+            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/news_wire_cache.json?t=${t}`,
+        ];
+        for (const u of urls) {
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 5000);
+                const r = await fetch(u, { signal: ctrl.signal, cache: 'no-store' });
+                clearTimeout(timer);
+                if (!r.ok) continue;
+                const d = await r.json();
+                if (d && Array.isArray(d.items) && d.items.length) {
+                    return d;
+                }
+            } catch (e) {}
+        }
+        return null;
+    }
+
+    async function fetchLiveApi(forceRefresh) {
+        try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 14000);
+            const url = `${API_BASE}/api/news/wire${forceRefresh ? '?refresh=true' : ''}`;
+            const r = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+            clearTimeout(timer);
+            if (!r.ok) return null;
+            const d = await r.json();
+            if (d && Array.isArray(d.items) && d.items.length) return d;
+        } catch (e) {}
+        return null;
+    }
+
+    async function loadData(opts) {
+        const options = opts || {};
+        const forceRefresh = !!options.forceRefresh;
+        const isPoll = !!options.isPoll;
+
+        // 1. Fast paint from static cache on first open
+        if (!state.items.length && !forceRefresh) {
+            state.loading = true;
+            render();
+            const staticData = await fetchStaticCache();
+            if (staticData) {
+                applyPayload(staticData, '정적 스냅샷', false);
+                state.loading = false;
+                render();
+            }
+        }
+
+        // 2. Live backend sync (non-blocking if static already painted)
+        state.liveRefreshing = true;
+        updateSyncIndicator();
+        const liveData = await fetchLiveApi(forceRefresh);
+        state.liveRefreshing = false;
+        state.loading = false;
+
+        if (liveData) {
+            // Only overwrite if live payload is at least as fresh as current or forced
+            const curTs = state.items.length ? Math.max(...state.items.slice(0, 5).map((x) => Number(x.publishedTs || 0))) : 0;
+            const liveTs = Math.max(...liveData.items.slice(0, 5).map((x) => Number(x.publishedTs || 0)));
+            if (forceRefresh || liveTs >= curTs || !state.items.length) {
+                applyPayload(liveData, '실시간 LIVE API', isPoll);
+            }
+        }
+        render();
+    }
+
+    function startPolling() {
+        stopPolling();
+        if (!state.autoRefresh) return;
+        state.pollTimer = setInterval(() => {
+            if (isContainerVisible() && document.visibilityState !== 'hidden') {
+                loadData({ isPoll: true });
+            }
+        }, POLL_INTERVAL_MS);
+    }
+
+    function stopPolling() {
+        if (state.pollTimer) {
+            clearInterval(state.pollTimer);
+            state.pollTimer = null;
+        }
+    }
+
+    function updateSyncIndicator() {
+        const el = document.getElementById('nw-sync-status');
+        if (!el) return;
+        if (state.liveRefreshing) {
+            el.textContent = '실시간 동기화 중...';
+        } else if (state.updatedAt) {
+            el.textContent = `기준: ${state.updatedAt.replace(' KST', '')} KST`;
+        } else {
+            el.textContent = '대기 중';
+        }
+    }
+
+    function openTickerTarget(code, name, market, mode) {
+        const c = String(code || '').trim();
+        const n = String(name || c).trim();
+        if (!c) return;
+
+        if (mode === 'briefing' && market === 'KR' && typeof window.openStockBriefingModal === 'function') {
+            window.openStockBriefingModal({ code: c, name: n });
+            return;
+        }
+        if (typeof window.openInDajavataScanner === 'function') {
+            window.openInDajavataScanner(c, n);
+        } else if (typeof window.openStockBriefingModal === 'function' && market === 'KR') {
+            window.openStockBriefingModal({ code: c, name: n });
+        }
+    }
+
+    function buildLocalFallbackSummary(item) {
+        const bullets = [`핵심 이슈: ${item.title}`];
+        if (item.summary && item.summary.trim() && item.summary.trim() !== item.title.trim()) {
+            const s = item.summary.replace(/\s+/g, ' ').trim();
+            bullets.push(`세부 내용: ${s.slice(0, 145)}${s.length > 145 ? '…' : ''}`);
+        } else if (item.titleOrig) {
+            bullets.push(`원문 헤드라인: ${item.titleOrig.slice(0, 140)}`);
+        } else {
+            bullets.push(`출처: ${item.source || '속보'} (${item.market === 'US' ? '미국·글로벌' : '국내'})`);
+        }
+        bullets.push('확인 포인트: 원문 링크에서 세부 수치와 공시 첨부 서류를 직접 교차 확인하세요.');
+        return {
+            ok: true,
+            mode: 'extractive',
+            bullets,
+            impact: '속보·공시 직후 단기 변동성에 유의하며 차트 수급 및 관련 업종 흐름을 함께 점검하시기 바랍니다.',
+            disclaimer: '정보 제공 목적의 자동 요약이며 특정 종목의 매수·매도 권유가 아닙니다.',
+        };
+    }
+
+    async function toggleAiSummary(itemId) {
+        const existing = state.aiSummaries[itemId];
+        if (existing && existing.data) {
+            existing.open = !existing.open;
+            renderFeedOnly();
+            return;
+        }
+        const item = state.items.find((x) => x.id === itemId);
+        if (!item) return;
+
+        state.aiSummaries[itemId] = { loading: true, data: null, open: true };
+        renderFeedOnly();
+
+        try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 14000);
+            const resp = await fetch(`${API_BASE}/api/news/summarize`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id: item.id,
+                    title: item.title,
+                    titleOrig: item.titleOrig || '',
+                    summary: item.summary || '',
+                    source: item.source || '',
+                    market: item.market || 'KR',
+                    kind: item.kind || 'news',
+                }),
+                signal: ctrl.signal,
+            });
+            clearTimeout(timer);
+            if (resp.ok) {
+                const data = await resp.json();
+                if (data && Array.isArray(data.bullets) && data.bullets.length) {
+                    state.aiSummaries[itemId] = { loading: false, data, open: true };
+                    renderFeedOnly();
+                    return;
+                }
+            }
+        } catch (e) {}
+
+        state.aiSummaries[itemId] = {
+            loading: false,
+            data: buildLocalFallbackSummary(item),
+            open: true,
+        };
+        renderFeedOnly();
+    }
+
+    async function toggleNotifications() {
+        if (typeof Notification === 'undefined') {
+            alert('현재 브라우저는 데스크톱 알림을 지원하지 않습니다.');
+            return;
+        }
+        if (state.notifyEnabled) {
+            state.notifyEnabled = false;
+            savePrefs();
+            render();
+            return;
+        }
+        try {
+            let perm = Notification.permission;
+            if (perm === 'default') {
+                perm = await Notification.requestPermission();
+            }
+            if (perm === 'granted') {
+                state.notifyEnabled = true;
+                savePrefs();
+                render();
+            } else {
+                alert('브라우저 설정에서 알림 권한이 차단되어 있습니다. 주소창 좌측 권한 설정에서 허용 후 다시 켜주세요.');
+            }
+        } catch (e) {}
+    }
+
+    function addWatchTerm(rawTerm) {
+        const term = String(rawTerm || '').trim().slice(0, 24);
+        if (!term) return;
+        if (!state.watchTerms.some((t) => t.toLowerCase() === term.toLowerCase())) {
+            state.watchTerms.unshift(term);
+            state.watchTerms = state.watchTerms.slice(0, 25);
+            saveWatchTerms();
+        }
+        render();
+    }
+
+    function removeWatchTerm(term) {
+        state.watchTerms = state.watchTerms.filter((t) => t !== term);
+        saveWatchTerms();
+        render();
+    }
+
+    function renderCardHtml(item) {
+        const isWatchHit = matchesWatchlist(item);
+        const isNew = state.newIds.has(item.id);
+        const sigCls = item.signal || 'normal';
+        const url = safeHttpUrl(item.url);
+        const mktCls = item.market === 'US' ? 'us' : 'kr';
+        const mktLabel = item.market === 'US' ? '🇺🇸 US' : '🇰🇷 KR';
+        const aiState = state.aiSummaries[item.id];
+
+        const tickersHtml = (item.tickers || []).map((t) => {
+            const isKr = t.market === 'KR';
+            const chipLabel = isKr ? `${esc(t.name)} ${esc(t.code)}` : `$${esc(t.code)}`;
+            const primaryMode = isKr ? 'briefing' : 'scanner';
+            const primaryTitle = isKr ? '종목 트레이딩 브리핑 열기' : 'AI 차트 스캐너에서 열기';
+            return `
+                <span class="nw-ticker-group">
+                    <button type="button" class="nw-ticker-btn"
+                        data-nw-ticker="${esc(t.code)}" data-nw-name="${esc(t.name)}"
+                        data-nw-mkt="${esc(t.market)}" data-nw-mode="${primaryMode}"
+                        title="${primaryTitle}">
+                        ${chipLabel}
+                    </button>
+                    <button type="button" class="nw-ticker-chart-btn"
+                        data-nw-ticker="${esc(t.code)}" data-nw-name="${esc(t.name)}"
+                        data-nw-mkt="${esc(t.market)}" data-nw-mode="scanner"
+                        title="AI 차트 스캐너 바로가기">차트</button>
+                </span>
+            `;
+        }).join('');
+
+        let aiBoxHtml = '';
+        if (aiState && aiState.open) {
+            if (aiState.loading) {
+                aiBoxHtml = `
+                    <div class="nw-ai-box">
+                        <div class="nw-ai-head"><span>🤖 AI 3줄 요약 생성 중...</span></div>
+                        <div style="color:#94a3b8;">핵심 사실과 시장 체크포인트를 정리하고 있습니다.</div>
+                    </div>
+                `;
+            } else if (aiState.data) {
+                const d = aiState.data;
+                const modeLabel = d.mode === 'ai' ? 'Gemini AI 리서치 요약' : '핵심 구조화 요약';
+                aiBoxHtml = `
+                    <div class="nw-ai-box">
+                        <div class="nw-ai-head">
+                            <span>🤖 ${esc(modeLabel)}</span>
+                            <span>정보 제공 · 중립 요약</span>
+                        </div>
+                        <ul class="nw-ai-bullets">
+                            ${(d.bullets || []).map((b) => `<li>${esc(b)}</li>`).join('')}
+                        </ul>
+                        ${d.impact ? `<div class="nw-ai-impact">💡 ${esc(d.impact)}</div>` : ''}
+                        <div class="nw-ai-disclaimer">※ ${esc(d.disclaimer || '정보 제공 목적이며 매수·매도 권유가 아닙니다.')}</div>
+                    </div>
+                `;
+            }
+        }
+
+        return `
+            <article class="nw-card sig-${esc(sigCls)}${isWatchHit ? ' watch-hit' : ''}">
+                <div class="nw-card-meta">
+                    <span class="nw-time">${esc(formatRelativeTime(item.publishedTs, item.publishedAt))}</span>
+                    <span class="nw-mkt-badge ${mktCls}">${mktLabel}</span>
+                    <span class="nw-sig-badge ${esc(sigCls)}">${esc(item.badge || '실시간 속보')}</span>
+                    ${isNew ? '<span class="nw-new-badge">NEW</span>' : ''}
+                    ${isWatchHit ? '<span class="nw-watch-badge">⭐ 내 관심</span>' : ''}
+                    <span class="nw-source">${esc(item.source || '')}</span>
+                </div>
+                <h3 class="nw-headline">
+                    ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>` : esc(item.title)}
+                </h3>
+                ${item.titleOrig ? `<p class="nw-orig-title">${esc(item.titleOrig)}</p>` : ''}
+                ${item.summary ? `<p class="nw-excerpt">${esc(item.summary)}</p>` : ''}
+                <div class="nw-card-footer">
+                    <div class="nw-tickers">${tickersHtml}</div>
+                    <div class="nw-actions">
+                        <button type="button" class="nw-ai-btn${aiState && aiState.open ? ' open' : ''}" data-nw-ai="${esc(item.id)}">
+                            🤖 ${aiState && aiState.open ? '요약 닫기' : 'AI 3줄 요약'}
+                        </button>
+                        ${url ? `<a class="nw-ext-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">원문 ↗</a>` : ''}
+                    </div>
+                </div>
+                ${aiBoxHtml}
+            </article>
+        `;
+    }
+
+    function renderFeedOnly() {
+        const listEl = document.getElementById('nw-feed-list');
+        if (!listEl) return;
+
+        if (state.loading && !state.items.length) {
+            listEl.innerHTML = `<div class="nw-empty">⚡ 실시간 국내·미국 속보 및 DART·SEC 공시를 불러오는 중입니다...</div>`;
+            return;
+        }
+
+        const filtered = getFilteredItems();
+        if (!filtered.length) {
+            const msg = state.activeTab === 'watch' && !state.watchTerms.length
+                ? '상단 "내 관심 종목·키워드"에 종목명이나 키워드(예: 삼성전자, NVDA, FOMC)를 추가하면 맞춤 속보만 모아볼 수 있습니다.'
+                : '선택한 필터 조건에 일치하는 속보·공시가 없습니다.';
+            listEl.innerHTML = `<div class="nw-empty">${esc(msg)}</div>`;
+            return;
+        }
+
+        const visible = filtered.slice(0, state.visibleLimit);
+        let htmlStr = visible.map(renderCardHtml).join('');
+        if (filtered.length > visible.length) {
+            htmlStr += `
+                <div class="nw-load-more-wrap">
+                    <button type="button" class="nw-ctrl-btn" id="nw-btn-load-more">
+                        더 보기 (+40건 · 남은 ${filtered.length - visible.length}건)
+                    </button>
+                </div>
+            `;
+        }
+        listEl.innerHTML = htmlStr;
+    }
+
+    function render() {
+        const root = document.getElementById('news-wire-container');
+        if (!root) return;
+
+        const krNewsCnt = state.items.filter((x) => x.market === 'KR' && x.kind === 'news').length;
+        const usNewsCnt = state.items.filter((x) => x.market === 'US' && x.kind === 'news').length;
+        const dartCnt = state.items.filter((x) => x.kind === 'dart').length;
+        const secCnt = state.items.filter((x) => x.kind === 'sec_8k' || x.kind === 'sec_form4').length;
+        const discCnt = dartCnt + secCnt;
+        const highCnt = state.items.filter((x) => x.importance === 'high').length;
+        const watchCnt = state.watchTerms.length ? state.items.filter(matchesWatchlist).length : 0;
+
+        const unusedPresets = PRESET_KEYWORDS.filter(
+            (p) => !state.watchTerms.some((t) => t.toLowerCase() === p.toLowerCase())
+        );
+
+        root.innerHTML = `
+            <div class="nw-shell">
+                <section class="nw-header">
+                    <div class="nw-title-wrap">
+                        <div class="nw-title-row">
+                            <h1 class="nw-title">⚡ 실시간 속보 · 공시 와이어</h1>
+                            <span class="nw-live-pill"><span class="nw-live-dot"></span>LIVE</span>
+                        </div>
+                        <p class="nw-subtitle">
+                            국내 속보(네이버·특징주·DART)와 미국 외신(CNBC·구글 한글번역·SEC EDGAR 8-K/Form 4)을 한 화면에서 모니터링하고 차트·브리핑으로 1클릭 이동합니다.
+                        </p>
+                    </div>
+                    <div class="nw-header-controls">
+                        <span class="nw-meta-time" id="nw-sync-status">
+                            ${state.liveRefreshing ? '실시간 동기화 중...' : (state.updatedAt ? `기준: ${esc(state.updatedAt.replace(' KST', ''))} KST` : '불러오는 중...')}
+                        </span>
+                        <button type="button" class="nw-ctrl-btn${state.autoRefresh ? ' active' : ''}" id="nw-btn-auto">
+                            🔄 자동갱신 ${state.autoRefresh ? 'ON' : 'OFF'}
+                        </button>
+                        <button type="button" class="nw-ctrl-btn${state.notifyEnabled ? ' active' : ''}" id="nw-btn-notify" title="관심 키워드 또는 긴급 속보 도착 시 브라우저 알림 (선택형)">
+                            🔔 알림 ${state.notifyEnabled ? 'ON' : 'OFF'}
+                        </button>
+                        <button type="button" class="nw-ctrl-btn primary" id="nw-btn-refresh">
+                            ↻ 지금 갱신
+                        </button>
+                    </div>
+                </section>
+
+                <section class="nw-stats-grid" aria-label="실시간 속보 요약 통계">
+                    <div class="nw-stat-card">
+                        <span class="nw-stat-label">전체 수신 피드</span>
+                        <span class="nw-stat-val">${state.items.length}건</span>
+                    </div>
+                    <div class="nw-stat-card">
+                        <span class="nw-stat-label">🔴 긴급 · 핵심 시그널</span>
+                        <span class="nw-stat-val accent-red">${highCnt}건</span>
+                    </div>
+                    <div class="nw-stat-card">
+                        <span class="nw-stat-label">🇰🇷 국내 속보</span>
+                        <span class="nw-stat-val accent-cyan">${krNewsCnt}건</span>
+                    </div>
+                    <div class="nw-stat-card">
+                        <span class="nw-stat-label">🇺🇸 미국 외신 (한글번역)</span>
+                        <span class="nw-stat-val accent-amber">${usNewsCnt}건</span>
+                    </div>
+                    <div class="nw-stat-card">
+                        <span class="nw-stat-label">📋 DART · SEC 공시</span>
+                        <span class="nw-stat-val accent-emerald">${discCnt}건</span>
+                    </div>
+                </section>
+
+                <section class="nw-watch-bar">
+                    <div class="nw-watch-top">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <span class="nw-watch-title">⭐ 내 관심 종목 · 키워드 필터</span>
+                            <span class="nw-watch-privacy">🔒 Zero-PII · 브라우저 로컬 저장</span>
+                        </div>
+                        <form class="nw-watch-form" id="nw-watch-form">
+                            <input type="text" class="nw-watch-input" id="nw-watch-input" placeholder="종목명·티커·키워드 추가" maxlength="24" autocomplete="off">
+                            <button type="submit" class="nw-ctrl-btn">+ 추가</button>
+                        </form>
+                    </div>
+                    <div class="nw-watch-chips">
+                        ${state.watchTerms.map((t) => `
+                            <span class="nw-watch-chip">
+                                ${esc(t)}
+                                <button type="button" data-nw-del-watch="${esc(t)}" aria-label="${esc(t)} 삭제">×</button>
+                            </span>
+                        `).join('')}
+                        ${unusedPresets.slice(0, 6).map((p) => `
+                            <button type="button" class="nw-preset-chip" data-nw-add-preset="${esc(p)}">+ ${esc(p)}</button>
+                        `).join('')}
+                    </div>
+                </section>
+
+                <section class="nw-toolbar">
+                    <div class="nw-tabs" role="tablist">
+                        <button type="button" class="nw-tab-btn${state.activeTab === 'all' ? ' active' : ''}" data-nw-tab="all">
+                            전체 <span class="nw-tab-cnt">${state.items.length}</span>
+                        </button>
+                        <button type="button" class="nw-tab-btn${state.activeTab === 'kr' ? ' active' : ''}" data-nw-tab="kr">
+                            🇰🇷 국내 속보 <span class="nw-tab-cnt">${krNewsCnt}</span>
+                        </button>
+                        <button type="button" class="nw-tab-btn${state.activeTab === 'us' ? ' active' : ''}" data-nw-tab="us">
+                            🇺🇸 미국 외신 <span class="nw-tab-cnt">${usNewsCnt}</span>
+                        </button>
+                        <button type="button" class="nw-tab-btn${state.activeTab === 'disc' ? ' active' : ''}" data-nw-tab="disc">
+                            📋 DART·SEC 공시 <span class="nw-tab-cnt">${discCnt}</span>
+                        </button>
+                        <button type="button" class="nw-tab-btn${state.activeTab === 'watch' ? ' active' : ''}" data-nw-tab="watch">
+                            ⭐ 내 관심만 <span class="nw-tab-cnt">${watchCnt}</span>
+                        </button>
+                    </div>
+                    <div class="nw-toolbar-right">
+                        <button type="button" class="nw-ctrl-btn${state.highOnly ? ' active' : ''}" id="nw-btn-high">
+                            🔴 긴급·핵심만
+                        </button>
+                        <div class="nw-search-wrap">
+                            <input type="search" class="nw-search-input" id="nw-search-input"
+                                value="${esc(state.searchQuery)}"
+                                placeholder="종목명, 티커, 키워드 검색..." autocomplete="off">
+                        </div>
+                    </div>
+                </section>
+
+                ${state.activeTab === 'disc' ? `
+                    <div class="nw-subfilters">
+                        <button type="button" class="nw-sub-btn${state.discSub === 'all' ? ' active' : ''}" data-nw-disc="all">전체 공시 (${discCnt})</button>
+                        <button type="button" class="nw-sub-btn${state.discSub === 'dart' ? ' active' : ''}" data-nw-disc="dart">🇰🇷 국내 DART (${dartCnt})</button>
+                        <button type="button" class="nw-sub-btn${state.discSub === 'sec_8k' ? ' active' : ''}" data-nw-disc="sec_8k">🇺🇸 SEC 8-K 주요공시 (${state.items.filter((x) => x.kind === 'sec_8k').length})</button>
+                        <button type="button" class="nw-sub-btn${state.discSub === 'sec_form4' ? ' active' : ''}" data-nw-disc="sec_form4">🇺🇸 SEC Form 4 내부자 (${state.items.filter((x) => x.kind === 'sec_form4').length})</button>
+                    </div>
+                ` : ''}
+
+                <section class="nw-feed-list" id="nw-feed-list"></section>
+
+                <div class="nw-footer-note">
+                    출처: 네이버 금융·구글 뉴스·CNBC·금융감독원 OpenDART·미국 SEC EDGAR 공식 공개 데이터 | 본 서비스는 정보 제공 목적이며 특정 종목의 매수·매도 권유가 아닙니다.
+                </div>
+            </div>
+        `;
+
+        bindEvents(root);
+        renderFeedOnly();
+    }
+
+    function bindEvents(root) {
+        const autoBtn = root.querySelector('#nw-btn-auto');
+        if (autoBtn) {
+            autoBtn.addEventListener('click', () => {
+                state.autoRefresh = !state.autoRefresh;
+                savePrefs();
+                if (state.autoRefresh) startPolling();
+                else stopPolling();
+                render();
+            });
+        }
+
+        const notifyBtn = root.querySelector('#nw-btn-notify');
+        if (notifyBtn) notifyBtn.addEventListener('click', toggleNotifications);
+
+        const refreshBtn = root.querySelector('#nw-btn-refresh');
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', () => {
+                loadData({ forceRefresh: true, isPoll: false });
+            });
+        }
+
+        const highBtn = root.querySelector('#nw-btn-high');
+        if (highBtn) {
+            highBtn.addEventListener('click', () => {
+                state.highOnly = !state.highOnly;
+                state.visibleLimit = INITIAL_VISIBLE;
+                render();
+            });
+        }
+
+        const watchForm = root.querySelector('#nw-watch-form');
+        const watchInput = root.querySelector('#nw-watch-input');
+        if (watchForm && watchInput) {
+            watchForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                addWatchTerm(watchInput.value);
+            });
+        }
+
+        const searchInput = root.querySelector('#nw-search-input');
+        if (searchInput) {
+            searchInput.addEventListener('compositionstart', () => { state.imeComposing = true; });
+            searchInput.addEventListener('compositionend', () => {
+                state.imeComposing = false;
+                state.searchQuery = searchInput.value;
+                state.visibleLimit = INITIAL_VISIBLE;
+                renderFeedOnly();
+            });
+            searchInput.addEventListener('input', () => {
+                if (state.imeComposing) return;
+                state.searchQuery = searchInput.value;
+                state.visibleLimit = INITIAL_VISIBLE;
+                renderFeedOnly();
+            });
+        }
+
+        // Delegated clicks inside root
+        root.onclick = (e) => {
+            const tabBtn = e.target.closest('[data-nw-tab]');
+            if (tabBtn) {
+                state.activeTab = tabBtn.getAttribute('data-nw-tab') || 'all';
+                state.visibleLimit = INITIAL_VISIBLE;
+                render();
+                return;
+            }
+            const discBtn = e.target.closest('[data-nw-disc]');
+            if (discBtn) {
+                state.discSub = discBtn.getAttribute('data-nw-disc') || 'all';
+                state.visibleLimit = INITIAL_VISIBLE;
+                render();
+                return;
+            }
+            const delWatch = e.target.closest('[data-nw-del-watch]');
+            if (delWatch) {
+                removeWatchTerm(delWatch.getAttribute('data-nw-del-watch'));
+                return;
+            }
+            const presetBtn = e.target.closest('[data-nw-add-preset]');
+            if (presetBtn) {
+                addWatchTerm(presetBtn.getAttribute('data-nw-add-preset'));
+                return;
+            }
+            const tkBtn = e.target.closest('[data-nw-ticker]');
+            if (tkBtn) {
+                openTickerTarget(
+                    tkBtn.getAttribute('data-nw-ticker'),
+                    tkBtn.getAttribute('data-nw-name'),
+                    tkBtn.getAttribute('data-nw-mkt'),
+                    tkBtn.getAttribute('data-nw-mode')
+                );
+                return;
+            }
+            const aiBtn = e.target.closest('[data-nw-ai]');
+            if (aiBtn) {
+                toggleAiSummary(aiBtn.getAttribute('data-nw-ai'));
+                return;
+            }
+            if (e.target.closest('#nw-btn-load-more')) {
+                state.visibleLimit += 40;
+                renderFeedOnly();
+            }
+        };
+    }
+
+    function hideAllOtherContainers() {
+        const ids = [
+            'default-view-container',
+            'chart-scanner-container',
+            'trader-workspace-container',
+            'quant-hub-container',
+            'community-hub-container',
+            'pro-workspace-container',
+            'market-note-container',
+        ];
+        ids.forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.style.display = 'none';
+        });
+    }
+
+    function closeMobileSidebar() {
+        const sb = document.getElementById('sidebar');
+        const ov = document.getElementById('sidebar-overlay');
+        if (sb) {
+            sb.classList.remove('open');
+            sb.classList.remove('mobile-open');
+        }
+        if (ov) {
+            ov.classList.remove('visible');
+            ov.classList.remove('active');
+        }
+        if (document.body) document.body.style.overflow = '';
+    }
+
+    window.NewsWire = {
+        async open(tab, pushUrl = true) {
+            loadSavedPrefs();
+            closeMobileSidebar();
+            if (tab && ['all', 'kr', 'us', 'disc', 'watch'].includes(tab)) {
+                state.activeTab = tab;
+            }
+            hideAllOtherContainers();
+
+            const root = document.getElementById('news-wire-container');
+            if (!root) return;
+            root.style.display = 'block';
+
+            // Update sidebar active state
+            document.querySelectorAll('.menu-group li, .menu-section li').forEach((li) => li.classList.remove('active'));
+            const nwLi = document.querySelector('#home-menu-list li[data-action="news-wire"]');
+            if (nwLi) nwLi.classList.add('active');
+
+            if (pushUrl) {
+                try {
+                    const url = new URL(window.location.href);
+                    url.search = '';
+                    url.searchParams.set('view', 'news-wire');
+                    window.history.pushState({ view: 'news-wire' }, '', url.pathname + url.search);
+                } catch (e) {}
+            }
+
+            if (typeof window.dajavataUpdateSeoMeta === 'function') {
+                window.dajavataUpdateSeoMeta(
+                    '실시간 속보 · 공시 와이어 (LIVE) | DAJAVATA(다자바타)',
+                    '국내 실시간 주식 속보·특징주·DART 전자공시와 미국 외신 한글번역·SEC EDGAR(8-K/Form 4) 공시를 한곳에서 확인하세요.',
+                    'https://dajavata.com/'
+                );
+            }
+
+            render();
+            await loadData({ forceRefresh: false, isPoll: false });
+            startPolling();
+        },
+        hide() {
+            stopPolling();
+            const root = document.getElementById('news-wire-container');
+            if (root) root.style.display = 'none';
+        },
+        refresh() {
+            return loadData({ forceRefresh: true, isPoll: false });
+        },
+    };
+
+    // Deep-link auto-open ONLY when URL explicitly requests ?view=news-wire (ZERO cost on Main Home!)
+    document.addEventListener('DOMContentLoaded', () => {
+        try {
+            const sp = new URLSearchParams(window.location.search);
+            if (sp.get('view') === 'news-wire') {
+                const tab = sp.get('tab') || 'all';
+                setTimeout(() => window.NewsWire.open(tab, false), 60);
+            }
+        } catch (e) {}
+    });
+})();

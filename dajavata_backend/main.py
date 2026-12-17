@@ -4173,3 +4173,158 @@ async def cast_long_short_vote(req: Request):
     return _format_long_short_response(db, target_date, owner_hash)
 
 
+# ==============================================================================
+# DAJAVATA 실시간 속보 · 공시 와이어 (News & Disclosure Wire) API
+# ==============================================================================
+NEWS_WIRE_CACHE_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "news_wire_cache.json"),
+    os.path.join(os.path.dirname(__file__), "..", "data", "news_wire_cache.json"),
+    os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "news_wire_cache.json"),
+]
+_NEWS_WIRE_MEM: Dict[str, Any] = {"ts": 0.0, "payload": None}
+_NEWS_SUMMARY_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+@app.get("/api/news/wire")
+def get_news_wire(refresh: bool = False):
+    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 (2.5분 메모리 캐시 + 정적 캐시 폴백)"""
+    now = time.time()
+    ttl = 150.0
+    if not refresh and _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < ttl:
+        return _NEWS_WIRE_MEM["payload"]
+
+    try:
+        import update_news_wire  # lazy import for fast Render boot
+        payload = update_news_wire.collect_news_wire()
+        if payload and payload.get("items"):
+            _NEWS_WIRE_MEM["ts"] = now
+            _NEWS_WIRE_MEM["payload"] = payload
+            return payload
+    except Exception as e:
+        print(f"[NewsWire API] live collect fallback: {e}")
+
+    # Fallback to pre-built static cache
+    cached = _load_json_first(NEWS_WIRE_CACHE_PATHS, lambda: {"updatedAt": "", "counts": {}, "items": []})
+    if cached and cached.get("items"):
+        _NEWS_WIRE_MEM["ts"] = now - 60.0
+        _NEWS_WIRE_MEM["payload"] = cached
+    return cached
+
+
+def _build_extractive_summary(title: str, title_orig: str, summary: str, source: str, market: str, kind: str) -> Dict[str, Any]:
+    """API 키 미설정/한도 초과 시에도 즉시 동작하는 중립적 핵심 요약 폴백"""
+    kind_desc = {
+        "dart": "금융감독원 DART 전자공시 및 국내 공시 채널을 통해 접수된 공식 공시 항목입니다.",
+        "sec_8k": "미국 SEC EDGAR Form 8-K 수시 주요공시(실적·계약·경영변동 등 중대 이벤트)입니다.",
+        "sec_form4": "미국 SEC EDGAR Form 4 내부자(임원·이사·주요주주) 지분 변동 신고 내역입니다.",
+        "news": f"{'미국·글로벌' if market == 'US' else '국내'} 주요 금융 매체({source or '속보'})의 실시간 보도입니다.",
+    }.get(kind, "실시간 금융 시장 속보입니다.")
+
+    bullets = [f"핵심 이슈: {title}"]
+    if summary and summary.strip() and summary.strip() != title.strip():
+        clean_s = re.sub(r"\s+", " ", summary).strip()
+        bullets.append(f"세부 내용: {clean_s[:150]}{'…' if len(clean_s) > 150 else ''}")
+    elif title_orig and title_orig.strip():
+        bullets.append(f"원문 헤드라인: {title_orig[:140]}")
+    else:
+        bullets.append(f"출처 및 분류: {kind_desc}")
+
+    bullets.append("확인 포인트: 상단 원문 링크에서 전체 본문·수치 및 공시 첨부 서류를 직접 교차 확인하시기 바랍니다.")
+
+    impact = (
+        "공시·속보 발표 직후 단기 변동성이 확대될 수 있으므로, 차트 수급·거래량 및 관련 섹터 동향을 함께 점검하는 것이 좋습니다."
+        if kind in ("dart", "sec_8k", "sec_form4")
+        else "시장 심리 및 관련 업종 수급에 참고되는 속보이며, 투자 판단은 본인의 리스크 관리 기준에 따라 결정하시기 바랍니다."
+    )
+    return {
+        "ok": True,
+        "mode": "extractive",
+        "bullets": bullets[:3],
+        "impact": impact,
+        "disclaimer": "정보 제공 목적의 자동 요약이며 특정 종목의 매수·매도 권유가 아닙니다.",
+    }
+
+
+@app.post("/api/news/summarize")
+async def summarize_news_item(req: Request):
+    """온디맨드 AI 3줄 요약 (URL/제목 해시 기반 서버 캐싱으로 중복 토큰 소모 0원)"""
+    body = await req.json()
+    title = str(body.get("title") or "").strip()[:300]
+    title_orig = str(body.get("titleOrig") or "").strip()[:300]
+    summary = str(body.get("summary") or "").strip()[:600]
+    source = str(body.get("source") or "").strip()[:80]
+    market = str(body.get("market") or "KR").strip().upper()
+    kind = str(body.get("kind") or "news").strip().lower()
+    item_id = str(body.get("id") or "").strip()[:100]
+
+    if not title:
+        raise HTTPException(status_code=400, detail="요약할 기사 제목이 필요합니다.")
+
+    cache_key = hashlib.sha256(f"{item_id}|{title}|{source}".encode("utf-8")).hexdigest()[:24]
+    if cache_key in _NEWS_SUMMARY_CACHE:
+        return _NEWS_SUMMARY_CACHE[cache_key]
+
+    gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    result = None
+
+    if gemini_key:
+        prompt = (
+            "당신은 객관적이고 중립적인 금융 시장 리서치 요약기입니다. "
+            "아래 뉴스/공시 메타데이터를 바탕으로 투자 권유(매수/매도 지시) 없이 사실 중심으로 한국어 3줄 요약을 JSON으로 작성하세요.\n"
+            f"- 시장/구분: {market} / {kind}\n"
+            f"- 출처: {source}\n"
+            f"- 제목: {title}\n"
+            + (f"- 영문 원제: {title_orig}\n" if title_orig else "")
+            + (f"- 본문 발췌: {summary}\n" if summary else "")
+            + '\n반드시 아래 JSON 스키마만 출력하세요:\n'
+            '{"bullets": ["핵심 사실 1 (45자 내외)", "핵심 사실 2 (45자 내외)", "체크 포인트 3 (45자 내외)"], "impact": "관련 업종/시장 관점의 중립적 참고 코멘트 1문장"}'
+        )
+        for model_name in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"):
+            try:
+                api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
+                resp = requests.post(
+                    api_url,
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.2,
+                            "maxOutputTokens": 420,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                    timeout=11,
+                )
+                if not resp.ok:
+                    continue
+                j = resp.json()
+                txt = (
+                    ((j.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}]
+                )[0].get("text", "")
+                if not txt:
+                    continue
+                txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt.strip())
+                parsed = json.loads(txt)
+                bullets = [str(b).strip() for b in (parsed.get("bullets") or []) if str(b).strip()][:3]
+                impact = str(parsed.get("impact") or "").strip()
+                if len(bullets) >= 2:
+                    result = {
+                        "ok": True,
+                        "mode": "ai",
+                        "bullets": bullets,
+                        "impact": impact or "시장 수급 및 관련 섹터 동향을 함께 참고하시기 바랍니다.",
+                        "disclaimer": "AI 자동 요약(정보 제공 목적)이며 특정 종목의 매수·매도 권유가 아닙니다.",
+                    }
+                    break
+            except Exception:
+                continue
+
+    if result is None:
+        result = _build_extractive_summary(title, title_orig, summary, source, market, kind)
+
+    if len(_NEWS_SUMMARY_CACHE) > 400:
+        _NEWS_SUMMARY_CACHE.clear()
+    _NEWS_SUMMARY_CACHE[cache_key] = result
+    return result
+
+
+

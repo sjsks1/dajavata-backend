@@ -7908,6 +7908,11 @@
             if (communityContainer) communityContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
             if (marketNoteContainer) marketNoteContainer.style.display = 'none';
+            if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
+            else {
+                const nwEl = document.getElementById('news-wire-container');
+                if (nwEl) nwEl.style.display = 'none';
+            }
 
             scannerContainer.style.display = 'flex';
 

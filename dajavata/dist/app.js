@@ -1059,6 +1059,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 setPageSeo("마켓 인텔리전스 (PULSE)", "장전 반도체 상관, 한·미 공포탐욕·20일 ADR, 관세청 10대 수출 모멘텀, SEIBro 의무보유 해제, 공모주 청약, 5년 시장 밸류에이션");
                 return true;
             }
+            if (view === 'news-wire' && window.NewsWire) {
+                if (window.ChartScanner) window.ChartScanner.hide();
+                window.NewsWire.open(tab || 'all', false);
+                setPageSeo("실시간 속보 · 공시 와이어 (LIVE)", "국내 실시간 주식 속보·특징주·DART 전자공시와 미국 외신 한글번역·SEC EDGAR(8-K/Form 4) 공시 통합 피드");
+                return true;
+            }
             // 6. 테마 목록 (?view=themes&action=all|rising|falling|high-return|neglected)
             if (view === 'themes' || action) {
                 const themeAction = action || 'all';
@@ -3018,6 +3024,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const communityHub = document.getElementById('community-hub-container');
         const proBox = document.getElementById('pro-workspace-container');
         const marketNoteBox = document.getElementById('market-note-container');
+        const newsWireBox = document.getElementById('news-wire-container');
         if (defaultView) defaultView.style.display = 'flex';
         if (mainHomeBox) mainHomeBox.style.display = isHome ? 'flex' : 'none';
         if (tableSection) tableSection.style.display = isHome ? 'none' : 'block';
@@ -3027,6 +3034,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (communityHub) communityHub.style.display = 'none';
         if (proBox) proBox.style.display = 'none';
         if (marketNoteBox) marketNoteBox.style.display = 'none';
+        if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
+        else if (newsWireBox) newsWireBox.style.display = 'none';
     }
 
     function showMainHomeView(pushHistory = true) {
@@ -3067,6 +3076,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (window.updateAdminUI) window.updateAdminUI();
                 setPageSeo('마켓 인텔리전스 (PULSE)', '장전 반도체 상관, 한·미 공포탐욕·20일 ADR, 관세청 10대 수출 모멘텀, SEIBro 의무보유 해제, 공모주 청약, 5년 시장 밸류에이션');
                 if (window.MarketNote) window.MarketNote.open(undefined, true);
+                const sidebar = document.querySelector('.sidebar');
+                if (sidebar && sidebar.classList.contains('mobile-open')) sidebar.classList.remove('mobile-open');
+                return;
+            }
+            if (act === 'news-wire') {
+                window._dajavataUserNavigated = true;
+                currentMode = 'news-wire';
+                if (window.updateAdminUI) window.updateAdminUI();
+                setPageSeo('실시간 속보 · 공시 와이어 (LIVE)', '국내 실시간 주식 속보·특징주·DART 전자공시와 미국 외신 한글번역·SEC EDGAR(8-K/Form 4) 공시 통합 피드');
+                if (window.NewsWire) window.NewsWire.open(undefined, true);
                 const sidebar = document.querySelector('.sidebar');
                 if (sidebar && sidebar.classList.contains('mobile-open')) sidebar.classList.remove('mobile-open');
                 return;

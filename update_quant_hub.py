@@ -1628,6 +1628,13 @@ def main():
     except Exception as mn_err:
         print(f"[MarketNote hook] skipped: {mn_err}")
 
+    # Auto-refresh Real-Time News & Disclosure Wire cache (KR/US breaking news + DART/SEC EDGAR)
+    try:
+        import update_news_wire
+        update_news_wire.main()
+    except Exception as nw_err:
+        print(f"[NewsWire hook] skipped: {nw_err}")
+
 
 if __name__ == "__main__":
     main()

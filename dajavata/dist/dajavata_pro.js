@@ -1661,11 +1661,12 @@
             });
         }
 
-        // 기존 6개 컨테이너 안전 숨김
-        ['default-view-container', 'trader-workspace-container', 'chart-scanner-container', 'quant-hub-container', 'community-hub-container', 'market-note-container'].forEach(id => {
+        // 기존 7개 컨테이너 안전 숨김
+        ['default-view-container', 'trader-workspace-container', 'chart-scanner-container', 'quant-hub-container', 'community-hub-container', 'market-note-container', 'news-wire-container'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';
         });
+        if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
 
         document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
         const activeLi = document.querySelector(`.menu-section li[data-action="${viewName}"]`);

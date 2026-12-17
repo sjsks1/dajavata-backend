@@ -2337,6 +2337,11 @@
             if (quantHubContainer) quantHubContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
             if (marketNoteContainer) marketNoteContainer.style.display = 'none';
+            if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
+            else {
+                const nwEl = document.getElementById('news-wire-container');
+                if (nwEl) nwEl.style.display = 'none';
+            }
             communityContainer.style.display = 'flex';
 
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
