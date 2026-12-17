@@ -877,6 +877,10 @@
 
     window.NewsWire = {
         async open(tab, pushUrl = true) {
+            // Prevent duplicate initial dispatchRouteFromUrl() from resetting user's selected tab
+            if (!pushUrl && isContainerVisible() && state.hasInitializedFeed) {
+                return;
+            }
             loadSavedPrefs();
             closeMobileSidebar();
             if (tab && ['all', 'kr', 'us', 'disc', 'watch'].includes(tab)) {
