@@ -2512,7 +2512,7 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
     clean_key = f"{code.strip().upper()}:{periodType}"
     now_ts = time.time()
     cached = _stock_chart_cache.get(clean_key)
-    cache_ttl = 60 if any(k in periodType for k in ("m", "h", "day")) and periodType != "dayCandle" else 240
+    cache_ttl = 60 if (_parse_intraday_spec(periodType) is not None or periodType == "day") else 240
     if cached and (now_ts - cached["ts"] < cache_ttl):
         return cached["data"]
     key_lock = _get_chart_key_lock(clean_key)

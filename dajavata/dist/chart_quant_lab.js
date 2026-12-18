@@ -93,6 +93,9 @@
         acpShowZigZag: true,      // 내부 지그재그 연결선 표시
         acpShowEma200: false,     // EMA 200 추세 방향 필터 표시
         barCollapsed: false,      // 요약 바 접힘 상태 (2개 이상 ON 시)
+        mtfDrawerCollapsed: false,
+        top5DrawerCollapsed: false,
+        clsDrawerCollapsed: false,
         acpEnabled: {
             ch_rising: true, ch_falling: true, ch_ranging: true,
             wd_con_rise: true, wd_con_fall: true, wd_exp_rise: true, wd_exp_fall: true,
@@ -176,7 +179,14 @@
     }
 
     let activeEscHandler = null;
+    let activeZoomCleanup = null;
+    let activeZoomRedraw = null;
     function closeAllModals() {
+        if (typeof activeZoomCleanup === 'function') {
+            try { activeZoomCleanup(); } catch (e) {}
+            activeZoomCleanup = null;
+        }
+        activeZoomRedraw = null;
         const tm = document.getElementById('cql-tm-modal-overlay');
         if (tm) tm.remove();
         const gd = document.getElementById('cql-guide-modal-overlay');
@@ -273,6 +283,9 @@
             if (typeof p.acpShowZigZag === 'boolean') state.acpShowZigZag = p.acpShowZigZag;
             if (typeof p.acpShowEma200 === 'boolean') state.acpShowEma200 = p.acpShowEma200;
             if (typeof p.barCollapsed === 'boolean') state.barCollapsed = p.barCollapsed;
+            if (typeof p.mtfDrawerCollapsed === 'boolean') state.mtfDrawerCollapsed = p.mtfDrawerCollapsed;
+            if (typeof p.top5DrawerCollapsed === 'boolean') state.top5DrawerCollapsed = p.top5DrawerCollapsed;
+            if (typeof p.clsDrawerCollapsed === 'boolean') state.clsDrawerCollapsed = p.clsDrawerCollapsed;
             if (p.acpEnabled && typeof p.acpEnabled === 'object') {
                 Object.keys(state.acpEnabled).forEach((k) => {
                     if (typeof p.acpEnabled[k] === 'boolean') state.acpEnabled[k] = p.acpEnabled[k];
@@ -299,8 +312,6 @@
                 fibShowDash: state.fibShowDash,
                 vsrPivotLen: state.vsrPivotLen,
                 vsrVolThresh: state.vsrVolThresh,
-                vsrShowMtfWick: state.vsrShowMtfWick,
-                vsrMtfStyle: state.vsrMtfStyle,
                 vsrColorScheme: state.vsrColorScheme,
                 vsrShowMid: state.vsrShowMid,
                 vsrShowFlip: state.vsrShowFlip,
@@ -310,9 +321,6 @@
                 vsrMtfMaxPerTf: state.vsrMtfMaxPerTf,
                 vsrMtfTfs: state.vsrMtfTfs,
                 smcSwingLen: state.smcSwingLen,
-                smcShowSweep: state.smcShowSweep,
-                smcSweepMode: state.smcSweepMode,
-                smcSweepTarget: state.smcSweepTarget,
                 smcShowStruct: state.smcShowStruct,
                 smcShowLiq: state.smcShowLiq,
                 smcShowPd: state.smcShowPd,
@@ -362,6 +370,9 @@
                 acpShowZigZag: state.acpShowZigZag,
                 acpShowEma200: state.acpShowEma200,
                 barCollapsed: state.barCollapsed,
+                mtfDrawerCollapsed: state.mtfDrawerCollapsed,
+                top5DrawerCollapsed: state.top5DrawerCollapsed,
+                clsDrawerCollapsed: state.clsDrawerCollapsed,
                 acpEnabled: state.acpEnabled,
             }));
         } catch (e) {}
@@ -3942,9 +3953,11 @@
                         <option value="90" ${state.clsOscBars === 90 ? 'selected' : ''}>최근 90봉</option>
                         <option value="150" ${state.clsOscBars === 150 ? 'selected' : ''}>최근 150봉</option>
                     </select>
+                    <button type="button" class="cql-fib-sel" id="cql-cls-osc-fold" title="패널 접기/펼치기">${state.clsDrawerCollapsed ? '▼ 펼치기' : '▲ 접기'}</button>
                     <button type="button" class="cql-mtf-close" id="cql-cls-osc-close" title="하단 오실레이터만 숨기기 (일목·EMA·BB는 유지)">×</button>
                 </div>
             </div>
+            ${state.clsDrawerCollapsed ? '' : `
             <div class="cql-top5-grid ${both ? 'two-col' : 'one-col'}">
                 ${state.clsShowStoch ? `
                     <div class="cql-mtf-card">
@@ -3965,10 +3978,13 @@
                     </div>
                 ` : ''}
             </div>
+            `}
         `;
 
         const bSel = host.querySelector('#cql-cls-bars-sel');
         if (bSel) bSel.addEventListener('change', () => { state.clsOscBars = Number(bSel.value) || 90; savePrefs(); paintClassicOscCanvases(state.classic); });
+        const foldBtn = host.querySelector('#cql-cls-osc-fold');
+        if (foldBtn) foldBtn.addEventListener('click', () => { state.clsDrawerCollapsed = !state.clsDrawerCollapsed; savePrefs(); renderClassicOscPanel(); });
         const closeBtn = host.querySelector('#cql-cls-osc-close');
         if (closeBtn) closeBtn.addEventListener('click', () => {
             state.clsShowStoch = false;
@@ -3982,7 +3998,7 @@
                 openMiniChartZoomModal(el.getAttribute('data-zoom-kind'), el.getAttribute('data-zoom-key'));
             });
         });
-        requestAnimationFrame(() => paintClassicOscCanvases(cls));
+        if (!state.clsDrawerCollapsed) requestAnimationFrame(() => paintClassicOscCanvases(cls));
     }
 
     function paintClassicOscCanvases(cls) {
@@ -4501,9 +4517,11 @@
                         <option value="90" ${state.top5OscBars === 90 ? 'selected' : ''}>최근 90봉</option>
                         <option value="150" ${state.top5OscBars === 150 ? 'selected' : ''}>최근 150봉</option>
                     </select>
+                    <button type="button" class="cql-fib-sel" id="cql-top5-osc-fold" title="패널 접기/펼치기">${state.top5DrawerCollapsed ? '▼ 펼치기' : '▲ 접기'}</button>
                     <button type="button" class="cql-mtf-close" id="cql-top5-osc-close" title="하단 오실레이터만 숨기기 (슈퍼트렌드는 유지)">×</button>
                 </div>
             </div>
+            ${state.top5DrawerCollapsed ? '' : `
             <div class="cql-top5-grid ${both ? 'two-col' : 'one-col'}">
                 ${state.top5ShowSqz ? `
                     <div class="cql-mtf-card">
@@ -4528,10 +4546,13 @@
                     </div>
                 ` : ''}
             </div>
+            `}
         `;
 
         const bSel = host.querySelector('#cql-top5-bars-sel');
         if (bSel) bSel.addEventListener('change', () => { state.top5OscBars = Number(bSel.value) || 90; savePrefs(); paintTop5OscCanvases(state.top5); });
+        const foldBtn = host.querySelector('#cql-top5-osc-fold');
+        if (foldBtn) foldBtn.addEventListener('click', () => { state.top5DrawerCollapsed = !state.top5DrawerCollapsed; savePrefs(); renderTop5OscPanel(); });
         const closeBtn = host.querySelector('#cql-top5-osc-close');
         if (closeBtn) closeBtn.addEventListener('click', () => {
             state.top5ShowSqz = false;
@@ -4545,7 +4566,7 @@
                 openMiniChartZoomModal(el.getAttribute('data-zoom-kind'), el.getAttribute('data-zoom-key'));
             });
         });
-        requestAnimationFrame(() => paintTop5OscCanvases(t5));
+        if (!state.top5DrawerCollapsed) requestAnimationFrame(() => paintTop5OscCanvases(t5));
     }
 
     function paintTop5OscCanvases(t5) {
@@ -5081,10 +5102,11 @@
                     <label class="cql-fib-chk" title="메인 차트에 EMA 89 추세선 표시"><input type="checkbox" id="cql-mtf-ema89" ${state.mtfShowEma89 ? 'checked' : ''}> EMA89</label>
                     <label class="cql-fib-chk" title="MACD 커스텀(ChrisMoody MTF): 골든/데드 교차 도트 및 교차 상태별 MACD선 색상(초록/빨강) 자동 전환"><input type="checkbox" id="cql-mtf-macdcol" ${state.mtfMacdColor ? 'checked' : ''}> MACD교차</label>
                     <label class="cql-fib-chk" title="RSI 자동 다이버전스(상승·하락 피벗 연결선) 표시"><input type="checkbox" id="cql-mtf-rsidiv" ${state.mtfRsiDiv ? 'checked' : ''}> RSI다이버</label>
+                    <button type="button" class="cql-fib-sel" id="cql-mtf-fold-btn" title="6분할 매트릭스 접기/펼치기">${state.mtfDrawerCollapsed ? '▼ 펼치기' : '▲ 접기'}</button>
                     <button type="button" class="cql-mtf-close" id="cql-mtf-close-btn" title="MTF 매트릭스 닫기">×</button>
                 </div>
             </div>
-            ${(!m || m.insufficient) ? `
+            ${state.mtfDrawerCollapsed ? '' : ((!m || m.insufficient) ? `
                 <div class="cql-mtf-empty">선택한 상위 시간대(<b>${esc(effLbl)}</b>)에 집계된 봉 수가 부족합니다 (현재 ${m ? m.bars : 0}봉 / 최소 15봉 필요). 다른 상위 시간대를 선택해 주세요.</div>
             ` : `
                 <div class="cql-mtf-grid">
@@ -5134,7 +5156,7 @@
                 <div class="cql-mtf-foot">
                     ※ <b>확정</b> = 마감된 직전 상위 봉 수치 · <b>진행</b> = 마감 전 변동 가능한 현재 상위 봉 수치 · 각 차트 또는 <b>🔍 버튼</b>을 클릭하면 전체 화면 확대(휠 줌·좌우 드래그·십자선 수치)로 자세히 볼 수 있습니다.
                 </div>
-            `}
+            `)}
         `;
 
         // Bind header events
@@ -5152,6 +5174,8 @@
         if (macdColChk) macdColChk.addEventListener('change', () => { state.mtfMacdColor = macdColChk.checked; savePrefs(); if (state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf); });
         const rsiDivChk = host.querySelector('#cql-mtf-rsidiv');
         if (rsiDivChk) rsiDivChk.addEventListener('change', () => { state.mtfRsiDiv = rsiDivChk.checked; savePrefs(); if (state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf); });
+        const mtfFoldBtn = host.querySelector('#cql-mtf-fold-btn');
+        if (mtfFoldBtn) mtfFoldBtn.addEventListener('click', () => { state.mtfDrawerCollapsed = !state.mtfDrawerCollapsed; savePrefs(); renderMtfMatrixPanel(); });
         const closeBtn = host.querySelector('#cql-mtf-close-btn');
         if (closeBtn) closeBtn.addEventListener('click', () => {
             state.showMtf = false;
@@ -5165,7 +5189,7 @@
             if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
         });
 
-        if (m && !m.insufficient) {
+        if (m && !m.insufficient && !state.mtfDrawerCollapsed) {
             host.querySelectorAll('[data-zoom-kind]').forEach((el) => {
                 el.addEventListener('click', () => {
                     openMiniChartZoomModal(el.getAttribute('data-zoom-kind'), el.getAttribute('data-zoom-key'));
@@ -5732,12 +5756,15 @@
 
         const onZoomResize = () => { if (document.getElementById('cql-zoom-modal-overlay')) renderZoom(); };
         window.addEventListener('resize', onZoomResize);
+        activeZoomCleanup = () => {
+            window.removeEventListener('mouseup', onMouseUp);
+            window.removeEventListener('resize', onZoomResize);
+        };
+        activeZoomRedraw = renderZoom;
 
         activeEscHandler = (e) => {
             if (!document.getElementById('cql-zoom-modal-overlay')) return;
             if (e.key === 'Escape') {
-                window.removeEventListener('mouseup', onMouseUp);
-                window.removeEventListener('resize', onZoomResize);
                 closeAllModals();
             } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
                 const curI = tabs.findIndex((t) => t.key === activeKey);
@@ -7505,6 +7532,7 @@
                         <label class="cql-fib-chk" title="하단 드로어: 슬로우 스토캐스틱(14,3,3) + 80/20 교차 도트"><input type="checkbox" id="cql-cls-stoch" ${state.clsShowStoch ? 'checked' : ''}> 🌊 스토캐스틱</label>
                         <label class="cql-fib-chk" title="하단 드로어: ADX · +DI / -DI(14) 추세 강도 및 방향"><input type="checkbox" id="cql-cls-adx" ${state.clsShowAdx ? 'checked' : ''}> 💪 ADX·±DI</label>
                         ${hasClsOsc ? `<button type="button" class="cql-fib-sel" id="cql-cls-jump-osc" title="하단 스토캐스틱·ADX 오실레이터 패널로 이동">↓ 오실레이터 보기</button>` : ''}
+                        <button type="button" class="cql-fib-calc-btn" id="cql-cls-send-calc" title="현재가 아래 가장 가까운 일목구름·EMA·볼린저 지지선을 손절가로 트레이더 룸 리스크 계산기에 즉시 전송">🧮 계산기 전송</button>
                     </span>
                     <span class="cql-sub">${esc(subLine)}</span>
                 </div>
@@ -7931,6 +7959,34 @@
                 const host = document.getElementById('cs-classic-osc-panel');
                 if (host) host.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             });
+            const clsCalcBtn = bar.querySelector('#cql-cls-send-calc');
+            if (clsCalcBtn) {
+                clsCalcBtn.addEventListener('click', () => {
+                    const c = state.classic;
+                    if (!c || !c.lastClose) return;
+                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const entry = roundPx(c.lastClose);
+                    const n = c.bars - 1;
+                    const cands = [];
+                    if (c.ichi.spanA[n] != null && c.ichi.spanB[n] != null) cands.push(Math.min(c.ichi.spanA[n], c.ichi.spanB[n]));
+                    if (c.ema5.ema21[n] != null) cands.push(c.ema5.ema21[n]);
+                    if (c.ema5.ema50[n] != null) cands.push(c.ema5.ema50[n]);
+                    if (c.bb.lo[n] != null) cands.push(c.bb.lo[n]);
+                    const validStops = cands.filter((p) => p > 0 && p < entry * 0.985 && p > entry * 0.84).sort((a, b) => b - a);
+                    const stop = roundPx(validStops.length ? validStops[0] : Math.max(1, entry * 0.95));
+                    const target = roundPx(entry + (entry - stop) * 2.0);
+                    if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            assetType: state.isOverseas ? 'us' : 'krx',
+                            code: (state.stock && state.stock.code) || '',
+                            symbol: (state.stock && state.stock.code) || '',
+                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            entry, entryPrice: entry, stop, stopPrice: stop, target, targetPrice: target,
+                        });
+                    }
+                });
+            }
         }
     }
 
@@ -8382,9 +8438,9 @@
     window.addEventListener('resize', () => {
         clearTimeout(mtfResizeTimer);
         mtfResizeTimer = setTimeout(() => {
-            if (state.showMtf && state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf);
-            if (state.showTop5 && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) paintTop5OscCanvases(state.top5);
-            if (state.showClassic && state.classic && (state.clsShowStoch || state.clsShowAdx)) paintClassicOscCanvases(state.classic);
+            if (state.showMtf && !state.mtfDrawerCollapsed && state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf);
+            if (state.showTop5 && !state.top5DrawerCollapsed && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) paintTop5OscCanvases(state.top5);
+            if (state.showClassic && !state.clsDrawerCollapsed && state.classic && (state.clsShowStoch || state.clsShowAdx)) paintClassicOscCanvases(state.classic);
         }, 140);
     });
     if (typeof MutationObserver !== 'undefined' && document.body) {
@@ -8393,14 +8449,17 @@
             const curLight = document.body.classList.contains('light-theme');
             if (curLight === lastLightState) return;
             lastLightState = curLight;
-            if (state.showMtf && state.mtf && !state.mtf.insufficient) {
+            if (state.showMtf && !state.mtfDrawerCollapsed && state.mtf && !state.mtf.insufficient) {
                 requestAnimationFrame(() => paintMtfCanvases(state.mtf));
             }
-            if (state.showTop5 && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) {
+            if (state.showTop5 && !state.top5DrawerCollapsed && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) {
                 requestAnimationFrame(() => paintTop5OscCanvases(state.top5));
             }
-            if (state.showClassic && state.classic && (state.clsShowStoch || state.clsShowAdx)) {
+            if (state.showClassic && !state.clsDrawerCollapsed && state.classic && (state.clsShowStoch || state.clsShowAdx)) {
                 requestAnimationFrame(() => paintClassicOscCanvases(state.classic));
+            }
+            if (typeof activeZoomRedraw === 'function' && document.getElementById('cql-zoom-modal-overlay')) {
+                requestAnimationFrame(() => activeZoomRedraw());
             }
             if (typeof state.redrawCallback === 'function') {
                 requestAnimationFrame(() => state.redrawCallback());
@@ -8463,6 +8522,9 @@
                 acpShowZigZag: state.acpShowZigZag,
                 acpShowEma200: state.acpShowEma200,
                 barCollapsed: state.barCollapsed,
+                mtfDrawerCollapsed: state.mtfDrawerCollapsed,
+                top5DrawerCollapsed: state.top5DrawerCollapsed,
+                clsDrawerCollapsed: state.clsDrawerCollapsed,
                 acpEnabled: state.acpEnabled,
             };
         },
@@ -8601,6 +8663,14 @@
             const guideBtn = container.querySelector('#cs-btn-ql-guide');
             if (guideBtn) {
                 guideBtn.addEventListener('click', openGuideModal);
+            }
+            const quickPresetSel = container.querySelector('#cs-sel-ql-preset');
+            if (quickPresetSel) {
+                quickPresetSel.addEventListener('change', () => {
+                    const val = quickPresetSel.value;
+                    if (val) applyQuantPreset(val);
+                    quickPresetSel.value = '';
+                });
             }
             renderSummaryBar();
         },

@@ -631,13 +631,13 @@ body.light-theme .cs-range-btn.active {
 
 /* 차트 안내 범례 바 */
 .cs-chart-legend-bar {
-    padding: 10px 24px;
+    padding: 6px 16px;
     background-color: rgba(17, 24, 39, 0.65);
     border-bottom: 1px solid var(--cs-border);
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    font-size: 12px;
+    gap: 5px;
+    font-size: 11.5px;
     color: var(--cs-text-secondary);
 }
 
@@ -647,7 +647,7 @@ body.light-theme .cs-range-btn.active {
     justify-content: space-between;
     width: 100%;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 5px;
 }
 
 .cs-legend-items {
@@ -1189,9 +1189,9 @@ body.light-theme .cs-range-btn.active {
 .cs-indicator-toolbar {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     flex-wrap: wrap;
-    padding: 6px 12px;
+    padding: 4px 8px;
     background-color: rgba(15, 23, 42, 0.6);
     border-radius: 8px;
     border: 1px solid var(--cs-border);
@@ -1200,13 +1200,13 @@ body.light-theme .cs-range-btn.active {
 .cs-ind-btn {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     background-color: var(--cs-bg-sub);
     border: 1px solid var(--cs-border);
     color: var(--cs-text-secondary);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
-    padding: 4px 10px;
+    padding: 3px 7.5px;
     border-radius: 6px;
     cursor: pointer;
     transition: all 0.2s ease;
@@ -1236,9 +1236,9 @@ body.light-theme .cs-range-btn.active {
 .cs-cloud-selector-bar {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 7px;
     width: 100%;
-    padding: 6px 12px;
+    padding: 4px 10px;
     background: rgba(15, 23, 42, 0.7);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 8px;
@@ -2610,6 +2610,28 @@ body.light-theme .cql-zoom-foot { color: #64748b; }
 @media (max-width: 640px) {
     .cql-zoom-modal { padding: 10px; }
     .cql-zoom-canvas { height: min(360px, calc(100vh - 300px)); min-height: 240px; }
+}
+
+.cql-quick-preset-sel {
+    cursor: pointer;
+    border-color: rgba(56, 189, 248, 0.42);
+    color: #7dd3fc;
+    background: rgba(14, 165, 233, 0.12);
+    font-weight: 700;
+    outline: none;
+}
+.cql-quick-preset-sel option {
+    background: #0f172a;
+    color: #e2e8f0;
+}
+body.light-theme .cql-quick-preset-sel {
+    background: #e0f2fe;
+    border-color: #38bdf8;
+    color: #0369a1;
+}
+body.light-theme .cql-quick-preset-sel option {
+    background: #ffffff;
+    color: #0f172a;
 }
 
 

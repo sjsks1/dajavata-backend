@@ -2710,6 +2710,15 @@
                                     <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 13대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
                                         <span>?</span>
                                     </button>
+                                    <select id="cs-sel-ql-preset" class="cs-ind-btn cql-quick-preset-sel" title="1클릭 실전 지표 조합 프리셋" aria-label="실전 지표 조합 프리셋">
+                                        <option value="">⚡ 퀵 프리셋 ▾</option>
+                                        <option value="swing">🌊 스윙 추세 (VCP·SMC·오토패턴)</option>
+                                        <option value="confluence">🎯 타점 합류 (피보·볼륨S/R·키레벨)</option>
+                                        <option value="mtf">🧩 멀티 타임프레임 (MTF·꼬리존)</option>
+                                        <option value="top5">⚡ 추세·공포 포착 (ST·스퀴즈·VixFix)</option>
+                                        <option value="classic">📚 클래식 풀세트 (일목·5EMA·BB·Stoch·ADX)</option>
+                                        <option value="reset">🧹 전체 OFF</option>
+                                    </select>
                                 </div>
 
                                 <div style="font-size: 11px; color: var(--cs-text-muted); display: flex; align-items: center; gap: 8px;">
