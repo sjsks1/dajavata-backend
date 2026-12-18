@@ -50,6 +50,12 @@
         smcShowLiq: true,         // Strong/Weak High·Low + EQH/EQL 유동성 표시
         smcShowPd: true,          // Premium · 50% EQ · Discount 존 표시
         smcShowHtf: true,         // PDH/PDL · PWH/PWL · PMH/PML 이전 고저점 표시
+        smcShowSweep: false,      // + 유동성 스윕 반전·타깃 (기본 OFF)
+        smcSweepMode: 'auto',     // 'auto' | 'balanced' | 'aggressive' | 'conservative'
+        smcSweepTarget: 'magnet', // 'magnet' (R-Ladder + Opposing Pool Magnet) | 'fixed' (1R/2R/3R)
+        smcSweepDir: 'stock',     // 'stock' (현물 매수·고점스윕경계) | 'both' (양방향 롱·숏)
+        smcSweepShowSkip: false,  // 조건 미달 스윕 Skip 표시
+        smcSweepMoveBE: true,     // TP1 도달 시 본절(BE Armed) 자동 이동
         klcProfile: 'auto',       // 'auto' | 'balanced' | 'strict' | 'scalp' | 'swing'
         klcTradeMode: 'both',     // 'both' | 'hold' | 'breakout'
         klcDirMode: 'stock',      // 'stock' (현물 매수·저항경계) | 'both' (양방향 롱/숏)
@@ -85,6 +91,7 @@
         autoFib: null,
         volSr: null,
         smc: null,
+        smcSweep: null,
         klc: null,
         mtf: null,
         mtfWick: null,
@@ -199,6 +206,12 @@
             if (typeof p.smcShowLiq === 'boolean') state.smcShowLiq = p.smcShowLiq;
             if (typeof p.smcShowPd === 'boolean') state.smcShowPd = p.smcShowPd;
             if (typeof p.smcShowHtf === 'boolean') state.smcShowHtf = p.smcShowHtf;
+            if (typeof p.smcShowSweep === 'boolean') state.smcShowSweep = p.smcShowSweep;
+            if (['auto', 'balanced', 'aggressive', 'conservative'].includes(p.smcSweepMode)) state.smcSweepMode = p.smcSweepMode;
+            if (p.smcSweepTarget === 'magnet' || p.smcSweepTarget === 'fixed') state.smcSweepTarget = p.smcSweepTarget;
+            if (p.smcSweepDir === 'stock' || p.smcSweepDir === 'both') state.smcSweepDir = p.smcSweepDir;
+            if (typeof p.smcSweepShowSkip === 'boolean') state.smcSweepShowSkip = p.smcSweepShowSkip;
+            if (typeof p.smcSweepMoveBE === 'boolean') state.smcSweepMoveBE = p.smcSweepMoveBE;
             if (['auto', 'balanced', 'strict', 'scalp', 'swing'].includes(p.klcProfile)) state.klcProfile = p.klcProfile;
             if (['both', 'hold', 'breakout'].includes(p.klcTradeMode)) state.klcTradeMode = p.klcTradeMode;
             if (p.klcDirMode === 'stock' || p.klcDirMode === 'both') state.klcDirMode = p.klcDirMode;
@@ -257,10 +270,19 @@
                 vsrMtfMaxPerTf: state.vsrMtfMaxPerTf,
                 vsrMtfTfs: state.vsrMtfTfs,
                 smcSwingLen: state.smcSwingLen,
+                smcShowSweep: state.smcShowSweep,
+                smcSweepMode: state.smcSweepMode,
+                smcSweepTarget: state.smcSweepTarget,
                 smcShowStruct: state.smcShowStruct,
                 smcShowLiq: state.smcShowLiq,
                 smcShowPd: state.smcShowPd,
                 smcShowHtf: state.smcShowHtf,
+                smcShowSweep: state.smcShowSweep,
+                smcSweepMode: state.smcSweepMode,
+                smcSweepTarget: state.smcSweepTarget,
+                smcSweepDir: state.smcSweepDir,
+                smcSweepShowSkip: state.smcSweepShowSkip,
+                smcSweepMoveBE: state.smcSweepMoveBE,
                 klcProfile: state.klcProfile,
                 klcTradeMode: state.klcTradeMode,
                 klcDirMode: state.klcDirMode,
@@ -1202,6 +1224,275 @@
             htf,
             lastClose,
             barsTotal: n,
+        };
+    }
+
+    // =========================================================================
+    // 8B. Liquidity Sweep Reversal & Targets Upgrade (Opt-in inside [🏛️ SMC 구조·유동성])
+    //     - Causal BSL(Pink) & SSL(Emerald) Pools (confirmed after swingLen bars)
+    //     - Candle-Close Sweep + Absorption Score (0~100%) + Skip Filtered Sweeps
+    //     - Fixed 1R/2R/3R vs Opposing Pool Magnet (TP3 🧲) + TP1->BE Armed + Orderflow Delta
+    // =========================================================================
+    const SMC_SWEEP_MODES = {
+        aggressive:   { key: 'aggressive',   label: 'Aggressive',   minScore: 45, maxDepth: 1.60, volMult: 0.75 },
+        balanced:     { key: 'balanced',     label: 'Balanced',     minScore: 55, maxDepth: 1.25, volMult: 0.90 },
+        conservative: { key: 'conservative', label: 'Conservative', minScore: 68, maxDepth: 0.95, volMult: 1.05 },
+    };
+
+    function computeSmcSweepReversal(candles) {
+        const len = Math.max(5, Math.min(20, Number(state.smcSwingLen) || 10));
+        if (!Array.isArray(candles) || candles.length < Math.max(30, len * 2 + 8)) return null;
+        const n = candles.length;
+        const atrArr = computeAtrSeries(candles, 14);
+        const lastClose = Number(candles[n - 1].close) || 0;
+        if (!(lastClose > 0)) return null;
+
+        // 20-bar average volume
+        const avgVol20 = new Array(n).fill(0);
+        let vSum = 0;
+        for (let i = 0; i < n; i++) {
+            vSum += Number(candles[i].volume) || 0;
+            if (i >= 20) vSum -= Number(candles[i - 20].volume) || 0;
+            avgVol20[i] = vSum / Math.min(20, i + 1);
+        }
+
+        // Orderflow Delta (recent 10 bars volume-weighted close position: -100..+100)
+        let ofNum = 0, ofDen = 0;
+        for (let i = Math.max(0, n - 10); i < n; i++) {
+            const c = candles[i];
+            const rng = Math.max(1e-9, (Number(c.high) || 0) - (Number(c.low) || 0));
+            const pos = ((2 * c.close - c.high - c.low) / rng); // -1..+1
+            const w = Number(c.volume) > 0 ? Number(c.volume) : 1;
+            ofNum += pos * w;
+            ofDen += w;
+        }
+        const orderflowDelta = ofDen > 0 ? Math.round((ofNum / ofDen) * 100) : 0;
+
+        // Precompute causal confirmed swing highs (BSL) & lows (SSL) keyed by confirmIdx = p + len
+        const bslConfirmAt = new Map();
+        const sslConfirmAt = new Map();
+        for (let i = len * 2; i < n; i++) {
+            const p = i - len;
+            const cP = candles[p];
+            const pH = Number(cP.high) || 0;
+            const pL = Number(cP.low) || 0;
+            let isH = pH > 0, isL = pL > 0;
+            for (let k = p - len; k <= p + len; k++) {
+                if (k === p) continue;
+                if (k < p ? candles[k].high >= pH : candles[k].high > pH) isH = false;
+                if (k < p ? candles[k].low <= pL : candles[k].low < pL) isL = false;
+                if (!isH && !isL) break;
+            }
+            const rngP = Math.max(1e-9, pH - pL);
+            const volRelP = avgVol20[p] > 0 ? Math.min(2, (Number(cP.volume) || 0) / avgVol20[p]) : 1;
+            const atrP = atrArr[p] || (lastClose * 0.02);
+            if (isH) {
+                const initScore = Math.max(30, Math.min(99, Math.round(((pH - Math.max(cP.open, cP.close)) / rngP) * 50 + volRelP * 25 + 15)));
+                bslConfirmAt.set(i, {
+                    kind: 'BSL', idx: p, confirmIdx: i, time: cP.time, price: pH,
+                    lo: pH - atrP * 0.16, hi: pH + atrP * 0.16, initScore, swept: false,
+                });
+            }
+            if (isL) {
+                const initScore = Math.max(30, Math.min(99, Math.round(((Math.min(cP.open, cP.close) - pL) / rngP) * 50 + volRelP * 25 + 15)));
+                sslConfirmAt.set(i, {
+                    kind: 'SSL', idx: p, confirmIdx: i, time: cP.time, price: pL,
+                    lo: pL - atrP * 0.16, hi: pL + atrP * 0.16, initScore, swept: false,
+                });
+            }
+        }
+
+        const runMode = (modeCfg) => {
+            const bslPools = [];
+            const sslPools = [];
+            const signals = [];
+            const skips = [];
+            const closedTrades = [];
+            let activeTr = null;
+            const startEval = Math.max(len * 2, n - 240);
+
+            for (let i = len * 2; i < n; i++) {
+                if (bslConfirmAt.has(i)) {
+                    bslPools.push({ ...bslConfirmAt.get(i) });
+                    if (bslPools.length > 6) bslPools.shift();
+                }
+                if (sslConfirmAt.has(i)) {
+                    sslPools.push({ ...sslConfirmAt.get(i) });
+                    if (sslPools.length > 6) sslPools.shift();
+                }
+                if (i < startEval) continue;
+
+                const c = candles[i];
+                const atr = atrArr[i] || (c.close * 0.02);
+
+                // 1) Manage active sweep trade
+                if (activeTr) {
+                    const isLong = activeTr.dir === 'long';
+                    const slHit = isLong ? (c.low <= activeTr.curSL) : (c.high >= activeTr.curSL);
+                    const t1Now = !activeTr.t1Hit && (isLong ? (c.high >= activeTr.tp1) : (c.low <= activeTr.tp1));
+                    const t2Now = !activeTr.t2Hit && (isLong ? (c.high >= activeTr.tp2) : (c.low <= activeTr.tp2));
+                    const t3Now = !activeTr.t3Hit && (isLong ? (c.high >= activeTr.tp3) : (c.low <= activeTr.tp3));
+
+                    if (slHit) {
+                        const rem = activeTr.t2Hit ? 0.2 : (activeTr.t1Hit ? 0.5 : 1.0);
+                        const slR = activeTr.beArmed ? 0 : -1.0;
+                        activeTr.realizedR += rem * slR;
+                        activeTr.status = activeTr.beArmed ? 'be_stop' : 'stop';
+                        activeTr.exitTime = c.time;
+                        closedTrades.push(activeTr);
+                        activeTr = null;
+                        continue;
+                    }
+                    if (t1Now) {
+                        activeTr.t1Hit = true;
+                        activeTr.realizedR += 0.5 * activeTr.r1;
+                        if (state.smcSweepMoveBE) {
+                            activeTr.curSL = activeTr.entry;
+                            activeTr.beArmed = true;
+                        }
+                        activeTr.status = 't1_hit';
+                    }
+                    if (t2Now && activeTr.t1Hit) {
+                        activeTr.t2Hit = true;
+                        activeTr.realizedR += 0.3 * activeTr.r2;
+                        activeTr.status = 't2_hit';
+                    }
+                    if (t3Now && activeTr.t2Hit) {
+                        activeTr.t3Hit = true;
+                        activeTr.realizedR += 0.2 * activeTr.r3;
+                        activeTr.status = 'tp3';
+                        activeTr.exitTime = c.time;
+                        closedTrades.push(activeTr);
+                        activeTr = null;
+                        continue;
+                    }
+                }
+
+                // 2) Evaluate liquidity sweeps on closed bar i
+                const rng = Math.max(1e-9, c.high - c.low);
+                const volRatio = avgVol20[i] > 0 ? (Number(c.volume) || 0) / avgVol20[i] : 1.0;
+
+                const checkPools = (pools, isSsl) => {
+                    for (let j = pools.length - 1; j >= 0; j--) {
+                        const pool = pools[j];
+                        if (pool.swept) continue;
+                        // Hard break without recovery invalidates pool
+                        if (isSsl ? (c.close < pool.price) : (c.close > pool.price)) {
+                            pool.swept = true;
+                            continue;
+                        }
+                        // Liquidity Sweep: wick breaches level, close recovers cleanly back inside!
+                        const sweptWick = isSsl
+                            ? (c.low < pool.price && c.close > pool.price)
+                            : (c.high > pool.price && c.close < pool.price);
+                        if (!sweptWick) continue;
+
+                        pool.swept = true;
+                        const depthAtr = isSsl ? (pool.price - c.low) / atr : (c.high - pool.price) / atr;
+                        const closePos = isSsl ? ((c.close - c.low) / rng) : ((c.high - c.close) / rng);
+                        const wickRatio = isSsl
+                            ? ((Math.min(c.open, c.close) - c.low) / rng)
+                            : ((c.high - Math.max(c.open, c.close)) / rng);
+                        const volScore = avgVol20[i] > 0 ? Math.min(25, Math.round(volRatio * 14)) : 12;
+                        const depthAdj = (depthAtr >= 0.04 && depthAtr <= 0.85) ? 10 : (depthAtr > 1.15 ? -12 : 3);
+                        const score = Math.max(5, Math.min(99, Math.round(closePos * 45 + wickRatio * 20 + volScore + depthAdj)));
+
+                        const passed = score >= modeCfg.minScore
+                            && depthAtr <= modeCfg.maxDepth
+                            && (!(avgVol20[i] > 0) || volRatio >= modeCfg.volMult);
+
+                        const dir = isSsl ? 'long' : 'short';
+                        const alertOnly = (!isSsl && state.smcSweepDir === 'stock');
+                        if (!passed) {
+                            skips.push({ time: c.time, dir, score, high: c.high, low: c.low, poolPrice: pool.price });
+                            return;
+                        }
+
+                        signals.push({ time: c.time, dir, score, high: c.high, low: c.low, poolPrice: pool.price, alertOnly });
+                        if (alertOnly || activeTr) return;
+
+                        const entry = c.close;
+                        const rawSl = isSsl ? (c.low - atr * 0.25) : (c.high + atr * 0.25);
+                        let riskDist = Math.abs(entry - rawSl);
+                        riskDist = Math.max(atr * 0.45, Math.min(atr * 3.0, riskDist));
+                        if (!(riskDist > 0)) return;
+
+                        const sl = isSsl ? (entry - riskDist) : (entry + riskDist);
+                        const tp1 = isSsl ? (entry + riskDist) : (entry - riskDist);
+                        const tp2 = isSsl ? (entry + riskDist * 2) : (entry - riskDist * 2);
+                        let tp3 = isSsl ? (entry + riskDist * 3) : (entry - riskDist * 3);
+                        let r3 = 3.0;
+                        let tp3Magnet = false;
+
+                        if (state.smcSweepTarget === 'magnet') {
+                            const oppPools = (isSsl ? bslPools : sslPools).filter((op) => !op.swept && (
+                                isSsl
+                                    ? (op.price >= entry + riskDist * 2.2 && op.price <= entry + riskDist * 5.5)
+                                    : (op.price <= entry - riskDist * 2.2 && op.price >= entry - riskDist * 5.5)
+                            ));
+                            if (oppPools.length) {
+                                oppPools.sort((a, b) => isSsl ? (a.price - b.price) : (b.price - a.price));
+                                tp3 = oppPools[0].price;
+                                r3 = Number((Math.abs(tp3 - entry) / riskDist).toFixed(2));
+                                tp3Magnet = true;
+                            }
+                        }
+
+                        activeTr = {
+                            dir, score, entry, initSL: sl, curSL: sl, riskDist,
+                            tp1, tp2, tp3, r1: 1.0, r2: 2.0, r3, tp3Magnet,
+                            t1Hit: false, t2Hit: false, t3Hit: false, beArmed: false,
+                            realizedR: 0, status: 'active',
+                            entryTime: c.time, exitTime: null,
+                        };
+                        return;
+                    }
+                };
+
+                checkPools(sslPools, true);
+                checkPools(bslPools, false);
+            }
+
+            // Honest Win-Rate: strictly trades that actually reached at least TP1!
+            const total = closedTrades.length;
+            const wins = closedTrades.filter((t) => t.t1Hit).length;
+            const avgR = total > 0 ? Number((closedTrades.reduce((s, t) => s + t.realizedR, 0) / total).toFixed(2)) : 0;
+            const winRate = total > 0 ? Math.round((wins / total) * 100) : 0;
+
+            return {
+                modeKey: modeCfg.key,
+                modeLabel: modeCfg.label,
+                bslPools: bslPools.filter((p) => !p.swept).slice(-3),
+                sslPools: sslPools.filter((p) => !p.swept).slice(-3),
+                signals: signals.slice(-12),
+                skips: skips.slice(-10),
+                activeTrade: activeTr,
+                total, wins, winRate, avgR,
+                latestSignal: signals.length ? signals[signals.length - 1] : null,
+            };
+        };
+
+        const modeKeys = ['aggressive', 'balanced', 'conservative'];
+        const byMode = {};
+        for (const k of modeKeys) byMode[k] = runMode(SMC_SWEEP_MODES[k]);
+
+        let chosenKey = state.smcSweepMode;
+        if (chosenKey === 'auto' || !byMode[chosenKey]) {
+            const elig = modeKeys.map((k) => byMode[k]).filter((r) => r.total >= 2);
+            if (elig.length) {
+                elig.sort((a, b) => b.avgR - a.avgR || b.winRate - a.winRate);
+                chosenKey = elig[0].modeKey;
+            } else {
+                chosenKey = 'balanced';
+            }
+        }
+
+        return {
+            selectedKey: chosenKey,
+            isAuto: state.smcSweepMode === 'auto',
+            selected: byMode[chosenKey],
+            orderflowDelta,
+            lastClose,
         };
     }
 
@@ -3121,6 +3412,10 @@
         if (state.showSmc && state.smc) {
             drawSmcOnCanvas(ctx, timeScale, series, W, H, rightX, state.smc);
         }
+        // 4B. Liquidity Sweep Reversal & Targets (Opt-in inside SMC)
+        if (state.showSmc && state.smcShowSweep && state.smcSweep) {
+            drawSmcSweepOnCanvas(ctx, timeScale, series, W, H, rightX, state.smcSweep);
+        }
 
         // 5. Auto Fibonacci Pullback & Reversal Zones (A->B, 3 Zones, Signals, SL/TP1/TP2, Dashboard)
         if (state.showAutoFib && state.autoFib) {
@@ -4344,6 +4639,109 @@
         }
     }
 
+    function drawSmcSweepOnCanvas(ctx, timeScale, series, W, H, rightX, sw) {
+        const sel = sw && sw.selected;
+        if (!sel) return;
+        const isLight = document.body.classList.contains('light-theme');
+        const safeX = (t, fallback) => {
+            const x = timeScale.timeToCoordinate(t);
+            return (x != null && !isNaN(x)) ? x : fallback;
+        };
+        const safeY = (p) => {
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+
+        // 1) BSL (Pink) & SSL (Emerald) Liquidity Pool Boxes + Dotted Reference Lines
+        const drawPool = (pool, isBsl) => {
+            const yHi = safeY(pool.hi);
+            const yLo = safeY(pool.lo);
+            const yMid = safeY(pool.price);
+            if (yHi == null || yLo == null || yMid == null) return;
+            const top = Math.min(yHi, yLo);
+            const h = Math.max(6, Math.abs(yLo - yHi));
+            if (top > H + 10 || top + h < -10) return;
+
+            const xStart = Math.max(46, Math.min(rightX - 60, safeX(pool.time, Math.max(46, rightX * 0.45))));
+            const rgb = isBsl ? '236, 72, 153' : '16, 185, 129';
+            ctx.save();
+            ctx.fillStyle = `rgba(${rgb}, ${isLight ? 0.10 : 0.12})`;
+            ctx.fillRect(xStart, top, Math.max(24, rightX - 6 - xStart), h);
+
+            ctx.strokeStyle = `rgba(${rgb}, 0.80)`;
+            ctx.lineWidth = 1.15;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(xStart, yMid);
+            ctx.lineTo(rightX - 6, yMid);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.font = '700 9.5px ui-monospace, Pretendard, sans-serif';
+            ctx.fillStyle = isBsl ? (isLight ? '#be185d' : '#f9a8d4') : (isLight ? '#047857' : '#6ee7b7');
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`${pool.kind} ${pool.initScore}%`, xStart + 4, Math.max(12, Math.min(H - 12, yMid)));
+            ctx.restore();
+        };
+        (sel.bslPools || []).forEach((p) => drawPool(p, true));
+        (sel.sslPools || []).forEach((p) => drawPool(p, false));
+
+        // 2) Skip Filtered Sweeps (if enabled)
+        if (state.smcSweepShowSkip) {
+            (sel.skips || []).forEach((sk) => {
+                const x = timeScale.timeToCoordinate(sk.time);
+                const y = safeY(sk.dir === 'long' ? sk.low : sk.high);
+                if (x == null || y == null || x < 42 || x > rightX) return;
+                const yPos = sk.dir === 'long' ? Math.min(H - 12, y + 16) : Math.max(12, y - 16);
+                drawPill(ctx, `Skip ${sk.score}%`, x, yPos, 'rgba(51, 65, 85, 0.78)', '#94a3b8', '#cbd5e1');
+            });
+        }
+
+        // 3) Passed Sweep Signals (Buy XX% / Sell XX% / ⚠ 고점스윕 XX%)
+        (sel.signals || []).forEach((sg) => {
+            const x = timeScale.timeToCoordinate(sg.time);
+            const y = safeY(sg.dir === 'long' ? sg.low : sg.high);
+            if (x == null || y == null || x < 42 || x > rightX) return;
+            const isLong = sg.dir === 'long';
+            const lbl = sg.alertOnly ? `⚠ 고점스윕 ${sg.score}%` : `${isLong ? '▲ Buy' : '▼ Sell'} ${sg.score}%`;
+            const bg = isLong ? 'rgba(5, 150, 105, 0.94)' : (sg.alertOnly ? 'rgba(217, 119, 6, 0.94)' : 'rgba(219, 39, 119, 0.94)');
+            const br = isLong ? '#6ee7b7' : (sg.alertOnly ? '#fde68a' : '#f9a8d4');
+            const yPos = isLong ? Math.min(H - 14, y + 18) : Math.max(14, y - 18);
+            drawPill(ctx, lbl, x, yPos, bg, br, '#ffffff');
+        });
+
+        // 4) Active Sweep Trade Plan (Entry / SL or BE Armed / TP1 / TP2 / TP3 Magnet)
+        const tr = sel.activeTrade;
+        if (tr) {
+            const x1 = Math.max(48, safeX(tr.entryTime, rightX * 0.55));
+            const x2 = rightX - 6;
+            const yEn = safeY(tr.entry), ySl = safeY(tr.curSL);
+            const yT1 = safeY(tr.tp1), yT2 = safeY(tr.tp2), yT3 = safeY(tr.tp3);
+            if (x2 > x1 + 8 && yEn != null && ySl != null && yT1 != null && yT2 != null && yT3 != null) {
+                const hLine = (y, col, dash, lw) => {
+                    if (y < 6 || y > H - 6) return;
+                    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash);
+                    ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.restore();
+                };
+                hLine(yEn, '#94a3b8', [4, 3], 1.3);
+                hLine(ySl, tr.beArmed ? '#06b6d4' : '#ef4444', [], 1.7);
+                hLine(yT1, '#10b981', [5, 3], 1.3);
+                hLine(yT2, '#10b981', [4, 3], 1.4);
+                hLine(yT3, tr.tp3Magnet ? '#ec4899' : '#059669', [], 1.7);
+
+                const lx = Math.min(x2 - 76, Math.max(x1 + 70, (x1 + x2) / 2));
+                drawPill(ctx, `스윕진입 ${fmtPx(tr.entry, state.isOverseas)}`, lx, yEn, 'rgba(30,41,59,0.94)', '#94a3b8', '#f8fafc');
+                drawPill(ctx, `${tr.beArmed ? 'BE Armed' : 'SL'} ${fmtPx(tr.curSL, state.isOverseas)}`, lx, ySl,
+                    tr.beArmed ? 'rgba(8,145,178,0.94)' : 'rgba(127,29,29,0.94)', tr.beArmed ? '#22d3ee' : '#f87171', '#ffffff');
+                drawPill(ctx, `${tr.t1Hit ? '✓ ' : ''}TP1 ${fmtPx(tr.tp1, state.isOverseas)} (1R)`, lx, yT1, 'rgba(6,78,59,0.92)', '#34d399', '#a7f3d0');
+                drawPill(ctx, `${tr.t2Hit ? '✓ ' : ''}TP2 ${fmtPx(tr.tp2, state.isOverseas)} (2R)`, lx, yT2, 'rgba(6,95,70,0.94)', '#10b981', '#ecfdf5');
+                drawPill(ctx, `${tr.tp3Magnet ? '🧲 TP3 Magnet' : 'TP3'} ${fmtPx(tr.tp3, state.isOverseas)} (${tr.r3}R)`, lx, yT3,
+                    tr.tp3Magnet ? 'rgba(157,23,77,0.94)' : 'rgba(4,120,87,0.95)', tr.tp3Magnet ? '#f472b6' : '#10b981', '#ffffff');
+            }
+        }
+    }
+
     function drawVolSrOnCanvas(ctx, timeScale, series, W, H, rightX, vsr) {
         const isLight = document.body.classList.contains('light-theme');
         const safeX = (t, fallback) => {
@@ -4965,6 +5363,34 @@
                 htfParts.push(`PDH ${fmtPx(m.htf.prevDay.hi, state.isOverseas)} / PDL ${fmtPx(m.htf.prevDay.lo, state.isOverseas)}`);
             }
             const eqCnt = m && Array.isArray(m.eqLevels) ? m.eqLevels.length : 0;
+            const sw = state.smcShowSweep ? state.smcSweep : null;
+            const swSel = sw && sw.selected;
+            const swTr = swSel && swSel.activeTrade;
+            const canSendSw = !!(swTr && swTr.dir === 'long');
+            const swSubControls = state.smcShowSweep ? `
+                        <span class="cql-fib-controls" style="padding-left:6px; border-left:1px solid rgba(148,163,184,0.28);">
+                            <select id="cql-smc-sw-mode" class="cql-fib-sel" title="스윕 흡수 반응 점수 필터 (Auto는 TP1 도달 평균R 최고 모드 자동 선택)">
+                                <option value="auto" ${state.smcSweepMode === 'auto' ? 'selected' : ''}>⚡ Auto</option>
+                                <option value="balanced" ${state.smcSweepMode === 'balanced' ? 'selected' : ''}>Balanced (55%↑)</option>
+                                <option value="aggressive" ${state.smcSweepMode === 'aggressive' ? 'selected' : ''}>Aggressive (45%↑)</option>
+                                <option value="conservative" ${state.smcSweepMode === 'conservative' ? 'selected' : ''}>Conservative (68%↑)</option>
+                            </select>
+                            <select id="cql-smc-sw-tgt" class="cql-fib-sel" title="TP3 목표가 산출 방식">
+                                <option value="magnet" ${state.smcSweepTarget === 'magnet' ? 'selected' : ''}>🧲 Pool Magnet</option>
+                                <option value="fixed" ${state.smcSweepTarget === 'fixed' ? 'selected' : ''}>Fixed 1·2·3R</option>
+                            </select>
+                            <select id="cql-smc-sw-dir" class="cql-fib-sel" title="현물 주식 관점 vs 양방향 롱·숏">
+                                <option value="stock" ${state.smcSweepDir === 'stock' ? 'selected' : ''}>🇰🇷 현물</option>
+                                <option value="both" ${state.smcSweepDir === 'both' ? 'selected' : ''}>⚡ 양방향</option>
+                            </select>
+                            <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-sw-skip" ${state.smcSweepShowSkip ? 'checked' : ''}> Skip표시</label>
+                            <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-sw-be" ${state.smcSweepMoveBE ? 'checked' : ''}> TP1→BE</label>
+                            ${canSendSw ? `<button type="button" class="cql-fib-calc-btn" id="cql-smc-sw-calc" title="스윕 반전 진입·손절·목표가를 리스크 계산기로 즉시 전송">🧮 계산기 전송</button>` : ''}
+                        </span>
+            ` : '';
+            const swSummary = (sw && swSel)
+                ? ` · 스윕[${sw.isAuto ? 'Auto→' : ''}${swSel.modeLabel} ${swSel.total}회·TP1승률${swSel.winRate}%·평균${swSel.avgR >= 0 ? '+' : ''}${swSel.avgR}R] · Delta ${sw.orderflowDelta >= 0 ? '+' : ''}${sw.orderflowDelta}%${swTr ? ` · 진행중 ${swTr.beArmed ? 'BE Armed' : 'Active'} 진입 ${fmtPx(swTr.entry, state.isOverseas)}→TP3${swTr.tp3Magnet ? '(🧲)' : ''} ${fmtPx(swTr.tp3, state.isOverseas)}` : (swSel.latestSignal ? ` · 최근스윕 ${swSel.latestSignal.dir === 'long' ? 'Buy' : 'Sell'} ${swSel.latestSignal.score}%` : '')}`
+                : '';
             parts.push(`
                 <div class="cql-chip cql-fib-chip">
                     <strong>🏛️ SMC 구조·유동성</strong>
@@ -4978,8 +5404,10 @@
                         <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-liq" ${state.smcShowLiq ? 'checked' : ''}> 유동성·EQH/L</label>
                         <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-pd" ${state.smcShowPd ? 'checked' : ''}> 프리미엄·디스카운트</label>
                         <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-htf" ${state.smcShowHtf ? 'checked' : ''}> 전주·전월 고저</label>
+                        <label class="cql-fib-chk" title="BSL/SSL 유동성 풀 스윕 반전 점수(%)·Skip·Opposing Pool Magnet(TP3 자석)·TP1→BE Armed·Orderflow Delta 표시"><input type="checkbox" id="cql-smc-sweep" ${state.smcShowSweep ? 'checked' : ''}> + 스윕 반전·타깃</label>
+                        ${swSubControls}
                     </span>
-                    <span class="cql-sub">${esc(trendTxt)} · ${esc(lastBrkTxt)}${pdTxt ? ` · ${esc(pdTxt)}` : ''}${htfParts.length ? ` · ${esc(htfParts.join(' · '))}` : ''} · EQH/L ${eqCnt}건</span>
+                    <span class="cql-sub">${esc(trendTxt)} · ${esc(lastBrkTxt)}${pdTxt ? ` · ${esc(pdTxt)}` : ''}${htfParts.length ? ` · ${esc(htfParts.join(' · '))}` : ''} · EQH/L ${eqCnt}건${esc(swSummary)}</span>
                 </div>
             `);
         }
@@ -5248,6 +5676,7 @@
             const recomputeSmc = () => {
                 savePrefs();
                 state.smc = computeSmcStructure(state.candles, getTfMeta(state.timeframe));
+                state.smcSweep = state.smcShowSweep ? computeSmcSweepReversal(state.candles) : null;
                 renderSummaryBar();
                 if (typeof state.redrawCallback === 'function') {
                     requestAnimationFrame(() => state.redrawCallback());
@@ -5269,6 +5698,39 @@
             if (pdChk) pdChk.addEventListener('change', () => { state.smcShowPd = pdChk.checked; redrawOnly(); });
             const htfChk = bar.querySelector('#cql-smc-htf');
             if (htfChk) htfChk.addEventListener('change', () => { state.smcShowHtf = htfChk.checked; redrawOnly(); });
+            const swChk = bar.querySelector('#cql-smc-sweep');
+            if (swChk) swChk.addEventListener('change', () => { state.smcShowSweep = swChk.checked; recomputeSmc(); });
+            const swMode = bar.querySelector('#cql-smc-sw-mode');
+            if (swMode) swMode.addEventListener('change', () => { state.smcSweepMode = swMode.value; recomputeSmc(); });
+            const swTgt = bar.querySelector('#cql-smc-sw-tgt');
+            if (swTgt) swTgt.addEventListener('change', () => { state.smcSweepTarget = swTgt.value; recomputeSmc(); });
+            const swDir = bar.querySelector('#cql-smc-sw-dir');
+            if (swDir) swDir.addEventListener('change', () => { state.smcSweepDir = swDir.value; recomputeSmc(); });
+            const swSkip = bar.querySelector('#cql-smc-sw-skip');
+            if (swSkip) swSkip.addEventListener('change', () => { state.smcSweepShowSkip = swSkip.checked; redrawOnly(); });
+            const swBe = bar.querySelector('#cql-smc-sw-be');
+            if (swBe) swBe.addEventListener('change', () => { state.smcSweepMoveBE = swBe.checked; recomputeSmc(); });
+            const swCalcBtn = bar.querySelector('#cql-smc-sw-calc');
+            if (swCalcBtn) {
+                swCalcBtn.addEventListener('click', () => {
+                    const tr = state.smcSweep && state.smcSweep.selected && state.smcSweep.selected.activeTrade;
+                    if (!tr || tr.dir !== 'long') return;
+                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const entry = roundPx(tr.entry);
+                    const stop = roundPx(tr.curSL);
+                    const target = roundPx(tr.tp2);
+                    if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            assetType: state.isOverseas ? 'us' : 'krx',
+                            code: (state.stock && state.stock.code) || '',
+                            symbol: (state.stock && state.stock.code) || '',
+                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            entry, entryPrice: entry, stop, stopPrice: stop, target, targetPrice: target,
+                        });
+                    }
+                });
+            }
         }
 
         // Bind Key Level Confluence inline control events
@@ -5520,8 +5982,8 @@
                         <p>좌우 피벗(기본 5봉) 중 최근 100봉 최대 거래량 대비 기준치(주식 권장 35%↑)가 실린 <b>최신 저항 1개·지지 1개</b>만 자동 식별하며, B/S/D 추정 박스·다이아몬드(◆) 리테스트·돌파 잔상(S/R Flip)·계산기 전송을 지원합니다. 추가로 요약 바의 <b>[+ MTF 꼬리존]</b>을 켜면 <b>상위 시간대(주봉 W · 월봉 M / 분봉에선 60m·D·W)</b>의 5봉 프랙탈 + Vol MA 통과 <b>실제 캔들 꼬리(몸통~고/저가) 매물대</b>까지 메인 차트 가격축에 직접 겹쳐 표시(동일 가격대 다중 시간대 라벨 D·W-R 자동 병합)합니다.</p>
                     </div>
                     <div class="cql-guide-item">
-                        <strong>🏛️ SMC 구조·유동성 (Smart Money Concepts)</strong>
-                        <p>기존 <b>ICT 8대 구름대(FVG·OB·IFVG·BPR)</b>와 겹치지 않는 4대 시장 구조·유동성 도구를 한 번에 제공합니다. ① <b>BOS(추세 지속)·CHoCH(추세 전환)</b> 스윙 돌파선(5/10/20봉 선택), ② <b>Strong/Weak High·Low</b>(방어선 vs 유동성 타깃) 및 <b>EQH·EQL</b>(쌍고·쌍저 유동성 풀), ③ 현재 스윙의 <b>Premium(고평가 50%↑)·50% EQ·Discount(할인 50%↓)</b> 존, ④ <b>전주·전월·전일 고저점(PWH/L·PMH/L·PDH/L)</b>을 개별 체크박스로 깔끔하게 켜고 끌 수 있습니다.</p>
+                        <strong>🏛️ SMC 구조·유동성 (Smart Money Concepts + 유동성 스윕 반전·타깃)</strong>
+                        <p>기존 <b>ICT 8대 구름대(FVG·OB·IFVG·BPR)</b>와 겹치지 않는 4대 시장 구조·유동성 도구(① BOS·CHoCH, ② Strong/Weak &amp; EQH·EQL, ③ Premium·50% EQ·Discount, ④ PWH/PMH/PDH)를 제공합니다. 추가로 요약 바의 <b>[+ 스윕 반전·타깃]</b>을 켜면 <b>BSL(분홍)·SSL(초록) 유동성 풀</b>에서 꼬리 이탈 후 종가 회복 시 <b>흡수 반응 점수(0~100%)</b>·Skip 비교·<b>TP3 Opposing Pool Magnet(🧲 반대편 유동성 자석)</b>·<b>TP1→BE Armed</b>·<b>Orderflow Delta</b> 및 계산기 전송까지 함께 사용할 수 있습니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>🎯 키레벨 합류존 (Key Level Confluence &amp; Target Zones)</strong>
@@ -5746,6 +6208,9 @@
                 vsrShowMtfWick: state.vsrShowMtfWick,
                 vsrMtfStyle: state.vsrMtfStyle,
                 smcSwingLen: state.smcSwingLen,
+                smcShowSweep: state.smcShowSweep,
+                smcSweepMode: state.smcSweepMode,
+                smcSweepTarget: state.smcSweepTarget,
                 klcProfile: state.klcProfile,
                 klcTradeMode: state.klcTradeMode,
                 klcPivotFormula: state.klcPivotFormula,
@@ -5803,9 +6268,24 @@
                     }
                 });
             }
-            bindChk('#cs-chk-ql-smc', '#cs-lbl-ql-smc', 'showSmc');
             bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
             bindChk('#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp');
+            const smcChk = container.querySelector('#cs-chk-ql-smc');
+            const smcLbl = container.querySelector('#cs-lbl-ql-smc');
+            if (smcChk) {
+                smcChk.checked = !!state.showSmc;
+                if (smcLbl) smcLbl.classList.toggle('active', !!state.showSmc);
+                smcChk.addEventListener('change', () => {
+                    state.showSmc = smcChk.checked;
+                    if (smcLbl) smcLbl.classList.toggle('active', state.showSmc);
+                    savePrefs();
+                    if (state.showSmc && state.smcShowSweep) {
+                        state.smcSweep = computeSmcSweepReversal(state.candles);
+                    }
+                    renderSummaryBar();
+                    if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                });
+            }
             const mtfChk = container.querySelector('#cs-chk-ql-mtf');
             const mtfLbl = container.querySelector('#cs-lbl-ql-mtf');
             if (mtfChk) {
@@ -5864,6 +6344,7 @@
                 state.mtfWick = null;
             }
             state.smc = computeSmcStructure(state.candles, tfMeta);
+            state.smcSweep = (state.showSmc && state.smcShowSweep) ? computeSmcSweepReversal(state.candles) : null;
             state.klc = computeKeyLevelConfluence(state.candles, tfMeta, state.isOverseas);
             state.acp = computeAutoPatterns(state.candles);
             if (state.showMtf) {
