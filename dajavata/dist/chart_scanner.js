@@ -2677,10 +2677,14 @@
                                         <input type="checkbox" id="cs-chk-ql-vsr">
                                         <span>🧱 볼륨 지지·저항</span>
                                     </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-smc" title="Smart Money Concepts: BOS·CHoCH 시장 구조 + Strong/Weak·EQH/EQL 유동성 + 프리미엄·디스카운트 50% 존 + 전주·전월·전일 고저점 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-smc">
+                                        <span>🏛️ SMC 구조·유동성</span>
+                                    </label>
                                     <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
                                         <span>⏱️ 타임머신</span>
                                     </button>
-                                    <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 7대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
+                                    <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 8대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
                                         <span>?</span>
                                     </button>
                                 </div>

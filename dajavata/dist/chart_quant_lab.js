@@ -9,6 +9,7 @@
    5. Time Machine Monte Carlo Bootstrap Simulator (3,000 paths from empirical returns)
    6. Auto Fibonacci Pullback & Reversal Zones (ATR Swing + Candle Close Reaction + Auto SL/TP/BE)
    7. Orderflow Volume Support & Resistance (Volume-Filtered Pivot S/R + B/S/D + Diamonds + S/R Flip)
+   8. Smart Money Concepts Structure & Liquidity (BOS/CHoCH + Strong/Weak + EQH/EQL + Premium/Discount + PWH/PMH)
    ========================================================================= */
 (function () {
     'use strict';
@@ -22,6 +23,7 @@
         showScorecard: false,
         showAutoFib: false,
         showVolSr: false,
+        showSmc: false,
         fibMode: 'balanced',      // 'responsive' (1.5x) | 'balanced' (2.0x) | 'structural' (3.5x)
         fibDirMode: 'stock',      // 'stock' (현물 매수·과열경계) | 'both' (양방향 롱/숏)
         fibMoveBE: true,          // TP1 도달 시 본절(진입가) 자동 이동
@@ -32,6 +34,11 @@
         vsrColorScheme: 'kr',     // 'kr' (빨강 저항·초록 지지) | 'orig' (파랑 저항·초록 지지)
         vsrShowMid: true,         // 중앙선 표시
         vsrShowFlip: true,        // 직전 돌파구간 리테스트 잔상(S/R Flip) 표시
+        smcSwingLen: 10,          // 5 (단기) | 10 (표준) | 20 (장기)
+        smcShowStruct: true,      // BOS · CHoCH 표시
+        smcShowLiq: true,         // Strong/Weak High·Low + EQH/EQL 유동성 표시
+        smcShowPd: true,          // Premium · 50% EQ · Discount 존 표시
+        smcShowHtf: true,         // PDH/PDL · PWH/PWL · PMH/PML 이전 고저점 표시
         candles: [],
         stock: null,
         isOverseas: false,
@@ -42,6 +49,7 @@
         scorecard: null,
         autoFib: null,
         volSr: null,
+        smc: null,
         redrawCallback: null,
     };
 
@@ -124,6 +132,7 @@
             if (typeof p.showScorecard === 'boolean') state.showScorecard = p.showScorecard;
             if (typeof p.showAutoFib === 'boolean') state.showAutoFib = p.showAutoFib;
             if (typeof p.showVolSr === 'boolean') state.showVolSr = p.showVolSr;
+            if (typeof p.showSmc === 'boolean') state.showSmc = p.showSmc;
             if (p.fibMode === 'responsive' || p.fibMode === 'balanced' || p.fibMode === 'structural') state.fibMode = p.fibMode;
             if (p.fibDirMode === 'stock' || p.fibDirMode === 'both') state.fibDirMode = p.fibDirMode;
             if (typeof p.fibMoveBE === 'boolean') state.fibMoveBE = p.fibMoveBE;
@@ -134,6 +143,11 @@
             if (p.vsrColorScheme === 'kr' || p.vsrColorScheme === 'orig') state.vsrColorScheme = p.vsrColorScheme;
             if (typeof p.vsrShowMid === 'boolean') state.vsrShowMid = p.vsrShowMid;
             if (typeof p.vsrShowFlip === 'boolean') state.vsrShowFlip = p.vsrShowFlip;
+            if ([5, 10, 20].includes(Number(p.smcSwingLen))) state.smcSwingLen = Number(p.smcSwingLen);
+            if (typeof p.smcShowStruct === 'boolean') state.smcShowStruct = p.smcShowStruct;
+            if (typeof p.smcShowLiq === 'boolean') state.smcShowLiq = p.smcShowLiq;
+            if (typeof p.smcShowPd === 'boolean') state.smcShowPd = p.smcShowPd;
+            if (typeof p.smcShowHtf === 'boolean') state.smcShowHtf = p.smcShowHtf;
         } catch (e) {}
     }
 
@@ -146,6 +160,7 @@
                 showScorecard: state.showScorecard,
                 showAutoFib: state.showAutoFib,
                 showVolSr: state.showVolSr,
+                showSmc: state.showSmc,
                 fibMode: state.fibMode,
                 fibDirMode: state.fibDirMode,
                 fibMoveBE: state.fibMoveBE,
@@ -156,6 +171,11 @@
                 vsrColorScheme: state.vsrColorScheme,
                 vsrShowMid: state.vsrShowMid,
                 vsrShowFlip: state.vsrShowFlip,
+                smcSwingLen: state.smcSwingLen,
+                smcShowStruct: state.smcShowStruct,
+                smcShowLiq: state.smcShowLiq,
+                smcShowPd: state.smcShowPd,
+                smcShowHtf: state.smcShowHtf,
             }));
         } catch (e) {}
     }
@@ -829,6 +849,256 @@
     }
 
     // =========================================================================
+    // 8. Smart Money Concepts Structure & Liquidity Engine (Non-Repainting Causal)
+    //    - BOS (Break of Structure) & CHoCH (Change of Character)
+    //    - Strong/Weak High·Low & Equal Highs/Lows (EQH/EQL within 0.15x ATR)
+    //    - Premium (>50%) / Equilibrium (50%) / Discount (<50%) Active Swing Range
+    //    - Previous Day (PDH/PDL) · Week (PWH/PWL) · Month (PMH/PML) Reference Lines
+    // =========================================================================
+    function candleTimeToDateParts(t) {
+        let y = 0, m = 0, d = 0;
+        if (typeof t === 'string') {
+            const mt = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+            if (mt) {
+                y = Number(mt[1]);
+                m = Number(mt[2]);
+                d = Number(mt[3]);
+            }
+        } else if (t && typeof t === 'object' && t.year && t.month && t.day) {
+            y = Number(t.year);
+            m = Number(t.month);
+            d = Number(t.day);
+        } else if (typeof t === 'number' && Number.isFinite(t)) {
+            const ms = t > 1e12 ? t : t * 1000;
+            const kst = new Date(ms + 9 * 3600 * 1000);
+            y = kst.getUTCFullYear();
+            m = kst.getUTCMonth() + 1;
+            d = kst.getUTCDate();
+        }
+        if (!y || !m || !d) return null;
+        const pad2 = (v) => String(v).padStart(2, '0');
+        const dayKey = `${y}-${pad2(m)}-${pad2(d)}`;
+        const monthKey = `${y}-${pad2(m)}`;
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        const dow = dt.getUTCDay(); // 0=Sun..6=Sat
+        const diffToMon = (dow + 6) % 7;
+        const mon = new Date(dt.getTime() - diffToMon * 86400000);
+        const weekKey = `${mon.getUTCFullYear()}-${pad2(mon.getUTCMonth() + 1)}-${pad2(mon.getUTCDate())}`;
+        return { dayKey, weekKey, monthKey };
+    }
+
+    function computeSmcStructure(candles, tfMeta) {
+        const len = Math.max(5, Math.min(20, Number(state.smcSwingLen) || 10));
+        if (!Array.isArray(candles) || candles.length < Math.max(25, len * 2 + 5)) return null;
+        const n = candles.length;
+        const atrArr = computeAtrSeries(candles, 14);
+        const last = candles[n - 1];
+        const lastClose = Number(last.close) || 0;
+        if (lastClose <= 0) return null;
+
+        const swingHighs = [];
+        const swingLows = [];
+        const breaks = [];
+        const eqLevels = [];
+
+        let activeHigh = null;
+        let activeLow = null;
+        let trend = 0; // 1 = bullish, -1 = bearish, 0 = neutral
+
+        for (let i = len * 2; i < n; i++) {
+            const p = i - len;
+            const cP = candles[p];
+            const pH = Number(cP.high) || 0;
+            const pL = Number(cP.low) || 0;
+
+            let isHigh = true;
+            let isLow = true;
+            for (let k = p - len; k <= p + len; k++) {
+                if (k === p) continue;
+                const ck = candles[k];
+                const kH = Number(ck.high) || 0;
+                const kL = Number(ck.low) || 0;
+                // Strict on left, >= on right prevents duplicate plateaus
+                if (k < p ? kH >= pH : kH > pH) isHigh = false;
+                if (k < p ? kL <= pL : kL < pL) isLow = false;
+                if (!isHigh && !isLow) break;
+            }
+
+            if (isHigh && pH > 0) {
+                const prevSH = swingHighs.length ? swingHighs[swingHighs.length - 1] : null;
+                const tol = Math.max((atrArr[p] || 0) * 0.15, pH * 0.0025);
+                if (prevSH && (p - prevSH.idx) >= 3 && Math.abs(pH - prevSH.price) <= tol) {
+                    eqLevels.push({
+                        kind: 'EQH',
+                        fromIdx: prevSH.idx,
+                        toIdx: p,
+                        fromTime: prevSH.time,
+                        toTime: cP.time,
+                        price: (prevSH.price + pH) / 2,
+                    });
+                }
+                const sh = { idx: p, confirmIdx: i, time: cP.time, price: pH, crossed: false };
+                swingHighs.push(sh);
+                activeHigh = sh;
+            }
+
+            if (isLow && pL > 0) {
+                const prevSL = swingLows.length ? swingLows[swingLows.length - 1] : null;
+                const tol = Math.max((atrArr[p] || 0) * 0.15, pL * 0.0025);
+                if (prevSL && (p - prevSL.idx) >= 3 && Math.abs(pL - prevSL.price) <= tol) {
+                    eqLevels.push({
+                        kind: 'EQL',
+                        fromIdx: prevSL.idx,
+                        toIdx: p,
+                        fromTime: prevSL.time,
+                        toTime: cP.time,
+                        price: (prevSL.price + pL) / 2,
+                    });
+                }
+                const sl = { idx: p, confirmIdx: i, time: cP.time, price: pL, crossed: false };
+                swingLows.push(sl);
+                activeLow = sl;
+            }
+
+            const curClose = Number(candles[i].close) || 0;
+            if (activeHigh && !activeHigh.crossed && curClose > activeHigh.price) {
+                const bType = trend === -1 ? 'CHoCH' : 'BOS';
+                activeHigh.crossed = true;
+                trend = 1;
+                breaks.push({
+                    type: bType,
+                    dir: 'bull',
+                    fromIdx: activeHigh.idx,
+                    toIdx: i,
+                    fromTime: activeHigh.time,
+                    toTime: candles[i].time,
+                    price: activeHigh.price,
+                });
+            } else if (activeLow && !activeLow.crossed && curClose < activeLow.price) {
+                const bType = trend === 1 ? 'CHoCH' : 'BOS';
+                activeLow.crossed = true;
+                trend = -1;
+                breaks.push({
+                    type: bType,
+                    dir: 'bear',
+                    fromIdx: activeLow.idx,
+                    toIdx: i,
+                    fromTime: activeLow.time,
+                    toTime: candles[i].time,
+                    price: activeLow.price,
+                });
+            }
+        }
+
+        // Active structural swing range for Strong/Weak + Premium/Discount
+        let rangeHigh = swingHighs.length ? { ...swingHighs[swingHighs.length - 1] } : null;
+        let rangeLow = swingLows.length ? { ...swingLows[swingLows.length - 1] } : null;
+        const lookStart = Math.max(0, Math.min(
+            rangeHigh ? rangeHigh.idx : Math.max(0, n - len * 3),
+            rangeLow ? rangeLow.idx : Math.max(0, n - len * 3)
+        ));
+        // Extend trailing extreme to include any newer high/low formed after the last confirmed pivot
+        let trailHi = { idx: lookStart, time: candles[lookStart].time, price: -Infinity };
+        let trailLo = { idx: lookStart, time: candles[lookStart].time, price: Infinity };
+        for (let k = lookStart; k < n; k++) {
+            const h = Number(candles[k].high) || 0;
+            const l = Number(candles[k].low) || 0;
+            if (h > trailHi.price) trailHi = { idx: k, time: candles[k].time, price: h };
+            if (l > 0 && l < trailLo.price) trailLo = { idx: k, time: candles[k].time, price: l };
+        }
+        if (!rangeHigh || trailHi.price > rangeHigh.price) rangeHigh = trailHi;
+        if (!rangeLow || (trailLo.price < rangeLow.price && trailLo.price < Infinity)) rangeLow = trailLo;
+
+        let strongLevel = null;
+        let weakLevel = null;
+        let pd = null;
+        if (rangeHigh && rangeLow && rangeHigh.price > rangeLow.price) {
+            if (trend === 1) {
+                strongLevel = { kind: 'Strong Low', price: rangeLow.price, time: rangeLow.time, dir: 'bull' };
+                weakLevel = { kind: 'Weak High', price: rangeHigh.price, time: rangeHigh.time, dir: 'bull' };
+            } else if (trend === -1) {
+                strongLevel = { kind: 'Strong High', price: rangeHigh.price, time: rangeHigh.time, dir: 'bear' };
+                weakLevel = { kind: 'Weak Low', price: rangeLow.price, time: rangeLow.time, dir: 'bear' };
+            } else {
+                strongLevel = { kind: 'Swing Low', price: rangeLow.price, time: rangeLow.time, dir: 'neutral' };
+                weakLevel = { kind: 'Swing High', price: rangeHigh.price, time: rangeHigh.time, dir: 'neutral' };
+            }
+            const eq = (rangeHigh.price + rangeLow.price) / 2;
+            const rawPct = ((lastClose - rangeLow.price) / (rangeHigh.price - rangeLow.price)) * 100;
+            const posPct = Math.max(0, Math.min(100, Math.round(rawPct)));
+            const zoneKey = posPct >= 55 ? 'premium' : (posPct <= 45 ? 'discount' : 'eq');
+            const zoneLabel = zoneKey === 'premium'
+                ? `Premium ${posPct}% (고평가권)`
+                : (zoneKey === 'discount' ? `Discount ${posPct}% (할인권)` : `Equilibrium ${posPct}% (균형)`);
+            pd = {
+                hi: rangeHigh.price,
+                lo: rangeLow.price,
+                eq,
+                posPct,
+                zoneKey,
+                zoneLabel,
+            };
+        }
+
+        // Higher Timeframe Previous High / Low (PDH/PDL on intraday, PWH/PWL & PMH/PML on daily/intraday)
+        const tfCode = String((tfMeta && tfMeta.code) || state.timeframe || '1D');
+        const isIntraday = /^\d+[mh]$/i.test(tfCode);
+        const isWeeklyOrHigher = tfCode === '1W' || tfCode === '1M' || tfCode === '1Y';
+        const isMonthlyOrHigher = tfCode === '1M' || tfCode === '1Y';
+
+        const dayMap = new Map();
+        const weekMap = new Map();
+        const monthMap = new Map();
+        const pushBucket = (map, key, h, l) => {
+            if (!key) return;
+            const cur = map.get(key);
+            if (!cur) map.set(key, { key, hi: h, lo: l });
+            else {
+                if (h > cur.hi) cur.hi = h;
+                if (l < cur.lo) cur.lo = l;
+            }
+        };
+        for (let k = 0; k < n; k++) {
+            const parts = candleTimeToDateParts(candles[k].time);
+            if (!parts) continue;
+            const h = Number(candles[k].high) || 0;
+            const l = Number(candles[k].low) || 0;
+            if (h <= 0 || l <= 0) continue;
+            if (isIntraday) pushBucket(dayMap, parts.dayKey, h, l);
+            if (!isWeeklyOrHigher) pushBucket(weekMap, parts.weekKey, h, l);
+            if (!isMonthlyOrHigher) pushBucket(monthMap, parts.monthKey, h, l);
+        }
+
+        const getPrevBucket = (map) => {
+            const arr = Array.from(map.values());
+            return arr.length >= 2 ? arr[arr.length - 2] : null;
+        };
+
+        const htf = {
+            prevDay: isIntraday ? getPrevBucket(dayMap) : null,
+            prevWeek: !isWeeklyOrHigher ? getPrevBucket(weekMap) : null,
+            prevMonth: !isMonthlyOrHigher ? getPrevBucket(monthMap) : null,
+        };
+
+        const recentBreaks = breaks.slice(-12);
+        const latestBreak = recentBreaks.length ? recentBreaks[recentBreaks.length - 1] : null;
+
+        return {
+            swingLen: len,
+            trend,
+            breaks: recentBreaks,
+            latestBreak,
+            eqLevels: eqLevels.slice(-4),
+            strongLevel,
+            weakLevel,
+            pd,
+            htf,
+            lastClose,
+            barsTotal: n,
+        };
+    }
+
+    // =========================================================================
     // 1. Minervini VCP & Stage 2 Trend Template Engine
     // =========================================================================
     function computeVcp(candles) {
@@ -1306,14 +1576,236 @@
             });
         }
 
-        // 4. Auto Fibonacci Pullback & Reversal Zones (A->B, 3 Zones, Signals, SL/TP1/TP2, Dashboard)
+        // 4. Smart Money Concepts Structure & Liquidity (BOS/CHoCH, Strong/Weak, EQH/EQL, Premium/Discount, HTF H/L)
+        if (state.showSmc && state.smc) {
+            drawSmcOnCanvas(ctx, timeScale, series, W, H, rightX, state.smc);
+        }
+
+        // 5. Auto Fibonacci Pullback & Reversal Zones (A->B, 3 Zones, Signals, SL/TP1/TP2, Dashboard)
         if (state.showAutoFib && state.autoFib) {
             drawAutoFibOnCanvas(ctx, timeScale, series, W, H, rightX, state.autoFib);
         }
 
-        // 5. Orderflow Volume Support & Resistance (Active Res/Sup, Mitigation, B/S/D Box, Diamonds, S/R Flip)
+        // 6. Orderflow Volume Support & Resistance (Active Res/Sup, Mitigation, B/S/D Box, Diamonds, S/R Flip)
         if (state.showVolSr && state.volSr) {
             drawVolSrOnCanvas(ctx, timeScale, series, W, H, rightX, state.volSr);
+        }
+    }
+
+    function drawSmcOnCanvas(ctx, timeScale, series, W, H, rightX, smc) {
+        const isLight = document.body.classList.contains('light-theme');
+        const safeX = (t, fallback) => {
+            const x = timeScale.timeToCoordinate(t);
+            return (x != null && !isNaN(x)) ? x : fallback;
+        };
+        const safeY = (p) => {
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+
+        // 1) Premium / Equilibrium (50%) / Discount Zone (subtle right-side shading)
+        if (state.smcShowPd && smc.pd) {
+            const yHi = safeY(smc.pd.hi);
+            const yEq = safeY(smc.pd.eq);
+            const yLo = safeY(smc.pd.lo);
+            if (yHi != null && yEq != null && yLo != null && yLo > yHi + 8) {
+                const pdW = Math.min(250, Math.max(110, Math.round((rightX - 46) * 0.28)));
+                const pdLeft = Math.max(46, rightX - pdW - 4);
+                const pdRight = rightX - 4;
+
+                ctx.save();
+                // Premium upper half (soft red tint)
+                const premTop = Math.max(4, yHi);
+                const premBot = Math.min(H - 4, yEq);
+                if (premBot > premTop + 2) {
+                    ctx.fillStyle = isLight ? 'rgba(239, 68, 68, 0.08)' : 'rgba(239, 68, 68, 0.09)';
+                    ctx.fillRect(pdLeft, premTop, pdRight - pdLeft, premBot - premTop);
+                    ctx.font = '700 9.5px Pretendard, sans-serif';
+                    ctx.fillStyle = isLight ? '#dc2626' : '#fca5a5';
+                    ctx.textAlign = 'right';
+                    ctx.textBaseline = 'top';
+                    ctx.fillText('Premium (고평가 50%↑)', pdRight - 5, premTop + 4);
+                }
+
+                // Discount lower half (soft emerald tint)
+                const discTop = Math.max(4, yEq);
+                const discBot = Math.min(H - 4, yLo);
+                if (discBot > discTop + 2) {
+                    ctx.fillStyle = isLight ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.09)';
+                    ctx.fillRect(pdLeft, discTop, pdRight - pdLeft, discBot - discTop);
+                    ctx.font = '700 9.5px Pretendard, sans-serif';
+                    ctx.fillStyle = isLight ? '#059669' : '#6ee7b7';
+                    ctx.textAlign = 'right';
+                    ctx.textBaseline = 'bottom';
+                    ctx.fillText('Discount (할인 50%↓)', pdRight - 5, discBot - 4);
+                }
+
+                // 50% Equilibrium dashed midline
+                if (yEq > 6 && yEq < H - 6) {
+                    ctx.strokeStyle = isLight ? 'rgba(100, 116, 139, 0.72)' : 'rgba(148, 163, 184, 0.65)';
+                    ctx.lineWidth = 1.1;
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(pdLeft, yEq);
+                    ctx.lineTo(pdRight, yEq);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.font = '700 9.5px Pretendard, sans-serif';
+                    ctx.fillStyle = isLight ? '#475569' : '#cbd5e1';
+                    ctx.textAlign = 'right';
+                    ctx.textBaseline = 'bottom';
+                    ctx.fillText(`50% EQ ${fmtPx(smc.pd.eq, state.isOverseas)}`, pdRight - 5, yEq - 2);
+                }
+                ctx.restore();
+            }
+        }
+
+        // 2) Previous Day / Week / Month High & Low Reference Lines (with label anti-overlap)
+        if (state.smcShowHtf && smc.htf) {
+            const htfLines = [];
+            if (smc.htf.prevMonth) {
+                htfLines.push({ lbl: 'PMH', px: smc.htf.prevMonth.hi, col: isLight ? '#7c3aed' : '#c084fc' });
+                htfLines.push({ lbl: 'PML', px: smc.htf.prevMonth.lo, col: isLight ? '#7c3aed' : '#c084fc' });
+            }
+            if (smc.htf.prevWeek) {
+                htfLines.push({ lbl: 'PWH', px: smc.htf.prevWeek.hi, col: isLight ? '#0284c7' : '#38bdf8' });
+                htfLines.push({ lbl: 'PWL', px: smc.htf.prevWeek.lo, col: isLight ? '#0284c7' : '#38bdf8' });
+            }
+            if (smc.htf.prevDay) {
+                htfLines.push({ lbl: 'PDH', px: smc.htf.prevDay.hi, col: isLight ? '#d97706' : '#fbbf24' });
+                htfLines.push({ lbl: 'PDL', px: smc.htf.prevDay.lo, col: isLight ? '#d97706' : '#fbbf24' });
+            }
+            const usedYs = [];
+            const lineLeft = Math.max(46, rightX - Math.min(200, Math.round((rightX - 46) * 0.24)));
+            htfLines.forEach((hl) => {
+                const y = safeY(hl.px);
+                if (y == null || y < 10 || y > H - 10) return;
+                ctx.save();
+                ctx.strokeStyle = hl.col;
+                ctx.globalAlpha = isLight ? 0.58 : 0.50;
+                ctx.lineWidth = 1;
+                ctx.setLineDash([2, 4]);
+                ctx.beginPath();
+                ctx.moveTo(lineLeft, y);
+                ctx.lineTo(rightX - 4, y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.globalAlpha = 0.92;
+
+                // Anti-overlap shift for micro text
+                let ty = y - 2;
+                if (usedYs.some((uy) => Math.abs(uy - ty) < 12)) {
+                    ty = y + 11;
+                }
+                usedYs.push(ty);
+                ctx.font = '700 9.5px ui-monospace, Pretendard, sans-serif';
+                ctx.fillStyle = hl.col;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'bottom';
+                ctx.fillText(`${hl.lbl} ${fmtPx(hl.px, state.isOverseas)}`, lineLeft + 2, Math.max(12, Math.min(H - 4, ty)));
+                ctx.restore();
+            });
+        }
+
+        // 3) BOS & CHoCH Horizontal Structural Break Lines
+        if (state.smcShowStruct && Array.isArray(smc.breaks)) {
+            smc.breaks.forEach((b) => {
+                const rawX1 = timeScale.timeToCoordinate(b.fromTime);
+                const rawX2 = timeScale.timeToCoordinate(b.toTime);
+                const y = safeY(b.price);
+                if (y == null || y < 8 || y > H - 8) return;
+                if (rawX1 == null && rawX2 == null) return;
+                const x1 = rawX1 == null ? 46 : Math.max(46, Math.min(rightX, rawX1));
+                const x2 = rawX2 == null ? rightX - 6 : Math.max(46, Math.min(rightX - 4, rawX2));
+                if (x2 - x1 < 8) return;
+
+                const isBull = b.dir === 'bull';
+                const isChoch = b.type === 'CHoCH';
+                const lineCol = isChoch
+                    ? (isBull ? (isLight ? '#0284c7' : '#22d3ee') : (isLight ? '#d97706' : '#fbbf24'))
+                    : (isBull ? (isLight ? '#059669' : '#10b981') : (isLight ? '#dc2626' : '#ef4444'));
+
+                ctx.save();
+                ctx.strokeStyle = lineCol;
+                ctx.lineWidth = isChoch ? 1.65 : 1.2;
+                ctx.setLineDash(isChoch ? [] : [5, 3]);
+                ctx.beginPath();
+                ctx.moveTo(x1, y);
+                ctx.lineTo(x2, y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                const midX = (x1 + x2) / 2;
+                const lblY = isBull ? Math.max(12, y - 9) : Math.min(H - 12, y + 9);
+                const bg = isChoch
+                    ? (isBull ? 'rgba(8, 145, 178, 0.92)' : 'rgba(217, 119, 6, 0.92)')
+                    : (isBull ? 'rgba(6, 95, 70, 0.90)' : 'rgba(153, 27, 27, 0.90)');
+                drawPill(ctx, b.type, midX, lblY, bg, lineCol, '#ffffff');
+                ctx.restore();
+            });
+        }
+
+        // 4) Strong/Weak High·Low & Equal Highs/Lows (EQH/EQL) Liquidity Structure
+        if (state.smcShowLiq) {
+            const drawSwLine = (lv, isStrong) => {
+                if (!lv) return;
+                const y = safeY(lv.price);
+                if (y == null || y < 10 || y > H - 10) return;
+                const xStart = Math.max(46, Math.min(rightX - 60, safeX(lv.time, Math.max(46, rightX * 0.45))));
+                const isHigh = lv.kind.includes('High');
+                const col = isStrong
+                    ? (isHigh ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#059669' : '#34d399'))
+                    : (isLight ? '#64748b' : '#94a3b8');
+
+                ctx.save();
+                ctx.strokeStyle = col;
+                ctx.lineWidth = isStrong ? 1.35 : 1.05;
+                ctx.setLineDash(isStrong ? [6, 3] : [3, 3]);
+                ctx.beginPath();
+                ctx.moveTo(xStart, y);
+                ctx.lineTo(rightX - 6, y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.restore();
+
+                const pillY = isHigh ? Math.max(14, y - 10) : Math.min(H - 14, y + 10);
+                const pillX = Math.max(88, rightX - 66);
+                const bg = isStrong
+                    ? (isHigh ? 'rgba(127, 29, 29, 0.92)' : 'rgba(6, 78, 59, 0.92)')
+                    : 'rgba(30, 41, 59, 0.88)';
+                drawPill(ctx, lv.kind, pillX, pillY, bg, col, '#f8fafc');
+            };
+            drawSwLine(smc.strongLevel, true);
+            drawSwLine(smc.weakLevel, false);
+
+            // EQH / EQL Dotted Liquidity Pools
+            (smc.eqLevels || []).forEach((eq) => {
+                const rawX1 = timeScale.timeToCoordinate(eq.fromTime);
+                const rawX2 = timeScale.timeToCoordinate(eq.toTime);
+                const y = safeY(eq.price);
+                if (y == null || y < 10 || y > H - 10) return;
+                if (rawX1 == null && rawX2 == null) return;
+                const x1 = rawX1 == null ? 46 : Math.max(46, Math.min(rightX, rawX1));
+                const x2 = rawX2 == null ? rightX - 6 : Math.max(46, Math.min(rightX - 4, rawX2));
+                if (x2 - x1 < 6) return;
+
+                const isEqh = eq.kind === 'EQH';
+                const col = isEqh ? '#f97316' : '#06b6d4';
+                ctx.save();
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 1.4;
+                ctx.setLineDash([2, 3]);
+                ctx.beginPath();
+                ctx.moveTo(x1, y);
+                ctx.lineTo(x2, y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.restore();
+
+                const midX = (x1 + x2) / 2;
+                const lblY = isEqh ? Math.max(12, y - 10) : Math.min(H - 12, y + 10);
+                drawPill(ctx, eq.kind, midX, lblY, isEqh ? 'rgba(154, 52, 18, 0.92)' : 'rgba(21, 94, 117, 0.92)', col, '#ffffff');
+            });
         }
     }
 
@@ -1752,7 +2244,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.innerHTML = '';
@@ -1894,12 +2386,49 @@
                 </div>
             `);
         }
+        if (state.showSmc) {
+            const m = state.smc;
+            const trendTxt = !m ? '구조 분석 중'
+                : (m.trend === 1 ? '상승 구조(Bullish)' : (m.trend === -1 ? '하락 구조(Bearish)' : '중립·횡보'));
+            const lastBrkTxt = m && m.latestBreak
+                ? `최근 ${m.latestBreak.type}(${m.latestBreak.dir === 'bull' ? '상방' : '하방'} · ${formatCandleTime(m.latestBreak.toTime)})`
+                : '최근 돌파 미발생';
+            const pdTxt = m && m.pd
+                ? `현재 위치 ${m.pd.zoneLabel} · 50% EQ ${fmtPx(m.pd.eq, state.isOverseas)}`
+                : '';
+            const htfParts = [];
+            if (m && m.htf && m.htf.prevWeek) {
+                htfParts.push(`PWH ${fmtPx(m.htf.prevWeek.hi, state.isOverseas)} / PWL ${fmtPx(m.htf.prevWeek.lo, state.isOverseas)}`);
+            }
+            if (m && m.htf && m.htf.prevDay) {
+                htfParts.push(`PDH ${fmtPx(m.htf.prevDay.hi, state.isOverseas)} / PDL ${fmtPx(m.htf.prevDay.lo, state.isOverseas)}`);
+            }
+            const eqCnt = m && Array.isArray(m.eqLevels) ? m.eqLevels.length : 0;
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🏛️ SMC 구조·유동성</strong>
+                    <span class="cql-fib-controls">
+                        <select id="cql-smc-len-sel" class="cql-fib-sel" title="시장 구조(BOS·CHoCH) 스윙 피벗 길이">
+                            <option value="5" ${state.smcSwingLen === 5 ? 'selected' : ''}>단기 5봉</option>
+                            <option value="10" ${state.smcSwingLen === 10 ? 'selected' : ''}>표준 10봉</option>
+                            <option value="20" ${state.smcSwingLen === 20 ? 'selected' : ''}>장기 20봉</option>
+                        </select>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-struct" ${state.smcShowStruct ? 'checked' : ''}> BOS·CHoCH</label>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-liq" ${state.smcShowLiq ? 'checked' : ''}> 유동성·EQH/L</label>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-pd" ${state.smcShowPd ? 'checked' : ''}> 프리미엄·디스카운트</label>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-smc-htf" ${state.smcShowHtf ? 'checked' : ''}> 전주·전월 고저</label>
+                    </span>
+                    <span class="cql-sub">${esc(trendTxt)} · ${esc(lastBrkTxt)}${pdTxt ? ` · ${esc(pdTxt)}` : ''}${htfParts.length ? ` · ${esc(htfParts.join(' · '))}` : ''} · EQH/L ${eqCnt}건</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
             + (state.showScorecard && state.scorecard ? 1 : 0)
             + (state.showAutoFib && state.autoFib ? 1 : 0)
-            + (state.showVolSr && state.volSr ? 1 : 0);
+            + (state.showVolSr && state.volSr ? 1 : 0)
+            + (state.showSmc && state.smc ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -2014,6 +2543,34 @@
                 });
             }
         }
+
+        // Bind SMC Structure & Liquidity inline control events
+        if (state.showSmc) {
+            const recomputeSmc = () => {
+                savePrefs();
+                state.smc = computeSmcStructure(state.candles, getTfMeta(state.timeframe));
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') {
+                    requestAnimationFrame(() => state.redrawCallback());
+                }
+            };
+            const redrawOnly = () => {
+                savePrefs();
+                if (typeof state.redrawCallback === 'function') {
+                    requestAnimationFrame(() => state.redrawCallback());
+                }
+            };
+            const lenSel = bar.querySelector('#cql-smc-len-sel');
+            if (lenSel) lenSel.addEventListener('change', () => { state.smcSwingLen = Number(lenSel.value) || 10; recomputeSmc(); });
+            const stChk = bar.querySelector('#cql-smc-struct');
+            if (stChk) stChk.addEventListener('change', () => { state.smcShowStruct = stChk.checked; redrawOnly(); });
+            const lqChk = bar.querySelector('#cql-smc-liq');
+            if (lqChk) lqChk.addEventListener('change', () => { state.smcShowLiq = lqChk.checked; redrawOnly(); });
+            const pdChk = bar.querySelector('#cql-smc-pd');
+            if (pdChk) pdChk.addEventListener('change', () => { state.smcShowPd = pdChk.checked; redrawOnly(); });
+            const htfChk = bar.querySelector('#cql-smc-htf');
+            if (htfChk) htfChk.addEventListener('change', () => { state.smcShowHtf = htfChk.checked; redrawOnly(); });
+        }
     }
 
     // =========================================================================
@@ -2100,7 +2657,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 7대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 8대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -2129,6 +2686,10 @@
                     <div class="cql-guide-item">
                         <strong>🧱 볼륨 지지·저항 (Orderflow Volume S/R)</strong>
                         <p>좌우 피벗(기본 5봉) 중 최근 100봉 최대 거래량 대비 기준치(기본 50%↑)가 실린 <b>최신 저항 1개·지지 1개</b>만 자동 식별합니다. 구간 두께는 100봉 평균 캔들 길이로 자동 조절되며, 가격 접근 시 농도가 진해지고 캔들이 잠식한 영역과 잔여 영역을 분리 표시합니다. 우측 박스의 B/S/D는 주변 양·음봉 거래량 추정치이며, 주황/노랑 다이아몬드(◆)는 리테스트 도달 표시(10봉 쿨다운)이므로 <b>캔들 마감 반응</b>을 확인하세요. 돌파·이탈 구간은 점선 잔상(S/R Flip)으로 남겨 돌파 후 리테스트까지 바로 확인할 수 있습니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🏛️ SMC 구조·유동성 (Smart Money Concepts)</strong>
+                        <p>기존 <b>ICT 8대 구름대(FVG·OB·IFVG·BPR)</b>와 겹치지 않는 4대 시장 구조·유동성 도구를 한 번에 제공합니다. ① <b>BOS(추세 지속)·CHoCH(추세 전환)</b> 스윙 돌파선(5/10/20봉 선택), ② <b>Strong/Weak High·Low</b>(방어선 vs 유동성 타깃) 및 <b>EQH·EQL</b>(쌍고·쌍저 유동성 풀), ③ 현재 스윙의 <b>Premium(고평가 50%↑)·50% EQ·Discount(할인 50%↓)</b> 존, ④ <b>전주·전월·전일 고저점(PWH/L·PMH/L·PDH/L)</b>을 개별 체크박스로 깔끔하게 켜고 끌 수 있습니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -2325,10 +2886,12 @@
                 showScorecard: state.showScorecard,
                 showAutoFib: state.showAutoFib,
                 showVolSr: state.showVolSr,
+                showSmc: state.showSmc,
                 fibMode: state.fibMode,
                 fibDirMode: state.fibDirMode,
                 vsrPivotLen: state.vsrPivotLen,
                 vsrVolThresh: state.vsrVolThresh,
+                smcSwingLen: state.smcSwingLen,
             };
         },
         bindToolbar(container, redrawFn) {
@@ -2355,6 +2918,7 @@
             bindChk('#cs-chk-ql-score', '#cs-lbl-ql-score', 'showScorecard');
             bindChk('#cs-chk-ql-fib', '#cs-lbl-ql-fib', 'showAutoFib');
             bindChk('#cs-chk-ql-vsr', '#cs-lbl-ql-vsr', 'showVolSr');
+            bindChk('#cs-chk-ql-smc', '#cs-lbl-ql-smc', 'showSmc');
 
             const tmBtn = container.querySelector('#cs-btn-ql-timemachine');
             if (tmBtn) {
@@ -2383,6 +2947,7 @@
             state.scorecard = computeScorecard(state.candles, state.vcp, state.oneil);
             state.autoFib = computeAutoFibZones(state.candles);
             state.volSr = computeVolumeSr(state.candles);
+            state.smc = computeSmcStructure(state.candles, tfMeta);
             renderSummaryBar();
         },
         drawOnCanvas(ctx, chart, series) {
