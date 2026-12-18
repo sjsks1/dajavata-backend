@@ -2534,8 +2534,7 @@
 
                                 <!-- 상대강도(RS) 벤치마크/대장주 비교 오버레이 -->
                                 <div style="display:inline-flex; align-items:center; gap:6px; margin-left:4px;">
-                                    <select id="cs-compare-select" title="벤치마크 또는 대장주 상대수익률 비교 오버레이"
-                                        style="background:rgba(15,23,42,0.85); color:#fbbf24; border:1px solid rgba(251,191,36,0.35); border-radius:6px; padding:4px 8px; font-size:11.5px; font-weight:700; cursor:pointer; outline:none; font-family:inherit;">
+                                    <select id="cs-compare-select" class="cs-compare-select" title="벤치마크 또는 대장주 상대수익률 비교 오버레이">
                                         <option value="">📊 비교 오버레이 (OFF)</option>
                                         <option value="KOSPI">🇰🇷 KOSPI 지수 비교</option>
                                         <option value="KOSDAQ">🇰🇷 KOSDAQ 지수 비교</option>
@@ -2624,7 +2623,7 @@
                         </div>
 
                         <!-- 1:1 펀더멘털 & 상대강도 대결 비교 바 (비교 오버레이 활성화 시 자동 노출) -->
-                        <div id="cs-compare-duel-bar" style="display:none; margin:0 0 8px 0; padding:10px 14px; background:rgba(15,23,42,0.86); border:1px solid rgba(251,191,36,0.32); border-radius:10px;"></div>
+                        <div id="cs-compare-duel-bar" class="cs-compare-duel-bar" style="display:none;"></div>
 
                         <!-- 차트 범례 및 지표 토글 바 (app3.py 연동) -->
                         <div class="cs-chart-legend-bar">
@@ -6576,22 +6575,22 @@
 
         bar.style.display = 'block';
         bar.innerHTML = `
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:12px;">
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <span style="background:rgba(251,191,36,0.16); color:#fbbf24; border:1px solid rgba(251,191,36,0.35); padding:2px 8px; border-radius:999px; font-weight:800; font-size:11px;">⚔️ 1:1 비교</span>
-                    <strong style="color:#f8fafc;">${escH(aMeta.name)}</strong>
-                    <span style="color:#64748b;">vs</span>
-                    <strong style="color:#fbbf24;">${escH(bMeta ? bMeta.name : niceLabel)}</strong>
+            <div class="cs-duel-row">
+                <div class="cs-duel-names">
+                    <span class="cs-duel-pill">⚔️ 1:1 비교</span>
+                    <strong class="cs-duel-a">${escH(aMeta.name)}</strong>
+                    <span class="cs-duel-vs">vs</span>
+                    <strong class="cs-duel-b">${escH(bMeta ? bMeta.name : niceLabel)}</strong>
                 </div>
-                <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-family:monospace;">
-                    <span>기간수익률: <b style="color:${aWinRet ? '#34d399' : '#cbd5e1'};">${fmtRet(stockRet)}</b> vs <b style="color:${!aWinRet ? '#fbbf24' : '#94a3b8'};">${fmtRet(compRet)}</b></span>
-                    <span>RS Alpha: <b style="color:${alpha >= 0 ? '#34d399' : '#f87171'};">${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p</b></span>
-                    <span>동조화: <b style="color:#38bdf8;">${corrStr}</b>${corrDesc ? ` <span style="font-family:inherit; font-size:11px; color:#94a3b8;">(${corrDesc})</span>` : ''}</span>
+                <div class="cs-duel-metrics">
+                    <span>기간수익률: <b class="${aWinRet ? 'cs-duel-up' : 'cs-duel-muted'}">${fmtRet(stockRet)}</b> vs <b class="${!aWinRet ? 'cs-duel-b' : 'cs-duel-muted'}">${fmtRet(compRet)}</b></span>
+                    <span>RS Alpha: <b class="${alpha >= 0 ? 'cs-duel-up' : 'cs-duel-dn'}">${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p</b></span>
+                    <span>동조화: <b class="cs-duel-cyan">${corrStr}</b>${corrDesc ? ` <span class="cs-duel-desc">(${corrDesc})</span>` : ''}</span>
                     ${bMeta ? `
-                        <span>시총: <b style="color:#e2e8f0;">${escH(aMeta.marcapText)}</b> vs <b style="color:#fbbf24;">${escH(bMeta.marcapText)}</b></span>
-                        ${(aMeta.per !== '-' || bMeta.per !== '-') ? `<span>PER: <b style="color:#e2e8f0;">${escH(aMeta.per)}</b> vs <b style="color:#fbbf24;">${escH(bMeta.per)}</b></span>` : ''}
-                        ${(aMeta.pbr !== '-' || bMeta.pbr !== '-') ? `<span>PBR: <b style="color:#e2e8f0;">${escH(aMeta.pbr)}</b> vs <b style="color:#fbbf24;">${escH(bMeta.pbr)}</b></span>` : ''}
-                    ` : `<span>현재가: <b style="color:#e2e8f0;">${fmtPx(aMeta)}</b></span>`}
+                        <span>시총: <b class="cs-duel-a">${escH(aMeta.marcapText)}</b> vs <b class="cs-duel-b">${escH(bMeta.marcapText)}</b></span>
+                        ${(aMeta.per !== '-' || bMeta.per !== '-') ? `<span>PER: <b class="cs-duel-a">${escH(aMeta.per)}</b> vs <b class="cs-duel-b">${escH(bMeta.per)}</b></span>` : ''}
+                        ${(aMeta.pbr !== '-' || bMeta.pbr !== '-') ? `<span>PBR: <b class="cs-duel-a">${escH(aMeta.pbr)}</b> vs <b class="cs-duel-b">${escH(bMeta.pbr)}</b></span>` : ''}
+                    ` : `<span>현재가: <b class="cs-duel-a">${fmtPx(aMeta)}</b></span>`}
                 </div>
             </div>
         `;
@@ -6622,15 +6621,28 @@
         const isCompareOverseas = isOverseasStock(compareSym);
 
         try {
-            const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}`);
+            if (badge) {
+                badge.style.display = 'inline-block';
+                badge.style.background = 'rgba(56,189,248,0.14)';
+                badge.style.color = '#7dd3fc';
+                badge.textContent = `⏳ ${niceLabel} 비교 로딩 중...`;
+            }
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 16000);
+            const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}`, { signal: ctrl.signal });
+            clearTimeout(tid);
             if (myCompareSeq !== compareReqSeq) return;
-            if (!res.ok) return;
+            if (!res.ok) {
+                if (badge) badge.textContent = `${niceLabel} 비교 조회 실패`;
+                return;
+            }
             const data = await res.json();
             if (myCompareSeq !== compareReqSeq) return;
             const raw = data.priceInfos || [];
             if (raw.length < 5) return;
 
             const isIntraTf = tf.endsWith('m') || tf.endsWith('h');
+            const tfMinutes = isIntraTf ? (tf.endsWith('h') ? (parseInt(tf, 10) || 1) * 60 : (parseInt(tf, 10) || 15)) : 1440;
             const compByDate = new Map();
             const compPointsTs = [];
             raw.forEach(it => {
@@ -6657,7 +6669,7 @@
 
             const baseCandles = state.currentCandles;
             const matched = [];
-            const maxTolSec = isIntraTf ? 1800 : ((tf === '1W' || tf === '1M' || tf === '1Y') ? 86400 * 4 : 86400);
+            const maxTolSec = isIntraTf ? Math.max(1800, tfMinutes * 60) : ((tf === '1W' || tf === '1M' || tf === '1Y') ? 86400 * 4 : 86400);
             for (const c of baseCandles) {
                 let cv = null;
                 if (!isIntraTf && typeof c.time === 'string') {

@@ -184,6 +184,26 @@
 
             const btnStocks = bar.querySelector('#cs-mob-btn-stocks');
             const btnInd = bar.querySelector('#cs-mob-btn-indicators');
+            const syncIndCount = () => {
+                const st = (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function')
+                    ? window.ChartQuantLab.getState()
+                    : null;
+                if (!st) return;
+                const activeCnt = [
+                    st.showVcp, st.showOneil, st.showStockbee, st.showScorecard,
+                    st.showAutoFib, st.showVolSr, st.showSmc, st.showKlc,
+                    st.showMtf, st.showAcp, st.showTop5, st.showClassic,
+                ].filter(Boolean).length;
+                const sp = btnInd.querySelector('span');
+                if (sp) sp.textContent = activeCnt > 0 ? `지표 · 퀀트랩 (${activeCnt})` : '지표 · 퀀트랩';
+            };
+            syncIndCount();
+            const legendBarWatch = scannerRoot.querySelector('.cs-chart-legend-bar');
+            if (legendBarWatch && !legendBarWatch.dataset.mobCntBound) {
+                legendBarWatch.dataset.mobCntBound = '1';
+                legendBarWatch.addEventListener('change', () => setTimeout(syncIndCount, 40));
+                legendBarWatch.addEventListener('click', () => setTimeout(syncIndCount, 60));
+            }
 
             btnStocks.addEventListener('click', () => {
                 const stockPanel = scannerRoot.querySelector('#cs-stock-panel');

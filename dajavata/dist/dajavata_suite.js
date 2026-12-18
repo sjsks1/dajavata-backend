@@ -1781,14 +1781,31 @@
             const st = (window.ChartScanner && typeof window.ChartScanner.getState === 'function')
                 ? window.ChartScanner.getState()
                 : {};
-            const active = st.selectedStock || {};
-            const name = payload.name || active.name || (document.querySelector('#cs-chart-title')?.textContent || 'DAJAVATA 차트').trim();
-            const code = payload.code || active.code || '';
-            const priceTxt = (document.querySelector('#cs-chart-price')?.textContent || '').trim();
-            const chgTxt = (document.querySelector('#cs-chart-change')?.textContent || '').trim();
-            const tfTxt = st.timeframe || 'day';
+            const active = st.currentStock || st.selectedStock || {};
+            const name = payload.name || active.name || (document.querySelector('#cs-stock-header .cs-sh-name, #cs-chart-title')?.textContent || 'DAJAVATA 차트').trim();
+            const code = payload.code || active.code || st.selectedStockCode || '';
+            const isUs = /^[A-Za-z.\-]+$/.test(String(code || '')) && String(code).length <= 6;
+            const rawPx = Number(active.price || 0);
+            const rawChg = active.dailyChangeRate !== undefined ? Number(active.dailyChangeRate) : Number(active.changeRate || 0);
+            const priceTxt = rawPx > 0
+                ? (isUs ? `$${rawPx.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `${Math.round(rawPx).toLocaleString('ko-KR')}원`)
+                : (document.querySelector('#cs-stock-header .cs-sh-price, #cs-chart-price')?.textContent || '').trim();
+            const chgTxt = Number.isFinite(rawChg)
+                ? `(${rawChg >= 0 ? '+' : ''}${rawChg.toFixed(2)}%)`
+                : (document.querySelector('#cs-stock-header .cs-sh-change, #cs-chart-change')?.textContent || '').trim();
+            const tfRaw = st.activeTimeframe || st.timeframe || '1D';
+            const tfLabelMap = { '1D': '일봉', '1W': '주봉', '1M': '월봉', '1Y': '년봉', '1h': '1시간봉', '2h': '2시간봉', '4h': '4시간봉', '8h': '8시간봉' };
+            const tfTxt = tfLabelMap[tfRaw] || (tfRaw.endsWith('m') ? `${tfRaw.slice(0, -1)}분봉` : tfRaw);
+            const qlSt = (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function') ? window.ChartQuantLab.getState() : {};
+            const qlTags = [
+                qlSt.showVcp && 'VCP', qlSt.showOneil && 'FTD', qlSt.showStockbee && 'MB·EP',
+                qlSt.showAutoFib && '피보나치', qlSt.showVolSr && '볼륨S/R', qlSt.showSmc && 'SMC',
+                qlSt.showKlc && '키레벨', qlSt.showMtf && 'MTF', qlSt.showAcp && '오토패턴',
+                qlSt.showTop5 && '슈퍼트렌드', qlSt.showClassic && '클래식팩',
+            ].filter(Boolean);
+            const qlStr = qlTags.length ? `  ·  활성: ${qlTags.slice(0, 4).join('·')}${qlTags.length > 4 ? ` 외 ${qlTags.length - 4}` : ''}` : '';
 
-            drawCardBaseFrame(ctx, W, H, 'AI CHART SCANNER', `${name} ${code ? `(${code})` : ''}`, `${priceTxt}  ${chgTxt}  ·  타임프레임: ${tfTxt}`);
+            drawCardBaseFrame(ctx, W, H, 'AI CHART SCANNER', `${name} ${code ? `(${code})` : ''}`, `${priceTxt} ${chgTxt}  ·  ${tfTxt}${qlStr}`.trim());
 
             // 차트 영역 배경
             const bx = 44, by = 164, bw = W - 88, bh = 382;

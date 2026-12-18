@@ -2634,6 +2634,71 @@ body.light-theme .cql-quick-preset-sel option {
     color: #0f172a;
 }
 
+/* =========================================================================
+   ⚔️ Compare Overlay Select & 1:1 Duel Bar (Dark + Light Theme)
+   ========================================================================= */
+.cs-compare-select {
+    background: rgba(15, 23, 42, 0.85);
+    color: #fbbf24;
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    outline: none;
+    font-family: inherit;
+}
+.cs-compare-select option { background: #0f172a; color: #f8fafc; }
+.cs-compare-duel-bar {
+    margin: 0 0 6px 0;
+    padding: 8px 14px;
+    background: rgba(15, 23, 42, 0.86);
+    border: 1px solid rgba(251, 191, 36, 0.32);
+    border-radius: 10px;
+    color: #cbd5e1;
+}
+.cs-duel-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12px; }
+.cs-duel-names { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cs-duel-pill {
+    background: rgba(251, 191, 36, 0.16);
+    color: #fbbf24;
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 800;
+    font-size: 11px;
+}
+.cs-duel-a { color: #f8fafc; }
+.cs-duel-b { color: #fbbf24; }
+.cs-duel-vs { color: #64748b; }
+.cs-duel-metrics { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-family: ui-monospace, Pretendard, monospace; }
+.cs-duel-up { color: #34d399; }
+.cs-duel-dn { color: #f87171; }
+.cs-duel-cyan { color: #38bdf8; }
+.cs-duel-muted { color: #94a3b8; }
+.cs-duel-desc { font-family: inherit; font-size: 11px; color: #94a3b8; }
+
+body.light-theme .cs-compare-select {
+    background: #fffbeb;
+    color: #b45309;
+    border-color: #f59e0b;
+}
+body.light-theme .cs-compare-select option { background: #ffffff; color: #0f172a; }
+body.light-theme .cs-compare-duel-bar {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #334155;
+}
+body.light-theme .cs-duel-pill { background: #fef3c7; color: #b45309; border-color: #f59e0b; }
+body.light-theme .cs-duel-a { color: #0f172a; }
+body.light-theme .cs-duel-b { color: #b45309; }
+body.light-theme .cs-duel-up { color: #059669; }
+body.light-theme .cs-duel-dn { color: #dc2626; }
+body.light-theme .cs-duel-cyan { color: #0284c7; }
+body.light-theme .cs-duel-muted,
+body.light-theme .cs-duel-desc { color: #64748b; }
+
 
 
 

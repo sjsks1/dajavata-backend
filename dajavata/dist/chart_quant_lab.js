@@ -5263,6 +5263,7 @@
                         <button type="button" class="cql-fib-sel" id="cql-zoom-out" title="축소 (-)">➖ 축소</button>
                         <button type="button" class="cql-fib-sel" id="cql-zoom-all" title="전체 기간 보기">🗺️ 전체(${total}봉)</button>
                         <button type="button" class="cql-fib-sel" id="cql-zoom-reset" title="기본 보기 복원">↺ 초기화</button>
+                        <button type="button" class="cql-fib-calc-btn" id="cql-zoom-save" title="현재 확대 차트를 고화질 PNG 이미지로 저장">📸 PNG</button>
                         <button type="button" class="cql-close-btn" id="cql-zoom-close" aria-label="닫기">×</button>
                     </div>
                 </div>
@@ -5697,6 +5698,32 @@
         overlay.querySelector('#cql-zoom-out').addEventListener('click', () => zoomBy(1.4));
         overlay.querySelector('#cql-zoom-all').addEventListener('click', () => { winSize = total; endIdx = total; renderZoom(); });
         overlay.querySelector('#cql-zoom-reset').addEventListener('click', () => { winSize = defaultWin; endIdx = total; hoverIdx = total - 1; renderZoom(); });
+        overlay.querySelector('#cql-zoom-save').addEventListener('click', () => {
+            try {
+                const isLight = document.body.classList.contains('light-theme');
+                const out = document.createElement('canvas');
+                const padTop = 64;
+                out.width = cv.width;
+                out.height = cv.height + padTop;
+                const octx = out.getContext('2d');
+                octx.fillStyle = isLight ? '#ffffff' : '#0f172a';
+                octx.fillRect(0, 0, out.width, out.height);
+                const scale = Math.max(1, cv.width / Math.max(1, cv.clientWidth || 900));
+                octx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+                octx.font = `800 ${Math.round(14 * scale)}px Pretendard, sans-serif`;
+                octx.fillText(titleEl.textContent || 'DAJAVATA Chart', Math.round(14 * scale), Math.round(22 * scale));
+                octx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                octx.font = `600 ${Math.round(11 * scale)}px Pretendard, sans-serif`;
+                const hudPlain = (hudEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+                octx.fillText(hudPlain, Math.round(14 * scale), Math.round(44 * scale));
+                octx.drawImage(cv, 0, padTop);
+                const a = document.createElement('a');
+                const safeName = `${(state.stock && state.stock.code) || stockName || 'chart'}_${activeKey}`.replace(/[^\w가-힣-]/g, '');
+                a.download = `dajavata_${safeName}.png`;
+                a.href = out.toDataURL('image/png');
+                a.click();
+            } catch (err) {}
+        });
         overlay.querySelector('#cql-zoom-close').addEventListener('click', closeAllModals);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
 
