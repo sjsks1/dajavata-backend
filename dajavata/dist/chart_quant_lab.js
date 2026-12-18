@@ -8,6 +8,7 @@
    4. 4-Axis Observed Momentum & Trend Quality Scorecard (Neutral Observation)
    5. Time Machine Monte Carlo Bootstrap Simulator (3,000 paths from empirical returns)
    6. Auto Fibonacci Pullback & Reversal Zones (ATR Swing + Candle Close Reaction + Auto SL/TP/BE)
+   7. Orderflow Volume Support & Resistance (Volume-Filtered Pivot S/R + B/S/D + Diamonds + S/R Flip)
    ========================================================================= */
 (function () {
     'use strict';
@@ -20,11 +21,17 @@
         showStockbee: false,
         showScorecard: false,
         showAutoFib: false,
+        showVolSr: false,
         fibMode: 'balanced',      // 'responsive' (1.5x) | 'balanced' (2.0x) | 'structural' (3.5x)
         fibDirMode: 'stock',      // 'stock' (현물 매수·과열경계) | 'both' (양방향 롱/숏)
         fibMoveBE: true,          // TP1 도달 시 본절(진입가) 자동 이동
         fibShowHistory: true,     // 지난 시나리오 라인 표시
         fibShowDash: true,        // 우상단 컴팩트 상태표 표시
+        vsrPivotLen: 5,           // 3 | 5 | 8 | 10
+        vsrVolThresh: 35,         // 20 | 35(주식권장) | 50(원본) | 70 | 80 (%)
+        vsrColorScheme: 'kr',     // 'kr' (빨강 저항·초록 지지) | 'orig' (파랑 저항·초록 지지)
+        vsrShowMid: true,         // 중앙선 표시
+        vsrShowFlip: true,        // 직전 돌파구간 리테스트 잔상(S/R Flip) 표시
         candles: [],
         stock: null,
         isOverseas: false,
@@ -34,6 +41,7 @@
         stockbee: null,
         scorecard: null,
         autoFib: null,
+        volSr: null,
         redrawCallback: null,
     };
 
@@ -115,11 +123,17 @@
             if (typeof p.showStockbee === 'boolean') state.showStockbee = p.showStockbee;
             if (typeof p.showScorecard === 'boolean') state.showScorecard = p.showScorecard;
             if (typeof p.showAutoFib === 'boolean') state.showAutoFib = p.showAutoFib;
+            if (typeof p.showVolSr === 'boolean') state.showVolSr = p.showVolSr;
             if (p.fibMode === 'responsive' || p.fibMode === 'balanced' || p.fibMode === 'structural') state.fibMode = p.fibMode;
             if (p.fibDirMode === 'stock' || p.fibDirMode === 'both') state.fibDirMode = p.fibDirMode;
             if (typeof p.fibMoveBE === 'boolean') state.fibMoveBE = p.fibMoveBE;
             if (typeof p.fibShowHistory === 'boolean') state.fibShowHistory = p.fibShowHistory;
             if (typeof p.fibShowDash === 'boolean') state.fibShowDash = p.fibShowDash;
+            if ([3, 5, 8, 10].includes(Number(p.vsrPivotLen))) state.vsrPivotLen = Number(p.vsrPivotLen);
+            if ([20, 30, 35, 50, 70, 80].includes(Number(p.vsrVolThresh))) state.vsrVolThresh = Number(p.vsrVolThresh);
+            if (p.vsrColorScheme === 'kr' || p.vsrColorScheme === 'orig') state.vsrColorScheme = p.vsrColorScheme;
+            if (typeof p.vsrShowMid === 'boolean') state.vsrShowMid = p.vsrShowMid;
+            if (typeof p.vsrShowFlip === 'boolean') state.vsrShowFlip = p.vsrShowFlip;
         } catch (e) {}
     }
 
@@ -131,11 +145,17 @@
                 showStockbee: state.showStockbee,
                 showScorecard: state.showScorecard,
                 showAutoFib: state.showAutoFib,
+                showVolSr: state.showVolSr,
                 fibMode: state.fibMode,
                 fibDirMode: state.fibDirMode,
                 fibMoveBE: state.fibMoveBE,
                 fibShowHistory: state.fibShowHistory,
                 fibShowDash: state.fibShowDash,
+                vsrPivotLen: state.vsrPivotLen,
+                vsrVolThresh: state.vsrVolThresh,
+                vsrColorScheme: state.vsrColorScheme,
+                vsrShowMid: state.vsrShowMid,
+                vsrShowFlip: state.vsrShowFlip,
             }));
         } catch (e) {}
     }
@@ -605,6 +625,206 @@
             signals: signals.slice(-16),
             trades: closedTrades.slice(-6),
             activeTrade: activeTrade || pendingTrade,
+        };
+    }
+
+    // =========================================================================
+    // 7. Orderflow Volume Support & Resistance Engine (Causal Pivot + Vol Filter)
+    //    - Left/Right Pivot Length L (default 5), confirmed at pIdx + L
+    //    - Volume Strength % = pivotVol / max(vol, 100) * 100 >= Threshold (default 50%)
+    //    - Zone Thickness = 100-bar Avg Candle Range (High - Low)
+    //    - Dynamic Proximity Opacity + Mitigation Split + B/S/D Estimate + Diamond (10-bar cooldown)
+    //    - DAJAVATA Exclusive: Broken S/R Flip Ghost + Distance % & R:R Auto-Check
+    // =========================================================================
+    function fmtCompactVol(v) {
+        const abs = Math.abs(Number(v) || 0);
+        const sign = Number(v) < 0 ? '-' : '';
+        if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(1)}B`;
+        if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(1)}M`;
+        if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(1)}K`;
+        return `${sign}${Math.round(abs)}`;
+    }
+
+    function computeVolumeSr(candles) {
+        if (!Array.isArray(candles) || candles.length < 30) return null;
+        const n = candles.length;
+        const L = Math.max(2, Math.min(15, Number(state.vsrPivotLen) || 5));
+        const thresh = Math.max(0, Math.min(95, Number(state.vsrVolThresh) || 50));
+
+        let activeRes = null;
+        let activeSup = null;
+        let brokenFlip = null;
+        const diamonds = [];
+
+        const rollingMaxVol = (endIdx) => {
+            const st = Math.max(0, endIdx - 99);
+            let mx = 0;
+            for (let k = st; k <= endIdx; k++) {
+                const vol = Number(candles[k].volume) || 0;
+                if (vol > mx) mx = vol;
+            }
+            return mx;
+        };
+
+        const rollingAvgRange = (endIdx) => {
+            const st = Math.max(0, endIdx - 99);
+            let sum = 0, cnt = 0;
+            for (let k = st; k <= endIdx; k++) {
+                const rng = Math.max(0, (Number(candles[k].high) || 0) - (Number(candles[k].low) || 0));
+                if (rng > 0) { sum += rng; cnt++; }
+            }
+            return cnt > 0 ? (sum / cnt) : ((Number(candles[endIdx].close) || 1) * 0.02);
+        };
+
+        const calcOrderflowBSD = (centerIdx) => {
+            const s = Math.max(0, centerIdx - L);
+            const e = Math.min(n - 1, centerIdx + L);
+            let buyVol = 0, sellVol = 0;
+            for (let k = s; k <= e; k++) {
+                const ck = candles[k];
+                const vol = Number(ck.volume) || 0;
+                if ((Number(ck.close) || 0) >= (Number(ck.open) || 0)) buyVol += vol;
+                else sellVol += vol;
+            }
+            return { buyVol, sellVol, delta: buyVol - sellVol };
+        };
+
+        for (let i = L * 2; i < n; i++) {
+            const pIdx = i - L;
+            const pc = candles[pIdx];
+            const pHi = Number(pc.high) || 0;
+            const pLo = Number(pc.low) || 0;
+            const pVol = Number(pc.volume) || 0;
+
+            let isPivHigh = pHi > 0;
+            let isPivLow = pLo > 0;
+            for (let k = pIdx - L; k <= pIdx + L; k++) {
+                if (k === pIdx) continue;
+                const ck = candles[k];
+                if ((Number(ck.high) || 0) > pHi || ((Number(ck.high) || 0) === pHi && k > pIdx)) isPivHigh = false;
+                if ((Number(ck.low) || 0) < pLo || ((Number(ck.low) || 0) === pLo && k > pIdx)) isPivLow = false;
+                if (!isPivHigh && !isPivLow) break;
+            }
+
+            if (isPivHigh || isPivLow) {
+                const maxV = rollingMaxVol(pIdx);
+                const volPct = maxV > 0 ? (pVol / maxV) * 100 : 0;
+                if (volPct >= thresh) {
+                    const avgRng = rollingAvgRange(pIdx);
+                    const halfW = avgRng * 0.5;
+                    const bsd = calcOrderflowBSD(pIdx);
+                    if (isPivHigh) {
+                        activeRes = {
+                            kind: 'res',
+                            mid: pHi,
+                            hi: pHi + halfW,
+                            lo: Math.max(0.01, pHi - halfW),
+                            pivotIdx: pIdx,
+                            confirmIdx: i,
+                            confirmTime: candles[i].time,
+                            volPct: Number(volPct.toFixed(1)),
+                            buyVol: bsd.buyVol,
+                            sellVol: bsd.sellVol,
+                            delta: bsd.delta,
+                            testedHigh: Math.max(0.01, pHi - halfW),
+                            lastDiamondIdx: -999,
+                        };
+                    }
+                    if (isPivLow) {
+                        activeSup = {
+                            kind: 'sup',
+                            mid: pLo,
+                            hi: pLo + halfW,
+                            lo: Math.max(0.01, pLo - halfW),
+                            pivotIdx: pIdx,
+                            confirmIdx: i,
+                            confirmTime: candles[i].time,
+                            volPct: Number(volPct.toFixed(1)),
+                            buyVol: bsd.buyVol,
+                            sellVol: bsd.sellVol,
+                            delta: bsd.delta,
+                            testedLow: pLo + halfW,
+                            lastDiamondIdx: -999,
+                        };
+                    }
+                }
+            }
+
+            // Evaluate current bar i against active Resistance & Support
+            const cur = candles[i];
+            const cHi = Number(cur.high) || 0;
+            const cLo = Number(cur.low) || 0;
+            const cCl = Number(cur.close) || 0;
+
+            if (activeRes && i > activeRes.confirmIdx) {
+                if (cCl > activeRes.hi) {
+                    brokenFlip = {
+                        ...activeRes,
+                        flipLabel: '↺ 돌파→지지 리테스트',
+                        brokenIdx: i,
+                        brokenTime: cur.time,
+                    };
+                    activeRes = null;
+                } else {
+                    if (cHi > activeRes.testedHigh) {
+                        activeRes.testedHigh = Math.min(activeRes.hi, cHi);
+                    }
+                    if (cHi >= activeRes.mid && cHi <= activeRes.hi && (i - activeRes.lastDiamondIdx >= 10)) {
+                        activeRes.lastDiamondIdx = i;
+                        diamonds.push({ kind: 'res', idx: i, time: cur.time, price: cHi });
+                    }
+                }
+            }
+
+            if (activeSup && i > activeSup.confirmIdx) {
+                if (cCl < activeSup.lo) {
+                    brokenFlip = {
+                        ...activeSup,
+                        flipLabel: '↺ 이탈→저항 리테스트',
+                        brokenIdx: i,
+                        brokenTime: cur.time,
+                    };
+                    activeSup = null;
+                } else {
+                    if (cLo < activeSup.testedLow) {
+                        activeSup.testedLow = Math.max(activeSup.lo, cLo);
+                    }
+                    if (cLo <= activeSup.mid && cLo >= activeSup.lo && (i - activeSup.lastDiamondIdx >= 10)) {
+                        activeSup.lastDiamondIdx = i;
+                        diamonds.push({ kind: 'sup', idx: i, time: cur.time, price: cLo });
+                    }
+                }
+            }
+        }
+
+        const lastClose = Number(candles[n - 1].close) || 0;
+        const avgRangeNow = rollingAvgRange(n - 1);
+        const resDistPct = (activeRes && lastClose > 0) ? Number((((activeRes.mid - lastClose) / lastClose) * 100).toFixed(2)) : null;
+        const supDistPct = (activeSup && lastClose > 0) ? Number((((activeSup.mid - lastClose) / lastClose) * 100).toFixed(2)) : null;
+        const resNear = !!(activeRes && Math.abs(activeRes.lo - lastClose) <= avgRangeNow * 1.4);
+        const supNear = !!(activeSup && Math.abs(lastClose - activeSup.hi) <= avgRangeNow * 1.4);
+        let estRR = null;
+        if (activeRes && activeSup && lastClose > activeSup.lo && activeRes.mid > lastClose) {
+            const risk = lastClose - activeSup.lo;
+            const reward = activeRes.mid - lastClose;
+            if (risk > 0) estRR = Number((reward / risk).toFixed(2));
+        }
+
+        return {
+            pivotLen: L,
+            volThresh: thresh,
+            lastClose,
+            avgRangeNow,
+            activeRes,
+            activeSup,
+            brokenFlip,
+            diamonds: diamonds.slice(-24),
+            resDistPct,
+            supDistPct,
+            resNear,
+            supNear,
+            estRR,
+            barsTotal: n,
         };
     }
 
@@ -1090,6 +1310,182 @@
         if (state.showAutoFib && state.autoFib) {
             drawAutoFibOnCanvas(ctx, timeScale, series, W, H, rightX, state.autoFib);
         }
+
+        // 5. Orderflow Volume Support & Resistance (Active Res/Sup, Mitigation, B/S/D Box, Diamonds, S/R Flip)
+        if (state.showVolSr && state.volSr) {
+            drawVolSrOnCanvas(ctx, timeScale, series, W, H, rightX, state.volSr);
+        }
+    }
+
+    function drawVolSrOnCanvas(ctx, timeScale, series, W, H, rightX, vsr) {
+        const isLight = document.body.classList.contains('light-theme');
+        const safeX = (t, fallback) => {
+            const x = timeScale.timeToCoordinate(t);
+            return (x != null && !isNaN(x)) ? x : fallback;
+        };
+        const safeY = (p) => {
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+
+        const resRgb = state.vsrColorScheme === 'orig' ? '59, 130, 246' : '239, 68, 68';
+        const resHex = state.vsrColorScheme === 'orig' ? (isLight ? '#1d4ed8' : '#60a5fa') : (isLight ? '#dc2626' : '#f87171');
+        const supRgb = '16, 185, 129';
+        const supHex = isLight ? '#047857' : '#34d399';
+        const zoneRight = rightX - 6;
+
+        // 1) Broken S/R Flip Ghost Zone (dashed subtle retest reference)
+        if (state.vsrShowFlip && vsr.brokenFlip) {
+            const bf = vsr.brokenFlip;
+            const x1 = Math.max(44, safeX(bf.brokenTime, 60));
+            const yHi = safeY(bf.hi);
+            const yLo = safeY(bf.lo);
+            if (yHi != null && yLo != null && x1 < zoneRight - 20) {
+                const top = Math.min(yHi, yLo);
+                const h = Math.max(4, Math.abs(yLo - yHi));
+                if (top < H + 10 && top + h > -10) {
+                    ctx.save();
+                    ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.08)' : 'rgba(251, 191, 36, 0.07)';
+                    ctx.fillRect(x1, top, zoneRight - x1, h);
+                    ctx.strokeStyle = isLight ? 'rgba(180, 83, 9, 0.65)' : 'rgba(251, 191, 36, 0.55)';
+                    ctx.lineWidth = 1.1;
+                    ctx.setLineDash([5, 4]);
+                    ctx.strokeRect(x1, top, zoneRight - x1, h);
+                    ctx.setLineDash([]);
+                    ctx.font = '700 10px Pretendard, sans-serif';
+                    ctx.fillStyle = isLight ? '#b45309' : '#fcd34d';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(`${bf.flipLabel} (${fmtPx(bf.mid, state.isOverseas)})`, x1 + 6, Math.max(12, Math.min(H - 12, top + h / 2)));
+                    ctx.restore();
+                }
+            }
+        }
+
+        // 2) Active Resistance & Support Zone Renderer (Dynamic Proximity + Mitigation Split + Right B/S/D Box)
+        const drawZone = (z, isRes, isNear) => {
+            if (!z) return;
+            const x1 = Math.max(44, safeX(z.confirmTime, 48));
+            const yHi = safeY(z.hi);
+            const yLo = safeY(z.lo);
+            const yMid = safeY(z.mid);
+            if (yHi == null || yLo == null || yMid == null) return;
+            const top = Math.min(yHi, yLo);
+            const bot = Math.max(yHi, yLo);
+            const h = Math.max(6, bot - top);
+            if (top > H + 10 || bot < -10) return;
+
+            const ageBars = Math.max(1, vsr.barsTotal - z.confirmIdx);
+            const ageFade = Math.min(1, 0.35 + (ageBars / 50) * 0.65);
+            const baseAlpha = (isNear ? 0.24 : 0.13) * ageFade;
+            const rgb = isRes ? resRgb : supRgb;
+            const hex = isRes ? resHex : supHex;
+            const boxW = Math.max(16, zoneRight - x1);
+
+            ctx.save();
+            // Subtle tested/mitigated base fill across full zone
+            ctx.fillStyle = `rgba(${rgb}, ${(baseAlpha * 0.42).toFixed(3)})`;
+            ctx.fillRect(x1, top, boxW, h);
+
+            // Untested remaining band highlighted stronger
+            if (isRes) {
+                const yTest = safeY(z.testedHigh);
+                if (yTest != null) {
+                    const utTop = top;
+                    const utBot = Math.max(top, Math.min(bot, yTest));
+                    if (utBot - utTop > 1) {
+                        ctx.fillStyle = `rgba(${rgb}, ${baseAlpha.toFixed(3)})`;
+                        ctx.fillRect(x1, utTop, boxW, utBot - utTop);
+                    }
+                }
+            } else {
+                const yTest = safeY(z.testedLow);
+                if (yTest != null) {
+                    const utTop = Math.max(top, Math.min(bot, yTest));
+                    const utBot = bot;
+                    if (utBot - utTop > 1) {
+                        ctx.fillStyle = `rgba(${rgb}, ${baseAlpha.toFixed(3)})`;
+                        ctx.fillRect(x1, utTop, boxW, utBot - utTop);
+                    }
+                }
+            }
+
+            // Outer zone border (brighter when price approaches)
+            ctx.strokeStyle = `rgba(${rgb}, ${(isNear ? 0.85 : 0.48).toFixed(2)})`;
+            ctx.lineWidth = isNear ? 1.5 : 1.05;
+            ctx.strokeRect(x1, top, boxW, h);
+
+            // Middle line (exact pivot price)
+            if (state.vsrShowMid && yMid > 6 && yMid < H - 6) {
+                ctx.strokeStyle = `rgba(${rgb}, 0.82)`;
+                ctx.lineWidth = 1.25;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath();
+                ctx.moveTo(x1, yMid);
+                ctx.lineTo(zoneRight, yMid);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+
+            // Right-side Orderflow Info Box (% Strength + B / S / D)
+            const infoW = W >= 560 ? 156 : 112;
+            const infoH = Math.max(38, Math.min(52, h + 14));
+            const ix = Math.max(48, zoneRight - infoW - 2);
+            const iy = Math.max(8, Math.min(H - infoH - 8, yMid - infoH / 2));
+
+            ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.90)';
+            ctx.strokeStyle = `rgba(${rgb}, 0.72)`;
+            ctx.lineWidth = 1.1;
+            ctx.fillRect(ix, iy, infoW, infoH);
+            ctx.strokeRect(ix, iy, infoW, infoH);
+
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.font = '800 10.5px Pretendard, sans-serif';
+            ctx.fillStyle = hex;
+            const titleTxt = `${isRes ? '저항' : '지지'} ${z.volPct}%${isNear ? ' 🔥' : ''}`;
+            ctx.fillText(titleTxt, ix + 7, iy + 13);
+
+            ctx.textAlign = 'right';
+            ctx.font = '700 10px Pretendard, sans-serif';
+            ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+            ctx.fillText(fmtPx(z.mid, state.isOverseas), ix + infoW - 6, iy + 13);
+
+            if (W >= 560) {
+                ctx.textAlign = 'left';
+                ctx.font = '600 9.5px ui-monospace, Pretendard, sans-serif';
+                ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
+                const dSign = z.delta >= 0 ? '+' : '';
+                ctx.fillText(`B:${fmtCompactVol(z.buyVol)} S:${fmtCompactVol(z.sellVol)} D:${dSign}${fmtCompactVol(z.delta)}`, ix + 7, iy + infoH - 11);
+            }
+            ctx.restore();
+        };
+
+        drawZone(vsr.activeRes, true, vsr.resNear);
+        drawZone(vsr.activeSup, false, vsr.supNear);
+
+        // 3) Diamond Retest Markers (◆ Orange above Res, ◆ Yellow below Sup)
+        (vsr.diamonds || []).forEach((dm) => {
+            const x = timeScale.timeToCoordinate(dm.time);
+            const y = safeY(dm.price);
+            if (x == null || y == null || isNaN(x) || x < 42 || x > rightX) return;
+            const isRes = dm.kind === 'res';
+            const dy = isRes ? Math.max(12, y - 12) : Math.min(H - 12, y + 12);
+            const r = 5.5;
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(x, dy - r);
+            ctx.lineTo(x + r, dy);
+            ctx.lineTo(x, dy + r);
+            ctx.lineTo(x - r, dy);
+            ctx.closePath();
+            ctx.fillStyle = isRes ? '#f97316' : '#facc15';
+            ctx.fill();
+            ctx.strokeStyle = isLight ? '#0f172a' : '#ffffff';
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+            ctx.restore();
+        });
     }
 
     function drawAutoFibOnCanvas(ctx, timeScale, series, W, H, rightX, fib) {
@@ -1293,6 +1689,14 @@
                 invalidated: '추세돌파 취소',
                 expired: '만료',
             };
+            const stShortMap = {
+                armed: '대기',
+                touched: '터치',
+                signal: '시그널',
+                failed: '실패',
+                invalidated: '돌파취소',
+                expired: '만료',
+            };
             const modeLbl = state.fibMode === 'responsive' ? 'Responsive (1.5×)' : (state.fibMode === 'structural' ? 'Structural (3.5×)' : 'Balanced (2.0×)');
             const biasLbl = w.invalidated ? '파동 무효화 (대기)' : (w.bias === 'bull' ? '상승 파동 (Bullish)' : '하락 파동 (Bearish)');
             const tr = fib.activeTrade;
@@ -1304,7 +1708,7 @@
                 ['스윙 모드', modeLbl, isLight ? '#0f172a' : '#f8fafc'],
                 ['기준 파동', biasLbl, w.invalidated ? '#94a3b8' : (w.bias === 'bull' ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171'))],
                 ['Pullback', stMap[w.pbState] || w.pbState, isLight ? '#0369a1' : '#38bdf8'],
-                ['Rev 1 / 2', `${stMap[w.r1State] || w.r1State} · ${stMap[w.r2State] || w.r2State}`, isLight ? '#b45309' : '#fbbf24'],
+                ['Rev 1 / 2', `${stShortMap[w.r1State] || w.r1State} · ${stShortMap[w.r2State] || w.r2State}`, isLight ? '#b45309' : '#fbbf24'],
                 ['시나리오', trLbl, tr ? (tr.dir === 'long' ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171')) : '#94a3b8'],
             ];
 
@@ -1348,7 +1752,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.innerHTML = '';
@@ -1449,11 +1853,53 @@
                 </div>
             `);
         }
+        if (state.showVolSr) {
+            const v = state.volSr;
+            const resTxt = v && v.activeRes
+                ? `저항 ${fmtPx(v.activeRes.mid, state.isOverseas)}(${v.resDistPct >= 0 ? '+' : ''}${v.resDistPct}%, 강도 ${v.activeRes.volPct}%)`
+                : '활성 저항 없음';
+            const supTxt = v && v.activeSup
+                ? `지지 ${fmtPx(v.activeSup.mid, state.isOverseas)}(${v.supDistPct >= 0 ? '+' : ''}${v.supDistPct}%, 강도 ${v.activeSup.volPct}%)`
+                : '활성 지지 없음';
+            const rrTxt = v && v.estRR != null
+                ? ` · 손익비 ${v.estRR}:1${v.estRR < 1.2 ? '(좁음·주의)' : ''}`
+                : '';
+            const canSendVsr = !!(v && v.activeSup && v.lastClose > v.activeSup.lo);
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🧱 볼륨 지지·저항</strong>
+                    <span class="cql-fib-controls">
+                        <select id="cql-vsr-len-sel" class="cql-fib-sel" title="피벗 좌우 캔들 비교 길이 (확정 지연 봉 수)">
+                            <option value="3" ${state.vsrPivotLen === 3 ? 'selected' : ''}>피벗 3봉</option>
+                            <option value="5" ${state.vsrPivotLen === 5 ? 'selected' : ''}>피벗 5봉(기본)</option>
+                            <option value="8" ${state.vsrPivotLen === 8 ? 'selected' : ''}>피벗 8봉</option>
+                            <option value="10" ${state.vsrPivotLen === 10 ? 'selected' : ''}>피벗 10봉</option>
+                        </select>
+                        <select id="cql-vsr-vol-sel" class="cql-fib-sel" title="최근 100봉 최대 거래량 대비 통과 기준(%)">
+                            <option value="20" ${state.vsrVolThresh === 20 ? 'selected' : ''}>거래량 20%↑</option>
+                            <option value="35" ${state.vsrVolThresh === 35 ? 'selected' : ''}>거래량 35%↑(주식권장)</option>
+                            <option value="50" ${state.vsrVolThresh === 50 ? 'selected' : ''}>거래량 50%↑(원본)</option>
+                            <option value="70" ${state.vsrVolThresh === 70 ? 'selected' : ''}>거래량 70%↑</option>
+                            <option value="80" ${state.vsrVolThresh === 80 ? 'selected' : ''}>거래량 80%↑</option>
+                        </select>
+                        <select id="cql-vsr-col-sel" class="cql-fib-sel" title="저항·지지 색상 테마">
+                            <option value="kr" ${state.vsrColorScheme === 'kr' ? 'selected' : ''}>🔴🟢 표준색상</option>
+                            <option value="orig" ${state.vsrColorScheme === 'orig' ? 'selected' : ''}>🔵🟢 원본색상</option>
+                        </select>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-vsr-mid" ${state.vsrShowMid ? 'checked' : ''}> 중앙선</label>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-vsr-flip" ${state.vsrShowFlip ? 'checked' : ''}> 돌파잔상</label>
+                        ${canSendVsr ? `<button type="button" class="cql-fib-calc-btn" id="cql-vsr-send-calc" title="현재가·지지 하단 손절·저항 목표가를 리스크 계산기로 즉시 전송">🧮 계산기 전송</button>` : ''}
+                    </span>
+                    <span class="cql-sub">${esc(resTxt)} · ${esc(supTxt)}${esc(rrTxt)} · 리테스트 ◆ ${v ? v.diamonds.length : 0}회</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
             + (state.showScorecard && state.scorecard ? 1 : 0)
-            + (state.showAutoFib && state.autoFib ? 1 : 0);
+            + (state.showAutoFib && state.autoFib ? 1 : 0)
+            + (state.showVolSr && state.volSr ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -1503,6 +1949,54 @@
                         target = roundPx(w.bPx);
                     }
                     if (entry > 0 && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            assetType: state.isOverseas ? 'us' : 'krx',
+                            code: (state.stock && state.stock.code) || '',
+                            symbol: (state.stock && state.stock.code) || '',
+                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            entry,
+                            entryPrice: entry,
+                            stop,
+                            stopPrice: stop,
+                            target,
+                            targetPrice: target,
+                        });
+                    }
+                });
+            }
+        }
+
+        // Bind Volume S/R inline control events
+        if (state.showVolSr) {
+            const recomputeVsr = () => {
+                savePrefs();
+                state.volSr = computeVolumeSr(state.candles);
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') {
+                    requestAnimationFrame(() => state.redrawCallback());
+                }
+            };
+            const lSel = bar.querySelector('#cql-vsr-len-sel');
+            if (lSel) lSel.addEventListener('change', () => { state.vsrPivotLen = Number(lSel.value) || 5; recomputeVsr(); });
+            const vSel = bar.querySelector('#cql-vsr-vol-sel');
+            if (vSel) vSel.addEventListener('change', () => { state.vsrVolThresh = Number(vSel.value) || 50; recomputeVsr(); });
+            const cSel = bar.querySelector('#cql-vsr-col-sel');
+            if (cSel) cSel.addEventListener('change', () => { state.vsrColorScheme = cSel.value; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const mChk = bar.querySelector('#cql-vsr-mid');
+            if (mChk) mChk.addEventListener('change', () => { state.vsrShowMid = mChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const fChk = bar.querySelector('#cql-vsr-flip');
+            if (fChk) fChk.addEventListener('change', () => { state.vsrShowFlip = fChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const vsrCalcBtn = bar.querySelector('#cql-vsr-send-calc');
+            if (vsrCalcBtn) {
+                vsrCalcBtn.addEventListener('click', () => {
+                    const v = state.volSr;
+                    if (!v || !v.activeSup) return;
+                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const entry = roundPx(v.lastClose);
+                    const stop = roundPx(Math.max(1, v.activeSup.lo));
+                    const target = roundPx((v.activeRes && v.activeRes.mid > v.lastClose) ? v.activeRes.mid : (v.lastClose + (v.lastClose - v.activeSup.lo) * 2));
+                    if (entry > stop && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                         window.TraderRoom.navigate('trader-calc', {
                             assetType: state.isOverseas ? 'us' : 'krx',
                             code: (state.stock && state.stock.code) || '',
@@ -1606,7 +2100,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 6대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 7대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -1631,6 +2125,10 @@
                     <div class="cql-guide-item">
                         <strong>🌀 자동 피보나치 존 (Pullback &amp; Reversal Zones)</strong>
                         <p>ATR(14) 기준(Responsive 1.5× · Balanced 2.0× · Structural 3.5×)으로 객관적인 기준 파동(A→B)과 3대 대응 존(🔵 눌림목 0.5~0.618 · 🟠 1차 반전/과열 1.414~1.618 · 🟣 2차 반전/과열 2.0~2.272)을 자동 산출합니다. 단순 터치가 아닌 <b>캔들 마감 반응(복귀/이탈)</b>이 확인될 때만 리페인팅 없는 시그널과 진입·손절(0.25×ATR)·1/2차 목표가(TP1 도달 시 본절 이동)를 계산하며, 트레이더 룸 리스크 계산기로 1클릭 전송됩니다. <i>※ A·B 포인트는 되돌림 이후 확정되므로 과거 차트 복기 시 확정 시점과 상위 타임프레임 추세를 함께 참고하세요.</i></p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🧱 볼륨 지지·저항 (Orderflow Volume S/R)</strong>
+                        <p>좌우 피벗(기본 5봉) 중 최근 100봉 최대 거래량 대비 기준치(기본 50%↑)가 실린 <b>최신 저항 1개·지지 1개</b>만 자동 식별합니다. 구간 두께는 100봉 평균 캔들 길이로 자동 조절되며, 가격 접근 시 농도가 진해지고 캔들이 잠식한 영역과 잔여 영역을 분리 표시합니다. 우측 박스의 B/S/D는 주변 양·음봉 거래량 추정치이며, 주황/노랑 다이아몬드(◆)는 리테스트 도달 표시(10봉 쿨다운)이므로 <b>캔들 마감 반응</b>을 확인하세요. 돌파·이탈 구간은 점선 잔상(S/R Flip)으로 남겨 돌파 후 리테스트까지 바로 확인할 수 있습니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -1826,8 +2324,11 @@
                 showStockbee: state.showStockbee,
                 showScorecard: state.showScorecard,
                 showAutoFib: state.showAutoFib,
+                showVolSr: state.showVolSr,
                 fibMode: state.fibMode,
                 fibDirMode: state.fibDirMode,
+                vsrPivotLen: state.vsrPivotLen,
+                vsrVolThresh: state.vsrVolThresh,
             };
         },
         bindToolbar(container, redrawFn) {
@@ -1853,6 +2354,7 @@
             bindChk('#cs-chk-ql-stockbee', '#cs-lbl-ql-stockbee', 'showStockbee');
             bindChk('#cs-chk-ql-score', '#cs-lbl-ql-score', 'showScorecard');
             bindChk('#cs-chk-ql-fib', '#cs-lbl-ql-fib', 'showAutoFib');
+            bindChk('#cs-chk-ql-vsr', '#cs-lbl-ql-vsr', 'showVolSr');
 
             const tmBtn = container.querySelector('#cs-btn-ql-timemachine');
             if (tmBtn) {
@@ -1880,6 +2382,7 @@
             state.stockbee = computeStockbee(state.candles);
             state.scorecard = computeScorecard(state.candles, state.vcp, state.oneil);
             state.autoFib = computeAutoFibZones(state.candles);
+            state.volSr = computeVolumeSr(state.candles);
             renderSummaryBar();
         },
         drawOnCanvas(ctx, chart, series) {
