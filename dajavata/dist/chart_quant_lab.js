@@ -38,6 +38,11 @@
         vsrColorScheme: 'kr',     // 'kr' (빨강 저항·초록 지지) | 'orig' (파랑 저항·초록 지지)
         vsrShowMid: true,         // 중앙선 표시
         vsrShowFlip: true,        // 직전 돌파구간 리테스트 잔상(S/R Flip) 표시
+        vsrShowMtfWick: false,    // + MTF 프랙탈 꼬리존 오버레이 (기본 OFF)
+        vsrMtfStyle: 'zone',      // 'zone' (존 채움) | 'line' (경계선만)
+        vsrMtfVolMa: 6,           // 6 (기본) | 10 | 20
+        vsrMtfMaxPerTf: 2,        // 2 | 4 | 6 (시간대별 근접 저항/지지 최대 개수)
+        vsrMtfTfs: { cur: false, '60m': true, '1D': true, '1W': true, '1M': true },
         smcSwingLen: 10,          // 5 (단기) | 10 (표준) | 20 (장기)
         smcShowStruct: true,      // BOS · CHoCH 표시
         smcShowLiq: true,         // Strong/Weak High·Low + EQH/EQL 유동성 표시
@@ -68,6 +73,7 @@
         smc: null,
         klc: null,
         mtf: null,
+        mtfWick: null,
         redrawCallback: null,
     };
 
@@ -162,6 +168,15 @@
             if (p.vsrColorScheme === 'kr' || p.vsrColorScheme === 'orig') state.vsrColorScheme = p.vsrColorScheme;
             if (typeof p.vsrShowMid === 'boolean') state.vsrShowMid = p.vsrShowMid;
             if (typeof p.vsrShowFlip === 'boolean') state.vsrShowFlip = p.vsrShowFlip;
+            if (typeof p.vsrShowMtfWick === 'boolean') state.vsrShowMtfWick = p.vsrShowMtfWick;
+            if (p.vsrMtfStyle === 'zone' || p.vsrMtfStyle === 'line') state.vsrMtfStyle = p.vsrMtfStyle;
+            if ([6, 10, 20].includes(Number(p.vsrMtfVolMa))) state.vsrMtfVolMa = Number(p.vsrMtfVolMa);
+            if ([2, 4, 6].includes(Number(p.vsrMtfMaxPerTf))) state.vsrMtfMaxPerTf = Number(p.vsrMtfMaxPerTf);
+            if (p.vsrMtfTfs && typeof p.vsrMtfTfs === 'object') {
+                ['cur', '60m', '1D', '1W', '1M'].forEach((k) => {
+                    if (typeof p.vsrMtfTfs[k] === 'boolean') state.vsrMtfTfs[k] = p.vsrMtfTfs[k];
+                });
+            }
             if ([5, 10, 20].includes(Number(p.smcSwingLen))) state.smcSwingLen = Number(p.smcSwingLen);
             if (typeof p.smcShowStruct === 'boolean') state.smcShowStruct = p.smcShowStruct;
             if (typeof p.smcShowLiq === 'boolean') state.smcShowLiq = p.smcShowLiq;
@@ -201,9 +216,16 @@
                 fibShowDash: state.fibShowDash,
                 vsrPivotLen: state.vsrPivotLen,
                 vsrVolThresh: state.vsrVolThresh,
+                vsrShowMtfWick: state.vsrShowMtfWick,
+                vsrMtfStyle: state.vsrMtfStyle,
                 vsrColorScheme: state.vsrColorScheme,
                 vsrShowMid: state.vsrShowMid,
                 vsrShowFlip: state.vsrShowFlip,
+                vsrShowMtfWick: state.vsrShowMtfWick,
+                vsrMtfStyle: state.vsrMtfStyle,
+                vsrMtfVolMa: state.vsrMtfVolMa,
+                vsrMtfMaxPerTf: state.vsrMtfMaxPerTf,
+                vsrMtfTfs: state.vsrMtfTfs,
                 smcSwingLen: state.smcSwingLen,
                 smcShowStruct: state.smcShowStruct,
                 smcShowLiq: state.smcShowLiq,
@@ -2095,6 +2117,207 @@
     }
 
     // =========================================================================
+    // 7B. MTF Volume-Based Fractal Wick S/R Upgrade (Option inside [🧱 볼륨 지지·저항])
+    //     - 5-Bar Williams Fractal High/Low + Vol > SMA(Vol, N)
+    //     - Exact Candle Wick Range (BodyTop~High for R, Low~BodyBot for S)
+    //     - Multi-Timeframe Direct Overlay (D / W / M or 60m / D / W) + Label Merging (D·W-R)
+    // =========================================================================
+    let mtfWickFetchSeq = 0;
+
+    function getMtfWickTfDefs(curTfCode) {
+        const curRank = getMtfRank(curTfCode);
+        const defs = [
+            { key: 'cur', short: curTfCode, label: `현재(${getTfMeta(curTfCode).label})`, rank: curRank, rgb: '56, 189, 248' },
+            { key: '60m', short: '1H', label: '60분', rank: 60, rgb: '56, 189, 248' },
+            { key: '1D', short: 'D', label: '일봉(D)', rank: 1440, rgb: '245, 158, 11' },
+            { key: '1W', short: 'W', label: '주봉(W)', rank: 10080, rgb: '168, 85, 247' },
+            { key: '1M', short: 'M', label: '월봉(M)', rank: 43200, rgb: '236, 72, 153' },
+        ];
+        return defs.filter((d) => d.key === 'cur' || d.rank > curRank);
+    }
+
+    function extractFractalWickZones(htfCandles, def, volMaLen, maxPerSide, curPrice) {
+        if (!Array.isArray(htfCandles) || htfCandles.length < 7 || !(curPrice > 0)) return [];
+        const n = htfCandles.length;
+        const vols = htfCandles.map((c) => Number(c.volume) || 0);
+        const hasVol = vols.some((v) => v > 0);
+        const vMa = computeSmaSeries(vols, Math.max(2, volMaLen));
+
+        const resList = [];
+        const supList = [];
+        for (let p = 2; p <= n - 3; p++) {
+            const c0 = htfCandles[p - 2], c1 = htfCandles[p - 1], cp = htfCandles[p], c3 = htfCandles[p + 1], c4 = htfCandles[p + 2];
+            const volOk = !hasVol || (vMa[p] == null ? true : vols[p] > vMa[p]);
+            if (!volOk) continue;
+
+            const forming = (p === n - 3); // 2nd confirming bar is still live/forming
+            const o = Number(cp.open) || Number(cp.close) || 0;
+            const cl = Number(cp.close) || 0;
+            const hi = Number(cp.high) || 0;
+            const lo = Number(cp.low) || 0;
+            if (!(hi > 0 && lo > 0 && cl > 0)) continue;
+
+            // 5-bar Williams Fractal High -> Upper Wick Resistance Zone (max(O,C) ~ High)
+            if (hi > c1.high && c1.high >= c0.high && hi > c3.high && c3.high >= c4.high) {
+                const bodyTop = Math.max(o, cl);
+                const zLo = Math.min(bodyTop, hi - curPrice * 0.0004);
+                resList.push({
+                    kind: 'R',
+                    tfKey: def.key,
+                    tfShort: def.short,
+                    rgb: def.rgb,
+                    lo: zLo,
+                    hi,
+                    anchorPx: hi,
+                    forming,
+                    dist: Math.abs(hi - curPrice),
+                    recency: p,
+                });
+            }
+            // 5-bar Williams Fractal Low -> Lower Wick Support Zone (Low ~ min(O,C))
+            if (lo < c1.low && c1.low <= c0.low && lo < c3.low && c3.low <= c4.low) {
+                const bodyBot = Math.min(o, cl);
+                const zHi = Math.max(bodyBot, lo + curPrice * 0.0004);
+                supList.push({
+                    kind: 'S',
+                    tfKey: def.key,
+                    tfShort: def.short,
+                    rgb: def.rgb,
+                    lo,
+                    hi: zHi,
+                    anchorPx: lo,
+                    forming,
+                    dist: Math.abs(lo - curPrice),
+                    recency: p,
+                });
+            }
+        }
+
+        // Keep nearest `maxPerSide` resistances above/near price & supports below/near price
+        const pickTop = (arr, isRes) => {
+            const preferred = arr.filter((z) => isRes ? (z.hi >= curPrice * 0.985) : (z.lo <= curPrice * 1.015));
+            const pool = preferred.length ? preferred : arr;
+            pool.sort((a, b) => a.dist - b.dist || b.recency - a.recency);
+            return pool.slice(0, maxPerSide);
+        };
+        return [...pickTop(resList, true), ...pickTop(supList, false)];
+    }
+
+    function computeMtfWickZones(mainCandles, tfMeta, dailyOverrideCandles) {
+        if (!Array.isArray(mainCandles) || mainCandles.length < 20) return null;
+        const curPrice = Number(mainCandles[mainCandles.length - 1].close) || 0;
+        if (!(curPrice > 0)) return null;
+
+        const defs = getMtfWickTfDefs(tfMeta.code);
+        const curRank = getMtfRank(tfMeta.code);
+        const volMaLen = Number(state.vsrMtfVolMa) || 6;
+        const maxPerSide = Number(state.vsrMtfMaxPerTf) || 2;
+        const rawZones = [];
+
+        for (const def of defs) {
+            if (!state.vsrMtfTfs[def.key]) continue;
+            let htfCandles = null;
+            if (def.key === 'cur') {
+                htfCandles = mainCandles;
+            } else if (curRank >= 1440 || def.rank <= 60) {
+                htfCandles = aggregateCandlesToTf(mainCandles, def.key);
+            } else if (dailyOverrideCandles && dailyOverrideCandles.length >= 15) {
+                htfCandles = def.key === '1D' ? dailyOverrideCandles : aggregateCandlesToTf(dailyOverrideCandles, def.key);
+            } else {
+                htfCandles = aggregateCandlesToTf(mainCandles, def.key);
+            }
+            if (htfCandles && htfCandles.length >= 7) {
+                rawZones.push(...extractFractalWickZones(htfCandles, def, volMaLen, maxPerSide, curPrice));
+            }
+        }
+
+        // Merge identical/near-identical price zones across multiple timeframes (e.g., D·W-R)
+        const merged = [];
+        for (const z of rawZones) {
+            const match = merged.find((m) => m.kind === z.kind && Math.abs(m.anchorPx - z.anchorPx) / curPrice <= 0.0025);
+            if (match) {
+                if (!match.tfShorts.includes(z.tfShort)) match.tfShorts.push(z.tfShort);
+                match.lo = Math.min(match.lo, z.lo);
+                match.hi = Math.max(match.hi, z.hi);
+                match.rgb = z.rgb; // Higher TF color takes precedence
+                match.forming = match.forming && z.forming;
+            } else {
+                merged.push({
+                    ...z,
+                    tfShorts: [z.tfShort],
+                });
+            }
+        }
+        merged.sort((a, b) => a.dist - b.dist);
+        return {
+            zones: merged.slice(0, 14),
+            totalZones: merged.length,
+            nearestRes: merged.find((z) => z.kind === 'R' && z.hi >= curPrice) || null,
+            nearestSup: merged.find((z) => z.kind === 'S' && z.lo <= curPrice) || null,
+        };
+    }
+
+    function recomputeMtfWickAsyncIfNeeded() {
+        if (!state.showVolSr || !state.vsrShowMtfWick || !state.candles.length) {
+            state.mtfWick = null;
+            return;
+        }
+        const tfMeta = getTfMeta(state.timeframe);
+        const curRank = getMtfRank(tfMeta.code);
+        const needsDaily = curRank < 1440 && (state.vsrMtfTfs['1D'] || state.vsrMtfTfs['1W'] || state.vsrMtfTfs['1M']);
+        const code = state.stock && state.stock.code;
+
+        if (!needsDaily || !code) {
+            state.mtfWick = computeMtfWickZones(state.candles, tfMeta, null);
+            renderSummaryBar();
+            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            return;
+        }
+
+        const cached = mtfDailyCache.get(code);
+        if (cached && (Date.now() - cached.ts) < 300000 && cached.candles.length >= 20) {
+            state.mtfWick = computeMtfWickZones(state.candles, tfMeta, cached.candles);
+            renderSummaryBar();
+            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            return;
+        }
+
+        // Immediate local fallback while loading daily cache once
+        state.mtfWick = computeMtfWickZones(state.candles, tfMeta, null);
+        renderSummaryBar();
+        if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+
+        const mySeq = ++mtfWickFetchSeq;
+        fetch(`https://dajavata-backend.onrender.com/api/chart/${encodeURIComponent(code)}?timeframe=day`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+                if (mySeq !== mtfWickFetchSeq || !d) return;
+                const raw = d.priceInfos || d.candles || d.data || (Array.isArray(d) ? d : []);
+                const parsed = raw.map((it) => {
+                    const ds = String(it.localDate || it.date || it.time || '');
+                    const t = /^\d{8}$/.test(ds) ? `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}` : ds;
+                    return {
+                        time: t,
+                        open: Number(it.openPrice ?? it.open ?? it.closePrice ?? it.close) || 0,
+                        high: Number(it.highPrice ?? it.high ?? it.closePrice ?? it.close) || 0,
+                        low: Number(it.lowPrice ?? it.low ?? it.closePrice ?? it.close) || 0,
+                        close: Number(it.closePrice ?? it.close) || 0,
+                        volume: Number(it.accumulatedTradingVolume ?? it.volume) || 0,
+                    };
+                }).filter((c) => c.time && c.close > 0);
+                if (parsed.length >= 20) {
+                    mtfDailyCache.set(code, { ts: Date.now(), candles: parsed });
+                    if (state.showVolSr && state.vsrShowMtfWick) {
+                        state.mtfWick = computeMtfWickZones(state.candles, tfMeta, parsed);
+                        renderSummaryBar();
+                        if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                    }
+                }
+            })
+            .catch(() => {});
+    }
+
+    // =========================================================================
     // 1. Minervini VCP & Stage 2 Trend Template Engine
     // =========================================================================
     function computeVcp(candles) {
@@ -2586,6 +2809,10 @@
         if (state.showVolSr && state.volSr) {
             drawVolSrOnCanvas(ctx, timeScale, series, W, H, rightX, state.volSr);
         }
+        // 6B. MTF Volume-Based Fractal Wick S/R Overlay (Optional inside Volume S/R)
+        if (state.showVolSr && state.vsrShowMtfWick && state.mtfWick) {
+            drawMtfWickZonesOnCanvas(ctx, timeScale, series, W, H, rightX, state.mtfWick);
+        }
 
         // 7. Key Level Confluence & Target Zones (Multi-Source Zones, Hold/Breakout, 3-Tier TP + Snap TP2, Profile Table)
         if (state.showKlc && state.klc) {
@@ -2596,6 +2823,68 @@
         if (state.showMtf && state.mtf && (state.mtfShowReg || state.mtfShowEma89)) {
             drawMtfMainOverlays(ctx, timeScale, series, W, H, rightX, state.mtf);
         }
+    }
+
+    function drawMtfWickZonesOnCanvas(ctx, timeScale, series, W, H, rightX, mtfWick) {
+        const isLight = document.body.classList.contains('light-theme');
+        const safeY = (p) => {
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+        const zoneLeft = Math.max(48, rightX - Math.min(420, Math.round((rightX - 48) * 0.52)));
+        const zoneRight = rightX - 4;
+        const isLineOnly = state.vsrMtfStyle === 'line';
+        const usedLabelYs = [];
+
+        (mtfWick.zones || []).forEach((z) => {
+            const yHi = safeY(z.hi);
+            const yLo = safeY(z.lo);
+            if (yHi == null || yLo == null) return;
+            const top = Math.min(yHi, yLo);
+            const bot = Math.max(yHi, yLo);
+            const h = Math.max(3, bot - top);
+            if (top > H + 10 || bot < -10) return;
+
+            const rgb = z.rgb || '168, 85, 247';
+            const isMerged = z.tfShorts.length > 1;
+            ctx.save();
+            if (!isLineOnly) {
+                ctx.fillStyle = `rgba(${rgb}, ${(isMerged ? 0.16 : 0.10).toFixed(2)})`;
+                ctx.fillRect(zoneLeft, top, Math.max(24, zoneRight - zoneLeft), h);
+            }
+            // High/Low outer boundary (solid) & Body inner boundary (dashed)
+            ctx.strokeStyle = `rgba(${rgb}, ${(isMerged ? 0.85 : 0.65).toFixed(2)})`;
+            ctx.lineWidth = isMerged ? 1.45 : 1.05;
+            ctx.beginPath();
+            ctx.moveTo(zoneLeft, z.kind === 'R' ? top : bot);
+            ctx.lineTo(zoneRight, z.kind === 'R' ? top : bot);
+            ctx.stroke();
+
+            ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = `rgba(${rgb}, 0.48)`;
+            ctx.lineWidth = 0.95;
+            ctx.beginPath();
+            ctx.moveTo(zoneLeft, z.kind === 'R' ? bot : top);
+            ctx.lineTo(zoneRight, z.kind === 'R' ? bot : top);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Left-aligned MTF tag (avoids colliding with right-side Vol S/R B/S/D box!)
+            let ly = Math.max(12, Math.min(H - 12, (top + bot) / 2));
+            let tries = 0;
+            while (usedLabelYs.some((uy) => Math.abs(uy - ly) < 15) && tries < 4) {
+                ly += (z.kind === 'R' ? -15 : 15);
+                tries++;
+            }
+            ly = Math.max(12, Math.min(H - 12, ly));
+            usedLabelYs.push(ly);
+
+            const tag = `${z.tfShorts.join('·')}-${z.kind}${z.forming ? '·진행' : ''} ${fmtPx(z.anchorPx, state.isOverseas)}`;
+            const pillBg = isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.90)';
+            const pillFg = isLight ? `rgb(${rgb})` : '#f8fafc';
+            drawPill(ctx, tag, zoneLeft + Math.min(82, Math.max(52, tag.length * 3.1)), ly, pillBg, `rgba(${rgb}, 0.85)`, pillFg);
+            ctx.restore();
+        });
     }
 
     function drawMtfMainOverlays(ctx, timeScale, series, W, H, rightX, mtf) {
@@ -4069,6 +4358,30 @@
                 ? ` · 손익비 ${v.estRR}:1${v.estRR < 1.2 ? '(좁음·주의)' : ''}`
                 : '';
             const canSendVsr = !!(v && v.activeSup && v.lastClose > v.activeSup.lo);
+            const mtfWickDefs = getMtfWickTfDefs(tfMeta.code);
+            const mtfWickSubHtml = state.vsrShowMtfWick ? `
+                        <span class="cql-fib-controls" style="padding-left:6px; border-left:1px solid rgba(148,163,184,0.28);">
+                            ${mtfWickDefs.map((d) => `<label class="cql-fib-chk" title="${esc(d.label)} 프랙탈 거래량 꼬리존 표시"><input type="checkbox" class="cql-vsr-mtf-tf" data-tf="${esc(d.key)}" ${state.vsrMtfTfs[d.key] ? 'checked' : ''}> ${esc(d.short)}</label>`).join('')}
+                            <select id="cql-vsr-mtf-style" class="cql-fib-sel" title="꼬리존 표시 방식 (색 채움 vs 경계선만)">
+                                <option value="zone" ${state.vsrMtfStyle === 'zone' ? 'selected' : ''}>존 채움</option>
+                                <option value="line" ${state.vsrMtfStyle === 'line' ? 'selected' : ''}>경계선만</option>
+                            </select>
+                            <select id="cql-vsr-mtf-vma" class="cql-fib-sel" title="프랙탈 거래량 통과 기준 이동평균 기간">
+                                <option value="6" ${state.vsrMtfVolMa === 6 ? 'selected' : ''}>VolMA 6</option>
+                                <option value="10" ${state.vsrMtfVolMa === 10 ? 'selected' : ''}>VolMA 10</option>
+                                <option value="20" ${state.vsrMtfVolMa === 20 ? 'selected' : ''}>VolMA 20</option>
+                            </select>
+                            <select id="cql-vsr-mtf-max" class="cql-fib-sel" title="시간대별 근접 저항·지지 표시 개수">
+                                <option value="2" ${state.vsrMtfMaxPerTf === 2 ? 'selected' : ''}>각 2개</option>
+                                <option value="4" ${state.vsrMtfMaxPerTf === 4 ? 'selected' : ''}>각 4개</option>
+                                <option value="6" ${state.vsrMtfMaxPerTf === 6 ? 'selected' : ''}>각 6개</option>
+                            </select>
+                        </span>
+            ` : '';
+            const mw = state.vsrShowMtfWick ? state.mtfWick : null;
+            const mwTxt = mw
+                ? ` · MTF 꼬리존 ${mw.totalZones}개${mw.nearestRes ? ` (상위저항 ${mw.nearestRes.tfShorts.join('·')}-R ${fmtPx(mw.nearestRes.anchorPx, state.isOverseas)})` : ''}${mw.nearestSup ? ` (상위지지 ${mw.nearestSup.tfShorts.join('·')}-S ${fmtPx(mw.nearestSup.anchorPx, state.isOverseas)})` : ''}`
+                : '';
             parts.push(`
                 <div class="cql-chip cql-fib-chip">
                     <strong>🧱 볼륨 지지·저항</strong>
@@ -4092,9 +4405,11 @@
                         </select>
                         <label class="cql-fib-chk"><input type="checkbox" id="cql-vsr-mid" ${state.vsrShowMid ? 'checked' : ''}> 중앙선</label>
                         <label class="cql-fib-chk"><input type="checkbox" id="cql-vsr-flip" ${state.vsrShowFlip ? 'checked' : ''}> 돌파잔상</label>
+                        <label class="cql-fib-chk" title="상위 시간대(주봉·월봉/일봉) 5봉 프랙탈 + Vol MA 통과 실제 꼬리 매물대를 메인 차트에 직접 오버레이"><input type="checkbox" id="cql-vsr-mtf" ${state.vsrShowMtfWick ? 'checked' : ''}> + MTF 꼬리존</label>
+                        ${mtfWickSubHtml}
                         ${canSendVsr ? `<button type="button" class="cql-fib-calc-btn" id="cql-vsr-send-calc" title="현재가·지지 하단 손절·저항 목표가를 리스크 계산기로 즉시 전송">🧮 계산기 전송</button>` : ''}
                     </span>
-                    <span class="cql-sub">${esc(resTxt)} · ${esc(supTxt)}${esc(rrTxt)} · 리테스트 ◆ ${v ? v.diamonds.length : 0}회</span>
+                    <span class="cql-sub">${esc(resTxt)} · ${esc(supTxt)}${esc(rrTxt)} · 리테스트 ◆ ${v ? v.diamonds.length : 0}회${esc(mwTxt)}</span>
                 </div>
             `);
         }
@@ -4298,6 +4613,33 @@
             if (mChk) mChk.addEventListener('change', () => { state.vsrShowMid = mChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
             const fChk = bar.querySelector('#cql-vsr-flip');
             if (fChk) fChk.addEventListener('change', () => { state.vsrShowFlip = fChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const mtfWChk = bar.querySelector('#cql-vsr-mtf');
+            if (mtfWChk) mtfWChk.addEventListener('change', () => {
+                state.vsrShowMtfWick = mtfWChk.checked;
+                savePrefs();
+                if (state.vsrShowMtfWick) recomputeMtfWickAsyncIfNeeded();
+                else {
+                    state.mtfWick = null;
+                    renderSummaryBar();
+                    if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                }
+            });
+            bar.querySelectorAll('.cql-vsr-mtf-tf').forEach((el) => {
+                el.addEventListener('change', () => {
+                    const k = el.getAttribute('data-tf');
+                    if (k) {
+                        state.vsrMtfTfs[k] = el.checked;
+                        savePrefs();
+                        recomputeMtfWickAsyncIfNeeded();
+                    }
+                });
+            });
+            const mStyle = bar.querySelector('#cql-vsr-mtf-style');
+            if (mStyle) mStyle.addEventListener('change', () => { state.vsrMtfStyle = mStyle.value; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const mVma = bar.querySelector('#cql-vsr-mtf-vma');
+            if (mVma) mVma.addEventListener('change', () => { state.vsrMtfVolMa = Number(mVma.value) || 6; savePrefs(); recomputeMtfWickAsyncIfNeeded(); });
+            const mMax = bar.querySelector('#cql-vsr-mtf-max');
+            if (mMax) mMax.addEventListener('change', () => { state.vsrMtfMaxPerTf = Number(mMax.value) || 2; savePrefs(); recomputeMtfWickAsyncIfNeeded(); });
             const vsrCalcBtn = bar.querySelector('#cql-vsr-send-calc');
             if (vsrCalcBtn) {
                 vsrCalcBtn.addEventListener('click', () => {
@@ -4546,8 +4888,8 @@
                         <p>ATR(14) 기준(Responsive 1.5× · Balanced 2.0× · Structural 3.5×)으로 객관적인 기준 파동(A→B)과 3대 대응 존(🔵 눌림목 0.5~0.618 · 🟠 1차 반전/과열 1.414~1.618 · 🟣 2차 반전/과열 2.0~2.272)을 자동 산출합니다. 단순 터치가 아닌 <b>캔들 마감 반응(복귀/이탈)</b>이 확인될 때만 리페인팅 없는 시그널과 진입·손절(0.25×ATR)·1/2차 목표가(TP1 도달 시 본절 이동)를 계산하며, 트레이더 룸 리스크 계산기로 1클릭 전송됩니다. <i>※ A·B 포인트는 되돌림 이후 확정되므로 과거 차트 복기 시 확정 시점과 상위 타임프레임 추세를 함께 참고하세요.</i></p>
                     </div>
                     <div class="cql-guide-item">
-                        <strong>🧱 볼륨 지지·저항 (Orderflow Volume S/R)</strong>
-                        <p>좌우 피벗(기본 5봉) 중 최근 100봉 최대 거래량 대비 기준치(기본 50%↑)가 실린 <b>최신 저항 1개·지지 1개</b>만 자동 식별합니다. 구간 두께는 100봉 평균 캔들 길이로 자동 조절되며, 가격 접근 시 농도가 진해지고 캔들이 잠식한 영역과 잔여 영역을 분리 표시합니다. 우측 박스의 B/S/D는 주변 양·음봉 거래량 추정치이며, 주황/노랑 다이아몬드(◆)는 리테스트 도달 표시(10봉 쿨다운)이므로 <b>캔들 마감 반응</b>을 확인하세요. 돌파·이탈 구간은 점선 잔상(S/R Flip)으로 남겨 돌파 후 리테스트까지 바로 확인할 수 있습니다.</p>
+                        <strong>🧱 볼륨 지지·저항 (Orderflow Volume S/R + MTF 프랙탈 꼬리존)</strong>
+                        <p>좌우 피벗(기본 5봉) 중 최근 100봉 최대 거래량 대비 기준치(주식 권장 35%↑)가 실린 <b>최신 저항 1개·지지 1개</b>만 자동 식별하며, B/S/D 추정 박스·다이아몬드(◆) 리테스트·돌파 잔상(S/R Flip)·계산기 전송을 지원합니다. 추가로 요약 바의 <b>[+ MTF 꼬리존]</b>을 켜면 <b>상위 시간대(주봉 W · 월봉 M / 분봉에선 60m·D·W)</b>의 5봉 프랙탈 + Vol MA 통과 <b>실제 캔들 꼬리(몸통~고/저가) 매물대</b>까지 메인 차트 가격축에 직접 겹쳐 표시(동일 가격대 다중 시간대 라벨 D·W-R 자동 병합)합니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>🏛️ SMC 구조·유동성 (Smart Money Concepts)</strong>
@@ -4769,6 +5111,8 @@
                 fibDirMode: state.fibDirMode,
                 vsrPivotLen: state.vsrPivotLen,
                 vsrVolThresh: state.vsrVolThresh,
+                vsrShowMtfWick: state.vsrShowMtfWick,
+                vsrMtfStyle: state.vsrMtfStyle,
                 smcSwingLen: state.smcSwingLen,
                 klcProfile: state.klcProfile,
                 klcTradeMode: state.klcTradeMode,
@@ -4802,7 +5146,22 @@
             bindChk('#cs-chk-ql-stockbee', '#cs-lbl-ql-stockbee', 'showStockbee');
             bindChk('#cs-chk-ql-score', '#cs-lbl-ql-score', 'showScorecard');
             bindChk('#cs-chk-ql-fib', '#cs-lbl-ql-fib', 'showAutoFib');
-            bindChk('#cs-chk-ql-vsr', '#cs-lbl-ql-vsr', 'showVolSr');
+            const vsrChk = container.querySelector('#cs-chk-ql-vsr');
+            const vsrLbl = container.querySelector('#cs-lbl-ql-vsr');
+            if (vsrChk) {
+                vsrChk.checked = !!state.showVolSr;
+                if (vsrLbl) vsrLbl.classList.toggle('active', !!state.showVolSr);
+                vsrChk.addEventListener('change', () => {
+                    state.showVolSr = vsrChk.checked;
+                    if (vsrLbl) vsrLbl.classList.toggle('active', state.showVolSr);
+                    savePrefs();
+                    if (state.showVolSr && state.vsrShowMtfWick) recomputeMtfWickAsyncIfNeeded();
+                    else {
+                        renderSummaryBar();
+                        if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                    }
+                });
+            }
             bindChk('#cs-chk-ql-smc', '#cs-lbl-ql-smc', 'showSmc');
             bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
             const mtfChk = container.querySelector('#cs-chk-ql-mtf');
@@ -4857,6 +5216,11 @@
             state.scorecard = computeScorecard(state.candles, state.vcp, state.oneil);
             state.autoFib = computeAutoFibZones(state.candles);
             state.volSr = computeVolumeSr(state.candles);
+            if (state.showVolSr && state.vsrShowMtfWick) {
+                recomputeMtfWickAsyncIfNeeded();
+            } else {
+                state.mtfWick = null;
+            }
             state.smc = computeSmcStructure(state.candles, tfMeta);
             state.klc = computeKeyLevelConfluence(state.candles, tfMeta, state.isOverseas);
             if (state.showMtf) {
