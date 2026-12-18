@@ -11,6 +11,7 @@
    7. Orderflow Volume Support & Resistance (Volume-Filtered Pivot S/R + B/S/D + Diamonds + S/R Flip)
    8. Smart Money Concepts Structure & Liquidity (BOS/CHoCH + Strong/Weak + EQH/EQL + Premium/Discount + PWH/PMH)
    9. Key Level Confluence & Target Zones (Multi-Source ATR Clustering + Dual-Nature Scoring + Hold/Breakout + Snap TP2 + 4-Profile Auto)
+   10. Market Matrix MTF 6-Panel Dashboard (HTF Candles·SMA·Swing VWAP·HH/HL/LH/LL + RSI + 4-Color MACD + RTI + ASI + Range Osc + Linear Reg Channel & EMA89)
    ========================================================================= */
 (function () {
     'use strict';
@@ -26,6 +27,7 @@
         showVolSr: false,
         showSmc: false,
         showKlc: false,
+        showMtf: false,
         fibMode: 'balanced',      // 'responsive' (1.5x) | 'balanced' (2.0x) | 'structural' (3.5x)
         fibDirMode: 'stock',      // 'stock' (현물 매수·과열경계) | 'both' (양방향 롱/숏)
         fibMoveBE: true,          // TP1 도달 시 본절(진입가) 자동 이동
@@ -48,6 +50,11 @@
         klcRoundNum: true,        // KRX/USD 적응형 라운드 넘버 포함
         klcSnapTp2: true,         // 반대쪽 합류 구간 앞 TP2 자동 당김
         klcShowTable: true,       // 우상단 4대 프로필 성과표 표시
+        mtfTf: 'auto',            // 'auto' | 'cur' | '60m' | '1D' | '1W' | '1M'
+        mtfBars: 90,              // 60 | 90 | 150
+        mtfLayout: 'bottom',      // 'bottom' (3x2 하단 확장) | 'dock' (우측 플로팅 도킹)
+        mtfShowReg: false,        // 메인 차트 선형 회귀 채널 (100봉 ±2σ)
+        mtfShowEma89: false,      // 메인 차트 EMA 89 추세선
         candles: [],
         stock: null,
         isOverseas: false,
@@ -60,6 +67,7 @@
         volSr: null,
         smc: null,
         klc: null,
+        mtf: null,
         redrawCallback: null,
     };
 
@@ -166,6 +174,12 @@
             if (typeof p.klcRoundNum === 'boolean') state.klcRoundNum = p.klcRoundNum;
             if (typeof p.klcSnapTp2 === 'boolean') state.klcSnapTp2 = p.klcSnapTp2;
             if (typeof p.klcShowTable === 'boolean') state.klcShowTable = p.klcShowTable;
+            if (typeof p.showMtf === 'boolean') state.showMtf = p.showMtf;
+            if (['auto', 'cur', '60m', '1D', '1W', '1M'].includes(p.mtfTf)) state.mtfTf = p.mtfTf;
+            if ([60, 90, 150].includes(Number(p.mtfBars))) state.mtfBars = Number(p.mtfBars);
+            if (p.mtfLayout === 'bottom' || p.mtfLayout === 'dock') state.mtfLayout = p.mtfLayout;
+            if (typeof p.mtfShowReg === 'boolean') state.mtfShowReg = p.mtfShowReg;
+            if (typeof p.mtfShowEma89 === 'boolean') state.mtfShowEma89 = p.mtfShowEma89;
         } catch (e) {}
     }
 
@@ -202,6 +216,12 @@
                 klcRoundNum: state.klcRoundNum,
                 klcSnapTp2: state.klcSnapTp2,
                 klcShowTable: state.klcShowTable,
+                showMtf: state.showMtf,
+                mtfTf: state.mtfTf,
+                mtfBars: state.mtfBars,
+                mtfLayout: state.mtfLayout,
+                mtfShowReg: state.mtfShowReg,
+                mtfShowEma89: state.mtfShowEma89,
             }));
         } catch (e) {}
     }
@@ -1653,6 +1673,428 @@
     }
 
     // =========================================================================
+    // 10. Market Matrix MTF 6-Panel Dashboard Engine (Zero Extra API on 1D->1W/1M)
+    //     - HTF Candles + SMA(20/50/200) + Swing Anchored VWAP + HH/HL/LH/LL
+    //     - RSI(14)+MA(9) | 4-Color MACD(12,26,9) | RTI(80/20) | ASI(+8/-8) | Range Osc(±100)
+    //     - Explicit Closed(Confirmed) vs Live(Forming) Bar Distinction
+    //     - Optional Main-Chart Linear Regression Channel (100±2σ) & EMA 89
+    // =========================================================================
+    const mtfDailyCache = new Map(); // code -> { ts, candles }
+    let mtfFetchSeq = 0;
+
+    function getMtfRank(code) {
+        const c = String(code || '1D');
+        if (c === '1m') return 1;
+        if (c === '5m') return 5;
+        if (c === '15m') return 15;
+        if (c === '30m') return 30;
+        if (c === '60m' || c === '1h') return 60;
+        if (c === '1D') return 1440;
+        if (c === '1W') return 10080;
+        if (c === '1M') return 43200;
+        if (c === '1Y') return 525600;
+        return 1440;
+    }
+
+    function getAllowedMtfOptions(tfCode) {
+        const curRank = getMtfRank(tfCode);
+        const all = [
+            { value: 'cur', label: `현재봉 (${getTfMeta(tfCode).label})`, rank: curRank },
+            { value: '60m', label: '60분봉 (1H)', rank: 60 },
+            { value: '1D', label: '일봉 (1D)', rank: 1440 },
+            { value: '1W', label: '주봉 (1W)', rank: 10080 },
+            { value: '1M', label: '월봉 (1M)', rank: 43200 },
+        ];
+        return all.filter((o) => o.value === 'cur' || o.rank > curRank);
+    }
+
+    function resolveEffectiveMtf(tfCode, requested) {
+        const curRank = getMtfRank(tfCode);
+        const allowed = getAllowedMtfOptions(tfCode);
+        if (requested && requested !== 'auto' && allowed.some((o) => o.value === requested)) {
+            return requested;
+        }
+        // Smart default: intraday -> 1D, 1D -> 1W, 1W -> 1M, 1M/1Y -> cur
+        if (curRank < 1440) return '1D';
+        if (curRank === 1440) return '1W';
+        if (curRank === 10080) return '1M';
+        return 'cur';
+    }
+
+    function aggregateCandlesToTf(candles, targetTf) {
+        if (!Array.isArray(candles) || !candles.length) return [];
+        if (targetTf === 'cur') return candles.slice();
+        const buckets = new Map();
+        const order = [];
+        for (let i = 0; i < candles.length; i++) {
+            const c = candles[i];
+            const o = Number(c.open), h = Number(c.high), l = Number(c.low), cl = Number(c.close), v = Number(c.volume) || 0;
+            if (!(cl > 0)) continue;
+            let key = '';
+            if (targetTf === '60m') {
+                if (typeof c.time === 'number' && Number.isFinite(c.time)) {
+                    const sec = c.time > 1e12 ? Math.floor(c.time / 1000) : Math.floor(c.time);
+                    key = String(Math.floor(sec / 3600) * 3600);
+                } else {
+                    const p = candleTimeToDateParts(c.time);
+                    key = p ? p.dayKey : String(i);
+                }
+            } else {
+                const p = candleTimeToDateParts(c.time);
+                if (!p) continue;
+                key = targetTf === '1D' ? p.dayKey : (targetTf === '1W' ? p.weekKey : p.monthKey);
+            }
+            const cur = buckets.get(key);
+            if (!cur) {
+                const item = { time: key, open: o || cl, high: h || cl, low: l || cl, close: cl, volume: v };
+                buckets.set(key, item);
+                order.push(item);
+            } else {
+                if (h > cur.high) cur.high = h;
+                if (l > 0 && l < cur.low) cur.low = l;
+                cur.close = cl;
+                cur.volume += v;
+            }
+        }
+        return order;
+    }
+
+    function computeEmaSeries(values, period) {
+        const n = values.length;
+        const out = new Array(n).fill(null);
+        if (n < period) return out;
+        const k = 2 / (period + 1);
+        let sum = 0;
+        let firstValid = -1;
+        for (let i = 0; i < n; i++) {
+            if (values[i] == null || !Number.isFinite(values[i])) continue;
+            if (firstValid < 0) firstValid = i;
+            if (i - firstValid < period) {
+                sum += values[i];
+                if (i - firstValid === period - 1) out[i] = sum / period;
+            } else {
+                const prev = out[i - 1];
+                out[i] = prev == null ? values[i] : (values[i] * k + prev * (1 - k));
+            }
+        }
+        return out;
+    }
+
+    function computeSmaSeries(values, period) {
+        const n = values.length;
+        const out = new Array(n).fill(null);
+        for (let i = period - 1; i < n; i++) {
+            let sum = 0, cnt = 0;
+            for (let j = i - period + 1; j <= i; j++) {
+                const v = values[j];
+                if (v != null && Number.isFinite(v)) { sum += v; cnt++; }
+            }
+            if (cnt === period) out[i] = sum / period;
+        }
+        return out;
+    }
+
+    function computeMtfIndicators(htfCandles, mainCandles, effectiveTf) {
+        const n = Array.isArray(htfCandles) ? htfCandles.length : 0;
+        const mainN = Array.isArray(mainCandles) ? mainCandles.length : 0;
+
+        // Main-chart optional overlays (EMA 89 + 100-bar Linear Regression Channel ±2σ)
+        const mainCloses = mainCandles.map((c) => Number(c.close) || 0);
+        const mainEma89 = mainN >= 89 ? computeEmaSeries(mainCloses, 89) : null;
+        let mainReg = null;
+        if (mainN >= 30) {
+            const rLen = Math.min(100, mainN);
+            const rStart = mainN - rLen;
+            let sx = 0, sy = 0, sxx = 0, sxy = 0;
+            for (let j = 0; j < rLen; j++) {
+                const y = mainCloses[rStart + j];
+                sx += j; sy += y; sxx += j * j; sxy += j * y;
+            }
+            const denom = rLen * sxx - sx * sx;
+            if (Math.abs(denom) > 1e-9) {
+                const slope = (rLen * sxy - sx * sy) / denom;
+                const intercept = (sy - slope * sx) / rLen;
+                let sqErr = 0;
+                for (let j = 0; j < rLen; j++) {
+                    const diff = mainCloses[rStart + j] - (intercept + slope * j);
+                    sqErr += diff * diff;
+                }
+                const sd = Math.sqrt(sqErr / rLen);
+                const y1 = intercept;
+                const y2 = intercept + slope * (rLen - 1);
+                mainReg = {
+                    t1: mainCandles[rStart].time,
+                    t2: mainCandles[mainN - 1].time,
+                    y1, y2,
+                    up1: y1 + sd * 2, up2: y2 + sd * 2,
+                    lo1: y1 - sd * 2, lo2: y2 - sd * 2,
+                    slope,
+                };
+            }
+        }
+
+        if (n < 15) {
+            return {
+                effectiveTf,
+                bars: n,
+                insufficient: true,
+                mainEma89,
+                mainReg,
+            };
+        }
+
+        const closes = htfCandles.map((c) => Number(c.close) || 0);
+        const highs = htfCandles.map((c) => Number(c.high) || 0);
+        const lows = htfCandles.map((c) => Number(c.low) || 0);
+
+        // 1) Panel 1: SMA 20/50/200 + Causal Swing HH/HL/LH/LL + Swing Anchored VWAP
+        const sma20 = computeSmaSeries(closes, 20);
+        const sma50 = computeSmaSeries(closes, 50);
+        const sma200 = computeSmaSeries(closes, 200);
+
+        const swLen = n >= 60 ? 5 : 3;
+        const swingLabels = [];
+        const pivotResets = new Set();
+        let lastSH = null, lastSL = null;
+        for (let i = swLen * 2; i < n; i++) {
+            const p = i - swLen;
+            let isH = true, isL = true;
+            for (let k = p - swLen; k <= p + swLen; k++) {
+                if (k === p) continue;
+                if (k < p ? highs[k] >= highs[p] : highs[k] > highs[p]) isH = false;
+                if (k < p ? lows[k] <= lows[p] : lows[k] < lows[p]) isL = false;
+                if (!isH && !isL) break;
+            }
+            if (isH) {
+                const tag = lastSH == null ? 'H' : (highs[p] >= lastSH ? 'HH' : 'LH');
+                lastSH = highs[p];
+                swingLabels.push({ idx: p, kind: 'high', tag, price: highs[p] });
+                pivotResets.add(p);
+            }
+            if (isL) {
+                const tag = lastSL == null ? 'L' : (lows[p] >= lastSL ? 'HL' : 'LL');
+                lastSL = lows[p];
+                swingLabels.push({ idx: p, kind: 'low', tag, price: lows[p] });
+                pivotResets.add(p);
+            }
+        }
+
+        // Swing Anchored VWAP (resets at each swing pivot; adaptive EMA fallback if volume=0)
+        const swingVwap = new Array(n).fill(null);
+        let cumPV = 0, cumV = 0, adaptPx = closes[0];
+        for (let i = 0; i < n; i++) {
+            const tp = (highs[i] + lows[i] + closes[i]) / 3;
+            const vol = Number(htfCandles[i].volume) || 0;
+            if (pivotResets.has(i)) {
+                cumPV = 0; cumV = 0; adaptPx = tp;
+            }
+            if (vol > 0) {
+                cumPV += tp * vol;
+                cumV += vol;
+                const rawV = cumPV / cumV;
+                adaptPx = adaptPx * 0.8 + rawV * 0.2;
+                swingVwap[i] = adaptPx;
+            } else {
+                adaptPx = adaptPx * 0.9 + tp * 0.1;
+                swingVwap[i] = adaptPx;
+            }
+        }
+
+        // 2) Panel 2: Wilder RSI(14) + SMA(9)
+        const rsi = new Array(n).fill(null);
+        let avgGain = 0, avgLoss = 0;
+        const rsiP = 14;
+        for (let i = 1; i < n; i++) {
+            const diff = closes[i] - closes[i - 1];
+            const g = diff > 0 ? diff : 0;
+            const l = diff < 0 ? -diff : 0;
+            if (i <= rsiP) {
+                avgGain += g; avgLoss += l;
+                if (i === rsiP) {
+                    avgGain /= rsiP; avgLoss /= rsiP;
+                    rsi[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+                }
+            } else {
+                avgGain = (avgGain * (rsiP - 1) + g) / rsiP;
+                avgLoss = (avgLoss * (rsiP - 1) + l) / rsiP;
+                rsi[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+            }
+        }
+        const rsiSig = computeSmaSeries(rsi, 9);
+
+        // 3) Panel 3: MACD (12, 26, 9) + 4-Color Histogram
+        const ema12 = computeEmaSeries(closes, 12);
+        const ema26 = computeEmaSeries(closes, 26);
+        const macdLine = closes.map((_, i) => (ema12[i] != null && ema26[i] != null) ? (ema12[i] - ema26[i]) : null);
+        const macdSig = computeEmaSeries(macdLine, 9);
+        const macdHist = macdLine.map((m, i) => (m != null && macdSig[i] != null) ? (m - macdSig[i]) : null);
+
+        // 4) Panel 4: RTI (Relative Trend Index, 20-bar statistical range position 0..100 + SMA 9)
+        const rtiRaw = new Array(n).fill(null);
+        const rtiLen = Math.min(20, Math.max(10, Math.floor(n / 3)));
+        for (let i = rtiLen - 1; i < n; i++) {
+            let hi = -Infinity, lo = Infinity, sum = 0;
+            for (let j = i - rtiLen + 1; j <= i; j++) {
+                if (highs[j] > hi) hi = highs[j];
+                if (lows[j] < lo) lo = lows[j];
+                sum += closes[j];
+            }
+            const mean = sum / rtiLen;
+            let sq = 0;
+            for (let j = i - rtiLen + 1; j <= i; j++) sq += (closes[j] - mean) ** 2;
+            const sd = Math.sqrt(sq / rtiLen);
+            const upper = (hi + (mean + sd * 2)) / 2;
+            const lower = (lo + (mean - sd * 2)) / 2;
+            const span = upper - lower;
+            rtiRaw[i] = span > 1e-9 ? ((closes[i] - lower) / span) * 100 : 50;
+        }
+        const rti = computeEmaSeries(rtiRaw, 3);
+        const rtiSig = computeSmaSeries(rti, 9);
+
+        // 5) Panel 5: ASI (Adaptive Strength / Return Z-Score Index, +8/-8 bands + EMA 9)
+        const asiRaw = new Array(n).fill(null);
+        const retLen = Math.min(10, Math.max(5, Math.floor(n / 6)));
+        const rets = new Array(n).fill(null);
+        for (let i = retLen; i < n; i++) {
+            if (closes[i - retLen] > 0) rets[i] = ((closes[i] - closes[i - retLen]) / closes[i - retLen]) * 100;
+        }
+        for (let i = retLen + 10; i < n; i++) {
+            const winStart = Math.max(retLen, i - 49);
+            let sum = 0, cnt = 0;
+            for (let j = winStart; j <= i; j++) {
+                if (rets[j] != null) { sum += rets[j]; cnt++; }
+            }
+            if (cnt >= 8) {
+                const mu = sum / cnt;
+                let sq = 0;
+                for (let j = winStart; j <= i; j++) {
+                    if (rets[j] != null) sq += (rets[j] - mu) ** 2;
+                }
+                const sd = Math.sqrt(sq / cnt);
+                asiRaw[i] = sd > 1e-6 ? Math.max(-14, Math.min(14, ((rets[i] - mu) / sd) * 3.2)) : 0;
+            }
+        }
+        const asi = computeEmaSeries(asiRaw, 3);
+        const asiSig = computeEmaSeries(asi, 9);
+
+        // 6) Panel 6: Range Oscillator (Deviation from 20-bar mid / 2xATR, +100/-100 bands)
+        const htfAtr = computeAtrSeries(htfCandles, Math.min(14, Math.max(5, Math.floor(n / 4))));
+        const rangeOsc = new Array(n).fill(null);
+        const roLen = Math.min(20, Math.max(10, Math.floor(n / 3)));
+        for (let i = roLen - 1; i < n; i++) {
+            let sum = 0;
+            for (let j = i - roLen + 1; j <= i; j++) sum += closes[j];
+            const mid = sum / roLen;
+            const band = Math.max(htfAtr[i] * 2.0, mid * 0.015);
+            rangeOsc[i] = band > 1e-9 ? Math.max(-180, Math.min(180, ((closes[i] - mid) / band) * 100)) : 0;
+        }
+
+        const pickPair = (arr) => {
+            const live = n >= 1 ? arr[n - 1] : null;
+            const closed = n >= 2 ? arr[n - 2] : live;
+            return { closed, live };
+        };
+
+        return {
+            effectiveTf,
+            bars: n,
+            insufficient: false,
+            candles: htfCandles,
+            sma20, sma50, sma200, swingVwap, swingLabels,
+            rsi, rsiSig,
+            macdLine, macdSig, macdHist,
+            rti, rtiSig,
+            asi, asiSig,
+            rangeOsc,
+            vals: {
+                price: pickPair(closes),
+                rsi: pickPair(rsi),
+                macd: pickPair(macdHist),
+                rti: pickPair(rti),
+                asi: pickPair(asi),
+                rangeOsc: pickPair(rangeOsc),
+            },
+            mainEma89,
+            mainReg,
+        };
+    }
+
+    function recomputeMtfAsyncIfNeeded() {
+        const tfMeta = getTfMeta(state.timeframe);
+        const effTf = resolveEffectiveMtf(tfMeta.code, state.mtfTf);
+        const curRank = getMtfRank(tfMeta.code);
+        const effRank = effTf === 'cur' ? curRank : getMtfRank(effTf);
+
+        // Case 1: Daily/Weekly/Monthly -> 100% instant client-side aggregation (0 API calls!)
+        if (curRank >= 1440 || effTf === 'cur' || effRank <= 60) {
+            const htfCandles = aggregateCandlesToTf(state.candles, effTf);
+            state.mtf = computeMtfIndicators(htfCandles, state.candles, effTf);
+            renderSummaryBar();
+            renderMtfMatrixPanel();
+            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            return;
+        }
+
+        // Case 2: Intraday (5m/15m/60m) requesting 1D or 1W -> try local aggregate first; if < 25 bars, reuse /api/chart/{code}?timeframe=day once
+        const localAgg = aggregateCandlesToTf(state.candles, effTf);
+        const code = state.stock && state.stock.code;
+        if (localAgg.length >= 25 || !code) {
+            state.mtf = computeMtfIndicators(localAgg, state.candles, effTf);
+            renderSummaryBar();
+            renderMtfMatrixPanel();
+            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            return;
+        }
+
+        const cached = mtfDailyCache.get(code);
+        if (cached && (Date.now() - cached.ts) < 300000 && cached.candles.length >= 20) {
+            const htfCandles = effTf === '1D' ? cached.candles : aggregateCandlesToTf(cached.candles, effTf);
+            state.mtf = computeMtfIndicators(htfCandles, state.candles, effTf);
+            renderSummaryBar();
+            renderMtfMatrixPanel();
+            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            return;
+        }
+
+        // Show immediate local fallback while fetching daily cache once in background
+        state.mtf = computeMtfIndicators(localAgg, state.candles, effTf);
+        renderSummaryBar();
+        renderMtfMatrixPanel();
+
+        const mySeq = ++mtfFetchSeq;
+        const apiBase = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
+            ? 'https://dajavata-backend.onrender.com'
+            : 'https://dajavata-backend.onrender.com';
+        fetch(`${apiBase}/api/chart/${encodeURIComponent(code)}?timeframe=day`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+                if (mySeq !== mtfFetchSeq || !d) return;
+                const raw = d.priceInfos || d.candles || d.data || (Array.isArray(d) ? d : []);
+                const parsed = raw.map((it) => {
+                    const ds = String(it.localDate || it.date || it.time || '');
+                    const t = /^\d{8}$/.test(ds) ? `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}` : ds;
+                    return {
+                        time: t,
+                        open: Number(it.openPrice ?? it.open ?? it.closePrice ?? it.close) || 0,
+                        high: Number(it.highPrice ?? it.high ?? it.closePrice ?? it.close) || 0,
+                        low: Number(it.lowPrice ?? it.low ?? it.closePrice ?? it.close) || 0,
+                        close: Number(it.closePrice ?? it.close) || 0,
+                        volume: Number(it.accumulatedTradingVolume ?? it.volume) || 0,
+                    };
+                }).filter((c) => c.time && c.close > 0);
+                if (parsed.length >= 20) {
+                    mtfDailyCache.set(code, { ts: Date.now(), candles: parsed });
+                    const htfCandles = effTf === '1D' ? parsed : aggregateCandlesToTf(parsed, effTf);
+                    state.mtf = computeMtfIndicators(htfCandles, state.candles, effTf);
+                    renderSummaryBar();
+                    renderMtfMatrixPanel();
+                    if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                }
+            })
+            .catch(() => {});
+    }
+
+    // =========================================================================
     // 1. Minervini VCP & Stage 2 Trend Template Engine
     // =========================================================================
     function computeVcp(candles) {
@@ -2148,6 +2590,510 @@
         // 7. Key Level Confluence & Target Zones (Multi-Source Zones, Hold/Breakout, 3-Tier TP + Snap TP2, Profile Table)
         if (state.showKlc && state.klc) {
             drawKlcOnCanvas(ctx, timeScale, series, W, H, rightX, state.klc);
+        }
+
+        // 8. Market Matrix Optional Main-Chart Overlays (Linear Regression Channel ±2σ & EMA 89)
+        if (state.showMtf && state.mtf && (state.mtfShowReg || state.mtfShowEma89)) {
+            drawMtfMainOverlays(ctx, timeScale, series, W, H, rightX, state.mtf);
+        }
+    }
+
+    function drawMtfMainOverlays(ctx, timeScale, series, W, H, rightX, mtf) {
+        const isLight = document.body.classList.contains('light-theme');
+        const safeY = (p) => {
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+
+        // 1) Linear Regression Channel (100 bars ±2σ)
+        if (state.mtfShowReg && mtf.mainReg) {
+            const rg = mtf.mainReg;
+            const rawX1 = timeScale.timeToCoordinate(rg.t1);
+            const rawX2 = timeScale.timeToCoordinate(rg.t2);
+            const y1 = safeY(rg.y1), y2 = safeY(rg.y2);
+            const up1 = safeY(rg.up1), up2 = safeY(rg.up2);
+            const lo1 = safeY(rg.lo1), lo2 = safeY(rg.lo2);
+            if (rawX1 != null && rawX2 != null && y1 != null && y2 != null && up1 != null && up2 != null && lo1 != null && lo2 != null) {
+                const isUp = rg.slope >= 0;
+                const fillCol = isUp ? 'rgba(16, 185, 129, 0.07)' : 'rgba(239, 68, 68, 0.07)';
+                const strokeCol = isUp ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(rawX1, up1);
+                ctx.lineTo(rawX2, up2);
+                ctx.lineTo(rawX2, lo2);
+                ctx.lineTo(rawX1, lo1);
+                ctx.closePath();
+                ctx.fillStyle = fillCol;
+                ctx.fill();
+
+                ctx.strokeStyle = strokeCol;
+                ctx.lineWidth = 1.25;
+                ctx.beginPath();
+                ctx.moveTo(rawX1, up1); ctx.lineTo(rawX2, up2);
+                ctx.moveTo(rawX1, lo1); ctx.lineTo(rawX2, lo2);
+                ctx.stroke();
+
+                ctx.setLineDash([5, 4]);
+                ctx.lineWidth = 1.1;
+                ctx.beginPath();
+                ctx.moveTo(rawX1, y1); ctx.lineTo(rawX2, y2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.restore();
+            }
+        }
+
+        // 2) Main Chart EMA 89
+        if (state.mtfShowEma89 && Array.isArray(mtf.mainEma89) && state.candles.length === mtf.mainEma89.length) {
+            ctx.save();
+            ctx.strokeStyle = isLight ? '#d97706' : '#f59e0b';
+            ctx.lineWidth = 1.75;
+            ctx.beginPath();
+            let started = false;
+            for (let i = 0; i < mtf.mainEma89.length; i++) {
+                const v = mtf.mainEma89[i];
+                if (v == null) continue;
+                const x = timeScale.timeToCoordinate(state.candles[i].time);
+                const y = safeY(v);
+                if (x == null || y == null || x < 40 || x > rightX) { started = false; continue; }
+                if (!started) { ctx.moveTo(x, y); started = true; }
+                else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
+    }
+
+    // =========================================================================
+    // MTF Market Matrix 6-Panel Dedicated Drawer Renderer (Zero Main-Chart Overlap)
+    // =========================================================================
+    function renderMtfMatrixPanel() {
+        const host = document.getElementById('cs-mtf-matrix-panel');
+        if (!host) return;
+        if (!state.showMtf || !state.candles.length) {
+            host.style.display = 'none';
+            host.classList.remove('cql-mtf-docked');
+            host.innerHTML = '';
+            return;
+        }
+        host.style.display = 'block';
+        host.classList.toggle('cql-mtf-docked', state.mtfLayout === 'dock');
+
+        const m = state.mtf;
+        const curTf = getTfMeta(state.timeframe);
+        const allowedOpts = getAllowedMtfOptions(curTf.code);
+        const effTf = m ? m.effectiveTf : resolveEffectiveMtf(curTf.code, state.mtfTf);
+        const effLbl = effTf === 'cur' ? curTf.label : (allowedOpts.find((o) => o.value === effTf)?.label || effTf);
+        const stockName = (state.stock && (state.stock.name || state.stock.code)) || '';
+
+        const fmtVal = (v, dec = 1) => (v == null || !Number.isFinite(v)) ? '-' : Number(v).toFixed(dec);
+        const pairHtml = (pair, dec = 1, isPrice = false) => {
+            if (!pair) return '<span class="cql-mtf-badge muted">표본 부족</span>';
+            const cTxt = isPrice ? fmtPx(pair.closed, state.isOverseas) : fmtVal(pair.closed, dec);
+            const lTxt = isPrice ? fmtPx(pair.live, state.isOverseas) : fmtVal(pair.live, dec);
+            return `<span class="cql-mtf-badge ok" title="이미 마감 확정된 직전 상위 봉 값">확정 ${esc(cTxt)}</span><span class="cql-mtf-badge live" title="현재 진행 중인 상위 봉 실시간 값 (마감 전 변동 가능)">진행 ${esc(lTxt)}</span>`;
+        };
+
+        const tfSelectHtml = allowedOpts.map((o) => `<option value="${esc(o.value)}" ${effTf === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
+
+        host.innerHTML = `
+            <div class="cql-mtf-head">
+                <div class="cql-mtf-title-wrap">
+                    <strong class="cql-mtf-title">🧩 마켓 매트릭스 (MTF 6분할)</strong>
+                    <span class="cql-mtf-meta">${esc(stockName)} · 메인 <b>${esc(curTf.label)}</b> → 패널 <b>${esc(effLbl)}</b> (${m ? m.bars : 0}봉)</span>
+                </div>
+                <div class="cql-mtf-tools">
+                    <select id="cql-mtf-tf-sel" class="cql-fib-sel" title="6개 패널이 공유할 상위 시간대 (현재 차트 이상만 허용)">
+                        ${tfSelectHtml}
+                    </select>
+                    <select id="cql-mtf-bars-sel" class="cql-fib-sel" title="각 미니 차트에 표시할 최근 봉 수">
+                        <option value="60" ${state.mtfBars === 60 ? 'selected' : ''}>최근 60봉</option>
+                        <option value="90" ${state.mtfBars === 90 ? 'selected' : ''}>최근 90봉</option>
+                        <option value="150" ${state.mtfBars === 150 ? 'selected' : ''}>최근 150봉</option>
+                    </select>
+                    <select id="cql-mtf-layout-sel" class="cql-fib-sel" title="패널 배치 (하단 3×2 확장 또는 우측 플로팅 도킹)">
+                        <option value="bottom" ${state.mtfLayout === 'bottom' ? 'selected' : ''}>하단 3×2</option>
+                        <option value="dock" ${state.mtfLayout === 'dock' ? 'selected' : ''}>우측 도킹</option>
+                    </select>
+                    <label class="cql-fib-chk" title="메인 차트에 최근 100봉 선형 회귀 채널(중심±2σ) 표시"><input type="checkbox" id="cql-mtf-reg" ${state.mtfShowReg ? 'checked' : ''}> 회귀채널</label>
+                    <label class="cql-fib-chk" title="메인 차트에 EMA 89 추세선 표시"><input type="checkbox" id="cql-mtf-ema89" ${state.mtfShowEma89 ? 'checked' : ''}> EMA89</label>
+                    <button type="button" class="cql-mtf-close" id="cql-mtf-close-btn" title="MTF 매트릭스 닫기">×</button>
+                </div>
+            </div>
+            ${(!m || m.insufficient) ? `
+                <div class="cql-mtf-empty">선택한 상위 시간대(<b>${esc(effLbl)}</b>)에 집계된 봉 수가 부족합니다 (현재 ${m ? m.bars : 0}봉 / 최소 15봉 필요). 다른 상위 시간대를 선택해 주세요.</div>
+            ` : `
+                <div class="cql-mtf-grid">
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>① 상위 캔들</b> <small>SMA20·50·200 · VWAP · HH/LL</small></span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.price, 0, true)}</span>
+                        </div>
+                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-candle"></canvas>
+                    </div>
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>② RSI (14)</b> <small>평균(9) · 70/30</small></span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.rsi, 1)}</span>
+                        </div>
+                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-rsi"></canvas>
+                    </div>
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>③ MACD (12,26,9)</b> <small>4색 모멘텀 히스토그램</small></span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.macd, 2)}</span>
+                        </div>
+                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-macd"></canvas>
+                    </div>
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>④ RTI</b> <small>통계 범위 위치 · 80/20</small></span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.rti, 1)}</span>
+                        </div>
+                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-rti"></canvas>
+                    </div>
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>⑤ ASI</b> <small>수익률 Z-강도 · ±8</small></span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.asi, 2)}</span>
+                        </div>
+                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-asi"></canvas>
+                    </div>
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>⑥ Range Osc</b> <small>중심 이탈도 · ±100</small></span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.rangeOsc, 1)}</span>
+                        </div>
+                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-ro"></canvas>
+                    </div>
+                </div>
+                <div class="cql-mtf-foot">
+                    ※ <b>확정</b> = 마감된 직전 상위 봉 수치 · <b>진행</b> = 마감 전 변동 가능한 현재 상위 봉 수치 · RSI/RTI/ASI는 가격 치우침의 다각적 참고 지표이며 매매 신호가 아닙니다.
+                </div>
+            `}
+        `;
+
+        // Bind header events
+        const tfSel = host.querySelector('#cql-mtf-tf-sel');
+        if (tfSel) tfSel.addEventListener('change', () => { state.mtfTf = tfSel.value; savePrefs(); recomputeMtfAsyncIfNeeded(); });
+        const bSel = host.querySelector('#cql-mtf-bars-sel');
+        if (bSel) bSel.addEventListener('change', () => { state.mtfBars = Number(bSel.value) || 90; savePrefs(); renderMtfMatrixPanel(); });
+        const lSel = host.querySelector('#cql-mtf-layout-sel');
+        if (lSel) lSel.addEventListener('change', () => { state.mtfLayout = lSel.value; savePrefs(); renderMtfMatrixPanel(); });
+        const regChk = host.querySelector('#cql-mtf-reg');
+        if (regChk) regChk.addEventListener('change', () => { state.mtfShowReg = regChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+        const emaChk = host.querySelector('#cql-mtf-ema89');
+        if (emaChk) emaChk.addEventListener('change', () => { state.mtfShowEma89 = emaChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+        const closeBtn = host.querySelector('#cql-mtf-close-btn');
+        if (closeBtn) closeBtn.addEventListener('click', () => {
+            state.showMtf = false;
+            const chk = document.getElementById('cs-chk-ql-mtf');
+            const lbl = document.getElementById('cs-lbl-ql-mtf');
+            if (chk) chk.checked = false;
+            if (lbl) lbl.classList.remove('active');
+            savePrefs();
+            renderSummaryBar();
+            renderMtfMatrixPanel();
+            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+        });
+
+        if (m && !m.insufficient) {
+            requestAnimationFrame(() => paintMtfCanvases(m));
+        }
+    }
+
+    function paintMtfCanvases(m) {
+        const isLight = document.body.classList.contains('light-theme');
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const total = m.candles.length;
+        const win = Math.min(total, Math.max(20, Number(state.mtfBars) || 90));
+        const start = total - win;
+
+        const prepCanvas = (id) => {
+            const cv = document.getElementById(id);
+            if (!cv) return null;
+            const rect = cv.getBoundingClientRect();
+            const w = Math.max(220, Math.round(rect.width || 320));
+            const h = Math.max(115, Math.round(rect.height || 132));
+            cv.width = Math.round(w * dpr);
+            cv.height = Math.round(h * dpr);
+            const ctx = cv.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, w, h);
+            return { ctx, w, h };
+        };
+
+        const padL = 8, padR = 40, padT = 10, padB = 12;
+
+        // 1) Panel 1: HTF Candles + SMA(20/50/200) + Swing Anchored VWAP + HH/HL/LH/LL
+        const p1 = prepCanvas('cql-mtf-cv-candle');
+        if (p1) {
+            const { ctx, w, h } = p1;
+            let lo = Infinity, hi = -Infinity;
+            for (let i = start; i < total; i++) {
+                const c = m.candles[i];
+                if (c.low < lo) lo = c.low;
+                if (c.high > hi) hi = c.high;
+                [m.sma20[i], m.sma50[i], m.sma200[i], m.swingVwap[i]].forEach((v) => {
+                    if (v != null && Number.isFinite(v)) {
+                        if (v < lo) lo = v;
+                        if (v > hi) hi = v;
+                    }
+                });
+            }
+            const span = Math.max(1e-6, hi - lo);
+            lo -= span * 0.06; hi += span * 0.06;
+            const plotW = w - padL - padR;
+            const plotH = h - padT - padB;
+            const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
+            const toY = (val) => padT + (1 - (val - lo) / (hi - lo)) * plotH;
+
+            // Grid lines + right axis labels
+            ctx.strokeStyle = isLight ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.14)';
+            ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+            ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            [0.15, 0.5, 0.85].forEach((f) => {
+                const pv = hi - f * (hi - lo);
+                const py = toY(pv);
+                ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(w - padR, py); ctx.stroke();
+                const shortPx = state.isOverseas ? pv.toFixed(1) : Math.round(pv).toLocaleString();
+                ctx.fillText(shortPx, w - 3, py);
+            });
+
+            // Candlesticks
+            const cw = Math.max(1.5, Math.min(7, (plotW / win) * 0.66));
+            for (let i = start; i < total; i++) {
+                const c = m.candles[i];
+                const x = toX(i);
+                const isUp = c.close >= c.open;
+                const col = isUp ? '#10b981' : '#ef4444';
+                ctx.strokeStyle = col;
+                ctx.fillStyle = col;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(x, toY(c.high));
+                ctx.lineTo(x, toY(c.low));
+                ctx.stroke();
+                const yO = toY(c.open), yC = toY(c.close);
+                const top = Math.min(yO, yC);
+                const bh = Math.max(1.2, Math.abs(yC - yO));
+                ctx.fillRect(x - cw / 2, top, cw, bh);
+            }
+
+            // SMA 20 / 50 / 200 & Swing Anchored VWAP
+            const drawArr = (arr, col, lw, dash) => {
+                ctx.save();
+                ctx.strokeStyle = col;
+                ctx.lineWidth = lw;
+                if (dash) ctx.setLineDash(dash);
+                ctx.beginPath();
+                let on = false;
+                for (let i = start; i < total; i++) {
+                    const v = arr[i];
+                    if (v == null || !Number.isFinite(v)) { on = false; continue; }
+                    const x = toX(i), y = toY(v);
+                    if (!on) { ctx.moveTo(x, y); on = true; } else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+            };
+            drawArr(m.sma20, '#38bdf8', 1.15);
+            drawArr(m.sma50, '#f59e0b', 1.15);
+            drawArr(m.sma200, '#a855f7', 1.15);
+            drawArr(m.swingVwap, '#ec4899', 1.3, [3, 2]);
+
+            // HH / HL / LH / LL micro labels (latest 6 visible)
+            const visSwings = (m.swingLabels || []).filter((s) => s.idx >= start && s.idx < total).slice(-6);
+            ctx.font = '800 8.5px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'center';
+            visSwings.forEach((s) => {
+                const x = toX(s.idx);
+                const y = toY(s.price);
+                const isBull = s.tag === 'HH' || s.tag === 'HL';
+                ctx.fillStyle = isBull ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
+                ctx.textBaseline = s.kind === 'high' ? 'bottom' : 'top';
+                ctx.fillText(s.tag, x, s.kind === 'high' ? Math.max(10, y - 2) : Math.min(h - 4, y + 2));
+            });
+        }
+
+        // Generic line + signal oscillator painter (RSI, RTI, ASI)
+        const paintOsc = (id, mainArr, sigArr, cfg) => {
+            const p = prepCanvas(id);
+            if (!p) return;
+            const { ctx, w, h } = p;
+            let lo = cfg.min, hi = cfg.max;
+            for (let i = start; i < total; i++) {
+                [mainArr[i], sigArr ? sigArr[i] : null].forEach((v) => {
+                    if (v != null && Number.isFinite(v)) {
+                        if (v < lo) lo = v;
+                        if (v > hi) hi = v;
+                    }
+                });
+            }
+            const plotW = w - padL - padR;
+            const plotH = h - padT - padB;
+            const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
+            const toY = (val) => padT + (1 - (val - lo) / Math.max(1e-6, hi - lo)) * plotH;
+
+            // Band shading between upper & lower
+            if (cfg.hiRef != null && cfg.loRef != null) {
+                const yHi = toY(cfg.hiRef), yLo = toY(cfg.loRef);
+                ctx.fillStyle = isLight ? 'rgba(56, 189, 248, 0.06)' : 'rgba(56, 189, 248, 0.07)';
+                ctx.fillRect(padL, yHi, plotW, Math.max(1, yLo - yHi));
+            }
+            // Reference lines
+            ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            (cfg.refs || []).forEach((rv) => {
+                const y = toY(rv.v);
+                ctx.save();
+                ctx.strokeStyle = rv.col;
+                ctx.lineWidth = rv.mid ? 1 : 0.9;
+                ctx.setLineDash(rv.mid ? [2, 3] : [4, 3]);
+                ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+                ctx.restore();
+                ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+                ctx.fillText(String(rv.v), w - 4, y);
+            });
+
+            // Signal line
+            if (sigArr) {
+                ctx.save();
+                ctx.strokeStyle = isLight ? '#d97706' : '#fbbf24';
+                ctx.lineWidth = 1.1;
+                ctx.beginPath();
+                let on = false;
+                for (let i = start; i < total; i++) {
+                    const v = sigArr[i];
+                    if (v == null) { on = false; continue; }
+                    if (!on) { ctx.moveTo(toX(i), toY(v)); on = true; } else ctx.lineTo(toX(i), toY(v));
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // Main line
+            ctx.save();
+            ctx.strokeStyle = cfg.mainCol;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            let on = false;
+            for (let i = start; i < total; i++) {
+                const v = mainArr[i];
+                if (v == null) { on = false; continue; }
+                if (!on) { ctx.moveTo(toX(i), toY(v)); on = true; } else ctx.lineTo(toX(i), toY(v));
+            }
+            ctx.stroke();
+            ctx.restore();
+        };
+
+        paintOsc('cql-mtf-cv-rsi', m.rsi, m.rsiSig, {
+            min: 10, max: 90, hiRef: 70, loRef: 30, mainCol: '#a855f7',
+            refs: [{ v: 70, col: 'rgba(239,68,68,0.55)' }, { v: 50, col: 'rgba(148,163,184,0.4)', mid: true }, { v: 30, col: 'rgba(16,185,129,0.55)' }],
+        });
+        paintOsc('cql-mtf-cv-rti', m.rti, m.rtiSig, {
+            min: 0, max: 100, hiRef: 80, loRef: 20, mainCol: '#38bdf8',
+            refs: [{ v: 80, col: 'rgba(239,68,68,0.55)' }, { v: 50, col: 'rgba(148,163,184,0.4)', mid: true }, { v: 20, col: 'rgba(16,185,129,0.55)' }],
+        });
+        paintOsc('cql-mtf-cv-asi', m.asi, m.asiSig, {
+            min: -10, max: 10, hiRef: 8, loRef: -8, mainCol: '#10b981',
+            refs: [{ v: 8, col: 'rgba(239,68,68,0.55)' }, { v: 0, col: 'rgba(148,163,184,0.45)', mid: true }, { v: -8, col: 'rgba(16,185,129,0.55)' }],
+        });
+
+        // 3) Panel 3: MACD (12,26,9) + 4-Color Histogram
+        const p3 = prepCanvas('cql-mtf-cv-macd');
+        if (p3) {
+            const { ctx, w, h } = p3;
+            let maxAbs = 1e-6;
+            for (let i = start; i < total; i++) {
+                [m.macdLine[i], m.macdSig[i], m.macdHist[i]].forEach((v) => {
+                    if (v != null && Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+                });
+            }
+            const lo = -maxAbs * 1.12, hi = maxAbs * 1.12;
+            const plotW = w - padL - padR;
+            const plotH = h - padT - padB;
+            const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
+            const toY = (val) => padT + (1 - (val - lo) / (hi - lo)) * plotH;
+            const y0 = toY(0);
+
+            ctx.strokeStyle = isLight ? 'rgba(100,116,139,0.45)' : 'rgba(148,163,184,0.35)';
+            ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(w - padR, y0); ctx.stroke();
+            ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+            ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+            ctx.fillText('0', w - 4, y0);
+
+            const bw = Math.max(1.5, Math.min(6, (plotW / win) * 0.65));
+            for (let i = start; i < total; i++) {
+                const hv = m.macdHist[i];
+                if (hv == null) continue;
+                const prevH = i > 0 ? (m.macdHist[i - 1] ?? 0) : 0;
+                // 4-color momentum histogram
+                let col = '#10b981';
+                if (hv >= 0) col = hv >= prevH ? '#10b981' : 'rgba(16, 185, 129, 0.42)';
+                else col = hv <= prevH ? '#ef4444' : 'rgba(239, 68, 68, 0.42)';
+                const x = toX(i), y = toY(hv);
+                ctx.fillStyle = col;
+                ctx.fillRect(x - bw / 2, Math.min(y0, y), bw, Math.max(1, Math.abs(y - y0)));
+            }
+
+            const drawLine = (arr, col, lw) => {
+                ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
+                let on = false;
+                for (let i = start; i < total; i++) {
+                    const v = arr[i]; if (v == null) { on = false; continue; }
+                    if (!on) { ctx.moveTo(toX(i), toY(v)); on = true; } else ctx.lineTo(toX(i), toY(v));
+                }
+                ctx.stroke(); ctx.restore();
+            };
+            drawLine(m.macdLine, '#38bdf8', 1.4);
+            drawLine(m.macdSig, '#f97316', 1.2);
+        }
+
+        // 6) Panel 6: Range Oscillator (+100 / 0 / -100 with regime color coding)
+        const p6 = prepCanvas('cql-mtf-cv-ro');
+        if (p6) {
+            const { ctx, w, h } = p6;
+            let maxAbs = 115;
+            for (let i = start; i < total; i++) {
+                const v = m.rangeOsc[i];
+                if (v != null && Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+            }
+            const lo = -maxAbs * 1.05, hi = maxAbs * 1.05;
+            const plotW = w - padL - padR;
+            const plotH = h - padT - padB;
+            const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
+            const toY = (val) => padT + (1 - (val - lo) / (hi - lo)) * plotH;
+
+            ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+            [{ v: 100, c: 'rgba(239,68,68,0.55)' }, { v: 0, c: 'rgba(148,163,184,0.45)' }, { v: -100, c: 'rgba(16,185,129,0.55)' }].forEach((r) => {
+                const y = toY(r.v);
+                ctx.save(); ctx.strokeStyle = r.c; ctx.setLineDash([4, 3]);
+                ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+                ctx.restore();
+                ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+                ctx.fillText(String(r.v), w - 4, y);
+            });
+
+            ctx.lineWidth = 1.75;
+            for (let i = start + 1; i < total; i++) {
+                const v0 = m.rangeOsc[i - 1], v1 = m.rangeOsc[i];
+                if (v0 == null || v1 == null) continue;
+                let col = v1 >= 0 ? '#10b981' : '#ef4444';
+                if (v1 > 100) col = '#38bdf8';
+                else if (v1 < -100) col = '#f59e0b';
+                ctx.strokeStyle = col;
+                ctx.beginPath();
+                ctx.moveTo(toX(i - 1), toY(v0));
+                ctx.lineTo(toX(i), toY(v1));
+                ctx.stroke();
+            }
         }
     }
 
@@ -3010,7 +3956,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.innerHTML = '';
@@ -3237,6 +4183,21 @@
                 </div>
             `);
         }
+        if (state.showMtf) {
+            const m = state.mtf;
+            const curTf = getTfMeta(state.timeframe);
+            const effTf = m ? m.effectiveTf : resolveEffectiveMtf(curTf.code, state.mtfTf);
+            const effLbl = effTf === 'cur' ? curTf.label : (getAllowedMtfOptions(curTf.code).find((o) => o.value === effTf)?.label || effTf);
+            const mTxt = (m && !m.insufficient)
+                ? `확정 RSI ${m.vals.rsi.closed != null ? m.vals.rsi.closed.toFixed(1) : '-'} · MACD ${m.vals.macd.closed != null ? m.vals.macd.closed.toFixed(2) : '-'} · RTI ${m.vals.rti.closed != null ? m.vals.rti.closed.toFixed(1) : '-'} · ASI ${m.vals.asi.closed != null ? m.vals.asi.closed.toFixed(1) : '-'} · RangeOsc ${m.vals.rangeOsc.closed != null ? m.vals.rangeOsc.closed.toFixed(1) : '-'}`
+                : '하단 6분할 매트릭스 패널 로딩 중';
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🧩 MTF 매트릭스 (${esc(effLbl)})</strong>
+                    <span class="cql-sub">${esc(mTxt)} · 하단 6분할 차트에서 상세 확인</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
@@ -3244,7 +4205,8 @@
             + (state.showAutoFib && state.autoFib ? 1 : 0)
             + (state.showVolSr && state.volSr ? 1 : 0)
             + (state.showSmc && state.smc ? 1 : 0)
-            + (state.showKlc && state.klc ? 1 : 0);
+            + (state.showKlc && state.klc ? 1 : 0)
+            + (state.showMtf && state.mtf ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -3533,7 +4495,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 9대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 10대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -3570,6 +4532,10 @@
                     <div class="cql-guide-item">
                         <strong>🎯 키레벨 합류존 (Key Level Confluence &amp; Target Zones)</strong>
                         <p>전주·전월(분봉은 전일·전주) 고저종가·스윙 H/L 등 <b>실제 가격이 찍힌 레벨</b>과 피벗(Traditional·Fibonacci·Camarilla)·KRX/USD 적응형 라운드 넘버 등 <b>공식·심리 레벨</b>이 <b>양쪽 최소 1개 이상</b> 0.35×ATR 안에 겹친 자리만 선별해 점수화(1개 18점 + 상위주기 8점 + 스윙 6점)합니다. 캔들 마감 기준 <b>Hold(꼬리 반전)</b>·<b>Breakout(몸통 돌파)</b> 시그널과 3단계 분할 목표(50%/30%/20%), 반대 구간 앞 <b>Snap TP2</b>, TP1 도달 시 본절(BE) 이동 및 4대 프로필(Balanced·Strict·Scalp·Swing·Auto) 과거 성과표를 함께 제공합니다. <i>※ 성과표 승률은 TP1 본절(+0.5R)을 포함한 과거 참고 수치이며 미래 수익을 보장하지 않습니다.</i></p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🧩 MTF 마켓 매트릭스 (6분할 상위 시간대 대시보드)</strong>
+                        <p>현재 차트를 바꾸지 않고도 <b>상위 시간대(일봉→주봉/월봉 · 분봉→60분/일봉/주봉)</b>의 6개 미니 차트(① 상위 캔들·SMA20/50/200·스윙 앵커드 VWAP·HH/HL/LH/LL, ② RSI(14)+평균(9), ③ 4색 MACD(12,26,9), ④ RTI 80/20, ⑤ ASI ±8, ⑥ Range Oscillator ±100)를 하단 3×2 또는 우측 도킹 패널로 동시 확인합니다. 미마감 상위 봉의 착시를 막기 위해 <b>확정(직전 마감봉)</b>과 <b>진행(현재 봉)</b> 수치를 구분 표기하며, 메인 차트용 <b>선형 회귀 채널(±2σ)</b>과 <b>EMA 89</b>도 선택 표시할 수 있습니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -3756,6 +4722,12 @@
     // Public Interface for chart_scanner.js
     // =========================================================================
     loadPrefs();
+    let mtfResizeTimer = null;
+    window.addEventListener('resize', () => {
+        if (!state.showMtf || !state.mtf || state.mtf.insufficient) return;
+        clearTimeout(mtfResizeTimer);
+        mtfResizeTimer = setTimeout(() => paintMtfCanvases(state.mtf), 140);
+    });
 
     window.ChartQuantLab = {
         getState() {
@@ -3768,6 +4740,7 @@
                 showVolSr: state.showVolSr,
                 showSmc: state.showSmc,
                 showKlc: state.showKlc,
+                showMtf: state.showMtf,
                 fibMode: state.fibMode,
                 fibDirMode: state.fibDirMode,
                 vsrPivotLen: state.vsrPivotLen,
@@ -3776,6 +4749,10 @@
                 klcProfile: state.klcProfile,
                 klcTradeMode: state.klcTradeMode,
                 klcPivotFormula: state.klcPivotFormula,
+                mtfTf: state.mtfTf,
+                mtfLayout: state.mtfLayout,
+                mtfShowReg: state.mtfShowReg,
+                mtfShowEma89: state.mtfShowEma89,
             };
         },
         bindToolbar(container, redrawFn) {
@@ -3804,6 +4781,23 @@
             bindChk('#cs-chk-ql-vsr', '#cs-lbl-ql-vsr', 'showVolSr');
             bindChk('#cs-chk-ql-smc', '#cs-lbl-ql-smc', 'showSmc');
             bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
+            const mtfChk = container.querySelector('#cs-chk-ql-mtf');
+            const mtfLbl = container.querySelector('#cs-lbl-ql-mtf');
+            if (mtfChk) {
+                mtfChk.checked = !!state.showMtf;
+                if (mtfLbl) mtfLbl.classList.toggle('active', !!state.showMtf);
+                mtfChk.addEventListener('change', () => {
+                    state.showMtf = mtfChk.checked;
+                    if (mtfLbl) mtfLbl.classList.toggle('active', state.showMtf);
+                    savePrefs();
+                    if (state.showMtf) recomputeMtfAsyncIfNeeded();
+                    else {
+                        renderSummaryBar();
+                        renderMtfMatrixPanel();
+                        if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                    }
+                });
+            }
 
             const tmBtn = container.querySelector('#cs-btn-ql-timemachine');
             if (tmBtn) {
@@ -3834,7 +4828,13 @@
             state.volSr = computeVolumeSr(state.candles);
             state.smc = computeSmcStructure(state.candles, tfMeta);
             state.klc = computeKeyLevelConfluence(state.candles, tfMeta, state.isOverseas);
-            renderSummaryBar();
+            if (state.showMtf) {
+                recomputeMtfAsyncIfNeeded();
+            } else {
+                state.mtf = null;
+                renderSummaryBar();
+                renderMtfMatrixPanel();
+            }
         },
         drawOnCanvas(ctx, chart, series) {
             drawOnCanvas(ctx, chart, series);
