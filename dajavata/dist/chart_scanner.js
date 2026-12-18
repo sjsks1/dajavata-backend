@@ -2018,7 +2018,10 @@
                 const dy = parseInt(s.substring(6, 8));
                 const hr = parseInt(s.substring(8, 10));
                 const mi = parseInt(s.substring(10, 12));
-                timeVal = Math.floor(new Date(yr, mo, dy, hr, mi).getTime() / 1000);
+                // KR intraday localDateTime is KST(UTC+9); US intraday localDateTime from Yahoo is UTC.
+                // Store true UTC Unix epoch seconds deterministically regardless of browser timezone.
+                const utcMs = Date.UTC(yr, mo, dy, hr, mi);
+                timeVal = Math.floor(utcMs / 1000) - (isOverseas ? 0 : 9 * 3600);
             }
 
             const openP = p.openPrice || p.currentPrice;
@@ -7734,10 +7737,42 @@
                         bottom: 0.12
                     }
                 },
+                localization: {
+                    timeFormatter: (time) => {
+                        if (typeof time === 'number' && Number.isFinite(time)) {
+                            const kst = new Date(time * 1000 + 9 * 3600 * 1000);
+                            const y = kst.getUTCFullYear();
+                            const m = String(kst.getUTCMonth() + 1).padStart(2, '0');
+                            const d = String(kst.getUTCDate()).padStart(2, '0');
+                            const hh = String(kst.getUTCHours()).padStart(2, '0');
+                            const mm = String(kst.getUTCMinutes()).padStart(2, '0');
+                            return `${y}-${m}-${d} ${hh}:${mm}`;
+                        }
+                        if (time && typeof time === 'object' && time.year && time.month && time.day) {
+                            return `${time.year}-${String(time.month).padStart(2, '0')}-${String(time.day).padStart(2, '0')}`;
+                        }
+                        return String(time || '');
+                    }
+                },
                 timeScale: {
                     borderColor: 'rgba(255, 255, 255, 0.1)',
                     timeVisible: dataset.isIntraday,
-                    secondsVisible: false
+                    secondsVisible: false,
+                    tickMarkFormatter: (time, tickMarkType) => {
+                        if (typeof time === 'number' && Number.isFinite(time)) {
+                            const kst = new Date(time * 1000 + 9 * 3600 * 1000);
+                            const y = kst.getUTCFullYear();
+                            const mo = kst.getUTCMonth() + 1;
+                            const dy = kst.getUTCDate();
+                            const hh = String(kst.getUTCHours()).padStart(2, '0');
+                            const mm = String(kst.getUTCMinutes()).padStart(2, '0');
+                            if (tickMarkType === 0) return `${y}년`;
+                            if (tickMarkType === 1) return `${mo}월`;
+                            if (tickMarkType === 2) return `${dy}일`;
+                            return `${hh}:${mm}`;
+                        }
+                        return null;
+                    }
                 }
             });
 
