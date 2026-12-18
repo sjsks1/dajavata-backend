@@ -7,6 +7,7 @@
    3. Stockbee Momentum Burst (MB) & Episodic Pivot (EP) + Historical 5D/20D Stats
    4. 4-Axis Observed Momentum & Trend Quality Scorecard (Neutral Observation)
    5. Time Machine Monte Carlo Bootstrap Simulator (3,000 paths from empirical returns)
+   6. Auto Fibonacci Pullback & Reversal Zones (ATR Swing + Candle Close Reaction + Auto SL/TP/BE)
    ========================================================================= */
 (function () {
     'use strict';
@@ -18,6 +19,12 @@
         showOneil: false,
         showStockbee: false,
         showScorecard: false,
+        showAutoFib: false,
+        fibMode: 'balanced',      // 'responsive' (1.5x) | 'balanced' (2.0x) | 'structural' (3.5x)
+        fibDirMode: 'stock',      // 'stock' (현물 매수·과열경계) | 'both' (양방향 롱/숏)
+        fibMoveBE: true,          // TP1 도달 시 본절(진입가) 자동 이동
+        fibShowHistory: true,     // 지난 시나리오 라인 표시
+        fibShowDash: true,        // 우상단 컴팩트 상태표 표시
         candles: [],
         stock: null,
         isOverseas: false,
@@ -26,6 +33,7 @@
         oneil: null,
         stockbee: null,
         scorecard: null,
+        autoFib: null,
         redrawCallback: null,
     };
 
@@ -106,6 +114,12 @@
             if (typeof p.showOneil === 'boolean') state.showOneil = p.showOneil;
             if (typeof p.showStockbee === 'boolean') state.showStockbee = p.showStockbee;
             if (typeof p.showScorecard === 'boolean') state.showScorecard = p.showScorecard;
+            if (typeof p.showAutoFib === 'boolean') state.showAutoFib = p.showAutoFib;
+            if (p.fibMode === 'responsive' || p.fibMode === 'balanced' || p.fibMode === 'structural') state.fibMode = p.fibMode;
+            if (p.fibDirMode === 'stock' || p.fibDirMode === 'both') state.fibDirMode = p.fibDirMode;
+            if (typeof p.fibMoveBE === 'boolean') state.fibMoveBE = p.fibMoveBE;
+            if (typeof p.fibShowHistory === 'boolean') state.fibShowHistory = p.fibShowHistory;
+            if (typeof p.fibShowDash === 'boolean') state.fibShowDash = p.fibShowDash;
         } catch (e) {}
     }
 
@@ -116,6 +130,12 @@
                 showOneil: state.showOneil,
                 showStockbee: state.showStockbee,
                 showScorecard: state.showScorecard,
+                showAutoFib: state.showAutoFib,
+                fibMode: state.fibMode,
+                fibDirMode: state.fibDirMode,
+                fibMoveBE: state.fibMoveBE,
+                fibShowHistory: state.fibShowHistory,
+                fibShowDash: state.fibShowDash,
             }));
         } catch (e) {}
     }
@@ -147,6 +167,445 @@
             sum += tr;
         }
         return sum / period;
+    }
+
+    // =========================================================================
+    // 6. Auto Fibonacci Pullback & Reversal Zones Engine (Non-Repainting Causal)
+    //    - ATR(14) Swing Confirmation: Responsive(1.5x) / Balanced(2.0x) / Structural(3.5x)
+    //    - A=0, B=1 Coordinates -> Pullback(0.5~0.618), Rev1(1.414~1.618), Rev2(2.0~2.272)
+    //    - Candle-Close Reaction Signals + Next-Bar Open Entry + 0.25xATR SL + Auto BE
+    // =========================================================================
+    function computeAtrSeries(candles, period = 14) {
+        const n = candles.length;
+        const atr = new Array(n).fill(0);
+        if (n < 2) return atr;
+        const tr = new Array(n).fill(0);
+        tr[0] = Math.max(0, (Number(candles[0].high) || 0) - (Number(candles[0].low) || 0));
+        for (let i = 1; i < n; i++) {
+            const h = Number(candles[i].high) || 0;
+            const l = Number(candles[i].low) || 0;
+            const pc = Number(candles[i - 1].close) || 0;
+            tr[i] = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+        }
+        let sum = 0;
+        for (let i = 0; i < Math.min(period, n); i++) sum += tr[i];
+        if (n >= period) {
+            atr[period - 1] = sum / period;
+            for (let i = period; i < n; i++) {
+                atr[i] = (atr[i - 1] * (period - 1) + tr[i]) / period;
+            }
+            for (let i = 0; i < period - 1; i++) atr[i] = atr[period - 1];
+        } else {
+            const avg = sum / n;
+            for (let i = 0; i < n; i++) atr[i] = avg;
+        }
+        return atr;
+    }
+
+    function computeAutoFibZones(candles) {
+        if (!Array.isArray(candles) || candles.length < 30) return null;
+        const n = candles.length;
+        const atr = computeAtrSeries(candles, 14);
+        const modeMultMap = { responsive: 1.5, balanced: 2.0, structural: 3.5 };
+        const mult = modeMultMap[state.fibMode] || 2.0;
+        const isStockMode = state.fibDirMode === 'stock';
+
+        // 1) Causal ATR-based Swing Detection (A -> B confirmed at confirmedIdx)
+        const confirmedWaves = [];
+        let dir = 0; // 1 = rising leg, -1 = falling leg
+        let pivIdx = 0;
+        let pivPx = Number(candles[0].close) || 0;
+        let extIdx = 0;
+        let extPx = pivPx;
+
+        const checkWaveQuality = (aIdx, aPx, bIdx, bPx, cIdx) => {
+            const span = Math.abs(bPx - aPx);
+            const curAtr = atr[cIdx] || (bPx * 0.02);
+            if (curAtr <= 0 || span < curAtr * mult * 1.1) return false;
+            if (bIdx - aIdx < 2) return false;
+            let pathLen = 0;
+            for (let k = aIdx + 1; k <= bIdx; k++) {
+                pathLen += Math.abs((Number(candles[k].close) || 0) - (Number(candles[k - 1].close) || 0));
+            }
+            const eff = pathLen > 0 ? (span / pathLen) : 0;
+            return eff >= 0.24;
+        };
+
+        for (let i = 1; i < n; i++) {
+            const c = candles[i];
+            const hi = Number(c.high) || 0;
+            const lo = Number(c.low) || 0;
+            const cl = Number(c.close) || 0;
+            const curAtr = atr[i] || (cl * 0.02);
+            const thresh = curAtr * mult;
+
+            if (dir === 0) {
+                if (cl - pivPx >= thresh) {
+                    dir = 1;
+                    // Find lowest low from 0..i as A
+                    let lowI = 0, lowV = Number(candles[0].low) || cl;
+                    for (let k = 1; k <= i; k++) {
+                        if ((Number(candles[k].low) || lowV) < lowV) { lowV = Number(candles[k].low); lowI = k; }
+                    }
+                    pivIdx = lowI; pivPx = lowV;
+                    extIdx = i; extPx = hi;
+                } else if (pivPx - cl >= thresh) {
+                    dir = -1;
+                    let highI = 0, highV = Number(candles[0].high) || cl;
+                    for (let k = 1; k <= i; k++) {
+                        if ((Number(candles[k].high) || highV) > highV) { highV = Number(candles[k].high); highI = k; }
+                    }
+                    pivIdx = highI; pivPx = highV;
+                    extIdx = i; extPx = lo;
+                }
+                continue;
+            }
+
+            if (dir === 1) {
+                if (hi > extPx) { extPx = hi; extIdx = i; }
+                if (extPx - cl >= thresh) {
+                    if (checkWaveQuality(pivIdx, pivPx, extIdx, extPx, i)) {
+                        confirmedWaves.push({
+                            bias: 'bull',
+                            aIdx: pivIdx, aTime: candles[pivIdx].time, aPx: pivPx,
+                            bIdx: extIdx, bTime: candles[extIdx].time, bPx: extPx,
+                            confirmedIdx: i,
+                        });
+                    }
+                    dir = -1;
+                    pivIdx = extIdx; pivPx = extPx;
+                    extIdx = i; extPx = lo;
+                }
+            } else {
+                if (lo < extPx) { extPx = lo; extIdx = i; }
+                if (cl - extPx >= thresh) {
+                    if (checkWaveQuality(pivIdx, pivPx, extIdx, extPx, i)) {
+                        confirmedWaves.push({
+                            bias: 'bear',
+                            aIdx: pivIdx, aTime: candles[pivIdx].time, aPx: pivPx,
+                            bIdx: extIdx, bTime: candles[extIdx].time, bPx: extPx,
+                            confirmedIdx: i,
+                        });
+                    }
+                    dir = 1;
+                    pivIdx = extIdx; pivPx = extPx;
+                    extIdx = i; extPx = hi;
+                }
+            }
+        }
+
+        if (confirmedWaves.length === 0) {
+            return {
+                mode: state.fibMode,
+                mult,
+                dirMode: state.fibDirMode,
+                wave: null,
+                signals: [],
+                trades: [],
+                activeTrade: null,
+            };
+        }
+
+        // Build zones helper (A = 0, B = 1)
+        const buildWaveObj = (w) => {
+            const span = w.bPx - w.aPx; // positive for bull, negative for bear
+            const pxAt = (r) => w.aPx + r * span;
+            const mkZone = (r1, r2) => {
+                const p1 = pxAt(r1), p2 = pxAt(r2);
+                return { lo: Math.min(p1, p2), hi: Math.max(p1, p2), r1, r2 };
+            };
+            return {
+                ...w,
+                span,
+                pxAt,
+                line0: w.aPx,
+                line1: w.bPx,
+                line2618: pxAt(2.618),
+                pullback: mkZone(0.5, 0.618),
+                rev1: mkZone(1.414, 1.618),
+                rev2: mkZone(2.0, 2.272),
+                invalidated: false,
+                invalidatedIdx: null,
+                aBreakStreak: 0,
+                pbState: 'armed',   // armed | touched | signal | failed
+                pbTouchIdx: null,
+                pbExtreme: null,
+                r1State: 'armed',   // armed | touched | signal | invalidated | expired
+                r1TouchIdx: null,
+                r1Extreme: null,
+                r1BreakStreak: 0,
+                r2State: 'armed',
+                r2TouchIdx: null,
+                r2Extreme: null,
+                r2BreakStreak: 0,
+            };
+        };
+
+        // 2) Bar-by-Bar Causal State Machine over all bars
+        const waveByConfirmIdx = new Map();
+        confirmedWaves.forEach((w) => waveByConfirmIdx.set(w.confirmedIdx, w));
+
+        let curWave = null;
+        const signals = [];
+        const closedTrades = [];
+        let activeTrade = null;
+        let pendingSignal = null;
+
+        const shouldReplaceWave = (cur, nextRaw) => {
+            if (!cur || cur.invalidated) return true;
+            if (cur.bias === 'bull') {
+                if (nextRaw.bias === 'bull' && nextRaw.bPx > cur.bPx) return true;
+                if (nextRaw.bias === 'bear' && nextRaw.bPx < cur.aPx) return true;
+            } else {
+                if (nextRaw.bias === 'bear' && nextRaw.bPx < cur.bPx) return true;
+                if (nextRaw.bias === 'bull' && nextRaw.bPx > cur.aPx) return true;
+            }
+            return false;
+        };
+
+        const createTradePlan = (sig, entryIdx, entryPx) => {
+            const curAtr = atr[sig.idx] || (entryPx * 0.02);
+            const buf = curAtr * 0.25;
+            const w = sig.wave;
+            const isLong = sig.dir === 'long';
+            let sl, tp1, tp2;
+
+            if (sig.kind === 'pullback') {
+                sl = isLong
+                    ? (Math.min(w.pullback.lo, sig.extreme != null ? sig.extreme : w.pullback.lo) - buf)
+                    : (Math.max(w.pullback.hi, sig.extreme != null ? sig.extreme : w.pullback.hi) + buf);
+                tp1 = w.bPx;
+                tp2 = w.pxAt(1.272);
+            } else if (sig.kind === 'rev1') {
+                sl = isLong
+                    ? ((sig.extreme != null ? sig.extreme : w.rev1.lo) - buf)
+                    : ((sig.extreme != null ? sig.extreme : w.rev1.hi) + buf);
+                tp1 = w.bPx;
+                tp2 = w.pxAt(0.618);
+            } else {
+                sl = isLong
+                    ? ((sig.extreme != null ? sig.extreme : w.rev2.lo) - buf)
+                    : ((sig.extreme != null ? sig.extreme : w.rev2.hi) + buf);
+                tp1 = w.pxAt(1.618);
+                tp2 = w.bPx;
+            }
+
+            const risk = isLong ? (entryPx - sl) : (sl - entryPx);
+            const rew1 = isLong ? (tp1 - entryPx) : (entryPx - tp1);
+            const rew2 = isLong ? (tp2 - entryPx) : (entryPx - tp2);
+            // Skip if risk invalid or TP2 < 1.0R or entry already gapped past SL/TP2
+            if (!(risk > 0) || rew2 < risk * 1.0) return null;
+
+            return {
+                id: `${sig.kind}_${sig.idx}`,
+                kind: sig.kind,
+                dir: sig.dir,
+                label: sig.label,
+                sigIdx: sig.idx,
+                entryIdx,
+                entryTime: entryIdx < n ? candles[entryIdx].time : candles[n - 1].time,
+                entry: entryPx,
+                initSL: sl,
+                curSL: sl,
+                tp1,
+                tp2,
+                r1: Number((rew1 / risk).toFixed(1)),
+                r2: Number((rew2 / risk).toFixed(1)),
+                status: entryIdx < n ? 'active' : 'pending', // pending | active | t1_hit | closed
+                outcome: null, // T2_HIT | SL_HIT | BE_EXIT | REPLACED
+                t1Hit: false,
+                exitIdx: null,
+                exitTime: null,
+                exitPx: null,
+            };
+        };
+
+        for (let i = 0; i < n; i++) {
+            const c = candles[i];
+            const op = Number(c.open) || 0;
+            const hi = Number(c.high) || 0;
+            const lo = Number(c.low) || 0;
+            const cl = Number(c.close) || 0;
+
+            // Step A: Activate pending signal at today's open
+            if (pendingSignal) {
+                const plan = createTradePlan(pendingSignal, i, op);
+                if (plan) {
+                    if (activeTrade && pendingSignal.kind !== 'pullback') {
+                        activeTrade.status = 'closed';
+                        activeTrade.outcome = 'REPLACED';
+                        activeTrade.exitIdx = i;
+                        activeTrade.exitTime = c.time;
+                        activeTrade.exitPx = op;
+                        closedTrades.push(activeTrade);
+                        activeTrade = plan;
+                    } else if (!activeTrade) {
+                        activeTrade = plan;
+                    }
+                }
+                pendingSignal = null;
+            }
+
+            // Step B: Update active trade SL / TP1 / TP2 on bar i
+            if (activeTrade && (activeTrade.status === 'active' || activeTrade.status === 't1_hit')) {
+                const isLong = activeTrade.dir === 'long';
+                const hitSL = isLong ? (lo <= activeTrade.curSL) : (hi >= activeTrade.curSL);
+                const hitT1 = isLong ? (hi >= activeTrade.tp1) : (lo <= activeTrade.tp1);
+                const hitT2 = isLong ? (hi >= activeTrade.tp2) : (lo <= activeTrade.tp2);
+
+                if (hitSL) {
+                    activeTrade.status = 'closed';
+                    activeTrade.outcome = activeTrade.t1Hit ? 'BE_EXIT' : 'SL_HIT';
+                    activeTrade.exitIdx = i;
+                    activeTrade.exitTime = c.time;
+                    activeTrade.exitPx = activeTrade.curSL;
+                    closedTrades.push(activeTrade);
+                    activeTrade = null;
+                } else {
+                    if (!activeTrade.t1Hit && hitT1) {
+                        activeTrade.t1Hit = true;
+                        activeTrade.status = 't1_hit';
+                        if (state.fibMoveBE) activeTrade.curSL = activeTrade.entry;
+                    }
+                    if (hitT2) {
+                        activeTrade.status = 'closed';
+                        activeTrade.outcome = 'T2_HIT';
+                        activeTrade.exitIdx = i;
+                        activeTrade.exitTime = c.time;
+                        activeTrade.exitPx = activeTrade.tp2;
+                        closedTrades.push(activeTrade);
+                        activeTrade = null;
+                    }
+                }
+            }
+
+            // Step C: Check newly confirmed wave at bar i
+            const candWave = waveByConfirmIdx.get(i);
+            if (candWave && shouldReplaceWave(curWave, candWave)) {
+                curWave = buildWaveObj(candWave);
+                // Pre-check if pullback was already touched between B and confirmation bar i
+                for (let k = curWave.bIdx + 1; k <= i; k++) {
+                    const ck = candles[k];
+                    const klo = Number(ck.low) || 0, khi = Number(ck.high) || 0;
+                    if (klo <= curWave.pullback.hi && khi >= curWave.pullback.lo) {
+                        curWave.pbState = 'touched';
+                        curWave.pbTouchIdx = curWave.pbTouchIdx == null ? k : curWave.pbTouchIdx;
+                        curWave.pbExtreme = curWave.bias === 'bull'
+                            ? (curWave.pbExtreme == null ? klo : Math.min(curWave.pbExtreme, klo))
+                            : (curWave.pbExtreme == null ? khi : Math.max(curWave.pbExtreme, khi));
+                    }
+                }
+            }
+
+            if (!curWave || curWave.invalidated) continue;
+
+            const isBull = curWave.bias === 'bull';
+
+            // Step D: Wave Invalidation (2 consecutive closes beyond A)
+            const brokeA = isBull ? (cl < curWave.aPx) : (cl > curWave.aPx);
+            curWave.aBreakStreak = brokeA ? (curWave.aBreakStreak + 1) : 0;
+            if (curWave.aBreakStreak >= 2) {
+                curWave.invalidated = true;
+                curWave.invalidatedIdx = i;
+                continue;
+            }
+
+            // Step E: Pullback Zone Reaction
+            const pb = curWave.pullback;
+            if (curWave.pbState === 'armed' || curWave.pbState === 'touched') {
+                const touched = lo <= pb.hi && hi >= pb.lo;
+                if (touched) {
+                    if (curWave.pbState === 'armed') curWave.pbTouchIdx = i;
+                    curWave.pbState = 'touched';
+                    curWave.pbExtreme = isBull
+                        ? (curWave.pbExtreme == null ? lo : Math.min(curWave.pbExtreme, lo))
+                        : (curWave.pbExtreme == null ? hi : Math.max(curWave.pbExtreme, hi));
+                }
+                if (curWave.pbState === 'touched') {
+                    const brokeOut = isBull ? (cl < pb.lo) : (cl > pb.hi);
+                    if (brokeOut || (i - curWave.pbTouchIdx > 30)) {
+                        curWave.pbState = 'failed';
+                    } else {
+                        const reclaimed = isBull ? (cl > pb.hi && cl > op) : (cl < pb.lo && cl < op);
+                        if (reclaimed) {
+                            curWave.pbState = 'signal';
+                            const sigDir = isBull ? 'long' : 'short';
+                            const isAlertOnly = isStockMode && sigDir === 'short';
+                            const lbl = isBull ? 'PB Long' : (isStockMode ? 'PB 되돌림 경계' : 'PB Short');
+                            const sigObj = {
+                                kind: 'pullback', dir: sigDir, label: lbl, alertOnly: isAlertOnly,
+                                idx: i, time: c.time, high: hi, low: lo, close: cl,
+                                extreme: curWave.pbExtreme, wave: curWave,
+                            };
+                            signals.push(sigObj);
+                            if (!isAlertOnly && !activeTrade) pendingSignal = sigObj;
+                        }
+                    }
+                }
+            }
+
+            // Step F: Reversal 1 & Reversal 2 Zone Reactions
+            const processRev = (kind, zone, stKey, tIdxKey, extKey, brkKey) => {
+                const st = curWave[stKey];
+                if (st !== 'armed' && st !== 'touched') return;
+                const touched = lo <= zone.hi && hi >= zone.lo;
+                if (touched) {
+                    if (st === 'armed') curWave[tIdxKey] = i;
+                    curWave[stKey] = 'touched';
+                    curWave[extKey] = isBull
+                        ? (curWave[extKey] == null ? hi : Math.max(curWave[extKey], hi))
+                        : (curWave[extKey] == null ? lo : Math.min(curWave[extKey], lo));
+                }
+                if (curWave[stKey] === 'touched') {
+                    const pushedBeyond = isBull ? (cl > zone.hi) : (cl < zone.lo);
+                    curWave[brkKey] = pushedBeyond ? (curWave[brkKey] + 1) : 0;
+                    if (curWave[brkKey] >= 2) {
+                        curWave[stKey] = 'invalidated';
+                        return;
+                    }
+                    if (i - curWave[tIdxKey] > 100) {
+                        curWave[stKey] = 'expired';
+                        return;
+                    }
+                    const rejected = isBull ? (cl < zone.lo && cl < op) : (cl > zone.hi && cl > op);
+                    if (rejected) {
+                        curWave[stKey] = 'signal';
+                        const sigDir = isBull ? 'short' : 'long';
+                        const isAlertOnly = isStockMode && sigDir === 'short';
+                        const num = kind === 'rev1' ? '1' : '2';
+                        const lbl = sigDir === 'long'
+                            ? `Rev${num} Long`
+                            : (isStockMode ? `과열${num} 경계` : `Rev${num} Short`);
+                        const sigObj = {
+                            kind, dir: sigDir, label: lbl, alertOnly: isAlertOnly,
+                            idx: i, time: c.time, high: hi, low: lo, close: cl,
+                            extreme: curWave[extKey], wave: curWave,
+                        };
+                        signals.push(sigObj);
+                        if (!isAlertOnly) pendingSignal = sigObj;
+                    }
+                }
+            };
+
+            processRev('rev1', curWave.rev1, 'r1State', 'r1TouchIdx', 'r1Extreme', 'r1BreakStreak');
+            processRev('rev2', curWave.rev2, 'r2State', 'r2TouchIdx', 'r2Extreme', 'r2BreakStreak');
+        }
+
+        // If a signal triggered on the very last bar, expose as pending trade plan
+        let pendingTrade = null;
+        if (pendingSignal) {
+            pendingTrade = createTradePlan(pendingSignal, n, Number(candles[n - 1].close) || 0);
+        }
+
+        return {
+            mode: state.fibMode,
+            mult,
+            dirMode: state.fibDirMode,
+            wave: curWave,
+            signals: signals.slice(-16),
+            trades: closedTrades.slice(-6),
+            activeTrade: activeTrade || pendingTrade,
+        };
     }
 
     // =========================================================================
@@ -626,6 +1085,260 @@
                 );
             });
         }
+
+        // 4. Auto Fibonacci Pullback & Reversal Zones (A->B, 3 Zones, Signals, SL/TP1/TP2, Dashboard)
+        if (state.showAutoFib && state.autoFib) {
+            drawAutoFibOnCanvas(ctx, timeScale, series, W, H, rightX, state.autoFib);
+        }
+    }
+
+    function drawAutoFibOnCanvas(ctx, timeScale, series, W, H, rightX, fib) {
+        const isLight = document.body.classList.contains('light-theme');
+        const w = fib.wave;
+        if (!w) return;
+
+        const safeX = (t, fallback) => {
+            const x = timeScale.timeToCoordinate(t);
+            return (x != null && !isNaN(x)) ? x : fallback;
+        };
+        const safeY = (p) => {
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+
+        const xA = safeX(w.aTime, 46);
+        const xB = safeX(w.bTime, Math.max(80, rightX * 0.45));
+        const yA = safeY(w.aPx);
+        const yB = safeY(w.bPx);
+        const zoneLeft = Math.max(44, Math.min(rightX - 40, xB));
+        const zoneRight = rightX - 6;
+
+        // 1) Reference lines (0, 1, 2.618)
+        const refLines = [
+            { px: w.line0, lbl: `0 (${fmtPx(w.line0, state.isOverseas)})` },
+            { px: w.line1, lbl: `1 (${fmtPx(w.line1, state.isOverseas)})` },
+            { px: w.line2618, lbl: `2.618 (${fmtPx(w.line2618, state.isOverseas)})` },
+        ];
+        refLines.forEach((rl) => {
+            const y = safeY(rl.px);
+            if (y == null || y < 8 || y > H - 8) return;
+            ctx.save();
+            ctx.strokeStyle = isLight ? 'rgba(71, 85, 105, 0.45)' : 'rgba(148, 163, 184, 0.36)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 4]);
+            ctx.beginPath();
+            ctx.moveTo(zoneLeft, y);
+            ctx.lineTo(zoneRight, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.font = '700 10px Pretendard, sans-serif';
+            ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText(rl.lbl, zoneRight - 2, y - 2);
+            ctx.restore();
+        });
+
+        // 2) Three Fibonacci Zones (Pullback Blue, Reversal 1 Orange, Reversal 2 Purple — Gray if invalidated)
+        const inv = !!w.invalidated;
+        const zoneDefs = [
+            {
+                z: w.pullback,
+                name: 'Pullback (0.5–0.618)',
+                st: w.pbState,
+                fill: inv ? 'rgba(148,163,184,0.09)' : 'rgba(56, 189, 248, 0.14)',
+                stroke: inv ? '#64748b' : '#38bdf8',
+                fg: inv ? '#94a3b8' : (isLight ? '#0369a1' : '#7dd3fc'),
+            },
+            {
+                z: w.rev1,
+                name: state.fibDirMode === 'stock' && w.bias === 'bull' ? '과열 1차 (1.414–1.618)' : 'Rev 1 (1.414–1.618)',
+                st: w.r1State,
+                fill: (inv || w.r1State === 'invalidated') ? 'rgba(148,163,184,0.08)' : 'rgba(245, 158, 11, 0.14)',
+                stroke: (inv || w.r1State === 'invalidated') ? '#64748b' : '#f59e0b',
+                fg: (inv || w.r1State === 'invalidated') ? '#94a3b8' : (isLight ? '#b45309' : '#fcd34d'),
+            },
+            {
+                z: w.rev2,
+                name: state.fibDirMode === 'stock' && w.bias === 'bull' ? '과열 2차 (2.0–2.272)' : 'Rev 2 (2.0–2.272)',
+                st: w.r2State,
+                fill: (inv || w.r2State === 'invalidated') ? 'rgba(148,163,184,0.08)' : 'rgba(168, 85, 247, 0.14)',
+                stroke: (inv || w.r2State === 'invalidated') ? '#64748b' : '#a855f7',
+                fg: (inv || w.r2State === 'invalidated') ? '#94a3b8' : (isLight ? '#6d28d9' : '#d8b4fe'),
+            },
+        ];
+
+        zoneDefs.forEach((zd) => {
+            const yHi = safeY(zd.z.hi);
+            const yLo = safeY(zd.z.lo);
+            if (yHi == null || yLo == null) return;
+            const top = Math.min(yHi, yLo);
+            const h = Math.max(4, Math.abs(yLo - yHi));
+            if (top > H + 10 || top + h < -10) return;
+
+            ctx.save();
+            ctx.fillStyle = zd.fill;
+            ctx.fillRect(zoneLeft, top, Math.max(20, zoneRight - zoneLeft), h);
+            ctx.strokeStyle = zd.stroke;
+            ctx.lineWidth = 1.1;
+            ctx.strokeRect(zoneLeft, top, Math.max(20, zoneRight - zoneLeft), h);
+
+            ctx.font = '700 10.5px Pretendard, sans-serif';
+            ctx.fillStyle = zd.fg;
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            const rangeTxt = `${zd.name} · ${fmtPx(zd.z.lo, state.isOverseas)}~${fmtPx(zd.z.hi, state.isOverseas)}`;
+            ctx.fillText(rangeTxt, zoneRight - 6, Math.max(12, Math.min(H - 12, top + h / 2)));
+            ctx.restore();
+        });
+
+        // 3) A -> B Impulse Wave Dashed Connector & Labels
+        if (yA != null && yB != null) {
+            ctx.save();
+            ctx.strokeStyle = isLight ? 'rgba(51, 65, 85, 0.65)' : 'rgba(203, 213, 225, 0.65)';
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(xA, yA);
+            ctx.lineTo(xB, yB);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+
+            if (xA >= 36 && xA <= rightX) {
+                drawPill(ctx, 'A', xA, w.bias === 'bull' ? Math.min(H - 14, yA + 14) : Math.max(14, yA - 14),
+                    isLight ? '#334155' : '#1e293b', '#94a3b8', '#f8fafc');
+            }
+            if (xB >= 36 && xB <= rightX) {
+                drawPill(ctx, 'B', xB, w.bias === 'bull' ? Math.max(14, yB - 14) : Math.min(H - 14, yB + 14),
+                    isLight ? '#0369a1' : '#0f172a', '#38bdf8', '#f8fafc');
+            }
+        }
+
+        // 4) Trade Plans (Historical faint + Active crisp with Entry / SL / TP1 / TP2 + R-multiples)
+        const drawPlan = (tr, isActive) => {
+            const x1 = Math.max(44, safeX(tr.entryTime, zoneLeft));
+            const x2 = isActive ? (zoneRight - 4) : Math.max(x1 + 14, safeX(tr.exitTime, x1 + 40));
+            if (x2 < 44 || x1 > rightX) return;
+            const yEn = safeY(tr.entry);
+            const ySl = safeY(tr.curSL);
+            const yT1 = safeY(tr.tp1);
+            const yT2 = safeY(tr.tp2);
+            if (yEn == null || ySl == null || yT1 == null || yT2 == null) return;
+
+            const alpha = isActive ? 1.0 : 0.36;
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            // Risk box (Entry <-> SL)
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.11)';
+            ctx.fillRect(x1, Math.min(yEn, ySl), Math.max(8, x2 - x1), Math.abs(ySl - yEn));
+            // Reward box (Entry <-> TP2)
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.11)';
+            ctx.fillRect(x1, Math.min(yEn, yT2), Math.max(8, x2 - x1), Math.abs(yT2 - yEn));
+
+            const hLine = (y, color, dash, lw) => {
+                if (y < 6 || y > H - 6) return;
+                ctx.strokeStyle = color;
+                ctx.lineWidth = lw;
+                ctx.setLineDash(dash);
+                ctx.beginPath();
+                ctx.moveTo(x1, y);
+                ctx.lineTo(x2, y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            };
+            hLine(yEn, '#94a3b8', [4, 3], 1.2);
+            hLine(ySl, '#ef4444', [], isActive ? 1.8 : 1.1);
+            hLine(yT1, '#10b981', [5, 3], isActive ? 1.5 : 1.0);
+            hLine(yT2, '#10b981', [], isActive ? 1.8 : 1.1);
+            ctx.restore();
+
+            if (isActive) {
+                const lx = Math.min(zoneRight - 72, Math.max(x1 + 66, (x1 + x2) / 2));
+                drawPill(ctx, `진입 ${fmtPx(tr.entry, state.isOverseas)}`, lx, yEn, 'rgba(30,41,59,0.94)', '#94a3b8', '#f8fafc');
+                drawPill(ctx, `${tr.t1Hit && state.fibMoveBE ? '본절SL' : '손절SL'} ${fmtPx(tr.curSL, state.isOverseas)}`, lx, ySl, 'rgba(127,29,29,0.94)', '#f87171', '#fecaca');
+                drawPill(ctx, `${tr.t1Hit ? '✓ T1 Hit' : 'TP1'} ${fmtPx(tr.tp1, state.isOverseas)} (${tr.r1}R)`, lx, yT1, 'rgba(6,78,59,0.94)', '#34d399', '#a7f3d0');
+                drawPill(ctx, `TP2 ${fmtPx(tr.tp2, state.isOverseas)} (${tr.r2}R)`, lx, yT2, 'rgba(6,95,70,0.95)', '#10b981', '#ecfdf5');
+            }
+        };
+
+        if (state.fibShowHistory) {
+            (fib.trades || []).forEach((tr) => drawPlan(tr, false));
+        }
+        if (fib.activeTrade) {
+            drawPlan(fib.activeTrade, true);
+        }
+
+        // 5) Candle-Close Confirmed Signal Pills
+        (fib.signals || []).forEach((sg) => {
+            const x = timeScale.timeToCoordinate(sg.time);
+            const y = series.priceToCoordinate(sg.dir === 'long' ? sg.low : sg.high);
+            if (x == null || y == null || isNaN(x) || isNaN(y) || x < 42 || x > rightX) return;
+            const isLong = sg.dir === 'long';
+            const bg = isLong
+                ? 'rgba(5, 150, 105, 0.94)'
+                : (sg.alertOnly ? 'rgba(217, 119, 6, 0.94)' : 'rgba(220, 38, 38, 0.94)');
+            const br = isLong ? '#6ee7b7' : (sg.alertOnly ? '#fde68a' : '#fca5a5');
+            const yPos = isLong ? Math.min(H - 14, y + 18) : Math.max(14, y - 18);
+            drawPill(ctx, `${isLong ? '▲' : (sg.alertOnly ? '⚠' : '▼')} ${sg.label}`, x, yPos, bg, br, '#ffffff');
+        });
+
+        // 6) Compact Right-Top Status Dashboard (auto-hidden on narrow viewports < 520px)
+        if (state.fibShowDash && W >= 520) {
+            const stMap = {
+                armed: '대기 (Armed)',
+                touched: '터치 (Touched)',
+                signal: '시그널 확정',
+                failed: '실패 (Failed)',
+                invalidated: '추세돌파 취소',
+                expired: '만료',
+            };
+            const modeLbl = state.fibMode === 'responsive' ? 'Responsive (1.5×)' : (state.fibMode === 'structural' ? 'Structural (3.5×)' : 'Balanced (2.0×)');
+            const biasLbl = w.invalidated ? '파동 무효화 (대기)' : (w.bias === 'bull' ? '상승 파동 (Bullish)' : '하락 파동 (Bearish)');
+            const tr = fib.activeTrade;
+            const trLbl = !tr ? '대기 중 (Idle)'
+                : (tr.status === 'pending' ? `${tr.label} (다음봉 대기)`
+                    : (tr.status === 't1_hit' ? `${tr.label} · T1 Hit` : `${tr.label} Active`));
+
+            const rows = [
+                ['스윙 모드', modeLbl, isLight ? '#0f172a' : '#f8fafc'],
+                ['기준 파동', biasLbl, w.invalidated ? '#94a3b8' : (w.bias === 'bull' ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171'))],
+                ['Pullback', stMap[w.pbState] || w.pbState, isLight ? '#0369a1' : '#38bdf8'],
+                ['Rev 1 / 2', `${stMap[w.r1State] || w.r1State} · ${stMap[w.r2State] || w.r2State}`, isLight ? '#b45309' : '#fbbf24'],
+                ['시나리오', trLbl, tr ? (tr.dir === 'long' ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171')) : '#94a3b8'],
+            ];
+
+            const bw = 236, rh = 20, pad = 10;
+            const bh = pad * 2 + 20 + rows.length * rh;
+            const bx = Math.max(48, rightX - bw - 10);
+            const by = 12;
+
+            ctx.save();
+            ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.90)';
+            ctx.strokeStyle = isLight ? 'rgba(148, 163, 184, 0.55)' : 'rgba(56, 189, 248, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeRect(bx, by, bw, bh);
+
+            ctx.font = '800 11px Pretendard, sans-serif';
+            ctx.fillStyle = isLight ? '#0369a1' : '#38bdf8';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('🌀 자동 피보나치 상태표', bx + pad, by + pad + 6);
+
+            rows.forEach(([k, v, col], idx) => {
+                const ry = by + pad + 26 + idx * rh;
+                ctx.font = '600 10.5px Pretendard, sans-serif';
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                ctx.textAlign = 'left';
+                ctx.fillText(k, bx + pad, ry);
+                ctx.font = '700 10.5px Pretendard, sans-serif';
+                ctx.fillStyle = col;
+                ctx.textAlign = 'right';
+                ctx.fillText(String(v).slice(0, 22), bx + bw - pad, ry);
+            });
+            ctx.restore();
+        }
     }
 
     // =========================================================================
@@ -635,7 +1348,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.innerHTML = '';
@@ -703,19 +1416,110 @@
                 </div>
             `);
         }
+        if (state.showAutoFib) {
+            const f = state.autoFib;
+            const w = f && f.wave;
+            const tr = f && f.activeTrade;
+            const waveTxt = w
+                ? (w.invalidated ? '파동 무효화(새 파동 대기)' : `${w.bias === 'bull' ? '상승파동' : '하락파동'} A ${fmtPx(w.aPx, state.isOverseas)} → B ${fmtPx(w.bPx, state.isOverseas)}`)
+                : '기준 파동 탐색 중';
+            const planTxt = tr
+                ? `진입 ${fmtPx(tr.entry, state.isOverseas)} · SL ${fmtPx(tr.curSL, state.isOverseas)} · TP1 ${fmtPx(tr.tp1, state.isOverseas)}(${tr.r1}R) · TP2 ${fmtPx(tr.tp2, state.isOverseas)}(${tr.r2}R)`
+                : (w && !w.invalidated ? `눌림목 ${fmtPx(w.pullback.lo, state.isOverseas)}~${fmtPx(w.pullback.hi, state.isOverseas)} (캔들 마감 반응 대기)` : '조건 충족 시 자동 산출');
+            const canSendCalc = !!(tr && tr.dir === 'long') || !!(w && !w.invalidated && w.bias === 'bull');
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🌀 자동 피보나치 존</strong>
+                    <span class="cql-fib-controls">
+                        <select id="cql-fib-mode-sel" class="cql-fib-sel" title="ATR(14) 파동 확정 배수">
+                            <option value="responsive" ${state.fibMode === 'responsive' ? 'selected' : ''}>Responsive (1.5×)</option>
+                            <option value="balanced" ${state.fibMode === 'balanced' ? 'selected' : ''}>Balanced (2.0×)</option>
+                            <option value="structural" ${state.fibMode === 'structural' ? 'selected' : ''}>Structural (3.5×)</option>
+                        </select>
+                        <select id="cql-fib-dir-sel" class="cql-fib-sel" title="현물 주식 관점 vs 롱/숏 양방향 관점">
+                            <option value="stock" ${state.fibDirMode === 'stock' ? 'selected' : ''}>🇰🇷 주식 현물</option>
+                            <option value="both" ${state.fibDirMode === 'both' ? 'selected' : ''}>⚡ 양방향 롱·숏</option>
+                        </select>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-fib-be" ${state.fibMoveBE ? 'checked' : ''}> TP1→본절</label>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-fib-hist" ${state.fibShowHistory ? 'checked' : ''}> 과거이력</label>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-fib-dash" ${state.fibShowDash ? 'checked' : ''}> 상태표</label>
+                        ${canSendCalc ? `<button type="button" class="cql-fib-calc-btn" id="cql-fib-send-calc" title="자동 피보나치 진입·손절·목표가를 트레이더 룸 리스크 계산기로 즉시 전송">🧮 계산기 전송</button>` : ''}
+                    </span>
+                    <span class="cql-sub">${esc(waveTxt)} · ${esc(planTxt)}</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
-            + (state.showScorecard && state.scorecard ? 1 : 0);
+            + (state.showScorecard && state.scorecard ? 1 : 0)
+            + (state.showAutoFib && state.autoFib ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
                     <strong>ℹ️ 캔들 표본 부족</strong>
-                    <span>퀀트 랩 계산에는 최소 25봉 이상이 필요합니다 (현재 ${state.candles.length}봉)</span>
+                    <span>퀀트 랩 계산에는 최소 30봉 이상이 필요합니다 (현재 ${state.candles.length}봉)</span>
                 </div>
             `);
         }
         bar.innerHTML = parts.join('');
+
+        // Bind Auto Fib inline control events
+        if (state.showAutoFib) {
+            const recomputeAndDraw = () => {
+                savePrefs();
+                state.autoFib = computeAutoFibZones(state.candles);
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') {
+                    requestAnimationFrame(() => state.redrawCallback());
+                }
+            };
+            const mSel = bar.querySelector('#cql-fib-mode-sel');
+            if (mSel) mSel.addEventListener('change', () => { state.fibMode = mSel.value; recomputeAndDraw(); });
+            const dSel = bar.querySelector('#cql-fib-dir-sel');
+            if (dSel) dSel.addEventListener('change', () => { state.fibDirMode = dSel.value; recomputeAndDraw(); });
+            const beChk = bar.querySelector('#cql-fib-be');
+            if (beChk) beChk.addEventListener('change', () => { state.fibMoveBE = beChk.checked; recomputeAndDraw(); });
+            const hChk = bar.querySelector('#cql-fib-hist');
+            if (hChk) hChk.addEventListener('change', () => { state.fibShowHistory = hChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const dashChk = bar.querySelector('#cql-fib-dash');
+            if (dashChk) dashChk.addEventListener('change', () => { state.fibShowDash = dashChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const calcBtn = bar.querySelector('#cql-fib-send-calc');
+            if (calcBtn) {
+                calcBtn.addEventListener('click', () => {
+                    const f = state.autoFib;
+                    const tr = f && f.activeTrade;
+                    const w = f && f.wave;
+                    const roundPx = (v) => state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+                    let entry = 0, stop = 0, target = 0;
+                    if (tr && tr.dir === 'long') {
+                        entry = roundPx(tr.entry);
+                        stop = roundPx(tr.curSL);
+                        target = roundPx(tr.tp1);
+                    } else if (w && w.bias === 'bull') {
+                        const atrNow = computeAtr(state.candles, 14) || (w.bPx * 0.02);
+                        entry = roundPx(w.pullback.hi);
+                        stop = roundPx(Math.max(1, w.pullback.lo - atrNow * 0.25));
+                        target = roundPx(w.bPx);
+                    }
+                    if (entry > 0 && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            assetType: state.isOverseas ? 'us' : 'krx',
+                            code: (state.stock && state.stock.code) || '',
+                            symbol: (state.stock && state.stock.code) || '',
+                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            entry,
+                            entryPrice: entry,
+                            stop,
+                            stopPrice: stop,
+                            target,
+                            targetPrice: target,
+                        });
+                    }
+                });
+            }
+        }
     }
 
     // =========================================================================
@@ -802,7 +1606,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 5대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 6대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -823,6 +1627,10 @@
                     <div class="cql-guide-item">
                         <strong>📊 4축 정량 관측 스코어 (100점)</strong>
                         <p>추세 구조·돌파 확인·변동성 안정·수급 참여도(각 25점)와 ATR%·50선 이격도를 중립적으로 수치화합니다. 매수/매도 신호가 아닌 현재 차트 상태의 정량 요약입니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🌀 자동 피보나치 존 (Pullback &amp; Reversal Zones)</strong>
+                        <p>ATR(14) 기준(Responsive 1.5× · Balanced 2.0× · Structural 3.5×)으로 객관적인 기준 파동(A→B)과 3대 대응 존(🔵 눌림목 0.5~0.618 · 🟠 1차 반전/과열 1.414~1.618 · 🟣 2차 반전/과열 2.0~2.272)을 자동 산출합니다. 단순 터치가 아닌 <b>캔들 마감 반응(복귀/이탈)</b>이 확인될 때만 리페인팅 없는 시그널과 진입·손절(0.25×ATR)·1/2차 목표가(TP1 도달 시 본절 이동)를 계산하며, 트레이더 룸 리스크 계산기로 1클릭 전송됩니다. <i>※ A·B 포인트는 되돌림 이후 확정되므로 과거 차트 복기 시 확정 시점과 상위 타임프레임 추세를 함께 참고하세요.</i></p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -1017,6 +1825,9 @@
                 showOneil: state.showOneil,
                 showStockbee: state.showStockbee,
                 showScorecard: state.showScorecard,
+                showAutoFib: state.showAutoFib,
+                fibMode: state.fibMode,
+                fibDirMode: state.fibDirMode,
             };
         },
         bindToolbar(container, redrawFn) {
@@ -1041,6 +1852,7 @@
             bindChk('#cs-chk-ql-oneil', '#cs-lbl-ql-oneil', 'showOneil');
             bindChk('#cs-chk-ql-stockbee', '#cs-lbl-ql-stockbee', 'showStockbee');
             bindChk('#cs-chk-ql-score', '#cs-lbl-ql-score', 'showScorecard');
+            bindChk('#cs-chk-ql-fib', '#cs-lbl-ql-fib', 'showAutoFib');
 
             const tmBtn = container.querySelector('#cs-btn-ql-timemachine');
             if (tmBtn) {
@@ -1067,6 +1879,7 @@
             state.oneil = computeOneil(state.candles, tfMeta.isDaily);
             state.stockbee = computeStockbee(state.candles);
             state.scorecard = computeScorecard(state.candles, state.vcp, state.oneil);
+            state.autoFib = computeAutoFibZones(state.candles);
             renderSummaryBar();
         },
         drawOnCanvas(ctx, chart, series) {

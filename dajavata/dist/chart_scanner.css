@@ -1951,6 +1951,76 @@ body.light-theme .cql-rr-risk { color: #dc2626; }
 body.light-theme .cql-rr-ok { color: #047857; }
 body.light-theme .cql-rr-cyan { color: #0369a1; }
 
+/* Auto Fibonacci Pullback & Reversal Zones Inline Controls */
+.cql-fib-chip {
+    flex-wrap: wrap;
+    row-gap: 6px;
+}
+.cql-fib-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.cql-fib-sel {
+    background: rgba(15, 23, 42, 0.88);
+    color: #e2e8f0;
+    border: 1px solid rgba(56, 189, 248, 0.36);
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: 11px;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    outline: none;
+}
+.cql-fib-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #cbd5e1;
+    cursor: pointer;
+    user-select: none;
+}
+.cql-fib-chk input {
+    accent-color: #38bdf8;
+    cursor: pointer;
+}
+.cql-fib-calc-btn {
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(16, 185, 129, 0.48);
+    background: rgba(16, 185, 129, 0.16);
+    color: #6ee7b7;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+}
+.cql-fib-calc-btn:hover {
+    background: rgba(16, 185, 129, 0.28);
+    color: #ffffff;
+}
+body.light-theme .cql-fib-sel {
+    background: #f8fafc;
+    color: #0f172a;
+    border-color: #cbd5e1;
+}
+body.light-theme .cql-fib-chk {
+    color: #334155;
+}
+body.light-theme .cql-fib-calc-btn {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #047857;
+}
+body.light-theme .cql-fib-calc-btn:hover {
+    background: #10b981;
+    color: #ffffff;
+}
+
 @media (max-width: 640px) {
     .cql-tm-form,
     .cql-tm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
