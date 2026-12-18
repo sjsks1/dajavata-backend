@@ -10,6 +10,7 @@
    6. Auto Fibonacci Pullback & Reversal Zones (ATR Swing + Candle Close Reaction + Auto SL/TP/BE)
    7. Orderflow Volume Support & Resistance (Volume-Filtered Pivot S/R + B/S/D + Diamonds + S/R Flip)
    8. Smart Money Concepts Structure & Liquidity (BOS/CHoCH + Strong/Weak + EQH/EQL + Premium/Discount + PWH/PMH)
+   9. Key Level Confluence & Target Zones (Multi-Source ATR Clustering + Dual-Nature Scoring + Hold/Breakout + Snap TP2 + 4-Profile Auto)
    ========================================================================= */
 (function () {
     'use strict';
@@ -24,6 +25,7 @@
         showAutoFib: false,
         showVolSr: false,
         showSmc: false,
+        showKlc: false,
         fibMode: 'balanced',      // 'responsive' (1.5x) | 'balanced' (2.0x) | 'structural' (3.5x)
         fibDirMode: 'stock',      // 'stock' (현물 매수·과열경계) | 'both' (양방향 롱/숏)
         fibMoveBE: true,          // TP1 도달 시 본절(진입가) 자동 이동
@@ -39,6 +41,13 @@
         smcShowLiq: true,         // Strong/Weak High·Low + EQH/EQL 유동성 표시
         smcShowPd: true,          // Premium · 50% EQ · Discount 존 표시
         smcShowHtf: true,         // PDH/PDL · PWH/PWL · PMH/PML 이전 고저점 표시
+        klcProfile: 'auto',       // 'auto' | 'balanced' | 'strict' | 'scalp' | 'swing'
+        klcTradeMode: 'both',     // 'both' | 'hold' | 'breakout'
+        klcDirMode: 'stock',      // 'stock' (현물 매수·저항경계) | 'both' (양방향 롱/숏)
+        klcPivotFormula: 'traditional', // 'traditional' | 'fibonacci' | 'camarilla'
+        klcRoundNum: true,        // KRX/USD 적응형 라운드 넘버 포함
+        klcSnapTp2: true,         // 반대쪽 합류 구간 앞 TP2 자동 당김
+        klcShowTable: true,       // 우상단 4대 프로필 성과표 표시
         candles: [],
         stock: null,
         isOverseas: false,
@@ -50,6 +59,7 @@
         autoFib: null,
         volSr: null,
         smc: null,
+        klc: null,
         redrawCallback: null,
     };
 
@@ -133,6 +143,7 @@
             if (typeof p.showAutoFib === 'boolean') state.showAutoFib = p.showAutoFib;
             if (typeof p.showVolSr === 'boolean') state.showVolSr = p.showVolSr;
             if (typeof p.showSmc === 'boolean') state.showSmc = p.showSmc;
+            if (typeof p.showKlc === 'boolean') state.showKlc = p.showKlc;
             if (p.fibMode === 'responsive' || p.fibMode === 'balanced' || p.fibMode === 'structural') state.fibMode = p.fibMode;
             if (p.fibDirMode === 'stock' || p.fibDirMode === 'both') state.fibDirMode = p.fibDirMode;
             if (typeof p.fibMoveBE === 'boolean') state.fibMoveBE = p.fibMoveBE;
@@ -148,6 +159,13 @@
             if (typeof p.smcShowLiq === 'boolean') state.smcShowLiq = p.smcShowLiq;
             if (typeof p.smcShowPd === 'boolean') state.smcShowPd = p.smcShowPd;
             if (typeof p.smcShowHtf === 'boolean') state.smcShowHtf = p.smcShowHtf;
+            if (['auto', 'balanced', 'strict', 'scalp', 'swing'].includes(p.klcProfile)) state.klcProfile = p.klcProfile;
+            if (['both', 'hold', 'breakout'].includes(p.klcTradeMode)) state.klcTradeMode = p.klcTradeMode;
+            if (p.klcDirMode === 'stock' || p.klcDirMode === 'both') state.klcDirMode = p.klcDirMode;
+            if (['traditional', 'fibonacci', 'camarilla'].includes(p.klcPivotFormula)) state.klcPivotFormula = p.klcPivotFormula;
+            if (typeof p.klcRoundNum === 'boolean') state.klcRoundNum = p.klcRoundNum;
+            if (typeof p.klcSnapTp2 === 'boolean') state.klcSnapTp2 = p.klcSnapTp2;
+            if (typeof p.klcShowTable === 'boolean') state.klcShowTable = p.klcShowTable;
         } catch (e) {}
     }
 
@@ -161,6 +179,7 @@
                 showAutoFib: state.showAutoFib,
                 showVolSr: state.showVolSr,
                 showSmc: state.showSmc,
+                showKlc: state.showKlc,
                 fibMode: state.fibMode,
                 fibDirMode: state.fibDirMode,
                 fibMoveBE: state.fibMoveBE,
@@ -176,6 +195,13 @@
                 smcShowLiq: state.smcShowLiq,
                 smcShowPd: state.smcShowPd,
                 smcShowHtf: state.smcShowHtf,
+                klcProfile: state.klcProfile,
+                klcTradeMode: state.klcTradeMode,
+                klcDirMode: state.klcDirMode,
+                klcPivotFormula: state.klcPivotFormula,
+                klcRoundNum: state.klcRoundNum,
+                klcSnapTp2: state.klcSnapTp2,
+                klcShowTable: state.klcShowTable,
             }));
         } catch (e) {}
     }
@@ -1099,6 +1125,534 @@
     }
 
     // =========================================================================
+    // 9. Key Level Confluence & Target Zones Engine (Non-Repainting Causal)
+    //    - 4 Price Sources + Dual-Nature Filter (Price-Printed >=1 & Formula/Psych >=1)
+    //    - ATR(14) x 0.35 Clustering + Transparent Scoring (18pt/src + 8pt HTF + 6pt Swing)
+    //    - Adaptive KRX/USD Round Numbers + 3 Pivot Formulas (Traditional/Fibonacci/Camarilla)
+    //    - Hold (Wick Rejection) & Breakout (Body Break) Signals + Vol >= 0.9x Avg20
+    //    - 3-Tier Split TP (50/30/20%) + Snap TP2 + TP1->BE + Time Exit + 4-Profile Auto
+    // =========================================================================
+    const KLC_PROFILES = {
+        balanced: { key: 'balanced', label: 'Balanced', minScore: 36, minSrc: 2, wickMin: 0.35, bodyMin: 0.50, volMult: 0.90, slMult: 1.00, tpScale: 1.00, timeExit: 60, swingLen: 10 },
+        strict:   { key: 'strict',   label: 'Strict 3×', minScore: 54, minSrc: 3, wickMin: 0.40, bodyMin: 0.55, volMult: 1.05, slMult: 1.00, tpScale: 1.00, timeExit: 60, swingLen: 10 },
+        scalp:    { key: 'scalp',    label: 'Scalp Fast', minScore: 36, minSrc: 2, wickMin: 0.30, bodyMin: 0.45, volMult: 0.80, slMult: 0.75, tpScale: 0.75, timeExit: 40, swingLen: 6 },
+        swing:    { key: 'swing',    label: 'Swing Wide', minScore: 44, minSrc: 2, wickMin: 0.38, bodyMin: 0.55, volMult: 0.95, slMult: 1.50, tpScale: 1.50, timeExit: 80, swingLen: 14 },
+    };
+
+    function getAdaptiveRoundStep(price, isOverseas) {
+        if (isOverseas) {
+            if (price < 20) return 1;
+            if (price < 100) return 5;
+            if (price < 300) return 10;
+            if (price < 800) return 25;
+            if (price < 2500) return 50;
+            return 100;
+        }
+        if (price < 5000) return 500;
+        if (price < 15000) return 1000;
+        if (price < 50000) return 5000;
+        if (price < 200000) return 10000;
+        if (price < 1000000) return 50000;
+        return 100000;
+    }
+
+    function fmtRoundLbl(val, isOverseas) {
+        if (isOverseas) return `RN $${val >= 1000 ? (val / 1000).toFixed(1) + 'K' : val}`;
+        if (val >= 10000) {
+            const man = val / 10000;
+            return `RN ${Number.isInteger(man) ? man : man.toFixed(1)}만`;
+        }
+        return `RN ${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}천`;
+    }
+
+    function calcPivotLevels(hi, lo, cl, formula, prefix, isHtf) {
+        if (!(hi > 0 && lo > 0 && cl > 0 && hi >= lo)) return [];
+        const pp = (hi + lo + cl) / 3;
+        const rng = hi - lo;
+        const out = [{ price: pp, label: `${prefix}PP`, nature: 'formula', isHtf }];
+        if (formula === 'fibonacci') {
+            out.push({ price: pp + rng * 0.382, label: `${prefix}R1`, nature: 'formula', isHtf });
+            out.push({ price: pp - rng * 0.382, label: `${prefix}S1`, nature: 'formula', isHtf });
+            out.push({ price: pp + rng * 0.618, label: `${prefix}R2`, nature: 'formula', isHtf });
+            out.push({ price: pp - rng * 0.618, label: `${prefix}S2`, nature: 'formula', isHtf });
+        } else if (formula === 'camarilla') {
+            out.push({ price: cl + rng * 1.1 / 4, label: `${prefix}R1`, nature: 'formula', isHtf });
+            out.push({ price: cl - rng * 1.1 / 4, label: `${prefix}S1`, nature: 'formula', isHtf });
+            out.push({ price: cl + rng * 1.1 / 2, label: `${prefix}R2`, nature: 'formula', isHtf });
+            out.push({ price: cl - rng * 1.1 / 2, label: `${prefix}S2`, nature: 'formula', isHtf });
+        } else {
+            out.push({ price: 2 * pp - lo, label: `${prefix}R1`, nature: 'formula', isHtf });
+            out.push({ price: 2 * pp - hi, label: `${prefix}S1`, nature: 'formula', isHtf });
+            out.push({ price: pp + rng, label: `${prefix}R2`, nature: 'formula', isHtf });
+            out.push({ price: pp - rng, label: `${prefix}S2`, nature: 'formula', isHtf });
+        }
+        return out.filter((lv) => lv.price > 0 && Number.isFinite(lv.price));
+    }
+
+    function buildKlcZones(refPrice, atrVal, prevA, prevB, recentSH, recentSL, isIntraday, isOverseas) {
+        if (!(refPrice > 0) || !(atrVal > 0)) return [];
+        const cands = [];
+        const formula = state.klcPivotFormula || 'traditional';
+
+        if (prevA) {
+            const pA = isIntraday ? 'PD' : 'PW';
+            const htfA = !isIntraday;
+            cands.push({ price: prevA.hi, label: `${pA}H`, nature: 'price', isHtf: htfA, isSwing: false });
+            cands.push({ price: prevA.lo, label: `${pA}L`, nature: 'price', isHtf: htfA, isSwing: false });
+            cands.push({ price: prevA.cl, label: `${pA}C`, nature: 'price', isHtf: htfA, isSwing: false });
+            const pivA = calcPivotLevels(prevA.hi, prevA.lo, prevA.cl, formula, isIntraday ? '' : 'W.', htfA);
+            for (const lv of pivA) cands.push(lv);
+        }
+        if (prevB) {
+            const pB = isIntraday ? 'PW' : 'PM';
+            cands.push({ price: prevB.hi, label: `${pB}H`, nature: 'price', isHtf: true, isSwing: false });
+            cands.push({ price: prevB.lo, label: `${pB}L`, nature: 'price', isHtf: true, isSwing: false });
+            const pivB = calcPivotLevels(prevB.hi, prevB.lo, prevB.cl, formula, isIntraday ? 'W.' : 'M.', true);
+            // Keep PP, R1, S1 from higher period to avoid over-crowding
+            for (const lv of pivB.slice(0, 3)) cands.push(lv);
+        }
+        (recentSH || []).forEach((p) => {
+            if (p > 0) cands.push({ price: p, label: 'Swing H', nature: 'price', isHtf: false, isSwing: true });
+        });
+        (recentSL || []).forEach((p) => {
+            if (p > 0) cands.push({ price: p, label: 'Swing L', nature: 'price', isHtf: false, isSwing: true });
+        });
+        if (state.klcRoundNum) {
+            const step = getAdaptiveRoundStep(refPrice, isOverseas);
+            const base = Math.round(refPrice / step) * step;
+            for (let k = -3; k <= 3; k++) {
+                const v = base + k * step;
+                if (v > 0) {
+                    cands.push({ price: v, label: fmtRoundLbl(v, isOverseas), nature: 'formula', isHtf: false, isSwing: false });
+                }
+            }
+        }
+
+        if (cands.length < 2) return [];
+        cands.sort((a, b) => a.price - b.price);
+
+        const tol = Math.max(atrVal * 0.35, refPrice * 0.003);
+        const clusters = [];
+        let cur = [cands[0]];
+        for (let i = 1; i < cands.length; i++) {
+            if (cands[i].price - cur[0].price <= tol) {
+                cur.push(cands[i]);
+            } else {
+                clusters.push(cur);
+                cur = [cands[i]];
+            }
+        }
+        clusters.push(cur);
+
+        const zones = [];
+        const pad = Math.max(atrVal * 0.09, refPrice * 0.0012);
+        for (const cl of clusters) {
+            if (cl.length < 2) continue;
+            // Deduplicate identical labels inside same cluster
+            const seen = new Set();
+            const uniq = [];
+            for (const item of cl) {
+                if (seen.has(item.label)) continue;
+                seen.add(item.label);
+                uniq.push(item);
+            }
+            if (uniq.length < 2) continue;
+            const hasPrice = uniq.some((u) => u.nature === 'price');
+            const hasFormula = uniq.some((u) => u.nature === 'formula');
+            if (!hasPrice || !hasFormula) continue; // Dual-Nature Rule
+
+            let minP = Infinity, maxP = -Infinity, sumP = 0;
+            let hasHtf = false, hasSwing = false;
+            for (const u of uniq) {
+                if (u.price < minP) minP = u.price;
+                if (u.price > maxP) maxP = u.price;
+                sumP += u.price;
+                if (u.isHtf) hasHtf = true;
+                if (u.isSwing) hasSwing = true;
+            }
+            const mid = sumP / uniq.length;
+            const lo = minP - pad;
+            const hi = maxP + pad;
+            const score = uniq.length * 18 + (hasHtf ? 8 : 0) + (hasSwing ? 6 : 0);
+            const role = (refPrice >= lo && refPrice <= hi) ? 'test' : (mid > refPrice ? 'res' : 'sup');
+            zones.push({
+                lo,
+                hi,
+                mid,
+                count: uniq.length,
+                score,
+                hasHtf,
+                hasSwing,
+                labels: uniq.map((u) => u.label),
+                role,
+                dist: Math.abs(mid - refPrice),
+            });
+        }
+
+        zones.sort((a, b) => a.dist - b.dist);
+        return zones.slice(0, 6);
+    }
+
+    function computeKeyLevelConfluence(candles, tfMeta, isOverseas) {
+        if (!Array.isArray(candles) || candles.length < 35) return null;
+        const n = candles.length;
+        const atrArr = computeAtrSeries(candles, 14);
+        const last = candles[n - 1];
+        const lastClose = Number(last.close) || 0;
+        if (lastClose <= 0) return null;
+
+        const tfCode = String((tfMeta && tfMeta.code) || state.timeframe || '1D');
+        const isIntraday = /^\d+[mh]$/i.test(tfCode);
+
+        // Precompute 20-bar average volume
+        const avgVol20 = new Array(n).fill(0);
+        let vSum = 0;
+        for (let i = 0; i < n; i++) {
+            vSum += Number(candles[i].volume) || 0;
+            if (i >= 20) vSum -= Number(candles[i - 20].volume) || 0;
+            avgVol20[i] = vSum / Math.min(20, i + 1);
+        }
+
+        // Precompute causal Period A (Day on intraday / Week on daily) & Period B (Week on intraday / Month on daily)
+        const prevAArr = new Array(n).fill(null);
+        const prevBArr = new Array(n).fill(null);
+        let curA = null, lastA = null;
+        let curB = null, lastB = null;
+        for (let i = 0; i < n; i++) {
+            const parts = candleTimeToDateParts(candles[i].time);
+            const h = Number(candles[i].high) || 0;
+            const l = Number(candles[i].low) || 0;
+            const cl = Number(candles[i].close) || 0;
+            const keyA = parts ? (isIntraday ? parts.dayKey : parts.weekKey) : `idx_${Math.floor(i / 5)}`;
+            const keyB = parts ? (isIntraday ? parts.weekKey : parts.monthKey) : `idx_${Math.floor(i / 20)}`;
+
+            if (!curA) {
+                curA = { key: keyA, hi: h, lo: l, cl };
+            } else if (curA.key !== keyA) {
+                lastA = { ...curA };
+                curA = { key: keyA, hi: h, lo: l, cl };
+            } else {
+                if (h > curA.hi) curA.hi = h;
+                if (l > 0 && l < curA.lo) curA.lo = l;
+                curA.cl = cl;
+            }
+
+            if (!curB) {
+                curB = { key: keyB, hi: h, lo: l, cl };
+            } else if (curB.key !== keyB) {
+                lastB = { ...curB };
+                curB = { key: keyB, hi: h, lo: l, cl };
+            } else {
+                if (h > curB.hi) curB.hi = h;
+                if (l > 0 && l < curB.lo) curB.lo = l;
+                curB.cl = cl;
+            }
+            prevAArr[i] = lastA;
+            prevBArr[i] = lastB;
+        }
+
+        // Helper: causal confirmed recent 2 Swing Highs & 2 Swing Lows for a given swingLen
+        const buildSwingsCache = (swLen) => {
+            const shAt = new Array(n);
+            const slAt = new Array(n);
+            const sh = [];
+            const sl = [];
+            for (let i = 0; i < n; i++) {
+                if (i >= swLen * 2) {
+                    const p = i - swLen;
+                    const pH = Number(candles[p].high) || 0;
+                    const pL = Number(candles[p].low) || 0;
+                    let isH = true, isL = true;
+                    for (let k = p - swLen; k <= p + swLen; k++) {
+                        if (k === p) continue;
+                        if (k < p ? candles[k].high >= pH : candles[k].high > pH) isH = false;
+                        if (k < p ? candles[k].low <= pL : candles[k].low < pL) isL = false;
+                        if (!isH && !isL) break;
+                    }
+                    if (isH && pH > 0) { sh.push(pH); if (sh.length > 2) sh.shift(); }
+                    if (isL && pL > 0) { sl.push(pL); if (sl.length > 2) sl.shift(); }
+                }
+                shAt[i] = sh.slice();
+                slAt[i] = sl.slice();
+            }
+            return { shAt, slAt };
+        };
+
+        const swingsByLen = {
+            6: buildSwingsCache(6),
+            10: buildSwingsCache(10),
+            14: buildSwingsCache(14),
+        };
+
+        const runProfile = (prof) => {
+            const { shAt, slAt } = swingsByLen[prof.swingLen] || swingsByLen[10];
+            const startBar = Math.max(22, n - 240);
+            const closedTrades = [];
+            const signals = [];
+            let activeTr = null;
+            let cachedZones = [];
+            let lastKeySig = '';
+            let lastAnchorPx = 0;
+
+            for (let i = startBar; i < n; i++) {
+                const c = candles[i];
+                const prev = candles[i - 1];
+                const atr = atrArr[i] || (Number(c.close) * 0.02);
+                const pA = prevAArr[i];
+                const pB = prevBArr[i];
+                const rSH = shAt[i];
+                const rSL = slAt[i];
+                const keySig = `${pA ? pA.key : ''}|${pB ? pB.key : ''}|${rSH.join(',')}|${rSL.join(',')}`;
+                if (keySig !== lastKeySig || Math.abs(c.close - lastAnchorPx) > atr * 1.4 || !cachedZones.length) {
+                    cachedZones = buildKlcZones(c.close, atr, pA, pB, rSH, rSL, isIntraday, isOverseas);
+                    lastKeySig = keySig;
+                    lastAnchorPx = c.close;
+                }
+
+                // 1) Manage active trade
+                if (activeTr) {
+                    const isLong = activeTr.dir === 'long';
+                    const slHit = isLong ? (c.low <= activeTr.curSL) : (c.high >= activeTr.curSL);
+                    const t1HitNow = !activeTr.t1Hit && (isLong ? (c.high >= activeTr.tp1) : (c.low <= activeTr.tp1));
+                    const t2HitNow = !activeTr.t2Hit && (isLong ? (c.high >= activeTr.tp2) : (c.low <= activeTr.tp2));
+                    const t3HitNow = !activeTr.t3Hit && (isLong ? (c.high >= activeTr.tp3) : (c.low <= activeTr.tp3));
+
+                    if (slHit) {
+                        const rem = activeTr.t2Hit ? 0.2 : (activeTr.t1Hit ? 0.5 : 1.0);
+                        const slR = activeTr.t1Hit ? 0 : -1.0;
+                        activeTr.realizedR += rem * slR;
+                        activeTr.status = activeTr.t1Hit ? 'be_stop' : 'stop';
+                        activeTr.outcomeLabel = activeTr.t1Hit
+                            ? `${activeTr.realizedR >= 0 ? '+' : ''}${activeTr.realizedR.toFixed(1)}R BE`
+                            : `-1.0R Stop`;
+                        activeTr.exitTime = c.time;
+                        activeTr.exitPrice = activeTr.curSL;
+                        closedTrades.push(activeTr);
+                        activeTr = null;
+                        continue;
+                    }
+                    if (t1HitNow) {
+                        activeTr.t1Hit = true;
+                        activeTr.realizedR += 0.5 * activeTr.r1;
+                        activeTr.curSL = activeTr.entry; // Move SL to Breakeven!
+                        activeTr.status = 't1_hit';
+                    }
+                    if (t2HitNow && activeTr.t1Hit) {
+                        activeTr.t2Hit = true;
+                        activeTr.realizedR += 0.3 * activeTr.r2;
+                        activeTr.status = 't2_hit';
+                    }
+                    if (t3HitNow && activeTr.t2Hit) {
+                        activeTr.t3Hit = true;
+                        activeTr.realizedR += 0.2 * activeTr.r3;
+                        activeTr.status = 'tp3';
+                        activeTr.outcomeLabel = `+${activeTr.realizedR.toFixed(1)}R TP3`;
+                        activeTr.exitTime = c.time;
+                        activeTr.exitPrice = activeTr.tp3;
+                        closedTrades.push(activeTr);
+                        activeTr = null;
+                        continue;
+                    }
+                    if ((i - activeTr.entryIdx) >= prof.timeExit) {
+                        const rem = activeTr.t2Hit ? 0.2 : (activeTr.t1Hit ? 0.5 : 1.0);
+                        const curR = isLong
+                            ? (c.close - activeTr.entry) / activeTr.riskDist
+                            : (activeTr.entry - c.close) / activeTr.riskDist;
+                        activeTr.realizedR += rem * curR;
+                        activeTr.status = 'time_exit';
+                        activeTr.outcomeLabel = `${activeTr.realizedR >= 0 ? '+' : ''}${activeTr.realizedR.toFixed(1)}R Time`;
+                        activeTr.exitTime = c.time;
+                        activeTr.exitPrice = c.close;
+                        closedTrades.push(activeTr);
+                        activeTr = null;
+                        continue;
+                    }
+                    continue; // Single active trade rule
+                }
+
+                // 2) Evaluate new signal on candle close
+                const rng = Math.max(1e-9, (Number(c.high) || 0) - (Number(c.low) || 0));
+                const body = Math.abs(c.close - c.open);
+                const lowerWick = Math.min(c.open, c.close) - c.low;
+                const upperWick = c.high - Math.max(c.open, c.close);
+                const volOk = !(avgVol20[i] > 0) || ((Number(c.volume) || 0) >= avgVol20[i] * prof.volMult);
+                if (!volOk) continue;
+
+                let chosenSig = null;
+                for (const z of cachedZones) {
+                    if (z.count < prof.minSrc || z.score < prof.minScore) continue;
+                    // Hold signals
+                    if (state.klcTradeMode !== 'breakout') {
+                        if (c.low <= z.hi && c.low >= z.lo - atr * 0.5 && c.close > z.hi && c.close > c.open && (lowerWick / rng) >= prof.wickMin) {
+                            chosenSig = { kind: 'Hold', dir: 'long', zone: z, alertOnly: false };
+                            break;
+                        }
+                        if (c.high >= z.lo && c.high <= z.hi + atr * 0.5 && c.close < z.lo && c.close < c.open && (upperWick / rng) >= prof.wickMin) {
+                            chosenSig = { kind: 'Hold', dir: 'short', zone: z, alertOnly: state.klcDirMode === 'stock' };
+                            break;
+                        }
+                    }
+                    // Breakout signals
+                    if (state.klcTradeMode !== 'hold') {
+                        if (prev.close <= z.hi && c.close >= z.hi + atr * 0.10 && c.close > c.open && (body / rng) >= prof.bodyMin) {
+                            chosenSig = { kind: 'Breakout', dir: 'long', zone: z, alertOnly: false };
+                            break;
+                        }
+                        if (prev.close >= z.lo && c.close <= z.lo - atr * 0.10 && c.close < c.open && (body / rng) >= prof.bodyMin) {
+                            chosenSig = { kind: 'Breakout', dir: 'short', zone: z, alertOnly: state.klcDirMode === 'stock' };
+                            break;
+                        }
+                    }
+                }
+
+                if (!chosenSig) continue;
+                signals.push({
+                    time: c.time,
+                    dir: chosenSig.dir,
+                    kind: chosenSig.kind,
+                    count: chosenSig.zone.count,
+                    score: chosenSig.zone.score,
+                    high: c.high,
+                    low: c.low,
+                    alertOnly: chosenSig.alertOnly,
+                });
+
+                if (chosenSig.alertOnly) continue; // Stock spot mode: resistance alert only, no short trade
+
+                const isLong = chosenSig.dir === 'long';
+                const entry = c.close;
+                const rawSl = isLong
+                    ? Math.min(chosenSig.zone.lo, c.low) - atr * 0.25 * prof.slMult
+                    : Math.max(chosenSig.zone.hi, c.high) + atr * 0.25 * prof.slMult;
+                let riskDist = Math.abs(entry - rawSl);
+                const minDist = atr * 0.5 * prof.slMult;
+                const maxDist = atr * 3.0 * prof.slMult;
+                riskDist = Math.max(minDist, Math.min(maxDist, riskDist));
+                if (!(riskDist > 0)) continue;
+
+                const sl = isLong ? (entry - riskDist) : (entry + riskDist);
+                const r1 = 1.0 * prof.tpScale;
+                let r2 = 2.0 * prof.tpScale;
+                const r3 = 3.0 * prof.tpScale;
+                const tp1 = isLong ? (entry + riskDist * r1) : (entry - riskDist * r1);
+                let tp2 = isLong ? (entry + riskDist * r2) : (entry - riskDist * r2);
+                const tp3 = isLong ? (entry + riskDist * r3) : (entry - riskDist * r3);
+                let snappedTp2 = false;
+
+                // Snap TP2 before opposing confluence zone if strictly between TP1 and TP3
+                if (state.klcSnapTp2) {
+                    const oppZones = cachedZones.filter((oz) => oz !== chosenSig.zone && (
+                        isLong ? (oz.lo > tp1 && oz.lo < tp3) : (oz.hi < tp1 && oz.hi > tp3)
+                    ));
+                    if (oppZones.length) {
+                        oppZones.sort((a, b) => isLong ? (a.lo - b.lo) : (b.hi - a.hi));
+                        const snappedPx = isLong ? (oppZones[0].lo - atr * 0.05) : (oppZones[0].hi + atr * 0.05);
+                        if (isLong ? (snappedPx > tp1 && snappedPx < tp2) : (snappedPx < tp1 && snappedPx > tp2)) {
+                            tp2 = snappedPx;
+                            r2 = Math.abs(tp2 - entry) / riskDist;
+                            snappedTp2 = true;
+                        }
+                    }
+                }
+
+                activeTr = {
+                    dir: chosenSig.dir,
+                    kind: chosenSig.kind,
+                    count: chosenSig.zone.count,
+                    score: chosenSig.zone.score,
+                    entryIdx: i,
+                    entryTime: c.time,
+                    entry,
+                    initSL: sl,
+                    curSL: sl,
+                    riskDist,
+                    tp1, tp2, tp3,
+                    r1: Number(r1.toFixed(2)),
+                    r2: Number(r2.toFixed(2)),
+                    r3: Number(r3.toFixed(2)),
+                    snappedTp2,
+                    t1Hit: false, t2Hit: false, t3Hit: false,
+                    realizedR: 0,
+                    status: 'active',
+                    outcomeLabel: '',
+                    exitTime: null,
+                    exitPrice: null,
+                };
+            }
+
+            // Latest current-bar confluence zones (for live chart rendering)
+            const curAtr = atrArr[n - 1] || (lastClose * 0.02);
+            const liveZones = buildKlcZones(
+                lastClose, curAtr, prevAArr[n - 1], prevBArr[n - 1],
+                shAt[n - 1], slAt[n - 1], isIntraday, isOverseas
+            );
+
+            const total = closedTrades.length;
+            const wins = closedTrades.filter((t) => t.realizedR > 0).length;
+            const sumR = closedTrades.reduce((acc, t) => acc + t.realizedR, 0);
+            const winRate = total > 0 ? Math.round((wins / total) * 100) : 0;
+            const avgR = total > 0 ? Number((sumR / total).toFixed(2)) : 0;
+
+            return {
+                profileKey: prof.key,
+                profileLabel: prof.label,
+                tradesCount: total,
+                wins,
+                winRate,
+                avgR,
+                activeTrade: activeTr,
+                closedTrades: closedTrades.slice(-3),
+                signals: signals.slice(-14),
+                zones: liveZones,
+            };
+        };
+
+        const profileKeys = ['balanced', 'strict', 'scalp', 'swing'];
+        const resultsByProfile = {};
+        for (const k of profileKeys) {
+            resultsByProfile[k] = runProfile(KLC_PROFILES[k]);
+        }
+
+        let selectedKey = state.klcProfile;
+        if (selectedKey === 'auto' || !resultsByProfile[selectedKey]) {
+            const eligible = profileKeys
+                .map((k) => resultsByProfile[k])
+                .filter((r) => r.tradesCount >= 3);
+            if (eligible.length) {
+                eligible.sort((a, b) => b.avgR - a.avgR || b.winRate - a.winRate);
+                selectedKey = eligible[0].profileKey;
+            } else {
+                selectedKey = 'balanced';
+            }
+        }
+
+        const activeRes = resultsByProfile[selectedKey];
+        const liveZones = activeRes.zones || [];
+        const nearestRes = liveZones.find((z) => z.role === 'res') || null;
+        const nearestSup = liveZones.find((z) => z.role === 'sup') || null;
+        const testingZone = liveZones.find((z) => z.role === 'test') || null;
+
+        return {
+            selectedKey,
+            isAuto: state.klcProfile === 'auto',
+            selected: activeRes,
+            stats: profileKeys.map((k) => ({
+                key: k,
+                label: resultsByProfile[k].profileLabel,
+                tradesCount: resultsByProfile[k].tradesCount,
+                winRate: resultsByProfile[k].winRate,
+                avgR: resultsByProfile[k].avgR,
+            })),
+            zones: liveZones.slice(0, 4),
+            nearestRes,
+            nearestSup,
+            testingZone,
+            lastClose,
+            isIntraday,
+        };
+    }
+
+    // =========================================================================
     // 1. Minervini VCP & Stage 2 Trend Template Engine
     // =========================================================================
     function computeVcp(candles) {
@@ -1589,6 +2143,218 @@
         // 6. Orderflow Volume Support & Resistance (Active Res/Sup, Mitigation, B/S/D Box, Diamonds, S/R Flip)
         if (state.showVolSr && state.volSr) {
             drawVolSrOnCanvas(ctx, timeScale, series, W, H, rightX, state.volSr);
+        }
+
+        // 7. Key Level Confluence & Target Zones (Multi-Source Zones, Hold/Breakout, 3-Tier TP + Snap TP2, Profile Table)
+        if (state.showKlc && state.klc) {
+            drawKlcOnCanvas(ctx, timeScale, series, W, H, rightX, state.klc);
+        }
+    }
+
+    function drawKlcOnCanvas(ctx, timeScale, series, W, H, rightX, klc) {
+        const isLight = document.body.classList.contains('light-theme');
+        const safeX = (t, fallback) => {
+            const x = timeScale.timeToCoordinate(t);
+            return (x != null && !isNaN(x)) ? x : fallback;
+        };
+        const safeY = (p) => {
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+
+        const zoneLeft = Math.max(48, rightX - Math.min(460, Math.round((rightX - 48) * 0.56)));
+        const zoneRight = rightX - 4;
+
+        // 1) Nearest 4 Current Confluence Zones (Red Res / Emerald Sup / Amber Testing)
+        (klc.zones || []).forEach((z) => {
+            const yHi = safeY(z.hi);
+            const yLo = safeY(z.lo);
+            if (yHi == null || yLo == null) return;
+            const top = Math.min(yHi, yLo);
+            const h = Math.max(8, Math.abs(yLo - yHi));
+            if (top > H + 12 || top + h < -12) return;
+
+            const rgb = z.role === 'test'
+                ? '245, 158, 11'
+                : (z.role === 'res' ? '239, 68, 68' : '16, 185, 129');
+            const fg = z.role === 'test'
+                ? (isLight ? '#b45309' : '#fcd34d')
+                : (z.role === 'res' ? (isLight ? '#dc2626' : '#fca5a5') : (isLight ? '#047857' : '#6ee7b7'));
+            const scoreNorm = Math.max(0, Math.min(1, (z.score - 36) / 54));
+            const fillAlpha = (isLight ? 0.10 : 0.12) + scoreNorm * 0.14;
+            const strokeAlpha = 0.48 + scoreNorm * 0.36;
+
+            ctx.save();
+            ctx.fillStyle = `rgba(${rgb}, ${fillAlpha.toFixed(3)})`;
+            ctx.fillRect(zoneLeft, top, Math.max(30, zoneRight - zoneLeft), h);
+            ctx.strokeStyle = `rgba(${rgb}, ${strokeAlpha.toFixed(2)})`;
+            ctx.lineWidth = z.count >= 3 ? 1.45 : 1.05;
+            ctx.strokeRect(zoneLeft, top, Math.max(30, zoneRight - zoneLeft), h);
+
+            const roleTxt = z.role === 'test' ? '테스트' : (z.role === 'res' ? '저항' : '지지');
+            const srcStr = z.labels.slice(0, W >= 620 ? 3 : 2).join(', ') + (z.labels.length > (W >= 620 ? 3 : 2) ? '…' : '');
+            const tagTxt = `${z.count}× ${roleTxt} (${srcStr}) · ${z.score}점`;
+            ctx.font = '700 10px Pretendard, sans-serif';
+            ctx.fillStyle = fg;
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            const ly = Math.max(12, Math.min(H - 12, top + h / 2));
+            ctx.fillText(tagTxt, zoneRight - 6, ly);
+            ctx.restore();
+        });
+
+        const sel = klc.selected;
+        if (!sel) return;
+
+        // 2) Past & Active Trade Plans (Entry / SL or BE / TP1 / TP2(Snap) / TP3 + Outcome Badge)
+        const drawKlcPlan = (tr, isActive) => {
+            const x1 = Math.max(46, safeX(tr.entryTime, zoneLeft));
+            const x2 = isActive ? (zoneRight - 4) : Math.max(x1 + 16, safeX(tr.exitTime, x1 + 42));
+            if (x2 < 46 || x1 > rightX) return;
+            const yEn = safeY(tr.entry);
+            const ySl = safeY(tr.curSL);
+            const yT1 = safeY(tr.tp1);
+            const yT2 = safeY(tr.tp2);
+            const yT3 = safeY(tr.tp3);
+            if (yEn == null || ySl == null || yT1 == null || yT2 == null || yT3 == null) return;
+
+            ctx.save();
+            ctx.globalAlpha = isActive ? 0.96 : 0.34;
+            // Risk & Reward shading
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.11)';
+            ctx.fillRect(x1, Math.min(yEn, ySl), Math.max(8, x2 - x1), Math.abs(ySl - yEn));
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.10)';
+            ctx.fillRect(x1, Math.min(yEn, yT3), Math.max(8, x2 - x1), Math.abs(yT3 - yEn));
+
+            const hLine = (y, col, dash, lw) => {
+                if (y < 6 || y > H - 6) return;
+                ctx.strokeStyle = col;
+                ctx.lineWidth = lw;
+                ctx.setLineDash(dash);
+                ctx.beginPath();
+                ctx.moveTo(x1, y);
+                ctx.lineTo(x2, y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            };
+            hLine(yEn, isLight ? '#334155' : '#e2e8f0', [4, 3], isActive ? 1.35 : 1.0);
+            hLine(ySl, tr.t1Hit ? '#06b6d4' : '#ef4444', [], isActive ? 1.75 : 1.05);
+            hLine(yT1, '#10b981', [5, 3], isActive ? 1.35 : 0.95);
+            hLine(yT2, tr.snappedTp2 ? '#f59e0b' : '#10b981', [4, 3], isActive ? 1.45 : 0.95);
+            hLine(yT3, '#059669', [], isActive ? 1.65 : 1.0);
+            ctx.restore();
+
+            if (isActive) {
+                const lx = Math.min(zoneRight - 84, Math.max(x1 + 74, (x1 + x2) / 2));
+                drawPill(ctx, `진입 ${fmtPx(tr.entry, state.isOverseas)}`, lx, yEn, 'rgba(30,41,59,0.94)', '#94a3b8', '#f8fafc');
+                drawPill(ctx, `${tr.t1Hit ? 'BE 본절' : 'SL 손절'} ${fmtPx(tr.curSL, state.isOverseas)}`, lx, ySl,
+                    tr.t1Hit ? 'rgba(8,145,178,0.94)' : 'rgba(127,29,29,0.94)', tr.t1Hit ? '#22d3ee' : '#f87171', '#ffffff');
+                drawPill(ctx, `${tr.t1Hit ? '✓ TP1' : 'TP1'} ${fmtPx(tr.tp1, state.isOverseas)} (${tr.r1}R)`, lx, yT1, 'rgba(6,78,59,0.92)', '#34d399', '#a7f3d0');
+                drawPill(ctx, `${tr.t2Hit ? '✓ ' : ''}${tr.snappedTp2 ? 'TP2(Snap)' : 'TP2'} ${fmtPx(tr.tp2, state.isOverseas)} (${tr.r2}R)`, lx, yT2,
+                    tr.snappedTp2 ? 'rgba(180,83,9,0.94)' : 'rgba(6,95,70,0.94)', tr.snappedTp2 ? '#fbbf24' : '#10b981', '#ffffff');
+                drawPill(ctx, `TP3 ${fmtPx(tr.tp3, state.isOverseas)} (${tr.r3}R)`, lx, yT3, 'rgba(4,120,87,0.95)', '#10b981', '#ecfdf5');
+            } else if (tr.outcomeLabel) {
+                const yOut = safeY(tr.exitPrice) ?? yEn;
+                const isWin = tr.realizedR > 0;
+                drawPill(ctx, tr.outcomeLabel, Math.min(zoneRight - 40, x2), Math.max(14, Math.min(H - 14, yOut)),
+                    isWin ? 'rgba(6,95,70,0.88)' : 'rgba(153,27,27,0.88)', isWin ? '#34d399' : '#f87171', '#ffffff');
+            }
+        };
+
+        (sel.closedTrades || []).slice(-2).forEach((tr) => drawKlcPlan(tr, false));
+        if (sel.activeTrade) drawKlcPlan(sel.activeTrade, true);
+
+        // 3) Candle-Close Reaction Signal Pills (Buy/Sell Hold & Breakout)
+        (sel.signals || []).forEach((sg) => {
+            const x = timeScale.timeToCoordinate(sg.time);
+            const y = series.priceToCoordinate(sg.dir === 'long' ? sg.low : sg.high);
+            if (x == null || y == null || isNaN(x) || isNaN(y) || x < 42 || x > rightX) return;
+            const isLong = sg.dir === 'long';
+            const lbl = sg.alertOnly
+                ? `⚠ 저항${sg.kind === 'Hold' ? '반락' : '이탈'} (${sg.count}×)`
+                : `${isLong ? '▲' : '▼'} ${sg.kind} (${sg.count}×)`;
+            const bg = isLong
+                ? 'rgba(5, 150, 105, 0.94)'
+                : (sg.alertOnly ? 'rgba(217, 119, 6, 0.94)' : 'rgba(220, 38, 38, 0.94)');
+            const br = isLong ? '#6ee7b7' : (sg.alertOnly ? '#fde68a' : '#fca5a5');
+            const yPos = isLong ? Math.min(H - 14, y + 18) : Math.max(14, y - 18);
+            drawPill(ctx, lbl, x, yPos, bg, br, '#ffffff');
+        });
+
+        // 4) Right-Top Compact 4-Profile & Confluence Table (auto-hidden < 560px; shifts below AutoFib dash if both ON)
+        if (state.klcShowTable && W >= 560) {
+            const tr = sel.activeTrade;
+            const sigTxt = tr
+                ? `${tr.dir === 'long' ? 'Long' : 'Short'} ${tr.kind} (${tr.count}×)`
+                : '대기 중 (Flat Waiting)';
+            const supTxt = klc.nearestSup
+                ? `${klc.nearestSup.count}× · ${klc.nearestSup.score}점 · ${fmtPx(klc.nearestSup.mid, state.isOverseas)}`
+                : '없음';
+            const resTxt = klc.nearestRes
+                ? `${klc.nearestRes.count}× · ${klc.nearestRes.score}점 · ${fmtPx(klc.nearestRes.mid, state.isOverseas)}`
+                : '없음';
+            const profHdr = klc.isAuto ? `Auto → ${sel.profileLabel}` : sel.profileLabel;
+
+            const bw = 256, pad = 10, rh = 18;
+            const infoRows = [
+                ['활성 프로필', profHdr, isLight ? '#0369a1' : '#38bdf8'],
+                ['현재 시그널', sigTxt, tr ? (tr.dir === 'long' ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171')) : '#94a3b8'],
+                ['근접 지지', supTxt, isLight ? '#047857' : '#34d399'],
+                ['근접 저항', resTxt, isLight ? '#dc2626' : '#f87171'],
+            ];
+            const statRows = klc.stats || [];
+            const bh = pad * 2 + 22 + infoRows.length * rh + 14 + statRows.length * 17;
+            const bx = Math.max(48, rightX - bw - 10);
+            const by = (state.showAutoFib && state.fibShowDash) ? 176 : 12;
+            if (by + bh > H - 8) return;
+
+            ctx.save();
+            ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.93)' : 'rgba(15, 23, 42, 0.91)';
+            ctx.strokeStyle = isLight ? 'rgba(148, 163, 184, 0.58)' : 'rgba(56, 189, 248, 0.36)';
+            ctx.lineWidth = 1;
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeRect(bx, by, bw, bh);
+
+            ctx.font = '800 11px Pretendard, sans-serif';
+            ctx.fillStyle = isLight ? '#0369a1' : '#38bdf8';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('🎯 키레벨 합류 · 4대 프로필 표', bx + pad, by + pad + 6);
+
+            infoRows.forEach(([k, v, col], idx) => {
+                const ry = by + pad + 26 + idx * rh;
+                ctx.font = '600 10px Pretendard, sans-serif';
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                ctx.textAlign = 'left';
+                ctx.fillText(k, bx + pad, ry);
+                ctx.font = '700 10px Pretendard, sans-serif';
+                ctx.fillStyle = col;
+                ctx.textAlign = 'right';
+                ctx.fillText(String(v).slice(0, 26), bx + bw - pad, ry);
+            });
+
+            const sepY = by + pad + 26 + infoRows.length * rh + 2;
+            ctx.strokeStyle = isLight ? 'rgba(148,163,184,0.35)' : 'rgba(148,163,184,0.22)';
+            ctx.beginPath();
+            ctx.moveTo(bx + pad, sepY);
+            ctx.lineTo(bx + bw - pad, sepY);
+            ctx.stroke();
+
+            statRows.forEach((st, idx) => {
+                const ry = sepY + 12 + idx * 17;
+                const isSel = st.key === klc.selectedKey;
+                ctx.font = isSel ? '800 10px ui-monospace, Pretendard, sans-serif' : '600 9.5px ui-monospace, Pretendard, sans-serif';
+                ctx.fillStyle = isSel ? (isLight ? '#0369a1' : '#38bdf8') : (isLight ? '#475569' : '#94a3b8');
+                ctx.textAlign = 'left';
+                ctx.fillText(`${isSel ? '▶ ' : '  '}${st.label}`, bx + pad, ry);
+                ctx.textAlign = 'right';
+                const rSign = st.avgR > 0 ? '+' : '';
+                ctx.fillStyle = st.tradesCount === 0
+                    ? '#94a3b8'
+                    : (st.avgR >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171'));
+                ctx.fillText(`${st.tradesCount}회 · 승률 ${st.winRate}% · ${rSign}${st.avgR}R`, bx + bw - pad, ry);
+            });
+            ctx.restore();
         }
     }
 
@@ -2244,7 +3010,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.innerHTML = '';
@@ -2422,13 +3188,63 @@
                 </div>
             `);
         }
+        if (state.showKlc) {
+            const k = state.klc;
+            const sel = k && k.selected;
+            const tr = sel && sel.activeTrade;
+            const profTxt = k ? `${k.isAuto ? 'Auto→' : ''}${sel.profileLabel}(${sel.tradesCount}회·승률${sel.winRate}%·평균${sel.avgR >= 0 ? '+' : ''}${sel.avgR}R)` : '분석 중';
+            const supTxt = k && k.nearestSup
+                ? `지지 ${fmtPx(k.nearestSup.mid, state.isOverseas)}(${k.nearestSup.count}×·${k.nearestSup.score}점)`
+                : '근접 지지 없음';
+            const resTxt = k && k.nearestRes
+                ? `저항 ${fmtPx(k.nearestRes.mid, state.isOverseas)}(${k.nearestRes.count}×·${k.nearestRes.score}점)`
+                : '근접 저항 없음';
+            const planTxt = tr
+                ? `진행중 ${tr.kind} 진입 ${fmtPx(tr.entry, state.isOverseas)} · ${tr.t1Hit ? 'BE' : 'SL'} ${fmtPx(tr.curSL, state.isOverseas)} · TP2${tr.snappedTp2 ? '(Snap)' : ''} ${fmtPx(tr.tp2, state.isOverseas)}`
+                : (k && k.testingZone ? `테스트 구간(${k.testingZone.count}×·${k.testingZone.score}점) 캔들 마감 대기` : '합류 구간 캔들 마감 반응 대기');
+            const canSendKlc = !!(tr && tr.dir === 'long') || !!(k && k.nearestSup && k.lastClose > k.nearestSup.lo);
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🎯 키레벨 합류존</strong>
+                    <span class="cql-fib-controls">
+                        <select id="cql-klc-prof-sel" class="cql-fib-sel" title="시그널 엄격도·손익 폭 프로필 (Auto는 과거 평균R 최고 프로필 자동 선택)">
+                            <option value="auto" ${state.klcProfile === 'auto' ? 'selected' : ''}>⚡ Auto (최적R)</option>
+                            <option value="balanced" ${state.klcProfile === 'balanced' ? 'selected' : ''}>Balanced (표준)</option>
+                            <option value="strict" ${state.klcProfile === 'strict' ? 'selected' : ''}>Strict (3중합류↑)</option>
+                            <option value="scalp" ${state.klcProfile === 'scalp' ? 'selected' : ''}>Scalp Fast (단타)</option>
+                            <option value="swing" ${state.klcProfile === 'swing' ? 'selected' : ''}>Swing Wide (스윙)</option>
+                        </select>
+                        <select id="cql-klc-mode-sel" class="cql-fib-sel" title="반전(Hold) vs 몸통 돌파(Breakout) 시그널 필터">
+                            <option value="both" ${state.klcTradeMode === 'both' ? 'selected' : ''}>반전+돌파 전체</option>
+                            <option value="hold" ${state.klcTradeMode === 'hold' ? 'selected' : ''}>반전(Hold)만</option>
+                            <option value="breakout" ${state.klcTradeMode === 'breakout' ? 'selected' : ''}>돌파(Breakout)만</option>
+                        </select>
+                        <select id="cql-klc-dir-sel" class="cql-fib-sel" title="현물 주식 관점 vs 양방향 롱·숏">
+                            <option value="stock" ${state.klcDirMode === 'stock' ? 'selected' : ''}>🇰🇷 주식 현물</option>
+                            <option value="both" ${state.klcDirMode === 'both' ? 'selected' : ''}>⚡ 양방향 롱·숏</option>
+                        </select>
+                        <select id="cql-klc-piv-sel" class="cql-fib-sel" title="피벗 지지·저항 계산 공식">
+                            <option value="traditional" ${state.klcPivotFormula === 'traditional' ? 'selected' : ''}>피벗 Traditional</option>
+                            <option value="fibonacci" ${state.klcPivotFormula === 'fibonacci' ? 'selected' : ''}>피벗 Fibonacci</option>
+                            <option value="camarilla" ${state.klcPivotFormula === 'camarilla' ? 'selected' : ''}>피벗 Camarilla</option>
+                        </select>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-klc-rn" ${state.klcRoundNum ? 'checked' : ''}> 라운드넘버</label>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-klc-snap" ${state.klcSnapTp2 ? 'checked' : ''}> Snap TP2</label>
+                        <label class="cql-fib-chk"><input type="checkbox" id="cql-klc-tbl" ${state.klcShowTable ? 'checked' : ''}> 성과표</label>
+                        ${canSendKlc ? `<button type="button" class="cql-fib-calc-btn" id="cql-klc-send-calc" title="키레벨 합류존 진입·손절·목표가를 트레이더 룸 리스크 계산기로 즉시 전송">🧮 계산기 전송</button>` : ''}
+                    </span>
+                    <span class="cql-sub">${esc(profTxt)} · ${esc(supTxt)} · ${esc(resTxt)} · ${esc(planTxt)}</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
             + (state.showScorecard && state.scorecard ? 1 : 0)
             + (state.showAutoFib && state.autoFib ? 1 : 0)
             + (state.showVolSr && state.volSr ? 1 : 0)
-            + (state.showSmc && state.smc ? 1 : 0);
+            + (state.showSmc && state.smc ? 1 : 0)
+            + (state.showKlc && state.klc ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -2571,6 +3387,66 @@
             const htfChk = bar.querySelector('#cql-smc-htf');
             if (htfChk) htfChk.addEventListener('change', () => { state.smcShowHtf = htfChk.checked; redrawOnly(); });
         }
+
+        // Bind Key Level Confluence inline control events
+        if (state.showKlc) {
+            const recomputeKlc = () => {
+                savePrefs();
+                state.klc = computeKeyLevelConfluence(state.candles, getTfMeta(state.timeframe), state.isOverseas);
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') {
+                    requestAnimationFrame(() => state.redrawCallback());
+                }
+            };
+            const pSel = bar.querySelector('#cql-klc-prof-sel');
+            if (pSel) pSel.addEventListener('change', () => { state.klcProfile = pSel.value; recomputeKlc(); });
+            const mSel = bar.querySelector('#cql-klc-mode-sel');
+            if (mSel) mSel.addEventListener('change', () => { state.klcTradeMode = mSel.value; recomputeKlc(); });
+            const dSel = bar.querySelector('#cql-klc-dir-sel');
+            if (dSel) dSel.addEventListener('change', () => { state.klcDirMode = dSel.value; recomputeKlc(); });
+            const pivSel = bar.querySelector('#cql-klc-piv-sel');
+            if (pivSel) pivSel.addEventListener('change', () => { state.klcPivotFormula = pivSel.value; recomputeKlc(); });
+            const rnChk = bar.querySelector('#cql-klc-rn');
+            if (rnChk) rnChk.addEventListener('change', () => { state.klcRoundNum = rnChk.checked; recomputeKlc(); });
+            const snapChk = bar.querySelector('#cql-klc-snap');
+            if (snapChk) snapChk.addEventListener('change', () => { state.klcSnapTp2 = snapChk.checked; recomputeKlc(); });
+            const tblChk = bar.querySelector('#cql-klc-tbl');
+            if (tblChk) tblChk.addEventListener('change', () => { state.klcShowTable = tblChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const klcCalcBtn = bar.querySelector('#cql-klc-send-calc');
+            if (klcCalcBtn) {
+                klcCalcBtn.addEventListener('click', () => {
+                    const k = state.klc;
+                    if (!k) return;
+                    const tr = k.selected && k.selected.activeTrade;
+                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    let entry = 0, stop = 0, target = 0;
+                    if (tr && tr.dir === 'long') {
+                        entry = roundPx(tr.entry);
+                        stop = roundPx(tr.curSL);
+                        target = roundPx(tr.tp2);
+                    } else if (k.nearestSup) {
+                        entry = roundPx(k.lastClose);
+                        stop = roundPx(Math.max(1, k.nearestSup.lo));
+                        target = roundPx((k.nearestRes && k.nearestRes.lo > k.lastClose) ? k.nearestRes.lo : (k.lastClose + (k.lastClose - k.nearestSup.lo) * 2));
+                    }
+                    if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            assetType: state.isOverseas ? 'us' : 'krx',
+                            code: (state.stock && state.stock.code) || '',
+                            symbol: (state.stock && state.stock.code) || '',
+                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            entry,
+                            entryPrice: entry,
+                            stop,
+                            stopPrice: stop,
+                            target,
+                            targetPrice: target,
+                        });
+                    }
+                });
+            }
+        }
     }
 
     // =========================================================================
@@ -2657,7 +3533,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 8대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 9대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -2690,6 +3566,10 @@
                     <div class="cql-guide-item">
                         <strong>🏛️ SMC 구조·유동성 (Smart Money Concepts)</strong>
                         <p>기존 <b>ICT 8대 구름대(FVG·OB·IFVG·BPR)</b>와 겹치지 않는 4대 시장 구조·유동성 도구를 한 번에 제공합니다. ① <b>BOS(추세 지속)·CHoCH(추세 전환)</b> 스윙 돌파선(5/10/20봉 선택), ② <b>Strong/Weak High·Low</b>(방어선 vs 유동성 타깃) 및 <b>EQH·EQL</b>(쌍고·쌍저 유동성 풀), ③ 현재 스윙의 <b>Premium(고평가 50%↑)·50% EQ·Discount(할인 50%↓)</b> 존, ④ <b>전주·전월·전일 고저점(PWH/L·PMH/L·PDH/L)</b>을 개별 체크박스로 깔끔하게 켜고 끌 수 있습니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🎯 키레벨 합류존 (Key Level Confluence &amp; Target Zones)</strong>
+                        <p>전주·전월(분봉은 전일·전주) 고저종가·스윙 H/L 등 <b>실제 가격이 찍힌 레벨</b>과 피벗(Traditional·Fibonacci·Camarilla)·KRX/USD 적응형 라운드 넘버 등 <b>공식·심리 레벨</b>이 <b>양쪽 최소 1개 이상</b> 0.35×ATR 안에 겹친 자리만 선별해 점수화(1개 18점 + 상위주기 8점 + 스윙 6점)합니다. 캔들 마감 기준 <b>Hold(꼬리 반전)</b>·<b>Breakout(몸통 돌파)</b> 시그널과 3단계 분할 목표(50%/30%/20%), 반대 구간 앞 <b>Snap TP2</b>, TP1 도달 시 본절(BE) 이동 및 4대 프로필(Balanced·Strict·Scalp·Swing·Auto) 과거 성과표를 함께 제공합니다. <i>※ 성과표 승률은 TP1 본절(+0.5R)을 포함한 과거 참고 수치이며 미래 수익을 보장하지 않습니다.</i></p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -2887,11 +3767,15 @@
                 showAutoFib: state.showAutoFib,
                 showVolSr: state.showVolSr,
                 showSmc: state.showSmc,
+                showKlc: state.showKlc,
                 fibMode: state.fibMode,
                 fibDirMode: state.fibDirMode,
                 vsrPivotLen: state.vsrPivotLen,
                 vsrVolThresh: state.vsrVolThresh,
                 smcSwingLen: state.smcSwingLen,
+                klcProfile: state.klcProfile,
+                klcTradeMode: state.klcTradeMode,
+                klcPivotFormula: state.klcPivotFormula,
             };
         },
         bindToolbar(container, redrawFn) {
@@ -2919,6 +3803,7 @@
             bindChk('#cs-chk-ql-fib', '#cs-lbl-ql-fib', 'showAutoFib');
             bindChk('#cs-chk-ql-vsr', '#cs-lbl-ql-vsr', 'showVolSr');
             bindChk('#cs-chk-ql-smc', '#cs-lbl-ql-smc', 'showSmc');
+            bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
 
             const tmBtn = container.querySelector('#cs-btn-ql-timemachine');
             if (tmBtn) {
@@ -2948,6 +3833,7 @@
             state.autoFib = computeAutoFibZones(state.candles);
             state.volSr = computeVolumeSr(state.candles);
             state.smc = computeSmcStructure(state.candles, tfMeta);
+            state.klc = computeKeyLevelConfluence(state.candles, tfMeta, state.isOverseas);
             renderSummaryBar();
         },
         drawOnCanvas(ctx, chart, series) {

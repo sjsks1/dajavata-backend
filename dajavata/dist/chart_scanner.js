@@ -2681,10 +2681,14 @@
                                         <input type="checkbox" id="cs-chk-ql-smc">
                                         <span>🏛️ SMC 구조·유동성</span>
                                     </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-klc" title="키레벨 합류존(Key Level Confluence): 다중 근거 ATR 합류 점수화 + 3종 피벗·적응형 라운드넘버 + Hold/Breakout 시그널 + 3분할 익절·Snap TP2·4대 프로필 성과표 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-klc">
+                                        <span>🎯 키레벨 합류존</span>
+                                    </label>
                                     <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
                                         <span>⏱️ 타임머신</span>
                                     </button>
-                                    <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 8대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
+                                    <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 9대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
                                         <span>?</span>
                                     </button>
                                 </div>
