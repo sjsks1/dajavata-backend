@@ -2238,4 +2238,69 @@ body.light-theme .cql-mtf-foot { color: #64748b; }
     .cql-mtf-canvas { height: 120px; }
 }
 
+/* =========================================================================
+   🔺 Auto Chart Patterns 13-Pattern Filter Modal
+   ========================================================================= */
+.cql-acp-modal {
+    width: min(680px, calc(100vw - 24px));
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+}
+.cql-acp-quick-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 12px;
+}
+.cql-acp-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+.cql-acp-group-hd {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #38bdf8;
+    margin-bottom: 6px;
+}
+.cql-acp-check-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+}
+.cql-acp-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(15, 23, 42, 0.55);
+    cursor: pointer;
+    font-size: 11.5px;
+    color: #e2e8f0;
+}
+.cql-acp-item input {
+    margin-top: 2px;
+    accent-color: #38bdf8;
+}
+.cql-acp-item small {
+    display: block;
+    font-size: 10px;
+    color: #94a3b8;
+    margin-top: 2px;
+    line-height: 1.35;
+}
+body.light-theme .cql-acp-group-hd { color: #0369a1; }
+body.light-theme .cql-acp-item {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .cql-acp-item small { color: #475569; }
+@media (max-width: 640px) {
+    .cql-acp-check-grid { grid-template-columns: 1fr; }
+}
+
 

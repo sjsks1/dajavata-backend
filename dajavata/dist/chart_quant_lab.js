@@ -12,6 +12,7 @@
    8. Smart Money Concepts Structure & Liquidity (BOS/CHoCH + Strong/Weak + EQH/EQL + Premium/Discount + PWH/PMH)
    9. Key Level Confluence & Target Zones (Multi-Source ATR Clustering + Dual-Nature Scoring + Hold/Breakout + Snap TP2 + 4-Profile Auto)
    10. Market Matrix MTF 6-Panel Dashboard (HTF Candles·SMA·Swing VWAP·HH/HL/LH/LL + RSI + 4-Color MACD + RTI + ASI + Range Osc + Linear Reg Channel & EMA89)
+   11. Auto Chart Patterns (13 Geometric Patterns: 3 Channels · 4 Wedges · 6 Triangles + Auto Extension Rays + Breakout/Retest + EMA 200 Filter)
    ========================================================================= */
 (function () {
     'use strict';
@@ -28,6 +29,7 @@
         showSmc: false,
         showKlc: false,
         showMtf: false,
+        showAcp: false,
         fibMode: 'balanced',      // 'responsive' (1.5x) | 'balanced' (2.0x) | 'structural' (3.5x)
         fibDirMode: 'stock',      // 'stock' (현물 매수·과열경계) | 'both' (양방향 롱/숏)
         fibMoveBE: true,          // TP1 도달 시 본절(진입가) 자동 이동
@@ -60,6 +62,18 @@
         mtfLayout: 'bottom',      // 'bottom' (3x2 하단 확장) | 'dock' (우측 플로팅 도킹)
         mtfShowReg: false,        // 메인 차트 선형 회귀 채널 (100봉 ±2σ)
         mtfShowEma89: false,      // 메인 차트 EMA 89 추세선
+        acpZzLen: 8,              // 5 (단기) | 8 (표준) | 14 (장기)
+        acpPivots: 5,             // 5 | 6 (전환점 개수)
+        acpMaxPatterns: 6,        // 3 | 6 | 10
+        acpExtend: true,          // 최신 패턴 경계선 우측 자동 연장
+        acpAvoidOverlap: true,    // 겹치는 중복 패턴 제외
+        acpShowZigZag: true,      // 내부 지그재그 연결선 표시
+        acpShowEma200: false,     // EMA 200 추세 방향 필터 표시
+        acpEnabled: {
+            ch_rising: true, ch_falling: true, ch_ranging: true,
+            wd_con_rise: true, wd_con_fall: true, wd_exp_rise: true, wd_exp_fall: true,
+            tri_sym: true, tri_asc: true, tri_desc: true, tri_exp_bi: true, tri_exp_asc: true, tri_exp_desc: true,
+        },
         candles: [],
         stock: null,
         isOverseas: false,
@@ -74,6 +88,7 @@
         klc: null,
         mtf: null,
         mtfWick: null,
+        acp: null,
         redrawCallback: null,
     };
 
@@ -139,6 +154,8 @@
         if (tm) tm.remove();
         const gd = document.getElementById('cql-guide-modal-overlay');
         if (gd) gd.remove();
+        const acpPop = document.getElementById('cql-acp-popover-overlay');
+        if (acpPop) acpPop.remove();
         if (activeEscHandler) {
             document.removeEventListener('keydown', activeEscHandler);
             activeEscHandler = null;
@@ -195,6 +212,19 @@
             if (p.mtfLayout === 'bottom' || p.mtfLayout === 'dock') state.mtfLayout = p.mtfLayout;
             if (typeof p.mtfShowReg === 'boolean') state.mtfShowReg = p.mtfShowReg;
             if (typeof p.mtfShowEma89 === 'boolean') state.mtfShowEma89 = p.mtfShowEma89;
+            if (typeof p.showAcp === 'boolean') state.showAcp = p.showAcp;
+            if ([5, 8, 14].includes(Number(p.acpZzLen))) state.acpZzLen = Number(p.acpZzLen);
+            if ([5, 6].includes(Number(p.acpPivots))) state.acpPivots = Number(p.acpPivots);
+            if ([3, 6, 10].includes(Number(p.acpMaxPatterns))) state.acpMaxPatterns = Number(p.acpMaxPatterns);
+            if (typeof p.acpExtend === 'boolean') state.acpExtend = p.acpExtend;
+            if (typeof p.acpAvoidOverlap === 'boolean') state.acpAvoidOverlap = p.acpAvoidOverlap;
+            if (typeof p.acpShowZigZag === 'boolean') state.acpShowZigZag = p.acpShowZigZag;
+            if (typeof p.acpShowEma200 === 'boolean') state.acpShowEma200 = p.acpShowEma200;
+            if (p.acpEnabled && typeof p.acpEnabled === 'object') {
+                Object.keys(state.acpEnabled).forEach((k) => {
+                    if (typeof p.acpEnabled[k] === 'boolean') state.acpEnabled[k] = p.acpEnabled[k];
+                });
+            }
         } catch (e) {}
     }
 
@@ -244,6 +274,15 @@
                 mtfLayout: state.mtfLayout,
                 mtfShowReg: state.mtfShowReg,
                 mtfShowEma89: state.mtfShowEma89,
+                showAcp: state.showAcp,
+                acpZzLen: state.acpZzLen,
+                acpPivots: state.acpPivots,
+                acpMaxPatterns: state.acpMaxPatterns,
+                acpExtend: state.acpExtend,
+                acpAvoidOverlap: state.acpAvoidOverlap,
+                acpShowZigZag: state.acpShowZigZag,
+                acpShowEma200: state.acpShowEma200,
+                acpEnabled: state.acpEnabled,
             }));
         } catch (e) {}
     }
@@ -2318,6 +2357,289 @@
     }
 
     // =========================================================================
+    // 11. Auto Chart Patterns Engine (13 Classic Geometric Patterns)
+    //     - 3 Channels · 4 Wedges · 6 Triangles via Non-Repainting Alternating ZigZag
+    //     - Auto Right-Extension Rays + Closed-Bar Breakout & Retest Status + EMA 200 Filter
+    // =========================================================================
+    const ACP_CATALOG = [
+        // Channels (3)
+        { id: 'ch_rising',    name: '상승 채널',         group: 'channel',  spacing: 'parallel',    bias: 'bull',    hint: '고점·저점 평행 상승 (하단 지지 / 이탈 시 약세 전환)' },
+        { id: 'ch_falling',   name: '하락 채널',         group: 'channel',  spacing: 'parallel',    bias: 'bear',    hint: '고점·저점 평행 하락 (상단 돌파 시 추세 변화)' },
+        { id: 'ch_ranging',   name: '횡보 채널(박스권)',  group: 'channel',  spacing: 'parallel',    bias: 'neutral', hint: '수평 박스권 (상단 돌파·하단 이탈 후 리테스트 주시)' },
+        // Wedges (4)
+        { id: 'wd_con_rise',  name: '수렴형 상승 쐐기',   group: 'wedge',    spacing: 'contracting', bias: 'bear',    hint: '상승폭 축소 (하단 이탈 마감 시 하락 반전 경향)' },
+        { id: 'wd_con_fall',  name: '수렴형 하락 쐐기',   group: 'wedge',    spacing: 'contracting', bias: 'bull',    hint: '하락폭 축소 (상단 돌파 마감 시 상승 반전 경향)' },
+        { id: 'wd_exp_rise',  name: '확산형 상승 쐐기',   group: 'wedge',    spacing: 'expanding',   bias: 'neutral', hint: '상승 중 변동폭 확대 (경계선 돌파·이탈 확인)' },
+        { id: 'wd_exp_fall',  name: '확산형 하락 쐐기',   group: 'wedge',    spacing: 'expanding',   bias: 'neutral', hint: '하락 중 변동폭 확대 (경계선 돌파·이탈 확인)' },
+        // Triangles (6)
+        { id: 'tri_sym',      name: '대칭 삼각수렴',      group: 'triangle', spacing: 'contracting', bias: 'neutral', hint: '고점 하락 + 저점 상승 (직전 추세 및 돌파 방향 확인)' },
+        { id: 'tri_asc',      name: '상승 삼각수렴',      group: 'triangle', spacing: 'contracting', bias: 'bull',    hint: '수평 저항 + 저점 상승 (상단 저항 돌파 경향)' },
+        { id: 'tri_desc',     name: '하락 삼각수렴',      group: 'triangle', spacing: 'contracting', bias: 'bear',    hint: '수평 지지 + 고점 하락 (하단 지지 이탈 경향)' },
+        { id: 'tri_exp_bi',   name: '양방향 확산 삼각형', group: 'triangle', spacing: 'expanding',   bias: 'neutral', hint: '고점 상승 + 저점 하락 (변동성 확대 구간)' },
+        { id: 'tri_exp_asc',  name: '상승 확산 삼각형',   group: 'triangle', spacing: 'expanding',   bias: 'bull',    hint: '수평 하단 + 고점 확대' },
+        { id: 'tri_exp_desc', name: '하락 확산 삼각형',   group: 'triangle', spacing: 'expanding',   bias: 'bear',    hint: '수평 상단 + 저점 확대' },
+    ];
+    const ACP_MAP = Object.fromEntries(ACP_CATALOG.map((p) => [p.id, p]));
+
+    function fitLineOLS(pts) {
+        if (!pts || pts.length < 2) return null;
+        if (pts.length === 2) {
+            const dx = pts[1].idx - pts[0].idx;
+            if (dx === 0) return null;
+            const m = (pts[1].price - pts[0].price) / dx;
+            const b = pts[0].price - m * pts[0].idx;
+            return { m, b, at: (x) => m * x + b };
+        }
+        let sx = 0, sy = 0, sxx = 0, sxy = 0;
+        const k = pts.length;
+        for (let i = 0; i < k; i++) {
+            sx += pts[i].idx; sy += pts[i].price;
+            sxx += pts[i].idx * pts[i].idx; sxy += pts[i].idx * pts[i].price;
+        }
+        const denom = k * sxx - sx * sx;
+        if (Math.abs(denom) < 1e-9) return null;
+        const m = (k * sxy - sx * sy) / denom;
+        const b = (sy - m * sx) / k;
+        return { m, b, at: (x) => m * x + b };
+    }
+
+    function extractZigZagPivots(candles, zzLen) {
+        const n = candles.length;
+        const raw = [];
+        for (let p = zzLen; p < n - zzLen; p++) {
+            const pH = Number(candles[p].high) || 0;
+            const pL = Number(candles[p].low) || 0;
+            let isH = pH > 0, isL = pL > 0;
+            for (let k = p - zzLen; k <= p + zzLen; k++) {
+                if (k === p) continue;
+                if (k < p ? candles[k].high >= pH : candles[k].high > pH) isH = false;
+                if (k < p ? candles[k].low <= pL : candles[k].low < pL) isL = false;
+                if (!isH && !isL) break;
+            }
+            if (isH) raw.push({ idx: p, time: candles[p].time, price: pH, kind: 'H' });
+            if (isL) raw.push({ idx: p, time: candles[p].time, price: pL, kind: 'L' });
+        }
+        // Enforce strict alternating H <-> L pivots
+        const alt = [];
+        for (const pv of raw) {
+            if (!alt.length) {
+                alt.push(pv);
+                continue;
+            }
+            const prev = alt[alt.length - 1];
+            if (prev.kind === pv.kind) {
+                if ((pv.kind === 'H' && pv.price > prev.price) || (pv.kind === 'L' && pv.price < prev.price)) {
+                    alt[alt.length - 1] = pv;
+                }
+            } else {
+                alt.push(pv);
+            }
+        }
+        return alt;
+    }
+
+    function computeAutoPatterns(candles) {
+        if (!Array.isArray(candles) || candles.length < 35) return null;
+        const n = candles.length;
+        const zzLen = Math.max(4, Math.min(20, Number(state.acpZzLen) || 8));
+        const pCnt = state.acpPivots === 6 ? 6 : 5;
+        const maxKeep = Math.max(1, Math.min(12, Number(state.acpMaxPatterns) || 6));
+
+        const closes = candles.map((c) => Number(c.close) || 0);
+        const ema200 = n >= 200 ? computeEmaSeries(closes, 200) : null;
+        const lastClose = closes[n - 1] || 0;
+        const lastEma200 = ema200 ? ema200[n - 1] : null;
+        const emaBias = lastEma200 == null
+            ? null
+            : (lastClose >= lastEma200 ? 'above' : 'below');
+
+        const pivots = extractZigZagPivots(candles, zzLen);
+        if (pivots.length < pCnt) {
+            return { patterns: [], latest: null, ema200, lastEma200, emaBias, lastClose };
+        }
+
+        const cands = [];
+        // Scan from newest window backwards so most recent formations get priority under Avoid Overlap
+        for (let end = pivots.length - 1; end >= pCnt - 1; end--) {
+            const win = pivots.slice(end - pCnt + 1, end + 1);
+            const highs = win.filter((p) => p.kind === 'H');
+            const lows = win.filter((p) => p.kind === 'L');
+            if (highs.length < 2 || lows.length < 2) continue;
+
+            const x0 = win[0].idx;
+            const x1 = win[win.length - 1].idx;
+            const dx = x1 - x0;
+            if (dx < 8) continue;
+
+            // Bar Ratio filter (reject severely lopsided pivot spacing)
+            let minGap = Infinity, maxGap = 0;
+            for (let j = 1; j < win.length; j++) {
+                const g = win[j].idx - win[j - 1].idx;
+                if (g < minGap) minGap = g;
+                if (g > maxGap) maxGap = g;
+            }
+            if (maxGap > 0 && (minGap / maxGap) < 0.20) continue;
+
+            const upLine = fitLineOLS(highs);
+            const loLine = fitLineOLS(lows);
+            if (!upLine || !loLine) continue;
+
+            const u0 = upLine.at(x0), u1 = upLine.at(x1);
+            const l0 = loLine.at(x0), l1 = loLine.at(x1);
+            if (!(u0 > l0 && u1 > l1)) continue;
+
+            const patHi = Math.max(u0, u1);
+            const patLo = Math.min(l0, l1);
+            const patH = patHi - patLo;
+            if (!(patH > 0)) continue;
+
+            // Error Threshold check (pivots must fit boundaries within <= 22% of pattern height)
+            let fitErrOk = true;
+            for (const hp of highs) {
+                if (Math.abs(hp.price - upLine.at(hp.idx)) > patH * 0.22) { fitErrOk = false; break; }
+            }
+            if (!fitErrOk) continue;
+            for (const lp of lows) {
+                if (Math.abs(lp.price - loLine.at(lp.idx)) > patH * 0.22) { fitErrOk = false; break; }
+            }
+            if (!fitErrOk) continue;
+
+            // Reject if interior bars violate boundaries heavily (> 32% outside)
+            let badBars = 0;
+            for (let b = x0; b <= x1; b++) {
+                const cl = closes[b];
+                if (cl > upLine.at(b) + patH * 0.30 || cl < loLine.at(b) - patH * 0.30) badBars++;
+            }
+            if (badBars > Math.max(1, Math.floor(dx * 0.08))) continue;
+
+            // Classify into exact 13 pattern IDs
+            const du = (u1 - u0) / patH;
+            const dl = (l1 - l0) / patH;
+            const FLAT = 0.20;
+            const gap0 = u0 - l0;
+            const gap1 = u1 - l1;
+            const gapRatio = gap1 / Math.max(1e-9, gap0);
+            const isParallel = Math.abs(gapRatio - 1) <= 0.22;
+            const isContracting = gapRatio < 0.78;
+            const isExpanding = gapRatio > 1.22;
+
+            let patId = null;
+            if (isParallel) {
+                if (Math.abs(du) <= FLAT && Math.abs(dl) <= FLAT) patId = 'ch_ranging';
+                else if (du > FLAT && dl > FLAT) patId = 'ch_rising';
+                else if (du < -FLAT && dl < -FLAT) patId = 'ch_falling';
+            } else if (isContracting) {
+                if (du > FLAT && dl > FLAT) patId = 'wd_con_rise';
+                else if (du < -FLAT && dl < -FLAT) patId = 'wd_con_fall';
+                else if (Math.abs(du) <= FLAT && dl > FLAT) patId = 'tri_asc';
+                else if (du < -FLAT && Math.abs(dl) <= FLAT) patId = 'tri_desc';
+                else if (du < -FLAT && dl > FLAT) patId = 'tri_sym';
+                else if (du <= 0 && dl >= 0) patId = 'tri_sym';
+            } else if (isExpanding) {
+                if (du > FLAT && dl > FLAT) patId = 'wd_exp_rise';
+                else if (du < -FLAT && dl < -FLAT) patId = 'wd_exp_fall';
+                else if (du > FLAT && Math.abs(dl) <= FLAT) patId = 'tri_exp_asc';
+                else if (Math.abs(du) <= FLAT && dl < -FLAT) patId = 'tri_exp_desc';
+                else if (du > FLAT && dl < -FLAT) patId = 'tri_exp_bi';
+            }
+
+            if (!patId || !state.acpEnabled[patId]) continue;
+
+            const meta = ACP_MAP[patId];
+            cands.push({
+                id: patId,
+                name: meta.name,
+                group: meta.group,
+                spacing: meta.spacing,
+                bias: meta.bias,
+                x0, x1, dx,
+                t0: candles[x0].time,
+                t1: candles[x1].time,
+                u0, u1, l0, l1,
+                upLine, loLine,
+                patH,
+                pivots: win,
+                statusText: '완료',
+                statusTone: 'neutral',
+                extEndIdx: x1,
+            });
+        }
+
+        // Apply Avoid Overlap (keep newest non-overlapping formations)
+        const selected = [];
+        for (const cand of cands) {
+            if (state.acpAvoidOverlap) {
+                const overlaps = selected.some((s) => !(cand.x1 <= s.x0 + 2 || cand.x0 >= s.x1 - 2));
+                if (overlaps) continue;
+            }
+            selected.push(cand);
+            if (selected.length >= maxKeep) break;
+        }
+        selected.reverse(); // Chronological order (newest last)
+
+        // Evaluate Breakout / Retest status on latest pattern
+        const latest = selected.length ? selected[selected.length - 1] : null;
+        if (latest) {
+            const projEnd = Math.min(n - 1, latest.x1 + Math.max(28, latest.dx));
+            latest.extEndIdx = projEnd;
+            let brkUpIdx = -1, brkDnIdx = -1;
+            let retestUp = false, retestDn = false;
+            for (let i = latest.x1 + 1; i <= projEnd; i++) {
+                const uAt = latest.upLine.at(i);
+                const lAt = latest.loLine.at(i);
+                const c = candles[i];
+                if (brkUpIdx < 0 && brkDnIdx < 0) {
+                    if (c.close > uAt) brkUpIdx = i;
+                    else if (c.close < lAt) brkDnIdx = i;
+                } else if (brkUpIdx >= 0 && !retestUp) {
+                    if (c.low <= uAt * 1.008 && c.close >= uAt * 0.992) retestUp = true;
+                } else if (brkDnIdx >= 0 && !retestDn) {
+                    if (c.high >= lAt * 0.992 && c.close <= lAt * 1.008) retestDn = true;
+                }
+            }
+            const curU = latest.upLine.at(n - 1);
+            const curL = latest.loLine.at(n - 1);
+            latest.curU = curU;
+            latest.curL = curL;
+            if (brkUpIdx >= 0) {
+                if (retestUp && lastClose >= curU * 0.99) {
+                    latest.statusText = '🔄 상단 돌파 후 리테스트';
+                    latest.statusTone = 'bull';
+                } else if (lastClose >= curU) {
+                    latest.statusText = '▲ 상단 돌파 마감';
+                    latest.statusTone = 'bull';
+                } else {
+                    latest.statusText = '⚠ 상단 돌파 후 재진입';
+                    latest.statusTone = 'warn';
+                }
+            } else if (brkDnIdx >= 0) {
+                if (retestDn && lastClose <= curL * 1.01) {
+                    latest.statusText = '🔄 하단 이탈 후 리테스트';
+                    latest.statusTone = 'bear';
+                } else if (lastClose <= curL) {
+                    latest.statusText = '▼ 하단 이탈 마감';
+                    latest.statusTone = 'bear';
+                } else {
+                    latest.statusText = '⚠ 하단 이탈 후 복귀';
+                    latest.statusTone = 'warn';
+                }
+            } else {
+                latest.statusText = '⏳ 패턴 내부 진행 중';
+                latest.statusTone = 'neutral';
+            }
+        }
+
+        return {
+            patterns: selected,
+            latest,
+            ema200,
+            lastEma200,
+            emaBias,
+            lastClose,
+        };
+    }
+
+    // =========================================================================
     // 1. Minervini VCP & Stage 2 Trend Template Engine
     // =========================================================================
     function computeVcp(candles) {
@@ -2823,6 +3145,218 @@
         if (state.showMtf && state.mtf && (state.mtfShowReg || state.mtfShowEma89)) {
             drawMtfMainOverlays(ctx, timeScale, series, W, H, rightX, state.mtf);
         }
+
+        // 9. Auto Chart Patterns (13 Geometric Patterns + Extension Rays + EMA 200 Filter)
+        if (state.showAcp && state.acp) {
+            drawAutoPatternsOnCanvas(ctx, timeScale, series, W, H, rightX, state.acp);
+        }
+    }
+
+    function drawAutoPatternsOnCanvas(ctx, timeScale, series, W, H, rightX, acp) {
+        const isLight = document.body.classList.contains('light-theme');
+        const safeY = (p) => {
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+
+        // Optional EMA 200 Direction Filter curve
+        if (state.acpShowEma200 && Array.isArray(acp.ema200) && state.candles.length === acp.ema200.length) {
+            ctx.save();
+            ctx.strokeStyle = isLight ? '#db2777' : '#f472b6';
+            ctx.lineWidth = 1.7;
+            ctx.beginPath();
+            let started = false;
+            let lastY = null;
+            for (let i = 0; i < acp.ema200.length; i++) {
+                const v = acp.ema200[i];
+                if (v == null) continue;
+                const x = timeScale.timeToCoordinate(state.candles[i].time);
+                const y = safeY(v);
+                if (x == null || y == null || x < 40 || x > rightX) { started = false; continue; }
+                if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+                lastY = y;
+            }
+            ctx.stroke();
+            if (lastY != null && lastY > 12 && lastY < H - 12) {
+                drawPill(ctx, `EMA200 ${fmtPx(acp.lastEma200, state.isOverseas)}`, rightX - 66, lastY - 12,
+                    'rgba(157, 23, 77, 0.92)', '#f472b6', '#ffffff');
+            }
+            ctx.restore();
+        }
+
+        const list = acp.patterns || [];
+        list.forEach((pat, idx) => {
+            const isLatest = (idx === list.length - 1);
+            const rawX0 = timeScale.timeToCoordinate(pat.t0);
+            const rawX1 = timeScale.timeToCoordinate(pat.t1);
+            const yU0 = safeY(pat.u0), yU1 = safeY(pat.u1);
+            const yL0 = safeY(pat.l0), yL1 = safeY(pat.l1);
+            if (rawX0 == null || rawX1 == null || yU0 == null || yU1 == null || yL0 == null || yL1 == null) return;
+            if (rawX1 < 44 || rawX0 > rightX) return;
+
+            const rgb = pat.bias === 'bull'
+                ? '16, 185, 129'
+                : (pat.bias === 'bear' ? '239, 68, 68' : '56, 189, 248');
+            const alphaScale = isLatest ? 1.0 : 0.48;
+
+            ctx.save();
+            // Translucent pattern polygon
+            ctx.beginPath();
+            ctx.moveTo(rawX0, yU0);
+            ctx.lineTo(rawX1, yU1);
+            ctx.lineTo(rawX1, yL1);
+            ctx.lineTo(rawX0, yL0);
+            ctx.closePath();
+            ctx.fillStyle = `rgba(${rgb}, ${(isLatest ? 0.11 : 0.055).toFixed(3)})`;
+            ctx.fill();
+
+            // Upper & lower solid boundary lines
+            ctx.strokeStyle = `rgba(${rgb}, ${(0.88 * alphaScale).toFixed(2)})`;
+            ctx.lineWidth = isLatest ? 1.8 : 1.15;
+            ctx.beginPath();
+            ctx.moveTo(rawX0, yU0); ctx.lineTo(rawX1, yU1);
+            ctx.moveTo(rawX0, yL0); ctx.lineTo(rawX1, yL1);
+            ctx.stroke();
+
+            // Optional internal ZigZag pivot polyline
+            if (state.acpShowZigZag && Array.isArray(pat.pivots) && pat.pivots.length >= 2) {
+                ctx.strokeStyle = `rgba(${rgb}, ${(0.45 * alphaScale).toFixed(2)})`;
+                ctx.lineWidth = 1.0;
+                ctx.setLineDash([3, 3]);
+                ctx.beginPath();
+                let on = false;
+                pat.pivots.forEach((pv) => {
+                    const px = timeScale.timeToCoordinate(pv.time);
+                    const py = safeY(pv.price);
+                    if (px == null || py == null) return;
+                    if (!on) { ctx.moveTo(px, py); on = true; } else ctx.lineTo(px, py);
+                });
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+
+            // Auto Right-Extension Rays on latest pattern (DAJAVATA upgrade over TradingView original!)
+            if (isLatest && state.acpExtend && rawX1 < rightX - 10 && rawX1 > rawX0) {
+                const spanPx = rawX1 - rawX0;
+                const extX = rightX - 6;
+                const ratio = (extX - rawX0) / spanPx;
+                const extYU = yU0 + (yU1 - yU0) * ratio;
+                const extYL = yL0 + (yL1 - yL0) * ratio;
+                ctx.strokeStyle = `rgba(${rgb}, 0.72)`;
+                ctx.lineWidth = 1.3;
+                ctx.setLineDash([6, 4]);
+                ctx.beginPath();
+                ctx.moveTo(rawX1, yU1); ctx.lineTo(extX, Math.max(-40, Math.min(H + 40, extYU)));
+                ctx.moveTo(rawX1, yL1); ctx.lineTo(extX, Math.max(-40, Math.min(H + 40, extYL)));
+                ctx.stroke();
+                ctx.setLineDash([]);
+            }
+
+            // Crisp pattern title pill
+            const midX = Math.max(92, Math.min(rightX - 92, (rawX0 + rawX1) / 2));
+            const topY = Math.max(14, Math.min(H - 14, Math.min(yU0, yU1) - 12));
+            const lbl = isLatest ? `${pat.name} · ${pat.statusText}` : pat.name;
+            const pillBg = isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(15, 23, 42, 0.92)';
+            const pillFg = isLight ? `rgb(${rgb})` : '#f8fafc';
+            ctx.globalAlpha = isLatest ? 1.0 : 0.72;
+            drawPill(ctx, lbl, midX, topY, pillBg, `rgba(${rgb}, 0.85)`, pillFg);
+            ctx.restore();
+        });
+    }
+
+    function openAcpFilterModal() {
+        closeAllModals();
+        const overlay = document.createElement('div');
+        overlay.id = 'cql-acp-popover-overlay';
+        overlay.className = 'cql-modal-overlay';
+
+        const groups = [
+            { key: 'channel', title: '채널 계열 (3종)' },
+            { key: 'wedge', title: '쐐기 계열 (4종)' },
+            { key: 'triangle', title: '삼각형 계열 (6종)' },
+        ];
+        const bodyHtml = groups.map((g) => {
+            const items = ACP_CATALOG.filter((p) => p.group === g.key);
+            return `
+                <div class="cql-acp-group">
+                    <div class="cql-acp-group-hd">${esc(g.title)}</div>
+                    <div class="cql-acp-check-grid">
+                        ${items.map((it) => `
+                            <label class="cql-acp-item" title="${esc(it.hint)}">
+                                <input type="checkbox" class="cql-acp-chk" data-id="${esc(it.id)}" ${state.acpEnabled[it.id] ? 'checked' : ''}>
+                                <span><b>${esc(it.name)}</b><small>${esc(it.hint)}</small></span>
+                            </label>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        overlay.innerHTML = `
+            <div class="cql-modal cql-acp-modal" role="dialog" aria-modal="true" aria-label="13대 오토 차트 패턴 선택">
+                <div class="cql-modal-head">
+                    <div>
+                        <h3>🔺 13대 차트 패턴 선택 필터</h3>
+                        <p>원하는 패턴만 체크해 집중 관찰할 수 있습니다. (설정은 브라우저에 자동 저장)</p>
+                    </div>
+                    <button type="button" class="cql-close-btn" id="cql-acp-close" aria-label="닫기">×</button>
+                </div>
+                <div class="cql-acp-quick-bar">
+                    <button type="button" class="cql-fib-sel" data-preset="all">전체 켜기 (13)</button>
+                    <button type="button" class="cql-fib-sel" data-preset="none">전체 끄기</button>
+                    <button type="button" class="cql-fib-sel" data-preset="channel">채널만 (3)</button>
+                    <button type="button" class="cql-fib-sel" data-preset="wedge">쐐기만 (4)</button>
+                    <button type="button" class="cql-fib-sel" data-preset="contract">수렴형만 (5)</button>
+                    <button type="button" class="cql-fib-sel" data-preset="classic">핵심 5종 (박스·하락쐐기·삼각수렴)</button>
+                </div>
+                <div class="cql-acp-body">${bodyHtml}</div>
+                <div class="cql-tm-footer">
+                    <span class="cql-disclaimer">※ 체크 변경 시 차트에 즉시 반영됩니다.</span>
+                    <button type="button" class="cql-fib-calc-btn" id="cql-acp-done">확인 · 적용</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        const applyChange = () => {
+            savePrefs();
+            state.acp = computeAutoPatterns(state.candles);
+            renderSummaryBar();
+            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+        };
+        const syncBoxes = () => {
+            overlay.querySelectorAll('.cql-acp-chk').forEach((el) => {
+                const id = el.getAttribute('data-id');
+                el.checked = !!state.acpEnabled[id];
+            });
+        };
+        overlay.querySelectorAll('.cql-acp-chk').forEach((el) => {
+            el.addEventListener('change', () => {
+                state.acpEnabled[el.getAttribute('data-id')] = el.checked;
+                applyChange();
+            });
+        });
+        overlay.querySelectorAll('[data-preset]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const pr = btn.getAttribute('data-preset');
+                const classicSet = new Set(['ch_ranging', 'wd_con_fall', 'tri_sym', 'tri_asc', 'tri_desc']);
+                ACP_CATALOG.forEach((p) => {
+                    if (pr === 'all') state.acpEnabled[p.id] = true;
+                    else if (pr === 'none') state.acpEnabled[p.id] = false;
+                    else if (pr === 'channel') state.acpEnabled[p.id] = (p.group === 'channel');
+                    else if (pr === 'wedge') state.acpEnabled[p.id] = (p.group === 'wedge');
+                    else if (pr === 'contract') state.acpEnabled[p.id] = (p.spacing === 'contracting');
+                    else if (pr === 'classic') state.acpEnabled[p.id] = classicSet.has(p.id);
+                });
+                syncBoxes();
+                applyChange();
+            });
+        });
+        overlay.querySelector('#cql-acp-close').addEventListener('click', closeAllModals);
+        overlay.querySelector('#cql-acp-done').addEventListener('click', closeAllModals);
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
+        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
+        document.addEventListener('keydown', activeEscHandler);
     }
 
     function drawMtfWickZonesOnCanvas(ctx, timeScale, series, W, H, rightX, mtfWick) {
@@ -4245,7 +4779,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.innerHTML = '';
@@ -4517,6 +5051,46 @@
                 </div>
             `);
         }
+        if (state.showAcp) {
+            const a = state.acp;
+            const enabledCnt = Object.values(state.acpEnabled).filter(Boolean).length;
+            const lat = a && a.latest;
+            const patSummary = lat
+                ? `최근 패턴: ${lat.name} (${lat.statusText}) · 총 ${a.patterns.length}개 탐지`
+                : `선택 조건(${enabledCnt}/13종) 패턴 미탐지 (지그재그 민감도 조절 권장)`;
+            const emaTxt = a && a.emaBias
+                ? (a.emaBias === 'above' ? ' · EMA200 위(상단 돌파 우위)' : ' · EMA200 아래(하락쐐기 반전 외 신중)')
+                : '';
+            const canSendAcp = !!(lat && a.lastClose > 0 && lat.curL > 0 && a.lastClose > lat.curL);
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🔺 오토 패턴 (13종)</strong>
+                    <span class="cql-fib-controls">
+                        <button type="button" class="cql-fib-sel" id="cql-acp-filter-btn" title="13가지 차트 패턴(채널·쐐기·삼각형) 개별 선택 및 그룹 프리셋">🎛️ 패턴 선택 (${enabledCnt}/13)</button>
+                        <select id="cql-acp-zz-sel" class="cql-fib-sel" title="지그재그 전환점 탐색 길이">
+                            <option value="5" ${state.acpZzLen === 5 ? 'selected' : ''}>단기 5봉</option>
+                            <option value="8" ${state.acpZzLen === 8 ? 'selected' : ''}>표준 8봉</option>
+                            <option value="14" ${state.acpZzLen === 14 ? 'selected' : ''}>장기 14봉</option>
+                        </select>
+                        <select id="cql-acp-piv-sel" class="cql-fib-sel" title="패턴 구성 전환점 개수">
+                            <option value="5" ${state.acpPivots === 5 ? 'selected' : ''}>5 피벗</option>
+                            <option value="6" ${state.acpPivots === 6 ? 'selected' : ''}>6 피벗</option>
+                        </select>
+                        <select id="cql-acp-max-sel" class="cql-fib-sel" title="차트에 표시할 최근 패턴 최대 개수">
+                            <option value="3" ${state.acpMaxPatterns === 3 ? 'selected' : ''}>최근 3개</option>
+                            <option value="6" ${state.acpMaxPatterns === 6 ? 'selected' : ''}>최근 6개</option>
+                            <option value="10" ${state.acpMaxPatterns === 10 ? 'selected' : ''}>최근 10개</option>
+                        </select>
+                        <label class="cql-fib-chk" title="최신 패턴 경계선을 우측으로 점선 자동 연장"><input type="checkbox" id="cql-acp-ext" ${state.acpExtend ? 'checked' : ''}> 연장선</label>
+                        <label class="cql-fib-chk" title="내부 지그재그 전환점 연결선 표시"><input type="checkbox" id="cql-acp-zz" ${state.acpShowZigZag ? 'checked' : ''}> 지그재그</label>
+                        <label class="cql-fib-chk" title="겹치는 중복 패턴 제외"><input type="checkbox" id="cql-acp-ov" ${state.acpAvoidOverlap ? 'checked' : ''}> 겹침방지</label>
+                        <label class="cql-fib-chk" title="추세 방향 필터용 EMA 200 선 표시"><input type="checkbox" id="cql-acp-ema" ${state.acpShowEma200 ? 'checked' : ''}> EMA200</label>
+                        ${canSendAcp ? `<button type="button" class="cql-fib-calc-btn" id="cql-acp-send-calc" title="최신 패턴 경계선 기준 손절·목표가를 트레이더 룸 리스크 계산기로 즉시 전송">🧮 계산기 전송</button>` : ''}
+                    </span>
+                    <span class="cql-sub">${esc(patSummary)}${esc(emaTxt)}</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
@@ -4525,7 +5099,8 @@
             + (state.showVolSr && state.volSr ? 1 : 0)
             + (state.showSmc && state.smc ? 1 : 0)
             + (state.showKlc && state.klc ? 1 : 0)
-            + (state.showMtf && state.mtf ? 1 : 0);
+            + (state.showMtf && state.mtf ? 1 : 0)
+            + (state.showAcp && state.acp ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -4775,6 +5350,59 @@
                 });
             }
         }
+
+        // Bind Auto Chart Patterns inline control events
+        if (state.showAcp) {
+            const recomputeAcp = () => {
+                savePrefs();
+                state.acp = computeAutoPatterns(state.candles);
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            };
+            const redrawAcpOnly = () => {
+                savePrefs();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            };
+            const fltBtn = bar.querySelector('#cql-acp-filter-btn');
+            if (fltBtn) fltBtn.addEventListener('click', openAcpFilterModal);
+            const zzSel = bar.querySelector('#cql-acp-zz-sel');
+            if (zzSel) zzSel.addEventListener('change', () => { state.acpZzLen = Number(zzSel.value) || 8; recomputeAcp(); });
+            const pSel = bar.querySelector('#cql-acp-piv-sel');
+            if (pSel) pSel.addEventListener('change', () => { state.acpPivots = Number(pSel.value) || 5; recomputeAcp(); });
+            const mSel = bar.querySelector('#cql-acp-max-sel');
+            if (mSel) mSel.addEventListener('change', () => { state.acpMaxPatterns = Number(mSel.value) || 6; recomputeAcp(); });
+            const extChk = bar.querySelector('#cql-acp-ext');
+            if (extChk) extChk.addEventListener('change', () => { state.acpExtend = extChk.checked; redrawAcpOnly(); });
+            const zzChk = bar.querySelector('#cql-acp-zz');
+            if (zzChk) zzChk.addEventListener('change', () => { state.acpShowZigZag = zzChk.checked; redrawAcpOnly(); });
+            const ovChk = bar.querySelector('#cql-acp-ov');
+            if (ovChk) ovChk.addEventListener('change', () => { state.acpAvoidOverlap = ovChk.checked; recomputeAcp(); });
+            const emaChk = bar.querySelector('#cql-acp-ema');
+            if (emaChk) emaChk.addEventListener('change', () => { state.acpShowEma200 = emaChk.checked; redrawAcpOnly(); });
+            const acpCalcBtn = bar.querySelector('#cql-acp-send-calc');
+            if (acpCalcBtn) {
+                acpCalcBtn.addEventListener('click', () => {
+                    const a = state.acp;
+                    const lat = a && a.latest;
+                    if (!lat) return;
+                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const entry = roundPx(a.lastClose);
+                    const stop = roundPx(Math.max(1, lat.curL * 0.992));
+                    const estTarget = Math.max(lat.curU + lat.patH * 0.85, a.lastClose + (a.lastClose - stop) * 2);
+                    const target = roundPx(estTarget);
+                    if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            assetType: state.isOverseas ? 'us' : 'krx',
+                            code: (state.stock && state.stock.code) || '',
+                            symbol: (state.stock && state.stock.code) || '',
+                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            entry, entryPrice: entry, stop, stopPrice: stop, target, targetPrice: target,
+                        });
+                    }
+                });
+            }
+        }
     }
 
     // =========================================================================
@@ -4861,7 +5489,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 10대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 11대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -4902,6 +5530,10 @@
                     <div class="cql-guide-item">
                         <strong>🧩 MTF 마켓 매트릭스 (6분할 상위 시간대 대시보드)</strong>
                         <p>현재 차트를 바꾸지 않고도 <b>상위 시간대(일봉→주봉/월봉 · 분봉→60분/일봉/주봉)</b>의 6개 미니 차트(① 상위 캔들·SMA20/50/200·스윙 앵커드 VWAP·HH/HL/LH/LL, ② RSI(14)+평균(9), ③ 4색 MACD(12,26,9), ④ RTI 80/20, ⑤ ASI ±8, ⑥ Range Oscillator ±100)를 하단 3×2 또는 우측 도킹 패널로 동시 확인합니다. 미마감 상위 봉의 착시를 막기 위해 <b>확정(직전 마감봉)</b>과 <b>진행(현재 봉)</b> 수치를 구분 표기하며, 메인 차트용 <b>선형 회귀 채널(±2σ)</b>과 <b>EMA 89</b>도 선택 표시할 수 있습니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🔺 오토 패턴 (13대 기하학 차트 패턴 자동 식별)</strong>
+                        <p>마감봉 확정 ZigZag 전환점(5~6 피벗)을 분석해 <b>채널 3종(상승·하락·횡보), 쐐기 4종(수렴·확산), 삼각형 6종(대칭·상승·하락·확산)</b> 총 13가지 차트 패턴을 자동 탐지합니다. <b>[🎛️ 패턴 선택]</b>에서 원하는 패턴만 골라 볼 수 있으며, 원본에 없는 <b>최신 패턴 경계선 우측 자동 연장선</b>, <b>종가 돌파·리테스트 자동 상태 판정</b>, <b>EMA 200 추세 방향 필터</b> 및 리스크 계산기 1클릭 전송을 제공합니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -5121,6 +5753,15 @@
                 mtfLayout: state.mtfLayout,
                 mtfShowReg: state.mtfShowReg,
                 mtfShowEma89: state.mtfShowEma89,
+                showAcp: state.showAcp,
+                acpZzLen: state.acpZzLen,
+                acpPivots: state.acpPivots,
+                acpMaxPatterns: state.acpMaxPatterns,
+                acpExtend: state.acpExtend,
+                acpAvoidOverlap: state.acpAvoidOverlap,
+                acpShowZigZag: state.acpShowZigZag,
+                acpShowEma200: state.acpShowEma200,
+                acpEnabled: state.acpEnabled,
             };
         },
         bindToolbar(container, redrawFn) {
@@ -5164,6 +5805,7 @@
             }
             bindChk('#cs-chk-ql-smc', '#cs-lbl-ql-smc', 'showSmc');
             bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
+            bindChk('#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp');
             const mtfChk = container.querySelector('#cs-chk-ql-mtf');
             const mtfLbl = container.querySelector('#cs-lbl-ql-mtf');
             if (mtfChk) {
@@ -5223,6 +5865,7 @@
             }
             state.smc = computeSmcStructure(state.candles, tfMeta);
             state.klc = computeKeyLevelConfluence(state.candles, tfMeta, state.isOverseas);
+            state.acp = computeAutoPatterns(state.candles);
             if (state.showMtf) {
                 recomputeMtfAsyncIfNeeded();
             } else {
