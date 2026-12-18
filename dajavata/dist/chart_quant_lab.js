@@ -4194,7 +4194,11 @@
             parts.push(`
                 <div class="cql-chip cql-fib-chip">
                     <strong>🧩 MTF 매트릭스 (${esc(effLbl)})</strong>
-                    <span class="cql-sub">${esc(mTxt)} · 하단 6분할 차트에서 상세 확인</span>
+                    <span class="cql-fib-controls">
+                        <button type="button" class="cql-fib-calc-btn" id="cql-mtf-jump-btn" title="하단 6분할 마켓 매트릭스 패널로 바로 스크롤 이동">↓ 6분할 차트 보기</button>
+                        <button type="button" class="cql-fib-sel" id="cql-mtf-dock-quick" title="하단 3×2 확장 ↔ 우측 플로팅 도킹 즉시 전환">${state.mtfLayout === 'dock' ? '▤ 하단 3×2로' : '📌 우측 도킹'}</button>
+                    </span>
+                    <span class="cql-sub">${esc(mTxt)}</span>
                 </div>
             `);
         }
@@ -4406,6 +4410,26 @@
                             targetPrice: target,
                         });
                     }
+                });
+            }
+        }
+
+        // Bind MTF Matrix quick jump & dock toggle buttons
+        if (state.showMtf) {
+            const jumpBtn = bar.querySelector('#cql-mtf-jump-btn');
+            if (jumpBtn) {
+                jumpBtn.addEventListener('click', () => {
+                    const host = document.getElementById('cs-mtf-matrix-panel');
+                    if (host) host.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
+            }
+            const dockBtn = bar.querySelector('#cql-mtf-dock-quick');
+            if (dockBtn) {
+                dockBtn.addEventListener('click', () => {
+                    state.mtfLayout = state.mtfLayout === 'dock' ? 'bottom' : 'dock';
+                    savePrefs();
+                    renderSummaryBar();
+                    renderMtfMatrixPanel();
                 });
             }
         }
@@ -4790,8 +4814,15 @@
                     state.showMtf = mtfChk.checked;
                     if (mtfLbl) mtfLbl.classList.toggle('active', state.showMtf);
                     savePrefs();
-                    if (state.showMtf) recomputeMtfAsyncIfNeeded();
-                    else {
+                    if (state.showMtf) {
+                        recomputeMtfAsyncIfNeeded();
+                        if (state.mtfLayout !== 'dock') {
+                            setTimeout(() => {
+                                const host = document.getElementById('cs-mtf-matrix-panel');
+                                if (host) host.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            }, 80);
+                        }
+                    } else {
                         renderSummaryBar();
                         renderMtfMatrixPanel();
                         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
