@@ -173,6 +173,8 @@
         if (gd) gd.remove();
         const acpPop = document.getElementById('cql-acp-popover-overlay');
         if (acpPop) acpPop.remove();
+        const zm = document.getElementById('cql-zoom-modal-overlay');
+        if (zm) zm.remove();
         if (activeEscHandler) {
             document.removeEventListener('keydown', activeEscHandler);
             activeEscHandler = null;
@@ -3910,18 +3912,18 @@
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
                             <span><b>🔥 스퀴즈 모멘텀</b> <small>BB(20,2) vs KC(20,1.5) · ⚫압축 / ⚪해제</small></span>
-                            <span class="cql-mtf-badges"><span class="cql-mtf-badge ${sqzBadgeCls}">${esc(t5.sqz.statusText)}</span></span>
+                            <span class="cql-mtf-badges"><span class="cql-mtf-badge ${sqzBadgeCls}">${esc(t5.sqz.statusText)}</span><button type="button" class="cql-zoom-btn" data-zoom-kind="top5" data-zoom-key="sqz" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
-                        <canvas class="cql-mtf-canvas cql-top5-canvas" id="cql-top5-cv-sqz"></canvas>
+                        <canvas class="cql-mtf-canvas cql-top5-canvas cql-zoomable-cv" id="cql-top5-cv-sqz" data-zoom-kind="top5" data-zoom-key="sqz" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                 ` : ''}
                 ${state.top5ShowWvf ? `
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
                             <span><b>😱 윌리엄스 Vix Fix (${esc(t5.wvf.cfg.label)})</b> <small>투매·공포 극단 탐지 (초록=BB상단 또는 85%↑)</small></span>
-                            <span class="cql-mtf-badges"><span class="cql-mtf-badge ${wvfBadgeCls}">WVF ${t5.wvf.latestVal} ${t5.wvf.nowExtreme ? '🟢공포극단' : '(평온)'}</span></span>
+                            <span class="cql-mtf-badges"><span class="cql-mtf-badge ${wvfBadgeCls}">WVF ${t5.wvf.latestVal} ${t5.wvf.nowExtreme ? '🟢공포극단' : '(평온)'}</span><button type="button" class="cql-zoom-btn" data-zoom-kind="top5" data-zoom-key="wvf" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
-                        <canvas class="cql-mtf-canvas cql-top5-canvas" id="cql-top5-cv-wvf"></canvas>
+                        <canvas class="cql-mtf-canvas cql-top5-canvas cql-zoomable-cv" id="cql-top5-cv-wvf" data-zoom-kind="top5" data-zoom-key="wvf" title="클릭하여 크게 확대 보기"></canvas>
                         <div class="cql-wvf-checklist">
                             <span class="cql-wvf-chk-title">바닥 4단계 검증 (${t5.wvf.checkCnt}/4):</span>
                             ${checksHtml}
@@ -3940,6 +3942,11 @@
             savePrefs();
             renderSummaryBar();
             renderTop5OscPanel();
+        });
+        host.querySelectorAll('[data-zoom-kind]').forEach((el) => {
+            el.addEventListener('click', () => {
+                openMiniChartZoomModal(el.getAttribute('data-zoom-kind'), el.getAttribute('data-zoom-key'));
+            });
         });
         requestAnimationFrame(() => paintTop5OscCanvases(t5));
     }
@@ -4486,48 +4493,48 @@
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
                             <span><b>① 상위 캔들</b> <small>SMA20·50·200 · VWAP · HH/LL</small></span>
-                            <span class="cql-mtf-badges">${pairHtml(m.vals.price, 0, true)}</span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.price, 0, true)}<button type="button" class="cql-zoom-btn" data-zoom-kind="mtf" data-zoom-key="candle" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
-                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-candle"></canvas>
+                        <canvas class="cql-mtf-canvas cql-zoomable-cv" id="cql-mtf-cv-candle" data-zoom-kind="mtf" data-zoom-key="candle" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
                             <span><b>② RSI (14)</b> <small>평균(9) · 70/30</small></span>
-                            <span class="cql-mtf-badges">${pairHtml(m.vals.rsi, 1)}</span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.rsi, 1)}<button type="button" class="cql-zoom-btn" data-zoom-kind="mtf" data-zoom-key="rsi" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
-                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-rsi"></canvas>
+                        <canvas class="cql-mtf-canvas cql-zoomable-cv" id="cql-mtf-cv-rsi" data-zoom-kind="mtf" data-zoom-key="rsi" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
                             <span><b>③ MACD (12,26,9)</b> <small>${m.macdLatestCross ? `${m.macdLatestCross.aboveZero ? '0선↑' : '0선↓'} ${m.macdLatestCross.type === 'gold' ? '🟢골든' : '🔴데드'} (${Math.max(0, m.bars - 1 - m.macdLatestCross.idx)}봉전)` : '4색·교차 커스텀'}</small></span>
-                            <span class="cql-mtf-badges">${pairHtml(m.vals.macd, 2)}</span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.macd, 2)}<button type="button" class="cql-zoom-btn" data-zoom-kind="mtf" data-zoom-key="macd" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
-                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-macd"></canvas>
+                        <canvas class="cql-mtf-canvas cql-zoomable-cv" id="cql-mtf-cv-macd" data-zoom-kind="mtf" data-zoom-key="macd" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
                             <span><b>④ RTI</b> <small>통계 범위 위치 · 80/20</small></span>
-                            <span class="cql-mtf-badges">${pairHtml(m.vals.rti, 1)}</span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.rti, 1)}<button type="button" class="cql-zoom-btn" data-zoom-kind="mtf" data-zoom-key="rti" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
-                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-rti"></canvas>
+                        <canvas class="cql-mtf-canvas cql-zoomable-cv" id="cql-mtf-cv-rti" data-zoom-kind="mtf" data-zoom-key="rti" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
                             <span><b>⑤ ASI</b> <small>수익률 Z-강도 · ±8</small></span>
-                            <span class="cql-mtf-badges">${pairHtml(m.vals.asi, 2)}</span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.asi, 2)}<button type="button" class="cql-zoom-btn" data-zoom-kind="mtf" data-zoom-key="asi" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
-                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-asi"></canvas>
+                        <canvas class="cql-mtf-canvas cql-zoomable-cv" id="cql-mtf-cv-asi" data-zoom-kind="mtf" data-zoom-key="asi" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
                             <span><b>⑥ Range Osc</b> <small>중심 이탈도 · ±100</small></span>
-                            <span class="cql-mtf-badges">${pairHtml(m.vals.rangeOsc, 1)}</span>
+                            <span class="cql-mtf-badges">${pairHtml(m.vals.rangeOsc, 1)}<button type="button" class="cql-zoom-btn" data-zoom-kind="mtf" data-zoom-key="ro" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
-                        <canvas class="cql-mtf-canvas" id="cql-mtf-cv-ro"></canvas>
+                        <canvas class="cql-mtf-canvas cql-zoomable-cv" id="cql-mtf-cv-ro" data-zoom-kind="mtf" data-zoom-key="ro" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                 </div>
                 <div class="cql-mtf-foot">
-                    ※ <b>확정</b> = 마감된 직전 상위 봉 수치 · <b>진행</b> = 마감 전 변동 가능한 현재 상위 봉 수치 · RSI/RTI/ASI는 가격 치우침의 다각적 참고 지표이며 매매 신호가 아닙니다.
+                    ※ <b>확정</b> = 마감된 직전 상위 봉 수치 · <b>진행</b> = 마감 전 변동 가능한 현재 상위 봉 수치 · 각 차트 또는 <b>🔍 버튼</b>을 클릭하면 전체 화면 확대(휠 줌·좌우 드래그·십자선 수치)로 자세히 볼 수 있습니다.
                 </div>
             `}
         `;
@@ -4559,8 +4566,528 @@
         });
 
         if (m && !m.insufficient) {
+            host.querySelectorAll('[data-zoom-kind]').forEach((el) => {
+                el.addEventListener('click', () => {
+                    openMiniChartZoomModal(el.getAttribute('data-zoom-kind'), el.getAttribute('data-zoom-key'));
+                });
+            });
             requestAnimationFrame(() => paintMtfCanvases(m));
         }
+    }
+
+    // =========================================================================
+    // 🔍 Interactive Mini-Chart Zoom, Pan & Crosshair Lightbox (All 8 Mini Panels)
+    // =========================================================================
+    function openMiniChartZoomModal(kind, initialKey) {
+        const isMtf = (kind === 'mtf');
+        const m = isMtf ? state.mtf : null;
+        const t5 = !isMtf ? state.top5 : null;
+        if (isMtf && (!m || m.insufficient)) return;
+        if (!isMtf && !t5) return;
+
+        closeAllModals();
+        const candles = isMtf ? m.candles : state.candles;
+        const total = candles.length;
+        if (total < 10) return;
+
+        const tabs = isMtf ? [
+            { key: 'candle', label: '① 상위 캔들', desc: 'OHLC · SMA20/50/200 · VWAP · HH/HL/LH/LL' },
+            { key: 'rsi', label: '② RSI (14)', desc: 'RSI(14) · 평균(9) · 70/50/30 기준선' },
+            { key: 'macd', label: '③ MACD (12,26,9)', desc: '4색 히스토그램 · 골든/데드 교차 도트 · 동적 색상' },
+            { key: 'rti', label: '④ RTI', desc: '통계 범위 위치(20) · 평균(9) · 80/20 기준선' },
+            { key: 'asi', label: '⑤ ASI', desc: '수익률 Z-강도 · EMA(9) · ±8 기준선' },
+            { key: 'ro', label: '⑥ Range Osc', desc: '20봉 중심 대비 2×ATR 이탈도 · ±100 기준선' },
+        ] : [
+            { key: 'sqz', label: '🔥 스퀴즈 모멘텀', desc: 'BB(20,2) vs KC(20,1.5) 압축(⚫/🔴)→해제(⚪) · 4색 선형회귀' },
+            { key: 'wvf', label: '😱 윌리엄스 Vix Fix', desc: '가격 기반 합성 공포 지수 · BB(20,2) 상단 · 50봉 85% 기준선' },
+        ];
+
+        let activeKey = tabs.some((t) => t.key === initialKey) ? initialKey : tabs[0].key;
+        const defaultWin = Math.min(total, Math.max(30, isMtf ? (Number(state.mtfBars) || 90) : (Number(state.top5OscBars) || 90)));
+        let winSize = defaultWin;
+        let endIdx = total; // exclusive
+        let hoverIdx = total - 1;
+        let hoverY = null;
+        let isDragging = false;
+        let dragStartX = 0;
+        let dragStartEnd = total;
+
+        const stockName = (state.stock && (state.stock.name || state.stock.code)) || '';
+        const curTf = getTfMeta(state.timeframe);
+        const effLbl = isMtf
+            ? (m.effectiveTf === 'cur' ? curTf.label : (getAllowedMtfOptions(curTf.code).find((o) => o.value === m.effectiveTf)?.label || m.effectiveTf))
+            : curTf.label;
+
+        const overlay = document.createElement('div');
+        overlay.id = 'cql-zoom-modal-overlay';
+        overlay.className = 'cql-modal-overlay';
+        overlay.innerHTML = `
+            <div class="cql-modal cql-zoom-modal" role="dialog" aria-modal="true" aria-label="미니 차트 확대 보기">
+                <div class="cql-modal-head cql-zoom-head">
+                    <div>
+                        <h3 id="cql-zoom-title">🔍 ${esc(stockName)} · ${esc(effLbl)}</h3>
+                        <p id="cql-zoom-sub">마우스 휠로 확대/축소 · 좌우 드래그로 과거 이동 · 마우스 오버로 정확한 날짜·수치 확인 (←/→ 패널 전환)</p>
+                    </div>
+                    <div class="cql-zoom-ctrl-btns">
+                        <button type="button" class="cql-fib-sel" id="cql-zoom-in" title="확대 (+)">➕ 확대</button>
+                        <button type="button" class="cql-fib-sel" id="cql-zoom-out" title="축소 (-)">➖ 축소</button>
+                        <button type="button" class="cql-fib-sel" id="cql-zoom-all" title="전체 기간 보기">🗺️ 전체(${total}봉)</button>
+                        <button type="button" class="cql-fib-sel" id="cql-zoom-reset" title="기본 보기 복원">↺ 초기화</button>
+                        <button type="button" class="cql-close-btn" id="cql-zoom-close" aria-label="닫기">×</button>
+                    </div>
+                </div>
+                <div class="cql-zoom-tabs" id="cql-zoom-tabs">
+                    ${tabs.map((t) => `<button type="button" class="cql-zoom-tab ${t.key === activeKey ? 'active' : ''}" data-ztab="${esc(t.key)}">${esc(t.label)}</button>`).join('')}
+                </div>
+                <div class="cql-zoom-hud" id="cql-zoom-hud"></div>
+                <div class="cql-zoom-canvas-wrap">
+                    <canvas id="cql-zoom-canvas" class="cql-zoom-canvas"></canvas>
+                </div>
+                <div class="cql-zoom-foot">
+                    <span id="cql-zoom-range-info">표시 구간</span>
+                    <span>※ 휠: 확대/축소 · 드래그: 좌우 스크롤 · ←/→: 패널 전환 · ESC: 닫기</span>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        const cv = overlay.querySelector('#cql-zoom-canvas');
+        const hudEl = overlay.querySelector('#cql-zoom-hud');
+        const rangeInfoEl = overlay.querySelector('#cql-zoom-range-info');
+        const titleEl = overlay.querySelector('#cql-zoom-title');
+
+        const fmtTickTime = (t) => {
+            if (t == null) return '';
+            if (typeof t === 'number' && Number.isFinite(t)) {
+                const ms = t > 1e12 ? t : t * 1000;
+                const kst = new Date(ms + 9 * 3600 * 1000);
+                const mm = String(kst.getUTCMonth() + 1).padStart(2, '0');
+                const dd = String(kst.getUTCDate()).padStart(2, '0');
+                const hh = String(kst.getUTCHours()).padStart(2, '0');
+                const mi = String(kst.getUTCMinutes()).padStart(2, '0');
+                return `${mm}/${dd} ${hh}:${mi}`;
+            }
+            const s = String(t);
+            return s.length >= 10 ? s.slice(2, 10) : s;
+        };
+
+        const clampWindow = () => {
+            winSize = Math.max(Math.min(20, total), Math.min(total, Math.round(winSize)));
+            endIdx = Math.max(winSize, Math.min(total, Math.round(endIdx)));
+            const start = endIdx - winSize;
+            if (hoverIdx < start || hoverIdx >= endIdx) hoverIdx = endIdx - 1;
+        };
+
+        const updateHud = () => {
+            const idx = Math.max(0, Math.min(total - 1, hoverIdx));
+            const c = candles[idx];
+            const dt = formatCandleTime(c.time);
+            const fNum = (v, d = 2) => (v == null || !Number.isFinite(v)) ? '-' : Number(v).toFixed(d);
+            let html = `<span class="cql-zh-dt">📅 ${esc(dt)}</span>`;
+            if (activeKey === 'candle' && m) {
+                html += `<span>시가 <b>${esc(fmtPx(c.open, state.isOverseas))}</b></span>`
+                    + `<span>고가 <b class="up">${esc(fmtPx(c.high, state.isOverseas))}</b></span>`
+                    + `<span>저가 <b class="dn">${esc(fmtPx(c.low, state.isOverseas))}</b></span>`
+                    + `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>SMA20 <b style="color:#38bdf8">${esc(fmtPx(m.sma20[idx], state.isOverseas))}</b></span>`
+                    + `<span>SMA50 <b style="color:#f59e0b">${esc(fmtPx(m.sma50[idx], state.isOverseas))}</b></span>`
+                    + `<span>SMA200 <b style="color:#a855f7">${esc(fmtPx(m.sma200[idx], state.isOverseas))}</b></span>`
+                    + `<span>VWAP <b style="color:#ec4899">${esc(fmtPx(m.swingVwap[idx], state.isOverseas))}</b></span>`;
+            } else if (activeKey === 'rsi' && m) {
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>RSI(14) <b style="color:#a78bfa">${fNum(m.rsi[idx], 1)}</b></span>`
+                    + `<span>평균(9) <b style="color:#fbbf24">${fNum(m.rsiSig[idx], 1)}</b></span>`;
+            } else if (activeKey === 'macd' && m) {
+                const mv = m.macdLine[idx], sv = m.macdSig[idx], hv = m.macdHist[idx];
+                const stateLbl = (mv != null && sv != null) ? (mv >= sv ? '🟢 상승 우위' : '🔴 하락 우위') : '-';
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>MACD <b>${fNum(mv, 2)}</b></span>`
+                    + `<span>Signal <b style="color:#f59e0b">${fNum(sv, 2)}</b></span>`
+                    + `<span>Hist <b>${fNum(hv, 2)}</b></span>`
+                    + `<span>상태 <b>${stateLbl}</b></span>`;
+            } else if (activeKey === 'rti' && m) {
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>RTI <b style="color:#38bdf8">${fNum(m.rti[idx], 1)}</b></span>`
+                    + `<span>평균(9) <b style="color:#fbbf24">${fNum(m.rtiSig[idx], 1)}</b></span>`;
+            } else if (activeKey === 'asi' && m) {
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>ASI <b style="color:#34d399">${fNum(m.asi[idx], 2)}</b></span>`
+                    + `<span>EMA(9) <b style="color:#f59e0b">${fNum(m.asiSig[idx], 2)}</b></span>`;
+            } else if (activeKey === 'ro' && m) {
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>Range Osc <b>${fNum(m.rangeOsc[idx], 1)}</b></span>`;
+            } else if (activeKey === 'sqz' && t5) {
+                const sv = t5.sqz.val[idx];
+                const stCode = t5.sqz.state[idx];
+                const stTxt = stCode === 1 ? '🔴 압축 ON (에너지 축적)' : (stCode === -1 ? '⚪ 압축 해제 (발산)' : '🔵 중립');
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>스퀴즈 <b>${stTxt}</b></span>`
+                    + `<span>모멘텀 <b>${fNum(sv, 2)}</b></span>`;
+            } else if (activeKey === 'wvf' && t5) {
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>WVF <b style="color:${t5.wvf.extreme[idx] ? '#4ade80' : '#cbd5e1'}">${fNum(t5.wvf.arr[idx], 2)} ${t5.wvf.extreme[idx] ? '(🟢 공포극단)' : '(평온)'}</b></span>`
+                    + `<span>BB상단 <b style="color:#fbbf24">${fNum(t5.wvf.upperBB[idx], 2)}</b></span>`
+                    + `<span>85%기준 <b style="color:#38bdf8">${fNum(t5.wvf.rangeHi[idx], 2)}</b></span>`;
+            }
+            hudEl.innerHTML = html;
+        };
+
+        const renderZoom = () => {
+            clampWindow();
+            const start = endIdx - winSize;
+            const tabObj = tabs.find((t) => t.key === activeKey) || tabs[0];
+            titleEl.textContent = `🔍 ${stockName} · ${effLbl} — ${tabObj.label}`;
+            rangeInfoEl.textContent = `표시 구간: ${formatCandleTime(candles[start].time)} ~ ${formatCandleTime(candles[endIdx - 1].time)} (${winSize} / ${total}봉)`;
+            updateHud();
+
+            const isLight = document.body.classList.contains('light-theme');
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            const rect = cv.getBoundingClientRect();
+            const w = Math.max(300, Math.round(rect.width || 960));
+            const h = Math.max(260, Math.round(rect.height || 460));
+            cv.width = Math.round(w * dpr);
+            cv.height = Math.round(h * dpr);
+            const ctx = cv.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+            ctx.fillRect(0, 0, w, h);
+
+            const padL = 14, padR = 72, padT = 18, padB = 30;
+            const plotW = w - padL - padR;
+            const plotH = h - padT - padB;
+            const toX = (idx) => padL + ((idx - start + 0.5) / winSize) * plotW;
+
+            // X-axis vertical grid & date labels (6~8 ticks)
+            const tickCnt = Math.min(8, Math.max(4, Math.floor(plotW / 120)));
+            ctx.save();
+            ctx.strokeStyle = isLight ? 'rgba(148,163,184,0.18)' : 'rgba(148,163,184,0.10)';
+            ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+            ctx.font = '600 10.5px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            for (let t = 0; t <= tickCnt; t++) {
+                const idx = Math.min(endIdx - 1, Math.max(start, Math.round(start + (t / tickCnt) * (winSize - 1))));
+                const tx = toX(idx);
+                ctx.beginPath(); ctx.moveTo(tx, padT); ctx.lineTo(tx, h - padB); ctx.stroke();
+                ctx.fillText(fmtTickTime(candles[idx].time), Math.max(padL + 28, Math.min(w - padR - 28, tx)), h - padB + 8);
+            }
+            ctx.restore();
+
+            let yMin = 0, yMax = 100, isPriceAxis = false;
+            const drawHGrid = (vals, fmtFn, colorMap) => {
+                ctx.save();
+                ctx.font = '600 10.5px ui-monospace, Pretendard, sans-serif';
+                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+                vals.forEach((v) => {
+                    const py = padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                    if (py < padT - 4 || py > h - padB + 4) return;
+                    const customC = colorMap && colorMap[v];
+                    ctx.strokeStyle = customC || (isLight ? 'rgba(148,163,184,0.26)' : 'rgba(148,163,184,0.16)');
+                    ctx.setLineDash(customC ? [5, 4] : []);
+                    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(w - padR, py); ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                    ctx.fillText(fmtFn(v), w - 6, py);
+                });
+                ctx.restore();
+            };
+
+            const drawCurve = (arr, col, lw, dashed = false) => {
+                ctx.save();
+                ctx.strokeStyle = col;
+                ctx.lineWidth = lw;
+                if (dashed) ctx.setLineDash([5, 4]);
+                ctx.beginPath();
+                let on = false;
+                for (let i = start; i < endIdx; i++) {
+                    const v = arr[i];
+                    if (v == null || !Number.isFinite(v)) { on = false; continue; }
+                    const x = toX(i), y = padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                    if (!on) { ctx.moveTo(x, y); on = true; } else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+            };
+
+            if (activeKey === 'candle' && m) {
+                isPriceAxis = true;
+                let lo = Infinity, hi = -Infinity;
+                for (let i = start; i < endIdx; i++) {
+                    const c = candles[i];
+                    if (c.low < lo) lo = c.low;
+                    if (c.high > hi) hi = c.high;
+                    [m.sma20[i], m.sma50[i], m.sma200[i], m.swingVwap[i]].forEach((v) => {
+                        if (v != null && Number.isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+                    });
+                }
+                const sp = Math.max(1e-6, hi - lo);
+                yMin = lo - sp * 0.06; yMax = hi + sp * 0.06;
+                const toY = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                const gridVals = [0.1, 0.3, 0.5, 0.7, 0.9].map((f) => yMax - f * (yMax - yMin));
+                drawHGrid(gridVals, (v) => state.isOverseas ? v.toFixed(2) : Math.round(v).toLocaleString('ko-KR'));
+
+                const bw = Math.max(2, Math.min(14, (plotW / winSize) * 0.68));
+                for (let i = start; i < endIdx; i++) {
+                    const c = candles[i];
+                    const x = toX(i);
+                    const up = c.close >= c.open;
+                    const col = up ? '#10b981' : '#ef4444';
+                    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.2;
+                    ctx.beginPath(); ctx.moveTo(x, toY(c.high)); ctx.lineTo(x, toY(c.low)); ctx.stroke();
+                    const yO = toY(c.open), yC = toY(c.close);
+                    ctx.fillRect(x - bw / 2, Math.min(yO, yC), bw, Math.max(1.5, Math.abs(yC - yO)));
+                }
+                drawCurve(m.sma20, '#38bdf8', 1.6);
+                drawCurve(m.sma50, '#f59e0b', 1.6);
+                drawCurve(m.sma200, '#a855f7', 1.8);
+                drawCurve(m.swingVwap, '#ec4899', 1.5, true);
+
+                ctx.save();
+                ctx.font = '800 10.5px Pretendard, sans-serif';
+                ctx.textAlign = 'center';
+                m.swingLabels.forEach((sl) => {
+                    if (sl.idx < start || sl.idx >= endIdx) return;
+                    const sx = toX(sl.idx);
+                    const sy = sl.isHigh ? Math.max(padT + 10, toY(sl.price) - 10) : Math.min(h - padB - 10, toY(sl.price) + 12);
+                    ctx.fillStyle = (sl.tag === 'HH' || sl.tag === 'HL') ? '#10b981' : '#f87171';
+                    ctx.fillText(sl.tag, sx, sy);
+                });
+                ctx.restore();
+            } else if ((activeKey === 'rsi' || activeKey === 'rti' || activeKey === 'asi') && m) {
+                const cfg = activeKey === 'rsi'
+                    ? { main: m.rsi, sig: m.rsiSig, lo: 0, hi: 100, refs: [70, 50, 30], cm: { 70: 'rgba(239,68,68,0.55)', 50: 'rgba(148,163,184,0.45)', 30: 'rgba(16,185,129,0.55)' }, col: '#a78bfa', scol: '#fbbf24' }
+                    : (activeKey === 'rti'
+                        ? { main: m.rti, sig: m.rtiSig, lo: 0, hi: 100, refs: [80, 50, 20], cm: { 80: 'rgba(239,68,68,0.55)', 50: 'rgba(148,163,184,0.45)', 20: 'rgba(16,185,129,0.55)' }, col: '#38bdf8', scol: '#fbbf24' }
+                        : { main: m.asi, sig: m.asiSig, lo: -14, hi: 14, refs: [8, 0, -8], cm: { 8: 'rgba(239,68,68,0.55)', 0: 'rgba(148,163,184,0.45)', '-8': 'rgba(16,185,129,0.55)' }, col: '#34d399', scol: '#f59e0b' });
+                yMin = cfg.lo; yMax = cfg.hi;
+                drawHGrid(cfg.refs, (v) => String(v), cfg.cm);
+                drawCurve(cfg.sig, cfg.scol, 1.45);
+                drawCurve(cfg.main, cfg.col, 2.0);
+            } else if (activeKey === 'macd' && m) {
+                let maxAbs = 1e-6;
+                for (let i = start; i < endIdx; i++) {
+                    [m.macdLine[i], m.macdSig[i], m.macdHist[i]].forEach((v) => { if (v != null && Math.abs(v) > maxAbs) maxAbs = Math.abs(v); });
+                }
+                yMin = -maxAbs * 1.12; yMax = maxAbs * 1.12;
+                const toY = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                const y0 = toY(0);
+                drawHGrid([maxAbs * 0.7, 0, -maxAbs * 0.7], (v) => Math.abs(v) >= 100 ? Math.round(v).toString() : v.toFixed(1), { 0: 'rgba(148,163,184,0.55)' });
+
+                const bw = Math.max(2, Math.min(12, (plotW / winSize) * 0.65));
+                for (let i = start; i < endIdx; i++) {
+                    const hv = m.macdHist[i]; if (hv == null) continue;
+                    const prevH = i > 0 ? (m.macdHist[i - 1] ?? 0) : 0;
+                    let col = hv >= 0 ? (hv >= prevH ? '#10b981' : 'rgba(16,185,129,0.42)') : (hv <= prevH ? '#ef4444' : 'rgba(239,68,68,0.42)');
+                    const x = toX(i), y = toY(hv);
+                    ctx.fillStyle = col;
+                    ctx.fillRect(x - bw / 2, Math.min(y0, y), bw, Math.max(1.2, Math.abs(y - y0)));
+                }
+                if (state.mtfMacdColor) {
+                    drawCurve(m.macdSig, isLight ? '#d97706' : '#f59e0b', 1.5);
+                    ctx.save(); ctx.lineWidth = 2.1;
+                    for (let i = start + 1; i < endIdx; i++) {
+                        const p0 = m.macdLine[i - 1], p1 = m.macdLine[i], s1 = m.macdSig[i];
+                        if (p0 == null || p1 == null) continue;
+                        ctx.strokeStyle = (s1 != null ? p1 >= s1 : p1 >= 0) ? (isLight ? '#059669' : '#22c55e') : (isLight ? '#dc2626' : '#ef4444');
+                        ctx.beginPath(); ctx.moveTo(toX(i - 1), toY(p0)); ctx.lineTo(toX(i), toY(p1)); ctx.stroke();
+                    }
+                    (m.macdCrosses || []).forEach((cr) => {
+                        if (cr.idx < start || cr.idx >= endIdx) return;
+                        ctx.beginPath(); ctx.arc(toX(cr.idx), toY(cr.val), 4.6, 0, Math.PI * 2);
+                        ctx.fillStyle = cr.type === 'gold' ? '#22c55e' : '#ef4444';
+                        ctx.fill();
+                        ctx.lineWidth = 1.4; ctx.strokeStyle = isLight ? '#ffffff' : '#0f172a'; ctx.stroke();
+                    });
+                    ctx.restore();
+                } else {
+                    drawCurve(m.macdLine, '#38bdf8', 1.9);
+                    drawCurve(m.macdSig, '#f97316', 1.5);
+                }
+            } else if (activeKey === 'ro' && m) {
+                let maxAbs = 115;
+                for (let i = start; i < endIdx; i++) if (m.rangeOsc[i] != null && Math.abs(m.rangeOsc[i]) > maxAbs) maxAbs = Math.abs(m.rangeOsc[i]);
+                yMin = -maxAbs * 1.05; yMax = maxAbs * 1.05;
+                const toY = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                drawHGrid([100, 0, -100], (v) => String(v), { 100: 'rgba(239,68,68,0.55)', 0: 'rgba(148,163,184,0.45)', '-100': 'rgba(16,185,129,0.55)' });
+                ctx.save(); ctx.lineWidth = 2.1;
+                for (let i = start + 1; i < endIdx; i++) {
+                    const p0 = m.rangeOsc[i - 1], p1 = m.rangeOsc[i];
+                    if (p0 == null || p1 == null) continue;
+                    ctx.strokeStyle = p1 > 100 ? '#f87171' : (p1 < -100 ? '#fbbf24' : (p1 >= 0 ? '#10b981' : '#ef4444'));
+                    ctx.beginPath(); ctx.moveTo(toX(i - 1), toY(p0)); ctx.lineTo(toX(i), toY(p1)); ctx.stroke();
+                }
+                ctx.restore();
+            } else if (activeKey === 'sqz' && t5) {
+                const vals = t5.sqz.val, sts = t5.sqz.state;
+                let maxAbs = 1e-6;
+                for (let i = start; i < endIdx; i++) if (vals[i] != null && Math.abs(vals[i]) > maxAbs) maxAbs = Math.abs(vals[i]);
+                yMin = -maxAbs * 1.15; yMax = maxAbs * 1.15;
+                const toY = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                const y0 = toY(0);
+                drawHGrid([maxAbs * 0.7, 0, -maxAbs * 0.7], (v) => Math.abs(v) >= 100 ? Math.round(v).toString() : v.toFixed(1), { 0: 'rgba(148,163,184,0.55)' });
+                const bw = Math.max(2.5, Math.min(13, (plotW / winSize) * 0.68));
+                for (let i = start; i < endIdx; i++) {
+                    const v = vals[i];
+                    if (v != null) {
+                        const prev = i > 0 ? (vals[i - 1] ?? 0) : 0;
+                        const col = v >= 0 ? (v >= prev ? '#22c55e' : 'rgba(34,197,94,0.42)') : (v <= prev ? '#ef4444' : 'rgba(239,68,68,0.42)');
+                        const x = toX(i), y = toY(v);
+                        ctx.fillStyle = col;
+                        ctx.fillRect(x - bw / 2, Math.min(y0, y), bw, Math.max(1.5, Math.abs(y - y0)));
+                    }
+                    ctx.beginPath();
+                    ctx.arc(toX(i), y0, Math.max(2.6, Math.min(4.2, bw * 0.42)), 0, Math.PI * 2);
+                    ctx.fillStyle = sts[i] === 1 ? (isLight ? '#0f172a' : '#f43f5e') : (sts[i] === -1 ? (isLight ? '#94a3b8' : '#cbd5e1') : '#38bdf8');
+                    ctx.fill();
+                }
+            } else if (activeKey === 'wvf' && t5) {
+                const arr = t5.wvf.arr, uBB = t5.wvf.upperBB, rHi = t5.wvf.rangeHi, ext = t5.wvf.extreme;
+                let maxV = 4;
+                for (let i = start; i < endIdx; i++) {
+                    if (arr[i] != null && arr[i] > maxV) maxV = arr[i];
+                    if (uBB[i] != null && uBB[i] > maxV) maxV = uBB[i];
+                    if (rHi[i] != null && rHi[i] > maxV) maxV = rHi[i];
+                }
+                yMin = 0; yMax = maxV * 1.12;
+                const toY = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                const y0 = toY(0);
+                drawHGrid([maxV * 0.25, maxV * 0.5, maxV * 0.75, maxV], (v) => v.toFixed(1));
+                const bw = Math.max(2.5, Math.min(13, (plotW / winSize) * 0.68));
+                for (let i = start; i < endIdx; i++) {
+                    const v = arr[i]; if (v == null) continue;
+                    ctx.fillStyle = ext[i] ? '#22c55e' : (isLight ? '#94a3b8' : 'rgba(148,163,184,0.48)');
+                    const y = toY(v);
+                    ctx.fillRect(toX(i) - bw / 2, y, bw, Math.max(1.5, y0 - y));
+                }
+                drawCurve(uBB, isLight ? '#d97706' : '#fbbf24', 1.65, true);
+                drawCurve(rHi, isLight ? '#0284c7' : '#38bdf8', 1.65, true);
+            }
+
+            // Live Crosshair overlay
+            if (hoverIdx >= start && hoverIdx < endIdx) {
+                const hx = toX(hoverIdx);
+                ctx.save();
+                ctx.strokeStyle = isLight ? 'rgba(2,132,199,0.55)' : 'rgba(56,189,248,0.55)';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, h - padB); ctx.stroke();
+                if (hoverY != null && hoverY >= padT && hoverY <= h - padB) {
+                    ctx.beginPath(); ctx.moveTo(padL, hoverY); ctx.lineTo(w - padR, hoverY); ctx.stroke();
+                    const yVal = yMin + (1 - (hoverY - padT) / plotH) * (yMax - yMin);
+                    const yTxt = isPriceAxis ? (state.isOverseas ? yVal.toFixed(2) : Math.round(yVal).toLocaleString('ko-KR')) : yVal.toFixed(1);
+                    ctx.setLineDash([]);
+                    ctx.fillStyle = '#0284c7';
+                    ctx.fillRect(w - padR + 2, hoverY - 9, padR - 4, 18);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = '700 10px ui-monospace, Pretendard, sans-serif';
+                    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                    ctx.fillText(yTxt, w - padR / 2, hoverY);
+                }
+                ctx.restore();
+            }
+        };
+
+        const zoomBy = (factor, anchorRatio = 0.75) => {
+            const oldWin = winSize;
+            const newWin = Math.max(Math.min(20, total), Math.min(total, Math.round(oldWin * factor)));
+            const oldStart = endIdx - oldWin;
+            const anchorBar = oldStart + anchorRatio * oldWin;
+            winSize = newWin;
+            endIdx = Math.round(anchorBar + (1 - anchorRatio) * newWin);
+            renderZoom();
+        };
+
+        overlay.querySelectorAll('[data-ztab]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                activeKey = btn.getAttribute('data-ztab');
+                overlay.querySelectorAll('[data-ztab]').forEach((b) => b.classList.toggle('active', b === btn));
+                renderZoom();
+            });
+        });
+        overlay.querySelector('#cql-zoom-in').addEventListener('click', () => zoomBy(0.7));
+        overlay.querySelector('#cql-zoom-out').addEventListener('click', () => zoomBy(1.4));
+        overlay.querySelector('#cql-zoom-all').addEventListener('click', () => { winSize = total; endIdx = total; renderZoom(); });
+        overlay.querySelector('#cql-zoom-reset').addEventListener('click', () => { winSize = defaultWin; endIdx = total; hoverIdx = total - 1; renderZoom(); });
+        overlay.querySelector('#cql-zoom-close').addEventListener('click', closeAllModals);
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
+
+        cv.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const rect = cv.getBoundingClientRect();
+            const ratio = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left - 14) / Math.max(1, rect.width - 86)));
+            zoomBy(e.deltaY < 0 ? 0.8 : 1.25, ratio);
+        }, { passive: false });
+
+        cv.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            dragStartX = e.clientX;
+            dragStartEnd = endIdx;
+            cv.style.cursor = 'grabbing';
+        });
+        const onMouseMove = (e) => {
+            const rect = cv.getBoundingClientRect();
+            const plotW = Math.max(1, rect.width - 86);
+            if (isDragging) {
+                const dx = e.clientX - dragStartX;
+                const barsDelta = Math.round((-dx / plotW) * winSize);
+                endIdx = dragStartEnd + barsDelta;
+                renderZoom();
+                return;
+            }
+            const relX = e.clientX - rect.left - 14;
+            const relY = e.clientY - rect.top;
+            if (relX >= 0 && relX <= plotW) {
+                const start = endIdx - winSize;
+                hoverIdx = Math.max(start, Math.min(endIdx - 1, start + Math.floor((relX / plotW) * winSize)));
+                hoverY = relY;
+                renderZoom();
+            }
+        };
+        const onMouseUp = () => {
+            if (isDragging) { isDragging = false; cv.style.cursor = 'crosshair'; }
+        };
+        cv.addEventListener('mousemove', onMouseMove);
+        cv.addEventListener('mouseleave', () => { if (!isDragging) { hoverY = null; renderZoom(); } });
+        window.addEventListener('mouseup', onMouseUp);
+
+        // Touch drag pan support for mobile/tablet
+        let touchStartX = null, touchStartEnd = total;
+        cv.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) { touchStartX = e.touches[0].clientX; touchStartEnd = endIdx; }
+        }, { passive: true });
+        cv.addEventListener('touchmove', (e) => {
+            if (touchStartX != null && e.touches.length === 1) {
+                const rect = cv.getBoundingClientRect();
+                const dx = e.touches[0].clientX - touchStartX;
+                endIdx = touchStartEnd + Math.round((-dx / Math.max(1, rect.width - 86)) * winSize);
+                renderZoom();
+            }
+        }, { passive: true });
+        cv.addEventListener('touchend', () => { touchStartX = null; });
+
+        const onZoomResize = () => { if (document.getElementById('cql-zoom-modal-overlay')) renderZoom(); };
+        window.addEventListener('resize', onZoomResize);
+
+        activeEscHandler = (e) => {
+            if (!document.getElementById('cql-zoom-modal-overlay')) return;
+            if (e.key === 'Escape') {
+                window.removeEventListener('mouseup', onMouseUp);
+                window.removeEventListener('resize', onZoomResize);
+                closeAllModals();
+            } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                const curI = tabs.findIndex((t) => t.key === activeKey);
+                const nextI = (curI + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+                activeKey = tabs[nextI].key;
+                overlay.querySelectorAll('[data-ztab]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-ztab') === activeKey));
+                renderZoom();
+            } else if (e.key === '+' || e.key === '=') {
+                zoomBy(0.75);
+            } else if (e.key === '-') {
+                zoomBy(1.3);
+            }
+        };
+        document.addEventListener('keydown', activeEscHandler);
+        requestAnimationFrame(renderZoom);
     }
 
     function paintMtfCanvases(m) {
