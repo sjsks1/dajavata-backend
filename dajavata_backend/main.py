@@ -2527,6 +2527,101 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
             _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=300)
         return result
 
+def _parse_intraday_spec(periodType: str):
+    """분/시봉 요청(1m~8h, minute1~minute60 등)을 (목표 분단위, Yahoo native interval, Yahoo range, 리샘플 여부)로 정규화"""
+    pt = str(periodType or "").strip().lower()
+    spec_map = {
+        "1m": (1, "1m", "5d", False),
+        "minute1": (1, "1m", "5d", False),
+        "2m": (2, "2m", "5d", False),
+        "minute2": (2, "2m", "5d", False),
+        "3m": (3, "1m", "5d", True),
+        "minute3": (3, "1m", "5d", True),
+        "5m": (5, "5m", "1mo", False),
+        "minute5": (5, "5m", "1mo", False),
+        "10m": (10, "5m", "1mo", True),
+        "minute10": (10, "5m", "1mo", True),
+        "15m": (15, "15m", "1mo", False),
+        "minute15": (15, "15m", "1mo", False),
+        "30m": (30, "30m", "1mo", False),
+        "minute30": (30, "30m", "1mo", False),
+        "45m": (45, "15m", "60d", True),
+        "minute45": (45, "15m", "60d", True),
+        "60m": (60, "60m", "3mo", False),
+        "1h": (60, "60m", "3mo", False),
+        "minute60": (60, "60m", "3mo", False),
+        "90m": (90, "90m", "60d", False),
+        "2h": (120, "60m", "6mo", True),
+        "120m": (120, "60m", "6mo", True),
+        "4h": (240, "60m", "1y", True),
+        "240m": (240, "60m", "1y", True),
+        "8h": (480, "60m", "1y", True),
+        "480m": (480, "60m", "1y", True),
+    }
+    return spec_map.get(pt)
+
+
+def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR", vol_key: str = "accumulatedTradingVolume", price_digits: int = 2) -> list:
+    """Yahoo 원시 분/시봉 리스트[(ts_unix, o, h, l, c, v)]를 장 개장 기준 세션 정렬(KR 09:00 KST / US 09:30 ET)으로 리샘플링"""
+    if not raw_bars:
+        return []
+    kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+    ny_tz = None
+    if tz_mode == "US":
+        try:
+            from zoneinfo import ZoneInfo
+            ny_tz = ZoneInfo("America/New_York")
+        except Exception:
+            ny_tz = datetime.timezone(datetime.timedelta(hours=-5))
+
+    buckets = {}
+    order_keys = []
+    for ts, o_val, h_val, l_val, c_val, v_val in raw_bars:
+        if tz_mode == "KR":
+            dt_loc = datetime.datetime.fromtimestamp(ts, tz=kst_tz)
+            total_min = dt_loc.hour * 60 + dt_loc.minute
+            anchor = 540  # 09:00 KST
+            if total_min >= anchor:
+                aligned = anchor + ((total_min - anchor) // bucket_min) * bucket_min
+            else:
+                aligned = (total_min // bucket_min) * bucket_min
+            bh, bm = divmod(aligned, 60)
+            b_key = f"{dt_loc.strftime('%Y%m%d')}{bh:02d}{bm:02d}"
+        else:
+            dt_ny = datetime.datetime.fromtimestamp(ts, tz=ny_tz)
+            total_min = dt_ny.hour * 60 + dt_ny.minute
+            anchor = 570  # 09:30 ET
+            if total_min >= anchor:
+                aligned = anchor + ((total_min - anchor) // bucket_min) * bucket_min
+            else:
+                aligned = (total_min // bucket_min) * bucket_min
+            bh, bm = divmod(aligned, 60)
+            b_dt_ny = dt_ny.replace(hour=bh, minute=bm, second=0, microsecond=0)
+            b_dt_utc = b_dt_ny.astimezone(datetime.timezone.utc)
+            b_key = b_dt_utc.strftime("%Y%m%d%H%M")
+
+        if b_key not in buckets:
+            buckets[b_key] = {
+                "localDateTime": b_key,
+                "openPrice": round(o_val, price_digits),
+                "highPrice": round(h_val, price_digits),
+                "lowPrice": round(l_val, price_digits),
+                "closePrice": round(c_val, price_digits),
+                vol_key: v_val,
+            }
+            order_keys.append(b_key)
+        else:
+            b = buckets[b_key]
+            if h_val > b["highPrice"]:
+                b["highPrice"] = round(h_val, price_digits)
+            if l_val < b["lowPrice"]:
+                b["lowPrice"] = round(l_val, price_digits)
+            b["closePrice"] = round(c_val, price_digits)
+            b[vol_key] = int(b[vol_key]) + int(v_val)
+
+    return [buckets[k] for k in order_keys]
+
+
 def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
     try:
         headers = {
@@ -2563,9 +2658,12 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 base_ticker = ticker.split('.')[0] if ticker.endswith(('.O', '.N', '.K', '.A')) else ticker
                 yf_ticker = base_ticker.replace('.', '-')
 
-            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 3년치)
+            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 3년치 + 전 분/시봉 1m~8h)
             yf_interval = "1d"
             yf_range = "3y"
+            us_intra_spec = _parse_intraday_spec(periodType)
+            us_bucket_min = None
+            us_needs_resample = False
             if periodType in ("weekCandle", "week"):
                 yf_interval = "1wk"
                 yf_range = "5y"
@@ -2575,17 +2673,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
             elif periodType in ("yearCandle", "year"):
                 yf_interval = "3mo"
                 yf_range = "max"
-            elif periodType in ("1m", "2m", "5m", "15m", "30m", "60m", "1h", "minute1", "minute5", "minute15", "minute30", "minute60"):
-                min_map = {
-                    "1h": "60m",
-                    "minute1": "1m",
-                    "minute5": "5m",
-                    "minute15": "15m",
-                    "minute30": "30m",
-                    "minute60": "60m",
-                }
-                yf_interval = min_map.get(periodType, periodType)
-                yf_range = "5d" if yf_interval in ("1m", "2m", "5m") else "1mo"
+            elif us_intra_spec is not None:
+                us_bucket_min, yf_interval, yf_range, us_needs_resample = us_intra_spec
             elif periodType == "day":
                 yf_interval = "5m"
                 yf_range = "5d"
@@ -2610,6 +2699,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                 vols = q.get("volume") or []
                                 is_intra = yf_interval.endswith("m") or yf_interval.endswith("h")
                                 priceInfos = []
+                                raw_intra_bars = []
                                 seen_dates = set()
                                 for idx_t, ts in enumerate(timestamps):
                                     if idx_t >= len(closes) or closes[idx_t] is None:
@@ -2619,8 +2709,10 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     h_val = float(highs[idx_t]) if (idx_t < len(highs) and highs[idx_t] is not None) else max(o_val, c_val)
                                     l_val = float(lows[idx_t]) if (idx_t < len(lows) and lows[idx_t] is not None) else min(o_val, c_val)
                                     v_val = int(vols[idx_t]) if (idx_t < len(vols) and vols[idx_t] is not None) else 0
-                                    dt_obj = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
-                                    if is_intra:
+                                    if is_intra and us_needs_resample and us_bucket_min:
+                                        raw_intra_bars.append((ts, o_val, h_val, l_val, c_val, v_val))
+                                    elif is_intra:
+                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
                                         priceInfos.append({
                                             "localDateTime": dt_obj.strftime("%Y%m%d%H%M"),
                                             "openPrice": round(o_val, 4),
@@ -2630,6 +2722,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                             "volume": v_val
                                         })
                                     else:
+                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
                                         d_str = dt_obj.strftime("%Y%m%d")
                                         if d_str in seen_dates:
                                             continue
@@ -2642,6 +2735,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                             "closePrice": round(c_val, 4),
                                             "volume": v_val
                                         })
+                                if is_intra and us_needs_resample and us_bucket_min and raw_intra_bars:
+                                    priceInfos = _resample_yahoo_intraday(raw_intra_bars, us_bucket_min, tz_mode="US", vol_key="volume", price_digits=4)
                                 if len(priceInfos) >= 5:
                                     meta = res0.get("meta") or {}
                                     return {
@@ -2721,29 +2816,18 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
             except Exception as fe:
                 print(f"[Chart API] FDR 해외 주식 조회 실패 ({ticker}):", fe)
         else:
-            # 국내 주식 (코스피 / 코스닥)
-            intra_min_map = {
-                'minute60': (60, '60m', '1mo'),
-                '60m': (60, '60m', '1mo'),
-                '1h': (60, '60m', '1mo'),
-                'minute30': (30, '30m', '1mo'),
-                '30m': (30, '30m', '1mo'),
-                'minute15': (15, '15m', '5d'),
-                '15m': (15, '15m', '5d'),
-                'minute5': (5, '5m', '5d'),
-                '5m': (5, '5m', '5d'),
-                'minute1': (1, '1m', '1d'),
-                '1m': (1, '1m', '1d'),
-            }
-            if periodType in intra_min_map:
-                bucket_min, y_int, y_rng = intra_min_map[periodType]
-                # 1차: Yahoo Finance KRX 분봉 (.KS / .KQ) — 최근 5일~1개월 분봉 OHLCV 확보
-                if bucket_min >= 5:
-                    kst_tz = datetime.timezone(datetime.timedelta(hours=9))
-                    for sfx in (".KS", ".KQ"):
+            # 국내 주식 (코스피 / 코스닥) — 전 분/시봉(1m, 3m, 5m, 10m, 15m, 30m, 45m, 1h, 2h, 4h, 8h) 완벽 지원
+            kr_intra_spec = _parse_intraday_spec(periodType)
+            if kr_intra_spec is not None:
+                bucket_min, y_int, y_rng, kr_needs_resample = kr_intra_spec
+                # 1차: Yahoo Finance KRX 분/시봉 (.KS / .KQ) — 최근 5일~1년 분/시봉 OHLCV 확보 후 필요 시 KRX 09:00 기준 정밀 리샘플링
+                kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+                for sfx in (".KS", ".KQ"):
+                    fetched_kr_intra = False
+                    for yf_host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
                         try:
-                            y_url = f"https://query1.finance.yahoo.com/v8/finance/chart/{code}{sfx}?interval={y_int}&range={y_rng}"
-                            yr = requests.get(y_url, headers={'User-Agent': headers['User-Agent']}, timeout=4)
+                            y_url = f"https://{yf_host}/v8/finance/chart/{code}{sfx}?interval={y_int}&range={y_rng}"
+                            yr = requests.get(y_url, headers={'User-Agent': headers['User-Agent']}, timeout=5)
                             if yr.status_code == 200:
                                 y_res = (yr.json().get("chart") or {}).get("result")
                                 if y_res:
@@ -2755,6 +2839,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     lows = q0.get("low") or []
                                     closes = q0.get("close") or []
                                     vols = q0.get("volume") or []
+                                    raw_bars = []
                                     priceInfos = []
                                     for idx_t, ts in enumerate(ts_list):
                                         if idx_t >= len(closes) or closes[idx_t] is None:
@@ -2764,21 +2849,30 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                         h_val = float(highs[idx_t]) if (idx_t < len(highs) and highs[idx_t] is not None) else max(o_val, c_val)
                                         l_val = float(lows[idx_t]) if (idx_t < len(lows) and lows[idx_t] is not None) else min(o_val, c_val)
                                         v_val = int(vols[idx_t]) if (idx_t < len(vols) and vols[idx_t] is not None) else 0
-                                        dt_kst = datetime.datetime.fromtimestamp(ts, tz=kst_tz)
-                                        priceInfos.append({
-                                            "localDateTime": dt_kst.strftime("%Y%m%d%H%M"),
-                                            "openPrice": round(o_val, 2),
-                                            "highPrice": round(h_val, 2),
-                                            "lowPrice": round(l_val, 2),
-                                            "closePrice": round(c_val, 2),
-                                            "accumulatedTradingVolume": v_val
-                                        })
+                                        if kr_needs_resample:
+                                            raw_bars.append((ts, o_val, h_val, l_val, c_val, v_val))
+                                        else:
+                                            dt_kst = datetime.datetime.fromtimestamp(ts, tz=kst_tz)
+                                            priceInfos.append({
+                                                "localDateTime": dt_kst.strftime("%Y%m%d%H%M"),
+                                                "openPrice": round(o_val, 2),
+                                                "highPrice": round(h_val, 2),
+                                                "lowPrice": round(l_val, 2),
+                                                "closePrice": round(c_val, 2),
+                                                "accumulatedTradingVolume": v_val
+                                            })
+                                    if kr_needs_resample and raw_bars:
+                                        priceInfos = _resample_yahoo_intraday(raw_bars, bucket_min, tz_mode="KR", vol_key="accumulatedTradingVolume", price_digits=2)
                                     if len(priceInfos) >= 5:
                                         return {"priceInfos": priceInfos[-250:], "periodType": periodType}
+                                    fetched_kr_intra = True
+                                    break
                         except Exception:
                             pass
+                    if fetched_kr_intra:
+                        continue
 
-                # 2차: 네이버 국내 장중 1분봉(periodType=day)을 요청 분봉 단위로 정확히 리샘플링
+                # 2차: 네이버 국내 장중 1분봉(periodType=day)을 KRX 09:00 기준으로 정확히 리샘플링 (45m/2h/4h/8h 포함)
                 try:
                     nr = requests.get(f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType=day", headers=headers, timeout=5)
                     if nr.status_code == 200:
@@ -2792,8 +2886,14 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     continue
                                 hh = int(dt_s[8:10])
                                 mm = int(dt_s[10:12])
-                                b_mm = (mm // bucket_min) * bucket_min
-                                b_key = f"{dt_s[:8]}{hh:02d}{b_mm:02d}"
+                                total_min = hh * 60 + mm
+                                anchor = 540  # 09:00 KST
+                                if total_min >= anchor:
+                                    aligned = anchor + ((total_min - anchor) // bucket_min) * bucket_min
+                                else:
+                                    aligned = (total_min // bucket_min) * bucket_min
+                                b_hh, b_mm = divmod(aligned, 60)
+                                b_key = f"{dt_s[:8]}{b_hh:02d}{b_mm:02d}"
                                 c_p = float(pt.get("currentPrice") or pt.get("closePrice") or 0)
                                 if c_p <= 0:
                                     continue

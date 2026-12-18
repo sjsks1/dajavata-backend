@@ -6594,8 +6594,9 @@
             ? 'http://localhost:8001'
             : 'https://dajavata-backend.onrender.com';
         const tf = state.activeTimeframe || '1D';
-        const ptMap = { '1D': 'dayCandle', '1W': 'weekCandle', '1M': 'monthCandle', '1Y': 'yearCandle', '1h': '60m', '5m': '5m', '15m': '15m', '30m': '30m' };
-        const periodType = ptMap[tf] || 'dayCandle';
+        const ptMap = { '1D': 'dayCandle', '1W': 'weekCandle', '1M': 'monthCandle', '1Y': 'yearCandle', '1h': '60m' };
+        const periodType = ptMap[tf] || ((tf.endsWith('m') || tf.endsWith('h')) ? tf : 'dayCandle');
+        const isCompareOverseas = isOverseasStock(compareSym);
 
         try {
             const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}`);
@@ -6619,7 +6620,7 @@
                     if (isIntraTf && rawDt.length >= 12) {
                         const hh = Number(rawDt.slice(8, 10));
                         const mm = Number(rawDt.slice(10, 12));
-                        const tsSec = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000);
+                        const tsSec = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000) - (isCompareOverseas ? 0 : 9 * 3600);
                         compPointsTs.push({ ts: tsSec, close: closeVal });
                         compByDate.set(`${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)} ${rawDt.slice(8, 10)}:${rawDt.slice(10, 12)}`, closeVal);
                     } else {
