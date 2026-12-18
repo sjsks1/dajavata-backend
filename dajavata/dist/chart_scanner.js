@@ -2700,10 +2700,14 @@
                                         <input type="checkbox" id="cs-chk-ql-top5">
                                         <span>⚡ 슈퍼트렌드·스퀴즈</span>
                                     </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-classic" title="클래식 핵심 팩(무제한 무료): 일목균형표 구름대 + 5-EMA 리본(9·21·50·100·200) + 볼린저밴드 + 스토캐스틱 + ADX·±DI ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-classic">
+                                        <span>📚 클래식 팩</span>
+                                    </label>
                                     <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
                                         <span>⏱️ 타임머신</span>
                                     </button>
-                                    <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 12대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
+                                    <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 13대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
                                         <span>?</span>
                                     </button>
                                 </div>
@@ -3016,6 +3020,9 @@
 
                         <!-- ⚡ TOP 5 오실레이터 드로어: 스퀴즈 모멘텀 & 윌리엄스 Vix Fix (기본 숨김 · 메인 차트 무간섭) -->
                         <div class="cql-mtf-panel cql-top5-panel" id="cs-top5-osc-panel" style="display: none;"></div>
+
+                        <!-- 📚 클래식 오실레이터 드로어: 스토캐스틱 & ADX·±DI (기본 숨김 · 메인 차트 무간섭) -->
+                        <div class="cql-mtf-panel cql-top5-panel" id="cs-classic-osc-panel" style="display: none;"></div>
 
                         <!-- [차트 하단 안내] 자동 수집 & 재배포 금지 바 -->
                         <div class="cs-anti-scrape-bar">

@@ -31,7 +31,16 @@
         showMtf: false,
         showAcp: false,
         showTop5: false,
+        showClassic: false,
         mtfMacdColor: true,       // MTF MACD 커스텀: 교차 상태별 선 색상(초록/빨강) + 골든/데드 도트
+        mtfRsiDiv: true,          // MTF RSI 자동 다이버전스(상승·하락 피벗 연결선) 표시
+        clsShowIchi: true,        // 메인 차트 일목균형표 구름대 (9·26·52, 미래 26봉 선행 투영)
+        clsIchiLines: false,      // 일목 전환선(9)·기준선(26) 표시 (선택)
+        clsShowEma5: true,        // 메인 차트 5-EMA 리본 (9·21·50·100·200)
+        clsShowBb: true,          // 메인 차트 볼린저 밴드 (20, 2.0 + 스퀴즈 밴드폭)
+        clsShowStoch: true,       // 하단 오실레이터: 슬로우 스토캐스틱 (14, 3, 3)
+        clsShowAdx: true,         // 하단 오실레이터: ADX · +DI / -DI (14)
+        clsOscBars: 90,           // 60 | 90 | 150
         top5ShowSt: true,         // 메인 차트 SuperTrend (ATR 동적 추세선)
         top5StPreset: 'std',      // 'scalp' (7,2.0) | 'std' (10,3.0) | 'swing' (14,4.0)
         top5ShowSqz: true,        // 하단 오실레이터: Squeeze Momentum (BB vs KC)
@@ -106,6 +115,7 @@
         mtfWick: null,
         acp: null,
         top5: null,
+        classic: null,
         redrawCallback: null,
     };
 
@@ -238,8 +248,17 @@
             if (typeof p.mtfShowReg === 'boolean') state.mtfShowReg = p.mtfShowReg;
             if (typeof p.mtfShowEma89 === 'boolean') state.mtfShowEma89 = p.mtfShowEma89;
             if (typeof p.mtfMacdColor === 'boolean') state.mtfMacdColor = p.mtfMacdColor;
+            if (typeof p.mtfRsiDiv === 'boolean') state.mtfRsiDiv = p.mtfRsiDiv;
             if (typeof p.showAcp === 'boolean') state.showAcp = p.showAcp;
             if (typeof p.showTop5 === 'boolean') state.showTop5 = p.showTop5;
+            if (typeof p.showClassic === 'boolean') state.showClassic = p.showClassic;
+            if (typeof p.clsShowIchi === 'boolean') state.clsShowIchi = p.clsShowIchi;
+            if (typeof p.clsIchiLines === 'boolean') state.clsIchiLines = p.clsIchiLines;
+            if (typeof p.clsShowEma5 === 'boolean') state.clsShowEma5 = p.clsShowEma5;
+            if (typeof p.clsShowBb === 'boolean') state.clsShowBb = p.clsShowBb;
+            if (typeof p.clsShowStoch === 'boolean') state.clsShowStoch = p.clsShowStoch;
+            if (typeof p.clsShowAdx === 'boolean') state.clsShowAdx = p.clsShowAdx;
+            if ([60, 90, 150].includes(Number(p.clsOscBars))) state.clsOscBars = Number(p.clsOscBars);
             if (typeof p.top5ShowSt === 'boolean') state.top5ShowSt = p.top5ShowSt;
             if (['scalp', 'std', 'swing'].includes(p.top5StPreset)) state.top5StPreset = p.top5StPreset;
             if (typeof p.top5ShowSqz === 'boolean') state.top5ShowSqz = p.top5ShowSqz;
@@ -318,8 +337,17 @@
                 mtfShowReg: state.mtfShowReg,
                 mtfShowEma89: state.mtfShowEma89,
                 mtfMacdColor: state.mtfMacdColor,
+                mtfRsiDiv: state.mtfRsiDiv,
                 showAcp: state.showAcp,
                 showTop5: state.showTop5,
+                showClassic: state.showClassic,
+                clsShowIchi: state.clsShowIchi,
+                clsIchiLines: state.clsIchiLines,
+                clsShowEma5: state.clsShowEma5,
+                clsShowBb: state.clsShowBb,
+                clsShowStoch: state.clsShowStoch,
+                clsShowAdx: state.clsShowAdx,
+                clsOscBars: state.clsOscBars,
                 top5ShowSt: state.top5ShowSt,
                 top5StPreset: state.top5StPreset,
                 top5ShowSqz: state.top5ShowSqz,
@@ -2302,6 +2330,36 @@
             }
         }
         const rsiSig = computeSmaSeries(rsi, 9);
+        // Auto RSI Divergence detector (confirmed 3-bar swing pivots on closed bars)
+        const rsiDivs = [];
+        const pivL = 3;
+        const lowPivs = [], highPivs = [];
+        for (let i = pivL + 14; i < n - pivL; i++) {
+            if (rsi[i] == null) continue;
+            let isLo = true, isHi = true;
+            for (let k = 1; k <= pivL; k++) {
+                if (lows[i] > lows[i - k] || lows[i] >= lows[i + k]) isLo = false;
+                if (highs[i] < highs[i - k] || highs[i] <= highs[i + k]) isHi = false;
+            }
+            if (isLo) lowPivs.push({ idx: i, px: lows[i], r: rsi[i] });
+            if (isHi) highPivs.push({ idx: i, px: highs[i], r: rsi[i] });
+        }
+        for (let k = 1; k < lowPivs.length; k++) {
+            const a = lowPivs[k - 1], b = lowPivs[k];
+            const dist = b.idx - a.idx;
+            if (dist >= 4 && dist <= 48 && b.px < a.px && b.r > a.r + 2.0 && a.r <= 46) {
+                rsiDivs.push({ type: 'bull', i1: a.idx, i2: b.idx, r1: a.r, r2: b.r });
+            }
+        }
+        for (let k = 1; k < highPivs.length; k++) {
+            const a = highPivs[k - 1], b = highPivs[k];
+            const dist = b.idx - a.idx;
+            if (dist >= 4 && dist <= 48 && b.px > a.px && b.r < a.r - 2.0 && a.r >= 54) {
+                rsiDivs.push({ type: 'bear', i1: a.idx, i2: b.idx, r1: a.r, r2: b.r });
+            }
+        }
+        rsiDivs.sort((x, y) => x.i2 - y.i2);
+        const rsiLatestDiv = rsiDivs.length ? rsiDivs[rsiDivs.length - 1] : null;
 
         // 3) Panel 3: MACD (12, 26, 9) + 4-Color Histogram + Custom Cross Dots & Dynamic Color
         const ema12 = computeEmaSeries(closes, 12);
@@ -2394,7 +2452,7 @@
             insufficient: false,
             candles: htfCandles,
             sma20, sma50, sma200, swingVwap, swingLabels,
-            rsi, rsiSig,
+            rsi, rsiSig, rsiDivs, rsiLatestDiv,
             macdLine, macdSig, macdHist, macdCrosses, macdLatestCross,
             rti, rtiSig,
             asi, asiSig,
@@ -3491,6 +3549,545 @@
         if (state.showTop5 && state.top5ShowSt && state.top5 && state.top5.st) {
             drawSuperTrendOnCanvas(ctx, timeScale, series, W, H, rightX, state.top5);
         }
+
+        // 11. Classic Essential Pack — Ichimoku Cloud · Bollinger Bands · 5-EMA Ribbon
+        if (state.showClassic && state.classic) {
+            drawClassicOnCanvas(ctx, timeScale, series, W, H, rightX, state.classic);
+        }
+    }
+
+    // =========================================================================
+    // 13. Classic Essential Pack Engine: Ichimoku Cloud · 5-EMA Ribbon · BB · Stochastic · ADX/±DI
+    // =========================================================================
+    function computeClassicPack(candles) {
+        const n = candles.length;
+        if (n < 28) return null;
+        const highs = candles.map((c) => Number(c.high));
+        const lows = candles.map((c) => Number(c.low));
+        const closes = candles.map((c) => Number(c.close));
+        const lastClose = closes[n - 1];
+
+        // 1) Ichimoku Cloud (9, 26, 52, displaced +26)
+        const midRange = (idx, len) => {
+            if (idx < len - 1) return null;
+            let hi = -Infinity, lo = Infinity;
+            for (let j = idx - len + 1; j <= idx; j++) {
+                if (highs[j] > hi) hi = highs[j];
+                if (lows[j] < lo) lo = lows[j];
+            }
+            return (hi + lo) / 2;
+        };
+        const tenkan = new Array(n).fill(null);
+        const kijun = new Array(n).fill(null);
+        const rawSpanA = new Array(n).fill(null);
+        const rawSpanB = new Array(n).fill(null);
+        for (let i = 0; i < n; i++) {
+            tenkan[i] = midRange(i, 9);
+            kijun[i] = midRange(i, 26);
+            if (tenkan[i] != null && kijun[i] != null) rawSpanA[i] = (tenkan[i] + kijun[i]) / 2;
+            rawSpanB[i] = midRange(i, Math.min(52, n));
+        }
+        const disp = 26;
+        const spanA = new Array(n).fill(null);
+        const spanB = new Array(n).fill(null);
+        for (let i = 0; i < n; i++) {
+            const src = i - disp;
+            if (src >= 0) {
+                spanA[i] = rawSpanA[src];
+                spanB[i] = rawSpanB[src];
+            }
+        }
+        const futureSpanA = [];
+        const futureSpanB = [];
+        for (let k = 1; k <= disp; k++) {
+            const src = n - 1 - disp + k;
+            if (src >= 0 && src < n) {
+                futureSpanA.push(rawSpanA[src]);
+                futureSpanB.push(rawSpanB[src]);
+            }
+        }
+        const curA = spanA[n - 1], curB = spanB[n - 1];
+        let ichiPos = '표본 부족', ichiThickPct = 0, ichiCloudBull = true;
+        if (curA != null && curB != null && lastClose > 0) {
+            const topC = Math.max(curA, curB), botC = Math.min(curA, curB);
+            ichiThickPct = Number((((topC - botC) / lastClose) * 100).toFixed(2));
+            ichiCloudBull = curA >= curB;
+            if (lastClose > topC) ichiPos = '구름 위 (상승·지지)';
+            else if (lastClose < botC) ichiPos = '구름 아래 (하락·저항)';
+            else ichiPos = '구름 내부 (변곡·관망)';
+        }
+
+        // 2) 5-EMA Ribbon (9, 21, 50, 100, 200)
+        const ema9 = computeEmaSeries(closes, 9);
+        const ema21 = computeEmaSeries(closes, 21);
+        const ema50 = computeEmaSeries(closes, 50);
+        const ema100 = computeEmaSeries(closes, 100);
+        const ema200 = computeEmaSeries(closes, 200);
+        const e9 = ema9[n - 1], e21 = ema21[n - 1], e50 = ema50[n - 1], e100 = ema100[n - 1], e200 = ema200[n - 1];
+        let emaAlign = '혼조';
+        if (e9 != null && e21 != null && e50 != null) {
+            if (e9 > e21 && e21 > e50 && (e100 == null || e50 > e100)) emaAlign = '정배열 (상승 우위)';
+            else if (e9 < e21 && e21 < e50 && (e100 == null || e50 < e100)) emaAlign = '역배열 (하락 우위)';
+        }
+        let ema921Cross = null;
+        for (let i = n - 1; i >= Math.max(1, n - 40); i--) {
+            if (ema9[i - 1] != null && ema21[i - 1] != null && ema9[i] != null && ema21[i] != null) {
+                if (ema9[i - 1] <= ema21[i - 1] && ema9[i] > ema21[i]) { ema921Cross = { type: 'gold', barsAgo: n - 1 - i }; break; }
+                if (ema9[i - 1] >= ema21[i - 1] && ema9[i] < ema21[i]) { ema921Cross = { type: 'dead', barsAgo: n - 1 - i }; break; }
+            }
+        }
+        const aboveEma200 = e200 != null ? (lastClose >= e200) : null;
+
+        // 3) Bollinger Bands (20, 2.0) + BandWidth Squeeze
+        const bbLen = 20;
+        const bbMid = new Array(n).fill(null);
+        const bbUp = new Array(n).fill(null);
+        const bbLo = new Array(n).fill(null);
+        const bbBw = new Array(n).fill(null);
+        for (let i = bbLen - 1; i < n; i++) {
+            let sum = 0;
+            for (let j = i - bbLen + 1; j <= i; j++) sum += closes[j];
+            const mu = sum / bbLen;
+            let sq = 0;
+            for (let j = i - bbLen + 1; j <= i; j++) sq += (closes[j] - mu) ** 2;
+            const sd = Math.sqrt(sq / bbLen);
+            bbMid[i] = mu;
+            bbUp[i] = mu + 2.0 * sd;
+            bbLo[i] = mu - 2.0 * sd;
+            bbBw[i] = mu > 1e-9 ? ((bbUp[i] - bbLo[i]) / mu) * 100 : 0;
+        }
+        const curBw = bbBw[n - 1] || 0;
+        const curU = bbUp[n - 1], curL = bbLo[n - 1];
+        const curPctB = (curU != null && curL != null && curU > curL) ? ((lastClose - curL) / (curU - curL)) * 100 : 50;
+        const recentBws = [];
+        for (let i = Math.max(bbLen - 1, n - 120); i < n; i++) if (bbBw[i] != null) recentBws.push(bbBw[i]);
+        recentBws.sort((a, b) => a - b);
+        const sqzCutoff = recentBws.length >= 20 ? recentBws[Math.floor(recentBws.length * 0.15)] : 0;
+        const bbSqueeze = recentBws.length >= 20 && curBw <= sqzCutoff;
+        const bbPosText = curPctB >= 100 ? '상단 돌파(과열)' : (curPctB <= 0 ? '하단 이탈(과매도)' : (curPctB >= 80 ? '상단 근접' : (curPctB <= 20 ? '하단 근접' : '중심권')));
+
+        // 4) Slow Stochastic (14, 3, 3) + 80/20 Zone Crosses
+        const stKLen = 14;
+        const rawK = new Array(n).fill(null);
+        for (let i = stKLen - 1; i < n; i++) {
+            let hi = -Infinity, lo = Infinity;
+            for (let j = i - stKLen + 1; j <= i; j++) {
+                if (highs[j] > hi) hi = highs[j];
+                if (lows[j] < lo) lo = lows[j];
+            }
+            rawK[i] = (hi - lo) > 1e-9 ? ((closes[i] - lo) / (hi - lo)) * 100 : 50;
+        }
+        const stochK = computeSmaSeries(rawK, 3);
+        const stochD = computeSmaSeries(stochK, 3);
+        const stochCrosses = [];
+        for (let i = 1; i < n; i++) {
+            const pk = stochK[i - 1], pd = stochD[i - 1], ck = stochK[i], cd = stochD[i];
+            if (pk == null || pd == null || ck == null || cd == null) continue;
+            if (pk <= pd && ck > cd && (ck <= 26 || cd <= 26)) {
+                stochCrosses.push({ idx: i, type: 'gold', val: ck });
+            } else if (pk >= pd && ck < cd && (ck >= 74 || cd >= 74)) {
+                stochCrosses.push({ idx: i, type: 'dead', val: ck });
+            }
+        }
+        const stochLatestCross = stochCrosses.length ? stochCrosses[stochCrosses.length - 1] : null;
+
+        // 5) ADX · +DI / -DI (14 full series)
+        const period = 14;
+        const tr = new Array(n).fill(0), dmP = new Array(n).fill(0), dmM = new Array(n).fill(0);
+        for (let i = 1; i < n; i++) {
+            const h = highs[i], l = lows[i], ph = highs[i - 1], pl = lows[i - 1], pc = closes[i - 1];
+            tr[i] = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+            const up = h - ph, dn = pl - l;
+            dmP[i] = (up > dn && up > 0) ? up : 0;
+            dmM[i] = (dn > up && dn > 0) ? dn : 0;
+        }
+        const adxArr = new Array(n).fill(null);
+        const pdiArr = new Array(n).fill(null);
+        const mdiArr = new Array(n).fill(null);
+        const dxArr = new Array(n).fill(null);
+        if (n > period * 2) {
+            let sTr = 0, sP = 0, sM = 0;
+            for (let i = 1; i <= period; i++) { sTr += tr[i]; sP += dmP[i]; sM += dmM[i]; }
+            for (let i = period; i < n; i++) {
+                if (i > period) {
+                    sTr = sTr - sTr / period + tr[i];
+                    sP = sP - sP / period + dmP[i];
+                    sM = sM - sM / period + dmM[i];
+                }
+                const pdi = sTr > 1e-9 ? (sP / sTr) * 100 : 0;
+                const mdi = sTr > 1e-9 ? (sM / sTr) * 100 : 0;
+                pdiArr[i] = pdi;
+                mdiArr[i] = mdi;
+                const den = pdi + mdi;
+                dxArr[i] = den > 1e-9 ? (Math.abs(pdi - mdi) / den) * 100 : 0;
+            }
+            let sumDx = 0;
+            for (let i = period; i < period * 2; i++) sumDx += (dxArr[i] || 0);
+            adxArr[period * 2 - 1] = sumDx / period;
+            for (let i = period * 2; i < n; i++) {
+                adxArr[i] = ((adxArr[i - 1] * (period - 1)) + (dxArr[i] || 0)) / period;
+            }
+        }
+        const curAdx = adxArr[n - 1], curPdi = pdiArr[n - 1], curMdi = mdiArr[n - 1];
+        const adxLabel = curAdx == null ? '-' : (curAdx >= 40 ? '강추세' : (curAdx >= 20 ? '안정 추세' : '횡보 구간'));
+
+        return {
+            bars: n,
+            lastClose,
+            ichi: { tenkan, kijun, spanA, spanB, futureSpanA, futureSpanB, pos: ichiPos, thickPct: ichiThickPct, cloudBull: ichiCloudBull },
+            ema5: { ema9, ema21, ema50, ema100, ema200, align: emaAlign, cross921: ema921Cross, aboveEma200 },
+            bb: { mid: bbMid, up: bbUp, lo: bbLo, bw: bbBw, curBw: Number(curBw.toFixed(1)), pctB: Number(curPctB.toFixed(0)), squeeze: bbSqueeze, posText: bbPosText },
+            stoch: { k: stochK, d: stochD, crosses: stochCrosses, latestCross: stochLatestCross, lastK: stochK[n - 1], lastD: stochD[n - 1] },
+            adx: { adx: adxArr, pdi: pdiArr, mdi: mdiArr, curAdx, curPdi, curMdi, label: adxLabel },
+        };
+    }
+
+    function drawClassicOnCanvas(ctx, timeScale, series, W, H, rightX, cls) {
+        if (!cls || !state.candles.length) return;
+        const isLight = document.body.classList.contains('light-theme');
+        const n = state.candles.length;
+        const safeY = (p) => {
+            if (p == null || !Number.isFinite(p)) return null;
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+        const safeX = (t) => {
+            const x = timeScale.timeToCoordinate(t);
+            return (x != null && !isNaN(x)) ? x : null;
+        };
+
+        // 1) Ichimoku Cloud (historical + forward 26-bar projection into right margin)
+        if (state.clsShowIchi && cls.ichi) {
+            const ic = cls.ichi;
+            ctx.save();
+            // Fill cloud polygons bar-by-bar
+            for (let i = 1; i < n; i++) {
+                const a0 = ic.spanA[i - 1], b0 = ic.spanB[i - 1], a1 = ic.spanA[i], b1 = ic.spanB[i];
+                if (a0 == null || b0 == null || a1 == null || b1 == null) continue;
+                const x0 = safeX(state.candles[i - 1].time), x1 = safeX(state.candles[i].time);
+                if (x0 == null || x1 == null || Math.max(x0, x1) < 20 || Math.min(x0, x1) > rightX) continue;
+                const ya0 = safeY(a0), yb0 = safeY(b0), ya1 = safeY(a1), yb1 = safeY(b1);
+                if (ya0 == null || yb0 == null || ya1 == null || yb1 == null) continue;
+                const bull = (a1 >= b1);
+                ctx.fillStyle = bull
+                    ? (isLight ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.13)')
+                    : (isLight ? 'rgba(239, 68, 68, 0.13)' : 'rgba(239, 68, 68, 0.13)');
+                ctx.beginPath();
+                ctx.moveTo(x0, ya0); ctx.lineTo(x1, ya1); ctx.lineTo(x1, yb1); ctx.lineTo(x0, yb0);
+                ctx.closePath();
+                ctx.fill();
+            }
+            // Span A & Span B boundary lines
+            const drawArr = (arr, col, lw, dash = false) => {
+                ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw;
+                if (dash) ctx.setLineDash([4, 3]);
+                ctx.beginPath();
+                let on = false;
+                for (let i = 0; i < n; i++) {
+                    const v = arr[i]; if (v == null) { on = false; continue; }
+                    const x = safeX(state.candles[i].time), y = safeY(v);
+                    if (x == null || y == null || x < 20 || x > rightX) { on = false; continue; }
+                    if (!on) { ctx.moveTo(x, y); on = true; } else ctx.lineTo(x, y);
+                }
+                ctx.stroke(); ctx.restore();
+            };
+            drawArr(ic.spanA, isLight ? 'rgba(5,150,105,0.68)' : 'rgba(52,211,153,0.62)', 1.15);
+            drawArr(ic.spanB, isLight ? 'rgba(220,38,38,0.65)' : 'rgba(248,113,113,0.60)', 1.15);
+
+            // Future 26-bar Cloud projection into right margin (when space is available)
+            const lastX = safeX(state.candles[n - 1].time);
+            const prevX = n >= 2 ? safeX(state.candles[n - 2].time) : null;
+            if (lastX != null && prevX != null && lastX > prevX && lastX < rightX - 8 && ic.futureSpanA.length > 1) {
+                const barStep = Math.max(2, Math.min(24, lastX - prevX));
+                let prevFX = lastX;
+                let prevFA = ic.spanA[n - 1] != null ? ic.spanA[n - 1] : ic.futureSpanA[0];
+                let prevFB = ic.spanB[n - 1] != null ? ic.spanB[n - 1] : ic.futureSpanB[0];
+                for (let k = 0; k < ic.futureSpanA.length; k++) {
+                    const fx = lastX + (k + 1) * barStep;
+                    if (fx > rightX - 2) break;
+                    const fa = ic.futureSpanA[k], fb = ic.futureSpanB[k];
+                    if (fa == null || fb == null || prevFA == null || prevFB == null) { prevFX = fx; prevFA = fa; prevFB = fb; continue; }
+                    const yA0 = safeY(prevFA), yB0 = safeY(prevFB), yA1 = safeY(fa), yB1 = safeY(fb);
+                    if (yA0 != null && yB0 != null && yA1 != null && yB1 != null) {
+                        ctx.fillStyle = fa >= fb ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.15)';
+                        ctx.beginPath();
+                        ctx.moveTo(prevFX, yA0); ctx.lineTo(fx, yA1); ctx.lineTo(fx, yB1); ctx.lineTo(prevFX, yB0);
+                        ctx.closePath(); ctx.fill();
+                        ctx.strokeStyle = fa >= fb ? 'rgba(52,211,153,0.55)' : 'rgba(248,113,113,0.55)';
+                        ctx.lineWidth = 1.0; ctx.setLineDash([3, 3]);
+                        ctx.beginPath(); ctx.moveTo(prevFX, yA0); ctx.lineTo(fx, yA1); ctx.moveTo(prevFX, yB0); ctx.lineTo(fx, yB1); ctx.stroke();
+                        ctx.setLineDash([]);
+                    }
+                    prevFX = fx; prevFA = fa; prevFB = fb;
+                }
+            }
+
+            if (state.clsIchiLines) {
+                drawArr(ic.tenkan, '#38bdf8', 1.25);
+                drawArr(ic.kijun, '#f59e0b', 1.35);
+            }
+            ctx.restore();
+        }
+
+        // 2) Bollinger Bands (20, 2.0)
+        if (state.clsShowBb && cls.bb) {
+            const bb = cls.bb;
+            ctx.save();
+            // Subtle band fill
+            for (let i = 1; i < n; i++) {
+                if (bb.up[i - 1] == null || bb.lo[i - 1] == null || bb.up[i] == null || bb.lo[i] == null) continue;
+                const x0 = safeX(state.candles[i - 1].time), x1 = safeX(state.candles[i].time);
+                if (x0 == null || x1 == null || Math.max(x0, x1) < 20 || Math.min(x0, x1) > rightX) continue;
+                const yu0 = safeY(bb.up[i - 1]), yl0 = safeY(bb.lo[i - 1]), yu1 = safeY(bb.up[i]), yl1 = safeY(bb.lo[i]);
+                if (yu0 == null || yl0 == null || yu1 == null || yl1 == null) continue;
+                ctx.fillStyle = isLight ? 'rgba(59, 130, 246, 0.06)' : 'rgba(56, 189, 248, 0.06)';
+                ctx.beginPath();
+                ctx.moveTo(x0, yu0); ctx.lineTo(x1, yu1); ctx.lineTo(x1, yl1); ctx.lineTo(x0, yl0);
+                ctx.closePath(); ctx.fill();
+            }
+            const drawBb = (arr, col, lw, dash = false) => {
+                ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw;
+                if (dash) ctx.setLineDash([4, 4]);
+                ctx.beginPath(); let on = false;
+                for (let i = 0; i < n; i++) {
+                    const v = arr[i]; if (v == null) { on = false; continue; }
+                    const x = safeX(state.candles[i].time), y = safeY(v);
+                    if (x == null || y == null || x < 20 || x > rightX) { on = false; continue; }
+                    if (!on) { ctx.moveTo(x, y); on = true; } else ctx.lineTo(x, y);
+                }
+                ctx.stroke(); ctx.restore();
+            };
+            drawBb(bb.up, isLight ? '#2563eb' : '#60a5fa', 1.3);
+            drawBb(bb.mid, isLight ? 'rgba(100,116,139,0.75)' : 'rgba(148,163,184,0.65)', 1.05, true);
+            drawBb(bb.lo, isLight ? '#2563eb' : '#60a5fa', 1.3);
+            ctx.restore();
+        }
+
+        // 3) 5-EMA Ribbon (9, 21, 50, 100, 200)
+        if (state.clsShowEma5 && cls.ema5) {
+            const e5 = cls.ema5;
+            const specs = [
+                { arr: e5.ema9, col: isLight ? '#0284c7' : '#38bdf8', lw: 1.35, tag: 'E9' },
+                { arr: e5.ema21, col: isLight ? '#ca8a04' : '#facc15', lw: 1.45, tag: 'E21' },
+                { arr: e5.ema50, col: isLight ? '#ea580c' : '#fb923c', lw: 1.55, tag: 'E50' },
+                { arr: e5.ema100, col: isLight ? '#7c3aed' : '#a78bfa', lw: 1.65, tag: 'E100' },
+                { arr: e5.ema200, col: isLight ? '#db2777' : '#f472b6', lw: 2.0, tag: 'E200' },
+            ];
+            const usedTagYs = [];
+            specs.forEach((sp) => {
+                ctx.save();
+                ctx.strokeStyle = sp.col;
+                ctx.lineWidth = sp.lw;
+                ctx.beginPath();
+                let on = false, lastY = null;
+                for (let i = 0; i < n; i++) {
+                    const v = sp.arr[i]; if (v == null) { on = false; continue; }
+                    const x = safeX(state.candles[i].time), y = safeY(v);
+                    if (x == null || y == null || x < 20 || x > rightX) { on = false; continue; }
+                    if (!on) { ctx.moveTo(x, y); on = true; } else ctx.lineTo(x, y);
+                    lastY = y;
+                }
+                ctx.stroke();
+                if (lastY != null && lastY > 10 && lastY < H - 10) {
+                    let ty = lastY;
+                    while (usedTagYs.some((uy) => Math.abs(uy - ty) < 13) && ty < H - 14) ty += 13;
+                    usedTagYs.push(ty);
+                    ctx.font = '800 9.5px ui-monospace, Pretendard, sans-serif';
+                    ctx.fillStyle = sp.col;
+                    ctx.textAlign = 'right';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(sp.tag, rightX - 6, ty);
+                }
+                ctx.restore();
+            });
+        }
+    }
+
+    function renderClassicOscPanel() {
+        const host = document.getElementById('cs-classic-osc-panel');
+        if (!host) return;
+        const showDrawer = state.showClassic && (state.clsShowStoch || state.clsShowAdx) && state.classic;
+        if (!showDrawer) {
+            host.style.display = 'none';
+            host.innerHTML = '';
+            return;
+        }
+        host.style.display = 'block';
+        const cls = state.classic;
+        const both = state.clsShowStoch && state.clsShowAdx;
+        const stockName = (state.stock && (state.stock.name || state.stock.code)) || '';
+        const curTf = getTfMeta(state.timeframe);
+
+        const sk = cls.stoch.lastK != null ? cls.stoch.lastK.toFixed(1) : '-';
+        const sd = cls.stoch.lastD != null ? cls.stoch.lastD.toFixed(1) : '-';
+        const stBadgeCls = (cls.stoch.lastK != null && cls.stoch.lastK <= 20) ? 'ok' : ((cls.stoch.lastK != null && cls.stoch.lastK >= 80) ? 'bear' : 'muted');
+        const stCrossTxt = cls.stoch.latestCross
+            ? `${cls.stoch.latestCross.type === 'gold' ? '🟢과매도 골든' : '🔴과매수 데드'} (${Math.max(0, cls.bars - 1 - cls.stoch.latestCross.idx)}봉전)`
+            : '80 과매수 / 20 과매도';
+
+        const ax = cls.adx.curAdx != null ? cls.adx.curAdx.toFixed(1) : '-';
+        const pdi = cls.adx.curPdi != null ? cls.adx.curPdi.toFixed(1) : '-';
+        const mdi = cls.adx.curMdi != null ? cls.adx.curMdi.toFixed(1) : '-';
+        const adxBadgeCls = (cls.adx.curAdx != null && cls.adx.curAdx >= 25) ? 'ok' : ((cls.adx.curAdx != null && cls.adx.curAdx < 20) ? 'warn' : 'muted');
+
+        host.innerHTML = `
+            <div class="cql-mtf-head">
+                <div class="cql-mtf-title-wrap">
+                    <strong class="cql-mtf-title">📚 클래식 오실레이터 (스토캐스틱 &amp; ADX·±DI)</strong>
+                    <span class="cql-mtf-meta">${esc(stockName)} · <b>${esc(curTf.label)}</b> (${cls.bars}봉)</span>
+                </div>
+                <div class="cql-mtf-tools">
+                    <select id="cql-cls-bars-sel" class="cql-fib-sel" title="하단 오실레이터 표시 봉 수">
+                        <option value="60" ${state.clsOscBars === 60 ? 'selected' : ''}>최근 60봉</option>
+                        <option value="90" ${state.clsOscBars === 90 ? 'selected' : ''}>최근 90봉</option>
+                        <option value="150" ${state.clsOscBars === 150 ? 'selected' : ''}>최근 150봉</option>
+                    </select>
+                    <button type="button" class="cql-mtf-close" id="cql-cls-osc-close" title="하단 오실레이터만 숨기기 (일목·EMA·BB는 유지)">×</button>
+                </div>
+            </div>
+            <div class="cql-top5-grid ${both ? 'two-col' : 'one-col'}">
+                ${state.clsShowStoch ? `
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>🌊 스토캐스틱 (14,3,3)</b> <small>${esc(stCrossTxt)}</small></span>
+                            <span class="cql-mtf-badges"><span class="cql-mtf-badge ${stBadgeCls}">%K ${sk} / %D ${sd}</span><button type="button" class="cql-zoom-btn" data-zoom-kind="classic" data-zoom-key="stoch" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
+                        </div>
+                        <canvas class="cql-mtf-canvas cql-top5-canvas cql-zoomable-cv" id="cql-cls-cv-stoch" data-zoom-kind="classic" data-zoom-key="stoch" title="클릭하여 크게 확대 보기"></canvas>
+                    </div>
+                ` : ''}
+                ${state.clsShowAdx ? `
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>💪 ADX · +DI / -DI (14)</b> <small>20 횡보 / 40 강추세 · 🟢+DI / 🔴-DI</small></span>
+                            <span class="cql-mtf-badges"><span class="cql-mtf-badge ${adxBadgeCls}">ADX ${ax} (${esc(cls.adx.label)}) · +${pdi}/-${mdi}</span><button type="button" class="cql-zoom-btn" data-zoom-kind="classic" data-zoom-key="adx" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
+                        </div>
+                        <canvas class="cql-mtf-canvas cql-top5-canvas cql-zoomable-cv" id="cql-cls-cv-adx" data-zoom-kind="classic" data-zoom-key="adx" title="클릭하여 크게 확대 보기"></canvas>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+
+        const bSel = host.querySelector('#cql-cls-bars-sel');
+        if (bSel) bSel.addEventListener('change', () => { state.clsOscBars = Number(bSel.value) || 90; savePrefs(); paintClassicOscCanvases(state.classic); });
+        const closeBtn = host.querySelector('#cql-cls-osc-close');
+        if (closeBtn) closeBtn.addEventListener('click', () => {
+            state.clsShowStoch = false;
+            state.clsShowAdx = false;
+            savePrefs();
+            renderSummaryBar();
+            renderClassicOscPanel();
+        });
+        host.querySelectorAll('[data-zoom-kind]').forEach((el) => {
+            el.addEventListener('click', () => {
+                openMiniChartZoomModal(el.getAttribute('data-zoom-kind'), el.getAttribute('data-zoom-key'));
+            });
+        });
+        requestAnimationFrame(() => paintClassicOscCanvases(cls));
+    }
+
+    function paintClassicOscCanvases(cls) {
+        if (!cls) return;
+        const isLight = document.body.classList.contains('light-theme');
+        const total = cls.bars;
+        const win = Math.min(total, Math.max(25, state.clsOscBars || 90));
+        const start = total - win;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const padL = 8, padR = 40, padT = 10, padB = 12;
+
+        const prepCanvas = (id) => {
+            const cv = document.getElementById(id);
+            if (!cv) return null;
+            const w = Math.max(180, Math.round(cv.clientWidth || 320));
+            const h = Math.max(115, Math.round(cv.clientHeight || 142));
+            cv.width = Math.round(w * dpr);
+            cv.height = Math.round(h * dpr);
+            const ctx = cv.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+            ctx.fillRect(0, 0, w, h);
+            return { ctx, w, h };
+        };
+
+        const drawLine = (ctx, arr, toX, toY, col, lw) => {
+            ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
+            let on = false;
+            for (let i = start; i < total; i++) {
+                const v = arr[i]; if (v == null) { on = false; continue; }
+                if (!on) { ctx.moveTo(toX(i), toY(v)); on = true; } else ctx.lineTo(toX(i), toY(v));
+            }
+            ctx.stroke(); ctx.restore();
+        };
+
+        // 1) Slow Stochastic (14, 3, 3)
+        if (state.clsShowStoch && cls.stoch) {
+            const p = prepCanvas('cql-cls-cv-stoch');
+            if (p) {
+                const { ctx, w, h } = p;
+                const plotW = w - padL - padR, plotH = h - padT - padB;
+                const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
+                const toY = (v) => padT + (1 - Math.max(0, Math.min(100, v)) / 100) * plotH;
+
+                ctx.fillStyle = isLight ? 'rgba(239,68,68,0.06)' : 'rgba(239,68,68,0.08)';
+                ctx.fillRect(padL, toY(100), plotW, toY(80) - toY(100));
+                ctx.fillStyle = isLight ? 'rgba(16,185,129,0.06)' : 'rgba(16,185,129,0.08)';
+                ctx.fillRect(padL, toY(20), plotW, toY(0) - toY(20));
+
+                ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+                [{ v: 80, c: 'rgba(239,68,68,0.55)' }, { v: 50, c: 'rgba(148,163,184,0.35)' }, { v: 20, c: 'rgba(16,185,129,0.55)' }].forEach((r) => {
+                    const y = toY(r.v);
+                    ctx.save(); ctx.strokeStyle = r.c; ctx.setLineDash([4, 3]);
+                    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+                    ctx.restore();
+                    ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+                    ctx.fillText(String(r.v), w - 4, y);
+                });
+
+                drawLine(ctx, cls.stoch.d, toX, toY, '#f59e0b', 1.25);
+                drawLine(ctx, cls.stoch.k, toX, toY, '#38bdf8', 1.6);
+
+                (cls.stoch.crosses || []).forEach((cr) => {
+                    if (cr.idx < start || cr.idx >= total) return;
+                    ctx.beginPath();
+                    ctx.arc(toX(cr.idx), toY(cr.val), 3.3, 0, Math.PI * 2);
+                    ctx.fillStyle = cr.type === 'gold' ? '#22c55e' : '#ef4444';
+                    ctx.fill();
+                    ctx.lineWidth = 1.1; ctx.strokeStyle = isLight ? '#ffffff' : '#0f172a'; ctx.stroke();
+                });
+            }
+        }
+
+        // 2) ADX · +DI / -DI (14)
+        if (state.clsShowAdx && cls.adx) {
+            const p = prepCanvas('cql-cls-cv-adx');
+            if (p) {
+                const { ctx, w, h } = p;
+                let maxV = 50;
+                for (let i = start; i < total; i++) {
+                    [cls.adx.adx[i], cls.adx.pdi[i], cls.adx.mdi[i]].forEach((v) => { if (v != null && v > maxV) maxV = v; });
+                }
+                const hi = Math.min(100, maxV * 1.1);
+                const plotW = w - padL - padR, plotH = h - padT - padB;
+                const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
+                const toY = (v) => padT + (1 - v / hi) * plotH;
+
+                ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+                [{ v: 40, c: 'rgba(239,68,68,0.5)' }, { v: 20, c: 'rgba(245,158,11,0.55)' }].forEach((r) => {
+                    if (r.v > hi) return;
+                    const y = toY(r.v);
+                    ctx.save(); ctx.strokeStyle = r.c; ctx.setLineDash([4, 3]);
+                    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+                    ctx.restore();
+                    ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+                    ctx.fillText(String(r.v), w - 4, y);
+                });
+
+                drawLine(ctx, cls.adx.pdi, toX, toY, isLight ? '#059669' : '#22c55e', 1.3);
+                drawLine(ctx, cls.adx.mdi, toX, toY, isLight ? '#dc2626' : '#ef4444', 1.3);
+                drawLine(ctx, cls.adx.adx, toX, toY, isLight ? '#0f172a' : '#f8fafc', 1.85);
+            }
+        }
     }
 
     // =========================================================================
@@ -4483,6 +5080,7 @@
                     <label class="cql-fib-chk" title="메인 차트에 최근 100봉 선형 회귀 채널(중심±2σ) 표시"><input type="checkbox" id="cql-mtf-reg" ${state.mtfShowReg ? 'checked' : ''}> 회귀채널</label>
                     <label class="cql-fib-chk" title="메인 차트에 EMA 89 추세선 표시"><input type="checkbox" id="cql-mtf-ema89" ${state.mtfShowEma89 ? 'checked' : ''}> EMA89</label>
                     <label class="cql-fib-chk" title="MACD 커스텀(ChrisMoody MTF): 골든/데드 교차 도트 및 교차 상태별 MACD선 색상(초록/빨강) 자동 전환"><input type="checkbox" id="cql-mtf-macdcol" ${state.mtfMacdColor ? 'checked' : ''}> MACD교차</label>
+                    <label class="cql-fib-chk" title="RSI 자동 다이버전스(상승·하락 피벗 연결선) 표시"><input type="checkbox" id="cql-mtf-rsidiv" ${state.mtfRsiDiv ? 'checked' : ''}> RSI다이버</label>
                     <button type="button" class="cql-mtf-close" id="cql-mtf-close-btn" title="MTF 매트릭스 닫기">×</button>
                 </div>
             </div>
@@ -4499,7 +5097,7 @@
                     </div>
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
-                            <span><b>② RSI (14)</b> <small>평균(9) · 70/30</small></span>
+                            <span><b>② RSI (14)</b> <small>${m.rsiLatestDiv ? `${m.rsiLatestDiv.type === 'bull' ? '🟢상승다이버' : '🔴하락다이버'} (${Math.max(0, m.bars - 1 - m.rsiLatestDiv.i2)}봉전)` : '평균(9) · 70/30'}</small></span>
                             <span class="cql-mtf-badges">${pairHtml(m.vals.rsi, 1)}<button type="button" class="cql-zoom-btn" data-zoom-kind="mtf" data-zoom-key="rsi" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button></span>
                         </div>
                         <canvas class="cql-mtf-canvas cql-zoomable-cv" id="cql-mtf-cv-rsi" data-zoom-kind="mtf" data-zoom-key="rsi" title="클릭하여 크게 확대 보기"></canvas>
@@ -4552,6 +5150,8 @@
         if (emaChk) emaChk.addEventListener('change', () => { state.mtfShowEma89 = emaChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
         const macdColChk = host.querySelector('#cql-mtf-macdcol');
         if (macdColChk) macdColChk.addEventListener('change', () => { state.mtfMacdColor = macdColChk.checked; savePrefs(); if (state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf); });
+        const rsiDivChk = host.querySelector('#cql-mtf-rsidiv');
+        if (rsiDivChk) rsiDivChk.addEventListener('change', () => { state.mtfRsiDiv = rsiDivChk.checked; savePrefs(); if (state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf); });
         const closeBtn = host.querySelector('#cql-mtf-close-btn');
         if (closeBtn) closeBtn.addEventListener('click', () => {
             state.showMtf = false;
@@ -4580,10 +5180,13 @@
     // =========================================================================
     function openMiniChartZoomModal(kind, initialKey) {
         const isMtf = (kind === 'mtf');
+        const isCls = (kind === 'classic');
         const m = isMtf ? state.mtf : null;
-        const t5 = !isMtf ? state.top5 : null;
+        const t5 = (kind === 'top5') ? state.top5 : null;
+        const cls = isCls ? state.classic : null;
         if (isMtf && (!m || m.insufficient)) return;
-        if (!isMtf && !t5) return;
+        if (kind === 'top5' && !t5) return;
+        if (isCls && !cls) return;
 
         closeAllModals();
         const candles = isMtf ? m.candles : state.candles;
@@ -4597,13 +5200,16 @@
             { key: 'rti', label: '④ RTI', desc: '통계 범위 위치(20) · 평균(9) · 80/20 기준선' },
             { key: 'asi', label: '⑤ ASI', desc: '수익률 Z-강도 · EMA(9) · ±8 기준선' },
             { key: 'ro', label: '⑥ Range Osc', desc: '20봉 중심 대비 2×ATR 이탈도 · ±100 기준선' },
+        ] : (isCls ? [
+            { key: 'stoch', label: '🌊 스토캐스틱 (14,3,3)', desc: '%K / %D · 80 과매수 데드 / 20 과매도 골든 교차 도트' },
+            { key: 'adx', label: '💪 ADX · +DI / -DI (14)', desc: 'ADX 추세 강도 · +DI(상승) / -DI(하락) · 20/40 기준선' },
         ] : [
             { key: 'sqz', label: '🔥 스퀴즈 모멘텀', desc: 'BB(20,2) vs KC(20,1.5) 압축(⚫/🔴)→해제(⚪) · 4색 선형회귀' },
             { key: 'wvf', label: '😱 윌리엄스 Vix Fix', desc: '가격 기반 합성 공포 지수 · BB(20,2) 상단 · 50봉 85% 기준선' },
-        ];
+        ]);
 
         let activeKey = tabs.some((t) => t.key === initialKey) ? initialKey : tabs[0].key;
-        const defaultWin = Math.min(total, Math.max(30, isMtf ? (Number(state.mtfBars) || 90) : (Number(state.top5OscBars) || 90)));
+        const defaultWin = Math.min(total, Math.max(30, isMtf ? (Number(state.mtfBars) || 90) : (isCls ? (Number(state.clsOscBars) || 90) : (Number(state.top5OscBars) || 90))));
         let winSize = defaultWin;
         let endIdx = total; // exclusive
         let hoverIdx = total - 1;
@@ -4728,6 +5334,20 @@
                     + `<span>WVF <b style="color:${t5.wvf.extreme[idx] ? '#4ade80' : '#cbd5e1'}">${fNum(t5.wvf.arr[idx], 2)} ${t5.wvf.extreme[idx] ? '(🟢 공포극단)' : '(평온)'}</b></span>`
                     + `<span>BB상단 <b style="color:#fbbf24">${fNum(t5.wvf.upperBB[idx], 2)}</b></span>`
                     + `<span>85%기준 <b style="color:#38bdf8">${fNum(t5.wvf.rangeHi[idx], 2)}</b></span>`;
+            } else if (activeKey === 'stoch' && cls) {
+                const kv = cls.stoch.k[idx], dv = cls.stoch.d[idx];
+                const zone = kv != null ? (kv >= 80 ? '🔴 과매수' : (kv <= 20 ? '🟢 과매도' : '중립')) : '-';
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>%K <b style="color:#38bdf8">${fNum(kv, 1)}</b></span>`
+                    + `<span>%D <b style="color:#f59e0b">${fNum(dv, 1)}</b></span>`
+                    + `<span>구간 <b>${zone}</b></span>`;
+            } else if (activeKey === 'adx' && cls) {
+                const av = cls.adx.adx[idx], pv = cls.adx.pdi[idx], mv = cls.adx.mdi[idx];
+                const st = av != null ? (av >= 40 ? '강추세' : (av >= 20 ? '안정 추세' : '횡보')) : '-';
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>ADX <b>${fNum(av, 1)} (${st})</b></span>`
+                    + `<span>+DI <b style="color:#22c55e">${fNum(pv, 1)}</b></span>`
+                    + `<span>-DI <b style="color:#ef4444">${fNum(mv, 1)}</b></span>`;
             }
             hudEl.innerHTML = html;
         };
@@ -4863,6 +5483,23 @@
                 drawHGrid(cfg.refs, (v) => String(v), cfg.cm);
                 drawCurve(cfg.sig, cfg.scol, 1.45);
                 drawCurve(cfg.main, cfg.col, 2.0);
+                if (activeKey === 'rsi' && state.mtfRsiDiv && Array.isArray(m.rsiDivs)) {
+                    const toYR = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                    ctx.save();
+                    m.rsiDivs.forEach((dv) => {
+                        if (dv.i2 < start || dv.i1 >= endIdx) return;
+                        const x1 = toX(dv.i1), y1 = toYR(dv.r1), x2 = toX(dv.i2), y2 = toYR(dv.r2);
+                        const col = dv.type === 'bull' ? '#22c55e' : '#ef4444';
+                        ctx.strokeStyle = col; ctx.lineWidth = 2.0;
+                        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+                        [[x1, y1], [x2, y2]].forEach(([px, py]) => {
+                            ctx.beginPath(); ctx.arc(px, py, 3.8, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+                        });
+                        ctx.font = '800 10px Pretendard, sans-serif'; ctx.fillStyle = col; ctx.textAlign = 'center';
+                        ctx.fillText(dv.type === 'bull' ? 'Bull Div' : 'Bear Div', x2, dv.type === 'bull' ? Math.min(h - padB - 10, y2 + 13) : Math.max(padT + 10, y2 - 11));
+                    });
+                    ctx.restore();
+                }
             } else if (activeKey === 'macd' && m) {
                 let maxAbs = 1e-6;
                 for (let i = start; i < endIdx; i++) {
@@ -4961,6 +5598,34 @@
                 }
                 drawCurve(uBB, isLight ? '#d97706' : '#fbbf24', 1.65, true);
                 drawCurve(rHi, isLight ? '#0284c7' : '#38bdf8', 1.65, true);
+            } else if (activeKey === 'stoch' && cls) {
+                yMin = 0; yMax = 100;
+                const toY = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                ctx.fillStyle = isLight ? 'rgba(239,68,68,0.06)' : 'rgba(239,68,68,0.08)';
+                ctx.fillRect(padL, toY(100), plotW, toY(80) - toY(100));
+                ctx.fillStyle = isLight ? 'rgba(16,185,129,0.06)' : 'rgba(16,185,129,0.08)';
+                ctx.fillRect(padL, toY(20), plotW, toY(0) - toY(20));
+                drawHGrid([80, 50, 20], (v) => String(v), { 80: 'rgba(239,68,68,0.55)', 50: 'rgba(148,163,184,0.4)', 20: 'rgba(16,185,129,0.55)' });
+                drawCurve(cls.stoch.d, '#f59e0b', 1.5);
+                drawCurve(cls.stoch.k, '#38bdf8', 2.0);
+                ctx.save();
+                (cls.stoch.crosses || []).forEach((cr) => {
+                    if (cr.idx < start || cr.idx >= endIdx) return;
+                    ctx.beginPath(); ctx.arc(toX(cr.idx), toY(cr.val), 4.6, 0, Math.PI * 2);
+                    ctx.fillStyle = cr.type === 'gold' ? '#22c55e' : '#ef4444'; ctx.fill();
+                    ctx.lineWidth = 1.4; ctx.strokeStyle = isLight ? '#ffffff' : '#0f172a'; ctx.stroke();
+                });
+                ctx.restore();
+            } else if (activeKey === 'adx' && cls) {
+                let maxV = 50;
+                for (let i = start; i < endIdx; i++) {
+                    [cls.adx.adx[i], cls.adx.pdi[i], cls.adx.mdi[i]].forEach((v) => { if (v != null && v > maxV) maxV = v; });
+                }
+                yMin = 0; yMax = Math.min(100, maxV * 1.1);
+                drawHGrid([40, 20], (v) => String(v), { 40: 'rgba(239,68,68,0.55)', 20: 'rgba(245,158,11,0.55)' });
+                drawCurve(cls.adx.pdi, isLight ? '#059669' : '#22c55e', 1.7);
+                drawCurve(cls.adx.mdi, isLight ? '#dc2626' : '#ef4444', 1.7);
+                drawCurve(cls.adx.adx, isLight ? '#0f172a' : '#f8fafc', 2.2);
             }
 
             // Live Crosshair overlay
@@ -5282,6 +5947,27 @@
             min: 10, max: 90, hiRef: 70, loRef: 30, mainCol: '#a855f7',
             refs: [{ v: 70, col: 'rgba(239,68,68,0.55)' }, { v: 50, col: 'rgba(148,163,184,0.4)', mid: true }, { v: 30, col: 'rgba(16,185,129,0.55)' }],
         });
+        if (state.mtfRsiDiv && Array.isArray(m.rsiDivs) && m.rsiDivs.length) {
+            const cvRsi = document.getElementById('cql-mtf-cv-rsi');
+            if (cvRsi) {
+                const ctxR = cvRsi.getContext('2d');
+                const rw = cvRsi.width / dpr, rh = cvRsi.height / dpr;
+                const pW = rw - padL - padR, pH = rh - padT - padB;
+                const toXR = (idx) => padL + ((idx - start + 0.5) / win) * pW;
+                const toYR = (val) => padT + (1 - (Math.max(10, Math.min(90, val)) - 10) / 80) * pH;
+                ctxR.save();
+                m.rsiDivs.forEach((dv) => {
+                    if (dv.i2 < start || dv.i1 >= total) return;
+                    const x1 = toXR(dv.i1), y1 = toYR(dv.r1), x2 = toXR(dv.i2), y2 = toYR(dv.r2);
+                    const col = dv.type === 'bull' ? '#22c55e' : '#ef4444';
+                    ctxR.strokeStyle = col; ctxR.lineWidth = 1.6;
+                    ctxR.beginPath(); ctxR.moveTo(x1, y1); ctxR.lineTo(x2, y2); ctxR.stroke();
+                    ctxR.fillStyle = col;
+                    ctxR.beginPath(); ctxR.arc(x2, y2, 2.8, 0, Math.PI * 2); ctxR.fill();
+                });
+                ctxR.restore();
+            }
+        }
         paintOsc('cql-mtf-cv-rti', m.rti, m.rtiSig, {
             min: 0, max: 100, hiRef: 80, loRef: 20, mainCol: '#38bdf8',
             refs: [{ v: 80, col: 'rgba(239,68,68,0.55)' }, { v: 50, col: 'rgba(148,163,184,0.4)', mid: true }, { v: 20, col: 'rgba(16,185,129,0.55)' }],
@@ -6378,7 +7064,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5 || state.showClassic;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.classList.remove('cql-bar-collapsed');
@@ -6389,7 +7075,7 @@
         const activeCount = [
             state.showVcp, state.showOneil, state.showStockbee, state.showScorecard,
             state.showAutoFib, state.showVolSr, state.showSmc, state.showKlc,
-            state.showMtf, state.showAcp, state.showTop5,
+            state.showMtf, state.showAcp, state.showTop5, state.showClassic,
         ].filter(Boolean).length;
         const showCtrlRow = activeCount >= 2;
         const isCollapsed = showCtrlRow && !!state.barCollapsed;
@@ -6797,6 +7483,33 @@
                 </div>
             `);
         }
+        if (state.showClassic && state.classic) {
+            const c = state.classic;
+            const ichiTxt = state.clsShowIchi ? `일목[${c.ichi.pos} · 두께 ${c.ichi.thickPct}%]` : '';
+            const emaTxt = state.clsShowEma5
+                ? `EMA[${c.ema5.align}${c.ema5.cross921 ? ` · 9×21 ${c.ema5.cross921.type === 'gold' ? '골든' : '데드'}(${c.ema5.cross921.barsAgo}봉전)` : ''}${c.ema5.aboveEma200 != null ? (c.ema5.aboveEma200 ? ' · E200↑' : ' · E200↓') : ''}]`
+                : '';
+            const bbTxt = state.clsShowBb ? `BB[${c.bb.posText} · %B ${c.bb.pctB}% · 폭 ${c.bb.curBw}%${c.bb.squeeze ? ' ⚡스퀴즈' : ''}]` : '';
+            const stochTxt = state.clsShowStoch && c.stoch.lastK != null ? `Stoch %K ${c.stoch.lastK.toFixed(1)}/%D ${c.stoch.lastD != null ? c.stoch.lastD.toFixed(1) : '-'}` : '';
+            const adxTxt = state.clsShowAdx && c.adx.curAdx != null ? `ADX ${c.adx.curAdx.toFixed(1)}(${c.adx.label})` : '';
+            const subLine = [ichiTxt, emaTxt, bbTxt, stochTxt, adxTxt].filter(Boolean).join(' · ') || '표시할 지표를 체크해 주세요';
+            const hasClsOsc = state.clsShowStoch || state.clsShowAdx;
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>📚 클래식 팩 (무제한 무료)</strong>
+                    <span class="cql-fib-controls">
+                        <label class="cql-fib-chk" title="메인 차트: 일목균형표 선행 구름대(9·26·52, 미래 26봉 투영)"><input type="checkbox" id="cql-cls-ichi" ${state.clsShowIchi ? 'checked' : ''}> ☁️ 일목구름</label>
+                        ${state.clsShowIchi ? `<label class="cql-fib-chk" title="일목 전환선(9)·기준선(26) 함께 표시"><input type="checkbox" id="cql-cls-ichiln" ${state.clsIchiLines ? 'checked' : ''}> 전환·기준선</label>` : ''}
+                        <label class="cql-fib-chk" title="메인 차트: 5대 지수이평선 리본(EMA 9·21·50·100·200)"><input type="checkbox" id="cql-cls-ema5" ${state.clsShowEma5 ? 'checked' : ''}> 📏 5-EMA</label>
+                        <label class="cql-fib-chk" title="메인 차트: 볼린저 밴드(20, 2.0) + 스퀴즈 밴드폭"><input type="checkbox" id="cql-cls-bb" ${state.clsShowBb ? 'checked' : ''}> 🎯 볼린저밴드</label>
+                        <label class="cql-fib-chk" title="하단 드로어: 슬로우 스토캐스틱(14,3,3) + 80/20 교차 도트"><input type="checkbox" id="cql-cls-stoch" ${state.clsShowStoch ? 'checked' : ''}> 🌊 스토캐스틱</label>
+                        <label class="cql-fib-chk" title="하단 드로어: ADX · +DI / -DI(14) 추세 강도 및 방향"><input type="checkbox" id="cql-cls-adx" ${state.clsShowAdx ? 'checked' : ''}> 💪 ADX·±DI</label>
+                        ${hasClsOsc ? `<button type="button" class="cql-fib-sel" id="cql-cls-jump-osc" title="하단 스토캐스틱·ADX 오실레이터 패널로 이동">↓ 오실레이터 보기</button>` : ''}
+                    </span>
+                    <span class="cql-sub">${esc(subLine)}</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
@@ -6807,7 +7520,8 @@
             + (state.showKlc && state.klc ? 1 : 0)
             + (state.showMtf && state.mtf ? 1 : 0)
             + (state.showAcp && state.acp ? 1 : 0)
-            + (state.showTop5 && state.top5 ? 1 : 0);
+            + (state.showTop5 && state.top5 ? 1 : 0)
+            + (state.showClassic && state.classic ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -7194,6 +7908,30 @@
                 });
             }
         }
+        if (state.showClassic) {
+            const redrawClsMain = () => {
+                savePrefs();
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            };
+            const cIchi = bar.querySelector('#cql-cls-ichi');
+            if (cIchi) cIchi.addEventListener('change', () => { state.clsShowIchi = cIchi.checked; redrawClsMain(); });
+            const cIchiLn = bar.querySelector('#cql-cls-ichiln');
+            if (cIchiLn) cIchiLn.addEventListener('change', () => { state.clsIchiLines = cIchiLn.checked; redrawClsMain(); });
+            const cEma5 = bar.querySelector('#cql-cls-ema5');
+            if (cEma5) cEma5.addEventListener('change', () => { state.clsShowEma5 = cEma5.checked; redrawClsMain(); });
+            const cBb = bar.querySelector('#cql-cls-bb');
+            if (cBb) cBb.addEventListener('change', () => { state.clsShowBb = cBb.checked; redrawClsMain(); });
+            const cStoch = bar.querySelector('#cql-cls-stoch');
+            if (cStoch) cStoch.addEventListener('change', () => { state.clsShowStoch = cStoch.checked; savePrefs(); renderSummaryBar(); renderClassicOscPanel(); });
+            const cAdx = bar.querySelector('#cql-cls-adx');
+            if (cAdx) cAdx.addEventListener('change', () => { state.clsShowAdx = cAdx.checked; savePrefs(); renderSummaryBar(); renderClassicOscPanel(); });
+            const jumpClsOsc = bar.querySelector('#cql-cls-jump-osc');
+            if (jumpClsOsc) jumpClsOsc.addEventListener('click', () => {
+                const host = document.getElementById('cs-classic-osc-panel');
+                if (host) host.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        }
     }
 
     // =========================================================================
@@ -7280,7 +8018,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 12대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 13대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -7291,6 +8029,7 @@
                     <button type="button" class="cql-fib-sel" data-qpreset="confluence">🎯 타점 합류 (피보나치·볼륨S/R·키레벨)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="mtf">🧩 멀티 타임프레임 (MTF 6분할·꼬리존)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="top5">⚡ 추세·공포 포착 (슈퍼트렌드·스퀴즈·VixFix)</button>
+                    <button type="button" class="cql-fib-sel" data-qpreset="classic">📚 클래식 풀세트 (일목·5EMA·BB·스토캐스틱·ADX)</button>
                     <button type="button" class="cql-fib-sel cql-bar-reset-btn" data-qpreset="reset">🧹 전체 OFF</button>
                 </div>
                 <div class="cql-guide-list">
@@ -7337,6 +8076,10 @@
                     <div class="cql-guide-item">
                         <strong>⚡ 슈퍼트렌드 · 스퀴즈 모멘텀 · 윌리엄스 Vix Fix (TOP 5 통합 팩)</strong>
                         <p>트레이딩뷰 글로벌 인기 지표 핵심 3종을 하나의 버튼 안에서 개별 선택해 사용합니다. ① <b>슈퍼트렌드(ATR)</b>: 메인 차트 위 동적 추세선 + Buy/Sell 전환 + <b>ADX(14) 횡보장 경고</b> + 트레일링 손절 계산기 전송, ② <b>스퀴즈 모멘텀</b>: BB(20,2) vs KC(20,1.5) 변동성 압축(⚫)→해제(⚪) 도트 &amp; 4색 선형회귀 히스토그램, ③ <b>윌리엄스 Vix Fix</b>: 옵션 VIX가 없는 개별 주식의 투매·공포 극단 구간(초록 막대)을 포착하고 <b>바닥 4단계 실전 검증 체크(공포극단·지지근접·아래꼬리·단기구조 회복)</b>를 자동 병기합니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>📚 클래식 핵심 팩 (일목구름 · 5-EMA 리본 · 볼린저밴드 · 스토캐스틱 · ADX·±DI)</strong>
+                        <p>트레이딩뷰 무료 2개 지표 제한 없이 필수 5종을 한 번에 무료 조합합니다. 메인 차트 위 <b>☁️ 일목균형표 선행 구름대(9·26·52, 미래 26봉 투영 · 구름 위/내부/아래 및 두께 판정)</b> · <b>📏 5-EMA 리본(9·21·50·100·200, 정배열·9×21 교차·E200 필터)</b> · <b>🎯 볼린저 밴드(20, 2σ · 스퀴즈 밴드폭)</b>와 하단 드로어의 <b>🌊 스토캐스틱(14,3,3 · 80/20 교차 도트)</b> · <b>💪 ADX·+DI/-DI(14)</b>(🔍 클릭 확대·줌·십자선 지원)를 개별 선택할 수 있으며, MTF ② RSI 카드에는 <b>자동 RSI 다이버전스(상승·하락 피벗 연결선)</b>도 함께 제공됩니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -7559,6 +8302,8 @@
             state.acp = computeAutoPatterns(state.candles);
         } else if (key === 'showTop5' && !state.top5) {
             state.top5 = computeTop5Pack(state.candles);
+        } else if (key === 'showClassic' && !state.classic) {
+            state.classic = computeClassicPack(state.candles);
         } else if (key === 'showMtf' && !state.mtf) {
             recomputeMtfAsyncIfNeeded();
         }
@@ -7576,6 +8321,7 @@
         ['#cs-chk-ql-mtf', '#cs-lbl-ql-mtf', 'showMtf'],
         ['#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp'],
         ['#cs-chk-ql-top5', '#cs-lbl-ql-top5', 'showTop5'],
+        ['#cs-chk-ql-classic', '#cs-lbl-ql-classic', 'showClassic'],
     ];
 
     function syncAllToolbarCheckboxes() {
@@ -7588,7 +8334,7 @@
     }
 
     function applyQuantPreset(name) {
-        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5'];
+        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic'];
         allKeys.forEach((k) => { state[k] = false; });
         state.barCollapsed = false;
         if (name === 'swing') {
@@ -7609,6 +8355,16 @@
             state.top5ShowSqz = true;
             state.top5ShowWvf = true;
             state.showSmc = true;
+        } else if (name === 'classic') {
+            state.showClassic = true;
+            state.clsShowIchi = true;
+            state.clsShowEma5 = true;
+            state.clsShowBb = true;
+            state.clsShowStoch = true;
+            state.clsShowAdx = true;
+            state.showMtf = true;
+            state.mtfRsiDiv = true;
+            state.mtfMacdColor = true;
         }
         savePrefs();
         syncAllToolbarCheckboxes();
@@ -7617,6 +8373,7 @@
         renderSummaryBar();
         renderMtfMatrixPanel();
         renderTop5OscPanel();
+        renderClassicOscPanel();
         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
     }
 
@@ -7627,6 +8384,7 @@
         mtfResizeTimer = setTimeout(() => {
             if (state.showMtf && state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf);
             if (state.showTop5 && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) paintTop5OscCanvases(state.top5);
+            if (state.showClassic && state.classic && (state.clsShowStoch || state.clsShowAdx)) paintClassicOscCanvases(state.classic);
         }, 140);
     });
     if (typeof MutationObserver !== 'undefined' && document.body) {
@@ -7640,6 +8398,9 @@
             }
             if (state.showTop5 && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) {
                 requestAnimationFrame(() => paintTop5OscCanvases(state.top5));
+            }
+            if (state.showClassic && state.classic && (state.clsShowStoch || state.clsShowAdx)) {
+                requestAnimationFrame(() => paintClassicOscCanvases(state.classic));
             }
             if (typeof state.redrawCallback === 'function') {
                 requestAnimationFrame(() => state.redrawCallback());
@@ -7677,8 +8438,17 @@
                 mtfShowReg: state.mtfShowReg,
                 mtfShowEma89: state.mtfShowEma89,
                 mtfMacdColor: state.mtfMacdColor,
+                mtfRsiDiv: state.mtfRsiDiv,
                 showAcp: state.showAcp,
                 showTop5: state.showTop5,
+                showClassic: state.showClassic,
+                clsShowIchi: state.clsShowIchi,
+                clsIchiLines: state.clsIchiLines,
+                clsShowEma5: state.clsShowEma5,
+                clsShowBb: state.clsShowBb,
+                clsShowStoch: state.clsShowStoch,
+                clsShowAdx: state.clsShowAdx,
+                clsOscBars: state.clsOscBars,
                 top5ShowSt: state.top5ShowSt,
                 top5StPreset: state.top5StPreset,
                 top5ShowSqz: state.top5ShowSqz,
@@ -7763,6 +8533,28 @@
                     if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
                 });
             }
+            const clsChk = container.querySelector('#cs-chk-ql-classic');
+            const clsLbl = container.querySelector('#cs-lbl-ql-classic');
+            if (clsChk) {
+                clsChk.checked = !!state.showClassic;
+                if (clsLbl) clsLbl.classList.toggle('active', !!state.showClassic);
+                clsChk.addEventListener('change', () => {
+                    state.showClassic = clsChk.checked;
+                    if (clsLbl) clsLbl.classList.toggle('active', state.showClassic);
+                    if (state.showClassic && !state.clsShowIchi && !state.clsShowEma5 && !state.clsShowBb && !state.clsShowStoch && !state.clsShowAdx) {
+                        state.clsShowIchi = true;
+                        state.clsShowEma5 = true;
+                        state.clsShowBb = true;
+                        state.clsShowStoch = true;
+                        state.clsShowAdx = true;
+                    }
+                    savePrefs();
+                    if (state.showClassic) ensureComputed('showClassic');
+                    renderSummaryBar();
+                    renderClassicOscPanel();
+                    if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                });
+            }
             const smcChk = container.querySelector('#cs-chk-ql-smc');
             const smcLbl = container.querySelector('#cs-lbl-ql-smc');
             if (smcChk) {
@@ -7835,6 +8627,7 @@
             state.klc = null;
             state.acp = null;
             state.top5 = null;
+            state.classic = null;
             state.mtf = null;
             if (state.showVcp) ensureComputed('showVcp');
             if (state.showOneil) ensureComputed('showOneil');
@@ -7846,7 +8639,9 @@
             if (state.showKlc) ensureComputed('showKlc');
             if (state.showAcp) ensureComputed('showAcp');
             if (state.showTop5) ensureComputed('showTop5');
+            if (state.showClassic) ensureComputed('showClassic');
             renderTop5OscPanel();
+            renderClassicOscPanel();
             if (state.showMtf) {
                 recomputeMtfAsyncIfNeeded();
             } else {
