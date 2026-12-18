@@ -30,6 +30,14 @@
         showKlc: false,
         showMtf: false,
         showAcp: false,
+        showTop5: false,
+        mtfMacdColor: true,       // MTF MACD 커스텀: 교차 상태별 선 색상(초록/빨강) + 골든/데드 도트
+        top5ShowSt: true,         // 메인 차트 SuperTrend (ATR 동적 추세선)
+        top5StPreset: 'std',      // 'scalp' (7,2.0) | 'std' (10,3.0) | 'swing' (14,4.0)
+        top5ShowSqz: true,        // 하단 오실레이터: Squeeze Momentum (BB vs KC)
+        top5ShowWvf: true,        // 하단 오실레이터: Williams Vix Fix (투매 공포 탐지)
+        top5WvfPreset: 'std',     // 'scalp' (14) | 'std' (22) | 'swing' (30)
+        top5OscBars: 90,          // 60 | 90 | 150
         fibMode: 'balanced',      // 'responsive' (1.5x) | 'balanced' (2.0x) | 'structural' (3.5x)
         fibDirMode: 'stock',      // 'stock' (현물 매수·과열경계) | 'both' (양방향 롱/숏)
         fibMoveBE: true,          // TP1 도달 시 본절(진입가) 자동 이동
@@ -97,6 +105,7 @@
         mtf: null,
         mtfWick: null,
         acp: null,
+        top5: null,
         redrawCallback: null,
     };
 
@@ -226,7 +235,15 @@
             if (p.mtfLayout === 'bottom' || p.mtfLayout === 'dock') state.mtfLayout = p.mtfLayout;
             if (typeof p.mtfShowReg === 'boolean') state.mtfShowReg = p.mtfShowReg;
             if (typeof p.mtfShowEma89 === 'boolean') state.mtfShowEma89 = p.mtfShowEma89;
+            if (typeof p.mtfMacdColor === 'boolean') state.mtfMacdColor = p.mtfMacdColor;
             if (typeof p.showAcp === 'boolean') state.showAcp = p.showAcp;
+            if (typeof p.showTop5 === 'boolean') state.showTop5 = p.showTop5;
+            if (typeof p.top5ShowSt === 'boolean') state.top5ShowSt = p.top5ShowSt;
+            if (['scalp', 'std', 'swing'].includes(p.top5StPreset)) state.top5StPreset = p.top5StPreset;
+            if (typeof p.top5ShowSqz === 'boolean') state.top5ShowSqz = p.top5ShowSqz;
+            if (typeof p.top5ShowWvf === 'boolean') state.top5ShowWvf = p.top5ShowWvf;
+            if (['scalp', 'std', 'swing'].includes(p.top5WvfPreset)) state.top5WvfPreset = p.top5WvfPreset;
+            if ([60, 90, 150].includes(Number(p.top5OscBars))) state.top5OscBars = Number(p.top5OscBars);
             if ([5, 8, 14].includes(Number(p.acpZzLen))) state.acpZzLen = Number(p.acpZzLen);
             if ([5, 6].includes(Number(p.acpPivots))) state.acpPivots = Number(p.acpPivots);
             if ([3, 6, 10].includes(Number(p.acpMaxPatterns))) state.acpMaxPatterns = Number(p.acpMaxPatterns);
@@ -298,7 +315,15 @@
                 mtfLayout: state.mtfLayout,
                 mtfShowReg: state.mtfShowReg,
                 mtfShowEma89: state.mtfShowEma89,
+                mtfMacdColor: state.mtfMacdColor,
                 showAcp: state.showAcp,
+                showTop5: state.showTop5,
+                top5ShowSt: state.top5ShowSt,
+                top5StPreset: state.top5StPreset,
+                top5ShowSqz: state.top5ShowSqz,
+                top5ShowWvf: state.top5ShowWvf,
+                top5WvfPreset: state.top5WvfPreset,
+                top5OscBars: state.top5OscBars,
                 acpZzLen: state.acpZzLen,
                 acpPivots: state.acpPivots,
                 acpMaxPatterns: state.acpMaxPatterns,
@@ -2276,12 +2301,24 @@
         }
         const rsiSig = computeSmaSeries(rsi, 9);
 
-        // 3) Panel 3: MACD (12, 26, 9) + 4-Color Histogram
+        // 3) Panel 3: MACD (12, 26, 9) + 4-Color Histogram + Custom Cross Dots & Dynamic Color
         const ema12 = computeEmaSeries(closes, 12);
         const ema26 = computeEmaSeries(closes, 26);
         const macdLine = closes.map((_, i) => (ema12[i] != null && ema26[i] != null) ? (ema12[i] - ema26[i]) : null);
         const macdSig = computeEmaSeries(macdLine, 9);
         const macdHist = macdLine.map((m, i) => (m != null && macdSig[i] != null) ? (m - macdSig[i]) : null);
+        const macdCrosses = [];
+        for (let i = 1; i < n; i++) {
+            const pm = macdLine[i - 1], ps = macdSig[i - 1];
+            const cm = macdLine[i], cs = macdSig[i];
+            if (pm == null || ps == null || cm == null || cs == null) continue;
+            if (pm <= ps && cm > cs) {
+                macdCrosses.push({ idx: i, type: 'gold', aboveZero: cm >= 0, val: cm });
+            } else if (pm >= ps && cm < cs) {
+                macdCrosses.push({ idx: i, type: 'dead', aboveZero: cm >= 0, val: cm });
+            }
+        }
+        const macdLatestCross = macdCrosses.length ? macdCrosses[macdCrosses.length - 1] : null;
 
         // 4) Panel 4: RTI (Relative Trend Index, 20-bar statistical range position 0..100 + SMA 9)
         const rtiRaw = new Array(n).fill(null);
@@ -2356,7 +2393,7 @@
             candles: htfCandles,
             sma20, sma50, sma200, swingVwap, swingLabels,
             rsi, rsiSig,
-            macdLine, macdSig, macdHist,
+            macdLine, macdSig, macdHist, macdCrosses, macdLatestCross,
             rti, rtiSig,
             asi, asiSig,
             rangeOsc,
@@ -3447,6 +3484,606 @@
         if (state.showAcp && state.acp) {
             drawAutoPatternsOnCanvas(ctx, timeScale, series, W, H, rightX, state.acp);
         }
+
+        // 10. Top 5 Pack — SuperTrend (ATR Dynamic Trailing Trendline + Buy/Sell Flips)
+        if (state.showTop5 && state.top5ShowSt && state.top5 && state.top5.st) {
+            drawSuperTrendOnCanvas(ctx, timeScale, series, W, H, rightX, state.top5);
+        }
+    }
+
+    // =========================================================================
+    // 12. Top 5 Pack Engine: SuperTrend (+ADX14) · Squeeze Momentum · Williams Vix Fix
+    // =========================================================================
+    function computeAdx14(candles) {
+        const n = candles.length;
+        if (n < 28) return { adx: null, plusDi: null, minusDi: null, regime: '표본 부족', tone: 'muted' };
+        const period = 14;
+        const tr = new Array(n).fill(0);
+        const dmP = new Array(n).fill(0);
+        const dmM = new Array(n).fill(0);
+        for (let i = 1; i < n; i++) {
+            const h = Number(candles[i].high), l = Number(candles[i].low);
+            const ph = Number(candles[i - 1].high), pl = Number(candles[i - 1].low), pc = Number(candles[i - 1].close);
+            tr[i] = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+            const up = h - ph;
+            const dn = pl - l;
+            dmP[i] = (up > dn && up > 0) ? up : 0;
+            dmM[i] = (dn > up && dn > 0) ? dn : 0;
+        }
+        let sTr = 0, sP = 0, sM = 0;
+        for (let i = 1; i <= period; i++) { sTr += tr[i]; sP += dmP[i]; sM += dmM[i]; }
+        const dx = [];
+        let lastPdi = 0, lastMdi = 0;
+        for (let i = period; i < n; i++) {
+            if (i > period) {
+                sTr = sTr - sTr / period + tr[i];
+                sP = sP - sP / period + dmP[i];
+                sM = sM - sM / period + dmM[i];
+            }
+            const pdi = sTr > 1e-9 ? (sP / sTr) * 100 : 0;
+            const mdi = sTr > 1e-9 ? (sM / sTr) * 100 : 0;
+            lastPdi = pdi; lastMdi = mdi;
+            const denom = pdi + mdi;
+            dx.push(denom > 1e-9 ? (Math.abs(pdi - mdi) / denom) * 100 : 0);
+        }
+        if (dx.length < period) return { adx: null, plusDi: lastPdi, minusDi: lastMdi, regime: '표본 부족', tone: 'muted' };
+        let adx = 0;
+        for (let i = 0; i < period; i++) adx += dx[i];
+        adx /= period;
+        for (let i = period; i < dx.length; i++) adx = ((adx * (period - 1)) + dx[i]) / period;
+        const regime = adx >= 25 ? '추세장 (신뢰 양호)' : (adx >= 20 ? '전환·약추세' : '횡보 주의 (잦은 전환 경계)');
+        const tone = adx >= 25 ? 'bull' : (adx >= 20 ? 'warn' : 'bear');
+        return { adx: Number(adx.toFixed(1)), plusDi: Number(lastPdi.toFixed(1)), minusDi: Number(lastMdi.toFixed(1)), regime, tone };
+    }
+
+    function computeTop5Pack(candles) {
+        const n = candles.length;
+        if (n < 25) return null;
+        const highs = candles.map((c) => Number(c.high));
+        const lows = candles.map((c) => Number(c.low));
+        const closes = candles.map((c) => Number(c.close));
+
+        // 1) SuperTrend (ATR Period & Multiplier)
+        const stCfg = state.top5StPreset === 'scalp'
+            ? { period: 7, mult: 2.0, label: '단타(7,2.0)' }
+            : (state.top5StPreset === 'swing'
+                ? { period: 14, mult: 4.0, label: '스윙(14,4.0)' }
+                : { period: 10, mult: 3.0, label: '표준(10,3.0)' });
+        const atrArr = computeAtrSeries(candles, stCfg.period);
+        const fUpper = new Array(n).fill(null);
+        const fLower = new Array(n).fill(null);
+        const stDir = new Array(n).fill(1);
+        const stLine = new Array(n).fill(null);
+        const stFlips = [];
+        const startSt = Math.min(n - 1, stCfg.period);
+        for (let i = startSt; i < n; i++) {
+            const hl2 = (highs[i] + lows[i]) / 2;
+            const a = atrArr[i] || (closes[i] * 0.02);
+            const bUp = hl2 + stCfg.mult * a;
+            const bLo = hl2 - stCfg.mult * a;
+            if (i === startSt) {
+                fUpper[i] = bUp;
+                fLower[i] = bLo;
+                stDir[i] = closes[i] >= hl2 ? 1 : -1;
+            } else {
+                fUpper[i] = (bUp < fUpper[i - 1] || closes[i - 1] > fUpper[i - 1]) ? bUp : fUpper[i - 1];
+                fLower[i] = (bLo > fLower[i - 1] || closes[i - 1] < fLower[i - 1]) ? bLo : fLower[i - 1];
+                const prevDir = stDir[i - 1];
+                if (prevDir === -1 && closes[i] > fUpper[i]) stDir[i] = 1;
+                else if (prevDir === 1 && closes[i] < fLower[i]) stDir[i] = -1;
+                else stDir[i] = prevDir;
+                if (stDir[i] !== prevDir) {
+                    stFlips.push({
+                        idx: i,
+                        time: candles[i].time,
+                        dir: stDir[i],
+                        price: stDir[i] === 1 ? fLower[i] : fUpper[i],
+                        close: closes[i],
+                    });
+                }
+            }
+            stLine[i] = stDir[i] === 1 ? fLower[i] : fUpper[i];
+        }
+        const adxInfo = computeAdx14(candles);
+        const lastClose = closes[n - 1];
+        const lastSt = stLine[n - 1];
+        const lastStDir = stDir[n - 1];
+        const stDistPct = (lastSt && lastClose > 0) ? ((lastClose - lastSt) / lastClose) * 100 : 0;
+        const latestFlip = stFlips.length ? stFlips[stFlips.length - 1] : null;
+
+        // 2) Squeeze Momentum (LazyBear: BB(20, 2.0) vs KC(20, 1.5xTR) + LinReg(20))
+        const sqzLen = 20;
+        const bbMult = 2.0;
+        const kcMult = 1.5;
+        const trArr = new Array(n).fill(0);
+        for (let i = 0; i < n; i++) {
+            if (i === 0) trArr[i] = highs[i] - lows[i];
+            else trArr[i] = Math.max(highs[i] - lows[i], Math.abs(highs[i] - closes[i - 1]), Math.abs(lows[i] - closes[i - 1]));
+        }
+        const sqzState = new Array(n).fill(0); // 1 = ON (압축·검정), -1 = OFF (해제·회색), 0 = neutral
+        const deltaSrc = new Array(n).fill(null);
+        for (let i = sqzLen - 1; i < n; i++) {
+            let sumC = 0, sumTr = 0, hh = -Infinity, ll = Infinity;
+            for (let j = i - sqzLen + 1; j <= i; j++) {
+                sumC += closes[j];
+                sumTr += trArr[j];
+                if (highs[j] > hh) hh = highs[j];
+                if (lows[j] < ll) ll = lows[j];
+            }
+            const ma = sumC / sqzLen;
+            let sq = 0;
+            for (let j = i - sqzLen + 1; j <= i; j++) sq += (closes[j] - ma) ** 2;
+            const sd = Math.sqrt(sq / sqzLen);
+            const upperBB = ma + bbMult * sd;
+            const lowerBB = ma - bbMult * sd;
+            const rangeMa = sumTr / sqzLen;
+            const upperKC = ma + kcMult * rangeMa;
+            const lowerKC = ma - kcMult * rangeMa;
+            if (lowerBB > lowerKC && upperBB < upperKC) sqzState[i] = 1;
+            else if (lowerBB < lowerKC && upperBB > upperKC) sqzState[i] = -1;
+            else sqzState[i] = 0;
+            const midBasis = (((hh + ll) / 2) + ma) / 2;
+            deltaSrc[i] = closes[i] - midBasis;
+        }
+        // Closed-form OLS linear regression value at end of window
+        const sqzVal = new Array(n).fill(null);
+        const sumX = (sqzLen * (sqzLen - 1)) / 2;
+        const sumX2 = ((sqzLen - 1) * sqzLen * (2 * sqzLen - 1)) / 6;
+        const denomX = sqzLen * sumX2 - sumX * sumX;
+        for (let i = sqzLen * 2 - 2; i < n; i++) {
+            let sumY = 0, sumXY = 0, valid = true;
+            for (let k = 0; k < sqzLen; k++) {
+                const v = deltaSrc[i - sqzLen + 1 + k];
+                if (v == null) { valid = false; break; }
+                sumY += v;
+                sumXY += k * v;
+            }
+            if (!valid || denomX === 0) continue;
+            const slope = (sqzLen * sumXY - sumX * sumY) / denomX;
+            const intercept = (sumY - slope * sumX) / sqzLen;
+            sqzVal[i] = intercept + slope * (sqzLen - 1);
+        }
+        let sqzOnStreak = 0;
+        for (let i = n - 1; i >= 0; i--) {
+            if (sqzState[i] === 1) sqzOnStreak++;
+            else break;
+        }
+        let recentReleaseBars = -1;
+        for (let i = n - 1; i >= Math.max(1, n - 5); i--) {
+            if (sqzState[i] === -1 && sqzState[i - 1] === 1) {
+                recentReleaseBars = (n - 1) - i;
+                break;
+            }
+        }
+        const curSqzV = sqzVal[n - 1];
+        const prevSqzV = n >= 2 ? sqzVal[n - 2] : null;
+        let sqzMomLabel = '중립';
+        if (curSqzV != null && prevSqzV != null) {
+            if (curSqzV >= 0) sqzMomLabel = curSqzV >= prevSqzV ? '상승 가속 (밝은초록)' : '상승 둔화 (어두운초록)';
+            else sqzMomLabel = curSqzV <= prevSqzV ? '하락 가속 (밝은빨강)' : '하락 둔화 (어두운빨강)';
+        }
+        const sqzStatusText = sqzOnStreak > 0
+            ? `변동성 압축 ${sqzOnStreak}봉째 · ${sqzMomLabel}`
+            : (recentReleaseBars >= 0
+                ? `압축 해제 (${recentReleaseBars === 0 ? '방금' : `${recentReleaseBars}봉전`}) · ${sqzMomLabel}`
+                : `발산 진행 중 · ${sqzMomLabel}`);
+
+        // 3) Williams Vix Fix (CM_Williams_Vix_Fix)
+        const wvfCfg = state.top5WvfPreset === 'scalp'
+            ? { pd: 14, bbl: 16, mult: 2.0, lb: 35, ph: 0.85, label: '단타(14)' }
+            : (state.top5WvfPreset === 'swing'
+                ? { pd: 30, bbl: 24, mult: 2.0, lb: 65, ph: 0.85, label: '스윙(30)' }
+                : { pd: 22, bbl: 20, mult: 2.0, lb: 50, ph: 0.85, label: '표준(22)' });
+        const wvfArr = new Array(n).fill(null);
+        for (let i = 0; i < n; i++) {
+            const st = Math.max(0, i - wvfCfg.pd + 1);
+            let hiC = -Infinity;
+            for (let j = st; j <= i; j++) if (closes[j] > hiC) hiC = closes[j];
+            wvfArr[i] = hiC > 1e-9 ? Math.max(0, ((hiC - lows[i]) / hiC) * 100) : 0;
+        }
+        const wvfUpperBB = new Array(n).fill(null);
+        const wvfRangeHi = new Array(n).fill(null);
+        const wvfExtreme = new Array(n).fill(false);
+        for (let i = 0; i < n; i++) {
+            if (i >= wvfCfg.bbl - 1) {
+                let sum = 0;
+                for (let j = i - wvfCfg.bbl + 1; j <= i; j++) sum += wvfArr[j];
+                const mu = sum / wvfCfg.bbl;
+                let sq = 0;
+                for (let j = i - wvfCfg.bbl + 1; j <= i; j++) sq += (wvfArr[j] - mu) ** 2;
+                wvfUpperBB[i] = mu + wvfCfg.mult * Math.sqrt(sq / wvfCfg.bbl);
+            }
+            const lbSt = Math.max(0, i - wvfCfg.lb + 1);
+            let hiW = 0;
+            for (let j = lbSt; j <= i; j++) if (wvfArr[j] > hiW) hiW = wvfArr[j];
+            wvfRangeHi[i] = hiW * wvfCfg.ph;
+            const isBB = wvfUpperBB[i] != null && wvfArr[i] >= wvfUpperBB[i];
+            const isPct = hiW > 0.5 && wvfArr[i] >= wvfRangeHi[i];
+            wvfExtreme[i] = isBB || isPct;
+        }
+        // Video's 4-stage practical bottom checklist (never treat green bar alone as buy!)
+        let recentExtremeIdx = -1;
+        for (let i = n - 1; i >= Math.max(0, n - 5); i--) {
+            if (wvfExtreme[i]) { recentExtremeIdx = i; break; }
+        }
+        const win60St = Math.max(0, n - 60);
+        let lo60 = Infinity, hi60 = -Infinity;
+        for (let i = win60St; i < n; i++) {
+            if (lows[i] < lo60) lo60 = lows[i];
+            if (highs[i] > hi60) hi60 = highs[i];
+        }
+        const c1Fear = recentExtremeIdx >= 0;
+        const c2Support = (hi60 > lo60) && ((lastClose - lo60) / (hi60 - lo60) <= 0.28 || lows[n - 1] <= lo60 * 1.03);
+        let c3WickRebound = false;
+        for (let i = Math.max(0, n - 3); i < n; i++) {
+            const rng = highs[i] - lows[i];
+            const lowWick = Math.min(Number(candles[i].open), closes[i]) - lows[i];
+            if (rng > 1e-9 && (lowWick / rng >= 0.35 || (closes[i] > Number(candles[i].open) && (closes[i] - lows[i]) / rng >= 0.6))) {
+                c3WickRebound = true; break;
+            }
+        }
+        const prev3Hi = n >= 4 ? Math.max(highs[n - 2], highs[n - 3], highs[n - 4]) : highs[n - 1];
+        const c4Struct = n >= 3 && (closes[n - 1] > prev3Hi || (recentExtremeIdx >= 0 && recentExtremeIdx < n - 1 && closes[n - 1] > highs[recentExtremeIdx]));
+        const checks = [
+            { ok: c1Fear, label: '① 공포극단' },
+            { ok: c2Support, label: '② 지지권 근접' },
+            { ok: c3WickRebound, label: '③ 아래꼬리·반발' },
+            { ok: c4Struct, label: '④ 단기구조 회복' },
+        ];
+        const checkCnt = checks.filter((c) => c.ok).length;
+        const wvfLatest = wvfArr[n - 1] || 0;
+        const wvfNowExtreme = wvfExtreme[n - 1];
+
+        return {
+            bars: n,
+            lastClose,
+            st: {
+                cfg: stCfg,
+                line: stLine,
+                dir: stDir,
+                flips: stFlips,
+                latestFlip,
+                lastVal: lastSt,
+                lastDir: lastStDir,
+                distPct: Number(stDistPct.toFixed(2)),
+                adx: adxInfo,
+            },
+            sqz: {
+                state: sqzState,
+                val: sqzVal,
+                onStreak: sqzOnStreak,
+                recentReleaseBars,
+                momLabel: sqzMomLabel,
+                statusText: sqzStatusText,
+                latestVal: curSqzV,
+            },
+            wvf: {
+                cfg: wvfCfg,
+                arr: wvfArr,
+                upperBB: wvfUpperBB,
+                rangeHi: wvfRangeHi,
+                extreme: wvfExtreme,
+                latestVal: Number(wvfLatest.toFixed(2)),
+                nowExtreme: wvfNowExtreme,
+                recentExtremeIdx,
+                checks,
+                checkCnt,
+            },
+        };
+    }
+
+    function drawSuperTrendOnCanvas(ctx, timeScale, series, W, H, rightX, top5) {
+        const st = top5 && top5.st;
+        if (!st || !st.line || !state.candles.length) return;
+        const isLight = document.body.classList.contains('light-theme');
+        const safeY = (p) => {
+            if (p == null) return null;
+            const y = series.priceToCoordinate(p);
+            return (y != null && !isNaN(y)) ? y : null;
+        };
+        const safeX = (t) => {
+            const x = timeScale.timeToCoordinate(t);
+            return (x != null && !isNaN(x)) ? x : null;
+        };
+        const n = state.candles.length;
+        const bullStroke = isLight ? '#059669' : '#22c55e';
+        const bearStroke = isLight ? '#dc2626' : '#ef4444';
+        const bullFill = isLight ? 'rgba(5, 150, 105, 0.08)' : 'rgba(34, 197, 94, 0.08)';
+        const bearFill = isLight ? 'rgba(220, 38, 38, 0.08)' : 'rgba(239, 68, 68, 0.08)';
+
+        // 1) Draw subtle ribbon + crisp trailing SuperTrend line per direction segment
+        ctx.save();
+        for (let i = 1; i < n; i++) {
+            const p0 = st.line[i - 1], p1 = st.line[i];
+            if (p0 == null || p1 == null) continue;
+            if (st.dir[i] !== st.dir[i - 1]) continue;
+            const x0 = safeX(state.candles[i - 1].time);
+            const x1 = safeX(state.candles[i].time);
+            if (x0 == null || x1 == null) continue;
+            if (Math.max(x0, x1) < -20 || Math.min(x0, x1) > W + 20) continue;
+            const y0 = safeY(p0), y1 = safeY(p1);
+            const cy0 = safeY(state.candles[i - 1].close), cy1 = safeY(state.candles[i].close);
+            if (y0 == null || y1 == null) continue;
+            const isBull = st.dir[i] === 1;
+            if (cy0 != null && cy1 != null) {
+                ctx.fillStyle = isBull ? bullFill : bearFill;
+                ctx.beginPath();
+                ctx.moveTo(x0, y0);
+                ctx.lineTo(x1, y1);
+                ctx.lineTo(x1, cy1);
+                ctx.lineTo(x0, cy0);
+                ctx.closePath();
+                ctx.fill();
+            }
+            ctx.strokeStyle = isBull ? bullStroke : bearStroke;
+            ctx.lineWidth = 2.1;
+            ctx.beginPath();
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+        }
+
+        // 2) Draw Buy / Sell flip tags (spaced to avoid visual clutter)
+        let lastTagX = -999;
+        const flips = st.flips || [];
+        ctx.font = '800 10px Pretendard, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let k = 0; k < flips.length; k++) {
+            const fl = flips[k];
+            const fx = safeX(fl.time);
+            const fy = safeY(fl.price);
+            if (fx == null || fy == null) continue;
+            if (fx < 36 || fx > rightX - 24) continue;
+            if (fx - lastTagX < 52 && k < flips.length - 1) continue;
+            lastTagX = fx;
+            const isBull = fl.dir === 1;
+            const txt = isBull ? '▲ ST Buy' : '▼ ST Sell';
+            const tw = ctx.measureText(txt).width + 12;
+            const ty = isBull ? Math.min(H - 18, fy + 16) : Math.max(18, fy - 16);
+            ctx.fillStyle = isBull ? (isLight ? '#059669' : '#16a34a') : (isLight ? '#dc2626' : '#dc2626');
+            ctx.beginPath();
+            ctx.roundRect(fx - tw / 2, ty - 9, tw, 18, 5);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(txt, fx, ty);
+        }
+
+        // 3) Right-edge current SuperTrend trailing price badge
+        if (st.lastVal != null) {
+            const ly = safeY(st.lastVal);
+            if (ly != null && ly > 12 && ly < H - 12) {
+                const isBull = st.lastDir === 1;
+                const badgeTxt = `${isBull ? 'ST 지지' : 'ST 저항'} ${fmtPx(st.lastVal, state.isOverseas)}`;
+                ctx.font = '800 10.5px Pretendard, sans-serif';
+                const bw = ctx.measureText(badgeTxt).width + 14;
+                const bx = Math.max(44, rightX - bw - 8);
+                ctx.fillStyle = isBull ? (isLight ? 'rgba(5,150,105,0.94)' : 'rgba(22,163,74,0.92)') : (isLight ? 'rgba(220,38,38,0.94)' : 'rgba(220,38,38,0.92)');
+                ctx.beginPath();
+                ctx.roundRect(bx, ly - 10, bw, 20, 5);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(badgeTxt, bx + bw / 2, ly);
+            }
+        }
+        ctx.restore();
+    }
+
+    function renderTop5OscPanel() {
+        const host = document.getElementById('cs-top5-osc-panel');
+        if (!host) return;
+        const showDrawer = state.showTop5 && (state.top5ShowSqz || state.top5ShowWvf) && state.top5;
+        if (!showDrawer) {
+            host.style.display = 'none';
+            host.innerHTML = '';
+            return;
+        }
+        host.style.display = 'block';
+        const t5 = state.top5;
+        const both = state.top5ShowSqz && state.top5ShowWvf;
+        const stockName = (state.stock && (state.stock.name || state.stock.code)) || '';
+        const curTf = getTfMeta(state.timeframe);
+
+        const sqzBadgeCls = t5.sqz.onStreak > 0 ? 'warn' : (t5.sqz.latestVal >= 0 ? 'ok' : 'bear');
+        const wvfBadgeCls = t5.wvf.nowExtreme ? 'ok' : (t5.wvf.recentExtremeIdx >= 0 ? 'warn' : 'muted');
+        const checksHtml = t5.wvf.checks.map((c) => `<span class="cql-wvf-chk ${c.ok ? 'pass' : ''}">${c.ok ? '✓' : '·'} ${esc(c.label)}</span>`).join('');
+
+        host.innerHTML = `
+            <div class="cql-mtf-head">
+                <div class="cql-mtf-title-wrap">
+                    <strong class="cql-mtf-title">⚡ 스퀴즈 모멘텀 &amp; 윌리엄스 Vix Fix</strong>
+                    <span class="cql-mtf-meta">${esc(stockName)} · <b>${esc(curTf.label)}</b> (${t5.bars}봉)</span>
+                </div>
+                <div class="cql-mtf-tools">
+                    <select id="cql-top5-bars-sel" class="cql-fib-sel" title="하단 오실레이터 표시 봉 수">
+                        <option value="60" ${state.top5OscBars === 60 ? 'selected' : ''}>최근 60봉</option>
+                        <option value="90" ${state.top5OscBars === 90 ? 'selected' : ''}>최근 90봉</option>
+                        <option value="150" ${state.top5OscBars === 150 ? 'selected' : ''}>최근 150봉</option>
+                    </select>
+                    <button type="button" class="cql-mtf-close" id="cql-top5-osc-close" title="하단 오실레이터만 숨기기 (슈퍼트렌드는 유지)">×</button>
+                </div>
+            </div>
+            <div class="cql-top5-grid ${both ? 'two-col' : 'one-col'}">
+                ${state.top5ShowSqz ? `
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>🔥 스퀴즈 모멘텀</b> <small>BB(20,2) vs KC(20,1.5) · ⚫압축 / ⚪해제</small></span>
+                            <span class="cql-mtf-badges"><span class="cql-mtf-badge ${sqzBadgeCls}">${esc(t5.sqz.statusText)}</span></span>
+                        </div>
+                        <canvas class="cql-mtf-canvas cql-top5-canvas" id="cql-top5-cv-sqz"></canvas>
+                    </div>
+                ` : ''}
+                ${state.top5ShowWvf ? `
+                    <div class="cql-mtf-card">
+                        <div class="cql-mtf-card-hd">
+                            <span><b>😱 윌리엄스 Vix Fix (${esc(t5.wvf.cfg.label)})</b> <small>투매·공포 극단 탐지 (초록=BB상단 또는 85%↑)</small></span>
+                            <span class="cql-mtf-badges"><span class="cql-mtf-badge ${wvfBadgeCls}">WVF ${t5.wvf.latestVal} ${t5.wvf.nowExtreme ? '🟢공포극단' : '(평온)'}</span></span>
+                        </div>
+                        <canvas class="cql-mtf-canvas cql-top5-canvas" id="cql-top5-cv-wvf"></canvas>
+                        <div class="cql-wvf-checklist">
+                            <span class="cql-wvf-chk-title">바닥 4단계 검증 (${t5.wvf.checkCnt}/4):</span>
+                            ${checksHtml}
+                        </div>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+
+        const bSel = host.querySelector('#cql-top5-bars-sel');
+        if (bSel) bSel.addEventListener('change', () => { state.top5OscBars = Number(bSel.value) || 90; savePrefs(); paintTop5OscCanvases(state.top5); });
+        const closeBtn = host.querySelector('#cql-top5-osc-close');
+        if (closeBtn) closeBtn.addEventListener('click', () => {
+            state.top5ShowSqz = false;
+            state.top5ShowWvf = false;
+            savePrefs();
+            renderSummaryBar();
+            renderTop5OscPanel();
+        });
+        requestAnimationFrame(() => paintTop5OscCanvases(t5));
+    }
+
+    function paintTop5OscCanvases(t5) {
+        if (!t5) return;
+        const isLight = document.body.classList.contains('light-theme');
+        const total = t5.bars;
+        const win = Math.min(total, Math.max(25, state.top5OscBars || 90));
+        const start = total - win;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const padL = 8, padR = 46, padT = 10, padB = 12;
+
+        const prepCanvas = (id) => {
+            const cv = document.getElementById(id);
+            if (!cv) return null;
+            const w = Math.max(180, Math.round(cv.clientWidth || 320));
+            const h = Math.max(115, Math.round(cv.clientHeight || 138));
+            cv.width = Math.round(w * dpr);
+            cv.height = Math.round(h * dpr);
+            const ctx = cv.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+            ctx.fillRect(0, 0, w, h);
+            return { ctx, w, h };
+        };
+
+        // 1) Squeeze Momentum Canvas
+        if (state.top5ShowSqz && t5.sqz) {
+            const p = prepCanvas('cql-top5-cv-sqz');
+            if (p) {
+                const { ctx, w, h } = p;
+                const vals = t5.sqz.val;
+                const states = t5.sqz.state;
+                let maxAbs = 1e-6;
+                for (let i = start; i < total; i++) {
+                    if (vals[i] != null && Math.abs(vals[i]) > maxAbs) maxAbs = Math.abs(vals[i]);
+                }
+                const lo = -maxAbs * 1.15, hi = maxAbs * 1.15;
+                const plotW = w - padL - padR;
+                const plotH = h - padT - padB;
+                const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
+                const toY = (v) => padT + (1 - (v - lo) / (hi - lo)) * plotH;
+                const y0 = toY(0);
+
+                ctx.strokeStyle = isLight ? 'rgba(100,116,139,0.35)' : 'rgba(148,163,184,0.28)';
+                ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(w - padR, y0); ctx.stroke();
+
+                const bw = Math.max(2, Math.min(8, (plotW / win) * 0.68));
+                for (let i = start; i < total; i++) {
+                    const v = vals[i];
+                    if (v != null) {
+                        const prev = i > 0 ? (vals[i - 1] ?? 0) : 0;
+                        let col;
+                        if (v >= 0) col = v >= prev ? '#22c55e' : (isLight ? 'rgba(21,128,61,0.55)' : 'rgba(34,197,94,0.40)');
+                        else col = v <= prev ? '#ef4444' : (isLight ? 'rgba(185,28,28,0.55)' : 'rgba(239,68,68,0.40)');
+                        const x = toX(i), y = toY(v);
+                        ctx.fillStyle = col;
+                        ctx.fillRect(x - bw / 2, Math.min(y0, y), bw, Math.max(1.2, Math.abs(y - y0)));
+                    }
+                    // Center compression dot (Black/Red = Squeeze ON, Gray = Squeeze OFF, Blue = Neutral)
+                    const stCode = states[i];
+                    const dx = toX(i);
+                    ctx.beginPath();
+                    ctx.arc(dx, y0, Math.max(2.0, Math.min(3.0, bw * 0.42)), 0, Math.PI * 2);
+                    if (stCode === 1) {
+                        ctx.fillStyle = isLight ? '#0f172a' : '#f43f5e';
+                    } else if (stCode === -1) {
+                        ctx.fillStyle = isLight ? '#94a3b8' : '#cbd5e1';
+                    } else {
+                        ctx.fillStyle = '#38bdf8';
+                    }
+                    ctx.fill();
+                }
+
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                ctx.font = '600 9.5px ui-monospace, Pretendard, sans-serif';
+                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+                ctx.fillText('0', w - 6, y0);
+                const lastV = vals[total - 1];
+                if (lastV != null) {
+                    ctx.fillStyle = lastV >= 0 ? (isLight ? '#059669' : '#4ade80') : (isLight ? '#dc2626' : '#f87171');
+                    ctx.fillText(Math.abs(lastV) >= 100 ? Math.round(lastV).toString() : lastV.toFixed(1), w - 4, Math.max(padT + 8, Math.min(h - padB - 8, toY(lastV))));
+                }
+            }
+        }
+
+        // 2) Williams Vix Fix Canvas
+        if (state.top5ShowWvf && t5.wvf) {
+            const p = prepCanvas('cql-top5-cv-wvf');
+            if (p) {
+                const { ctx, w, h } = p;
+                const arr = t5.wvf.arr;
+                const uBB = t5.wvf.upperBB;
+                const rHi = t5.wvf.rangeHi;
+                const ext = t5.wvf.extreme;
+                let maxV = 4;
+                for (let i = start; i < total; i++) {
+                    if (arr[i] != null && arr[i] > maxV) maxV = arr[i];
+                    if (uBB[i] != null && uBB[i] > maxV) maxV = uBB[i];
+                    if (rHi[i] != null && rHi[i] > maxV) maxV = rHi[i];
+                }
+                const hi = maxV * 1.12;
+                const plotW = w - padL - padR;
+                const plotH = h - padT - padB;
+                const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
+                const toY = (v) => padT + (1 - v / hi) * plotH;
+                const y0 = toY(0);
+
+                const bw = Math.max(2, Math.min(8, (plotW / win) * 0.68));
+                for (let i = start; i < total; i++) {
+                    const v = arr[i];
+                    if (v == null) continue;
+                    const x = toX(i), y = toY(v);
+                    ctx.fillStyle = ext[i] ? '#22c55e' : (isLight ? '#94a3b8' : 'rgba(148,163,184,0.48)');
+                    ctx.fillRect(x - bw / 2, y, bw, Math.max(1, y0 - y));
+                }
+
+                // Upper BB(20, 2.0) dashed amber line & 50-bar 85% percentile dashed cyan line
+                const drawDash = (seriesArr, col) => {
+                    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = 1.25; ctx.setLineDash([4, 3]);
+                    ctx.beginPath();
+                    let on = false;
+                    for (let i = start; i < total; i++) {
+                        const v = seriesArr[i]; if (v == null) { on = false; continue; }
+                        if (!on) { ctx.moveTo(toX(i), toY(v)); on = true; } else ctx.lineTo(toX(i), toY(v));
+                    }
+                    ctx.stroke(); ctx.restore();
+                };
+                drawDash(uBB, isLight ? '#d97706' : '#fbbf24');
+                drawDash(rHi, isLight ? '#0284c7' : '#38bdf8');
+
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                ctx.font = '600 9.5px ui-monospace, Pretendard, sans-serif';
+                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+                ctx.fillText(hi.toFixed(1), w - 4, padT + 6);
+                ctx.fillText('0', w - 6, y0);
+                const lv = arr[total - 1];
+                if (lv != null) {
+                    ctx.fillStyle = ext[total - 1] ? (isLight ? '#059669' : '#4ade80') : (isLight ? '#334155' : '#cbd5e1');
+                    ctx.fillText(lv.toFixed(1), w - 4, Math.max(padT + 16, Math.min(y0 - 8, toY(lv))));
+                }
+            }
+        }
     }
 
     function drawAutoPatternsOnCanvas(ctx, timeScale, series, W, H, rightX, acp) {
@@ -3838,6 +4475,7 @@
                     </select>
                     <label class="cql-fib-chk" title="메인 차트에 최근 100봉 선형 회귀 채널(중심±2σ) 표시"><input type="checkbox" id="cql-mtf-reg" ${state.mtfShowReg ? 'checked' : ''}> 회귀채널</label>
                     <label class="cql-fib-chk" title="메인 차트에 EMA 89 추세선 표시"><input type="checkbox" id="cql-mtf-ema89" ${state.mtfShowEma89 ? 'checked' : ''}> EMA89</label>
+                    <label class="cql-fib-chk" title="MACD 커스텀(ChrisMoody MTF): 골든/데드 교차 도트 및 교차 상태별 MACD선 색상(초록/빨강) 자동 전환"><input type="checkbox" id="cql-mtf-macdcol" ${state.mtfMacdColor ? 'checked' : ''}> MACD교차</label>
                     <button type="button" class="cql-mtf-close" id="cql-mtf-close-btn" title="MTF 매트릭스 닫기">×</button>
                 </div>
             </div>
@@ -3861,7 +4499,7 @@
                     </div>
                     <div class="cql-mtf-card">
                         <div class="cql-mtf-card-hd">
-                            <span><b>③ MACD (12,26,9)</b> <small>4색 모멘텀 히스토그램</small></span>
+                            <span><b>③ MACD (12,26,9)</b> <small>${m.macdLatestCross ? `${m.macdLatestCross.aboveZero ? '0선↑' : '0선↓'} ${m.macdLatestCross.type === 'gold' ? '🟢골든' : '🔴데드'} (${Math.max(0, m.bars - 1 - m.macdLatestCross.idx)}봉전)` : '4색·교차 커스텀'}</small></span>
                             <span class="cql-mtf-badges">${pairHtml(m.vals.macd, 2)}</span>
                         </div>
                         <canvas class="cql-mtf-canvas" id="cql-mtf-cv-macd"></canvas>
@@ -3905,6 +4543,8 @@
         if (regChk) regChk.addEventListener('change', () => { state.mtfShowReg = regChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
         const emaChk = host.querySelector('#cql-mtf-ema89');
         if (emaChk) emaChk.addEventListener('change', () => { state.mtfShowEma89 = emaChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+        const macdColChk = host.querySelector('#cql-mtf-macdcol');
+        if (macdColChk) macdColChk.addEventListener('change', () => { state.mtfMacdColor = macdColChk.checked; savePrefs(); if (state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf); });
         const closeBtn = host.querySelector('#cql-mtf-close-btn');
         if (closeBtn) closeBtn.addEventListener('click', () => {
             state.showMtf = false;
@@ -4171,8 +4811,40 @@
                 }
                 ctx.stroke(); ctx.restore();
             };
-            drawLine(m.macdLine, '#38bdf8', 1.4);
-            drawLine(m.macdSig, '#f97316', 1.2);
+            if (state.mtfMacdColor) {
+                // Custom MACD (ChrisMoody): Dynamic green/red MACD line + orange signal + Golden/Dead cross dots
+                drawLine(m.macdSig, isLight ? '#d97706' : '#f59e0b', 1.15);
+                ctx.save();
+                ctx.lineWidth = 1.65;
+                for (let i = start + 1; i < total; i++) {
+                    const p0 = m.macdLine[i - 1], p1 = m.macdLine[i], s1 = m.macdSig[i];
+                    if (p0 == null || p1 == null) continue;
+                    const bull = s1 != null ? (p1 >= s1) : (p1 >= 0);
+                    ctx.strokeStyle = bull ? (isLight ? '#059669' : '#22c55e') : (isLight ? '#dc2626' : '#ef4444');
+                    ctx.beginPath();
+                    ctx.moveTo(toX(i - 1), toY(p0));
+                    ctx.lineTo(toX(i), toY(p1));
+                    ctx.stroke();
+                }
+                if (Array.isArray(m.macdCrosses)) {
+                    m.macdCrosses.forEach((cr) => {
+                        if (cr.idx < start || cr.idx >= total) return;
+                        const cx = toX(cr.idx);
+                        const cy = toY(cr.val);
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+                        ctx.fillStyle = cr.type === 'gold' ? '#22c55e' : '#ef4444';
+                        ctx.fill();
+                        ctx.lineWidth = 1.1;
+                        ctx.strokeStyle = isLight ? '#ffffff' : '#0f172a';
+                        ctx.stroke();
+                    });
+                }
+                ctx.restore();
+            } else {
+                drawLine(m.macdLine, '#38bdf8', 1.4);
+                drawLine(m.macdSig, '#f97316', 1.2);
+            }
         }
 
         // 6) Panel 6: Range Oscillator (+100 / 0 / -100 with regime color coding)
@@ -5179,7 +5851,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.classList.remove('cql-bar-collapsed');
@@ -5190,7 +5862,7 @@
         const activeCount = [
             state.showVcp, state.showOneil, state.showStockbee, state.showScorecard,
             state.showAutoFib, state.showVolSr, state.showSmc, state.showKlc,
-            state.showMtf, state.showAcp,
+            state.showMtf, state.showAcp, state.showTop5,
         ].filter(Boolean).length;
         const showCtrlRow = activeCount >= 2;
         const isCollapsed = showCtrlRow && !!state.barCollapsed;
@@ -5558,6 +6230,46 @@
                 </div>
             `);
         }
+        if (state.showTop5 && state.top5) {
+            const t5 = state.top5;
+            const st = t5.st;
+            const sqz = t5.sqz;
+            const wvf = t5.wvf;
+            const stTxt = state.top5ShowSt && st && st.lastVal != null
+                ? `ST ${st.lastDir === 1 ? '▲상승' : '▼하락'} ${fmtPx(st.lastVal, state.isOverseas)} (${st.distPct >= 0 ? '+' : ''}${st.distPct}%) · ADX ${st.adx.adx != null ? st.adx.adx : '-'} ${st.adx.regime}`
+                : '슈퍼트렌드 OFF';
+            const sqzTxt = state.top5ShowSqz ? ` · 스퀴즈[${sqz.statusText}]` : '';
+            const wvfTxt = state.top5ShowWvf ? ` · VixFix ${wvf.latestVal}${wvf.nowExtreme ? '(🟢극단)' : ''} [바닥검증 ${wvf.checkCnt}/4]` : '';
+            const canSendSt = !!(state.top5ShowSt && st && st.lastDir === 1 && st.lastVal > 0 && t5.lastClose > st.lastVal);
+            const hasOsc = state.top5ShowSqz || state.top5ShowWvf;
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>⚡ 슈퍼트렌드·스퀴즈</strong>
+                    <span class="cql-fib-controls">
+                        <label class="cql-fib-chk" title="메인 차트 위 ATR 동적 추세선(SuperTrend) + Buy/Sell 전환 표시"><input type="checkbox" id="cql-t5-st" ${state.top5ShowSt ? 'checked' : ''}> 📈 슈퍼트렌드</label>
+                        ${state.top5ShowSt ? `
+                        <select id="cql-t5-st-sel" class="cql-fib-sel" title="슈퍼트렌드 ATR 기간·배수 프리셋">
+                            <option value="scalp" ${state.top5StPreset === 'scalp' ? 'selected' : ''}>단타(7, 2.0)</option>
+                            <option value="std" ${state.top5StPreset === 'std' ? 'selected' : ''}>표준(10, 3.0)</option>
+                            <option value="swing" ${state.top5StPreset === 'swing' ? 'selected' : ''}>스윙(14, 4.0)</option>
+                        </select>
+                        ` : ''}
+                        <label class="cql-fib-chk" title="하단 드로어: BB vs KC 변동성 압축(⚫)→해제(⚪) + 4색 모멘텀 히스토그램"><input type="checkbox" id="cql-t5-sqz" ${state.top5ShowSqz ? 'checked' : ''}> 🔥 스퀴즈</label>
+                        <label class="cql-fib-chk" title="하단 드로어: 가격 기반 합성 공포 지수(Williams Vix Fix) + 4단계 바닥 검증"><input type="checkbox" id="cql-t5-wvf" ${state.top5ShowWvf ? 'checked' : ''}> 😱 VixFix</label>
+                        ${state.top5ShowWvf ? `
+                        <select id="cql-t5-wvf-sel" class="cql-fib-sel" title="윌리엄스 Vix Fix 룩백 기간 프리셋">
+                            <option value="scalp" ${state.top5WvfPreset === 'scalp' ? 'selected' : ''}>Vix 단타(14)</option>
+                            <option value="std" ${state.top5WvfPreset === 'std' ? 'selected' : ''}>Vix 표준(22)</option>
+                            <option value="swing" ${state.top5WvfPreset === 'swing' ? 'selected' : ''}>Vix 스윙(30)</option>
+                        </select>
+                        ` : ''}
+                        ${hasOsc ? `<button type="button" class="cql-fib-sel" id="cql-t5-jump-osc" title="하단 스퀴즈·VixFix 오실레이터 패널로 이동">↓ 오실레이터 보기</button>` : ''}
+                        ${canSendSt ? `<button type="button" class="cql-fib-calc-btn" id="cql-t5-send-calc" title="현재 슈퍼트렌드 동적 지지선을 트레일링 손절가로 리스크 계산기에 즉시 전송">🧮 계산기 전송</button>` : ''}
+                    </span>
+                    <span class="cql-sub">${esc(stTxt)}${esc(sqzTxt)}${esc(wvfTxt)}</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
@@ -5567,7 +6279,8 @@
             + (state.showSmc && state.smc ? 1 : 0)
             + (state.showKlc && state.klc ? 1 : 0)
             + (state.showMtf && state.mtf ? 1 : 0)
-            + (state.showAcp && state.acp ? 1 : 0);
+            + (state.showAcp && state.acp ? 1 : 0)
+            + (state.showTop5 && state.top5 ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -5909,6 +6622,51 @@
                 });
             }
         }
+        if (state.showTop5) {
+            const recomputeTop5 = () => {
+                savePrefs();
+                state.top5 = computeTop5Pack(state.candles);
+                renderSummaryBar();
+                renderTop5OscPanel();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            };
+            const stChk = bar.querySelector('#cql-t5-st');
+            if (stChk) stChk.addEventListener('change', () => { state.top5ShowSt = stChk.checked; savePrefs(); renderSummaryBar(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const stSel = bar.querySelector('#cql-t5-st-sel');
+            if (stSel) stSel.addEventListener('change', () => { state.top5StPreset = stSel.value; recomputeTop5(); });
+            const sqzChk = bar.querySelector('#cql-t5-sqz');
+            if (sqzChk) sqzChk.addEventListener('change', () => { state.top5ShowSqz = sqzChk.checked; savePrefs(); renderSummaryBar(); renderTop5OscPanel(); });
+            const wvfChk = bar.querySelector('#cql-t5-wvf');
+            if (wvfChk) wvfChk.addEventListener('change', () => { state.top5ShowWvf = wvfChk.checked; savePrefs(); renderSummaryBar(); renderTop5OscPanel(); });
+            const wvfSel = bar.querySelector('#cql-t5-wvf-sel');
+            if (wvfSel) wvfSel.addEventListener('change', () => { state.top5WvfPreset = wvfSel.value; recomputeTop5(); });
+            const jumpOsc = bar.querySelector('#cql-t5-jump-osc');
+            if (jumpOsc) jumpOsc.addEventListener('click', () => {
+                const host = document.getElementById('cs-top5-osc-panel');
+                if (host) host.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+            const t5CalcBtn = bar.querySelector('#cql-t5-send-calc');
+            if (t5CalcBtn) {
+                t5CalcBtn.addEventListener('click', () => {
+                    const t5 = state.top5;
+                    if (!t5 || !t5.st || t5.st.lastVal == null) return;
+                    const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
+                    const entry = roundPx(t5.lastClose);
+                    const stop = roundPx(Math.max(1, t5.st.lastVal));
+                    const target = roundPx(entry + (entry - stop) * 2.5);
+                    if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', {
+                            assetType: state.isOverseas ? 'us' : 'krx',
+                            code: (state.stock && state.stock.code) || '',
+                            symbol: (state.stock && state.stock.code) || '',
+                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
+                            entry, entryPrice: entry, stop, stopPrice: stop, target, targetPrice: target,
+                        });
+                    }
+                });
+            }
+        }
     }
 
     // =========================================================================
@@ -5995,7 +6753,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 11대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 12대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -6005,6 +6763,7 @@
                     <button type="button" class="cql-fib-sel" data-qpreset="swing">🌊 스윙 추세 (VCP·SMC·오토패턴)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="confluence">🎯 타점 합류 (피보나치·볼륨S/R·키레벨)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="mtf">🧩 멀티 타임프레임 (MTF 6분할·꼬리존)</button>
+                    <button type="button" class="cql-fib-sel" data-qpreset="top5">⚡ 추세·공포 포착 (슈퍼트렌드·스퀴즈·VixFix)</button>
                     <button type="button" class="cql-fib-sel cql-bar-reset-btn" data-qpreset="reset">🧹 전체 OFF</button>
                 </div>
                 <div class="cql-guide-list">
@@ -6041,12 +6800,16 @@
                         <p>전주·전월(분봉은 전일·전주) 고저종가·스윙 H/L 등 <b>실제 가격이 찍힌 레벨</b>과 피벗(Traditional·Fibonacci·Camarilla)·KRX/USD 적응형 라운드 넘버 등 <b>공식·심리 레벨</b>이 <b>양쪽 최소 1개 이상</b> 0.35×ATR 안에 겹친 자리만 선별해 점수화(1개 18점 + 상위주기 8점 + 스윙 6점)합니다. 캔들 마감 기준 <b>Hold(꼬리 반전)</b>·<b>Breakout(몸통 돌파)</b> 시그널과 3단계 분할 목표(50%/30%/20%), 반대 구간 앞 <b>Snap TP2</b>, TP1 도달 시 본절(BE) 이동 및 4대 프로필(Balanced·Strict·Scalp·Swing·Auto) 과거 성과표를 함께 제공합니다. <i>※ 성과표 승률은 TP1 본절(+0.5R)을 포함한 과거 참고 수치이며 미래 수익을 보장하지 않습니다.</i></p>
                     </div>
                     <div class="cql-guide-item">
-                        <strong>🧩 MTF 마켓 매트릭스 (6분할 상위 시간대 대시보드)</strong>
-                        <p>현재 차트를 바꾸지 않고도 <b>상위 시간대(일봉→주봉/월봉 · 분봉→60분/일봉/주봉)</b>의 6개 미니 차트(① 상위 캔들·SMA20/50/200·스윙 앵커드 VWAP·HH/HL/LH/LL, ② RSI(14)+평균(9), ③ 4색 MACD(12,26,9), ④ RTI 80/20, ⑤ ASI ±8, ⑥ Range Oscillator ±100)를 하단 3×2 또는 우측 도킹 패널로 동시 확인합니다. 미마감 상위 봉의 착시를 막기 위해 <b>확정(직전 마감봉)</b>과 <b>진행(현재 봉)</b> 수치를 구분 표기하며, 메인 차트용 <b>선형 회귀 채널(±2σ)</b>과 <b>EMA 89</b>도 선택 표시할 수 있습니다.</p>
+                        <strong>🧩 MTF 마켓 매트릭스 (6분할 상위 시간대 대시보드 + 커스텀 MTF MACD)</strong>
+                        <p>현재 차트를 바꾸지 않고도 <b>상위 시간대(일봉→주봉/월봉 · 분봉→60분/일봉/주봉)</b>의 6개 미니 차트(① 상위 캔들·SMA20/50/200·스윙 앵커드 VWAP·HH/HL/LH/LL, ② RSI(14)+평균(9), ③ <b>커스텀 MTF MACD(12,26,9) — 골든·데드 교차 도트 &amp; 상태별 초록/빨강 선 자동 전환</b>, ④ RTI 80/20, ⑤ ASI ±8, ⑥ Range Oscillator ±100)를 하단 3×2 또는 우측 도킹 패널로 동시 확인합니다. 미마감 상위 봉의 착시를 막기 위해 <b>확정(직전 마감봉)</b>과 <b>진행(현재 봉)</b> 수치를 구분 표기하며, 메인 차트용 <b>선형 회귀 채널(±2σ)</b>과 <b>EMA 89</b>도 선택 표시할 수 있습니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>🔺 오토 패턴 (13대 기하학 차트 패턴 자동 식별)</strong>
                         <p>마감봉 확정 ZigZag 전환점(5~6 피벗)을 분석해 <b>채널 3종(상승·하락·횡보), 쐐기 4종(수렴·확산), 삼각형 6종(대칭·상승·하락·확산)</b> 총 13가지 차트 패턴을 자동 탐지합니다. <b>[🎛️ 패턴 선택]</b>에서 원하는 패턴만 골라 볼 수 있으며, 원본에 없는 <b>최신 패턴 경계선 우측 자동 연장선</b>, <b>종가 돌파·리테스트 자동 상태 판정</b>, <b>EMA 200 추세 방향 필터</b> 및 리스크 계산기 1클릭 전송을 제공합니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>⚡ 슈퍼트렌드 · 스퀴즈 모멘텀 · 윌리엄스 Vix Fix (TOP 5 통합 팩)</strong>
+                        <p>트레이딩뷰 글로벌 인기 지표 핵심 3종을 하나의 버튼 안에서 개별 선택해 사용합니다. ① <b>슈퍼트렌드(ATR)</b>: 메인 차트 위 동적 추세선 + Buy/Sell 전환 + <b>ADX(14) 횡보장 경고</b> + 트레일링 손절 계산기 전송, ② <b>스퀴즈 모멘텀</b>: BB(20,2) vs KC(20,1.5) 변동성 압축(⚫)→해제(⚪) 도트 &amp; 4색 선형회귀 히스토그램, ③ <b>윌리엄스 Vix Fix</b>: 옵션 VIX가 없는 개별 주식의 투매·공포 극단 구간(초록 막대)을 포착하고 <b>바닥 4단계 실전 검증 체크(공포극단·지지근접·아래꼬리·단기구조 회복)</b>를 자동 병기합니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -6267,6 +7030,8 @@
             state.klc = computeKeyLevelConfluence(state.candles, tfMeta, state.isOverseas);
         } else if (key === 'showAcp' && !state.acp) {
             state.acp = computeAutoPatterns(state.candles);
+        } else if (key === 'showTop5' && !state.top5) {
+            state.top5 = computeTop5Pack(state.candles);
         } else if (key === 'showMtf' && !state.mtf) {
             recomputeMtfAsyncIfNeeded();
         }
@@ -6283,6 +7048,7 @@
         ['#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc'],
         ['#cs-chk-ql-mtf', '#cs-lbl-ql-mtf', 'showMtf'],
         ['#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp'],
+        ['#cs-chk-ql-top5', '#cs-lbl-ql-top5', 'showTop5'],
     ];
 
     function syncAllToolbarCheckboxes() {
@@ -6295,7 +7061,7 @@
     }
 
     function applyQuantPreset(name) {
-        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp'];
+        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5'];
         allKeys.forEach((k) => { state[k] = false; });
         state.barCollapsed = false;
         if (name === 'swing') {
@@ -6310,6 +7076,12 @@
             state.showMtf = true;
             state.showVolSr = true;
             state.vsrShowMtfWick = true;
+        } else if (name === 'top5') {
+            state.showTop5 = true;
+            state.top5ShowSt = true;
+            state.top5ShowSqz = true;
+            state.top5ShowWvf = true;
+            state.showSmc = true;
         }
         savePrefs();
         syncAllToolbarCheckboxes();
@@ -6317,15 +7089,18 @@
         if (!state.showMtf) state.mtf = null;
         renderSummaryBar();
         renderMtfMatrixPanel();
+        renderTop5OscPanel();
         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
     }
 
     loadPrefs();
     let mtfResizeTimer = null;
     window.addEventListener('resize', () => {
-        if (!state.showMtf || !state.mtf || state.mtf.insufficient) return;
         clearTimeout(mtfResizeTimer);
-        mtfResizeTimer = setTimeout(() => paintMtfCanvases(state.mtf), 140);
+        mtfResizeTimer = setTimeout(() => {
+            if (state.showMtf && state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf);
+            if (state.showTop5 && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) paintTop5OscCanvases(state.top5);
+        }, 140);
     });
     if (typeof MutationObserver !== 'undefined' && document.body) {
         let lastLightState = document.body.classList.contains('light-theme');
@@ -6335,6 +7110,9 @@
             lastLightState = curLight;
             if (state.showMtf && state.mtf && !state.mtf.insufficient) {
                 requestAnimationFrame(() => paintMtfCanvases(state.mtf));
+            }
+            if (state.showTop5 && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) {
+                requestAnimationFrame(() => paintTop5OscCanvases(state.top5));
             }
             if (typeof state.redrawCallback === 'function') {
                 requestAnimationFrame(() => state.redrawCallback());
@@ -6371,7 +7149,15 @@
                 mtfLayout: state.mtfLayout,
                 mtfShowReg: state.mtfShowReg,
                 mtfShowEma89: state.mtfShowEma89,
+                mtfMacdColor: state.mtfMacdColor,
                 showAcp: state.showAcp,
+                showTop5: state.showTop5,
+                top5ShowSt: state.top5ShowSt,
+                top5StPreset: state.top5StPreset,
+                top5ShowSqz: state.top5ShowSqz,
+                top5ShowWvf: state.top5ShowWvf,
+                top5WvfPreset: state.top5WvfPreset,
+                top5OscBars: state.top5OscBars,
                 acpZzLen: state.acpZzLen,
                 acpPivots: state.acpPivots,
                 acpMaxPatterns: state.acpMaxPatterns,
@@ -6430,6 +7216,26 @@
             }
             bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
             bindChk('#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp');
+            const t5Chk = container.querySelector('#cs-chk-ql-top5');
+            const t5Lbl = container.querySelector('#cs-lbl-ql-top5');
+            if (t5Chk) {
+                t5Chk.checked = !!state.showTop5;
+                if (t5Lbl) t5Lbl.classList.toggle('active', !!state.showTop5);
+                t5Chk.addEventListener('change', () => {
+                    state.showTop5 = t5Chk.checked;
+                    if (t5Lbl) t5Lbl.classList.toggle('active', state.showTop5);
+                    if (state.showTop5 && !state.top5ShowSt && !state.top5ShowSqz && !state.top5ShowWvf) {
+                        state.top5ShowSt = true;
+                        state.top5ShowSqz = true;
+                        state.top5ShowWvf = true;
+                    }
+                    savePrefs();
+                    if (state.showTop5) ensureComputed('showTop5');
+                    renderSummaryBar();
+                    renderTop5OscPanel();
+                    if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                });
+            }
             const smcChk = container.querySelector('#cs-chk-ql-smc');
             const smcLbl = container.querySelector('#cs-lbl-ql-smc');
             if (smcChk) {
@@ -6501,6 +7307,7 @@
             state.smcSweep = null;
             state.klc = null;
             state.acp = null;
+            state.top5 = null;
             state.mtf = null;
             if (state.showVcp) ensureComputed('showVcp');
             if (state.showOneil) ensureComputed('showOneil');
@@ -6511,6 +7318,8 @@
             if (state.showSmc) ensureComputed('showSmc');
             if (state.showKlc) ensureComputed('showKlc');
             if (state.showAcp) ensureComputed('showAcp');
+            if (state.showTop5) ensureComputed('showTop5');
+            renderTop5OscPanel();
             if (state.showMtf) {
                 recomputeMtfAsyncIfNeeded();
             } else {

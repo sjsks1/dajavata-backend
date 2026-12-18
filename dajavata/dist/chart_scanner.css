@@ -2372,4 +2372,88 @@ body.light-theme .cql-acp-item small { color: #475569; }
     .cql-acp-check-grid { grid-template-columns: 1fr; }
 }
 
+/* =========================================================================
+   ⚡ Top 5 Pack Oscillator Drawer (Squeeze Momentum + Williams Vix Fix)
+   ========================================================================= */
+.cql-top5-panel {
+    flex-shrink: 0;
+    overflow: visible;
+}
+.cql-top5-grid {
+    display: grid;
+    gap: 10px;
+}
+.cql-top5-grid.two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cql-top5-grid.one-col {
+    grid-template-columns: 1fr;
+}
+.cql-top5-canvas {
+    height: 142px;
+}
+.cql-mtf-badge.warn {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.45);
+}
+.cql-mtf-badge.bear {
+    background: rgba(239, 68, 68, 0.16);
+    color: #f87171;
+    border-color: rgba(239, 68, 68, 0.42);
+}
+.cql-wvf-checklist {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px 2px;
+    border-top: 1px dashed rgba(148, 163, 184, 0.22);
+    margin-top: 4px;
+    font-size: 10.5px;
+}
+.cql-wvf-chk-title {
+    font-weight: 700;
+    color: #94a3b8;
+    margin-right: 2px;
+}
+.cql-wvf-chk {
+    padding: 1.5px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    color: #94a3b8;
+    background: rgba(15, 23, 42, 0.45);
+    font-weight: 600;
+}
+.cql-wvf-chk.pass {
+    color: #4ade80;
+    border-color: rgba(34, 197, 94, 0.5);
+    background: rgba(34, 197, 94, 0.14);
+}
+body.light-theme .cql-mtf-badge.warn {
+    background: #fffbeb;
+    color: #b45309;
+    border-color: #fcd34d;
+}
+body.light-theme .cql-mtf-badge.bear {
+    background: #fef2f2;
+    color: #dc2626;
+    border-color: #fca5a5;
+}
+body.light-theme .cql-wvf-chk-title { color: #475569; }
+body.light-theme .cql-wvf-chk {
+    background: #f1f5f9;
+    color: #64748b;
+    border-color: #cbd5e1;
+}
+body.light-theme .cql-wvf-chk.pass {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #6ee7b7;
+}
+@media (max-width: 900px) {
+    .cql-top5-grid.two-col { grid-template-columns: 1fr; }
+}
+
+
 
