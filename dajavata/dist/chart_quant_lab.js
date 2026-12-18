@@ -75,6 +75,7 @@
         acpAvoidOverlap: true,    // 겹치는 중복 패턴 제외
         acpShowZigZag: true,      // 내부 지그재그 연결선 표시
         acpShowEma200: false,     // EMA 200 추세 방향 필터 표시
+        barCollapsed: false,      // 요약 바 접힘 상태 (2개 이상 ON 시)
         acpEnabled: {
             ch_rising: true, ch_falling: true, ch_ranging: true,
             wd_con_rise: true, wd_con_fall: true, wd_exp_rise: true, wd_exp_fall: true,
@@ -233,6 +234,7 @@
             if (typeof p.acpAvoidOverlap === 'boolean') state.acpAvoidOverlap = p.acpAvoidOverlap;
             if (typeof p.acpShowZigZag === 'boolean') state.acpShowZigZag = p.acpShowZigZag;
             if (typeof p.acpShowEma200 === 'boolean') state.acpShowEma200 = p.acpShowEma200;
+            if (typeof p.barCollapsed === 'boolean') state.barCollapsed = p.barCollapsed;
             if (p.acpEnabled && typeof p.acpEnabled === 'object') {
                 Object.keys(state.acpEnabled).forEach((k) => {
                     if (typeof p.acpEnabled[k] === 'boolean') state.acpEnabled[k] = p.acpEnabled[k];
@@ -304,6 +306,7 @@
                 acpAvoidOverlap: state.acpAvoidOverlap,
                 acpShowZigZag: state.acpShowZigZag,
                 acpShowEma200: state.acpShowEma200,
+                barCollapsed: state.barCollapsed,
                 acpEnabled: state.acpEnabled,
             }));
         } catch (e) {}
@@ -2035,16 +2038,15 @@
     let mtfFetchSeq = 0;
 
     function getMtfRank(code) {
-        const c = String(code || '1D');
-        if (c === '1m') return 1;
-        if (c === '5m') return 5;
-        if (c === '15m') return 15;
-        if (c === '30m') return 30;
-        if (c === '60m' || c === '1h') return 60;
-        if (c === '1D') return 1440;
-        if (c === '1W') return 10080;
-        if (c === '1M') return 43200;
-        if (c === '1Y') return 525600;
+        const c = String(code || '1D').trim();
+        const mMatch = c.match(/^(\d+)m$/i);
+        if (mMatch) return Math.max(1, Number(mMatch[1]));
+        const hMatch = c.match(/^(\d+)h$/i);
+        if (hMatch) return Math.max(60, Number(hMatch[1]) * 60);
+        if (c === '1D' || c === 'day' || c === 'dayCandle') return 1440;
+        if (c === '1W' || c === 'week' || c === 'weekCandle') return 10080;
+        if (c === '1M' || c === 'month' || c === 'monthCandle') return 43200;
+        if (c === '1Y' || c === 'year') return 525600;
         return 1440;
     }
 
@@ -5180,14 +5182,51 @@
         const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
+            bar.classList.remove('cql-bar-collapsed');
             bar.innerHTML = '';
             return;
         }
         bar.style.display = 'flex';
+        const activeCount = [
+            state.showVcp, state.showOneil, state.showStockbee, state.showScorecard,
+            state.showAutoFib, state.showVolSr, state.showSmc, state.showKlc,
+            state.showMtf, state.showAcp,
+        ].filter(Boolean).length;
+        const showCtrlRow = activeCount >= 2;
+        const isCollapsed = showCtrlRow && !!state.barCollapsed;
+        bar.classList.toggle('cql-bar-collapsed', isCollapsed);
+
+        if (isCollapsed) {
+            bar.innerHTML = `
+                <div class="cql-bar-ctrl-row">
+                    <span class="cql-bar-ctrl-info">📐 퀀트 랩 <b>${activeCount}개</b> 활성 (차트 표시 유지 중 · 요약 접힘)</span>
+                    <span class="cql-bar-ctrl-btns">
+                        <button type="button" class="cql-fib-sel" id="cql-bar-toggle-btn">▼ 요약 펼치기</button>
+                        <button type="button" class="cql-fib-sel cql-bar-reset-btn" id="cql-bar-reset-all">🧹 전체 OFF</button>
+                    </span>
+                </div>
+            `;
+            const tBtn = bar.querySelector('#cql-bar-toggle-btn');
+            if (tBtn) tBtn.addEventListener('click', () => { state.barCollapsed = false; savePrefs(); renderSummaryBar(); });
+            const rBtn = bar.querySelector('#cql-bar-reset-all');
+            if (rBtn) rBtn.addEventListener('click', () => applyQuantPreset('reset'));
+            return;
+        }
 
         const tfMeta = getTfMeta(state.timeframe);
         const unit = tfMeta.unit;
         const parts = [];
+        if (showCtrlRow) {
+            parts.push(`
+                <div class="cql-bar-ctrl-row">
+                    <span class="cql-bar-ctrl-info">📐 퀀트 랩 <b>${activeCount}개</b> 동시 활성</span>
+                    <span class="cql-bar-ctrl-btns">
+                        <button type="button" class="cql-fib-sel" id="cql-bar-toggle-btn">▲ 요약 접기</button>
+                        <button type="button" class="cql-fib-sel cql-bar-reset-btn" id="cql-bar-reset-all">🧹 전체 OFF</button>
+                    </span>
+                </div>
+            `);
+        }
         if (!tfMeta.isDaily) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -5538,6 +5577,11 @@
             `);
         }
         bar.innerHTML = parts.join('');
+
+        const barToggleBtn = bar.querySelector('#cql-bar-toggle-btn');
+        if (barToggleBtn) barToggleBtn.addEventListener('click', () => { state.barCollapsed = !state.barCollapsed; savePrefs(); renderSummaryBar(); });
+        const barResetBtn = bar.querySelector('#cql-bar-reset-all');
+        if (barResetBtn) barResetBtn.addEventListener('click', () => applyQuantPreset('reset'));
 
         // Bind Auto Fib inline control events
         if (state.showAutoFib) {
@@ -5956,6 +6000,13 @@
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
                 </div>
+                <div class="cql-guide-presets">
+                    <span class="cql-guide-preset-lbl">⚡ 1클릭 실전 조합:</span>
+                    <button type="button" class="cql-fib-sel" data-qpreset="swing">🌊 스윙 추세 (VCP·SMC·오토패턴)</button>
+                    <button type="button" class="cql-fib-sel" data-qpreset="confluence">🎯 타점 합류 (피보나치·볼륨S/R·키레벨)</button>
+                    <button type="button" class="cql-fib-sel" data-qpreset="mtf">🧩 멀티 타임프레임 (MTF 6분할·꼬리존)</button>
+                    <button type="button" class="cql-fib-sel cql-bar-reset-btn" data-qpreset="reset">🧹 전체 OFF</button>
+                </div>
                 <div class="cql-guide-list">
                     <div class="cql-guide-item">
                         <strong>📐 마크 미너비니 VCP &amp; Stage 2 추세</strong>
@@ -6008,6 +6059,12 @@
             </div>
         `;
         document.body.appendChild(overlay);
+        overlay.querySelectorAll('[data-qpreset]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                applyQuantPreset(btn.getAttribute('data-qpreset'));
+                closeAllModals();
+            });
+        });
         overlay.querySelector('#cql-guide-close').addEventListener('click', closeAllModals);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
         activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
@@ -6020,6 +6077,7 @@
             return;
         }
         closeAllModals();
+        ensureComputed('showVcp');
 
         const lastClose = Number(state.candles[state.candles.length - 1].close) || 0;
         const atr = computeAtr(state.candles, 14) || (lastClose * 0.025);
@@ -6181,6 +6239,87 @@
     // =========================================================================
     // Public Interface for chart_scanner.js
     // =========================================================================
+    // =========================================================================
+    // Lazy Compute Engine, Preset Applier & Theme MutationObserver
+    // =========================================================================
+    function ensureComputed(key) {
+        if (!state.candles || !state.candles.length) return;
+        const tfMeta = getTfMeta(state.timeframe);
+        if (key === 'showVcp' && !state.vcp) {
+            state.vcp = computeVcp(state.candles);
+        } else if (key === 'showOneil' && !state.oneil) {
+            state.oneil = computeOneil(state.candles, tfMeta.isDaily);
+        } else if (key === 'showStockbee' && !state.stockbee) {
+            state.stockbee = computeStockbee(state.candles);
+        } else if (key === 'showScorecard' && !state.scorecard) {
+            if (!state.vcp) state.vcp = computeVcp(state.candles);
+            if (!state.oneil) state.oneil = computeOneil(state.candles, tfMeta.isDaily);
+            state.scorecard = computeScorecard(state.candles, state.vcp, state.oneil);
+        } else if (key === 'showAutoFib' && !state.autoFib) {
+            state.autoFib = computeAutoFibZones(state.candles);
+        } else if (key === 'showVolSr') {
+            if (!state.volSr) state.volSr = computeVolumeSr(state.candles);
+            if (state.vsrShowMtfWick && !state.mtfWick) recomputeMtfWickAsyncIfNeeded();
+        } else if (key === 'showSmc') {
+            if (!state.smc) state.smc = computeSmcStructure(state.candles, tfMeta);
+            if (state.smcShowSweep && !state.smcSweep) state.smcSweep = computeSmcSweepReversal(state.candles);
+        } else if (key === 'showKlc' && !state.klc) {
+            state.klc = computeKeyLevelConfluence(state.candles, tfMeta, state.isOverseas);
+        } else if (key === 'showAcp' && !state.acp) {
+            state.acp = computeAutoPatterns(state.candles);
+        } else if (key === 'showMtf' && !state.mtf) {
+            recomputeMtfAsyncIfNeeded();
+        }
+    }
+
+    const TOOLBAR_BINDINGS = [
+        ['#cs-chk-ql-vcp', '#cs-lbl-ql-vcp', 'showVcp'],
+        ['#cs-chk-ql-oneil', '#cs-lbl-ql-oneil', 'showOneil'],
+        ['#cs-chk-ql-stockbee', '#cs-lbl-ql-stockbee', 'showStockbee'],
+        ['#cs-chk-ql-score', '#cs-lbl-ql-score', 'showScorecard'],
+        ['#cs-chk-ql-fib', '#cs-lbl-ql-fib', 'showAutoFib'],
+        ['#cs-chk-ql-vsr', '#cs-lbl-ql-vsr', 'showVolSr'],
+        ['#cs-chk-ql-smc', '#cs-lbl-ql-smc', 'showSmc'],
+        ['#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc'],
+        ['#cs-chk-ql-mtf', '#cs-lbl-ql-mtf', 'showMtf'],
+        ['#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp'],
+    ];
+
+    function syncAllToolbarCheckboxes() {
+        TOOLBAR_BINDINGS.forEach(([id, lblId, key]) => {
+            const chk = document.querySelector(id);
+            const lbl = document.querySelector(lblId);
+            if (chk) chk.checked = !!state[key];
+            if (lbl) lbl.classList.toggle('active', !!state[key]);
+        });
+    }
+
+    function applyQuantPreset(name) {
+        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp'];
+        allKeys.forEach((k) => { state[k] = false; });
+        state.barCollapsed = false;
+        if (name === 'swing') {
+            state.showVcp = true;
+            state.showSmc = true;
+            state.showAcp = true;
+        } else if (name === 'confluence') {
+            state.showAutoFib = true;
+            state.showVolSr = true;
+            state.showKlc = true;
+        } else if (name === 'mtf') {
+            state.showMtf = true;
+            state.showVolSr = true;
+            state.vsrShowMtfWick = true;
+        }
+        savePrefs();
+        syncAllToolbarCheckboxes();
+        allKeys.forEach((k) => { if (state[k]) ensureComputed(k); });
+        if (!state.showMtf) state.mtf = null;
+        renderSummaryBar();
+        renderMtfMatrixPanel();
+        if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+    }
+
     loadPrefs();
     let mtfResizeTimer = null;
     window.addEventListener('resize', () => {
@@ -6188,6 +6327,20 @@
         clearTimeout(mtfResizeTimer);
         mtfResizeTimer = setTimeout(() => paintMtfCanvases(state.mtf), 140);
     });
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+        let lastLightState = document.body.classList.contains('light-theme');
+        new MutationObserver(() => {
+            const curLight = document.body.classList.contains('light-theme');
+            if (curLight === lastLightState) return;
+            lastLightState = curLight;
+            if (state.showMtf && state.mtf && !state.mtf.insufficient) {
+                requestAnimationFrame(() => paintMtfCanvases(state.mtf));
+            }
+            if (typeof state.redrawCallback === 'function') {
+                requestAnimationFrame(() => state.redrawCallback());
+            }
+        }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
 
     window.ChartQuantLab = {
         getState() {
@@ -6226,6 +6379,7 @@
                 acpAvoidOverlap: state.acpAvoidOverlap,
                 acpShowZigZag: state.acpShowZigZag,
                 acpShowEma200: state.acpShowEma200,
+                barCollapsed: state.barCollapsed,
                 acpEnabled: state.acpEnabled,
             };
         },
@@ -6241,6 +6395,7 @@
                     state[key] = chk.checked;
                     if (lbl) lbl.classList.toggle('active', state[key]);
                     savePrefs();
+                    if (state[key]) ensureComputed(key);
                     renderSummaryBar();
                     if (typeof state.redrawCallback === 'function') {
                         requestAnimationFrame(() => state.redrawCallback());
@@ -6261,8 +6416,13 @@
                     state.showVolSr = vsrChk.checked;
                     if (vsrLbl) vsrLbl.classList.toggle('active', state.showVolSr);
                     savePrefs();
-                    if (state.showVolSr && state.vsrShowMtfWick) recomputeMtfWickAsyncIfNeeded();
-                    else {
+                    if (state.showVolSr) {
+                        ensureComputed('showVolSr');
+                        if (!state.vsrShowMtfWick) {
+                            renderSummaryBar();
+                            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                        }
+                    } else {
                         renderSummaryBar();
                         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
                     }
@@ -6279,9 +6439,7 @@
                     state.showSmc = smcChk.checked;
                     if (smcLbl) smcLbl.classList.toggle('active', state.showSmc);
                     savePrefs();
-                    if (state.showSmc && state.smcShowSweep) {
-                        state.smcSweep = computeSmcSweepReversal(state.candles);
-                    }
+                    if (state.showSmc) ensureComputed('showSmc');
                     renderSummaryBar();
                     if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
                 });
@@ -6331,26 +6489,31 @@
             state.stock = stock || null;
             state.isOverseas = !!isOverseas;
             state.timeframe = timeframe || '1D';
-            const tfMeta = getTfMeta(state.timeframe);
-            state.vcp = computeVcp(state.candles);
-            state.oneil = computeOneil(state.candles, tfMeta.isDaily);
-            state.stockbee = computeStockbee(state.candles);
-            state.scorecard = computeScorecard(state.candles, state.vcp, state.oneil);
-            state.autoFib = computeAutoFibZones(state.candles);
-            state.volSr = computeVolumeSr(state.candles);
-            if (state.showVolSr && state.vsrShowMtfWick) {
-                recomputeMtfWickAsyncIfNeeded();
-            } else {
-                state.mtfWick = null;
-            }
-            state.smc = computeSmcStructure(state.candles, tfMeta);
-            state.smcSweep = (state.showSmc && state.smcShowSweep) ? computeSmcSweepReversal(state.candles) : null;
-            state.klc = computeKeyLevelConfluence(state.candles, tfMeta, state.isOverseas);
-            state.acp = computeAutoPatterns(state.candles);
+            // Lazy Compute: reset cached outputs and compute ONLY currently active (ON) engines!
+            state.vcp = null;
+            state.oneil = null;
+            state.stockbee = null;
+            state.scorecard = null;
+            state.autoFib = null;
+            state.volSr = null;
+            state.mtfWick = null;
+            state.smc = null;
+            state.smcSweep = null;
+            state.klc = null;
+            state.acp = null;
+            state.mtf = null;
+            if (state.showVcp) ensureComputed('showVcp');
+            if (state.showOneil) ensureComputed('showOneil');
+            if (state.showStockbee) ensureComputed('showStockbee');
+            if (state.showScorecard) ensureComputed('showScorecard');
+            if (state.showAutoFib) ensureComputed('showAutoFib');
+            if (state.showVolSr) ensureComputed('showVolSr');
+            if (state.showSmc) ensureComputed('showSmc');
+            if (state.showKlc) ensureComputed('showKlc');
+            if (state.showAcp) ensureComputed('showAcp');
             if (state.showMtf) {
                 recomputeMtfAsyncIfNeeded();
             } else {
-                state.mtf = null;
                 renderSummaryBar();
                 renderMtfMatrixPanel();
             }
