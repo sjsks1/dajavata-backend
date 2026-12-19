@@ -1615,5 +1615,14 @@ body.light-theme .trader-workspace-container span[style*="#cbd5e1"],
 body.light-theme .trader-workspace-container p[style*="#cbd5e1"] {
     color: #334155 !important;
 }
+body.light-theme .trader-workspace-container strong[style*="color:#fff"],
+body.light-theme .trader-workspace-container strong[style*="color: #fff"],
+body.light-theme .trader-workspace-container h3[style*="color:#fff"],
+body.light-theme .trader-workspace-container h3[style*="color: #fff"],
+body.light-theme .trader-workspace-container span[style*="color:#fff"],
+body.light-theme .trader-workspace-container span[style*="color: #fff"],
+body.light-theme .trader-workspace-container td strong[style*="#fff"] {
+    color: #0f172a !important;
+}
 
 

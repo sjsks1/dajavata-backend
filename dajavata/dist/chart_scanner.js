@@ -3342,13 +3342,32 @@
             }
         });
 
-        // 단축키 바인딩 (Alt+F: 피보나치 되돌림, ESC: 작도 취소) - 스캐너가 화면에 열려 있을 때만 동작
+        // 단축키 바인딩 (Alt+F: 피보나치 되돌림, Ctrl+Z: 직전 작도 취소, /: 종목 검색 포커스, ESC: 작도 취소)
         window.addEventListener('keydown', (e) => {
             const scannerEl = document.getElementById('chart-scanner-container');
             if (!scannerEl || scannerEl.style.display === 'none') return;
+            const activeEl = document.activeElement;
+            const isTyping = !!(activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT' || activeEl.isContentEditable));
             if (e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF')) {
                 e.preventDefault();
                 selectTool('fibonacci');
+                return;
+            }
+            if (!isTyping && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z' || e.code === 'KeyZ')) {
+                if (state.userDrawings && state.userDrawings.length > 0) {
+                    e.preventDefault();
+                    state.userDrawings.pop();
+                    redrawDrawings();
+                }
+                return;
+            }
+            if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/') {
+                const searchEl = document.getElementById('cs-search-input');
+                if (searchEl) {
+                    e.preventDefault();
+                    searchEl.focus();
+                    searchEl.select();
+                }
                 return;
             }
             if (e.key === 'Escape') {
@@ -3361,7 +3380,7 @@
                 return;
             }
             if (e.key === 'Delete' || e.key === 'Backspace') {
-                if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.isContentEditable)) return;
+                if (isTyping) return;
                 if (state.userDrawings.length > 0) {
                     state.userDrawings.pop();
                     redrawDrawings();
@@ -6868,8 +6887,13 @@
     function normalizeTfParam(raw) {
         if (!raw) return null;
         const s = String(raw).trim();
-        const exact = VALID_TIMEFRAMES.find(v => v.toLowerCase() === s.toLowerCase());
-        return exact || null;
+        // 대소문자 정확 일치 최우선 ('1M' 월봉 vs '1m' 1분봉 충돌 원천 방지)
+        if (VALID_TIMEFRAMES.includes(s)) return s;
+        // '1m'/'1M' 외 모호하지 않은 파라미터(1d->1D, 1w->1W, 1y->1Y, 1H->1h 등)만 대소문자 폴백
+        const lower = s.toLowerCase();
+        if (lower === '1m') return s === '1M' ? '1M' : '1m';
+        const fallback = VALID_TIMEFRAMES.find(v => v.toLowerCase() === lower);
+        return fallback || null;
     }
 
     function syncTimeframeUi(tf) {

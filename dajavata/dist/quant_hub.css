@@ -596,5 +596,10 @@ body.light-theme .quant-hub-container .qh-badge[style] {
     color: #ffffff !important;
     border-color: #0369a1 !important;
 }
+body.light-theme .qh-kbd {
+    background: #e0f2fe !important;
+    color: #0369a1 !important;
+    border: 1px solid #7dd3fc !important;
+}
 
 
