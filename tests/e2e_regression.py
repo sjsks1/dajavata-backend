@@ -421,14 +421,69 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         no_clip = all(o <= 2 for o in bt_info.get("tableOverflows", [999]))
         record("v88/v89 3Y Signal Backtest Scorecard (7 engines: SMC/KLC/AVWAP & 0px clip)", bt_info.get("open") and bt_info.get("smcCount", 0) >= 2 and bt_info.get("klcCount", 0) > 0 and bt_info.get("avCount", 0) > 0 and no_clip and len(p_err) == 0, str(bt_info))
 
-        # v89 Anchored VWAP toggle + manual drawing button + Screener preset
+        # v89/v90 Anchored VWAP Engine 14 REAL canvas pixel verification + manual drawing tool
+        av_res = page.evaluate("""() => {
+            const countOverlayPixels = () => {
+                const cv = document.getElementById('cs-drawing-overlay');
+                if (!cv || !cv.width || !cv.height) return -1;
+                const ctx = cv.getContext('2d');
+                const data = ctx.getImageData(0, 0, cv.width, cv.height).data;
+                let nonEmpty = 0;
+                for (let i = 3; i < data.length; i += 4) {
+                    if (data[i] > 20) nonEmpty++;
+                }
+                return nonEmpty;
+            };
+            const ict = document.getElementById('cs-chk-ict-zones');
+            if (ict && ict.checked) ict.click();
+            return { before: countOverlayPixels() };
+        }""")
+        page.wait_for_timeout(200)
         av_chk = page.locator("#cs-chk-ql-avwap")
         av_chk.check()
-        page.wait_for_timeout(450)
-        av_ui_ok = page.locator("#cql-avwap-len-sel").is_visible() and page.locator('.cs-draw-btn[data-tool="avwap_anchor"]').count() > 0
+        page.wait_for_timeout(550)
+        av_check = page.evaluate("""() => {
+            const cv = document.getElementById('cs-drawing-overlay');
+            const ctx = cv.getContext('2d');
+            const data = ctx.getImageData(0, 0, cv.width, cv.height).data;
+            let nonEmpty = 0;
+            for (let i = 3; i < data.length; i += 4) {
+                if (data[i] > 20) nonEmpty++;
+            }
+            return {
+                after: nonEmpty,
+                hasLenSel: !!document.getElementById('cql-avwap-len-sel'),
+                hasManualBtn: !!document.querySelector('.cs-draw-btn[data-tool="avwap_anchor"]')
+            };
+        }""")
         av_chk.uncheck()
-        page.wait_for_timeout(200)
-        record("v89 Anchored VWAP Engine 14 toggle & manual drawing tool", av_ui_ok and len(p_err) == 0)
+        page.wait_for_timeout(250)
+        # Also test manual 1-click avwap_anchor drawing paints real pixels
+        page.locator('.cs-draw-btn[data-tool="avwap_anchor"]').click()
+        page.wait_for_timeout(150)
+        ov_box = page.locator("#cs-drawing-overlay").bounding_box()
+        manual_px = 0
+        if ov_box and ov_box["width"] > 100 and ov_box["height"] > 100:
+            page.mouse.click(ov_box["x"] + ov_box["width"] * 0.45, ov_box["y"] + ov_box["height"] * 0.55)
+            page.wait_for_timeout(350)
+            manual_px = page.evaluate("""() => {
+                const cv = document.getElementById('cs-drawing-overlay');
+                const data = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+                let n = 0;
+                for (let i = 3; i < data.length; i += 4) if (data[i] > 20) n++;
+                return n;
+            }""")
+            # Clean up test drawing via clear button if present
+            page.evaluate("""() => {
+                const clrBtn = document.querySelector('.cs-draw-btn[data-tool="clear"]');
+                if (clrBtn) clrBtn.click();
+                const selBtn = document.querySelector('.cs-draw-btn[data-tool="cursor"]');
+                if (selBtn) selBtn.click();
+            }""")
+            page.wait_for_timeout(150)
+        av_px_delta = av_check["after"] - max(0, av_res["before"])
+        av_ui_ok = av_check["hasLenSel"] and av_check["hasManualBtn"] and av_px_delta >= 500 and manual_px >= 150
+        record("v90 Anchored VWAP Engine 14 & manual 1-click REAL canvas pixel render", av_ui_ok and len(p_err) == 0, f"autoDeltaPx={av_px_delta} manualPx={manual_px}")
 
         # 3) Trader Room Analytics R-Coach & Vault v2
         page.goto(f"{base_url}/?view=trader&tab=trader-analytics", wait_until="domcontentloaded")

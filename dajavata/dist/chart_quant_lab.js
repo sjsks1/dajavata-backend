@@ -3691,6 +3691,7 @@
             highAnchor: curHighAnchor,
             lowSeries: curLowSeries,
             highSeries: curHighSeries,
+            activeLowHistory: activeLowVal,
             sma20,
             anchorChanges: anchorChanges.slice(-6),
             signals: signals.slice(-24),
@@ -3861,6 +3862,178 @@
         // 11. Classic Essential Pack — Ichimoku Cloud · Bollinger Bands · 5-EMA Ribbon
         if (state.showClassic && state.classic) {
             drawClassicOnCanvas(ctx, timeScale, series, W, H, rightX, state.classic);
+        }
+
+        // 12. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
+        if (state.showAvwap && state.avwap) {
+            drawAvwapOnCanvas(ctx, timeScale, series, W, H, rightX, state.avwap);
+        }
+    }
+
+    function drawAvwapOnCanvas(ctx, timeScale, series, W, H, rightX, av) {
+        if (!av || !state.candles.length) return;
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const toX = (t) => {
+            try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; }
+        };
+        const toY = (p) => {
+            try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; }
+        };
+
+        const drawCurveSeries = (arr, color, width, dash = [], maxIdx = state.candles.length - 1, breakOnJump = false) => {
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.setLineDash(dash);
+            ctx.beginPath();
+            let started = false;
+            let prevVal = null;
+            const limit = Math.min(state.candles.length - 1, maxIdx);
+            for (let i = 0; i <= limit; i++) {
+                const v = arr[i];
+                if (v == null || !(v > 0)) { started = false; prevVal = null; continue; }
+                const x = toX(state.candles[i].time);
+                const y = toY(v);
+                if (x == null || y == null) { started = false; prevVal = null; continue; }
+                if (breakOnJump && prevVal != null && Math.abs(v - prevVal) / Math.max(1e-9, prevVal) > 0.045) {
+                    started = false;
+                }
+                if (!started) { ctx.moveTo(x, y); started = true; }
+                else ctx.lineTo(x, y);
+                prevVal = v;
+            }
+            ctx.stroke();
+            ctx.restore();
+        };
+
+        // 0) Optional historical Higher-Low re-anchored AVWAP trail (before current active anchor)
+        if (Array.isArray(av.activeLowHistory) && av.lowAnchor && av.lowAnchor.idx > 2) {
+            drawCurveSeries(
+                av.activeLowHistory,
+                isLight ? 'rgba(15, 23, 42, 0.34)' : 'rgba(16, 185, 129, 0.40)',
+                1.35,
+                [4, 4],
+                av.lowAnchor.idx,
+                true
+            );
+        }
+
+        // 1) Optional Pinch compression band between Low & High AVWAP near latest bars
+        if (av.isPinch && state.avwapShowHigh && av.lastLowAvwap > 0 && av.lastHighAvwap > 0) {
+            const y1 = toY(av.lastHighAvwap), y2 = toY(av.lastLowAvwap);
+            const xStart = toX(state.candles[Math.max(0, state.candles.length - 18)].time);
+            if (y1 != null && y2 != null && xStart != null) {
+                ctx.save();
+                ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.16)' : 'rgba(251, 191, 36, 0.14)';
+                ctx.fillRect(xStart, Math.min(y1, y2), Math.max(20, rightX - xStart), Math.max(4, Math.abs(y2 - y1)));
+                ctx.restore();
+            }
+        }
+
+        // 2) Optional 20-day SMA comparison line
+        if (state.avwapShowSma20 && Array.isArray(av.sma20)) {
+            drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.78)' : 'rgba(251, 191, 36, 0.72)', 1.4, [3, 3]);
+        }
+
+        // 3) Recent Swing High AVWAP (Resistance)
+        if (state.avwapShowHigh && Array.isArray(av.highSeries)) {
+            drawCurveSeries(av.highSeries, isLight ? '#e11d48' : '#fb7185', 2.0, [6, 4]);
+            if (av.highAnchor) {
+                const hx = toX(av.highAnchor.time), hy = toY(av.highAnchor.price);
+                if (hx != null && hy != null && hx >= 10 && hx <= rightX) {
+                    ctx.save();
+                    ctx.fillStyle = isLight ? '#e11d48' : '#fb7185';
+                    ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+                    ctx.font = '800 10px Pretendard, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('⚓ 고점', hx, Math.max(14, hy - 10));
+                    ctx.restore();
+                }
+            }
+        }
+
+        // 4) Active Higher-Low Support AVWAP (Shannon Signature Bold Line)
+        const lowClr = isLight ? '#0f172a' : '#10b981';
+        drawCurveSeries(av.lowSeries, lowClr, 2.6, []);
+        if (av.lowAnchor) {
+            const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
+            if (lx != null && ly != null && lx >= 10 && lx <= rightX) {
+                ctx.save();
+                ctx.fillStyle = lowClr;
+                ctx.beginPath(); ctx.arc(lx, ly, 5.2, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
+                ctx.lineWidth = 1.6;
+                ctx.stroke();
+                ctx.font = '800 10px Pretendard, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준', lx, Math.min(H - 10, ly + 15));
+                ctx.restore();
+            }
+        }
+
+        // 5) Right-edge price pills (with Pinch anti-overlap separation)
+        const drawEdgeTag = (yPos, text, bg, fg) => {
+            if (yPos == null || yPos < 14 || yPos > H - 14) return;
+            ctx.save();
+            ctx.font = '800 10.5px Pretendard, sans-serif';
+            const tw = ctx.measureText(text).width + 12;
+            const bx = Math.max(8, rightX - tw - 4);
+            ctx.fillStyle = bg;
+            safeRoundRect(ctx, bx, yPos - 9, tw, 18, 4);
+            ctx.fill();
+            ctx.fillStyle = fg;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, bx + 6, yPos);
+            ctx.restore();
+        };
+        let yLowTag = av.lastLowAvwap > 0 ? toY(av.lastLowAvwap) : null;
+        let yHighTag = (state.avwapShowHigh && av.lastHighAvwap > 0) ? toY(av.lastHighAvwap) : null;
+        if (yLowTag != null && yHighTag != null && Math.abs(yLowTag - yHighTag) < 20) {
+            const mid = (yLowTag + yHighTag) / 2;
+            if (av.lastHighAvwap >= av.lastLowAvwap) {
+                yHighTag = Math.max(16, mid - 11);
+                yLowTag = Math.min(H - 16, mid + 11);
+            } else {
+                yLowTag = Math.max(16, mid - 11);
+                yHighTag = Math.min(H - 16, mid + 11);
+            }
+        }
+        if (yLowTag != null) {
+            drawEdgeTag(yLowTag, `⚓ AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`, lowClr, '#ffffff');
+        }
+        if (yHighTag != null) {
+            drawEdgeTag(yHighTag, `고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`, isLight ? '#be123c' : '#e11d48', '#ffffff');
+        }
+
+        // 6) 5-Step Shannon Markers
+        if (state.avwapShowMarkers && Array.isArray(av.signals)) {
+            av.signals.forEach(s => {
+                const c = state.candles[s.idx];
+                if (!c) return;
+                const x = toX(s.time);
+                if (x == null || x < 10 || x > rightX - 6) return;
+                const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
+                const isHold = s.kind === 'shakeout_hold';
+                const yBase = isUp ? toY(c.low) : toY(c.high);
+                if (yBase == null) return;
+                const yDraw = isUp ? Math.min(H - 18, yBase + 16) : Math.max(18, yBase - 16);
+                const bg = isUp
+                    ? (s.kind === 'vol_breakout' ? '#0284c7' : '#059669')
+                    : (isHold ? 'rgba(245, 158, 11, 0.92)' : '#dc2626');
+                ctx.save();
+                ctx.font = '800 10px Pretendard, sans-serif';
+                const tw = ctx.measureText(s.label).width + 10;
+                const bx = Math.max(6, Math.min(rightX - tw - 4, x - tw / 2));
+                ctx.fillStyle = bg;
+                safeRoundRect(ctx, bx, yDraw - 9, tw, 17, 4);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(s.label, bx + 5, yDraw);
+                ctx.restore();
+            });
         }
     }
 
@@ -5366,144 +5539,6 @@
             ctx.stroke();
             ctx.restore();
         }
-
-        // 14. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
-        if (state.showAvwap && state.avwap) {
-            const av = state.avwap;
-            const isLight = document.body && document.body.classList.contains('light-theme');
-            const toX = (t) => {
-                try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; }
-            };
-            const toY = (p) => {
-                try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; }
-            };
-
-            const drawCurveSeries = (arr, color, width, dash = []) => {
-                ctx.save();
-                ctx.strokeStyle = color;
-                ctx.lineWidth = width;
-                ctx.setLineDash(dash);
-                ctx.beginPath();
-                let started = false;
-                for (let i = 0; i < state.candles.length; i++) {
-                    const v = arr[i];
-                    if (v == null || !(v > 0)) { started = false; continue; }
-                    const x = toX(state.candles[i].time);
-                    const y = toY(v);
-                    if (x == null || y == null) { started = false; continue; }
-                    if (!started) { ctx.moveTo(x, y); started = true; }
-                    else ctx.lineTo(x, y);
-                }
-                ctx.stroke();
-                ctx.restore();
-            };
-
-            // Optional Pinch compression band between Low & High AVWAP near latest bars
-            if (av.isPinch && state.avwapShowHigh && av.lastLowAvwap > 0 && av.lastHighAvwap > 0) {
-                const y1 = toY(av.lastHighAvwap), y2 = toY(av.lastLowAvwap);
-                const xStart = toX(state.candles[Math.max(0, state.candles.length - 18)].time);
-                if (y1 != null && y2 != null && xStart != null) {
-                    ctx.save();
-                    ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.14)' : 'rgba(251, 191, 36, 0.12)';
-                    ctx.fillRect(xStart, Math.min(y1, y2), Math.max(20, rightX - xStart), Math.max(4, Math.abs(y2 - y1)));
-                    ctx.restore();
-                }
-            }
-
-            // Optional 20-day SMA comparison line
-            if (state.avwapShowSma20 && Array.isArray(av.sma20)) {
-                drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.72)' : 'rgba(251, 191, 36, 0.65)', 1.3, [3, 3]);
-            }
-
-            // Recent Swing High AVWAP (Resistance)
-            if (state.avwapShowHigh && Array.isArray(av.highSeries)) {
-                drawCurveSeries(av.highSeries, isLight ? '#e11d48' : '#fb7185', 1.8, [6, 4]);
-                if (av.highAnchor) {
-                    const hx = toX(av.highAnchor.time), hy = toY(av.highAnchor.price);
-                    if (hx != null && hy != null) {
-                        ctx.save();
-                        ctx.fillStyle = isLight ? '#e11d48' : '#fb7185';
-                        ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
-                        ctx.font = '800 10px Pretendard, sans-serif';
-                        ctx.textAlign = 'center';
-                        ctx.fillText('⚓ 고점', hx, hy - 10);
-                        ctx.restore();
-                    }
-                }
-            }
-
-            // Active Higher-Low Support AVWAP (Shannon Signature Bold Line)
-            const lowClr = isLight ? '#0f172a' : '#10b981';
-            drawCurveSeries(av.lowSeries, lowClr, 2.5, []);
-            if (av.lowAnchor) {
-                const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
-                if (lx != null && ly != null) {
-                    ctx.save();
-                    ctx.fillStyle = lowClr;
-                    ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
-                    ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
-                    ctx.lineWidth = 1.5;
-                    ctx.stroke();
-                    ctx.font = '800 10px Pretendard, sans-serif';
-                    ctx.textAlign = 'center';
-                    ctx.fillText(av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준', lx, ly + 15);
-                    ctx.restore();
-                }
-            }
-
-            // Right-edge price pills
-            const drawEdgeTag = (val, text, bg, fg) => {
-                if (!(val > 0)) return;
-                const y = toY(val);
-                if (y == null || y < 14 || y > H - 14) return;
-                ctx.save();
-                ctx.font = '800 10.5px Pretendard, sans-serif';
-                const tw = ctx.measureText(text).width + 12;
-                const bx = Math.max(8, rightX - tw - 4);
-                ctx.fillStyle = bg;
-                safeRoundRect(ctx, bx, y - 9, tw, 18, 4);
-                ctx.fill();
-                ctx.fillStyle = fg;
-                ctx.textAlign = 'left';
-                ctx.textBaseline = 'middle';
-                ctx.fillText(text, bx + 6, y);
-                ctx.restore();
-            };
-            drawEdgeTag(av.lastLowAvwap, `⚓ AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`, lowClr, '#ffffff');
-            if (state.avwapShowHigh && av.lastHighAvwap > 0) {
-                drawEdgeTag(av.lastHighAvwap, `고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`, isLight ? '#be123c' : '#e11d48', '#ffffff');
-            }
-
-            // 5-Step Shannon Markers
-            if (state.avwapShowMarkers && Array.isArray(av.signals)) {
-                av.signals.forEach(s => {
-                    const c = state.candles[s.idx];
-                    if (!c) return;
-                    const x = toX(s.time);
-                    if (x == null || x < 10 || x > rightX - 6) return;
-                    const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
-                    const isHold = s.kind === 'shakeout_hold';
-                    const yBase = isUp ? toY(c.low) : toY(c.high);
-                    if (yBase == null) return;
-                    const yDraw = isUp ? Math.min(H - 18, yBase + 16) : Math.max(18, yBase - 16);
-                    const bg = isUp
-                        ? (s.kind === 'vol_breakout' ? '#0284c7' : '#059669')
-                        : (isHold ? 'rgba(245, 158, 11, 0.92)' : '#dc2626');
-                    ctx.save();
-                    ctx.font = '800 10px Pretendard, sans-serif';
-                    const tw = ctx.measureText(s.label).width + 10;
-                    const bx = Math.max(6, Math.min(rightX - tw - 4, x - tw / 2));
-                    ctx.fillStyle = bg;
-                    safeRoundRect(ctx, bx, yDraw - 9, tw, 17, 4);
-                    ctx.fill();
-                    ctx.fillStyle = '#ffffff';
-                    ctx.textAlign = 'left';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillText(s.label, bx + 5, yDraw);
-                    ctx.restore();
-                });
-            }
-        }
     }
 
     // =========================================================================
@@ -6836,144 +6871,6 @@
             });
             ctx.restore();
         }
-
-        // 14. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
-        if (state.showAvwap && state.avwap) {
-            const av = state.avwap;
-            const isLight = document.body && document.body.classList.contains('light-theme');
-            const toX = (t) => {
-                try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; }
-            };
-            const toY = (p) => {
-                try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; }
-            };
-
-            const drawCurveSeries = (arr, color, width, dash = []) => {
-                ctx.save();
-                ctx.strokeStyle = color;
-                ctx.lineWidth = width;
-                ctx.setLineDash(dash);
-                ctx.beginPath();
-                let started = false;
-                for (let i = 0; i < state.candles.length; i++) {
-                    const v = arr[i];
-                    if (v == null || !(v > 0)) { started = false; continue; }
-                    const x = toX(state.candles[i].time);
-                    const y = toY(v);
-                    if (x == null || y == null) { started = false; continue; }
-                    if (!started) { ctx.moveTo(x, y); started = true; }
-                    else ctx.lineTo(x, y);
-                }
-                ctx.stroke();
-                ctx.restore();
-            };
-
-            // Optional Pinch compression band between Low & High AVWAP near latest bars
-            if (av.isPinch && state.avwapShowHigh && av.lastLowAvwap > 0 && av.lastHighAvwap > 0) {
-                const y1 = toY(av.lastHighAvwap), y2 = toY(av.lastLowAvwap);
-                const xStart = toX(state.candles[Math.max(0, state.candles.length - 18)].time);
-                if (y1 != null && y2 != null && xStart != null) {
-                    ctx.save();
-                    ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.14)' : 'rgba(251, 191, 36, 0.12)';
-                    ctx.fillRect(xStart, Math.min(y1, y2), Math.max(20, rightX - xStart), Math.max(4, Math.abs(y2 - y1)));
-                    ctx.restore();
-                }
-            }
-
-            // Optional 20-day SMA comparison line
-            if (state.avwapShowSma20 && Array.isArray(av.sma20)) {
-                drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.72)' : 'rgba(251, 191, 36, 0.65)', 1.3, [3, 3]);
-            }
-
-            // Recent Swing High AVWAP (Resistance)
-            if (state.avwapShowHigh && Array.isArray(av.highSeries)) {
-                drawCurveSeries(av.highSeries, isLight ? '#e11d48' : '#fb7185', 1.8, [6, 4]);
-                if (av.highAnchor) {
-                    const hx = toX(av.highAnchor.time), hy = toY(av.highAnchor.price);
-                    if (hx != null && hy != null) {
-                        ctx.save();
-                        ctx.fillStyle = isLight ? '#e11d48' : '#fb7185';
-                        ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
-                        ctx.font = '800 10px Pretendard, sans-serif';
-                        ctx.textAlign = 'center';
-                        ctx.fillText('⚓ 고점', hx, hy - 10);
-                        ctx.restore();
-                    }
-                }
-            }
-
-            // Active Higher-Low Support AVWAP (Shannon Signature Bold Line)
-            const lowClr = isLight ? '#0f172a' : '#10b981';
-            drawCurveSeries(av.lowSeries, lowClr, 2.5, []);
-            if (av.lowAnchor) {
-                const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
-                if (lx != null && ly != null) {
-                    ctx.save();
-                    ctx.fillStyle = lowClr;
-                    ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
-                    ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
-                    ctx.lineWidth = 1.5;
-                    ctx.stroke();
-                    ctx.font = '800 10px Pretendard, sans-serif';
-                    ctx.textAlign = 'center';
-                    ctx.fillText(av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준', lx, ly + 15);
-                    ctx.restore();
-                }
-            }
-
-            // Right-edge price pills
-            const drawEdgeTag = (val, text, bg, fg) => {
-                if (!(val > 0)) return;
-                const y = toY(val);
-                if (y == null || y < 14 || y > H - 14) return;
-                ctx.save();
-                ctx.font = '800 10.5px Pretendard, sans-serif';
-                const tw = ctx.measureText(text).width + 12;
-                const bx = Math.max(8, rightX - tw - 4);
-                ctx.fillStyle = bg;
-                safeRoundRect(ctx, bx, y - 9, tw, 18, 4);
-                ctx.fill();
-                ctx.fillStyle = fg;
-                ctx.textAlign = 'left';
-                ctx.textBaseline = 'middle';
-                ctx.fillText(text, bx + 6, y);
-                ctx.restore();
-            };
-            drawEdgeTag(av.lastLowAvwap, `⚓ AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`, lowClr, '#ffffff');
-            if (state.avwapShowHigh && av.lastHighAvwap > 0) {
-                drawEdgeTag(av.lastHighAvwap, `고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`, isLight ? '#be123c' : '#e11d48', '#ffffff');
-            }
-
-            // 5-Step Shannon Markers
-            if (state.avwapShowMarkers && Array.isArray(av.signals)) {
-                av.signals.forEach(s => {
-                    const c = state.candles[s.idx];
-                    if (!c) return;
-                    const x = toX(s.time);
-                    if (x == null || x < 10 || x > rightX - 6) return;
-                    const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
-                    const isHold = s.kind === 'shakeout_hold';
-                    const yBase = isUp ? toY(c.low) : toY(c.high);
-                    if (yBase == null) return;
-                    const yDraw = isUp ? Math.min(H - 18, yBase + 16) : Math.max(18, yBase - 16);
-                    const bg = isUp
-                        ? (s.kind === 'vol_breakout' ? '#0284c7' : '#059669')
-                        : (isHold ? 'rgba(245, 158, 11, 0.92)' : '#dc2626');
-                    ctx.save();
-                    ctx.font = '800 10px Pretendard, sans-serif';
-                    const tw = ctx.measureText(s.label).width + 10;
-                    const bx = Math.max(6, Math.min(rightX - tw - 4, x - tw / 2));
-                    ctx.fillStyle = bg;
-                    safeRoundRect(ctx, bx, yDraw - 9, tw, 17, 4);
-                    ctx.fill();
-                    ctx.fillStyle = '#ffffff';
-                    ctx.textAlign = 'left';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillText(s.label, bx + 5, yDraw);
-                    ctx.restore();
-                });
-            }
-        }
     }
 
     function drawSmcOnCanvas(ctx, timeScale, series, W, H, rightX, smc) {
@@ -7722,144 +7619,6 @@
                 ctx.fillText(String(v).slice(0, 22), bx + bw - pad, ry);
             });
             ctx.restore();
-        }
-
-        // 14. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
-        if (state.showAvwap && state.avwap) {
-            const av = state.avwap;
-            const isLight = document.body && document.body.classList.contains('light-theme');
-            const toX = (t) => {
-                try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; }
-            };
-            const toY = (p) => {
-                try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; }
-            };
-
-            const drawCurveSeries = (arr, color, width, dash = []) => {
-                ctx.save();
-                ctx.strokeStyle = color;
-                ctx.lineWidth = width;
-                ctx.setLineDash(dash);
-                ctx.beginPath();
-                let started = false;
-                for (let i = 0; i < state.candles.length; i++) {
-                    const v = arr[i];
-                    if (v == null || !(v > 0)) { started = false; continue; }
-                    const x = toX(state.candles[i].time);
-                    const y = toY(v);
-                    if (x == null || y == null) { started = false; continue; }
-                    if (!started) { ctx.moveTo(x, y); started = true; }
-                    else ctx.lineTo(x, y);
-                }
-                ctx.stroke();
-                ctx.restore();
-            };
-
-            // Optional Pinch compression band between Low & High AVWAP near latest bars
-            if (av.isPinch && state.avwapShowHigh && av.lastLowAvwap > 0 && av.lastHighAvwap > 0) {
-                const y1 = toY(av.lastHighAvwap), y2 = toY(av.lastLowAvwap);
-                const xStart = toX(state.candles[Math.max(0, state.candles.length - 18)].time);
-                if (y1 != null && y2 != null && xStart != null) {
-                    ctx.save();
-                    ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.14)' : 'rgba(251, 191, 36, 0.12)';
-                    ctx.fillRect(xStart, Math.min(y1, y2), Math.max(20, rightX - xStart), Math.max(4, Math.abs(y2 - y1)));
-                    ctx.restore();
-                }
-            }
-
-            // Optional 20-day SMA comparison line
-            if (state.avwapShowSma20 && Array.isArray(av.sma20)) {
-                drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.72)' : 'rgba(251, 191, 36, 0.65)', 1.3, [3, 3]);
-            }
-
-            // Recent Swing High AVWAP (Resistance)
-            if (state.avwapShowHigh && Array.isArray(av.highSeries)) {
-                drawCurveSeries(av.highSeries, isLight ? '#e11d48' : '#fb7185', 1.8, [6, 4]);
-                if (av.highAnchor) {
-                    const hx = toX(av.highAnchor.time), hy = toY(av.highAnchor.price);
-                    if (hx != null && hy != null) {
-                        ctx.save();
-                        ctx.fillStyle = isLight ? '#e11d48' : '#fb7185';
-                        ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
-                        ctx.font = '800 10px Pretendard, sans-serif';
-                        ctx.textAlign = 'center';
-                        ctx.fillText('⚓ 고점', hx, hy - 10);
-                        ctx.restore();
-                    }
-                }
-            }
-
-            // Active Higher-Low Support AVWAP (Shannon Signature Bold Line)
-            const lowClr = isLight ? '#0f172a' : '#10b981';
-            drawCurveSeries(av.lowSeries, lowClr, 2.5, []);
-            if (av.lowAnchor) {
-                const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
-                if (lx != null && ly != null) {
-                    ctx.save();
-                    ctx.fillStyle = lowClr;
-                    ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
-                    ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
-                    ctx.lineWidth = 1.5;
-                    ctx.stroke();
-                    ctx.font = '800 10px Pretendard, sans-serif';
-                    ctx.textAlign = 'center';
-                    ctx.fillText(av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준', lx, ly + 15);
-                    ctx.restore();
-                }
-            }
-
-            // Right-edge price pills
-            const drawEdgeTag = (val, text, bg, fg) => {
-                if (!(val > 0)) return;
-                const y = toY(val);
-                if (y == null || y < 14 || y > H - 14) return;
-                ctx.save();
-                ctx.font = '800 10.5px Pretendard, sans-serif';
-                const tw = ctx.measureText(text).width + 12;
-                const bx = Math.max(8, rightX - tw - 4);
-                ctx.fillStyle = bg;
-                safeRoundRect(ctx, bx, y - 9, tw, 18, 4);
-                ctx.fill();
-                ctx.fillStyle = fg;
-                ctx.textAlign = 'left';
-                ctx.textBaseline = 'middle';
-                ctx.fillText(text, bx + 6, y);
-                ctx.restore();
-            };
-            drawEdgeTag(av.lastLowAvwap, `⚓ AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`, lowClr, '#ffffff');
-            if (state.avwapShowHigh && av.lastHighAvwap > 0) {
-                drawEdgeTag(av.lastHighAvwap, `고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`, isLight ? '#be123c' : '#e11d48', '#ffffff');
-            }
-
-            // 5-Step Shannon Markers
-            if (state.avwapShowMarkers && Array.isArray(av.signals)) {
-                av.signals.forEach(s => {
-                    const c = state.candles[s.idx];
-                    if (!c) return;
-                    const x = toX(s.time);
-                    if (x == null || x < 10 || x > rightX - 6) return;
-                    const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
-                    const isHold = s.kind === 'shakeout_hold';
-                    const yBase = isUp ? toY(c.low) : toY(c.high);
-                    if (yBase == null) return;
-                    const yDraw = isUp ? Math.min(H - 18, yBase + 16) : Math.max(18, yBase - 16);
-                    const bg = isUp
-                        ? (s.kind === 'vol_breakout' ? '#0284c7' : '#059669')
-                        : (isHold ? 'rgba(245, 158, 11, 0.92)' : '#dc2626');
-                    ctx.save();
-                    ctx.font = '800 10px Pretendard, sans-serif';
-                    const tw = ctx.measureText(s.label).width + 10;
-                    const bx = Math.max(6, Math.min(rightX - tw - 4, x - tw / 2));
-                    ctx.fillStyle = bg;
-                    safeRoundRect(ctx, bx, yDraw - 9, tw, 17, 4);
-                    ctx.fill();
-                    ctx.fillStyle = '#ffffff';
-                    ctx.textAlign = 'left';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillText(s.label, bx + 5, yDraw);
-                    ctx.restore();
-                });
-            }
         }
     }
 
