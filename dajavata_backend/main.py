@@ -2622,6 +2622,47 @@ def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR
     return [buckets[k] for k in order_keys]
 
 
+def _aggregate_annual_candles(bars, vol_key="volume", price_digits=4):
+    """월봉 리스트를 연도별(YYYY0101) 진짜 1년 1봉 OHLCV로 집계 (국내·미국 yearCandle 공통)."""
+    buckets = {}
+    for it in (bars or []):
+        dt = str(it.get("localDate") or "")
+        if len(dt) < 4:
+            continue
+        yr = dt[:4]
+        o = float(it.get("openPrice") or 0)
+        h = float(it.get("highPrice") or o)
+        l = float(it.get("lowPrice") or o)
+        c = float(it.get("closePrice") or o)
+        v = int(it.get(vol_key) or it.get("volume") or it.get("accumulatedTradingVolume") or 0)
+        if c <= 0:
+            continue
+        if o <= 0:
+            o = c
+        b = buckets.get(yr)
+        if b is None:
+            buckets[yr] = {"localDate": f"{yr}0101", "openPrice": o, "highPrice": h, "lowPrice": l, "closePrice": c, vol_key: v}
+        else:
+            if h > b["highPrice"]:
+                b["highPrice"] = h
+            if l < b["lowPrice"]:
+                b["lowPrice"] = l
+            b["closePrice"] = c
+            b[vol_key] += v
+    out = []
+    for yr in sorted(buckets.keys()):
+        b = buckets[yr]
+        out.append({
+            "localDate": b["localDate"],
+            "openPrice": round(b["openPrice"], price_digits),
+            "highPrice": round(b["highPrice"], price_digits),
+            "lowPrice": round(b["lowPrice"], price_digits),
+            "closePrice": round(b["closePrice"], price_digits),
+            vol_key: int(b[vol_key]),
+        })
+    return out
+
+
 def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
     try:
         headers = {
@@ -2671,7 +2712,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 yf_interval = "1mo"
                 yf_range = "10y"
             elif periodType in ("yearCandle", "year"):
-                yf_interval = "3mo"
+                yf_interval = "1mo"
                 yf_range = "max"
             elif us_intra_spec is not None:
                 us_bucket_min, yf_interval, yf_range, us_needs_resample = us_intra_spec
@@ -2737,7 +2778,10 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                         })
                                 if is_intra and us_needs_resample and us_bucket_min and raw_intra_bars:
                                     priceInfos = _resample_yahoo_intraday(raw_intra_bars, us_bucket_min, tz_mode="US", vol_key="volume", price_digits=4)
-                                if len(priceInfos) >= 5:
+                                elif periodType in ("yearCandle", "year") and priceInfos:
+                                    priceInfos = _aggregate_annual_candles(priceInfos, vol_key="volume", price_digits=4)
+                                min_bars = 2 if periodType in ("yearCandle", "year") else 5
+                                if len(priceInfos) >= min_bars:
                                     meta = res0.get("meta") or {}
                                     return {
                                         "symbol": base_ticker,
@@ -3000,6 +3044,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                 "closePrice": float(parts[4]),
                                 "accumulatedTradingVolume": int(parts[5])
                             })
+                        if periodType in ("yearCandle", "year"):
+                            priceInfos = _aggregate_annual_candles(priceInfos, vol_key="accumulatedTradingVolume", price_digits=2)
                         return {"priceInfos": priceInfos}
             except Exception as fe:
                 print(f"[Chart API] fchart 폴백 실패 ({code}):", fe)

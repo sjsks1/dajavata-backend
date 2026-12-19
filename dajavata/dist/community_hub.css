@@ -1152,6 +1152,44 @@ body.light-theme .al-ghost-btn:hover {
     background: #e2e8f0;
     color: #0f172a;
 }
+body.light-theme .al-modal-box {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+    box-shadow: 0 20px 60px rgba(15, 23, 42, 0.18);
+}
+body.light-theme .al-modal-header {
+    background: #f8fafc;
+    border-bottom-color: #e2e8f0;
+    color: #0f172a;
+}
+body.light-theme .al-modal-header h2,
+body.light-theme .al-modal-header h3,
+body.light-theme .al-modal-header strong,
+body.light-theme .al-modal-body h3,
+body.light-theme .al-modal-body h4,
+body.light-theme .al-modal-body label,
+body.light-theme .al-modal-body strong {
+    color: #0f172a;
+}
+body.light-theme .al-modal-body p,
+body.light-theme .al-modal-body small,
+body.light-theme .al-modal-body span[style*="#94a3b8"],
+body.light-theme .al-modal-body span[style*="#cbd5e1"] {
+    color: #475569 !important;
+}
+body.light-theme .al-modal-body input,
+body.light-theme .al-modal-body textarea,
+body.light-theme .al-modal-body select {
+    background: #ffffff !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+}
+body.light-theme .al-tier-card {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #0f172a;
+}
 
 @media (max-width: 640px) {
     .mh-news-ticker {

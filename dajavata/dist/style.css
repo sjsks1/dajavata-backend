@@ -1745,5 +1745,91 @@ body.light-theme .company-toc-list li a:hover {
     color: #2563eb;
 }
 
+/* Individual Stock Briefing Modal Light Theme Polish (Dark Mode Untouched) */
+body.light-theme .sb-modal-card {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+}
+body.light-theme .sb-modal-header {
+    background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+    border-bottom-color: #e2e8f0;
+}
+body.light-theme .sb-stock-name,
+body.light-theme .sb-target-box .val,
+body.light-theme .sb-section-title {
+    color: #0f172a;
+}
+body.light-theme .sb-stock-code {
+    background: #e2e8f0;
+    color: #334155;
+}
+body.light-theme .sb-market-badge {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+}
+body.light-theme .sb-action-btn {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .sb-action-btn:hover {
+    background: #f1f5f9;
+    border-color: #3b82f6;
+    color: #0f172a;
+}
+body.light-theme .sb-action-btn.primary {
+    background: linear-gradient(135deg, #2563eb, #1d4ed8);
+    border-color: #2563eb;
+    color: #ffffff;
+}
+body.light-theme .sb-action-btn.calc {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+body.light-theme .sb-action-btn.star {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #b45309;
+}
+body.light-theme .sb-close-btn {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .sb-target-box,
+body.light-theme .sb-section-card {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #0f172a;
+}
+body.light-theme .sb-target-box .lbl,
+body.light-theme .sb-target-box .sub,
+body.light-theme .sb-chart-legend {
+    color: #475569;
+}
+body.light-theme .sb-chart-panel {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+body.light-theme .sb-tf-group {
+    background: #e2e8f0;
+}
+body.light-theme .sb-tf-btn {
+    color: #475569;
+}
+body.light-theme .sb-tf-btn.active {
+    background: #2563eb;
+    color: #ffffff;
+}
+body.light-theme .sb-chart-tooltip {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
 
 

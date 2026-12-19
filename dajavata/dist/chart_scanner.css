@@ -2787,6 +2787,26 @@ body.light-theme .cs-draw-btn.active {
     background: #0284c7;
     color: #ffffff;
 }
+.cs-draw-btn[data-tool="clear"] {
+    position: relative;
+}
+.cs-draw-count-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: #ef4444;
+    color: #ffffff;
+    font-size: 9.5px;
+    font-weight: 800;
+    line-height: 15px;
+    text-align: center;
+    pointer-events: none;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
 
 
 

@@ -3192,6 +3192,76 @@
         'elliott_triple': { count: 5, name: '엘리엇 삼중 조합 파동', labels: ['(W)', '(X)', '(Y)', '(X2)', '(Z)'] }
     };
 
+    const USER_DRAWINGS_STORAGE_KEY = 'dajavata_user_drawings_v1';
+
+    function readUserDrawingsStore() {
+        try {
+            const raw = localStorage.getItem(USER_DRAWINGS_STORAGE_KEY);
+            if (!raw) return { order: [], items: {} };
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return { order: [], items: {} };
+            return {
+                order: Array.isArray(parsed.order) ? parsed.order : [],
+                items: (parsed.items && typeof parsed.items === 'object') ? parsed.items : {}
+            };
+        } catch (e) {
+            return { order: [], items: {} };
+        }
+    }
+
+    function loadUserDrawingsForStock(code) {
+        const key = String(code || '').trim().toUpperCase();
+        if (!key) return [];
+        const store = readUserDrawingsStore();
+        const arr = store.items[key];
+        return Array.isArray(arr) ? arr.slice(0, 30) : [];
+    }
+
+    function saveUserDrawingsForStock(code, list) {
+        const key = String(code || '').trim().toUpperCase();
+        if (!key) return;
+        try {
+            const store = readUserDrawingsStore();
+            const cleanList = Array.isArray(list) ? list.slice(-30) : [];
+            if (cleanList.length === 0) {
+                delete store.items[key];
+                store.order = store.order.filter(k => k !== key);
+            } else {
+                store.items[key] = cleanList;
+                store.order = [key, ...store.order.filter(k => k !== key)];
+                while (store.order.length > 40) {
+                    const dropped = store.order.pop();
+                    delete store.items[dropped];
+                }
+            }
+            localStorage.setItem(USER_DRAWINGS_STORAGE_KEY, JSON.stringify(store));
+        } catch (e) {}
+    }
+
+    function syncDrawingCountBadge() {
+        const clearBtn = document.querySelector('#cs-drawing-toolbar .cs-draw-btn[data-tool="clear"]');
+        if (!clearBtn) return;
+        const cnt = Array.isArray(state.userDrawings) ? state.userDrawings.length : 0;
+        let badge = clearBtn.querySelector('.cs-draw-count-badge');
+        if (cnt > 0) {
+            if (!badge) {
+                badge = document.createElement('span');
+                badge.className = 'cs-draw-count-badge';
+                clearBtn.appendChild(badge);
+            }
+            badge.textContent = String(cnt);
+            clearBtn.title = `현재 종목 수동 작도 ${cnt}개 전체 지우기 (자동 저장됨)`;
+        } else {
+            if (badge) badge.remove();
+            clearBtn.title = '모든 작도 지우기';
+        }
+    }
+
+    function persistCurrentDrawings() {
+        saveUserDrawingsForStock(state.selectedStockCode, state.userDrawings);
+        syncDrawingCountBadge();
+    }
+
     function initDrawingEngine(container) {
         const toolbar = container.querySelector('#cs-drawing-toolbar');
         const overlay = container.querySelector('#cs-drawing-overlay');
@@ -3254,6 +3324,7 @@
                     if (confirm('내가 그린 모든 작도(피보나치, 패턴, 선, 박스 등)를 삭제하시겠습니까?')) {
                         state.userDrawings = [];
                         state.multiPoints = [];
+                        persistCurrentDrawings();
                         redrawDrawings();
                     }
                     return;
@@ -3357,6 +3428,7 @@
                 if (state.userDrawings && state.userDrawings.length > 0) {
                     e.preventDefault();
                     state.userDrawings.pop();
+                    persistCurrentDrawings();
                     redrawDrawings();
                 }
                 return;
@@ -3383,6 +3455,7 @@
                 if (isTyping) return;
                 if (state.userDrawings.length > 0) {
                     state.userDrawings.pop();
+                    persistCurrentDrawings();
                     redrawDrawings();
                 }
             }
@@ -3406,6 +3479,7 @@
                         color: '#38bdf8'
                     });
                     state.multiPoints = [];
+                    persistCurrentDrawings();
                     redrawDrawings();
                 } else {
                     redrawDrawings();
@@ -3429,6 +3503,7 @@
                     color: '#38bdf8'
                 });
                 state.isDrawingNow = false;
+                persistCurrentDrawings();
                 redrawDrawings();
             } else if (state.activeTool === 'text') {
                 const text = prompt('차트에 남길 메모를 입력하세요:', '주요 매물대 체크');
@@ -3440,6 +3515,7 @@
                         text: text,
                         color: '#f8fafc'
                     });
+                    persistCurrentDrawings();
                 }
                 state.isDrawingNow = false;
                 redrawDrawings();
@@ -3517,6 +3593,7 @@
                     endY: endY,
                     color: state.activeTool === 'box' ? 'rgba(56, 189, 248, 0.25)' : '#38bdf8'
                 });
+                persistCurrentDrawings();
             }
 
             state.isDrawingNow = false;
@@ -4253,15 +4330,16 @@
     }
 
     function drawRatioBadge(ctx, text, x, y, color) {
+        const isLight = document.body.classList.contains('light-theme');
         ctx.save();
         ctx.font = 'bold 10px monospace';
         const w = ctx.measureText(text).width + 8;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+        ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.95)' : 'rgba(15, 23, 42, 0.92)';
         ctx.fillRect(x - w / 2, y - 8, w, 16);
-        ctx.strokeStyle = color || '#38bdf8';
+        ctx.strokeStyle = color || (isLight ? '#0284c7' : '#38bdf8');
         ctx.lineWidth = 1;
         ctx.strokeRect(x - w / 2, y - 8, w, 16);
-        ctx.fillStyle = color || '#38bdf8';
+        ctx.fillStyle = isLight ? '#0f172a' : (color || '#38bdf8');
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(text, x, y);
@@ -7114,6 +7192,20 @@
         if (!code) return;
         const mySeq = ++selectStockSeq;
         const cleanCode = String(code).trim().toUpperCase();
+        const prevLoadedCode = state._drawingsLoadedFor || '';
+        if (prevLoadedCode && prevLoadedCode !== cleanCode) {
+            saveUserDrawingsForStock(prevLoadedCode, state.userDrawings);
+            state.userDrawings = loadUserDrawingsForStock(cleanCode);
+            state.multiPoints = [];
+            state._drawingsLoadedFor = cleanCode;
+            syncDrawingCountBadge();
+        } else if (!prevLoadedCode) {
+            if (!state.userDrawings || state.userDrawings.length === 0) {
+                state.userDrawings = loadUserDrawingsForStock(cleanCode);
+            }
+            state._drawingsLoadedFor = cleanCode;
+            syncDrawingCountBadge();
+        }
         state.selectedStockCode = cleanCode;
         const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
         let stock = state.stocksList.find(s => s.code === cleanCode) || usPool.find(s => s.code === cleanCode) || OVERSEAS_STOCKS.find(s => s.code === cleanCode);
