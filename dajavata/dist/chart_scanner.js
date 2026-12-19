@@ -6410,7 +6410,14 @@
                 url.searchParams.set('view', 'scanner');
                 url.searchParams.set('code', code);
                 if (tf && tf !== '1D') url.searchParams.set('tf', tf);
-                if (state.lastAppliedPreset) url.searchParams.set('preset', state.lastAppliedPreset);
+                if (state.lastAppliedPreset) {
+                    url.searchParams.set('preset', state.lastAppliedPreset);
+                } else if (window.ChartQuantLab && typeof window.ChartQuantLab.getActiveKeys === 'function') {
+                    const activeQl = window.ChartQuantLab.getActiveKeys();
+                    if (Array.isArray(activeQl) && activeQl.length > 0) {
+                        url.searchParams.set('ql', activeQl.join(','));
+                    }
+                }
                 if (state.compareSymbol && String(state.compareSymbol).toUpperCase() !== String(code).toUpperCase()) {
                     url.searchParams.set('cmp', state.compareSymbol);
                 }
@@ -8772,6 +8779,13 @@
             return true;
         },
 
+        applyQuantKeys(rawList) {
+            if (!window.ChartQuantLab || typeof window.ChartQuantLab.applyCustomKeys !== 'function') return false;
+            const ok = window.ChartQuantLab.applyCustomKeys(rawList);
+            if (ok) state.lastAppliedPreset = '';
+            return ok;
+        },
+
         applyCompare(sym) {
             const clean = String(sym || '').trim().toUpperCase();
             if (!clean || clean === String(state.selectedStockCode || '').trim().toUpperCase()) {
@@ -8853,6 +8867,9 @@
                 }
                 if (presetParam) {
                     setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam), 80);
+                } else if (params.get('ql')) {
+                    const qlParam = params.get('ql');
+                    setTimeout(() => window.ChartScanner.applyQuantKeys(qlParam), 100);
                 }
             }
         } catch (e) { }

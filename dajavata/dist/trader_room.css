@@ -1625,4 +1625,67 @@ body.light-theme .trader-workspace-container td strong[style*="#fff"] {
     color: #0f172a !important;
 }
 
+/* Local Backup Reminder Banner (Dark + Light Theme) */
+.tw-backup-reminder-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 16px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    color: #fde68a;
+    font-size: 12.5px;
+}
+.tw-br-text {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 1.45;
+}
+.tw-br-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+.tw-br-btn-save {
+    padding: 5px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(251, 191, 36, 0.55);
+    background: rgba(245, 158, 11, 0.22);
+    color: #fef3c7;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.tw-br-btn-save:hover { background: rgba(245, 158, 11, 0.36); }
+.tw-br-btn-close {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    background: transparent;
+    color: #fde68a;
+    font-size: 15px;
+    cursor: pointer;
+}
+body.light-theme .tw-backup-reminder-banner {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #78350f;
+}
+body.light-theme .tw-br-btn-save {
+    background: #f59e0b;
+    border-color: #d97706;
+    color: #ffffff;
+}
+body.light-theme .tw-br-btn-save:hover { background: #d97706; }
+body.light-theme .tw-br-btn-close {
+    border-color: #fcd34d;
+    color: #92400e;
+}
+
 

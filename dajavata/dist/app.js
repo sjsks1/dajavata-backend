@@ -1053,6 +1053,10 @@ document.addEventListener('DOMContentLoaded', () => {
                             setTimeout(() => window.ChartScanner.applyCompare(cmpParam), 260);
                         }
                     }
+                    const qlParam = params.get('ql');
+                    if (qlParam && typeof window.ChartScanner.applyQuantKeys === 'function') {
+                        setTimeout(() => window.ChartScanner.applyQuantKeys(qlParam), 160);
+                    }
                     setPageSeo("AI 차트 스캐너", "다자바타 AI 실시간 차트 분석 및 시그널 랩");
                     return true;
                 }
@@ -3626,15 +3630,22 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // 라이트/다크 테마 토글
+    // 라이트/다크 테마 토글 (+ 모바일 브라우저 상단바 theme-color 실시간 동기화)
+    function syncThemeColorMeta(isLight) {
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', isLight ? '#f8fafc' : '#0a0b10');
+    }
     if (footerThemeToggle) {
         const savedTheme = localStorage.getItem('dajavata_theme') || 'dark';
         if (savedTheme === 'light') {
             document.documentElement.setAttribute('data-theme', 'light');
             document.body.classList.add('light-theme');
+            syncThemeColorMeta(true);
             if (footerThemeLabel) footerThemeLabel.textContent = '다크 테마로';
             const icon = footerThemeToggle.querySelector('i');
             if (icon) icon.className = 'ph ph-moon';
+        } else {
+            syncThemeColorMeta(false);
         }
 
         footerThemeToggle.addEventListener('click', () => {
@@ -3642,6 +3653,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (isLight) {
                 document.documentElement.removeAttribute('data-theme');
                 document.body.classList.remove('light-theme');
+                syncThemeColorMeta(false);
                 localStorage.setItem('dajavata_theme', 'dark');
                 if (footerThemeLabel) footerThemeLabel.textContent = '라이트 테마로';
                 const icon = footerThemeToggle.querySelector('i');
@@ -3649,6 +3661,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 document.documentElement.setAttribute('data-theme', 'light');
                 document.body.classList.add('light-theme');
+                syncThemeColorMeta(true);
                 localStorage.setItem('dajavata_theme', 'light');
                 if (footerThemeLabel) footerThemeLabel.textContent = '다크 테마로';
                 const icon = footerThemeToggle.querySelector('i');

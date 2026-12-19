@@ -8417,6 +8417,46 @@
         });
     }
 
+    const QL_SLUG_TO_KEY = {
+        vcp: 'showVcp',
+        oneil: 'showOneil',
+        stockbee: 'showStockbee',
+        score: 'showScorecard',
+        fib: 'showAutoFib',
+        vsr: 'showVolSr',
+        smc: 'showSmc',
+        klc: 'showKlc',
+        mtf: 'showMtf',
+        acp: 'showAcp',
+        top5: 'showTop5',
+        classic: 'showClassic',
+    };
+
+    function getActiveQuantSlugs() {
+        return Object.keys(QL_SLUG_TO_KEY).filter((slug) => !!state[QL_SLUG_TO_KEY[slug]]);
+    }
+
+    function applyCustomQuantSlugs(rawList) {
+        const slugs = Array.isArray(rawList)
+            ? rawList
+            : String(rawList || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+        const valid = slugs.filter((s) => !!QL_SLUG_TO_KEY[s]);
+        if (!valid.length) return false;
+        Object.values(QL_SLUG_TO_KEY).forEach((k) => { state[k] = false; });
+        state.barCollapsed = false;
+        valid.forEach((s) => { state[QL_SLUG_TO_KEY[s]] = true; });
+        savePrefs();
+        syncAllToolbarCheckboxes();
+        Object.values(QL_SLUG_TO_KEY).forEach((k) => { if (state[k]) ensureComputed(k); });
+        if (!state.showMtf) state.mtf = null;
+        renderSummaryBar();
+        renderMtfMatrixPanel();
+        renderTop5OscPanel();
+        renderClassicOscPanel();
+        if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+        return true;
+    }
+
     function applyQuantPreset(name) {
         const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic'];
         allKeys.forEach((k) => { state[k] = false; });
@@ -8555,6 +8595,12 @@
                 clsDrawerCollapsed: state.clsDrawerCollapsed,
                 acpEnabled: state.acpEnabled,
             };
+        },
+        getActiveKeys() {
+            return getActiveQuantSlugs();
+        },
+        applyCustomKeys(rawList) {
+            return applyCustomQuantSlugs(rawList);
         },
         bindToolbar(container, redrawFn) {
             state.redrawCallback = redrawFn;

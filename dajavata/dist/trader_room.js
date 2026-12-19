@@ -141,6 +141,7 @@
             a.download = `dajavata_trading_backup_${dateStr}.json`;
             a.click();
             URL.revokeObjectURL(url);
+            try { localStorage.setItem('dajavata_trader_last_backup_ts', String(Date.now())); } catch (e) {}
         },
         importJSON(file, onSuccess) {
             const reader = new FileReader();
@@ -3993,6 +3994,56 @@
                     break;
                 default:
                     Views.renderToday(workspace);
+            }
+
+            // 로컬 데이터 유실 방지용 부드러운 자체 백업 리마인더 배너 (데이터 보관함 제외, 닫기 가능)
+            if (viewAction !== 'trader-vault') {
+                try {
+                    const dismissed = sessionStorage.getItem('dajavata_backup_banner_dismissed') === '1';
+                    const hasSavedDb = !!localStorage.getItem(DB_KEY);
+                    const db = Storage.load();
+                    const userPlans = (db.plans && db.plans.filter(p => p && p.id !== 'plan-sample-1').length) || 0;
+                    const userJournals = (db.journal && db.journal.filter(j => j && j.id !== 'journal-sample-1').length) || 0;
+                    const totalRecs = userPlans + userJournals;
+                    const lastTs = Number(localStorage.getItem('dajavata_trader_last_backup_ts') || 0);
+                    const daysSince = lastTs > 0 ? Math.floor((Date.now() - lastTs) / 86400000) : null;
+                    const needsRemind = !dismissed && hasSavedDb && totalRecs >= 3 && (daysSince === null || daysSince >= 7);
+                    const oldBanner = workspace.querySelector('#tw-backup-reminder-banner');
+                    if (oldBanner) oldBanner.remove();
+                    if (needsRemind) {
+                        const banner = document.createElement('div');
+                        banner.id = 'tw-backup-reminder-banner';
+                        banner.className = 'tw-backup-reminder-banner';
+                        const statusTxt = daysSince === null
+                            ? `저장된 매매기록 ${totalRecs}건 · 아직 JSON 백업 이력이 없습니다.`
+                            : `마지막 백업 후 ${daysSince}일 경과 (저장된 매매기록 ${totalRecs}건)`;
+                        banner.innerHTML = `
+                            <div class="tw-br-text">
+                                <span>💾</span>
+                                <span><strong>로컬 데이터 안전 백업 안내:</strong> ${statusTxt} 브라우저 캐시 삭제 전 1클릭 JSON 백업을 권장합니다.</span>
+                            </div>
+                            <div class="tw-br-actions">
+                                <button type="button" class="tw-br-btn-save" id="tw-br-btn-export">📥 지금 JSON 백업</button>
+                                <button type="button" class="tw-br-btn-close" id="tw-br-btn-dismiss" aria-label="안내 닫기">×</button>
+                            </div>
+                        `;
+                        workspace.insertBefore(banner, workspace.firstChild);
+                        const expBtn = banner.querySelector('#tw-br-btn-export');
+                        if (expBtn) {
+                            expBtn.addEventListener('click', () => {
+                                Storage.exportJSON();
+                                banner.remove();
+                            });
+                        }
+                        const clsBtn = banner.querySelector('#tw-br-btn-dismiss');
+                        if (clsBtn) {
+                            clsBtn.addEventListener('click', () => {
+                                try { sessionStorage.setItem('dajavata_backup_banner_dismissed', '1'); } catch (e) {}
+                                banner.remove();
+                            });
+                        }
+                    }
+                } catch (e) {}
             }
         }
     };
