@@ -3335,21 +3335,50 @@
         return { x, y, price, time, logical, snapped: !!snap.snapped, ohlcKey: snap.ohlcKey || '' };
     }
 
-    function projectAnchorToPixel(anchor, fallbackX, fallbackY) {
-        if (!anchor) return { x: fallbackX, y: fallbackY, price: null, logical: null };
+    function anchorTimeToEpochSec(t) {
+        if (t == null) return null;
+        if (typeof t === 'number' && Number.isFinite(t)) return t > 1e12 ? Math.floor(t / 1000) : t;
+        if (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t)) {
+            const ms = Date.parse(t.slice(0, 10) + 'T00:00:00Z');
+            return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+        }
+        return null;
+    }
+
+    function projectAnchorToPixel(anchor, fallbackX, fallbackY, allowLogicalFallback = true) {
+        if (!anchor) return { x: fallbackX, y: fallbackY, price: null, logical: null, hidden: false };
         let px = anchor.x !== undefined ? anchor.x : fallbackX;
         let py = anchor.y !== undefined ? anchor.y : fallbackY;
+        let mappedX = null;
         if (state.chartInstance && state.candlestickSeries) {
             try {
                 const ts = state.chartInstance.timeScale();
-                let mappedX = null;
                 if (anchor.time != null && typeof ts.timeToCoordinate === 'function') {
                     const tx = ts.timeToCoordinate(anchor.time);
                     if (tx != null && !isNaN(tx)) mappedX = tx;
                 }
-                if (mappedX == null && anchor.logical != null && typeof ts.logicalToCoordinate === 'function') {
+                if (mappedX == null && allowLogicalFallback && anchor.logical != null && typeof ts.logicalToCoordinate === 'function') {
                     const lx = ts.logicalToCoordinate(anchor.logical);
                     if (lx != null && !isNaN(lx)) mappedX = lx;
+                }
+                if (mappedX == null && !allowLogicalFallback && anchor.time != null && state.currentCandles && state.currentCandles.length >= 2) {
+                    // 타 타임프레임(예: 일봉->15분봉) 전환 시 실제 차트 시간 범위 안에 있을 때만 가장 가까운 봉으로 안전 매핑
+                    const targetSec = anchorTimeToEpochSec(anchor.time);
+                    const firstSec = anchorTimeToEpochSec(state.currentCandles[0].time);
+                    const lastSec = anchorTimeToEpochSec(state.currentCandles[state.currentCandles.length - 1].time);
+                    if (targetSec != null && firstSec != null && lastSec != null && targetSec >= firstSec - 86400 && targetSec <= lastSec + 86400) {
+                        let bestIdx = 0, bestDiff = Infinity;
+                        for (let i = 0; i < state.currentCandles.length; i++) {
+                            const cs = anchorTimeToEpochSec(state.currentCandles[i].time);
+                            if (cs == null) continue;
+                            const d = Math.abs(cs - targetSec);
+                            if (d < bestDiff) { bestDiff = d; bestIdx = i; }
+                        }
+                        const bx = ts.timeToCoordinate(state.currentCandles[bestIdx].time);
+                        if (bx != null && !isNaN(bx)) mappedX = bx;
+                    } else {
+                        return { x: px, y: py, price: anchor.price != null ? anchor.price : null, logical: null, hidden: true };
+                    }
                 }
                 if (mappedX != null) px = mappedX;
                 if (anchor.price != null && typeof state.candlestickSeries.priceToCoordinate === 'function') {
@@ -3358,15 +3387,21 @@
                 }
             } catch (e) {}
         }
-        return { x: px, y: py, price: anchor.price != null ? anchor.price : null, logical: anchor.logical != null ? anchor.logical : null };
+        return { x: px, y: py, price: anchor.price != null ? anchor.price : null, logical: anchor.logical != null ? anchor.logical : null, hidden: false };
     }
 
     function projectShapeToPixels(rawShape) {
         if (!rawShape) return rawShape;
         const s = Object.assign({}, rawShape);
+        // 수평선은 가격 기반이므로 전 타임프레임 공용, 시간 기반 작도는 동일 타임프레임일 때만 logical 폴백 허용
+        const sameTf = !rawShape.tf || rawShape.tf === state.activeTimeframe;
         if (rawShape.p1 || rawShape.p2) {
-            const pp1 = projectAnchorToPixel(rawShape.p1, rawShape.startX, rawShape.startY);
-            const pp2 = projectAnchorToPixel(rawShape.p2, rawShape.endX, rawShape.endY);
+            const pp1 = projectAnchorToPixel(rawShape.p1, rawShape.startX, rawShape.startY, sameTf);
+            const pp2 = projectAnchorToPixel(rawShape.p2, rawShape.endX, rawShape.endY, sameTf);
+            if (pp1.hidden && pp2.hidden) {
+                s._hiddenOnTf = true;
+                return s;
+            }
             s.startX = pp1.x;
             s.startY = pp1.y;
             s.endX = pp2.x;
@@ -3377,18 +3412,28 @@
             s._p2Logical = pp2.logical;
         }
         if (Array.isArray(rawShape.points)) {
+            let allHidden = rawShape.points.length > 0;
             s.points = rawShape.points.map(pt => {
-                const pr = projectAnchorToPixel(pt, pt.x, pt.y);
+                const pr = projectAnchorToPixel(pt, pt.x, pt.y, sameTf);
+                if (!pr.hidden) allHidden = false;
                 return { x: pr.x, y: pr.y, price: pr.price, time: pt.time, logical: pr.logical };
             });
+            if (allHidden) {
+                s._hiddenOnTf = true;
+                return s;
+            }
         }
         if (rawShape.type === 'horizontal' && rawShape.price != null) {
-            const hp = projectAnchorToPixel({ price: rawShape.price, y: rawShape.y }, 0, rawShape.y);
+            const hp = projectAnchorToPixel({ price: rawShape.price, y: rawShape.y }, 0, rawShape.y, true);
             s.y = hp.y;
             s._price = rawShape.price;
         }
         if (rawShape.type === 'text' && rawShape.anchor) {
-            const tp = projectAnchorToPixel(rawShape.anchor, rawShape.x, rawShape.y);
+            const tp = projectAnchorToPixel(rawShape.anchor, rawShape.x, rawShape.y, sameTf);
+            if (tp.hidden) {
+                s._hiddenOnTf = true;
+                return s;
+            }
             s.x = tp.x;
             s.y = tp.y;
         }
@@ -3611,7 +3656,9 @@
             }
         });
 
-        // 캔버스 마우스 다운 이벤트 (차트 가격·시간 좌표 고정 + OHLC 자석 스냅 지원)
+        let activeBrushPoints = [];
+
+        // 캔버스 마우스 다운 이벤트 (차트 가격·시간 좌표 고정 + OHLC 자석 스냅 + 자유 브러시 지원)
         overlay.addEventListener('mousedown', (e) => {
             if (state.activeTool === 'cursor') return;
 
@@ -3628,6 +3675,7 @@
                 if (state.multiPoints.length === multiCfg.count) {
                     state.userDrawings.push({
                         type: state.activeTool,
+                        tf: state.activeTimeframe,
                         points: [...state.multiPoints],
                         color: '#38bdf8'
                     });
@@ -3639,6 +3687,7 @@
                     const ctx = overlay.getContext('2d');
                     drawSingleShape(ctx, {
                         type: state.activeTool,
+                        tf: state.activeTimeframe,
                         points: [...state.multiPoints, anchor],
                         color: '#38bdf8'
                     }, true);
@@ -3648,6 +3697,11 @@
 
             state.isDrawingNow = true;
             state.drawStartPoint = anchor;
+
+            if (state.activeTool === 'brush') {
+                activeBrushPoints = [anchor];
+                return;
+            }
 
             if (state.activeTool === 'horizontal') {
                 state.userDrawings.push({
@@ -3664,6 +3718,7 @@
                 if (text) {
                     state.userDrawings.push({
                         type: 'text',
+                        tf: state.activeTimeframe,
                         x: x,
                         y: y,
                         anchor: anchor,
@@ -3677,7 +3732,7 @@
             }
         });
 
-        // 캔버스 마우스 이동 (실시간 작도 프리뷰 & OHLC 자석 하이라이트 & 가이드 툴팁)
+        // 캔버스 마우스 이동 (실시간 작도 프리뷰 & 자유 브러시 곡선 & OHLC 자석 하이라이트 & 가이드 툴팁)
         overlay.addEventListener('mousemove', (e) => {
             const rect = overlay.getBoundingClientRect();
             const rawX = e.clientX - rect.left;
@@ -3692,6 +3747,7 @@
                 const ctx = overlay.getContext('2d');
                 drawSingleShape(ctx, {
                     type: state.activeTool,
+                    tf: state.activeTimeframe,
                     points: [...state.multiPoints, curAnchor],
                     color: '#38bdf8'
                 }, true);
@@ -3725,10 +3781,26 @@
                 return;
             }
 
+            if (state.activeTool === 'brush') {
+                const lastPt = activeBrushPoints[activeBrushPoints.length - 1];
+                if (!lastPt || (Math.hypot(currentX - lastPt.x, currentY - lastPt.y) >= 5 && activeBrushPoints.length < 180)) {
+                    activeBrushPoints.push(curAnchor);
+                }
+                redrawDrawings();
+                drawSingleShape(overlay.getContext('2d'), {
+                    type: 'brush',
+                    tf: state.activeTimeframe,
+                    points: activeBrushPoints,
+                    color: '#38bdf8'
+                }, true);
+                return;
+            }
+
             redrawDrawings();
             const ctx = overlay.getContext('2d');
             drawSingleShape(ctx, {
                 type: state.activeTool,
+                tf: state.activeTimeframe,
                 startX: state.drawStartPoint.x,
                 startY: state.drawStartPoint.y,
                 endX: currentX,
@@ -3740,7 +3812,7 @@
             drawMagnetIndicator(ctx, curAnchor);
         });
 
-        // 캔버스 마우스 업 (2점 드래그 작도 완료 — 차트 가격·시간 좌표 저장)
+        // 캔버스 마우스 업 (자유 브러시 / 2점 드래그 작도 완료 — 차트 가격·시간 좌표 & 타임프레임 저장)
         overlay.addEventListener('mouseup', (e) => {
             const multiCfg = MULTI_POINT_CONFIG[state.activeTool];
             if (multiCfg) return;
@@ -3754,10 +3826,32 @@
             const endX = endAnchor.x;
             const endY = endAnchor.y;
 
+            if (state.activeTool === 'brush') {
+                const lastPt = activeBrushPoints[activeBrushPoints.length - 1];
+                if (!lastPt || Math.hypot(endX - lastPt.x, endY - lastPt.y) >= 2) {
+                    activeBrushPoints.push(endAnchor);
+                }
+                if (activeBrushPoints.length >= 2) {
+                    state.userDrawings.push({
+                        type: 'brush',
+                        tf: state.activeTimeframe,
+                        points: [...activeBrushPoints],
+                        color: '#38bdf8'
+                    });
+                    persistCurrentDrawings();
+                }
+                activeBrushPoints = [];
+                state.isDrawingNow = false;
+                state.drawStartPoint = null;
+                redrawDrawings();
+                return;
+            }
+
             const dist = Math.hypot(endX - state.drawStartPoint.x, endY - state.drawStartPoint.y);
             if (dist > 3) {
                 state.userDrawings.push({
                     type: state.activeTool,
+                    tf: state.activeTimeframe,
                     startX: state.drawStartPoint.x,
                     startY: state.drawStartPoint.y,
                     endX: endX,
@@ -4583,6 +4677,7 @@
     // -------------------------------------------------------------
     function drawSingleShape(ctx, rawShape, isPreview) {
         const shape = projectShapeToPixels(rawShape);
+        if (!shape || shape._hiddenOnTf) return;
         const isLightTheme = document.body.classList.contains('light-theme');
         ctx.save();
         ctx.strokeStyle = shape.color || (isLightTheme ? '#0284c7' : '#38bdf8');
@@ -4720,15 +4815,31 @@
                 ctx.fillText(line2, cx + cardW / 2, cy + 28);
             }
         }
-        // 5. 자유 브러시 (Brush)
+        // 5. 자유 브러시 (Brush — 부드러운 자유 필기 곡선 + 차트 좌표 고정)
         else if (shape.type === 'brush') {
-            ctx.beginPath();
-            ctx.arc(shape.startX, shape.startY, 3, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.beginPath();
-            ctx.moveTo(shape.startX, shape.startY);
-            ctx.lineTo(shape.endX, shape.endY);
-            ctx.stroke();
+            if (Array.isArray(shape.points) && shape.points.length >= 2) {
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.lineWidth = 2.4;
+                ctx.beginPath();
+                ctx.moveTo(shape.points[0].x, shape.points[0].y);
+                for (let i = 1; i < shape.points.length - 1; i++) {
+                    const mx = (shape.points[i].x + shape.points[i + 1].x) / 2;
+                    const my = (shape.points[i].y + shape.points[i + 1].y) / 2;
+                    ctx.quadraticCurveTo(shape.points[i].x, shape.points[i].y, mx, my);
+                }
+                const last = shape.points[shape.points.length - 1];
+                ctx.lineTo(last.x, last.y);
+                ctx.stroke();
+            } else {
+                ctx.beginPath();
+                ctx.arc(shape.startX, shape.startY, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(shape.startX, shape.startY);
+                ctx.lineTo(shape.endX, shape.endY);
+                ctx.stroke();
+            }
         }
         // 6. 피보나치 되돌림 (Fibonacci Retracement - Alt+F)
         else if (shape.type === 'fibonacci') {
