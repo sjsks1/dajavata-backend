@@ -3262,6 +3262,156 @@
         syncDrawingCountBadge();
     }
 
+    function snapPointWithMagnet(rawX, rawY) {
+        if (!state.isMagnet || !state.chartInstance || !state.candlestickSeries || !state.currentCandles || state.currentCandles.length === 0) {
+            return { x: rawX, y: rawY, snapped: false };
+        }
+        try {
+            const ts = state.chartInstance.timeScale();
+            const ser = state.candlestickSeries;
+            const logical = ts.coordinateToLogical(rawX);
+            if (logical == null || !Number.isFinite(logical)) return { x: rawX, y: rawY, snapped: false };
+            const idx = Math.max(0, Math.min(state.currentCandles.length - 1, Math.round(logical)));
+            const c = state.currentCandles[idx];
+            if (!c) return { x: rawX, y: rawY, snapped: false };
+            const cx = ts.timeToCoordinate(c.time);
+            const candidates = [
+                { k: 'H', p: Number(c.high) },
+                { k: 'L', p: Number(c.low) },
+                { k: 'C', p: Number(c.close) },
+                { k: 'O', p: Number(c.open) }
+            ].filter(v => Number.isFinite(v.p) && v.p > 0);
+            let bestY = rawY, bestP = null, bestK = '', bestDist = Infinity;
+            for (const cand of candidates) {
+                const py = ser.priceToCoordinate(cand.p);
+                if (py == null || isNaN(py)) continue;
+                const d = Math.abs(py - rawY);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestY = py;
+                    bestP = cand.p;
+                    bestK = cand.k;
+                }
+            }
+            if (bestP != null && bestDist <= 90) {
+                return {
+                    x: (cx != null && !isNaN(cx)) ? cx : rawX,
+                    y: bestY,
+                    price: bestP,
+                    time: c.time,
+                    logical: idx,
+                    snapped: true,
+                    ohlcKey: bestK
+                };
+            }
+        } catch (e) {}
+        return { x: rawX, y: rawY, snapped: false };
+    }
+
+    function captureChartAnchor(rawX, rawY) {
+        const snap = snapPointWithMagnet(rawX, rawY);
+        const x = snap.x;
+        const y = snap.y;
+        let price = snap.price != null ? snap.price : null;
+        let time = snap.time != null ? snap.time : null;
+        let logical = snap.logical != null ? snap.logical : null;
+        if (state.chartInstance && state.candlestickSeries) {
+            try {
+                if (price == null && typeof state.candlestickSeries.coordinateToPrice === 'function') {
+                    const p = state.candlestickSeries.coordinateToPrice(y);
+                    if (p != null && Number.isFinite(p)) price = Number(p);
+                }
+                const ts = state.chartInstance.timeScale();
+                if (time == null && typeof ts.coordinateToTime === 'function') {
+                    const t = ts.coordinateToTime(x);
+                    if (t != null) time = t;
+                }
+                if (logical == null && typeof ts.coordinateToLogical === 'function') {
+                    const l = ts.coordinateToLogical(x);
+                    if (l != null && Number.isFinite(l)) logical = Number(l);
+                }
+            } catch (e) {}
+        }
+        return { x, y, price, time, logical, snapped: !!snap.snapped, ohlcKey: snap.ohlcKey || '' };
+    }
+
+    function projectAnchorToPixel(anchor, fallbackX, fallbackY) {
+        if (!anchor) return { x: fallbackX, y: fallbackY, price: null, logical: null };
+        let px = anchor.x !== undefined ? anchor.x : fallbackX;
+        let py = anchor.y !== undefined ? anchor.y : fallbackY;
+        if (state.chartInstance && state.candlestickSeries) {
+            try {
+                const ts = state.chartInstance.timeScale();
+                let mappedX = null;
+                if (anchor.time != null && typeof ts.timeToCoordinate === 'function') {
+                    const tx = ts.timeToCoordinate(anchor.time);
+                    if (tx != null && !isNaN(tx)) mappedX = tx;
+                }
+                if (mappedX == null && anchor.logical != null && typeof ts.logicalToCoordinate === 'function') {
+                    const lx = ts.logicalToCoordinate(anchor.logical);
+                    if (lx != null && !isNaN(lx)) mappedX = lx;
+                }
+                if (mappedX != null) px = mappedX;
+                if (anchor.price != null && typeof state.candlestickSeries.priceToCoordinate === 'function') {
+                    const mp = state.candlestickSeries.priceToCoordinate(anchor.price);
+                    if (mp != null && !isNaN(mp)) py = mp;
+                }
+            } catch (e) {}
+        }
+        return { x: px, y: py, price: anchor.price != null ? anchor.price : null, logical: anchor.logical != null ? anchor.logical : null };
+    }
+
+    function projectShapeToPixels(rawShape) {
+        if (!rawShape) return rawShape;
+        const s = Object.assign({}, rawShape);
+        if (rawShape.p1 || rawShape.p2) {
+            const pp1 = projectAnchorToPixel(rawShape.p1, rawShape.startX, rawShape.startY);
+            const pp2 = projectAnchorToPixel(rawShape.p2, rawShape.endX, rawShape.endY);
+            s.startX = pp1.x;
+            s.startY = pp1.y;
+            s.endX = pp2.x;
+            s.endY = pp2.y;
+            s._p1Price = pp1.price;
+            s._p2Price = pp2.price;
+            s._p1Logical = pp1.logical;
+            s._p2Logical = pp2.logical;
+        }
+        if (Array.isArray(rawShape.points)) {
+            s.points = rawShape.points.map(pt => {
+                const pr = projectAnchorToPixel(pt, pt.x, pt.y);
+                return { x: pr.x, y: pr.y, price: pr.price, time: pt.time, logical: pr.logical };
+            });
+        }
+        if (rawShape.type === 'horizontal' && rawShape.price != null) {
+            const hp = projectAnchorToPixel({ price: rawShape.price, y: rawShape.y }, 0, rawShape.y);
+            s.y = hp.y;
+            s._price = rawShape.price;
+        }
+        if (rawShape.type === 'text' && rawShape.anchor) {
+            const tp = projectAnchorToPixel(rawShape.anchor, rawShape.x, rawShape.y);
+            s.x = tp.x;
+            s.y = tp.y;
+        }
+        return s;
+    }
+
+    function drawMagnetIndicator(ctx, snap) {
+        if (!snap || !snap.snapped) return;
+        ctx.save();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(snap.x, snap.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(snap.x, snap.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
     function initDrawingEngine(container) {
         const toolbar = container.querySelector('#cs-drawing-toolbar');
         const overlay = container.querySelector('#cs-drawing-overlay');
@@ -3461,17 +3611,20 @@
             }
         });
 
-        // 캔버스 마우스 다운 이벤트
+        // 캔버스 마우스 다운 이벤트 (차트 가격·시간 좌표 고정 + OHLC 자석 스냅 지원)
         overlay.addEventListener('mousedown', (e) => {
             if (state.activeTool === 'cursor') return;
 
             const rect = overlay.getBoundingClientRect();
-            const x = e.clientX - rect.left;
-            const y = e.clientY - rect.top;
+            const rawX = e.clientX - rect.left;
+            const rawY = e.clientY - rect.top;
+            const anchor = captureChartAnchor(rawX, rawY);
+            const x = anchor.x;
+            const y = anchor.y;
 
             const multiCfg = MULTI_POINT_CONFIG[state.activeTool];
             if (multiCfg) {
-                state.multiPoints.push({ x, y });
+                state.multiPoints.push(anchor);
                 if (state.multiPoints.length === multiCfg.count) {
                     state.userDrawings.push({
                         type: state.activeTool,
@@ -3486,7 +3639,7 @@
                     const ctx = overlay.getContext('2d');
                     drawSingleShape(ctx, {
                         type: state.activeTool,
-                        points: [...state.multiPoints, { x, y }],
+                        points: [...state.multiPoints, anchor],
                         color: '#38bdf8'
                     }, true);
                 }
@@ -3494,12 +3647,13 @@
             }
 
             state.isDrawingNow = true;
-            state.drawStartPoint = { x, y };
+            state.drawStartPoint = anchor;
 
             if (state.activeTool === 'horizontal') {
                 state.userDrawings.push({
                     type: 'horizontal',
                     y: y,
+                    price: anchor.price,
                     color: '#38bdf8'
                 });
                 state.isDrawingNow = false;
@@ -3512,6 +3666,7 @@
                         type: 'text',
                         x: x,
                         y: y,
+                        anchor: anchor,
                         text: text,
                         color: '#f8fafc'
                     });
@@ -3522,11 +3677,14 @@
             }
         });
 
-        // 캔버스 마우스 이동 (실시간 작도 프리뷰 & 가이드 툴팁)
+        // 캔버스 마우스 이동 (실시간 작도 프리뷰 & OHLC 자석 하이라이트 & 가이드 툴팁)
         overlay.addEventListener('mousemove', (e) => {
             const rect = overlay.getBoundingClientRect();
-            const currentX = e.clientX - rect.left;
-            const currentY = e.clientY - rect.top;
+            const rawX = e.clientX - rect.left;
+            const rawY = e.clientY - rect.top;
+            const curAnchor = captureChartAnchor(rawX, rawY);
+            const currentX = curAnchor.x;
+            const currentY = curAnchor.y;
 
             const multiCfg = MULTI_POINT_CONFIG[state.activeTool];
             if (multiCfg && state.multiPoints.length > 0) {
@@ -3534,9 +3692,10 @@
                 const ctx = overlay.getContext('2d');
                 drawSingleShape(ctx, {
                     type: state.activeTool,
-                    points: [...state.multiPoints, { x: currentX, y: currentY }],
+                    points: [...state.multiPoints, curAnchor],
                     color: '#38bdf8'
                 }, true);
+                drawMagnetIndicator(ctx, curAnchor);
 
                 const stepIdx = state.multiPoints.length;
                 const stepLabel = multiCfg.labels[stepIdx] || `${stepIdx + 1}`;
@@ -3558,7 +3717,13 @@
                 return;
             }
 
-            if (!state.isDrawingNow || !state.drawStartPoint) return;
+            if (!state.isDrawingNow || !state.drawStartPoint) {
+                if (state.isMagnet && state.activeTool !== 'cursor') {
+                    redrawDrawings();
+                    drawMagnetIndicator(overlay.getContext('2d'), curAnchor);
+                }
+                return;
+            }
 
             redrawDrawings();
             const ctx = overlay.getContext('2d');
@@ -3568,11 +3733,14 @@
                 startY: state.drawStartPoint.y,
                 endX: currentX,
                 endY: currentY,
+                p1: state.drawStartPoint,
+                p2: curAnchor,
                 color: '#38bdf8'
             }, true);
+            drawMagnetIndicator(ctx, curAnchor);
         });
 
-        // 캔버스 마우스 업 (2점 드래그 작도 완료)
+        // 캔버스 마우스 업 (2점 드래그 작도 완료 — 차트 가격·시간 좌표 저장)
         overlay.addEventListener('mouseup', (e) => {
             const multiCfg = MULTI_POINT_CONFIG[state.activeTool];
             if (multiCfg) return;
@@ -3580,8 +3748,11 @@
             if (!state.isDrawingNow || !state.drawStartPoint) return;
 
             const rect = overlay.getBoundingClientRect();
-            const endX = e.clientX - rect.left;
-            const endY = e.clientY - rect.top;
+            const rawX = e.clientX - rect.left;
+            const rawY = e.clientY - rect.top;
+            const endAnchor = captureChartAnchor(rawX, rawY);
+            const endX = endAnchor.x;
+            const endY = endAnchor.y;
 
             const dist = Math.hypot(endX - state.drawStartPoint.x, endY - state.drawStartPoint.y);
             if (dist > 3) {
@@ -3591,6 +3762,8 @@
                     startY: state.drawStartPoint.y,
                     endX: endX,
                     endY: endY,
+                    p1: state.drawStartPoint,
+                    p2: endAnchor,
                     color: state.activeTool === 'box' ? 'rgba(56, 189, 248, 0.25)' : '#38bdf8'
                 });
                 persistCurrentDrawings();
@@ -4408,10 +4581,12 @@
     // -------------------------------------------------------------
     // 작도 형상 렌더링 엔진 (TradingView / Tadpole Scanner 완벽 구현)
     // -------------------------------------------------------------
-    function drawSingleShape(ctx, shape, isPreview) {
+    function drawSingleShape(ctx, rawShape, isPreview) {
+        const shape = projectShapeToPixels(rawShape);
+        const isLightTheme = document.body.classList.contains('light-theme');
         ctx.save();
-        ctx.strokeStyle = shape.color || '#38bdf8';
-        ctx.fillStyle = shape.color || '#38bdf8';
+        ctx.strokeStyle = shape.color || (isLightTheme ? '#0284c7' : '#38bdf8');
+        ctx.fillStyle = shape.color || (isLightTheme ? '#0284c7' : '#38bdf8');
         ctx.lineWidth = 2;
 
         const isOverseas = anyAlphabet(state.selectedStockCode);
@@ -4433,16 +4608,41 @@
             ctx.arc(x2, y2, 4, 0, Math.PI * 2);
             ctx.fill();
         }
-        // 2. 수평선 (Horizontal Line)
+        // 2. 수평선 (Horizontal Line — 실제 가격 + 현재가 대비 괴리율 표시)
         else if (shape.type === 'horizontal') {
-            ctx.setLineDash([4, 4]);
+            const lineRight = Math.max(80, ctx.canvas.width - 66);
+            ctx.setLineDash([5, 4]);
             ctx.beginPath();
             ctx.moveTo(0, shape.y);
-            ctx.lineTo(ctx.canvas.width, shape.y);
+            ctx.lineTo(lineRight, shape.y);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.font = 'bold 11px sans-serif';
-            ctx.fillText('내 수평 지지/저항선', 10, shape.y - 4);
+
+            let hPrice = shape._price != null ? shape._price : shape.price;
+            if (hPrice == null && state.candlestickSeries && typeof state.candlestickSeries.coordinateToPrice === 'function') {
+                const cp = state.candlestickSeries.coordinateToPrice(shape.y);
+                if (cp != null && Number.isFinite(cp)) hPrice = Number(cp);
+            }
+            let hLabel = '내 수평 지지/저항선';
+            if (hPrice != null && Number.isFinite(hPrice) && hPrice > 0) {
+                const curPx = (state.currentCandles && state.currentCandles.length)
+                    ? Number(state.currentCandles[state.currentCandles.length - 1].close || 0)
+                    : 0;
+                const gapTxt = curPx > 0 ? ` (${(((hPrice - curPx) / curPx) * 100) >= 0 ? '+' : ''}${(((hPrice - curPx) / curPx) * 100).toFixed(1)}%)` : '';
+                hLabel = `수평선 ${formatPrice(hPrice, isOverseas)}${gapTxt}`;
+            }
+            ctx.font = 'bold 11px Pretendard, sans-serif';
+            const tw = ctx.measureText(hLabel).width + 14;
+            const bx = Math.max(8, lineRight - tw - 6);
+            const by = Math.max(4, Math.min(ctx.canvas.height - 24, shape.y - 22));
+            ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.95)' : 'rgba(15, 23, 42, 0.92)';
+            ctx.fillRect(bx, by, tw, 19);
+            ctx.strokeStyle = isLightTheme ? '#0284c7' : '#38bdf8';
+            ctx.lineWidth = 1.1;
+            ctx.strokeRect(bx, by, tw, 19);
+            ctx.fillStyle = isLightTheme ? '#0369a1' : '#7dd3fc';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(hLabel, bx + 7, by + 9.5);
         }
         // 3. 매물대 박스 (Box)
         else if (shape.type === 'box') {
@@ -4453,22 +4653,72 @@
             ctx.strokeStyle = '#38bdf8';
             ctx.strokeRect(shape.startX, shape.startY, w, h);
         }
-        // 4. 측정 도구 (Ruler)
+        // 4. 측정 도구 (Ruler — 트레이딩뷰급 실제 등락률·가격차·봉 개수 계산)
         else if (shape.type === 'ruler') {
+            const xMin = Math.min(shape.startX, shape.endX);
+            const yMin = Math.min(shape.startY, shape.endY);
             const w = Math.abs(shape.endX - shape.startX);
             const h = Math.abs(shape.endY - shape.startY);
-            ctx.setLineDash([3, 3]);
-            ctx.strokeRect(shape.startX, shape.startY, shape.endX - shape.startX, shape.endY - shape.startY);
+
+            let p1Val = shape._p1Price;
+            let p2Val = shape._p2Price;
+            if ((p1Val == null || p2Val == null) && state.candlestickSeries && typeof state.candlestickSeries.coordinateToPrice === 'function') {
+                if (p1Val == null) p1Val = state.candlestickSeries.coordinateToPrice(shape.startY);
+                if (p2Val == null) p2Val = state.candlestickSeries.coordinateToPrice(shape.endY);
+            }
+            let l1 = shape._p1Logical;
+            let l2 = shape._p2Logical;
+            if ((l1 == null || l2 == null) && state.chartInstance) {
+                try {
+                    const ts = state.chartInstance.timeScale();
+                    if (l1 == null) l1 = ts.coordinateToLogical(shape.startX);
+                    if (l2 == null) l2 = ts.coordinateToLogical(shape.endX);
+                } catch (e) {}
+            }
+
+            const hasPrices = p1Val != null && p2Val != null && Number.isFinite(p1Val) && Number.isFinite(p2Val) && p1Val > 0;
+            const diffVal = hasPrices ? (p2Val - p1Val) : 0;
+            const pctVal = hasPrices ? ((diffVal / p1Val) * 100) : 0;
+            const isUp = diffVal >= 0;
+            const barsCnt = (l1 != null && l2 != null && Number.isFinite(l1) && Number.isFinite(l2)) ? Math.abs(Math.round(l2 - l1)) : null;
+
+            const accent = hasPrices ? (isUp ? '#10b981' : '#ef4444') : '#38bdf8';
+            const fillRgba = hasPrices ? (isUp ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)') : 'rgba(56, 189, 248, 0.12)';
+
+            ctx.fillStyle = fillRgba;
+            ctx.fillRect(xMin, yMin, w, h);
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([4, 3]);
+            ctx.strokeRect(xMin, yMin, w, h);
             ctx.setLineDash([]);
 
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-            ctx.fillRect(shape.endX + 8, shape.endY - 24, 120, 32);
-            ctx.strokeStyle = '#38bdf8';
-            ctx.strokeRect(shape.endX + 8, shape.endY - 24, 120, 32);
+            const line1 = hasPrices
+                ? `${pctVal >= 0 ? '+' : ''}${pctVal.toFixed(2)}% (${diffVal >= 0 ? '+' : '-'}${formatPrice(Math.abs(diffVal), isOverseas)})`
+                : `폭: ${Math.round(w)}px / 높이: ${Math.round(h)}px`;
+            const line2 = barsCnt !== null ? `${barsCnt}봉 구간` : '';
 
-            ctx.fillStyle = '#38bdf8';
-            ctx.font = 'bold 11px sans-serif';
-            ctx.fillText(`폭: ${Math.round(w)}px / 높이: ${Math.round(h)}px`, shape.endX + 14, shape.endY - 4);
+            ctx.font = 'bold 11.5px Pretendard, monospace';
+            const cardW = Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0) + 20;
+            const cardH = line2 ? 38 : 24;
+            const cx = Math.max(8, Math.min(ctx.canvas.width - cardW - 68, (shape.startX + shape.endX) / 2 - cardW / 2));
+            const cy = Math.max(6, Math.min(ctx.canvas.height - cardH - 6, isUp ? (yMin - cardH - 6) : (yMin + h + 6)));
+
+            ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.94)';
+            ctx.fillRect(cx, cy, cardW, cardH);
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1.3;
+            ctx.strokeRect(cx, cy, cardW, cardH);
+
+            ctx.fillStyle = hasPrices ? (isUp ? (isLightTheme ? '#047857' : '#34d399') : (isLightTheme ? '#dc2626' : '#f87171')) : (isLightTheme ? '#0369a1' : '#38bdf8');
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(line1, cx + cardW / 2, line2 ? (cy + 13) : (cy + cardH / 2));
+            if (line2) {
+                ctx.font = '600 10.5px Pretendard, sans-serif';
+                ctx.fillStyle = isLightTheme ? '#475569' : '#cbd5e1';
+                ctx.fillText(line2, cx + cardW / 2, cy + 28);
+            }
         }
         // 5. 자유 브러시 (Brush)
         else if (shape.type === 'brush') {
@@ -4951,9 +5201,20 @@
         }
         // 14. 텍스트 메모 (Text)
         else if (shape.type === 'text') {
-            ctx.fillStyle = shape.color || '#ffffff';
-            ctx.font = 'bold 13px sans-serif';
-            ctx.fillText(shape.text, shape.x, shape.y);
+            const txt = String(shape.text || '');
+            ctx.font = 'bold 12.5px Pretendard, sans-serif';
+            const tw = ctx.measureText(txt).width + 16;
+            const th = 24;
+            const bx = shape.x - 4;
+            const by = shape.y - 16;
+            ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.90)';
+            ctx.fillRect(bx, by, tw, th);
+            ctx.strokeStyle = isLightTheme ? '#0284c7' : '#38bdf8';
+            ctx.lineWidth = 1.2;
+            ctx.strokeRect(bx, by, tw, th);
+            ctx.fillStyle = isLightTheme ? '#0f172a' : '#f8fafc';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(txt, bx + 8, by + th / 2);
         }
         // 15. 피보나치 속도 저항 부채꼴 (Fibonacci Speed Resistance Fan)
         else if (shape.type === 'fib_fan') {
