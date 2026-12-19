@@ -8604,14 +8604,9 @@
                     savePrefs();
                     if (state.showVolSr) {
                         ensureComputed('showVolSr');
-                        if (!state.vsrShowMtfWick) {
-                            renderSummaryBar();
-                            if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
-                        }
-                    } else {
-                        renderSummaryBar();
-                        if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
                     }
+                    renderSummaryBar();
+                    if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
                 });
             }
             bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
