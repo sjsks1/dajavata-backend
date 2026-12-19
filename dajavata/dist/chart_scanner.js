@@ -3022,7 +3022,7 @@
                         <!-- 상하 스플리터: 차트 높이 마우스 드래그 조절 바 -->
                         <div class="cs-resizer-v" id="cs-resizer-v">
                             <div class="cs-splitter-tooltip" style="bottom: 14px; left: 50%; transform: translateX(-50%);">
-                                끌어서 차트 높이를 바꿉니다. 두 번 누르면 기본 높이(780px)로 복귀
+                                끌어서 차트 높이를 바꿉니다 (480~1400px). 두 번 누르면 기본 높이(600px)로 복귀
                             </div>
                         </div>
 
@@ -3074,11 +3074,49 @@
         const chartWrapper = container.querySelector('#cs-chart-wrapper');
         const chartCanvasBox = container.querySelector('#cs-chart-canvas-box');
 
+        const CHART_HEIGHT_KEY = 'dajavata_chart_height_v1';
+        const DEFAULT_CHART_H = 600;
+        const MIN_CHART_H = 480;
+        const MAX_CHART_H = 1400;
+
         let isResizingH = false;
         let isResizingV = false;
+        let dragStartY = 0;
+        let dragStartH = DEFAULT_CHART_H;
+        let syncRafId = 0;
+
+        function syncChartDimensions() {
+            if (state.chartInstance && chartCanvasBox && chartWrapper) {
+                const w = chartCanvasBox.clientWidth;
+                const h = chartWrapper.clientHeight;
+                if (w >= 40 && h >= 40) {
+                    state.chartInstance.applyOptions({ width: w, height: h });
+                }
+            }
+            resizeDrawingOverlay();
+        }
+
+        function scheduleSyncDimensions() {
+            if (syncRafId) return;
+            syncRafId = requestAnimationFrame(() => {
+                syncRafId = 0;
+                syncChartDimensions();
+            });
+        }
+
+        // 저장된 사용자 지정 차트 높이 복원 (데스크톱 전용, 모바일 반응형 레이아웃 보존)
+        if (chartWrapper && window.innerWidth > 900) {
+            try {
+                const savedH = Number(localStorage.getItem(CHART_HEIGHT_KEY));
+                if (Number.isFinite(savedH) && savedH >= MIN_CHART_H && savedH <= MAX_CHART_H) {
+                    chartWrapper.style.height = `${Math.round(savedH)}px`;
+                }
+            } catch (e) {}
+        }
 
         if (resizerH && stockPanel) {
-            resizerH.addEventListener('mousedown', () => {
+            resizerH.addEventListener('mousedown', (e) => {
+                e.preventDefault();
                 isResizingH = true;
                 resizerH.classList.add('resizing');
                 document.body.style.cursor = 'col-resize';
@@ -3092,61 +3130,70 @@
         }
 
         if (resizerV && chartWrapper) {
-            resizerV.addEventListener('mousedown', () => {
+            resizerV.addEventListener('mousedown', (e) => {
+                e.preventDefault();
                 isResizingV = true;
+                dragStartY = e.clientY;
+                dragStartH = chartWrapper.clientHeight || DEFAULT_CHART_H;
                 resizerV.classList.add('resizing');
                 document.body.style.cursor = 'row-resize';
                 document.body.style.userSelect = 'none';
             });
 
             resizerV.addEventListener('dblclick', () => {
-                chartWrapper.style.height = '780px';
+                chartWrapper.style.height = `${DEFAULT_CHART_H}px`;
+                try { localStorage.removeItem(CHART_HEIGHT_KEY); } catch (e) {}
                 syncChartDimensions();
             });
         }
 
-        window.addEventListener('mousemove', (e) => {
-            if (isResizingH) {
+        if (window._csSplitterMouseMove) {
+            window.removeEventListener('mousemove', window._csSplitterMouseMove);
+        }
+        if (window._csSplitterMouseUp) {
+            window.removeEventListener('mouseup', window._csSplitterMouseUp);
+        }
+
+        window._csSplitterMouseMove = (e) => {
+            if (isResizingH && stockPanel) {
                 const containerRect = container.getBoundingClientRect();
                 let newWidth = e.clientX - containerRect.left;
                 if (newWidth < 220) newWidth = 220;
                 if (newWidth > 600) newWidth = 600;
-                stockPanel.style.width = newWidth + 'px';
-                syncChartDimensions();
+                stockPanel.style.width = `${Math.round(newWidth)}px`;
+                scheduleSyncDimensions();
             }
 
-            if (isResizingV) {
-                const wrapperRect = chartWrapper.getBoundingClientRect();
-                let newHeight = e.clientY - wrapperRect.top;
-                if (newHeight < 400) newHeight = 400;
-                if (newHeight > 1400) newHeight = 1400;
-                chartWrapper.style.height = newHeight + 'px';
-                syncChartDimensions();
+            if (isResizingV && chartWrapper) {
+                let newHeight = dragStartH + (e.clientY - dragStartY);
+                if (newHeight < MIN_CHART_H) newHeight = MIN_CHART_H;
+                if (newHeight > MAX_CHART_H) newHeight = MAX_CHART_H;
+                chartWrapper.style.height = `${Math.round(newHeight)}px`;
+                scheduleSyncDimensions();
             }
-        });
+        };
 
-        window.addEventListener('mouseup', () => {
+        window._csSplitterMouseUp = () => {
             if (isResizingH || isResizingV) {
+                const wasV = isResizingV;
                 isResizingH = false;
                 isResizingV = false;
                 if (resizerH) resizerH.classList.remove('resizing');
                 if (resizerV) resizerV.classList.remove('resizing');
                 document.body.style.cursor = '';
                 document.body.style.userSelect = '';
+                if (wasV && chartWrapper) {
+                    const finalH = Math.round(chartWrapper.clientHeight);
+                    if (finalH >= MIN_CHART_H && finalH <= MAX_CHART_H) {
+                        try { localStorage.setItem(CHART_HEIGHT_KEY, String(finalH)); } catch (e) {}
+                    }
+                }
                 syncChartDimensions();
             }
-        });
+        };
 
-        function syncChartDimensions() {
-            if (state.chartInstance && chartCanvasBox && chartWrapper) {
-                const w = chartCanvasBox.clientWidth;
-                const h = chartWrapper.clientHeight;
-                if (w >= 40 && h >= 40) {
-                    state.chartInstance.applyOptions({ width: w, height: h });
-                }
-            }
-            resizeDrawingOverlay();
-        }
+        window.addEventListener('mousemove', window._csSplitterMouseMove);
+        window.addEventListener('mouseup', window._csSplitterMouseUp);
     }
 
     // -------------------------------------------------------------

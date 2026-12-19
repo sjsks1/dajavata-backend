@@ -124,6 +124,31 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         tb_ov = page.evaluate("() => getComputedStyle(document.getElementById('cs-drawing-toolbar')).overflowX")
         record("R2 P0-04 Scanner drawing toolbar overflow-x visible (unclipped flyouts)", tb_ov == "visible", f"overflowX={tb_ov}")
 
+        # v85: Verify vertical chart resizer (#cs-resizer-v) grows on drag and resets on dblclick
+        h_before = page.evaluate("() => document.getElementById('cs-chart-wrapper').clientHeight")
+        page.locator("#cs-resizer-v").scroll_into_view_if_needed()
+        rv_box = page.locator("#cs-resizer-v").bounding_box()
+        h_after_drag = h_before
+        h_after_dbl = h_before
+        if rv_box:
+            rx = rv_box["x"] + rv_box["width"] * 0.5
+            ry = rv_box["y"] + rv_box["height"] * 0.5
+            page.mouse.move(rx, ry)
+            page.mouse.down()
+            page.mouse.move(rx, ry + 110, steps=6)
+            page.mouse.up()
+            page.wait_for_timeout(200)
+            h_after_drag = page.evaluate("() => document.getElementById('cs-chart-wrapper').clientHeight")
+            page.locator("#cs-resizer-v").scroll_into_view_if_needed()
+            page.locator("#cs-resizer-v").dblclick()
+            page.wait_for_timeout(200)
+            h_after_dbl = page.evaluate("() => document.getElementById('cs-chart-wrapper').clientHeight")
+        record(
+            "v85 Scanner vertical resizer drag grow & dblclick reset",
+            (h_after_drag - h_before) >= 85 and abs(h_after_dbl - 600) <= 5,
+            f"before={h_before} afterDrag={h_after_drag} afterDbl={h_after_dbl}",
+        )
+
         # Toggle Volume S/R ON -> OFF -> ON cleanly
         vsr_lbl = page.locator("#cs-lbl-ql-vsr")
         vsr_chk = page.locator("#cs-chk-ql-vsr")

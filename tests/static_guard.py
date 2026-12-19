@@ -186,6 +186,7 @@ def main():
     check("R2 P0-01 quant_hub KR money flow uses krDepositList (not bare krDepositSeries)", not re.search(r"(?<!\.)krDepositSeries\.length", qh_js))
     check("R2 P0-03 dajavata_suite dividend 1yr uses init (not bare initMan)", "initMan * 10000" not in suite_js)
     check("R2 P0-04 chart_scanner.css toolbar keeps overflow: visible (no flyout clipping)", not re.search(r"\.cs-drawing-toolbar\s*\{[^}]*overflow-y:\s*auto", cs_css))
+    check("v85 chart_scanner.css .cs-chart-wrapper has flex-shrink: 0 (vertical drag resize)", bool(re.search(r"\.cs-chart-wrapper\s*\{[^}]*flex-shrink:\s*0", cs_css)))
     check("R2 P0-06 style.css has no stray orphan rule before .sb-close-btn", "}\n    color: #b45309;\n}" not in st_css)
     check("R2 P0-08 app.js sanitizes inline styles & URL schemes", "function sanitizeInlineStyle(" in app_js and "function sanitizeSafeUrl(" in app_js)
     check("R2 P0-09 app.js routes both insight and insights-detail", "view === 'insight' || view === 'insights-detail'" in app_js)

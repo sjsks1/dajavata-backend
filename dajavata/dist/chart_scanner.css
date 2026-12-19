@@ -689,12 +689,13 @@ body.light-theme .cs-range-btn.active {
     background-color: var(--cs-accent-emerald);
 }
 
-/* 차트 컨테이너 - 사용자 피드백 반영: 세로 780px로 추가 대폭 확장 */
+/* 차트 컨테이너 - 세로 스플리터(#cs-resizer-v) 자유 높이 조절 지원 (flex-shrink: 0 필수) */
 .cs-chart-wrapper {
     position: relative;
     width: 100%;
-    height: 780px;
-    min-height: 600px;
+    height: 600px;
+    min-height: 480px;
+    flex-shrink: 0;
     background-color: #0b0f19;
     border-bottom: 1px solid var(--cs-border);
     display: flex;
