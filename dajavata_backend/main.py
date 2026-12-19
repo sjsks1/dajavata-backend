@@ -145,7 +145,7 @@ app.add_middleware(
         "https://www.dajavata.com",
         "https://dajavata-backend.onrender.com",
     ],
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-z0-9-]+\.github\.io$",
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://sjsks1\.github\.io$",
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -157,7 +157,7 @@ _VALID_TICKER_RE = re.compile(r"^[A-Za-z0-9._^=-]{1,16}$")
 
 def _validate_ticker_code(code: str) -> str:
     clean = str(code or "").strip().upper()
-    if not _VALID_TICKER_RE.match(clean):
+    if not _VALID_TICKER_RE.match(clean) or ".." in clean or clean.startswith(".") or clean.endswith("."):
         raise HTTPException(status_code=400, detail="유효하지 않은 종목 코드 형식입니다.")
     return clean
 
@@ -189,16 +189,18 @@ def _write_json_atomic(path: str, payload, indent: int = 2):
 
 def _prune_ttl_cache(cache_dict: dict, max_size: int, ttl_sec: float = 0.0):
     now_ts = time.time()
+    snapshot = list(cache_dict.items())
     if ttl_sec > 0:
-        expired = [k for k, v in list(cache_dict.items()) if isinstance(v, dict) and (now_ts - float(v.get("ts", 0)) > ttl_sec)]
-        for k in expired:
-            cache_dict.pop(k, None)
+        for k, v in snapshot:
+            if isinstance(v, dict) and (now_ts - float(v.get("ts", 0)) > ttl_sec):
+                cache_dict.pop(k, None)
     if len(cache_dict) > max_size:
+        snapshot = list(cache_dict.items())
         ordered = sorted(
-            cache_dict.items(),
+            snapshot,
             key=lambda kv: float(kv[1].get("ts", 0)) if isinstance(kv[1], dict) else 0.0
         )
-        for k, _ in ordered[:len(cache_dict) - max_size]:
+        for k, _ in ordered[:max(0, len(snapshot) - max_size)]:
             cache_dict.pop(k, None)
 
 def fetch_block_children(block_id: str) -> list:
@@ -549,28 +551,29 @@ def verify_admin(req: AdminVerifyRequest, request: Request):
             detail=f"비밀번호 연속 5회 오류로 차단되었습니다. {remain}초 후 다시 시도해주세요."
         )
         
-    # 오래된 시도 기록 정리 (메모리 무한 증가 방지)
-    if len(ADMIN_AUTH_ATTEMPTS) > 500:
+    # 오래된 시도 기록 정리 (메모리 무한 증가 방지 — 1~4회 실패 잔류 항목도 1시간 경과 시 정리)
+    if len(ADMIN_AUTH_ATTEMPTS) > 300:
         for k, v in list(ADMIN_AUTH_ATTEMPTS.items()):
-            if now >= v.get("lockout_until", 0.0) and v.get("fails", 0) == 0:
+            last_ts = float(v.get("last_ts", 0.0))
+            if now >= v.get("lockout_until", 0.0) and (v.get("fails", 0) == 0 or (now - last_ts > 3600.0)):
                 ADMIN_AUTH_ATTEMPTS.pop(k, None)
 
     # 2. PIN 해시 비교
     if verify_pin_secure(req.pin):
-        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": 0.0}
+        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": 0.0, "last_ts": now}
         token = issue_admin_token(4 * 3600)
         return {"success": True, "token": token, "message": "Admin authenticated"}
         
     # 3. 실패 시 카운트 증가
     fails = attempt["fails"] + 1
     if fails >= 5:
-        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": now + 300.0}
+        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": now + 300.0, "last_ts": now}
         raise HTTPException(
             status_code=429, 
             detail="비밀번호를 5회 연속 잘못 입력하여 5분간 입력이 제한됩니다."
         )
     else:
-        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": fails, "lockout_until": 0.0}
+        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": fails, "lockout_until": 0.0, "last_ts": now}
         raise HTTPException(
             status_code=401, 
             detail=f"PIN 번호가 일치하지 않습니다. (실패 {fails}/5회)"
@@ -1727,7 +1730,11 @@ def get_stocks_realtime(codes: str):
     """
     네이버 실시간 폴링 API 프록시: 종목코드 목록(쉼표 구분)을 받아 현재가 및 당일 등락률을 실시간 반환 (20개 단위 자동 분할 처리)
     """
-    code_list = [c.strip().upper() for c in codes.split(",") if c.strip()]
+    code_list = []
+    for raw_c in codes.split(","):
+        c_clean = raw_c.strip().upper()
+        if c_clean and _VALID_TICKER_RE.match(c_clean) and ".." not in c_clean and not c_clean.startswith(".") and not c_clean.endswith("."):
+            code_list.append(c_clean)
     if not code_list:
         return {"realtime": {}}
 
@@ -2783,8 +2790,7 @@ def _aggregate_annual_candles(bars, vol_key="volume", price_digits=4):
         v = int(it.get(vol_key) or it.get("volume") or it.get("accumulatedTradingVolume") or 0)
         if c <= 0:
             continue
-        if o <= 0:
-            o = c
+        o, h, l, c = _sanitize_ohlc_bar(o, h, l, c)
         b = buckets.get(yr)
         if b is None:
             buckets[yr] = {"localDate": f"{yr}0101", "openPrice": o, "highPrice": h, "lowPrice": l, "closePrice": c, vol_key: v}
@@ -3131,10 +3137,11 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                 cur_cum = int(b.get("accumulatedTradingVolume") or 0)
                                 if prev_day == day_s:
                                     bar_vol = max(0, cur_cum - prev_cum_vol)
+                                    prev_cum_vol = max(prev_cum_vol, cur_cum)
                                 else:
                                     bar_vol = cur_cum
+                                    prev_cum_vol = cur_cum
                                 prev_day = day_s
-                                prev_cum_vol = cur_cum
                                 o_s, h_s, l_s, c_s = _sanitize_ohlc_bar(b["openPrice"], b["highPrice"], b["lowPrice"], b["closePrice"])
                                 resampled.append({
                                     "localDateTime": b["localDateTime"],
@@ -3161,7 +3168,25 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                         rdata = rr.json()
                         raw_items = rdata if isinstance(rdata, list) else (rdata.get("priceInfos") or [])
                         if raw_items and len(raw_items) >= 5:
-                            return {"priceInfos": raw_items}
+                            sanitized_day = []
+                            for it in raw_items:
+                                c_f = float(it.get("closePrice") or it.get("currentPrice") or 0)
+                                if c_f <= 0:
+                                    continue
+                                o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(
+                                    float(it.get("openPrice") or c_f),
+                                    float(it.get("highPrice") or c_f),
+                                    float(it.get("lowPrice") or c_f),
+                                    c_f,
+                                )
+                                r_d = dict(it)
+                                r_d["openPrice"] = o_f
+                                r_d["highPrice"] = h_f
+                                r_d["lowPrice"] = l_f
+                                r_d["closePrice"] = c_f
+                                sanitized_day.append(r_d)
+                            if len(sanitized_day) >= 5:
+                                return {"priceInfos": sanitized_day}
                 except Exception:
                     pass
 
@@ -3200,7 +3225,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                     if data.get('priceInfos') and len(data['priceInfos']) > 0:
                         cleaned_infos = []
                         for it in data['priceInfos']:
-                            c_f = float(it.get("closePrice") or 0)
+                            c_f = float(it.get("closePrice") or it.get("currentPrice") or 0)
                             if c_f <= 0:
                                 continue
                             o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(
@@ -3245,12 +3270,16 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                         priceInfos = []
                         for item in items:
                             parts = item.attrib['data'].split('|')
+                            c_f = float(parts[4])
+                            if c_f <= 0:
+                                continue
+                            o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(parts[1]), float(parts[2]), float(parts[3]), c_f)
                             priceInfos.append({
                                 "localDate": parts[0],
-                                "openPrice": float(parts[1]),
-                                "highPrice": float(parts[2]),
-                                "lowPrice": float(parts[3]),
-                                "closePrice": float(parts[4]),
+                                "openPrice": o_f,
+                                "highPrice": h_f,
+                                "lowPrice": l_f,
+                                "closePrice": c_f,
                                 "accumulatedTradingVolume": int(parts[5])
                             })
                         if periodType in ("yearCandle", "year"):
@@ -3390,14 +3419,16 @@ def get_us_guru_holdings(cik: str):
 @app.get("/api/quant/peer-summary")
 def get_us_peer_summary(symbol: str):
     """미국 특정 티커(symbol)의 동종업계 Peer 비교 및 기업 통계 프록시"""
-    sym = symbol.strip().upper()
+    import urllib.parse
+    sym = _validate_ticker_code(symbol)
+    q_sym = urllib.parse.quote(sym, safe="")
     headers = {"User-Agent": "Mozilla/5.0"}
     res_data = {"symbol": sym, "peer": {}, "stats": {}}
     try:
-        r1 = requests.get(f"https://goodstock123.com/api/fundamentals/peer-summary?symbol={sym}", headers=headers, timeout=6)
+        r1 = requests.get(f"https://goodstock123.com/api/fundamentals/peer-summary?symbol={q_sym}", headers=headers, timeout=6)
         if r1.status_code == 200:
             res_data["peer"] = r1.json()
-        r2 = requests.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={sym}", headers=headers, timeout=6)
+        r2 = requests.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={q_sym}", headers=headers, timeout=6)
         if r2.status_code == 200:
             res_data["stats"] = r2.json()
     except Exception as e:
@@ -4503,50 +4534,82 @@ def _get_next_krx_target_date(kst_now: datetime.datetime) -> tuple[str, bool]:
     return cand.strftime("%Y-%m-%d"), True
 
 
-def _settle_past_long_short_sessions(db: dict) -> bool:
-    """Auto-settle past sessions against real Naver KOSPI daily close ratio (15:40 KST 마감 후 정산, 장중 조기 정산 방지)."""
+def _fetch_kospi_settlement_price_map() -> dict:
+    """외부 HTTP(네이버 KOSPI 일별 등락률) 조회 — 반드시 전역 파일 락 바깥에서 호출."""
+    price_map = {}
+    try:
+        r = requests.get("https://m.stock.naver.com/api/index/KOSPI/price?pageSize=30&page=1", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        if r.status_code == 200:
+            for row in r.json() or []:
+                dt = str(row.get("localTradedAt") or "").strip()
+                ratio = str(row.get("fluctuationsRatio") or "0").replace(",", "")
+                try:
+                    price_map[dt] = float(ratio)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return price_map
+
+
+def _get_unsettled_long_short_dates(db: dict) -> list:
     sessions = db.get("sessions") or {}
     kst_now = now_kst()
     kst_today = kst_now.strftime("%Y-%m-%d")
     can_settle_today = (kst_now.hour > 15) or (kst_now.hour == 15 and kst_now.minute >= 40)
-    unsettled_dates = [
+    return [
         dt for dt, s in sessions.items()
         if (dt < kst_today or (dt == kst_today and can_settle_today))
         and not s.get("settled")
         and (s.get("longCount", 0) + s.get("shortCount", 0)) > 0
     ]
+
+
+def _settle_past_long_short_sessions(db: dict, price_map: dict = None) -> bool:
+    """Auto-settle past sessions against real Naver KOSPI daily close ratio (15:40 KST 마감 후 정산, 장중 조기 정산 방지)."""
+    sessions = db.get("sessions") or {}
+    unsettled_dates = _get_unsettled_long_short_dates(db)
     if not unsettled_dates:
         return False
-    try:
-        r = requests.get("https://m.stock.naver.com/api/index/KOSPI/price?pageSize=30&page=1", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
-        if r.status_code != 200:
-            return False
-        price_map = {}
-        for row in r.json() or []:
-            dt = str(row.get("localTradedAt") or "").strip()
-            ratio = str(row.get("fluctuationsRatio") or "0").replace(",", "")
-            try:
-                price_map[dt] = float(ratio)
-            except Exception:
-                pass
-        changed = False
-        for dt in unsettled_dates:
-            if dt in price_map:
-                chg = price_map[dt]
-                sess = sessions[dt]
-                actual = "long" if chg > 0 else ("short" if chg < 0 else "flat")
-                lc = int(sess.get("longCount", 0))
-                sc = int(sess.get("shortCount", 0))
-                majority = "long" if lc > sc else ("short" if sc > lc else "tie")
-                sess["actual"] = actual
-                sess["kospiChangePct"] = round(chg, 2)
-                sess["majority"] = majority
-                sess["hit"] = (majority == actual) if (majority in ("long", "short") and actual in ("long", "short")) else None
-                sess["settled"] = True
-                changed = True
-        return changed
-    except Exception:
+    if price_map is None:
+        price_map = _fetch_kospi_settlement_price_map()
+    if not price_map:
         return False
+    changed = False
+    for dt in unsettled_dates:
+        if dt in price_map:
+            chg = price_map[dt]
+            sess = sessions[dt]
+            actual = "long" if chg > 0 else ("short" if chg < 0 else "flat")
+            lc = int(sess.get("longCount", 0))
+            sc = int(sess.get("shortCount", 0))
+            majority = "long" if lc > sc else ("short" if sc > lc else "tie")
+            sess["actual"] = actual
+            sess["kospiChangePct"] = round(chg, 2)
+            sess["majority"] = majority
+            sess["hit"] = (majority == actual) if (majority in ("long", "short") and actual in ("long", "short")) else None
+            sess["settled"] = True
+            changed = True
+    return changed
+
+
+def _save_long_short_db_safe(db: dict) -> bool:
+    """공개 dist/data 경로에는 voter 해시를 제거한 집계본만 저장."""
+    ok_any = False
+    public_db = {"sessions": {}}
+    for dt, sess in (db.get("sessions") or {}).items():
+        if isinstance(sess, dict):
+            pub_s = dict(sess)
+            pub_s.pop("voters", None)
+            public_db["sessions"][dt] = pub_s
+    for p in LONG_SHORT_DB_PATHS:
+        try:
+            is_dist = ("dist" in p.replace("\\", "/").split("/"))
+            _write_json_atomic(p, public_db if is_dist else db, indent=2)
+            ok_any = True
+        except Exception:
+            pass
+    return ok_any
 
 
 def _format_long_short_response(db: dict, target_date: str, owner_hash: str) -> dict:
@@ -4598,11 +4661,18 @@ def _format_long_short_response(db: dict, target_date: str, owner_hash: str) -> 
 @app.get("/api/market/long-short")
 def get_long_short_status(req: Request):
     """익일 국내 증시(KOSPI) 롱/숏 심리 투표 현황 및 다수의견 누적 적중률 조회 (Zero-PII)"""
-    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+    kst_now = now_kst()
     target_date, _ = _get_next_krx_target_date(kst_now)
-    db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
-    if _settle_past_long_short_sessions(db):
-        _save_json_all(LONG_SHORT_DB_PATHS, db)
+    with _JSON_IO_LOCK:
+        db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+        need_settle = bool(_get_unsettled_long_short_dates(db))
+    if need_settle:
+        price_map = _fetch_kospi_settlement_price_map()
+        if price_map:
+            with _JSON_IO_LOCK:
+                db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+                if _settle_past_long_short_sessions(db, price_map):
+                    _save_long_short_db_safe(db)
     secret = (req.headers.get("X-Owner-Secret") or "").strip()
     owner_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24] if secret else ""
     return _format_long_short_response(db, target_date, owner_hash)
@@ -4623,24 +4693,30 @@ def _cast_long_short_vote_sync(body: dict, header_secret: str, client_ip: str) -
     kst_now = now_kst()
     target_date, _ = _get_next_krx_target_date(kst_now)
     with _JSON_IO_LOCK:
+        pre_db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+        need_settle = bool(_get_unsettled_long_short_dates(pre_db))
+    price_map = _fetch_kospi_settlement_price_map() if need_settle else None
+
+    with _JSON_IO_LOCK:
         db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
-        _settle_past_long_short_sessions(db)
+        settled_changed = _settle_past_long_short_sessions(db, price_map) if price_map else False
 
         sessions = db.setdefault("sessions", {})
         sess = sessions.setdefault(target_date, {"longCount": 0, "shortCount": 0, "voters": {}, "settled": False})
         voters = sess.setdefault("voters", {})
         prev_vote = voters.get(owner_hash)
-        if prev_vote != side:
-            if prev_vote == "long":
-                sess["longCount"] = max(0, int(sess.get("longCount", 0)) - 1)
-            elif prev_vote == "short":
-                sess["shortCount"] = max(0, int(sess.get("shortCount", 0)) - 1)
-            voters[owner_hash] = side
-            if side == "long":
-                sess["longCount"] = int(sess.get("longCount", 0)) + 1
-            else:
-                sess["shortCount"] = int(sess.get("shortCount", 0)) + 1
-            if not _save_json_all(LONG_SHORT_DB_PATHS, db):
+        if prev_vote != side or settled_changed:
+            if prev_vote != side:
+                if prev_vote == "long":
+                    sess["longCount"] = max(0, int(sess.get("longCount", 0)) - 1)
+                elif prev_vote == "short":
+                    sess["shortCount"] = max(0, int(sess.get("shortCount", 0)) - 1)
+                voters[owner_hash] = side
+                if side == "long":
+                    sess["longCount"] = int(sess.get("longCount", 0)) + 1
+                else:
+                    sess["shortCount"] = int(sess.get("shortCount", 0)) + 1
+            if not _save_long_short_db_safe(db):
                 raise HTTPException(status_code=500, detail="투표 저장에 실패했습니다.")
 
         return _format_long_short_response(db, target_date, owner_hash)

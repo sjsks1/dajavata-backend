@@ -675,7 +675,7 @@
                         activeTrade.outcome = 'REPLACED';
                         activeTrade.exitIdx = i;
                         activeTrade.exitTime = c.time;
-                        activeTrade.exitPx = op;
+                        activeTrade.exitPx = effOpen;
                         closedTrades.push(activeTrade);
                         activeTrade = plan;
                     } else if (!activeTrade) {
@@ -765,7 +765,7 @@
                     if (brokeOut || (i - curWave.pbTouchIdx > 30)) {
                         curWave.pbState = 'failed';
                     } else {
-                        const reclaimed = isBull ? (cl > pb.hi && cl > op) : (cl < pb.lo && cl < op);
+                        const reclaimed = isBull ? (cl > pb.hi && (op <= 0 || cl > op)) : (cl < pb.lo && (op <= 0 || cl < op));
                         if (reclaimed) {
                             curWave.pbState = 'signal';
                             const sigDir = isBull ? 'long' : 'short';
@@ -806,7 +806,7 @@
                         curWave[stKey] = 'expired';
                         return;
                     }
-                    const rejected = isBull ? (cl < zone.lo && cl < op) : (cl > zone.hi && cl > op);
+                    const rejected = isBull ? (cl < zone.lo && (op <= 0 || cl < op)) : (cl > zone.hi && (op <= 0 || cl > op));
                     if (rejected) {
                         curWave[stKey] = 'signal';
                         const sigDir = isBull ? 'short' : 'long';
@@ -3631,7 +3631,7 @@
         const rawSpanA = new Array(n).fill(null);
         const rawSpanB = new Array(n).fill(null);
         const disp = n >= 60 ? 26 : Math.max(8, Math.floor(n / 3));
-        const spanBLen = Math.min(52, Math.max(18, n - disp));
+        const spanBLen = Math.min(52, Math.max(14, n - disp - Math.min(8, Math.floor(n / 6))));
         for (let i = 0; i < n; i++) {
             tenkan[i] = midRange(i, 9);
             kijun[i] = midRange(i, Math.min(26, Math.max(12, Math.floor(n / 2))));
@@ -4351,7 +4351,7 @@
             let hiW = 0;
             for (let j = lbSt; j <= i; j++) if (wvfArr[j] > hiW) hiW = wvfArr[j];
             wvfRangeHi[i] = hiW * wvfCfg.ph;
-            const isBB = wvfUpperBB[i] != null && wvfArr[i] >= wvfUpperBB[i];
+            const isBB = wvfUpperBB[i] != null && wvfArr[i] > 0 && wvfArr[i] >= wvfUpperBB[i];
             const isPct = hiW > 0.5 && wvfArr[i] >= wvfRangeHi[i];
             wvfExtreme[i] = isBB || isPct;
         }
@@ -4793,8 +4793,10 @@
             // 시작 봉이 좌측으로 스크롤 아웃되었어도 끝 봉이 화면에 보이면 좌측 경계로 선형 보간해 패턴 유지
             if (rawX0 == null) {
                 const vr = timeScale.getVisibleLogicalRange();
-                const barSpan = Math.max(1, (pat.i1 || 1) - (pat.i0 || 0));
-                if (vr && pat.i0 != null && pat.i1 != null && rawX1 > 44) {
+                const i0 = pat.x0 != null ? pat.x0 : pat.i0;
+                const i1 = pat.x1 != null ? pat.x1 : pat.i1;
+                const barSpan = Math.max(1, (i1 != null ? i1 : 1) - (i0 != null ? i0 : 0));
+                if (vr && i0 != null && i1 != null && rawX1 > 44) {
                     const pxPerBar = Math.max(2, (rightX - 44) / Math.max(10, vr.to - vr.from));
                     rawX0 = rawX1 - barSpan * pxPerBar;
                 } else {
@@ -6071,9 +6073,21 @@
                 const ctxR = cvRsi.getContext('2d');
                 const rw = cvRsi.width / dpr, rh = cvRsi.height / dpr;
                 const pW = rw - padL - padR, pH = rh - padT - padB;
+                let rsiLo = 10, rsiHi = 90;
+                for (let k = start; k < total; k++) {
+                    const rv = m.rsi && m.rsi[k];
+                    if (rv != null && Number.isFinite(rv)) {
+                        if (rv < rsiLo) rsiLo = rv;
+                        if (rv > rsiHi) rsiHi = rv;
+                    }
+                }
+                const rsiSpan = Math.max(1e-6, rsiHi - rsiLo);
                 const toXR = (idx) => padL + ((idx - start + 0.5) / win) * pW;
-                const toYR = (val) => padT + (1 - (Math.max(10, Math.min(90, val)) - 10) / 80) * pH;
+                const toYR = (val) => padT + (1 - (Math.max(rsiLo, Math.min(rsiHi, val)) - rsiLo) / rsiSpan) * pH;
                 ctxR.save();
+                ctxR.beginPath();
+                ctxR.rect(padL, padT, pW, pH);
+                ctxR.clip();
                 m.rsiDivs.forEach((dv) => {
                     if (dv.i2 < start || dv.i1 >= total) return;
                     const x1 = toXR(dv.i1), y1 = toYR(dv.r1), x2 = toXR(dv.i2), y2 = toYR(dv.r2);
@@ -7703,18 +7717,20 @@
                     const tr = f && f.activeTrade;
                     const w = f && f.wave;
                     const roundPx = (v) => state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+                    const minFloor = state.isOverseas ? 0.01 : 1;
                     let entry = 0, stop = 0, target = 0;
                     if (tr && tr.dir === 'long') {
                         entry = roundPx(tr.entry);
-                        stop = roundPx(tr.curSL);
+                        const rawStop = (tr.curSL > 0 && tr.curSL < tr.entry) ? tr.curSL : (tr.initSL || tr.entry * 0.96);
+                        stop = roundPx(Math.max(minFloor, rawStop));
                         target = roundPx(tr.tp1);
                     } else if (w && w.bias === 'bull') {
                         const atrNow = computeAtr(state.candles, 14) || (w.bPx * 0.02);
                         entry = roundPx(w.pullback.hi);
-                        stop = roundPx(Math.max(1, w.pullback.lo - atrNow * 0.25));
+                        stop = roundPx(Math.max(minFloor, w.pullback.lo - atrNow * 0.25));
                         target = roundPx(w.bPx);
                     }
-                    if (entry > 0 && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                    if (entry > 0 && stop > 0 && stop < entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                         sendToRiskCalculator(entry, stop, target, '자동 피보나치');
                     }
                 });
@@ -8551,8 +8567,13 @@
         if (vcpBtn && state.vcp && state.vcp.pivotPrice) {
             vcpBtn.addEventListener('click', () => {
                 const piv = roundPx(state.vcp.pivotPrice);
+                if (tmDir !== 'long') {
+                    tmDir = 'long';
+                    overlay.querySelector('#cql-tm-dir-long').classList.toggle('primary', true);
+                    overlay.querySelector('#cql-tm-dir-short').classList.toggle('primary', false);
+                }
                 document.getElementById('cql-in-entry').value = piv;
-                document.getElementById('cql-in-stop').value = roundPx(piv * 0.93);
+                document.getElementById('cql-in-stop').value = roundPx(Math.max(state.isOverseas ? 0.01 : 1, piv * 0.93));
                 document.getElementById('cql-in-target').value = roundPx(piv * 1.18);
                 updateRrPreview();
                 renderSim();
@@ -8562,10 +8583,17 @@
             const entry = Number(document.getElementById('cql-in-entry').value);
             const stop = Number(document.getElementById('cql-in-stop').value);
             const target = Number(document.getElementById('cql-in-target').value);
+            const dirStr = tmDir === 'short' ? 'Short' : 'Long';
+            const okOrder = dirStr === 'Short' ? (target > 0 && target < entry && stop > entry) : (stop > 0 && stop < entry && target > entry);
+            if (!okOrder) {
+                alert(dirStr === 'Short' ? '목표가 < 진입가 < 손절가 순서로 올바르게 입력해 주세요.' : '손절가 < 진입가 < 목표가 순서로 올바르게 입력해 주세요.');
+                return;
+            }
             closeAllModals();
-            sendToRiskCalculator(entry, stop, target, '타임머신 시뮬레이터', tmDir === 'short' ? 'Short' : 'Long');
+            sendToRiskCalculator(entry, stop, target, '타임머신 시뮬레이터', dirStr);
         });
 
+        window._cqlRedrawTmFan = renderSim;
         renderSim();
     }
 
@@ -8578,8 +8606,9 @@
         const market = String(st.market || (isUs ? 'NASDAQ' : 'KOSPI')).trim();
         const dm = state.datasetMeta || {};
         const actualTf = dm.actualTf || state.timeframe || '1D';
+        const isShortKr = !isUs && direction === 'Short';
         window.TraderRoom.navigate('trader-calc', {
-            assetType: isUs ? 'us' : 'krx',
+            assetType: isUs ? 'us' : (isShortKr ? 'custom' : 'krx'),
             direction,
             code,
             symbol: code,
@@ -8595,7 +8624,7 @@
             stopPrice: stop,
             target,
             targetPrice: target,
-            source: sourceLabel,
+            source: isShortKr ? `${sourceLabel}(KRW 숏 시뮬)` : sourceLabel,
         });
     }
 
@@ -8783,6 +8812,9 @@
             if (typeof activeZoomRedraw === 'function' && document.getElementById('cql-zoom-modal-overlay')) {
                 requestAnimationFrame(() => activeZoomRedraw());
             }
+            if (typeof window._cqlRedrawTmFan === 'function' && document.getElementById('cql-tm-modal-overlay')) {
+                requestAnimationFrame(() => window._cqlRedrawTmFan());
+            }
             if (typeof state.redrawCallback === 'function') {
                 requestAnimationFrame(() => state.redrawCallback());
             }
@@ -8891,6 +8923,9 @@
                     savePrefs();
                     if (state.showVolSr) {
                         ensureComputed('showVolSr');
+                    } else {
+                        if (mtfWickAbortCtrl) { try { mtfWickAbortCtrl.abort(); } catch (e) {} mtfWickAbortCtrl = null; }
+                        state.mtfWick = null;
                     }
                     renderSummaryBar();
                     if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
@@ -8972,6 +9007,8 @@
                             }, 80);
                         }
                     } else {
+                        if (mtfAbortCtrl) { try { mtfAbortCtrl.abort(); } catch (e) {} mtfAbortCtrl = null; }
+                        state.mtf = null;
                         renderSummaryBar();
                         renderMtfMatrixPanel();
                         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());

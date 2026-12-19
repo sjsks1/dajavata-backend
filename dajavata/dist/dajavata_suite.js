@@ -2273,19 +2273,19 @@
                     <div class="dj-controls-grid" style="grid-template-columns:1fr 1fr;">
                         <div>
                             <label class="dj-field-lbl">현재 보유 평단가 (원 또는 $)</label>
-                            <input type="number" class="dj-input" id="dj-avg-cur-px" value="${avgCalcState.curPrice}" step="100">
+                            <input type="number" class="dj-input" id="dj-avg-cur-px" value="${avgCalcState.curPrice}" step="any">
                         </div>
                         <div>
                             <label class="dj-field-lbl">현재 보유 수량 (주)</label>
-                            <input type="number" class="dj-input" id="dj-avg-cur-qty" value="${avgCalcState.curQty}" step="1">
+                            <input type="number" class="dj-input" id="dj-avg-cur-qty" value="${avgCalcState.curQty}" step="any">
                         </div>
                     </div>
                     <label class="dj-field-lbl" style="margin-top:6px;">분할 추가매수 계획 (최대 3차)</label>
                     ${avgCalcState.stages.map((s, i) => `
                         <div class="dj-calc-stage-row">
                             <span class="dj-suite-badge">${i + 1}차 물타기</span>
-                            <input type="number" class="dj-input" data-avg-st="price" data-idx="${i}" value="${s.price}" placeholder="매수가">
-                            <input type="number" class="dj-input" data-avg-st="qty" data-idx="${i}" value="${s.qty}" placeholder="수량(주)">
+                            <input type="number" class="dj-input" data-avg-st="price" data-idx="${i}" value="${s.price}" step="any" placeholder="매수가">
+                            <input type="number" class="dj-input" data-avg-st="qty" data-idx="${i}" value="${s.qty}" step="any" placeholder="수량(주)">
                             <button type="button" class="dj-btn-danger-icon" data-avg-del="${i}">✕</button>
                         </div>
                     `).join('')}
@@ -2296,11 +2296,11 @@
                         <div class="dj-controls-grid" style="grid-template-columns:1fr 1fr;">
                             <div>
                                 <label class="dj-field-lbl">목표 평단가</label>
-                                <input type="number" class="dj-input" id="dj-avg-tgt" value="${avgCalcState.targetAvg}">
+                                <input type="number" class="dj-input" id="dj-avg-tgt" value="${avgCalcState.targetAvg}" step="any">
                             </div>
                             <div>
                                 <label class="dj-field-lbl">예정 추가 매수가</label>
-                                <input type="number" class="dj-input" id="dj-avg-nbp" value="${avgCalcState.nextBuyPrice}">
+                                <input type="number" class="dj-input" id="dj-avg-nbp" value="${avgCalcState.nextBuyPrice}" step="any">
                             </div>
                         </div>
                         <div class="dj-ok-banner" style="margin-top:4px;">${esc(reqSharesText)}</div>
@@ -2312,13 +2312,13 @@
                     <div class="dj-kpi-grid" style="grid-template-columns:1fr 1fr;">
                         <div class="dj-kpi-card">
                             <span class="k-lbl">최종 평균 매입가</span>
-                            <span class="k-val dj-em">${fmtNum(Math.round(newAvg))}원</span>
+                            <span class="k-val dj-em">${fmtAvgPx(newAvg)}</span>
                             <span class="k-sub">기존 대비 ${fmtPct(avgCalcState.curPrice > 0 ? ((newAvg / avgCalcState.curPrice) - 1) * 100 : 0)}</span>
                         </div>
                         <div class="dj-kpi-card">
                             <span class="k-lbl">총 보유 수량 / 매입금액</span>
-                            <span class="k-val">${fmtNum(finalQty)}주</span>
-                            <span class="k-sub">총 ${fmtNum(Math.round(finalTot))}원 (추가 ${fmtNum(Math.round(addTot))}원)</span>
+                            <span class="k-val">${fmtNum(finalQty, isUsdLike ? 2 : 0)}주</span>
+                            <span class="k-sub">총 ${fmtAvgPx(finalTot)} (추가 ${fmtAvgPx(addTot)})</span>
                         </div>
                         <div class="dj-kpi-card">
                             <span class="k-lbl">최종 매수가 기준 본전 필요 상승률</span>
@@ -2438,7 +2438,7 @@
         `;
 
         const fxInp = el.querySelector('#dj-tax-fx');
-        if (fxInp) fxInp.addEventListener('change', () => { taxCalcState.fxRate = Number(fxInp.value) || 1350; renderUsTaxCalculator(el); });
+        if (fxInp) fxInp.addEventListener('change', () => { taxCalcState.fxRate = Number(fxInp.value) || 1350; taxCalcState.fxCustom = true; renderUsTaxCalculator(el); });
         el.querySelectorAll('[data-tax-f]').forEach(inp => {
             inp.addEventListener('change', () => {
                 const idx = Number(inp.getAttribute('data-idx'));
@@ -2486,9 +2486,9 @@
         // SVG 스택드 성장 차트
         const W = 680, H = 190, padL = 56, padR = 16, padT = 16, padB = 24;
         const plotYearly = yearly.length === 1
-            ? [{ yr: 0, asset: initMan * 10000, principal: initMan * 10000 }, ...yearly]
+            ? [{ year: 0, asset: init, principal: init }, ...yearly]
             : yearly;
-        const maxA = Math.max(1, last.asset);
+        const maxA = Math.max(1, ...plotYearly.map(d => Math.max(Number(d.asset) || 0, Number(d.principal) || 0)));
         const xOf = (i) => padL + (i / Math.max(1, plotYearly.length - 1)) * (W - padL - padR);
         const yOf = (v) => padT + (1 - v / maxA) * (H - padT - padB);
         const aPts = plotYearly.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.asset).toFixed(1)}`).join(' ');
@@ -2556,7 +2556,7 @@
                         <polyline points="${pPts}" fill="none" stroke="#60a5fa" stroke-width="2" stroke-dasharray="4 3"/>
                         <text x="${padL - 6}" y="${padT + 6}" text-anchor="end" font-size="10" fill="#94a3b8">${(maxA / 1e8).toFixed(1)}억</text>
                         <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="#94a3b8">0</text>
-                        <text x="${padL}" y="${H - 6}" font-size="10" fill="#94a3b8">1년차</text>
+                        <text x="${padL}" y="${H - 6}" font-size="10" fill="#94a3b8">${yrs === 1 ? '시작(0년)' : '1년차'}</text>
                         <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="#94a3b8">${yrs}년차</text>
                         <text x="${padL + 8}" y="${padT + 10}" font-size="11" font-weight="700" fill="#34d399">● 최종 평가자산</text>
                         <text x="${padL + 115}" y="${padT + 10}" font-size="11" font-weight="700" fill="#60a5fa">--- 누적 납입원금</text>
@@ -2626,7 +2626,7 @@
             } else if (tab === 'tax') {
                 await ensureSuiteDatasets();
                 const liveFx = getLiveUsdKrw();
-                if ((!_savedCalc.tax || !_savedCalc.tax.fxCustom) && liveFx > 900 && liveFx < 2500) {
+                if (!taxCalcState.fxCustom && liveFx > 900 && liveFx < 2500) {
                     taxCalcState.fxRate = liveFx;
                 }
                 renderUsTaxCalculator(subWrap);

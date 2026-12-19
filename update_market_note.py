@@ -1442,6 +1442,18 @@ def main() -> None:
         macro_quant["fredRegime"] = prev_mq["fredRegime"]
     if not (macro_quant.get("predictionOdds") or {}).get("cards") and prev_mq.get("predictionOdds"):
         macro_quant["predictionOdds"] = prev_mq["predictionOdds"]
+    prev_val = existing.get("market_valuation") or {}
+    if not valuation.get("fundFlows60d") and prev_val.get("fundFlows60d"):
+        valuation["fundFlows60d"] = prev_val["fundFlows60d"]
+    if not (valuation.get("kospi") or {}).get("series") and (prev_val.get("kospi") or {}).get("series"):
+        valuation["kospi"] = prev_val["kospi"]
+    if not (valuation.get("kosdaq") or {}).get("series") and (prev_val.get("kosdaq") or {}).get("series"):
+        valuation["kosdaq"] = prev_val["kosdaq"]
+    prev_sent = existing.get("sentiment_adr") or {}
+    if not sentiment.get("kospiToday") and prev_sent.get("kospiToday"):
+        sentiment["kospiToday"] = prev_sent["kospiToday"]
+    if not sentiment.get("kosdaqToday") and prev_sent.get("kosdaqToday"):
+        sentiment["kosdaqToday"] = prev_sent["kosdaqToday"]
 
     payload = {
         "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST"),

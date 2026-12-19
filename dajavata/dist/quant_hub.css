@@ -549,10 +549,25 @@ body.light-theme .qh-table-card,
 body.light-theme .qh-peer-left,
 body.light-theme .qh-peer-right,
 body.light-theme .qh-guru-card,
+body.light-theme .qh-cal-cell,
 body.light-theme .qh-cal-day {
     background: #ffffff;
     border-color: #cbd5e1;
     box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+}
+body.light-theme .qh-cal-cell.selected {
+    background: #dbeafe !important;
+    border-color: #2563eb !important;
+}
+body.light-theme .qh-cal-cell.selected .qh-cal-date {
+    color: #1e3a8a !important;
+}
+body.light-theme .quant-hub-container b[style*="#60a5fa"],
+body.light-theme .quant-hub-container button[style*="#60a5fa"] {
+    color: #0369a1 !important;
+}
+body.light-theme .quant-hub-container span[style*="#c084fc"] {
+    color: #7e22ce !important;
 }
 body.light-theme .qh-badge {
     background: #0284c7 !important;
@@ -612,6 +627,18 @@ body.light-theme .qh-kbd {
 @media (max-width: 960px) {
     .qh-mf-two-col {
         grid-template-columns: 1fr;
+    }
+}
+@media (max-width: 640px) {
+    .quant-hub-container {
+        padding: 12px 10px !important;
+    }
+    .qh-cal-grid {
+        gap: 4px !important;
+    }
+    #qh-cal-search {
+        min-width: 0 !important;
+        width: 100% !important;
     }
 }
 .qh-filter-btn {

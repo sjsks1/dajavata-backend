@@ -120,6 +120,10 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         )
         record("Scanner Upgrade #2 (select_draw, long_pos, short_pos, sel-bar)", has_tools)
 
+        # R2 P0-04: Verify drawing toolbar does not clip 29 flyout tools
+        tb_ov = page.evaluate("() => getComputedStyle(document.getElementById('cs-drawing-toolbar')).overflowX")
+        record("R2 P0-04 Scanner drawing toolbar overflow-x visible (unclipped flyouts)", tb_ov == "visible", f"overflowX={tb_ov}")
+
         # Toggle Volume S/R ON -> OFF -> ON cleanly
         vsr_lbl = page.locator("#cs-lbl-ql-vsr")
         vsr_chk = page.locator("#cs-chk-ql-vsr")
@@ -285,6 +289,13 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         page.goto(f"{base_url}/?view=quant&tab=quant-calendar", wait_until="domcontentloaded")
         page.wait_for_selector("#qh-cal-export-ics", state="visible", timeout=timeout_ms)
         record("Quant Hub Upgrade #6 Calendar .ics export button visible", True)
+
+        # R2 P0-01: KR Money Flow tab must render without krDepositSeries ReferenceError
+        page.goto(f"{base_url}/?view=quant&tab=quant-money-flow&market=KR", wait_until="domcontentloaded")
+        page.wait_for_selector(".quant-hub-container", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1200)
+        kr_mf_ok = page.locator(".qh-mf-two-col").count() > 0 and len(p_err) == 0
+        record("R2 P0-01 Quant Hub KR Money Flow renders without ReferenceError", kr_mf_ok, "; ".join(p_err[:2]))
         record("Quant Hub zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
 
@@ -306,6 +317,26 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             page.wait_for_timeout(1200)
             vis = page.locator(sel).first.is_visible() if page.locator(sel).count() > 0 else False
             record(f"View render: {label}", vis)
+
+        # R2 P0-02: Watchlist with >=1 item must NOT throw ReferenceError: scanArr is not defined
+        page.evaluate("""() => {
+            localStorage.setItem('dajavata_pro_watchlist_v1', JSON.stringify([
+                { code: '005930', name: '삼성전자', market: 'KOSPI', targetPrice: 90000, stopPrice: 60000, qty: 10, avgPrice: 70000 }
+            ]));
+        }""")
+        page.goto(f"{base_url}/?view=watchlist", wait_until="domcontentloaded")
+        page.wait_for_timeout(1500)
+        wl_ok = page.locator("#pro-wl-kpi-grid").count() > 0 and len(p_err) == 0
+        record("R2 P0-02 Pro Watchlist with item renders without scanArr ReferenceError", wl_ok, "; ".join(p_err[:2]))
+
+        # R2 P0-03: Dividend Compound Calculator 1-year horizon must NOT throw initMan ReferenceError
+        page.goto(f"{base_url}/?view=trader&tab=trader-calc&sub=div", wait_until="domcontentloaded")
+        page.wait_for_selector("#dj-div-yrs", state="visible", timeout=timeout_ms)
+        page.locator("#dj-div-yrs").fill("1")
+        page.locator("#dj-div-yrs").dispatch_event("change")
+        page.wait_for_timeout(400)
+        div_1y_ok = page.locator("svg[aria-label='복리 자산 성장 차트']").count() > 0 and len(p_err) == 0
+        record("R2 P0-03 Dividend Calculator 1-year horizon renders without initMan ReferenceError", div_1y_ok, "; ".join(p_err[:2]))
 
         record("Secondary views zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()

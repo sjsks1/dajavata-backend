@@ -2886,6 +2886,9 @@ body.light-theme .chart-scanner-container {
     --cs-accent-cyan: #0369a1;
     --cs-accent-emerald: #047857;
 }
+body.light-theme .cs-header-section {
+    background-image: none;
+}
 body.light-theme .cs-header-section,
 body.light-theme .cs-stock-panel,
 body.light-theme .cs-stock-header,
@@ -2909,15 +2912,27 @@ body.light-theme .cs-stock-item.active {
     background-color: #eff6ff;
     border-left-color: #2563eb;
 }
+body.light-theme .cs-stock-item-name,
+body.light-theme .cs-search-input-box input,
+body.light-theme .cs-sh-meta-item strong,
 body.light-theme .cs-sh-name,
 body.light-theme .cs-table-header,
+body.light-theme .cs-data-table td,
+body.light-theme .cs-data-table th,
 body.light-theme .cs-ict-table td,
 body.light-theme .cs-ict-table th {
-    color: #0f172a;
+    color: #0f172a !important;
 }
+body.light-theme .cs-data-table td[style*="color: #ffffff"],
+body.light-theme .cs-data-table td[style*="color:#ffffff"],
 body.light-theme .cs-ict-table td[style*="color: #ffffff"],
 body.light-theme .cs-ict-table td[style*="color:#ffffff"] {
     color: #0f172a !important;
+}
+body.light-theme .cs-accum-check-btn.active {
+    color: #0369a1 !important;
+    background: #e0f2fe !important;
+    border-color: #0284c7 !important;
 }
 body.light-theme .cs-ind-btn,
 body.light-theme .cs-tf-dropdown-btn,
@@ -2964,8 +2979,19 @@ body.light-theme .cql-tm-sub {
     grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
 }
 .cs-drawing-toolbar {
-    overflow-y: auto;
-    scrollbar-width: thin;
+    overflow: visible;
+    gap: 2px;
+    padding: 6px 0;
+}
+.cs-drawing-toolbar .cs-draw-btn {
+    width: 32px;
+    height: 30px;
+}
+.cs-title-wrap {
+    flex-wrap: wrap;
+}
+.cs-sh-actions {
+    flex-wrap: wrap;
 }
 @media (max-width: 900px) {
     .cs-resizer-h {
@@ -2995,7 +3021,10 @@ body.light-theme .cql-tm-sub {
     z-index: 35;
     display: flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: calc(100% - 12px);
+    gap: 6px;
     padding: 5px 10px;
     border-radius: 10px;
     background: rgba(15, 23, 42, 0.92);

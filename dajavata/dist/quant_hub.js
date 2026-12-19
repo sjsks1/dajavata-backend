@@ -513,8 +513,8 @@
                     if (info && info.price > 0) {
                         r.px = info.price;
                         if (info.day1 != null) {
+                            // r.chg는 '1년 등락 (1Y)' 원본 값이므로 덮어쓰지 않고 별도 r.day1 필드로만 최신화
                             r.day1 = Number(info.day1);
-                            r.chg = Number(info.day1);
                         }
                         updated = true;
                     }
@@ -1553,7 +1553,8 @@
                 const nm = String(ip.name || ip.company || ip.n || cd).trim();
                 const dt = String(ip.date || ip.listedDate || '').slice(0, 10);
                 const mktTag = ip.market || ip.exchange || 'KRX';
-                const pxStr = ip.price ? `현재가 ${Number(ip.price).toLocaleString()}원` : '신규 상장';
+                const rawPx = ip.nowPrice || ip.price;
+                const pxStr = rawPx ? `현재가 ${Number(rawPx).toLocaleString()}원` : '신규 상장';
                 return {
                     date: dt,
                     code: cd,
@@ -2571,7 +2572,7 @@
                         </div>
                         ${buildSvgAreaChart(
                     mkt === 'KR'
-                        ? (krDepositSeries.length >= 2 ? krDepositSeries.map(pt => [pt[0], pt[1]]) : [])
+                        ? (krDepositList.length >= 2 ? krDepositList.map(pt => [pt[0], pt[1]]) : [])
                         : spxSeries,
                     { color: '#f59e0b', unit: mkt === 'KR' ? '조' : '', prefix: '', height: 180 }
                 )}
@@ -3006,31 +3007,33 @@
             });
         }
 
-        // 1. KR / US 마켓 토글 버튼
-        container.querySelectorAll('.qh-mkt-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                state.market = btn.getAttribute('data-mkt');
-                state.peerSearch = '';
-                if (typeof window._dajavataUpdateUrlState === 'function') {
-                    window._dajavataUpdateUrlState({ view: 'quant', tab: state.currentTab, market: state.market }, true);
-                }
-                if (state.market === 'US') {
-                    syncQuantHubLiveUsQuotes(false);
-                }
-                render();
+        // 1. KR / US 마켓 토글 버튼 및 2. 상단 8대 모듈 탭 (syncBranch 부분 갱신 시에는 상단 크롬이 교체되지 않으므로 중복 바인딩 방지)
+        if (!skipSearchInputs) {
+            container.querySelectorAll('.qh-mkt-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.market = btn.getAttribute('data-mkt');
+                    state.peerSearch = '';
+                    if (typeof window._dajavataUpdateUrlState === 'function') {
+                        window._dajavataUpdateUrlState({ view: 'quant', tab: state.currentTab, market: state.market }, true);
+                    }
+                    if (state.market === 'US') {
+                        syncQuantHubLiveUsQuotes(false);
+                    }
+                    render();
+                });
             });
-        });
 
-        // 2. 상단 8대 모듈 퀵 탭 전환
-        container.querySelectorAll('.qh-mod-tab').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const tabId = btn.getAttribute('data-tab');
-                if (typeof window._dajavataUpdateUrlState === 'function') {
-                    window._dajavataUpdateUrlState({ view: 'quant', tab: tabId, market: state.market, id: null, name: null, action: null, page: null });
-                }
-                window.QuantHub.navigate(tabId);
+            // 2. 상단 8대 모듈 퀵 탭 전환
+            container.querySelectorAll('.qh-mod-tab').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const tabId = btn.getAttribute('data-tab');
+                    if (typeof window._dajavataUpdateUrlState === 'function') {
+                        window._dajavataUpdateUrlState({ view: 'quant', tab: tabId, market: state.market, id: null, name: null, action: null, page: null });
+                    }
+                    window.QuantHub.navigate(tabId);
+                });
             });
-        });
+        }
 
         // 3. Rising Stocks 시그널 필터 & 검색
         container.querySelectorAll('[data-rising-sig]').forEach(btn => {
@@ -3265,7 +3268,7 @@
         }
         bindImeSafeSearch('#qh-guru-search', 'guruSearch');
 
-        // 캘린더 .ics 내보내기 (구글·애플·삼성 캘린더 1-클릭 등록 · Upgrade ⑥)
+        // 캘린더 .ics 내보내기 (구글·애플·삼성 캘린더 1-클릭 등록 · RFC 5545 준수 · Upgrade ⑥)
         const icsBtn = container.querySelector('#qh-cal-export-ics');
         if (icsBtn && !icsBtn._qhIcsBound) {
             icsBtn._qhIcsBound = true;
@@ -3273,21 +3276,36 @@
                 const yr = state.calYear, mo = state.calMonth;
                 const ymStr = `${yr}-${String(mo).padStart(2, '0')}`;
                 const rows = Array.from(container.querySelectorAll('#qh-cal-detail-scroll tbody tr, .qh-cal-event-row'));
+                const nextIsoDay = (isoYmd) => {
+                    const m = String(isoYmd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                    if (!m) return '';
+                    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
+                    return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+                };
                 const calEvents = [];
                 rows.forEach((tr, idx) => {
-                    const txt = (tr.textContent || '').replace(/\s+/g, ' ').trim();
+                    const tdEls = Array.from(tr.querySelectorAll('td'));
+                    // 빈 날짜/빈 월 안내 placeholder 행(colspan>=3)은 내보내기 제외
+                    if (tdEls.length < 3 || tdEls.some(td => Number(td.getAttribute('colspan') || 0) >= 3)) return;
+                    const tds = tdEls.map(td => (td.textContent || '').replace(/\s+/g, ' ').trim());
+                    const txt = tds.join(' ');
                     const dtMatch = txt.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
                     const dtStr = dtMatch ? dtMatch[1] : (state.calSelectedDate && state.calSelectedDate !== 'ALL' ? state.calSelectedDate : `${ymStr}-01`);
-                    const tds = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
-                    const summary = (tds[1] || tds[0] || txt).slice(0, 90);
-                    const desc = tds.join(' | ').slice(0, 220);
-                    if (summary) calEvents.push({ dt: dtStr.replace(/-/g, ''), summary, desc, idx });
+                    // 컬럼 구조: [0: 일자, 1: 구분 배지, 2: 종목/일정명, 3: 세부/컨센서스, 4: AI 차트 버튼]
+                    const badgeTxt = tds[1] || '';
+                    const titleTxt = tds[2] || tds[1] || tds[0] || '';
+                    if (!titleTxt || titleTxt.includes('등록된 일정이 없습니다')) return;
+                    const summary = (badgeTxt && badgeTxt !== titleTxt ? `[${badgeTxt}] ${titleTxt}` : titleTxt).slice(0, 110);
+                    const descParts = tds.slice(0, 4).filter(Boolean);
+                    const desc = descParts.join(' | ').slice(0, 240);
+                    const dtEnd = nextIsoDay(dtStr);
+                    calEvents.push({ dt: dtStr.replace(/-/g, ''), dtEnd, summary, desc, idx });
                 });
                 if (calEvents.length === 0) {
                     alert('내보낼 증시 일정이 없습니다. 다른 날짜나 카테고리를 선택해 주세요.');
                     return;
                 }
-                const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+                const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
                 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
                 const lines = [
                     'BEGIN:VCALENDAR',
@@ -3302,19 +3320,22 @@
                         `UID:dajavata-${ev.dt}-${ev.idx}-${Date.now()}@dajavata.com`,
                         `DTSTAMP:${stamp}`,
                         `DTSTART;VALUE=DATE:${ev.dt}`,
+                        ...(ev.dtEnd ? [`DTEND;VALUE=DATE:${ev.dtEnd}`] : []),
                         `SUMMARY:[DAJAVATA] ${escIcs(ev.summary)}`,
                         `DESCRIPTION:${escIcs(ev.desc)}`,
                         'END:VEVENT'
                     );
                 });
-                lines.push('END:VCALENDAR');
+                lines.push('END:VCALENDAR', '');
                 const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
                 a.download = `dajavata_calendar_${state.market}_${ymStr}_${state.calCategory}.ics`;
+                document.body.appendChild(a);
                 a.click();
-                URL.revokeObjectURL(url);
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1500);
             });
         }
 

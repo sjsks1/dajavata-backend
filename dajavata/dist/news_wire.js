@@ -250,7 +250,7 @@
         const forceRefresh = !!options.forceRefresh;
         const isPoll = !!options.isPoll;
 
-        if (state.liveRefreshing && forceRefresh) return;
+        if (state.liveRefreshing && (forceRefresh || !isPoll)) return;
 
         // 1. Fast paint from static cache on first open
         if (!state.items.length && !forceRefresh) {
@@ -962,7 +962,7 @@
 
             if (typeof window.dajavataUpdateSeoMeta === 'function') {
                 window.dajavataUpdateSeoMeta(
-                    '실시간 속보 · 공시 와이어 (LIVE) | DAJAVATA(다자바타)',
+                    '실시간 속보 · 공시 와이어 (LIVE)',
                     '국내 실시간 주식 속보·특징주·DART 전자공시와 미국 외신 한글번역·SEC EDGAR(8-K/Form 4) 공시를 한곳에서 확인하세요.',
                     'https://dajavata.com/'
                 );

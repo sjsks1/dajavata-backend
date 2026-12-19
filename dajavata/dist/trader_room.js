@@ -305,13 +305,14 @@
                     if (!confirm(`백업 파일(시나리오 ${planCnt}건, 매매일지 ${jCnt}건)을 불러와 현재 로컬 데이터를 덮어쓸까요?`)) {
                         return;
                     }
+                    const filterObjs = (arr) => Array.isArray(arr) ? arr.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : [];
                     const base = cloneDefaultData();
                     const merged = Object.assign(base, parsed, {
-                        profile: Object.assign(base.profile || {}, (parsed.profile && typeof parsed.profile === 'object') ? parsed.profile : {}),
-                        plans: Array.isArray(parsed.plans) ? parsed.plans : [],
-                        journal: Array.isArray(parsed.journal) ? parsed.journal : [],
-                        skipLogs: Array.isArray(parsed.skipLogs) ? parsed.skipLogs : [],
-                        focusList: Array.isArray(parsed.focusList) ? parsed.focusList : [],
+                        profile: Object.assign(base.profile || {}, (parsed.profile && typeof parsed.profile === 'object' && !Array.isArray(parsed.profile)) ? parsed.profile : {}),
+                        plans: filterObjs(parsed.plans),
+                        journal: filterObjs(parsed.journal),
+                        skipLogs: filterObjs(parsed.skipLogs),
+                        focusList: filterObjs(parsed.focusList),
                     });
                     if (this.save(merged)) {
                         alert("데이터가 안전하게 복원되었습니다!");
@@ -344,8 +345,8 @@
                     j.shares || 0,
                     j.pnlAmount || 0,
                     j.realizedR || 0,
-                    j.ruleCompliance || '',
-                    `"${(j.notes || '').replace(/"/g, '""')}"`
+                    csvTwSafe(j.ruleCompliance || ''),
+                    csvTwSafe(j.notes || '')
                 ];
                 csv += row.join(',') + '\n';
             });
@@ -974,7 +975,7 @@
                 <div class="tw-next-step-card">
                     <div class="tw-next-step-info">
                         <h4>NEXT ACTION • 오늘의 핵심 원칙</h4>
-                        <p>${db.profile.nextFocusTask || "진입 전 손절 기준을 먼저 정하고, 1R 리스크 한도를 반드시 지키세요."}</p>
+                        <p>${escTwHtml(db.profile.nextFocusTask || "진입 전 손절 기준을 먼저 정하고, 1R 리스크 한도를 반드시 지키세요.")}</p>
                     </div>
                     <div>
                         <button class="tw-btn tw-btn-primary tw-btn-sm" id="btn-edit-next-focus">과제 수정</button>
@@ -1046,7 +1047,7 @@
                     </div>
                     <div class="tw-kpi-item">
                         <div class="label"><i class="ph ph-warning-circle"></i> 가장 반복된 실수</div>
-                        <div class="val" style="font-size:15px; margin-top:4px;">${topMistake}</div>
+                        <div class="val" style="font-size:15px; margin-top:4px;">${escTwHtml(topMistake)}</div>
                         <div class="sub">복기 노트에서 분석된 취약점</div>
                     </div>
                 </div>
@@ -1191,7 +1192,7 @@
                                 <h3><i class="ph ph-pencil-simple-line"></i> 장중 관찰 노트</h3>
                                 <span style="font-size:11px; color:var(--text-muted);" id="note-save-status">자동 저장됨</span>
                             </div>
-                            <textarea class="tw-note-textarea" id="today-session-notes" placeholder="당일 주요 시장 변곡점, 섹터 흐름, 지지/저항 반응 등을 메모하세요...">${db.sessionNotes || ''}</textarea>
+                            <textarea class="tw-note-textarea" id="today-session-notes" placeholder="당일 주요 시장 변곡점, 섹터 흐름, 지지/저항 반응 등을 메모하세요...">${escTwHtml(db.sessionNotes || '')}</textarea>
                         </div>
                     </div>
                 </div>
@@ -1919,6 +1920,10 @@
                     `;
                     feeLabel.textContent = "CME 브로커 선물 왕복 수수료 (계약당 약 $4.50) 반영";
                     capitalUnit.textContent = "$";
+                    if (riskMode === 'fixed') {
+                        riskUnit.textContent = "$";
+                        if (parseFloat(riskValInput.value) >= 10000) riskValInput.value = "100";
+                    }
                     unitEntry.textContent = "pt";
                     unitStop.textContent = "pt";
                     unitTarget.textContent = "pt";
@@ -1926,8 +1931,8 @@
                         capitalInput.value = "10000";
                     }
 
-                    // 선물 스펙 배너 갱신 및 샘플 가격 주입
-                    updateFuturesSpecBanner(forceResetPrices || !entryInput.value || parseFloat(entryInput.value) > 30000 || parseFloat(entryInput.value) === 32800);
+                    // 선물 스펙 배너 갱신 및 샘플 가격 주입 (외부 전송 타점 보호)
+                    updateFuturesSpecBanner(!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) > 30000 || parseFloat(entryInput.value) === 32800));
                 } else if (asset === 'crypto') {
                     dynamicFields.innerHTML = `
                         <div class="tw-input-grid-2">
@@ -1959,6 +1964,10 @@
                     `;
                     feeLabel.textContent = "가상자산 무기한 선물 메이커/테이커 수수료(약 0.08%) 반영";
                     capitalUnit.textContent = "USDT";
+                    if (riskMode === 'fixed') {
+                        riskUnit.textContent = "USDT";
+                        if (parseFloat(riskValInput.value) >= 10000) riskValInput.value = "100";
+                    }
                     unitEntry.textContent = "$";
                     unitStop.textContent = "$";
                     unitTarget.textContent = "$";
@@ -1969,7 +1978,7 @@
                     stopInput.placeholder = "예: 67200";
                     targetInput.placeholder = "예: 72000";
 
-                    if (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) < 1000) {
+                    if (!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) < 1000)) {
                         entryInput.value = "68500";
                         if (currentDirection === 'Short') {
                             stopInput.value = "69870";
@@ -1980,37 +1989,41 @@
                         }
                     }
                 } else if (asset === 'custom') {
+                    const isKrStockSim = initialParams.isExternalHandoff && initialParams.currency === 'KRW';
                     dynamicFields.innerHTML = `
                         <div class="tw-input-grid-3">
                             <div class="tw-form-group">
                                 <label>상품명</label>
                                 <div class="tw-input-wrapper">
-                                    <input type="text" id="calc-custom-name" value="Custom Asset" placeholder="예: 원유 CFD, 코스피200선물">
+                                    <input type="text" id="calc-custom-name" value="${escTwHtml(passedName || 'Custom Asset')}" placeholder="예: 원유 CFD, 코스피200선물">
                                 </div>
                             </div>
                             <div class="tw-form-group">
                                 <label>승수 (1포인트당 가치) <span class="req">*</span></label>
                                 <div class="tw-input-wrapper">
-                                    <input type="number" id="calc-custom-mult" value="250000" step="1">
+                                    <input type="number" id="calc-custom-mult" value="${isKrStockSim ? '1' : '250000'}" step="1">
                                     <span class="tw-input-unit">원/pt</span>
                                 </div>
                             </div>
                             <div class="tw-form-group">
                                 <label>최소 호가 틱 크기 (Tick Size)</label>
                                 <div class="tw-input-wrapper">
-                                    <input type="number" id="calc-custom-tick" value="0.05" step="0.0001">
-                                    <span class="tw-input-unit">pt</span>
+                                    <input type="number" id="calc-custom-tick" value="${isKrStockSim ? '1' : '0.05'}" step="0.0001">
+                                    <span class="tw-input-unit">${isKrStockSim ? '원' : 'pt'}</span>
                                 </div>
                             </div>
                         </div>
                     `;
                     feeLabel.textContent = "사용자 정의 거래 수수료 반영";
-                    capitalUnit.textContent = "단위";
-                    unitEntry.textContent = "pt";
-                    unitStop.textContent = "pt";
-                    unitTarget.textContent = "pt";
+                    capitalUnit.textContent = "원";
+                    if (riskMode === 'fixed') {
+                        riskUnit.textContent = "원";
+                    }
+                    unitEntry.textContent = isKrStockSim ? "원" : "pt";
+                    unitStop.textContent = isKrStockSim ? "원" : "pt";
+                    unitTarget.textContent = isKrStockSim ? "원" : "pt";
 
-                    if (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) > 5000) {
+                    if (!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) > 5000)) {
                         entryInput.value = "350.00";
                         if (currentDirection === 'Short') {
                             stopInput.value = "353.50";
@@ -2334,9 +2347,9 @@
                 riskMode = 'fixed';
                 btnFixed.classList.add('active');
                 btnPct.classList.remove('active');
-                riskUnit.textContent = currentAsset === 'krx' ? "원" : (currentAsset === 'crypto' ? "USDT" : "$");
+                riskUnit.textContent = (currentAsset === 'krx' || currentAsset === 'custom') ? "원" : (currentAsset === 'crypto' ? "USDT" : "$");
                 const cap = parseFloat(capitalInput.value) || 10000;
-                riskValInput.value = currentAsset === 'krx' ? (cap * 0.01).toString() : (cap * 0.01).toFixed(0);
+                riskValInput.value = (currentAsset === 'krx' || currentAsset === 'custom') ? Math.round(cap * 0.01).toString() : (cap * 0.01).toFixed(0);
                 recalc();
             });
 
@@ -2482,8 +2495,8 @@
                     </div>
 
                     <div class="tw-calc-result-row">
-                        <span class="k">${res.feeCost > 0 ? '수수료 포함 예상 최대 손실' : '1회 거래 확정 손실 (1R)'}</span>
-                        <span class="v neg">-${formatAssetVal(res.feeCost > 0 ? res.netLoss : res.allowedRisk, currentAsset)}</span>
+                        <span class="k">${res.feeCost > 0 ? '수수료 포함 예상 최대 손실' : '실제 예상 최대 손실 (수량 기준)'}</span>
+                        <span class="v neg">-${formatAssetVal(res.qty > 0 ? res.netLoss : 0, currentAsset)}</span>
                     </div>
 
                     <div class="tw-calc-result-row">
@@ -2498,19 +2511,22 @@
                         </div>
                     ` : ''}
 
-                    ${res.rrRatio > 0 ? `
+                    ${res.rrRatio > 0 ? (() => {
+                        const effRr = (res.feeCost > 0 && res.netLoss > 0) ? (res.netProfit / res.netLoss) : res.rrRatio;
+                        return `
                         <div class="tw-calc-result-row">
                             <span class="k">${res.feeCost > 0 ? '실질 손익비 (수수료 차감)' : '목표 손익비 (Risk/Reward)'}</span>
-                            <span class="v ${res.rrRatio >= 2 ? 'pos' : (res.rrRatio >= 1.5 ? '' : 'neg')}">
-                                <strong>1 : ${formatNumber(res.feeCost > 0 && res.netLoss > 0 ? (res.netProfit / res.netLoss) : res.rrRatio, 2)}</strong>
-                                ${res.rrRatio >= 2 ? '<span style="font-size:11px; margin-left:4px;" class="tw-badge tw-badge-status-active">우수</span>' : ''}
+                            <span class="v ${effRr >= 2 ? 'pos' : (effRr >= 1.5 ? '' : 'neg')}">
+                                <strong>1 : ${formatNumber(effRr, 2)}</strong>
+                                ${effRr >= 2 ? '<span style="font-size:11px; margin-left:4px;" class="tw-badge tw-badge-status-active">우수</span>' : ''}
                             </span>
                         </div>
                         <div class="tw-calc-result-row">
                             <span class="k">${res.feeCost > 0 ? '목표 익절 시 실질 순수익 (세후)' : '목표 익절 시 기대 수익'}</span>
-                            <span class="v pos">+${formatAssetVal(res.feeCost > 0 ? res.netProfit : res.targetProfit, currentAsset)} (+${formatNumber(res.feeCost > 0 && res.netLoss > 0 ? (res.netProfit / res.netLoss) : res.rrRatio, 2)}R)</span>
+                            <span class="v pos">+${formatAssetVal(res.feeCost > 0 ? res.netProfit : res.targetProfit, currentAsset)} (+${formatNumber(effRr, 2)}R)</span>
                         </div>
-                    ` : ''}
+                        `;
+                    })() : ''}
 
                     ${res.feeCost > 0 ? `
                         <div class="tw-calc-result-row">
@@ -2694,7 +2710,7 @@
                                         </td>
                                         <td>${escHtml(p.market || '국내주식')}</td>
                                         <td>${escHtml(p.setup || '-')}</td>
-                                        <td><span class="tw-badge tw-badge-long">${escHtml(p.direction || 'Long')}</span></td>
+                                        <td><span class="tw-badge ${(p.direction || 'Long') === 'Short' ? 'tw-badge-short' : 'tw-badge-long'}">${escHtml(p.direction || 'Long')}</span></td>
                                         <td><strong class="pos">1 : ${p.riskCalc ? formatNumber(p.riskCalc.rrRatio, 1) : '-'}</strong></td>
                                         <td><span style="font-size:12px; color:var(--text-muted);">${p.version || 'v1'}</span></td>
                                         <td>
@@ -3068,7 +3084,7 @@
                     <div style="margin-top:20px;">
                         <h4 style="font-size:13px; color:var(--text-muted); margin-bottom:8px;">매매 근거 / Thesis</h4>
                         <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); padding:14px; border-radius:8px; font-size:13px; line-height:1.5;">
-                            ${plan.thesis ? plan.thesis.replace(/\n/g, '<br>') : '기록된 근거 없음'}
+                            ${plan.thesis ? escTwHtml(plan.thesis).replace(/\n/g, '<br>') : '기록된 근거 없음'}
                         </div>
                     </div>
                 </div>
@@ -3421,19 +3437,19 @@
                         <div class="tw-form-group">
                             <label>실제 매수가 (원) <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="number" id="j-entry-price" value="${plan && plan.riskCalc ? plan.riskCalc.entryPrice : ''}" placeholder="예: 185000">
+                                <input type="number" step="any" id="j-entry-price" value="${plan && plan.riskCalc ? plan.riskCalc.entryPrice : ''}" placeholder="예: 185000">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label>원칙 손절가 (1R 기준) <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="number" id="j-stop-loss" value="${plan && plan.riskCalc ? plan.riskCalc.stopLoss : ''}" placeholder="예: 181000">
+                                <input type="number" step="any" id="j-stop-loss" value="${plan && plan.riskCalc ? plan.riskCalc.stopLoss : ''}" placeholder="예: 181000">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label>실제 청산가 (원) <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="number" id="j-exit-price" placeholder="예: 194000">
+                                <input type="number" step="any" id="j-exit-price" placeholder="예: 194000">
                             </div>
                         </div>
                     </div>
@@ -3442,7 +3458,7 @@
                         <div class="tw-form-group">
                             <label>체결 수량 (주) <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="number" id="j-shares" value="${plan && plan.riskCalc ? plan.riskCalc.shares : ''}" placeholder="예: 25">
+                                <input type="number" step="any" id="j-shares" value="${plan && plan.riskCalc ? plan.riskCalc.shares : ''}" placeholder="예: 25">
                             </div>
                         </div>
                         <div class="tw-form-group">
@@ -4051,8 +4067,8 @@
                 </div>
 
                 ${(() => {
-                    // Upgrade ⑤: SVG 누적 R-커브 · 셋업별 승률 · 실수 태그별 손실 R 비용 카드
-                    const sortedJ = journal.slice().sort((a, b) => String(a.exitDate || a.entryDate || '').localeCompare(String(b.exitDate || b.entryDate || '')));
+                    // Upgrade ⑤: SVG 누적 R-커브 · 셋업별 승률 · 실수 태그별 손실 R 비용 카드 (당일 복수 매매도 시간순 보존)
+                    const sortedJ = journal.slice().reverse().sort((a, b) => String(a.exitDate || a.entryDate || '').localeCompare(String(b.exitDate || b.entryDate || '')));
                     const rPts = [0];
                     let accR = 0, peakR = 0, maxDdR = 0;
                     sortedJ.forEach(j => {
@@ -4067,6 +4083,8 @@
                     const xOf = (i) => padL + (i / Math.max(1, rPts.length - 1)) * (W - padL - padR);
                     const yOf = (v) => padT + (1 - (v - minY) / Math.max(1e-6, maxY - minY)) * (H - padT - padB);
                     const yZero = yOf(0);
+                    const showZeroLbl = Math.abs(yZero - (padT + 5)) > 12 && Math.abs(yZero - (H - padB)) > 12;
+                    const axisFill = document.body.classList.contains('light-theme') ? '#475569' : '#94a3b8';
                     const polyPts = rPts.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
                     const areaPts = `${padL},${yZero.toFixed(1)} ${polyPts} ${xOf(rPts.length - 1).toFixed(1)},${yZero.toFixed(1)}`;
                     const curveColor = accR >= 0 ? '#10b981' : '#ef4444';
@@ -4108,16 +4126,16 @@
                                     <polygon points="${areaPts}" fill="${curveFill}"/>
                                     <polyline points="${polyPts}" fill="none" stroke="${curveColor}" stroke-width="2.4" stroke-linejoin="round"/>
                                     ${rPts.map((v, i) => i === 0 ? '' : `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(v).toFixed(1)}" r="3.2" fill="${v >= rPts[i - 1] ? '#10b981' : '#ef4444'}"/>`).join('')}
-                                    <text x="${padL - 6}" y="${padT + 5}" text-anchor="end" font-size="10" fill="#94a3b8">${maxY.toFixed(1)}R</text>
-                                    <text x="${padL - 6}" y="${yZero + 3}" text-anchor="end" font-size="10" fill="#94a3b8">0R</text>
-                                    <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="#94a3b8">${minY.toFixed(1)}R</text>
-                                    <text x="${padL}" y="${H - 5}" font-size="10" fill="#94a3b8">시작 (0건)</text>
+                                    <text x="${padL - 6}" y="${padT + 5}" text-anchor="end" font-size="10" fill="${axisFill}">${maxY.toFixed(1)}R</text>
+                                    ${showZeroLbl ? `<text x="${padL - 6}" y="${yZero + 3}" text-anchor="end" font-size="10" fill="${axisFill}">0R</text>` : ''}
+                                    <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="${axisFill}">${minY.toFixed(1)}R</text>
+                                    <text x="${padL}" y="${H - 5}" font-size="10" fill="${axisFill}">시작 (0건)</text>
                                     <text x="${W - padR}" y="${H - 5}" text-anchor="end" font-size="10" fill="${curveColor}" font-weight="700">${sortedJ.length}건 누적 ${accR >= 0 ? '+' : ''}${accR.toFixed(2)}R</text>
                                 </svg>
                             ` : `<div style="padding:18px; text-align:center; color:var(--text-muted); font-size:12.5px;">매매일지에 완료된 거래를 1건 이상 등록하면 누적 R-커브가 자동으로 그려집니다.</div>`}
                         </div>
 
-                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; margin-bottom:16px;">
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap:14px; margin-bottom:16px;">
                             <div class="tw-section-card" id="tw-analytics-setup-card" style="margin-bottom:0;">
                                 <div class="tw-section-title">
                                     <h3><i class="ph ph-target" style="color:#38bdf8;"></i> 셋업(기법)별 승률 &amp; 누적 R</h3>
@@ -4171,7 +4189,7 @@
                     <div class="tw-form-group">
                         <label>다음 매매에서 반드시 개선할 단 하나의 과제 (Refine)</label>
                         <div style="display:flex; gap:10px;">
-                            <input type="text" id="analytics-next-focus" class="tw-input-wrapper" style="flex:1;" value="${db.profile.nextFocusTask || ''}" placeholder="예: 뇌동 추격 매수 금지, 손절가 무조건 지키기">
+                            <input type="text" id="analytics-next-focus" class="tw-input-wrapper" style="flex:1;" value="${escTwHtml(db.profile.nextFocusTask || '')}" placeholder="예: 뇌동 추격 매수 금지, 손절가 무조건 지키기">
                             <button class="tw-btn tw-btn-primary" id="btn-save-analytics-focus">집중 과제 저장</button>
                         </div>
                         <div style="font-size:11px; color:var(--text-muted); margin-top:6px;">

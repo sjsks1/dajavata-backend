@@ -74,7 +74,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (viewParam === 'math-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
                 return `https://dajavata.com/math/${encodeURIComponent(idParam)}`;
             }
-            if (viewParam === 'insights-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+            if ((viewParam === 'insights-detail' || viewParam === 'insight') && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
                 return `https://dajavata.com/insights/${encodeURIComponent(idParam)}`;
             }
             return 'https://dajavata.com/';
@@ -235,65 +235,60 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // KST(한국시간 UTC+9) 변환 및 평일 08:15~20:15 매시 15분 정기 슬롯 동기화 헬퍼 함수
+    // KST(한국시간 UTC+9) 변환 — 모든 타임존 브라우저·크롤러에서 이중 시프트 없이 정확한 UTC Epoch Date 반환
     function getRawKstDate(d) {
-        const nowBase = new Date();
-        const nowKst = new Date(nowBase.getTime() + (nowBase.getTimezoneOffset() * 60000) + (9 * 3600000));
+        const nowEpoch = Date.now();
+        const nowKstParts = new Date(nowEpoch + 9 * 3600000);
         if (typeof d === 'string') {
-            const m = d.trim().match(/^(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})$/);
+            const s = d.trim();
+            const m = s.match(/^(\d{2})\.(\d{2})\s+(\d{2}):(\d{2})$/);
             if (m) {
                 const mo = parseInt(m[1], 10) - 1;
                 const dd = parseInt(m[2], 10);
                 const hh = parseInt(m[3], 10);
                 const mi = parseInt(m[4], 10);
-                let yr = nowKst.getFullYear();
-                // 연도 경계 보정 (예: 1월 초에 12월 말 스냅샷 파싱 시 전년도 처리)
-                if (mo === 11 && nowKst.getMonth() === 0) yr -= 1;
-                const parsedKst = new Date(`${yr}-${String(mo + 1).padStart(2, '0')}-${String(dd).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}:00+09:00`);
-                return !isNaN(parsedKst.getTime()) ? parsedKst : new Date(yr, mo, dd, hh, mi);
+                let yr = nowKstParts.getUTCFullYear();
+                if (mo === 11 && nowKstParts.getUTCMonth() === 0) yr -= 1;
+                return new Date(Date.UTC(yr, mo, dd, hh - 9, mi, 0));
             }
-            const isoKst = d.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+            const isoKst = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
             if (isoKst) {
-                const parsedIso = new Date(`${isoKst[1]}-${isoKst[2]}-${isoKst[3]}T${isoKst[4]}:${isoKst[5]}:${isoKst[6] || '00'}+09:00`);
-                return !isNaN(parsedIso.getTime()) ? parsedIso : new Date(
+                return new Date(Date.UTC(
                     parseInt(isoKst[1], 10),
                     parseInt(isoKst[2], 10) - 1,
                     parseInt(isoKst[3], 10),
-                    parseInt(isoKst[4], 10),
+                    parseInt(isoKst[4], 10) - 9,
                     parseInt(isoKst[5], 10),
                     parseInt(isoKst[6] || '0', 10)
-                );
+                ));
             }
         }
-        const base = d ? (d instanceof Date ? d : new Date(d)) : new Date();
-        const valid = !isNaN(base.getTime()) ? base : new Date();
-        const utc = valid.getTime() + (valid.getTimezoneOffset() * 60000);
-        return new Date(utc + (9 * 3600000));
+        const base = d ? (d instanceof Date ? new Date(d.getTime()) : new Date(d)) : new Date();
+        return !isNaN(base.getTime()) ? base : new Date();
     }
 
     function getKstDate(d) {
-        // 실제 데이터 수집 원본 시각을 그대로 존중하여, 배치 지연·휴장 시 과거 시세가 최신처럼 왜곡되지 않도록 유지
         return getRawKstDate(d);
     }
 
     function formatKstTime(rawVal, fallbackDate) {
         const activeDate = fallbackDate || window._themeUpdatedAt || window._stockUpdatedAt;
         const target = activeDate || rawVal;
-        const kst = getKstDate(target);
-        const mm = String(kst.getMonth() + 1).padStart(2, '0');
-        const dd = String(kst.getDate()).padStart(2, '0');
-        const hh = String(kst.getHours()).padStart(2, '0');
-        const mi = String(kst.getMinutes()).padStart(2, '0');
+        const kst = new Date(getKstDate(target).getTime() + 9 * 3600000);
+        const mm = String(kst.getUTCMonth() + 1).padStart(2, '0');
+        const dd = String(kst.getUTCDate()).padStart(2, '0');
+        const hh = String(kst.getUTCHours()).padStart(2, '0');
+        const mi = String(kst.getUTCMinutes()).padStart(2, '0');
         return `${mm}.${dd} ${hh}:${mi}`;
     }
 
     function formatFullKstHeader(fallbackDate) {
-        const kst = getKstDate(fallbackDate || window._themeUpdatedAt || window._stockUpdatedAt);
-        const yyyy = kst.getFullYear();
-        const mm = String(kst.getMonth() + 1).padStart(2, '0');
-        const dd = String(kst.getDate()).padStart(2, '0');
-        const hh = String(kst.getHours()).padStart(2, '0');
-        const mi = String(kst.getMinutes()).padStart(2, '0');
+        const kst = new Date(getKstDate(fallbackDate || window._themeUpdatedAt || window._stockUpdatedAt).getTime() + 9 * 3600000);
+        const yyyy = kst.getUTCFullYear();
+        const mm = String(kst.getUTCMonth() + 1).padStart(2, '0');
+        const dd = String(kst.getUTCDate()).padStart(2, '0');
+        const hh = String(kst.getUTCHours()).padStart(2, '0');
+        const mi = String(kst.getUTCMinutes()).padStart(2, '0');
         return `최근 업데이트: ${yyyy}.${mm}.${dd} ${hh}:${mi} (KST)`;
     }
 
@@ -797,8 +792,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const tab = params.get('tab');
             const action = params.get('action');
 
-            // 1. 특정 인사이트 글 단독 조회 (?view=insight&id=xxx)
-            if (view === 'insight' && id) {
+            // 1. 특정 인사이트 글 단독 조회 (?view=insight&id=xxx 또는 ?view=insights-detail&id=xxx)
+            if ((view === 'insight' || view === 'insights-detail') && id) {
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
                 const insightLi = document.querySelector('#insight-menu-list li[data-action="insights"]');
@@ -985,7 +980,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
                 const activeThemeLi = document.querySelector(`#theme-menu-list li[data-action="${previousState.themeAction || 'all'}"]`);
                 if (activeThemeLi) activeThemeLi.classList.add('active');
-                await loadThemeDetails(decodeURIComponent(name));
+                await loadThemeDetails(name);
                 return true;
             }
 
@@ -1402,9 +1397,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
             
-            if (!searchInput.value.trim() && (!currentDataList || currentDataList.length === 0) && Array.isArray(window.allThemes) && window.allThemes.length > 0) {
-                currentDataList = window.allThemes;
-                currentMode = 'themes';
+            const tblElSearch = document.getElementById('theme-table');
+            if (tblElSearch) tblElSearch.classList.remove('single-insight-table');
+            const validTableModes = new Set(['themes', 'stocks', 'insights', 'company', 'learning', 'math']);
+            if (!searchInput.value.trim()) {
+                if (!validTableModes.has(currentMode)) {
+                    if (Array.isArray(window.allThemes) && window.allThemes.length > 0) {
+                        currentDataList = window.allThemes;
+                        currentMode = 'themes';
+                    }
+                } else if ((!currentDataList || currentDataList.length === 0) && Array.isArray(window.allThemes) && window.allThemes.length > 0) {
+                    currentDataList = window.allThemes;
+                    currentMode = 'themes';
+                }
             }
             renderCurrentPage();
         });
@@ -1431,11 +1436,41 @@ document.addEventListener('DOMContentLoaded', () => {
         return div.innerHTML;
     }
 
+    function sanitizeSafeUrl(rawUrl, allowDataImage = false) {
+        const cleaned = String(rawUrl || '').replace(/[\u0000-\u0020]+/g, '');
+        if (!cleaned) return '#';
+        if (/^(?:https?:\/\/|\/|#)/i.test(cleaned)) return String(rawUrl || '').trim();
+        if (allowDataImage && /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(cleaned)) {
+            return String(rawUrl || '').trim();
+        }
+        return '#';
+    }
+
+    function sanitizeInlineStyle(rawStyle) {
+        const allowedProps = new Set([
+            'color', 'background-color', 'font-family', 'font-size', 'font-weight',
+            'font-style', 'text-decoration', 'text-align', 'line-height',
+            'margin', 'margin-top', 'margin-bottom', 'padding', 'border-radius', 'max-width'
+        ]);
+        const safeParts = [];
+        String(rawStyle || '').split(';').forEach(decl => {
+            const idx = decl.indexOf(':');
+            if (idx <= 0) return;
+            const prop = decl.slice(0, idx).trim().toLowerCase();
+            const val = decl.slice(idx + 1).trim();
+            if (!allowedProps.has(prop) || !val) return;
+            if (/(?:expression|url\s*\(|javascript:|vbscript:|behavior|@import|-moz-binding)/i.test(val)) return;
+            safeParts.push(`${prop}: ${val}`);
+        });
+        return safeParts.join('; ');
+    }
+
     function sanitizeRichHtmlDom(rawHtml) {
         try {
             const tpl = document.createElement('template');
             tpl.innerHTML = String(rawHtml || '');
             const blockedTags = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'APPLET', 'SVG', 'MATH', 'FORM', 'STYLE', 'META', 'BASE', 'LINK', 'TEXTAREA', 'INPUT', 'BUTTON']);
+            const blockedAttrs = new Set(['srcdoc', 'formaction', 'srcset', 'poster']);
             const walk = (node) => {
                 Array.from(node.childNodes).forEach((child) => {
                     if (child.nodeType === 1) {
@@ -1445,11 +1480,16 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                         Array.from(child.attributes).forEach((attr) => {
                             const n = attr.name.toLowerCase();
-                            const v = String(attr.value || '').trim();
-                            if (n.startsWith('on')) {
+                            const v = String(attr.value || '');
+                            if (n.startsWith('on') || blockedAttrs.has(n)) {
                                 child.removeAttribute(attr.name);
-                            } else if ((n === 'href' || n === 'src' || n === 'action' || n === 'xlink:href') && /^(?:javascript|vbscript|data\s*:\s*text\/html)/i.test(v)) {
-                                child.setAttribute(attr.name, '#');
+                            } else if (n === 'style') {
+                                const safeS = sanitizeInlineStyle(v);
+                                if (safeS) child.setAttribute('style', safeS);
+                                else child.removeAttribute('style');
+                            } else if (n === 'href' || n === 'src' || n === 'action' || n === 'xlink:href') {
+                                const allowImg = (child.tagName === 'IMG' && n === 'src');
+                                child.setAttribute(attr.name, sanitizeSafeUrl(v, allowImg));
                             }
                         });
                         walk(child);
@@ -1515,8 +1555,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 const content = safeH || escapeHtml(safeText).replace(/\n/g, '<br>');
                 html += `<p style="margin-bottom:14px; line-height:1.7; color: var(--text-main);">${content}</p>`;
             } else if (block.type === 'image') {
+                const safeImgUrl = sanitizeSafeUrl(block.url, true);
                 html += `<figure style="margin:16px 0;">
-                            <img src="${escapeHtml(block.url)}" style="max-width:100%; border-radius:8px;">
+                            <img src="${escapeHtml(safeImgUrl)}" style="max-width:100%; border-radius:8px;">
                             ${block.caption ? `<figcaption style="font-size:12px; color:var(--text-muted); margin-top:8px; text-align:center;">${escapeHtml(block.caption)}</figcaption>` : ''}
                          </figure>`;
             } else if (block.type === 'table') {
@@ -1832,12 +1873,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 ` : '';
 
                 tr.innerHTML = `
-                    <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${post.date}</td>
+                    <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date)}</td>
                     <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${post.title}</h3>
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title)}</h3>
                         <div style="line-height: 1.6; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; margin-top: 15px;">
-                            <button class="read-more-btn" data-id="${post.id}" style="background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer;">자세히 읽기</button>
+                            <button class="read-more-btn" data-id="${escapeHtml(post.id)}" style="background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer;">자세히 읽기</button>
                             ${adminBtnsHtml}
                         </div>
                     </td>
@@ -1965,12 +2006,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 ` : '';
 
                 tr.innerHTML = `
-                    <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${post.date}</td>
+                    <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date)}</td>
                     <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${post.title}</h3>
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title)}</h3>
                         <div style="line-height: 1.6; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; margin-top: 15px;">
-                            <button class="read-learning-btn" data-id="${post.id}" style="background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer;">자세히 읽기</button>
+                            <button class="read-learning-btn" data-id="${escapeHtml(post.id)}" style="background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer;">자세히 읽기</button>
                             ${adminBtnsHtml}
                         </div>
                     </td>
@@ -4550,7 +4591,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                     <span style="color: var(--accent); font-weight: 600;">[실시간 미리보기]</span>
                                 </div>
                                 <div class="insight-body-content">
-                                    ${bodyHtml}
+                                    ${sanitizeRichHtmlDom(bodyHtml)}
                                 </div>
                                 <div class="insight-disclaimer-card" style="margin-top: 30px;">
                                     <div class="insight-disclaimer-header">
@@ -5971,10 +6012,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 const octx = oldCanvas.getContext('2d');
                 if (octx) octx.clearRect(0, 0, oldCanvas.width, oldCanvas.height);
             }
-            ['sb-val-entry', 'sb-val-stop', 'sb-val-target', 'sb-val-tech', 'sb-m-trval', 'sb-m-per', 'sb-m-pbr', 'sb-m-cap', 'sb-m-52h', 'sb-m-vol'].forEach(id => {
+            activeTargets = null;
+            ['sb-val-entry', 'sb-val-stop', 'sb-val-target', 'sb-val-tech', 'sb-sub-entry', 'sb-sub-stop', 'sb-sub-target', 'sb-sub-tech', 'sb-m-marcap', 'sb-m-trval', 'sb-m-perpbr', 'sb-m-target'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.textContent = '-';
             });
+            const flowBadge = document.getElementById('sb-flow-summary-badge');
+            if (flowBadge) {
+                flowBadge.textContent = '수급 조회 중...';
+                flowBadge.style.cssText = '';
+            }
+            const tTip = document.getElementById('sb-chart-tooltip');
+            if (tTip) tTip.style.display = 'none';
             const vBadge = document.getElementById('sb-verdict-badge');
             if (vBadge) {
                 vBadge.textContent = 'AI 분석 중...';

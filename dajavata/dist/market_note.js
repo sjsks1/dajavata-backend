@@ -155,11 +155,12 @@
         const run = (async () => {
             let best = state.data;
             let bestTs = parseTsKey(best && best.updated_at);
-            state.loadedAt = Date.now();
+            let fetchedAny = false;
 
             // Same-Origin Fresh-First: 동일 출처 CDN 우선 조회, 실패 또는 수동 강제갱신 시에만 GitHub Raw 폴백
             const localData = await fetchOne(`data/market_note_cache.json?t=${cb}`, 4500);
             if (localData) {
+                fetchedAny = true;
                 const k = parseTsKey(localData.updated_at);
                 if (!best || k >= bestTs) {
                     best = localData;
@@ -169,6 +170,7 @@
             if (!localData || force) {
                 const rawData = await fetchOne(`https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/market_note_cache.json?t=${cb}`, 6000);
                 if (rawData) {
+                    fetchedAny = true;
                     const k = parseTsKey(rawData.updated_at);
                     if (!best || k >= bestTs) {
                         best = rawData;
@@ -178,6 +180,10 @@
             }
 
             if (best) state.data = best;
+            if (fetchedAny) {
+                state.loadedAt = Date.now();
+                state.liveSyncDone = false;
+            }
             state.loading = false;
             return state.data;
         })();
@@ -286,7 +292,15 @@
 
                 const root = document.getElementById('market-note-container');
                 if (root && root.style.display !== 'none') {
-                    renderActiveDeskBody();
+                    // 이벤트 데스크 검색창에 타이핑 중이면 포커스를 깨지 않고 배지만 갱신 (오버레이는 야간선물 데스크 전용)
+                    const act = document.activeElement;
+                    const typingInEvents = state.activeDesk === 'events' && act && root.contains(act) && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA');
+                    if (typingInEvents) {
+                        const badge = document.getElementById('mn-updated-badge');
+                        if (badge) badge.textContent = state.data.updated_at;
+                    } else {
+                        renderActiveDeskBody();
+                    }
                 }
             }
         } catch (e) {

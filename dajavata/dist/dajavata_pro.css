@@ -623,11 +623,27 @@ body.light-theme .pro-input {
     border-color: #cbd5e1;
 }
 
-body.light-theme .pro-btn,
+body.light-theme .pro-btn:not(.primary):not(.success):not(.danger),
 body.light-theme .pro-chip {
     background: #ffffff;
     color: #1e293b;
     border-color: #cbd5e1;
+}
+body.light-theme .pro-preset-chip {
+    background: #eff6ff;
+    color: #1d4ed8;
+    border-color: #93c5fd;
+}
+body.light-theme .pro-preset-chip:hover,
+body.light-theme .pro-preset-chip.active {
+    background: #2563eb;
+    color: #ffffff;
+    border-color: #1d4ed8;
+}
+body.light-theme .pro-cmdk-footer {
+    background: #f8fafc;
+    border-top-color: #e2e8f0;
+    color: #475569;
 }
 
 body.light-theme .pro-cmdk-trigger {

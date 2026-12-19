@@ -1211,11 +1211,35 @@ body.light-theme .al-modal-body div[style*="#e2e8f0"],
 body.light-theme .al-modal-body strong[style*="#fff"] {
     color: #0f172a !important;
 }
+body.light-theme .al-feed-table,
+body.light-theme .al-feed-table td,
+body.light-theme .al-feed-table th,
+body.light-theme .al-feed-table [style*="#f8fafc"],
+body.light-theme .al-feed-table [style*="#e2e8f0"],
+body.light-theme .al-feed-table [style*="#fff"] {
+    color: #0f172a !important;
+}
+body.light-theme .al-feed-table [style*="#cbd5e1"],
+body.light-theme .al-feed-table [style*="#94a3b8"] {
+    color: #475569 !important;
+}
+body.light-theme .al-vault-card,
+body.light-theme .al-best-box,
+body.light-theme .al-toolbar .al-search-input,
+body.light-theme .mh-rrg-quad-card {
+    background: #f8fafc !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+}
+body.light-theme .mh-rrg-quad-card span,
+body.light-theme .mh-rrg-list-row {
+    color: #1e293b !important;
+}
 
 @media (max-width: 640px) {
-    .mh-heatmap-canvas,
-    #mh-heatmap-stage {
-        height: 560px !important;
+    .mh-treemap-viewport,
+    #mh-treemap-viewport {
+        height: 580px !important;
         min-height: 520px !important;
     }
     .mh-news-ticker {

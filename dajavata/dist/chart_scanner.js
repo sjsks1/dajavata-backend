@@ -2041,8 +2041,10 @@
             // 한국 6자리 종목코드: 숫자 6자리 또는 문자가 포함된 ETF/우선주 (예: 005930, 0233A0, 0197W0)
             if (c.length === 6 && /\d/.test(c.substring(0, 3))) return false;
             if (/^\d+$/.test(c)) return false;
-            // 미국/해외 주식 티커 (1~5자리 영문자, 점/대시 포함 예: NVDA, TSLA, BRK.B, BRK-B)
-            if (/^[A-Z]{1,5}([.\-][A-Z])?$/.test(c)) return true;
+            // 해외 선물/외환/암호화폐 티커 (예: ES=F, NQ=F, KRW=X, ETH-USD, BAC-PL)
+            if (/^[A-Z0-9]{1,6}=[FX]$/.test(c) || /^[A-Z]{2,6}-USD$/.test(c)) return true;
+            // 미국/해외 주식 티커 (1~5자리 영문자, 점/대시 포함 예: NVDA, TSLA, BRK.B, BRK-B, BAC-PL)
+            if (/^[A-Z]{1,5}([.\-][A-Z]{1,2})?$/.test(c)) return true;
         }
         return false;
     }
@@ -3297,8 +3299,8 @@
         return { x: rawX, y: rawY, snapped: false };
     }
 
-    function captureChartAnchor(rawX, rawY) {
-        const snap = snapPointWithMagnet(rawX, rawY);
+    function captureChartAnchor(rawX, rawY, skipMagnet = false) {
+        const snap = skipMagnet ? { x: rawX, y: rawY, snapped: false } : snapPointWithMagnet(rawX, rawY);
         const x = snap.x;
         const y = snap.y;
         let price = snap.price != null ? snap.price : null;
@@ -3453,11 +3455,20 @@
 
         resizeDrawingOverlay();
 
+        function clearDrawSelection() {
+            state.selectedDrawingIdx = -1;
+            dragSelectedInfo = null;
+            updateDrawSelectionBar();
+        }
+
         function selectTool(toolName, btnElement) {
             state.activeTool = toolName;
             state.multiPoints = [];
             state.isDrawingNow = false;
             state.drawStartPoint = null;
+            if (toolName !== 'select_draw') {
+                clearDrawSelection();
+            }
 
             toolbar.querySelectorAll('.cs-draw-btn').forEach(b => {
                 if (b.getAttribute('data-tool') !== 'magnet') b.classList.remove('active');
@@ -3508,6 +3519,7 @@
                     if (confirm('내가 그린 모든 작도(피보나치, 패턴, 선, 박스 등)를 삭제하시겠습니까?')) {
                         state.userDrawings = [];
                         state.multiPoints = [];
+                        clearDrawSelection();
                         persistCurrentDrawings();
                         redrawDrawings();
                     }
@@ -3612,6 +3624,9 @@
                 if (state.userDrawings && state.userDrawings.length > 0) {
                     e.preventDefault();
                     state.userDrawings.pop();
+                    if (state.selectedDrawingIdx >= state.userDrawings.length) {
+                        clearDrawSelection();
+                    }
                     persistCurrentDrawings();
                     redrawDrawings();
                 }
@@ -3629,6 +3644,9 @@
             if (e.key === 'Escape') {
                 if (state.multiPoints && state.multiPoints.length > 0) {
                     state.multiPoints = [];
+                    redrawDrawings();
+                } else if (state.selectedDrawingIdx != null && state.selectedDrawingIdx >= 0) {
+                    clearDrawSelection();
                     redrawDrawings();
                 } else if (state.activeTool !== 'cursor') {
                     selectTool('cursor');
@@ -3739,26 +3757,35 @@
                     if (!st || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
                     const s = projectShapeToPixels(raw);
                     const isOv = isOverseasStock(st.code, st.market);
-                    const entryP = Number(s._p1Price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.startY) : st.price));
-                    const targetP = Number(s._p2Price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.endY) : st.targetPrice));
-                    if (!(entryP > 0) || !(targetP > 0) || Math.abs(targetP - entryP) < 1e-6) return;
+                    const rawEntryP = Number(s._p1Price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.startY) : st.price));
+                    const rawTargetP = Number(s._p2Price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.endY) : st.targetPrice));
+                    if (!(rawEntryP > 0) || !(rawTargetP > 0) || Math.abs(rawTargetP - rawEntryP) < 1e-6) return;
                     const isShort = raw.type === 'short_pos';
-                    const rrDist = Math.abs(targetP - entryP);
-                    const stopP = raw.stopPrice > 0
+                    const rrDist = Math.abs(rawTargetP - rawEntryP);
+                    const minFloor = isOv ? 0.01 : 1;
+                    // Y축 반전 또는 역방향 드래그 시에도 롱(target > entry > stop) / 숏(stop > entry > target) 가격 방향을 정규화
+                    const entryP = rawEntryP;
+                    const targetP = isShort
+                        ? Math.max(minFloor, rawTargetP < entryP ? rawTargetP : entryP - rrDist)
+                        : (rawTargetP > entryP ? rawTargetP : entryP + rrDist);
+                    const effDist = Math.abs(targetP - entryP);
+                    const stopP = (raw.stopPrice > 0 && (isShort ? raw.stopPrice > entryP : raw.stopPrice < entryP))
                         ? Number(raw.stopPrice)
-                        : (isShort ? entryP + rrDist * 0.5 : Math.max(isOv ? 0.01 : 1, entryP - rrDist * 0.5));
+                        : (isShort ? entryP + effDist * 0.5 : Math.max(minFloor, entryP - effDist * 0.5));
                     const rPx = (v) => isOv ? Number(v.toFixed(2)) : Math.round(v);
+                    // 국내주식은 현물 롱 전용 시장이므로 숏 시뮬레이션 전송 시 원화 양방향(custom) 모드로 안전 연동
+                    const targetAsset = isOv ? 'us' : (isShort ? 'custom' : 'krx');
                     window.TraderRoom.navigate('trader-calc', {
                         code: st.code,
                         name: st.name,
                         market: st.market || (isOv ? 'NASDAQ' : 'KOSPI'),
-                        assetType: isOv ? 'us' : 'krx',
+                        assetType: targetAsset,
                         direction: isShort ? 'Short' : 'Long',
                         entry: rPx(entryP),
                         stop: rPx(stopP),
                         target: rPx(targetP),
                         timeframe: state.activeTimeframe,
-                        source: isShort ? '숏 손익비 박스' : '롱 손익비 박스'
+                        source: isShort ? (isOv ? '숏 손익비 박스' : '숏 손익비 박스(KRW 시뮬)') : '롱 손익비 박스'
                     });
                 });
             }
@@ -3776,7 +3803,21 @@
                 const hit = hitTestUserDrawing(rawX, rawY);
                 if (hit) {
                     state.selectedDrawingIdx = hit.idx;
-                    dragSelectedInfo = { idx: hit.idx, mode: hit.mode, lastX: rawX, lastY: rawY };
+                    const sh0 = state.userDrawings[hit.idx];
+                    const proj0 = sh0 ? projectShapeToPixels(sh0) : null;
+                    dragSelectedInfo = {
+                        idx: hit.idx,
+                        mode: hit.mode,
+                        downX: rawX,
+                        downY: rawY,
+                        origY: proj0 ? proj0.y : rawY,
+                        origX: proj0 ? proj0.x : rawX,
+                        origStartX: proj0 ? proj0.startX : rawX,
+                        origStartY: proj0 ? proj0.startY : rawY,
+                        origEndX: proj0 ? proj0.endX : rawX,
+                        origEndY: proj0 ? proj0.endY : rawY,
+                        origPoints: (proj0 && Array.isArray(proj0.points)) ? proj0.points.map(pt => ({ x: pt.x, y: pt.y })) : null,
+                    };
                 } else {
                     state.selectedDrawingIdx = -1;
                     dragSelectedInfo = null;
@@ -3860,34 +3901,32 @@
             const rawY = e.clientY - rect.top;
 
             if (state.activeTool === 'select_draw' && dragSelectedInfo) {
-                const dx = rawX - dragSelectedInfo.lastX;
-                const dy = rawY - dragSelectedInfo.lastY;
-                dragSelectedInfo.lastX = rawX;
-                dragSelectedInfo.lastY = rawY;
+                const totalDx = rawX - dragSelectedInfo.downX;
+                const totalDy = rawY - dragSelectedInfo.downY;
                 const sh = state.userDrawings[dragSelectedInfo.idx];
                 if (sh) {
-                    const proj = projectShapeToPixels(sh);
                     if (sh.type === 'horizontal') {
-                        const ny = proj.y + dy;
-                        const na = captureChartAnchor(rawX, ny);
+                        const ny = dragSelectedInfo.origY + totalDy;
+                        const na = captureChartAnchor(rawX, ny, true);
                         sh.y = ny;
                         if (na.price != null) sh.price = na.price;
                     } else if (sh.type === 'text') {
-                        const nx = proj.x + dx, ny = proj.y + dy;
+                        const nx = dragSelectedInfo.origX + totalDx;
+                        const ny = dragSelectedInfo.origY + totalDy;
                         sh.x = nx; sh.y = ny;
-                        sh.anchor = captureChartAnchor(nx, ny);
-                    } else if (Array.isArray(sh.points) && Array.isArray(proj.points)) {
-                        sh.points = proj.points.map(pt => captureChartAnchor(pt.x + dx, pt.y + dy));
-                    } else if (proj.startX != null && proj.endX != null) {
+                        sh.anchor = captureChartAnchor(nx, ny, true);
+                    } else if (Array.isArray(sh.points) && Array.isArray(dragSelectedInfo.origPoints)) {
+                        sh.points = dragSelectedInfo.origPoints.map(pt => captureChartAnchor(pt.x + totalDx, pt.y + totalDy, true));
+                    } else if (dragSelectedInfo.origStartX != null && dragSelectedInfo.origEndX != null) {
                         if (dragSelectedInfo.mode === 'p1') {
-                            const na1 = captureChartAnchor(rawX, rawY);
+                            const na1 = captureChartAnchor(rawX, rawY, false);
                             sh.startX = na1.x; sh.startY = na1.y; sh.p1 = na1;
                         } else if (dragSelectedInfo.mode === 'p2') {
-                            const na2 = captureChartAnchor(rawX, rawY);
+                            const na2 = captureChartAnchor(rawX, rawY, false);
                             sh.endX = na2.x; sh.endY = na2.y; sh.p2 = na2;
                         } else {
-                            const na1 = captureChartAnchor(proj.startX + dx, proj.startY + dy);
-                            const na2 = captureChartAnchor(proj.endX + dx, proj.endY + dy);
+                            const na1 = captureChartAnchor(dragSelectedInfo.origStartX + totalDx, dragSelectedInfo.origStartY + totalDy, true);
+                            const na2 = captureChartAnchor(dragSelectedInfo.origEndX + totalDx, dragSelectedInfo.origEndY + totalDy, true);
                             sh.startX = na1.x; sh.startY = na1.y; sh.p1 = na1;
                             sh.endX = na2.x; sh.endY = na2.y; sh.p2 = na2;
                         }
@@ -4051,11 +4090,16 @@
             redrawDrawings();
         });
 
-        // 캔버스 밖에서 마우스를 놓았을 때 드래그 고착 방지
+        // 캔버스 밖에서 마우스를 놓았을 때 드래그 고착 방지 (작도 생성 + select_draw 이동 공통)
         if (window._csDrawWindowMouseUp) {
             window.removeEventListener('mouseup', window._csDrawWindowMouseUp);
         }
         window._csDrawWindowMouseUp = (e) => {
+            if (dragSelectedInfo) {
+                dragSelectedInfo = null;
+                persistCurrentDrawings();
+                redrawDrawings();
+            }
             if (!state.isDrawingNow) return;
             if (e.target === overlay) return;
             state.isDrawingNow = false;
@@ -4571,16 +4615,17 @@
         }
     }
 
+    let investorAccumSeq = 0;
     async function loadAndRenderInvestorAccum(stock) {
         if (!stock) return;
         const targetCode = stock.code;
+        const myAccumSeq = ++investorAccumSeq;
         state.investorAccumLoading = true;
         state.investorAccumError = '';
         updateAccumSummaryBar();
 
         const flowData = await fetchInvestorFlowData(targetCode);
-        if (!state.showInvestorAccum || !state.currentStock || state.currentStock.code !== targetCode) {
-            state.investorAccumLoading = false;
+        if (myAccumSeq !== investorAccumSeq || !state.showInvestorAccum || !state.currentStock || state.currentStock.code !== targetCode) {
             return;
         }
 
@@ -5005,15 +5050,23 @@
             ctx.strokeStyle = '#38bdf8';
             ctx.strokeRect(shape.startX, shape.startY, w, h);
         }
-        // 3-B. 롱/숏 손익비 박스 (Risk/Reward Position Box — 1-클릭 계산기 전송 지원)
+        // 3-B. 롱/숏 손익비 박스 (Risk/Reward Position Box — Y축 반전 및 역방향 드래그 시에도 실제 가격 기준 정렬)
         else if (shape.type === 'long_pos' || shape.type === 'short_pos') {
             const isShort = shape.type === 'short_pos';
             const xMin = Math.min(shape.startX, shape.endX);
             const w = Math.max(40, Math.abs(shape.endX - shape.startX));
             const yEntry = shape.startY;
-            const yTgt = shape.endY;
+            let yTgt = shape.endY;
+            const ePxRaw = shape._p1Price != null ? shape._p1Price : (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(yEntry) : null);
+            const tPxRaw = shape._p2Price != null ? shape._p2Price : (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(yTgt) : null);
+            // 실제 가격 방향이 롱(target > entry) / 숏(target < entry)과 반대이면 목표/손절 픽셀 방향 자동 반전 보정
+            if (ePxRaw > 0 && tPxRaw > 0) {
+                const wrongDir = isShort ? (tPxRaw > ePxRaw) : (tPxRaw < ePxRaw);
+                if (wrongDir) {
+                    yTgt = yEntry - (shape.endY - yEntry);
+                }
+            }
             const dy = yTgt - yEntry;
-            // 목표 구간 반대편에 기본 1:2 손절 구간 자동 배치
             const yStop = yEntry - dy * 0.5;
             const tpTop = Math.min(yEntry, yTgt), tpH = Math.max(4, Math.abs(yTgt - yEntry));
             const slTop = Math.min(yEntry, yStop), slH = Math.max(4, Math.abs(yStop - yEntry));
@@ -5037,14 +5090,26 @@
             ctx.lineTo(xMin + w, yEntry);
             ctx.stroke();
 
-            const ePx = shape._p1Price != null ? shape._p1Price : (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(yEntry) : null);
-            const tPx = shape._p2Price != null ? shape._p2Price : (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(yTgt) : null);
             let rrText = isShort ? 'SHORT 1:2.0' : 'LONG 1:2.0';
-            if (ePx > 0 && tPx > 0) {
-                const pct = Math.abs((tPx - ePx) / ePx) * 100;
+            if (ePxRaw > 0 && tPxRaw > 0) {
+                const pct = Math.abs((tPxRaw - ePxRaw) / ePxRaw) * 100;
                 rrText = `${isShort ? 'SHORT' : 'LONG'} 1:2.0 (+${pct.toFixed(1)}% / -${(pct * 0.5).toFixed(1)}%)`;
             }
             drawRatioBadge(ctx, rrText, xMin + w / 2, yEntry - 12, isShort ? '#f87171' : '#10b981');
+        }
+        // 3-C. 돋보기 확대 선택 영역 프리뷰 (Zoom Box)
+        else if (shape.type === 'zoom') {
+            const xMin = Math.min(shape.startX, shape.endX);
+            const yMin = Math.min(shape.startY, shape.endY);
+            const w = Math.abs(shape.endX - shape.startX);
+            const h = Math.abs(shape.endY - shape.startY);
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+            ctx.fillRect(xMin, yMin, w, h);
+            ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(xMin, yMin, w, h);
+            ctx.setLineDash([]);
         }
         // 4. 측정 도구 (Ruler — 트레이딩뷰급 실제 등락률·가격차·봉 개수 계산)
         else if (shape.type === 'ruler') {
@@ -8036,6 +8101,14 @@
         const mySeq = ++selectStockSeq;
         const cleanCode = String(code).trim().toUpperCase();
         state.selectedDrawingIdx = -1;
+        state.jumpHighlight = null;
+        if (state._jumpHighlightTimer) {
+            clearTimeout(state._jumpHighlightTimer);
+            state._jumpHighlightTimer = null;
+        }
+        if (state.currentInvestorFlows && state.currentInvestorFlows.code !== cleanCode) {
+            state.currentInvestorFlows = null;
+        }
         const selBarEl = document.getElementById('cs-draw-sel-bar');
         if (selBarEl) selBarEl.style.display = 'none';
         const prevLoadedCode = state._drawingsLoadedFor || '';
@@ -8374,7 +8447,7 @@
                 </div>
             </div>
 
-            <div class="cs-sh-actions" style="display:flex; align-items:center; gap:8px;">
+            <div class="cs-sh-actions" style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
                 <button class="cs-btn-calc-link" id="btn-share-alpha-vault" style="background:linear-gradient(135deg, rgba(37,99,235,0.22), rgba(2,132,199,0.22)); border-color:rgba(56,189,248,0.45); color:#38bdf8;" title="현재 종목의 차트 작도와 진입/목표/손절 시나리오를 알파 라운지 볼트에 공유합니다 (+1 AP & +1 패스)">
                     <i class="ph-fill ph-share-network"></i>
                     <span>알파 볼트에 작도 공유 🚀</span>
@@ -8574,10 +8647,10 @@
         const rsiNow = state.currentRSIInfo && state.currentRSIInfo.latestRSI !== null ? `Wilder RSI(14) ${state.currentRSIInfo.latestRSI}` : null;
         const dynamicReasonHtml = (() => {
             const parts = [];
-            if (stock.signalBasis) parts.push(`분류 근거: <strong>${stock.signalBasis}</strong> (스냅샷 ${stock.signalUpdatedAt || '최신'})`);
-            parts.push(`현재 ${actualTfBrLabel} 종가 ${formatPrice(stock.price, isOverseas)} 기준 활성 지지/구름대 ${bullZonesCnt}개 · 저항 ${bearZonesCnt}개${rsiNow ? ` · ${rsiNow}` : ''}가 관측됩니다.`);
+            if (stock.signalBasis) parts.push(`분류 근거: <strong>${escCsHtml(stock.signalBasis)}</strong> (스냅샷 ${escCsHtml(stock.signalUpdatedAt || '최신')})`);
+            parts.push(`현재 ${escCsHtml(actualTfBrLabel)} 종가 ${formatPrice(stock.price, isOverseas)} 기준 활성 지지/구름대 ${bullZonesCnt}개 · 저항 ${bearZonesCnt}개${rsiNow ? ` · ${escCsHtml(rsiNow)}` : ''}가 관측됩니다.`);
             if (dsMetaBr.isFallbackDaily) {
-                parts.push(`<span style="color:#f59e0b;">※ 요청 주기(${tfLabel}) 공급자 지연으로 실제 일봉 데이터로 대체 표시 중입니다.</span>`);
+                parts.push(`<span style="color:#f59e0b;">※ 요청 주기(${escCsHtml(tfLabel)}) 공급자 지연으로 실제 일봉 데이터로 대체 표시 중입니다.</span>`);
             }
             return parts.join('<br>');
         })();
@@ -8631,7 +8704,7 @@
                         포착 알고리즘 근거
                     </div>
                     <div class="cs-card-value-big" style="color: #38bdf8;">
-                        ${stock.strategyName || 'ICT 스마트 머니'}
+                        ${escCsHtml(stock.strategyName || 'ICT 스마트 머니')}
                     </div>
                     <div class="cs-card-desc">
                         ${dynamicReasonHtml}
@@ -8648,7 +8721,7 @@
                         손절가 ${formatPrice(stock.stopPrice, isOverseas)}
                     </div>
                     <div class="cs-card-desc">
-                        ${dynamicTradePlan}
+                        ${escCsHtml(dynamicTradePlan)}
                     </div>
                 </div>
 
@@ -8659,7 +8732,7 @@
                         메이저 수급 및 테마 모멘텀
                     </div>
                     <div class="cs-card-value-big" style="color: #10b981;">
-                        ${(stock.theme || '대표 테마주').split('/')[0]}
+                        ${escCsHtml((stock.theme || '대표 테마주').split('/')[0])}
                     </div>
                     <div class="cs-card-desc">
                         ${dynamicSupplyHtml}
@@ -8988,7 +9061,7 @@
                     }
                 },
                 timeScale: {
-                    borderColor: 'rgba(255, 255, 255, 0.1)',
+                    borderColor: themeOpts.timeScale.borderColor,
                     timeVisible: dataset.isIntraday,
                     secondsVisible: false,
                     tickMarkFormatter: (time, tickMarkType) => {
@@ -9457,7 +9530,7 @@
                 }
                 window.ChartScanner.show();
                 if (tfParam) syncTimeframeUi(tfParam);
-                if (mkt === 'US' || mkt === 'overseas' || (codeParam && isOverseasStock(codeParam))) {
+                if (mkt === 'US' || mkt === 'overseas' || (state.selectedStockCode && isOverseasStock(state.selectedStockCode))) {
                     window.ChartScanner.setMarketFilter('overseas');
                 }
                 if (presetParam) {

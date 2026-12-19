@@ -43,10 +43,11 @@ def load_local_json(rel_path, default=None):
 def fetch_kr_m2_from_fred(prev_series=None):
     """FRED 공식 OECD 한국 광의통화(M3/M2, MABMM301KRM189S, 원화 단위 -> 조 원 변환) 실측 시계열 수집"""
     try:
+        cosd = (datetime.now() - timedelta(days=365 * 6)).strftime("%Y-%m-%d")
         r = requests.get(
-            "https://fred.stlouisfed.org/graph/fredgraph.csv?id=MABMM301KRM189S",
-            headers=HEADERS,
-            timeout=10,
+            f"https://fred.stlouisfed.org/graph/fredgraph.csv?id=MABMM301KRM189S&cosd={cosd}",
+            headers={"User-Agent": "Mozilla/5.0"},
+            timeout=15,
         )
         if r.status_code == 200 and "MABMM301KRM189S" in r.text[:120]:
             out = []
@@ -1486,6 +1487,8 @@ def main():
 
     # 한국 M2 광의통화 실측 시계열 (FRED 공식 MABMM301KRM189S 실데이터 우선, 실패 시 직전 정상 캐시 보존 — 선형 합성 제거)
     prev_mf_full = (load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}
+    if not kr_deposit_series and prev_mf_full.get("krDepositSeries"):
+        kr_deposit_series = prev_mf_full["krDepositSeries"]
     kr_m2_series = fetch_kr_m2_from_fred(prev_mf_full.get("krM2Series"))
 
     latest_kr_dep = kr_deposit_series[-1][1] if kr_deposit_series else 82.05
@@ -1493,9 +1496,21 @@ def main():
     latest_kr_dep_date = kr_deposit_series[-1][0] if kr_deposit_series else ""
     latest_kr_m2 = kr_m2_series[-1][1] if kr_m2_series else 0.0
     kr_m2_yoy_str = ""
-    if len(kr_m2_series) >= 13 and kr_m2_series[-13][1] > 0:
-        kr_m2_yoy = (latest_kr_m2 - kr_m2_series[-13][1]) / kr_m2_series[-13][1] * 100.0
-        kr_m2_yoy_str = f" ({kr_m2_yoy:+.1f}% YoY)"
+    if kr_m2_series and latest_kr_m2 > 0:
+        m2_map = {str(pt[0]): float(pt[1]) for pt in kr_m2_series if len(pt) >= 2 and pt[1]}
+        last_ym = str(kr_m2_series[-1][0])
+        prev_year_val = 0.0
+        if len(last_ym) >= 7 and "-" in last_ym:
+            try:
+                y_cur, m_cur = last_ym.split("-")[:2]
+                prev_year_val = m2_map.get(f"{int(y_cur) - 1}-{m_cur}", 0.0)
+            except Exception:
+                prev_year_val = 0.0
+        if prev_year_val <= 0 and len(kr_m2_series) >= 13:
+            prev_year_val = float(kr_m2_series[-13][1] or 0)
+        if prev_year_val > 0:
+            kr_m2_yoy = (latest_kr_m2 - prev_year_val) / prev_year_val * 100.0
+            kr_m2_yoy_str = f" ({kr_m2_yoy:+.1f}% YoY)"
 
     # [LIVE 5] 한국은행 공식 기준금리 (bok.or.kr 공식 발표 테이블 직결)
     prev_kr_macro = ((load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}).get("krMacroSummary") or {}
@@ -1754,10 +1769,15 @@ def main():
     prev_cal = prev_cache.get("calendar") or {}
     if not payload["calendar"].get("us_earnings") and prev_cal.get("us_earnings"):
         payload["calendar"]["us_earnings"] = prev_cal["us_earnings"]
-    if not payload["calendar"].get("months") and prev_cal.get("months"):
+    cur_months = payload["calendar"].get("months") or {}
+    total_cal_events = sum(
+        sum(len(v) for v in m.values() if isinstance(v, list))
+        for m in cur_months.values() if isinstance(m, dict)
+    )
+    if total_cal_events == 0 and prev_cal.get("months"):
         payload["calendar"]["months"] = prev_cal["months"]
     prev_mf = prev_cache.get("money_flow") or {}
-    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "cot"):
+    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "cot", "fedRate", "treasuryYields"):
         if not payload["money_flow"].get(mf_key) and prev_mf.get(mf_key):
             payload["money_flow"][mf_key] = prev_mf[mf_key]
 

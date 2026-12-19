@@ -1134,14 +1134,15 @@
                     if (live.name && (!isUs || item.name === item.code)) item.name = live.name;
                     changed = true;
 
-                    // 목표가 도달 / 손절가 이탈 판정 (새로고침 간 당일 중복 알림 방지)
+                    // 목표가 도달 / 손절가 이탈 판정 (새로고침 및 자정 롤오버 시 날짜 키 기반 당일 중복 알림 방지)
                     const persistedAlerts = loadAlertStates();
+                    const alertMemKey = `${getProKstTodayIso()}:${item.code}`;
                     let statusNow = 'WAIT';
                     if (item.targetPrice > 0 && item.lastPrice >= item.targetPrice) statusNow = 'TP';
                     else if (item.stopPrice > 0 && item.lastPrice <= item.stopPrice) statusNow = 'SL';
 
-                    if (notifyAlerts && statusNow !== 'WAIT' && proState.alertedStates[item.code] !== statusNow && persistedAlerts[item.code] !== statusNow) {
-                        proState.alertedStates[item.code] = statusNow;
+                    if (notifyAlerts && statusNow !== 'WAIT' && proState.alertedStates[alertMemKey] !== statusNow && persistedAlerts[item.code] !== statusNow) {
+                        proState.alertedStates[alertMemKey] = statusNow;
                         persistedAlerts[item.code] = statusNow;
                         saveAlertStates(persistedAlerts);
                         const pxFmt = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
@@ -1154,7 +1155,7 @@
                             try { new Notification('DAJAVATA 실시간 가격 알림', { body: msg }); } catch (e) {}
                         }
                     } else if (statusNow === 'WAIT') {
-                        delete proState.alertedStates[item.code];
+                        delete proState.alertedStates[alertMemKey];
                         if (persistedAlerts[item.code]) {
                             delete persistedAlerts[item.code];
                             saveAlertStates(persistedAlerts);
@@ -1380,31 +1381,32 @@
         const upcoming = [];
         const seenEv = new Set();
 
+        const scanArr = (arr, kindLabel, badgeColor) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach(ev => {
+                const sym = String(ev.symbol || ev.ticker || ev.code || ev.s || '').trim().toUpperCase();
+                if (!sym || !watchSet.has(sym)) return;
+                const dtStr = String(ev.date || ev.d || ev.exDate || '').slice(0, 10);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) return;
+                const dtObj = new Date(dtStr + 'T00:00:00');
+                const diffDays = Math.round((dtObj.getTime() - today.getTime()) / 86400000);
+                if (diffDays < 0 || diffDays > 60) return;
+                const key = `${sym}_${kindLabel}_${dtStr}`;
+                if (seenEv.has(key)) return;
+                seenEv.add(key);
+                upcoming.push({
+                    sym,
+                    name: watchNameMap.get(sym) || sym,
+                    kind: kindLabel,
+                    date: dtStr,
+                    diffDays,
+                    color: badgeColor
+                });
+            });
+        };
+
         const collectEventsFromMonth = (mObj) => {
             if (!mObj || typeof mObj !== 'object') return;
-            const scanArr = (arr, kindLabel, badgeColor) => {
-                if (!Array.isArray(arr)) return;
-                arr.forEach(ev => {
-                    const sym = String(ev.symbol || ev.ticker || ev.code || ev.s || '').trim().toUpperCase();
-                    if (!sym || !watchSet.has(sym)) return;
-                    const dtStr = String(ev.date || ev.d || ev.exDate || '').slice(0, 10);
-                    if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) return;
-                    const dtObj = new Date(dtStr + 'T00:00:00');
-                    const diffDays = Math.round((dtObj.getTime() - today.getTime()) / 86400000);
-                    if (diffDays < 0 || diffDays > 60) return;
-                    const key = `${sym}_${kindLabel}_${dtStr}`;
-                    if (seenEv.has(key)) return;
-                    seenEv.add(key);
-                    upcoming.push({
-                        sym,
-                        name: watchNameMap.get(sym) || sym,
-                        kind: kindLabel,
-                        date: dtStr,
-                        diffDays,
-                        color: badgeColor
-                    });
-                });
-            };
             if (mObj.earnings && typeof mObj.earnings === 'object' && !Array.isArray(mObj.earnings)) {
                 Object.entries(mObj.earnings).forEach(([dt, arr]) => {
                     if (Array.isArray(arr)) scanArr(arr.map(x => ({ ...x, date: x.date || dt })), '실적발표', '#38bdf8');
@@ -1441,7 +1443,7 @@
         upcoming.sort((a, b) => a.diffDays - b.diffDays);
 
         return `
-            <div class="pro-card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; padding:12px 14px;">
+            <div class="pro-card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap:14px; padding:12px 14px;">
                 <div>
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
                         <strong class="pro-strong-title" style="font-size:12.5px;"><i class="ph-fill ph-chart-pie-slice" style="color:#38bdf8;"></i> 포트폴리오 업종 비중 (${hasPositions ? '평가금액 기준' : '종목수 기준'})</strong>

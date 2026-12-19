@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Network-First for Data & API) */
-const SW_CACHE = 'dajavata-static-v83';
+const SW_CACHE = 'dajavata-static-v84';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
@@ -38,10 +38,20 @@ self.addEventListener('fetch', (event) => {
                 }
                 return res;
             })
-            .catch(() => caches.match(req).then((hit) => hit || new Response('Offline — 네트워크 연결을 확인해주세요.', {
-                status: 503,
-                statusText: 'Service Unavailable',
-                headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-            })))
+            .catch(() => caches.match(req).then((hit) => {
+                if (hit) return hit;
+                if (req.mode === 'navigate') {
+                    return caches.match('/').then((homeHit) => homeHit || new Response('Offline — 네트워크 연결을 확인해주세요.', {
+                        status: 503,
+                        statusText: 'Service Unavailable',
+                        headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+                    }));
+                }
+                return new Response('Offline — 네트워크 연결을 확인해주세요.', {
+                    status: 503,
+                    statusText: 'Service Unavailable',
+                    headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+                });
+            }))
     );
 });

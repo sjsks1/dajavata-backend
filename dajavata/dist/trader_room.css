@@ -1629,18 +1629,31 @@ body.light-theme .tw-stock-autocomplete-name,
 body.light-theme .tw-stock-autocomplete-price {
     color: #0f172a;
 }
+body.light-theme .tw-modal,
 body.light-theme .tw-modal-content,
 body.light-theme .tw-cal-modal-content {
     background: #ffffff !important;
     border-color: #cbd5e1 !important;
     color: #0f172a !important;
 }
+body.light-theme .tw-modal h2,
+body.light-theme .tw-modal h3,
+body.light-theme .tw-modal strong,
+body.light-theme .tw-modal [style*="color:#fff"],
+body.light-theme .tw-modal [style*="color: #fff"],
 body.light-theme .tw-modal-content h2,
 body.light-theme .tw-modal-content h3,
 body.light-theme .tw-modal-content strong,
 body.light-theme .tw-cal-modal-content h3,
 body.light-theme .tw-cal-modal-content strong {
     color: #0f172a !important;
+}
+body.light-theme .tw-modal [style*="#cbd5e1"],
+body.light-theme .tw-modal [style*="#94a3b8"] {
+    color: #475569 !important;
+}
+body.light-theme #tw-analytics-mistake-card [style*="#f87171"] {
+    color: #dc2626 !important;
 }
 @media (max-width: 640px) {
     .tw-table-wrap,
