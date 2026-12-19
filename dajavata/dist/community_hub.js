@@ -116,13 +116,23 @@
         return `<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 7px; border-radius:5px; font-size:11px; font-weight:700; background:${meta.bg}; color:${meta.color}; border:1px solid ${meta.color}44;">${renderTierEmblem(t, 13)}<span>${esc(meta.name.split(' ')[0])}</span></span>`;
     }
 
+    function getKstTodayIso() {
+        try {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
+            }).format(new Date());
+        } catch (e) {
+            return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+        }
+    }
+
     // 로컬 유저 로드 및 일일 무료 패스(3개) 자동 리필
     function loadCurrentUser() {
         try {
             const raw = localStorage.getItem(USER_STORAGE_KEY);
             if (raw) {
                 const u = JSON.parse(raw);
-                const today = new Date().toISOString().slice(0, 10);
+                const today = getKstTodayIso();
                 if (u.lastRefillDate !== today) {
                     u.lastRefillDate = today;
                     if ((Number(u.passes) || 0) < 3) u.passes = 3;
@@ -403,7 +413,7 @@
                 return;
             }
             const uid = syncCode ? ('kakao_' + syncCode.toLowerCase().replace(/[^a-z0-9]/g, '_')) : (cur ? cur.id : ('kakao_' + nick.replace(/\s+/g, '_')));
-            const today = new Date().toISOString().slice(0, 10);
+            const today = getKstTodayIso();
             const newProfile = {
                 id: uid,
                 nickname: nick,
@@ -1358,7 +1368,7 @@
                 trDb.plans = trDb.plans || [];
                 trDb.plans.unshift({
                     id: 'plan_' + Date.now(),
-                    date: new Date().toISOString().slice(0, 10),
+                    date: getKstTodayIso(),
                     stockName: `${it.stockName} (${it.ticker})`,
                     market: it.market || 'KRX',
                     setup: `[알파 볼트] ${it.authorNick}님의 작도 시나리오`,

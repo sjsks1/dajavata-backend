@@ -7132,7 +7132,7 @@
             state.showAutoFib, state.showVolSr, state.showSmc, state.showKlc,
             state.showMtf, state.showAcp, state.showTop5, state.showClassic,
         ].filter(Boolean).length;
-        const showCtrlRow = activeCount >= 2;
+        const showCtrlRow = activeCount >= 1;
         const isCollapsed = showCtrlRow && !!state.barCollapsed;
         bar.classList.toggle('cql-bar-collapsed', isCollapsed);
 
@@ -7157,13 +7157,32 @@
         const unit = tfMeta.unit;
         const parts = [];
         if (showCtrlRow) {
+            const ctrlTitle = activeCount >= 2
+                ? `📐 퀀트 랩 <b>${activeCount}개</b> 동시 활성`
+                : `📐 퀀트 랩 <b>1개</b> 활성`;
             parts.push(`
                 <div class="cql-bar-ctrl-row">
-                    <span class="cql-bar-ctrl-info">📐 퀀트 랩 <b>${activeCount}개</b> 동시 활성</span>
+                    <span class="cql-bar-ctrl-info">${ctrlTitle}</span>
                     <span class="cql-bar-ctrl-btns">
                         <button type="button" class="cql-fib-sel" id="cql-bar-toggle-btn">▲ 요약 접기</button>
                         <button type="button" class="cql-fib-sel cql-bar-reset-btn" id="cql-bar-reset-all">🧹 전체 OFF</button>
                     </span>
+                </div>
+            `);
+        }
+        if (state.datasetMeta && state.datasetMeta.isFallbackDaily) {
+            parts.push(`
+                <div class="cql-chip cql-oneil cql-tone-warn">
+                    <strong>ℹ️ 일봉 대체 계산</strong>
+                    <span>요청 ${esc(state.datasetMeta.requestedTf || '')} 공급자 지연으로 실제 일봉 데이터 기준 계산 중</span>
+                </div>
+            `);
+        }
+        if (state.datasetMeta && state.datasetMeta.isCloseOnly) {
+            parts.push(`
+                <div class="cql-chip cql-oneil cql-tone-warn">
+                    <strong>⚠️ 종가 기준 시세</strong>
+                    <span>고·저가 결측 데이터입니다 (꼬리·스윕·ATR 지표는 참고용)</span>
                 </div>
             `);
         }
@@ -8416,6 +8435,7 @@
         syncAllToolbarCheckboxes();
         Object.values(QL_SLUG_TO_KEY).forEach((k) => { if (state[k]) ensureComputed(k); });
         if (!state.showMtf) state.mtf = null;
+        if (!state.showVolSr) state.mtfWick = null;
         renderSummaryBar();
         renderMtfMatrixPanel();
         renderTop5OscPanel();
@@ -8461,6 +8481,7 @@
         syncAllToolbarCheckboxes();
         allKeys.forEach((k) => { if (state[k]) ensureComputed(k); });
         if (!state.showMtf) state.mtf = null;
+        if (!state.showVolSr) state.mtfWick = null;
         renderSummaryBar();
         renderMtfMatrixPanel();
         renderTop5OscPanel();

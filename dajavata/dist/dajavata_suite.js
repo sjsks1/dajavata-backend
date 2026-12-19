@@ -1793,9 +1793,17 @@
             const chgTxt = Number.isFinite(rawChg)
                 ? `(${rawChg >= 0 ? '+' : ''}${rawChg.toFixed(2)}%)`
                 : (document.querySelector('#cs-stock-header .cs-sh-change, #cs-chart-change')?.textContent || '').trim();
-            const tfRaw = st.activeTimeframe || st.timeframe || '1D';
+            const dsMeta = st.currentDatasetMeta || {};
+            const tfRaw = dsMeta.actualTf || st.activeTimeframe || st.timeframe || '1D';
             const tfLabelMap = { '1D': '일봉', '1W': '주봉', '1M': '월봉', '1Y': '년봉', '1h': '1시간봉', '2h': '2시간봉', '4h': '4시간봉', '8h': '8시간봉' };
-            const tfTxt = tfLabelMap[tfRaw] || (tfRaw.endsWith('m') ? `${tfRaw.slice(0, -1)}분봉` : tfRaw);
+            const baseTfTxt = tfLabelMap[tfRaw] || (tfRaw.endsWith('m') ? `${tfRaw.slice(0, -1)}분봉` : tfRaw);
+            const tfTxt = dsMeta.isFallbackDaily && dsMeta.requestedTf
+                ? `${baseTfTxt}(${dsMeta.requestedTf}→일봉 대체)`
+                : baseTfTxt;
+            const metaFeedBits = [];
+            if (dsMeta.provider) metaFeedBits.push(dsMeta.provider);
+            if (dsMeta.lastBarKst) metaFeedBits.push(`마지막 봉 ${dsMeta.lastBarKst}`);
+            const feedSuffix = metaFeedBits.length ? `  ·  ${metaFeedBits.join(' · ')}` : '';
             const qlSt = (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function') ? window.ChartQuantLab.getState() : {};
             const qlTags = [
                 qlSt.showVcp && 'VCP', qlSt.showOneil && 'FTD', qlSt.showStockbee && 'MB·EP',
@@ -1805,7 +1813,7 @@
             ].filter(Boolean);
             const qlStr = qlTags.length ? `  ·  활성: ${qlTags.slice(0, 4).join('·')}${qlTags.length > 4 ? ` 외 ${qlTags.length - 4}` : ''}` : '';
 
-            drawCardBaseFrame(ctx, W, H, 'AI CHART SCANNER', `${name} ${code ? `(${code})` : ''}`, `${priceTxt} ${chgTxt}  ·  ${tfTxt}${qlStr}`.trim());
+            drawCardBaseFrame(ctx, W, H, 'AI CHART SCANNER', `${name} ${code ? `(${code})` : ''}`, `${priceTxt} ${chgTxt}  ·  ${tfTxt}${qlStr}${feedSuffix}`.trim());
 
             // 차트 영역 배경
             const bx = 44, by = 164, bw = W - 88, bh = 382;

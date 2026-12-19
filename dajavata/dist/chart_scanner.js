@@ -465,9 +465,9 @@
             stopPrice: 1258000,
             targetPrice: 1421000,
             briefing: {
-                reason: '중기 상승 채널의 하단 지지선(1,250,000원) 및 Bullish FVG 구름대 상단에서 강한 양봉 반등 시도가 포착되었습니다.',
-                tradePlan: '현재가(1,304,000원) 매수 시 손절 기준 1,258,000원(-3.53%), 1차 목표 1,421,000원(+8.97%)으로 손익비 2.54:1의 유리한 구간입니다.',
-                supplyFlow: '외국인 3거래일 연속 순매수 유입 중이며, HBM3E 공급 확대 모멘텀이 기술적 반등을 강력히 지지하고 있습니다.'
+                reason: null,
+                tradePlan: null,
+                supplyFlow: null
             }
         },
         {
@@ -483,13 +483,13 @@
             strategyName: 'Wilder RSI 골든크로스',
             theme: '바이오 플랫폼 (SC제형)',
             signalStatus: 'good',
-            signalText: 'RSI(14) 52.4 골든크로스 완성',
+            signalText: 'RSI(14) 모멘텀 관찰',
             stopPrice: 231000,
             targetPrice: 261000,
             briefing: {
-                reason: 'Wilder RSI(14)가 RSI 이평(9)을 상향 돌파하며 50선 위로 올라섰고, 전고점 매물대(230,000원)를 강력히 지지 중입니다.',
-                tradePlan: '현재가(239,500원) 진입 시 손절가 231,000원(-3.55%), 1차 목표 261,000원(+8.98%) 구조입니다.',
-                supplyFlow: '키트루다 SC 독점 계약 임박 이슈와 함께 사모펀드 및 기관의 대량 매수세가 확인됩니다.'
+                reason: null,
+                tradePlan: null,
+                supplyFlow: null
             }
         },
         {
@@ -505,13 +505,13 @@
             strategyName: '추세 지지선 반등',
             theme: '경구용 GLP-1 / 시밀러',
             signalStatus: 'good',
-            signalText: '추세 하단 양봉 전환',
+            signalText: '지지 구간 관찰',
             stopPrice: 203500,
             targetPrice: 230000,
             briefing: {
-                reason: '중기 상승 추세선의 바닥 자리(205,000원)에서 하락을 멈추고 5일선 골든크로스를 완성했습니다.',
-                tradePlan: '현재가(211,000원) 매수 시 손절 203,500원(-3.55%), 1차 목표 230,000원(+9.0%) 타점입니다.',
-                supplyFlow: '비만 치료제 관련 글로벌 판권 논의 소식과 함께 하락 추세 탈피 시그널이 발생했습니다.'
+                reason: null,
+                tradePlan: null,
+                supplyFlow: null
             }
         },
         {
@@ -525,15 +525,15 @@
             tradeAmount: '시총 674.3조',
             strategy: 'bb-squeeze',
             strategyName: '볼린저 밴드 스퀴즈',
-            theme: '자동차 / 인도IPO / 밸류업',
+            theme: '자동차 / 밸류업',
             signalStatus: 'warn',
-            signalText: '변동성 수축 3주차 (폭발 임박)',
+            signalText: '변동성 수축 구간 관찰',
             stopPrice: 313000,
             targetPrice: 353000,
             briefing: {
-                reason: '일봉 볼린저 밴드 대역폭(Bandwidth)이 연중 최저치로 응축되며 315,000원 바닥을 단단히 지지하고 있습니다. 방향성 분출 직전입니다.',
-                tradePlan: '현재가(324,500원) 분할 매수 시 박스권 하단 이탈 313,000원(-3.54%) 손절 기준입니다.',
-                supplyFlow: '인도법인 상장 모멘텀 및 밸류업 자사주 매입 기대감으로 투신/연기금의 저가 매수가 견고합니다.'
+                reason: null,
+                tradePlan: null,
+                supplyFlow: null
             }
         },
         {
@@ -7167,7 +7167,8 @@
         }
 
         // 3. 기본 시장 벤치마크 지수 (현재 종목의 소속 시장 최우선)
-        const isKosdaq = !isUs && (String(stock.market || '').toUpperCase().includes('KOSDAQ') || (!String(stock.market || '').toUpperCase().includes('KOSPI') && !cleanCode.startsWith('0')));
+        const resolvedKrMkt = !isUs ? resolveKrMarket(stock) : '';
+        const isKosdaq = !isUs && resolvedKrMkt === 'KOSDAQ';
         const benchmarks = isUs
             ? [
                 { code: 'NASDAQ', shortLabel: 'NASDAQ 지수', label: '🇺🇸 NASDAQ 지수' },
@@ -7915,7 +7916,7 @@
                     stock = {
                         code: u.code,
                         name: u.name,
-                        market: u.market || (String(u.code).startsWith('0') ? 'KOSPI' : 'KOSDAQ'),
+                        market: resolveKrMarket(u),
                         price: livePrice,
                         change: Math.round(livePrice * (liveChg / 100)),
                         changeRate: liveChg,
@@ -7959,7 +7960,7 @@
             stock = {
                 code: cleanCode,
                 name: optionalName || cleanCode,
-                market: cleanCode.startsWith('0') ? 'KOSPI' : 'KOSDAQ',
+                market: resolveKrMarket({ code: cleanCode }),
                 price: 0,
                 change: 0,
                 changeRate: 0,
@@ -8442,8 +8443,8 @@
                 return `<div class="cs-accum-brief-box">${rows.join('')}<div style="font-size:10.5px; color:#64748b; margin-top:4px;">수급 기준일: ${supDate} · KRX 일별 순매수·OHLC 기반 실측 추정치(계좌 평단과 상이할 수 있음)</div></div>`;
             }
             return isOverseas
-                ? `미국 종목은 일별 주체별(외인/기관) 공시가 제공되지 않습니다. 상단 <b>[🏦 외인·기관 매집대]</b>를 켜면 거래량 가중 매물대(VPVR)가 실측 계산됩니다. <div style="font-size:11px; color:var(--cs-text-muted); margin-top:4px;">${priceBasisText}</div>`
-                : `실측 외국인·기관 수급 데이터가 아직 조회되지 않았습니다. 상단 <b>[🏦 외인·기관 매집대]</b> 버튼을 활성화하면 KRX 최근 거래일 실측 수급과 추정 평단가가 연동됩니다. <div style="font-size:11px; color:var(--cs-text-muted); margin-top:4px;">${priceBasisText}</div>`;
+                ? `미국 종목은 일별 주체별(외인/기관) 공시가 제공되지 않습니다. 아래 버튼으로 거래량 가중 매물대(VPVR)를 바로 계산할 수 있습니다. <div style="margin-top:7px;"><button type="button" id="cs-btn-brief-enable-accum" class="cs-mini-action-btn" style="padding:4px 10px; border-radius:6px; border:1px solid rgba(56,189,248,0.45); background:rgba(56,189,248,0.14); color:#38bdf8; font-size:11.5px; font-weight:700; cursor:pointer;">🏦 지금 VPVR 매물대 켜기</button></div><div style="font-size:11px; color:var(--cs-text-muted); margin-top:4px;">${priceBasisText}</div>`
+                : `실측 외국인·기관 수급 데이터가 아직 조회되지 않았습니다. 아래 버튼으로 KRX 최근 거래일 실측 수급과 추정 평단가를 바로 연동할 수 있습니다. <div style="margin-top:7px;"><button type="button" id="cs-btn-brief-enable-accum" class="cs-mini-action-btn" style="padding:4px 10px; border-radius:6px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#10b981; font-size:11.5px; font-weight:700; cursor:pointer;">🏦 지금 실측 수급·매집대 켜기</button></div><div style="font-size:11px; color:var(--cs-text-muted); margin-top:4px;">${priceBasisText}</div>`;
         })();
 
         briefingEl.innerHTML = `
@@ -8531,6 +8532,19 @@
                 ${renderSignalBacktestHtml(stock)}
             </div>
         `;
+
+        const btnBriefAccum = briefingEl.querySelector('#cs-btn-brief-enable-accum');
+        if (btnBriefAccum) {
+            btnBriefAccum.addEventListener('click', () => {
+                const chk = document.getElementById('cs-chk-investor-accum');
+                if (chk && !chk.checked) {
+                    chk.checked = true;
+                    chk.dispatchEvent(new Event('change', { bubbles: true }));
+                } else if (state.currentStock) {
+                    loadAndRenderInvestorAccum(state.currentStock);
+                }
+            });
+        }
 
         bindSignalBacktestEvents(stock);
     }
@@ -8705,7 +8719,20 @@
             btn.addEventListener('click', () => {
                 state.backtestPreset = btn.getAttribute('data-bt-preset') || 'swing';
                 panel.innerHTML = renderSignalBacktestHtml(stock);
-                bindSignalBacktestEvents(stock);
+                const btnBriefAccum = briefingEl.querySelector('#cs-btn-brief-enable-accum');
+        if (btnBriefAccum) {
+            btnBriefAccum.addEventListener('click', () => {
+                const chk = document.getElementById('cs-chk-investor-accum');
+                if (chk && !chk.checked) {
+                    chk.checked = true;
+                    chk.dispatchEvent(new Event('change', { bubbles: true }));
+                } else if (state.currentStock) {
+                    loadAndRenderInvestorAccum(state.currentStock);
+                }
+            });
+        }
+
+        bindSignalBacktestEvents(stock);
             });
         });
     }

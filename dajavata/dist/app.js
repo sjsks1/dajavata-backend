@@ -94,13 +94,20 @@ document.addEventListener('DOMContentLoaded', () => {
             const imgUrl = firstImg
                 ? (String(firstImg.url).startsWith('http') ? firstImg.url : `https://dajavata.com/${String(firstImg.url).replace(/^\/+/, '')}`)
                 : 'https://dajavata.com/og-image.png';
+            const kstTodayStr = (() => {
+                try {
+                    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+                } catch (e) {
+                    return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                }
+            })();
             const schema = {
                 '@context': 'https://schema.org',
                 '@type': 'Article',
                 headline: post.title || DEFAULT_SITE_TITLE,
                 description: descStr || DEFAULT_SITE_DESC,
-                datePublished: post.date || new Date().toISOString().slice(0, 10),
-                dateModified: post.date || new Date().toISOString().slice(0, 10),
+                datePublished: post.date || kstTodayStr,
+                dateModified: post.date || kstTodayStr,
                 mainEntityOfPage: { '@type': 'WebPage', '@id': urlStr },
                 image: [imgUrl],
                 author: { '@type': 'Organization', name: 'DAJAVATA' },
@@ -4167,7 +4174,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 if (editorModalTitle) editorModalTitle.textContent = titleLabel;
                 if (editorPostTitle) editorPostTitle.value = post.title || '';
-                if (editorPostDate) editorPostDate.value = post.date || new Date().toISOString().slice(0, 10);
+                if (editorPostDate) editorPostDate.value = post.date || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
                 
                 const tickerMatch = (post.title || '').match(/\((\d{6})\)/);
                 if (editorPostTicker) editorPostTicker.value = tickerMatch ? tickerMatch[1] : '';
@@ -4193,7 +4200,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 if (editorPostTitle) editorPostTitle.value = '';
-                if (editorPostDate) editorPostDate.value = new Date().toISOString().slice(0, 10);
+                if (editorPostDate) editorPostDate.value = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
                 if (editorPostTicker) editorPostTicker.value = '';
 
                 // 임시저장 데이터 확인 (카테고리별 분리)
@@ -4484,7 +4491,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     else catLabel = '이것저것 칼럼 제목 없음';
 
                     const title = (editorPostTitle ? editorPostTitle.value.trim() : '') || catLabel;
-                    const date = (editorPostDate ? editorPostDate.value : '') || new Date().toISOString().slice(0, 10);
+                    const date = (editorPostDate ? editorPostDate.value : '') || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
                     const bodyHtml = editorContentCanvas ? editorContentCanvas.innerHTML : '';
 
                     let disclaimerHtml = '본 기업 분석은 정보 제공 목적으로 작성되었으며 모든 투자 판단의 최종 책임은 투자자 본인에게 귀속됩니다.';
@@ -4536,7 +4543,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     title = `${title} (${ticker})`;
                 }
 
-                const date = (editorPostDate ? editorPostDate.value : '') || new Date().toISOString().slice(0, 10);
+                const date = (editorPostDate ? editorPostDate.value : '') || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
                 const blocks = canvasToBlocks(editorContentCanvas);
                 if (blocks.length === 0) {
                     alert('본문 내용을 입력해주세요.');

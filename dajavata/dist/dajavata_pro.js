@@ -219,6 +219,16 @@
         }
     }
 
+    function getProKstTodayIso() {
+        try {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
+            }).format(new Date());
+        } catch (e) {
+            return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+        }
+    }
+
     function sendStockToCalc(stockObj) {
         if (!stockObj || !window.TraderRoom) return;
         const isUs = isUsStockCode(stockObj.code);
@@ -226,12 +236,17 @@
         if (typeof window._dajavataUpdateUrlState === 'function') {
             window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', id: null, name: null, action: null, market: null, page: null });
         }
+        let resolvedMkt = stockObj.market || '';
+        if (!resolvedMkt && !isUs && window.allStocks && Array.isArray(window.allStocks)) {
+            const hit = window.allStocks.find(x => x && String(x.code) === String(stockObj.code) && x.market);
+            if (hit && hit.market) resolvedMkt = hit.market;
+        }
         window.TraderRoom.navigate('trader-calc', {
             assetType: isUs ? 'us' : 'krx',
             stockName: stockObj.name || stockObj.code,
             symbol: stockObj.code,
             code: stockObj.code,
-            market: stockObj.market || (isUs ? 'NASDAQ' : 'KOSPI'),
+            market: resolvedMkt || (isUs ? 'NASDAQ' : 'KRX'),
             source: '워치리스트·조건검색',
             entryPrice: px > 0 ? (isUs ? Number(px.toFixed(2)) : Math.round(px)) : '',
             stopPrice: px > 0 ? (isUs ? Number((px * 0.96).toFixed(2)) : Math.round(px * 0.96)) : '',
@@ -674,7 +689,7 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `dajavata_screener_${new Date().toISOString().slice(0, 10)}.csv`;
+        a.download = `dajavata_screener_${getProKstTodayIso()}.csv`;
         a.click();
         URL.revokeObjectURL(url);
         showProToast(`📊 조건검색 결과 ${Math.min(rows.length, 500)}종목을 CSV로 저장했습니다.`);
@@ -1034,7 +1049,7 @@
                 memo: String(opts.memo || ''),
                 lastPrice: curPx,
                 lastDay1: Number(stockObj.day1 || stockObj.chg || 0),
-                addedAt: new Date().toISOString().slice(0, 10)
+                addedAt: getProKstTodayIso()
             });
         }
         saveWatchlist(list);

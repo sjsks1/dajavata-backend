@@ -107,7 +107,7 @@
             }).format(new Date());
             return parts;
         } catch (e) {
-            return new Date().toISOString().slice(0, 10);
+            return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
         }
     }
 

@@ -94,6 +94,27 @@
         return ((db && db.skipLogs) || []).filter(s => !isUntouchedSampleSkip(s));
     }
 
+    const TRADER_KOSPI_NON_ZERO = new Set([
+        '105560', '108670', '111770', '128940', '138040', '139480', '161390', '161890',
+        '175330', '180640', '192080', '204320', '207940', '214320', '241560', '251270',
+        '259960', '267250', '267260', '271560', '272210', '282330', '285130', '298040',
+        '302440', '316140', '323410', '326030', '329180', '336260', '352820', '361610',
+        '373220', '377300', '383220', '402340', '450080', '454910'
+    ]);
+
+    function resolveTraderKrMarket(stock) {
+        const m = String((stock && stock.market) || '').trim().toUpperCase();
+        if (m.includes('KOSPI')) return 'KOSPI';
+        if (m.includes('KOSDAQ')) return 'KOSDAQ';
+        const code = String((stock && stock.code) || '').trim();
+        if (window.allStocks && Array.isArray(window.allStocks)) {
+            const hit = window.allStocks.find(x => x && String(x.code) === code && x.market);
+            if (hit && hit.market) return String(hit.market).toUpperCase();
+        }
+        if (TRADER_KOSPI_NON_ZERO.has(code)) return 'KOSPI';
+        return 'KRX';
+    }
+
     function normalizeCalcParams(raw = {}) {
         const p = (raw && typeof raw === 'object') ? raw : {};
         const keys = Object.keys(p).filter(k => p[k] !== undefined && p[k] !== null && p[k] !== '');
@@ -2018,7 +2039,8 @@
                             else if (mUpper.includes('NASDAQ')) marketSelect.value = 'NASDAQ';
                             else if (mUpper.includes('ETF')) marketSelect.value = 'ETF';
                         } else if (stock.code && /^[0-9]+$/.test(stock.code)) {
-                            marketSelect.value = (stock.code.startsWith('0') && parseInt(stock.code, 10) < 100000) ? 'KOSPI' : 'KOSDAQ';
+                            const rm = resolveTraderKrMarket(stock);
+                            if (rm === 'KOSPI' || rm === 'KOSDAQ') marketSelect.value = rm;
                         }
                     }
 
@@ -2101,7 +2123,7 @@
                                 const chgClass = isUp ? 'up' : 'down';
                                 const sign = isUp ? '+' : '';
                                 const isOverseas = /^[A-Za-z]+$/.test(s.code);
-                                const mkt = s.market || (isOverseas ? 'NASDAQ' : ((s.code.startsWith('0') && parseInt(s.code, 10) < 100000) ? 'KOSPI' : 'KOSDAQ'));
+                                const mkt = s.market || (isOverseas ? 'NASDAQ' : resolveTraderKrMarket(s));
                                 const mktClass = mkt.toLowerCase();
                                 const formattedPrice = isOverseas ? `$${price.toLocaleString()}` : `${price.toLocaleString()}원`;
 
