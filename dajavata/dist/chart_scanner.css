@@ -3180,3 +3180,17 @@ body.light-theme .cs-toast-banner {
     background: #0f172a;
     color: #ffffff;
 }
+
+
+/* v88: Prevent global style.css table { min-width: 1100px } from clipping Quant Lab modal tables */
+.cql-modal table,
+.cql-bt-table {
+    min-width: 0 !important;
+    width: 100% !important;
+}
+.cql-bt-table th,
+.cql-bt-table td {
+    position: static !important;
+    background-color: transparent !important;
+    padding: 7px 8px !important;
+}

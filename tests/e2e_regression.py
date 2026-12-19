@@ -401,18 +401,22 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             if (!m) return { open: false };
             const smcRow = m.querySelector('tr[data-bt-eng="smc"]');
             const klcRow = m.querySelector('tr[data-bt-eng="klc"]');
+            const tables = Array.from(m.querySelectorAll('table.cql-bt-table'));
+            const overflows = tables.map(t => Math.max(0, Math.round(t.scrollWidth - t.parentElement.clientWidth)));
             return {
                 open: true,
                 smcText: smcRow ? smcRow.innerText.replace(/\\s+/g, ' ').trim() : '',
                 klcText: klcRow ? klcRow.innerText.replace(/\\s+/g, ' ').trim() : '',
                 smcCount: smcRow ? parseInt((smcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
-                klcCount: klcRow ? parseInt((klcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0
+                klcCount: klcRow ? parseInt((klcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
+                tableOverflows: overflows
             };
         }""")
         if bt_info.get("open") and page.locator("#cql-bt-close").count() > 0:
             page.locator("#cql-bt-close").click()
             page.wait_for_timeout(200)
-        record("v86/v87 3Y Signal Backtest Scorecard (SMC & KLC active)", bt_info.get("open") and bt_info.get("smcCount", 0) > 0 and bt_info.get("klcCount", 0) > 0 and len(p_err) == 0, str(bt_info))
+        no_clip = all(o <= 2 for o in bt_info.get("tableOverflows", [999]))
+        record("v88 3Y Signal Backtest Scorecard (SMC/KLC full-history & 0px table clip)", bt_info.get("open") and bt_info.get("smcCount", 0) >= 2 and bt_info.get("klcCount", 0) > 0 and no_clip and len(p_err) == 0, str(bt_info))
 
         # 3) Trader Room Analytics R-Coach & Vault v2
         page.goto(f"{base_url}/?view=trader&tab=trader-analytics", wait_until="domcontentloaded")

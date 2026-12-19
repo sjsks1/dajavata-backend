@@ -1309,7 +1309,7 @@
         conservative: { key: 'conservative', label: 'Conservative', minScore: 68, maxDepth: 0.95, volMult: 1.05 },
     };
 
-    function computeSmcSweepReversal(candles) {
+    function computeSmcSweepReversal(candles, opts = {}) {
         const len = Math.max(5, Math.min(20, Number(state.smcSwingLen) || 10));
         if (!Array.isArray(candles) || candles.length < Math.max(30, len * 2 + 8)) return null;
         const n = candles.length;
@@ -1379,7 +1379,7 @@
             const skips = [];
             const closedTrades = [];
             let activeTr = null;
-            const startEval = Math.max(len * 2, n - 240);
+            const startEval = opts && opts.fullHistory ? (len * 2) : Math.max(len * 2, n - 240);
 
             for (let i = len * 2; i < n; i++) {
                 if (bslConfirmAt.has(i)) {
@@ -1562,6 +1562,7 @@
             selectedKey: chosenKey,
             isAuto: state.smcSweepMode === 'auto',
             selected: byMode[chosenKey],
+            byMode,
             orderflowDelta,
             lastClose,
         };
@@ -9265,8 +9266,14 @@
             }));
         });
         safeCollect('smc', 'SMC 유동성 스윕', '🏛️', () => {
-            const sw = state.smcSweep || computeSmcSweepReversal(candles);
-            const list = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
+            const sw = computeSmcSweepReversal(candles, { fullHistory: true });
+            const selList = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
+            const aggList = (sw && sw.byMode && sw.byMode.aggressive && (sw.byMode.aggressive.allSignals || sw.byMode.aggressive.signals)) || [];
+            const selValid = selList.filter(s => {
+                const ix = s.idx != null ? s.idx : idxByTime.get(String(s.time));
+                return Number.isFinite(ix) && ix >= 0 && ix < candles.length - 5;
+            });
+            const list = selValid.length >= 2 ? selList : (aggList.length ? aggList : selList);
             return list.map(s => {
                 const ix = s.idx != null ? s.idx : idxByTime.get(String(s.time));
                 const isShort = s.dir === 'short' || s.dir === 'bear';
@@ -9456,7 +9463,7 @@
                     </div>
 
                     <div style="overflow-x:auto; margin:12px 0 14px;">
-                        <table style="width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap;">
+                        <table class="cql-bt-table" style="width:100%; min-width:0; border-collapse:collapse; font-size:12px; white-space:nowrap;">
                             <thead>
                                 <tr style="border-bottom:1px solid rgba(148,163,184,0.25); color:${isLight ? '#334155' : '#94a3b8'}; text-align:right;">
                                     <th style="text-align:left; padding:7px 8px;">퀀트 엔진 (클릭해 상세 보기)</th>
@@ -9499,9 +9506,9 @@
                     <div style="font-size:12px; font-weight:700; margin-bottom:6px;">
                         🎯 ${cur.icon} ${esc(cur.name)} 과거 시그널 내역 (${cur.trades.length}건 · 행 클릭 시 차트 해당 봉으로 즉시 점프)
                     </div>
-                    <div style="max-height:220px; overflow-y:auto; border:1px solid rgba(148,163,184,0.18); border-radius:8px;">
+                    <div style="max-height:220px; overflow-y:auto; overflow-x:auto; border:1px solid rgba(148,163,184,0.18); border-radius:8px;">
                         ${cur.trades.length ? `
-                            <table style="width:100%; border-collapse:collapse; font-size:11.5px;">
+                            <table class="cql-bt-table" style="width:100%; min-width:0; border-collapse:collapse; font-size:11.5px; white-space:nowrap;">
                                 <thead>
                                     <tr style="background:${isLight ? '#f1f5f9' : 'rgba(15,23,42,0.75)'}; text-align:right;">
                                         <th style="text-align:left; padding:6px 8px;">발생일</th>
