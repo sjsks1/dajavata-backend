@@ -3,7 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from typing import Optional
+from typing import Any, Dict, Optional
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
@@ -139,14 +140,40 @@ async def startup_event():
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "https://dajavata.com",
+        "https://www.dajavata.com",
+        "https://dajavata-backend.onrender.com",
+    ],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-z0-9-]+\.github\.io$",
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 _KST_TZ = datetime.timezone(datetime.timedelta(hours=9))
-_JSON_IO_LOCK = threading.Lock()
+_JSON_IO_LOCK = threading.RLock()
+_VALID_TICKER_RE = re.compile(r"^[A-Za-z0-9._^=-]{1,16}$")
+
+def _validate_ticker_code(code: str) -> str:
+    clean = str(code or "").strip().upper()
+    if not _VALID_TICKER_RE.match(clean):
+        raise HTTPException(status_code=400, detail="유효하지 않은 종목 코드 형식입니다.")
+    return clean
+
+def _sanitize_ohlc_bar(o: float, h: float, l: float, c: float) -> tuple:
+    """거래정지(Open/High/Low=0) 등 이상 OHLC 봉 보정"""
+    if c <= 0:
+        return (o, h, l, c)
+    if o <= 0:
+        o = c
+    if h <= 0:
+        h = max(o, c)
+    if l <= 0:
+        l = min(o, c)
+    h = max(h, o, c)
+    l = min(l, o, c)
+    return (o, h, l, c)
 
 def now_kst() -> datetime.datetime:
     return datetime.datetime.now(_KST_TZ)
@@ -276,10 +303,16 @@ ADMIN_AUTH_ATTEMPTS = {}
 ACTIVE_ADMIN_TOKENS = {}
 
 def get_client_ip(request: Request) -> str:
-    """프록시(Render / Nginx 등) 환경을 고려한 클라이언트 실제 IP 추출"""
+    """프록시(Cloudflare / Render) 환경을 고려한 스푸핑 불가 클라이언트 실제 IP 추출"""
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        return forwarded.split(",")[0].strip()
+        # Render 등 리버스 프록시가 우측 끝에 실제 연결 IP를 추가하므로 좌측 위조 헤더를 무시하고 마지막 IP 사용
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return request.client.host if request.client else "unknown"
 
 def verify_pin_secure(input_pin: str) -> bool:
@@ -313,7 +346,7 @@ def issue_admin_token(ttl_seconds: int = 4 * 3600) -> str:
     return token
 
 def is_authorized_admin(token: Optional[str] = None, pin: Optional[str] = None) -> bool:
-    """세션 토큰(메모리 + 서버 재시작 내성 HMAC 무상태 토큰) 또는 PIN 해시를 통한 관리자 인가 확인"""
+    """세션 토큰(메모리 + 서버 재시작 내성 HMAC 무상태 토큰) 기반 관리자 인가 확인 (비로그인 라우트 PIN 직접 대입 차단)"""
     now = time.time()
     if token:
         if token in ACTIVE_ADMIN_TOKENS:
@@ -333,21 +366,36 @@ def is_authorized_admin(token: Optional[str] = None, pin: Optional[str] = None) 
                         return True
             except Exception:
                 pass
-            
-    if pin and verify_pin_secure(pin):
-        return True
-        
     return False
 
 def sanitize_html_content(raw_html: str) -> str:
-    """Stored XSS 방어를 위한 위험 태그 및 이벤트 핸들러 살균"""
+    """Stored XSS 방어를 위한 위험 태그·프로토콜·이벤트 핸들러 강도 강화 살균"""
     if not raw_html:
         return ""
-    cleaned = re.sub(r'<\s*(script|iframe|object|embed|applet)[^>]*>.*?<\s*/\s*\1\s*>', '', str(raw_html), flags=re.IGNORECASE | re.DOTALL)
-    cleaned = re.sub(r'<\s*(script|iframe|object|embed|applet)[^>]*>', '', cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r'\bon\w+\s*=\s*(["\']).*?\1', '', cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r'\bon\w+\s*=\s*[^\s>]+', '', cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r'href\s*=\s*(["\'])\s*javascript:[^"\']*\1', 'href="#"', cleaned, flags=re.IGNORECASE)
+    cleaned = str(raw_html)
+    # 1. 위험 블록 태그(내용 포함) 제거
+    cleaned = re.sub(
+        r'<\s*(script|iframe|object|embed|applet|svg|math|form|style|textarea|title|noscript)[^>]*>.*?<\s*/\s*\1\s*>',
+        '',
+        cleaned,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    # 2. 닫히지 않은 위험/메타 단일 태그 제거
+    cleaned = re.sub(
+        r'<\s*/?\s*(script|iframe|object|embed|applet|svg|math|form|style|meta|base|link|input|button|textarea)[^>]*>',
+        '',
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    # 3. 인라인 이벤트 핸들러 제거 (큰따옴표/작은따옴표/무따옴표/개행 포함)
+    cleaned = re.sub(r'\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+    # 4. 위험 URI 스킴(javascript:, vbscript:, data:text/html 등) 무력화
+    cleaned = re.sub(
+        r'(href|src|action|formaction|xlink:href)\s*=\s*(["\']?)\s*(?:javascript|vbscript|data\s*:\s*text/html)[^"\'\s>]*\2',
+        r'\1="#"',
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     return cleaned
 
 def sanitize_insight_post(post: dict) -> dict:
@@ -530,7 +578,7 @@ def verify_admin(req: AdminVerifyRequest, request: Request):
 
 @app.post("/api/insights/save")
 def save_insight_post(req: AdminSavePostRequest):
-    if not is_authorized_admin(token=req.token, pin=req.pin):
+    if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
     
     post = req.post
@@ -539,38 +587,40 @@ def save_insight_post(req: AdminSavePostRequest):
 
     post = sanitize_insight_post(post)
 
-    db = load_local_insights_db() or {"posts": []}
-    posts = db.get("posts", [])
+    with _JSON_IO_LOCK:
+        db = load_local_insights_db() or {"posts": []}
+        posts = db.get("posts", [])
 
-    post_id = post.get("id")
-    if not post_id:
-        post_id = f"post_{int(time.time())}"
-        post["id"] = post_id
+        post_id = post.get("id")
+        if not post_id:
+            post_id = f"post_{int(time.time())}"
+            post["id"] = post_id
 
-    existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
-    if existing_idx >= 0:
-        posts[existing_idx] = post
-    else:
-        posts.insert(0, post)
+        existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+        if existing_idx >= 0:
+            posts[existing_idx] = post
+        else:
+            posts.insert(0, post)
 
-    db["posts"] = posts
-    db["updated_at"] = now_kst().isoformat()
-    save_local_insights_db(db)
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_insights_db(db)
 
     return {"success": True, "post": post, "total": len(posts)}
 
 @app.post("/api/insights/delete")
 def delete_insight_post(req: AdminDeletePostRequest):
-    if not is_authorized_admin(token=req.token, pin=req.pin):
+    if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
-    db = load_local_insights_db() or {"posts": []}
-    posts = db.get("posts", [])
-    posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+    with _JSON_IO_LOCK:
+        db = load_local_insights_db() or {"posts": []}
+        posts = db.get("posts", [])
+        posts = [p for p in posts if str(p.get("id")) != str(req.id)]
 
-    db["posts"] = posts
-    db["updated_at"] = now_kst().isoformat()
-    save_local_insights_db(db)
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_insights_db(db)
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
 
@@ -610,7 +660,7 @@ def get_company():
 
 @app.post("/api/company/save")
 def save_company_post(req: AdminSavePostRequest):
-    if not is_authorized_admin(token=req.token, pin=req.pin):
+    if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
     
     post = req.post
@@ -619,37 +669,39 @@ def save_company_post(req: AdminSavePostRequest):
 
     post = sanitize_insight_post(post)
 
-    db = load_local_company_db()
-    posts = db.get("posts", [])
+    with _JSON_IO_LOCK:
+        db = load_local_company_db()
+        posts = db.get("posts", [])
 
-    post_id = post.get("id")
-    if not post_id:
-        post_id = f"comp_{int(time.time())}"
-        post["id"] = post_id
+        post_id = post.get("id")
+        if not post_id:
+            post_id = f"comp_{int(time.time())}"
+            post["id"] = post_id
 
-    existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
-    if existing_idx >= 0:
-        posts[existing_idx] = post
-    else:
-        posts.insert(0, post)
+        existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+        if existing_idx >= 0:
+            posts[existing_idx] = post
+        else:
+            posts.insert(0, post)
 
-    db["posts"] = posts
-    db["updated_at"] = now_kst().isoformat()
-    save_local_company_db(db)
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_company_db(db)
 
     return {"success": True, "post": post, "total": len(posts)}
 
 @app.post("/api/company/delete")
 def delete_company_post(req: AdminDeletePostRequest):
-    if not is_authorized_admin(token=req.token, pin=req.pin):
+    if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
-    db = load_local_company_db()
-    posts = db.get("posts", [])
-    posts = [p for p in posts if str(p.get("id")) != str(req.id)]
-    db["posts"] = posts
-    db["updated_at"] = now_kst().isoformat()
-    save_local_company_db(db)
+    with _JSON_IO_LOCK:
+        db = load_local_company_db()
+        posts = db.get("posts", [])
+        posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_company_db(db)
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
 
@@ -689,7 +741,7 @@ def get_learning():
 
 @app.post("/api/learning/save")
 def save_learning_post(req: AdminSavePostRequest):
-    if not is_authorized_admin(token=req.token, pin=req.pin):
+    if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
     
     post = req.post
@@ -698,38 +750,40 @@ def save_learning_post(req: AdminSavePostRequest):
 
     post = sanitize_insight_post(post)
 
-    db = load_local_learning_db()
-    posts = db.get("posts", [])
+    with _JSON_IO_LOCK:
+        db = load_local_learning_db()
+        posts = db.get("posts", [])
 
-    post_id = post.get("id")
-    if not post_id:
-        post_id = f"learn_{int(time.time())}"
-        post["id"] = post_id
+        post_id = post.get("id")
+        if not post_id:
+            post_id = f"learn_{int(time.time())}"
+            post["id"] = post_id
 
-    existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
-    if existing_idx >= 0:
-        posts[existing_idx] = post
-    else:
-        posts.insert(0, post)
+        existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+        if existing_idx >= 0:
+            posts[existing_idx] = post
+        else:
+            posts.insert(0, post)
 
-    db["posts"] = posts
-    db["updated_at"] = now_kst().isoformat()
-    save_local_learning_db(db)
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_learning_db(db)
 
     return {"success": True, "post": post, "total": len(posts)}
 
 @app.post("/api/learning/delete")
 def delete_learning_post(req: AdminDeletePostRequest):
-    if not is_authorized_admin(token=req.token, pin=req.pin):
+    if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
-    db = load_local_learning_db()
-    posts = db.get("posts", [])
-    posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+    with _JSON_IO_LOCK:
+        db = load_local_learning_db()
+        posts = db.get("posts", [])
+        posts = [p for p in posts if str(p.get("id")) != str(req.id)]
 
-    db["posts"] = posts
-    db["updated_at"] = now_kst().isoformat()
-    save_local_learning_db(db)
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_learning_db(db)
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
 
@@ -769,7 +823,7 @@ def get_math_posts():
 
 @app.post("/api/math/save")
 def save_math_post(req: AdminSavePostRequest):
-    if not is_authorized_admin(token=req.token, pin=req.pin):
+    if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
     post = req.post
@@ -778,38 +832,40 @@ def save_math_post(req: AdminSavePostRequest):
 
     post = sanitize_insight_post(post)
 
-    db = load_local_math_db()
-    posts = db.get("posts", [])
+    with _JSON_IO_LOCK:
+        db = load_local_math_db()
+        posts = db.get("posts", [])
 
-    post_id = post.get("id")
-    if not post_id:
-        post_id = f"math_{int(time.time())}"
-        post["id"] = post_id
+        post_id = post.get("id")
+        if not post_id:
+            post_id = f"math_{int(time.time())}"
+            post["id"] = post_id
 
-    existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
-    if existing_idx >= 0:
-        posts[existing_idx] = post
-    else:
-        posts.insert(0, post)
+        existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+        if existing_idx >= 0:
+            posts[existing_idx] = post
+        else:
+            posts.insert(0, post)
 
-    db["posts"] = posts
-    db["updated_at"] = now_kst().isoformat()
-    save_local_math_db(db)
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_math_db(db)
 
     return {"success": True, "post": post, "total": len(posts)}
 
 @app.post("/api/math/delete")
 def delete_math_post(req: AdminDeletePostRequest):
-    if not is_authorized_admin(token=req.token, pin=req.pin):
+    if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
-    db = load_local_math_db()
-    posts = db.get("posts", [])
-    posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+    with _JSON_IO_LOCK:
+        db = load_local_math_db()
+        posts = db.get("posts", [])
+        posts = [p for p in posts if str(p.get("id")) != str(req.id)]
 
-    db["posts"] = posts
-    db["updated_at"] = now_kst().isoformat()
-    save_local_math_db(db)
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_math_db(db)
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
 
@@ -880,6 +936,7 @@ def compute_hts_rsi(series, period=14):
 
 @app.get("/api/chart/smc")
 def get_smc_data(symbol: str):
+    symbol = _validate_ticker_code(symbol)
     import numpy as np
     df = fetch_stock_data(symbol, count=300)
     if df is None:
@@ -982,6 +1039,7 @@ def get_zigzags(df, pct_change=0.15):
 
 @app.get("/api/chart/auto")
 def get_auto_chart(symbol: str):
+    symbol = _validate_ticker_code(symbol)
     import io
     import matplotlib
     matplotlib.use('Agg')
@@ -1169,7 +1227,7 @@ def calculate_theme_metrics():
                 "rsi_d": f"{rsi_d:.1f}" if is_valid_num(rsi_d) else "-",
                 "rsi_w": f"{rsi_w:.1f}" if is_valid_num(rsi_w) else "-",
                 "rsi_m": f"{rsi_m:.1f}" if is_valid_num(rsi_m) else "-",
-                "update": datetime.datetime.now().strftime("%m.%d")
+                "update": now_kst().strftime("%m.%d")
             })
         except Exception as e:
             print(f"Error processing {s_name}: {e}")
@@ -1894,7 +1952,8 @@ def get_market_heatmap_live(refresh: bool = False):
     """
     import urllib.parse
     now_ts = time.time()
-    if not refresh and _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 45):
+    min_ttl = 20.0 if refresh else 45.0
+    if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
         return _heatmap_live_cache["data"]
 
     # 동시 만료 시 중복 외부 갱신 방지 (이미 다른 요청이 갱신 중이고 기존 캐시가 있으면 즉시 제공)
@@ -1905,7 +1964,7 @@ def get_market_heatmap_live(refresh: bool = False):
 
     try:
         now_ts = time.time()
-        if not refresh and _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 45):
+        if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
             return _heatmap_live_cache["data"]
         return _fetch_heatmap_live_locked(urllib.parse, now_ts)
     finally:
@@ -2184,7 +2243,7 @@ def get_stock_briefing(code: str):
     개별 종목 클릭 시 매수/매도 판단에 필요한 종합 브리핑(국내: 외인·기관 수급/지표/리포트/뉴스, 미국: Yahoo+GoodStock 지표/뉴스)을 병렬 수집하여 반환
     """
     import urllib.parse
-    clean_code = code.strip().upper()
+    clean_code = _validate_ticker_code(code)
     now_ts = time.time()
     cached = _stock_briefing_cache.get(clean_code)
     if cached and (now_ts - cached["ts"] < 120):
@@ -2334,7 +2393,13 @@ def get_stock_briefing(code: str):
         result["name"] = b_data.get("stockName") or clean_code
         result["market"] = b_data.get("stockExchangeName") or b_data.get("sosok") or "KRX"
         result["closePrice"] = b_data.get("closePrice")
-        result["fluctuationsRatio"] = b_data.get("fluctuationsRatio")
+        raw_ratio = b_data.get("fluctuationsRatio")
+        cmp_code = str((b_data.get("compareToPreviousPrice") or {}).get("code") or "")
+        if raw_ratio is not None and cmp_code in ("4", "5"):
+            rs = str(raw_ratio).strip()
+            if rs and not rs.startswith("-") and rs != "0" and rs != "0.00":
+                raw_ratio = f"-{rs.lstrip('+')}"
+        result["fluctuationsRatio"] = raw_ratio
 
     if i_data:
         if i_data.get("stockName"):
@@ -2409,7 +2474,7 @@ def _parse_float_safe(val) -> float:
 @app.get("/api/stocks/investor-flow/{code}")
 def get_stock_investor_flow(code: str, days: int = 240):
     """KRX 일별 외국인·기관·개인 순매수 수량 (최대 240거래일, 매집 가격대 추정용)"""
-    clean_code = code.strip().upper()
+    clean_code = _validate_ticker_code(code)
     is_kr_code = bool(re.match(r"^[0-9A-Z]{6}$", clean_code) and any(ch.isdigit() for ch in clean_code[:3]))
     if not is_kr_code:
         return {
@@ -2492,24 +2557,33 @@ def get_stock_investor_flow(code: str, days: int = 240):
     return {**payload, "flows": flows_sorted[-target_days:]}
 
 _stock_chart_cache = {}  # key: f"{clean_code}:{periodType}" -> {"ts": float, "data": dict}
-_chart_inflight_locks = {}
+class _WeakLock:
+    __slots__ = ("lock", "__weakref__")
+    def __init__(self):
+        self.lock = threading.Lock()
+    def __enter__(self):
+        return self.lock.__enter__()
+    def __exit__(self, *args):
+        return self.lock.__exit__(*args)
+
+
+_chart_inflight_locks: "weakref.WeakValueDictionary[str, _WeakLock]" = weakref.WeakValueDictionary()
 _chart_locks_guard = threading.Lock()
 
 
-def _get_chart_key_lock(key: str) -> threading.Lock:
+def _get_chart_key_lock(key: str) -> _WeakLock:
     with _chart_locks_guard:
-        if len(_chart_inflight_locks) > 400:
-            _chart_inflight_locks.clear()
         lk = _chart_inflight_locks.get(key)
         if lk is None:
-            lk = threading.Lock()
+            lk = _WeakLock()
             _chart_inflight_locks[key] = lk
         return lk
 
 
 @app.get("/api/chart/{code}")
 def get_stock_chart(code: str, periodType: str = "dayCandle"):
-    clean_key = f"{code.strip().upper()}:{periodType}"
+    clean_code = _validate_ticker_code(code)
+    clean_key = f"{clean_code}:{periodType}"
     now_ts = time.time()
     cached = _stock_chart_cache.get(clean_key)
     cache_ttl = 60 if (_parse_intraday_spec(periodType) is not None or periodType == "day") else 240
@@ -2521,7 +2595,7 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
         cached = _stock_chart_cache.get(clean_key)
         if cached and (now_ts - cached["ts"] < cache_ttl):
             return cached["data"]
-        result = _fetch_stock_chart_uncached(code, periodType)
+        result = _fetch_stock_chart_uncached(clean_code, periodType)
         if isinstance(result, dict) and result.get("priceInfos"):
             _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
             _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=300)
@@ -2561,6 +2635,76 @@ def _parse_intraday_spec(periodType: str):
     return spec_map.get(pt)
 
 
+def _us_eastern_tz_for_ts(ts: float) -> datetime.timezone:
+    """Windows 등 tzdata 미설치 환경에서도 미국 동부 서머타임(EDT UTC-4 / EST UTC-5)을 정확히 계산"""
+    dt_utc = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+    yr = dt_utc.year
+    # 3월 둘째 일요일 07:00 UTC (02:00 EST -> 03:00 EDT)
+    mar1 = datetime.datetime(yr, 3, 1, tzinfo=datetime.timezone.utc)
+    mar_sun2_day = 1 + ((6 - mar1.weekday()) % 7) + 7
+    dst_start = datetime.datetime(yr, 3, mar_sun2_day, 7, 0, tzinfo=datetime.timezone.utc)
+    # 11월 첫째 일요일 06:00 UTC (02:00 EDT -> 01:00 EST)
+    nov1 = datetime.datetime(yr, 11, 1, tzinfo=datetime.timezone.utc)
+    nov_sun1_day = 1 + ((6 - nov1.weekday()) % 7)
+    dst_end = datetime.datetime(yr, 11, nov_sun1_day, 6, 0, tzinfo=datetime.timezone.utc)
+    return datetime.timezone(datetime.timedelta(hours=-4 if (dst_start <= dt_utc < dst_end) else -5))
+
+
+def _resample_daily_period(bars: list, periodType: str, vol_key: str = "volume", price_digits: int = 4) -> list:
+    """일봉 리스트를 weekCandle / monthCandle / yearCandle로 정확히 집계"""
+    if not bars or periodType not in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
+        return bars
+    if periodType in ("yearCandle", "year"):
+        return _aggregate_annual_candles(bars, vol_key=vol_key, price_digits=price_digits)
+    buckets = {}
+    order_keys = []
+    for it in bars:
+        dt_s = str(it.get("localDate") or "")
+        if len(dt_s) < 8:
+            continue
+        c = float(it.get("closePrice") or 0)
+        if c <= 0:
+            continue
+        o, h, l, c = _sanitize_ohlc_bar(
+            float(it.get("openPrice") or c),
+            float(it.get("highPrice") or c),
+            float(it.get("lowPrice") or c),
+            c,
+        )
+        v = int(it.get(vol_key) or it.get("volume") or it.get("accumulatedTradingVolume") or 0)
+        if periodType in ("monthCandle", "month"):
+            bk = dt_s[:6]
+            out_dt = f"{dt_s[:6]}01"
+        else:
+            d_obj = datetime.date(int(dt_s[:4]), int(dt_s[4:6]), int(dt_s[6:8]))
+            iso_y, iso_w, _ = d_obj.isocalendar()
+            bk = f"{iso_y}-W{iso_w:02d}"
+            mon = d_obj - datetime.timedelta(days=d_obj.weekday())
+            out_dt = mon.strftime("%Y%m%d")
+        if bk not in buckets:
+            buckets[bk] = {"localDate": out_dt, "openPrice": o, "highPrice": h, "lowPrice": l, "closePrice": c, vol_key: v}
+            order_keys.append(bk)
+        else:
+            b = buckets[bk]
+            if h > b["highPrice"]:
+                b["highPrice"] = h
+            if l < b["lowPrice"]:
+                b["lowPrice"] = l
+            b["closePrice"] = c
+            b[vol_key] += v
+    return [
+        {
+            "localDate": buckets[k]["localDate"],
+            "openPrice": round(buckets[k]["openPrice"], price_digits),
+            "highPrice": round(buckets[k]["highPrice"], price_digits),
+            "lowPrice": round(buckets[k]["lowPrice"], price_digits),
+            "closePrice": round(buckets[k]["closePrice"], price_digits),
+            vol_key: int(buckets[k][vol_key]),
+        }
+        for k in order_keys
+    ]
+
+
 def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR", vol_key: str = "accumulatedTradingVolume", price_digits: int = 2) -> list:
     """Yahoo 원시 분/시봉 리스트[(ts_unix, o, h, l, c, v)]를 장 개장 기준 세션 정렬(KR 09:00 KST / US 09:30 ET)으로 리샘플링"""
     if not raw_bars:
@@ -2572,11 +2716,12 @@ def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR
             from zoneinfo import ZoneInfo
             ny_tz = ZoneInfo("America/New_York")
         except Exception:
-            ny_tz = datetime.timezone(datetime.timedelta(hours=-5))
+            ny_tz = None
 
     buckets = {}
     order_keys = []
     for ts, o_val, h_val, l_val, c_val, v_val in raw_bars:
+        o_val, h_val, l_val, c_val = _sanitize_ohlc_bar(o_val, h_val, l_val, c_val)
         if tz_mode == "KR":
             dt_loc = datetime.datetime.fromtimestamp(ts, tz=kst_tz)
             total_min = dt_loc.hour * 60 + dt_loc.minute
@@ -2588,7 +2733,8 @@ def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR
             bh, bm = divmod(aligned, 60)
             b_key = f"{dt_loc.strftime('%Y%m%d')}{bh:02d}{bm:02d}"
         else:
-            dt_ny = datetime.datetime.fromtimestamp(ts, tz=ny_tz)
+            eff_ny_tz = ny_tz if ny_tz is not None else _us_eastern_tz_for_ts(ts)
+            dt_ny = datetime.datetime.fromtimestamp(ts, tz=eff_ny_tz)
             total_min = dt_ny.hour * 60 + dt_ny.minute
             anchor = 570  # 09:30 ET
             if total_min >= anchor:
@@ -2807,7 +2953,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 except Exception:
                     pass
 
-            # 3차: GoodStock123 Price History API 폴백
+            # 3차: GoodStock123 Price History API 폴백 (가짜 꼬리 *1.008 합성 금지 + 주/월/년봉 집계 지원)
             try:
                 gs_range = "5Y" if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year") else "3Y"
                 gs_url = f"https://goodstock123.com/api/fundamentals/price-history?symbol={base_ticker}&range={gs_range}"
@@ -2817,15 +2963,22 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                     pts = gdata.get("points") or gdata.get("rows") or gdata.get("prices") or []
                     if pts:
                         priceInfos = []
+                        has_real_hl = False
                         for idx_p, pt in enumerate(pts):
                             d_raw = str(pt.get("date") or pt.get("d") or "").replace("-", "")
                             c_p = pt.get("close") or pt.get("c") or pt.get("price")
                             if len(d_raw) == 8 and c_p is not None:
                                 c_f = float(c_p)
-                                prev_f = float(pts[idx_p - 1].get("close") or pts[idx_p - 1].get("c") or c_f) if idx_p > 0 else c_f
-                                o_f = float(pt.get("open") or pt.get("o") or prev_f)
-                                h_f = float(pt.get("high") or pt.get("h") or max(o_f, c_f) * 1.008)
-                                l_f = float(pt.get("low") or pt.get("l") or min(o_f, c_f) * 0.992)
+                                if c_f <= 0:
+                                    continue
+                                raw_h = pt.get("high") or pt.get("h")
+                                raw_l = pt.get("low") or pt.get("l")
+                                if raw_h is not None and raw_l is not None:
+                                    has_real_hl = True
+                                o_f = float(pt.get("open") or pt.get("o") or c_f)
+                                h_f = float(raw_h) if raw_h is not None else max(o_f, c_f)
+                                l_f = float(raw_l) if raw_l is not None else min(o_f, c_f)
+                                o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(o_f, h_f, l_f, c_f)
                                 priceInfos.append({
                                     "localDate": d_raw,
                                     "openPrice": round(o_f, 4),
@@ -2835,28 +2988,36 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     "volume": int(pt.get("volume") or pt.get("v") or 0)
                                 })
                         if priceInfos:
-                            return {"priceInfos": priceInfos[-800:]}
+                            if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
+                                priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
+                            return {"priceInfos": priceInfos[-800:], "isCloseOnly": not has_real_hl, "actualPeriod": periodType}
             except Exception:
                 pass
             
-            # 4차: FinanceDataReader 폴백
+            # 4차: FinanceDataReader 폴백 (주/월/년봉 집계 지원 + 거래정지 0값 보정)
             try:
                 import FinanceDataReader as fdr
                 clean_ticker = base_ticker
                 df = fdr.DataReader(clean_ticker)
                 if not df.empty:
-                    df = df.tail(750)
+                    df = df.tail(1800 if periodType in ("monthCandle", "month", "yearCandle", "year") else 750)
                     priceInfos = []
                     for dt, row in df.iterrows():
+                        c_f = float(row['Close'])
+                        if c_f <= 0:
+                            continue
+                        o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(row['Open']), float(row['High']), float(row['Low']), c_f)
                         priceInfos.append({
                             "localDate": dt.strftime('%Y%m%d'),
-                            "openPrice": float(row['Open']),
-                            "highPrice": float(row['High']),
-                            "lowPrice": float(row['Low']),
-                            "closePrice": float(row['Close']),
+                            "openPrice": round(o_f, 4),
+                            "highPrice": round(h_f, 4),
+                            "lowPrice": round(l_f, 4),
+                            "closePrice": round(c_f, 4),
                             "volume": int(row['Volume']) if 'Volume' in row else 0
                         })
-                    return {"priceInfos": priceInfos}
+                    if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
+                        priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
+                    return {"priceInfos": priceInfos[-800:], "actualPeriod": periodType}
             except Exception as fe:
                 print(f"[Chart API] FDR 해외 주식 조회 실패 ({ticker}):", fe)
         else:
@@ -2961,7 +3122,28 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     b["lowPrice"] = min(b["lowPrice"], l_p)
                                     b["closePrice"] = c_p
                                     b["accumulatedTradingVolume"] = max(b["accumulatedTradingVolume"], vol)
-                            resampled = [buckets[k] for k in order_keys]
+                            resampled = []
+                            prev_day = None
+                            prev_cum_vol = 0
+                            for k in order_keys:
+                                b = buckets[k]
+                                day_s = k[:8]
+                                cur_cum = int(b.get("accumulatedTradingVolume") or 0)
+                                if prev_day == day_s:
+                                    bar_vol = max(0, cur_cum - prev_cum_vol)
+                                else:
+                                    bar_vol = cur_cum
+                                prev_day = day_s
+                                prev_cum_vol = cur_cum
+                                o_s, h_s, l_s, c_s = _sanitize_ohlc_bar(b["openPrice"], b["highPrice"], b["lowPrice"], b["closePrice"])
+                                resampled.append({
+                                    "localDateTime": b["localDateTime"],
+                                    "openPrice": o_s,
+                                    "highPrice": h_s,
+                                    "lowPrice": l_s,
+                                    "closePrice": c_s,
+                                    "accumulatedTradingVolume": bar_vol,
+                                })
                             if len(resampled) >= 2:
                                 return {"priceInfos": resampled[-250:], "periodType": periodType}
                 except Exception:
@@ -2994,12 +3176,16 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                             priceInfos = []
                             for item in items_day:
                                 parts = item.attrib['data'].split('|')
+                                c_f = float(parts[4])
+                                if c_f <= 0:
+                                    continue
+                                o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(parts[1]), float(parts[2]), float(parts[3]), c_f)
                                 priceInfos.append({
                                     "localDate": parts[0],
-                                    "openPrice": float(parts[1]),
-                                    "highPrice": float(parts[2]),
-                                    "lowPrice": float(parts[3]),
-                                    "closePrice": float(parts[4]),
+                                    "openPrice": o_f,
+                                    "highPrice": h_f,
+                                    "lowPrice": l_f,
+                                    "closePrice": c_f,
                                     "accumulatedTradingVolume": int(parts[5])
                                 })
                             return {"priceInfos": priceInfos}
@@ -3012,7 +3198,30 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 if r.status_code == 200:
                     data = r.json()
                     if data.get('priceInfos') and len(data['priceInfos']) > 0:
-                        return data
+                        cleaned_infos = []
+                        for it in data['priceInfos']:
+                            c_f = float(it.get("closePrice") or 0)
+                            if c_f <= 0:
+                                continue
+                            o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(
+                                float(it.get("openPrice") or c_f),
+                                float(it.get("highPrice") or c_f),
+                                float(it.get("lowPrice") or c_f),
+                                c_f,
+                            )
+                            row_c = dict(it)
+                            row_c["openPrice"] = o_f
+                            row_c["highPrice"] = h_f
+                            row_c["lowPrice"] = l_f
+                            row_c["closePrice"] = c_f
+                            cleaned_infos.append(row_c)
+                        if cleaned_infos:
+                            if periodType in ("yearCandle", "year"):
+                                years_seen = {str(x.get("localDate") or "")[:4] for x in cleaned_infos if x.get("localDate")}
+                                if len(cleaned_infos) > len(years_seen):
+                                    cleaned_infos = _aggregate_annual_candles(cleaned_infos, vol_key="accumulatedTradingVolume", price_digits=2)
+                            data["priceInfos"] = cleaned_infos
+                            return data
             except Exception:
                 pass
 
@@ -3203,7 +3412,7 @@ _calendar_month_cache = {}
 def get_quant_calendar_month(year: int = None, month: int = None):
     """임의의 연·월(YYYY, MM)에 대한 5대 증시 캘린더(실적·IPO·분할·배당·거시경제) 실시간 조회"""
     import calendar as pycal
-    now_dt = datetime.datetime.now()
+    now_dt = now_kst()
     y = int(year or now_dt.year)
     m = int(month or now_dt.month)
     if m < 1:
@@ -3678,331 +3887,389 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
     }
 
 
-@app.post("/api/community/action")
-async def post_community_action(req: Request):
-    body = await req.json()
-    action = str(body.get("action") or "").strip()
-    db = _load_json_first(COMMUNITY_DB_PATHS, lambda: {
-        "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "profiles": {},
-        "vaultItems": [],
-        "loungePosts": [],
-        "researchRequests": [],
-        "supportTickets": [],
-    })
-    profiles = db.setdefault("profiles", {})
-    now_str = now_kst().strftime("%Y-%m-%d %H:%M")
-    today_str = now_str[:10]
+def _safe_float(val, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except Exception:
+        return default
 
-    if action == "register_profile":
-        uid = str(body.get("userId") or "").strip()
-        nick = sanitize_html_content(str(body.get("nickname") or "트레이더").strip())[:24]
-        if not uid:
-            raise HTTPException(status_code=400, detail="Missing userId")
-        prof = profiles.get(uid)
-        if not prof:
-            prof = {
+
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        return int(float(val))
+    except Exception:
+        return default
+
+
+def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="유효하지 않은 요청 본문입니다.")
+    action = str(body.get("action") or "").strip()
+    with _JSON_IO_LOCK:
+        db = _load_json_first(COMMUNITY_DB_PATHS, lambda: {
+            "updated_at": now_kst().strftime("%Y-%m-%d %H:%M"),
+            "profiles": {},
+            "vaultItems": [],
+            "loungePosts": [],
+            "researchRequests": [],
+            "supportTickets": [],
+        })
+        profiles = db.setdefault("profiles", {})
+        now_str = now_kst().strftime("%Y-%m-%d %H:%M")
+        today_str = now_str[:10]
+
+        if action == "register_profile":
+            uid = str(body.get("userId") or "").strip()[:64]
+            nick = sanitize_html_content(str(body.get("nickname") or "트레이더").strip())[:24]
+            if not uid:
+                raise HTTPException(status_code=400, detail="Missing userId")
+            if uid.lower() in ("official_desk", "admin", "system") and not is_authorized_admin(token=body.get("token")):
+                raise HTTPException(status_code=403, detail="예약된 프로필 ID는 변경할 수 없습니다.")
+            prof = profiles.get(uid)
+            if not prof:
+                prof = {
+                    "id": uid,
+                    "nickname": nick or "트레이더",
+                    "provider": str(body.get("provider") or "kakao")[:20],
+                    "avatar": sanitize_html_content(str(body.get("avatar") or ""))[:200],
+                    "ap": 1,
+                    "passes": 3,
+                    "tier": 1,
+                    "lastRefillDate": today_str,
+                    "joined_at": today_str,
+                }
+                profiles[uid] = prof
+            else:
+                if nick:
+                    prof["nickname"] = nick
+                if body.get("avatar"):
+                    prof["avatar"] = sanitize_html_content(str(body.get("avatar")))[:200]
+                if prof.get("lastRefillDate") != today_str:
+                    prof["lastRefillDate"] = today_str
+                    if _safe_int(prof.get("passes"), 0) < 3:
+                        prof["passes"] = 3
+            _recompute_user_tiers(profiles)
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            return {"ok": True, "profile": profiles[uid]}
+
+        elif action == "share_vault":
+            uid = str(body.get("authorId") or "guest").strip()[:64]
+            prof = profiles.setdefault(uid, {
                 "id": uid,
-                "nickname": nick,
-                "provider": str(body.get("provider") or "kakao"),
-                "avatar": str(body.get("avatar") or ""),
+                "nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                "provider": "kakao",
                 "ap": 1,
                 "passes": 3,
                 "tier": 1,
-                "lastRefillDate": today_str,
                 "joined_at": today_str,
+            })
+            prof["ap"] = _safe_int(prof.get("ap"), 0) + 1
+            prof["passes"] = _safe_int(prof.get("passes"), 0) + 1
+            _recompute_user_tiers(profiles)
+
+            new_item = {
+                "id": f"vault-{int(time.time() * 1000)}",
+                "kind": str(body.get("kind") or "chart")[:20],
+                "ticker": sanitize_html_content(str(body.get("ticker") or "005930").upper())[:12],
+                "stockName": sanitize_html_content(str(body.get("stockName") or "종목"))[:40],
+                "market": sanitize_html_content(str(body.get("market") or "KRX"))[:12],
+                "timeframe": sanitize_html_content(str(body.get("timeframe") or "일봉 (1D)"))[:20],
+                "stance": str(body.get("stance") or "BULL")[:12],
+                "title": sanitize_html_content(str(body.get("title") or ""))[:100],
+                "summary": sanitize_html_content(str(body.get("summary") or ""))[:600],
+                "entryPrice": _safe_float(body.get("entryPrice"), 0.0),
+                "stopPrice": _safe_float(body.get("stopPrice"), 0.0),
+                "targetPrice": _safe_float(body.get("targetPrice"), 0.0),
+                "rrRatio": sanitize_html_content(str(body.get("rrRatio") or "1 : 2.5"))[:16],
+                "authorId": uid,
+                "authorNick": prof["nickname"],
+                "authorTier": prof["tier"],
+                "imports": 0,
+                "likes": 0,
+                "tags": [sanitize_html_content(str(t))[:16] for t in (body.get("tags") or [])[:6]],
+                "created_at": now_str,
+                "chartPreview": body.get("chartPreview") or {"candles": [100, 102, 101, 105, 108, 106, 111], "fibLevels": [0.382, 0.618]},
+                "drawings": (body.get("drawings") or [])[:60] if isinstance(body.get("drawings"), list) else [],
             }
-            profiles[uid] = prof
-        else:
-            if nick:
-                prof["nickname"] = nick
-            if body.get("avatar"):
-                prof["avatar"] = str(body.get("avatar"))
-            if prof.get("lastRefillDate") != today_str:
-                prof["lastRefillDate"] = today_str
-                if int(prof.get("passes") or 0) < 3:
-                    prof["passes"] = 3
-        _recompute_user_tiers(profiles)
-        db["updated_at"] = now_str
-        _save_community_db(db)
-        return {"ok": True, "profile": profiles[uid]}
+            vaults = db.setdefault("vaultItems", [])
+            vaults.insert(0, new_item)
+            if len(vaults) > 500:
+                del vaults[500:]
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            return {"ok": True, "item": new_item, "profile": prof}
 
-    elif action == "share_vault":
-        uid = str(body.get("authorId") or "guest").strip()
-        prof = profiles.setdefault(uid, {
-            "id": uid,
-            "nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
-            "provider": "kakao",
-            "ap": 1,
-            "passes": 3,
-            "tier": 1,
-            "joined_at": today_str,
-        })
-        prof["ap"] = int(prof.get("ap") or 0) + 1
-        prof["passes"] = int(prof.get("passes") or 0) + 1
-        _recompute_user_tiers(profiles)
+        elif action == "import_vault":
+            item_id = str(body.get("itemId") or "")
+            uid = str(body.get("userId") or "")
+            for it in db.get("vaultItems") or []:
+                if it.get("id") == item_id:
+                    it["imports"] = _safe_int(it.get("imports"), 0) + 1
+                    author_id = it.get("authorId")
+                    if author_id and author_id in profiles and author_id != uid:
+                        profiles[author_id]["ap"] = _safe_int(profiles[author_id].get("ap"), 0) + 1
+                    if uid and uid in profiles and author_id != uid:
+                        profiles[uid]["passes"] = max(0, _safe_int(profiles[uid].get("passes"), 0) - 1)
+                    _recompute_user_tiers(profiles)
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    return {"ok": True, "item": it, "profile": profiles.get(uid)}
+            raise HTTPException(status_code=404, detail="Vault item not found")
 
-        new_item = {
-            "id": f"vault-{int(time.time() * 1000)}",
-            "kind": str(body.get("kind") or "chart"),
-            "ticker": sanitize_html_content(str(body.get("ticker") or "005930").upper())[:12],
-            "stockName": sanitize_html_content(str(body.get("stockName") or "종목"))[:40],
-            "market": sanitize_html_content(str(body.get("market") or "KRX"))[:12],
-            "timeframe": sanitize_html_content(str(body.get("timeframe") or "일봉 (1D)"))[:20],
-            "stance": str(body.get("stance") or "BULL"),
-            "title": sanitize_html_content(str(body.get("title") or ""))[:100],
-            "summary": sanitize_html_content(str(body.get("summary") or ""))[:600],
-            "entryPrice": float(body.get("entryPrice") or 0),
-            "stopPrice": float(body.get("stopPrice") or 0),
-            "targetPrice": float(body.get("targetPrice") or 0),
-            "rrRatio": sanitize_html_content(str(body.get("rrRatio") or "1 : 2.5"))[:16],
-            "authorId": uid,
-            "authorNick": prof["nickname"],
-            "authorTier": prof["tier"],
-            "imports": 0,
-            "likes": 0,
-            "tags": [sanitize_html_content(str(t))[:16] for t in (body.get("tags") or [])[:6]],
-            "created_at": now_str,
-            "chartPreview": body.get("chartPreview") or {"candles": [100, 102, 101, 105, 108, 106, 111], "fibLevels": [0.382, 0.618]},
-            "drawings": body.get("drawings") or [],
-        }
-        db.setdefault("vaultItems", []).insert(0, new_item)
-        db["updated_at"] = now_str
-        _save_community_db(db)
-        return {"ok": True, "item": new_item, "profile": prof}
+        elif action == "create_post":
+            uid = str(body.get("authorId") or "guest").strip()[:64]
+            prof = profiles.get(uid) or {"nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24], "tier": 1}
+            new_post = {
+                "id": f"post-{int(time.time() * 1000)}",
+                "channel": str(body.get("channel") or "kr-theme")[:24],
+                "ticker": sanitize_html_content(str(body.get("ticker") or "").upper())[:12],
+                "stockName": sanitize_html_content(str(body.get("stockName") or ""))[:40],
+                "stance": str(body.get("stance") or "BULL")[:12],
+                "title": sanitize_html_content(str(body.get("title") or ""))[:120],
+                "body": sanitize_html_content(str(body.get("body") or ""))[:3000],
+                "authorId": uid,
+                "authorNick": prof.get("nickname", "트레이더"),
+                "authorTier": prof.get("tier", 1),
+                "likes": 0,
+                "views": 1,
+                "created_at": now_str,
+                "comments": [],
+            }
+            posts = db.setdefault("loungePosts", [])
+            posts.insert(0, new_post)
+            if len(posts) > 500:
+                del posts[500:]
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            return {"ok": True, "post": new_post}
 
-    elif action == "import_vault":
-        item_id = str(body.get("itemId") or "")
-        uid = str(body.get("userId") or "")
-        for it in db.get("vaultItems") or []:
-            if it.get("id") == item_id:
-                it["imports"] = int(it.get("imports") or 0) + 1
-                author_id = it.get("authorId")
-                if author_id and author_id in profiles and author_id != uid:
-                    profiles[author_id]["ap"] = int(profiles[author_id].get("ap") or 0) + 1
-                if uid and uid in profiles and author_id != uid:
-                    profiles[uid]["passes"] = max(0, int(profiles[uid].get("passes") or 0) - 1)
-                _recompute_user_tiers(profiles)
-                db["updated_at"] = now_str
-                _save_community_db(db)
-                return {"ok": True, "item": it, "profile": profiles.get(uid)}
-        raise HTTPException(status_code=404, detail="Vault item not found")
+        elif action == "like_item":
+            t_type = str(body.get("targetType") or "lounge")
+            t_id = str(body.get("targetId") or "")
+            delta = -1 if body.get("unlike") else 1
+            arr = db.get("vaultItems") if t_type == "vault" else db.get("loungePosts")
+            for it in (arr or []):
+                if it.get("id") == t_id:
+                    it["likes"] = max(0, _safe_int(it.get("likes"), 0) + delta)
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    return {"ok": True, "likes": it["likes"]}
+            return {"ok": False}
 
-    elif action == "create_post":
-        uid = str(body.get("authorId") or "guest").strip()
-        prof = profiles.get(uid) or {"nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24], "tier": 1}
-        new_post = {
-            "id": f"post-{int(time.time() * 1000)}",
-            "channel": str(body.get("channel") or "kr-theme"),
-            "ticker": sanitize_html_content(str(body.get("ticker") or "").upper())[:12],
-            "stockName": sanitize_html_content(str(body.get("stockName") or ""))[:40],
-            "stance": str(body.get("stance") or "BULL"),
-            "title": sanitize_html_content(str(body.get("title") or ""))[:120],
-            "body": sanitize_html_content(str(body.get("body") or ""))[:3000],
-            "authorId": uid,
-            "authorNick": prof.get("nickname", "트레이더"),
-            "authorTier": prof.get("tier", 1),
-            "likes": 0,
-            "views": 1,
-            "created_at": now_str,
-            "comments": [],
-        }
-        db.setdefault("loungePosts", []).insert(0, new_post)
-        db["updated_at"] = now_str
-        _save_community_db(db)
-        return {"ok": True, "post": new_post}
+        elif action == "add_comment":
+            t_id = str(body.get("targetId") or "")
+            c_body = sanitize_html_content(str(body.get("body") or "")).strip()[:1000]
+            if not c_body:
+                raise HTTPException(status_code=400, detail="Empty comment")
+            for p in (db.get("loungePosts") or []):
+                if p.get("id") == t_id:
+                    new_c = {
+                        "id": f"c-{int(time.time() * 1000)}",
+                        "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                        "authorTier": max(1, min(9, _safe_int(body.get("authorTier"), 1))),
+                        "body": c_body,
+                        "created_at": now_str,
+                    }
+                    p.setdefault("comments", []).append(new_c)
+                    if len(p["comments"]) > 200:
+                        p["comments"] = p["comments"][-200:]
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    return {"ok": True, "comment": new_c}
+            raise HTTPException(status_code=404, detail="Post not found")
 
-    elif action == "like_item":
-        t_type = str(body.get("targetType") or "lounge")
-        t_id = str(body.get("targetId") or "")
-        arr = db.get("vaultItems") if t_type == "vault" else db.get("loungePosts")
-        for it in (arr or []):
-            if it.get("id") == t_id:
-                it["likes"] = int(it.get("likes") or 0) + 1
-                db["updated_at"] = now_str
-                _save_community_db(db)
-                return {"ok": True, "likes": it["likes"]}
-        return {"ok": False}
+        elif action == "create_request":
+            uid = str(body.get("authorId") or "guest").strip()[:64]
+            reward = max(0, min(5, _safe_int(body.get("rewardPass"), 1)))
+            prof = profiles.get(uid)
+            if prof and reward > 0:
+                if _safe_int(prof.get("passes"), 0) < reward:
+                    raise HTTPException(status_code=400, detail=f"보유 알파 패스({_safe_int(prof.get('passes'), 0)}개)가 부족합니다.")
+                prof["passes"] = max(0, _safe_int(prof.get("passes"), 0) - reward)
+            new_req = {
+                "id": f"req-{int(time.time() * 1000)}",
+                "status": "open",
+                "ticker": sanitize_html_content(str(body.get("ticker") or "").upper())[:12],
+                "stockName": sanitize_html_content(str(body.get("stockName") or ""))[:40],
+                "title": sanitize_html_content(str(body.get("title") or ""))[:120],
+                "body": sanitize_html_content(str(body.get("body") or ""))[:1500],
+                "tags": [sanitize_html_content(str(t))[:16] for t in (body.get("tags") or [])[:6]],
+                "rewardPass": reward,
+                "authorId": uid,
+                "authorNick": (prof and prof.get("nickname")) or sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                "authorTier": (prof and prof.get("tier")) or 1,
+                "created_at": now_str,
+                "acceptedAnswerId": None,
+                "answers": [],
+            }
+            reqs = db.setdefault("researchRequests", [])
+            reqs.insert(0, new_req)
+            if len(reqs) > 300:
+                del reqs[300:]
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            return {"ok": True, "request": new_req, "profile": prof}
 
-    elif action == "add_comment":
-        t_id = str(body.get("targetId") or "")
-        c_body = sanitize_html_content(str(body.get("body") or "")).strip()[:1000]
-        if not c_body:
-            raise HTTPException(status_code=400, detail="Empty comment")
-        for p in (db.get("loungePosts") or []):
-            if p.get("id") == t_id:
-                new_c = {
-                    "id": f"c-{int(time.time() * 1000)}",
-                    "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
-                    "authorTier": int(body.get("authorTier") or 1),
-                    "body": c_body,
-                    "created_at": now_str,
-                }
-                p.setdefault("comments", []).append(new_c)
-                db["updated_at"] = now_str
-                _save_community_db(db)
-                return {"ok": True, "comment": new_c}
-        raise HTTPException(status_code=404, detail="Post not found")
+        elif action == "submit_research_answer":
+            req_id = str(body.get("requestId") or "")
+            for rq in (db.get("researchRequests") or []):
+                if rq.get("id") == req_id:
+                    ans = {
+                        "id": f"ans-{int(time.time() * 1000)}",
+                        "vaultItemId": str(body.get("vaultItemId") or "")[:64],
+                        "vaultTitle": sanitize_html_content(str(body.get("vaultTitle") or "리서치 분석 답변"))[:100],
+                        "comment": sanitize_html_content(str(body.get("comment") or ""))[:800],
+                        "authorId": str(body.get("authorId") or "")[:64],
+                        "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                        "authorTier": max(1, min(9, _safe_int(body.get("authorTier"), 1))),
+                        "created_at": now_str,
+                        "isAccepted": False,
+                    }
+                    rq.setdefault("answers", []).append(ans)
+                    if len(rq["answers"]) > 50:
+                        rq["answers"] = rq["answers"][-50:]
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    return {"ok": True, "answer": ans}
+            raise HTTPException(status_code=404, detail="Request not found")
 
-    elif action == "create_request":
-        uid = str(body.get("authorId") or "guest").strip()
-        reward = max(0, min(5, int(body.get("rewardPass") or 1)))
-        prof = profiles.get(uid)
-        if prof and reward > 0:
-            prof["passes"] = max(0, int(prof.get("passes") or 0) - reward)
-        new_req = {
-            "id": f"req-{int(time.time() * 1000)}",
-            "status": "open",
-            "ticker": sanitize_html_content(str(body.get("ticker") or "").upper())[:12],
-            "stockName": sanitize_html_content(str(body.get("stockName") or ""))[:40],
-            "title": sanitize_html_content(str(body.get("title") or ""))[:120],
-            "body": sanitize_html_content(str(body.get("body") or ""))[:1500],
-            "tags": [sanitize_html_content(str(t))[:16] for t in (body.get("tags") or [])[:6]],
-            "rewardPass": reward,
-            "authorId": uid,
-            "authorNick": (prof and prof.get("nickname")) or sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
-            "authorTier": (prof and prof.get("tier")) or 1,
-            "created_at": now_str,
-            "acceptedAnswerId": None,
-            "answers": [],
-        }
-        db.setdefault("researchRequests", []).insert(0, new_req)
-        db["updated_at"] = now_str
-        _save_community_db(db)
-        return {"ok": True, "request": new_req, "profile": prof}
+        elif action == "accept_research_answer":
+            req_id = str(body.get("requestId") or "")
+            ans_id = str(body.get("answerId") or "")
+            requester_id = str(body.get("requesterId") or body.get("userId") or "").strip()
+            for rq in (db.get("researchRequests") or []):
+                if rq.get("id") == req_id and rq.get("status") == "open":
+                    if not requester_id or (rq.get("authorId") and rq.get("authorId") != requester_id):
+                        raise HTTPException(status_code=403, detail="요청 작성자 본인만 답변을 채택할 수 있습니다.")
+                    for ans in (rq.get("answers") or []):
+                        if ans.get("id") == ans_id:
+                            ans["isAccepted"] = True
+                            rq["status"] = "fulfilled"
+                            rq["acceptedAnswerId"] = ans_id
+                            ans_uid = ans.get("authorId")
+                            if ans_uid and ans_uid in profiles:
+                                profiles[ans_uid]["ap"] = _safe_int(profiles[ans_uid].get("ap"), 0) + 3
+                                profiles[ans_uid]["passes"] = _safe_int(profiles[ans_uid].get("passes"), 0) + _safe_int(rq.get("rewardPass"), 1)
+                                _recompute_user_tiers(profiles)
+                            db["updated_at"] = now_str
+                            _save_community_db(db)
+                            return {"ok": True, "request": rq}
+            raise HTTPException(status_code=400, detail="Cannot accept answer")
 
-    elif action == "submit_research_answer":
-        req_id = str(body.get("requestId") or "")
-        for rq in (db.get("researchRequests") or []):
-            if rq.get("id") == req_id:
-                ans = {
-                    "id": f"ans-{int(time.time() * 1000)}",
-                    "vaultItemId": str(body.get("vaultItemId") or ""),
-                    "vaultTitle": sanitize_html_content(str(body.get("vaultTitle") or "리서치 분석 답변"))[:100],
-                    "comment": sanitize_html_content(str(body.get("comment") or ""))[:800],
-                    "authorId": str(body.get("authorId") or ""),
-                    "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
-                    "authorTier": int(body.get("authorTier") or 1),
-                    "created_at": now_str,
-                    "isAccepted": False,
-                }
-                rq.setdefault("answers", []).append(ans)
-                db["updated_at"] = now_str
-                _save_community_db(db)
-                return {"ok": True, "answer": ans}
-        raise HTTPException(status_code=404, detail="Request not found")
+        elif action == "create_ticket":
+            raw_pw = str(body.get("password") or "")[:32]
+            pw_hash = hashlib.sha256(raw_pw.encode("utf-8")).hexdigest() if raw_pw else ""
+            owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
+            owner_secret_hash = _hash_owner_secret(owner_secret_raw)
+            new_tkt = {
+                "id": f"tkt-{int(time.time() * 1000)}",
+                "category": str(body.get("category") or "feature")[:24],
+                "title": sanitize_html_content(str(body.get("title") or ""))[:120],
+                "body": sanitize_html_content(str(body.get("body") or ""))[:2500],
+                "contact": sanitize_html_content(str(body.get("contact") or ""))[:80],
+                "authorId": str(body.get("authorId") or "guest")[:64],
+                "authorNick": sanitize_html_content(str(body.get("authorNick") or "방문자"))[:24],
+                "authorTier": max(1, min(9, _safe_int(body.get("authorTier"), 1))),
+                "isSecret": bool(body.get("isSecret")),
+                "passwordHash": pw_hash,
+                "ownerSecretHash": owner_secret_hash,
+                "status": "open",
+                "created_at": now_str,
+                "staffReply": None,
+                "staffReplyAt": None,
+            }
+            tkts = db.setdefault("supportTickets", [])
+            tkts.insert(0, new_tkt)
+            if len(tkts) > 300:
+                del tkts[300:]
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            safe_tkt = {k: v for k, v in new_tkt.items() if k not in ("password", "passwordHash", "ownerSecretHash")}
+            return {"ok": True, "ticket": safe_tkt}
 
-    elif action == "accept_research_answer":
-        req_id = str(body.get("requestId") or "")
-        ans_id = str(body.get("answerId") or "")
-        requester_id = str(body.get("requesterId") or body.get("userId") or "").strip()
-        for rq in (db.get("researchRequests") or []):
-            if rq.get("id") == req_id and rq.get("status") == "open":
-                if rq.get("authorId") and requester_id and rq.get("authorId") != requester_id:
-                    raise HTTPException(status_code=403, detail="요청 작성자 본인만 답변을 채택할 수 있습니다.")
-                for ans in (rq.get("answers") or []):
-                    if ans.get("id") == ans_id:
-                        ans["isAccepted"] = True
-                        rq["status"] = "fulfilled"
-                        rq["acceptedAnswerId"] = ans_id
-                        ans_uid = ans.get("authorId")
-                        if ans_uid and ans_uid in profiles:
-                            profiles[ans_uid]["ap"] = int(profiles[ans_uid].get("ap") or 0) + 3
-                            profiles[ans_uid]["passes"] = int(profiles[ans_uid].get("passes") or 0) + int(rq.get("rewardPass") or 1)
-                            _recompute_user_tiers(profiles)
-                        db["updated_at"] = now_str
-                        _save_community_db(db)
-                        return {"ok": True, "request": rq}
-        raise HTTPException(status_code=400, detail="Cannot accept answer")
+        elif action == "admin_reply_ticket":
+            if not is_authorized_admin(token=body.get("token")):
+                raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다.")
+            tkt_id = str(body.get("ticketId") or "")
+            reply_txt = sanitize_html_content(str(body.get("reply") or "")).strip()
+            for t in (db.get("supportTickets") or []):
+                if t.get("id") == tkt_id:
+                    t["staffReply"] = reply_txt
+                    t["staffReplyAt"] = now_str
+                    t["status"] = "answered"
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    safe_t = {k: v for k, v in t.items() if k not in ("password", "passwordHash", "ownerSecretHash")}
+                    return {"ok": True, "ticket": safe_t}
+            raise HTTPException(status_code=404, detail="Ticket not found")
 
-    elif action == "create_ticket":
-        raw_pw = str(body.get("password") or "")[:32]
-        pw_hash = hashlib.sha256(raw_pw.encode("utf-8")).hexdigest() if raw_pw else ""
-        owner_secret_raw = str(body.get("ownerSecret") or req.headers.get("x-owner-secret") or "").strip()
-        owner_secret_hash = _hash_owner_secret(owner_secret_raw)
-        new_tkt = {
-            "id": f"tkt-{int(time.time() * 1000)}",
-            "category": str(body.get("category") or "feature"),
-            "title": sanitize_html_content(str(body.get("title") or ""))[:120],
-            "body": sanitize_html_content(str(body.get("body") or ""))[:2500],
-            "contact": sanitize_html_content(str(body.get("contact") or ""))[:80],
-            "authorId": str(body.get("authorId") or "guest"),
-            "authorNick": sanitize_html_content(str(body.get("authorNick") or "방문자"))[:24],
-            "authorTier": int(body.get("authorTier") or 1),
-            "isSecret": bool(body.get("isSecret")),
-            "passwordHash": pw_hash,
-            "ownerSecretHash": owner_secret_hash,
-            "status": "open",
-            "created_at": now_str,
-            "staffReply": None,
-            "staffReplyAt": None,
-        }
-        db.setdefault("supportTickets", []).insert(0, new_tkt)
-        db["updated_at"] = now_str
-        _save_community_db(db)
-        safe_tkt = {k: v for k, v in new_tkt.items() if k not in ("password", "passwordHash", "ownerSecretHash")}
-        return {"ok": True, "ticket": safe_tkt}
+        return {"ok": False, "detail": "Unknown action"}
 
-    elif action == "admin_reply_ticket":
-        if not is_authorized_admin(token=body.get("token"), pin=body.get("pin")):
-            raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다.")
-        tkt_id = str(body.get("ticketId") or "")
-        reply_txt = sanitize_html_content(str(body.get("reply") or "")).strip()
-        for t in (db.get("supportTickets") or []):
-            if t.get("id") == tkt_id:
-                t["staffReply"] = reply_txt
-                t["staffReplyAt"] = now_str
-                t["status"] = "answered"
-                db["updated_at"] = now_str
-                _save_community_db(db)
-                safe_t = {k: v for k, v in t.items() if k not in ("password", "passwordHash")}
-                return {"ok": True, "ticket": safe_t}
-        raise HTTPException(status_code=404, detail="Ticket not found")
 
-    return {"ok": False, "detail": "Unknown action"}
+@app.post("/api/community/action")
+async def post_community_action(req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="유효하지 않은 JSON 본문입니다.")
+    hdr_secret = req.headers.get("x-owner-secret") or ""
+    return await asyncio.to_thread(_handle_community_action_sync, body, hdr_secret)
 
 
 # --- 트레이더 룸 & 차트 작도 클라우드 백업/복원 API (기기 소유권 시크릿 검증 필수) ---
-@app.post("/api/trader/cloud-sync")
-async def post_trader_cloud_sync(req: Request):
-    body = await req.json()
-    uid = str(body.get("userId") or "").strip()
+def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid body")
+    uid = str(body.get("userId") or "").strip()[:64]
     mode = str(body.get("mode") or "pull").strip()
-    owner_secret = str(body.get("ownerSecret") or req.headers.get("x-owner-secret") or "").strip()
+    owner_secret = str(body.get("ownerSecret") or header_owner_secret or "").strip()
     if not uid:
         raise HTTPException(status_code=400, detail="Missing userId")
     owner_hash = _hash_owner_secret(owner_secret)
     if not owner_hash:
         raise HTTPException(status_code=401, detail="소유권 인증 토큰이 필요합니다.")
 
-    cloud_db = _load_json_first(TRADER_CLOUD_DB_PATHS, lambda: {"users": {}})
-    users_map = cloud_db.setdefault("users", {})
-    existing = users_map.get(uid)
-    now_str = now_kst().strftime("%Y-%m-%d %H:%M:%S")
+    with _JSON_IO_LOCK:
+        cloud_db = _load_json_first(TRADER_CLOUD_DB_PATHS, lambda: {"users": {}})
+        users_map = cloud_db.setdefault("users", {})
+        existing = users_map.get(uid)
+        now_str = now_kst().strftime("%Y-%m-%d %H:%M:%S")
 
-    if mode == "push":
-        if existing:
+        if mode == "push":
+            if existing:
+                stored_hash = str(existing.get("ownerSecretHash") or "")
+                if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
+                    raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
+            users_map[uid] = {
+                "updated_at": now_str,
+                "nickname": sanitize_html_content(str(body.get("nickname") or ""))[:32],
+                "ownerSecretHash": owner_hash,
+                "traderDb": body.get("traderDb") or {},
+                "scannerDrawings": body.get("scannerDrawings") or {},
+            }
+            if not _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db):
+                raise HTTPException(status_code=500, detail="서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.")
+            return {"ok": True, "updated_at": now_str}
+        else:
+            if not existing:
+                return {"ok": True, "hasBackup": False, "record": None}
             stored_hash = str(existing.get("ownerSecretHash") or "")
             if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
                 raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
-        users_map[uid] = {
-            "updated_at": now_str,
-            "nickname": str(body.get("nickname") or ""),
-            "ownerSecretHash": owner_hash,
-            "traderDb": body.get("traderDb") or {},
-            "scannerDrawings": body.get("scannerDrawings") or {},
-        }
-        if not _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db):
-            raise HTTPException(status_code=500, detail="서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.")
-        return {"ok": True, "updated_at": now_str}
-    else:
-        if not existing:
-            return {"ok": True, "hasBackup": False, "record": None}
-        stored_hash = str(existing.get("ownerSecretHash") or "")
-        if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
-            raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
-        safe_rec = {k: v for k, v in existing.items() if k != "ownerSecretHash"}
-        return {"ok": True, "hasBackup": True, "record": safe_rec}
+            safe_rec = {k: v for k, v in existing.items() if k != "ownerSecretHash"}
+            return {"ok": True, "hasBackup": True, "record": safe_rec}
+
+
+@app.post("/api/trader/cloud-sync")
+async def post_trader_cloud_sync(req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    hdr_secret = req.headers.get("x-owner-secret") or ""
+    return await asyncio.to_thread(_handle_trader_cloud_sync, body, hdr_secret)
 
 
 # --- 관리자 전용 방문자 수 & 유입 경로(Referrer/UTM) 트래킹 엔진 (일반 방문자에게는 100% 비공개) ---
@@ -4029,19 +4296,12 @@ def _classify_referrer(ref_url: str, utm_source: str = "") -> str:
     return "기타 외부 링크 (Referral)"
 
 
-@app.post("/api/analytics/track")
-async def track_visitor_hit(req: Request):
-    try:
-        body = await req.json()
-    except Exception:
-        body = {}
-    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
+    kst_now = now_kst()
     date_str = kst_now.strftime("%Y-%m-%d")
     hour_str = kst_now.strftime("%H")
     time_str = kst_now.strftime("%Y-%m-%d %H:%M:%S")
 
-    client_ip = req.client.host if req.client else "0.0.0.0"
-    ua = req.headers.get("user-agent", "")
     vid = str(body.get("visitorId") or hashlib.sha256(f"{client_ip}_{ua[:40]}_{date_str}".encode()).hexdigest()[:14])
     ref_raw = str(body.get("referrer") or "").strip()[:300]
     utm_raw = str(body.get("utmSource") or "").strip()[:80]
@@ -4049,87 +4309,99 @@ async def track_visitor_hit(req: Request):
     device_type = "Mobile / Tablet" if re.search(r"Mobile|Android|iPhone|iPad", ua, re.I) else "PC Desktop"
     source_cat = _classify_referrer(ref_raw, utm_raw)
 
-    adb = _load_json_first(ANALYTICS_DB_PATHS, lambda: {
-        "daily": {},
-        "hourly": {f"{h:02d}": 0 for h in range(24)},
-        "sources": {},
-        "views": {},
-        "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
-        "recentVisits": [],
-    })
-
-    # 1. 일별 PV & UV(고유 방문자) 집계
-    day_obj = adb.setdefault("daily", {}).setdefault(date_str, {"pv": 0, "uv_list": []})
-    day_obj["pv"] = int(day_obj.get("pv") or 0) + 1
-    is_new_uv = False
-    if vid not in day_obj.setdefault("uv_list", []):
-        day_obj["uv_list"].append(vid)
-        is_new_uv = True
-
-    # 2. 시간대별 집계
-    hr_map = adb.setdefault("hourly", {})
-    hr_map[hour_str] = int(hr_map.get(hour_str) or 0) + 1
-
-    # 3. 유입 경로(Source) 집계 (세션 최초 유입이거나 신규 UV이고 내부 이동이 아닐 때만 1회 집계)
-    is_entry = bool(body.get("isEntry", is_new_uv))
-    if (is_entry or is_new_uv) and source_cat != "내부 메뉴 이동":
-        src_map = adb.setdefault("sources", {})
-        src_map[source_cat] = int(src_map.get(source_cat) or 0) + 1
-
-    # 4. 인기 메뉴/뷰 집계
-    vw_map = adb.setdefault("views", {})
-    vw_map[view_name] = int(vw_map.get(view_name) or 0) + 1
-
-    # 5. 기기별 집계 (방문자 세션 진입 기준으로 집계)
-    if is_entry or is_new_uv:
-        dv_map = adb.setdefault("devices", {"PC Desktop": 0, "Mobile / Tablet": 0})
-        dv_map[device_type] = int(dv_map.get(device_type) or 0) + 1
-
-    # 6. 최근 실시간 방문 로그 (최신 80건 유지)
-    recent = adb.setdefault("recentVisits", [])
-    recent.insert(0, {
-        "time": time_str,
-        "visitorId": vid[:8],
-        "source": source_cat,
-        "referrer": ref_raw or "(직접 주소 입력 / 북마크)",
-        "view": view_name,
-        "device": device_type,
-    })
-    adb["recentVisits"] = recent[:80]
-
-    _save_json_all(ANALYTICS_DB_PATHS, adb)
-    return {"ok": True}
-
-
-@app.post("/api/analytics/admin-summary")
-async def get_admin_analytics_summary(req: Request):
-    """오직 관리자(PIN/세션 토큰 인증 완료자)만 조회할 수 있는 방문자 수 & 유입 경로 대시보드 API"""
-    body = await req.json()
-    if not is_authorized_admin(token=body.get("token"), pin=body.get("pin")):
-        raise HTTPException(status_code=403, detail="관리자 전용 통계입니다. (권한 없음)")
-
-    if body.get("reset") is True:
-        empty_adb = {
+    with _JSON_IO_LOCK:
+        adb = _load_json_first(ANALYTICS_DB_PATHS, lambda: {
             "daily": {},
             "hourly": {f"{h:02d}": 0 for h in range(24)},
             "sources": {},
             "views": {},
             "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
             "recentVisits": [],
-        }
-        _save_json_all(ANALYTICS_DB_PATHS, empty_adb)
-        adb = empty_adb
-    else:
-        adb = _load_json_first(ANALYTICS_DB_PATHS, lambda: {
-            "daily": {},
-            "hourly": {},
-            "sources": {},
-            "views": {},
-            "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
-            "recentVisits": [],
         })
 
-    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+        # 1. 일별 PV & UV(고유 방문자) 집계
+        day_obj = adb.setdefault("daily", {}).setdefault(date_str, {"pv": 0, "uv_list": []})
+        day_obj["pv"] = int(day_obj.get("pv") or 0) + 1
+        is_new_uv = False
+        if vid not in day_obj.setdefault("uv_list", []):
+            day_obj["uv_list"].append(vid)
+            is_new_uv = True
+
+        # 2. 시간대별 집계
+        hr_map = adb.setdefault("hourly", {})
+        hr_map[hour_str] = int(hr_map.get(hour_str) or 0) + 1
+
+        # 3. 유입 경로(Source) 집계 (세션 최초 유입이거나 신규 UV이고 내부 이동이 아닐 때만 1회 집계)
+        is_entry = bool(body.get("isEntry", is_new_uv))
+        if (is_entry or is_new_uv) and source_cat != "내부 메뉴 이동":
+            src_map = adb.setdefault("sources", {})
+            src_map[source_cat] = int(src_map.get(source_cat) or 0) + 1
+
+        # 4. 인기 메뉴/뷰 집계
+        vw_map = adb.setdefault("views", {})
+        vw_map[view_name] = int(vw_map.get(view_name) or 0) + 1
+
+        # 5. 기기별 집계 (방문자 세션 진입 기준으로 집계)
+        if is_entry or is_new_uv:
+            dv_map = adb.setdefault("devices", {"PC Desktop": 0, "Mobile / Tablet": 0})
+            dv_map[device_type] = int(dv_map.get(device_type) or 0) + 1
+
+        # 6. 최근 실시간 방문 로그 (최신 80건 유지)
+        recent = adb.setdefault("recentVisits", [])
+        recent.insert(0, {
+            "time": time_str,
+            "visitorId": vid[:8],
+            "source": source_cat,
+            "referrer": ref_raw or "(직접 주소 입력 / 북마크)",
+            "view": view_name,
+            "device": device_type,
+        })
+        adb["recentVisits"] = recent[:80]
+
+        _save_json_all(ANALYTICS_DB_PATHS, adb)
+    return {"ok": True}
+
+
+@app.post("/api/analytics/track")
+async def track_visitor_hit(req: Request):
+    try:
+        body = await req.json()
+        if not isinstance(body, dict):
+            body = {}
+    except Exception:
+        body = {}
+    client_ip = get_client_ip(req)
+    ua = req.headers.get("user-agent", "")
+    return await asyncio.to_thread(_track_visitor_hit_sync, body, client_ip, ua)
+
+
+def _admin_analytics_summary_sync(body: dict) -> dict:
+    if not isinstance(body, dict) or not is_authorized_admin(token=body.get("token")):
+        raise HTTPException(status_code=403, detail="관리자 전용 통계입니다. (권한 없음)")
+
+    with _JSON_IO_LOCK:
+        if body.get("reset") is True:
+            empty_adb = {
+                "daily": {},
+                "hourly": {f"{h:02d}": 0 for h in range(24)},
+                "sources": {},
+                "views": {},
+                "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
+                "recentVisits": [],
+            }
+            _save_json_all(ANALYTICS_DB_PATHS, empty_adb)
+            adb = empty_adb
+        else:
+            adb = _load_json_first(ANALYTICS_DB_PATHS, lambda: {
+                "daily": {},
+                "hourly": {},
+                "sources": {},
+                "views": {},
+                "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
+                "recentVisits": [],
+            })
+
+    kst_now = now_kst()
     today_str = kst_now.strftime("%Y-%m-%d")
     yest_str = (kst_now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
 
@@ -4177,6 +4449,16 @@ async def get_admin_analytics_summary(req: Request):
     }
 
 
+@app.post("/api/analytics/admin-summary")
+async def get_admin_analytics_summary(req: Request):
+    """오직 관리자(세션 토큰 인증 완료자)만 조회할 수 있는 방문자 수 & 유입 경로 대시보드 API"""
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    return await asyncio.to_thread(_admin_analytics_summary_sync, body)
+
+
 # =============================================================================
 # [전업 트레이더 증시노트 API] 야간선물·ADR·공포탐욕·보호예수·공모주·밸류·관세청 & 익일 롱/숏 투표
 # =============================================================================
@@ -4222,10 +4504,17 @@ def _get_next_krx_target_date(kst_now: datetime.datetime) -> tuple[str, bool]:
 
 
 def _settle_past_long_short_sessions(db: dict) -> bool:
-    """Auto-settle past sessions against real Naver KOSPI daily close ratio (zero fabricated outcomes)."""
+    """Auto-settle past sessions against real Naver KOSPI daily close ratio (15:40 KST 마감 후 정산, 장중 조기 정산 방지)."""
     sessions = db.get("sessions") or {}
-    kst_today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d")
-    unsettled_dates = [dt for dt, s in sessions.items() if dt <= kst_today and not s.get("settled") and (s.get("longCount", 0) + s.get("shortCount", 0)) > 0]
+    kst_now = now_kst()
+    kst_today = kst_now.strftime("%Y-%m-%d")
+    can_settle_today = (kst_now.hour > 15) or (kst_now.hour == 15 and kst_now.minute >= 40)
+    unsettled_dates = [
+        dt for dt, s in sessions.items()
+        if (dt < kst_today or (dt == kst_today and can_settle_today))
+        and not s.get("settled")
+        and (s.get("longCount", 0) + s.get("shortCount", 0)) > 0
+    ]
     if not unsettled_dates:
         return False
     try:
@@ -4319,43 +4608,54 @@ def get_long_short_status(req: Request):
     return _format_long_short_response(db, target_date, owner_hash)
 
 
-@app.post("/api/market/long-short/vote")
-async def cast_long_short_vote(req: Request):
-    """익일 국내 증시(KOSPI) 롱/숏 1일 1표 익명 투표 (Zero-PII 기기 해시 중복 방지)"""
-    body = await req.json()
+def _cast_long_short_vote_sync(body: dict, header_secret: str, client_ip: str) -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
     side = str(body.get("side") or "").strip().lower()
     if side not in ("long", "short"):
         raise HTTPException(status_code=400, detail="side는 'long' 또는 'short'여야 합니다.")
 
-    secret = (req.headers.get("X-Owner-Secret") or body.get("ownerSecret") or "").strip()
+    secret = (header_secret or str(body.get("ownerSecret") or "")).strip()
     if len(secret) < 8:
-        client_ip = req.client.host if req.client else "anon"
         secret = f"ip-fallback-{client_ip}"
     owner_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24]
 
-    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+    kst_now = now_kst()
     target_date, _ = _get_next_krx_target_date(kst_now)
-    db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
-    _settle_past_long_short_sessions(db)
+    with _JSON_IO_LOCK:
+        db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+        _settle_past_long_short_sessions(db)
 
-    sessions = db.setdefault("sessions", {})
-    sess = sessions.setdefault(target_date, {"longCount": 0, "shortCount": 0, "voters": {}, "settled": False})
-    voters = sess.setdefault("voters", {})
-    prev_vote = voters.get(owner_hash)
-    if prev_vote != side:
-        if prev_vote == "long":
-            sess["longCount"] = max(0, int(sess.get("longCount", 0)) - 1)
-        elif prev_vote == "short":
-            sess["shortCount"] = max(0, int(sess.get("shortCount", 0)) - 1)
-        voters[owner_hash] = side
-        if side == "long":
-            sess["longCount"] = int(sess.get("longCount", 0)) + 1
-        else:
-            sess["shortCount"] = int(sess.get("shortCount", 0)) + 1
-        if not _save_json_all(LONG_SHORT_DB_PATHS, db):
-            raise HTTPException(status_code=500, detail="투표 저장에 실패했습니다.")
+        sessions = db.setdefault("sessions", {})
+        sess = sessions.setdefault(target_date, {"longCount": 0, "shortCount": 0, "voters": {}, "settled": False})
+        voters = sess.setdefault("voters", {})
+        prev_vote = voters.get(owner_hash)
+        if prev_vote != side:
+            if prev_vote == "long":
+                sess["longCount"] = max(0, int(sess.get("longCount", 0)) - 1)
+            elif prev_vote == "short":
+                sess["shortCount"] = max(0, int(sess.get("shortCount", 0)) - 1)
+            voters[owner_hash] = side
+            if side == "long":
+                sess["longCount"] = int(sess.get("longCount", 0)) + 1
+            else:
+                sess["shortCount"] = int(sess.get("shortCount", 0)) + 1
+            if not _save_json_all(LONG_SHORT_DB_PATHS, db):
+                raise HTTPException(status_code=500, detail="투표 저장에 실패했습니다.")
 
-    return _format_long_short_response(db, target_date, owner_hash)
+        return _format_long_short_response(db, target_date, owner_hash)
+
+
+@app.post("/api/market/long-short/vote")
+async def cast_long_short_vote(req: Request):
+    """익일 국내 증시(KOSPI) 롱/숏 1일 1표 익명 투표 (Zero-PII 기기 해시 중복 방지)"""
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    hdr_secret = (req.headers.get("X-Owner-Secret") or "").strip()
+    client_ip = get_client_ip(req)
+    return await asyncio.to_thread(_cast_long_short_vote_sync, body, hdr_secret, client_ip)
 
 
 # ==============================================================================
@@ -4378,7 +4678,8 @@ def get_news_wire(refresh: bool = False):
     """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 (2.5분 메모리 캐시 + 단일실행 잠금 + 정적 캐시 폴백)"""
     now = time.time()
     ttl = 150.0
-    if not refresh and _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < ttl:
+    min_ttl = 15.0 if refresh else ttl
+    if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < min_ttl:
         return _NEWS_WIRE_MEM["payload"]
 
     if not _NEWS_WIRE_REFRESH_LOCK.acquire(blocking=False):
@@ -4463,10 +4764,9 @@ def _build_extractive_summary(title: str, title_orig: str, summary: str, source:
     }
 
 
-@app.post("/api/news/summarize")
-async def summarize_news_item(req: Request):
-    """온디맨드 AI 3줄 요약 (URL/제목 해시 기반 서버 캐싱으로 중복 토큰 소모 0원)"""
-    body = await req.json()
+def _summarize_news_item_sync(body: dict) -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
     title = str(body.get("title") or "").strip()[:300]
     title_orig = str(body.get("titleOrig") or "").strip()[:300]
     summary = str(body.get("summary") or "").strip()[:600]
@@ -4543,6 +4843,16 @@ async def summarize_news_item(req: Request):
         _NEWS_SUMMARY_CACHE.clear()
     _NEWS_SUMMARY_CACHE[cache_key] = result
     return result
+
+
+@app.post("/api/news/summarize")
+async def summarize_news_item(req: Request):
+    """온디맨드 AI 3줄 요약 (URL/제목 해시 기반 서버 캐싱으로 중복 토큰 소모 0원, 스레드 오프로딩)"""
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    return await asyncio.to_thread(_summarize_news_item_sync, body)
 
 
 

@@ -72,5 +72,7 @@ def StockListing(market='KRX'):
                 break
             page += 1
             
+    if not all_data:
+        return pd.DataFrame(columns=['Code', 'Name', 'Market', 'ChagesRatio', 'Marcap', 'Close'])
     df = pd.DataFrame(all_data)
     return df

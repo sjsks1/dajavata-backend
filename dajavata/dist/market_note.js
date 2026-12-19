@@ -133,7 +133,8 @@
     }
 
     async function loadMarketNoteData(force = false) {
-        if (state.data && !force) return state.data;
+        const TTL_MS = 180000; // 3분 TTL 만료 시 자동 신선 데이터 갱신
+        if (state.data && !force && state.loadedAt && (Date.now() - state.loadedAt) < TTL_MS) return state.data;
         if (state.loadPromise && !force) return state.loadPromise;
         state.loading = true;
         const cb = force ? Date.now() : Math.floor(Date.now() / 120000);
@@ -154,6 +155,7 @@
         const run = (async () => {
             let best = state.data;
             let bestTs = parseTsKey(best && best.updated_at);
+            state.loadedAt = Date.now();
 
             // Same-Origin Fresh-First: 동일 출처 CDN 우선 조회, 실패 또는 수동 강제갱신 시에만 GitHub Raw 폴백
             const localData = await fetchOne(`data/market_note_cache.json?t=${cb}`, 4500);
@@ -1717,7 +1719,11 @@
             const sp = new URLSearchParams(window.location.search);
             if (sp.get('view') === 'market-note') {
                 const tab = sp.get('tab') || 'pulse';
-                setTimeout(() => window.MarketNote.open(tab, false), 60);
+                setTimeout(() => {
+                    const el = document.getElementById('market-note-container');
+                    if (el && el.style.display === 'flex' && el.dataset.initialized === '1') return;
+                    window.MarketNote.open(tab, false);
+                }, 60);
             }
         } catch (e) {}
     });

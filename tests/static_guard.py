@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""
+DAJAVATA Permanent Static Regression Guard (tests/static_guard.py)
+Runs in ~3 seconds before every deploy to catch syntax errors, import crashes,
+security regressions, and previously-fixed P0/P1/P2 bugs.
+"""
+import os
+import py_compile
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST = ROOT / "dajavata" / "dist"
+BACKEND = ROOT / "dajavata_backend"
+WORKFLOW = ROOT / ".github" / "workflows" / "update-data.yml"
+
+errors = []
+checks = 0
+
+
+def check(name: str, condition: bool, detail: str = ""):
+    global checks
+    checks += 1
+    if not condition:
+        msg = f"[FAIL] {name}" + (f" :: {detail}" if detail else "")
+        errors.append(msg)
+        print(msg)
+    else:
+        print(f"[PASS] {name}")
+
+
+def read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def main():
+    print("=== DAJAVATA Static Regression Guard ===")
+
+    # 1. Python syntax check (py_compile)
+    py_files = sorted(BACKEND.glob("*.py"))
+    root_qh = ROOT / "update_quant_hub.py"
+    if root_qh.exists():
+        py_files.append(root_qh)
+    for pf in py_files:
+        try:
+            py_compile.compile(str(pf), doraise=True)
+            check(f"py_compile {pf.relative_to(ROOT)}", True)
+        except Exception as e:
+            check(f"py_compile {pf.relative_to(ROOT)}", False, str(e))
+
+    # 2. FastAPI main.py import smoke test (catches missing typing imports like Dict/Any)
+    smoke = subprocess.run(
+        [sys.executable, "-c", f"import sys; sys.path.insert(0, r'{BACKEND}'); import main; assert hasattr(main, 'app')"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    check(
+        "backend main.py import smoke",
+        smoke.returncode == 0,
+        (smoke.stderr or smoke.stdout).strip()[:300],
+    )
+
+    # 3. JavaScript syntax check (node --check)
+    js_files = sorted(DIST.glob("*.js"))
+    check("dist JS files discovered", len(js_files) >= 10, f"found {len(js_files)}")
+    for jf in js_files:
+        res = subprocess.run(["node", "--check", str(jf)], capture_output=True, text=True, timeout=15)
+        check(
+            f"node --check {jf.name}",
+            res.returncode == 0,
+            (res.stderr or res.stdout).strip()[:300],
+        )
+
+    # 4. Critical P0/P1/P2 static regression invariants
+    cs_js = read_text(DIST / "chart_scanner.js")
+    cql_js = read_text(DIST / "chart_quant_lab.js")
+    tr_js = read_text(DIST / "trader_room.js")
+    qh_js = read_text(DIST / "quant_hub.js")
+    ch_js = read_text(DIST / "community_hub.js")
+    app_js = read_text(DIST / "app.js")
+    sw_js = read_text(DIST / "sw.js")
+    idx_html = read_text(DIST / "index.html")
+    main_py = read_text(BACKEND / "main.py")
+    mn_py = read_text(BACKEND / "update_market_note.py")
+
+    # No dead synthetic wave fallback
+    check(
+        "no generateFallbackDataset in chart_scanner.js",
+        "generateFallbackDataset" not in cs_js,
+        "Found synthetic candle fallback function or reference",
+    )
+
+    # No startsWith('0') KOSPI/KOSDAQ heuristic in dist JS
+    starts_zero_hits = []
+    for jf in js_files:
+        txt = read_text(jf)
+        if re.search(r"startsWith\(['\"]0['\"]\)\s*\?\s*['\"]KOSPI['\"]", txt):
+            starts_zero_hits.append(jf.name)
+    check(
+        "no startsWith('0') KOSPI heuristic",
+        len(starts_zero_hits) == 0,
+        f"Found in {starts_zero_hits}",
+    )
+
+    # P0-05: no stray briefingEl.querySelector inside bindSignalBacktestEvents
+    m_bt = re.search(r"function bindSignalBacktestEvents\([\s\S]*?\n    \}", cs_js)
+    check(
+        "no stray briefingEl in bindSignalBacktestEvents",
+        bool(m_bt) and ("briefingEl.querySelector" not in m_bt.group(0)),
+    )
+
+    # P0-13: zoom lightbox uses sl.kind === 'high' (not broken sl.isHigh)
+    check(
+        "zoom lightbox uses sl.kind === 'high'",
+        "sl.kind === 'high'" in cql_js and "sl.isHigh ?" not in cql_js,
+    )
+
+    # P0-03: no 100M× market-cap explosion in update_market_note.py
+    check(
+        "no mc > 1e10 explosion in update_market_note.py",
+        "mc > 1e10" not in mn_py and "mc / 1e8" in mn_py,
+    )
+
+    # P0-02: workflow uses PUBLIC_FILES whitelist instead of wildcard *.json
+    if WORKFLOW.exists():
+        wf_txt = read_text(WORKFLOW)
+        check(
+            "workflow uses PUBLIC_FILES whitelist (blocks analytics_db leak)",
+            "PUBLIC_FILES=" in wf_txt and "cp data/*.json dajavata/dist/data" not in wf_txt,
+        )
+        check(
+            "workflow sets SKIP_SUB_HOOKS=1",
+            "SKIP_SUB_HOOKS" in wf_txt,
+        )
+
+    # Security: token-only is_authorized_admin + GZip + ticker validator + lock + asyncio.to_thread
+    m_auth = re.search(r"def is_authorized_admin\([\s\S]*?\ndef ", main_py)
+    check(
+        "is_authorized_admin is strictly token-only",
+        bool(m_auth) and ("verify_pin_secure" not in m_auth.group(0)),
+    )
+    check("backend has GZipMiddleware", "GZipMiddleware" in main_py)
+    check("backend has _validate_ticker_code", "def _validate_ticker_code(" in main_py)
+    check("backend has _JSON_IO_LOCK", "_JSON_IO_LOCK = threading.RLock()" in main_py)
+    check("backend uses asyncio.to_thread", "asyncio.to_thread(" in main_py)
+
+    # Main Home live KOSPI/KOSDAQ .id check
+    check(
+        "community_hub live briefing checks .id for KOSPI",
+        "x.id === 'KOSPI'" in ch_js,
+    )
+
+    # PWA sw.js offline 503 fallback & root /sw.js registration
+    check("sw.js has 503 offline Response fallback", "new Response(" in sw_js and "status: 503" in sw_js)
+    check("index.html registers root /sw.js", "register('/sw.js')" in idx_html)
+
+    # Batch 5 Upgrade markers present
+    check("Upgrade #2 drawing selection bar & long/short pos", "cs-draw-sel-bar" in cs_js and "'long_pos'" in cs_js)
+    check("Upgrade #3 ICT table jumpToTime", "cs-jumpable-row" in cs_js and "jumpChartToTime" in cs_js)
+    check("Upgrade #4 Time Machine Short & Fan Chart", "cql-tm-fan-canvas" in cql_js and "cql-tm-dir-short" in cql_js)
+    check("Upgrade #5 Trader Room Analytics SVG R-Curve", "tw-analytics-rcurve-card" in tr_js and "tw-analytics-mistake-card" in tr_js)
+    check("Upgrade #6 Quant Hub .ics export & RRG arrows", "qh-cal-export-ics" in qh_js and "rrg-arrow-" in ch_js)
+
+    # App SEO hook exported
+    check("app.js exports dajavataUpdateSeoMeta", "window.dajavataUpdateSeoMeta" in app_js)
+
+    # Mirror sync check for update_quant_hub.py
+    bk_qh = BACKEND / "update_quant_hub.py"
+    if root_qh.exists() and bk_qh.exists():
+        check(
+            "update_quant_hub.py root & backend mirrors match",
+            read_text(root_qh) == read_text(bk_qh),
+            "Root and backend update_quant_hub.py differ",
+        )
+
+    print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
+    if errors:
+        print("STATIC_GUARD_FAILED")
+        sys.exit(1)
+    print("STATIC_GUARD_ALL_PASS")
+
+
+if __name__ == "__main__":
+    main()

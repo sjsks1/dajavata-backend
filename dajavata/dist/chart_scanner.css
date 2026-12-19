@@ -2869,6 +2869,184 @@ body.light-theme .cs-draw-btn.active {
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
+/* =========================================================================
+   Light Theme Full Token & Quant Lab Zoom/TimeMachine High-Contrast Polish
+   ========================================================================= */
+body.light-theme .chart-scanner-container {
+    --cs-bg-main: #f8fafc;
+    --cs-bg-card: #ffffff;
+    --cs-bg-card-hover: #f1f5f9;
+    --cs-bg-sub: #e2e8f0;
+    --cs-border: rgba(15, 23, 42, 0.12);
+    --cs-border-active: #2563eb;
+    --cs-text-primary: #0f172a;
+    --cs-text-secondary: #334155;
+    --cs-text-muted: #475569;
+    --cs-accent-gold: #b45309;
+    --cs-accent-cyan: #0369a1;
+    --cs-accent-emerald: #047857;
+}
+body.light-theme .cs-header-section,
+body.light-theme .cs-stock-panel,
+body.light-theme .cs-stock-header,
+body.light-theme .cs-chart-legend-bar,
+body.light-theme .cs-table-card,
+body.light-theme .cs-accum-control-bar,
+body.light-theme .cql-summary-bar {
+    background-color: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .cs-stock-item {
+    background-color: #ffffff;
+    border-bottom-color: #e2e8f0;
+    color: #0f172a;
+}
+body.light-theme .cs-stock-item:hover {
+    background-color: #f1f5f9;
+}
+body.light-theme .cs-stock-item.active {
+    background-color: #eff6ff;
+    border-left-color: #2563eb;
+}
+body.light-theme .cs-sh-name,
+body.light-theme .cs-table-header,
+body.light-theme .cs-ict-table td,
+body.light-theme .cs-ict-table th {
+    color: #0f172a;
+}
+body.light-theme .cs-ict-table td[style*="color: #ffffff"],
+body.light-theme .cs-ict-table td[style*="color:#ffffff"] {
+    color: #0f172a !important;
+}
+body.light-theme .cs-ind-btn,
+body.light-theme .cs-tf-dropdown-btn,
+body.light-theme .cs-tf-btn {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #1e293b;
+}
+body.light-theme .cs-ind-btn.active,
+body.light-theme .cs-tf-btn.active {
+    background: #dbeafe;
+    border-color: #2563eb;
+    color: #1d4ed8;
+}
+body.light-theme .cs-tf-menu {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+}
+body.light-theme .cql-zoom-modal-card,
+body.light-theme .cql-tm-card {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+}
+body.light-theme .cql-zoom-modal-card *,
+body.light-theme .cql-tm-card * {
+    border-color: rgba(15, 23, 42, 0.12);
+}
+body.light-theme .cql-zoom-title,
+body.light-theme .cql-tm-title {
+    color: #0f172a !important;
+}
+body.light-theme .cql-zoom-sub,
+body.light-theme .cql-tm-sub {
+    color: #475569 !important;
+}
+
+/* =========================================================================
+   Mobile 375px Layout Safeguards (Zero Horizontal Overflow)
+   ========================================================================= */
+.cs-ict-tables-wrap {
+    grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+}
+.cs-drawing-toolbar {
+    overflow-y: auto;
+    scrollbar-width: thin;
+}
+@media (max-width: 900px) {
+    .cs-resizer-h {
+        display: none !important;
+    }
+    #menu-tf-min {
+        left: 0 !important;
+        right: auto !important;
+    }
+}
+@media (max-width: 480px) {
+    .cs-ict-tables-wrap {
+        grid-template-columns: 1fr !important;
+    }
+    .cs-table-card {
+        overflow-x: auto;
+        max-width: 100%;
+    }
+}
+
+/* Upgrade ② & ③: Drawing Selection Bar & ICT Jumpable Table Rows */
+.cs-draw-sel-bar {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(8px);
+}
+.cs-dsb-tag {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #38bdf8;
+    padding-right: 4px;
+}
+.cs-dsb-btn {
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.9);
+    color: #e2e8f0;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cs-dsb-btn.primary {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: #10b981;
+    color: #34d399;
+}
+.cs-dsb-btn.danger {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: #ef4444;
+    color: #f87171;
+}
+body.light-theme .cs-draw-sel-bar {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: #0284c7;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+body.light-theme .cs-dsb-tag { color: #0369a1; }
+body.light-theme .cs-dsb-btn { background: #f1f5f9; color: #0f172a; border-color: #cbd5e1; }
+body.light-theme .cs-dsb-btn.primary { background: #d1fae5; color: #065f46; border-color: #10b981; }
+body.light-theme .cs-dsb-btn.danger { background: #fee2e2; color: #991b1b; border-color: #ef4444; }
+tr.cs-jumpable-row {
+    cursor: pointer;
+    transition: background-color 0.14s ease;
+}
+tr.cs-jumpable-row:hover {
+    background: rgba(56, 189, 248, 0.12) !important;
+}
+
+
 
 
 

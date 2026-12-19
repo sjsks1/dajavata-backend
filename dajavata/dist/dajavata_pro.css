@@ -642,12 +642,28 @@ body.light-theme .pro-cmdk-dialog {
     color: #0f172a;
 }
 
-body.light-theme .pro-cmdk-head {
+body.light-theme .pro-cmdk-head,
+body.light-theme .pro-cmdk-input-wrap {
     border-bottom-color: #e2e8f0;
+    background: #ffffff;
 }
 
 body.light-theme .pro-cmdk-input {
     color: #0f172a;
+}
+
+body.light-theme .pro-cmdk-name {
+    color: #0f172a;
+}
+
+body.light-theme .pro-cmdk-meta {
+    color: #475569;
+}
+
+body.light-theme .pro-cmdk-act-btn {
+    background: #f1f5f9;
+    color: #1e293b;
+    border-color: #cbd5e1;
 }
 
 body.light-theme .pro-cmdk-item {

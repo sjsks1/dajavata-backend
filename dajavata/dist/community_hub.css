@@ -1190,8 +1190,34 @@ body.light-theme .al-tier-card {
     border-color: #e2e8f0;
     color: #0f172a;
 }
+body.light-theme .mh-section-block {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .mh-section-block h2,
+body.light-theme .mh-section-block h3,
+body.light-theme .mh-section-block strong,
+body.light-theme .mh-section-head strong {
+    color: #0f172a !important;
+}
+body.light-theme .al-wallet-box {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .al-wallet-box strong,
+body.light-theme .al-modal-body div[style*="#e2e8f0"],
+body.light-theme .al-modal-body strong[style*="#fff"] {
+    color: #0f172a !important;
+}
 
 @media (max-width: 640px) {
+    .mh-heatmap-canvas,
+    #mh-heatmap-stage {
+        height: 560px !important;
+        min-height: 520px !important;
+    }
     .mh-news-ticker {
         padding: 7px 9px;
         gap: 6px;

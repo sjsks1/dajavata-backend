@@ -549,6 +549,15 @@
         await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
         renderCmdkResults('');
         setTimeout(() => inp.focus(), 40);
+        if (!window._proCmdkGlobalEsc) {
+            window._proCmdkGlobalEsc = (e) => {
+                if (e.key === 'Escape') {
+                    const o = document.getElementById('pro-cmdk-overlay');
+                    if (o && o.classList.contains('open')) closeCommandPalette();
+                }
+            };
+            document.addEventListener('keydown', window._proCmdkGlobalEsc);
+        }
     }
 
     function closeCommandPalette() {
@@ -657,11 +666,22 @@
         const { col, dir } = proState.screenerSort;
         const mul = dir === 'asc' ? 1 : -1;
         out.sort((a, b) => {
-            const va = Number(col === 'offHigh52' ? (a._offHigh52 ?? -999) : (a[col] ?? -999));
-            const vb = Number(col === 'offHigh52' ? (b._offHigh52 ?? -999) : (b[col] ?? -999));
-            return (va - vb) * mul;
+            const rawA = col === 'offHigh52' ? a._offHigh52 : a[col];
+            const rawB = col === 'offHigh52' ? b._offHigh52 : b[col];
+            const missA = rawA === null || rawA === undefined || rawA === '' || Number.isNaN(Number(rawA)) || ((col === 'PER' || col === 'PBR') && Number(rawA) <= 0);
+            const missB = rawB === null || rawB === undefined || rawB === '' || Number.isNaN(Number(rawB)) || ((col === 'PER' || col === 'PBR') && Number(rawB) <= 0);
+            if (missA && missB) return 0;
+            if (missA) return 1; // 결손값('-')은 오름차순/내림차순 무관 항상 하단 배치
+            if (missB) return -1;
+            return (Number(rawA) - Number(rawB)) * mul;
         });
         return out;
+    }
+
+    function csvSafeCell(v) {
+        let s = String(v == null ? '' : v);
+        if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+        return `"${s.replace(/"/g, '""')}"`;
     }
 
     function exportScreenerCsv(rows) {
@@ -673,8 +693,8 @@
         const lines = [headers.join(',')];
         rows.slice(0, 500).forEach(s => {
             lines.push([
-                `"${s.code}"`,
-                `"${String(s.name || '').replace(/"/g, '""')}"`,
+                `"\t${String(s.code || '').replace(/"/g, '""')}"`,
+                csvSafeCell(s.name || ''),
                 Math.round(s.current_price || 0),
                 Number(s.day1 || 0).toFixed(2),
                 Number(s.day3 || 0).toFixed(2),
@@ -1022,18 +1042,36 @@
         } catch (e) {}
     }
 
+    const ALERT_LOG_KEY = 'dajavata_pro_alert_log_v1';
+    function loadAlertStates() {
+        try {
+            const raw = localStorage.getItem(ALERT_LOG_KEY);
+            const parsed = raw ? JSON.parse(raw) : {};
+            if (parsed && parsed._date === getProKstTodayIso()) return parsed;
+        } catch (e) {}
+        return { _date: getProKstTodayIso() };
+    }
+    function saveAlertStates(st) {
+        try {
+            st._date = getProKstTodayIso();
+            localStorage.setItem(ALERT_LOG_KEY, JSON.stringify(st));
+        } catch (e) {}
+    }
+
     function addToWatchlist(stockObj, opts = {}) {
         const code = String(stockObj.code || '').trim().toUpperCase();
         if (!code) return;
         const list = loadWatchlist();
         const existing = list.find(x => x.code === code);
         const curPx = Number(stockObj.current_price || stockObj.price || 0);
+        const hasVal = (v) => v !== undefined && v !== null && String(v).trim() !== '';
         if (existing) {
-            if (opts.avgPrice !== undefined) existing.avgPrice = Number(opts.avgPrice || 0);
-            if (opts.qty !== undefined) existing.qty = Number(opts.qty || 0);
-            if (opts.targetPrice !== undefined) existing.targetPrice = Number(opts.targetPrice || 0);
-            if (opts.stopPrice !== undefined) existing.stopPrice = Number(opts.stopPrice || 0);
-            if (opts.memo !== undefined) existing.memo = String(opts.memo || '');
+            // 기존 감시 종목 재등록 시 빈 입력란은 기존 평단·수량·목표·손절·메모 보존
+            if (hasVal(opts.avgPrice) && Number(opts.avgPrice) > 0) existing.avgPrice = Number(opts.avgPrice);
+            if (hasVal(opts.qty) && Number(opts.qty) > 0) existing.qty = Number(opts.qty);
+            if (hasVal(opts.targetPrice) && Number(opts.targetPrice) > 0) existing.targetPrice = Number(opts.targetPrice);
+            if (hasVal(opts.stopPrice) && Number(opts.stopPrice) > 0) existing.stopPrice = Number(opts.stopPrice);
+            if (hasVal(opts.memo)) existing.memo = String(opts.memo).trim();
             if (curPx > 0) existing.lastPrice = curPx;
         } else {
             const isUs = isUsStockCode(code);
@@ -1096,13 +1134,16 @@
                     if (live.name && (!isUs || item.name === item.code)) item.name = live.name;
                     changed = true;
 
-                    // 목표가 도달 / 손절가 이탈 판정
+                    // 목표가 도달 / 손절가 이탈 판정 (새로고침 간 당일 중복 알림 방지)
+                    const persistedAlerts = loadAlertStates();
                     let statusNow = 'WAIT';
                     if (item.targetPrice > 0 && item.lastPrice >= item.targetPrice) statusNow = 'TP';
                     else if (item.stopPrice > 0 && item.lastPrice <= item.stopPrice) statusNow = 'SL';
 
-                    if (notifyAlerts && statusNow !== 'WAIT' && proState.alertedStates[item.code] !== statusNow) {
+                    if (notifyAlerts && statusNow !== 'WAIT' && proState.alertedStates[item.code] !== statusNow && persistedAlerts[item.code] !== statusNow) {
                         proState.alertedStates[item.code] = statusNow;
+                        persistedAlerts[item.code] = statusNow;
+                        saveAlertStates(persistedAlerts);
                         const pxFmt = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
                         const msg = statusNow === 'TP'
                             ? `🎯 [목표가 도달] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ≥ 목표 ${pxFmt(item.targetPrice)}`
@@ -1114,6 +1155,10 @@
                         }
                     } else if (statusNow === 'WAIT') {
                         delete proState.alertedStates[item.code];
+                        if (persistedAlerts[item.code]) {
+                            delete persistedAlerts[item.code];
+                            saveAlertStates(persistedAlerts);
+                        }
                     }
                 }
             });
@@ -1138,6 +1183,7 @@
         const list = loadWatchlist();
         if (list.length === 0) return;
         proState.watchlistTimer = setInterval(() => {
+            if (document.hidden) return; // 비활성 백그라운드 탭에서는 60초 폴링 일시 정지
             if (loadWatchlist().length > 0) refreshWatchlistLivePrices(true);
         }, 60000);
     }
@@ -1377,6 +1423,12 @@
 
         const cal = proState.quantCache && proState.quantCache.calendar;
         if (cal) {
+            // 실제 quant_hub_cache.json 스키마: cal.months[YYYY-MM].{earnings, dividends}, cal.us_earnings 및 하위 호환(cal.us/cal.kr) 모두 조회
+            if (cal.months && typeof cal.months === 'object') {
+                Object.values(cal.months).forEach(collectEventsFromMonth);
+            }
+            if (Array.isArray(cal.us_earnings)) scanArr(cal.us_earnings, '실적발표', '#38bdf8');
+            if (Array.isArray(cal.us_dividends)) scanArr(cal.us_dividends, '배당락', '#34d399');
             ['us', 'kr'].forEach(mk => {
                 const sub = cal[mk];
                 if (!sub) return;
@@ -1578,6 +1630,16 @@
                 });
             });
         });
+
+        // 워치리스트 자동완성 드롭다운 외부 클릭 시 닫기
+        if (window._proWlOutsideClick) document.removeEventListener('click', window._proWlOutsideClick);
+        window._proWlOutsideClick = (ev) => {
+            if (!acBox || acBox.style.display === 'none') return;
+            if (!acBox.contains(ev.target) && ev.target !== sInp) {
+                acBox.style.display = 'none';
+            }
+        };
+        document.addEventListener('click', window._proWlOutsideClick);
 
         container.querySelector('#pro-wl-add-btn').addEventListener('click', () => {
             let code = cHid.value.trim().toUpperCase();

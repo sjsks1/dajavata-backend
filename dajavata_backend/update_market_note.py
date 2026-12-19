@@ -804,7 +804,12 @@ def _fetch_naver_fchart_monthly(symbol: str, years: int = 5) -> List[Dict[str, A
 def collect_market_valuation_and_funds(kp_today: Dict[str, Any], kq_today: Dict[str, Any]) -> Dict[str, Any]:
     """Compute real KOSPI/KOSDAQ aggregate PER/PBR/Marcap from all_stocks.json + 5-year monthly bands + Naver fund flows."""
     # 1. Real aggregate market-cap-weighted PER, PBR, Total Marcap from data/all_stocks.json + Naver market membership
-    all_stocks_path = ROOT_DIR / "data" / "all_stocks.json"
+    all_stocks_candidates = [
+        ROOT_DIR / "data" / "all_stocks.json",
+        ROOT_DIR / "dajavata_backend" / "data" / "all_stocks.json",
+        ROOT_DIR / "dajavata" / "dist" / "data" / "all_stocks.json",
+    ]
+    all_stocks_path = next((p for p in all_stocks_candidates if p.is_file() and p.stat().st_size > 1000), all_stocks_candidates[0])
     agg = {
         "KOSPI": {"marcapJo": 0.0, "per": 12.0, "pbr": 1.0, "count": 0},
         "KOSDAQ": {"marcapJo": 0.0, "per": 24.0, "pbr": 1.8, "count": 0},
@@ -847,7 +852,12 @@ def collect_market_valuation_and_funds(kp_today: Dict[str, Any], kq_today: Dict[
                     mc = _to_float(st.get("marcap") or st.get("marketCap"))
                     if mc <= 0:
                         continue
-                    mc_eok = mc / 1e8 if mc > 1e10 else mc
+                    # ETF/ETN/스팩/리츠 등 비상장 보통주 외 종목은 시장 PER/PBR/시총 합산 왜곡 방지를 위해 제외
+                    st_name = str(st.get("name") or "")
+                    if re.search(r"(?:^|\s)(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|ARIRANG|KOSEF|PLUS|TIMEFOLIO|KIWOOM|ETN)\b|스팩\d*호", st_name, re.I):
+                        continue
+                    # all_stocks.json의 marcap은 항상 원(KRW) 단위 -> 무조건 1e8으로 나누어 '억 원'으로 변환 (100억 미만 소형주 폭증 버그 영구 차단)
+                    mc_eok = mc / 1e8
                     mc_total_eok += mc_eok
                     cnt += 1
                     per = _to_float(st.get("PER") if st.get("PER") is not None else st.get("per"))

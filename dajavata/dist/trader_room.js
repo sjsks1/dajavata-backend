@@ -138,6 +138,12 @@
         const hasValidEntry = Number.isFinite(entryNum) && entryNum > 0;
         const hasValidStop = Number.isFinite(stopNum) && stopNum > 0;
         const hasValidTarget = Number.isFinite(targetNum) && targetNum > 0;
+        const rawDir = String(p.direction || '').trim().toLowerCase();
+        let direction = rawDir === 'short' ? 'Short' : (rawDir === 'long' ? 'Long' : '');
+        if (!direction && assetType !== 'krx' && hasValidEntry && hasValidStop) {
+            direction = stopNum > entryNum ? 'Short' : 'Long';
+        }
+        if (assetType === 'krx') direction = 'Long';
         return {
             assetType,
             code,
@@ -145,6 +151,7 @@
             stockName,
             market: market || (assetType === 'us' ? 'NASDAQ' : 'KOSPI'),
             currency: assetType === 'us' ? 'USD' : (assetType === 'crypto' ? 'USDT' : 'KRW'),
+            direction: direction || 'Long',
             timeframe: String(p.timeframe || '').trim(),
             requestedTimeframe: String(p.requestedTimeframe || '').trim(),
             source: String(p.source || '').trim(),
@@ -216,19 +223,42 @@
     // -------------------------------------------------------------
     // STORAGE ENGINE (Local-First via LocalStorage)
     // -------------------------------------------------------------
+    function escTwHtml(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    }
+    function csvTwSafe(v) {
+        let s = String(v == null ? '' : v);
+        if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+        return `"${s.replace(/"/g, '""')}"`;
+    }
+    function cloneDefaultData() {
+        return JSON.parse(JSON.stringify(DEFAULT_DATA));
+    }
+
     const Storage = {
         load() {
             try {
                 const raw = localStorage.getItem(DB_KEY);
                 if (!raw) {
-                    this.save(DEFAULT_DATA);
-                    return DEFAULT_DATA;
+                    const fresh = cloneDefaultData();
+                    this.save(fresh);
+                    return fresh;
                 }
                 const parsed = JSON.parse(raw);
-                return Object.assign({}, DEFAULT_DATA, parsed);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    return cloneDefaultData();
+                }
+                const base = cloneDefaultData();
+                return Object.assign(base, parsed, {
+                    profile: Object.assign(base.profile || {}, (parsed.profile && typeof parsed.profile === 'object') ? parsed.profile : {}),
+                    plans: Array.isArray(parsed.plans) ? parsed.plans : base.plans,
+                    journal: Array.isArray(parsed.journal) ? parsed.journal : base.journal,
+                    skipLogs: Array.isArray(parsed.skipLogs) ? parsed.skipLogs : base.skipLogs,
+                    focusList: Array.isArray(parsed.focusList) ? parsed.focusList : base.focusList,
+                });
             } catch (e) {
                 console.error("Storage load error, returning default data:", e);
-                return DEFAULT_DATA;
+                return cloneDefaultData();
             }
         },
         save(data) {
@@ -254,16 +284,38 @@
             try { localStorage.setItem('dajavata_trader_last_backup_ts', String(Date.now())); } catch (e) {}
         },
         importJSON(file, onSuccess) {
+            if (!file) return;
             const reader = new FileReader();
             reader.onload = (e) => {
                 try {
                     const parsed = JSON.parse(e.target.result);
-                    if (parsed && (parsed.plans || parsed.journal || parsed.profile)) {
-                        this.save(parsed);
-                        alert("데이터가 성공적으로 복원되었습니다!");
+                    const isValidObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed);
+                    const hasCoreKey = isValidObj && (parsed.plans || parsed.journal || parsed.profile);
+                    const arraysOk = isValidObj
+                        && (parsed.plans === undefined || Array.isArray(parsed.plans))
+                        && (parsed.journal === undefined || Array.isArray(parsed.journal))
+                        && (parsed.skipLogs === undefined || Array.isArray(parsed.skipLogs))
+                        && (parsed.focusList === undefined || Array.isArray(parsed.focusList));
+                    if (!hasCoreKey || !arraysOk) {
+                        alert("올바른 다자바타 백업 파일 형식이 아니거나 데이터가 손상되었습니다.");
+                        return;
+                    }
+                    const planCnt = Array.isArray(parsed.plans) ? parsed.plans.length : 0;
+                    const jCnt = Array.isArray(parsed.journal) ? parsed.journal.length : 0;
+                    if (!confirm(`백업 파일(시나리오 ${planCnt}건, 매매일지 ${jCnt}건)을 불러와 현재 로컬 데이터를 덮어쓸까요?`)) {
+                        return;
+                    }
+                    const base = cloneDefaultData();
+                    const merged = Object.assign(base, parsed, {
+                        profile: Object.assign(base.profile || {}, (parsed.profile && typeof parsed.profile === 'object') ? parsed.profile : {}),
+                        plans: Array.isArray(parsed.plans) ? parsed.plans : [],
+                        journal: Array.isArray(parsed.journal) ? parsed.journal : [],
+                        skipLogs: Array.isArray(parsed.skipLogs) ? parsed.skipLogs : [],
+                        focusList: Array.isArray(parsed.focusList) ? parsed.focusList : [],
+                    });
+                    if (this.save(merged)) {
+                        alert("데이터가 안전하게 복원되었습니다!");
                         if (onSuccess) onSuccess();
-                    } else {
-                        alert("올바른 다자바타 백업 파일 형식이 아닙니다.");
                     }
                 } catch (err) {
                     alert("파일을 읽는 중 오류가 발생했습니다: " + err.message);
@@ -281,12 +333,12 @@
             let csv = "\uFEFF진입일,청산일,종목명,종목코드,시장,매매기법,매수가,청산가,수량,실현손익(원),실현R값,원칙준수여부,복기노트\n";
             list.forEach(j => {
                 const row = [
-                    j.entryDate || '',
-                    j.exitDate || '',
-                    `"${(j.stockName || '').replace(/"/g, '""')}"`,
-                    j.stockCode || '',
-                    j.market || '',
-                    `"${(j.setup || '').replace(/"/g, '""')}"`,
+                    csvTwSafe(j.entryDate || ''),
+                    csvTwSafe(j.exitDate || ''),
+                    csvTwSafe(j.stockName || ''),
+                    `"\t${String(j.stockCode || '').replace(/"/g, '""')}"`,
+                    csvTwSafe(j.market || ''),
+                    csvTwSafe(j.setup || ''),
                     j.entryPrice || 0,
                     j.exitPrice || 0,
                     j.shares || 0,
@@ -836,7 +888,7 @@
     }
 
     function formatAssetVal(val, assetType, decimals = 2) {
-        if (assetType === 'krx') return formatKRW(val);
+        if (assetType === 'krx' || assetType === 'custom') return formatKRW(val);
         if (assetType === 'crypto') return Number(val).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + " USDT";
         return formatUSD(val, decimals);
     }
@@ -1563,7 +1615,7 @@
         bindCalcEvents(container, initialParams = {}) {
             let currentAsset = initialParams.assetType || 'krx';
             let riskMode = 'percent';
-            let currentDirection = 'Long';
+            let currentDirection = (currentAsset !== 'krx' && initialParams.direction === 'Short') ? 'Short' : 'Long';
 
             // 전달받은 종목명 및 시장 정규화
             const passedName = initialParams.stockName || initialParams.symbol || '';
@@ -1630,7 +1682,7 @@
             };
 
             let isTypingStopInput = false; // 수동 손절가 타이핑 여부 플래그
-            let userExplicitDir = null; // 사용자가 버튼으로 명시 선택한 방향
+            let userExplicitDir = (currentAsset !== 'krx' && initialParams.direction === 'Short') ? 'Short' : null; // 사용자가 버튼으로 명시 선택한 방향
 
             // 스마트 포지션 방향 전환 (LONG <-> SHORT) 함수
             const setDirection = (newDir, flipPrices = true) => {
@@ -1705,6 +1757,12 @@
                 updateDirectionGuides();
 
                 if (asset === 'krx') {
+                    if (riskMode === 'fixed') {
+                        riskUnit.textContent = "원";
+                        if (parseFloat(riskValInput.value) > 0 && parseFloat(riskValInput.value) < 5000) {
+                            riskValInput.value = "100000";
+                        }
+                    }
                     const isKospi = passedMarket.includes('KOSPI');
                     dynamicFields.innerHTML = `
                         <div class="tw-input-grid-2">
@@ -1751,6 +1809,12 @@
                         targetInput.value = "77800";
                     }
                 } else if (asset === 'us') {
+                    if (riskMode === 'fixed') {
+                        riskUnit.textContent = "$";
+                        if (parseFloat(riskValInput.value) >= 10000) {
+                            riskValInput.value = "100";
+                        }
+                    }
                     const isNyse = passedMarket.includes('NYSE');
                     const isEtf = passedMarket.includes('ETF');
                     dynamicFields.innerHTML = `
@@ -2044,16 +2108,19 @@
                         }
                     }
 
-                    // 당일 현재가 기준 3단계 가격 자동 주입 (진입가, -4% 손절, +8% 익절)
+                    // 당일 현재가 기준 3단계 가격 자동 주입 (롱/숏 방향에 맞게 손절·목표 자동 배치)
                     const livePrice = parseFloat(stock.current_price || stock.price || 0);
                     if (livePrice > 0) {
                         entryInput.value = livePrice;
+                        const isShortDir = currentDirection === 'Short';
+                        const stopMult = isShortDir ? 1.04 : 0.96;
+                        const tgtMult = isShortDir ? 0.92 : 1.08;
                         if (isOverseas) {
-                            stopInput.value = parseFloat((livePrice * 0.96).toFixed(2));
-                            targetInput.value = parseFloat((livePrice * 1.08).toFixed(2));
+                            stopInput.value = parseFloat((livePrice * stopMult).toFixed(2));
+                            targetInput.value = parseFloat((livePrice * tgtMult).toFixed(2));
                         } else {
-                            stopInput.value = Math.round(livePrice * 0.96);
-                            targetInput.value = Math.round(livePrice * 1.08);
+                            stopInput.value = Math.round(livePrice * stopMult);
+                            targetInput.value = Math.round(livePrice * tgtMult);
                         }
                     }
 
@@ -2130,9 +2197,9 @@
                                 return `
                                     <div class="tw-stock-autocomplete-item" data-index="${idx}">
                                         <div class="tw-stock-autocomplete-left">
-                                            <span class="tw-stock-autocomplete-name">${s.name}</span>
-                                            <span class="tw-stock-autocomplete-code">${s.code}</span>
-                                            <span class="tw-stock-autocomplete-badge ${mktClass}">${mkt}</span>
+                                            <span class="tw-stock-autocomplete-name">${escTwHtml(s.name)}</span>
+                                            <span class="tw-stock-autocomplete-code">${escTwHtml(s.code)}</span>
+                                            <span class="tw-stock-autocomplete-badge ${escTwHtml(mktClass)}">${escTwHtml(mkt)}</span>
                                         </div>
                                         <div class="tw-stock-autocomplete-right">
                                             <span class="tw-stock-autocomplete-price">${formattedPrice}</span>
@@ -2180,11 +2247,15 @@
                     }
                 });
 
-                document.addEventListener('click', (e) => {
+                if (window._twCalcAcOutsideClick) {
+                    document.removeEventListener('click', window._twCalcAcOutsideClick);
+                }
+                window._twCalcAcOutsideClick = (e) => {
                     if (!nameInput.contains(e.target) && !dropdown.contains(e.target)) {
                         closeDropdown();
                     }
-                });
+                };
+                document.addEventListener('click', window._twCalcAcOutsideClick);
             };
 
             const bindDynamicEvents = () => {
@@ -2400,7 +2471,7 @@
                     </div>
 
                     <h3 style="font-size:18px; color:#fff; margin-bottom:14px; display:flex; align-items:center; gap:8px;">
-                        ${displayName}
+                        ${escTwHtml(displayName)}
                     </h3>
 
                     <!-- 히어로 카드: 추천 진입 수량 -->
@@ -2411,8 +2482,8 @@
                     </div>
 
                     <div class="tw-calc-result-row">
-                        <span class="k">1회 거래 확정 손실 (1R)</span>
-                        <span class="v neg">-${formatAssetVal(res.allowedRisk, currentAsset)}</span>
+                        <span class="k">${res.feeCost > 0 ? '수수료 포함 예상 최대 손실' : '1회 거래 확정 손실 (1R)'}</span>
+                        <span class="v neg">-${formatAssetVal(res.feeCost > 0 ? res.netLoss : res.allowedRisk, currentAsset)}</span>
                     </div>
 
                     <div class="tw-calc-result-row">
@@ -2429,15 +2500,15 @@
 
                     ${res.rrRatio > 0 ? `
                         <div class="tw-calc-result-row">
-                            <span class="k">목표 손익비 (Risk/Reward)</span>
+                            <span class="k">${res.feeCost > 0 ? '실질 손익비 (수수료 차감)' : '목표 손익비 (Risk/Reward)'}</span>
                             <span class="v ${res.rrRatio >= 2 ? 'pos' : (res.rrRatio >= 1.5 ? '' : 'neg')}">
-                                <strong>1 : ${formatNumber(res.rrRatio, 2)}</strong>
+                                <strong>1 : ${formatNumber(res.feeCost > 0 && res.netLoss > 0 ? (res.netProfit / res.netLoss) : res.rrRatio, 2)}</strong>
                                 ${res.rrRatio >= 2 ? '<span style="font-size:11px; margin-left:4px;" class="tw-badge tw-badge-status-active">우수</span>' : ''}
                             </span>
                         </div>
                         <div class="tw-calc-result-row">
-                            <span class="k">목표 익절 시 기대 순수익</span>
-                            <span class="v pos">+${formatAssetVal(res.targetProfit, currentAsset)} (+${formatNumber(res.rrRatio, 2)}R)</span>
+                            <span class="k">${res.feeCost > 0 ? '목표 익절 시 실질 순수익 (세후)' : '목표 익절 시 기대 수익'}</span>
+                            <span class="v pos">+${formatAssetVal(res.feeCost > 0 ? res.netProfit : res.targetProfit, currentAsset)} (+${formatNumber(res.feeCost > 0 && res.netLoss > 0 ? (res.netProfit / res.netLoss) : res.rrRatio, 2)}R)</span>
                         </div>
                     ` : ''}
 
@@ -2549,6 +2620,8 @@
                     targetInput.value = "";
                     const dropdown = container.querySelector('#calc-stock-autocomplete');
                     if (dropdown) dropdown.style.display = 'none';
+                    const hb = container.querySelector('#tw-calc-handoff-banner');
+                    if (hb) hb.remove();
                     recalc();
                 });
             }
@@ -2909,7 +2982,7 @@
                     market: container.querySelector('#plan-market').value,
                     stockName: stockName,
                     stockCode: "",
-                    direction: "Long",
+                    direction: (container.querySelector('#plan-direction')?.value) || "Long",
                     timeframe: container.querySelector('#plan-timeframe').value,
                     setup: container.querySelector('#plan-setup').value,
                     keyLevel: container.querySelector('#plan-key-level').value,
@@ -2929,7 +3002,7 @@
                         entryPrice: parseFloat(container.querySelector('#plan-calc-entry').value) || 0,
                         stopLoss: parseFloat(container.querySelector('#plan-calc-stop').value) || 0,
                         targetPrice: parseFloat(container.querySelector('#plan-calc-target').value) || 0,
-                        shares: parseInt(container.querySelector('#plan-calc-shares').value, 10) || 0,
+                        shares: parseFloat(container.querySelector('#plan-calc-shares').value) || 0,
                         rrRatio: parseFloat(container.querySelector('#plan-calc-rr').value) || 0
                     }
                 };
@@ -3425,17 +3498,19 @@
                 const entryPrice = parseFloat(container.querySelector('#j-entry-price').value) || 0;
                 const stopLoss = parseFloat(container.querySelector('#j-stop-loss').value) || 0;
                 const exitPrice = parseFloat(container.querySelector('#j-exit-price').value) || 0;
-                const shares = parseInt(container.querySelector('#j-shares').value, 10) || 0;
+                const shares = parseFloat(container.querySelector('#j-shares').value) || 0;
 
                 if (!stockName || entryPrice <= 0 || stopLoss <= 0 || exitPrice <= 0 || shares <= 0) {
                     alert("모든 필수 가격(매수가, 손절가, 청산가)과 수량을 올바르게 입력해주세요.");
                     return;
                 }
 
-                const riskPerShare = entryPrice - stopLoss;
-                const gainPerShare = exitPrice - entryPrice;
+                // 손절가가 진입가보다 높으면 숏(매도/공매도) 포지션으로 자동 인식하여 손익·실현R 부호 정밀 산출
+                const isShort = stopLoss > entryPrice;
+                const riskPerShare = Math.abs(entryPrice - stopLoss);
+                const gainPerShare = isShort ? (entryPrice - exitPrice) : (exitPrice - entryPrice);
                 const pnlAmount = shares * gainPerShare;
-                const realizedR = riskPerShare > 0 ? (gainPerShare / riskPerShare) : 0;
+                const realizedR = riskPerShare > 0 ? Number((gainPerShare / riskPerShare).toFixed(2)) : 0;
 
                 const newTrade = {
                     id: "journal-" + Date.now(),
@@ -3443,6 +3518,7 @@
                     exitDate: container.querySelector('#j-exit-date').value,
                     stockName: stockName,
                     stockCode: "",
+                    direction: isShort ? "Short" : "Long",
                     market: container.querySelector('#j-market').value,
                     setup: container.querySelector('#j-setup').value,
                     entryPrice: entryPrice,
@@ -3973,6 +4049,109 @@
                         <div class="number">${totalTrades}건</div>
                     </div>
                 </div>
+
+                ${(() => {
+                    // Upgrade ⑤: SVG 누적 R-커브 · 셋업별 승률 · 실수 태그별 손실 R 비용 카드
+                    const sortedJ = journal.slice().sort((a, b) => String(a.exitDate || a.entryDate || '').localeCompare(String(b.exitDate || b.entryDate || '')));
+                    const rPts = [0];
+                    let accR = 0, peakR = 0, maxDdR = 0;
+                    sortedJ.forEach(j => {
+                        accR += (parseFloat(j.realizedR) || 0);
+                        rPts.push(Number(accR.toFixed(2)));
+                        if (accR > peakR) peakR = accR;
+                        if (accR - peakR < maxDdR) maxDdR = accR - peakR;
+                    });
+                    const W = 720, H = 165, padL = 44, padR = 16, padT = 16, padB = 22;
+                    const minY = Math.min(-1, ...rPts);
+                    const maxY = Math.max(1, ...rPts);
+                    const xOf = (i) => padL + (i / Math.max(1, rPts.length - 1)) * (W - padL - padR);
+                    const yOf = (v) => padT + (1 - (v - minY) / Math.max(1e-6, maxY - minY)) * (H - padT - padB);
+                    const yZero = yOf(0);
+                    const polyPts = rPts.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+                    const areaPts = `${padL},${yZero.toFixed(1)} ${polyPts} ${xOf(rPts.length - 1).toFixed(1)},${yZero.toFixed(1)}`;
+                    const curveColor = accR >= 0 ? '#10b981' : '#ef4444';
+                    const curveFill = accR >= 0 ? 'rgba(16,185,129,0.20)' : 'rgba(239,68,68,0.20)';
+
+                    const setupMap = {};
+                    sortedJ.forEach(j => {
+                        const k = (j.setup || '기타 기법').trim();
+                        if (!setupMap[k]) setupMap[k] = { name: k, total: 0, wins: 0, sumR: 0 };
+                        setupMap[k].total += 1;
+                        if ((parseFloat(j.pnlAmount) || 0) > 0 || (parseFloat(j.realizedR) || 0) > 0) setupMap[k].wins += 1;
+                        setupMap[k].sumR += (parseFloat(j.realizedR) || 0);
+                    });
+                    const setupRows = Object.values(setupMap).sort((a, b) => b.sumR - a.sumR);
+
+                    const mistakeMap = {};
+                    sortedJ.forEach(j => {
+                        const tags = Array.isArray(j.mistakes) ? j.mistakes : [];
+                        const rVal = parseFloat(j.realizedR) || 0;
+                        tags.forEach(t => {
+                            const k = String(t || '').trim();
+                            if (!k) return;
+                            if (!mistakeMap[k]) mistakeMap[k] = { tag: k, count: 0, netR: 0 };
+                            mistakeMap[k].count += 1;
+                            mistakeMap[k].netR += rVal;
+                        });
+                    });
+                    const mistakeRows = Object.values(mistakeMap).sort((a, b) => a.netR - b.netR);
+
+                    return `
+                        <div class="tw-section-card" id="tw-analytics-rcurve-card" style="margin-bottom:16px;">
+                            <div class="tw-section-title" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                <h3><i class="ph ph-trend-up" style="color:${curveColor};"></i> 누적 R-커브 (Equity R-Curve)</h3>
+                                <span style="font-size:12px; color:var(--text-muted); font-family:monospace;">최고 +${peakR.toFixed(2)}R · 최대 R낙폭 ${maxDdR.toFixed(2)}R</span>
+                            </div>
+                            ${sortedJ.length > 0 ? `
+                                <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:175px; display:block;" aria-label="누적 R 커브">
+                                    <line x1="${padL}" y1="${yZero.toFixed(1)}" x2="${W - padR}" y2="${yZero.toFixed(1)}" stroke="rgba(148,163,184,0.4)" stroke-dasharray="4 3"/>
+                                    <polygon points="${areaPts}" fill="${curveFill}"/>
+                                    <polyline points="${polyPts}" fill="none" stroke="${curveColor}" stroke-width="2.4" stroke-linejoin="round"/>
+                                    ${rPts.map((v, i) => i === 0 ? '' : `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(v).toFixed(1)}" r="3.2" fill="${v >= rPts[i - 1] ? '#10b981' : '#ef4444'}"/>`).join('')}
+                                    <text x="${padL - 6}" y="${padT + 5}" text-anchor="end" font-size="10" fill="#94a3b8">${maxY.toFixed(1)}R</text>
+                                    <text x="${padL - 6}" y="${yZero + 3}" text-anchor="end" font-size="10" fill="#94a3b8">0R</text>
+                                    <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="#94a3b8">${minY.toFixed(1)}R</text>
+                                    <text x="${padL}" y="${H - 5}" font-size="10" fill="#94a3b8">시작 (0건)</text>
+                                    <text x="${W - padR}" y="${H - 5}" text-anchor="end" font-size="10" fill="${curveColor}" font-weight="700">${sortedJ.length}건 누적 ${accR >= 0 ? '+' : ''}${accR.toFixed(2)}R</text>
+                                </svg>
+                            ` : `<div style="padding:18px; text-align:center; color:var(--text-muted); font-size:12.5px;">매매일지에 완료된 거래를 1건 이상 등록하면 누적 R-커브가 자동으로 그려집니다.</div>`}
+                        </div>
+
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; margin-bottom:16px;">
+                            <div class="tw-section-card" id="tw-analytics-setup-card" style="margin-bottom:0;">
+                                <div class="tw-section-title">
+                                    <h3><i class="ph ph-target" style="color:#38bdf8;"></i> 셋업(기법)별 승률 &amp; 누적 R</h3>
+                                </div>
+                                ${setupRows.length > 0 ? setupRows.map(s => {
+                                    const wr = Math.round((s.wins / s.total) * 100);
+                                    return `
+                                        <div style="margin-bottom:10px;">
+                                            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+                                                <strong>${escTwHtml(s.name)} <span style="color:var(--text-muted); font-weight:500;">(${s.total}건)</span></strong>
+                                                <span style="font-family:monospace; font-weight:700; color:${s.sumR >= 0 ? '#10b981' : '#ef4444'};">승률 ${wr}% · ${s.sumR >= 0 ? '+' : ''}${s.sumR.toFixed(2)}R</span>
+                                            </div>
+                                            <div style="height:7px; border-radius:999px; background:rgba(148,163,184,0.16); overflow:hidden;">
+                                                <div style="width:${wr}%; height:100%; background:${wr >= 50 ? '#10b981' : '#f59e0b'};"></div>
+                                            </div>
+                                        </div>
+                                    `;
+                                }).join('') : `<div style="font-size:12px; color:var(--text-muted);">등록된 셋업 데이터가 없습니다.</div>`}
+                            </div>
+
+                            <div class="tw-section-card" id="tw-analytics-mistake-card" style="margin-bottom:0;">
+                                <div class="tw-section-title">
+                                    <h3><i class="ph ph-warning-octagon" style="color:#f87171;"></i> 실수 태그별 손실 R 비용</h3>
+                                </div>
+                                ${mistakeRows.length > 0 ? mistakeRows.map(m => `
+                                    <div style="display:flex; justify-content:space-between; align-items:center; padding:7px 10px; border-radius:8px; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.22); margin-bottom:7px; font-size:12.5px;">
+                                        <span><strong>#${escTwHtml(m.tag)}</strong> <small style="color:var(--text-muted);">(${m.count}회 발생)</small></span>
+                                        <span style="font-family:monospace; font-weight:800; color:${m.netR < 0 ? '#f87171' : '#10b981'};">${m.netR >= 0 ? '+' : ''}${m.netR.toFixed(2)}R</span>
+                                    </div>
+                                `).join('') : `<div style="font-size:12px; color:var(--text-muted);">아직 기록된 실수 태그가 없습니다. 매매일지 복기에서 실수 태그(뇌동매매·추격매수 등)를 체크하면 습관별 R 비용을 자동 집계합니다.</div>`}
+                            </div>
+                        </div>
+                    `;
+                })()}
 
                 <!-- 분석 인사이트 & 피드백 루프 -->
                 <div class="tw-section-card">

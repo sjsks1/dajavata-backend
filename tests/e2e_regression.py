@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""
+DAJAVATA Permanent Playwright E2E Regression Suite (tests/e2e_regression.py)
+Verifies all core views, Batch 1-5 fixes, Batch 5 upgrades, Light Theme, and
+375px mobile overflow using isolated browser contexts (never touches user data).
+
+Usage:
+  python tests/e2e_regression.py --url http://127.0.0.1:8788
+  python tests/e2e_regression.py --url https://dajavata.com
+"""
+import argparse
+import sys
+from playwright.sync_api import sync_playwright
+
+IGNORED_CONSOLE_SUBSTRINGS = [
+    "googlesyndication",
+    "googletagmanager",
+    "doubleclick",
+    "pagead",
+    "adsbygoogle",
+    "favicon.ico",
+    "ERR_BLOCKED_BY_CLIENT",
+    "Failed to load resource: net::ERR_NAME_NOT_RESOLVED",
+]
+
+
+def is_ignored_console(text: str) -> bool:
+    low = (text or "").lower()
+    return any(s.lower() in low for s in IGNORED_CONSOLE_SUBSTRINGS)
+
+
+def attach_error_collectors(page):
+    page_errors = []
+    console_errors = []
+    dialogs = []
+
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+
+    def on_console(msg):
+        if msg.type == "error":
+            txt = msg.text
+            if not is_ignored_console(txt):
+                console_errors.append(txt)
+
+    page.on("console", on_console)
+    return page_errors, console_errors, dialogs
+
+
+def run_suite(base_url: str, timeout_ms: int = 25000):
+    base_url = base_url.rstrip("/")
+    failures = []
+    passed = 0
+
+    def record(name: str, ok: bool, detail: str = ""):
+        nonlocal passed
+        if ok:
+            passed += 1
+            print(f"[PASS] {name}" + (f" ({detail})" if detail else ""))
+        else:
+            msg = f"[FAIL] {name}" + (f" :: {detail}" if detail else "")
+            failures.append(msg)
+            print(msg)
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+
+        # ------------------------------------------------------------
+        # 1. Main Home, AI Briefing, RRG Trajectory Arrows
+        # ------------------------------------------------------------
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(timeout_ms)
+        p_err, c_err, _ = attach_error_collectors(page)
+
+        resp = page.goto(f"{base_url}/", wait_until="domcontentloaded")
+        page.wait_for_selector("#main-home-dashboard", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1800)
+
+        record("Main Home HTTP 200 & dashboard rendered", resp is not None and resp.status == 200)
+        # Switch to RRG tab and verify SVG arrow markers & trails
+        rrg_tab = page.locator('[data-hm-tab="rrg"], button:has-text("RRG")').first
+        if rrg_tab.count() > 0:
+            rrg_tab.click()
+            page.wait_for_timeout(800)
+            has_rrg_svg = page.locator("svg marker[id^='rrg-arrow-']").count() > 0
+            record("Main Home RRG tab & directional SVG arrow markers", has_rrg_svg)
+        else:
+            record("Main Home RRG tab found", False, "RRG tab button not found")
+
+        record("Main Home zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
+        ctx.close()
+
+        # ------------------------------------------------------------
+        # 2. Chart Scanner KR (000660) — Drawing Tools, Vol S/R, Backtester, ICT Jump
+        # ------------------------------------------------------------
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(timeout_ms)
+        p_err, c_err, _ = attach_error_collectors(page)
+
+        page.goto(f"{base_url}/?view=scanner&code=000660", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-drawing-toolbar", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(2500)
+
+        has_tools = (
+            page.locator('#cs-drawing-toolbar button[data-tool="select_draw"]').count() > 0
+            and page.locator('#cs-drawing-toolbar button[data-tool="long_pos"]').count() > 0
+            and page.locator('#cs-drawing-toolbar button[data-tool="short_pos"]').count() > 0
+            and page.locator("#cs-draw-sel-bar").count() > 0
+        )
+        record("Scanner Upgrade #2 (select_draw, long_pos, short_pos, sel-bar)", has_tools)
+
+        # Toggle Volume S/R ON -> OFF -> ON cleanly
+        vsr_lbl = page.locator("#cs-lbl-ql-vsr")
+        vsr_chk = page.locator("#cs-chk-ql-vsr")
+        if vsr_lbl.count() > 0:
+            vsr_lbl.click()
+            page.wait_for_timeout(600)
+            on1 = vsr_chk.is_checked()
+            vsr_lbl.click()
+            page.wait_for_timeout(400)
+            off1 = not vsr_chk.is_checked()
+            vsr_lbl.click()
+            page.wait_for_timeout(600)
+            on2 = vsr_chk.is_checked()
+            record("Scanner Volume S/R ON/OFF/ON toggle", on1 and off1 and on2)
+        else:
+            record("Scanner Volume S/R toggle found", False, "#cs-lbl-ql-vsr missing")
+
+        # Click Backtester preset ('단기' [data-bt-preset="short"]) -> verify zero P0-05 crash
+        bt_btn = page.locator('[data-bt-preset="short"]').first
+        if bt_btn.count() > 0:
+            bt_btn.click()
+            page.wait_for_timeout(500)
+            record("Scanner Backtester [data-bt-preset='short'] click (P0-05 guard)", len(p_err) == 0, "; ".join(p_err[:2]))
+        else:
+            record("Scanner Backtester preset button found", False, "[data-bt-preset='short'] missing")
+
+        # Upgrade #3: Clickable ICT table row jump
+        jump_row = page.locator("tr.cs-jumpable-row").first
+        if jump_row.count() > 0:
+            jump_row.click()
+            page.wait_for_timeout(300)
+            record("Scanner Upgrade #3 ICT table row click jump", len(p_err) == 0)
+        else:
+            record("Scanner Upgrade #3 ICT table row check", True, "no active rows for current dataset")
+
+        record("Scanner KR zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
+        ctx.close()
+
+        # ------------------------------------------------------------
+        # 3. Chart Scanner US (NVDA 5m) -> Time Machine (Short + Fan Chart) -> Risk Calc Handoff
+        # ------------------------------------------------------------
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(timeout_ms)
+        p_err, c_err, _ = attach_error_collectors(page)
+
+        page.goto(f"{base_url}/?view=scanner&code=NVDA&tf=5m", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-btn-ql-timemachine", state="visible", timeout=timeout_ms)
+        # Wait deterministically until NVDA candles finish loading (loading pill hidden + NVDA header rendered with last bar)
+        page.wait_for_function(
+            """() => {
+                const pill = document.getElementById('cs-chart-loading-pill');
+                const pillHidden = !pill || pill.style.display === 'none';
+                const hdr = document.getElementById('cs-stock-header') || document.querySelector('.cs-stock-header');
+                return pillHidden && hdr && hdr.innerText.includes('NVDA') && hdr.innerText.includes('마지막 봉');
+            }""",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(800)
+
+        page.locator("#cs-btn-ql-timemachine").click()
+        page.wait_for_selector("#cql-tm-dir-short", state="visible", timeout=10000)
+        page.wait_for_timeout(400)
+
+        has_fan = page.locator("#cql-tm-fan-canvas").count() > 0
+        # Toggle Short direction and verify stop > entry > target
+        page.locator("#cql-tm-dir-short").click()
+        page.wait_for_timeout(500)
+        tm_vals = page.evaluate("""() => ({
+            entry: Number(document.getElementById('cql-in-entry')?.value || 0),
+            stop: Number(document.getElementById('cql-in-stop')?.value || 0),
+            target: Number(document.getElementById('cql-in-target')?.value || 0),
+            hasFan: !!document.getElementById('cql-tm-fan-canvas'),
+            gapChecked: !!document.getElementById('cql-tm-gap-slip')?.checked
+        })""")
+        short_order_ok = tm_vals["entry"] > 0 and tm_vals["stop"] > tm_vals["entry"] and tm_vals["target"] < tm_vals["entry"]
+        record(
+            "Scanner Upgrade #4 Time Machine Short + Gap Slippage + Fan Chart",
+            has_fan and tm_vals["hasFan"] and tm_vals["gapChecked"] and short_order_ok,
+            str(tm_vals),
+        )
+
+        # Click handoff to Risk Calculator -> verify NVDA, USD, prices, and URL updated!
+        page.locator("#cql-send-calc").click()
+        page.wait_for_selector("#calc-entry-price", state="visible", timeout=10000)
+        page.wait_for_timeout(600)
+
+        handoff = page.evaluate("""() => ({
+            url: window.location.href,
+            name: document.getElementById('calc-item-name')?.value || '',
+            entry: Number(document.getElementById('calc-entry-price')?.value || 0),
+            stop: Number(document.getElementById('calc-stop-loss')?.value || 0),
+            target: Number(document.getElementById('calc-target-price')?.value || 0),
+            activeTab: document.querySelector('#calc-market-tabs .active')?.getAttribute('data-asset') || '',
+            activeDir: document.querySelector('#calc-dir-toggle .tw-dir-btn.active')?.getAttribute('data-dir') || ''
+        })""")
+        handoff_ok = (
+            ("NVDA" in handoff["name"].upper() or "NVIDIA" in handoff["name"].upper() or "code=NVDA" in handoff["url"])
+            and handoff["activeTab"] == "us"
+            and handoff["activeDir"] == "Short"
+            and abs(handoff["entry"] - tm_vals["entry"]) < 0.05
+            and abs(handoff["stop"] - tm_vals["stop"]) < 0.05
+            and abs(handoff["target"] - tm_vals["target"]) < 0.05
+            and "view=trader" in handoff["url"]
+        )
+        record("P0-01/P0-12 NVDA Time Machine Short -> Risk Calculator handoff", handoff_ok, str(handoff))
+
+        # ------------------------------------------------------------
+        # 4. Trader Room — Fee Toggle, Custom Currency, Analytics Upgrade #5
+        # ------------------------------------------------------------
+        res_before = page.locator("#calc-result-box").inner_text()
+        page.locator("#calc-include-fees").click()
+        page.wait_for_timeout(250)
+        res_after = page.locator("#calc-result-box").inner_text()
+        record("Trader Room Risk Calc #calc-include-fees updates net output", res_before != res_after)
+
+        # Switch to custom asset tab -> verify KRW '원' unit
+        custom_tab = page.locator('#calc-market-tabs [data-asset="custom"]')
+        if custom_tab.count() > 0:
+            custom_tab.click()
+            page.wait_for_timeout(300)
+            custom_txt = page.locator("#calc-result-box").inner_text()
+            record("Trader Room custom asset uses KRW unit", "원" in custom_txt)
+
+        # Switch to Analytics tab -> verify Upgrade #5 cards
+        page.goto(f"{base_url}/?view=trader&tab=trader-analytics", wait_until="domcontentloaded")
+        page.wait_for_selector("#tw-analytics-rcurve-card", state="visible", timeout=timeout_ms)
+        has_analytics = (
+            page.locator("#tw-analytics-rcurve-card").count() > 0
+            and page.locator("#tw-analytics-setup-card").count() > 0
+            and page.locator("#tw-analytics-mistake-card").count() > 0
+        )
+        record("Trader Room Upgrade #5 Analytics SVG R-Curve / Setup / Mistake cards", has_analytics)
+        record("Trader Room zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
+        ctx.close()
+
+        # ------------------------------------------------------------
+        # 5. Quant Hub (P0-07 Search + Upgrade #6 .ics Export)
+        # ------------------------------------------------------------
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(timeout_ms)
+        p_err, c_err, _ = attach_error_collectors(page)
+
+        page.goto(f"{base_url}/?view=quant&tab=quant-rising", wait_until="domcontentloaded")
+        page.wait_for_selector(".quant-hub-container", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1200)
+
+        search_input = page.locator(".quant-hub-container input[type='text'], .quant-hub-container input[type='search']").first
+        if search_input.count() > 0:
+            search_input.fill("삼")
+            page.wait_for_timeout(400)
+            # Click US market switch button right after search typing (P0-07)
+            us_btn = page.locator('.quant-hub-container .qh-mkt-btn[data-mkt="US"]').first
+            if us_btn.count() > 0:
+                us_btn.click()
+                page.wait_for_timeout(600)
+                is_us_active = page.locator('.quant-hub-container .qh-mkt-btn[data-mkt="US"].active').count() > 0
+                record("Quant Hub P0-07 buttons remain interactive after search input", is_us_active)
+            else:
+                record("Quant Hub US toggle button found", False, ".qh-mkt-btn[data-mkt='US'] missing")
+
+        page.goto(f"{base_url}/?view=quant&tab=quant-calendar", wait_until="domcontentloaded")
+        page.wait_for_selector("#qh-cal-export-ics", state="visible", timeout=timeout_ms)
+        record("Quant Hub Upgrade #6 Calendar .ics export button visible", True)
+        record("Quant Hub zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
+        ctx.close()
+
+        # ------------------------------------------------------------
+        # 6. Market Note, News Wire, Pro Watchlist, Suite X-Ray
+        # ------------------------------------------------------------
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(timeout_ms)
+        p_err, c_err, _ = attach_error_collectors(page)
+
+        for label, qs, sel in [
+            ("Market Note", "/?view=market-note", "#market-note-container"),
+            ("News Wire", "/?view=news-wire", "#news-wire-container"),
+            ("Pro Watchlist", "/?view=watchlist", "#pro-workspace-container, #pro-wl-kpi-grid"),
+            ("Suite Calculator Sub-Tabs (Avg)", "/?view=trader&tab=trader-calc&sub=avg", ".dj-suite-tab-btn"),
+        ]:
+            page.goto(f"{base_url}{qs}", wait_until="domcontentloaded")
+            page.wait_for_timeout(1200)
+            vis = page.locator(sel).first.is_visible() if page.locator(sel).count() > 0 else False
+            record(f"View render: {label}", vis)
+
+        record("Secondary views zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
+        ctx.close()
+
+        # ------------------------------------------------------------
+        # 7. Light Theme & Mobile 375px Horizontal Overflow Guard
+        # ------------------------------------------------------------
+        ctx = browser.new_context(viewport={"width": 375, "height": 812})
+        page = ctx.new_page()
+        page.set_default_timeout(timeout_ms)
+        p_err, c_err, _ = attach_error_collectors(page)
+
+        for label, qs in [
+            ("Mobile 375px Main Home", "/"),
+            ("Mobile 375px Scanner", "/?view=scanner&code=000660"),
+            ("Mobile 375px Trader Room", "/?view=trader&tab=trader-calc"),
+            ("Mobile 375px Quant Calendar", "/?view=quant&tab=quant-calendar"),
+        ]:
+            page.goto(f"{base_url}{qs}", wait_until="domcontentloaded")
+            page.wait_for_timeout(1400)
+            # Also activate light theme on the first check and keep testing
+            if "Main Home" in label:
+                page.evaluate("""() => {
+                    document.body.classList.add('light-theme');
+                    const m = document.querySelector('meta[name="theme-color"]');
+                    if (typeof window.toggleTheme === 'function') {}
+                }""")
+            dims = page.evaluate("() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })")
+            record(
+                f"{label} no horizontal overflow",
+                dims["sw"] <= dims["iw"] + 2,
+                f"scrollWidth={dims['sw']} innerWidth={dims['iw']}",
+            )
+
+        # Light theme toggle check
+        page.goto(f"{base_url}/", wait_until="domcontentloaded")
+        page.wait_for_timeout(800)
+        theme_btn = page.locator("#footer-theme-toggle, #theme-toggle-btn, .theme-toggle-btn").first
+        if theme_btn.count() > 0:
+            theme_btn.click()
+            page.wait_for_timeout(300)
+            lt_ok = page.evaluate("""() => ({
+                isLight: document.body.classList.contains('light-theme'),
+                metaColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content') || ''
+            })""")
+            record("Light theme toggle updates body & meta theme-color", lt_ok["isLight"] and lt_ok["metaColor"] != "#0a0b10", str(lt_ok))
+
+        record("Mobile & Light theme zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
+        ctx.close()
+        browser.close()
+
+    total = passed + len(failures)
+    print(f"\nE2E Summary: {passed}/{total} passed.")
+    if failures:
+        print("E2E_REGRESSION_FAILED")
+        for f in failures:
+            print("  ", f)
+        sys.exit(1)
+    print("E2E_REGRESSION_ALL_PASS")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", default="https://dajavata.com")
+    parser.add_argument("--timeout", type=int, default=25000)
+    args = parser.parse_args()
+    run_suite(args.url, args.timeout)

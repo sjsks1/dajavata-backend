@@ -444,9 +444,10 @@
 
     // 백엔드 미국 실시간 시세 API(/api/stocks/realtime-us)로 미국 퀀트 허브 핵심 종목·ETF 즉시 동기화
     let liveQuantUsSyncDone = false;
+    let liveQuantUsSyncInFlight = false;
     async function syncQuantHubLiveUsQuotes(force = false) {
-        if (!state.cache || (liveQuantUsSyncDone && !force)) return;
-        liveQuantUsSyncDone = true;
+        if (!state.cache || liveQuantUsSyncInFlight || (liveQuantUsSyncDone && !force)) return;
+        liveQuantUsSyncInFlight = true;
 
         try {
             const c = state.cache;
@@ -477,6 +478,7 @@
                 if (res && res.realtime) Object.assign(umap, res.realtime);
             });
             if (Object.keys(umap).length === 0) return;
+            liveQuantUsSyncDone = true;
 
             let updated = false;
             const patchUs = (obj, kSym, kPx, kChg) => {
@@ -510,7 +512,10 @@
                     const info = umap[sym];
                     if (info && info.price > 0) {
                         r.px = info.price;
-                        if (info.day1 != null) r.day1 = Number(info.day1);
+                        if (info.day1 != null) {
+                            r.day1 = Number(info.day1);
+                            r.chg = Number(info.day1);
+                        }
                         updated = true;
                     }
                 });
@@ -529,6 +534,9 @@
                 }
             }
         } catch (e) { }
+        finally {
+            liveQuantUsSyncInFlight = false;
+        }
     }
 
     // 데이터 로드 (동일 출처 Fresh-First + 인플라이트 중복 방지 + 장애 시 GitHub Raw/백엔드/CDN 폴백)
@@ -1537,14 +1545,26 @@
             { date: clampBusinessDay(year, month, 31), code: '035420', name: 'NAVER', when: 'pre', title: `NAVER (035420) ${qLabel} 경영실적 컨퍼런스콜`, sub: '서치플랫폼 AI 광고 효율 개선 및 커머스 성장률 점검', badge: '장전발표', key: true }
         ].map(enrichKrEvent);
 
-        const ipos = [
-            { date: clampBusinessDay(year, month, 6), code: '475150', title: 'SK이터닉스 / 에너지 인프라 기관 의무보유 확약 점검', sub: '코스피 신재생·ESS·전력 테마 수급 이벤트', badge: '수급일정', key: true },
-            { date: clampBusinessDay(year, month, 14), code: '468530', title: '셀비온 (468530) 코스닥 상장 및 바이오 공모 수급 점검', sub: '방사성의약품 신약 개발 전문 바이오 기업', badge: 'IPO상장', key: true },
-            { date: clampBusinessDay(year, month, 18), code: '476060', title: '와이제이링크 (476060) SMT 스마트 공정 장비 상장 일정', sub: '글로벌 표면실장 장비 공급사 코스닥 상장', badge: 'IPO상장', key: true },
-            { date: clampBusinessDay(year, month, 24), code: '478440', title: '씨메스 (478440) AI 3D 비전 로봇 솔루션 상장 일정', sub: '지능형 로봇 솔루션 전문기업 (SKT·쿠팡 파트너)', badge: 'IPO상장', key: true },
-            { date: clampBusinessDay(year, month, 28), code: '479880', title: '클로봇 (479880) 실내 자율주행 로봇 플랫폼 상장 일정', sub: '현대차·네이버 투자 자율주행 로봇 소프트웨어 기업', badge: 'IPO상장', key: true },
-            { date: clampBusinessDay(year, month, 30), code: '481850', title: '에이럭스 / 탑런토탈솔루션 신규 상장 및 공모 일정', sub: '드론·로봇 에듀테크 및 전장 디스플레이 부품 공모주', badge: 'IPO상장', key: true }
-        ].map(enrichKrEvent);
+        const ymPrefix = `${year}-${String(month).padStart(2, '0')}`;
+        const liveKrIpos = ((state.cache && state.cache.money_flow && state.cache.money_flow.krLatestIpos) || [])
+            .filter(ip => String(ip.date || ip.listedDate || '').startsWith(ymPrefix))
+            .map(ip => {
+                const cd = String(ip.code || ip.symbol || ip.s || '').trim();
+                const nm = String(ip.name || ip.company || ip.n || cd).trim();
+                const dt = String(ip.date || ip.listedDate || '').slice(0, 10);
+                const mktTag = ip.market || ip.exchange || 'KRX';
+                const pxStr = ip.price ? `현재가 ${Number(ip.price).toLocaleString()}원` : '신규 상장';
+                return {
+                    date: dt,
+                    code: cd,
+                    name: nm,
+                    title: `${nm} (${cd}) ${mktTag} 신규 상장`,
+                    sub: `${pxStr} · KRX 공식 신규상장 데이터 연동`,
+                    badge: 'IPO상장',
+                    key: true
+                };
+            });
+        const ipos = liveKrIpos.map(enrichKrEvent);
 
         const splits = [
             { date: clampBusinessDay(year, month, 10), code: '105560', title: 'KB금융 (105560) 자사주 매입·소각 이행 공시', sub: '코리아 밸류업 지수 핵심 편입 종목 주주환원 실행', badge: '자사주소각', key: true },
@@ -1926,13 +1946,18 @@
                         ${mkt === 'US' ? 'S&P 500, Nasdaq 100, Dow Jones 주요 대형주(Key) 및 미국 상장 전체 종목(All)' : 'KOSPI 200 · 코스닥 주요 기업 실적·IPO·밸류업·거시경제 일정'}
                     </div>
                 </div>
-                <div style="display:inline-flex; border:1px solid var(--border); border-radius:7px; overflow:hidden;">
-                    <button type="button" class="qh-cal-mode-btn" data-cal-mode="key" style="border:none; padding:7px 14px; font-weight:800; font-size:12.5px; cursor:pointer; background:${isKeyOnly ? '#f59e0b' : 'transparent'}; color:${isKeyOnly ? '#0f172a' : 'var(--text-main)'};">
-                        Key · ${activeDayCounts.key}
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <button type="button" id="qh-cal-export-ics" class="qh-pill" style="padding:6px 12px; border-color:rgba(56,189,248,0.45); color:#38bdf8; font-weight:800;" title="현재 보고 있는 증시 일정을 구글·아이폰·삼성 캘린더(.ics) 파일로 저장">
+                        📅 .ics 캘린더 내보내기
                     </button>
-                    <button type="button" class="qh-cal-mode-btn" data-cal-mode="all" style="border:none; padding:7px 14px; font-weight:800; font-size:12.5px; cursor:pointer; background:${!isKeyOnly ? '#f59e0b' : 'transparent'}; color:${!isKeyOnly ? '#0f172a' : 'var(--text-main)'};">
-                        All · ${activeDayCounts.all}
-                    </button>
+                    <div style="display:inline-flex; border:1px solid var(--border); border-radius:7px; overflow:hidden;">
+                        <button type="button" class="qh-cal-mode-btn" data-cal-mode="key" style="border:none; padding:7px 14px; font-weight:800; font-size:12.5px; cursor:pointer; background:${isKeyOnly ? '#f59e0b' : 'transparent'}; color:${isKeyOnly ? '#0f172a' : 'var(--text-main)'};">
+                            Key · ${activeDayCounts.key}
+                        </button>
+                        <button type="button" class="qh-cal-mode-btn" data-cal-mode="all" style="border:none; padding:7px 14px; font-weight:800; font-size:12.5px; cursor:pointer; background:${!isKeyOnly ? '#f59e0b' : 'transparent'}; color:${!isKeyOnly ? '#0f172a' : 'var(--text-main)'};">
+                            All · ${activeDayCounts.all}
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -2502,8 +2527,8 @@
                 </div>
             </div>
 
-            <!-- 좌측 멀티 차트 컬럼 + 우측 Latest IPOs 게이지 패널 (GoodStock123 /ipo 2단 레이아웃 완벽 구현) -->
-            <div style="display:grid; grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr); gap:16px; align-items:start;">
+            <!-- 좌측 멀티 차트 컬럼 + 우측 Latest IPOs 게이지 패널 (모바일 1단 반응형 대응) -->
+            <div class="qh-mf-two-col">
                 
                 <!-- [좌측 컬럼] 8대 매크로 & IPO 차트 시리즈 -->
                 <div style="display:flex; flex-direction:column; gap:16px;">
@@ -2539,16 +2564,16 @@
                             <div>
                                 <span class="qh-badge" style="background:rgba(245,158,11,0.18); color:#fbbf24;">INDEX & IPO ACTIVITY</span>
                                 <strong style="margin-left:8px; font-size:15px;">
-                                    ${mkt === 'KR' ? '🇰🇷 KOSPI 지수 장기 추이 & 공모주 유동성 사이클' : '🇺🇸 S&P 500 지수 장기 추이 & IPO 과열/침체 사이클 (2005–2026)'}
+                                    ${mkt === 'KR' ? '🇰🇷 국내 투자자예탁금 (조 원) 실측 추이 & 유동성 사이클' : '🇺🇸 S&P 500 지수 장기 추이 & IPO 과열/침체 사이클 (2005–2026)'}
                                 </strong>
                             </div>
-                            <span style="font-size:12px; color:var(--text-muted);">약세장(-20%↓) 구간 IPO 급감 · 유동성 피크 구간 IPO 급증</span>
+                            <span style="font-size:12px; color:var(--text-muted);">${mkt === 'KR' ? '금융투자협회·네이버 증권 공식 일별 예탁금 실측' : '약세장(-20%↓) 구간 IPO 급감 · 유동성 피크 구간 IPO 급증'}</span>
                         </div>
                         ${buildSvgAreaChart(
                     mkt === 'KR'
-                        ? ipoYears.map((y, idx) => [`${y.y}`, 1950 + idx * 85 + (Number(y.n) || 90) * 3.5])
+                        ? (krDepositSeries.length >= 2 ? krDepositSeries.map(pt => [pt[0], pt[1]]) : [])
                         : spxSeries,
-                    { color: '#f59e0b', unit: '', prefix: mkt === 'KR' ? '' : '', height: 180 }
+                    { color: '#f59e0b', unit: mkt === 'KR' ? '조' : '', prefix: '', height: 180 }
                 )}
                     </div>
 
@@ -2889,7 +2914,7 @@
         }
     }
 
-    function bindEvents(container, buildCurrentBodyHtml) {
+    function bindEvents(container, buildCurrentBodyHtml, skipSearchInputs = false) {
         // 0. 안전 위임 클릭: AI 차트 버튼 (작은따옴표 포함 미국 기업명 McDonald's 등 100% 무오류 처리)
         if (!container._qhDelegatedChartClick) {
             container._qhDelegatedChartClick = true;
@@ -2907,8 +2932,10 @@
 
         // 한글 IME 조합 깨짐 방지용 DOM-보존 부분 갱신 검색 바인더
         function bindImeSafeSearch(selector, stateKey) {
+            if (skipSearchInputs) return;
             const inp = container.querySelector(selector);
-            if (!inp) return;
+            if (!inp || inp._qhImeBound) return;
+            inp._qhImeBound = true;
             let composing = false;
             let timer = null;
 
@@ -2957,31 +2984,8 @@
 
                 syncBranch(liveRoot, tmp);
 
-                liveRoot.querySelectorAll('[data-peer-idx]').forEach(tr => {
-                    tr.onclick = () => {
-                        state.peerSelectedGroupIdx = Number(tr.getAttribute('data-peer-idx'));
-                        render();
-                    };
-                });
-                liveRoot.querySelectorAll('[data-us-guru-cik]').forEach(card => {
-                    card.onclick = () => {
-                        state.selectedGuruCikUS = card.getAttribute('data-us-guru-cik');
-                        render();
-                    };
-                });
-                liveRoot.querySelectorAll('[data-kr-guru]').forEach(card => {
-                    card.onclick = () => {
-                        state.selectedGuruIdKR = card.getAttribute('data-kr-guru');
-                        render();
-                    };
-                });
-                liveRoot.querySelectorAll('[data-cal-date]').forEach(cell => {
-                    cell.onclick = () => {
-                        const dt = cell.getAttribute('data-cal-date');
-                        state.calSelectedDate = (state.calSelectedDate === dt) ? 'ALL' : dt;
-                        render();
-                    };
-                });
+                // cloneNode로 교체된 모든 필터·탭·캘린더·피어·구루 버튼 이벤트 일괄 재바인딩 (검색 후 버튼 먹통 원천 차단)
+                bindEvents(container, buildCurrentBodyHtml, true);
             };
 
             const schedulePatch = () => {
@@ -3222,11 +3226,12 @@
                         if (d && d.rows && d.rows.length > 0) {
                             state.dynamicGuruHoldingsUS[cik] = d.rows.slice(0, 30);
                             render();
-                            return;
+                            return true;
                         }
                     }
                 } catch (e) { }
             }
+            return false;
         }
 
         container.querySelectorAll('[data-us-guru-cik]').forEach(card => {
@@ -3245,11 +3250,73 @@
         if (liveGuruBtn) {
             liveGuruBtn.addEventListener('click', async () => {
                 const cik = liveGuruBtn.getAttribute('data-cik');
+                liveGuruBtn.disabled = true;
                 liveGuruBtn.textContent = '13F 공시 데이터 불러오는 중...';
-                await fetchGuruHoldingsByCik(cik);
+                let ok = false;
+                try {
+                    ok = await fetchGuruHoldingsByCik(cik);
+                } finally {
+                    if (!ok && document.body.contains(liveGuruBtn)) {
+                        liveGuruBtn.disabled = false;
+                        liveGuruBtn.textContent = '조회 지연 — 다시 시도하기 ↻';
+                    }
+                }
             });
         }
         bindImeSafeSearch('#qh-guru-search', 'guruSearch');
+
+        // 캘린더 .ics 내보내기 (구글·애플·삼성 캘린더 1-클릭 등록 · Upgrade ⑥)
+        const icsBtn = container.querySelector('#qh-cal-export-ics');
+        if (icsBtn && !icsBtn._qhIcsBound) {
+            icsBtn._qhIcsBound = true;
+            icsBtn.addEventListener('click', () => {
+                const yr = state.calYear, mo = state.calMonth;
+                const ymStr = `${yr}-${String(mo).padStart(2, '0')}`;
+                const rows = Array.from(container.querySelectorAll('#qh-cal-detail-scroll tbody tr, .qh-cal-event-row'));
+                const calEvents = [];
+                rows.forEach((tr, idx) => {
+                    const txt = (tr.textContent || '').replace(/\s+/g, ' ').trim();
+                    const dtMatch = txt.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+                    const dtStr = dtMatch ? dtMatch[1] : (state.calSelectedDate && state.calSelectedDate !== 'ALL' ? state.calSelectedDate : `${ymStr}-01`);
+                    const tds = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+                    const summary = (tds[1] || tds[0] || txt).slice(0, 90);
+                    const desc = tds.join(' | ').slice(0, 220);
+                    if (summary) calEvents.push({ dt: dtStr.replace(/-/g, ''), summary, desc, idx });
+                });
+                if (calEvents.length === 0) {
+                    alert('내보낼 증시 일정이 없습니다. 다른 날짜나 카테고리를 선택해 주세요.');
+                    return;
+                }
+                const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+                const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+                const lines = [
+                    'BEGIN:VCALENDAR',
+                    'VERSION:2.0',
+                    'PRODID:-//DAJAVATA//Market Calendar//KO',
+                    'CALSCALE:GREGORIAN',
+                    'X-WR-CALNAME:DAJAVATA 증시 캘린더'
+                ];
+                calEvents.slice(0, 120).forEach(ev => {
+                    lines.push(
+                        'BEGIN:VEVENT',
+                        `UID:dajavata-${ev.dt}-${ev.idx}-${Date.now()}@dajavata.com`,
+                        `DTSTAMP:${stamp}`,
+                        `DTSTART;VALUE=DATE:${ev.dt}`,
+                        `SUMMARY:[DAJAVATA] ${escIcs(ev.summary)}`,
+                        `DESCRIPTION:${escIcs(ev.desc)}`,
+                        'END:VEVENT'
+                    );
+                });
+                lines.push('END:VCALENDAR');
+                const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `dajavata_calendar_${state.market}_${ymStr}_${state.calCategory}.ics`;
+                a.click();
+                URL.revokeObjectURL(url);
+            });
+        }
 
         // 10. Money Flow (ETF/펀드 포함 토글 & CFTC 선물 지수 탭)
         const mfFundsCheckbox = container.querySelector('#qh-mf-include-funds');

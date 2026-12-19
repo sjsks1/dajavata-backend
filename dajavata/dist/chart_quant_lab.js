@@ -631,8 +631,8 @@
             const risk = isLong ? (entryPx - sl) : (sl - entryPx);
             const rew1 = isLong ? (tp1 - entryPx) : (entryPx - tp1);
             const rew2 = isLong ? (tp2 - entryPx) : (entryPx - tp2);
-            // Skip if risk invalid or TP2 < 1.0R or entry already gapped past SL/TP2
-            if (!(risk > 0) || rew2 < risk * 1.0) return null;
+            // Skip if risk invalid or TP1 <= 0 or TP2 < 1.0R or entry already gapped past SL/TP2
+            if (!(risk > 0) || !(rew1 > 0) || rew2 < risk * 1.0) return null;
 
             return {
                 id: `${sig.kind}_${sig.idx}`,
@@ -665,9 +665,10 @@
             const lo = Number(c.low) || 0;
             const cl = Number(c.close) || 0;
 
-            // Step A: Activate pending signal at today's open
+            // Step A: Activate pending signal at today's open (fallback to close when open is 0/missing)
             if (pendingSignal) {
-                const plan = createTradePlan(pendingSignal, i, op);
+                const effOpen = op > 0 ? op : cl;
+                const plan = effOpen > 0 ? createTradePlan(pendingSignal, i, effOpen) : null;
                 if (plan) {
                     if (activeTrade && pendingSignal.kind !== 'pullback') {
                         activeTrade.status = 'closed';
@@ -2481,7 +2482,24 @@
         };
     }
 
+    let mtfAbortCtrl = null;
+    let mtfWickAbortCtrl = null;
+    function setMtfDailyCache(code, candles) {
+        if (!code || !Array.isArray(candles) || candles.length < 20) return;
+        mtfDailyCache.set(code, { ts: Date.now(), candles });
+        if (mtfDailyCache.size > 30) {
+            const oldestKey = mtfDailyCache.keys().next().value;
+            if (oldestKey) mtfDailyCache.delete(oldestKey);
+        }
+    }
+
     function recomputeMtfAsyncIfNeeded() {
+        const mySeq = ++mtfFetchSeq;
+        if (mtfAbortCtrl) { try { mtfAbortCtrl.abort(); } catch (e) {} mtfAbortCtrl = null; }
+        if (!state.showMtf || !state.candles.length) {
+            state.mtf = null;
+            return;
+        }
         const tfMeta = getTfMeta(state.timeframe);
         const effTf = resolveEffectiveMtf(tfMeta.code, state.mtfTf);
         const curRank = getMtfRank(tfMeta.code);
@@ -2523,14 +2541,13 @@
         renderSummaryBar();
         renderMtfMatrixPanel();
 
-        const mySeq = ++mtfFetchSeq;
-        const apiBase = (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
-            ? 'https://dajavata-backend.onrender.com'
-            : 'https://dajavata-backend.onrender.com';
-        fetch(`${apiBase}/api/chart/${encodeURIComponent(code)}?timeframe=day`)
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        mtfAbortCtrl = ctrl;
+        const apiBase = 'https://dajavata-backend.onrender.com';
+        fetch(`${apiBase}/api/chart/${encodeURIComponent(code)}?periodType=dayCandle`, ctrl ? { signal: ctrl.signal } : undefined)
             .then((r) => (r.ok ? r.json() : null))
             .then((d) => {
-                if (mySeq !== mtfFetchSeq || !d) return;
+                if (mySeq !== mtfFetchSeq || !d || !state.showMtf || !state.stock || state.stock.code !== code) return;
                 const raw = d.priceInfos || d.candles || d.data || (Array.isArray(d) ? d : []);
                 const parsed = raw.map((it) => {
                     const ds = String(it.localDate || it.date || it.time || '');
@@ -2545,7 +2562,7 @@
                     };
                 }).filter((c) => c.time && c.close > 0);
                 if (parsed.length >= 20) {
-                    mtfDailyCache.set(code, { ts: Date.now(), candles: parsed });
+                    setMtfDailyCache(code, parsed);
                     const htfCandles = effTf === '1D' ? parsed : aggregateCandlesToTf(parsed, effTf);
                     state.mtf = computeMtfIndicators(htfCandles, state.candles, effTf);
                     renderSummaryBar();
@@ -2698,6 +2715,8 @@
     }
 
     function recomputeMtfWickAsyncIfNeeded() {
+        const mySeq = ++mtfWickFetchSeq;
+        if (mtfWickAbortCtrl) { try { mtfWickAbortCtrl.abort(); } catch (e) {} mtfWickAbortCtrl = null; }
         if (!state.showVolSr || !state.vsrShowMtfWick || !state.candles.length) {
             state.mtfWick = null;
             return;
@@ -2727,11 +2746,12 @@
         renderSummaryBar();
         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
 
-        const mySeq = ++mtfWickFetchSeq;
-        fetch(`https://dajavata-backend.onrender.com/api/chart/${encodeURIComponent(code)}?timeframe=day`)
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        mtfWickAbortCtrl = ctrl;
+        fetch(`https://dajavata-backend.onrender.com/api/chart/${encodeURIComponent(code)}?periodType=dayCandle`, ctrl ? { signal: ctrl.signal } : undefined)
             .then((r) => (r.ok ? r.json() : null))
             .then((d) => {
-                if (mySeq !== mtfWickFetchSeq || !d) return;
+                if (mySeq !== mtfWickFetchSeq || !d || !state.showVolSr || !state.vsrShowMtfWick || !state.stock || state.stock.code !== code) return;
                 const raw = d.priceInfos || d.candles || d.data || (Array.isArray(d) ? d : []);
                 const parsed = raw.map((it) => {
                     const ds = String(it.localDate || it.date || it.time || '');
@@ -2746,7 +2766,7 @@
                     };
                 }).filter((c) => c.time && c.close > 0);
                 if (parsed.length >= 20) {
-                    mtfDailyCache.set(code, { ts: Date.now(), candles: parsed });
+                    setMtfDailyCache(code, parsed);
                     if (state.showVolSr && state.vsrShowMtfWick) {
                         state.mtfWick = computeMtfWickZones(state.candles, tfMeta, parsed);
                         renderSummaryBar();
@@ -3395,6 +3415,24 @@
     // =========================================================================
     // Canvas Overlay Drawing (Hooks cleanly into chart_scanner.js redrawDrawings)
     // =========================================================================
+    function safeRoundRect(ctx, x, y, w, h, r) {
+        if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(x, y, w, h, r);
+            return;
+        }
+        const rad = Math.min(r, w / 2, h / 2);
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+    }
+
     function drawPill(ctx, text, x, y, bg, border, fg) {
         ctx.save();
         ctx.font = 'bold 10px Pretendard Variable, sans-serif';
@@ -3592,13 +3630,14 @@
         const kijun = new Array(n).fill(null);
         const rawSpanA = new Array(n).fill(null);
         const rawSpanB = new Array(n).fill(null);
+        const disp = n >= 60 ? 26 : Math.max(8, Math.floor(n / 3));
+        const spanBLen = Math.min(52, Math.max(18, n - disp));
         for (let i = 0; i < n; i++) {
             tenkan[i] = midRange(i, 9);
-            kijun[i] = midRange(i, 26);
+            kijun[i] = midRange(i, Math.min(26, Math.max(12, Math.floor(n / 2))));
             if (tenkan[i] != null && kijun[i] != null) rawSpanA[i] = (tenkan[i] + kijun[i]) / 2;
-            rawSpanB[i] = midRange(i, Math.min(52, n));
+            rawSpanB[i] = midRange(i, spanBLen);
         }
-        const disp = 26;
         const spanA = new Array(n).fill(null);
         const spanB = new Array(n).fill(null);
         for (let i = 0; i < n; i++) {
@@ -4458,7 +4497,7 @@
             const ty = isBull ? Math.min(H - 18, fy + 16) : Math.max(18, fy - 16);
             ctx.fillStyle = isBull ? (isLight ? '#059669' : '#16a34a') : (isLight ? '#dc2626' : '#dc2626');
             ctx.beginPath();
-            ctx.roundRect(fx - tw / 2, ty - 9, tw, 18, 5);
+            safeRoundRect(ctx, fx - tw / 2, ty - 9, tw, 18, 5);
             ctx.fill();
             ctx.fillStyle = '#ffffff';
             ctx.fillText(txt, fx, ty);
@@ -4475,7 +4514,7 @@
                 const bx = Math.max(44, rightX - bw - 8);
                 ctx.fillStyle = isBull ? (isLight ? 'rgba(5,150,105,0.94)' : 'rgba(22,163,74,0.92)') : (isLight ? 'rgba(220,38,38,0.94)' : 'rgba(220,38,38,0.92)');
                 ctx.beginPath();
-                ctx.roundRect(bx, ly - 10, bw, 20, 5);
+                safeRoundRect(ctx, bx, ly - 10, bw, 20, 5);
                 ctx.fill();
                 ctx.fillStyle = '#ffffff';
                 ctx.textAlign = 'center';
@@ -4746,11 +4785,22 @@
         const list = acp.patterns || [];
         list.forEach((pat, idx) => {
             const isLatest = (idx === list.length - 1);
-            const rawX0 = timeScale.timeToCoordinate(pat.t0);
+            let rawX0 = timeScale.timeToCoordinate(pat.t0);
             const rawX1 = timeScale.timeToCoordinate(pat.t1);
-            const yU0 = safeY(pat.u0), yU1 = safeY(pat.u1);
-            const yL0 = safeY(pat.l0), yL1 = safeY(pat.l1);
-            if (rawX0 == null || rawX1 == null || yU0 == null || yU1 == null || yL0 == null || yL1 == null) return;
+            let yU0 = safeY(pat.u0), yU1 = safeY(pat.u1);
+            let yL0 = safeY(pat.l0), yL1 = safeY(pat.l1);
+            if (rawX1 == null || yU0 == null || yU1 == null || yL0 == null || yL1 == null) return;
+            // 시작 봉이 좌측으로 스크롤 아웃되었어도 끝 봉이 화면에 보이면 좌측 경계로 선형 보간해 패턴 유지
+            if (rawX0 == null) {
+                const vr = timeScale.getVisibleLogicalRange();
+                const barSpan = Math.max(1, (pat.i1 || 1) - (pat.i0 || 0));
+                if (vr && pat.i0 != null && pat.i1 != null && rawX1 > 44) {
+                    const pxPerBar = Math.max(2, (rightX - 44) / Math.max(10, vr.to - vr.from));
+                    rawX0 = rawX1 - barSpan * pxPerBar;
+                } else {
+                    return;
+                }
+            }
             if (rawX1 < 44 || rawX0 > rightX) return;
 
             const rgb = pat.bias === 'bull'
@@ -4794,10 +4844,20 @@
                 ctx.setLineDash([]);
             }
 
-            // Auto Right-Extension Rays on latest pattern (DAJAVATA upgrade over TradingView original!)
+            // Auto Right-Extension Rays on latest pattern (수렴 삼각형/쐐기 꼭짓점에서 연장 종료하여 X자 교차 방지)
             if (isLatest && state.acpExtend && rawX1 < rightX - 10 && rawX1 > rawX0) {
                 const spanPx = rawX1 - rawX0;
-                const extX = rightX - 6;
+                const dU = (yU1 - yU0) / spanPx;
+                const dL = (yL1 - yL0) / spanPx;
+                let extX = rightX - 6;
+                const gapAt1 = yL1 - yU1;
+                const slopeDiff = dU - dL; // 수렴 시 gapAt1과 같은 부호로 교차점 존재
+                if (Math.abs(slopeDiff) > 1e-6) {
+                    const dxApex = gapAt1 / slopeDiff;
+                    if (dxApex > 0 && rawX1 + dxApex < extX) {
+                        extX = rawX1 + dxApex;
+                    }
+                }
                 const ratio = (extX - rawX0) / spanPx;
                 const extYU = yU0 + (yU1 - yU0) * ratio;
                 const extYL = yL0 + (yL1 - yL0) * ratio;
@@ -5493,7 +5553,8 @@
                 m.swingLabels.forEach((sl) => {
                     if (sl.idx < start || sl.idx >= endIdx) return;
                     const sx = toX(sl.idx);
-                    const sy = sl.isHigh ? Math.max(padT + 10, toY(sl.price) - 10) : Math.min(h - padB - 10, toY(sl.price) + 12);
+                    const isHi = sl.kind === 'high' || sl.isHigh === true;
+                    const sy = isHi ? Math.max(padT + 10, toY(sl.price) - 10) : Math.min(h - padB - 10, toY(sl.price) + 12);
                     ctx.fillStyle = (sl.tag === 'HH' || sl.tag === 'HL') ? '#10b981' : '#f87171';
                     ctx.fillText(sl.tag, sx, sy);
                 });
@@ -5511,6 +5572,9 @@
                 if (activeKey === 'rsi' && state.mtfRsiDiv && Array.isArray(m.rsiDivs)) {
                     const toYR = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
                     ctx.save();
+                    ctx.beginPath();
+                    ctx.rect(padL, padT, plotW, plotH);
+                    ctx.clip();
                     m.rsiDivs.forEach((dv) => {
                         if (dv.i2 < start || dv.i1 >= endIdx) return;
                         const x1 = toX(dv.i1), y1 = toYR(dv.r1), x2 = toX(dv.i2), y2 = toYR(dv.r2);
@@ -7709,9 +7773,10 @@
                 vsrCalcBtn.addEventListener('click', () => {
                     const v = state.volSr;
                     if (!v || !v.activeSup) return;
+                    const floorPx = state.isOverseas ? 0.01 : 1;
                     const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
                     const entry = roundPx(v.lastClose);
-                    const stop = roundPx(Math.max(1, v.activeSup.lo));
+                    const stop = roundPx(Math.max(floorPx, v.activeSup.lo));
                     const target = roundPx((v.activeRes && v.activeRes.mid > v.lastClose) ? v.activeRes.mid : (v.lastClose + (v.lastClose - v.activeSup.lo) * 2));
                     if (entry > stop && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                         sendToRiskCalculator(entry, stop, target, '볼륨 지지·저항');
@@ -7766,7 +7831,9 @@
                     if (!tr || tr.dir !== 'long') return;
                     const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
                     const entry = roundPx(tr.entry);
-                    const stop = roundPx(tr.curSL);
+                    // TP1 도달 후 본절 이동(curSL === entry) 상태에서는 initSL을 사용해 데드클릭(0-리스크) 방지
+                    const rawStop = (tr.curSL < tr.entry) ? tr.curSL : (tr.initSL < tr.entry ? tr.initSL : tr.entry * 0.96);
+                    const stop = roundPx(rawStop);
                     const target = roundPx(tr.tp2);
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                         sendToRiskCalculator(entry, stop, target, 'SMC 스윕 반전');
@@ -7805,15 +7872,17 @@
                     const k = state.klc;
                     if (!k) return;
                     const tr = k.selected && k.selected.activeTrade;
+                    const floorPx = state.isOverseas ? 0.01 : 1;
                     const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
                     let entry = 0, stop = 0, target = 0;
                     if (tr && tr.dir === 'long') {
                         entry = roundPx(tr.entry);
-                        stop = roundPx(tr.curSL);
+                        const rawStop = (tr.curSL < tr.entry) ? tr.curSL : (tr.initSL < tr.entry ? tr.initSL : tr.entry * 0.96);
+                        stop = roundPx(Math.max(floorPx, rawStop));
                         target = roundPx(tr.tp2);
                     } else if (k.nearestSup) {
                         entry = roundPx(k.lastClose);
-                        stop = roundPx(Math.max(1, k.nearestSup.lo));
+                        stop = roundPx(Math.max(floorPx, k.nearestSup.lo));
                         target = roundPx((k.nearestRes && k.nearestRes.lo > k.lastClose) ? k.nearestRes.lo : (k.lastClose + (k.lastClose - k.nearestSup.lo) * 2));
                     }
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
@@ -7877,13 +7946,14 @@
                     const a = state.acp;
                     const lat = a && a.latest;
                     if (!lat) return;
+                    const floorPx = state.isOverseas ? 0.01 : 1;
                     const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
                     const entry = roundPx(a.lastClose);
-                    const stop = roundPx(Math.max(1, lat.curL * 0.992));
+                    const stop = roundPx(Math.max(floorPx, lat.curL * 0.992));
                     const estTarget = Math.max(lat.curU + lat.patH * 0.85, a.lastClose + (a.lastClose - stop) * 2);
                     const target = roundPx(estTarget);
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        sendToRiskCalculator(entry, stop, target, 'SMC 스윕 반전');
+                        sendToRiskCalculator(entry, stop, target, '오토 차트 패턴');
                     }
                 });
             }
@@ -7916,12 +7986,13 @@
                 t5CalcBtn.addEventListener('click', () => {
                     const t5 = state.top5;
                     if (!t5 || !t5.st || t5.st.lastVal == null) return;
+                    const floorPx = state.isOverseas ? 0.01 : 1;
                     const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
                     const entry = roundPx(t5.lastClose);
-                    const stop = roundPx(Math.max(1, t5.st.lastVal));
+                    const stop = roundPx(Math.max(floorPx, t5.st.lastVal));
                     const target = roundPx(entry + (entry - stop) * 2.5);
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        sendToRiskCalculator(entry, stop, target, 'SMC 스윕 반전');
+                        sendToRiskCalculator(entry, stop, target, '슈퍼트렌드·스퀴즈');
                     }
                 });
             }
@@ -7954,6 +8025,7 @@
                 clsCalcBtn.addEventListener('click', () => {
                     const c = state.classic;
                     if (!c || !c.lastClose) return;
+                    const floorPx = state.isOverseas ? 0.01 : 1;
                     const roundPx = (val) => state.isOverseas ? Number(Number(val).toFixed(2)) : Math.round(Number(val));
                     const entry = roundPx(c.lastClose);
                     const n = c.bars - 1;
@@ -7963,10 +8035,10 @@
                     if (c.ema5.ema50[n] != null) cands.push(c.ema5.ema50[n]);
                     if (c.bb.lo[n] != null) cands.push(c.bb.lo[n]);
                     const validStops = cands.filter((p) => p > 0 && p < entry * 0.985 && p > entry * 0.84).sort((a, b) => b - a);
-                    const stop = roundPx(validStops.length ? validStops[0] : Math.max(1, entry * 0.95));
+                    const stop = roundPx(validStops.length ? validStops[0] : Math.max(floorPx, entry * 0.95));
                     const target = roundPx(entry + (entry - stop) * 2.0);
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        sendToRiskCalculator(entry, stop, target, 'SMC 스윕 반전');
+                        sendToRiskCalculator(entry, stop, target, '클래식 5종 팩');
                     }
                 });
             }
@@ -7974,58 +8046,121 @@
     }
 
     // =========================================================================
-    // 5. Time Machine Monte Carlo Bootstrap Simulator Modal
+    // 5. Time Machine Monte Carlo Bootstrap Simulator Modal (Long+Short · Gap Slippage · 30-Path Fan)
     // =========================================================================
-    function runBootstrapSimulation(candles, entry, stop, target, horizonDays, paths) {
+    function runBootstrapSimulation(candles, entry, stop, target, horizonDays, paths, opts = {}) {
+        const dir = opts.direction === 'short' ? 'short' : 'long';
+        const useGapSlip = opts.useGapSlippage !== false;
+        const isShort = dir === 'short';
         const recent = candles.slice(Math.max(0, candles.length - 250));
         const dailyRets = [];
         for (let i = 1; i < recent.length; i++) {
             const prevC = Number(recent[i - 1].close);
             const cur = recent[i];
-            if (prevC > 0 && cur.close > 0) {
+            const cCl = Number(cur.close);
+            if (prevC > 0 && cCl > 0) {
+                const cOp = Number(cur.open) > 0 ? Number(cur.open) : cCl;
+                const cHi = Number(cur.high) > 0 ? Number(cur.high) : Math.max(cOp, cCl);
+                const cLo = Number(cur.low) > 0 ? Number(cur.low) : Math.min(cOp, cCl);
                 dailyRets.push({
-                    cRet: (cur.close - prevC) / prevC,
-                    hRet: (cur.high - prevC) / prevC,
-                    lRet: (cur.low - prevC) / prevC,
+                    oRet: (cOp - prevC) / prevC,
+                    cRet: (cCl - prevC) / prevC,
+                    hRet: (cHi - prevC) / prevC,
+                    lRet: (cLo - prevC) / prevC,
                 });
             }
         }
-        if (dailyRets.length < 15 || entry <= 0 || stop <= 0 || target <= 0 || stop >= entry || target <= entry) {
+        const validOrder = isShort
+            ? (entry > 0 && stop > entry && target > 0 && target < entry)
+            : (entry > 0 && stop > 0 && stop < entry && target > entry);
+        if (dailyRets.length < 15 || !validOrder) {
             return null;
         }
 
-        const riskUnit = entry - stop;
-        const rewardUnit = target - entry;
+        const riskUnit = Math.abs(entry - stop);
+        const rewardUnit = Math.abs(target - entry);
         const rrRatio = rewardUnit / riskUnit;
-        let hitTarget = 0, hitStop = 0, neither = 0;
+        let hitTarget = 0, hitStop = 0, neither = 0, gapSlipCount = 0;
         let sumR = 0;
         const terminalRets = [];
+        const samplePaths = [];
         const retLen = dailyRets.length;
 
         for (let p = 0; p < paths; p++) {
             let px = entry;
             let outcome = 0; // 1 target, -1 stop, 0 neither
+            let exitPx = entry;
+            const recPath = p < 30 ? [entry] : null;
             for (let d = 0; d < horizonDays; d++) {
                 const sample = dailyRets[Math.floor(Math.random() * retLen)];
-                const barLow = px * (1 + sample.lRet);
-                const barHigh = px * (1 + sample.hRet);
-                // Conservative ordering: if stop touched in same bar, count stop first
-                if (barLow <= stop) {
-                    outcome = -1;
-                    px = stop;
-                    break;
-                }
-                if (barHigh >= target) {
-                    outcome = 1;
-                    px = target;
-                    break;
+                const barOpen = Math.max(0.0001, px * (1 + sample.oRet));
+                const barLow = Math.max(0.0001, px * (1 + sample.lRet));
+                const barHigh = Math.max(0.0001, px * (1 + sample.hRet));
+
+                if (!isShort) {
+                    if (useGapSlip && barOpen <= stop) {
+                        outcome = -1;
+                        exitPx = barOpen;
+                        gapSlipCount++;
+                        if (recPath) recPath.push(exitPx);
+                        break;
+                    }
+                    if (useGapSlip && barOpen >= target) {
+                        outcome = 1;
+                        exitPx = barOpen;
+                        if (recPath) recPath.push(exitPx);
+                        break;
+                    }
+                    if (barLow <= stop) {
+                        outcome = -1;
+                        exitPx = stop;
+                        if (recPath) recPath.push(exitPx);
+                        break;
+                    }
+                    if (barHigh >= target) {
+                        outcome = 1;
+                        exitPx = target;
+                        if (recPath) recPath.push(exitPx);
+                        break;
+                    }
+                } else {
+                    if (useGapSlip && barOpen >= stop) {
+                        outcome = -1;
+                        exitPx = barOpen;
+                        gapSlipCount++;
+                        if (recPath) recPath.push(exitPx);
+                        break;
+                    }
+                    if (useGapSlip && barOpen <= target) {
+                        outcome = 1;
+                        exitPx = barOpen;
+                        if (recPath) recPath.push(exitPx);
+                        break;
+                    }
+                    if (barHigh >= stop) {
+                        outcome = -1;
+                        exitPx = stop;
+                        if (recPath) recPath.push(exitPx);
+                        break;
+                    }
+                    if (barLow <= target) {
+                        outcome = 1;
+                        exitPx = target;
+                        if (recPath) recPath.push(exitPx);
+                        break;
+                    }
                 }
                 px = Math.max(0.0001, px * (1 + sample.cRet));
+                exitPx = px;
+                if (recPath) recPath.push(px);
             }
-            if (outcome === 1) { hitTarget++; sumR += rrRatio; }
-            else if (outcome === -1) { hitStop++; sumR -= 1.0; }
-            else { neither++; sumR += (px - entry) / riskUnit; }
-            terminalRets.push(((px - entry) / entry) * 100.0);
+            if (recPath) samplePaths.push({ outcome, pts: recPath });
+            const signedDiff = isShort ? (entry - exitPx) : (exitPx - entry);
+            const rVal = signedDiff / riskUnit;
+            if (outcome === 1) { hitTarget++; sumR += rVal; }
+            else if (outcome === -1) { hitStop++; sumR += rVal; }
+            else { neither++; sumR += rVal; }
+            terminalRets.push((signedDiff / entry) * 100.0);
         }
 
         terminalRets.sort((a, b) => a - b);
@@ -8034,6 +8169,9 @@
         const p75 = terminalRets[Math.floor(paths * 0.75)];
 
         return {
+            direction: dir,
+            useGapSlippage: useGapSlip,
+            gapSlipPct: Number((gapSlipCount / paths * 100).toFixed(1)),
             sampleDays: dailyRets.length,
             paths,
             horizonDays,
@@ -8045,7 +8183,83 @@
             p25: Number(p25.toFixed(1)),
             p50: Number(p50.toFixed(1)),
             p75: Number(p75.toFixed(1)),
+            samplePaths,
         };
+    }
+
+    function drawTimeMachineFanChart(canvas, res, entry, stop, target) {
+        if (!canvas || !res || !Array.isArray(res.samplePaths) || res.samplePaths.length === 0) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const cssW = canvas.clientWidth || 520;
+        const cssH = 148;
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        const isLight = document.body.classList.contains('light-theme');
+        ctx.fillStyle = isLight ? '#f8fafc' : '#0b1220';
+        ctx.fillRect(0, 0, cssW, cssH);
+
+        const padL = 48, padR = 14, padT = 14, padB = 22;
+        const plotW = Math.max(40, cssW - padL - padR);
+        const plotH = Math.max(40, cssH - padT - padB);
+
+        let yMin = Math.min(entry, stop, target);
+        let yMax = Math.max(entry, stop, target);
+        res.samplePaths.forEach(sp => sp.pts.forEach(v => {
+            if (v < yMin) yMin = v;
+            if (v > yMax) yMax = v;
+        }));
+        const span = Math.max(1e-6, yMax - yMin);
+        yMin -= span * 0.08;
+        yMax += span * 0.08;
+
+        const xOf = (d) => padL + (d / Math.max(1, res.horizonDays)) * plotW;
+        const yOf = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+
+        const drawRef = (val, color, label) => {
+            const y = yOf(val);
+            ctx.save();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.2;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(padL, y);
+            ctx.lineTo(cssW - padR, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = color;
+            ctx.font = '700 9.5px monospace';
+            ctx.textAlign = 'right';
+            ctx.fillText(label, padL - 5, y + 3);
+            ctx.restore();
+        };
+        drawRef(target, '#10b981', 'TP');
+        drawRef(entry, isLight ? '#475569' : '#94a3b8', 'IN');
+        drawRef(stop, '#ef4444', 'SL');
+
+        // 30 Monte Carlo sample trajectories
+        res.samplePaths.forEach(sp => {
+            ctx.save();
+            ctx.strokeStyle = sp.outcome === 1
+                ? 'rgba(16, 185, 129, 0.48)'
+                : (sp.outcome === -1 ? 'rgba(239, 68, 68, 0.46)' : 'rgba(148, 163, 184, 0.36)');
+            ctx.lineWidth = 1.15;
+            ctx.beginPath();
+            sp.pts.forEach((v, idx) => {
+                const x = xOf(idx), y = yOf(v);
+                if (idx === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+            ctx.restore();
+        });
+
+        ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+        ctx.font = '600 9.5px Pretendard, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(`몬테카를로 대표 30경로 팬(Fan) · ${res.direction === 'short' ? '숏(매도)' : '롱(매수)'}${res.useGapSlippage ? ` · 갭 슬리피지 반영(${res.gapSlipPct}%)` : ''}`, padL, cssH - 6);
     }
 
     function openGuideModal() {
@@ -8189,6 +8403,16 @@
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-tm-close" aria-label="닫기">×</button>
                 </div>
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                    <div style="display:inline-flex; gap:6px;">
+                        <button type="button" class="cql-mini-btn primary" id="cql-tm-dir-long" data-tm-dir="long">🟢 롱 (매수 상승)</button>
+                        <button type="button" class="cql-mini-btn" id="cql-tm-dir-short" data-tm-dir="short">🔴 숏 (매도 하락)</button>
+                    </div>
+                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8; cursor:pointer;">
+                        <input type="checkbox" id="cql-tm-gap-slip" checked>
+                        <span>시가 갭 슬리피지 반영</span>
+                    </label>
+                </div>
                 <div class="cql-tm-form">
                     <label><span>진입 기준가</span><input type="number" step="any" id="cql-in-entry" value="${defEntry}"></label>
                     <label><span>손절 기준가</span><input type="number" step="any" id="cql-in-stop" value="${defStop}"></label>
@@ -8216,25 +8440,31 @@
         `;
         document.body.appendChild(overlay);
 
+        let tmDir = 'long';
+
         const renderSim = () => {
             const entry = Number(document.getElementById('cql-in-entry').value);
             const stop = Number(document.getElementById('cql-in-stop').value);
             const target = Number(document.getElementById('cql-in-target').value);
             const days = Number(document.getElementById('cql-in-days').value) || 40;
+            const useGapSlippage = !!(document.getElementById('cql-tm-gap-slip') && document.getElementById('cql-tm-gap-slip').checked);
             const resEl = document.getElementById('cql-tm-result');
             if (!resEl) return;
 
-            if (!(stop > 0 && entry > stop && target > entry)) {
-                resEl.innerHTML = `<div class="cql-tm-err">손절가 &lt; 진입가 &lt; 목표가 순서로 양수 가격을 입력해 주세요.</div>`;
+            const validOrder = tmDir === 'short'
+                ? (target > 0 && target < entry && stop > entry)
+                : (stop > 0 && entry > stop && target > entry);
+            if (!validOrder) {
+                resEl.innerHTML = `<div class="cql-tm-err">${tmDir === 'short' ? '숏 모드에서는 목표가 &lt; 진입가 &lt; 손절가 순서로 양수 가격을 입력해 주세요.' : '손절가 &lt; 진입가 &lt; 목표가 순서로 양수 가격을 입력해 주세요.'}</div>`;
                 return;
             }
-            const res = runBootstrapSimulation(state.candles, entry, stop, target, days, 3000);
+            const res = runBootstrapSimulation(state.candles, entry, stop, target, days, 3000, { direction: tmDir, useGapSlippage });
             if (!res) {
                 resEl.innerHTML = `<div class="cql-tm-err">캔들 표본이 부족해 시뮬레이션을 실행할 수 없습니다.</div>`;
                 return;
             }
-            const riskPct = (((entry - stop) / entry) * 100).toFixed(1);
-            const rewPct = (((target - entry) / entry) * 100).toFixed(1);
+            const riskPct = ((Math.abs(entry - stop) / entry) * 100).toFixed(1);
+            const rewPct = ((Math.abs(target - entry) / entry) * 100).toFixed(1);
             resEl.innerHTML = `
                 <div class="cql-tm-kpis">
                     <div class="cql-tm-kpi ok"><span>목표가 선도달</span><strong>${res.targetPct}%</strong><small>+${rewPct}% 도달</small></div>
@@ -8247,11 +8477,15 @@
                     <div style="width:${res.neitherPct}%; background:#64748b;" title="미도달 ${res.neitherPct}%"></div>
                     <div style="width:${res.stopPct}%; background:#ef4444;" title="손절가 선도달 ${res.stopPct}%"></div>
                 </div>
+                <div style="margin-top:8px; border-radius:8px; overflow:hidden; border:1px solid rgba(148,163,184,0.2);">
+                    <canvas id="cql-tm-fan-canvas" style="width:100%; height:148px; display:block;" aria-label="몬테카를로 30경로 팬 차트"></canvas>
+                </div>
                 <div class="cql-tm-meta">
                     표본: 최근 <b>${res.sampleDays}${esc(tfBarUnit)}</b> 실제 ${esc(tfVolText)} 변동성 × <b>${res.paths.toLocaleString()}회</b> 반복 ·
                     종료 시점 수익률 사분위: 하위 25% <b>${res.p25 > 0 ? '+' : ''}${res.p25}%</b> | 중앙값 <b>${res.p50 > 0 ? '+' : ''}${res.p50}%</b> | 상위 25% <b>${res.p75 > 0 ? '+' : ''}${res.p75}%</b>
                 </div>
             `;
+            requestAnimationFrame(() => drawTimeMachineFanChart(resEl.querySelector('#cql-tm-fan-canvas'), res, entry, stop, target));
         };
 
         const updateRrPreview = () => {
@@ -8260,15 +8494,40 @@
             const entry = Number(document.getElementById('cql-in-entry').value);
             const stop = Number(document.getElementById('cql-in-stop').value);
             const target = Number(document.getElementById('cql-in-target').value);
-            if (stop > 0 && entry > stop && target > entry) {
-                const riskPct = (((entry - stop) / entry) * 100).toFixed(1);
-                const rewPct = (((target - entry) / entry) * 100).toFixed(1);
-                const rr = ((target - entry) / (entry - stop)).toFixed(2);
-                pv.innerHTML = `실시간 기준폭: <b class="cql-rr-risk">손절 -${riskPct}%</b> · <b class="cql-rr-ok">목표 +${rewPct}%</b> · <b class="cql-rr-cyan">손익비 ${rr} : 1</b>`;
+            const validOrder = tmDir === 'short'
+                ? (target > 0 && target < entry && stop > entry)
+                : (stop > 0 && entry > stop && target > entry);
+            if (validOrder) {
+                const riskPct = ((Math.abs(entry - stop) / entry) * 100).toFixed(1);
+                const rewPct = ((Math.abs(target - entry) / entry) * 100).toFixed(1);
+                const rr = (Math.abs(target - entry) / Math.abs(entry - stop)).toFixed(2);
+                pv.innerHTML = `[${tmDir === 'short' ? '숏' : '롱'}] 실시간 기준폭: <b class="cql-rr-risk">손절 -${riskPct}%</b> · <b class="cql-rr-ok">목표 +${rewPct}%</b> · <b class="cql-rr-cyan">손익비 ${rr} : 1</b>`;
             } else {
-                pv.innerHTML = `<span class="cql-rr-risk">손절가 &lt; 진입가 &lt; 목표가 순서로 입력해 주세요.</span>`;
+                pv.innerHTML = `<span class="cql-rr-risk">${tmDir === 'short' ? '목표가 &lt; 진입가 &lt; 손절가 순서로 입력해 주세요.' : '손절가 &lt; 진입가 &lt; 목표가 순서로 입력해 주세요.'}</span>`;
             }
         };
+
+        overlay.querySelectorAll('[data-tm-dir]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const nextDir = btn.getAttribute('data-tm-dir') || 'long';
+                if (nextDir === tmDir) return;
+                tmDir = nextDir;
+                overlay.querySelector('#cql-tm-dir-long').classList.toggle('primary', tmDir === 'long');
+                overlay.querySelector('#cql-tm-dir-short').classList.toggle('primary', tmDir === 'short');
+                const entry = Number(document.getElementById('cql-in-entry').value) || defEntry;
+                if (tmDir === 'short') {
+                    document.getElementById('cql-in-stop').value = roundPx(entry + atr * 1.5);
+                    document.getElementById('cql-in-target').value = roundPx(Math.max(state.isOverseas ? 0.01 : 1, entry - atr * 3.0));
+                } else {
+                    document.getElementById('cql-in-stop').value = roundPx(Math.max(state.isOverseas ? 0.01 : 1, entry - atr * 1.5));
+                    document.getElementById('cql-in-target').value = roundPx(entry + atr * 3.0);
+                }
+                updateRrPreview();
+                renderSim();
+            });
+        });
+        const gapChk = overlay.querySelector('#cql-tm-gap-slip');
+        if (gapChk) gapChk.addEventListener('change', renderSim);
 
         ['#cql-in-entry', '#cql-in-stop', '#cql-in-target'].forEach((id) => {
             const el = overlay.querySelector(id);
@@ -8283,8 +8542,8 @@
         overlay.querySelector('#cql-run-sim').addEventListener('click', () => { updateRrPreview(); renderSim(); });
         overlay.querySelector('#cql-preset-atr').addEventListener('click', () => {
             document.getElementById('cql-in-entry').value = defEntry;
-            document.getElementById('cql-in-stop').value = defStop;
-            document.getElementById('cql-in-target').value = defTarget;
+            document.getElementById('cql-in-stop').value = tmDir === 'short' ? roundPx(defEntry + atr * 1.5) : defStop;
+            document.getElementById('cql-in-target').value = tmDir === 'short' ? roundPx(Math.max(state.isOverseas ? 0.01 : 1, defEntry - atr * 3.0)) : defTarget;
             updateRrPreview();
             renderSim();
         });
@@ -8304,13 +8563,13 @@
             const stop = Number(document.getElementById('cql-in-stop').value);
             const target = Number(document.getElementById('cql-in-target').value);
             closeAllModals();
-            sendToRiskCalculator(entry, stop, target, '타임머신 시뮬레이터');
+            sendToRiskCalculator(entry, stop, target, '타임머신 시뮬레이터', tmDir === 'short' ? 'Short' : 'Long');
         });
 
         renderSim();
     }
 
-    function sendToRiskCalculator(entry, stop, target, sourceLabel = '차트 퀀트 랩') {
+    function sendToRiskCalculator(entry, stop, target, sourceLabel = '차트 퀀트 랩', direction = 'Long') {
         if (!window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
         const st = state.stock || {};
         const code = String(st.code || '').trim();
@@ -8321,6 +8580,7 @@
         const actualTf = dm.actualTf || state.timeframe || '1D';
         window.TraderRoom.navigate('trader-calc', {
             assetType: isUs ? 'us' : 'krx',
+            direction,
             code,
             symbol: code,
             name,
@@ -8431,7 +8691,13 @@
         Object.values(QL_SLUG_TO_KEY).forEach((k) => { state[k] = false; });
         state.barCollapsed = false;
         valid.forEach((s) => { state[QL_SLUG_TO_KEY[s]] = true; });
-        savePrefs();
+        if (state.showTop5 && !state.top5ShowSt && !state.top5ShowSqz && !state.top5ShowWvf) {
+            state.top5ShowSt = true; state.top5ShowSqz = true; state.top5ShowWvf = true;
+        }
+        if (state.showClassic && !state.clsShowIchi && !state.clsShowEma5 && !state.clsShowBb && !state.clsShowStoch && !state.clsShowAdx) {
+            state.clsShowIchi = true; state.clsShowEma5 = true; state.clsShowBb = true; state.clsShowStoch = true; state.clsShowAdx = true;
+        }
+        // URL 공유 딥링크(&ql=) 복원 시 사용자의 기존 localStorage 기본 프리셋은 덮어쓰지 않음
         syncAllToolbarCheckboxes();
         Object.values(QL_SLUG_TO_KEY).forEach((k) => { if (state[k]) ensureComputed(k); });
         if (!state.showMtf) state.mtf = null;
@@ -8732,16 +8998,22 @@
             renderSummaryBar();
         },
         onCandlesLoaded(candles, stock, isOverseas, timeframe, datasetMeta = null) {
+            // 종목 또는 타임프레임 전환 시 이전 비동기 MTF/꼬리존 요청 무효화 및 구데이터 모달 정리
+            mtfFetchSeq++;
+            mtfWickFetchSeq++;
+            if (mtfAbortCtrl) { try { mtfAbortCtrl.abort(); } catch (e) {} mtfAbortCtrl = null; }
+            if (mtfWickAbortCtrl) { try { mtfWickAbortCtrl.abort(); } catch (e) {} mtfWickAbortCtrl = null; }
             const prevCode = state.stock && state.stock.code;
             const nextCode = stock && stock.code;
-            if (prevCode && nextCode && prevCode !== nextCode) {
+            const nextTf = (datasetMeta && datasetMeta.actualTf) || timeframe || '1D';
+            if ((prevCode && nextCode && prevCode !== nextCode) || (state.timeframe && state.timeframe !== nextTf)) {
                 closeAllModals();
             }
             state.candles = Array.isArray(candles) ? candles : [];
             state.stock = stock || null;
             state.isOverseas = !!isOverseas;
             state.datasetMeta = datasetMeta || null;
-            state.timeframe = (datasetMeta && datasetMeta.actualTf) || timeframe || '1D';
+            state.timeframe = nextTf;
             // Lazy Compute: reset cached outputs and compute ONLY currently active (ON) engines!
             state.vcp = null;
             state.oneil = null;

@@ -53,11 +53,14 @@
         }).formatToParts(d);
         const map = {};
         parts.forEach(p => { map[p.type] = p.value; });
+        const rawH = Number(map.hour || 0) % 24;
+        const hh = String(rawH).padStart(2, '0');
+        const mm = String(map.minute || '00').padStart(2, '0');
         return {
             ymd: `${map.year}-${map.month}-${map.day}`,
-            hm: `${map.hour}:${map.minute}`,
-            hour: Number(map.hour || 12),
-            minute: Number(map.minute || 0),
+            hm: `${hh}:${mm}`,
+            hour: rawH,
+            minute: Number(mm),
         };
     }
 
@@ -468,6 +471,14 @@
 
             const nwItems = (memCache.newsWire && Array.isArray(memCache.newsWire.items)) ? memCache.newsWire.items : [];
             const matchedNews = [];
+            const hasTokenMatch = (hayStr, term) => {
+                if (!term) return false;
+                if (/^[A-Z]{1,3}$/.test(term)) {
+                    const re = new RegExp(`(?:^|[^A-Z0-9])${term}(?:$|[^A-Z0-9])`);
+                    return re.test(hayStr);
+                }
+                return hayStr.includes(term);
+            };
             for (const it of nwItems) {
                 const hay = `${it.title || ''} ${it.summary || ''} ${(it.tickers || []).map(t => `${t.code || ''} ${t.name || ''}`).join(' ')}`.toUpperCase();
                 const hit = effectiveTerms.find(w => {
@@ -478,7 +489,7 @@
                     if (n === '엔비디아' || c === 'NVDA') aliases.push('NVIDIA', 'NVDA', '엔비디아');
                     if (n === '테슬라' || c === 'TSLA') aliases.push('TESLA', 'TSLA', '테슬라');
                     if (n === '애플' || c === 'AAPL') aliases.push('APPLE', 'AAPL', '애플');
-                    return (c.length >= 2 && hay.includes(c)) || (n.length >= 2 && hay.includes(n)) || aliases.some(a => hay.includes(a));
+                    return (c.length >= 2 && hasTokenMatch(hay, c)) || (n.length >= 2 && hasTokenMatch(hay, n)) || aliases.some(a => hasTokenMatch(hay, a));
                 });
                 if (hit) {
                     const firstTk = Array.isArray(it.tickers) && it.tickers[0] ? it.tickers[0] : null;
@@ -502,11 +513,19 @@
                 return Math.round((d2 - d1) / 86400000);
             };
             const curYm = todayYmd.slice(0, 7);
-            const curMonthCal = (cal.months && cal.months[curYm]) || {};
+            const nextMoDate = new Date(`${todayYmd}T00:00:00+09:00`);
+            nextMoDate.setDate(nextMoDate.getDate() + Math.max(maxDays, 7));
+            const nextYm = `${nextMoDate.getFullYear()}-${String(nextMoDate.getMonth() + 1).padStart(2, '0')}`;
+            const monthObjs = [];
+            if (cal.months && cal.months[curYm]) monthObjs.push(cal.months[curYm]);
+            if (nextYm !== curYm && cal.months && cal.months[nextYm]) monthObjs.push(cal.months[nextYm]);
             const seenEcon = new Set();
-            const econList = Array.isArray(cal.us_economic) && cal.us_economic.length
-                ? cal.us_economic
-                : (Array.isArray(curMonthCal.us_economic) ? curMonthCal.us_economic : []);
+            const econList = [];
+            if (Array.isArray(cal.us_economic)) econList.push(...cal.us_economic);
+            monthObjs.forEach(mo => {
+                if (Array.isArray(mo.us_economic)) econList.push(...mo.us_economic);
+                if (Array.isArray(mo.economic)) econList.push(...mo.economic);
+            });
             econList.forEach(ev => {
                 const rawDt = String(ev.date || ev.t || '').slice(0, 10);
                 const diff = addDaysDiff(rawDt);
@@ -526,13 +545,19 @@
                     });
                 }
             });
-            const earnList = Array.isArray(cal.us_earnings) && cal.us_earnings.length
-                ? cal.us_earnings
-                : (Array.isArray(curMonthCal.us_earnings) ? curMonthCal.us_earnings : []);
+            const seenEarn = new Set();
+            const earnList = [];
+            if (Array.isArray(cal.us_earnings)) earnList.push(...cal.us_earnings);
+            monthObjs.forEach(mo => {
+                if (Array.isArray(mo.us_earnings)) earnList.push(...mo.us_earnings);
+                if (Array.isArray(mo.earnings)) earnList.push(...mo.earnings);
+            });
             earnList.forEach(er => {
                 const rawDt = String(er.date || '').slice(0, 10);
                 const diff = addDaysDiff(rawDt);
-                if (diff >= 0 && diff <= maxDays && er.key) {
+                const ek = `${rawDt}|${er.symbol || ''}`;
+                if (diff >= 0 && diff <= maxDays && er.key && !seenEarn.has(ek)) {
+                    seenEarn.add(ek);
                     upcomingEvents.push({
                         cat: 'earn',
                         diff,
@@ -1098,6 +1123,7 @@
     function runBacktestMath(seriesMap, holdings, benchRows, opts) {
         // 공통 날짜 축 생성 (가장 늦은 시작일 ~ 가장 빠른 종료일, 공휴일 차이 forward-fill)
         const validHoldings = holdings.filter(h => seriesMap[h.code] && seriesMap[h.code].length > 15);
+        const failedHoldings = holdings.filter(h => !seriesMap[h.code] || seriesMap[h.code].length <= 15);
         if (validHoldings.length < 1) throw new Error('유효한 가격 데이터를 불러온 종목이 없습니다.');
 
         const totalW = validHoldings.reduce((s, h) => s + Math.max(0, Number(h.weight) || 0), 0);
@@ -1130,7 +1156,11 @@
 
         const pxByCode = {};
         const retByCode = {};
+        const realDatePriceByCode = {};
         normH.forEach(h => {
+            const rawMap = {};
+            seriesMap[h.code].forEach(r => { rawMap[r.time] = r.close; });
+            realDatePriceByCode[h.code] = rawMap;
             const px = alignPrices(seriesMap[h.code]);
             pxByCode[h.code] = px;
             const rets = [];
@@ -1140,7 +1170,7 @@
 
         const benchPx = (benchRows && benchRows.length > 15) ? alignPrices(benchRows) : null;
 
-        // 포트폴리오 시뮬레이션 (거치식 + 월 적립식 DCA + 리밸런싱)
+        // 포트폴리오 시뮬레이션 (거치식 + 월 적립식 DCA + 실제 리밸런싱 반영 TWR)
         const initCap = Math.max(10, Number(opts.initialMan) || 1000) * 10000;
         const dcaCap = Math.max(0, Number(opts.monthlyMan) || 0) * 10000;
         let shares = {};
@@ -1157,10 +1187,12 @@
 
         for (let i = 0; i < dates.length; i++) {
             const curMonth = dates[i].slice(0, 7);
+            let cashFlowToday = 0;
             if (i > 0 && curMonth !== lastMonth) {
                 lastMonth = curMonth;
                 monthStep += 1;
                 if (dcaCap > 0) {
+                    cashFlowToday = dcaCap;
                     totalInvested += dcaCap;
                     normH.forEach(h => { shares[h.code] += (dcaCap * h.w) / pxByCode[h.code][i]; });
                     if (benchPx) benchShares += dcaCap / benchPx[i];
@@ -1168,25 +1200,26 @@
                 const doRebal = (opts.rebalance === 'quarterly' && monthStep % 3 === 0)
                     || (opts.rebalance === 'semiannual' && monthStep % 6 === 0);
                 if (doRebal) {
-                    const curVal = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i], 0);
-                    normH.forEach(h => { shares[h.code] = (curVal * h.w) / pxByCode[h.code][i]; });
+                    const curValReb = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i], 0);
+                    normH.forEach(h => { shares[h.code] = (curValReb * h.w) / pxByCode[h.code][i]; });
                 }
             }
             const curVal = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i], 0);
+            if (i > 0) {
+                // 실제 보유 주식수·리밸런싱 상태를 반영한 시간가중 일수익률(TWR, 당일 적립금 제외)
+                const prevVal = portEq[i - 1];
+                const dayR = prevVal > 0 ? ((curVal - cashFlowToday) / prevVal) - 1 : 0;
+                portDailyRets.push(Number.isFinite(dayR) ? dayR : 0);
+            }
             portEq.push(curVal);
             portRetPct.push(((curVal / totalInvested) - 1) * 100);
             if (benchPx) {
                 const bVal = benchShares * benchPx[i];
                 benchRetPct.push(((bVal / totalInvested) - 1) * 100);
             }
-            if (i > 0) {
-                // 순수 시장 수익률(적립 제외) 계산용 가중 일수익률
-                const dayR = normH.reduce((s, h) => s + h.w * retByCode[h.code][i - 1], 0);
-                portDailyRets.push(dayR);
-            }
         }
 
-        // 순수 지수화 곡선으로 CAGR/MDD/Sharpe 정확 산출
+        // 실제 경과 달력 일수(한·미 합집합 268일 왜곡 차단) 기반 CAGR / MDD / 연환산 변동성 / Sharpe 산출
         let nav = 1.0, peak = 1.0, maxDD = 0;
         const ddSeries = [0];
         for (const r of portDailyRets) {
@@ -1196,21 +1229,39 @@
             ddSeries.push(dd);
             if (dd < maxDD) maxDD = dd;
         }
-        const years = Math.max(0.1, portDailyRets.length / 252);
-        const cagr = (Math.pow(nav, 1 / years) - 1) * 100;
+        const startMs = new Date(`${dates[0]}T00:00:00Z`).getTime();
+        const endMs = new Date(`${dates[dates.length - 1]}T00:00:00Z`).getTime();
+        const calendarYears = Math.max(0.1, (endMs - startMs) / (365.25 * 86400000));
+        const effPeriodsPerYear = Math.max(50, portDailyRets.length / calendarYears);
+        const cagr = (Math.pow(Math.max(1e-6, nav), 1 / calendarYears) - 1) * 100;
         const meanR = portDailyRets.reduce((a, b) => a + b, 0) / portDailyRets.length;
         const varR = portDailyRets.reduce((a, b) => a + (b - meanR) ** 2, 0) / Math.max(1, portDailyRets.length - 1);
-        const annVol = Math.sqrt(varR) * Math.sqrt(252) * 100;
+        const annVol = Math.sqrt(varR) * Math.sqrt(effPeriodsPerYear) * 100;
         const sharpe = annVol > 0.01 ? ((cagr - 3.25) / annVol) : 0;
 
-        // 상관계수 매트릭스 + 고상관 쌍 추출
+        // 상관계수 매트릭스: 두 종목 모두 실제 거래된 공통 거래일만 사용하여 휴장일 보간 왜곡 제거
         const corrMatrix = [];
         const highPairs = [];
         let pairSum = 0, pairCnt = 0;
         for (let i = 0; i < normH.length; i++) {
             const row = [];
             for (let j = 0; j < normH.length; j++) {
-                const r = i === j ? 1.0 : calcPearson(retByCode[normH[i].code], retByCode[normH[j].code]);
+                let r = 1.0;
+                if (i !== j) {
+                    const mA = realDatePriceByCode[normH[i].code];
+                    const mB = realDatePriceByCode[normH[j].code];
+                    const commonD = dates.filter(dt => mA[dt] != null && mB[dt] != null);
+                    if (commonD.length >= 10) {
+                        const rA = [], rB = [];
+                        for (let k = 1; k < commonD.length; k++) {
+                            rA.push((mA[commonD[k]] / mA[commonD[k - 1]]) - 1);
+                            rB.push((mB[commonD[k]] / mB[commonD[k - 1]]) - 1);
+                        }
+                        r = calcPearson(rA, rB);
+                    } else {
+                        r = calcPearson(retByCode[normH[i].code], retByCode[normH[j].code]);
+                    }
+                }
                 row.push(r);
                 if (j > i) {
                     pairSum += r;
@@ -1250,6 +1301,7 @@
         return {
             dates,
             normH,
+            failedHoldings,
             totalInvested,
             finalValue: portEq[portEq.length - 1],
             cumRetPct: portRetPct[portRetPct.length - 1],
@@ -1332,7 +1384,15 @@
         const totalWeight = xrayState.holdings.reduce((s, h) => s + (Number(h.weight) || 0), 0);
         const benchNames = { SPY: 'S&P 500 (SPY)', QQQ: 'NASDAQ 100 (QQQ)', '069500': 'KOSPI 200 (KODEX)' };
 
+        const isLightMode = document.body && document.body.classList.contains('light-theme');
         const corrBg = (r, isDiag) => {
+            if (isLightMode) {
+                if (isDiag) return 'background:#e2e8f0; color:#334155;';
+                if (r >= 0.72) return 'background:#fee2e2; color:#991b1b;';
+                if (r >= 0.45) return 'background:#fef3c7; color:#92400e;';
+                if (r >= 0.15) return 'background:#d1fae5; color:#065f46;';
+                return 'background:#e0f2fe; color:#075985;';
+            }
             if (isDiag) return 'background:rgba(148,163,184,0.16); color:#94a3b8;';
             if (r >= 0.72) return 'background:rgba(239,68,68,0.24); color:#fca5a5;';
             if (r >= 0.45) return 'background:rgba(245,158,11,0.18); color:#fcd34d;';
@@ -1341,9 +1401,13 @@
         };
 
         const res = xrayState.result;
+        const failedNoticeHtml = (res && Array.isArray(res.failedHoldings) && res.failedHoldings.length > 0)
+            ? `<div style="margin:0 0 12px; padding:9px 12px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.38); color:${isLightMode ? '#92400e' : '#fcd34d'}; font-size:12px; font-weight:700;">⚠️ 시세 데이터 조회 실패로 제외된 종목: ${res.failedHoldings.map(f => esc(f.name || f.code)).join(', ')} (나머지 ${res.normH.length}종목 비중 100% 정규화 계산)</div>`
+            : '';
 
         targetEl.innerHTML = `
             <div class="dj-panel">
+                ${failedNoticeHtml}
                 <div class="dj-panel-title">
                     <span>🧬 포트폴리오 X-Ray (한·미 혼합 백테스트 & 상관계수 매트릭스)</span>
                     <span class="dj-suite-badge">최대 8종목 · 실시간 일봉 기반</span>
@@ -2192,10 +2256,14 @@
         const tgt = Number(avgCalcState.targetAvg) || 0;
         const nbp = Number(avgCalcState.nextBuyPrice) || 0;
         let reqSharesText = '목표 평단가는 현재 평단가와 추가매수가 사이여야 합니다.';
+        const isUsdLike = (Number(avgCalcState.curPrice) > 0 && Number(avgCalcState.curPrice) < 1000) || String(avgCalcState.curPrice).includes('.');
+        const fmtAvgPx = (v) => isUsdLike ? `$${fmtNum(v, 2)}` : `${fmtNum(Math.round(v))}원`;
         if (tgt > nbp && tgt < avgCalcState.curPrice && avgCalcState.curQty > 0) {
-            const reqQty = Math.ceil((avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp));
+            const reqQty = isUsdLike
+                ? Number(((avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp)).toFixed(2))
+                : Math.ceil((avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp));
             const reqAmt = reqQty * nbp;
-            reqSharesText = `추가 매수 필요 수량: ${fmtNum(reqQty)}주 (필요 자금 약 ${fmtNum(reqAmt)}원)`;
+            reqSharesText = `추가 매수 필요 수량: ${fmtNum(reqQty, isUsdLike ? 2 : 0)}주 (필요 자금 약 ${fmtAvgPx(reqAmt)})`;
         }
 
         el.innerHTML = `
@@ -2417,11 +2485,14 @@
         const last = yearly[yearly.length - 1];
         // SVG 스택드 성장 차트
         const W = 680, H = 190, padL = 56, padR = 16, padT = 16, padB = 24;
+        const plotYearly = yearly.length === 1
+            ? [{ yr: 0, asset: initMan * 10000, principal: initMan * 10000 }, ...yearly]
+            : yearly;
         const maxA = Math.max(1, last.asset);
-        const xOf = (i) => padL + (i / Math.max(1, yearly.length - 1)) * (W - padL - padR);
+        const xOf = (i) => padL + (i / Math.max(1, plotYearly.length - 1)) * (W - padL - padR);
         const yOf = (v) => padT + (1 - v / maxA) * (H - padT - padB);
-        const aPts = yearly.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.asset).toFixed(1)}`).join(' ');
-        const pPts = yearly.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.principal).toFixed(1)}`).join(' ');
+        const aPts = plotYearly.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.asset).toFixed(1)}`).join(' ');
+        const pPts = plotYearly.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.principal).toFixed(1)}`).join(' ');
         const aArea = `${padL},${H - padB} ${aPts} ${W - padR},${H - padB}`;
         const pArea = `${padL},${H - padB} ${pPts} ${W - padR},${H - padB}`;
 
@@ -2554,7 +2625,10 @@
                 renderAvgCalculator(subWrap);
             } else if (tab === 'tax') {
                 await ensureSuiteDatasets();
-                if (!_savedCalc.tax || !_savedCalc.tax.fxRate) taxCalcState.fxRate = getLiveUsdKrw();
+                const liveFx = getLiveUsdKrw();
+                if ((!_savedCalc.tax || !_savedCalc.tax.fxCustom) && liveFx > 900 && liveFx < 2500) {
+                    taxCalcState.fxRate = liveFx;
+                }
                 renderUsTaxCalculator(subWrap);
             } else if (tab === 'div') {
                 renderDividendCompoundCalculator(subWrap);

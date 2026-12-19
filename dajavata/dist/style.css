@@ -1795,6 +1795,25 @@ body.light-theme .sb-action-btn.star {
     border-color: #fcd34d;
     color: #b45309;
 }
+body.light-theme .sb-modal-body,
+body.light-theme .sb-target-box,
+body.light-theme .sb-flow-table td,
+body.light-theme .sb-flow-table th,
+body.light-theme .sb-news-item {
+    color: #0f172a;
+}
+body.light-theme .sb-modal-body [style*="color:#fff"],
+body.light-theme .sb-modal-body [style*="color: #fff"],
+body.light-theme .sb-modal-body [style*="color:#f8fafc"],
+body.light-theme .sb-modal-body [style*="color:#e2e8f0"] {
+    color: #0f172a !important;
+}
+body.light-theme .sb-modal-body [style*="color:#cbd5e1"],
+body.light-theme .sb-modal-body [style*="color:#94a3b8"] {
+    color: #475569 !important;
+}
+    color: #b45309;
+}
 body.light-theme .sb-close-btn {
     background: #f1f5f9;
     border-color: #cbd5e1;

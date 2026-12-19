@@ -141,6 +141,8 @@
             'trader-workspace-container',
             'pro-workspace-container',
             'community-hub-container',
+            'market-note-container',
+            'news-wire-container',
             'sidebar'
         ];
         const observer = new MutationObserver(() => {

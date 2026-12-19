@@ -33,20 +33,37 @@ jobs:
 
       - name: Run update script
         working-directory: dajavata_backend
+        env:
+          DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
+          SKIP_SUB_HOOKS: "1"
         run: |
+          python update_market_indices.py || true
           python update_themes.py
           python update_quant_hub.py || true
+          python update_market_note.py || true
+          python update_news_wire.py || true
 
-      - name: Sync data to all directories
+      - name: Sync public data caches to all directories (whitelist only — never expose private DBs)
         run: |
           mkdir -p data dajavata/dist/data dajavata_backend/data
-          cp dajavata_backend/data/*.json data/ || true
-          cp dajavata_backend/data/*.json dajavata/dist/data/ || true
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json market_indices_cache.json daily_briefing.json quant_hub_cache.json market_note_cache.json news_wire_cache.json us_candles.json insights_db.json company_db.json learning_db.json math_db.json"
+          for f in $PUBLIC_FILES; do
+            if [ -f "dajavata_backend/data/$f" ]; then
+              cp "dajavata_backend/data/$f" "data/$f"
+              cp "dajavata_backend/data/$f" "dajavata/dist/data/$f"
+            fi
+          done
+          rm -f dajavata/dist/data/analytics_db.json dajavata/dist/data/trader_cloud_db.json
 
       - name: Commit and push if changed
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/*.json dajavata_backend/data/*.json dajavata/dist/data/*.json
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json market_indices_cache.json daily_briefing.json quant_hub_cache.json market_note_cache.json news_wire_cache.json us_candles.json insights_db.json company_db.json learning_db.json math_db.json"
+          for f in $PUBLIC_FILES; do
+            [ -f "data/$f" ] && git add "data/$f" || true
+            [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true
+            [ -f "dajavata/dist/data/$f" ] && git add "dajavata/dist/data/$f" || true
+          done
           git diff --staged --quiet || git commit -m "Auto-update theme data [skip ci]"
           git push

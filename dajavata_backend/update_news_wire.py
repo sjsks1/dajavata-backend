@@ -471,6 +471,9 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
         with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex_tr:
             for pairs in ex_tr.map(_run_chunk, chunks):
                 for idx_pos, ko_text in pairs:
+                    if len(_TRANSLATE_CACHE) >= 2000:
+                        for old_k in list(_TRANSLATE_CACHE.keys())[:400]:
+                            _TRANSLATE_CACHE.pop(old_k, None)
                     _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
                     out[idx_pos] = ko_text
     return out

@@ -172,6 +172,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    window.dajavataUpdateSeoMeta = setPageSeo;
     let isHandlingPopState = false;
     window._dajavataUserNavigated = false;
 
@@ -248,11 +249,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 let yr = nowKst.getFullYear();
                 // 연도 경계 보정 (예: 1월 초에 12월 말 스냅샷 파싱 시 전년도 처리)
                 if (mo === 11 && nowKst.getMonth() === 0) yr -= 1;
-                return new Date(yr, mo, dd, hh, mi);
+                const parsedKst = new Date(`${yr}-${String(mo + 1).padStart(2, '0')}-${String(dd).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}:00+09:00`);
+                return !isNaN(parsedKst.getTime()) ? parsedKst : new Date(yr, mo, dd, hh, mi);
             }
             const isoKst = d.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
             if (isoKst) {
-                return new Date(
+                const parsedIso = new Date(`${isoKst[1]}-${isoKst[2]}-${isoKst[3]}T${isoKst[4]}:${isoKst[5]}:${isoKst[6] || '00'}+09:00`);
+                return !isNaN(parsedIso.getTime()) ? parsedIso : new Date(
                     parseInt(isoKst[1], 10),
                     parseInt(isoKst[2], 10) - 1,
                     parseInt(isoKst[3], 10),
@@ -1358,8 +1361,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const v = new URLSearchParams(window.location.search).get('view');
             const fastViews = new Set([
                 'company', 'company-detail',
-                'insights', 'insight', 'etc',
+                'insights', 'insight', 'insights-detail', 'etc',
                 'learning', 'learning-detail',
+                'math', 'math-detail',
                 'trader', 'trader-room', 'trader-today', 'trader-calc', 'trader-journal', 'trader-analytics',
                 'quant', 'quant-rising', 'quant-promising', 'quant-market-view', 'quant-peer',
                 'quant-etf-finder', 'quant-calendar', 'quant-guru', 'quant-money-flow',
@@ -1398,12 +1402,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
             
+            if (!searchInput.value.trim() && (!currentDataList || currentDataList.length === 0) && Array.isArray(window.allThemes) && window.allThemes.length > 0) {
+                currentDataList = window.allThemes;
+                currentMode = 'themes';
+            }
             renderCurrentPage();
         });
     }
 
     // 테이블 렌더링 초기화 함수
     function renderTable(dataList, mode = 'themes', fromThemeDetail = false) {
+        const tblEl = document.getElementById('theme-table');
+        if (tblEl) tblEl.classList.remove('single-insight-table');
         currentDataList = dataList;
         currentMode = mode;
         currentPage = 1;
@@ -1421,11 +1431,43 @@ document.addEventListener('DOMContentLoaded', () => {
         return div.innerHTML;
     }
 
+    function sanitizeRichHtmlDom(rawHtml) {
+        try {
+            const tpl = document.createElement('template');
+            tpl.innerHTML = String(rawHtml || '');
+            const blockedTags = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'APPLET', 'SVG', 'MATH', 'FORM', 'STYLE', 'META', 'BASE', 'LINK', 'TEXTAREA', 'INPUT', 'BUTTON']);
+            const walk = (node) => {
+                Array.from(node.childNodes).forEach((child) => {
+                    if (child.nodeType === 1) {
+                        if (blockedTags.has(child.tagName)) {
+                            child.remove();
+                            return;
+                        }
+                        Array.from(child.attributes).forEach((attr) => {
+                            const n = attr.name.toLowerCase();
+                            const v = String(attr.value || '').trim();
+                            if (n.startsWith('on')) {
+                                child.removeAttribute(attr.name);
+                            } else if ((n === 'href' || n === 'src' || n === 'action' || n === 'xlink:href') && /^(?:javascript|vbscript|data\s*:\s*text\/html)/i.test(v)) {
+                                child.setAttribute(attr.name, '#');
+                            }
+                        });
+                        walk(child);
+                    }
+                });
+            };
+            walk(tpl.content);
+            return tpl.innerHTML;
+        } catch (e) {
+            return escapeHtml(String(rawHtml || ''));
+        }
+    }
+
     function getSafeBlockHtml(block) {
         if (block && block.html && typeof block.html === 'string') {
             const trimmed = block.html.trim();
             if (trimmed !== '' && trimmed.toLowerCase() !== 'none' && trimmed.toLowerCase() !== 'null') {
-                return block.html;
+                return sanitizeRichHtmlDom(block.html);
             }
         }
         return null;
@@ -5744,8 +5786,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const rawClose = briefingData.closePrice || (ti.now && ti.now.value) || (ti.closePrice && ti.closePrice.value);
                 const rawRatio = briefingData.fluctuationsRatio || (ti.fluctuationsRatio && ti.fluctuationsRatio.value);
                 if (rawClose) {
-                    const liveP = parseFloat(String(rawClose).replace(/[$,원\s]/g, ''));
-                    const liveR = rawRatio != null ? parseFloat(String(rawRatio).replace(/[,%\s]/g, '')) : null;
+                    const liveP = parseFloat(String(rawClose).replace(/[^0-9.\-]/g, ''));
+                    const liveR = rawRatio != null ? parseFloat(String(rawRatio).replace(/[^0-9.\-+]/g, '')) : null;
                     if (!isNaN(liveP) && liveP > 0) {
                         stock.current_price = liveP;
                         if (liveR != null && !isNaN(liveR)) stock.day1 = liveR;
@@ -5929,7 +5971,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const octx = oldCanvas.getContext('2d');
                 if (octx) octx.clearRect(0, 0, oldCanvas.width, oldCanvas.height);
             }
-            ['sb-val-entry', 'sb-val-stop', 'sb-val-target', 'sb-val-tech'].forEach(id => {
+            ['sb-val-entry', 'sb-val-stop', 'sb-val-target', 'sb-val-tech', 'sb-m-trval', 'sb-m-per', 'sb-m-pbr', 'sb-m-cap', 'sb-m-52h', 'sb-m-vol'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.textContent = '-';
             });

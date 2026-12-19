@@ -295,7 +295,15 @@
         } else if (forceRefresh) {
             state.liveError = true;
         }
-        render();
+        // 백그라운드 폴링 중 사용자가 검색창/관심종목 입력창에 포커스 중이면 입력·커서를 보존하고 피드 리스트만 부분 갱신
+        const rootEl = document.getElementById('news-wire-container');
+        const activeEl = document.activeElement;
+        if (isPoll && rootEl && activeEl && rootEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+            renderFeedOnly();
+            updateSyncIndicator();
+        } else {
+            render();
+        }
     }
 
     function startPolling() {

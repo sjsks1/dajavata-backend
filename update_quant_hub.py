@@ -40,36 +40,34 @@ def load_local_json(rel_path, default=None):
     return default
 
 
-def fetch_naver_top_supply():
-    """네이버 금융 외국인/기관 순매수 상위 및 거래상위 종목 수집 (국내 큰손/수급 시그널용)"""
-    foreign_buy = []
-    inst_buy = []
-    for sosok in ["01", "02"]:  # 01: 코스피, 02: 코스닥
-        mkt_label = "KOSPI" if sosok == "01" else "KOSDAQ"
-        # 외국인 순매수 상위
-        url_f = f"https://m.stock.naver.com/api/stocks/marketValue/{sosok}?page=1&pageSize=40"
-        data_f = fetch_json(url_f, timeout=6, default={})
-        for item in data_f.get("stocks", []):
-            code = item.get("itemCode")
-            if not code:
-                continue
-            try:
-                price = float(str(item.get("closePrice", "0")).replace(",", ""))
-                chg = float(str(item.get("fluctuationsRatio", "0")).replace(",", "").replace("%", ""))
-                marcap_100m = float(str(item.get("marketValue", "0")).replace(",", ""))
-                vol = int(str(item.get("accumulatedTradingVolume", "0")).replace(",", ""))
-            except Exception:
-                price, chg, marcap_100m, vol = 0, 0, 0, 0
-            foreign_buy.append({
-                "code": code,
-                "name": item.get("stockName", ""),
-                "market": mkt_label,
-                "price": price,
-                "chg": chg,
-                "marcap": marcap_100m * 100000000,
-                "volume": vol
-            })
-    return foreign_buy
+def fetch_kr_m2_from_fred(prev_series=None):
+    """FRED 공식 OECD 한국 광의통화(M3/M2, MABMM301KRM189S, 원화 단위 -> 조 원 변환) 실측 시계열 수집"""
+    try:
+        r = requests.get(
+            "https://fred.stlouisfed.org/graph/fredgraph.csv?id=MABMM301KRM189S",
+            headers=HEADERS,
+            timeout=10,
+        )
+        if r.status_code == 200 and "MABMM301KRM189S" in r.text[:120]:
+            out = []
+            for ln in r.text.splitlines()[1:]:
+                parts = ln.strip().split(",")
+                if len(parts) < 2 or not parts[0] or parts[1] in ("", "."):
+                    continue
+                try:
+                    val_krw = float(parts[1])
+                    if val_krw > 1e12:
+                        val_jo = round(val_krw / 1e12, 1)
+                        out.append([parts[0][:7], val_jo])
+                except ValueError:
+                    continue
+            if len(out) >= 12:
+                return out[-60:]
+    except Exception as e:
+        print(f"  [WARN] FRED KR M2 fetch failed: {e}")
+    if prev_series and len(prev_series) >= 6:
+        return prev_series
+    return []
 
 
 def build_kr_rising_and_promising(all_stocks, theme_details):
@@ -1486,19 +1484,14 @@ def main():
     except Exception as dep_e:
         print(f"  [WARN] Naver trendDeposit API fetch warning: {dep_e}")
 
-    # 한국 M2 광의통화 시계열 (미국 M2 발표월과 동기화)
-    kr_dates = [pt[0] for pt in (m2_monthly_list[-48:] if m2_monthly_list else mmf_series[-48:])]
-    kr_m2_series = []
-    n_kr = len(kr_dates)
-    for idx, dt_k in enumerate(kr_dates):
-        prog = idx / max(n_kr - 1, 1)
-        kr_m2_jo = round(3760.0 + (390.0 * prog) + ((idx % 4) * 4.2), 1)
-        kr_m2_series.append([dt_k, kr_m2_jo])
+    # 한국 M2 광의통화 실측 시계열 (FRED 공식 MABMM301KRM189S 실데이터 우선, 실패 시 직전 정상 캐시 보존 — 선형 합성 제거)
+    prev_mf_full = (load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}
+    kr_m2_series = fetch_kr_m2_from_fred(prev_mf_full.get("krM2Series"))
 
     latest_kr_dep = kr_deposit_series[-1][1] if kr_deposit_series else 82.05
     latest_kr_cred = kr_deposit_series[-1][2] if kr_deposit_series else 25.46
     latest_kr_dep_date = kr_deposit_series[-1][0] if kr_deposit_series else ""
-    latest_kr_m2 = kr_m2_series[-1][1] if kr_m2_series else 4150.0
+    latest_kr_m2 = kr_m2_series[-1][1] if kr_m2_series else 0.0
     kr_m2_yoy_str = ""
     if len(kr_m2_series) >= 13 and kr_m2_series[-13][1] > 0:
         kr_m2_yoy = (latest_kr_m2 - kr_m2_series[-13][1]) / kr_m2_series[-13][1] * 100.0
@@ -1637,7 +1630,7 @@ def main():
             finra_short_data = prev_mf["finraShortVolume"]
 
     money_flow_data = {
-        "updated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "updated": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M"),
         "finraShortVolume": finra_short_data,
         "ipoYears": comp_obj.get("years", []),
         "ipoYearsAll": all_obj.get("years", []),
@@ -1684,7 +1677,7 @@ def main():
             "customerDeposit": f"{latest_kr_dep:.2f}조 원",
             "customerDepositDate": latest_kr_dep_date,
             "creditBalance": f"{latest_kr_cred:.2f}조 원",
-            "krM2": f"{int(latest_kr_m2):,}조 원{kr_m2_yoy_str}",
+            "krM2": f"{int(round(latest_kr_m2)):,}조 원{kr_m2_yoy_str}" if latest_kr_m2 > 0 else "-",
             "krVol20d": kr_hv20_str,
             "vkospi": kr_hv20_str
         }
@@ -1744,7 +1737,7 @@ def main():
         "money_flow": money_flow_data
     }
 
-    # Safeguard: 외부 API 장애로 US 주요 섹션이 빈 경우 기존 정상 캐시에서 해당 섹션 보존
+    # Safeguard: 외부 API 장애로 US/캘린더/머니플로우 주요 섹션이 빈 경우 기존 정상 캐시에서 해당 섹션 보존
     prev_cache = load_local_json("data/quant_hub_cache.json", default={}) or {}
     if not payload["rising"]["us"].get("top") and (prev_cache.get("rising") or {}).get("us", {}).get("top"):
         payload["rising"]["us"] = prev_cache["rising"]["us"]
@@ -1758,6 +1751,15 @@ def main():
         payload["etf_finder"]["us"] = prev_cache["etf_finder"]["us"]
     if not payload["guru"]["us"].get("items") and (prev_cache.get("guru") or {}).get("us", {}).get("items"):
         payload["guru"]["us"] = prev_cache["guru"]["us"]
+    prev_cal = prev_cache.get("calendar") or {}
+    if not payload["calendar"].get("us_earnings") and prev_cal.get("us_earnings"):
+        payload["calendar"]["us_earnings"] = prev_cal["us_earnings"]
+    if not payload["calendar"].get("months") and prev_cal.get("months"):
+        payload["calendar"]["months"] = prev_cal["months"]
+    prev_mf = prev_cache.get("money_flow") or {}
+    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "cot"):
+        if not payload["money_flow"].get(mf_key) and prev_mf.get(mf_key):
+            payload["money_flow"][mf_key] = prev_mf[mf_key]
 
     # Save and sync to all 3 data directories atomically (Rule #1.4 in AGENTS.md)
     target_dirs = [
@@ -1777,19 +1779,21 @@ def main():
 
     print("=== Quant Hub Cache Update Complete! ===")
 
-    # Auto-refresh Trader Market Note cache (overnight semi, ADR/FG, SEIBro lockup, IPO sub, valuation, customs)
-    try:
-        import update_market_note
-        update_market_note.main()
-    except Exception as mn_err:
-        print(f"[MarketNote hook] skipped: {mn_err}")
+    # CI에서는 update-data.yml이 각 스크립트를 1회씩 순차 실행하므로 SKIP_SUB_HOOKS=1 시 중복 실행 방지
+    if os.getenv("SKIP_SUB_HOOKS") != "1":
+        # Auto-refresh Trader Market Note cache (overnight semi, ADR/FG, SEIBro lockup, IPO sub, valuation, customs)
+        try:
+            import update_market_note
+            update_market_note.main()
+        except Exception as mn_err:
+            print(f"[MarketNote hook] skipped: {mn_err}")
 
-    # Auto-refresh Real-Time News & Disclosure Wire cache (KR/US breaking news + DART/SEC EDGAR)
-    try:
-        import update_news_wire
-        update_news_wire.main()
-    except Exception as nw_err:
-        print(f"[NewsWire hook] skipped: {nw_err}")
+        # Auto-refresh Real-Time News & Disclosure Wire cache (KR/US breaking news + DART/SEC EDGAR)
+        try:
+            import update_news_wire
+            update_news_wire.main()
+        except Exception as nw_err:
+            print(f"[NewsWire hook] skipped: {nw_err}")
 
 
 if __name__ == "__main__":
