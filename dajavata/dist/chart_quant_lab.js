@@ -3436,6 +3436,7 @@
     // Canvas Overlay Drawing (Hooks cleanly into chart_scanner.js redrawDrawings)
     // =========================================================================
     function safeRoundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
         if (typeof ctx.roundRect === 'function') {
             ctx.roundRect(x, y, w, h, r);
             return;
@@ -3667,6 +3668,23 @@
             }
         }
 
+        // Major Cycle High Resistance AVWAP (Brian Shannon rule: keep the highest peak within ~180 bars
+        // until price actually breaks above it, rather than prematurely resetting to a minor lower high)
+        const majorLookbackStart = Math.max(0, n - 180);
+        const majorLookbackEnd = Math.max(majorLookbackStart, n - Math.max(4, Math.floor(len * 0.6)));
+        let majorHiIdx = -1, majorHiPx = -Infinity;
+        for (let k = majorLookbackStart; k <= majorLookbackEnd; k++) {
+            const hk = Number(candles[k].high) || 0;
+            if (hk > majorHiPx) {
+                majorHiPx = hk;
+                majorHiIdx = k;
+            }
+        }
+        if (majorHiIdx >= 0 && (!curHighAnchor || majorHiPx > curHighAnchor.price * 1.015)) {
+            curHighAnchor = { idx: majorHiIdx, price: majorHiPx, time: candles[majorHiIdx].time, isMajor: true };
+            curHighSeries = calcAvwapFrom(majorHiIdx, n - 1);
+        }
+
         // Latest status telemetry
         const lastLowAvwap = curLowSeries[n - 1];
         const lastHighAvwap = curHighSeries[n - 1];
@@ -3866,7 +3884,18 @@
 
         // 12. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
         if (state.showAvwap && state.avwap) {
-            drawAvwapOnCanvas(ctx, timeScale, series, W, H, rightX, state.avwap);
+            let priceScaleW = 84;
+            try {
+                if (chart && typeof chart.priceScale === 'function') {
+                    const ps = chart.priceScale('right');
+                    if (ps && typeof ps.width === 'function') {
+                        const pw = Number(ps.width());
+                        if (Number.isFinite(pw) && pw > 40) priceScaleW = Math.ceil(pw) + 8;
+                    }
+                }
+            } catch (e) {}
+            const avRightX = Math.max(120, Math.min(rightX, W - priceScaleW));
+            drawAvwapOnCanvas(ctx, timeScale, series, W, H, avRightX, state.avwap);
         }
     }
 
@@ -3894,7 +3923,7 @@
                 if (v == null || !(v > 0)) { started = false; prevVal = null; continue; }
                 const x = toX(state.candles[i].time);
                 const y = toY(v);
-                if (x == null || y == null) { started = false; prevVal = null; continue; }
+                if (x == null || y == null || x < 2 || x > rightX + 4) { started = false; prevVal = null; continue; }
                 if (breakOnJump && prevVal != null && Math.abs(v - prevVal) / Math.max(1e-9, prevVal) > 0.045) {
                     started = false;
                 }
@@ -3906,47 +3935,74 @@
             ctx.restore();
         };
 
-        // 0) Optional historical Higher-Low re-anchored AVWAP trail (before current active anchor)
+        // 0) Historical Higher-Low re-anchored AVWAP trail (before current active anchor) + subtle HL pivot dots
         if (Array.isArray(av.activeLowHistory) && av.lowAnchor && av.lowAnchor.idx > 2) {
             drawCurveSeries(
                 av.activeLowHistory,
-                isLight ? 'rgba(15, 23, 42, 0.34)' : 'rgba(16, 185, 129, 0.40)',
-                1.35,
+                isLight ? 'rgba(15, 23, 42, 0.34)' : 'rgba(16, 185, 129, 0.42)',
+                1.4,
                 [4, 4],
                 av.lowAnchor.idx,
                 true
             );
+            (av.anchorChanges || []).forEach(ac => {
+                if (av.lowAnchor && ac.idx === av.lowAnchor.idx) return;
+                const ax = toX(ac.time), ay = toY(ac.price);
+                if (ax == null || ay == null || ax < 10 || ax > rightX - 4) return;
+                ctx.save();
+                ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.55)' : 'rgba(52, 211, 153, 0.65)';
+                ctx.beginPath();
+                ctx.arc(ax, ay, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            });
         }
 
         // 1) Optional Pinch compression band between Low & High AVWAP near latest bars
         if (av.isPinch && state.avwapShowHigh && av.lastLowAvwap > 0 && av.lastHighAvwap > 0) {
             const y1 = toY(av.lastHighAvwap), y2 = toY(av.lastLowAvwap);
             const xStart = toX(state.candles[Math.max(0, state.candles.length - 18)].time);
-            if (y1 != null && y2 != null && xStart != null) {
+            if (y1 != null && y2 != null && xStart != null && xStart < rightX) {
                 ctx.save();
-                ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.16)' : 'rgba(251, 191, 36, 0.14)';
-                ctx.fillRect(xStart, Math.min(y1, y2), Math.max(20, rightX - xStart), Math.max(4, Math.abs(y2 - y1)));
+                ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.14)' : 'rgba(251, 191, 36, 0.12)';
+                ctx.fillRect(Math.max(4, xStart), Math.min(y1, y2), Math.max(18, rightX - Math.max(4, xStart)), Math.max(4, Math.abs(y2 - y1)));
                 ctx.restore();
             }
         }
 
         // 2) Optional 20-day SMA comparison line
         if (state.avwapShowSma20 && Array.isArray(av.sma20)) {
-            drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.78)' : 'rgba(251, 191, 36, 0.72)', 1.4, [3, 3]);
+            drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.72)' : 'rgba(251, 191, 36, 0.68)', 1.3, [3, 3]);
         }
 
-        // 3) Recent Swing High AVWAP (Resistance)
+        // 3) Major Swing High AVWAP (Resistance)
         if (state.avwapShowHigh && Array.isArray(av.highSeries)) {
-            drawCurveSeries(av.highSeries, isLight ? '#e11d48' : '#fb7185', 2.0, [6, 4]);
+            const hiClr = isLight ? '#e11d48' : '#fb7185';
+            drawCurveSeries(av.highSeries, hiClr, 2.0, [6, 4]);
             if (av.highAnchor) {
                 const hx = toX(av.highAnchor.time), hy = toY(av.highAnchor.price);
-                if (hx != null && hy != null && hx >= 10 && hx <= rightX) {
+                if (hx != null && hy != null && hx >= 10 && hx <= rightX - 4) {
                     ctx.save();
-                    ctx.fillStyle = isLight ? '#e11d48' : '#fb7185';
-                    ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = hiClr;
+                    ctx.beginPath(); ctx.arc(hx, hy, 4.8, 0, Math.PI * 2); ctx.fill();
+                    ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+                    const hTxt = '⚓ 고점 기준';
                     ctx.font = '800 10px Pretendard, sans-serif';
-                    ctx.textAlign = 'center';
-                    ctx.fillText('⚓ 고점', hx, Math.max(14, hy - 10));
+                    const tw = ctx.measureText(hTxt).width + 10;
+                    const bx = Math.max(6, Math.min(rightX - tw - 4, hx - tw / 2));
+                    const by = Math.max(14, hy - 18);
+                    ctx.fillStyle = isLight ? 'rgba(255,255,255,0.92)' : 'rgba(15,23,42,0.88)';
+                    safeRoundRect(ctx, bx, by - 8, tw, 16, 4);
+                    ctx.fill();
+                    ctx.strokeStyle = hiClr;
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                    ctx.fillStyle = hiClr;
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(hTxt, bx + 5, by);
                     ctx.restore();
                 }
             }
@@ -3957,81 +4013,166 @@
         drawCurveSeries(av.lowSeries, lowClr, 2.6, []);
         if (av.lowAnchor) {
             const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
-            if (lx != null && ly != null && lx >= 10 && lx <= rightX) {
+            if (lx != null && ly != null && lx >= 10 && lx <= rightX - 4) {
                 ctx.save();
                 ctx.fillStyle = lowClr;
                 ctx.beginPath(); ctx.arc(lx, ly, 5.2, 0, Math.PI * 2); ctx.fill();
                 ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
                 ctx.lineWidth = 1.6;
                 ctx.stroke();
+                const lTxt = av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준';
                 ctx.font = '800 10px Pretendard, sans-serif';
-                ctx.textAlign = 'center';
-                ctx.fillText(av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준', lx, Math.min(H - 10, ly + 15));
+                const tw = ctx.measureText(lTxt).width + 10;
+                const bx = Math.max(6, Math.min(rightX - tw - 4, lx - tw / 2));
+                const by = Math.min(H - 14, ly + 17);
+                ctx.fillStyle = isLight ? 'rgba(255,255,255,0.94)' : 'rgba(15,23,42,0.90)';
+                safeRoundRect(ctx, bx, by - 8, tw, 16, 4);
+                ctx.fill();
+                ctx.strokeStyle = lowClr;
+                ctx.lineWidth = 1.1;
+                ctx.stroke();
+                ctx.fillStyle = isLight ? '#0f172a' : '#34d399';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(lTxt, bx + 5, by);
                 ctx.restore();
             }
         }
 
-        // 5) Right-edge price pills (with Pinch anti-overlap separation)
-        const drawEdgeTag = (yPos, text, bg, fg) => {
+        // Track occupied boxes so right-edge tags & 5-step signals never collide
+        const placedBoxes = [];
+        const collides = (x1, y1, w1, h1) => placedBoxes.some(b =>
+            x1 < b.x + b.w + 4 && x1 + w1 + 4 > b.x && y1 < b.y + b.h + 3 && y1 + h1 + 3 > b.y
+        );
+
+        // 5) Right-edge price pills (strictly inside chart area left of Y-axis, with Pinch separation)
+        const drawEdgeTag = (yPos, text, borderClr, fillBg, textFg) => {
             if (yPos == null || yPos < 14 || yPos > H - 14) return;
             ctx.save();
             ctx.font = '800 10.5px Pretendard, sans-serif';
-            const tw = ctx.measureText(text).width + 12;
-            const bx = Math.max(8, rightX - tw - 4);
-            ctx.fillStyle = bg;
-            safeRoundRect(ctx, bx, yPos - 9, tw, 18, 4);
+            const tw = ctx.measureText(text).width + 14;
+            const bx = Math.max(8, rightX - tw - 6);
+            const by = yPos - 9;
+            ctx.fillStyle = fillBg;
+            safeRoundRect(ctx, bx, by, tw, 18, 4);
             ctx.fill();
-            ctx.fillStyle = fg;
+            ctx.strokeStyle = borderClr;
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+            ctx.fillStyle = textFg;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            ctx.fillText(text, bx + 6, yPos);
+            ctx.fillText(text, bx + 7, yPos);
             ctx.restore();
+            placedBoxes.push({ x: bx, y: by, w: tw, h: 18 });
         };
         let yLowTag = av.lastLowAvwap > 0 ? toY(av.lastLowAvwap) : null;
         let yHighTag = (state.avwapShowHigh && av.lastHighAvwap > 0) ? toY(av.lastHighAvwap) : null;
-        if (yLowTag != null && yHighTag != null && Math.abs(yLowTag - yHighTag) < 20) {
+        if (yLowTag != null && yHighTag != null && Math.abs(yLowTag - yHighTag) < 22) {
             const mid = (yLowTag + yHighTag) / 2;
             if (av.lastHighAvwap >= av.lastLowAvwap) {
-                yHighTag = Math.max(16, mid - 11);
-                yLowTag = Math.min(H - 16, mid + 11);
+                yHighTag = Math.max(16, mid - 12);
+                yLowTag = Math.min(H - 16, mid + 12);
             } else {
-                yLowTag = Math.max(16, mid - 11);
-                yHighTag = Math.min(H - 16, mid + 11);
+                yLowTag = Math.max(16, mid - 12);
+                yHighTag = Math.min(H - 16, mid + 12);
             }
         }
         if (yLowTag != null) {
-            drawEdgeTag(yLowTag, `⚓ AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`, lowClr, '#ffffff');
+            drawEdgeTag(
+                yLowTag,
+                `⚓ 지지 AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`,
+                lowClr,
+                isLight ? '#0f172a' : 'rgba(6, 78, 59, 0.94)',
+                isLight ? '#ffffff' : '#a7f3d0'
+            );
         }
         if (yHighTag != null) {
-            drawEdgeTag(yHighTag, `고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`, isLight ? '#be123c' : '#e11d48', '#ffffff');
+            drawEdgeTag(
+                yHighTag,
+                `⚓ 고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`,
+                isLight ? '#be123c' : '#fb7185',
+                isLight ? '#be123c' : 'rgba(136, 19, 55, 0.92)',
+                '#ffe4e6'
+            );
         }
 
-        // 6) 5-Step Shannon Markers
+        // 6) 5-Step Shannon Markers (TradingView-clean arrows + translucent bordered badges + 2D de-collision)
         if (state.avwapShowMarkers && Array.isArray(av.signals)) {
-            av.signals.forEach(s => {
-                const c = state.candles[s.idx];
-                if (!c) return;
-                const x = toX(s.time);
-                if (x == null || x < 10 || x > rightX - 6) return;
-                const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
+            // Render newest-first priority for text pills so the most recent signals always get crisp labels
+            const visibleSigs = av.signals
+                .map(s => {
+                    const c = state.candles[s.idx];
+                    if (!c) return null;
+                    const x = toX(s.time);
+                    if (x == null || x < 14 || x > rightX - 10) return null;
+                    const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
+                    const yBase = isUp ? toY(c.low) : toY(c.high);
+                    if (yBase == null) return null;
+                    return { s, c, x, yBase, isUp };
+                })
+                .filter(Boolean)
+                .reverse();
+
+            visibleSigs.forEach(({ s, x, yBase, isUp }) => {
                 const isHold = s.kind === 'shakeout_hold';
-                const yBase = isUp ? toY(c.low) : toY(c.high);
-                if (yBase == null) return;
-                const yDraw = isUp ? Math.min(H - 18, yBase + 16) : Math.max(18, yBase - 16);
-                const bg = isUp
-                    ? (s.kind === 'vol_breakout' ? '#0284c7' : '#059669')
-                    : (isHold ? 'rgba(245, 158, 11, 0.92)' : '#dc2626');
+                const accent = isUp
+                    ? (s.kind === 'vol_breakout' ? (isLight ? '#0284c7' : '#38bdf8') : (isLight ? '#059669' : '#34d399'))
+                    : (isHold ? (isLight ? '#b45309' : '#fbbf24') : (isLight ? '#dc2626' : '#f87171'));
+
+                // Compact TradingView-style triangle pointer right next to the candle wick
+                const triTipY = isUp ? Math.min(H - 12, yBase + 4) : Math.max(12, yBase - 4);
+                const triBaseY = isUp ? triTipY + 6 : triTipY - 6;
+                ctx.save();
+                ctx.fillStyle = accent;
+                ctx.beginPath();
+                ctx.moveTo(x, triTipY);
+                ctx.lineTo(x - 4.2, triBaseY);
+                ctx.lineTo(x + 4.2, triBaseY);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+
+                // Compact readable badge label
+                let shortLbl = s.label;
+                if (s.kind === 'reclaim') shortLbl = '안착';
+                else if (s.kind === 'vol_breakout') shortLbl = '💥돌파';
+                else if (s.kind === 'shakeout_hold') shortLbl = '🛡️홀딩';
+                else if (s.kind === 'fail_stop') shortLbl = `⚠️손절 ${Number(s.pct || 0).toFixed(1)}%`;
+                else if (s.kind === 'close_exit') {
+                    const p = Number(s.pct || 0);
+                    shortLbl = `청산 ${p >= 0 ? '+' : ''}${p.toFixed(1)}%`;
+                }
+
                 ctx.save();
                 ctx.font = '800 10px Pretendard, sans-serif';
-                const tw = ctx.measureText(s.label).width + 10;
-                const bx = Math.max(6, Math.min(rightX - tw - 4, x - tw / 2));
-                ctx.fillStyle = bg;
-                safeRoundRect(ctx, bx, yDraw - 9, tw, 17, 4);
-                ctx.fill();
-                ctx.fillStyle = '#ffffff';
-                ctx.textAlign = 'left';
-                ctx.textBaseline = 'middle';
-                ctx.fillText(s.label, bx + 5, yDraw);
+                const tw = Math.ceil(ctx.measureText(shortLbl).width) + 10;
+                const th = 16;
+                const bx = Math.max(6, Math.min(rightX - tw - 6, Math.round(x - tw / 2)));
+
+                // Find non-overlapping vertical slot (max 2 tiers away from candle; skip pill if crowded, keeping clean triangle)
+                let chosenBy = null;
+                const offsets = isUp ? [13, 31, 49] : [-29, -47, -65];
+                for (let oi = 0; oi < offsets.length; oi++) {
+                    const candY = Math.max(6, Math.min(H - th - 6, Math.round(yBase + offsets[oi])));
+                    if (!collides(bx, candY, tw, th)) {
+                        chosenBy = candY;
+                        break;
+                    }
+                }
+                if (chosenBy != null) {
+                    ctx.fillStyle = isLight ? 'rgba(255, 255, 255, 0.93)' : 'rgba(15, 23, 42, 0.88)';
+                    safeRoundRect(ctx, bx, chosenBy, tw, th, 4);
+                    ctx.fill();
+                    ctx.strokeStyle = accent;
+                    ctx.lineWidth = 1.15;
+                    ctx.stroke();
+                    ctx.fillStyle = accent;
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(shortLbl, bx + 5, chosenBy + th / 2 + 0.5);
+                    placedBoxes.push({ x: bx, y: chosenBy, w: tw, h: th });
+                }
                 ctx.restore();
             });
         }
