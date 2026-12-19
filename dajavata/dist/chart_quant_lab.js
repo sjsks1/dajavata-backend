@@ -32,6 +32,11 @@
         showAcp: false,
         showTop5: false,
         showClassic: false,
+        showAvwap: false,
+        avwapSwingLen: 7,         // 5 (단기) | 7 (표준) | 10 (중기)
+        avwapShowHigh: true,      // 최근 고점 앵커 AVWAP (저항선) 동시 표시
+        avwapShowSma20: true,     // 20일 이동평균선 비교선 표시
+        avwapShowMarkers: true,   // 섀넌 5단계 타점(안착·돌파·홀딩·손절·청산) 마커 표시
         mtfMacdColor: true,       // MTF MACD 커스텀: 교차 상태별 선 색상(초록/빨강) + 골든/데드 도트
         mtfRsiDiv: true,          // MTF RSI 자동 다이버전스(상승·하락 피벗 연결선) 표시
         clsShowIchi: true,        // 메인 차트 일목균형표 구름대 (9·26·52, 미래 26봉 선행 투영)
@@ -119,6 +124,7 @@
         acp: null,
         top5: null,
         classic: null,
+        avwap: null,
         redrawCallback: null,
     };
 
@@ -207,6 +213,11 @@
             if (!raw) return;
             const p = JSON.parse(raw);
             if (typeof p.showVcp === 'boolean') state.showVcp = p.showVcp;
+            if (typeof p.showAvwap === 'boolean') state.showAvwap = p.showAvwap;
+            if ([5, 7, 10].includes(Number(p.avwapSwingLen))) state.avwapSwingLen = Number(p.avwapSwingLen);
+            if (typeof p.avwapShowHigh === 'boolean') state.avwapShowHigh = p.avwapShowHigh;
+            if (typeof p.avwapShowSma20 === 'boolean') state.avwapShowSma20 = p.avwapShowSma20;
+            if (typeof p.avwapShowMarkers === 'boolean') state.avwapShowMarkers = p.avwapShowMarkers;
             if (typeof p.showOneil === 'boolean') state.showOneil = p.showOneil;
             if (typeof p.showStockbee === 'boolean') state.showStockbee = p.showStockbee;
             if (typeof p.showScorecard === 'boolean') state.showScorecard = p.showScorecard;
@@ -298,6 +309,11 @@
         try {
             localStorage.setItem(PREF_KEY, JSON.stringify({
                 showVcp: state.showVcp,
+                showAvwap: state.showAvwap,
+                avwapSwingLen: state.avwapSwingLen,
+                avwapShowHigh: state.avwapShowHigh,
+                avwapShowSma20: state.avwapShowSma20,
+                avwapShowMarkers: state.avwapShowMarkers,
                 showOneil: state.showOneil,
                 showStockbee: state.showStockbee,
                 showScorecard: state.showScorecard,
@@ -349,6 +365,7 @@
                 showAcp: state.showAcp,
                 showTop5: state.showTop5,
                 showClassic: state.showClassic,
+                showAvwap: state.showAvwap,
                 clsShowIchi: state.clsShowIchi,
                 clsIchiLines: state.clsIchiLines,
                 clsShowEma5: state.clsShowEma5,
@@ -3455,6 +3472,245 @@
         ctx.restore();
     }
 
+    // =========================================================================
+    // 14. Brian Shannon Anchored VWAP Engine (Causal · Zero-Lookahead)
+    //     - Higher-Low Auto Re-anchoring Support AVWAP + Recent Swing High Resistance AVWAP
+    //     - Optional SMA20 Comparison + 3-State Slope (Rising/Flat/Falling) + AVWAP Pinch
+    //     - 5-Step Signals: Reclaim Buy, High-Vol Breakout, Next-Bar Fail Stop,
+    //       Low-Vol Shakeout Hold, First Close-Below-AVWAP Trailing Exit
+    // =========================================================================
+    function computeAnchoredVwap(candles) {
+        if (!Array.isArray(candles) || candles.length < 30) return null;
+        const n = candles.length;
+        const len = [5, 7, 10].includes(Number(state.avwapSwingLen)) ? Number(state.avwapSwingLen) : 7;
+        const atrArr = computeAtrSeries(candles, 14);
+        const closes = candles.map(c => Number(c.close) || 0);
+        const sma20 = computeSmaSeries(closes, 20);
+        const lastClose = closes[n - 1];
+        if (!(lastClose > 0)) return null;
+
+        // 20-bar average volume & rolling max volume (causal)
+        const avgVol20 = new Array(n).fill(0);
+        const maxVol20 = new Array(n).fill(0);
+        let vSum = 0;
+        for (let i = 0; i < n; i++) {
+            const v = Number(candles[i].volume) || 0;
+            vSum += v;
+            if (i >= 20) vSum -= (Number(candles[i - 20].volume) || 0);
+            avgVol20[i] = vSum / Math.min(20, i + 1);
+            let mV = 0;
+            for (let k = Math.max(0, i - 19); k <= i; k++) {
+                const kv = Number(candles[k].volume) || 0;
+                if (kv > mV) mV = kv;
+            }
+            maxVol20[i] = mV;
+        }
+
+        // Causal confirmed swing lows & highs (confirmed at i = p + len)
+        const lowConfirmAt = new Map();
+        const highConfirmAt = new Map();
+        for (let i = len * 2; i < n; i++) {
+            const p = i - len;
+            const pL = Number(candles[p].low) || 0;
+            const pH = Number(candles[p].high) || 0;
+            let isL = pL > 0, isH = pH > 0;
+            for (let k = p - len; k <= p + len; k++) {
+                if (k === p) continue;
+                if (k < p ? candles[k].low <= pL : candles[k].low < pL) isL = false;
+                if (k < p ? candles[k].high >= pH : candles[k].high > pH) isH = false;
+                if (!isL && !isH) break;
+            }
+            if (isL) lowConfirmAt.set(i, { idx: p, confirmIdx: i, price: pL, time: candles[p].time });
+            if (isH) highConfirmAt.set(i, { idx: p, confirmIdx: i, price: pH, time: candles[p].time });
+        }
+
+        const calcAvwapFrom = (anchorIdx, endIdx) => {
+            const out = new Array(n).fill(null);
+            let pv = 0, vv = 0;
+            for (let k = anchorIdx; k <= endIdx; k++) {
+                const c = candles[k];
+                const typ = ((Number(c.high) || 0) + (Number(c.low) || 0) + (Number(c.close) || 0)) / 3;
+                const vol = Number(c.volume) > 0 ? Number(c.volume) : 1;
+                pv += typ * vol;
+                vv += vol;
+                out[k] = vv > 0 ? pv / vv : typ;
+            }
+            return out;
+        };
+
+        // Step-by-step causal simulation with Higher-Low Re-anchoring
+        let curLowAnchor = null;
+        let prevLowPrice = null;
+        let curLowSeries = new Array(n).fill(null);
+        let curHighAnchor = null;
+        let curHighSeries = new Array(n).fill(null);
+
+        const activeLowVal = new Array(n).fill(null);
+        const activeHighVal = new Array(n).fill(null);
+        const anchorChanges = []; // { idx, time, price, isHigherLow }
+        const signals = [];       // { idx, time, kind, dir, price, label, pct, bars }
+        const closedTrades = [];
+        let activeTrade = null;
+
+        // Seed initial low/high anchor from first 30% or first len*2 bars so curve exists early
+        let initLowIdx = 0, initHighIdx = 0;
+        for (let k = 1; k < Math.min(n, Math.max(len * 2, 20)); k++) {
+            if (candles[k].low < candles[initLowIdx].low) initLowIdx = k;
+            if (candles[k].high > candles[initHighIdx].high) initHighIdx = k;
+        }
+        curLowAnchor = { idx: initLowIdx, price: candles[initLowIdx].low, time: candles[initLowIdx].time, isHL: false };
+        prevLowPrice = curLowAnchor.price;
+        curLowSeries = calcAvwapFrom(initLowIdx, n - 1);
+        curHighAnchor = { idx: initHighIdx, price: candles[initHighIdx].high, time: candles[initHighIdx].time };
+        curHighSeries = calcAvwapFrom(initHighIdx, n - 1);
+
+        for (let i = len * 2; i < n; i++) {
+            // Check newly confirmed swing high
+            if (highConfirmAt.has(i)) {
+                const sh = highConfirmAt.get(i);
+                if (!curHighAnchor || sh.price >= curHighAnchor.price * 0.96 || (sh.idx - curHighAnchor.idx) >= 35) {
+                    curHighAnchor = sh;
+                    curHighSeries = calcAvwapFrom(sh.idx, n - 1);
+                }
+            }
+            // Check newly confirmed swing low -> Brian Shannon Higher-Low Re-anchoring!
+            if (lowConfirmAt.has(i)) {
+                const sl = lowConfirmAt.get(i);
+                const isHL = prevLowPrice != null && sl.price > prevLowPrice * 1.003;
+                const stale = curLowAnchor && (sl.idx - curLowAnchor.idx) >= 55;
+                const lowerReset = curLowAnchor && sl.price < curLowAnchor.price * 0.97 && !activeTrade;
+                if (isHL || stale || lowerReset) {
+                    curLowAnchor = { ...sl, isHL };
+                    curLowSeries = calcAvwapFrom(sl.idx, n - 1);
+                    if (isHL) {
+                        anchorChanges.push({ idx: sl.idx, time: sl.time, price: sl.price, isHL: true });
+                    }
+                }
+                prevLowPrice = sl.price;
+            }
+
+            const vLow = curLowSeries[i];
+            const vHigh = curHighSeries[i];
+            activeLowVal[i] = vLow;
+            activeHighVal[i] = vHigh;
+            if (!(vLow > 0)) continue;
+
+            const c = candles[i];
+            const prev = candles[i - 1];
+            const atr = atrArr[i] || (c.close * 0.02);
+            const rng = Math.max(1e-9, c.high - c.low);
+            const body = Math.abs(c.close - c.open);
+            const vol = Number(c.volume) || 0;
+            const avgV = avgVol20[i] || 1;
+            const vLowPrev5 = i >= 5 && curLowSeries[i - 5] > 0 ? curLowSeries[i - 5] : (i >= 1 && curLowSeries[i - 1] > 0 ? curLowSeries[i - 1] : vLow);
+            const slopeNorm = (vLow - vLowPrev5) / Math.max(1e-9, atr);
+            const slopeState = slopeNorm >= 0.06 ? 'rising' : (slopeNorm <= -0.06 ? 'falling' : 'flat');
+
+            // 1) Manage active Shannon trade
+            if (activeTrade) {
+                const isNextBar = (i === activeTrade.entryIdx + 1);
+                const isBigBear = c.close < c.open && (body / rng) >= 0.42;
+                // Step 4: Next-bar high-volume big bearish failure stop
+                if (isNextBar && isBigBear && (avgV <= 0 || vol >= avgV * 1.15) && c.close < activeTrade.entry) {
+                    const pct = ((c.close - activeTrade.entry) / activeTrade.entry) * 100;
+                    signals.push({
+                        idx: i, time: c.time, kind: 'fail_stop', dir: -1, price: c.close,
+                        label: `⚠️ 익일 손절 (${pct.toFixed(1)}%)`, pct, bars: 1
+                    });
+                    closedTrades.push({ entryIdx: activeTrade.entryIdx, exitIdx: i, pct, bars: 1, reason: 'fail_stop' });
+                    activeTrade = null;
+                    continue;
+                }
+                // Step 5B: First close strictly below AVWAP -> Full Trailing Exit
+                if (c.close < vLow * 0.999) {
+                    const pct = ((c.close - activeTrade.entry) / activeTrade.entry) * 100;
+                    const bars = i - activeTrade.entryIdx;
+                    signals.push({
+                        idx: i, time: c.time, kind: 'close_exit', dir: -1, price: c.close,
+                        label: `🔴 청산 (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% · ${bars}봉)`, pct, bars
+                    });
+                    closedTrades.push({ entryIdx: activeTrade.entryIdx, exitIdx: i, pct, bars, reason: 'close_exit' });
+                    activeTrade = null;
+                    continue;
+                }
+                // Step 5A: Low-volume big bear candle ABOVE AVWAP -> Shakeout Hold!
+                if (isBigBear && avgV > 0 && vol <= avgV * 0.68 && c.close >= vLow) {
+                    signals.push({
+                        idx: i, time: c.time, kind: 'shakeout_hold', dir: 0, price: c.high,
+                        label: '🛡️ 저거래량 홀딩'
+                    });
+                }
+                continue;
+            }
+
+            // 2) Evaluate new Shannon entry (only when not currently in trade)
+            const isBull = c.close > c.open;
+            const prevV = curLowSeries[i - 1] || vLow;
+            const touchedAndReclaimed = isBull
+                && slopeState !== 'falling'
+                && (c.low <= vLow * 1.008 || prev.close <= prevV * 1.004)
+                && c.close > vLow * 1.002
+                && (c.close - vLow) <= atr * 1.65;
+            const highVolBreakout = isBull
+                && slopeState !== 'falling'
+                && prev.close <= prevV * 1.01
+                && c.close > vLow * 1.005
+                && avgV > 0 && vol >= avgV * 1.55 && vol >= maxVol20[i] * 0.92;
+
+            if (highVolBreakout || (touchedAndReclaimed && (curLowAnchor.isHL || slopeState === 'rising'))) {
+                const kind = highVolBreakout ? 'vol_breakout' : 'reclaim';
+                signals.push({
+                    idx: i, time: c.time, kind, dir: 1, price: c.close,
+                    label: highVolBreakout ? '💥 대량거래 돌파' : '🟢 AVWAP 안착'
+                });
+                activeTrade = { entryIdx: i, entryTime: c.time, entry: c.close, kind };
+            }
+        }
+
+        // Latest status telemetry
+        const lastLowAvwap = curLowSeries[n - 1];
+        const lastHighAvwap = curHighSeries[n - 1];
+        const lastSma20 = sma20[n - 1];
+        const lastAtr = atrArr[n - 1] || (lastClose * 0.02);
+        const lowPrev5 = n >= 6 && curLowSeries[n - 6] > 0 ? curLowSeries[n - 6] : lastLowAvwap;
+        const slopeNormNow = (lastLowAvwap && lowPrev5) ? (lastLowAvwap - lowPrev5) / Math.max(1e-9, lastAtr) : 0;
+        const slopeNow = slopeNormNow >= 0.06 ? 'rising' : (slopeNormNow <= -0.06 ? 'falling' : 'flat');
+        const slopeLabel = slopeNow === 'rising' ? '↗ 상승 지지' : (slopeNow === 'falling' ? '↘ 하락 저항' : '→ 평평·수렴');
+        const distPct = lastLowAvwap > 0 ? ((lastClose - lastLowAvwap) / lastLowAvwap) * 100 : 0;
+        const pinchGapAtr = (lastLowAvwap > 0 && lastHighAvwap > 0) ? Math.abs(lastHighAvwap - lastLowAvwap) / Math.max(1e-9, lastAtr) : 99;
+        const isPinch = pinchGapAtr <= 1.25;
+        const beatsSma20 = !!(lastSma20 > 0 && lastLowAvwap > 0 && lastClose < lastSma20 && lastClose >= lastLowAvwap * 0.992);
+
+        const totalClosed = closedTrades.length;
+        const winCnt = closedTrades.filter(t => t.pct > 0).length;
+        const avgPct = totalClosed > 0 ? closedTrades.reduce((s, t) => s + t.pct, 0) / totalClosed : 0;
+        const entrySignals = signals.filter(s => s.kind === 'reclaim' || s.kind === 'vol_breakout');
+
+        return {
+            lowAnchor: curLowAnchor,
+            highAnchor: curHighAnchor,
+            lowSeries: curLowSeries,
+            highSeries: curHighSeries,
+            sma20,
+            anchorChanges: anchorChanges.slice(-6),
+            signals: signals.slice(-24),
+            allEntrySignals: entrySignals,
+            activeTrade,
+            lastClose,
+            lastLowAvwap,
+            lastHighAvwap,
+            lastSma20,
+            slopeNow,
+            slopeLabel,
+            distPct,
+            isPinch,
+            beatsSma20,
+            totalClosed,
+            winRate: totalClosed > 0 ? Math.round((winCnt / totalClosed) * 100) : 0,
+            avgPct,
+        };
+    }
+
     function drawOnCanvas(ctx, chart, series) {
         if (!ctx || !chart || !series) return;
         const timeScale = chart.timeScale();
@@ -5110,6 +5366,144 @@
             ctx.stroke();
             ctx.restore();
         }
+
+        // 14. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
+        if (state.showAvwap && state.avwap) {
+            const av = state.avwap;
+            const isLight = document.body && document.body.classList.contains('light-theme');
+            const toX = (t) => {
+                try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; }
+            };
+            const toY = (p) => {
+                try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; }
+            };
+
+            const drawCurveSeries = (arr, color, width, dash = []) => {
+                ctx.save();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = width;
+                ctx.setLineDash(dash);
+                ctx.beginPath();
+                let started = false;
+                for (let i = 0; i < state.candles.length; i++) {
+                    const v = arr[i];
+                    if (v == null || !(v > 0)) { started = false; continue; }
+                    const x = toX(state.candles[i].time);
+                    const y = toY(v);
+                    if (x == null || y == null) { started = false; continue; }
+                    if (!started) { ctx.moveTo(x, y); started = true; }
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+            };
+
+            // Optional Pinch compression band between Low & High AVWAP near latest bars
+            if (av.isPinch && state.avwapShowHigh && av.lastLowAvwap > 0 && av.lastHighAvwap > 0) {
+                const y1 = toY(av.lastHighAvwap), y2 = toY(av.lastLowAvwap);
+                const xStart = toX(state.candles[Math.max(0, state.candles.length - 18)].time);
+                if (y1 != null && y2 != null && xStart != null) {
+                    ctx.save();
+                    ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.14)' : 'rgba(251, 191, 36, 0.12)';
+                    ctx.fillRect(xStart, Math.min(y1, y2), Math.max(20, rightX - xStart), Math.max(4, Math.abs(y2 - y1)));
+                    ctx.restore();
+                }
+            }
+
+            // Optional 20-day SMA comparison line
+            if (state.avwapShowSma20 && Array.isArray(av.sma20)) {
+                drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.72)' : 'rgba(251, 191, 36, 0.65)', 1.3, [3, 3]);
+            }
+
+            // Recent Swing High AVWAP (Resistance)
+            if (state.avwapShowHigh && Array.isArray(av.highSeries)) {
+                drawCurveSeries(av.highSeries, isLight ? '#e11d48' : '#fb7185', 1.8, [6, 4]);
+                if (av.highAnchor) {
+                    const hx = toX(av.highAnchor.time), hy = toY(av.highAnchor.price);
+                    if (hx != null && hy != null) {
+                        ctx.save();
+                        ctx.fillStyle = isLight ? '#e11d48' : '#fb7185';
+                        ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+                        ctx.font = '800 10px Pretendard, sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('⚓ 고점', hx, hy - 10);
+                        ctx.restore();
+                    }
+                }
+            }
+
+            // Active Higher-Low Support AVWAP (Shannon Signature Bold Line)
+            const lowClr = isLight ? '#0f172a' : '#10b981';
+            drawCurveSeries(av.lowSeries, lowClr, 2.5, []);
+            if (av.lowAnchor) {
+                const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
+                if (lx != null && ly != null) {
+                    ctx.save();
+                    ctx.fillStyle = lowClr;
+                    ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
+                    ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+                    ctx.font = '800 10px Pretendard, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준', lx, ly + 15);
+                    ctx.restore();
+                }
+            }
+
+            // Right-edge price pills
+            const drawEdgeTag = (val, text, bg, fg) => {
+                if (!(val > 0)) return;
+                const y = toY(val);
+                if (y == null || y < 14 || y > H - 14) return;
+                ctx.save();
+                ctx.font = '800 10.5px Pretendard, sans-serif';
+                const tw = ctx.measureText(text).width + 12;
+                const bx = Math.max(8, rightX - tw - 4);
+                ctx.fillStyle = bg;
+                safeRoundRect(ctx, bx, y - 9, tw, 18, 4);
+                ctx.fill();
+                ctx.fillStyle = fg;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(text, bx + 6, y);
+                ctx.restore();
+            };
+            drawEdgeTag(av.lastLowAvwap, `⚓ AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`, lowClr, '#ffffff');
+            if (state.avwapShowHigh && av.lastHighAvwap > 0) {
+                drawEdgeTag(av.lastHighAvwap, `고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`, isLight ? '#be123c' : '#e11d48', '#ffffff');
+            }
+
+            // 5-Step Shannon Markers
+            if (state.avwapShowMarkers && Array.isArray(av.signals)) {
+                av.signals.forEach(s => {
+                    const c = state.candles[s.idx];
+                    if (!c) return;
+                    const x = toX(s.time);
+                    if (x == null || x < 10 || x > rightX - 6) return;
+                    const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
+                    const isHold = s.kind === 'shakeout_hold';
+                    const yBase = isUp ? toY(c.low) : toY(c.high);
+                    if (yBase == null) return;
+                    const yDraw = isUp ? Math.min(H - 18, yBase + 16) : Math.max(18, yBase - 16);
+                    const bg = isUp
+                        ? (s.kind === 'vol_breakout' ? '#0284c7' : '#059669')
+                        : (isHold ? 'rgba(245, 158, 11, 0.92)' : '#dc2626');
+                    ctx.save();
+                    ctx.font = '800 10px Pretendard, sans-serif';
+                    const tw = ctx.measureText(s.label).width + 10;
+                    const bx = Math.max(6, Math.min(rightX - tw - 4, x - tw / 2));
+                    ctx.fillStyle = bg;
+                    safeRoundRect(ctx, bx, yDraw - 9, tw, 17, 4);
+                    ctx.fill();
+                    ctx.fillStyle = '#ffffff';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(s.label, bx + 5, yDraw);
+                    ctx.restore();
+                });
+            }
+        }
     }
 
     // =========================================================================
@@ -6442,6 +6836,144 @@
             });
             ctx.restore();
         }
+
+        // 14. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
+        if (state.showAvwap && state.avwap) {
+            const av = state.avwap;
+            const isLight = document.body && document.body.classList.contains('light-theme');
+            const toX = (t) => {
+                try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; }
+            };
+            const toY = (p) => {
+                try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; }
+            };
+
+            const drawCurveSeries = (arr, color, width, dash = []) => {
+                ctx.save();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = width;
+                ctx.setLineDash(dash);
+                ctx.beginPath();
+                let started = false;
+                for (let i = 0; i < state.candles.length; i++) {
+                    const v = arr[i];
+                    if (v == null || !(v > 0)) { started = false; continue; }
+                    const x = toX(state.candles[i].time);
+                    const y = toY(v);
+                    if (x == null || y == null) { started = false; continue; }
+                    if (!started) { ctx.moveTo(x, y); started = true; }
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+            };
+
+            // Optional Pinch compression band between Low & High AVWAP near latest bars
+            if (av.isPinch && state.avwapShowHigh && av.lastLowAvwap > 0 && av.lastHighAvwap > 0) {
+                const y1 = toY(av.lastHighAvwap), y2 = toY(av.lastLowAvwap);
+                const xStart = toX(state.candles[Math.max(0, state.candles.length - 18)].time);
+                if (y1 != null && y2 != null && xStart != null) {
+                    ctx.save();
+                    ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.14)' : 'rgba(251, 191, 36, 0.12)';
+                    ctx.fillRect(xStart, Math.min(y1, y2), Math.max(20, rightX - xStart), Math.max(4, Math.abs(y2 - y1)));
+                    ctx.restore();
+                }
+            }
+
+            // Optional 20-day SMA comparison line
+            if (state.avwapShowSma20 && Array.isArray(av.sma20)) {
+                drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.72)' : 'rgba(251, 191, 36, 0.65)', 1.3, [3, 3]);
+            }
+
+            // Recent Swing High AVWAP (Resistance)
+            if (state.avwapShowHigh && Array.isArray(av.highSeries)) {
+                drawCurveSeries(av.highSeries, isLight ? '#e11d48' : '#fb7185', 1.8, [6, 4]);
+                if (av.highAnchor) {
+                    const hx = toX(av.highAnchor.time), hy = toY(av.highAnchor.price);
+                    if (hx != null && hy != null) {
+                        ctx.save();
+                        ctx.fillStyle = isLight ? '#e11d48' : '#fb7185';
+                        ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+                        ctx.font = '800 10px Pretendard, sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('⚓ 고점', hx, hy - 10);
+                        ctx.restore();
+                    }
+                }
+            }
+
+            // Active Higher-Low Support AVWAP (Shannon Signature Bold Line)
+            const lowClr = isLight ? '#0f172a' : '#10b981';
+            drawCurveSeries(av.lowSeries, lowClr, 2.5, []);
+            if (av.lowAnchor) {
+                const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
+                if (lx != null && ly != null) {
+                    ctx.save();
+                    ctx.fillStyle = lowClr;
+                    ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
+                    ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+                    ctx.font = '800 10px Pretendard, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준', lx, ly + 15);
+                    ctx.restore();
+                }
+            }
+
+            // Right-edge price pills
+            const drawEdgeTag = (val, text, bg, fg) => {
+                if (!(val > 0)) return;
+                const y = toY(val);
+                if (y == null || y < 14 || y > H - 14) return;
+                ctx.save();
+                ctx.font = '800 10.5px Pretendard, sans-serif';
+                const tw = ctx.measureText(text).width + 12;
+                const bx = Math.max(8, rightX - tw - 4);
+                ctx.fillStyle = bg;
+                safeRoundRect(ctx, bx, y - 9, tw, 18, 4);
+                ctx.fill();
+                ctx.fillStyle = fg;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(text, bx + 6, y);
+                ctx.restore();
+            };
+            drawEdgeTag(av.lastLowAvwap, `⚓ AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`, lowClr, '#ffffff');
+            if (state.avwapShowHigh && av.lastHighAvwap > 0) {
+                drawEdgeTag(av.lastHighAvwap, `고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`, isLight ? '#be123c' : '#e11d48', '#ffffff');
+            }
+
+            // 5-Step Shannon Markers
+            if (state.avwapShowMarkers && Array.isArray(av.signals)) {
+                av.signals.forEach(s => {
+                    const c = state.candles[s.idx];
+                    if (!c) return;
+                    const x = toX(s.time);
+                    if (x == null || x < 10 || x > rightX - 6) return;
+                    const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
+                    const isHold = s.kind === 'shakeout_hold';
+                    const yBase = isUp ? toY(c.low) : toY(c.high);
+                    if (yBase == null) return;
+                    const yDraw = isUp ? Math.min(H - 18, yBase + 16) : Math.max(18, yBase - 16);
+                    const bg = isUp
+                        ? (s.kind === 'vol_breakout' ? '#0284c7' : '#059669')
+                        : (isHold ? 'rgba(245, 158, 11, 0.92)' : '#dc2626');
+                    ctx.save();
+                    ctx.font = '800 10px Pretendard, sans-serif';
+                    const tw = ctx.measureText(s.label).width + 10;
+                    const bx = Math.max(6, Math.min(rightX - tw - 4, x - tw / 2));
+                    ctx.fillStyle = bg;
+                    safeRoundRect(ctx, bx, yDraw - 9, tw, 17, 4);
+                    ctx.fill();
+                    ctx.fillStyle = '#ffffff';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(s.label, bx + 5, yDraw);
+                    ctx.restore();
+                });
+            }
+        }
     }
 
     function drawSmcOnCanvas(ctx, timeScale, series, W, H, rightX, smc) {
@@ -7191,6 +7723,144 @@
             });
             ctx.restore();
         }
+
+        // 14. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
+        if (state.showAvwap && state.avwap) {
+            const av = state.avwap;
+            const isLight = document.body && document.body.classList.contains('light-theme');
+            const toX = (t) => {
+                try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; }
+            };
+            const toY = (p) => {
+                try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; }
+            };
+
+            const drawCurveSeries = (arr, color, width, dash = []) => {
+                ctx.save();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = width;
+                ctx.setLineDash(dash);
+                ctx.beginPath();
+                let started = false;
+                for (let i = 0; i < state.candles.length; i++) {
+                    const v = arr[i];
+                    if (v == null || !(v > 0)) { started = false; continue; }
+                    const x = toX(state.candles[i].time);
+                    const y = toY(v);
+                    if (x == null || y == null) { started = false; continue; }
+                    if (!started) { ctx.moveTo(x, y); started = true; }
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.restore();
+            };
+
+            // Optional Pinch compression band between Low & High AVWAP near latest bars
+            if (av.isPinch && state.avwapShowHigh && av.lastLowAvwap > 0 && av.lastHighAvwap > 0) {
+                const y1 = toY(av.lastHighAvwap), y2 = toY(av.lastLowAvwap);
+                const xStart = toX(state.candles[Math.max(0, state.candles.length - 18)].time);
+                if (y1 != null && y2 != null && xStart != null) {
+                    ctx.save();
+                    ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.14)' : 'rgba(251, 191, 36, 0.12)';
+                    ctx.fillRect(xStart, Math.min(y1, y2), Math.max(20, rightX - xStart), Math.max(4, Math.abs(y2 - y1)));
+                    ctx.restore();
+                }
+            }
+
+            // Optional 20-day SMA comparison line
+            if (state.avwapShowSma20 && Array.isArray(av.sma20)) {
+                drawCurveSeries(av.sma20, isLight ? 'rgba(217, 119, 6, 0.72)' : 'rgba(251, 191, 36, 0.65)', 1.3, [3, 3]);
+            }
+
+            // Recent Swing High AVWAP (Resistance)
+            if (state.avwapShowHigh && Array.isArray(av.highSeries)) {
+                drawCurveSeries(av.highSeries, isLight ? '#e11d48' : '#fb7185', 1.8, [6, 4]);
+                if (av.highAnchor) {
+                    const hx = toX(av.highAnchor.time), hy = toY(av.highAnchor.price);
+                    if (hx != null && hy != null) {
+                        ctx.save();
+                        ctx.fillStyle = isLight ? '#e11d48' : '#fb7185';
+                        ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+                        ctx.font = '800 10px Pretendard, sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.fillText('⚓ 고점', hx, hy - 10);
+                        ctx.restore();
+                    }
+                }
+            }
+
+            // Active Higher-Low Support AVWAP (Shannon Signature Bold Line)
+            const lowClr = isLight ? '#0f172a' : '#10b981';
+            drawCurveSeries(av.lowSeries, lowClr, 2.5, []);
+            if (av.lowAnchor) {
+                const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
+                if (lx != null && ly != null) {
+                    ctx.save();
+                    ctx.fillStyle = lowClr;
+                    ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
+                    ctx.strokeStyle = isLight ? '#ffffff' : '#020617';
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+                    ctx.font = '800 10px Pretendard, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(av.lowAnchor.isHL ? '⚓ HL 기준점' : '⚓ 저점 기준', lx, ly + 15);
+                    ctx.restore();
+                }
+            }
+
+            // Right-edge price pills
+            const drawEdgeTag = (val, text, bg, fg) => {
+                if (!(val > 0)) return;
+                const y = toY(val);
+                if (y == null || y < 14 || y > H - 14) return;
+                ctx.save();
+                ctx.font = '800 10.5px Pretendard, sans-serif';
+                const tw = ctx.measureText(text).width + 12;
+                const bx = Math.max(8, rightX - tw - 4);
+                ctx.fillStyle = bg;
+                safeRoundRect(ctx, bx, y - 9, tw, 18, 4);
+                ctx.fill();
+                ctx.fillStyle = fg;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(text, bx + 6, y);
+                ctx.restore();
+            };
+            drawEdgeTag(av.lastLowAvwap, `⚓ AVWAP ${fmtPx(av.lastLowAvwap, state.isOverseas)}`, lowClr, '#ffffff');
+            if (state.avwapShowHigh && av.lastHighAvwap > 0) {
+                drawEdgeTag(av.lastHighAvwap, `고점 AVWAP ${fmtPx(av.lastHighAvwap, state.isOverseas)}`, isLight ? '#be123c' : '#e11d48', '#ffffff');
+            }
+
+            // 5-Step Shannon Markers
+            if (state.avwapShowMarkers && Array.isArray(av.signals)) {
+                av.signals.forEach(s => {
+                    const c = state.candles[s.idx];
+                    if (!c) return;
+                    const x = toX(s.time);
+                    if (x == null || x < 10 || x > rightX - 6) return;
+                    const isUp = s.kind === 'reclaim' || s.kind === 'vol_breakout';
+                    const isHold = s.kind === 'shakeout_hold';
+                    const yBase = isUp ? toY(c.low) : toY(c.high);
+                    if (yBase == null) return;
+                    const yDraw = isUp ? Math.min(H - 18, yBase + 16) : Math.max(18, yBase - 16);
+                    const bg = isUp
+                        ? (s.kind === 'vol_breakout' ? '#0284c7' : '#059669')
+                        : (isHold ? 'rgba(245, 158, 11, 0.92)' : '#dc2626');
+                    ctx.save();
+                    ctx.font = '800 10px Pretendard, sans-serif';
+                    const tw = ctx.measureText(s.label).width + 10;
+                    const bx = Math.max(6, Math.min(rightX - tw - 4, x - tw / 2));
+                    ctx.fillStyle = bg;
+                    safeRoundRect(ctx, bx, yDraw - 9, tw, 17, 4);
+                    ctx.fill();
+                    ctx.fillStyle = '#ffffff';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(s.label, bx + 5, yDraw);
+                    ctx.restore();
+                });
+            }
+        }
     }
 
     // =========================================================================
@@ -7200,7 +7870,7 @@
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5 || state.showClassic;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5 || state.showClassic || state.showAvwap;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.classList.remove('cql-bar-collapsed');
@@ -7211,7 +7881,7 @@
         const activeCount = [
             state.showVcp, state.showOneil, state.showStockbee, state.showScorecard,
             state.showAutoFib, state.showVolSr, state.showSmc, state.showKlc,
-            state.showMtf, state.showAcp, state.showTop5, state.showClassic,
+            state.showMtf, state.showAcp, state.showTop5, state.showClassic, state.showAvwap,
         ].filter(Boolean).length;
         const showCtrlRow = activeCount >= 1;
         const isCollapsed = showCtrlRow && !!state.barCollapsed;
@@ -7666,6 +8336,34 @@
                 </div>
             `);
         }
+        if (state.showAvwap && state.avwap) {
+            const av = state.avwap;
+            const ancDate = av.lowAnchor ? String(av.lowAnchor.time || '').slice(0, 10) : '-';
+            const distTxt = `${av.distPct >= 0 ? '+' : ''}${av.distPct.toFixed(2)}%`;
+            const pinchTxt = av.isPinch ? ' · 🔥 Pinch 수렴(돌파임박)' : '';
+            const smaTxt = av.beatsSma20 ? ' · ✨ 20일선 이탈 자리 AVWAP 지지 중' : '';
+            const statTxt = av.totalClosed > 0
+                ? ` · 3년 시뮬 ${av.totalClosed}회(승률 ${av.winRate}%, 평균 ${av.avgPct >= 0 ? '+' : ''}${av.avgPct.toFixed(1)}%)`
+                : '';
+            const canSendAv = !!(av.lastLowAvwap > 0 && av.lastClose > 0);
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>⚓ 앵커드 VWAP (브라이언 섀넌)</strong>
+                    <span class="cql-fib-controls">
+                        <select id="cql-avwap-len-sel" class="cql-fib-sel" title="Higher-Low 스윙 저점 탐지 민감도">
+                            <option value="5" ${state.avwapSwingLen === 5 ? 'selected' : ''}>단기 5봉</option>
+                            <option value="7" ${state.avwapSwingLen === 7 ? 'selected' : ''}>표준 7봉(권장)</option>
+                            <option value="10" ${state.avwapSwingLen === 10 ? 'selected' : ''}>중기 10봉</option>
+                        </select>
+                        <label class="cql-fib-chk" title="최근 고점 앵커 저항 AVWAP 동시 표시"><input type="checkbox" id="cql-avwap-high" ${state.avwapShowHigh ? 'checked' : ''}> 고점 AVWAP</label>
+                        <label class="cql-fib-chk" title="20일 이동평균선 비교선 표시"><input type="checkbox" id="cql-avwap-sma20" ${state.avwapShowSma20 ? 'checked' : ''}> 20일선 대조</label>
+                        <label class="cql-fib-chk" title="섀넌 5단계(안착·돌파·홀딩·손절·청산) 마커 표시"><input type="checkbox" id="cql-avwap-mk" ${state.avwapShowMarkers ? 'checked' : ''}> 5단계 타점</label>
+                        ${canSendAv ? `<button type="button" class="cql-fib-calc-btn" id="cql-avwap-send-calc" title="현재 저점 AVWAP 지지선을 손절 기준으로 리스크 계산기 즉시 전송">🧮 계산기 전송</button>` : ''}
+                    </span>
+                    <span class="cql-sub">${esc(av.slopeLabel)} · 지지 ${fmtPx(av.lastLowAvwap, state.isOverseas)} (${distTxt}) · 기준 ${esc(ancDate)}${esc(pinchTxt)}${esc(smaTxt)}${esc(statTxt)}</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
@@ -7677,7 +8375,8 @@
             + (state.showMtf && state.mtf ? 1 : 0)
             + (state.showAcp && state.acp ? 1 : 0)
             + (state.showTop5 && state.top5 ? 1 : 0)
-            + (state.showClassic && state.classic ? 1 : 0);
+            + (state.showClassic && state.classic ? 1 : 0)
+            + (state.showAvwap && state.avwap ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -8062,6 +8761,38 @@
                 });
             }
         }
+        if (state.showAvwap) {
+            const recompAv = () => {
+                savePrefs();
+                state.avwap = computeAnchoredVwap(state.candles);
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            };
+            const lenSel = bar.querySelector('#cql-avwap-len-sel');
+            if (lenSel) lenSel.addEventListener('change', () => { state.avwapSwingLen = Number(lenSel.value) || 7; recompAv(); });
+            const hiChk = bar.querySelector('#cql-avwap-high');
+            if (hiChk) hiChk.addEventListener('change', () => { state.avwapShowHigh = hiChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const smaChk = bar.querySelector('#cql-avwap-sma20');
+            if (smaChk) smaChk.addEventListener('change', () => { state.avwapShowSma20 = smaChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const mkChk = bar.querySelector('#cql-avwap-mk');
+            if (mkChk) mkChk.addEventListener('change', () => { state.avwapShowMarkers = mkChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const avCalcBtn = bar.querySelector('#cql-avwap-send-calc');
+            if (avCalcBtn) {
+                avCalcBtn.addEventListener('click', () => {
+                    const av = state.avwap;
+                    if (!av || !(av.lastClose > 0)) return;
+                    const rPx = (v) => state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+                    const entry = rPx(av.lastClose);
+                    const rawStop = av.lastLowAvwap > 0 && av.lastLowAvwap < av.lastClose
+                        ? av.lastLowAvwap * 0.992
+                        : av.lastClose * 0.95;
+                    const stop = rPx(Math.max(state.isOverseas ? 0.01 : 1, rawStop));
+                    const risk = Math.max(state.isOverseas ? 0.01 : 1, entry - stop);
+                    const target = rPx((av.lastHighAvwap > entry + risk) ? av.lastHighAvwap : (entry + risk * 2.2));
+                    sendToRiskCalculator(entry, stop, target, '브라이언 섀넌 앵커드 VWAP');
+                });
+            }
+        }
     }
 
     // =========================================================================
@@ -8352,6 +9083,10 @@
                     <div class="cql-guide-item">
                         <strong>📚 클래식 핵심 팩 (일목구름 · 5-EMA 리본 · 볼린저밴드 · 스토캐스틱 · ADX·±DI)</strong>
                         <p>트레이딩뷰 무료 2개 지표 제한 없이 필수 5종을 한 번에 무료 조합합니다. 메인 차트 위 <b>☁️ 일목균형표 선행 구름대(9·26·52, 미래 26봉 투영 · 구름 위/내부/아래 및 두께 판정)</b> · <b>📏 5-EMA 리본(9·21·50·100·200, 정배열·9×21 교차·E200 필터)</b> · <b>🎯 볼린저 밴드(20, 2σ · 스퀴즈 밴드폭)</b>와 하단 드로어의 <b>🌊 스토캐스틱(14,3,3 · 80/20 교차 도트)</b> · <b>💪 ADX·+DI/-DI(14)</b>(🔍 클릭 확대·줌·십자선 지원)를 개별 선택할 수 있으며, MTF ② RSI 카드에는 <b>자동 RSI 다이버전스(상승·하락 피벗 연결선)</b>도 함께 제공됩니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>⚓ 앵커드 VWAP (브라이언 섀넌 5단계 매매전략)</strong>
+                        <p>가격과 거래량을 한 선에 결합해 <b>높아진 새 저점(Higher Low)</b>에서 자동 리앵커링되는 <b>지지 AVWAP</b>과 <b>최근 고점 저항 AVWAP</b>, <b>20일선 대조선</b>을 함께 표시합니다. 기울기(↗상승/→평평/↘하락)와 <b>Pinch(수렴 압축)</b>를 자동 판독하며, <b>① AVWAP 터치 후 양봉 재안착(🟢) · ② 최대 거래량 돌파(💥) · ③ 익일 대량음봉 즉각 손절(⚠️) · ④ 저거래량 음봉 흔들기 홀딩(🛡️) · ⑤ 종가 이탈 전량 청산(🔴)</b> 5단계 타점을 제공합니다. 좌측 작도 툴바의 <b>[⚓ 수동 AVWAP]</b>으로 원하는 캔들에도 자유롭게 추가할 수 있습니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -8666,6 +9401,8 @@
             state.top5 = computeTop5Pack(state.candles);
         } else if (key === 'showClassic' && !state.classic) {
             state.classic = computeClassicPack(state.candles);
+        } else if (key === 'showAvwap' && !state.avwap) {
+            state.avwap = computeAnchoredVwap(state.candles);
         } else if (key === 'showMtf' && !state.mtf) {
             recomputeMtfAsyncIfNeeded();
         }
@@ -8684,6 +9421,7 @@
         ['#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp'],
         ['#cs-chk-ql-top5', '#cs-lbl-ql-top5', 'showTop5'],
         ['#cs-chk-ql-classic', '#cs-lbl-ql-classic', 'showClassic'],
+        ['#cs-chk-ql-avwap', '#cs-lbl-ql-avwap', 'showAvwap'],
     ];
 
     function syncAllToolbarCheckboxes() {
@@ -8708,6 +9446,7 @@
         acp: 'showAcp',
         top5: 'showTop5',
         classic: 'showClassic',
+        avwap: 'showAvwap',
     };
 
     function getActiveQuantSlugs() {
@@ -8743,10 +9482,15 @@
     }
 
     function applyQuantPreset(name) {
-        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic'];
+        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap'];
         allKeys.forEach((k) => { state[k] = false; });
         state.barCollapsed = false;
-        if (name === 'swing') {
+        if (name === 'avwap') {
+            state.showAvwap = true;
+            state.avwapShowHigh = true;
+            state.avwapShowSma20 = true;
+            state.avwapShowMarkers = true;
+        } else if (name === 'swing') {
             state.showVcp = true;
             state.showSmc = true;
             state.showAcp = true;
@@ -8828,6 +9572,11 @@
         getState() {
             return {
                 showVcp: state.showVcp,
+                showAvwap: state.showAvwap,
+                avwapSwingLen: state.avwapSwingLen,
+                avwapShowHigh: state.avwapShowHigh,
+                avwapShowSma20: state.avwapShowSma20,
+                avwapShowMarkers: state.avwapShowMarkers,
                 showOneil: state.showOneil,
                 showStockbee: state.showStockbee,
                 showScorecard: state.showScorecard,
@@ -8858,6 +9607,7 @@
                 showAcp: state.showAcp,
                 showTop5: state.showTop5,
                 showClassic: state.showClassic,
+                showAvwap: state.showAvwap,
                 clsShowIchi: state.clsShowIchi,
                 clsIchiLines: state.clsIchiLines,
                 clsShowEma5: state.clsShowEma5,
@@ -8936,6 +9686,7 @@
             }
             bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
             bindChk('#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp');
+            bindChk('#cs-chk-ql-avwap', '#cs-lbl-ql-avwap', 'showAvwap');
             const t5Chk = container.querySelector('#cs-chk-ql-top5');
             const t5Lbl = container.querySelector('#cs-lbl-ql-top5');
             if (t5Chk) {
@@ -9072,6 +9823,7 @@
             state.acp = null;
             state.top5 = null;
             state.classic = null;
+            state.avwap = null;
             state.mtf = null;
             if (state.showVcp) ensureComputed('showVcp');
             if (state.showOneil) ensureComputed('showOneil');
@@ -9084,6 +9836,7 @@
             if (state.showAcp) ensureComputed('showAcp');
             if (state.showTop5) ensureComputed('showTop5');
             if (state.showClassic) ensureComputed('showClassic');
+            if (state.showAvwap) ensureComputed('showAvwap');
             renderTop5OscPanel();
             renderClassicOscPanel();
             if (state.showMtf) {
@@ -9173,6 +9926,7 @@
                 showAcp: !!state.showAcp,
                 showTop5: !!state.showTop5,
                 showClassic: !!state.showClassic,
+                showAvwap: !!state.showAvwap,
                 vsrShowMtfWick: !!state.vsrShowMtfWick,
                 clsShowIchi: !!state.clsShowIchi,
                 clsShowEma5: !!state.clsShowEma5,
@@ -9188,7 +9942,7 @@
             if (!snap || typeof snap !== 'object') return;
             const boolKeys = [
                 'showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib',
-                'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic',
+                'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap',
                 'vsrShowMtfWick', 'clsShowIchi', 'clsShowEma5', 'clsShowBb', 'clsShowStoch', 'clsShowAdx',
                 'top5ShowSt', 'top5ShowSqz', 'top5ShowWvf'
             ];
@@ -9205,7 +9959,8 @@
                 ['#cs-chk-ql-mtf', '#cs-lbl-ql-mtf', 'showMtf'],
                 ['#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp'],
                 ['#cs-chk-ql-top5', '#cs-lbl-ql-top5', 'showTop5'],
-                ['#cs-chk-ql-classic', '#cs-lbl-ql-classic', 'showClassic']
+                ['#cs-chk-ql-classic', '#cs-lbl-ql-classic', 'showClassic'],
+                ['#cs-chk-ql-avwap', '#cs-lbl-ql-avwap', 'showAvwap']
             ];
             map.forEach(([cid, lid, key]) => {
                 const c = document.querySelector(cid);
@@ -9327,6 +10082,16 @@
                 dir: e.dir === 'down' || e.type === '4down' ? -1 : 1,
                 price: e.price || (candles[e.idx] ? candles[e.idx].close : 0),
                 label: e.label || e.type || 'MB/EP'
+            }));
+        });
+        safeCollect('avwap', '섀넌 앵커드 VWAP', '⚓', () => {
+            const av = state.avwap || computeAnchoredVwap(candles);
+            return ((av && av.allEntrySignals) || []).map(s => ({
+                idx: s.idx,
+                time: s.time,
+                dir: 1,
+                price: s.price,
+                label: s.label
             }));
         });
         safeCollect('oneil', '오닐 FTD 바닥확인', '🛡️', () => {

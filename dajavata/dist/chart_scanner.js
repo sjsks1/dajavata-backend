@@ -2711,6 +2711,10 @@
                                         <input type="checkbox" id="cs-chk-ql-classic">
                                         <span>📚 클래식 팩</span>
                                     </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-avwap" title="브라이언 섀넌 앵커드 VWAP: Higher-Low 자동 리앵커링 지지 AVWAP + 고점 저항 AVWAP + 20일선 대조 + 5단계 매수·손절·홀딩·청산 타점 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-avwap">
+                                        <span>⚓ 앵커드 VWAP</span>
+                                    </label>
                                     <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
                                         <span>⏱️ 타임머신</span>
                                     </button>
@@ -2730,6 +2734,7 @@
                                         <option value="mtf">🧩 멀티 타임프레임 (MTF·꼬리존)</option>
                                         <option value="top5">⚡ 추세·공포 포착 (ST·스퀴즈·VixFix)</option>
                                         <option value="classic">📚 클래식 풀세트 (일목·5EMA·BB·Stoch·ADX)</option>
+                                        <option value="avwap">⚓ 섀넌 AVWAP (앵커드VWAP·20일선·5단계타점)</option>
                                         <option value="reset">🧹 전체 OFF</option>
                                     </select>
                                     <button type="button" class="cs-ind-btn" id="cs-btn-save-ql-preset" title="현재 켜진 지표·구름대·로그 스케일 조합을 내 프리셋으로 저장 (최대 8개)">
@@ -2821,6 +2826,9 @@
                                 </button>
                                 <button class="cs-draw-btn" data-tool="horizontal" data-tip="수평 지지/저항선">
                                     <i class="ph ph-rows"></i>
+                                </button>
+                                <button class="cs-draw-btn" data-tool="avwap_anchor" data-tip="수동 앵커드 VWAP (원하는 저점·고점 캔들 1클릭)">
+                                    <i class="ph ph-anchor"></i>
                                 </button>
 
                                 <div class="cs-draw-divider"></div>
@@ -3509,6 +3517,12 @@
             s.x = tp.x;
             s.y = tp.y;
         }
+        if (rawShape.type === 'avwap_anchor' && rawShape.anchor) {
+            const ap = projectAnchorToPixel(rawShape.anchor, rawShape.x, rawShape.y, sameTf);
+            s.x = ap.x;
+            s.y = ap.y;
+            s._anchor = rawShape.anchor;
+        }
         return s;
     }
 
@@ -3843,6 +3857,16 @@
                 if (!s || s._hiddenOnTf) continue;
                 if (s.type === 'horizontal') {
                     if (Math.abs(y - s.y) <= 10) return { idx: i, mode: 'move' };
+                } else if (s.type === 'avwap_anchor') {
+                    const avPts = computeManualAvwapPoints(state.userDrawings[i]);
+                    if (avPts && avPts.points.length >= 2) {
+                        if (Math.hypot(x - avPts.points[0].x, y - avPts.points[0].y) <= 13) return { idx: i, mode: 'move' };
+                        for (let k = 0; k < avPts.points.length - 1; k++) {
+                            if (distToSegment(x, y, avPts.points[k].x, avPts.points[k].y, avPts.points[k + 1].x, avPts.points[k + 1].y) <= 10) {
+                                return { idx: i, mode: 'move' };
+                            }
+                        }
+                    }
                 } else if (s.type === 'text') {
                     if (Math.abs(x - s.x) <= 75 && Math.abs(y - s.y) <= 18) return { idx: i, mode: 'move' };
                 } else if (Array.isArray(s.points) && s.points.length >= 2) {
@@ -3888,11 +3912,12 @@
             }
             const raw = state.userDrawings[idx];
             const isRR = raw.type === 'long_pos' || raw.type === 'short_pos';
-            const canAlert = raw.type === 'horizontal' || isRR;
+            const isAvwap = raw.type === 'avwap_anchor';
+            const canAlert = raw.type === 'horizontal' || isRR || isAvwap;
             const isText = raw.type === 'text';
             const swatches = ['#38bdf8', '#10b981', '#ef4444', '#f59e0b', '#a855f7', '#f8fafc'];
             const typeLabel = raw.type === 'long_pos' ? '롱 포지션 (3핸들)'
-                : (raw.type === 'short_pos' ? '숏 포지션 (3핸들)' : (raw.type === 'horizontal' ? '수평선' : (raw.type === 'box' ? '매물대 박스' : (isText ? '텍스트 메모' : '선택 작도'))));
+                : (raw.type === 'short_pos' ? '숏 포지션 (3핸들)' : (raw.type === 'horizontal' ? '수평선' : (isAvwap ? '수동 앵커드 VWAP (드래그 이동)' : (raw.type === 'box' ? '매물대 박스' : (isText ? '텍스트 메모' : '선택 작도')))));
             bar.style.display = 'flex';
             bar.innerHTML = `
                 <span class="cs-dsb-tag">✏️ ${escCsHtml(typeLabel)}</span>
@@ -3946,6 +3971,9 @@
                     let targetPx = 0;
                     if (raw.type === 'horizontal') {
                         targetPx = Number(s._price || raw.price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.y) : 0));
+                    } else if (raw.type === 'avwap_anchor') {
+                        const avRes = computeManualAvwapPoints(raw);
+                        targetPx = Number((avRes && avRes.lastPrice) || 0);
                     } else {
                         const g = getPosBoxGeometry(s);
                         targetPx = Number(g.entryP || st.price || 0);
@@ -3960,7 +3988,7 @@
                         name: st.name,
                         price: isOverseasStock(st.code, st.market) ? Number(targetPx.toFixed(2)) : Math.round(targetPx),
                         dir,
-                        note: raw.type === 'horizontal' ? '수평선 도달' : `${raw.type === 'short_pos' ? '숏' : '롱'} 진입가 도달`
+                        note: raw.type === 'horizontal' ? '수평선 도달' : (raw.type === 'avwap_anchor' ? '수동 AVWAP 도달' : `${raw.type === 'short_pos' ? '숏' : '롱'} 진입가 도달`)
                     });
                 });
             }
@@ -4091,6 +4119,7 @@
             }
 
             if (state.activeTool === 'horizontal') {
+                pushDrawingHistory();
                 state.userDrawings.push({
                     type: 'horizontal',
                     y: y,
@@ -4100,6 +4129,23 @@
                 state.isDrawingNow = false;
                 persistCurrentDrawings();
                 redrawDrawings();
+            } else if (state.activeTool === 'avwap_anchor') {
+                pushDrawingHistory();
+                state.userDrawings.push({
+                    type: 'avwap_anchor',
+                    tf: state.activeTimeframe,
+                    x: x,
+                    y: y,
+                    anchor: anchor,
+                    color: '#10b981',
+                    dashed: false
+                });
+                state.selectedDrawingIdx = state.userDrawings.length - 1;
+                state.isDrawingNow = false;
+                persistCurrentDrawings();
+                updateDrawSelectionBar();
+                redrawDrawings();
+                showScannerToast('⚓ 수동 앵커드 VWAP 추가 완료 (선택 도구로 좌우 드래그해 기준일 변경 가능)');
             } else if (state.activeTool === 'text') {
                 const text = prompt('차트에 남길 메모를 입력하세요:', '주요 매물대 체크');
                 if (text) {
@@ -4135,6 +4181,10 @@
                         const na = captureChartAnchor(rawX, ny, true);
                         sh.y = ny;
                         if (na.price != null) sh.price = na.price;
+                    } else if (sh.type === 'avwap_anchor') {
+                        const na = captureChartAnchor(rawX, rawY, false);
+                        sh.x = na.x; sh.y = na.y;
+                        sh.anchor = na;
                     } else if (sh.type === 'text') {
                         const nx = dragSelectedInfo.origX + totalDx;
                         const ny = dragSelectedInfo.origY + totalDy;
@@ -5291,6 +5341,52 @@
             ctx.fillStyle = isLightTheme ? '#0369a1' : '#7dd3fc';
             ctx.textBaseline = 'middle';
             ctx.fillText(hLabel, bx + 7, by + 9.5);
+        }
+        // 2-B. 수동 앵커드 VWAP (사용자 지정 캔들 기준 실시간 거래량 가중 평균선)
+        else if (shape.type === 'avwap_anchor') {
+            const avRes = computeManualAvwapPoints(shape);
+            if (avRes && avRes.points.length >= 2) {
+                const lineClr = shape.color || (isLightTheme ? '#0f172a' : '#10b981');
+                ctx.save();
+                ctx.strokeStyle = lineClr;
+                ctx.lineWidth = isSelected ? 2.8 : 2.2;
+                ctx.setLineDash(shape.dashed ? [6, 4] : []);
+                ctx.beginPath();
+                avRes.points.forEach((pt, idx) => {
+                    if (idx === 0) ctx.moveTo(pt.x, pt.y);
+                    else ctx.lineTo(pt.x, pt.y);
+                });
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                // 앵커 기준점 마커
+                const p0 = avRes.points[0];
+                ctx.fillStyle = lineClr;
+                ctx.beginPath();
+                ctx.arc(p0.x, p0.y, 5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = isLightTheme ? '#ffffff' : '#020617';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                // 우측 현재가 대비 괴리 라벨
+                const pLast = avRes.points[avRes.points.length - 1];
+                const curPx = (state.currentCandles && state.currentCandles.length)
+                    ? Number(state.currentCandles[state.currentCandles.length - 1].close || 0) : 0;
+                const gap = curPx > 0 && avRes.lastPrice > 0 ? ((curPx - avRes.lastPrice) / avRes.lastPrice) * 100 : 0;
+                const lbl = `⚓ AVWAP ${formatPrice(avRes.lastPrice, isOverseas)} (${gap >= 0 ? '+' : ''}${gap.toFixed(1)}%)`;
+                ctx.font = '800 10.5px Pretendard, sans-serif';
+                const tw = ctx.measureText(lbl).width + 12;
+                const lineRight = Math.max(80, ctx.canvas.width - 66);
+                const bx = Math.max(8, Math.min(lineRight - tw - 4, pLast.x - tw + 4));
+                const by = Math.max(6, Math.min(ctx.canvas.height - 24, pLast.y - 20));
+                ctx.fillStyle = lineClr;
+                ctx.fillRect(bx, by, tw, 18);
+                ctx.fillStyle = '#ffffff';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(lbl, bx + 6, by + 9);
+                ctx.restore();
+            }
         }
         // 3. 매물대 박스 (Box)
         else if (shape.type === 'box') {
@@ -6682,6 +6778,11 @@
                 shape.points.forEach(pt => {
                     if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) handles.push(pt);
                 });
+            } else if (shape.type === 'avwap_anchor') {
+                const avRes = computeManualAvwapPoints(shape);
+                if (avRes && avRes.points.length >= 1) {
+                    handles.push({ x: avRes.points[0].x, y: avRes.points[0].y, clr: '#10b981' });
+                }
             } else if (shape.type === 'horizontal' && Number.isFinite(shape.y)) {
                 handles.push({ x: Math.max(40, ctx.canvas.width * 0.25), y: shape.y });
                 handles.push({ x: Math.max(80, ctx.canvas.width * 0.65), y: shape.y });
@@ -6701,6 +6802,59 @@
         }
 
         ctx.restore();
+    }
+
+    function computeManualAvwapPoints(rawShape) {
+        if (!rawShape || !state.chartInstance || !state.candlestickSeries || !Array.isArray(state.currentCandles) || state.currentCandles.length < 2) {
+            return null;
+        }
+        const candles = state.currentCandles;
+        const anc = rawShape.anchor || rawShape._anchor;
+        let startIdx = -1;
+        if (anc && anc.time != null) {
+            const targetSec = anchorTimeToEpochSec(anc.time);
+            const targetStr = String(anc.time).slice(0, 10);
+            for (let i = 0; i < candles.length; i++) {
+                if (String(candles[i].time) === String(anc.time) || String(candles[i].time).slice(0, 10) === targetStr) {
+                    startIdx = i; break;
+                }
+            }
+            if (startIdx < 0 && targetSec != null) {
+                let bestD = Infinity;
+                for (let i = 0; i < candles.length; i++) {
+                    const cs = anchorTimeToEpochSec(candles[i].time);
+                    if (cs != null) {
+                        const d = Math.abs(cs - targetSec);
+                        if (d < bestD) { bestD = d; startIdx = i; }
+                    }
+                }
+            }
+        }
+        if (startIdx < 0 && anc && anc.logical != null && Number.isFinite(Number(anc.logical))) {
+            startIdx = Math.max(0, Math.min(candles.length - 2, Math.round(Number(anc.logical))));
+        }
+        if (startIdx < 0) startIdx = Math.max(0, candles.length - 30);
+
+        const ts = state.chartInstance.timeScale();
+        const pts = [];
+        let pv = 0, vv = 0, lastPrice = 0;
+        for (let i = startIdx; i < candles.length; i++) {
+            const c = candles[i];
+            const typ = ((Number(c.high) || 0) + (Number(c.low) || 0) + (Number(c.close) || 0)) / 3;
+            const vol = Number(c.volume) > 0 ? Number(c.volume) : 1;
+            pv += typ * vol;
+            vv += vol;
+            const val = vv > 0 ? pv / vv : typ;
+            lastPrice = val;
+            try {
+                const px = ts.timeToCoordinate(c.time);
+                const py = state.candlestickSeries.priceToCoordinate(val);
+                if (px != null && py != null && Number.isFinite(px) && Number.isFinite(py)) {
+                    pts.push({ x: px, y: py, price: val, time: c.time });
+                }
+            } catch (e) {}
+        }
+        return { startIdx, points: pts, lastPrice };
     }
 
     function getPosBoxGeometry(shape) {

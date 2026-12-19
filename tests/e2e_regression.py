@@ -401,14 +401,17 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             if (!m) return { open: false };
             const smcRow = m.querySelector('tr[data-bt-eng="smc"]');
             const klcRow = m.querySelector('tr[data-bt-eng="klc"]');
+            const avRow = m.querySelector('tr[data-bt-eng="avwap"]');
             const tables = Array.from(m.querySelectorAll('table.cql-bt-table'));
             const overflows = tables.map(t => Math.max(0, Math.round(t.scrollWidth - t.parentElement.clientWidth)));
             return {
                 open: true,
                 smcText: smcRow ? smcRow.innerText.replace(/\\s+/g, ' ').trim() : '',
                 klcText: klcRow ? klcRow.innerText.replace(/\\s+/g, ' ').trim() : '',
+                avText: avRow ? avRow.innerText.replace(/\\s+/g, ' ').trim() : '',
                 smcCount: smcRow ? parseInt((smcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
                 klcCount: klcRow ? parseInt((klcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
+                avCount: avRow ? parseInt((avRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
                 tableOverflows: overflows
             };
         }""")
@@ -416,7 +419,16 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             page.locator("#cql-bt-close").click()
             page.wait_for_timeout(200)
         no_clip = all(o <= 2 for o in bt_info.get("tableOverflows", [999]))
-        record("v88 3Y Signal Backtest Scorecard (SMC/KLC full-history & 0px table clip)", bt_info.get("open") and bt_info.get("smcCount", 0) >= 2 and bt_info.get("klcCount", 0) > 0 and no_clip and len(p_err) == 0, str(bt_info))
+        record("v88/v89 3Y Signal Backtest Scorecard (7 engines: SMC/KLC/AVWAP & 0px clip)", bt_info.get("open") and bt_info.get("smcCount", 0) >= 2 and bt_info.get("klcCount", 0) > 0 and bt_info.get("avCount", 0) > 0 and no_clip and len(p_err) == 0, str(bt_info))
+
+        # v89 Anchored VWAP toggle + manual drawing button + Screener preset
+        av_chk = page.locator("#cs-chk-ql-avwap")
+        av_chk.check()
+        page.wait_for_timeout(450)
+        av_ui_ok = page.locator("#cql-avwap-len-sel").is_visible() and page.locator('.cs-draw-btn[data-tool="avwap_anchor"]').count() > 0
+        av_chk.uncheck()
+        page.wait_for_timeout(200)
+        record("v89 Anchored VWAP Engine 14 toggle & manual drawing tool", av_ui_ok and len(p_err) == 0)
 
         # 3) Trader Room Analytics R-Coach & Vault v2
         page.goto(f"{base_url}/?view=trader&tab=trader-analytics", wait_until="domcontentloaded")

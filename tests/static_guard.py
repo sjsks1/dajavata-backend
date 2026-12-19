@@ -201,6 +201,8 @@ def main():
     check("v86 T-1..4 trader_room Vault v2, R-Coach & Portfolio Heat", "dajavata_workspace_v2" in tr_js and "tw-behavior-coach-card" in tr_js and "computePortfolioHeatAndTilt" in tr_js)
     check("v86 H-1 app.js briefing catalyst ribbon & 1-click TP/SL watchlist", "sb-catalyst-ribbon" in app_js and "sb-btn-add-watchlist" in app_js)
     check("v86 H-2/H-3 home macro pulse streak & quant smart-money converge", "mh-macro-pulse-slot" in ch_js and "dajavata_visit_streak_v1" in ch_js and "'converge'" in qh_js)
+    pro_js = read_text(DIST / "dajavata_pro.js")
+    check("v89 Engine 14 Brian Shannon Anchored VWAP (auto + manual + screener)", "function computeAnchoredVwap(" in cql_js and "computeManualAvwapPoints" in cs_js and "avwap_anchor" in cs_js and "섀넌 AVWAP" in pro_js)
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

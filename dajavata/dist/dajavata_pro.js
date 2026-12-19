@@ -598,6 +598,11 @@
         {
             name: '👑 초우량 대형주 (시총 3조↑)',
             filters: { minMarcapEok: '30000' }
+        },
+        {
+            name: '⚓ 섀넌 AVWAP 눌림·재안착 후보',
+            autoAvwap: true,
+            filters: { minMarcapEok: '1000', minOffHigh52: '-35', maxOffHigh52: '-3', minDay1: '0.3', minDay3: '0.5' }
         }
     ];
 
@@ -969,7 +974,18 @@
                     if (actBtn) {
                         e.stopPropagation();
                         const act = actBtn.getAttribute('data-scr-act');
-                        if (act === 'chart') openStockInScanner(st.code, st.name);
+                        if (act === 'chart') {
+                            openStockInScanner(st.code, st.name);
+                            if (String(proState.activePresetName || '').includes('AVWAP')) {
+                                setTimeout(() => {
+                                    const avChk = document.getElementById('cs-chk-ql-avwap');
+                                    if (avChk && !avChk.checked) {
+                                        avChk.checked = true;
+                                        avChk.dispatchEvent(new Event('change'));
+                                    }
+                                }, 180);
+                            }
+                        }
                         else if (act === 'watch') {
                             addToWatchlist(st);
                             showProToast(`🔔 [${st.name}] 실시간 워치리스트에 추가되었습니다.`);
