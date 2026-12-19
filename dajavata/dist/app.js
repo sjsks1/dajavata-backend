@@ -1026,38 +1026,49 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             }
 
-            // 4. AI 차트 스캐너 (?view=scanner)
+            // 4. AI 차트 스캐너 (?view=scanner&code=NVDA&tf=15m&preset=classic)
             if (view === 'scanner') {
                 if (window.ChartScanner) {
                     currentMode = 'scanner';
                     window.ChartScanner.show();
                     const codeParam = params.get('code') || params.get('symbol');
+                    const tfParam = params.get('tf');
+                    const presetParam = params.get('preset');
                     const curState = typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
                     const alreadySelected = curState && codeParam && String(curState.selectedStockCode || '').toUpperCase() === String(codeParam).trim().toUpperCase();
+                    const tfChanged = !!(tfParam && curState && String(curState.activeTimeframe || '').toLowerCase() !== String(tfParam).trim().toLowerCase());
+                    if (tfChanged && typeof window.ChartScanner.setTimeframe === 'function') {
+                        window.ChartScanner.setTimeframe(tfParam, !codeParam || alreadySelected);
+                    }
                     if (codeParam && !alreadySelected && typeof window.ChartScanner.selectStock === 'function') {
                         setTimeout(() => window.ChartScanner.selectStock(codeParam, ''), 80);
+                    }
+                    if (presetParam && typeof window.ChartScanner.applyQuantPreset === 'function') {
+                        setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam), 120);
                     }
                     setPageSeo("AI 차트 스캐너", "다자바타 AI 실시간 차트 분석 및 시그널 랩");
                     return true;
                 }
             }
 
-            // 5. 트레이더 룸 (?view=trader&tab=xxx 또는 ?view=trader-room 별칭 지원)
-            if (view === 'trader' || view === 'trader-room') {
+            // 5. 트레이더 룸 (?view=trader&tab=xxx 또는 ?view=trader-room / ?view=trader-today 등 단축 별칭 지원)
+            if (view === 'trader' || view === 'trader-room' || ['trader-today', 'trader-calc', 'trader-journal', 'trader-analytics'].includes(view)) {
                 if (window.ChartScanner) window.ChartScanner.hide();
                 if (window.TraderRoom) {
                     currentMode = 'trader';
-                    window.TraderRoom.navigate(tab || 'trader-today');
+                    const resolvedTab = ['trader-today', 'trader-calc', 'trader-journal', 'trader-analytics'].includes(view) ? view : (tab || 'trader-today');
+                    window.TraderRoom.navigate(resolvedTab);
                     setPageSeo("트레이더 룸", "다자바타 트레이더 맞춤형 매매 시나리오 및 리스크 관리 도구");
                     return true;
                 }
             }
-            if (view === 'quant' && window.QuantHub) {
+            if ((view === 'quant' || (view && view.startsWith('quant-'))) && window.QuantHub) {
                 currentMode = 'quant';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 const marketParam = params.get('market');
                 if (marketParam === 'KR' || marketParam === 'US') window.QuantHub.market = marketParam;
-                window.QuantHub.navigate(tab || 'quant-rising');
+                const resolvedQTab = (view && view.startsWith('quant-')) ? view : (tab || 'quant-rising');
+                window.QuantHub.navigate(resolvedQTab);
                 setPageSeo("글로벌 퀀트 & 마켓 허브", "다자바타 국내주식(KRX) 및 미국주식(US) 8대 퀀트 스크리너");
                 return true;
             }
@@ -1068,14 +1079,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 setPageSeo("다자바타 알파 라운지", "다자바타 알파 차트·시나리오 볼트 및 투자자 집단지성 커뮤니티");
                 return true;
             }
-            if (view === 'market-note' && window.MarketNote) {
+            if ((view === 'market-note' || view === 'market-intel') && window.MarketNote) {
                 currentMode = 'market-note';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 window.MarketNote.open(tab || 'pulse', false);
                 setPageSeo("마켓 인텔리전스 (PULSE)", "장전 반도체 상관, 한·미 공포탐욕·20일 ADR, 관세청 10대 수출 모멘텀, SEIBro 의무보유 해제, 공모주 청약, 5년 시장 밸류에이션");
                 return true;
             }
-            if (view === 'news-wire' && window.NewsWire) {
+            if ((view === 'news-wire' || view === 'news') && window.NewsWire) {
                 currentMode = 'news-wire';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 window.NewsWire.open(tab || 'all', false);
@@ -1330,7 +1341,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const fastViews = new Set([
                 'company', 'company-detail',
                 'insights', 'insight', 'etc',
-                'learning', 'learning-detail'
+                'learning', 'learning-detail',
+                'trader', 'trader-room', 'trader-today', 'trader-calc', 'trader-journal', 'trader-analytics',
+                'quant', 'quant-rising', 'quant-promising', 'quant-market-view', 'quant-peer',
+                'quant-etf-finder', 'quant-calendar', 'quant-guru', 'quant-money-flow',
+                'market-note', 'market-intel',
+                'news-wire', 'news',
+                'community'
             ]);
             if (v && fastViews.has(v)) {
                 initialDeepLinkDispatched = true;

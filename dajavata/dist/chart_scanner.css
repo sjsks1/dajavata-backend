@@ -2253,6 +2253,7 @@ body.light-theme .cql-fib-calc-btn:hover {
 
 body.light-theme .cql-mtf-panel {
     background: #ffffff;
+    color: #0f172a;
     border-color: #cbd5e1;
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
 }
@@ -2279,6 +2280,11 @@ body.light-theme .cql-mtf-badge.live {
     background: #fffbeb;
     color: #b45309;
     border-color: #fcd34d;
+}
+body.light-theme .cql-mtf-badge.muted {
+    background: #f1f5f9;
+    color: #334155;
+    border: 1px solid #cbd5e1;
 }
 body.light-theme .cql-mtf-empty {
     background: #f1f5f9;
@@ -2608,8 +2614,52 @@ body.light-theme .cql-zoom-canvas-wrap {
 }
 body.light-theme .cql-zoom-foot { color: #64748b; }
 @media (max-width: 640px) {
-    .cql-zoom-modal { padding: 10px; }
-    .cql-zoom-canvas { height: min(360px, calc(100vh - 300px)); min-height: 240px; }
+    .cql-zoom-modal {
+        padding: 8px 10px;
+        max-height: calc(100vh - 20px);
+        overflow-y: auto;
+    }
+    .cql-zoom-canvas { height: min(300px, 42vh); min-height: 200px; }
+    .cql-zoom-foot { margin-top: 6px; font-size: 10px; }
+}
+
+.cs-share-link-btn {
+    background: rgba(15, 23, 42, 0.85);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+.cs-share-link-btn:hover {
+    border-color: #38bdf8;
+    color: #7dd3fc;
+    background: rgba(14, 165, 233, 0.14);
+}
+.cs-share-link-btn.copied {
+    border-color: #34d399;
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.16);
+}
+body.light-theme .cs-share-link-btn {
+    background: #f8fafc;
+    color: #334155;
+    border-color: #cbd5e1;
+}
+body.light-theme .cs-share-link-btn:hover {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #38bdf8;
+}
+body.light-theme .cs-share-link-btn.copied {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #34d399;
 }
 
 .cql-quick-preset-sel {

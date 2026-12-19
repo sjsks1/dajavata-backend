@@ -6374,41 +6374,42 @@
             return (y != null && !isNaN(y)) ? y : null;
         };
 
-        // 1) Premium / Equilibrium (50%) / Discount Zone (subtle right-side shading)
+        // 1) Premium / Equilibrium (50%) / Discount Zone (subtle right-side shading, Y-invert agnostic)
         if (state.smcShowPd && smc.pd) {
             const yHi = safeY(smc.pd.hi);
             const yEq = safeY(smc.pd.eq);
             const yLo = safeY(smc.pd.lo);
-            if (yHi != null && yEq != null && yLo != null && yLo > yHi + 8) {
+            if (yHi != null && yEq != null && yLo != null && Math.abs(yLo - yHi) > 8) {
+                const isInvertedY = yHi > yLo;
                 const pdW = Math.min(250, Math.max(110, Math.round((rightX - 46) * 0.28)));
                 const pdLeft = Math.max(46, rightX - pdW - 4);
                 const pdRight = rightX - 4;
 
                 ctx.save();
-                // Premium upper half (soft red tint)
-                const premTop = Math.max(4, yHi);
-                const premBot = Math.min(H - 4, yEq);
+                // Premium half (between high and equilibrium — handles both normal & Y-inverted scale)
+                const premTop = Math.max(4, Math.min(yHi, yEq));
+                const premBot = Math.min(H - 4, Math.max(yHi, yEq));
                 if (premBot > premTop + 2) {
                     ctx.fillStyle = isLight ? 'rgba(239, 68, 68, 0.08)' : 'rgba(239, 68, 68, 0.09)';
                     ctx.fillRect(pdLeft, premTop, pdRight - pdLeft, premBot - premTop);
                     ctx.font = '700 9.5px Pretendard, sans-serif';
                     ctx.fillStyle = isLight ? '#dc2626' : '#fca5a5';
                     ctx.textAlign = 'right';
-                    ctx.textBaseline = 'top';
-                    ctx.fillText('Premium (고평가 50%↑)', pdRight - 5, premTop + 4);
+                    ctx.textBaseline = isInvertedY ? 'bottom' : 'top';
+                    ctx.fillText('Premium (고평가 50%↑)', pdRight - 5, isInvertedY ? (premBot - 4) : (premTop + 4));
                 }
 
-                // Discount lower half (soft emerald tint)
-                const discTop = Math.max(4, yEq);
-                const discBot = Math.min(H - 4, yLo);
+                // Discount half (between equilibrium and low — handles both normal & Y-inverted scale)
+                const discTop = Math.max(4, Math.min(yEq, yLo));
+                const discBot = Math.min(H - 4, Math.max(yEq, yLo));
                 if (discBot > discTop + 2) {
                     ctx.fillStyle = isLight ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.09)';
                     ctx.fillRect(pdLeft, discTop, pdRight - pdLeft, discBot - discTop);
                     ctx.font = '700 9.5px Pretendard, sans-serif';
                     ctx.fillStyle = isLight ? '#059669' : '#6ee7b7';
                     ctx.textAlign = 'right';
-                    ctx.textBaseline = 'bottom';
-                    ctx.fillText('Discount (할인 50%↓)', pdRight - 5, discBot - 4);
+                    ctx.textBaseline = isInvertedY ? 'top' : 'bottom';
+                    ctx.fillText('Discount (할인 50%↓)', pdRight - 5, isInvertedY ? (discTop + 4) : (discBot - 4));
                 }
 
                 // 50% Equilibrium dashed midline
@@ -6753,12 +6754,12 @@
             ctx.fillStyle = `rgba(${rgb}, ${(baseAlpha * 0.42).toFixed(3)})`;
             ctx.fillRect(x1, top, boxW, h);
 
-            // Untested remaining band highlighted stronger
+            // Untested remaining band highlighted stronger (Y-invert agnostic)
             if (isRes) {
                 const yTest = safeY(z.testedHigh);
                 if (yTest != null) {
-                    const utTop = top;
-                    const utBot = Math.max(top, Math.min(bot, yTest));
+                    const utTop = Math.max(top, Math.min(yHi, yTest));
+                    const utBot = Math.min(bot, Math.max(yHi, yTest));
                     if (utBot - utTop > 1) {
                         ctx.fillStyle = `rgba(${rgb}, ${baseAlpha.toFixed(3)})`;
                         ctx.fillRect(x1, utTop, boxW, utBot - utTop);
@@ -6767,8 +6768,8 @@
             } else {
                 const yTest = safeY(z.testedLow);
                 if (yTest != null) {
-                    const utTop = Math.max(top, Math.min(bot, yTest));
-                    const utBot = bot;
+                    const utTop = Math.max(top, Math.min(yLo, yTest));
+                    const utBot = Math.min(bot, Math.max(yLo, yTest));
                     if (utBot - utTop > 1) {
                         ctx.fillStyle = `rgba(${rgb}, ${baseAlpha.toFixed(3)})`;
                         ctx.fillRect(x1, utTop, boxW, utBot - utTop);

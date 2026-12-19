@@ -1684,15 +1684,27 @@
     // 6. 캔들 차트 데이터셋 로드 (국내 네이버 API & 실시간 SMC 엔진 폴백)
     // -------------------------------------------------------------
     const liveChartMemCache = new Map();
+    const liveChartInFlight = new Map();
     const LIVE_CHART_CACHE_TTL_MS = 180000;
 
     async function fetchLiveChartDataset(stock, tf) {
-        const isOverseas = isOverseasStock(stock.code, stock.market);
         const cacheKey = `${String(stock.code || '').trim().toUpperCase()}:${tf}`;
         const cachedEntry = liveChartMemCache.get(cacheKey);
         if (cachedEntry && (Date.now() - cachedEntry.ts) < LIVE_CHART_CACHE_TTL_MS && cachedEntry.dataset && cachedEntry.dataset.candles && cachedEntry.dataset.candles.length >= 5) {
             return cachedEntry.dataset;
         }
+        if (liveChartInFlight.has(cacheKey)) {
+            return liveChartInFlight.get(cacheKey);
+        }
+        const reqPromise = _fetchLiveChartDatasetCore(stock, tf, cacheKey).finally(() => {
+            liveChartInFlight.delete(cacheKey);
+        });
+        liveChartInFlight.set(cacheKey, reqPromise);
+        return reqPromise;
+    }
+
+    async function _fetchLiveChartDatasetCore(stock, tf, cacheKey) {
+        const isOverseas = isOverseasStock(stock.code, stock.market);
 
         let periodType = 'dayCandle';
         if (tf.endsWith('m') || tf.endsWith('h')) periodType = tf;
@@ -2547,6 +2559,7 @@
                                     </select>
                                     <span id="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 7px; border-radius:5px; font-family:monospace;"></span>
                                     <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 1200x630 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
+                                    <button type="button" class="cs-share-link-btn" id="cs-btn-share-link" title="현재 종목·타임프레임·프리셋 상태로 바로 열리는 차트 딥링크 URL 복사">🔗 링크</button>
                                 </div>
                             </div>
                         </div>
@@ -4118,6 +4131,7 @@
             }
         }
 
+        const isLightAccum = document.body.classList.contains('light-theme');
         labelQueue.forEach(lb => {
             ctx.save();
             ctx.font = 'bold 11px Pretendard Variable, sans-serif';
@@ -4128,13 +4142,13 @@
             const bx = rightAxisX - boxW - 6;
             const by = Math.max(4, Math.min(H - boxH - 4, lb.drawY - boxH / 2));
 
-            ctx.fillStyle = 'rgba(11, 15, 25, 0.92)';
+            ctx.fillStyle = isLightAccum ? 'rgba(255, 255, 255, 0.96)' : 'rgba(11, 15, 25, 0.92)';
             ctx.fillRect(bx, by, boxW, boxH);
             ctx.strokeStyle = lb.color;
-            ctx.lineWidth = 1.2;
+            ctx.lineWidth = isLightAccum ? 1.5 : 1.2;
             ctx.strokeRect(bx, by, boxW, boxH);
 
-            ctx.fillStyle = lb.color;
+            ctx.fillStyle = isLightAccum ? '#0f172a' : lb.color;
             ctx.textBaseline = 'middle';
             ctx.fillText(lb.text, bx + padX, by + boxH / 2);
             ctx.restore();
@@ -4149,9 +4163,14 @@
             ctx.save();
             ctx.font = '600 10.5px Pretendard Variable, sans-serif';
             const nw = ctx.measureText(note).width + 14;
-            ctx.fillStyle = 'rgba(11, 15, 25, 0.78)';
+            ctx.fillStyle = isLightAccum ? 'rgba(248, 250, 252, 0.94)' : 'rgba(11, 15, 25, 0.78)';
             ctx.fillRect(52, 8, nw, 20);
-            ctx.fillStyle = '#94a3b8';
+            if (isLightAccum) {
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(52, 8, nw, 20);
+            }
+            ctx.fillStyle = isLightAccum ? '#334155' : '#94a3b8';
             ctx.textBaseline = 'middle';
             ctx.fillText(note, 59, 18);
             ctx.restore();
@@ -5887,6 +5906,43 @@
             });
         }
 
+        // 차트 상태 딥링크(종목+타임프레임+프리셋) 1클릭 URL 복사 버튼 바인딩
+        const shareBtn = container.querySelector('#cs-btn-share-link');
+        const presetSelTrack = container.querySelector('#cs-sel-ql-preset');
+        if (presetSelTrack) {
+            presetSelTrack.addEventListener('change', () => {
+                const pv = presetSelTrack.value || '';
+                state.lastAppliedPreset = (pv && pv !== 'reset') ? pv : '';
+            });
+        }
+        if (shareBtn) {
+            shareBtn.addEventListener('click', () => {
+                const code = (state.currentStock && state.currentStock.code) || state.selectedStockCode || '000660';
+                const tf = state.activeTimeframe || '1D';
+                const url = new URL(window.location.origin + '/');
+                url.searchParams.set('view', 'scanner');
+                url.searchParams.set('code', code);
+                if (tf && tf !== '1D') url.searchParams.set('tf', tf);
+                if (state.lastAppliedPreset) url.searchParams.set('preset', state.lastAppliedPreset);
+                const shareUrl = url.toString();
+                const markCopied = () => {
+                    shareBtn.classList.add('copied');
+                    shareBtn.textContent = '✅ 복사됨';
+                    setTimeout(() => {
+                        shareBtn.classList.remove('copied');
+                        shareBtn.textContent = '🔗 링크';
+                    }, 1800);
+                };
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    navigator.clipboard.writeText(shareUrl).then(markCopied).catch(() => {
+                        window.prompt('차트 공유 링크를 복사하세요:', shareUrl);
+                    });
+                } else {
+                    window.prompt('차트 공유 링크를 복사하세요:', shareUrl);
+                }
+            });
+        }
+
         // 상대강도(RS) 종목별 스마트 비교 오버레이 바인딩
         const compareSelect = container.querySelector('#cs-compare-select');
         if (compareSelect) {
@@ -6777,10 +6833,44 @@
         }
     }
 
-    function setTimeframe(tf) {
-        state.activeTimeframe = tf;
+    const VALID_TIMEFRAMES = ['1m', '3m', '5m', '10m', '15m', '30m', '45m', '1h', '2h', '4h', '8h', '1D', '1W', '1M', '1Y'];
+    function normalizeTfParam(raw) {
+        if (!raw) return null;
+        const s = String(raw).trim();
+        const exact = VALID_TIMEFRAMES.find(v => v.toLowerCase() === s.toLowerCase());
+        return exact || null;
+    }
+
+    function syncTimeframeUi(tf) {
+        const container = document.getElementById('chart-scanner-container');
+        if (!container) return;
+        clearTimeframeActiveStates();
+        const btnMin = container.querySelector('#btn-tf-min');
+        const btnHour = container.querySelector('#btn-tf-hour');
+        const lblMin = container.querySelector('#label-tf-min');
+        const lblHour = container.querySelector('#label-tf-hour');
+        if (lblMin) lblMin.textContent = '분봉 ▾';
+        if (lblHour) lblHour.textContent = '시봉 ▾';
+        const pillBtn = container.querySelector(`.cs-tf-pill-group .cs-tf-btn[data-tf="${tf}"]`);
+        if (pillBtn) {
+            pillBtn.classList.add('active');
+        } else if (tf.endsWith('m') && btnMin) {
+            btnMin.classList.add('active');
+            const mItem = container.querySelector(`#menu-tf-min .cs-tf-menu-item[data-tf="${tf}"]`);
+            if (lblMin) lblMin.textContent = (mItem ? mItem.textContent : `${tf.slice(0, -1)}분봉`) + ' ▾';
+        } else if (tf.endsWith('h') && btnHour) {
+            btnHour.classList.add('active');
+            const hItem = container.querySelector(`#menu-tf-hour .cs-tf-menu-item[data-tf="${tf}"]`);
+            if (lblHour) lblHour.textContent = (hItem ? hItem.textContent : `${tf.slice(0, -1)}시간봉`) + ' ▾';
+        }
         syncDayRangeVisibility();
-        selectStock(state.selectedStockCode);
+    }
+
+    function setTimeframe(tf, shouldReload = true) {
+        const norm = normalizeTfParam(tf) || '1D';
+        state.activeTimeframe = norm;
+        syncTimeframeUi(norm);
+        if (shouldReload) selectStock(state.selectedStockCode);
     }
 
     // -------------------------------------------------------------
@@ -8150,6 +8240,21 @@
             requestAnimationFrame(() => redrawDrawings());
         },
 
+        setTimeframe(tf, shouldReload = true) {
+            return setTimeframe(tf, shouldReload);
+        },
+
+        applyQuantPreset(preset) {
+            const p = String(preset || '').trim().toLowerCase();
+            if (!['swing', 'confluence', 'mtf', 'top5', 'classic', 'reset'].includes(p)) return false;
+            const sel = document.getElementById('cs-sel-ql-preset');
+            if (!sel) return false;
+            sel.value = p;
+            sel.dispatchEvent(new Event('change'));
+            state.lastAppliedPreset = p === 'reset' ? '' : p;
+            return true;
+        },
+
         setMarketFilter(filter) {
             state.marketFilter = filter || 'all';
             const marketBtns = document.querySelectorAll('.cs-market-tab-btn');
@@ -8160,21 +8265,45 @@
         }
     };
 
-    // URL 딥링크(?view=scanner&market=US&code=...)로 직접 진입하거나 새로고침했을 때 즉시 렌더링
+    // URL 딥링크(?view=scanner&market=US&code=NVDA&tf=15m&preset=classic)로 직접 진입 시 중복 요청 없이 1회 즉시 렌더링
     document.addEventListener('DOMContentLoaded', () => {
         try {
             const params = new URLSearchParams(window.location.search);
             if (params.get('view') === 'scanner') {
-                window.ChartScanner.show();
                 const mkt = params.get('market');
                 const codeParam = params.get('code') || params.get('symbol');
+                const tfParam = normalizeTfParam(params.get('tf'));
+                const presetParam = params.get('preset');
+                if (tfParam) state.activeTimeframe = tfParam;
+                if (codeParam) {
+                    const cleanCode = String(codeParam).trim().toUpperCase();
+                    state.selectedStockCode = cleanCode;
+                    if (isOverseasStock(cleanCode)) {
+                        state.marketFilter = 'overseas';
+                        const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
+                        if (!usPool.some(s => s.code === cleanCode)) {
+                            state.overseasUniverse.unshift(createUsStockEntry({
+                                code: cleanCode,
+                                name: cleanCode,
+                                market: 'US MARKET',
+                                price: 100,
+                                changeRate: 0,
+                                theme: '미국 나스닥/뉴욕 상장 종목',
+                                signalText: '실시간 캔들 & ICT 구름대 분석'
+                            }, 0));
+                        }
+                    }
+                }
                 if (mkt === 'US' || mkt === 'overseas') {
+                    state.marketFilter = 'overseas';
+                }
+                window.ChartScanner.show();
+                if (tfParam) syncTimeframeUi(tfParam);
+                if (mkt === 'US' || mkt === 'overseas' || (codeParam && isOverseasStock(codeParam))) {
                     window.ChartScanner.setMarketFilter('overseas');
                 }
-                if (codeParam) {
-                    setTimeout(() => {
-                        window.ChartScanner.selectStock(codeParam);
-                    }, 120);
+                if (presetParam) {
+                    setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam), 80);
                 }
             }
         } catch (e) { }
