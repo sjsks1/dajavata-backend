@@ -1869,4 +1869,40 @@ body.light-theme .tw-sample-note {
     color: #475569;
 }
 
+.tw-badge-status-partial {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.4);
+}
+body.light-theme .tw-badge-status-partial {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #f59e0b;
+}
+
+.tw-day-trade-card {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.tw-day-trade-title { color: #fff; }
+.tw-day-trade-note {
+    background: rgba(0, 0, 0, 0.25);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+    color: #e2e8f0;
+    line-height: 1.45;
+    margin-bottom: 8px;
+}
+body.light-theme .tw-day-trade-card {
+    background: #ffffff;
+    border-color: #e2e8f0;
+}
+body.light-theme .tw-day-trade-title { color: #0f172a; }
+body.light-theme .tw-day-trade-note {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    color: #1e293b;
+}
+
 

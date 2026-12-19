@@ -192,6 +192,16 @@ def main():
     check("R2 P0-09 app.js routes both insight and insights-detail", "view === 'insight' || view === 'insights-detail'" in app_js)
     check("R2 P1-23 main.py _validate_ticker_code blocks '..'", '".." in clean' in main_py)
 
+    # v86 Full Upgrade (Packages P + C + T + H) permanent guards
+    check("v86 P-11 chart_scanner.css overrides .cs-title-wrap h1 in light-theme", "body.light-theme .cs-title-wrap h1" in cs_css)
+    check("v86 P-01 dajavata_suite X-Ray merges duplicate codes", "mergedDupCount" in suite_js and "dj-xr-weight-sum" in suite_js)
+    check("v86 P-02 trader_room multi-market journal & Partial badge", "formatTradeMoney" in tr_js and "renderComplianceBadge" in tr_js)
+    check("v86 C-1..5 scanner 3-handle pos, bar replay, log scale, local alerts", "getPosBoxGeometry" in cs_js and "startBarReplay" in cs_js and "cs-chk-log-scale" in cs_js and "dajavata_price_alerts_v1" in cs_js)
+    check("v86 C-3/C-4 quant_lab 3Y backtest modal & crosshair sync", "openBacktestModal" in cql_js and "syncCrosshairTime" in cql_js)
+    check("v86 T-1..4 trader_room Vault v2, R-Coach & Portfolio Heat", "dajavata_workspace_v2" in tr_js and "tw-behavior-coach-card" in tr_js and "computePortfolioHeatAndTilt" in tr_js)
+    check("v86 H-1 app.js briefing catalyst ribbon & 1-click TP/SL watchlist", "sb-catalyst-ribbon" in app_js and "sb-btn-add-watchlist" in app_js)
+    check("v86 H-2/H-3 home macro pulse streak & quant smart-money converge", "mh-macro-pulse-slot" in ch_js and "dajavata_visit_streak_v1" in ch_js and "'converge'" in qh_js)
+
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:
         print("STATIC_GUARD_FAILED")

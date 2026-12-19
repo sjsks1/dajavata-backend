@@ -1562,9 +1562,11 @@
         }
         try {
             const url = new URL(window.location.href);
+            url.search = '';
             url.searchParams.set('view', 'market-note');
-            url.searchParams.set('tab', deskId);
-            window.history.replaceState({}, '', url.toString());
+            const tabParam = (deskId === 'events' && state.eventsSub === 'lockup') ? 'lockup' : deskId;
+            url.searchParams.set('tab', tabParam);
+            window.history.replaceState({ view: 'market-note', tab: tabParam }, '', url.toString());
         } catch (e) {}
 
         if (deskId === 'valuation') {
@@ -1706,10 +1708,11 @@
             if (updateUrl) {
                 try {
                     const url = new URL(window.location.href);
+                    url.search = '';
                     url.searchParams.set('view', 'market-note');
-                    url.searchParams.set('tab', state.activeDesk);
-                    ['id', 'action', 'name', 'code', 'market'].forEach(k => url.searchParams.delete(k));
-                    window.history.pushState({}, '', url.toString());
+                    const tabParam = (state.activeDesk === 'events' && state.eventsSub === 'lockup') ? 'lockup' : state.activeDesk;
+                    url.searchParams.set('tab', tabParam);
+                    window.history.pushState({ view: 'market-note', tab: tabParam }, '', url.toString());
                 } catch (e) {}
             }
 

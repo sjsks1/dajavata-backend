@@ -273,6 +273,7 @@
         { label: '머니 플로우 (IPO·예탁금·금리·유동성)', action: 'quant-money-flow', keywords: '머니플로우 유동성 예탁금 ipo cot money flow' },
         { label: '트레이더 룸 · 오늘의 매매', action: 'trader-today', keywords: '트레이더룸 오늘의매매 trader' },
         { label: '트레이더 룸 · 리스크 & 비중 계산기', action: 'trader-calc', keywords: '리스크 계산기 비중 손절 calc' },
+        { label: '📦 전체 워크스페이스 통합 백업 (Vault v2 JSON)', action: 'workspace-backup-v2', keywords: '백업 저장 내보내기 볼트 vault backup json' },
         { label: '알파 차트·시나리오 볼트 (커뮤니티)', action: 'community-vault', keywords: '커뮤니티 볼트 라운지 community' }
     ];
 
@@ -351,6 +352,13 @@
     function executeCmdkItem(item, subAction = 'default') {
         closeCommandPalette();
         if (item.kind === 'nav') {
+            if (item.action === 'workspace-backup-v2') {
+                if (window.TraderRoom && typeof window.TraderRoom.exportWorkspaceV2 === 'function') {
+                    window.TraderRoom.exportWorkspaceV2();
+                    showProToast('📦 전체 워크스페이스 통합 백업(v2) 파일을 다운로드했습니다.');
+                }
+                return;
+            }
             const li = document.querySelector(`.menu-section li[data-action="${item.action}"]`);
             if (li) li.click();
             else if (item.action === 'custom-screener' || item.action === 'pro-watchlist') navigateProView(item.action);
@@ -546,9 +554,6 @@
         ov.classList.add('open');
         const inp = ov.querySelector('#pro-cmdk-input');
         inp.value = '';
-        await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
-        renderCmdkResults('');
-        setTimeout(() => inp.focus(), 40);
         if (!window._proCmdkGlobalEsc) {
             window._proCmdkGlobalEsc = (e) => {
                 if (e.key === 'Escape') {
@@ -558,6 +563,11 @@
             };
             document.addEventListener('keydown', window._proCmdkGlobalEsc);
         }
+        renderCmdkResults('');
+        setTimeout(() => { if (ov.classList.contains('open')) inp.focus(); }, 20);
+        await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
+        if (!ov.classList.contains('open')) return;
+        renderCmdkResults(inp.value || '');
     }
 
     function closeCommandPalette() {
@@ -668,8 +678,8 @@
         out.sort((a, b) => {
             const rawA = col === 'offHigh52' ? a._offHigh52 : a[col];
             const rawB = col === 'offHigh52' ? b._offHigh52 : b[col];
-            const missA = rawA === null || rawA === undefined || rawA === '' || Number.isNaN(Number(rawA)) || ((col === 'PER' || col === 'PBR') && Number(rawA) <= 0);
-            const missB = rawB === null || rawB === undefined || rawB === '' || Number.isNaN(Number(rawB)) || ((col === 'PER' || col === 'PBR') && Number(rawB) <= 0);
+            const missA = rawA === null || rawA === undefined || rawA === '' || Number.isNaN(Number(rawA)) || ((col === 'PER' || col === 'PBR' || col === 'marcap') && Number(rawA) <= 0);
+            const missB = rawB === null || rawB === undefined || rawB === '' || Number.isNaN(Number(rawB)) || ((col === 'PER' || col === 'PBR' || col === 'marcap') && Number(rawB) <= 0);
             if (missA && missB) return 0;
             if (missA) return 1; // 결손값('-')은 오름차순/내림차순 무관 항상 하단 배치
             if (missB) return -1;
@@ -817,13 +827,18 @@
                 <span id="pro-scr-count-wrap" class="pro-strong-title" style="font-size:13px; font-weight:700;">
                     검색 결과: <strong style="color:#38bdf8;">${fmtNum(filtered.length)}종목</strong> ${filtered.length > 150 ? '<span style="color:#64748b; font-weight:500;">(상위 150종목 표시 · CSV는 최대 500종목)</span>' : ''}
                 </span>
-                <span style="font-size:11.5px; color:#64748b;">컬럼 헤더 클릭 시 오름/내림차순 정렬</span>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="pro-scr-batch-bar">
+                    <span id="pro-scr-sel-cnt" style="font-size:11.5px; color:#94a3b8;">체크박스로 종목 선택(최대 8종) →</span>
+                    <button type="button" class="pro-btn sm" id="pro-scr-batch-watch" disabled>⭐ 워치리스트 일괄 추가</button>
+                    <button type="button" class="pro-btn sm primary" id="pro-scr-batch-xray" disabled>🧬 선택 종목 X-Ray 즉시 백테스트</button>
+                </div>
             </div>
 
             <div class="pro-table-wrap">
                 <table class="pro-table">
                     <thead>
                         <tr>
+                            <th style="width:28px; text-align:center;">✓</th>
                             <th>종목명 / 코드</th>
                             <th class="right" data-sort="current_price">현재가${sortIcon('current_price')}</th>
                             <th class="right" data-sort="day1">전일비${sortIcon('day1')}</th>
@@ -836,32 +851,41 @@
                         </tr>
                     </thead>
                     <tbody id="pro-scr-tbody">
-                        ${filtered.length === 0 ? `
-                            <tr><td colspan="9" style="text-align:center; padding:32px; color:#64748b;">조건에 부합하는 종목이 없습니다. 필터 범위를 넓혀보세요.</td></tr>
-                        ` : filtered.slice(0, 150).map(s => {
-                            const d1 = Number(s.day1 || 0);
-                            const d3 = Number(s.day3 || 0);
-                            const off = s._offHigh52;
-                            return `
-                                <tr data-scr-code="${esc(s.code)}" style="cursor:pointer;">
-                                    <td>
-                                        <strong class="pro-strong-title">${esc(s.name)}</strong>
-                                        <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(s.code)}</span>
-                                    </td>
-                                    <td class="right">${fmtNum(s.current_price)}원</td>
-                                    <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</td>
-                                    <td class="right ${d3 >= 0 ? 'pro-pos' : 'pro-neg'}">${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%</td>
-                                    <td class="right">${fmtMarcapEok(s.marcap)}</td>
-                                    <td class="right">${Number(s.PER || 0) > 0 ? Number(s.PER).toFixed(1) : '-'}</td>
-                                    <td class="right">${Number(s.PBR || 0) > 0 ? Number(s.PBR).toFixed(2) : '-'}</td>
-                                    <td class="right ${off !== null && off <= -20 ? 'pro-neg' : ''}">${off !== null ? `${off.toFixed(1)}%` : '-'}</td>
-                                    <td class="center">
-                                        <button type="button" class="pro-btn sm" data-scr-act="chart" data-code="${esc(s.code)}">차트</button>
-                                        <button type="button" class="pro-btn sm" data-scr-act="watch" data-code="${esc(s.code)}">+감시</button>
-                                    </td>
-                                </tr>
-                            `;
-                        }).join('')}
+                        ${(() => {
+                            let drawnSet = new Set();
+                            try {
+                                const rawD = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}');
+                                Object.keys(rawD).forEach(k => { if (Array.isArray(rawD[k]) && rawD[k].length > 0) drawnSet.add(k.toUpperCase()); });
+                            } catch (e) {}
+                            if (filtered.length === 0) return `<tr><td colspan="10" style="text-align:center; padding:32px; color:#64748b;">조건에 부합하는 종목이 없습니다. 필터 범위를 넓혀보세요.</td></tr>`;
+                            return filtered.slice(0, 150).map(s => {
+                                const d1 = Number(s.day1 || 0);
+                                const d3 = Number(s.day3 || 0);
+                                const off = s._offHigh52;
+                                const hasDraw = drawnSet.has(String(s.code || '').toUpperCase());
+                                return `
+                                    <tr data-scr-code="${esc(s.code)}" style="cursor:pointer;">
+                                        <td style="text-align:center;"><input type="checkbox" class="pro-scr-chk" data-chk-code="${esc(s.code)}" data-chk-name="${esc(s.name)}" aria-label="${esc(s.name)} 선택"></td>
+                                        <td>
+                                            <strong class="pro-strong-title">${esc(s.name)}</strong>
+                                            <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(s.code)}</span>
+                                            ${hasDraw ? `<span title="차트 작도 저장됨" style="font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(56,189,248,0.16); color:#38bdf8; margin-left:4px;">✏️ 작도</span>` : ''}
+                                        </td>
+                                        <td class="right">${fmtNum(s.current_price)}원</td>
+                                        <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</td>
+                                        <td class="right ${d3 >= 0 ? 'pro-pos' : 'pro-neg'}">${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%</td>
+                                        <td class="right">${fmtMarcapEok(s.marcap)}</td>
+                                        <td class="right">${Number(s.PER || 0) > 0 ? Number(s.PER).toFixed(1) : '-'}</td>
+                                        <td class="right">${Number(s.PBR || 0) > 0 ? Number(s.PBR).toFixed(2) : '-'}</td>
+                                        <td class="right ${off !== null && off <= -20 ? 'pro-neg' : ''}">${off !== null ? `${off.toFixed(1)}%` : '-'}</td>
+                                        <td class="center">
+                                            <button type="button" class="pro-btn sm" data-scr-act="chart" data-code="${esc(s.code)}">차트</button>
+                                            <button type="button" class="pro-btn sm" data-scr-act="watch" data-code="${esc(s.code)}">+감시</button>
+                                        </td>
+                                    </tr>
+                                `;
+                            }).join('');
+                        })()}
                     </tbody>
                 </table>
             </div>
@@ -869,12 +893,75 @@
 
         // 현재 필터 결과를 DOM <input> 파괴 없이 결과 행과 카운트만 즉시 부분 갱신 (한글 IME 조합 완벽 보존)
         let currentFilteredRef = filtered;
+        const selectedScrCodes = new Map();
+        const updateBatchBar = () => {
+            const cnt = selectedScrCodes.size;
+            const lbl = container.querySelector('#pro-scr-sel-cnt');
+            const bW = container.querySelector('#pro-scr-batch-watch');
+            const bX = container.querySelector('#pro-scr-batch-xray');
+            if (lbl) lbl.textContent = cnt > 0 ? `${cnt}종목 선택됨:` : '체크박스로 종목 선택(최대 8종) →';
+            if (bW) bW.disabled = cnt === 0;
+            if (bX) bX.disabled = cnt === 0;
+        };
+        const bWatchBtn = container.querySelector('#pro-scr-batch-watch');
+        if (bWatchBtn) {
+            bWatchBtn.addEventListener('click', () => {
+                let added = 0;
+                selectedScrCodes.forEach((st) => { addToWatchlist(st); added++; });
+                showProToast(`⭐ 선택한 ${added}종목을 실시간 워치리스트에 일괄 추가했습니다.`);
+            });
+        }
+        const bXrayBtn = container.querySelector('#pro-scr-batch-xray');
+        if (bXrayBtn) {
+            bXrayBtn.addEventListener('click', () => {
+                const picked = Array.from(selectedScrCodes.values()).slice(0, 8);
+                if (!picked.length) return;
+                const eq = Math.floor(100 / picked.length);
+                const holdings = picked.map((s, i) => ({
+                    code: String(s.code).toUpperCase(),
+                    name: s.name || s.code,
+                    weight: i === 0 ? (100 - eq * (picked.length - 1)) : eq
+                }));
+                try {
+                    const prev = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
+                    localStorage.setItem('dajavata_xray_state_v1', JSON.stringify({ ...prev, holdings }));
+                } catch (e) {}
+                if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                    window.TraderRoom.navigate('trader-analytics');
+                    setTimeout(() => {
+                        const xBtn = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
+                        if (xBtn) xBtn.click();
+                    }, 120);
+                }
+            });
+        }
+
         const bindScreenerRows = (listNow) => {
             const tbodyEl = container.querySelector('#pro-scr-tbody');
             if (!tbodyEl) return;
             const smapNow = new Map(listNow.slice(0, 150).map(s => [s.code, s]));
+            tbodyEl.querySelectorAll('.pro-scr-chk').forEach(chk => {
+                const cd = chk.getAttribute('data-chk-code');
+                chk.checked = selectedScrCodes.has(cd);
+                chk.addEventListener('click', (e) => e.stopPropagation());
+                chk.addEventListener('change', () => {
+                    const st = smapNow.get(cd);
+                    if (chk.checked) {
+                        if (selectedScrCodes.size >= 8) {
+                            chk.checked = false;
+                            showProToast('X-Ray 바스켓은 최대 8종목까지 선택할 수 있습니다.');
+                            return;
+                        }
+                        if (st) selectedScrCodes.set(cd, st);
+                    } else {
+                        selectedScrCodes.delete(cd);
+                    }
+                    updateBatchBar();
+                });
+            });
             tbodyEl.querySelectorAll('tr[data-scr-code]').forEach(tr => {
                 tr.addEventListener('click', (e) => {
+                    if (e.target.closest('.pro-scr-chk')) return;
                     const code = tr.getAttribute('data-scr-code');
                     const st = smapNow.get(code);
                     if (!st) return;
@@ -903,17 +990,25 @@
             }
             const tbodyEl = container.querySelector('#pro-scr-tbody');
             if (tbodyEl) {
+                let drawnSet = new Set();
+                try {
+                    const rawD = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}');
+                    Object.keys(rawD).forEach(k => { if (Array.isArray(rawD[k]) && rawD[k].length > 0) drawnSet.add(k.toUpperCase()); });
+                } catch (e) {}
                 tbodyEl.innerHTML = nextFiltered.length === 0
-                    ? `<tr><td colspan="9" style="text-align:center; padding:32px; color:#64748b;">조건에 부합하는 종목이 없습니다. 필터 범위를 넓혀보세요.</td></tr>`
+                    ? `<tr><td colspan="10" style="text-align:center; padding:32px; color:#64748b;">조건에 부합하는 종목이 없습니다. 필터 범위를 넓혀보세요.</td></tr>`
                     : nextFiltered.slice(0, 150).map(s => {
                         const d1 = Number(s.day1 || 0);
                         const d3 = Number(s.day3 || 0);
                         const off = s._offHigh52;
+                        const hasDraw = drawnSet.has(String(s.code || '').toUpperCase());
                         return `
                             <tr data-scr-code="${esc(s.code)}" style="cursor:pointer;">
+                                <td style="text-align:center;"><input type="checkbox" class="pro-scr-chk" data-chk-code="${esc(s.code)}" data-chk-name="${esc(s.name)}" aria-label="${esc(s.name)} 선택"></td>
                                 <td>
                                     <strong class="pro-strong-title">${esc(s.name)}</strong>
                                     <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(s.code)}</span>
+                                    ${hasDraw ? `<span title="차트 작도 저장됨" style="font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(56,189,248,0.16); color:#38bdf8; margin-left:4px;">✏️ 작도</span>` : ''}
                                 </td>
                                 <td class="right">${fmtNum(s.current_price)}원</td>
                                 <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</td>
@@ -1268,11 +1363,74 @@
                 statusHtml = '<span class="pro-alert-pill sl">🚨 손절 이탈</span>';
             }
 
+            // TP/SL 진행률 미니 바 및 실시간 R:R 계산
+            let barHtml = '';
+            if (px > 0 && it.targetPrice > 0 && it.stopPrice > 0 && it.targetPrice > it.stopPrice) {
+                const posPct = Math.max(0, Math.min(100, ((px - it.stopPrice) / (it.targetPrice - it.stopPrice)) * 100));
+                const upRem = ((it.targetPrice - px) / px) * 100;
+                const dnRem = ((px - it.stopPrice) / px) * 100;
+                const liveRr = dnRem > 0.05 ? (upRem / dnRem).toFixed(1) : '-';
+                barHtml = `
+                    <div style="margin-top:4px; min-width:96px;" title="손절 여유 -${dnRem.toFixed(1)}% / 목표 잔여 +${upRem.toFixed(1)}% / 현재가 기준 R:R ${liveRr}:1">
+                        <div style="position:relative; height:5px; border-radius:999px; background:linear-gradient(90deg, rgba(239,68,68,0.45), rgba(148,163,184,0.28), rgba(16,185,129,0.55));">
+                            <span style="position:absolute; left:${posPct.toFixed(1)}%; top:-2.5px; width:9px; height:9px; border-radius:50%; background:#38bdf8; border:1.5px solid #fff; transform:translateX(-50%);"></span>
+                        </div>
+                        <div style="font-size:10px; color:#64748b; font-family:monospace; margin-top:2px;">R:R ${liveRr}:1</div>
+                    </div>
+                `;
+            }
+
+            // 이벤트 리스크 마이크로 배지 (캘린더 실적/배당 + 캐시된 의무보유/속보)
+            const evBadges = [];
+            try {
+                const upC = String(it.code || '').toUpperCase();
+                const qCal = proState.quantCache && proState.quantCache.calendar;
+                const todayMs = Date.now();
+                if (qCal && Array.isArray(qCal.us_earnings)) {
+                    const hit = qCal.us_earnings.find(e => String(e.symbol || e.ticker || '').toUpperCase() === upC && e.date);
+                    if (hit) {
+                        const dd = Math.ceil((new Date(hit.date + 'T00:00:00Z').getTime() - todayMs) / 86400000);
+                        if (dd >= 0 && dd <= 14) evBadges.push(`<span style="font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(56,189,248,0.16); color:#38bdf8;">📅 실적 D-${dd}</span>`);
+                    }
+                }
+                const mn = window._dajavataMarketNoteCache;
+                if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+                    const lk = mn.lockup_schedule.items.find(x => String(x.code || '').toUpperCase() === upC && Number(x.dDay) >= 0 && Number(x.dDay) <= 14);
+                    if (lk) evBadges.push(`<span style="font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(245,158,11,0.18); color:#f59e0b;">⚠️ 의무보유 D-${lk.dDay}</span>`);
+                }
+            } catch (e) {}
+
+            const isEditing = proState.editingWatchCode === it.code;
+            if (isEditing) {
+                return `
+                    <tr data-wl-editing="${esc(it.code)}">
+                        <td><strong class="pro-strong-title">${esc(it.name)}</strong> <span style="font-size:11px; color:#64748b;">${esc(it.code)}</span></td>
+                        <td class="right"><strong>${px > 0 ? fmtWlPx(px) : '-'}</strong></td>
+                        <td class="right">
+                            <input type="number" step="any" class="pro-input" data-wle="avgPrice" value="${it.avgPrice || ''}" placeholder="평단" style="width:78px;padding:3px 5px;font-size:11px;">
+                            <input type="number" step="any" class="pro-input" data-wle="qty" value="${it.qty || ''}" placeholder="수량" style="width:58px;padding:3px 5px;font-size:11px;margin-top:2px;">
+                        </td>
+                        <td class="right" style="font-size:11px; color:#64748b;">편집 중</td>
+                        <td class="right"><input type="number" step="any" class="pro-input" data-wle="targetPrice" value="${it.targetPrice || ''}" placeholder="TP" style="width:76px;padding:3px 5px;font-size:11px;"></td>
+                        <td class="right"><input type="number" step="any" class="pro-input" data-wle="stopPrice" value="${it.stopPrice || ''}" placeholder="SL" style="width:76px;padding:3px 5px;font-size:11px;"></td>
+                        <td class="center">${statusHtml}</td>
+                        <td><input type="text" class="pro-input" data-wle="memo" value="${esc(it.memo || '')}" placeholder="메모" style="width:120px;padding:3px 5px;font-size:11px;"></td>
+                        <td class="center">
+                            <button type="button" class="pro-btn sm primary" data-wl-save-edit="${esc(it.code)}">저장</button>
+                            <button type="button" class="pro-btn sm" data-wl-cancel-edit="${esc(it.code)}">취소</button>
+                        </td>
+                    </tr>
+                `;
+            }
+
             return `
                 <tr>
                     <td>
-                        <strong class="pro-strong-title" style="cursor:pointer;" data-wl-brief="${esc(it.code)}">${esc(it.name)}</strong>
-                        <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(it.code)}</span>
+                        <div>
+                            <strong class="pro-strong-title" style="cursor:pointer;" data-wl-brief="${esc(it.code)}">${esc(it.name)}</strong>
+                            <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(it.code)}</span>
+                        </div>
+                        ${evBadges.length ? `<div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px;">${evBadges.join('')}</div>` : ''}
                     </td>
                     <td class="right">
                         <strong>${px > 0 ? fmtWlPx(px) : '-'}</strong>
@@ -1285,12 +1443,15 @@
                     <td class="right ${hasPos ? (pnl >= 0 ? 'pro-pos' : 'pro-neg') : ''}">
                         ${hasPos ? `${pnl >= 0 ? '+' : '-'}${isUs ? '$' + fmtNum(Math.abs(pnl), 2) : fmtNum(Math.abs(pnl)) + '원'}<div style="font-size:11px;">(${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)</div>` : '-'}
                     </td>
-                    <td class="right" style="color:#34d399;">${it.targetPrice > 0 ? fmtWlPx(it.targetPrice) : '-'}</td>
-                    <td class="right" style="color:#f87171;">${it.stopPrice > 0 ? fmtWlPx(it.stopPrice) : '-'}</td>
-                    <td class="center">${statusHtml}</td>
+                    <td class="right pro-wl-tp">${it.targetPrice > 0 ? fmtWlPx(it.targetPrice) : '-'}</td>
+                    <td class="right pro-wl-sl">${it.stopPrice > 0 ? fmtWlPx(it.stopPrice) : '-'}</td>
+                    <td class="center">${statusHtml}${barHtml}</td>
                     <td style="max-width:170px; overflow:hidden; text-overflow:ellipsis;" title="${esc(it.memo)}">${esc(it.memo || '-')}</td>
-                    <td class="center">
+                    <td class="center" style="white-space:nowrap;">
                         <button type="button" class="pro-btn sm" data-wl-chart="${esc(it.code)}">차트</button>
+                        <button type="button" class="pro-btn sm" data-wl-edit="${esc(it.code)}" title="평단·수량·TP/SL 인라인 수정">수정</button>
+                        <button type="button" class="pro-btn sm" data-wl-avg="${esc(it.code)}" title="물타기 계산기로 평단·수량·현재가 자동 전송">물타기</button>
+                        <button type="button" class="pro-btn sm" data-wl-journal="${esc(it.code)}" title="청산 후 매매일지 작성으로 자동 전송">일지</button>
                         <button type="button" class="pro-btn sm danger" data-wl-del="${esc(it.code)}">삭제</button>
                     </td>
                 </tr>
@@ -1326,6 +1487,84 @@
                 const cd = btn.getAttribute('data-wl-chart');
                 const it = list.find(x => x.code === cd);
                 openStockInScanner(cd, it ? it.name : cd);
+            });
+        });
+
+        container.querySelectorAll('[data-wl-edit]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                proState.editingWatchCode = btn.getAttribute('data-wl-edit');
+                renderWatchlistView(container, false);
+            });
+        });
+        container.querySelectorAll('[data-wl-cancel-edit]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                proState.editingWatchCode = null;
+                renderWatchlistView(container, false);
+            });
+        });
+        container.querySelectorAll('[data-wl-save-edit]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const cd = btn.getAttribute('data-wl-save-edit');
+                const tr = btn.closest('tr');
+                if (!tr) return;
+                const next = loadWatchlist().map(x => {
+                    if (x.code !== cd) return x;
+                    return {
+                        ...x,
+                        avgPrice: Number(tr.querySelector('[data-wle="avgPrice"]')?.value || 0),
+                        qty: Number(tr.querySelector('[data-wle="qty"]')?.value || 0),
+                        targetPrice: Number(tr.querySelector('[data-wle="targetPrice"]')?.value || 0),
+                        stopPrice: Number(tr.querySelector('[data-wle="stopPrice"]')?.value || 0),
+                        memo: String(tr.querySelector('[data-wle="memo"]')?.value || '').trim()
+                    };
+                });
+                proState.editingWatchCode = null;
+                saveWatchlist(next);
+                showProToast('✅ 워치리스트 항목이 수정되었습니다.');
+                renderWatchlistView(container, false);
+            });
+        });
+        container.querySelectorAll('[data-wl-avg]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const cd = btn.getAttribute('data-wl-avg');
+                const it = list.find(x => x.code === cd);
+                if (!it) return;
+                try {
+                    const prev = JSON.parse(localStorage.getItem('dajavata_calc_suite_v1') || '{}');
+                    const avgObj = prev.avg || {};
+                    avgObj.curPrice = Number(it.avgPrice || it.lastPrice || 0);
+                    avgObj.curQty = Number(it.qty || 10);
+                    avgObj.stages = [{ price: Number(it.lastPrice || it.avgPrice || 0), qty: Math.max(1, Number(it.qty || 10)) }];
+                    localStorage.setItem('dajavata_calc_suite_v1', JSON.stringify({ ...prev, avg: avgObj }));
+                } catch (e) {}
+                if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                    window.TraderRoom.navigate('trader-calc');
+                    setTimeout(() => {
+                        const aBtn = document.querySelector('#dj-calc-tabs [data-ctab="avg"]');
+                        if (aBtn) aBtn.click();
+                    }, 120);
+                }
+            });
+        });
+        container.querySelectorAll('[data-wl-journal]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const cd = btn.getAttribute('data-wl-journal');
+                const it = list.find(x => x.code === cd);
+                if (!it || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
+                const isUs = isUsStockCode(cd);
+                window.TraderRoom.navigate('trader-journal', {
+                    action: 'newFromPlan',
+                    plan: {
+                        stockCode: cd,
+                        stockName: it.name || cd,
+                        market: isUs ? 'US Equity' : 'KOSPI',
+                        entryPrice: Number(it.avgPrice || it.lastPrice || 0),
+                        exitPrice: Number(it.lastPrice || it.avgPrice || 0),
+                        stopLoss: Number(it.stopPrice || 0),
+                        shares: Number(it.qty || 0),
+                        setup: it.memo || '워치리스트 청산'
+                    }
+                });
             });
         });
 
@@ -1442,12 +1681,38 @@
         }
         upcoming.sort((a, b) => a.diffDays - b.diffDays);
 
+        // 1.5 총 계좌 오픈 리스크 (Portfolio Heat) 계산
+        let openRiskKrw = 0, noStopCnt = 0, capKrw = 0;
+        try {
+            const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+            capKrw = Number(tdb && tdb.profile && tdb.profile.accountBalance) || 0;
+        } catch (e) {}
+        list.forEach(it => {
+            const qty = Number(it.qty || 0), avg = Number(it.avgPrice || 0), sl = Number(it.stopPrice || 0);
+            if (qty > 0 && avg > 0) {
+                const isUs = isUsStockCode(it.code);
+                if (sl > 0 && sl < avg) openRiskKrw += (avg - sl) * qty * (isUs ? 1380 : 1);
+                else if (!(sl > 0)) noStopCnt++;
+            }
+        });
+        const heatPct = capKrw > 0 ? (openRiskKrw / capKrw) * 100 : 0;
+
         return `
-            <div class="pro-card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(290px, 100%), 1fr)); gap:14px; padding:12px 14px;">
+            <div class="pro-card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap:14px; padding:12px 14px;">
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+                        <strong class="pro-strong-title" style="font-size:12.5px;"><i class="ph-fill ph-fire" style="color:#f59e0b;"></i> 총 계좌 오픈 리스크 (Portfolio Heat)</strong>
+                        <span class="${heatPct >= 5 ? 'pro-sec-warn' : 'pro-sec-ok'}">${heatPct >= 5 ? `⚠️ ${heatPct.toFixed(1)}% 과노출` : (capKrw > 0 ? `✓ ${heatPct.toFixed(1)}% 적정` : '자본금 미설정')}</span>
+                    </div>
+                    <div style="font-size:12px; color:#94a3b8; line-height:1.5;">
+                        보유 전 종목 동시 손절 시 예상 손실: <strong class="pro-strong-title">${fmtNum(Math.round(openRiskKrw))}원</strong>
+                        ${noStopCnt > 0 ? `<div class="pro-sec-warn" style="display:inline-block; margin-top:4px;">⚠️ 손절가 미설정 보유 ${noStopCnt}종목</div>` : ''}
+                    </div>
+                </div>
                 <div>
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
                         <strong class="pro-strong-title" style="font-size:12.5px;"><i class="ph-fill ph-chart-pie-slice" style="color:#38bdf8;"></i> 포트폴리오 업종 비중 (${hasPositions ? '평가금액 기준' : '종목수 기준'})</strong>
-                        ${isConcentrated ? `<span style="font-size:11px; font-weight:800; color:#fbbf24; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); padding:2px 8px; border-radius:999px;">⚠️ ${esc(topSec.sector)} ${topSec.pct.toFixed(0)}% 집중 주의</span>` : `<span style="font-size:11px; color:#34d399;">✓ 업종 분산 양호</span>`}
+                        ${isConcentrated ? `<span class="pro-sec-warn">⚠️ ${esc(topSec.sector)} ${topSec.pct.toFixed(0)}% 집중 주의</span>` : `<span class="pro-sec-ok">✓ 업종 분산 양호</span>`}
                     </div>
                     <div style="display:flex; height:10px; border-radius:999px; overflow:hidden; background:rgba(148,163,184,0.15); margin-bottom:8px;">
                         ${secList.slice(0, 6).map((s, i) => `<div title="${esc(s.sector)} ${s.pct.toFixed(1)}%" style="width:${s.pct.toFixed(1)}%; background:${barColors[i % barColors.length]};"></div>`).join('')}
@@ -1470,7 +1735,7 @@
                     ${upcoming.length > 0 ? `
                         <div style="display:flex; flex-wrap:wrap; gap:6px;">
                             ${upcoming.slice(0, 6).map(ev => `
-                                <span style="font-size:11.5px; font-weight:700; color:${ev.color}; background:rgba(15,23,42,0.55); border:1px solid ${ev.color}44; padding:4px 9px; border-radius:6px; font-family:monospace;">
+                                <span class="pro-upcoming-chip" data-ev-kind="${esc(ev.kind)}" style="--ev-clr:${ev.color};">
                                     ${ev.diffDays === 0 ? 'D-DAY' : `D-${ev.diffDays}`} · ${esc(ev.name)} ${esc(ev.kind)} (${esc(ev.date.slice(5))})
                                 </span>
                             `).join('')}
@@ -1482,6 +1747,7 @@
     }
 
     function updateWatchlistPartial(container, list) {
+        if (proState.editingWatchCode) return true; // 인라인 편집 중 60초 폴링 덮어쓰기 방지
         const kpiEl = container.querySelector('#pro-wl-kpi-grid');
         const tbodyEl = container.querySelector('#pro-wl-tbody');
         if (!kpiEl || !tbodyEl) return false;

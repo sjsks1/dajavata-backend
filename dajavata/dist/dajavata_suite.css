@@ -976,6 +976,15 @@ body.light-theme .dj-snap-trigger-btn {
     border-color: #38bdf8;
     color: #0369a1;
 }
+body.light-theme .dj-snap-modal {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .dj-snap-modal h3,
+body.light-theme .dj-snap-modal strong {
+    color: #0f172a;
+}
 body.light-theme .dj-pos { color: #dc2626 !important; }
 body.light-theme .dj-neg { color: #0284c7 !important; }
 body.light-theme .dj-em  { color: #059669 !important; }

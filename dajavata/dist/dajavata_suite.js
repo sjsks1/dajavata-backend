@@ -127,6 +127,17 @@
                     items.push({ code: code || name, name, source: '관심종목' });
                 }
             });
+            const plans = (tdb && Array.isArray(tdb.plans)) ? tdb.plans : [];
+            plans.forEach(pl => {
+                if (!pl || (pl.status && pl.status !== '진행중' && pl.status !== '대기' && pl.status !== '관찰중')) return;
+                const code = String(pl.stockCode || pl.code || '').trim();
+                const name = String(pl.stockName || pl.name || code).trim();
+                const key = (code || name).toUpperCase();
+                if (key && !seen.has(key)) {
+                    seen.add(key);
+                    items.push({ code: code || name, name, source: '매매시나리오' });
+                }
+            });
         } catch (e) {}
         return items;
     }
@@ -1321,6 +1332,9 @@
     }
 
     function buildXRayEquitySvg(res, benchLabel) {
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const axisClr = isLight ? '#475569' : '#94a3b8';
+        const portClr = isLight ? '#047857' : '#34d399';
         const W = 780, H = 220, padL = 54, padR = 18, padT = 18, padB = 26;
         const pArr = res.portRetPct;
         const bArr = res.benchRetPct;
@@ -1345,21 +1359,24 @@
                 </defs>
                 <line x1="${padL}" y1="${y0.toFixed(1)}" x2="${W - padR}" y2="${y0.toFixed(1)}" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 3"/>
                 <polygon points="${area}" fill="url(#dj-xray-grad)"/>
-                ${bPts ? `<polyline points="${bPts}" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="5 3"/>` : ''}
-                <polyline points="${pPts}" fill="none" stroke="#10b981" stroke-width="2.6" stroke-linejoin="round"/>
-                <text x="${padL - 6}" y="${padT + 6}" text-anchor="end" font-size="10" fill="#94a3b8">${fmtPct(maxV - 2, 0)}</text>
-                <text x="${padL - 6}" y="${y0 + 3}" text-anchor="end" font-size="10" fill="#94a3b8">0%</text>
-                <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="#94a3b8">${fmtPct(minV + 2, 0)}</text>
-                <text x="${padL}" y="${H - 6}" font-size="10" fill="#94a3b8">${esc(res.dates[0])}</text>
-                <text x="${(W / 2).toFixed(0)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="#94a3b8">${esc(res.dates[Math.floor(res.dates.length / 2)])}</text>
-                <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="#94a3b8">${esc(res.dates[res.dates.length - 1])}</text>
-                <text x="${padL + 8}" y="${padT + 10}" font-size="11" font-weight="700" fill="#34d399">● 내 포트폴리오 (${fmtPct(res.cumRetPct)})</text>
-                ${bPts ? `<text x="${padL + 205}" y="${padT + 10}" font-size="11" font-weight="700" fill="#94a3b8">--- ${esc(benchLabel)} (${fmtPct(res.benchCumRetPct)})</text>` : ''}
+                ${bPts ? `<polyline points="${bPts}" fill="none" stroke="${axisClr}" stroke-width="1.8" stroke-dasharray="5 3"/>` : ''}
+                <polyline points="${pPts}" fill="none" stroke="${portClr}" stroke-width="2.6" stroke-linejoin="round"/>
+                <text x="${padL - 6}" y="${padT + 6}" text-anchor="end" font-size="10" fill="${axisClr}">${fmtPct(maxV - 2, 0)}</text>
+                <text x="${padL - 6}" y="${y0 + 3}" text-anchor="end" font-size="10" fill="${axisClr}">0%</text>
+                <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="${axisClr}">${fmtPct(minV + 2, 0)}</text>
+                <text x="${padL}" y="${H - 6}" font-size="10" fill="${axisClr}">${esc(res.dates[0])}</text>
+                <text x="${(W / 2).toFixed(0)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="${axisClr}">${esc(res.dates[Math.floor(res.dates.length / 2)])}</text>
+                <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="${axisClr}">${esc(res.dates[res.dates.length - 1])}</text>
+                <text x="${padL + 8}" y="${padT + 10}" font-size="11" font-weight="700" fill="${portClr}">● 내 포트폴리오 (${fmtPct(res.cumRetPct)})</text>
+                ${bPts ? `<text x="${padL + 205}" y="${padT + 10}" font-size="11" font-weight="700" fill="${axisClr}">--- ${esc(benchLabel)} (${fmtPct(res.benchCumRetPct)})</text>` : ''}
             </svg>
         `;
     }
 
     function buildXRayDrawdownSvg(res) {
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const axisClr = isLight ? '#475569' : '#94a3b8';
+        const ddClr = isLight ? '#dc2626' : '#f87171';
         const W = 780, H = 110, padL = 54, padR = 18, padT = 12, padB = 22;
         const dd = res.ddSeries;
         const minD = Math.min(-5, ...dd);
@@ -1371,10 +1388,10 @@
             <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:115px; display:block;" aria-label="최대낙폭 언더워터 차트">
                 <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="rgba(148,163,184,0.3)"/>
                 <polygon points="${area}" fill="rgba(248,113,113,0.22)"/>
-                <polyline points="${pts}" fill="none" stroke="#f87171" stroke-width="1.8"/>
-                <text x="${padL - 6}" y="${padT + 4}" text-anchor="end" font-size="10" fill="#94a3b8">0%</text>
-                <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="#f87171">${minD.toFixed(1)}%</text>
-                <text x="${padL + 8}" y="${H - 6}" font-size="10" fill="#f87171">최대낙폭 (MDD): ${res.maxDD.toFixed(2)}%</text>
+                <polyline points="${pts}" fill="none" stroke="${ddClr}" stroke-width="1.8"/>
+                <text x="${padL - 6}" y="${padT + 4}" text-anchor="end" font-size="10" fill="${axisClr}">0%</text>
+                <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="${ddClr}">${minD.toFixed(1)}%</text>
+                <text x="${padL + 8}" y="${H - 6}" font-size="10" fill="${ddClr}">최대낙폭 (MDD): ${res.maxDD.toFixed(2)}%</text>
             </svg>
         `;
     }
@@ -1416,7 +1433,8 @@
                     <button type="button" class="dj-preset-btn" data-xray-preset="barbell">🌐 한·미 바벨 4종</button>
                     <button type="button" class="dj-preset-btn" data-xray-preset="kr_core">🇰🇷 국장 대표 4종</button>
                     <button type="button" class="dj-preset-btn" data-xray-preset="us_tech">🇺🇸 미 빅테크 4종</button>
-                    <button type="button" class="dj-preset-btn" data-xray-preset="watchlist">⭐ 내 워치리스트 불러오기</button>
+                    <button type="button" class="dj-preset-btn" data-xray-preset="watchlist">⭐ 내 워치리스트 (균등)</button>
+                    <button type="button" class="dj-preset-btn" data-xray-preset="watchlist_val">💰 실보유 평가비중 불러오기</button>
                 </div>
 
                 <div class="dj-xray-rows" id="dj-xray-rows">
@@ -1433,7 +1451,7 @@
                 <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px;">
                     ${xrayState.holdings.length < 8 ? `<button type="button" class="dj-btn-secondary" id="dj-xr-add">+ 종목 추가 (${xrayState.holdings.length}/8)</button>` : ''}
                     <button type="button" class="dj-btn-secondary" id="dj-xr-norm">⚖️ 비중 100% 자동 균등화</button>
-                    <span class="${Math.abs(totalWeight - 100) < 0.1 ? 'dj-xray-weight-ok' : 'dj-xray-weight-warn'}" style="font-size:12px; font-weight:800;">현재 비중 합계: ${totalWeight.toFixed(0)}%</span>
+                    <span id="dj-xr-weight-sum" class="${Math.abs(totalWeight - 100) < 0.1 ? 'dj-xray-weight-ok' : 'dj-xray-weight-warn'}" style="font-size:12px; font-weight:800;">현재 비중 합계: ${totalWeight.toFixed(0)}%</span>
                 </div>
 
                 <div class="dj-controls-grid">
@@ -1591,7 +1609,34 @@
         targetEl.querySelectorAll('[data-xray-preset]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const p = btn.getAttribute('data-xray-preset');
-                if (p === 'watchlist') {
+                if (p === 'watchlist_val') {
+                    try {
+                        const rawWl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+                        const fx = getLiveUsdKrw();
+                        const held = (Array.isArray(rawWl) ? rawWl : [])
+                            .map(w => {
+                                const px = Number(w.lastPrice || w.avgPrice || 0);
+                                const qty = Number(w.qty || 0);
+                                const isUs = /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(w.code || '').trim());
+                                return { code: String(w.code || '').toUpperCase(), name: w.name || w.code, valKrw: px * qty * (isUs ? fx : 1) };
+                            })
+                            .filter(x => x.code && x.valKrw > 0)
+                            .slice(0, 8);
+                        if (held.length >= 2) {
+                            const sumVal = held.reduce((s, x) => s + x.valKrw, 0);
+                            xrayState.holdings = held.map(x => ({
+                                code: x.code,
+                                name: x.name,
+                                weight: Math.max(1, Math.round((x.valKrw / sumVal) * 100))
+                            }));
+                            xrayState.error = '';
+                        } else {
+                            xrayState.error = '워치리스트에 수량과 단가가 입력된 보유 종목이 2개 이상 있어야 실보유 평가비중으로 불러올 수 있습니다.';
+                        }
+                    } catch (e) {
+                        xrayState.error = '워치리스트 평가비중을 불러오는 중 오류가 발생했습니다.';
+                    }
+                } else if (p === 'watchlist') {
                     const wl = readUserWatchlist().slice(0, 6);
                     if (wl.length >= 2) {
                         const eq = Math.floor(100 / wl.length);
@@ -1618,6 +1663,15 @@
                 const field = inp.getAttribute('data-xr-field');
                 if (xrayState.holdings[idx]) {
                     xrayState.holdings[idx][field] = field === 'weight' ? Number(inp.value) : inp.value.trim();
+                    saveXRayState();
+                    if (field === 'weight') {
+                        const sum = xrayState.holdings.reduce((s, h) => s + (Number(h.weight) || 0), 0);
+                        const sumEl = targetEl.querySelector('#dj-xr-weight-sum');
+                        if (sumEl) {
+                            sumEl.textContent = `현재 비중 합계: ${sum.toFixed(0)}%`;
+                            sumEl.className = Math.abs(sum - 100) < 0.1 ? 'dj-xray-weight-ok' : 'dj-xray-weight-warn';
+                        }
+                    }
                 }
             });
         });
@@ -1668,20 +1722,29 @@
         const runBtn = targetEl.querySelector('#dj-xr-run');
         if (runBtn) {
             runBtn.addEventListener('click', async () => {
-                // 한글 종목명 입력 시 자동 코드/티커 변환
-                xrayState.holdings = xrayState.holdings.map(h => {
+                // 한글 종목명 입력 시 자동 코드/티커 변환 + 동일 종목 중복 입력 비중 합산 병합
+                const mergedMap = new Map();
+                let mergedDupCount = 0;
+                xrayState.holdings.forEach(h => {
                     const raw = String(h.code || '').trim();
-                    if (!raw) return h;
+                    if (!raw) return;
                     const resolved = resolveWatchItem(raw);
-                    if (resolved && resolved.code !== raw) {
-                        return { code: resolved.code, name: h.name || resolved.name, weight: Number(h.weight) || 0 };
+                    const normCode = (resolved && resolved.code ? resolved.code : raw).toUpperCase();
+                    const normName = String((resolved && resolved.code !== raw ? (h.name || resolved.name) : (h.name || normCode))).trim();
+                    const w = Number(h.weight) || 0;
+                    if (mergedMap.has(normCode)) {
+                        const prev = mergedMap.get(normCode);
+                        prev.weight = Number((prev.weight + w).toFixed(2));
+                        mergedDupCount += 1;
+                    } else {
+                        mergedMap.set(normCode, { code: normCode, name: normName, weight: w });
                     }
-                    return { code: raw.toUpperCase(), name: String(h.name || raw).trim(), weight: Number(h.weight) || 0 };
                 });
+                const clean = Array.from(mergedMap.values()).filter(h => h.code && h.weight > 0);
+                if (mergedDupCount > 0 && clean.length > 0) {
+                    xrayState.holdings = clean.map(h => ({ ...h }));
+                }
                 saveXRayState();
-                const clean = xrayState.holdings
-                    .map(h => ({ code: String(h.code || '').trim().toUpperCase(), name: String(h.name || h.code || '').trim(), weight: Number(h.weight) || 0 }))
-                    .filter(h => h.code && h.weight > 0);
                 if (clean.length < 1) {
                     xrayState.error = '최소 1개 이상의 유효한 종목코드와 비중을 입력하세요.';
                     renderPortfolioXRay(targetEl);
@@ -1840,6 +1903,75 @@
         canvas.width = W;
         canvas.height = H;
         const ctx = canvas.getContext('2d');
+        if (mode === 'analytics') {
+            const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+            bgGrad.addColorStop(0, '#070b14');
+            bgGrad.addColorStop(0.55, '#0f172a');
+            bgGrad.addColorStop(1, '#1e1b4b');
+            ctx.fillStyle = bgGrad;
+            ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = '800 18px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('DAJAVATA TRADER ROOM · R-ONLY PERFORMANCE REPORT (금액 비공개)', 44, 54);
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = '900 34px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText(`월간 매매 성과 리포트 · ${getKstNowParts().ymd}`, 44, 102);
+
+            const netR = Number(payload.netR || 0);
+            const kpis = [
+                { lbl: '누적 Net R', val: `${netR >= 0 ? '+' : ''}${netR.toFixed(2)} R`, clr: netR >= 0 ? '#34d399' : '#f87171' },
+                { lbl: '승률 (Win Rate)', val: `${payload.winRate || 0}% (${payload.totalTrades || 0}건)`, clr: '#38bdf8' },
+                { lbl: '원칙 준수율', val: `${payload.complianceRate || 100}%`, clr: '#a78bfa' },
+                { lbl: '기대값 / PF', val: `${payload.expectancy || '0.00'}R · PF ${payload.profitFactor || '0'}`, clr: '#fbbf24' }
+            ];
+            kpis.forEach((k, i) => {
+                const cx = 44 + i * 282, cy = 132, cw = 266, ch = 122;
+                drawRoundRect(ctx, cx, cy, cw, ch, 14);
+                ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+                ctx.stroke();
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(k.lbl, cx + 18, cy + 36);
+                ctx.fillStyle = k.clr;
+                ctx.font = '900 28px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(k.val, cx + 18, cy + 88);
+            });
+
+            // Mini R-Curve
+            const rc = Array.isArray(payload.rCurve) && payload.rCurve.length >= 2 ? payload.rCurve : [0, netR];
+            const gx = 44, gy = 282, gw = 1112, gh = 240;
+            drawRoundRect(ctx, gx, gy, gw, gh, 16);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+            ctx.stroke();
+            const minR = Math.min(-1, ...rc), maxR = Math.max(1, ...rc);
+            const xOf = (idx) => gx + 54 + (idx / Math.max(1, rc.length - 1)) * (gw - 88);
+            const yOf = (v) => gy + 36 + (1 - (v - minR) / (maxR - minR || 1)) * (gh - 72);
+            const y0 = yOf(0);
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath(); ctx.moveTo(gx + 40, y0); ctx.lineTo(gx + gw - 30, y0); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            rc.forEach((v, i) => { const x = xOf(i), y = yOf(v); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+            ctx.strokeStyle = netR >= 0 ? '#34d399' : '#f87171';
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = '700 17px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText(`🏆 최고 수익 셋업: ${payload.bestSetup || '데이터 축적 중'}   |   🔒 계좌 금액 미노출 R-Only 프라이버시 모드`, 44, 574);
+            ctx.fillStyle = '#64748b';
+            ctx.font = '600 14px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('www.dajavata.com · Local-First Zero-PII Quant Trading Desk', 44, 602);
+            return { canvas, filename: `dajavata_ronly_report_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
+        }
+        return renderSnapshotCanvasCore(canvas, ctx, W, H, mode, payload);
+    }
+
+    function renderSnapshotCanvasCore(canvas, ctx, W, H, mode, payload = {}) {
 
         if (mode === 'scanner') {
             const st = (window.ChartScanner && typeof window.ChartScanner.getState === 'function')
@@ -2397,7 +2529,10 @@
                             <button type="button" class="dj-btn-danger-icon" data-tax-del="${i}">✕</button>
                         </div>
                     `).join('')}
-                    <button type="button" class="dj-btn-secondary" id="dj-tax-add">+ 종목 실현손익 추가</button>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                        <button type="button" class="dj-btn-secondary" id="dj-tax-add">+ 종목 실현손익 추가</button>
+                        <button type="button" class="dj-btn-secondary" id="dj-tax-from-journal">📥 올해 매매일지 미국주 자동 집계</button>
+                    </div>
                 </div>
 
                 <div class="dj-panel">
@@ -2456,6 +2591,36 @@
         });
         const addBtn = el.querySelector('#dj-tax-add');
         if (addBtn) addBtn.addEventListener('click', () => { taxCalcState.rows.push({ name: '신규 종목', gainUsd: 1000 }); renderUsTaxCalculator(el); });
+        const impBtn = el.querySelector('#dj-tax-from-journal');
+        if (impBtn) {
+            impBtn.addEventListener('click', () => {
+                try {
+                    const tdb = JSON.parse(localStorage.getItem(TRADER_DB_KEY) || '{}');
+                    const curYear = getKstNowParts().ymd.slice(0, 4);
+                    const list = (Array.isArray(tdb.journal) ? tdb.journal : []).filter(j => {
+                        if (!j || j.isSample || j.id === 'journal-sample-1') return false;
+                        const dt = String(j.exitDate || j.entryDate || '');
+                        const isUs = /US|NASDAQ|NYSE|AMEX/i.test(String(j.market || '')) || /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(j.stockCode || '').trim());
+                        return isUs && (!dt || dt.startsWith(curYear));
+                    });
+                    if (!list.length) {
+                        alert(`${curYear}년 매매일지에 기록된 미국주식 거래가 없습니다.`);
+                        return;
+                    }
+                    const grouped = new Map();
+                    list.forEach(j => {
+                        const nm = j.stockName || j.stockCode || 'US종목';
+                        grouped.set(nm, (grouped.get(nm) || 0) + (Number(j.pnlAmount) || 0));
+                    });
+                    taxCalcState.rows = Array.from(grouped.entries()).map(([name, gainUsd]) => ({
+                        name,
+                        gainUsd: Number(gainUsd.toFixed(2))
+                    }));
+                    taxCalcState.fxRate = getLiveUsdKrw();
+                    renderUsTaxCalculator(el);
+                } catch (e) {}
+            });
+        }
     }
 
     function renderDividendCompoundCalculator(el) {

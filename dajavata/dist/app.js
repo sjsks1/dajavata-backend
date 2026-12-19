@@ -4903,6 +4903,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         <button type="button" class="sb-action-btn star" id="sb-btn-add-focus" title="트레이더 룸 [오늘의 매매] 관심종목 체크리스트에 즉시 추가">
                             <i class="ph ph-star"></i> 오늘의 관심종목 등록
                         </button>
+                        <button type="button" class="sb-action-btn" id="sb-btn-add-watchlist" title="AI 자동 산출 1차 목표가(TP1)와 원칙 손절가(SL)를 실시간 워치리스트 알림에 1클릭 등록" style="border-color:rgba(245,158,11,0.45); color:#fbbf24;">
+                            <i class="ph ph-bell-ringing"></i> TP/SL 알림 등록
+                        </button>
                         <button type="button" class="sb-action-btn" id="sb-btn-snapshot" title="종목 브리핑 요약 카드를 1200x630 PNG 이미지로 저장하거나 클립보드에 복사">
                             <i class="ph ph-camera"></i> 브리핑 카드
                         </button>
@@ -4933,6 +4936,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="sub" id="sb-sub-tech">RSI(14) · 거래량 배수 · 소외지수</div>
                         </div>
                     </div>
+
+                    <!-- [Package H-1] 교차 시그널 · 리스크 레이더 리본 (매칭 시그널이 있을 때만 자동 노출) -->
+                    <div id="sb-catalyst-ribbon" class="sb-catalyst-ribbon" style="display:none; margin:0 0 12px; padding:9px 12px; border-radius:9px; background:rgba(30,41,59,0.58); border:1px solid rgba(56,189,248,0.28); align-items:center; flex-wrap:wrap; gap:6px; font-size:11.5px;"></div>
 
                     <!-- 2. 인터랙티브 멀티 타임프레임 캔들 차트 + 타점 가이드라인 -->
                     <div class="sb-chart-panel">
@@ -5124,6 +5130,119 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('관심종목 저장 중 오류가 발생했습니다.');
             }
         });
+
+        // [Package H-1] 1클릭 워치리스트 TP/SL 알림 등록
+        const btnAddWl = document.getElementById('sb-btn-add-watchlist');
+        if (btnAddWl) {
+            btnAddWl.addEventListener('click', () => {
+                if (!activeStock) return;
+                const isUsWl = !/^\d{6}$/.test(String(activeStock.code || '').trim());
+                const curPx = Number((activeTargets && activeTargets.entry) || activeStock.current_price || 0);
+                const tpPx = Number((activeTargets && activeTargets.tp1) || (curPx > 0 ? curPx * 1.1 : 0));
+                const slPx = Number((activeTargets && activeTargets.stop) || (curPx > 0 ? curPx * 0.95 : 0));
+                const rPx = (v) => isUsWl ? Number(v.toFixed(2)) : Math.round(v);
+                if (window.DajavataPro && typeof window.DajavataPro.addToWatchlist === 'function') {
+                    window.DajavataPro.addToWatchlist({
+                        code: activeStock.code,
+                        name: activeStock.name || activeStock.code,
+                        current_price: rPx(curPx),
+                        avgPrice: rPx(curPx),
+                        targetPrice: rPx(tpPx),
+                        stopPrice: rPx(slPx),
+                        memo: '[브리핑 AI타점]'
+                    });
+                    showToast(`🔔 [${activeStock.name}] 목표가·손절가가 실시간 워치리스트에 등록되었습니다!`);
+                }
+            });
+        }
+
+        async function hydrateBriefingCatalystRibbon(stock, sessionId) {
+            const box = document.getElementById('sb-catalyst-ribbon');
+            if (!box || !stock || !stock.code) return;
+            box.style.display = 'none';
+            box.innerHTML = '';
+            const upCode = String(stock.code).trim().toUpperCase();
+            const badges = [];
+            try {
+                // 1) Market Note 캐시 (의무보유 해제)
+                let mn = window._dajavataMarketNoteCache;
+                if (!mn) {
+                    try {
+                        const r = await fetch('data/market_note_cache.json', { cache: 'force-cache' });
+                        if (r && r.ok) { mn = await r.json(); window._dajavataMarketNoteCache = mn; }
+                    } catch (e) {}
+                }
+                if (sessionId !== briefingSessionId) return;
+                if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+                    const lk = mn.lockup_schedule.items.find(x => String(x.code || '').toUpperCase() === upCode && Number(x.dDay) >= 0 && Number(x.dDay) <= 30);
+                    if (lk) {
+                        badges.push({ text: `🚨 의무보유 해제 D-${lk.dDay}${lk.ratio ? ` (${lk.ratio}%)` : ''}`, clr: '#f59e0b', act: 'lockup' });
+                    }
+                }
+                // 2) Quant Hub 캐시 (FINRA 공매도 · 실적/배당 D-day · 대가 보유 · 급등초입)
+                const qh = window._dajavataQuantHubCache;
+                if (qh) {
+                    const finra = qh.money_flow && qh.money_flow.finraShortVolume && qh.money_flow.finraShortVolume.items;
+                    if (Array.isArray(finra)) {
+                        const fh = finra.find(x => String(x.symbol || x.ticker || '').toUpperCase() === upCode);
+                        if (fh && Number(fh.shortRatio || fh.ratio || 0) >= 45) {
+                            badges.push({ text: `🔥 FINRA 공매도 ${Number(fh.shortRatio || fh.ratio).toFixed(1)}%`, clr: '#f43f5e', act: 'moneyflow' });
+                        }
+                    }
+                    const cal = qh.calendar;
+                    if (cal && Array.isArray(cal.us_earnings)) {
+                        const eh = cal.us_earnings.find(e => String(e.symbol || '').toUpperCase() === upCode && e.date);
+                        if (eh) {
+                            const dd = Math.ceil((new Date(eh.date + 'T00:00:00Z').getTime() - Date.now()) / 86400000);
+                            if (dd >= 0 && dd <= 21) badges.push({ text: `📅 실적발표 D-${dd}`, clr: '#38bdf8', act: 'calendar' });
+                        }
+                    }
+                    const isKr = /^\d{6}$/.test(upCode);
+                    const riseList = isKr ? (qh.rising && qh.rising.kr && qh.rising.kr.top) : (qh.rising && qh.rising.us && qh.rising.us.top);
+                    if (Array.isArray(riseList) && riseList.some(r => String(r.s || r.ticker || r.code || '').toUpperCase() === upCode)) {
+                        badges.push({ text: '⚡ 급등초입 Top Picks 포착', clr: '#10b981', act: 'rising' });
+                    }
+                    const guruList = isKr ? (qh.guru && qh.guru.kr && qh.guru.kr.stocks) : (qh.guru && qh.guru.us && qh.guru.us.stocks);
+                    if (Array.isArray(guruList) && guruList.some(g => String(g.s || g.symbol || g.code || '').toUpperCase() === upCode)) {
+                        badges.push({ text: '👑 대가·기관 포트폴리오 보유', clr: '#a78bfa', act: 'guru' });
+                    }
+                }
+                // 3) News Wire 캐시 (관련 속보·공시)
+                let nw = window._dajavataNewsWireCache;
+                if (!nw) {
+                    try {
+                        const r = await fetch('data/news_wire_cache.json', { cache: 'force-cache' });
+                        if (r && r.ok) { nw = await r.json(); window._dajavataNewsWireCache = nw; }
+                    } catch (e) {}
+                }
+                if (sessionId !== briefingSessionId) return;
+                if (nw && Array.isArray(nw.items)) {
+                    const hitCnt = nw.items.filter(it => Array.isArray(it.tickers) && it.tickers.some(t => String(t.code || '').toUpperCase() === upCode)).length;
+                    if (hitCnt > 0) {
+                        badges.push({ text: `⚡ DART/SEC·속보 ${hitCnt}건`, clr: '#38bdf8', act: 'news' });
+                    }
+                }
+            } catch (e) {}
+
+            if (!badges.length) return;
+            box.style.display = 'flex';
+            box.innerHTML = `<strong style="color:#38bdf8; margin-right:4px;">⚡ 교차 레이더:</strong>` + badges.map(b =>
+                `<button type="button" data-sb-cat-act="${b.act}" style="cursor:pointer; border:1px solid ${b.clr}66; background:${b.clr}1a; color:${b.clr}; font-weight:800; font-size:11px; padding:3px 9px; border-radius:999px;">${b.text} →</button>`
+            ).join('');
+            box.querySelectorAll('[data-sb-cat-act]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const a = btn.getAttribute('data-sb-cat-act');
+                    const ov = document.getElementById('stock-briefing-modal-overlay');
+                    if (ov) ov.classList.remove('active');
+                    if (a === 'lockup' && window.MarketNote) window.MarketNote.open('lockup');
+                    else if (a === 'moneyflow' && window.QuantHub) window.QuantHub.navigate('quant-money-flow');
+                    else if (a === 'calendar' && window.QuantHub) window.QuantHub.navigate('quant-calendar');
+                    else if (a === 'rising' && window.QuantHub) window.QuantHub.navigate('quant-rising');
+                    else if (a === 'guru' && window.QuantHub) window.QuantHub.navigate('quant-guru');
+                    else if (a === 'news' && window.NewsWire) window.NewsWire.open('all', true);
+                });
+            });
+        }
 
         // 타임프레임 탭 전환
         document.querySelectorAll('#sb-tf-group .sb-tf-btn').forEach(btn => {
@@ -6044,6 +6163,7 @@ document.addEventListener('DOMContentLoaded', () => {
             updateModalHeroPrice(stock.current_price, day1, day3);
 
             const extLink = document.getElementById('sb-naver-External-link');
+            hydrateBriefingCatalystRibbon(stock, mySessionId);
             if (extLink) {
                 if (isUs) {
                     extLink.href = `https://finance.yahoo.com/quote/${encodeURIComponent(stock.code)}`;

@@ -363,6 +363,64 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         div_1y_ok = page.locator("svg[aria-label='복리 자산 성장 차트']").count() > 0 and len(p_err) == 0
         record("R2 P0-03 Dividend Calculator 1-year horizon renders without initMan ReferenceError", div_1y_ok, "; ".join(p_err[:2]))
 
+        # v86 Upgrade E2E Checks:
+        # 1) Scanner Bar Replay, 3Y Backtest button, Log Scale, and Light-Theme H1 visibility
+        page.goto(f"{base_url}/?view=scanner&code=000660", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-tv-chart canvas", state="visible", timeout=timeout_ms)
+        page.wait_for_selector("#cs-btn-bar-replay", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1500)
+        v86_sc_ui = page.evaluate("""() => {
+            document.body.classList.add('light-theme');
+            const h1 = document.querySelector('.cs-title-wrap h1');
+            const h1Clr = h1 ? getComputedStyle(h1).color : '';
+            document.body.classList.remove('light-theme');
+            return {
+                hasReplay: !!document.getElementById('cs-btn-bar-replay'),
+                hasBt: !!document.getElementById('cs-btn-ql-backtest'),
+                hasLog: !!document.getElementById('cs-chk-log-scale'),
+                hasSavePreset: !!document.getElementById('cs-btn-save-ql-preset'),
+                hasAlerts: !!document.getElementById('cs-btn-local-alerts'),
+                h1LightColor: h1Clr
+            };
+        }""")
+        record("v86 Scanner toolbar upgrades & Light-Theme H1 contrast", v86_sc_ui["hasReplay"] and v86_sc_ui["hasBt"] and v86_sc_ui["hasLog"] and v86_sc_ui["h1LightColor"] != "rgb(255, 255, 255)", str(v86_sc_ui))
+
+        # 2) Bar Replay open & close cleanly + 3Y Signal Backtest modal
+        page.locator("#cs-btn-bar-replay").click()
+        page.wait_for_timeout(600)
+        rp_open = page.locator("#cs-replay-deck").is_visible()
+        if rp_open and page.locator("#cs-rp-exit").count() > 0:
+            page.locator("#cs-rp-exit").click()
+            page.wait_for_timeout(400)
+        record("v86 Bar Replay deck opens & exits cleanly", rp_open and len(p_err) == 0)
+
+        page.locator("#cs-btn-ql-backtest").click()
+        page.wait_for_timeout(500)
+        bt_open = page.locator("#cql-backtest-modal").is_visible()
+        if bt_open and page.locator("#cql-bt-close").count() > 0:
+            page.locator("#cql-bt-close").click()
+            page.wait_for_timeout(200)
+        record("v86 3Y Signal Backtest Scorecard modal opens cleanly", bt_open and len(p_err) == 0)
+
+        # 3) Trader Room Analytics R-Coach & Vault v2
+        page.goto(f"{base_url}/?view=trader&tab=trader-analytics", wait_until="domcontentloaded")
+        page.wait_for_selector("#tw-behavior-coach-card", state="visible", timeout=timeout_ms)
+        has_coach = page.locator("#tw-behavior-coach-card").is_visible() and page.locator("#btn-analytics-ronly-card").count() > 0
+        page.goto(f"{base_url}/?view=trader&tab=trader-vault", wait_until="domcontentloaded")
+        page.wait_for_selector("#btn-export-workspace-v2", state="visible", timeout=timeout_ms)
+        has_v2 = page.locator("#btn-export-workspace-v2").is_visible()
+        record("v86 Trader Room R-Coach, R-Only Card & Vault v2", has_coach and has_v2)
+
+        # 4) Main Home Macro Pulse Bar & My Tickers Highlight toggle
+        page.goto(f"{base_url}/", wait_until="domcontentloaded")
+        page.wait_for_selector("#mh-btn-my-highlight", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1600)
+        mh_v86 = page.evaluate("""() => ({
+            hasMyBtn: !!document.getElementById('mh-btn-my-highlight'),
+            pulseVisible: (document.getElementById('mh-macro-pulse-slot')?.style.display || '') === 'block'
+        })""")
+        record("v86 Main Home Macro Pulse Bar & My Tickers toggle", mh_v86["hasMyBtn"] and mh_v86["pulseVisible"], str(mh_v86))
+
         record("Secondary views zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
 

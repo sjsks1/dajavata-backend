@@ -300,6 +300,7 @@
         const activeEl = document.activeElement;
         if (isPoll && rootEl && activeEl && rootEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
             renderFeedOnly();
+            updateCountersAndHotBar();
             updateSyncIndicator();
         } else {
             render();
@@ -563,6 +564,58 @@
         `;
     }
 
+    function updateCountersAndHotBar() {
+        const root = document.getElementById('news-wire-container');
+        if (!root) return;
+        const krNewsCnt = state.items.filter((x) => x.market === 'KR' && x.kind === 'news').length;
+        const usNewsCnt = state.items.filter((x) => x.market === 'US' && x.kind === 'news').length;
+        const dartCnt = state.items.filter((x) => x.kind === 'dart').length;
+        const sec8kCnt = state.items.filter((x) => x.kind === 'sec_8k').length;
+        const secF4Cnt = state.items.filter((x) => x.kind === 'sec_form4').length;
+        const secF4BuyCnt = state.items.filter((x) => x.kind === 'sec_form4' && x.insiderMeta && x.insiderMeta.action === 'BUY').length;
+        const discCnt = dartCnt + sec8kCnt + secF4Cnt;
+        const highCnt = state.items.filter((x) => x.importance === 'high').length;
+        const watchCnt = state.watchTerms.length ? state.items.filter(matchesWatchlist).length : 0;
+
+        const statVals = root.querySelectorAll('.nw-stats-grid .nw-stat-val');
+        const statsArr = [`${state.items.length}건`, `${highCnt}건`, `${krNewsCnt}건`, `${usNewsCnt}건`, `${discCnt}건`];
+        statVals.forEach((el, i) => { if (statsArr[i] !== undefined) el.textContent = statsArr[i]; });
+
+        const tabCounts = { all: state.items.length, kr: krNewsCnt, us: usNewsCnt, disc: discCnt, watch: watchCnt };
+        root.querySelectorAll('.nw-tabs [data-nw-tab]').forEach((btn) => {
+            const t = btn.getAttribute('data-nw-tab');
+            const cntEl = btn.querySelector('.nw-tab-cnt');
+            if (cntEl && tabCounts[t] !== undefined) cntEl.textContent = String(tabCounts[t]);
+        });
+
+        const subMap = {
+            all: `전체 공시 (${discCnt})`,
+            dart: `🇰🇷 국내 DART (${dartCnt})`,
+            sec_8k: `🇺🇸 SEC 8-K 주요공시 (${sec8kCnt})`,
+            sec_form4: `🇺🇸 SEC Form 4 내부자 (${secF4Cnt})`,
+            sec_form4_buy: `🟢 내부자 직접매수만 (${secF4BuyCnt})`
+        };
+        root.querySelectorAll('.nw-subfilters [data-nw-disc]').forEach((btn) => {
+            const k = btn.getAttribute('data-nw-disc');
+            if (subMap[k]) btn.textContent = subMap[k];
+        });
+
+        const hotBar = root.querySelector('.nw-hot-bar');
+        if (hotBar) {
+            const hotTickers = computeHotTickers();
+            hotBar.innerHTML = `
+                <span class="nw-hot-label">🔥 최다 언급</span>
+                ${hotTickers.map((ht) => {
+                    const label = ht.market === 'KR' ? ht.name : `$${ht.code}`;
+                    const qVal = ht.market === 'KR' ? ht.name : ht.code;
+                    const isAct = (state.searchQuery || '').trim().toLowerCase() === qVal.toLowerCase();
+                    return `<button type="button" class="nw-hot-chip${isAct ? ' active' : ''}" data-nw-hot="${esc(qVal)}">${esc(label)} <span class="nw-hot-cnt">${ht.count}</span></button>`;
+                }).join('')}
+                ${state.searchQuery ? `<button type="button" class="nw-hot-clear" id="nw-hot-clear">필터 해제 ×</button>` : ''}
+            `;
+        }
+    }
+
     function renderFeedOnly() {
         const listEl = document.getElementById('nw-feed-list');
         if (!listEl) return;
@@ -686,6 +739,7 @@
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                             <span class="nw-watch-title">⭐ 내 관심 종목 · 키워드 필터</span>
                             <span class="nw-watch-privacy">🔒 Zero-PII · 브라우저 로컬 저장</span>
+                            <button type="button" class="nw-ctrl-btn" id="nw-btn-sync-wl" title="실시간 워치리스트·진행 중 매매 시나리오 종목을 관심 키워드로 일괄 동기화">📥 워치리스트 동기화</button>
                         </div>
                         <form class="nw-watch-form" id="nw-watch-form">
                             <input type="text" class="nw-watch-input" id="nw-watch-input" placeholder="종목명·티커·키워드 추가" maxlength="24" autocomplete="off">
@@ -819,6 +873,37 @@
             });
         }
 
+        const syncWlBtn = root.querySelector('#nw-btn-sync-wl');
+        if (syncWlBtn) {
+            syncWlBtn.addEventListener('click', () => {
+                const terms = [];
+                try {
+                    const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+                    if (Array.isArray(wl)) wl.forEach(w => { if (w && (w.name || w.code)) terms.push(String(w.name || w.code).trim()); });
+                } catch (e) {}
+                try {
+                    const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+                    if (tdb && Array.isArray(tdb.plans)) {
+                        tdb.plans.forEach(pl => { if (pl && pl.stockName && (!pl.status || pl.status === '진행중')) terms.push(String(pl.stockName).trim()); });
+                    }
+                } catch (e) {}
+                let added = 0;
+                terms.forEach(t => {
+                    const clean = t.slice(0, 24);
+                    if (clean && !state.watchTerms.some(x => x.toLowerCase() === clean.toLowerCase()) && state.watchTerms.length < 30) {
+                        state.watchTerms.push(clean);
+                        added++;
+                    }
+                });
+                if (added > 0) {
+                    savePrefs();
+                    render();
+                } else {
+                    alert('새로 동기화할 워치리스트/시나리오 종목이 없거나 이미 모두 등록되어 있습니다.');
+                }
+            });
+        }
+
         const searchInput = root.querySelector('#nw-search-input');
         if (searchInput) {
             searchInput.addEventListener('compositionstart', () => { state.imeComposing = true; });
@@ -827,12 +912,14 @@
                 state.searchQuery = searchInput.value;
                 state.visibleLimit = INITIAL_VISIBLE;
                 renderFeedOnly();
+                updateCountersAndHotBar();
             });
             searchInput.addEventListener('input', () => {
                 if (state.imeComposing) return;
                 state.searchQuery = searchInput.value;
                 state.visibleLimit = INITIAL_VISIBLE;
                 renderFeedOnly();
+                updateCountersAndHotBar();
             });
         }
 

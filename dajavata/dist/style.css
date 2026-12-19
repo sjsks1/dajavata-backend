@@ -1857,3 +1857,16 @@ body.light-theme .sb-chart-tooltip {
 
 
 
+
+
+/* Package H-1: Briefing Modal Catalyst Ribbon Light Theme */
+body.light-theme .sb-catalyst-ribbon {
+    background: #f8fafc !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+}
+body.light-theme #sb-btn-add-watchlist {
+    background: #fffbeb !important;
+    border-color: #f59e0b !important;
+    color: #b45309 !important;
+}

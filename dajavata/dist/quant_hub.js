@@ -709,6 +709,7 @@
 
         const sigButtons = [
             { id: 'top', label: '🔥 Top Picks (복합 시그널)', count: (data.top || []).length },
+            { id: 'converge', label: '⚡ 멀티 시그널 교집합', count: 0 },
             { id: 'guru', label: mkt === 'KR' ? '메이저 수급(×1.2)' : 'Guru Buying(×1.2)', count: counts.guru || 0 },
             { id: 'growth', label: '실적·성장 급증(×1.2)', count: counts.growth || 0 },
             { id: 'turnover', label: '거래대금 폭발(×1.0)', count: counts.turnover || 0 },
@@ -717,9 +718,44 @@
             { id: 'analyst', label: mkt === 'KR' ? '밸류 리레이팅(×0.8)' : 'Analyst 상향(×0.8)', count: counts.analyst || 0 }
         ];
 
+        // [Package H-3] 스마트머니 멀티 시그널 교집합 (Zero-API 클라이언트 교차 조인)
+        const guruRows = mkt === 'KR'
+            ? ((state.cache.guru && state.cache.guru.kr && state.cache.guru.kr.stocks) || [])
+            : ((state.cache.guru && state.cache.guru.us && state.cache.guru.us.stocks) || []);
+        const guruSet = new Set(guruRows.map(g => String(g.s || g.symbol || g.code || '').toUpperCase()));
+        const finraRows = (state.cache.money_flow && state.cache.money_flow.finraShortVolume && state.cache.money_flow.finraShortVolume.items) || [];
+        const finraMap = new Map(finraRows.map(f => [String(f.symbol || f.ticker || '').toUpperCase(), f]));
+        const lockupItems = (window._dajavataMarketNoteCache && window._dajavataMarketNoteCache.lockup_schedule && window._dajavataMarketNoteCache.lockup_schedule.items) || [];
+        const lockupMap = new Map(lockupItems.filter(x => Number(x.dDay) >= 0 && Number(x.dDay) <= 14).map(x => [String(x.code || '').toUpperCase(), x]));
+
+        const convergeList = [];
+        const convSeen = new Set();
+        (data.top || []).forEach(r => {
+            const sym = String(r.s || r.ticker || r.code || '').toUpperCase();
+            if (!sym || convSeen.has(sym)) return;
+            const inGuru = guruSet.has(sym) || (Array.isArray(r.hits) && r.hits.includes('guru'));
+            const fh = finraMap.get(sym);
+            const highShort = fh && Number(fh.shortRatio || fh.ratio || 0) >= 48;
+            const multiHits = Array.isArray(r.hits) && r.hits.length >= 2;
+            if (inGuru || highShort || multiHits) {
+                convSeen.add(sym);
+                const extraTags = [];
+                if (inGuru) extraTags.push(mkt === 'KR' ? '👑 메이저 수급 교집합' : '👑 13F 대가 교집합');
+                if (highShort) extraTags.push(`🔥 FINRA 공매도 ${Number(fh.shortRatio || fh.ratio).toFixed(0)}%`);
+                if (mkt === 'KR') {
+                    const lk = lockupMap.get(sym);
+                    extraTags.push(lk ? `⚠️ 의무보유 D-${lk.dDay}` : '✓ 의무보유 안전');
+                }
+                convergeList.push({ ...r, _convNote: extraTags.join(' · ') });
+            }
+        });
+        sigButtons[1].count = convergeList.length;
+
         let rawRows = [];
         if (state.risingSignal === 'top') {
             rawRows = data.top || [];
+        } else if (state.risingSignal === 'converge') {
+            rawRows = convergeList;
         } else {
             rawRows = (data.lists && data.lists[state.risingSignal]) ? data.lists[state.risingSignal] : [];
         }
@@ -739,14 +775,15 @@
                     m1: r.day3 != null ? r.day3 : 0,
                     hits: r.hits || [state.risingSignal],
                     score: r.score || 1.0,
-                    extra: r.PER ? `PER ${r.PER}배 · PBR ${r.PBR}배` : ''
+                    extra: [r._convNote || '', r.PER ? `PER ${r.PER}배 · PBR ${r.PBR}배` : ''].filter(Boolean).join(' | ')
                 };
             } else {
                 const inf = infoMap[sym] || {};
                 const hits = r.hits || [state.risingSignal];
-                let extraDetail = '';
+                let extraDetail = r._convNote || '';
                 if (r.who && Array.isArray(r.who)) {
-                    extraDetail = '주요 매수 구루: ' + r.who.slice(0, 2).map(w => `${w[0]}(${w[1]})`).join(', ');
+                    const whoTxt = '주요 매수 구루: ' + r.who.slice(0, 2).map(w => `${w[0]}(${w[1]})`).join(', ');
+                    extraDetail = extraDetail ? `${extraDetail} | ${whoTxt}` : whoTxt;
                 }
                 return {
                     rank: idx + 1,
@@ -1794,11 +1831,36 @@
             }
         }
 
-        // 검색어 필터링
+        // [Package H-2] 통합 내 관심종목 Set (워치리스트 + 진행중 시나리오 + 뉴스 관심)
+        const myTickerSet = new Set();
+        try {
+            const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+            if (Array.isArray(wl)) wl.forEach(w => { if (w.code) myTickerSet.add(String(w.code).toUpperCase()); if (w.name) myTickerSet.add(String(w.name).toUpperCase()); });
+        } catch (e) {}
+        try {
+            const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+            if (tdb && Array.isArray(tdb.plans)) tdb.plans.forEach(p => { if (p.stockCode) myTickerSet.add(String(p.stockCode).toUpperCase()); if (p.stockName) myTickerSet.add(String(p.stockName).toUpperCase()); });
+        } catch (e) {}
+        try {
+            const nw = JSON.parse(localStorage.getItem('dajavata_news_watch_v1') || '[]');
+            if (Array.isArray(nw)) nw.forEach(t => myTickerSet.add(String(t).toUpperCase()));
+        } catch (e) {}
+        const isMyEv = (ev) => {
+            if (!myTickerSet.size) return false;
+            const c = String(ev.code || '').toUpperCase();
+            const n = String(ev.name || '').toUpperCase();
+            return (c && myTickerSet.has(c)) || (n && myTickerSet.has(n));
+        };
+        const myEventDates = new Set();
+        rawList.forEach(ev => { if (ev.date && ev.date.startsWith(ym) && isMyEv(ev)) myEventDates.add(ev.date); });
+
+        // 검색어 + 내 종목만 필터링
         const term = state.calSearch.trim().toLowerCase();
-        const searchFiltered = term
-            ? rawList.filter(e => String(e.code || '').toLowerCase().includes(term) || String(e.title || '').toLowerCase().includes(term))
-            : rawList;
+        const searchFiltered = rawList.filter(e => {
+            if (state.calMyOnly && !isMyEv(e)) return false;
+            if (!term) return true;
+            return String(e.code || '').toLowerCase().includes(term) || String(e.title || '').toLowerCase().includes(term);
+        });
 
         // 날짜별 카운트 집계
         const dateCountsAll = {};
@@ -1812,7 +1874,7 @@
         });
 
         // 검색어가 없을 때는 서버가 집계한 정확한 원본 전체 건수(예: 10월 29일 Key 74건 / All 440건)를 우선 사용
-        if (!term && Object.keys(exactDayCounts).length > 0) {
+        if (!term && !state.calMyOnly && Object.keys(exactDayCounts).length > 0) {
             Object.keys(exactDayCounts).forEach(dt => {
                 if (dt.startsWith(ym)) {
                     dateCountsAll[dt] = exactDayCounts[dt].all;
@@ -1853,7 +1915,7 @@
                 <div class="qh-cal-cell ${isSel ? 'active' : ''}" data-cal-date="${dateStr}" style="min-height:84px; ${isSel ? 'background:rgba(37,99,235,0.28); border-color:#60a5fa;' : (isToday ? 'border-color:rgba(245,158,11,0.6);' : '')}">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
                         <span class="qh-cal-date" style="${isSel ? 'color:#fff; font-weight:800;' : ''}">${d}</span>
-                        ${isToday ? `<span style="font-size:9.5px; color:#fbbf24; font-weight:800;">TODAY</span>` : ''}
+                        <span>${myEventDates.has(dateStr) ? `<span title="내 관심종목 일정 있음" style="color:#f59e0b; font-size:11px; margin-right:3px;">★</span>` : ''}${isToday ? `<span style="font-size:9.5px; color:#fbbf24; font-weight:800;">TODAY</span>` : ''}</span>
                     </div>
                     <div style="margin-top:8px;">
                         ${displayCnt > 0 ? `
@@ -1897,6 +1959,7 @@
                 </div>
                 <div class="qh-filter-group">
                     <input type="text" class="qh-search-input" id="qh-cal-search" placeholder="티커·기업명·키워드 검색 (예: CPI, AAPL, 삼성전자)..." value="${esc(state.calSearch)}" style="min-width:240px;">
+                    <button type="button" class="qh-pill ${state.calMyOnly ? 'active' : ''}" id="qh-cal-my-only" title="내 워치리스트·시나리오·관심종목 일정만 모아보기">⭐ 내 종목만</button>
                     <button type="button" class="qh-pill ${state.calListMode ? 'active' : ''}" id="qh-cal-list-toggle" title="월간 달력 대신 스크롤 리스트로 한눈에 보기">${state.calListMode ? '📅 달력 보기' : '📋 리스트 보기'}</button>
                     <button type="button" class="qh-pill" data-mn-jump="lockup" style="border-color:rgba(16,185,129,0.45); color:#34d399;">🔒 의무보유 해제 레이더</button>
                     <button type="button" class="qh-pill" data-mn-jump="ipo" style="border-color:rgba(56,189,248,0.45); color:#7dd3fc;">🎟️ IPO 청약 레이더</button>
@@ -3122,6 +3185,13 @@
         if (showAllMonthBtn) {
             showAllMonthBtn.addEventListener('click', () => {
                 state.calSelectedDate = 'ALL';
+                render();
+            });
+        }
+        const calMyBtn = container.querySelector('#qh-cal-my-only');
+        if (calMyBtn) {
+            calMyBtn.addEventListener('click', () => {
+                state.calMyOnly = !state.calMyOnly;
                 render();
             });
         }

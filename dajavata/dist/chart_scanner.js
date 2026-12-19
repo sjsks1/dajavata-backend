@@ -667,6 +667,17 @@
         showWilderRSI: true,   // 📊 Wilder RSI(14)
         showSupportLine: true, // 🛡️ AI 자동 지지선
         invertPriceScale: false, // 🔄 차트 Y축 상하 반전 (거꾸로 보기, 기본 OFF)
+        logScale: (() => {
+            try { return localStorage.getItem('dajavata_log_scale_v1') === '1'; } catch (e) { return false; }
+        })(),
+        replayMode: false,
+        replayFullCandles: null,
+        replayIdx: 0,
+        replayTimer: null,
+        replaySpeedMs: 700,
+        replayPaper: { pos: null, realizedPct: 0, trades: 0 },
+        drawingUndoStack: [],
+        drawingRedoStack: [],
 
         // 🏦 외국인·기관 매집 가격대 & 추정 평단가 On/Off 상태
         showInvestorAccum: (() => {
@@ -2648,6 +2659,10 @@
                                         <input type="checkbox" id="cs-chk-invert-scale" ${state.invertPriceScale ? 'checked' : ''}>
                                         <span>⇅ Y축 반전 뷰</span>
                                     </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn ${state.logScale ? 'active' : ''}" id="cs-log-master-label" title="로그 스케일 ON/OFF (단축키 L) — 장기 멀티배거 추세선·채널 각도를 왜곡 없이 분석">
+                                        <input type="checkbox" id="cs-chk-log-scale" ${state.logScale ? 'checked' : ''}>
+                                        <span>📐 로그(L)</span>
+                                    </label>
                                     <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-vcp" title="마크 미너비니 VCP(변동성 수축 패턴) & Stage 2 상승추세 피벗 오버레이 ON/OFF">
                                         <input type="checkbox" id="cs-chk-ql-vcp">
                                         <span>📐 VCP 패턴</span>
@@ -2699,10 +2714,16 @@
                                     <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
                                         <span>⏱️ 타임머신</span>
                                     </button>
+                                    <button type="button" class="cs-ind-btn cql-bt-launch-btn" id="cs-btn-ql-backtest" title="현재 종목 3년 캔들 기준 6대 퀀트 엔진 승률·Profit Factor·MFE/MAE 즉시 백테스트 & 차트 점프">
+                                        <span>📈 신호 백테스트</span>
+                                    </button>
+                                    <button type="button" class="cs-ind-btn cs-replay-launch-btn" id="cs-btn-bar-replay" title="미래 봉을 가리고 1봉씩 진행하며 13개 퀀트 엔진을 미래참조 0%로 실전 연습 (무료 바 리플레이)">
+                                        <span>▶ 바 리플레이</span>
+                                    </button>
                                     <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 13대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
                                         <span>?</span>
                                     </button>
-                                    <select id="cs-sel-ql-preset" class="cs-ind-btn cql-quick-preset-sel" title="1클릭 실전 지표 조합 프리셋" aria-label="실전 지표 조합 프리셋">
+                                    <select id="cs-sel-ql-preset" class="cs-ind-btn cql-quick-preset-sel" title="1클릭 실전 지표 조합 프리셋 (기본 5종 + 내 프리셋 8종)" aria-label="실전 지표 조합 프리셋">
                                         <option value="">⚡ 퀵 프리셋 ▾</option>
                                         <option value="swing">🌊 스윙 추세 (VCP·SMC·오토패턴)</option>
                                         <option value="confluence">🎯 타점 합류 (피보·볼륨S/R·키레벨)</option>
@@ -2711,6 +2732,12 @@
                                         <option value="classic">📚 클래식 풀세트 (일목·5EMA·BB·Stoch·ADX)</option>
                                         <option value="reset">🧹 전체 OFF</option>
                                     </select>
+                                    <button type="button" class="cs-ind-btn" id="cs-btn-save-ql-preset" title="현재 켜진 지표·구름대·로그 스케일 조합을 내 프리셋으로 저장 (최대 8개)">
+                                        <span>⭐ 저장</span>
+                                    </button>
+                                    <button type="button" class="cs-ind-btn" id="cs-btn-local-alerts" title="내 로컬 가격 알림 목록 확인 및 관리">
+                                        <span>🔔 알림 <b id="cs-alert-cnt-badge">0</b></span>
+                                    </button>
                                 </div>
 
                                 <div style="font-size: 11px; color: var(--cs-text-muted); display: flex; align-items: center; gap: 8px;">
@@ -2750,6 +2777,9 @@
 
                             <!-- 📐 퀀트 랩 실시간 요약 스트립 (VCP · 오닐 · Stockbee · 4축 스코어 중 1개 이상 ON일 때만 표시) -->
                             <div class="cql-summary-bar" id="cs-quant-lab-bar" style="display: none;"></div>
+
+                            <!-- ▶ 제로-미래참조 바 리플레이 연습 컨트롤 바 (옵트인 ON일 때만 표시) -->
+                            <div class="cs-replay-deck" id="cs-replay-deck" style="display: none;"></div>
 
                             <!-- 8대 구름대 개별 선택 On/Off 바 (app3.py 확장) -->
                             <div class="cs-cloud-selector-bar" id="cs-cloud-selector-bar" style="${state.showICTZones ? '' : 'opacity: 0.45; pointer-events: none;'}">
@@ -3376,6 +3406,10 @@
     function anchorTimeToEpochSec(t) {
         if (t == null) return null;
         if (typeof t === 'number' && Number.isFinite(t)) return t > 1e12 ? Math.floor(t / 1000) : t;
+        if (typeof t === 'object' && t.year && t.month && t.day) {
+            const ms = Date.UTC(Number(t.year), Number(t.month) - 1, Number(t.day));
+            return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+        }
         if (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t)) {
             const ms = Date.parse(t.slice(0, 10) + 'T00:00:00Z');
             return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
@@ -3667,16 +3701,48 @@
                 selectTool('fibonacci');
                 return;
             }
-            if (!isTyping && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'z' || e.key === 'Z' || e.code === 'KeyZ')) {
-                if (state.userDrawings && state.userDrawings.length > 0) {
+            if (!isTyping && (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'z' || e.key === 'Z' || e.code === 'KeyZ')) {
+                e.preventDefault();
+                if (e.shiftKey) redoDrawing();
+                else undoDrawing();
+                return;
+            }
+            if (!isTyping && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'y' || e.key === 'Y' || e.code === 'KeyY')) {
+                e.preventDefault();
+                redoDrawing();
+                return;
+            }
+            if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L')) {
+                e.preventDefault();
+                const lChk = document.getElementById('cs-chk-log-scale');
+                if (lChk) { lChk.checked = !lChk.checked; lChk.dispatchEvent(new Event('change')); }
+                return;
+            }
+            if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K')) {
+                const items = Array.from(document.querySelectorAll('#cs-stock-list .cs-stock-item'));
+                if (items.length > 0) {
                     e.preventDefault();
-                    state.userDrawings.pop();
-                    if (state.selectedDrawingIdx >= state.userDrawings.length) {
-                        clearDrawSelection();
-                    }
-                    persistCurrentDrawings();
-                    redrawDrawings();
+                    const curIdx = items.findIndex(el => el.classList.contains('active'));
+                    const delta = (e.key === 'j' || e.key === 'J') ? 1 : -1;
+                    const nextIdx = curIdx < 0 ? 0 : (curIdx + delta + items.length) % items.length;
+                    items[nextIdx].click();
+                    items[nextIdx].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }
+                return;
+            }
+            if (!isTyping && e.altKey && !e.ctrlKey && !e.metaKey && ['1', '2', '3', '4', '5'].includes(e.key)) {
+                const tfMap = { '1': '5m', '2': '15m', '3': '1h', '4': '1D', '5': '1W' };
+                const tfTarget = tfMap[e.key];
+                if (tfTarget) {
+                    e.preventDefault();
+                    const tfBtn = document.querySelector(`.cs-tf-btn[data-tf="${tfTarget}"], .cs-tf-opt[data-tf="${tfTarget}"]`);
+                    if (tfBtn) tfBtn.click();
+                }
+                return;
+            }
+            if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
+                e.preventDefault();
+                toggleShortcutHelpModal();
                 return;
             }
             if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/') {
@@ -3689,6 +3755,10 @@
                 return;
             }
             if (e.key === 'Escape') {
+                const scHelp = document.getElementById('cs-shortcut-modal');
+                if (scHelp) { scHelp.remove(); return; }
+                const alModal = document.getElementById('cs-alerts-modal');
+                if (alModal) { alModal.remove(); return; }
                 if (state.multiPoints && state.multiPoints.length > 0) {
                     state.multiPoints = [];
                     redrawDrawings();
@@ -3702,20 +3772,59 @@
             }
             if (e.key === 'Delete' || e.key === 'Backspace') {
                 if (isTyping) return;
+                // 선택된 작도가 있을 때만 삭제 (빈 상태에서 Backspace 오삭제 방지)
                 if (state.selectedDrawingIdx != null && state.selectedDrawingIdx >= 0 && state.selectedDrawingIdx < state.userDrawings.length) {
+                    e.preventDefault();
+                    pushDrawingHistory();
                     state.userDrawings.splice(state.selectedDrawingIdx, 1);
                     state.selectedDrawingIdx = -1;
-                    persistCurrentDrawings();
-                    updateDrawSelectionBar();
-                    redrawDrawings();
-                } else if (state.userDrawings.length > 0) {
-                    state.userDrawings.pop();
                     persistCurrentDrawings();
                     updateDrawSelectionBar();
                     redrawDrawings();
                 }
             }
         });
+
+        function pushDrawingHistory() {
+            try {
+                state.drawingUndoStack = state.drawingUndoStack || [];
+                state.drawingUndoStack.push(JSON.parse(JSON.stringify(state.userDrawings || [])));
+                if (state.drawingUndoStack.length > 20) state.drawingUndoStack.shift();
+                state.drawingRedoStack = [];
+            } catch (e) {}
+        }
+        function undoDrawing() {
+            if (!state.drawingUndoStack || !state.drawingUndoStack.length) {
+                if (state.userDrawings && state.userDrawings.length > 0) {
+                    state.drawingRedoStack = state.drawingRedoStack || [];
+                    state.drawingRedoStack.push(JSON.parse(JSON.stringify(state.userDrawings)));
+                    state.userDrawings.pop();
+                    clearDrawSelection();
+                    persistCurrentDrawings();
+                    redrawDrawings();
+                }
+                return;
+            }
+            state.drawingRedoStack = state.drawingRedoStack || [];
+            state.drawingRedoStack.push(JSON.parse(JSON.stringify(state.userDrawings || [])));
+            if (state.drawingRedoStack.length > 20) state.drawingRedoStack.shift();
+            state.userDrawings = state.drawingUndoStack.pop() || [];
+            if (state.selectedDrawingIdx >= state.userDrawings.length) clearDrawSelection();
+            persistCurrentDrawings();
+            updateDrawSelectionBar();
+            redrawDrawings();
+        }
+        function redoDrawing() {
+            if (!state.drawingRedoStack || !state.drawingRedoStack.length) return;
+            state.drawingUndoStack = state.drawingUndoStack || [];
+            state.drawingUndoStack.push(JSON.parse(JSON.stringify(state.userDrawings || [])));
+            if (state.drawingUndoStack.length > 20) state.drawingUndoStack.shift();
+            state.userDrawings = state.drawingRedoStack.pop() || [];
+            if (state.selectedDrawingIdx >= state.userDrawings.length) clearDrawSelection();
+            persistCurrentDrawings();
+            updateDrawSelectionBar();
+            redrawDrawings();
+        }
 
         let activeBrushPoints = [];
         let dragSelectedInfo = null;
@@ -3742,14 +3851,23 @@
                             return { idx: i, mode: 'move' };
                         }
                     }
+                } else if (s.type === 'long_pos' || s.type === 'short_pos') {
+                    const g = getPosBoxGeometry(s);
+                    const midX = g.xMin + g.w / 2;
+                    if (Math.hypot(x - midX, y - g.yStop) <= 11) return { idx: i, mode: 'p_stop' };
+                    if (Math.hypot(x - midX, y - g.yTgt) <= 11 || Math.hypot(x - (g.xMin + g.w), y - g.yTgt) <= 11) return { idx: i, mode: 'p2' };
+                    if (Math.hypot(x - g.xMin, y - g.yEntry) <= 11 || Math.hypot(x - midX, y - g.yEntry) <= 11) return { idx: i, mode: 'p1' };
+                    const yMin = Math.min(g.yEntry, g.yTgt, g.yStop) - 8;
+                    const yMax = Math.max(g.yEntry, g.yTgt, g.yStop) + 8;
+                    if (x >= g.xMin - 6 && x <= g.xMin + g.w + 6 && y >= yMin && y <= yMax) return { idx: i, mode: 'move' };
                 } else if (s.startX != null && s.endX != null) {
                     if (Math.hypot(x - s.startX, y - s.startY) <= 10) return { idx: i, mode: 'p1' };
                     if (Math.hypot(x - s.endX, y - s.endY) <= 10) return { idx: i, mode: 'p2' };
-                    if (s.type === 'box' || s.type === 'long_pos' || s.type === 'short_pos' || s.type === 'ruler') {
+                    if (s.type === 'box' || s.type === 'ruler') {
                         const xMin = Math.min(s.startX, s.endX) - 6;
                         const xMax = Math.max(s.startX, s.endX) + 6;
-                        const yMin = Math.min(s.startY, s.endY) - (s.type === 'long_pos' || s.type === 'short_pos' ? Math.abs(s.endY - s.startY) * 0.65 + 12 : 6);
-                        const yMax = Math.max(s.startY, s.endY) + (s.type === 'long_pos' || s.type === 'short_pos' ? Math.abs(s.endY - s.startY) * 0.65 + 12 : 6);
+                        const yMin = Math.min(s.startY, s.endY) - 6;
+                        const yMax = Math.max(s.startY, s.endY) + 6;
                         if (x >= xMin && x <= xMax && y >= yMin && y <= yMax) return { idx: i, mode: 'move' };
                     } else if (distToSegment(x, y, s.startX, s.startY, s.endX, s.endY) <= 10) {
                         return { idx: i, mode: 'move' };
@@ -3770,18 +3888,90 @@
             }
             const raw = state.userDrawings[idx];
             const isRR = raw.type === 'long_pos' || raw.type === 'short_pos';
-            const typeLabel = raw.type === 'long_pos' ? '롱 손익비 박스'
-                : (raw.type === 'short_pos' ? '숏 손익비 박스' : (raw.type === 'horizontal' ? '수평선' : (raw.type === 'box' ? '매물대 박스' : '선택 작도')));
+            const canAlert = raw.type === 'horizontal' || isRR;
+            const isText = raw.type === 'text';
+            const swatches = ['#38bdf8', '#10b981', '#ef4444', '#f59e0b', '#a855f7', '#f8fafc'];
+            const typeLabel = raw.type === 'long_pos' ? '롱 포지션 (3핸들)'
+                : (raw.type === 'short_pos' ? '숏 포지션 (3핸들)' : (raw.type === 'horizontal' ? '수평선' : (raw.type === 'box' ? '매물대 박스' : (isText ? '텍스트 메모' : '선택 작도'))));
             bar.style.display = 'flex';
             bar.innerHTML = `
                 <span class="cs-dsb-tag">✏️ ${escCsHtml(typeLabel)}</span>
+                <span class="cs-dsb-swatches">${swatches.map(c => `<button type="button" class="cs-dsb-swatch${raw.color === c ? ' active' : ''}" data-dsb-color="${c}" style="background:${c};" title="색상 ${c}"></button>`).join('')}</span>
+                ${!isText ? `<button type="button" class="cs-dsb-btn${raw.dashed ? ' active' : ''}" id="cs-dsb-dash" title="실선/점선 전환">${raw.dashed ? '┄ 점선' : '━ 실선'}</button>` : ''}
+                ${isText ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-edit-txt">✎ 문구 수정</button>` : ''}
+                ${canAlert ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-alert" title="이 가격선 도달 시 로컬 알림 발생">🔔 가격 알림</button>` : ''}
                 ${isRR ? `<button type="button" class="cs-dsb-btn primary" id="cs-dsb-send-calc">🧮 계산기 전송</button>` : ''}
+                <button type="button" class="cs-dsb-btn" id="cs-dsb-undo" title="실행 취소 (Ctrl+Z)">↶</button>
+                <button type="button" class="cs-dsb-btn" id="cs-dsb-redo" title="다시 실행 (Ctrl+Shift+Z)">↷</button>
                 <button type="button" class="cs-dsb-btn danger" id="cs-dsb-del">🗑 삭제</button>
                 <button type="button" class="cs-dsb-btn" id="cs-dsb-close" aria-label="선택 해제">✕</button>
             `;
+            bar.querySelectorAll('[data-dsb-color]').forEach(sw => {
+                sw.addEventListener('click', () => {
+                    pushDrawingHistory();
+                    raw.color = sw.getAttribute('data-dsb-color');
+                    persistCurrentDrawings();
+                    updateDrawSelectionBar();
+                    redrawDrawings();
+                });
+            });
+            const dashBtn = bar.querySelector('#cs-dsb-dash');
+            if (dashBtn) {
+                dashBtn.addEventListener('click', () => {
+                    pushDrawingHistory();
+                    raw.dashed = !raw.dashed;
+                    persistCurrentDrawings();
+                    updateDrawSelectionBar();
+                    redrawDrawings();
+                });
+            }
+            const editTxtBtn = bar.querySelector('#cs-dsb-edit-txt');
+            if (editTxtBtn) {
+                editTxtBtn.addEventListener('click', () => {
+                    const next = prompt('차트 메모 문구를 수정하세요:', raw.text || '');
+                    if (next != null && next.trim()) {
+                        pushDrawingHistory();
+                        raw.text = next.trim();
+                        persistCurrentDrawings();
+                        redrawDrawings();
+                    }
+                });
+            }
+            const alertBtn = bar.querySelector('#cs-dsb-alert');
+            if (alertBtn && canAlert) {
+                alertBtn.addEventListener('click', () => {
+                    const st = state.currentStock;
+                    if (!st) return;
+                    const s = projectShapeToPixels(raw);
+                    let targetPx = 0;
+                    if (raw.type === 'horizontal') {
+                        targetPx = Number(s._price || raw.price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.y) : 0));
+                    } else {
+                        const g = getPosBoxGeometry(s);
+                        targetPx = Number(g.entryP || st.price || 0);
+                    }
+                    if (!(targetPx > 0)) return;
+                    const curPx = (state.currentCandles && state.currentCandles.length)
+                        ? Number(state.currentCandles[state.currentCandles.length - 1].close || st.price || 0)
+                        : Number(st.price || 0);
+                    const dir = targetPx >= curPx ? 'above' : 'below';
+                    addLocalPriceAlert({
+                        code: st.code,
+                        name: st.name,
+                        price: isOverseasStock(st.code, st.market) ? Number(targetPx.toFixed(2)) : Math.round(targetPx),
+                        dir,
+                        note: raw.type === 'horizontal' ? '수평선 도달' : `${raw.type === 'short_pos' ? '숏' : '롱'} 진입가 도달`
+                    });
+                });
+            }
+            const undoBtn = bar.querySelector('#cs-dsb-undo');
+            if (undoBtn) undoBtn.addEventListener('click', undoDrawing);
+            const redoBtn = bar.querySelector('#cs-dsb-redo');
+            if (redoBtn) redoBtn.addEventListener('click', redoDrawing);
             const delBtn = bar.querySelector('#cs-dsb-del');
             if (delBtn) {
                 delBtn.addEventListener('click', () => {
+                    pushDrawingHistory();
                     state.userDrawings.splice(idx, 1);
                     state.selectedDrawingIdx = -1;
                     persistCurrentDrawings();
@@ -3804,35 +3994,21 @@
                     if (!st || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
                     const s = projectShapeToPixels(raw);
                     const isOv = isOverseasStock(st.code, st.market);
-                    const rawEntryP = Number(s._p1Price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.startY) : st.price));
-                    const rawTargetP = Number(s._p2Price || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(s.endY) : st.targetPrice));
-                    if (!(rawEntryP > 0) || !(rawTargetP > 0) || Math.abs(rawTargetP - rawEntryP) < 1e-6) return;
-                    const isShort = raw.type === 'short_pos';
-                    const rrDist = Math.abs(rawTargetP - rawEntryP);
-                    const minFloor = isOv ? 0.01 : 1;
-                    // Y축 반전 또는 역방향 드래그 시에도 롱(target > entry > stop) / 숏(stop > entry > target) 가격 방향을 정규화
-                    const entryP = rawEntryP;
-                    const targetP = isShort
-                        ? Math.max(minFloor, rawTargetP < entryP ? rawTargetP : entryP - rrDist)
-                        : (rawTargetP > entryP ? rawTargetP : entryP + rrDist);
-                    const effDist = Math.abs(targetP - entryP);
-                    const stopP = (raw.stopPrice > 0 && (isShort ? raw.stopPrice > entryP : raw.stopPrice < entryP))
-                        ? Number(raw.stopPrice)
-                        : (isShort ? entryP + effDist * 0.5 : Math.max(minFloor, entryP - effDist * 0.5));
+                    const g = getPosBoxGeometry(s);
+                    if (!(g.entryP > 0) || !(g.targetP > 0) || !(g.stopP > 0)) return;
                     const rPx = (v) => isOv ? Number(v.toFixed(2)) : Math.round(v);
-                    // 국내주식은 현물 롱 전용 시장이므로 숏 시뮬레이션 전송 시 원화 양방향(custom) 모드로 안전 연동
-                    const targetAsset = isOv ? 'us' : (isShort ? 'custom' : 'krx');
+                    const targetAsset = isOv ? 'us' : (g.isShort ? 'custom' : 'krx');
                     window.TraderRoom.navigate('trader-calc', {
                         code: st.code,
                         name: st.name,
                         market: st.market || (isOv ? 'NASDAQ' : 'KOSPI'),
                         assetType: targetAsset,
-                        direction: isShort ? 'Short' : 'Long',
-                        entry: rPx(entryP),
-                        stop: rPx(stopP),
-                        target: rPx(targetP),
+                        direction: g.isShort ? 'Short' : 'Long',
+                        entry: rPx(g.entryP),
+                        stop: rPx(g.stopP),
+                        target: rPx(g.targetP),
                         timeframe: state.activeTimeframe,
-                        source: isShort ? (isOv ? '숏 손익비 박스' : '숏 손익비 박스(KRW 시뮬)') : '롱 손익비 박스'
+                        source: g.isShort ? (isOv ? '숏 손익비 박스' : '숏 손익비 박스(KRW 시뮬)') : '롱 손익비 박스'
                     });
                 });
             }
@@ -3849,6 +4025,7 @@
             if (state.activeTool === 'select_draw') {
                 const hit = hitTestUserDrawing(rawX, rawY);
                 if (hit) {
+                    pushDrawingHistory();
                     state.selectedDrawingIdx = hit.idx;
                     const sh0 = state.userDrawings[hit.idx];
                     const proj0 = sh0 ? projectShapeToPixels(sh0) : null;
@@ -3863,6 +4040,7 @@
                         origStartY: proj0 ? proj0.startY : rawY,
                         origEndX: proj0 ? proj0.endX : rawX,
                         origEndY: proj0 ? proj0.endY : rawY,
+                        origStopPrice: sh0 && sh0.stopPrice > 0 ? Number(sh0.stopPrice) : null,
                         origPoints: (proj0 && Array.isArray(proj0.points)) ? proj0.points.map(pt => ({ x: pt.x, y: pt.y })) : null,
                     };
                 } else {
@@ -3965,7 +4143,14 @@
                     } else if (Array.isArray(sh.points) && Array.isArray(dragSelectedInfo.origPoints)) {
                         sh.points = dragSelectedInfo.origPoints.map(pt => captureChartAnchor(pt.x + totalDx, pt.y + totalDy, true));
                     } else if (dragSelectedInfo.origStartX != null && dragSelectedInfo.origEndX != null) {
-                        if (dragSelectedInfo.mode === 'p1') {
+                        if (dragSelectedInfo.mode === 'p_stop' && (sh.type === 'long_pos' || sh.type === 'short_pos')) {
+                            const stopA = captureChartAnchor(rawX, rawY, false);
+                            const eP = Number((sh.p1 && sh.p1.price) || (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(sh.startY) : 0));
+                            if (stopA.price != null && stopA.price > 0 && eP > 0) {
+                                const validSide = sh.type === 'short_pos' ? stopA.price > eP : stopA.price < eP;
+                                if (validSide) sh.stopPrice = Number(stopA.price);
+                            }
+                        } else if (dragSelectedInfo.mode === 'p1') {
                             const na1 = captureChartAnchor(rawX, rawY, false);
                             sh.startX = na1.x; sh.startY = na1.y; sh.p1 = na1;
                         } else if (dragSelectedInfo.mode === 'p2') {
@@ -3974,6 +4159,10 @@
                         } else {
                             const na1 = captureChartAnchor(dragSelectedInfo.origStartX + totalDx, dragSelectedInfo.origStartY + totalDy, true);
                             const na2 = captureChartAnchor(dragSelectedInfo.origEndX + totalDx, dragSelectedInfo.origEndY + totalDy, true);
+                            if ((sh.type === 'long_pos' || sh.type === 'short_pos') && dragSelectedInfo.origStopPrice > 0 && na1.price > 0) {
+                                const origEP = state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(dragSelectedInfo.origStartY) : null;
+                                if (origEP > 0) sh.stopPrice = Math.max(0.01, dragSelectedInfo.origStopPrice + (na1.price - origEP));
+                            }
                             sh.startX = na1.x; sh.startY = na1.y; sh.p1 = na1;
                             sh.endX = na2.x; sh.endY = na2.y; sh.p2 = na2;
                         }
@@ -4113,6 +4302,7 @@
                     }
                 }
             } else if (dist > 3) {
+                pushDrawingHistory();
                 const newShape = {
                     type: state.activeTool,
                     tf: state.activeTimeframe,
@@ -4124,6 +4314,20 @@
                     p2: endAnchor,
                     color: state.activeTool === 'box' ? 'rgba(56, 189, 248, 0.25)' : '#38bdf8'
                 };
+                if ((state.activeTool === 'long_pos' || state.activeTool === 'short_pos') && state.drawStartPoint.price > 0 && endAnchor.price > 0) {
+                    const isS = state.activeTool === 'short_pos';
+                    const eP = Number(state.drawStartPoint.price);
+                    const tP = Number(endAnchor.price);
+                    const dP = Math.abs(tP - eP);
+                    if (isS && tP > eP) {
+                        newShape.endY = state.drawStartPoint.y - (endY - state.drawStartPoint.y);
+                        newShape.p2 = { ...endAnchor, y: newShape.endY, price: Math.max(0.01, eP - dP) };
+                    } else if (!isS && tP < eP) {
+                        newShape.endY = state.drawStartPoint.y - (endY - state.drawStartPoint.y);
+                        newShape.p2 = { ...endAnchor, y: newShape.endY, price: eP + dP };
+                    }
+                    newShape.stopPrice = isS ? (eP + dP * 0.5) : Math.max(0.01, eP - dP * 0.5);
+                }
                 state.userDrawings.push(newShape);
                 persistCurrentDrawings();
                 if (state.activeTool === 'long_pos' || state.activeTool === 'short_pos') {
@@ -5097,24 +5301,10 @@
             ctx.strokeStyle = '#38bdf8';
             ctx.strokeRect(shape.startX, shape.startY, w, h);
         }
-        // 3-B. 롱/숏 손익비 박스 (Risk/Reward Position Box — Y축 반전 및 역방향 드래그 시에도 실제 가격 기준 정렬)
+        // 3-B. 롱/숏 손익비 박스 (3-Handle Entry/Target/Stop 독립 조절 + 실시간 계좌 권장수량)
         else if (shape.type === 'long_pos' || shape.type === 'short_pos') {
-            const isShort = shape.type === 'short_pos';
-            const xMin = Math.min(shape.startX, shape.endX);
-            const w = Math.max(40, Math.abs(shape.endX - shape.startX));
-            const yEntry = shape.startY;
-            let yTgt = shape.endY;
-            const ePxRaw = shape._p1Price != null ? shape._p1Price : (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(yEntry) : null);
-            const tPxRaw = shape._p2Price != null ? shape._p2Price : (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(yTgt) : null);
-            // 실제 가격 방향이 롱(target > entry) / 숏(target < entry)과 반대이면 목표/손절 픽셀 방향 자동 반전 보정
-            if (ePxRaw > 0 && tPxRaw > 0) {
-                const wrongDir = isShort ? (tPxRaw > ePxRaw) : (tPxRaw < ePxRaw);
-                if (wrongDir) {
-                    yTgt = yEntry - (shape.endY - yEntry);
-                }
-            }
-            const dy = yTgt - yEntry;
-            const yStop = yEntry - dy * 0.5;
+            const g = getPosBoxGeometry(shape);
+            const { isShort, xMin, w, yEntry, yTgt, yStop, entryP, targetP, stopP, rrRatio } = g;
             const tpTop = Math.min(yEntry, yTgt), tpH = Math.max(4, Math.abs(yTgt - yEntry));
             const slTop = Math.min(yEntry, yStop), slH = Math.max(4, Math.abs(yStop - yEntry));
 
@@ -5122,6 +5312,7 @@
             ctx.fillRect(xMin, tpTop, w, tpH);
             ctx.strokeStyle = '#10b981';
             ctx.lineWidth = 1.2;
+            ctx.setLineDash(shape.dashed ? [5, 4] : []);
             ctx.strokeRect(xMin, tpTop, w, tpH);
 
             ctx.fillStyle = 'rgba(239, 68, 68, 0.20)';
@@ -5129,6 +5320,7 @@
             ctx.strokeStyle = '#ef4444';
             ctx.lineWidth = 1.2;
             ctx.strokeRect(xMin, slTop, w, slH);
+            ctx.setLineDash([]);
 
             ctx.strokeStyle = isLightTheme ? '#0f172a' : '#f8fafc';
             ctx.lineWidth = 1.6;
@@ -5137,10 +5329,12 @@
             ctx.lineTo(xMin + w, yEntry);
             ctx.stroke();
 
-            let rrText = isShort ? 'SHORT 1:2.0' : 'LONG 1:2.0';
-            if (ePxRaw > 0 && tPxRaw > 0) {
-                const pct = Math.abs((tPxRaw - ePxRaw) / ePxRaw) * 100;
-                rrText = `${isShort ? 'SHORT' : 'LONG'} 1:2.0 (+${pct.toFixed(1)}% / -${(pct * 0.5).toFixed(1)}%)`;
+            let rrText = `${isShort ? 'SHORT' : 'LONG'} 1:${rrRatio.toFixed(1)}`;
+            if (entryP > 0 && targetP > 0 && stopP > 0) {
+                const tpPct = Math.abs((targetP - entryP) / entryP) * 100;
+                const slPct = Math.abs((stopP - entryP) / entryP) * 100;
+                const sizing = computeLivePosSizing(entryP, stopP);
+                rrText = `${isShort ? 'SHORT' : 'LONG'} 1:${rrRatio.toFixed(1)} (+${tpPct.toFixed(1)}% / -${slPct.toFixed(1)}%)${sizing}`;
             }
             drawRatioBadge(ctx, rrText, xMin + w / 2, yEntry - 12, isShort ? '#f87171' : '#10b981');
         }
@@ -6475,10 +6669,16 @@
             drawVertexBadges(ctx, pts, ['1', '2', '폭'], '#38bdf8');
         }
 
-        // 선택된 작도 강조 핸들 (시안 링 표시)
+        // 선택된 작도 강조 핸들 (시안 링 + 롱/숏 3-핸들 진입/목표/손절 전용 색상)
         if (isSelected && !isPreview) {
             const handles = [];
-            if (Array.isArray(shape.points) && shape.points.length > 0) {
+            if (shape.type === 'long_pos' || shape.type === 'short_pos') {
+                const g = getPosBoxGeometry(shape);
+                const midX = g.xMin + g.w / 2;
+                handles.push({ x: g.xMin, y: g.yEntry, clr: '#38bdf8' });
+                handles.push({ x: midX, y: g.yTgt, clr: '#10b981' });
+                handles.push({ x: midX, y: g.yStop, clr: '#ef4444' });
+            } else if (Array.isArray(shape.points) && shape.points.length > 0) {
                 shape.points.forEach(pt => {
                     if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) handles.push(pt);
                 });
@@ -6495,12 +6695,69 @@
                 ctx.fillStyle = '#0f172a';
                 ctx.fill();
                 ctx.lineWidth = 2.5;
-                ctx.strokeStyle = '#38bdf8';
+                ctx.strokeStyle = pt.clr || '#38bdf8';
                 ctx.stroke();
             });
         }
 
         ctx.restore();
+    }
+
+    function getPosBoxGeometry(shape) {
+        const isShort = shape.type === 'short_pos';
+        const xMin = Math.min(shape.startX, shape.endX);
+        const w = Math.max(40, Math.abs(shape.endX - shape.startX));
+        const yEntry = shape.startY;
+        let yTgt = shape.endY;
+        const ePxRaw = shape._p1Price != null ? shape._p1Price : (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(yEntry) : null);
+        const tPxRaw = shape._p2Price != null ? shape._p2Price : (state.candlestickSeries ? state.candlestickSeries.coordinateToPrice(yTgt) : null);
+        if (ePxRaw > 0 && tPxRaw > 0) {
+            const wrongDir = isShort ? (tPxRaw > ePxRaw) : (tPxRaw < ePxRaw);
+            if (wrongDir) {
+                yTgt = yEntry - (shape.endY - yEntry);
+            }
+        }
+        const dy = yTgt - yEntry;
+        let yStop = yEntry - dy * 0.5;
+        let stopP = null;
+        const rawStopP = Number(shape.stopPrice);
+        if (rawStopP > 0 && ePxRaw > 0 && (isShort ? rawStopP > ePxRaw : rawStopP < ePxRaw)) {
+            stopP = rawStopP;
+            if (state.candlestickSeries && typeof state.candlestickSeries.priceToCoordinate === 'function') {
+                const sy = state.candlestickSeries.priceToCoordinate(stopP);
+                if (sy != null && Number.isFinite(sy)) yStop = sy;
+            }
+        } else if (ePxRaw > 0 && tPxRaw > 0) {
+            const distP = Math.abs(tPxRaw - ePxRaw);
+            stopP = isShort ? (ePxRaw + distP * 0.5) : Math.max(0.01, ePxRaw - distP * 0.5);
+        }
+        const targetP = (ePxRaw > 0 && tPxRaw > 0)
+            ? (isShort ? Math.min(tPxRaw, ePxRaw - Math.abs(tPxRaw - ePxRaw)) : Math.max(tPxRaw, ePxRaw + Math.abs(tPxRaw - ePxRaw)))
+            : tPxRaw;
+        const riskP = (ePxRaw > 0 && stopP > 0) ? Math.abs(ePxRaw - stopP) : 0;
+        const rewardP = (ePxRaw > 0 && targetP > 0) ? Math.abs(targetP - ePxRaw) : 0;
+        const rrRatio = riskP > 0 ? (rewardP / riskP) : 2.0;
+        return { isShort, xMin, w, yEntry, yTgt, yStop, entryP: ePxRaw, targetP, stopP, rrRatio };
+    }
+
+    function computeLivePosSizing(entryP, stopP) {
+        if (!(entryP > 0) || !(stopP > 0) || Math.abs(entryP - stopP) < 1e-6) return '';
+        try {
+            const rawDb = localStorage.getItem('dajavata_trader_db_v1');
+            if (!rawDb) return '';
+            const tdb = JSON.parse(rawDb);
+            const capKrw = Number(tdb && tdb.profile && tdb.profile.accountBalance) || 0;
+            const riskPct = Number(tdb && tdb.profile && tdb.profile.defaultRiskPercent) || 1;
+            if (!(capKrw > 0)) return '';
+            const st = state.currentStock;
+            const isOv = st ? isOverseasStock(st.code, st.market) : false;
+            const fx = 1380;
+            const riskBudget = isOv ? (capKrw * (riskPct / 100)) / fx : (capKrw * (riskPct / 100));
+            const qty = Math.floor(riskBudget / Math.abs(entryP - stopP));
+            if (!(qty > 0)) return '';
+            if (isOv) return ` · 권장 ${qty}주 ($${Math.round(qty * entryP).toLocaleString()})`;
+            return ` · 권장 ${qty.toLocaleString()}주 (${Math.round((qty * entryP) / 10000).toLocaleString()}만)`;
+        } catch (e) { return ''; }
     }
 
     // -------------------------------------------------------------
@@ -6585,6 +6842,59 @@
                 }
                 requestAnimationFrame(() => redrawDrawings());
             });
+        }
+
+        // 📐 로그 스케일 토글 (L 단축키 연동 · localStorage 영구 저장)
+        const chkLog = container.querySelector('#cs-chk-log-scale');
+        const logLabel = container.querySelector('#cs-log-master-label');
+        if (chkLog) {
+            chkLog.addEventListener('change', () => {
+                state.logScale = chkLog.checked;
+                if (logLabel) logLabel.classList.toggle('active', state.logScale);
+                try { localStorage.setItem('dajavata_log_scale_v1', state.logScale ? '1' : '0'); } catch (e) {}
+                if (state.chartInstance && typeof LightweightCharts !== 'undefined') {
+                    try {
+                        state.chartInstance.priceScale('right').applyOptions({
+                            mode: state.logScale ? LightweightCharts.PriceScaleMode.Logarithmic : LightweightCharts.PriceScaleMode.Normal
+                        });
+                    } catch (e) {}
+                }
+                requestAnimationFrame(() => redrawDrawings());
+            });
+        }
+
+        // ▶ 제로-미래참조 바 리플레이 버튼
+        const replayBtn = container.querySelector('#cs-btn-bar-replay');
+        if (replayBtn) {
+            replayBtn.addEventListener('click', () => {
+                if (state.replayMode) stopBarReplay();
+                else startBarReplay();
+            });
+        }
+
+        // ⭐ 내 지표 프리셋 저장 & 커스텀 프리셋 드롭다운 동기화
+        refreshUserPresetOptions();
+        const savePresetBtn = container.querySelector('#cs-btn-save-ql-preset');
+        if (savePresetBtn) {
+            savePresetBtn.addEventListener('click', () => saveCurrentUserPreset());
+        }
+        const presetSel = container.querySelector('#cs-sel-ql-preset');
+        if (presetSel) {
+            presetSel.addEventListener('change', (ev) => {
+                const v = presetSel.value;
+                if (v && v.startsWith('user:')) {
+                    ev.stopImmediatePropagation();
+                    applyUserPreset(v.slice(5));
+                    presetSel.value = '';
+                }
+            }, true);
+        }
+
+        // 🔔 로컬 가격 알림 관리 버튼
+        refreshAlertBadgeCount();
+        const alertsBtn = container.querySelector('#cs-btn-local-alerts');
+        if (alertsBtn) {
+            alertsBtn.addEventListener('click', () => openLocalAlertsModal());
         }
 
         // 📐 차트 퀀트 랩 (VCP · 오닐 · Stockbee · 4축 스코어 · 타임머신) 이벤트 바인딩
@@ -8145,6 +8455,7 @@
     let selectStockSeq = 0;
     async function selectStock(code, optionalName = '') {
         if (!code) return;
+        if (state.replayMode) stopBarReplay();
         const mySeq = ++selectStockSeq;
         const cleanCode = String(code).trim().toUpperCase();
         state.selectedDrawingIdx = -1;
@@ -9071,12 +9382,12 @@
 
         try {
             const chartWrapper = document.getElementById('cs-chart-wrapper');
-            const chartHeight = chartWrapper ? chartWrapper.clientHeight : 780;
+            const chartHeight = chartWrapper ? chartWrapper.clientHeight : 600;
             const themeOpts = getLightweightChartThemeOpts();
 
             const chart = LightweightCharts.createChart(container, {
                 width: Math.max(300, container.clientWidth || 300),
-                height: Math.max(300, chartHeight || 780),
+                height: Math.max(300, chartHeight || 600),
                 layout: themeOpts.layout,
                 grid: themeOpts.grid,
                 crosshair: {
@@ -9085,6 +9396,7 @@
                 rightPriceScale: {
                     borderColor: themeOpts.rightPriceScale.borderColor,
                     invertScale: !!state.invertPriceScale,
+                    mode: state.logScale ? LightweightCharts.PriceScaleMode.Logarithmic : LightweightCharts.PriceScaleMode.Normal,
                     scaleMargins: {
                         top: 0.08,
                         bottom: 0.12
@@ -9184,6 +9496,19 @@
 
             refreshMarkersAndSeries();
 
+            // 하위 오실레이터 패널(MTF · Top5 · 클래식) 실시간 십자선 동기화
+            chart.subscribeCrosshairMove((param) => {
+                if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') {
+                    window.ChartQuantLab.syncCrosshairTime(param && param.time != null ? param.time : null);
+                }
+            });
+
+            // 현재 로드된 최신 종가로 로컬 가격 알림 도달 자동 점검
+            if (stock && dataset.candles && dataset.candles.length) {
+                const lastC = dataset.candles[dataset.candles.length - 1];
+                if (lastC && lastC.close > 0) checkLocalPriceAlerts(stock.code, lastC.close, stock.name);
+            }
+
             // 줌 및 팬 이동 시 ICT 구름대 실시간 동기화 + 3년치 줌/팬 이동 시 마커 자동 갱신
             let lastMarkerRangeKey = '';
             chart.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
@@ -9207,10 +9532,22 @@
             window._csChartResizeHandler = () => {
                 const cEl = document.getElementById('cs-tv-chart');
                 const wEl = document.getElementById('cs-chart-wrapper');
+                if (wEl) {
+                    if (window.innerWidth <= 768) {
+                        wEl.style.height = '';
+                    } else if (!wEl.style.height) {
+                        try {
+                            const savedH = Number(localStorage.getItem('dajavata_chart_height_v1'));
+                            if (Number.isFinite(savedH) && savedH >= 480 && savedH <= 1400) {
+                                wEl.style.height = `${Math.round(savedH)}px`;
+                            }
+                        } catch (e) {}
+                    }
+                }
                 if (cEl && state.chartInstance && cEl.clientWidth >= 40) {
                     state.chartInstance.applyOptions({
                         width: Math.max(300, cEl.clientWidth),
-                        height: wEl && wEl.clientHeight >= 40 ? Math.max(300, wEl.clientHeight) : 780
+                        height: wEl && wEl.clientHeight >= 40 ? Math.max(300, wEl.clientHeight) : 600
                     });
                 }
                 resizeDrawingOverlay();
@@ -9525,8 +9862,379 @@
                 b.classList.toggle('active', b.getAttribute('data-market') === state.marketFilter);
             });
             updateStockList();
-        }
+        },
+
+        jumpToCandleTime(timeVal, priceVal) {
+            jumpChartToTime(timeVal, priceVal);
+        },
+
+        startBarReplay() { startBarReplay(); },
+        stopBarReplay() { stopBarReplay(); }
     };
+
+    // =========================================================================
+    // [Package C-2 / C-4 / C-5] Bar Replay · User Presets · Local Price Alerts · Shortcuts
+    // =========================================================================
+    const USER_PRESETS_KEY = 'dajavata_ql_user_presets_v1';
+    const PRICE_ALERTS_KEY = 'dajavata_price_alerts_v1';
+
+    function loadUserPresets() {
+        try {
+            const arr = JSON.parse(localStorage.getItem(USER_PRESETS_KEY) || '[]');
+            return Array.isArray(arr) ? arr.slice(0, 8) : [];
+        } catch (e) { return []; }
+    }
+    function refreshUserPresetOptions() {
+        const sel = document.getElementById('cs-sel-ql-preset');
+        if (!sel) return;
+        const oldGrp = sel.querySelector('optgroup[data-user-presets]');
+        if (oldGrp) oldGrp.remove();
+        const presets = loadUserPresets();
+        if (!presets.length) return;
+        const grp = document.createElement('optgroup');
+        grp.label = '⭐ 내 저장 프리셋';
+        grp.setAttribute('data-user-presets', '1');
+        presets.forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = `user:${p.id}`;
+            opt.textContent = `⭐ ${p.name}`;
+            grp.appendChild(opt);
+        });
+        sel.appendChild(grp);
+    }
+    function saveCurrentUserPreset() {
+        const list = loadUserPresets();
+        if (list.length >= 8) {
+            const delName = prompt(`내 프리셋은 최대 8개까지 저장됩니다. 삭제할 프리셋 이름을 입력하거나 취소하세요:\n${list.map((p, i) => `${i + 1}. ${p.name}`).join('\n')}`);
+            if (!delName) return;
+            const filtered = list.filter(p => p.name !== delName.trim());
+            try { localStorage.setItem(USER_PRESETS_KEY, JSON.stringify(filtered)); } catch (e) {}
+            refreshUserPresetOptions();
+            return;
+        }
+        const name = prompt('현재 차트 지표·구름대·로그 설정을 저장할 프리셋 이름을 입력하세요 (예: 내 단타 셋업):');
+        if (!name || !name.trim()) return;
+        const qlSnap = (window.ChartQuantLab && typeof window.ChartQuantLab.exportPresetSnapshot === 'function')
+            ? window.ChartQuantLab.exportPresetSnapshot() : {};
+        const entry = {
+            id: 'up-' + Date.now(),
+            name: name.trim().slice(0, 24),
+            ql: qlSnap,
+            logScale: !!state.logScale,
+            invertPriceScale: !!state.invertPriceScale,
+            showICTZones: !!state.showICTZones,
+            cloudZoneTypes: { ...(state.cloudZoneTypes || {}) }
+        };
+        list.unshift(entry);
+        try { localStorage.setItem(USER_PRESETS_KEY, JSON.stringify(list.slice(0, 8))); } catch (e) {}
+        refreshUserPresetOptions();
+        showScannerToast(`⭐ 내 프리셋 "${entry.name}" 저장 완료!`);
+    }
+    function applyUserPreset(id) {
+        const p = loadUserPresets().find(x => x.id === id);
+        if (!p) return;
+        if (window.ChartQuantLab && typeof window.ChartQuantLab.applyPresetSnapshot === 'function' && p.ql) {
+            window.ChartQuantLab.applyPresetSnapshot(p.ql);
+        }
+        if (typeof p.logScale === 'boolean') {
+            const lChk = document.getElementById('cs-chk-log-scale');
+            if (lChk && lChk.checked !== p.logScale) { lChk.checked = p.logScale; lChk.dispatchEvent(new Event('change')); }
+        }
+        if (typeof p.invertPriceScale === 'boolean') {
+            const iChk = document.getElementById('cs-chk-invert-scale');
+            if (iChk && iChk.checked !== p.invertPriceScale) { iChk.checked = p.invertPriceScale; iChk.dispatchEvent(new Event('change')); }
+        }
+        if (p.cloudZoneTypes && typeof p.cloudZoneTypes === 'object') {
+            state.cloudZoneTypes = { ...state.cloudZoneTypes, ...p.cloudZoneTypes };
+            try { localStorage.setItem('dajavata_cloud_types_v1', JSON.stringify(state.cloudZoneTypes)); } catch (e) {}
+        }
+        redrawDrawings();
+        showScannerToast(`⭐ "${p.name}" 프리셋 적용 완료`);
+    }
+
+    function loadLocalPriceAlerts() {
+        try {
+            const arr = JSON.parse(localStorage.getItem(PRICE_ALERTS_KEY) || '[]');
+            return Array.isArray(arr) ? arr : [];
+        } catch (e) { return []; }
+    }
+    function saveLocalPriceAlerts(list) {
+        try { localStorage.setItem(PRICE_ALERTS_KEY, JSON.stringify(list.slice(0, 40))); } catch (e) {}
+        refreshAlertBadgeCount();
+    }
+    function refreshAlertBadgeCount() {
+        const el = document.getElementById('cs-alert-cnt-badge');
+        if (!el) return;
+        const active = loadLocalPriceAlerts().filter(a => !a.triggered);
+        el.textContent = String(active.length);
+    }
+    function addLocalPriceAlert({ code, name, price, dir, note }) {
+        const list = loadLocalPriceAlerts();
+        list.unshift({
+            id: 'al-' + Date.now(),
+            code: String(code || '').toUpperCase(),
+            name: String(name || code || ''),
+            price: Number(price),
+            dir: dir === 'below' ? 'below' : 'above',
+            note: note || '가격 도달',
+            triggered: false,
+            createdAt: new Date().toISOString().slice(0, 16).replace('T', ' ')
+        });
+        saveLocalPriceAlerts(list);
+        showScannerToast(`🔔 알림 등록: ${name} ${formatPrice(price, isOverseasStock(code))} ${dir === 'above' ? '이상 돌파' : '이하 이탈'}`);
+    }
+    function playAlertBeep() {
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            const ctx = new AudioCtx();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = 880;
+            gain.gain.value = 0.08;
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.start(); osc.stop(ctx.currentTime + 0.16);
+        } catch (e) {}
+    }
+    function checkLocalPriceAlerts(code, curPrice, stockName) {
+        if (!code || !(curPrice > 0)) return;
+        const upCode = String(code).toUpperCase();
+        const list = loadLocalPriceAlerts();
+        let changed = false;
+        list.forEach(a => {
+            if (a.triggered || a.code !== upCode) return;
+            const hit = a.dir === 'above' ? (curPrice >= a.price) : (curPrice <= a.price);
+            if (hit) {
+                a.triggered = true;
+                changed = true;
+                playAlertBeep();
+                showScannerToast(`🔔 [가격 알림 도달] ${stockName || a.name}: ${formatPrice(curPrice, isOverseasStock(upCode))} (${a.note})`);
+                if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                    try { new Notification(`DAJAVATA 가격 알림: ${stockName || a.name}`, { body: `${formatPrice(curPrice, isOverseasStock(upCode))} (${a.note})` }); } catch (e) {}
+                }
+            }
+        });
+        if (changed) saveLocalPriceAlerts(list);
+    }
+    function openLocalAlertsModal() {
+        const old = document.getElementById('cs-alerts-modal');
+        if (old) old.remove();
+        const list = loadLocalPriceAlerts();
+        const st = state.currentStock;
+        const ov = document.createElement('div');
+        ov.id = 'cs-alerts-modal';
+        ov.className = 'cql-modal-overlay';
+        ov.innerHTML = `
+            <div class="cql-modal-card" style="max-width:520px; width:92vw;">
+                <div class="cql-modal-head">
+                    <h3 style="margin:0; font-size:15px;">🔔 무서버 로컬 가격 알림 (${list.length}건)</h3>
+                    <button type="button" class="cql-modal-close" id="cs-al-close">✕</button>
+                </div>
+                ${st ? `
+                    <div style="display:flex; gap:6px; margin:10px 0 12px; flex-wrap:wrap;">
+                        <input type="number" step="any" id="cs-al-px" value="${st.price || ''}" placeholder="목표 가격" style="flex:1; min-width:110px; padding:6px 9px; border-radius:7px; border:1px solid rgba(148,163,184,0.3); background:rgba(15,23,42,0.7); color:#fff;">
+                        <select id="cs-al-dir" style="padding:6px 8px; border-radius:7px; border:1px solid rgba(148,163,184,0.3); background:rgba(15,23,42,0.7); color:#fff;">
+                            <option value="above">▲ 이상 돌파</option>
+                            <option value="below">▼ 이하 이탈</option>
+                        </select>
+                        <button type="button" class="cs-ind-btn active" id="cs-al-add">+ ${escCsHtml(st.name)} 추가</button>
+                    </div>
+                ` : ''}
+                <div style="max-height:260px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;">
+                    ${list.length ? list.map(a => `
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; border:1px solid rgba(148,163,184,0.2);">
+                            <div>
+                                <strong>${escCsHtml(a.name)}</strong> <span style="font-size:11px; color:#94a3b8;">${escCsHtml(a.code)}</span>
+                                <div style="font-size:12px;">${a.dir === 'above' ? '▲ 돌파' : '▼ 이탈'} <b>${formatPrice(a.price, isOverseasStock(a.code))}</b> · ${escCsHtml(a.note)} ${a.triggered ? '<span style="color:#10b981;font-weight:800;">✓ 도달완료</span>' : ''}</div>
+                            </div>
+                            <button type="button" class="cs-dsb-btn danger" data-al-del="${escCsHtml(a.id)}">삭제</button>
+                        </div>
+                    `).join('') : '<div style="padding:18px; text-align:center; color:#94a3b8; font-size:12.5px;">등록된 알림이 없습니다. 차트에서 수평선이나 롱/숏 박스를 선택한 뒤 [🔔 가격 알림]을 눌러 등록할 수 있습니다.</div>'}
+                </div>
+            </div>
+        `;
+        ov.querySelector('#cs-al-close').addEventListener('click', () => ov.remove());
+        ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+        const addBtn = ov.querySelector('#cs-al-add');
+        if (addBtn && st) {
+            addBtn.addEventListener('click', () => {
+                const px = Number(ov.querySelector('#cs-al-px').value);
+                const dir = ov.querySelector('#cs-al-dir').value;
+                if (!(px > 0)) return;
+                addLocalPriceAlert({ code: st.code, name: st.name, price: px, dir, note: '수동 가격 알림' });
+                openLocalAlertsModal();
+            });
+        }
+        ov.querySelectorAll('[data-al-del]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-al-del');
+                saveLocalPriceAlerts(loadLocalPriceAlerts().filter(x => x.id !== id));
+                openLocalAlertsModal();
+            });
+        });
+        document.body.appendChild(ov);
+    }
+
+    function showScannerToast(msg) {
+        let t = document.getElementById('cs-toast-banner');
+        if (!t) {
+            t = document.createElement('div');
+            t.id = 'cs-toast-banner';
+            t.className = 'cs-toast-banner';
+            document.body.appendChild(t);
+        }
+        t.textContent = msg;
+        t.classList.add('show');
+        clearTimeout(t._tm);
+        t._tm = setTimeout(() => t.classList.remove('show'), 2800);
+    }
+
+    function toggleShortcutHelpModal() {
+        const old = document.getElementById('cs-shortcut-modal');
+        if (old) { old.remove(); return; }
+        const ov = document.createElement('div');
+        ov.id = 'cs-shortcut-modal';
+        ov.className = 'cql-modal-overlay';
+        ov.innerHTML = `
+            <div class="cql-modal-card" style="max-width:440px; width:92vw;">
+                <div class="cql-modal-head">
+                    <h3 style="margin:0; font-size:15px;">⌨️ 다자바타 차트 스캐너 단축키</h3>
+                    <button type="button" class="cql-modal-close" id="cs-sc-close">✕</button>
+                </div>
+                <div style="display:grid; grid-template-columns:110px 1fr; gap:8px 12px; font-size:12.5px; margin-top:10px;">
+                    <b>J / K</b><span>좌측 종목 목록 다음 / 이전 종목 고속 스캔</span>
+                    <b>L</b><span>로그 스케일 (Log Scale) ON / OFF</span>
+                    <b>Alt + 1~5</b><span>5분 / 15분 / 1시간 / 일봉 / 주봉 즉시 전환</span>
+                    <b>/</b><span>전 종목 검색창 바로 포커스</span>
+                    <b>Alt + T / H / F</b><span>추세선 / 수평선 / 피보나치 작도</span>
+                    <b>Ctrl + Z / Shift+Z</b><span>작도 20단계 실행취소 / 다시실행</span>
+                    <b>Delete / Esc</b><span>선택 작도 삭제 / 도구·선택 해제</span>
+                    <b>?</b><span>이 단축키 안내 창 열기 / 닫기</span>
+                </div>
+            </div>
+        `;
+        ov.querySelector('#cs-sc-close').addEventListener('click', () => ov.remove());
+        ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+        document.body.appendChild(ov);
+    }
+
+    // ▶ 제로-미래참조 바 리플레이 엔진 (13대 퀀트 엔진 실시간 재연산)
+    function startBarReplay() {
+        const full = state.currentCandles || [];
+        if (full.length < 15) {
+            showScannerToast('바 리플레이는 최소 15봉 이상의 데이터가 로드된 뒤 실행할 수 있습니다.');
+            return;
+        }
+        state.replayMode = true;
+        state.replayFullCandles = full.slice();
+        state.replayIdx = Math.max(12, Math.floor(full.length * 0.65));
+        state.replayPaper = { pos: null, realizedPct: 0, trades: 0 };
+        const btn = document.getElementById('cs-btn-bar-replay');
+        if (btn) btn.classList.add('active');
+        applyReplayStep(state.replayIdx);
+        renderReplayDeck();
+    }
+    function stopBarReplay() {
+        if (state.replayTimer) { clearInterval(state.replayTimer); state.replayTimer = null; }
+        const full = state.replayFullCandles;
+        state.replayMode = false;
+        state.replayFullCandles = null;
+        const btn = document.getElementById('cs-btn-bar-replay');
+        if (btn) btn.classList.remove('active');
+        const deck = document.getElementById('cs-replay-deck');
+        if (deck) { deck.style.display = 'none'; deck.innerHTML = ''; }
+        if (Array.isArray(full) && full.length && state.candlestickSeries) {
+            state.currentCandles = full;
+            state.candlestickSeries.setData(full);
+            if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
+                window.ChartQuantLab.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
+            }
+            redrawDrawings();
+        }
+    }
+    function applyReplayStep(idx) {
+        if (!state.replayMode || !state.replayFullCandles) return;
+        const full = state.replayFullCandles;
+        const clamped = Math.max(25, Math.min(full.length - 1, idx));
+        state.replayIdx = clamped;
+        const slice = full.slice(0, clamped + 1);
+        state.currentCandles = slice;
+        if (state.candlestickSeries) {
+            state.candlestickSeries.setData(slice);
+        }
+        if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
+            window.ChartQuantLab.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
+        }
+        redrawDrawings();
+        renderReplayDeck();
+        if (clamped >= full.length - 1 && state.replayTimer) {
+            clearInterval(state.replayTimer);
+            state.replayTimer = null;
+            renderReplayDeck();
+        }
+    }
+    function renderReplayDeck() {
+        const deck = document.getElementById('cs-replay-deck');
+        if (!deck || !state.replayMode || !state.replayFullCandles) return;
+        const full = state.replayFullCandles;
+        const curC = full[state.replayIdx] || full[full.length - 1];
+        const isOv = state.currentStock ? isOverseasStock(state.currentStock.code, state.currentStock.market) : false;
+        const tStr = typeof curC.time === 'number'
+            ? new Date(curC.time * 1000 + 9 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ')
+            : String(curC.time || '');
+        const pp = state.replayPaper;
+        const openPct = pp.pos ? (((curC.close - pp.pos.entry) / pp.pos.entry) * 100 * (pp.pos.side === 'short' ? -1 : 1)) : 0;
+        deck.style.display = 'flex';
+        deck.innerHTML = `
+            <span class="cs-rp-badge">▶ 바 리플레이 (미래참조 0%)</span>
+            <span class="cs-rp-date">${escCsHtml(tStr)} · ${state.replayIdx + 1}/${full.length}봉 · 종가 <b>${formatPrice(curC.close, isOv)}</b></span>
+            <input type="range" id="cs-rp-slider" min="25" max="${full.length - 1}" value="${state.replayIdx}" style="width:120px;">
+            <button type="button" class="cs-dsb-btn" id="cs-rp-prev" title="이전 1봉">◀</button>
+            <button type="button" class="cs-dsb-btn primary" id="cs-rp-play">${state.replayTimer ? '⏸ 정지' : '▶ 재생'}</button>
+            <button type="button" class="cs-dsb-btn" id="cs-rp-next" title="다음 1봉">▶ +1봉</button>
+            <select id="cs-rp-speed" class="cs-dsb-btn" style="padding:3px 6px;">
+                <option value="1100" ${state.replaySpeedMs === 1100 ? 'selected' : ''}>1x</option>
+                <option value="700" ${state.replaySpeedMs === 700 ? 'selected' : ''}>2x</option>
+                <option value="320" ${state.replaySpeedMs === 320 ? 'selected' : ''}>5x</option>
+            </select>
+            ${!pp.pos
+                ? `<button type="button" class="cs-dsb-btn" id="cs-rp-buy" style="border-color:#10b981;color:#10b981;">모의 매수</button>`
+                : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:#f59e0b;color:#f59e0b;">청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`
+            }
+            <span class="cs-rp-pnl">누적 모의: <b style="color:${pp.realizedPct >= 0 ? '#10b981' : '#ef4444'};">${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</b> (${pp.trades}회)</span>
+            <button type="button" class="cs-dsb-btn danger" id="cs-rp-exit">✕ 종료</button>
+        `;
+        deck.querySelector('#cs-rp-slider').addEventListener('input', (e) => applyReplayStep(Number(e.target.value)));
+        deck.querySelector('#cs-rp-prev').addEventListener('click', () => applyReplayStep(state.replayIdx - 1));
+        deck.querySelector('#cs-rp-next').addEventListener('click', () => applyReplayStep(state.replayIdx + 1));
+        deck.querySelector('#cs-rp-play').addEventListener('click', () => {
+            if (state.replayTimer) {
+                clearInterval(state.replayTimer); state.replayTimer = null;
+                renderReplayDeck();
+            } else {
+                state.replayTimer = setInterval(() => applyReplayStep(state.replayIdx + 1), state.replaySpeedMs);
+                renderReplayDeck();
+            }
+        });
+        deck.querySelector('#cs-rp-speed').addEventListener('change', (e) => {
+            state.replaySpeedMs = Number(e.target.value) || 700;
+            if (state.replayTimer) {
+                clearInterval(state.replayTimer);
+                state.replayTimer = setInterval(() => applyReplayStep(state.replayIdx + 1), state.replaySpeedMs);
+            }
+        });
+        const buyBtn = deck.querySelector('#cs-rp-buy');
+        if (buyBtn) buyBtn.addEventListener('click', () => { pp.pos = { side: 'long', entry: curC.close }; renderReplayDeck(); });
+        const closePosBtn = deck.querySelector('#cs-rp-close-pos');
+        if (closePosBtn) closePosBtn.addEventListener('click', () => {
+            pp.realizedPct = Number((pp.realizedPct + openPct).toFixed(2));
+            pp.trades += 1;
+            pp.pos = null;
+            renderReplayDeck();
+        });
+        deck.querySelector('#cs-rp-exit').addEventListener('click', stopBarReplay);
+    }
 
     // URL 딥링크(?view=scanner&market=US&code=NVDA&tf=15m&preset=classic&cmp=005930)로 직접 진입 시 중복 요청 없이 1회 즉시 렌더링
     document.addEventListener('DOMContentLoaded', () => {

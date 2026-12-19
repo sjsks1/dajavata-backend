@@ -1275,8 +1275,15 @@
             </form>
         `);
 
-        modal.querySelector('#al-share-vault-form').addEventListener('submit', async (e) => {
+        const svForm = modal.querySelector('#al-share-vault-form');
+        let svSubmitting = false;
+        svForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (svSubmitting) return;
+            svSubmitting = true;
+            const subBtn = svForm.querySelector('button[type="submit"]');
+            if (subBtn) { subBtn.disabled = true; subBtn.textContent = '등록 중...'; }
+            try {
             const ticker = modal.querySelector('#al-sv-ticker').value.trim().toUpperCase();
             const stockName = modal.querySelector('#al-sv-name').value.trim();
             const kind = modal.querySelector('#al-sv-kind').value;
@@ -1313,7 +1320,7 @@
                 imports: 0,
                 likes: 0,
                 tags,
-                created_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                created_at: getKstNowStamp(),
                 chartPreview: {
                     candles: [entryP * 0.94, entryP * 0.96, entryP * 0.95, entryP * 0.98, entryP, entryP * 0.99, entryP * 1.03, targetP * 0.98]
                 },
@@ -1344,6 +1351,10 @@
             modal.close();
             render();
             notify(`알파 볼트에 공유되었습니다! (+1 AP & +1 패스 적립 완료)`);
+            } finally {
+                svSubmitting = false;
+                if (subBtn) { subBtn.disabled = false; }
+            }
         });
     }
 
@@ -1595,11 +1606,13 @@
         try { localStorage.setItem(LIKED_IDS_KEY, JSON.stringify(Array.from(setObj).slice(-300))); } catch (e) {}
     }
 
-    function openLoungePostModal(postId) {
+    function openLoungePostModal(postId, opts = {}) {
         const p = (state.db.loungePosts || []).find(x => x.id === postId);
         if (!p) return;
-        p.views = (Number(p.views) || 0) + 1;
-        saveLocalCommunityDb();
+        if (!opts.skipViewCount) {
+            p.views = (Number(p.views) || 0) + 1;
+            saveLocalCommunityDb();
+        }
 
         const likedSet = loadLikedIds();
         const isLiked = likedSet.has(p.id);
@@ -1670,40 +1683,50 @@
             saveLocalCommunityDb();
             postCommunityApi({ action: 'like_item', targetType: 'lounge', targetId: p.id, unlike });
             modal.close();
-            openLoungePostModal(p.id);
+            openLoungePostModal(p.id, { skipViewCount: true });
             render();
         });
 
         const cForm = modal.querySelector('#al-post-comment-form');
         if (cForm) {
+            let cSubmitting = false;
             cForm.addEventListener('submit', async (ev) => {
                 ev.preventDefault();
+                if (cSubmitting) return;
                 if (!state.user) {
                     modal.close();
-                    openKakaoLoginModal(() => openLoungePostModal(p.id));
+                    openKakaoLoginModal(() => openLoungePostModal(p.id, { skipViewCount: true }));
                     return;
                 }
                 const cBody = modal.querySelector('#al-post-comment-inp').value.trim();
                 if (!cBody) return;
-                const newC = {
-                    id: 'c-' + Date.now(),
-                    authorNick: state.user.nickname || '트레이더',
-                    authorTier: state.user.tier || 1,
-                    body: cBody,
-                    created_at: getKstNowStamp()
-                };
-                p.comments = Array.isArray(p.comments) ? p.comments : [];
-                p.comments.push(newC);
-                saveLocalCommunityDb();
-                const cRes = await postCommunityApi({ action: 'add_comment', targetId: p.id, authorNick: newC.authorNick, authorTier: newC.authorTier, body: cBody });
-                if (cRes && cRes.comment && cRes.comment.id) {
-                    newC.id = cRes.comment.id;
+                cSubmitting = true;
+                const cBtn = cForm.querySelector('button[type="submit"]');
+                if (cBtn) { cBtn.disabled = true; cBtn.textContent = '등록 중...'; }
+                try {
+                    const newC = {
+                        id: 'c-' + Date.now(),
+                        authorNick: state.user.nickname || '트레이더',
+                        authorTier: state.user.tier || 1,
+                        body: cBody,
+                        created_at: getKstNowStamp()
+                    };
+                    p.comments = Array.isArray(p.comments) ? p.comments : [];
+                    p.comments.push(newC);
                     saveLocalCommunityDb();
+                    const cRes = await postCommunityApi({ action: 'add_comment', targetId: p.id, authorNick: newC.authorNick, authorTier: newC.authorTier, body: cBody });
+                    if (cRes && cRes.comment && cRes.comment.id) {
+                        newC.id = cRes.comment.id;
+                        saveLocalCommunityDb();
+                    }
+                    modal.close();
+                    openLoungePostModal(p.id, { skipViewCount: true });
+                    render();
+                    notify('댓글이 등록되었습니다.');
+                } finally {
+                    cSubmitting = false;
+                    if (cBtn) cBtn.disabled = false;
                 }
-                modal.close();
-                openLoungePostModal(p.id);
-                render();
-                notify('댓글이 등록되었습니다.');
             });
         }
     }
@@ -1746,8 +1769,15 @@
             </form>
         `);
 
-        modal.querySelector('#al-new-post-form').addEventListener('submit', async (e) => {
+        const npForm = modal.querySelector('#al-new-post-form');
+        let npSubmitting = false;
+        npForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (npSubmitting) return;
+            npSubmitting = true;
+            const subBtn = npForm.querySelector('button[type="submit"]');
+            if (subBtn) { subBtn.disabled = true; subBtn.textContent = '등록 중...'; }
+            try {
             const ch = modal.querySelector('#al-np-channel').value;
             const ticker = modal.querySelector('#al-np-ticker').value.trim().toUpperCase();
             const stockName = modal.querySelector('#al-np-name').value.trim();
@@ -1767,7 +1797,7 @@
                 authorTier: state.user.tier || 1,
                 likes: 0,
                 views: 1,
-                created_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                created_at: getKstNowStamp(),
                 comments: []
             };
             state.db.loungePosts.unshift(newP);
@@ -1780,6 +1810,10 @@
             modal.close();
             render();
             notify('마켓 라운지에 새 글이 등록되었습니다!');
+            } finally {
+                npSubmitting = false;
+                if (subBtn) subBtn.disabled = false;
+            }
         });
     }
 
@@ -1921,13 +1955,19 @@
 
         const ansForm = modal.querySelector('#al-req-answer-form');
         if (ansForm) {
+            let ansSubmitting = false;
             ansForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
+                if (ansSubmitting) return;
                 if (!state.user) {
                     modal.close();
                     openKakaoLoginModal(() => openResearchDetailModal(r.id));
                     return;
                 }
+                ansSubmitting = true;
+                const subBtn = ansForm.querySelector('button[type="submit"]');
+                if (subBtn) { subBtn.disabled = true; subBtn.textContent = '등록 중...'; }
+                try {
                 const sel = modal.querySelector('#al-ans-vault-id');
                 const vid = sel.value;
                 const vTitle = vid ? sel.options[sel.selectedIndex].getAttribute('data-title') : `${r.stockName || r.ticker || '종목'} 맞춤 타점 리서치 답변`;
@@ -1940,7 +1980,7 @@
                     authorId: state.user.id,
                     authorNick: state.user.nickname,
                     authorTier: state.user.tier || 1,
-                    created_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                    created_at: getKstNowStamp(),
                     isAccepted: false
                 };
                 r.answers = r.answers || [];
@@ -1955,6 +1995,10 @@
                 openResearchDetailModal(r.id);
                 render();
                 notify('리서치 답변이 등록되었습니다!');
+                } finally {
+                    ansSubmitting = false;
+                    if (subBtn) subBtn.disabled = false;
+                }
             });
         }
     }
@@ -1998,14 +2042,21 @@
             </form>
         `);
 
-        modal.querySelector('#al-new-req-form').addEventListener('submit', async (e) => {
+        const nrForm = modal.querySelector('#al-new-req-form');
+        let nrSubmitting = false;
+        nrForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (nrSubmitting) return;
             const reward = parseInt(modal.querySelector('#al-rq-reward').value, 10) || 1;
             const curPasses = Number(state.user.passes) || 0;
             if (curPasses < reward) {
                 notify(`보유 알파 패스(${curPasses}개)가 부족합니다. 알파 볼트에 작도를 1건 공유하면 즉시 +1 패스가 충전됩니다.`);
                 return;
             }
+            nrSubmitting = true;
+            const subBtn = nrForm.querySelector('button[type="submit"]');
+            if (subBtn) { subBtn.disabled = true; subBtn.textContent = '등록 중...'; }
+            try {
             const ticker = modal.querySelector('#al-rq-ticker').value.trim().toUpperCase();
             const stockName = modal.querySelector('#al-rq-name').value.trim();
             const title = modal.querySelector('#al-rq-title').value.trim();
@@ -2043,6 +2094,10 @@
             modal.close();
             render();
             notify('리서치 의뢰가 등록되었습니다!');
+            } finally {
+                nrSubmitting = false;
+                if (subBtn) subBtn.disabled = false;
+            }
         });
     }
 
@@ -2204,8 +2259,15 @@
             </form>
         `);
 
-        modal.querySelector('#al-new-tkt-form').addEventListener('submit', async (e) => {
+        const tkForm = modal.querySelector('#al-new-tkt-form');
+        let tkSubmitting = false;
+        tkForm.addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (tkSubmitting) return;
+            tkSubmitting = true;
+            const subBtn = tkForm.querySelector('button[type="submit"]');
+            if (subBtn) { subBtn.disabled = true; subBtn.textContent = '접수 중...'; }
+            try {
             const cat = modal.querySelector('#al-tk-cat').value;
             const contact = modal.querySelector('#al-tk-contact').value.trim();
             const title = modal.querySelector('#al-tk-title').value.trim();
@@ -2223,7 +2285,7 @@
                 authorNick: state.user ? state.user.nickname : '방문투자자',
                 authorTier: state.user ? (state.user.tier || 1) : 1,
                 status: 'open',
-                created_at: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                created_at: getKstNowStamp(),
                 staffReply: null,
                 staffReplyAt: null
             };
@@ -2237,6 +2299,10 @@
             modal.close();
             render();
             notify('문의가 접수되었습니다.');
+            } finally {
+                tkSubmitting = false;
+                if (subBtn) subBtn.disabled = false;
+            }
         });
     }
 
@@ -3808,6 +3874,9 @@
             <!-- [0단] AI 데일리 마감/모닝 시황 브리핑 배너 (daily_briefing.json 존재 시 자동 노출) -->
             <div id="mh-daily-ai-slot" style="display:none;"></div>
 
+            <!-- [0-B단] 거시 국면 펄스 바 + 연속 마켓체크 스트릭 (유휴 시간 지연 로드 · 초기 로딩 0ms) -->
+            <div id="mh-macro-pulse-slot" style="display:none;"></div>
+
             <!-- [1단] 당일 실시간 국내·글로벌 주요 증시 상황판 (참고 이미지 2 스타일) -->
             <div class="mh-section-block">
                 <div class="mh-sec-header">
@@ -3890,6 +3959,9 @@
                                 <button type="button" class="al-pill-btn ${hmHeight === 1280 ? 'active' : ''}" data-mh-hm-height="1280" style="padding:4px 9px; font-size:11.5px;">대형 (1,280px)</button>
                                 <button type="button" class="al-pill-btn ${hmHeight === 1680 ? 'active' : ''}" data-mh-hm-height="1680" style="padding:4px 9px; font-size:11.5px;">초대형 (1,680px)</button>
                             </div>
+                            <button type="button" class="al-pill-btn ${homeState.highlightMyTickers ? 'active' : ''}" id="mh-btn-my-highlight" style="padding:4px 10px; font-size:11.5px; border:1px solid rgba(245,158,11,0.45);" title="워치리스트·시나리오·관심종목에 등록된 타일만 금색 테두리로 강조">
+                                ⭐ 내 종목 강조
+                            </button>
                         ` : ''}
 
                         <div class="al-pill-group">
@@ -3954,6 +4026,42 @@
                 renderMainHomeDashboard();
             });
         });
+
+        // [Package H-2] 히트맵 내 관심종목 강조 토글
+        const myHlBtn = box.querySelector('#mh-btn-my-highlight');
+        if (myHlBtn) {
+            myHlBtn.addEventListener('click', () => {
+                homeState.highlightMyTickers = !homeState.highlightMyTickers;
+                renderMainHomeDashboard();
+            });
+        }
+        if (homeState.highlightMyTickers) {
+            const vp = box.querySelector('#mh-treemap-viewport');
+            if (vp) {
+                const mySet = new Set();
+                try {
+                    const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+                    if (Array.isArray(wl)) wl.forEach(w => { if (w.code) mySet.add(String(w.code).toUpperCase()); if (w.name) mySet.add(String(w.name).toUpperCase()); });
+                } catch (e) {}
+                try {
+                    const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+                    if (tdb && Array.isArray(tdb.plans)) tdb.plans.forEach(p => { if (p.stockCode) mySet.add(String(p.stockCode).toUpperCase()); if (p.stockName) mySet.add(String(p.stockName).toUpperCase()); });
+                } catch (e) {}
+                try {
+                    const nw = JSON.parse(localStorage.getItem('dajavata_news_watch_v1') || '[]');
+                    if (Array.isArray(nw)) nw.forEach(t => mySet.add(String(t).toUpperCase()));
+                } catch (e) {}
+                if (mySet.size > 0) {
+                    vp.classList.add('mh-tm-my-mode');
+                    vp.querySelectorAll('.mh-tm-tile').forEach(t => {
+                        const cd = String(t.getAttribute('data-tm-code') || '').toUpperCase();
+                        const nm = String(t.getAttribute('data-tm-name') || '').toUpperCase();
+                        if (mySet.has(cd) || mySet.has(nm)) t.classList.add('mh-tm-is-mine');
+                    });
+                }
+            }
+        }
+        scheduleMainHomeMacroPulse();
 
         box.querySelectorAll('.mh-tm-tile').forEach(tile => {
             tile.addEventListener('click', () => {
@@ -4291,6 +4399,86 @@
     }
 
     // 메인 홈 초경량 실시간 속보 1줄 티커 바 (유휴 시간 지연 로드 — 초기 렌더링 지연 0ms)
+    // [Package H-3] 메인홈 거시 국면 펄스 바 + 연속 마켓체크 스트릭 (Idle-Loaded, 0ms LCP)
+    let mhMacroPulseLoaded = false;
+    function getKstVisitStreak() {
+        try {
+            const kst = new Date(Date.now() + 9 * 3600 * 1000);
+            const today = kst.toISOString().slice(0, 10);
+            const yest = new Date(kst.getTime() - 86400000).toISOString().slice(0, 10);
+            const raw = JSON.parse(localStorage.getItem('dajavata_visit_streak_v1') || '{}');
+            let streak = Number(raw.streak || 0);
+            if (raw.lastDate === today) return Math.max(1, streak);
+            streak = (raw.lastDate === yest) ? (streak + 1) : 1;
+            localStorage.setItem('dajavata_visit_streak_v1', JSON.stringify({ lastDate: today, streak }));
+            return streak;
+        } catch (e) { return 1; }
+    }
+    function renderMainHomeMacroPulse(mn) {
+        const slot = document.getElementById('mh-macro-pulse-slot');
+        if (!slot || !mn) return;
+        const streak = getKstVisitStreak();
+        const sent = mn.sentiment_adr || {};
+        const krFg = sent.kr_fear_greed || sent.krFearGreed || {};
+        const fgScore = krFg.score != null ? Math.round(Number(krFg.score)) : null;
+        const fgLabel = krFg.label || '';
+        const adrVal = sent.kospi_adr != null ? Number(sent.kospi_adr).toFixed(0) : (sent.adr20 != null ? Number(sent.adr20).toFixed(0) : null);
+        const mqp = mn.macro_quant_pulse || {};
+        const vixT = mqp.vixTerm || {};
+        const fred = mqp.fredRegime || {};
+        const lockItems = (mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) ? mn.lockup_schedule.items : [];
+        const d7Lock = lockItems.filter(x => Number(x.dDay) >= 0 && Number(x.dDay) <= 7).length;
+
+        const pills = [];
+        if (fgScore != null) {
+            pills.push(`<button type="button" class="mh-mp-pill" data-mp-act="pulse">🇰🇷 공포·탐욕 <b>${fgScore}</b> ${esc(fgLabel)}${adrVal ? ` · ADR ${adrVal}%` : ''}</button>`);
+        }
+        if (vixT && vixT.ratio != null) {
+            pills.push(`<button type="button" class="mh-mp-pill" data-mp-act="pulse">📉 VIX 기간구조 <b>${Number(vixT.ratio).toFixed(2)}</b> (${esc(vixT.structure || '정상')})</button>`);
+        }
+        if (fred && fred.overall) {
+            pills.push(`<button type="button" class="mh-mp-pill" data-mp-act="pulse">🏛️ FRED 거시국면: <b>${esc(fred.overall)}</b></button>`);
+        }
+        pills.push(`<button type="button" class="mh-mp-pill${d7Lock > 0 ? ' warn' : ''}" data-mp-act="lockup">🚨 D-7 의무보유 해제 <b>${d7Lock}건</b></button>`);
+        pills.push(`<button type="button" class="mh-mp-pill streak" data-mp-act="routine">🔥 연속 마켓체크 <b>${streak}일</b> · 1분 루틴 →</button>`);
+
+        slot.style.display = 'block';
+        slot.innerHTML = `<div class="mh-macro-pulse-bar">${pills.join('')}</div>`;
+        slot.querySelectorAll('[data-mp-act]').forEach(b => {
+            b.addEventListener('click', () => {
+                const a = b.getAttribute('data-mp-act');
+                if (a === 'routine') {
+                    const rt = document.getElementById('dj-routine-desk-mount');
+                    if (rt) rt.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    else if (window.TraderRoom) window.TraderRoom.navigate('trader-today');
+                } else if (window.MarketNote && typeof window.MarketNote.open === 'function') {
+                    window.MarketNote.open(a);
+                }
+            });
+        });
+    }
+    function scheduleMainHomeMacroPulse() {
+        if (window._dajavataMarketNoteCache) {
+            renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
+            return;
+        }
+        if (mhMacroPulseLoaded) return;
+        mhMacroPulseLoaded = true;
+        const doFetch = () => {
+            fetch(`data/market_note_cache.json?t=${Math.floor(Date.now() / 300000)}`, { cache: 'no-cache' })
+                .then(r => (r && r.ok ? r.json() : null))
+                .then(d => {
+                    if (d) {
+                        window._dajavataMarketNoteCache = d;
+                        renderMainHomeMacroPulse(d);
+                    }
+                })
+                .catch(() => { mhMacroPulseLoaded = false; });
+        };
+        if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(doFetch, { timeout: 2200 });
+        else setTimeout(doFetch, 900);
+    }
+
     let mhNewsTickerItems = null;
     let mhNewsTickerIdx = 0;
     let mhNewsTickerTimer = null;
