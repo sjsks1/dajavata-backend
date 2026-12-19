@@ -1068,7 +1068,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (window.TraderRoom) {
                     currentMode = 'trader';
                     const resolvedTab = ['trader-today', 'trader-calc', 'trader-journal', 'trader-analytics'].includes(view) ? view : (tab || 'trader-today');
-                    window.TraderRoom.navigate(resolvedTab);
+                    window.TraderRoom.navigate(resolvedTab, {}, { skipUrlPush: true });
                     setPageSeo("트레이더 룸", "다자바타 트레이더 맞춤형 매매 시나리오 및 리스크 관리 도구");
                     return true;
                 }

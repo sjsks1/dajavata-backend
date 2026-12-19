@@ -17,6 +17,124 @@
             .replace(/'/g, '&#39;');
     }
 
+    function getKstIsoDate(offsetDays = 0) {
+        try {
+            const dt = new Date(Date.now() + offsetDays * 86400000);
+            const parts = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Seoul',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).formatToParts(dt);
+            const y = parts.find(p => p.type === 'year')?.value || '2026';
+            const m = parts.find(p => p.type === 'month')?.value || '01';
+            const d = parts.find(p => p.type === 'day')?.value || '01';
+            return `${y}-${m}-${d}`;
+        } catch (e) {
+            const kstMs = Date.now() + (9 * 3600 + offsetDays * 86400) * 1000;
+            return new Date(kstMs).toISOString().split('T')[0];
+        }
+    }
+
+    const SAMPLE_JOURNAL_TEMPLATE = {
+        id: "journal-sample-1",
+        isSample: true,
+        entryDate: getKstIsoDate(-2),
+        exitDate: getKstIsoDate(-1),
+        stockName: "SK하이닉스",
+        stockCode: "000660",
+        market: "KOSPI",
+        setup: "신고점 돌파",
+        entryPrice: 185000,
+        exitPrice: 194000,
+        stopLoss: 181000,
+        shares: 25,
+        pnlAmount: 225000,
+        realizedR: 2.25,
+        ruleCompliance: "Yes",
+        mistakes: [],
+        notes: "HBM 수급 지속 확인 후 돌파 구간에 정석 진입. 1차 목표가 도달 시 계획대로 분할 익절 완료.",
+        reviewed: true
+    };
+
+    const SAMPLE_SKIP_TEMPLATE = {
+        id: "skip-sample-1",
+        isSample: true,
+        date: getKstIsoDate(0),
+        stockName: "삼천당제약",
+        intendedSetup: "시초가 갭상승 추격",
+        reason: "시초 갭이 +7% 이상 과도하게 떠서 손절폭 대비 손익비가 1:1도 나오지 않아 뇌동매매를 참고 비진입함.",
+        marketContext: "외인 선물 매도세 강한 장세"
+    };
+
+    function isUntouchedSampleJournal(j) {
+        if (!j) return false;
+        if (j.isSample === true) return true;
+        return j.id === 'journal-sample-1'
+            && String(j.stockName || '').trim() === 'SK하이닉스'
+            && Number(j.entryPrice) === 185000
+            && Number(j.exitPrice) === 194000
+            && Number(j.stopLoss) === 181000
+            && Number(j.shares) === 25;
+    }
+
+    function isUntouchedSampleSkip(s) {
+        if (!s) return false;
+        if (s.isSample === true) return true;
+        return s.id === 'skip-sample-1'
+            && String(s.stockName || '').trim() === '삼천당제약'
+            && String(s.intendedSetup || '').trim() === '시초가 갭상승 추격';
+    }
+
+    function getRealJournal(db) {
+        return ((db && db.journal) || []).filter(j => !isUntouchedSampleJournal(j));
+    }
+
+    function getRealSkipLogs(db) {
+        return ((db && db.skipLogs) || []).filter(s => !isUntouchedSampleSkip(s));
+    }
+
+    function normalizeCalcParams(raw = {}) {
+        const p = (raw && typeof raw === 'object') ? raw : {};
+        const keys = Object.keys(p).filter(k => p[k] !== undefined && p[k] !== null && p[k] !== '');
+        const isExternalHandoff = keys.length > 0;
+        const code = String(p.code || p.symbol || '').trim();
+        const stockName = String(p.stockName || p.name || p.symbol || p.code || '').trim();
+        const market = String(p.market || '').trim().toUpperCase();
+        const rawAsset = String(p.assetType || '').trim().toLowerCase();
+        const looksUsCode = /^[A-Za-z.\-^=]{1,12}$/.test(code) && !/^\d{6}$/.test(code);
+        const looksUsMarket = /NASDAQ|NYSE|AMEX|US|ETF|NMS|NYQ/.test(market);
+        let assetType = rawAsset;
+        if (!['krx', 'us', 'futures', 'crypto', 'custom'].includes(assetType)) {
+            assetType = (looksUsCode || looksUsMarket || String(p.currency || '').toUpperCase() === 'USD') ? 'us' : 'krx';
+        }
+        const entryRaw = (p.entryPrice !== undefined && p.entryPrice !== '') ? p.entryPrice : p.entry;
+        const stopRaw = (p.stopPrice !== undefined && p.stopPrice !== '') ? p.stopPrice : p.stop;
+        const targetRaw = (p.targetPrice !== undefined && p.targetPrice !== '') ? p.targetPrice : p.target;
+        const entryNum = Number(entryRaw);
+        const stopNum = Number(stopRaw);
+        const targetNum = Number(targetRaw);
+        const hasValidEntry = Number.isFinite(entryNum) && entryNum > 0;
+        const hasValidStop = Number.isFinite(stopNum) && stopNum > 0;
+        const hasValidTarget = Number.isFinite(targetNum) && targetNum > 0;
+        return {
+            assetType,
+            code,
+            symbol: code || stockName,
+            stockName,
+            market: market || (assetType === 'us' ? 'NASDAQ' : 'KOSPI'),
+            currency: assetType === 'us' ? 'USD' : (assetType === 'crypto' ? 'USDT' : 'KRW'),
+            timeframe: String(p.timeframe || '').trim(),
+            requestedTimeframe: String(p.requestedTimeframe || '').trim(),
+            source: String(p.source || '').trim(),
+            entryPrice: hasValidEntry ? entryNum : '',
+            stopPrice: hasValidStop ? stopNum : '',
+            targetPrice: hasValidTarget ? targetNum : '',
+            isExternalHandoff,
+            hasValidExternalPrices: hasValidEntry && hasValidStop,
+        };
+    }
+
     // 기본 초기 데이터 (최초 접속 시 빈 화면 대신 실전 가이드용 데이터 제공)
     const DEFAULT_DATA = {
         profile: {
@@ -70,37 +188,8 @@
                 }
             }
         ],
-        journal: [
-            {
-                id: "journal-sample-1",
-                entryDate: new Date(Date.now() - 86400000 * 2).toISOString().split('T')[0],
-                exitDate: new Date(Date.now() - 86400000 * 1).toISOString().split('T')[0],
-                stockName: "SK하이닉스",
-                stockCode: "000660",
-                market: "KOSPI",
-                setup: "신고점 돌파",
-                entryPrice: 185000,
-                exitPrice: 194000,
-                stopLoss: 181000,
-                shares: 25,
-                pnlAmount: 225000,
-                realizedR: 2.25,
-                ruleCompliance: "Yes", // Yes, Partial, No
-                mistakes: [],
-                notes: "HBM 수급 지속 확인 후 돌파 구간에 정석 진입. 1차 목표가 도달 시 계획대로 분할 익절 완료.",
-                reviewed: true
-            }
-        ],
-        skipLogs: [
-            {
-                id: "skip-sample-1",
-                date: new Date().toISOString().split('T')[0],
-                stockName: "삼천당제약",
-                intendedSetup: "시초가 갭상승 추격",
-                reason: "시초 갭이 +7% 이상 과도하게 떠서 손절폭 대비 손익비가 1:1도 나오지 않아 뇌동매매를 참고 비진입함.",
-                marketContext: "외인 선물 매도세 강한 장세"
-            }
-        ]
+        journal: [],
+        skipLogs: []
     };
 
     // -------------------------------------------------------------
@@ -136,7 +225,7 @@
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
-            const dateStr = new Date().toISOString().split('T')[0].replace(/-/g, '');
+            const dateStr = getKstIsoDate(0).replace(/-/g, '');
             a.href = url;
             a.download = `dajavata_trading_backup_${dateStr}.json`;
             a.click();
@@ -190,7 +279,7 @@
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
-            const dateStr = new Date().toISOString().split('T')[0].replace(/-/g, '');
+            const dateStr = getKstIsoDate(0).replace(/-/g, '');
             a.href = url;
             a.download = `dajavata_trade_journal_${dateStr}.csv`;
             a.click();
@@ -768,7 +857,7 @@
             const db = Storage.load();
             const plans = db.plans || [];
             const activePlans = plans.filter(p => p.status === '진행중' || p.status === '초안');
-            const journal = db.journal || [];
+            const journal = getRealJournal(db);
             const unreviewedTrades = journal.filter(j => !j.reviewed);
             
             // 주간/전체 요약 통계 계산
@@ -1216,7 +1305,7 @@
                 db.skipLogs = db.skipLogs || [];
                 db.skipLogs.unshift({
                     id: "skip-" + Date.now(),
-                    date: new Date().toISOString().split('T')[0],
+                    date: getKstIsoDate(0),
                     stockName: stock,
                     intendedSetup: intent,
                     reason: reason,
@@ -1229,11 +1318,48 @@
         },
 
         // 2. 글로벌 멀티자산 포지션 & 리스크 계산기 (Multi-Asset Risk Calculator View)
-        renderCalculator(container, initialParams = {}) {
+        renderCalculator(container, rawInitialParams = {}) {
             const db = Storage.load();
             const profile = db.profile || {};
+            const initialParams = normalizeCalcParams(rawInitialParams);
 
             let currentAsset = initialParams.assetType || 'krx'; // 'krx', 'us', 'futures', 'crypto', 'custom'
+
+            const fmtHandoffPx = (v) => {
+                if (v === '' || !Number.isFinite(Number(v))) return '-';
+                return initialParams.currency === 'USD'
+                    ? `$${Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : `${Math.round(Number(v)).toLocaleString()}원`;
+            };
+            let handoffBannerHtml = '';
+            if (initialParams.isExternalHandoff) {
+                if (initialParams.hasValidExternalPrices) {
+                    const tfTxt = initialParams.timeframe ? ` · 주기 ${escHtml(initialParams.timeframe)}` : '';
+                    const srcTxt = initialParams.source ? `[${escHtml(initialParams.source)}] ` : '';
+                    const codeTxt = initialParams.code && !initialParams.stockName.includes(initialParams.code) ? ` (${escHtml(initialParams.code)})` : '';
+                    handoffBannerHtml = `
+                        <div class="tw-calc-handoff-banner ok" id="tw-calc-handoff-banner">
+                            <span class="tw-ch-badge">📥 차트 타점 수신</span>
+                            <span class="tw-ch-summary">
+                                ${srcTxt}<strong>${escHtml(initialParams.stockName || initialParams.code || '종목')}</strong>${codeTxt}
+                                · <b>${escHtml(initialParams.market)}</b> · <b>${escHtml(initialParams.currency)}</b>${tfTxt}
+                                · 진입 <b>${fmtHandoffPx(initialParams.entryPrice)}</b>
+                                / 손절 <b>${fmtHandoffPx(initialParams.stopPrice)}</b>
+                                / 목표 <b>${fmtHandoffPx(initialParams.targetPrice)}</b>
+                            </span>
+                        </div>
+                    `;
+                } else {
+                    handoffBannerHtml = `
+                        <div class="tw-calc-handoff-banner warn" id="tw-calc-handoff-banner">
+                            <span class="tw-ch-badge">⚠️ 전송 가격 확인 필요</span>
+                            <span class="tw-ch-summary">
+                                <strong>${escHtml(initialParams.stockName || initialParams.code || '전송된 종목')}</strong> (${escHtml(initialParams.market)} · ${escHtml(initialParams.currency)})의 진입/손절 가격을 정상 수신하지 못해 예시 수량 산출을 중단했습니다. 가격을 직접 입력해 주세요.
+                            </span>
+                        </div>
+                    `;
+                }
+            }
 
             container.innerHTML = `
                 <div class="tw-header">
@@ -1248,6 +1374,7 @@
                         </button>
                     </div>
                 </div>
+                ${handoffBannerHtml}
 
                 <!-- 자산군 선택 세그먼트 (복붙 방지 다자바타 독자 탭) -->
                 <div class="tw-market-tabs" id="calc-market-tabs">
@@ -1593,7 +1720,11 @@
                     stopInput.placeholder = "종목 선택 시 -4% 자동계산";
                     targetInput.placeholder = "종목 선택 시 +8% 자동계산";
 
-                    if (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) < 1000) {
+                    if (forceResetPrices && !initialParams.isExternalHandoff) {
+                        entryInput.value = "72000";
+                        stopInput.value = "69100";
+                        targetInput.value = "77800";
+                    } else if (!initialParams.isExternalHandoff && (!entryInput.value || parseFloat(entryInput.value) < 1000)) {
                         entryInput.value = "72000";
                         stopInput.value = "69100";
                         targetInput.value = "77800";
@@ -1646,7 +1777,7 @@
                     stopInput.placeholder = "예: 130.00";
                     targetInput.placeholder = "예: 148.00";
 
-                    if (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) > 2000) {
+                    if (!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) > 2000)) {
                         entryInput.value = "135.50";
                         if (currentDirection === 'Short') {
                             stopInput.value = "141.00";
@@ -2355,16 +2486,16 @@
             }
 
             // AI 차트 스캐너 등 외부에서 전달된 타점 파라미터가 있다면 우선 주입
-            if (initialParams.entryPrice) entryInput.value = initialParams.entryPrice;
+            if (initialParams.entryPrice !== '' && initialParams.entryPrice !== undefined) entryInput.value = initialParams.entryPrice;
             else entryInput.value = "";
-            if (initialParams.stopPrice) stopInput.value = initialParams.stopPrice;
+            if (initialParams.stopPrice !== '' && initialParams.stopPrice !== undefined) stopInput.value = initialParams.stopPrice;
             else stopInput.value = "";
-            if (initialParams.targetPrice) targetInput.value = initialParams.targetPrice;
+            if (initialParams.targetPrice !== '' && initialParams.targetPrice !== undefined) targetInput.value = initialParams.targetPrice;
             else targetInput.value = "";
 
-            // 초기 렌더링 (외부 파라미터가 이미 있으면 가격 리셋 방지)
-            const hasExternalPrices = !!(initialParams.entryPrice && initialParams.stopPrice);
-            renderDynamicFields(currentAsset, !hasExternalPrices);
+            // 초기 렌더링 (외부 파라미터가 있거나 외부 전송 실패 시 예시 가격 강제 주입 방지)
+            const hasExternalPrices = !!initialParams.hasValidExternalPrices;
+            renderDynamicFields(currentAsset, !hasExternalPrices && !initialParams.isExternalHandoff);
 
             const itemNameInput = container.querySelector('#calc-item-name');
             if (passedName) {
@@ -2868,7 +2999,8 @@
         // 4. 매매일지 & 복기노트 (Trading Journal View)
         renderJournal(container, options = {}) {
             const db = Storage.load();
-            const journal = db.journal || [];
+            const journal = getRealJournal(db);
+            const skipLogs = getRealSkipLogs(db);
 
             if (options.action === 'new' || options.action === 'newFromPlan') {
                 this.renderJournalEditor(container, options.plan || null);
@@ -2880,19 +3012,42 @@
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-book-open"></i> JOURNAL & REVIEW</div>
                         <h1>매매일지 & 복기노트</h1>
-                        <p class="tw-desc">"솔직하게 기록하고, 차분하게 복기해야 비로소 성장합니다."</p>
+                        <p class="tw-desc">"솔직하게 기록하고, 차분하게 복기해야 비로소 성장합니다." <span style="font-size:11.5px; color:var(--text-muted);">(거래일 기본값: KST · 예시 기록은 내 성과 통계에서 자동 제외)</span></p>
                     </div>
-                    <div class="tw-header-right">
+                    <div class="tw-header-right" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-toggle-journal-sample" type="button">
+                            <i class="ph ph-eye"></i> 예시 보기
+                        </button>
                         <button class="tw-btn tw-btn-primary tw-btn-sm" id="btn-create-journal">
                             <i class="ph ph-plus-circle"></i> + 새 매매 기록
                         </button>
                     </div>
                 </div>
 
+                <div id="tw-journal-sample-box" class="tw-sample-preview-box" style="display:none;">
+                    <div class="tw-sample-head">
+                        <strong>📖 작성 예시 (내 성과 통계에는 포함되지 않습니다)</strong>
+                        <button type="button" class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-close-journal-sample">닫기</button>
+                    </div>
+                    <div class="tw-sample-grid">
+                        <div class="tw-sample-item">
+                            <span class="tw-sample-tag">매매일지 예시</span>
+                            <div><strong>${escHtml(SAMPLE_JOURNAL_TEMPLATE.stockName)}</strong> (${escHtml(SAMPLE_JOURNAL_TEMPLATE.market)} · ${escHtml(SAMPLE_JOURNAL_TEMPLATE.setup)})</div>
+                            <div class="tw-sample-meta">${formatKRW(SAMPLE_JOURNAL_TEMPLATE.entryPrice)} → ${formatKRW(SAMPLE_JOURNAL_TEMPLATE.exitPrice)} · ${SAMPLE_JOURNAL_TEMPLATE.shares}주 · <b class="pos">+${formatNumber(SAMPLE_JOURNAL_TEMPLATE.realizedR, 2)}R</b></div>
+                            <div class="tw-sample-note">${escHtml(SAMPLE_JOURNAL_TEMPLATE.notes)}</div>
+                        </div>
+                        <div class="tw-sample-item">
+                            <span class="tw-sample-tag">비진입 예시</span>
+                            <div><strong>${escHtml(SAMPLE_SKIP_TEMPLATE.stockName)}</strong> · ${escHtml(SAMPLE_SKIP_TEMPLATE.intendedSetup)}</div>
+                            <div class="tw-sample-note">${escHtml(SAMPLE_SKIP_TEMPLATE.reason)}</div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="tw-tab-nav" id="journal-tab-nav">
                     <div class="tw-tab-item active" data-tab="tab-all-journal">전체 매매 (${journal.length}건)</div>
                     <div class="tw-tab-item" data-tab="tab-unreviewed">복기 대기 (${journal.filter(j => !j.reviewed).length}건)</div>
-                    <div class="tw-tab-item" data-tab="tab-skip-logs">비진입 기록 (${(db.skipLogs || []).length}건)</div>
+                    <div class="tw-tab-item" data-tab="tab-skip-logs">비진입 기록 (${skipLogs.length}건)</div>
                     <div class="tw-tab-item" data-tab="tab-calendar">매매 캘린더</div>
                 </div>
 
@@ -2992,7 +3147,7 @@
                             <h3><i class="ph ph-hand-palm"></i> 뇌동매매 방지 비진입 기록</h3>
                             <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-add-skip-journal">+ 비진입 기록</button>
                         </div>
-                        ${(db.skipLogs || []).length === 0 ? `
+                        ${skipLogs.length === 0 ? `
                             <div class="tw-empty-box">
                                 <i class="ph ph-shield"></i>
                                 아직 기록된 비진입 사유가 없습니다.
@@ -3008,7 +3163,7 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    ${db.skipLogs.map(s => `
+                                    ${skipLogs.map(s => `
                                         <tr>
                                             <td>${escHtml(s.date)}</td>
                                             <td><strong style="color:#fff;">${escHtml(s.stockName)}</strong></td>
@@ -3097,6 +3252,19 @@
             const skipBtn = container.querySelector('#btn-add-skip-journal');
             if (skipBtn) skipBtn.addEventListener('click', () => this.showSkipLogModal(container));
 
+            // 예시 보기 토글
+            const btnSample = container.querySelector('#btn-toggle-journal-sample');
+            const sampleBox = container.querySelector('#tw-journal-sample-box');
+            const btnSampleClose = container.querySelector('#btn-close-journal-sample');
+            if (btnSample && sampleBox) {
+                btnSample.addEventListener('click', () => {
+                    sampleBox.style.display = sampleBox.style.display === 'none' ? 'block' : 'none';
+                });
+            }
+            if (btnSampleClose && sampleBox) {
+                btnSampleClose.addEventListener('click', () => { sampleBox.style.display = 'none'; });
+            }
+
             // 복기 버튼
             container.querySelectorAll('.btn-view-review').forEach(btn => {
                 btn.addEventListener('click', () => {
@@ -3109,7 +3277,7 @@
 
         // 매매일지 작성기
         renderJournalEditor(container, plan = null, defaultDate = null) {
-            const todayStr = defaultDate || new Date().toISOString().split('T')[0];
+            const todayStr = defaultDate || getKstIsoDate(0);
 
             container.innerHTML = `
                 <div class="tw-header">
@@ -3734,7 +3902,7 @@
         // 5. 성과 분석실 (Performance Analytics View)
         renderAnalytics(container) {
             const db = Storage.load();
-            const journal = db.journal || [];
+            const journal = getRealJournal(db);
 
             const totalTrades = journal.length;
             const wins = journal.filter(j => (j.pnlAmount || 0) > 0);
@@ -3825,8 +3993,8 @@
         renderVault(container) {
             const db = Storage.load();
             const plansCount = (db.plans || []).length;
-            const journalCount = (db.journal || []).length;
-            const skipCount = (db.skipLogs || []).length;
+            const journalCount = getRealJournal(db).length;
+            const skipCount = getRealSkipLogs(db).length;
 
             container.innerHTML = `
                 <div class="tw-header">
@@ -3934,8 +4102,29 @@
     window.TraderRoom = {
         currentView: 'trader-today',
 
-        navigate(viewAction, params = {}) {
+        navigate(viewAction, params = {}, navOptions = {}) {
             this.currentView = viewAction;
+
+            // 주소창 URL & 뒤로가기 히스토리 동기화 (차트 스캐너/타임머신 → 계산기 전환 포함)
+            try {
+                if (!navOptions || !navOptions.skipUrlPush) {
+                    const curParams = new URLSearchParams(window.location.search);
+                    const curView = curParams.get('view') || '';
+                    const curTab = curParams.get('tab') || '';
+                    const alreadySame = (curView === 'trader' && curTab === viewAction) || (curView === viewAction);
+                    if (!alreadySame && window.history && typeof window.history.pushState === 'function') {
+                        const nextUrl = new URL(window.location.href);
+                        nextUrl.search = '';
+                        nextUrl.searchParams.set('view', 'trader');
+                        nextUrl.searchParams.set('tab', viewAction);
+                        const normCode = params && (params.code || params.symbol);
+                        if (viewAction === 'trader-calc' && normCode) {
+                            nextUrl.searchParams.set('code', String(normCode).trim());
+                        }
+                        window.history.pushState({ view: 'trader', tab: viewAction }, '', nextUrl.pathname + nextUrl.search);
+                    }
+                }
+            } catch (e) {}
 
             const workspace = document.getElementById('trader-workspace-container');
             const defaultView = document.getElementById('default-view-container');
@@ -4003,7 +4192,7 @@
                     const hasSavedDb = !!localStorage.getItem(DB_KEY);
                     const db = Storage.load();
                     const userPlans = (db.plans && db.plans.filter(p => p && p.id !== 'plan-sample-1').length) || 0;
-                    const userJournals = (db.journal && db.journal.filter(j => j && j.id !== 'journal-sample-1').length) || 0;
+                    const userJournals = getRealJournal(db).length;
                     const totalRecs = userPlans + userJournals;
                     const lastTs = Number(localStorage.getItem('dajavata_trader_last_backup_ts') || 0);
                     const daysSince = lastTs > 0 ? Math.floor((Date.now() - lastTs) / 86400000) : null;

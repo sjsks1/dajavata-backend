@@ -189,18 +189,30 @@ def calculate_stock_metrics(code, df_krx):
         # 기대수익률 (단순 예시)
         exp_return = max(0, high52_change)
         
-        # Market Cap from KRX
+        # Market Cap & Market (KOSPI/KOSDAQ/KONEX) from KRX
         marcap = 0
+        market_val = ''
         krx_row = df_krx[df_krx['Code'] == code]
         if not krx_row.empty:
             marcap = krx_row.iloc[0]['Marcap']
             name = krx_row.iloc[0]['Name']
+            if 'Market' in krx_row.columns and pd.notna(krx_row.iloc[0]['Market']):
+                raw_mkt = str(krx_row.iloc[0]['Market']).strip().upper()
+                if 'KOSPI' in raw_mkt:
+                    market_val = 'KOSPI'
+                elif 'KOSDAQ' in raw_mkt:
+                    market_val = 'KOSDAQ'
+                elif 'KONEX' in raw_mkt:
+                    market_val = 'KONEX'
+                else:
+                    market_val = raw_mkt
         else:
             name = code
             
         return {
             'code': code,
             'name': name,
+            'market': market_val or 'KRX',
             'current_price': float(current_price),
             'day1': float(day1),
             'day3': float(day3),

@@ -5702,13 +5702,13 @@
             try {
                 const isLight = document.body.classList.contains('light-theme');
                 const out = document.createElement('canvas');
-                const padTop = 64;
+                const scale = Math.max(1, cv.width / Math.max(1, cv.clientWidth || 900));
+                const padTop = Math.round(64 * scale);
                 out.width = cv.width;
                 out.height = cv.height + padTop;
                 const octx = out.getContext('2d');
                 octx.fillStyle = isLight ? '#ffffff' : '#0f172a';
                 octx.fillRect(0, 0, out.width, out.height);
-                const scale = Math.max(1, cv.width / Math.max(1, cv.clientWidth || 900));
                 octx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
                 octx.font = `800 ${Math.round(14 * scale)}px Pretendard, sans-serif`;
                 octx.fillText(titleEl.textContent || 'DAJAVATA Chart', Math.round(14 * scale), Math.round(22 * scale));
@@ -7632,19 +7632,7 @@
                         target = roundPx(w.bPx);
                     }
                     if (entry > 0 && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        window.TraderRoom.navigate('trader-calc', {
-                            assetType: state.isOverseas ? 'us' : 'krx',
-                            code: (state.stock && state.stock.code) || '',
-                            symbol: (state.stock && state.stock.code) || '',
-                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            entry,
-                            entryPrice: entry,
-                            stop,
-                            stopPrice: stop,
-                            target,
-                            targetPrice: target,
-                        });
+                        sendToRiskCalculator(entry, stop, target, '자동 피보나치');
                     }
                 });
             }
@@ -7707,19 +7695,7 @@
                     const stop = roundPx(Math.max(1, v.activeSup.lo));
                     const target = roundPx((v.activeRes && v.activeRes.mid > v.lastClose) ? v.activeRes.mid : (v.lastClose + (v.lastClose - v.activeSup.lo) * 2));
                     if (entry > stop && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        window.TraderRoom.navigate('trader-calc', {
-                            assetType: state.isOverseas ? 'us' : 'krx',
-                            code: (state.stock && state.stock.code) || '',
-                            symbol: (state.stock && state.stock.code) || '',
-                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            entry,
-                            entryPrice: entry,
-                            stop,
-                            stopPrice: stop,
-                            target,
-                            targetPrice: target,
-                        });
+                        sendToRiskCalculator(entry, stop, target, '볼륨 지지·저항');
                     }
                 });
             }
@@ -7774,14 +7750,7 @@
                     const stop = roundPx(tr.curSL);
                     const target = roundPx(tr.tp2);
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        window.TraderRoom.navigate('trader-calc', {
-                            assetType: state.isOverseas ? 'us' : 'krx',
-                            code: (state.stock && state.stock.code) || '',
-                            symbol: (state.stock && state.stock.code) || '',
-                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            entry, entryPrice: entry, stop, stopPrice: stop, target, targetPrice: target,
-                        });
+                        sendToRiskCalculator(entry, stop, target, 'SMC 스윕 반전');
                     }
                 });
             }
@@ -7829,19 +7798,7 @@
                         target = roundPx((k.nearestRes && k.nearestRes.lo > k.lastClose) ? k.nearestRes.lo : (k.lastClose + (k.lastClose - k.nearestSup.lo) * 2));
                     }
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        window.TraderRoom.navigate('trader-calc', {
-                            assetType: state.isOverseas ? 'us' : 'krx',
-                            code: (state.stock && state.stock.code) || '',
-                            symbol: (state.stock && state.stock.code) || '',
-                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            entry,
-                            entryPrice: entry,
-                            stop,
-                            stopPrice: stop,
-                            target,
-                            targetPrice: target,
-                        });
+                        sendToRiskCalculator(entry, stop, target, '키레벨 합류존');
                     }
                 });
             }
@@ -7907,14 +7864,7 @@
                     const estTarget = Math.max(lat.curU + lat.patH * 0.85, a.lastClose + (a.lastClose - stop) * 2);
                     const target = roundPx(estTarget);
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        window.TraderRoom.navigate('trader-calc', {
-                            assetType: state.isOverseas ? 'us' : 'krx',
-                            code: (state.stock && state.stock.code) || '',
-                            symbol: (state.stock && state.stock.code) || '',
-                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            entry, entryPrice: entry, stop, stopPrice: stop, target, targetPrice: target,
-                        });
+                        sendToRiskCalculator(entry, stop, target, 'SMC 스윕 반전');
                     }
                 });
             }
@@ -7952,14 +7902,7 @@
                     const stop = roundPx(Math.max(1, t5.st.lastVal));
                     const target = roundPx(entry + (entry - stop) * 2.5);
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        window.TraderRoom.navigate('trader-calc', {
-                            assetType: state.isOverseas ? 'us' : 'krx',
-                            code: (state.stock && state.stock.code) || '',
-                            symbol: (state.stock && state.stock.code) || '',
-                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            entry, entryPrice: entry, stop, stopPrice: stop, target, targetPrice: target,
-                        });
+                        sendToRiskCalculator(entry, stop, target, 'SMC 스윕 반전');
                     }
                 });
             }
@@ -8004,14 +7947,7 @@
                     const stop = roundPx(validStops.length ? validStops[0] : Math.max(1, entry * 0.95));
                     const target = roundPx(entry + (entry - stop) * 2.0);
                     if (entry > stop && target > entry && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        window.TraderRoom.navigate('trader-calc', {
-                            assetType: state.isOverseas ? 'us' : 'krx',
-                            code: (state.stock && state.stock.code) || '',
-                            symbol: (state.stock && state.stock.code) || '',
-                            name: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            stockName: (state.stock && (state.stock.name || state.stock.code)) || '',
-                            entry, entryPrice: entry, stop, stopPrice: stop, target, targetPrice: target,
-                        });
+                        sendToRiskCalculator(entry, stop, target, 'SMC 스윕 반전');
                     }
                 });
             }
@@ -8205,12 +8141,22 @@
         const defTarget = roundPx(lastClose + atr * 3.0);
         const stockName = (state.stock && (state.stock.name || state.stock.code)) || '현재 종목';
         const stockCode = (state.stock && state.stock.code) || '';
-        const tfMeta = getTfMeta(state.timeframe);
+        const dm = state.datasetMeta || {};
+        const actualTf = dm.actualTf || state.timeframe || '1D';
+        const tfMeta = getTfMeta(actualTf);
         const tfVolText = tfMeta.isDaily ? '일별' : tfMeta.label;
         const tfBarUnit = tfMeta.barWord;
-        const tfSubDesc = tfMeta.isDaily
+        const metaParts = [];
+        metaParts.push(`실제 주기: ${tfMeta.label}${dm.isFallbackDaily && dm.requestedTf ? ` (요청 ${dm.requestedTf} → 일봉 대체)` : ''}`);
+        if (dm.provider) metaParts.push(`공급자: ${dm.provider}`);
+        if (dm.lastBarKst) metaParts.push(`마지막 봉: ${dm.lastBarKst}`);
+        const closeOnlyWarn = dm.isCloseOnly
+            ? `<span style="display:block; margin-top:6px; padding:6px 10px; border-radius:6px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); color:#fbbf24; font-size:11.5px;">⚠️ 현재 데이터는 종가 기준 시세(고·저가 결측)입니다. 장중 꼬리·손절 선도달은 종가 기준으로만 참고하세요.</span>`
+            : '';
+        const tfSubDesc = (tfMeta.isDaily
             ? `${esc(stockName)} (${esc(stockCode)}) 실제 최근 일별 변동성 기반 3,000회 부트스트랩 검증`
-            : `${esc(stockName)} (${esc(stockCode)}) 현재 ${esc(tfMeta.label)} 변동성 기반 3,000회 부트스트랩 검증 (일봉 기준 권장)`;
+            : `${esc(stockName)} (${esc(stockCode)}) 현재 ${esc(tfMeta.label)} 변동성 기반 3,000회 부트스트랩 검증 (일봉 기준 권장)`)
+            + `<span style="display:block; font-size:11px; color:#94a3b8; margin-top:3px;">${esc(metaParts.join(' · '))}</span>${closeOnlyWarn}`;
 
         const overlay = document.createElement('div');
         overlay.id = 'cql-tm-modal-overlay';
@@ -8339,18 +8285,39 @@
             const stop = Number(document.getElementById('cql-in-stop').value);
             const target = Number(document.getElementById('cql-in-target').value);
             closeAllModals();
-            if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                window.TraderRoom.navigate('trader-calc', {
-                    code: stockCode,
-                    name: stockName,
-                    entry,
-                    stop,
-                    target,
-                });
-            }
+            sendToRiskCalculator(entry, stop, target, '타임머신 시뮬레이터');
         });
 
         renderSim();
+    }
+
+    function sendToRiskCalculator(entry, stop, target, sourceLabel = '차트 퀀트 랩') {
+        if (!window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
+        const st = state.stock || {};
+        const code = String(st.code || '').trim();
+        const name = String(st.name || code || '').trim();
+        const isUs = !!state.isOverseas || (/^[A-Za-z.\-^=]{1,12}$/.test(code) && !/^\d{6}$/.test(code));
+        const market = String(st.market || (isUs ? 'NASDAQ' : 'KOSPI')).trim();
+        const dm = state.datasetMeta || {};
+        const actualTf = dm.actualTf || state.timeframe || '1D';
+        window.TraderRoom.navigate('trader-calc', {
+            assetType: isUs ? 'us' : 'krx',
+            code,
+            symbol: code,
+            name,
+            stockName: name,
+            market,
+            currency: isUs ? 'USD' : 'KRW',
+            timeframe: actualTf,
+            requestedTimeframe: dm.requestedTf || state.timeframe || actualTf,
+            entry,
+            entryPrice: entry,
+            stop,
+            stopPrice: stop,
+            target,
+            targetPrice: target,
+            source: sourceLabel,
+        });
     }
 
     // =========================================================================
@@ -8748,7 +8715,7 @@
             }
             renderSummaryBar();
         },
-        onCandlesLoaded(candles, stock, isOverseas, timeframe) {
+        onCandlesLoaded(candles, stock, isOverseas, timeframe, datasetMeta = null) {
             const prevCode = state.stock && state.stock.code;
             const nextCode = stock && stock.code;
             if (prevCode && nextCode && prevCode !== nextCode) {
@@ -8757,7 +8724,8 @@
             state.candles = Array.isArray(candles) ? candles : [];
             state.stock = stock || null;
             state.isOverseas = !!isOverseas;
-            state.timeframe = timeframe || '1D';
+            state.datasetMeta = datasetMeta || null;
+            state.timeframe = (datasetMeta && datasetMeta.actualTf) || timeframe || '1D';
             // Lazy Compute: reset cached outputs and compute ONLY currently active (ON) engines!
             state.vcp = null;
             state.oneil = null;

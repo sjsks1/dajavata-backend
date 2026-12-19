@@ -1242,6 +1242,94 @@
         return '실시간 연동';
     }
 
+    // 비-0시작 코스피 주요 상장사 안전 폴백 맵 (구형 캐시에 market 필드가 없을 때만 사용)
+    const KOSPI_NON_ZERO_FALLBACK = new Set([
+        '105560', '108670', '111770', '128940', '138040', '139480', '161390', '161890',
+        '175330', '180640', '192080', '204320', '207940', '214320', '241560', '251270',
+        '259960', '267250', '267260', '271560', '272210', '282330', '285130', '298040',
+        '302440', '316140', '323410', '326030', '329180', '336260', '352820', '361610',
+        '373220', '377300', '383220', '402340', '450080', '454910'
+    ]);
+
+    function resolveKrMarket(raw) {
+        const m = String((raw && raw.market) || '').trim().toUpperCase();
+        if (m === 'KOSPI' || m === 'KOSDAQ' || m === 'KONEX') return m;
+        const code = String((raw && raw.code) || '').trim();
+        if (KOSPI_NON_ZERO_FALLBACK.has(code)) return 'KOSPI';
+        return 'KRX';
+    }
+
+    function getStockSizeMeta(stock) {
+        if (!stock) return { label: '시세', value: '실시간' };
+        if (stock.sizeLabel && stock.sizeValue) {
+            return { label: stock.sizeLabel, value: stock.sizeValue };
+        }
+        const raw = String(stock.tradeAmount || '').trim();
+        if (!raw || raw === '-' || raw === '실시간' || raw === '실시간 연동') {
+            return { label: '시세', value: raw || '실시간' };
+        }
+        if (raw.startsWith('시총 ')) return { label: '시가총액', value: raw.slice(3).trim() };
+        if (raw.startsWith('순자산 ')) return { label: 'AUM', value: raw.slice(4).trim() };
+        if (raw.startsWith('AUM ')) return { label: 'AUM', value: raw.slice(4).trim() };
+        if (raw.includes('ETF')) return { label: '구분', value: raw };
+        return { label: '거래대금', value: raw };
+    }
+
+    // 결정론적(정렬 순서 독립) 객관적 수치 기반 전략 분류기 (#02)
+    function classifyDeterministicStrategy(raw, isOverseas = false) {
+        const chg = Number(raw.day1 !== undefined && raw.day1 !== null ? raw.day1
+            : (raw.changeRate !== undefined && raw.changeRate !== null ? raw.changeRate
+                : (raw.d1 !== undefined && raw.d1 !== null ? raw.d1 : (raw.changePct ?? 0))));
+        const d1 = Number.isFinite(chg) ? chg : 0;
+        const d3Raw = raw.day3 !== undefined && raw.day3 !== null ? Number(raw.day3)
+            : (raw.d5 !== undefined && raw.d5 !== null ? Number(raw.d5) : null);
+        const d3 = Number.isFinite(d3Raw) ? d3Raw : null;
+        const h52Raw = raw.high52 !== undefined && raw.high52 !== null ? Number(raw.high52) : null;
+        const h52 = Number.isFinite(h52Raw) ? h52Raw : null;
+        const negRaw = raw.neglect52 !== undefined && raw.neglect52 !== null ? Number(raw.neglect52) : null;
+        const neg52 = Number.isFinite(negRaw) ? negRaw : null;
+        const updatedAt = String(raw.update || '').trim() || '최신 스냅샷';
+
+        let strategy = 'support-bounce';
+        let strategyName = '추세 지지선 반등';
+        let signalText = `일간 ${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}% · 지지 구간 관찰`;
+        let signalBasis = `일간 등락 ${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%`;
+
+        if (h52 !== null && h52 <= 8 && d1 >= 1.5) {
+            strategy = 'breakout-retest';
+            strategyName = '전고점 돌파 후 안착';
+            signalText = `52주 고점 근접(+${h52.toFixed(1)}% 이내) · 일간 +${d1.toFixed(2)}%`;
+            signalBasis = `52주 고점 거리 ${h52.toFixed(1)}% · 일간 +${d1.toFixed(2)}%`;
+        } else if (Math.abs(d1) <= 0.6 && (d3 === null || Math.abs(d3) <= 1.5)) {
+            strategy = 'bb-squeeze';
+            strategyName = '볼린저 밴드 스퀴즈';
+            signalText = `단기 변동폭 수축 (일간 ${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%)`;
+            signalBasis = `일간 ${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%${d3 !== null ? ` · 3일 ${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%` : ''}`;
+        } else if (d1 >= 2.5 && (d3 === null || d3 >= 3.5)) {
+            strategy = 'dual-buying';
+            strategyName = '외인·기관 쌍끌이';
+            signalText = `강세 모멘텀 +${d1.toFixed(2)}%${d3 !== null ? ` (3일 +${d3.toFixed(1)}%)` : ''}`;
+            signalBasis = `일간 +${d1.toFixed(2)}%${d3 !== null ? ` · 3일 +${d3.toFixed(1)}%` : ''} (실측 수급은 차트 내 매집대 확인)`;
+        } else if (neg52 !== null && neg52 <= 30 && d1 > 0) {
+            strategy = 'rsi-gold';
+            strategyName = 'Wilder RSI 골든크로스';
+            signalText = `52주 저점대(${neg52.toFixed(0)}%) 반등 +${d1.toFixed(2)}%`;
+            signalBasis = `52주 위치 ${neg52.toFixed(1)}% · 반등 +${d1.toFixed(2)}%`;
+        } else if (neg52 !== null && neg52 >= 70 && d1 >= -1.0) {
+            strategy = 'ma-converge';
+            strategyName = '이평선 수렴 & 정배열';
+            signalText = `52주 상위 추세(${neg52.toFixed(0)}%) 유지`;
+            signalBasis = `52주 위치 ${neg52.toFixed(1)}% · 일간 ${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%`;
+        } else if (d1 >= 0.8) {
+            strategy = 'ict-smc';
+            strategyName = 'ICT 스마트 머니';
+            signalText = `양봉 모멘텀 +${d1.toFixed(2)}% · 캔들 구름대 검증`;
+            signalBasis = `일간 +${d1.toFixed(2)}% · ${isOverseas ? 'US' : 'KRX'} 시세 기준`;
+        }
+
+        return { strategy, strategyName, signalText, signalBasis, signalUpdatedAt: updatedAt };
+    }
+
     function createUsStockEntry(raw, idx = 0) {
         const code = String(raw.code || raw.symbol || raw.s || raw.ticker || '').trim().toUpperCase();
         const name = raw.name || raw.n || raw.company || code;
@@ -1255,19 +1343,19 @@
         const tradeAmount = raw.tradeAmount || formatUsCapLabel(mc);
         const theme = raw.theme || raw.sector || raw.category || '미국 나스닥/뉴욕 상장주';
 
-        const strategies = [
-            { id: 'ict-smc', name: 'ICT 스마트 머니' },
-            { id: 'rsi-gold', name: 'Wilder RSI 골든크로스' },
-            { id: 'support-bounce', name: '추세 지지선 반등' },
-            { id: 'breakout-retest', name: '전고점 돌파 후 안착' },
-            { id: 'ma-converge', name: '이평선 수렴 & 정배열' },
-            { id: 'bb-squeeze', name: '볼린저 밴드 스퀴즈' },
-            { id: 'dual-buying', name: '외인·기관 쌍끌이' }
-        ];
-        const chosen = raw.strategy ? { id: raw.strategy, name: raw.strategyName || 'ICT 스마트 머니' } : strategies[idx % strategies.length];
+        const det = classifyDeterministicStrategy({
+            changeRate: isNaN(chgRate) ? 0 : chgRate,
+            d5: raw.d5,
+            high52: raw.high52,
+            neglect52: raw.neglect52,
+            update: raw.update || ''
+        }, true);
+        const chosen = raw.strategy
+            ? { id: raw.strategy, name: raw.strategyName || det.strategyName }
+            : { id: det.strategy, name: det.strategyName };
         const stopPrice = parseFloat((price * 0.965).toFixed(2));
         const targetPrice = parseFloat((price * 1.09).toFixed(2));
-        const sigText = raw.signalText || (chgRate >= 2.0 ? '기관 FVG 돌파 · 수급 유입' : (chgRate >= 0 ? '스마트머니 구름대 지지 반등' : '하단 OB/지지선 리테스트'));
+        const sigText = raw.signalText || det.signalText;
 
         return {
             code,
@@ -1284,10 +1372,12 @@
             strategyName: chosen.name,
             signalStatus: chgRate >= 0 ? 'good' : 'warn',
             signalText: sigText,
+            signalBasis: det.signalBasis,
+            signalUpdatedAt: det.signalUpdatedAt,
             stopPrice,
             targetPrice,
             briefing: raw.briefing || {
-                reason: `${name}(${code})의 실시간 OHLCV 캔들 데이터를 기반으로 ICT 8대 구름대(FVG·OB·BPR) 및 유동성 스윕 타점을 실시간 분석합니다.`,
+                reason: `${name}(${code})의 실제 OHLCV 캔들 데이터를 기반으로 ICT 8대 구름대(FVG·OB·BPR) 및 지지·저항 구조를 분석합니다.`,
                 tradePlan: `현재가($${price.toFixed(2)}) 진입 시 스윙 지지선 이탈 손절가 $${stopPrice.toFixed(2)}(-3.5%), 1차 목표가 $${targetPrice.toFixed(2)}(+9.0%) 기준입니다.`,
                 supplyFlow: `${theme} 섹터 내 월가 기관·스마트머니 수급 및 기술적 추세 지지를 실시간 추적합니다.`
             }
@@ -1550,11 +1640,12 @@
     function integrateUniverseStocks(rawStocks) {
         const rawMap = new Map(rawStocks.map(s => [s.code, s]));
 
-        // 1. 대표 종목(INITIAL_FEATURED_STOCKS)의 가격/등락률/시총을 최신 실시간 데이터로 즉시 동기화
+        // 1. 대표 종목(INITIAL_FEATURED_STOCKS)의 가격/등락률/시총/전략을 최신 실시간 데이터로 즉시 동기화 (고정 해설 배제)
         INITIAL_FEATURED_STOCKS.forEach(stock => {
             const live = rawMap.get(stock.code);
             if (live && live.current_price) {
                 stock.price = live.current_price;
+                stock.market = resolveKrMarket(live) !== 'KRX' ? resolveKrMarket(live) : stock.market;
                 const chg = live.day1 !== null && live.day1 !== undefined ? parseFloat(live.day1) : stock.changeRate;
                 stock.changeRate = chg;
                 stock.dailyChangeRate = chg;
@@ -1563,41 +1654,30 @@
                 if (live.marcap) {
                     stock.tradeAmount = `시총 ${(live.marcap / 1e12).toFixed(1)}조`;
                 }
+                const det = classifyDeterministicStrategy(live, false);
+                stock.strategy = det.strategy;
+                stock.strategyName = det.strategyName;
+                stock.signalText = det.signalText;
+                stock.signalBasis = det.signalBasis;
+                stock.signalUpdatedAt = det.signalUpdatedAt;
                 stock.stopPrice = Math.round(stock.price * 0.965);
                 stock.targetPrice = Math.round(stock.price * 1.09);
-                if (stock.briefing) {
-                    stock.briefing.tradePlan = `현재가(${stock.price.toLocaleString()}원) 매수 시 손절 기준 ${stock.stopPrice.toLocaleString()}원(-3.5%), 1차 목표 ${stock.targetPrice.toLocaleString()}원(+9.0%)의 실시간 손익비 타점입니다.`;
-                }
+                stock.briefing = {
+                    reason: null,
+                    tradePlan: `현재가(${stock.price.toLocaleString()}원) 기준 손절 ${stock.stopPrice.toLocaleString()}원(-3.5%), 1차 목표 ${stock.targetPrice.toLocaleString()}원(+9.0%) 참고 구간입니다.`,
+                    supplyFlow: null
+                };
             }
         });
 
-        // 2. 전체 4,200 종목 정렬 및 150대 우량주 리스트 생성
+        // 2. 전체 4,200 종목 정렬 및 150대 우량주 리스트 생성 (결정론적 규칙 분류 + 실제 KRX 시장 필드 사용)
         const sorted = [...rawStocks].sort((a, b) => (b.marcap || 0) - (a.marcap || 0));
 
-        const enrichedList = sorted.slice(0, 150).map((st, idx) => {
+        const enrichedList = sorted.slice(0, 150).map((st) => {
             const chgRate = st.day1 !== null && st.day1 !== undefined ? parseFloat(st.day1) : 0;
             const price = st.current_price || 10000;
             const marcapTrillion = st.marcap ? (st.marcap / 1e12).toFixed(1) + '조' : '-';
-
-            let strategy = 'support-bounce';
-            let strategyName = '추세 지지선 반등';
-
-            if (idx % 5 === 0) {
-                strategy = 'ict-smc';
-                strategyName = 'ICT 스마트 머니';
-            } else if (idx % 4 === 1) {
-                strategy = 'rsi-gold';
-                strategyName = 'Wilder RSI 골든크로스';
-            } else if (chgRate > 3.0) {
-                strategy = 'breakout-retest';
-                strategyName = '전고점 돌파 후 안착';
-            } else if (Math.abs(chgRate) < 0.5) {
-                strategy = 'bb-squeeze';
-                strategyName = '볼린저 밴드 스퀴즈';
-            } else if (idx % 3 === 0) {
-                strategy = 'dual-buying';
-                strategyName = '외인·기관 쌍끌이';
-            }
+            const det = classifyDeterministicStrategy(st, false);
 
             const stopP = Math.round(price * 0.965);
             const targetP = Math.round(price * 1.09);
@@ -1605,7 +1685,7 @@
             return {
                 code: st.code,
                 name: st.name,
-                market: st.code.startsWith('0') ? 'KOSPI' : 'KOSDAQ',
+                market: resolveKrMarket(st),
                 price: price,
                 change: Math.round(price * (chgRate / 100)),
                 changeRate: chgRate,
@@ -1613,17 +1693,19 @@
                 _hasLiveDay1: true,
                 volume: '실시간',
                 tradeAmount: `시총 ${marcapTrillion}`,
-                strategy: strategy,
-                strategyName: strategyName,
-                theme: st.neglect52 ? `52주 소외지수 ${st.neglect52}` : '코스피/코스닥 대표주',
+                strategy: det.strategy,
+                strategyName: det.strategyName,
+                theme: st.neglect52 ? `52주 위치 ${Number(st.neglect52).toFixed(1)}%` : '코스피/코스닥 대표주',
                 signalStatus: chgRate >= 0 ? 'good' : 'warn',
-                signalText: chgRate >= 0 ? '추세 지지선 반등 유효' : '눌림목 지지선 테스트',
+                signalText: det.signalText,
+                signalBasis: det.signalBasis,
+                signalUpdatedAt: det.signalUpdatedAt,
                 stopPrice: stopP,
                 targetPrice: targetP,
                 briefing: {
-                    reason: `코스피/코스닥 주요 수급선 및 지지선(${stopP.toLocaleString()}원)을 방어하며 기술적 반등 흐름이 전개 중입니다.`,
-                    tradePlan: `현재가(${price.toLocaleString()}원) 기준 손절가 ${stopP.toLocaleString()}원(-3.5%), 1차 목표가 ${targetP.toLocaleString()}원(+9.0%)의 손익비 타점입니다.`,
-                    supplyFlow: `최근 시장 수급과 펀더멘털 지표(PER: ${st.PER || '-'}, PBR: ${st.PBR || '-'})를 바탕으로 도출된 시그널입니다.`
+                    reason: null,
+                    tradePlan: `현재가(${price.toLocaleString()}원) 기준 손절가 ${stopP.toLocaleString()}원(-3.5%), 1차 목표가 ${targetP.toLocaleString()}원(+9.0%)의 손익비 참고 타점입니다.`,
+                    supplyFlow: null
                 }
             };
         });
@@ -1715,7 +1797,10 @@
 
         const saveAndReturn = (ds) => {
             if (ds && !ds.isUnavailable && Array.isArray(ds.candles) && ds.candles.length >= 5) {
-                liveChartMemCache.set(cacheKey, { ts: Date.now(), dataset: ds });
+                const isFallbackMismatch = !!(ds.meta && ds.meta.isFallbackDaily && ds.meta.requestedTf && ds.meta.actualTf && ds.meta.requestedTf !== ds.meta.actualTf);
+                if (!isFallbackMismatch) {
+                    liveChartMemCache.set(cacheKey, { ts: Date.now(), dataset: ds });
+                }
             }
             return ds;
         };
@@ -1743,7 +1828,10 @@
                             if (isOverseas && data.exchangeName && !stock.market) {
                                 stock.market = data.exchangeName === 'NMS' ? 'NASDAQ' : (data.exchangeName === 'NYQ' ? 'NYSE' : data.exchangeName);
                             }
-                            return saveAndReturn(parseLivePriceInfos(data.priceInfos, tf, stock, isOverseas));
+                            return saveAndReturn(parseLivePriceInfos(data.priceInfos, tf, stock, isOverseas, {
+                                requestedTf: tf,
+                                provider: isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API'
+                            }));
                         }
                     }
                 } catch (err) {
@@ -1772,16 +1860,19 @@
                     if (pts.length >= 5) {
                         const dates = [];
                         const ohlc = [];
+                        let hasRealOhlcCount = 0;
                         for (let i = 0; i < pts.length; i++) {
                             const pt = pts[i];
                             const dRaw = String(pt.date || pt.d || '');
                             const cVal = parseFloat(pt.close !== undefined ? pt.close : (pt.c !== undefined ? pt.c : pt.price));
                             if (dRaw && !isNaN(cVal) && cVal > 0) {
-                                const prevVal = i > 0 ? parseFloat(pts[i - 1].close || pts[i - 1].c || cVal) : cVal;
-                                const oVal = parseFloat(pt.open !== undefined ? pt.open : (pt.o !== undefined ? pt.o : prevVal));
-                                const spread = Math.max(Math.abs(cVal - oVal) * 0.65, cVal * 0.008);
-                                const hVal = parseFloat(pt.high !== undefined ? pt.high : (pt.h !== undefined ? pt.h : Math.max(oVal, cVal) + spread));
-                                const lVal = parseFloat(pt.low !== undefined ? pt.low : (pt.l !== undefined ? pt.l : Math.min(oVal, cVal) - spread));
+                                const hasH = (pt.high !== undefined && pt.high !== null) || (pt.h !== undefined && pt.h !== null);
+                                const hasL = (pt.low !== undefined && pt.low !== null) || (pt.l !== undefined && pt.l !== null);
+                                const hasO = (pt.open !== undefined && pt.open !== null) || (pt.o !== undefined && pt.o !== null);
+                                if (hasH && hasL) hasRealOhlcCount++;
+                                const oVal = hasO ? parseFloat(pt.open !== undefined ? pt.open : pt.o) : cVal;
+                                const hVal = hasH ? parseFloat(pt.high !== undefined ? pt.high : pt.h) : Math.max(oVal, cVal);
+                                const lVal = hasL ? parseFloat(pt.low !== undefined ? pt.low : pt.l) : Math.min(oVal, cVal);
                                 const formattedDate = dRaw.includes('-') ? dRaw.substring(0, 10) : `${dRaw.substring(0, 4)}-${dRaw.substring(4, 6)}-${dRaw.substring(6, 8)}`;
                                 dates.push(formattedDate);
                                 ohlc.push([
@@ -1793,7 +1884,12 @@
                             }
                         }
                         if (dates.length >= 5) {
-                            return saveAndReturn(parseSmcChartDataset({ dates, ohlc }, tf, stock, true));
+                            const isCloseOnly = hasRealOhlcCount < Math.max(3, Math.floor(dates.length * 0.5));
+                            return saveAndReturn(parseSmcChartDataset({ dates, ohlc }, tf, stock, true, {
+                                requestedTf: tf,
+                                provider: isCloseOnly ? 'GoodStock123 (종가 기준)' : 'GoodStock123 일봉 API',
+                                isCloseOnly
+                            }));
                         }
                     }
                 }
@@ -1817,7 +1913,10 @@
                     if (res.ok) {
                         const data = await res.json();
                         if (data && data.dates && data.dates.length > 0 && data.ohlc && data.ohlc.length > 0) {
-                            return saveAndReturn(parseSmcChartDataset(data, tf, stock, isOverseas));
+                            return saveAndReturn(parseSmcChartDataset(data, tf, stock, isOverseas, {
+                                requestedTf: tf,
+                                provider: 'KRX SMC 일봉 API'
+                            }));
                         }
                     }
                 } catch (err) {
@@ -1838,9 +1937,17 @@
                 const stockData = window._dajavataUsCandles && window._dajavataUsCandles[stock.code];
                 if (stockData) {
                     let candleList = null;
-                    if (stockData[tf] && stockData[tf].length > 0) candleList = stockData[tf];
-                    else if (Array.isArray(stockData) && stockData.length > 0) candleList = stockData;
-                    else if (stockData['1D'] && stockData['1D'].length > 0) candleList = stockData['1D'];
+                    let actualStaticTf = tf;
+                    if (stockData[tf] && stockData[tf].length > 0) {
+                        candleList = stockData[tf];
+                        actualStaticTf = tf;
+                    } else if (Array.isArray(stockData) && stockData.length > 0) {
+                        candleList = stockData;
+                        actualStaticTf = '1D';
+                    } else if (stockData['1D'] && stockData['1D'].length > 0) {
+                        candleList = stockData['1D'];
+                        actualStaticTf = '1D';
+                    }
                     if (candleList && candleList.length > 0) {
                         const candles = candleList.map(c => ({
                             time: c.time,
@@ -1850,7 +1957,13 @@
                             close: c.close,
                             volume: (c.volume !== undefined && c.volume !== null) ? Number(c.volume) : null
                         }));
-                        return saveAndReturn(finalizeProcessedCandles(candles, tf, stock, true, false));
+                        const isStaticFallback = actualStaticTf !== tf;
+                        return saveAndReturn(finalizeProcessedCandles(candles, actualStaticTf, stock, true, false, {
+                            requestedTf: tf,
+                            actualTf: actualStaticTf,
+                            provider: '정적 오프라인 캐시(us_candles.json)',
+                            isFallbackDaily: isStaticFallback
+                        }));
                     }
                 }
             } catch (err) {
@@ -1901,7 +2014,42 @@
         return String(t);
     }
 
-    function finalizeProcessedCandles(candles, tf, stock, isOverseas, isIntraday) {
+    function formatLastBarKst(timeVal) {
+        if (timeVal === undefined || timeVal === null) return '';
+        if (typeof timeVal === 'number' && Number.isFinite(timeVal)) {
+            try {
+                const dt = new Date(timeVal * 1000);
+                const parts = new Intl.DateTimeFormat('en-CA', {
+                    timeZone: 'Asia/Seoul',
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false
+                }).formatToParts(dt);
+                const g = (t) => parts.find(p => p.type === t)?.value || '';
+                return `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')} KST`;
+            } catch (e) {
+                return '';
+            }
+        }
+        return `${String(timeVal).slice(0, 10)}`;
+    }
+
+    function finalizeProcessedCandles(candles, tf, stock, isOverseas, isIntraday, metaExtra = {}) {
+        const lastTime = candles && candles.length ? candles[candles.length - 1].time : null;
+        const actualTf = metaExtra.actualTf || tf;
+        const requestedTf = metaExtra.requestedTf || tf;
+        const dsMeta = {
+            requestedTf,
+            actualTf,
+            provider: metaExtra.provider || (isOverseas ? 'US 시세 API' : 'KRX 시세 API'),
+            lastBarKst: formatLastBarKst(lastTime),
+            isFallbackDaily: !!metaExtra.isFallbackDaily || (requestedTf !== actualTf && actualTf === '1D'),
+            isCloseOnly: !!metaExtra.isCloseOnly,
+            barCount: Array.isArray(candles) ? candles.length : 0
+        };
         // 스윙 로우 지지선 & 손절가 계산
         const supportLine = [];
         const touchPoints = [];
@@ -1998,7 +2146,8 @@
                 touchPoints,
                 isIntraday,
                 isOverseas,
-                tfChangeRate
+                tfChangeRate,
+                meta: dsMeta
             };
         }
 
@@ -2008,11 +2157,12 @@
             touchPoints,
             isIntraday,
             isOverseas,
-            tfChangeRate: null
+            tfChangeRate: null,
+            meta: dsMeta
         };
     }
 
-    function parseLivePriceInfos(priceInfos, tf, stock, isOverseas) {
+    function parseLivePriceInfos(priceInfos, tf, stock, isOverseas, metaExtra = {}) {
         const isIntraday = tf.endsWith('m') || tf.endsWith('h');
         const candles = [];
         let hasRealIntraday = false;
@@ -2057,16 +2207,26 @@
 
         if (isOverseas && isIntraday && candles.length > 0 && !hasRealIntraday) {
             // 실측 분/시봉이 없는 경우 가짜 사인파 봉을 합성하지 않고 실측 일봉 그대로 반환
-            return finalizeProcessedCandles(candles, '1D', stock, true, false);
+            return finalizeProcessedCandles(candles, '1D', stock, true, false, {
+                ...metaExtra,
+                requestedTf: tf,
+                actualTf: '1D',
+                isFallbackDaily: true
+            });
         }
 
-        return finalizeProcessedCandles(candles, tf, stock, isOverseas, isIntraday);
+        return finalizeProcessedCandles(candles, tf, stock, isOverseas, isIntraday, {
+            ...metaExtra,
+            requestedTf: tf,
+            actualTf: tf,
+            isFallbackDaily: false
+        });
     }
 
     // -------------------------------------------------------------
     // 6-1. Render 실시간 SMC 데이터 파싱 및 주/월/년봉 정밀 집계 함수
     // -------------------------------------------------------------
-    function parseSmcChartDataset(data, tf, stock, isOverseas) {
+    function parseSmcChartDataset(data, tf, stock, isOverseas, metaExtra = {}) {
         const dates = data.dates || [];
         const ohlc = data.ohlc || [];
         const isIntraday = tf.endsWith('m') || tf.endsWith('h');
@@ -2087,7 +2247,22 @@
         }
 
         if (dailyCandles.length === 0) {
-            return generateFallbackDataset(stock, tf, isOverseas);
+            // 유효 OHLC가 0봉이면 가짜 사인파로 진입하지 않고 기존 정직한 재시도 화면 반환 (#05)
+            return {
+                candles: [],
+                supportLine: [],
+                touchPoints: [],
+                isIntraday,
+                isOverseas,
+                tfChangeRate: null,
+                isUnavailable: true,
+                meta: {
+                    requestedTf: tf,
+                    actualTf: tf,
+                    provider: metaExtra.provider || 'SMC API',
+                    isUnavailable: true
+                }
+            };
         }
 
         let finalCandles = [];
@@ -2169,10 +2344,20 @@
         } else if (isIntraday) {
             // SMC API는 일봉 기반이므로 가짜 사인파 분/시봉을 합성하지 않고 실측 일봉 그대로 사용
             finalCandles = dailyCandles;
-            return finalizeProcessedCandles(finalCandles, '1D', stock, isOverseas, false);
+            return finalizeProcessedCandles(finalCandles, '1D', stock, isOverseas, false, {
+                ...metaExtra,
+                requestedTf: tf,
+                actualTf: '1D',
+                isFallbackDaily: true
+            });
         }
 
-        return finalizeProcessedCandles(finalCandles, tf, stock, isOverseas, isIntraday);
+        return finalizeProcessedCandles(finalCandles, tf, stock, isOverseas, isIntraday, {
+            ...metaExtra,
+            requestedTf: tf,
+            actualTf: tf,
+            isFallbackDaily: false
+        });
     }
 
     function generateFallbackDataset(stock, tf, isOverseas) {
@@ -2497,34 +2682,34 @@
                             <div class="cs-timeframe-toolbar">
                                 <!-- 분봉 드롭다운 -->
                                 <div class="cs-tf-dropdown-wrap">
-                                    <button class="cs-tf-dropdown-btn" id="btn-tf-min" title="분봉 선택">
+                                    <button type="button" class="cs-tf-dropdown-btn" id="btn-tf-min" title="분봉 선택" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-tf-min">
                                         <i class="ph ph-clock"></i>
                                         <span id="label-tf-min">분봉 ▾</span>
                                     </button>
-                                    <div class="cs-tf-menu" id="menu-tf-min">
+                                    <div class="cs-tf-menu" id="menu-tf-min" role="menu" aria-label="분봉 주기 선택">
                                         <div class="cs-tf-menu-header">분봉 주기 (실시간)</div>
-                                        <div class="cs-tf-menu-item" data-tf="1m">1분봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="3m">3분봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="5m">5분봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="10m">10분봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="15m">15분봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="30m">30분봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="45m">45분봉</div>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="1m">1분봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="3m">3분봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="5m">5분봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="10m">10분봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="15m">15분봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="30m">30분봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="45m">45분봉</button>
                                     </div>
                                 </div>
 
                                 <!-- 시봉 드롭다운 -->
                                 <div class="cs-tf-dropdown-wrap">
-                                    <button class="cs-tf-dropdown-btn" id="btn-tf-hour" title="시봉 선택">
+                                    <button type="button" class="cs-tf-dropdown-btn" id="btn-tf-hour" title="시봉 선택" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-tf-hour">
                                         <i class="ph ph-hourglass-simple"></i>
                                         <span id="label-tf-hour">시봉 ▾</span>
                                     </button>
-                                    <div class="cs-tf-menu" id="menu-tf-hour">
+                                    <div class="cs-tf-menu" id="menu-tf-hour" role="menu" aria-label="시봉 주기 선택">
                                         <div class="cs-tf-menu-header">시봉 주기</div>
-                                        <div class="cs-tf-menu-item" data-tf="1h">1시간봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="2h">2시간봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="4h">4시간봉</div>
-                                        <div class="cs-tf-menu-item" data-tf="8h">8시간봉</div>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="1h">1시간봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="2h">2시간봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="4h">4시간봉</button>
+                                        <button type="button" role="menuitem" class="cs-tf-menu-item" data-tf="8h">8시간봉</button>
                                     </div>
                                 </div>
 
@@ -2545,7 +2730,7 @@
                                 </div>
 
                                 <!-- 상대강도(RS) 벤치마크/대장주 비교 오버레이 -->
-                                <div style="display:inline-flex; align-items:center; gap:6px; margin-left:4px;">
+                                <div class="cs-compare-actions-wrap">
                                     <select id="cs-compare-select" class="cs-compare-select" title="벤치마크 또는 대장주 상대수익률 비교 오버레이">
                                         <option value="">📊 비교 오버레이 (OFF)</option>
                                         <option value="KOSPI">🇰🇷 KOSPI 지수 비교</option>
@@ -2565,31 +2750,31 @@
                         </div>
                     </div>
 
-                    <!-- 전략 필터 칩 바 (app3.py 연동) -->
+                    <!-- 전략 필터 칩 바 (현재 시장 선별 목록 실시간 집계 연동) -->
                     <div class="cs-strategy-bar" id="cs-strategy-bar">
-                        <button class="cs-strategy-chip active" data-strategy="all">
-                            전체 시그널 <span class="cs-strategy-count" id="count-all">150+</span>
+                        <button class="cs-strategy-chip active" data-strategy="all" title="현재 선택된 시장 탭 선별 목록 전체">
+                            전체 시그널 <span class="cs-strategy-count" id="count-all">0</span>
                         </button>
                         <button class="cs-strategy-chip" data-strategy="ict-smc">
-                            🌐 ICT 스마트 머니 <span class="cs-strategy-count" id="count-ict-smc">42</span>
+                            🌐 ICT 스마트 머니 <span class="cs-strategy-count" id="count-ict-smc">0</span>
                         </button>
                         <button class="cs-strategy-chip" data-strategy="rsi-gold">
-                            🔥 Wilder RSI 골든크로스 <span class="cs-strategy-count" id="count-rsi-gold">28</span>
+                            🔥 Wilder RSI 골든크로스 <span class="cs-strategy-count" id="count-rsi-gold">0</span>
                         </button>
                         <button class="cs-strategy-chip" data-strategy="support-bounce">
-                            🚀 추세 지지선 반등 <span class="cs-strategy-count" id="count-support-bounce">35</span>
+                            🚀 추세 지지선 반등 <span class="cs-strategy-count" id="count-support-bounce">0</span>
                         </button>
                         <button class="cs-strategy-chip" data-strategy="breakout-retest">
-                            🛡️ 전고점 돌파 후 안착 <span class="cs-strategy-count" id="count-breakout-retest">24</span>
+                            🛡️ 전고점 돌파 후 안착 <span class="cs-strategy-count" id="count-breakout-retest">0</span>
                         </button>
                         <button class="cs-strategy-chip" data-strategy="ma-converge">
-                            ⚡ 이평선 수렴 & 정배열 <span class="cs-strategy-count" id="count-ma-converge">18</span>
+                            ⚡ 이평선 수렴 & 정배열 <span class="cs-strategy-count" id="count-ma-converge">0</span>
                         </button>
                         <button class="cs-strategy-chip" data-strategy="bb-squeeze">
-                            🎯 볼린저 밴드 스퀴즈 <span class="cs-strategy-count" id="count-bb-squeeze">15</span>
+                            🎯 볼린저 밴드 스퀴즈 <span class="cs-strategy-count" id="count-bb-squeeze">0</span>
                         </button>
                         <button class="cs-strategy-chip" data-strategy="dual-buying">
-                            💎 외인·기관 쌍끌이 <span class="cs-strategy-count" id="count-dual-buying">12</span>
+                            💎 외인·기관 쌍끌이 <span class="cs-strategy-count" id="count-dual-buying">0</span>
                         </button>
                     </div>
                 </header>
@@ -6315,45 +6500,91 @@
         const btnHour = container.querySelector('#btn-tf-hour');
         const menuHour = container.querySelector('#menu-tf-hour');
 
-        btnMin.addEventListener('click', (e) => {
-            e.stopPropagation();
-            menuHour.classList.remove('open');
-            menuMin.classList.toggle('open');
-        });
+        const closeTfMenu = (menuEl, btnEl, returnFocus = false) => {
+            if (!menuEl) return;
+            menuEl.classList.remove('open');
+            if (btnEl) {
+                btnEl.setAttribute('aria-expanded', 'false');
+                if (returnFocus) btnEl.focus();
+            }
+        };
 
-        btnHour.addEventListener('click', (e) => {
-            e.stopPropagation();
-            menuMin.classList.remove('open');
-            menuHour.classList.toggle('open');
-        });
+        const bindTfDropdown = (btnEl, menuEl, otherBtn, otherMenu, labelSel) => {
+            if (!btnEl || !menuEl) return;
+            const items = Array.from(menuEl.querySelectorAll('.cs-tf-menu-item'));
+            const openMenu = (focusFirst = false) => {
+                closeTfMenu(otherMenu, otherBtn, false);
+                menuEl.classList.add('open');
+                btnEl.setAttribute('aria-expanded', 'true');
+                if (focusFirst && items[0]) items[0].focus();
+            };
 
-        menuMin.querySelectorAll('.cs-tf-menu-item').forEach(item => {
-            item.addEventListener('click', (e) => {
+            btnEl.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const tf = item.getAttribute('data-tf');
-                menuMin.classList.remove('open');
-                clearTimeframeActiveStates();
-                btnMin.classList.add('active');
-                container.querySelector('#label-tf-min').textContent = item.textContent + ' ▾';
-                setTimeframe(tf);
+                if (menuEl.classList.contains('open')) closeTfMenu(menuEl, btnEl, false);
+                else openMenu(false);
             });
-        });
 
-        menuHour.querySelectorAll('.cs-tf-menu-item').forEach(item => {
-            item.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const tf = item.getAttribute('data-tf');
-                menuHour.classList.remove('open');
-                clearTimeframeActiveStates();
-                btnHour.classList.add('active');
-                container.querySelector('#label-tf-hour').textContent = item.textContent + ' ▾';
-                setTimeframe(tf);
+            btnEl.addEventListener('keydown', (e) => {
+                if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openMenu(true);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openMenu(false);
+                    if (items.length) items[items.length - 1].focus();
+                } else if (e.key === 'Escape' && menuEl.classList.contains('open')) {
+                    e.preventDefault();
+                    closeTfMenu(menuEl, btnEl, true);
+                }
             });
-        });
+
+            items.forEach((item, idx) => {
+                const selectItem = (e, fromKeyboard = false) => {
+                    e.stopPropagation();
+                    const tf = item.getAttribute('data-tf');
+                    closeTfMenu(menuEl, btnEl, fromKeyboard);
+                    clearTimeframeActiveStates();
+                    btnEl.classList.add('active');
+                    const lblEl = container.querySelector(labelSel);
+                    if (lblEl) lblEl.textContent = item.textContent + ' ▾';
+                    setTimeframe(tf);
+                };
+                item.addEventListener('click', (e) => selectItem(e, false));
+                item.addEventListener('keydown', (e) => {
+                    if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        items[(idx + 1) % items.length].focus();
+                    } else if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        items[(idx - 1 + items.length) % items.length].focus();
+                    } else if (e.key === 'Home') {
+                        e.preventDefault();
+                        items[0].focus();
+                    } else if (e.key === 'End') {
+                        e.preventDefault();
+                        items[items.length - 1].focus();
+                    } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        closeTfMenu(menuEl, btnEl, true);
+                    } else if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        selectItem(e, true);
+                    } else if (e.key === 'Tab') {
+                        closeTfMenu(menuEl, btnEl, false);
+                    }
+                });
+            });
+        };
+
+        bindTfDropdown(btnMin, menuMin, btnHour, menuHour, '#label-tf-min');
+        bindTfDropdown(btnHour, menuHour, btnMin, menuMin, '#label-tf-hour');
 
         document.addEventListener('click', () => {
-            if (menuMin) menuMin.classList.remove('open');
-            if (menuHour) menuHour.classList.remove('open');
+            closeTfMenu(menuMin, btnMin, false);
+            closeTfMenu(menuHour, btnHour, false);
         });
 
         // 전 종목 실시간 검색 (+ Enter 키로 최상단 포착 종목 즉시 이동)
@@ -7099,7 +7330,7 @@
         return null;
     }
 
-    function renderCompareDuelBar(compareSym, niceLabel, stockRet, compRet, alpha, corr) {
+    function renderCompareDuelBar(compareSym, niceLabel, stockRet, compRet, alpha, corr, compareMeta = null) {
         const bar = document.getElementById('cs-compare-duel-bar');
         if (!bar) return;
         const curStock = state.currentStock;
@@ -7126,6 +7357,10 @@
         const corrStr = corr !== null ? `r = ${corr.toFixed(2)}` : '-';
         const corrDesc = corr === null ? '' : (corr >= 0.7 ? '강한 동조화' : (corr >= 0.35 ? '부분 동조화' : '독자 행보(디커플링)'));
 
+        const sampleInfoHtml = compareMeta
+            ? `<span>표본: <b class="cs-duel-a">${compareMeta.matchedCount}/${compareMeta.baseCount}봉</b>${compareMeta.periodSpan ? ` <span class="cs-duel-desc">(${escH(compareMeta.periodSpan)}${compareMeta.maxLagLabel ? ` · 최대시차 ${escH(compareMeta.maxLagLabel)}` : ''})</span>` : ''}</span>`
+            : '';
+
         bar.style.display = 'block';
         bar.innerHTML = `
             <div class="cs-duel-row">
@@ -7139,6 +7374,7 @@
                     <span>기간수익률: <b class="${aWinRet ? 'cs-duel-up' : 'cs-duel-muted'}">${fmtRet(stockRet)}</b> vs <b class="${!aWinRet ? 'cs-duel-b' : 'cs-duel-muted'}">${fmtRet(compRet)}</b></span>
                     <span>RS Alpha: <b class="${alpha >= 0 ? 'cs-duel-up' : 'cs-duel-dn'}">${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p</b></span>
                     <span>동조화: <b class="cs-duel-cyan">${corrStr}</b>${corrDesc ? ` <span class="cs-duel-desc">(${corrDesc})</span>` : ''}</span>
+                    ${sampleInfoHtml}
                     ${bMeta ? `
                         <span>시총: <b class="cs-duel-a">${escH(aMeta.marcapText)}</b> vs <b class="cs-duel-b">${escH(bMeta.marcapText)}</b></span>
                         ${(aMeta.per !== '-' || bMeta.per !== '-') ? `<span>PER: <b class="cs-duel-a">${escH(aMeta.per)}</b> vs <b class="cs-duel-b">${escH(bMeta.per)}</b></span>` : ''}
@@ -7202,11 +7438,22 @@
             const data = await res.json();
             if (myCompareSeq !== compareReqSeq) return;
             const raw = data.priceInfos || [];
-            if (raw.length < 5) return;
+            if (raw.length < 5) {
+                if (badge) {
+                    badge.style.display = 'inline-block';
+                    badge.style.background = 'rgba(245,158,11,0.18)';
+                    badge.style.color = '#fbbf24';
+                    badge.title = `${niceLabel} 비교 원본 봉 수(${raw.length}봉)가 최소 기준(5봉) 미만입니다. 다른 종목을 선택하거나 다시 시도하세요.`;
+                    badge.textContent = `${niceLabel} 비교 봉 부족 (${raw.length}/5봉)`;
+                }
+                if (duelBar) duelBar.style.display = 'none';
+                return;
+            }
 
             const isIntraTf = tf.endsWith('m') || tf.endsWith('h');
             const tfMinutes = isIntraTf ? (tf.endsWith('h') ? (parseInt(tf, 10) || 1) * 60 : (parseInt(tf, 10) || 15)) : 1440;
             const compByDate = new Map();
+            const compByExactTs = new Map();
             const compPointsTs = [];
             raw.forEach(it => {
                 const rawDt = String(it.localDate || it.localDateTime || '');
@@ -7220,42 +7467,67 @@
                         const mm = Number(rawDt.slice(10, 12));
                         const tsSec = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000) - (isCompareOverseas ? 0 : 9 * 3600);
                         compPointsTs.push({ ts: tsSec, close: closeVal });
+                        compByExactTs.set(tsSec, closeVal);
                         compByDate.set(`${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)} ${rawDt.slice(8, 10)}:${rawDt.slice(10, 12)}`, closeVal);
                     } else {
                         const key = `${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)}`;
+                        const tsSec = Math.floor(Date.UTC(y, mo, d) / 1000);
                         compByDate.set(key, closeVal);
-                        compPointsTs.push({ ts: Math.floor(Date.UTC(y, mo, d) / 1000), close: closeVal });
+                        compByExactTs.set(tsSec, closeVal);
+                        compPointsTs.push({ ts: tsSec, close: closeVal });
                     }
                 }
             });
             compPointsTs.sort((a, b) => a.ts - b.ts);
 
+            // 미래 봉 참조 원천 차단(pt.ts <= targetTs) + 동일 비교 봉 중복 사용 차단 (#07)
             const baseCandles = state.currentCandles;
             const matched = [];
-            const maxTolSec = isIntraTf ? Math.max(1800, tfMinutes * 60) : ((tf === '1W' || tf === '1M' || tf === '1Y') ? 86400 * 4 : 86400);
+            const usedCompTs = new Set();
+            let maxLagSec = 0;
+            const maxTolSec = isIntraTf ? (tfMinutes * 60) : ((tf === '1W' || tf === '1M' || tf === '1Y') ? 86400 * 3 : 0);
+            let compIdx = 0;
             for (const c of baseCandles) {
                 let cv = null;
+                let matchedTs = null;
+                let lagSec = 0;
+                const targetTs = typeof c.time === 'number'
+                    ? Number(c.time)
+                    : Math.floor(new Date(String(c.time).slice(0, 10) + 'T00:00:00Z').getTime() / 1000);
+
+                // 1순위: 정확히 같은 봉/날짜 교집합
                 if (!isIntraTf && typeof c.time === 'string') {
-                    cv = compByDate.get(c.time.slice(0, 10)) || null;
+                    const exactDay = compByDate.get(c.time.slice(0, 10));
+                    if (exactDay > 0 && !usedCompTs.has(targetTs)) {
+                        cv = exactDay;
+                        matchedTs = targetTs;
+                        lagSec = 0;
+                    }
+                } else if (compByExactTs.has(targetTs) && !usedCompTs.has(targetTs)) {
+                    cv = compByExactTs.get(targetTs);
+                    matchedTs = targetTs;
+                    lagSec = 0;
                 }
-                if (cv == null && compPointsTs.length > 0) {
-                    const targetTs = typeof c.time === 'number'
-                        ? Number(c.time)
-                        : Math.floor(new Date(String(c.time).slice(0, 10) + 'T00:00:00Z').getTime() / 1000);
-                    let bestDiff = Infinity;
-                    let bestClose = null;
-                    for (const pt of compPointsTs) {
-                        const diff = Math.abs(pt.ts - targetTs);
-                        if (diff < bestDiff) {
-                            bestDiff = diff;
-                            bestClose = pt.close;
+
+                // 2순위: 허용 시차 내 직전 과거 봉만 허용 (미래 봉 pt.ts > targetTs 절대 배제)
+                if (cv == null && maxTolSec > 0 && compPointsTs.length > 0) {
+                    while (compIdx + 1 < compPointsTs.length && compPointsTs[compIdx + 1].ts <= targetTs) {
+                        compIdx++;
+                    }
+                    const cand = compPointsTs[compIdx];
+                    if (cand && cand.ts <= targetTs) {
+                        const lag = targetTs - cand.ts;
+                        if (lag >= 0 && lag <= maxTolSec && cand.close > 0 && !usedCompTs.has(cand.ts)) {
+                            cv = cand.close;
+                            matchedTs = cand.ts;
+                            lagSec = lag;
                         }
                     }
-                    if (bestDiff <= maxTolSec && bestClose > 0) {
-                        cv = bestClose;
-                    }
                 }
-                if (cv && cv > 0) {
+
+                if (cv && cv > 0 && matchedTs !== null) {
+                    usedCompTs.add(matchedTs);
+                    if (lagSec > maxLagSec) maxLagSec = lagSec;
                     matched.push({ time: c.time, stockClose: c.close, compClose: cv });
                 }
             }
@@ -7264,8 +7536,9 @@
                     badge.style.display = 'inline-block';
                     badge.style.background = 'rgba(148,163,184,0.18)';
                     badge.style.color = '#cbd5e1';
-                    badge.textContent = `${niceLabel} 날짜 매칭 부족`;
+                    badge.textContent = `${niceLabel} 공통 봉 부족 (${matched.length}/${baseCandles.length}봉)`;
                 }
+                if (duelBar) duelBar.style.display = 'none';
                 return;
             }
 
@@ -7293,14 +7566,22 @@
             const corr = calcPearsonCorrelation(matched);
             const corrText = corr !== null ? ` · 상관 ${corr.toFixed(2)}` : '';
             const corrTip = corr !== null ? ` · 수익률 동조화 상관계수 r=${corr.toFixed(2)}` : '';
+            const fmtSpanPt = (t) => typeof t === 'number' ? formatLastBarKst(t).replace(' KST', '') : String(t).slice(0, 10);
+            const periodSpan = `${fmtSpanPt(matched[0].time)}~${fmtSpanPt(lastM.time)}`;
+            const maxLagLabel = maxLagSec === 0 ? '0분(정확 일치)' : (maxLagSec >= 86400 ? `${Math.round(maxLagSec / 86400)}일` : `${Math.round(maxLagSec / 60)}분`);
             if (badge) {
                 badge.style.display = 'inline-block';
                 badge.style.background = alpha >= 0 ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)';
                 badge.style.color = alpha >= 0 ? '#34d399' : '#f87171';
-                badge.title = `기간 수익률: 현재종목 ${stockRet >= 0 ? '+' : ''}${stockRet.toFixed(1)}% vs ${niceLabel} ${compRet >= 0 ? '+' : ''}${compRet.toFixed(1)}%${corrTip}`;
+                badge.title = `기간 수익률: 현재종목 ${stockRet >= 0 ? '+' : ''}${stockRet.toFixed(1)}% vs ${niceLabel} ${compRet >= 0 ? '+' : ''}${compRet.toFixed(1)}%${corrTip} · 공통 표본 ${matched.length}/${baseCandles.length}봉 · 최대시차 ${maxLagLabel}`;
                 badge.textContent = `RS Alpha ${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p${corrText}`;
             }
-            renderCompareDuelBar(compareSym, niceLabel, stockRet, compRet, alpha, corr);
+            renderCompareDuelBar(compareSym, niceLabel, stockRet, compRet, alpha, corr, {
+                matchedCount: matched.length,
+                baseCount: baseCandles.length,
+                periodSpan,
+                maxLagLabel
+            });
         } catch (e) {
             if (badge) badge.style.display = 'none';
             if (duelBar) duelBar.style.display = 'none';
@@ -7422,10 +7703,11 @@
                     .map(s => {
                         const price = s.current_price || 10000;
                         const chg = s.day1 !== null ? parseFloat(s.day1) : 0;
+                        const det = classifyDeterministicStrategy(s, false);
                         return {
                             code: s.code,
                             name: s.name,
-                            market: s.code.startsWith('0') ? 'KOSPI' : 'KOSDAQ',
+                            market: resolveKrMarket(s),
                             price: price,
                             change: Math.round(price * (chg / 100)),
                             changeRate: chg,
@@ -7433,17 +7715,19 @@
                             _hasLiveDay1: true,
                             volume: '실시간',
                             tradeAmount: s.marcap ? `시총 ${(s.marcap / 1e12).toFixed(1)}조` : '-',
-                            strategy: 'support-bounce',
-                            strategyName: '추세 지지선 반등',
+                            strategy: det.strategy,
+                            strategyName: det.strategyName,
                             theme: '코스피/코스닥 검색 종목',
                             signalStatus: chg >= 0 ? 'good' : 'warn',
-                            signalText: '실시간 차트 연동 가능',
+                            signalText: det.signalText,
+                            signalBasis: det.signalBasis,
+                            signalUpdatedAt: det.signalUpdatedAt,
                             stopPrice: Math.round(price * 0.96),
                             targetPrice: Math.round(price * 1.08),
                             briefing: {
-                                reason: `네이버 실시간 증권 API를 통해 ${s.name}(${s.code})의 실시간 캔들 차트와 지지선을 분석합니다.`,
+                                reason: null,
                                 tradePlan: `현재가 ${price.toLocaleString()}원 기준 손절가 약 ${Math.round(price * 0.96).toLocaleString()}원입니다.`,
-                                supplyFlow: `시가총액 및 최근 시장 수급 현황을 바탕으로 연동된 종목입니다.`
+                                supplyFlow: null
                             }
                         };
                     });
@@ -7482,6 +7766,24 @@
             );
 
             source = [...overseasMatches, ...universeMatches, ...existingMatches];
+        }
+
+        // 전략 필터 칩 실시간 집계 동기화 (클릭 시 목록과 100% 동일 조건 기준, #10)
+        if (!state.searchQuery) {
+            const stratKeys = ['ict-smc', 'rsi-gold', 'support-bounce', 'breakout-retest', 'ma-converge', 'bb-squeeze', 'dual-buying'];
+            const countMap = {};
+            stratKeys.forEach(k => { countMap[k] = 0; });
+            source.forEach(st => {
+                if (st && st.strategy && countMap[st.strategy] !== undefined) {
+                    countMap[st.strategy]++;
+                }
+            });
+            const allCountEl = document.getElementById('count-all');
+            if (allCountEl) allCountEl.textContent = String(source.length);
+            stratKeys.forEach(k => {
+                const el = document.getElementById(`count-${k}`);
+                if (el) el.textContent = String(countMap[k]);
+            });
         }
 
         // 전략 필터링
@@ -7740,6 +8042,14 @@
         }
 
         state.currentCandles = dataset.candles;
+        state.currentDatasetMeta = dataset.meta || {
+            requestedTf: state.activeTimeframe,
+            actualTf: state.activeTimeframe,
+            provider: dataset.isOverseas ? 'US 시세 API' : 'KRX 시세 API',
+            lastBarKst: dataset.candles && dataset.candles.length ? formatLastBarKst(dataset.candles[dataset.candles.length - 1].time) : '',
+            isFallbackDaily: false,
+            isCloseOnly: false
+        };
 
         // ICT 및 RSI 알고리즘 연산 (고확률 모드 state.strictMode 반영)
         state.currentICTZones = calculateICTConcepts(dataset.candles, state.strictMode);
@@ -7747,7 +8057,13 @@
         state.currentHTSSignals = calculateHTSSignals(dataset.candles);
         state.currentRSIInfo = computeHTSRSI(dataset.candles, 14);
         if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function') {
-            window.ChartQuantLab.onCandlesLoaded(dataset.candles, stock, dataset.isOverseas, state.activeTimeframe);
+            window.ChartQuantLab.onCandlesLoaded(
+                dataset.candles,
+                stock,
+                dataset.isOverseas,
+                state.currentDatasetMeta.actualTf || state.activeTimeframe,
+                state.currentDatasetMeta
+            );
         }
 
         // 실제 캔들 및 ICT 구름대·RSI 결과를 바탕으로 종목 브리핑 및 시그널 상태 실시간 최신화
@@ -7864,17 +8180,32 @@
             `;
         }
 
+        const sizeMeta = getStockSizeMeta(stock);
+        const dsMeta = state.currentDatasetMeta || {};
+        const actualTfLabel = getTimeframeLabel(dsMeta.actualTf || state.activeTimeframe);
+        const tfBadgeSuffix = dsMeta.isFallbackDaily
+            ? `요청 ${tfLabel} → 실제 일봉 대체`
+            : actualTfLabel;
+        const metaFeedParts = [];
+        if (dsMeta.provider) metaFeedParts.push(dsMeta.provider);
+        if (dsMeta.lastBarKst) metaFeedParts.push(`마지막 봉 ${dsMeta.lastBarKst}`);
+        if (dsMeta.isCloseOnly) metaFeedParts.push('종가 기준(고·저가 결측)');
+        const feedMetaHtml = metaFeedParts.length
+            ? `<span class="cs-sh-meta-item cs-feed-meta-pill" id="cs-feed-meta-badge" title="실제 로드된 봉 주기·공급자·마지막 봉 기준 시각">${tfBadgeSuffix} · ${metaFeedParts.join(' · ')}</span>`
+            : '';
+
         headerEl.innerHTML = `
             <div class="cs-sh-left">
                 <span class="cs-sh-name">${stock.name}</span>
-                <span class="cs-sh-code">${stock.code} · ${stock.market} [${tfLabel}]</span>
+                <span class="cs-sh-code">${stock.code} · ${stock.market} [${tfBadgeSuffix}]</span>
                 <span class="cs-sh-price ${colorClass}">${formatPrice(stock.price, isOverseas)}</span>
                 <span class="cs-sh-change ${colorClass}">(${sign}${headerChg.toFixed(2)}%)</span>
                 
                 <div class="cs-sh-meta">
-                    <span class="cs-sh-meta-item">거래대금 <strong>${stock.tradeAmount || '실시간'}</strong></span>
+                    <span class="cs-sh-meta-item">${sizeMeta.label} <strong>${sizeMeta.value}</strong></span>
                     <span class="cs-sh-meta-item">테마 <strong>${stock.theme}</strong></span>
                     ${rsiHtml}
+                    ${feedMetaHtml}
                 </div>
             </div>
 
@@ -7943,12 +8274,16 @@
         if (typeof window._dajavataUpdateUrlState === 'function') {
             window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', code: stock.code, id: null, name: null, action: null });
         }
+        const dsMetaForCalc = state.currentDatasetMeta || {};
         window.TraderRoom.navigate('trader-calc', {
             assetType: isOverseas ? 'us' : 'krx',
             stockName: stock.name,
-            symbol: stock.name,
+            symbol: stock.code,
             code: stock.code,
-            market: stock.market || (isOverseas ? 'NASDAQ' : 'KOSDAQ'),
+            market: stock.market || (isOverseas ? 'NASDAQ' : 'KOSPI'),
+            currency: isOverseas ? 'USD' : 'KRW',
+            timeframe: dsMetaForCalc.actualTf || state.activeTimeframe || '1D',
+            source: 'AI 차트 스캐너',
             entryPrice: price,
             stopPrice: stopP,
             targetPrice: targetP
@@ -8064,14 +8399,61 @@
             dynamicTradePlan = `[${tfLabel} 기준] 현재가 ${formatPrice(stock.price, isOverseas)} 진입 시 장중 지지 이탈 ${formatPrice(stock.stopPrice, isOverseas)}, 단기 목표 ${formatPrice(stock.targetPrice, isOverseas)}의 단기 매매 플랜입니다.`;
         }
 
+        const dsMetaBr = state.currentDatasetMeta || {};
+        const actualTfBrLabel = getTimeframeLabel(dsMetaBr.actualTf || state.activeTimeframe);
+        const priceBasisText = dsMetaBr.lastBarKst
+            ? `가격 기준: ${dsMetaBr.lastBarKst} (${dsMetaBr.provider || '실시간 시세'} · ${actualTfBrLabel})`
+            : `기준: ${actualTfBrLabel} 차트 시세`;
+        const bullZonesCnt = activeZones.filter(z => z.type && (z.type.includes('Bullish') || z.type.includes('BPR'))).length;
+        const bearZonesCnt = activeZones.filter(z => z.type && z.type.includes('Bearish')).length;
+        const rsiNow = state.currentRsiInfo && state.currentRsiInfo.latestRSI !== null ? `Wilder RSI(14) ${state.currentRsiInfo.latestRSI}` : null;
+        const dynamicReasonHtml = (() => {
+            const parts = [];
+            if (stock.signalBasis) parts.push(`분류 근거: <strong>${stock.signalBasis}</strong> (스냅샷 ${stock.signalUpdatedAt || '최신'})`);
+            parts.push(`현재 ${actualTfBrLabel} 종가 ${formatPrice(stock.price, isOverseas)} 기준 활성 지지/구름대 ${bullZonesCnt}개 · 저항 ${bearZonesCnt}개${rsiNow ? ` · ${rsiNow}` : ''}가 관측됩니다.`);
+            if (dsMetaBr.isFallbackDaily) {
+                parts.push(`<span style="color:#f59e0b;">※ 요청 주기(${tfLabel}) 공급자 지연으로 실제 일봉 데이터로 대체 표시 중입니다.</span>`);
+            }
+            return parts.join('<br>');
+        })();
+
+        const dynamicSupplyHtml = (() => {
+            const acc = state.currentInvestorAccum || null;
+            if (acc && acc.mode === 'US_VPVR' && acc.vpvr) {
+                const v = acc.vpvr;
+                const g = v.gapPct != null ? `${v.gapPct >= 0 ? '+' : ''}${v.gapPct.toFixed(1)}%` : '-';
+                return `<div class="cs-accum-brief-box"><b>🇺🇸 대량거래 매물대(VPVR · 실측):</b> Anchor VWAP ${formatPrice(v.avgPrice, true)} (${g}) · 핵심 매물대 ${formatPrice(v.vaLow, true)} ~ ${formatPrice(v.vaHigh, true)}<div style="font-size:10.5px; color:#64748b; margin-top:4px;">기준: 로드된 캔들 거래량 분포 (${dsMetaBr.lastBarKst || '최신 봉'})</div></div>`;
+            }
+            if (acc && ((acc.foreign && acc.foreign.avgPrice) || (acc.inst && acc.inst.avgPrice))) {
+                const rows = [];
+                if (acc.foreign && acc.foreign.avgPrice) {
+                    const f = acc.foreign;
+                    const fg = f.gapPct != null ? `${f.gapPct >= 0 ? '+' : ''}${f.gapPct.toFixed(1)}%` : '-';
+                    const fDays = f.netBuyDays ? ` · 순매수 ${f.netBuyDays}일` : '';
+                    rows.push(`<div><span style="color:#22d3ee; font-weight:700;">● 외국인 추정 평단:</span> ${formatPrice(f.avgPrice, false)} (${fg})${fDays} · 핵심 매집대 ${formatPrice(f.vaLow, false)}~${formatPrice(f.vaHigh, false)}</div>`);
+                }
+                if (acc.inst && acc.inst.avgPrice) {
+                    const ins = acc.inst;
+                    const ig = ins.gapPct != null ? `${ins.gapPct >= 0 ? '+' : ''}${ins.gapPct.toFixed(1)}%` : '-';
+                    const iDays = ins.netBuyDays ? ` · 순매수 ${ins.netBuyDays}일` : '';
+                    rows.push(`<div><span style="color:#c084fc; font-weight:700;">● 기관 추정 평단:</span> ${formatPrice(ins.avgPrice, false)} (${ig})${iDays} · 핵심 매집대 ${formatPrice(ins.vaLow, false)}~${formatPrice(ins.vaHigh, false)}</div>`);
+                }
+                const supDate = acc.lastDate || acc.updatedAt || dsMetaBr.lastBarKst || '최근 거래일';
+                return `<div class="cs-accum-brief-box">${rows.join('')}<div style="font-size:10.5px; color:#64748b; margin-top:4px;">수급 기준일: ${supDate} · KRX 일별 순매수·OHLC 기반 실측 추정치(계좌 평단과 상이할 수 있음)</div></div>`;
+            }
+            return isOverseas
+                ? `미국 종목은 일별 주체별(외인/기관) 공시가 제공되지 않습니다. 상단 <b>[🏦 외인·기관 매집대]</b>를 켜면 거래량 가중 매물대(VPVR)가 실측 계산됩니다. <div style="font-size:11px; color:var(--cs-text-muted); margin-top:4px;">${priceBasisText}</div>`
+                : `실측 외국인·기관 수급 데이터가 아직 조회되지 않았습니다. 상단 <b>[🏦 외인·기관 매집대]</b> 버튼을 활성화하면 KRX 최근 거래일 실측 수급과 추정 평단가가 연동됩니다. <div style="font-size:11px; color:var(--cs-text-muted); margin-top:4px;">${priceBasisText}</div>`;
+        })();
+
         briefingEl.innerHTML = `
             <div class="cs-briefing-header">
                 <div class="cs-briefing-title">
                     <i class="ph-fill ph-sparkle" style="color: var(--cs-accent-gold);"></i>
-                    AI 시그널 분석 리포트 & 스마트 머니 매매 가이드 [${tfLabel}]
+                    AI 시그널 분석 리포트 & 스마트 머니 매매 가이드 [${actualTfBrLabel}]
                 </div>
                 <div style="font-size: 12px; color: var(--cs-text-muted);">
-                    기준: 실시간 틱/분봉 호가 & 네이버 공식 증권 시세
+                    ${priceBasisText}
                 </div>
             </div>
 
@@ -8087,7 +8469,7 @@
                         ${stock.strategyName || 'ICT 스마트 머니'}
                     </div>
                     <div class="cs-card-desc">
-                        ${(stock.briefing && stock.briefing.reason) ? stock.briefing.reason : `실시간 스마트 머니 수급 및 차트 지지선을 기반으로 산출된 기술적 포착 시그널입니다.`}
+                        ${dynamicReasonHtml}
                     </div>
                 </div>
 
@@ -8115,29 +8497,7 @@
                         ${(stock.theme || '대표 테마주').split('/')[0]}
                     </div>
                     <div class="cs-card-desc">
-                        ${(stock.briefing && stock.briefing.supplyFlow) ? stock.briefing.supplyFlow : `외국인/기관 수급 및 주요 이평선/구름대 지지선에서 추세 추종 흐름이 확인됩니다.`}
-                        ${(() => {
-                            const acc = state.showInvestorAccum ? state.currentInvestorAccum : null;
-                            if (!acc) return '';
-                            if (acc.mode === 'US_VPVR' && acc.vpvr) {
-                                const v = acc.vpvr;
-                                const g = v.gapPct != null ? `${v.gapPct >= 0 ? '+' : ''}${v.gapPct.toFixed(1)}%` : '-';
-                                return `<div class="cs-accum-brief-box"><b>🇺🇸 대량거래 매물대(VPVR):</b> Anchor VWAP ${formatPrice(v.avgPrice, true)} (${g}) · 핵심 매물대 ${formatPrice(v.vaLow, true)} ~ ${formatPrice(v.vaHigh, true)}</div>`;
-                            }
-                            const rows = [];
-                            if (acc.foreign && acc.foreign.avgPrice) {
-                                const f = acc.foreign;
-                                const fg = f.gapPct != null ? `${f.gapPct >= 0 ? '+' : ''}${f.gapPct.toFixed(1)}%` : '-';
-                                rows.push(`<div><span style="color:#22d3ee; font-weight:700;">● 외국인 추정 평단:</span> ${formatPrice(f.avgPrice, false)} (${fg}) · 핵심 매집대 ${formatPrice(f.vaLow, false)}~${formatPrice(f.vaHigh, false)}</div>`);
-                            }
-                            if (acc.inst && acc.inst.avgPrice) {
-                                const ins = acc.inst;
-                                const ig = ins.gapPct != null ? `${ins.gapPct >= 0 ? '+' : ''}${ins.gapPct.toFixed(1)}%` : '-';
-                                rows.push(`<div><span style="color:#c084fc; font-weight:700;">● 기관 추정 평단:</span> ${formatPrice(ins.avgPrice, false)} (${ig}) · 핵심 매집대 ${formatPrice(ins.vaLow, false)}~${formatPrice(ins.vaHigh, false)}</div>`);
-                            }
-                            if (!rows.length) return '';
-                            return `<div class="cs-accum-brief-box">${rows.join('')}<div style="font-size:10.5px; color:#64748b; margin-top:4px;">※ KRX 일별 순매수·OHLC 기반 추정치로 실제 계좌 평단가와 차이가 있을 수 있습니다.</div></div>`;
-                        })()}
+                        ${dynamicSupplyHtml}
                     </div>
                 </div>
             </div>

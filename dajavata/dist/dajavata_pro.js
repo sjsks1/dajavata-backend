@@ -231,9 +231,11 @@
             stockName: stockObj.name || stockObj.code,
             symbol: stockObj.code,
             code: stockObj.code,
-            entryPrice: px > 0 ? (isUs ? Number(px.toFixed(2)) : Math.round(px)) : 0,
-            stopPrice: px > 0 ? (isUs ? Number((px * 0.96).toFixed(2)) : Math.round(px * 0.96)) : 0,
-            targetPrice: px > 0 ? (isUs ? Number((px * 1.08).toFixed(2)) : Math.round(px * 1.08)) : 0
+            market: stockObj.market || (isUs ? 'NASDAQ' : 'KOSPI'),
+            source: '워치리스트·조건검색',
+            entryPrice: px > 0 ? (isUs ? Number(px.toFixed(2)) : Math.round(px)) : '',
+            stopPrice: px > 0 ? (isUs ? Number((px * 0.96).toFixed(2)) : Math.round(px * 0.96)) : '',
+            targetPrice: px > 0 ? (isUs ? Number((px * 1.08).toFixed(2)) : Math.round(px * 1.08)) : ''
         });
     }
 

@@ -3985,17 +3985,40 @@
         }
 
         // 메인 홈 실시간 동기화 시세가 daily_briefing.json 스냅샷보다 최신이면 상단 헤드라인·요약·시각을 실시간 시세/테마로 자동 보정
-        let dispHeadline = b.headline || '오늘의 증시 마감 핵심 요약';
+        // 주말(토·일) 및 평일 장전(09:00 이전)에는 생성 시각과 실제 거래일(직전 거래일 주도 테마)을 구분 표기
+        const kstNowForBrief = (() => {
+            try {
+                const now = new Date();
+                const parts = new Intl.DateTimeFormat('en-US', {
+                    timeZone: 'Asia/Seoul',
+                    weekday: 'short',
+                    hour: '2-digit',
+                    hour12: false
+                }).formatToParts(now);
+                const wd = parts.find(p => p.type === 'weekday')?.value || '';
+                const hr = parseInt(parts.find(p => p.type === 'hour')?.value || '12', 10);
+                return { isWeekend: wd === 'Sat' || wd === 'Sun', isPreMarket: hr < 9 };
+            } catch (e) {
+                return { isWeekend: false, isPreMarket: false };
+            }
+        })();
+        const isOffSession = kstNowForBrief.isWeekend || kstNowForBrief.isPreMarket;
+        const themeDayLabel = isOffSession ? '직전 거래일 주도 테마' : '당일 주도 테마';
+
+        let dispHeadline = b.headline || (isOffSession ? '직전 거래일 증시 마감 핵심 요약' : '오늘의 증시 마감 핵심 요약');
         let dispSummary = b.summary || '';
         let dispTime = `${b.date || ''} ${b.updated_at || ''}`.trim();
         if (topThemes.length >= 2 && dispSummary) {
             const liveThemePhrase = topThemes.slice(0, 3).map(t => `${t.name}(${Number(t.day1) >= 0 ? '+' : ''}${Number(t.day1).toFixed(2)}%)`).join(', ');
-            if (/당일 주도 테마는 .*? 순으로 수급이 집중되고 있습니다\./.test(dispSummary)) {
+            if (/(당일|직전 거래일) 주도 테마는 .*? 순으로 수급이 집중되고 있습니다\./.test(dispSummary)) {
                 dispSummary = dispSummary.replace(
-                    /당일 주도 테마는 .*? 순으로 수급이 집중되고 있습니다\./,
-                    `당일 주도 테마는 ${liveThemePhrase} 순으로 수급이 집중되고 있습니다.`
+                    /(당일|직전 거래일) 주도 테마는 .*? 순으로 수급이 집중되고 있습니다\./,
+                    `${themeDayLabel}는 ${liveThemePhrase} 순으로 수급이 집중되고 있습니다.`
                 );
             }
+        }
+        if (isOffSession && dispSummary && dispSummary.includes('당일 주도 테마')) {
+            dispSummary = dispSummary.replace(/당일 주도 테마/g, '직전 거래일 주도 테마');
         }
         if (homeState.liveSyncStarted && homeState.indicesUpdatedAt) {
             const kp = INDEX_GROUPS.GLOBAL.featured.find(x => x.key === 'KOSPI');
@@ -4007,8 +4030,12 @@
                     : (kp.chgPct <= -0.3 && kq.chgPct <= -0.3) ? '코스피·코스닥 동반 약세 흐름'
                     : '코스피·코스닥 혼조 장세 흐름';
                 dispHeadline = `${mood} (KOSPI ${Number(kp.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${kpS}) · KOSDAQ ${Number(kq.price).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${kqS}))`;
-                dispTime = `${homeState.indicesUpdatedAt.slice(0, 16)} KST · LIVE`;
+                dispTime = isOffSession
+                    ? `생성 ${homeState.indicesUpdatedAt.slice(0, 16)} KST · 직전 거래일 마감 기준`
+                    : `${homeState.indicesUpdatedAt.slice(0, 16)} KST · LIVE`;
             }
+        } else if (isOffSession && dispTime && !dispTime.includes('직전 거래일')) {
+            dispTime = `생성 ${dispTime} · 직전 거래일 마감 기준`;
         }
         slot.style.display = 'block';
         slot.innerHTML = `

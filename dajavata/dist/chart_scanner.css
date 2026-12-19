@@ -2743,11 +2743,72 @@ body.light-theme .cs-compare-duel-bar {
 body.light-theme .cs-duel-pill { background: #fef3c7; color: #b45309; border-color: #f59e0b; }
 body.light-theme .cs-duel-a { color: #0f172a; }
 body.light-theme .cs-duel-b { color: #b45309; }
-body.light-theme .cs-duel-up { color: #059669; }
+body.light-theme .cs-duel-up { color: #047857; }
 body.light-theme .cs-duel-dn { color: #dc2626; }
-body.light-theme .cs-duel-cyan { color: #0284c7; }
+body.light-theme .cs-duel-cyan { color: #0369a1; }
 body.light-theme .cs-duel-muted,
-body.light-theme .cs-duel-desc { color: #64748b; }
+body.light-theme .cs-duel-desc { color: #475569; }
+
+/* Keyboard-accessible TF menu button reset (#11) */
+button.cs-tf-menu-item {
+    display: block;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    box-sizing: border-box;
+}
+button.cs-tf-menu-item:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: -2px;
+    background: rgba(56, 189, 248, 0.14);
+}
+
+/* Feed Metadata Pill (#04 / TOP 5 #2) */
+.cs-feed-meta-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    color: #94a3b8;
+    font-family: ui-monospace, Pretendard, monospace;
+}
+body.light-theme .cs-feed-meta-pill {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+/* Compare & Action buttons responsive wrap for 375px mobile (#15) */
+.cs-compare-actions-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 4px;
+    flex-wrap: wrap;
+    max-width: 100%;
+}
+@media (max-width: 480px) {
+    .cs-compare-actions-wrap {
+        margin-left: 0;
+        width: 100%;
+        gap: 5px;
+    }
+    .cs-compare-actions-wrap .cs-compare-select {
+        max-width: 100%;
+        min-width: 0;
+        flex: 1 1 150px;
+    }
+    .cs-compare-actions-wrap .dj-snap-trigger-btn,
+    .cs-compare-actions-wrap .cs-share-link-btn {
+        padding: 4px 8px;
+        font-size: 11px;
+        flex-shrink: 0;
+    }
+}
 
 /* Chart Scanner AI Briefing & Drawing Toolbar Light Theme Polish (Dark Mode Untouched) */
 body.light-theme .cs-ai-briefing-wrap {

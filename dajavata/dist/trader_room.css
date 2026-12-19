@@ -1688,4 +1688,122 @@ body.light-theme .tw-br-btn-close {
     color: #92400e;
 }
 
+/* Calculator Handoff 1-Line Summary Banner & Journal Sample Preview (Dark + Light) */
+.tw-calc-handoff-banner {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+.tw-calc-handoff-banner.ok {
+    background: rgba(14, 165, 233, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #e0f2fe;
+}
+.tw-calc-handoff-banner.warn {
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(251, 191, 36, 0.42);
+    color: #fef3c7;
+}
+.tw-ch-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    background: rgba(56, 189, 248, 0.22);
+    color: #7dd3fc;
+}
+.tw-calc-handoff-banner.warn .tw-ch-badge {
+    background: rgba(245, 158, 11, 0.25);
+    color: #fde68a;
+}
+body.light-theme .tw-calc-handoff-banner.ok {
+    background: #f0f9ff;
+    border-color: #7dd3fc;
+    color: #0f172a;
+}
+body.light-theme .tw-calc-handoff-banner.ok .tw-ch-badge {
+    background: #0284c7;
+    color: #ffffff;
+}
+body.light-theme .tw-calc-handoff-banner.warn {
+    background: #fffbeb;
+    border-color: #f59e0b;
+    color: #78350f;
+}
+body.light-theme .tw-calc-handoff-banner.warn .tw-ch-badge {
+    background: #d97706;
+    color: #ffffff;
+}
+
+.tw-sample-preview-box {
+    margin-bottom: 16px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: rgba(30, 41, 59, 0.72);
+    border: 1px dashed rgba(148, 163, 184, 0.38);
+    color: #e2e8f0;
+}
+.tw-sample-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+    font-size: 13px;
+}
+.tw-sample-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+}
+.tw-sample-item {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+.tw-sample-tag {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    margin-bottom: 5px;
+}
+.tw-sample-meta, .tw-sample-note {
+    font-size: 12px;
+    color: #94a3b8;
+    margin-top: 3px;
+}
+body.light-theme .tw-sample-preview-box {
+    background: #f8fafc;
+    border-color: #94a3b8;
+    color: #0f172a;
+}
+body.light-theme .tw-sample-item {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .tw-sample-tag {
+    background: #e0f2fe;
+    color: #0369a1;
+}
+body.light-theme .tw-sample-meta,
+body.light-theme .tw-sample-note {
+    color: #475569;
+}
+
 
