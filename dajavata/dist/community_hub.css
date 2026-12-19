@@ -1103,6 +1103,10 @@ body.light-theme .mh-daily-ai-banner strong { color: #0f172a !important; }
 body.light-theme .mh-daily-ai-banner div[style*="#cbd5e1"] { color: #334155 !important; }
 body.light-theme .mh-daily-ai-banner button[data-ai-brief-theme] { color: #0369a1 !important; background: #e0f2fe !important; border-color: #7dd3fc !important; }
 body.light-theme .mh-idx-card { background: #ffffff; border-color: #cbd5e1; }
+body.light-theme .mh-idx-mini-cell { background: #f8fafc; border-color: #e2e8f0; }
+body.light-theme .mh-idx-mini-cell span[style*="#e2e8f0"],
+body.light-theme .mh-idx-mini-cell div[style*="#f8fafc"] { color: #0f172a !important; }
+body.light-theme .mh-idx-mini-cell span[style*="#94a3b8"] { color: #475569 !important; }
 body.light-theme .mh-idx-card span[style*="#94a3b8"],
 body.light-theme .mh-idx-meta-line span { color: #475569 !important; }
 body.light-theme .mh-idx-name-row,
@@ -1110,6 +1114,44 @@ body.light-theme .mh-idx-price,
 body.light-theme .mh-idx-meta-line b,
 body.light-theme .mh-idx-card div[style*="#f8fafc"],
 body.light-theme .mh-idx-card span[style*="#e2e8f0"] { color: #0f172a !important; }
+
+/* Alpha Lounge Light Theme High-Contrast Overrides */
+body.light-theme .al-top-banner {
+    background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%);
+    border-color: #cbd5e1;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+body.light-theme .al-title-area h1 { color: #0f172a; }
+body.light-theme .al-title-area p { color: #475569; }
+body.light-theme .al-top-banner div[style*="#34d399"] {
+    background: #ecfdf5 !important;
+    border-color: #6ee7b7 !important;
+    color: #047857 !important;
+}
+body.light-theme .al-wallet-box span[style*="#cbd5e1"] { color: #334155 !important; }
+body.light-theme .al-tab-btn {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .al-tab-btn:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+body.light-theme .al-tab-btn.active {
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    color: #ffffff !important;
+    border-color: #2563eb;
+}
+body.light-theme .al-ghost-btn {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .al-ghost-btn:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
 
 @media (max-width: 640px) {
     .mh-news-ticker {

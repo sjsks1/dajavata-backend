@@ -5887,12 +5887,30 @@
             if (menuHour) menuHour.classList.remove('open');
         });
 
-        // 전 종목 실시간 검색
+        // 전 종목 실시간 검색 (+ Enter 키로 최상단 포착 종목 즉시 이동)
         const searchInput = container.querySelector('#cs-search-input');
         if (searchInput) {
             searchInput.addEventListener('input', (e) => {
                 state.searchQuery = e.target.value.trim().toLowerCase();
                 updateStockList();
+            });
+            searchInput.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                const firstItem = container.querySelector('#cs-stock-list .cs-stock-item');
+                if (firstItem) {
+                    const code = firstItem.getAttribute('data-code');
+                    if (code) {
+                        selectStock(code);
+                        searchInput.blur();
+                        return;
+                    }
+                }
+                const raw = searchInput.value.trim().toUpperCase();
+                if (/^[A-Z0-9.\-]{1,10}$/.test(raw)) {
+                    window.ChartScanner.selectStock(raw);
+                    searchInput.blur();
+                }
             });
         }
 
@@ -5924,6 +5942,9 @@
                 url.searchParams.set('code', code);
                 if (tf && tf !== '1D') url.searchParams.set('tf', tf);
                 if (state.lastAppliedPreset) url.searchParams.set('preset', state.lastAppliedPreset);
+                if (state.compareSymbol && String(state.compareSymbol).toUpperCase() !== String(code).toUpperCase()) {
+                    url.searchParams.set('cmp', state.compareSymbol);
+                }
                 const shareUrl = url.toString();
                 const markCopied = () => {
                     shareBtn.classList.add('copied');
@@ -6666,6 +6687,16 @@
             if (duelBar) duelBar.style.display = 'none';
             return;
         }
+        // 자기 자신과 비교 방지 (종목 전환 레이스 컨디션 차단)
+        const curCodeNorm = String((state.currentStock && state.currentStock.code) || state.selectedStockCode || '').trim().toUpperCase();
+        if (String(compareSym).trim().toUpperCase() === curCodeNorm) {
+            state.compareSymbol = '';
+            const cmpSelEl = document.getElementById('cs-compare-select');
+            if (cmpSelEl) cmpSelEl.value = '';
+            if (badge) badge.style.display = 'none';
+            if (duelBar) duelBar.style.display = 'none';
+            return;
+        }
 
         const niceLabel = displayLabel || (state.compareLabelMap && state.compareLabelMap[compareSym]) || compareSym;
         const apiHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
@@ -7281,13 +7312,11 @@
                 }
             });
         }
-        if (state.compareSymbol) {
+        if (state.compareSymbol && String(state.compareSymbol).trim().toUpperCase() !== String(stock.code || '').trim().toUpperCase()) {
             applyCompareOverlay(state.compareSymbol);
         } else {
-            const cmpBadge = document.getElementById('cs-compare-alpha-badge');
-            if (cmpBadge) cmpBadge.style.display = 'none';
-            const duelBar = document.getElementById('cs-compare-duel-bar');
-            if (duelBar) duelBar.style.display = 'none';
+            state.compareSymbol = '';
+            applyCompareOverlay('');
         }
 
         const listItemName = document.querySelector(`.cs-stock-item[data-code='${stock.code}'] .cs-stock-item-name span:first-child`);
@@ -8255,6 +8284,29 @@
             return true;
         },
 
+        applyCompare(sym) {
+            const clean = String(sym || '').trim().toUpperCase();
+            if (!clean || clean === String(state.selectedStockCode || '').trim().toUpperCase()) {
+                state.compareSymbol = '';
+                const sel = document.getElementById('cs-compare-select');
+                if (sel) sel.value = '';
+                applyCompareOverlay('');
+                return false;
+            }
+            const resolved = resolveCustomCompareInput(clean) || { code: clean, label: clean };
+            state.compareSymbol = resolved.code;
+            if (!state.customCompareItems) state.customCompareItems = [];
+            if (!state.customCompareItems.some(c => c.code === resolved.code)) {
+                state.customCompareItems.unshift(resolved);
+                state.customCompareItems = state.customCompareItems.slice(0, 5);
+            }
+            if (state.currentStock) updateSmartCompareDropdown(state.currentStock);
+            const sel = document.getElementById('cs-compare-select');
+            if (sel) sel.value = resolved.code;
+            applyCompareOverlay(resolved.code, resolved.label);
+            return true;
+        },
+
         setMarketFilter(filter) {
             state.marketFilter = filter || 'all';
             const marketBtns = document.querySelectorAll('.cs-market-tab-btn');
@@ -8265,7 +8317,7 @@
         }
     };
 
-    // URL 딥링크(?view=scanner&market=US&code=NVDA&tf=15m&preset=classic)로 직접 진입 시 중복 요청 없이 1회 즉시 렌더링
+    // URL 딥링크(?view=scanner&market=US&code=NVDA&tf=15m&preset=classic&cmp=005930)로 직접 진입 시 중복 요청 없이 1회 즉시 렌더링
     document.addEventListener('DOMContentLoaded', () => {
         try {
             const params = new URLSearchParams(window.location.search);
@@ -8274,6 +8326,7 @@
                 const codeParam = params.get('code') || params.get('symbol');
                 const tfParam = normalizeTfParam(params.get('tf'));
                 const presetParam = params.get('preset');
+                const cmpParam = params.get('cmp') || params.get('compare');
                 if (tfParam) state.activeTimeframe = tfParam;
                 if (codeParam) {
                     const cleanCode = String(codeParam).trim().toUpperCase();
@@ -8296,6 +8349,14 @@
                 }
                 if (mkt === 'US' || mkt === 'overseas') {
                     state.marketFilter = 'overseas';
+                }
+                if (cmpParam && String(cmpParam).trim().toUpperCase() !== String(state.selectedStockCode || '').trim().toUpperCase()) {
+                    const cClean = String(cmpParam).trim().toUpperCase();
+                    state.compareSymbol = cClean;
+                    if (!state.customCompareItems) state.customCompareItems = [];
+                    if (!state.customCompareItems.some(c => c.code === cClean)) {
+                        state.customCompareItems.unshift({ code: cClean, label: cClean });
+                    }
                 }
                 window.ChartScanner.show();
                 if (tfParam) syncTimeframeUi(tfParam);

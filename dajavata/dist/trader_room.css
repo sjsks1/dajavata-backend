@@ -1467,3 +1467,153 @@
     font-size: 12px;
 }
 
+/* ==========================================================================
+   LIGHT THEME OVERRIDES (트레이더 룸 라이트 모드 고대비 완전 대응 · 다크 모드 무변경)
+   ========================================================================== */
+body.light-theme .trader-workspace-container {
+    background-color: #f8fafc;
+    color: #0f172a;
+}
+body.light-theme .tw-header {
+    border-bottom-color: #e2e8f0;
+}
+body.light-theme .tw-header-left h1,
+body.light-theme .tw-quick-card-body h3,
+body.light-theme .tw-kpi-item .val,
+body.light-theme .tw-section-title h3,
+body.light-theme .tw-calc-result-row .v,
+body.light-theme .tw-modal-header h3,
+body.light-theme .tw-analytics-card .number,
+body.light-theme .tw-market-tab-btn .name,
+body.light-theme .tw-spec-item .val,
+body.light-theme .tw-calc-hero-qty-box .qty-val,
+body.light-theme .tw-next-step-info p,
+body.light-theme .tw-stock-autocomplete-name,
+body.light-theme .tw-stock-autocomplete-price {
+    color: #0f172a;
+}
+body.light-theme .tw-header-left p.tw-desc,
+body.light-theme .tw-quick-card-body p,
+body.light-theme .tw-kpi-item .label,
+body.light-theme .tw-kpi-item .sub,
+body.light-theme .tw-form-group label,
+body.light-theme .tw-input-unit,
+body.light-theme .tw-section-title a,
+body.light-theme .tw-section-title button {
+    color: #475569;
+}
+body.light-theme .tw-section-title a:hover,
+body.light-theme .tw-section-title button:hover,
+body.light-theme .tw-icon-btn:hover,
+body.light-theme .tw-quick-card:hover i.arrow {
+    color: #0f172a;
+}
+body.light-theme .tw-date-badge,
+body.light-theme .tw-quick-card,
+body.light-theme .tw-kpi-bar,
+body.light-theme .tw-section-card,
+body.light-theme .tw-calc-result-card,
+body.light-theme .tw-analytics-card,
+body.light-theme .tw-next-step-card,
+body.light-theme .tw-market-tab-btn,
+body.light-theme .tw-spec-item {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+body.light-theme .tw-quick-card:hover {
+    background: #f1f5f9;
+    border-color: #94a3b8;
+}
+body.light-theme .tw-market-tab-btn.active {
+    background: #e0f2fe;
+    border-color: #0284c7;
+}
+body.light-theme .tw-market-tab-btn.active .name {
+    color: #0369a1;
+}
+body.light-theme .tw-tab-nav {
+    border-bottom-color: #e2e8f0;
+}
+body.light-theme .tw-tab-item {
+    color: #475569;
+}
+body.light-theme .tw-tab-item.active {
+    color: #0f172a;
+}
+body.light-theme .tw-btn-secondary,
+body.light-theme .tw-cal-today-btn,
+body.light-theme .tw-risk-pill,
+body.light-theme .tw-dir-btn,
+body.light-theme .tw-toggle-btn {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .tw-btn-secondary:hover,
+body.light-theme .tw-cal-today-btn:hover,
+body.light-theme .tw-risk-pill:hover,
+body.light-theme .tw-dir-btn:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+body.light-theme .tw-risk-pill.active {
+    background: #fef2f2;
+    border-color: #ef4444;
+    color: #b91c1c;
+}
+body.light-theme .tw-toggle-btn.active,
+body.light-theme .tw-dir-btn[data-dir="Short"].active {
+    background: #ef4444;
+    color: #ffffff;
+}
+body.light-theme .tw-focus-add-box input,
+body.light-theme .tw-note-textarea,
+body.light-theme .tw-input-wrapper input,
+body.light-theme .tw-input-wrapper select,
+body.light-theme .tw-cal-select {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .tw-input-wrapper select option {
+    background-color: #ffffff;
+    color: #0f172a;
+}
+body.light-theme .tw-alert-warning {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #b45309;
+}
+body.light-theme .tw-alert-danger {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+body.light-theme .tw-alert-success {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+body.light-theme .tw-alert-success strong {
+    color: #065f46;
+}
+body.light-theme .tw-stock-autocomplete-badge {
+    background: #f1f5f9;
+    color: #334155;
+}
+body.light-theme .tw-stock-autocomplete-badge.nasdaq {
+    background: #fffbeb;
+    color: #b45309;
+}
+body.light-theme .trader-workspace-container strong[style*="#6ee7b7"],
+body.light-theme .trader-workspace-container span[style*="#6ee7b7"],
+body.light-theme .trader-workspace-container strong[style*="#34d399"] {
+    color: #047857 !important;
+}
+body.light-theme .trader-workspace-container span[style*="#cbd5e1"],
+body.light-theme .trader-workspace-container p[style*="#cbd5e1"] {
+    color: #334155 !important;
+}
+
+

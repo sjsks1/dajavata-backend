@@ -1026,7 +1026,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             }
 
-            // 4. AI 차트 스캐너 (?view=scanner&code=NVDA&tf=15m&preset=classic)
+            // 4. AI 차트 스캐너 (?view=scanner&code=NVDA&tf=15m&preset=classic&cmp=005930)
             if (view === 'scanner') {
                 if (window.ChartScanner) {
                     currentMode = 'scanner';
@@ -1034,6 +1034,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const codeParam = params.get('code') || params.get('symbol');
                     const tfParam = params.get('tf');
                     const presetParam = params.get('preset');
+                    const cmpParam = params.get('cmp') || params.get('compare');
                     const curState = typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
                     const alreadySelected = curState && codeParam && String(curState.selectedStockCode || '').toUpperCase() === String(codeParam).trim().toUpperCase();
                     const tfChanged = !!(tfParam && curState && String(curState.activeTimeframe || '').toLowerCase() !== String(tfParam).trim().toLowerCase());
@@ -1045,6 +1046,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     if (presetParam && typeof window.ChartScanner.applyQuantPreset === 'function') {
                         setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam), 120);
+                    }
+                    if (cmpParam && typeof window.ChartScanner.applyCompare === 'function') {
+                        const curCmp = curState ? String(curState.compareSymbol || '').toUpperCase() : '';
+                        if (curCmp !== String(cmpParam).trim().toUpperCase()) {
+                            setTimeout(() => window.ChartScanner.applyCompare(cmpParam), 260);
+                        }
                     }
                     setPageSeo("AI 차트 스캐너", "다자바타 AI 실시간 차트 분석 및 시그널 랩");
                     return true;

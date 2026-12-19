@@ -589,5 +589,12 @@ body.light-theme .quant-hub-container div[style*="#34d399"] {
 body.light-theme .quant-hub-container div[style*="rgba(15,23,42,0.65)"] {
     background: #f1f5f9 !important;
 }
+/* Ensure .qh-badge always stays crisp white-on-blue above inline color overrides in Light Theme */
+body.light-theme .quant-hub-container span.qh-badge,
+body.light-theme .quant-hub-container .qh-badge[style] {
+    background: #0284c7 !important;
+    color: #ffffff !important;
+    border-color: #0369a1 !important;
+}
 
 
