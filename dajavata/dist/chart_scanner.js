@@ -10026,10 +10026,10 @@
         ov.id = 'cs-alerts-modal';
         ov.className = 'cql-modal-overlay';
         ov.innerHTML = `
-            <div class="cql-modal-card" style="max-width:520px; width:92vw;">
+            <div class="cql-modal" style="max-width:540px; width:92vw; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
                     <h3 style="margin:0; font-size:15px;">🔔 무서버 로컬 가격 알림 (${list.length}건)</h3>
-                    <button type="button" class="cql-modal-close" id="cs-al-close">✕</button>
+                    <button type="button" class="cql-close-btn" id="cs-al-close">✕</button>
                 </div>
                 ${st ? `
                     <div style="display:flex; gap:6px; margin:10px 0 12px; flex-wrap:wrap;">
@@ -10097,10 +10097,10 @@
         ov.id = 'cs-shortcut-modal';
         ov.className = 'cql-modal-overlay';
         ov.innerHTML = `
-            <div class="cql-modal-card" style="max-width:440px; width:92vw;">
+            <div class="cql-modal" style="max-width:460px; width:92vw; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
                     <h3 style="margin:0; font-size:15px;">⌨️ 다자바타 차트 스캐너 단축키</h3>
-                    <button type="button" class="cql-modal-close" id="cs-sc-close">✕</button>
+                    <button type="button" class="cql-close-btn" id="cs-sc-close">✕</button>
                 </div>
                 <div style="display:grid; grid-template-columns:110px 1fr; gap:8px 12px; font-size:12.5px; margin-top:10px;">
                     <b>J / K</b><span>좌측 종목 목록 다음 / 이전 종목 고속 스캔</span>

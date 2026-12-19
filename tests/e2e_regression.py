@@ -395,12 +395,24 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         record("v86 Bar Replay deck opens & exits cleanly", rp_open and len(p_err) == 0)
 
         page.locator("#cs-btn-ql-backtest").click()
-        page.wait_for_timeout(500)
-        bt_open = page.locator("#cql-backtest-modal").is_visible()
-        if bt_open and page.locator("#cql-bt-close").count() > 0:
+        page.wait_for_timeout(600)
+        bt_info = page.evaluate("""() => {
+            const m = document.getElementById('cql-backtest-modal');
+            if (!m) return { open: false };
+            const smcRow = m.querySelector('tr[data-bt-eng="smc"]');
+            const klcRow = m.querySelector('tr[data-bt-eng="klc"]');
+            return {
+                open: true,
+                smcText: smcRow ? smcRow.innerText.replace(/\\s+/g, ' ').trim() : '',
+                klcText: klcRow ? klcRow.innerText.replace(/\\s+/g, ' ').trim() : '',
+                smcCount: smcRow ? parseInt((smcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
+                klcCount: klcRow ? parseInt((klcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0
+            };
+        }""")
+        if bt_info.get("open") and page.locator("#cql-bt-close").count() > 0:
             page.locator("#cql-bt-close").click()
             page.wait_for_timeout(200)
-        record("v86 3Y Signal Backtest Scorecard modal opens cleanly", bt_open and len(p_err) == 0)
+        record("v86/v87 3Y Signal Backtest Scorecard (SMC & KLC active)", bt_info.get("open") and bt_info.get("smcCount", 0) > 0 and bt_info.get("klcCount", 0) > 0 and len(p_err) == 0, str(bt_info))
 
         # 3) Trader Room Analytics R-Coach & Vault v2
         page.goto(f"{base_url}/?view=trader&tab=trader-analytics", wait_until="domcontentloaded")

@@ -1535,6 +1535,7 @@
                 bslPools: bslPools.filter((p) => !p.swept).slice(-3),
                 sslPools: sslPools.filter((p) => !p.swept).slice(-3),
                 signals: signals.slice(-12),
+                allSignals: signals,
                 skips: skips.slice(-10),
                 activeTrade: activeTr,
                 total, wins, winRate, avgR,
@@ -2045,6 +2046,7 @@
                 activeTrade: activeTr,
                 closedTrades: closedTrades.slice(-3),
                 signals: signals.slice(-14),
+                allSignals: signals,
                 zones: liveZones,
             };
         };
@@ -9263,24 +9265,34 @@
             }));
         });
         safeCollect('smc', 'SMC 유동성 스윕', '🏛️', () => {
-            const sw = state.smcSweep || computeSmcSweep(candles, state.smcSweepMode, state.smcSweepTarget);
-            return ((sw && sw.signals) || []).map(s => ({
-                idx: s.idx != null ? s.idx : idxByTime.get(String(s.time)),
-                time: s.time,
-                dir: s.dir === 'bear' ? -1 : 1,
-                price: s.price || (candles[s.idx] ? candles[s.idx].close : 0),
-                label: s.label || (s.dir === 'bear' ? '고점 스윕' : '저점 스윕')
-            }));
+            const sw = state.smcSweep || computeSmcSweepReversal(candles);
+            const list = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
+            return list.map(s => {
+                const ix = s.idx != null ? s.idx : idxByTime.get(String(s.time));
+                const isShort = s.dir === 'short' || s.dir === 'bear';
+                return {
+                    idx: ix,
+                    time: s.time,
+                    dir: isShort ? -1 : 1,
+                    price: s.poolPrice || (candles[ix] ? candles[ix].close : 0),
+                    label: `${isShort ? 'BSL 고점 스윕' : 'SSL 저점 스윕'}${s.score ? ` (${s.score}점)` : ''}`
+                };
+            });
         });
         safeCollect('klc', '키레벨 합류존', '🎯', () => {
-            const kl = state.klc || computeKeyLevelConfluence(candles, state.klcProfile, state.klcTradeMode, state.klcPivotFormula);
-            return ((kl && kl.signals) || []).map(s => ({
-                idx: s.idx != null ? s.idx : idxByTime.get(String(s.time)),
-                time: s.time,
-                dir: s.dir === 'bear' || s.side === 'short' ? -1 : 1,
-                price: s.price || (candles[s.idx] ? candles[s.idx].close : 0),
-                label: s.label || 'KLC 시그널'
-            }));
+            const kl = state.klc || computeKeyLevelConfluence(candles, getTfMeta(state.timeframe), state.isOverseas);
+            const list = (kl && kl.selected && (kl.selected.allSignals || kl.selected.signals)) || [];
+            return list.map(s => {
+                const ix = s.idx != null ? s.idx : idxByTime.get(String(s.time));
+                const isShort = s.dir === 'short' || s.dir === 'bear' || s.side === 'short';
+                return {
+                    idx: ix,
+                    time: s.time,
+                    dir: isShort ? -1 : 1,
+                    price: s.price || (candles[ix] ? candles[ix].close : 0),
+                    label: `KLC ${s.kind || '반응'} ${isShort ? '저항' : '지지'}${s.score ? ` (${s.score}점)` : ''}`
+                };
+            });
         });
         safeCollect('supertrend', '슈퍼트렌드 추세전환', '⚡', () => {
             const t5 = state.top5 || computeTop5Pack(candles, state.top5StPreset, state.top5WvfPreset);
@@ -9432,7 +9444,7 @@
         const renderBody = () => {
             const cur = results.find(r => r.id === selectedId) || results[0];
             overlay.innerHTML = `
-                <div class="cql-modal-card" style="max-width:860px; width:94vw; max-height:88vh; overflow-y:auto;">
+                <div class="cql-modal" style="max-width:min(980px, 95vw); width:95vw; max-height:90vh; overflow-y:auto; padding:20px 22px; box-sizing:border-box;">
                     <div class="cql-modal-head">
                         <div>
                             <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
@@ -9440,20 +9452,20 @@
                                 현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · 신호 발생 종가 진입 → 5/10/20봉 보유 시뮬레이션 (수수료 미포함 참고 통계)
                             </div>
                         </div>
-                        <button type="button" class="cql-modal-close" id="cql-bt-close" aria-label="닫기">✕</button>
+                        <button type="button" class="cql-close-btn" id="cql-bt-close" aria-label="닫기">✕</button>
                     </div>
 
-                    <div style="overflow-x:auto; margin:10px 0 12px;">
-                        <table style="width:100%; border-collapse:collapse; font-size:12px;">
+                    <div style="overflow-x:auto; margin:12px 0 14px;">
+                        <table style="width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap;">
                             <thead>
                                 <tr style="border-bottom:1px solid rgba(148,163,184,0.25); color:${isLight ? '#334155' : '#94a3b8'}; text-align:right;">
                                     <th style="text-align:left; padding:7px 8px;">퀀트 엔진 (클릭해 상세 보기)</th>
-                                    <th style="padding:7px 8px;">신호 수</th>
-                                    <th style="padding:7px 8px;">10봉 승률</th>
-                                    <th style="padding:7px 8px;">평균 5봉</th>
-                                    <th style="padding:7px 8px;">평균 10봉</th>
-                                    <th style="padding:7px 8px;">평균 20봉</th>
-                                    <th style="padding:7px 8px;">PF</th>
+                                    <th style="padding:7px 7px;">신호 수</th>
+                                    <th style="padding:7px 7px;">10봉 승률</th>
+                                    <th style="padding:7px 7px;">평균 5봉</th>
+                                    <th style="padding:7px 7px;">평균 10봉</th>
+                                    <th style="padding:7px 7px;">평균 20봉</th>
+                                    <th style="padding:7px 7px;">PF</th>
                                     <th style="padding:7px 8px;">평균 MFE / MAE</th>
                                 </tr>
                             </thead>
