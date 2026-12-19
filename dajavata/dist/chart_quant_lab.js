@@ -859,6 +859,7 @@
             dirMode: state.fibDirMode,
             wave: curWave,
             signals: signals.slice(-16),
+            allSignals: signals,
             trades: closedTrades.slice(-6),
             activeTrade: activeTrade || pendingTrade,
         };
@@ -9911,8 +9912,9 @@
         candles.forEach((c, i) => idxByTime.set(String(c.time), i));
 
         safeCollect('autofib', '자동 피보나치 반응', '🌀', () => {
-            const res = state.autoFib || computeAutoFib(candles, state.fibMode, state.fibDirMode);
-            return ((res && res.signals) || []).map(s => ({
+            const res = state.autoFib || computeAutoFibZones(candles);
+            const list = (res && (res.allSignals || res.signals)) || [];
+            return list.map(s => ({
                 idx: s.idx != null ? s.idx : idxByTime.get(String(s.time)),
                 time: s.time,
                 dir: s.dir === 'bear' || s.type === 'sell' ? -1 : 1,

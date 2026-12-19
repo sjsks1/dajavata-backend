@@ -402,6 +402,7 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             const smcRow = m.querySelector('tr[data-bt-eng="smc"]');
             const klcRow = m.querySelector('tr[data-bt-eng="klc"]');
             const avRow = m.querySelector('tr[data-bt-eng="avwap"]');
+            const fibRow = m.querySelector('tr[data-bt-eng="autofib"]');
             const tables = Array.from(m.querySelectorAll('table.cql-bt-table'));
             const overflows = tables.map(t => Math.max(0, Math.round(t.scrollWidth - t.parentElement.clientWidth)));
             return {
@@ -409,9 +410,11 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
                 smcText: smcRow ? smcRow.innerText.replace(/\\s+/g, ' ').trim() : '',
                 klcText: klcRow ? klcRow.innerText.replace(/\\s+/g, ' ').trim() : '',
                 avText: avRow ? avRow.innerText.replace(/\\s+/g, ' ').trim() : '',
+                fibText: fibRow ? fibRow.innerText.replace(/\\s+/g, ' ').trim() : '',
                 smcCount: smcRow ? parseInt((smcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
                 klcCount: klcRow ? parseInt((klcRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
                 avCount: avRow ? parseInt((avRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
+                fibCount: fibRow ? parseInt((fibRow.children[1]?.textContent || '0').replace(/[^0-9]/g, ''), 10) : 0,
                 tableOverflows: overflows
             };
         }""")
@@ -419,7 +422,7 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             page.locator("#cql-bt-close").click()
             page.wait_for_timeout(200)
         no_clip = all(o <= 2 for o in bt_info.get("tableOverflows", [999]))
-        record("v88/v89 3Y Signal Backtest Scorecard (7 engines: SMC/KLC/AVWAP & 0px clip)", bt_info.get("open") and bt_info.get("smcCount", 0) >= 2 and bt_info.get("klcCount", 0) > 0 and bt_info.get("avCount", 0) > 0 and no_clip and len(p_err) == 0, str(bt_info))
+        record("v92 3Y Signal Backtest Scorecard (7 engines incl. AutoFib cold-start & 0px clip)", bt_info.get("open") and bt_info.get("smcCount", 0) >= 2 and bt_info.get("klcCount", 0) > 0 and bt_info.get("avCount", 0) > 0 and bt_info.get("fibCount", 0) > 0 and no_clip and len(p_err) == 0, str(bt_info))
 
         # v89/v90 Anchored VWAP Engine 14 REAL canvas pixel verification + manual drawing tool
         av_res = page.evaluate("""() => {
