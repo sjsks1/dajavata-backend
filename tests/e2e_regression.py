@@ -101,7 +101,16 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
 
         page.goto(f"{base_url}/?view=scanner&code=000660", wait_until="domcontentloaded")
         page.wait_for_selector("#cs-drawing-toolbar", state="visible", timeout=timeout_ms)
-        page.wait_for_timeout(2500)
+        page.wait_for_function(
+            """() => {
+                const pill = document.getElementById('cs-chart-loading-pill');
+                const pillHidden = !pill || pill.style.display === 'none';
+                const hdr = document.getElementById('cs-stock-header') || document.querySelector('.cs-stock-header');
+                return pillHidden && hdr && hdr.innerText.includes('000660') && hdr.innerText.includes('마지막 봉');
+            }""",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(500)
 
         has_tools = (
             page.locator('#cs-drawing-toolbar button[data-tool="select_draw"]').count() > 0
@@ -256,8 +265,8 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         p_err, c_err, _ = attach_error_collectors(page)
 
         page.goto(f"{base_url}/?view=quant&tab=quant-rising", wait_until="domcontentloaded")
-        page.wait_for_selector(".quant-hub-container", state="visible", timeout=timeout_ms)
-        page.wait_for_timeout(1200)
+        page.wait_for_selector('.quant-hub-container .qh-mkt-btn[data-mkt="US"]', state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(500)
 
         search_input = page.locator(".quant-hub-container input[type='text'], .quant-hub-container input[type='search']").first
         if search_input.count() > 0:
