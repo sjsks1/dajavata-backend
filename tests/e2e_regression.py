@@ -567,6 +567,62 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             })""")
             record("Light theme toggle updates body & meta theme-color", lt_ok["isLight"] and lt_ok["metaColor"] != "#0a0b10", str(lt_ok))
 
+        # v94 Mobile 375px Article Text Wrapping (zero right-edge clipping)
+        page.goto(f"{base_url}/?view=company-detail&id=comp_20261219_046120", wait_until="domcontentloaded")
+        page.wait_for_selector(".insight-article-container", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(800)
+        art_m = page.evaluate("""() => {
+            const tc = document.querySelector('.table-container');
+            const paras = Array.from(document.querySelectorAll('.insight-article-container p, .insight-article-container li, .company-quick-scan-metrics'));
+            const clipped = paras.filter(el => el.getBoundingClientRect().right > window.innerWidth + 4).length;
+            const firstWs = paras[0] ? getComputedStyle(paras[0]).whiteSpace : '';
+            return {
+                hasArticleClass: !!(tc && tc.classList.contains('is-article-view')),
+                paraCount: paras.length,
+                clippedCount: clipped,
+                firstWs,
+                sw: document.documentElement.scrollWidth,
+                iw: window.innerWidth
+            };
+        }""")
+        record("v94 Mobile 375px company article wraps cleanly (0 clipped paragraphs)", art_m["hasArticleClass"] and art_m["paraCount"] > 5 and art_m["clippedCount"] == 0 and art_m["firstWs"] != "nowrap" and art_m["sw"] <= art_m["iw"] + 2, str(art_m))
+
+        # v94 Mobile 375px Market Intelligence K-Export toolbar (no vertical button wrapping)
+        page.goto(f"{base_url}/?view=market-note", wait_until="domcontentloaded")
+        page.wait_for_selector(".mn-tab-btn", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(800)
+        page.evaluate("""() => {
+            const t = Array.from(document.querySelectorAll('.mn-tab-btn')).find(el => el.textContent.includes('수출') || el.getAttribute('data-mn-desk') === 'macro');
+            if (t) t.click();
+        }""")
+        page.wait_for_timeout(800)
+        mn_m = page.evaluate("""() => {
+            const btns = Array.from(document.querySelectorAll('.mn-toolbar-split .mn-pill-btn'));
+            const tall = btns.filter(b => b.getBoundingClientRect().height > 44).map(b => b.textContent.trim() + ':' + Math.round(b.getBoundingClientRect().height));
+            return { count: btns.length, tallBtns: tall, sw: document.documentElement.scrollWidth, iw: window.innerWidth };
+        }""")
+        record("v94 Mobile 375px Market Note K-export toolbar clean 2-row layout", mn_m["count"] >= 5 and len(mn_m["tallBtns"]) == 0 and mn_m["sw"] <= mn_m["iw"] + 2, str(mn_m))
+
+        # v94 Mobile 375px Scanner quick controls (zoom, clean, drawbar, fullscreen)
+        page.goto(f"{base_url}/?view=scanner&code=000660", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-mob-chart-controls", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(800)
+        page.locator('#cs-mob-chart-controls [data-mact="zoom-in"]').click()
+        page.locator('#cs-mob-chart-controls [data-mact="clean"]').click()
+        page.locator('#cs-mob-chart-controls [data-mact="drawbar"]').click()
+        page.locator('#cs-mob-chart-controls [data-mact="fullscreen"]').click()
+        page.wait_for_timeout(300)
+        fs_ok = page.evaluate("""() => ({
+            isFs: !!document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen'),
+            fsBarVisible: !!document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen #cs-mob-fs-bar'),
+            drawOpen: !!document.querySelector('#cs-chart-wrapper.mobile-drawbar-open'),
+            cleanActive: !!document.querySelector('#cs-mob-chart-controls [data-mact="clean"].active')
+        })""")
+        page.locator('#cs-mob-fs-bar [data-mact="exit-fs"]').click()
+        page.wait_for_timeout(200)
+        fs_closed = page.evaluate("() => !document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen')")
+        record("v94 Mobile 375px Scanner quick controls & fullscreen mode", fs_ok["isFs"] and fs_ok["fsBarVisible"] and fs_ok["drawOpen"] and fs_ok["cleanActive"] and fs_closed and len(p_err) == 0, str(fs_ok))
+
         record("Mobile & Light theme zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()

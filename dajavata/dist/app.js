@@ -1398,7 +1398,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             
             const tblElSearch = document.getElementById('theme-table');
-            if (tblElSearch) tblElSearch.classList.remove('single-insight-table');
+            if (tblElSearch) {
+                tblElSearch.classList.remove('single-insight-table');
+                const tc = tblElSearch.closest('.table-container');
+                if (tc) tc.classList.remove('is-article-view');
+            }
             const validTableModes = new Set(['themes', 'stocks', 'insights', 'company', 'learning', 'math']);
             if (!searchInput.value.trim()) {
                 if (!validTableModes.has(currentMode)) {
@@ -1418,7 +1422,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // 테이블 렌더링 초기화 함수
     function renderTable(dataList, mode = 'themes', fromThemeDetail = false) {
         const tblEl = document.getElementById('theme-table');
-        if (tblEl) tblEl.classList.remove('single-insight-table');
+        if (tblEl) {
+            tblEl.classList.remove('single-insight-table');
+            const tc = tblEl.closest('.table-container');
+            if (tc) tc.classList.remove('is-article-view');
+        }
         currentDataList = dataList;
         currentMode = mode;
         currentPage = 1;
@@ -2308,7 +2316,11 @@ document.addEventListener('DOMContentLoaded', () => {
         themeBadge.textContent = "칼럼 전문";
 
         const tableEl = document.getElementById('theme-table');
-        if (tableEl) tableEl.classList.add('single-insight-table');
+        if (tableEl) {
+            tableEl.classList.add('single-insight-table');
+            const tc = tableEl.closest('.table-container');
+            if (tc) tc.classList.add('is-article-view');
+        }
 
         const thead = document.querySelector('#theme-table thead');
         if (thead) thead.innerHTML = '';
@@ -2429,7 +2441,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         document.getElementById('back-to-insights').addEventListener('click', () => {
             const currentTableEl = document.getElementById('theme-table');
-            if (currentTableEl) currentTableEl.classList.remove('single-insight-table');
+            if (currentTableEl) {
+                currentTableEl.classList.remove('single-insight-table');
+                const tc = currentTableEl.closest('.table-container');
+                if (tc) tc.classList.remove('is-article-view');
+            }
 
             headerTitle.textContent = "이것저것";
             themeBadge.textContent = "칼럼";
@@ -2456,7 +2472,11 @@ document.addEventListener('DOMContentLoaded', () => {
         themeBadge.textContent = "기업분석";
 
         const tableEl = document.getElementById('theme-table');
-        if (tableEl) tableEl.classList.add('single-insight-table');
+        if (tableEl) {
+            tableEl.classList.add('single-insight-table');
+            const tc = tableEl.closest('.table-container');
+            if (tc) tc.classList.add('is-article-view');
+        }
 
         const thead = document.querySelector('#theme-table thead');
         if (thead) thead.innerHTML = '';
@@ -2687,7 +2707,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         document.getElementById('back-to-company').addEventListener('click', () => {
             const currentTableEl = document.getElementById('theme-table');
-            if (currentTableEl) currentTableEl.classList.remove('single-insight-table');
+            if (currentTableEl) {
+                currentTableEl.classList.remove('single-insight-table');
+                const tc = currentTableEl.closest('.table-container');
+                if (tc) tc.classList.remove('is-article-view');
+            }
 
             headerTitle.textContent = "기업개요 및 차트분석";
             themeBadge.textContent = "기업분석";
@@ -2714,7 +2738,11 @@ document.addEventListener('DOMContentLoaded', () => {
         themeBadge.textContent = "학습 자료";
 
         const tableEl = document.getElementById('theme-table');
-        if (tableEl) tableEl.classList.add('single-insight-table');
+        if (tableEl) {
+            tableEl.classList.add('single-insight-table');
+            const tc = tableEl.closest('.table-container');
+            if (tc) tc.classList.add('is-article-view');
+        }
 
         const thead = document.querySelector('#theme-table thead');
         if (thead) thead.innerHTML = '';
@@ -2858,7 +2886,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         document.getElementById('back-to-learning').addEventListener('click', () => {
             const currentTableEl = document.getElementById('theme-table');
-            if (currentTableEl) currentTableEl.classList.remove('single-insight-table');
+            if (currentTableEl) {
+                currentTableEl.classList.remove('single-insight-table');
+                const tc = currentTableEl.closest('.table-container');
+                if (tc) tc.classList.remove('is-article-view');
+            }
 
             headerTitle.textContent = "학습 자료";
             themeBadge.textContent = "아카데미";
@@ -2885,7 +2917,11 @@ document.addEventListener('DOMContentLoaded', () => {
         themeBadge.textContent = "수학 자료실";
 
         const tableEl = document.getElementById('theme-table');
-        if (tableEl) tableEl.classList.add('single-insight-table');
+        if (tableEl) {
+            tableEl.classList.add('single-insight-table');
+            const tc = tableEl.closest('.table-container');
+            if (tc) tc.classList.add('is-article-view');
+        }
 
         const thead = document.querySelector('#theme-table thead');
         if (thead) thead.innerHTML = '';
@@ -2979,7 +3015,11 @@ document.addEventListener('DOMContentLoaded', () => {
         tbody.appendChild(footerTr);
         document.getElementById('back-to-math').addEventListener('click', () => {
             const currentTableEl = document.getElementById('theme-table');
-            if (currentTableEl) currentTableEl.classList.remove('single-insight-table');
+            if (currentTableEl) {
+                currentTableEl.classList.remove('single-insight-table');
+                const tc = currentTableEl.closest('.table-container');
+                if (tc) tc.classList.remove('is-article-view');
+            }
             headerTitle.textContent = "수학 자료실";
             themeBadge.textContent = "수학 아카이브";
             updateUrlState({ view: 'math', id: null });

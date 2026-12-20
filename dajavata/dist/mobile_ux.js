@@ -194,7 +194,7 @@
                 const activeCnt = [
                     st.showVcp, st.showOneil, st.showStockbee, st.showScorecard,
                     st.showAutoFib, st.showVolSr, st.showSmc, st.showKlc,
-                    st.showMtf, st.showAcp, st.showTop5, st.showClassic,
+                    st.showMtf, st.showAcp, st.showTop5, st.showClassic, st.showAvwap,
                 ].filter(Boolean).length;
                 const sp = btnInd.querySelector('span');
                 if (sp) sp.textContent = activeCnt > 0 ? `지표 · 퀀트랩 (${activeCnt})` : '지표 · 퀀트랩';
@@ -251,6 +251,123 @@
                 });
             }
         }
+
+        // 모바일 전용 원터치 차트 퀵 컨트롤 바 (확대/축소 · 맞춤 · 깔끔 차트 · 작도바 · 전체화면)
+        const chartWrapper = scannerRoot.querySelector('#cs-chart-wrapper');
+        if (chartWrapper && !scannerRoot.querySelector('#cs-mob-chart-controls')) {
+            const ctrlBar = document.createElement('div');
+            ctrlBar.id = 'cs-mob-chart-controls';
+            ctrlBar.className = 'cs-mob-chart-controls';
+            ctrlBar.innerHTML = `
+                <button type="button" class="cs-mctrl-btn" data-mact="zoom-out" aria-label="차트 축소">－</button>
+                <button type="button" class="cs-mctrl-btn" data-mact="zoom-in" aria-label="차트 확대">＋</button>
+                <button type="button" class="cs-mctrl-btn" data-mact="fit">⟲ 맞춤</button>
+                <button type="button" class="cs-mctrl-btn" data-mact="clean">👁️ 깔끔</button>
+                <button type="button" class="cs-mctrl-btn" data-mact="drawbar">✏️ 작도</button>
+                <button type="button" class="cs-mctrl-btn primary" data-mact="fullscreen">⛶ 전체</button>
+            `;
+            chartWrapper.parentNode.insertBefore(ctrlBar, chartWrapper);
+
+            // 전체화면 시 상단에 노출되는 플로팅 바 (chartWrapper 내부 최상단)
+            if (!chartWrapper.querySelector('#cs-mob-fs-bar')) {
+                const fsBar = document.createElement('div');
+                fsBar.id = 'cs-mob-fs-bar';
+                fsBar.className = 'cs-mob-fs-bar';
+                fsBar.innerHTML = `
+                    <span class="cs-mob-fs-title" id="cs-mob-fs-title">차트 전체화면</span>
+                    <div class="cs-mob-fs-actions">
+                        <button type="button" class="cs-mctrl-btn" data-mact="zoom-out">－</button>
+                        <button type="button" class="cs-mctrl-btn" data-mact="zoom-in">＋</button>
+                        <button type="button" class="cs-mctrl-btn" data-mact="fit">⟲</button>
+                        <button type="button" class="cs-mctrl-btn" data-mact="clean">👁️</button>
+                        <button type="button" class="cs-mctrl-btn danger" data-mact="exit-fs">✕ 닫기</button>
+                    </div>
+                `;
+                chartWrapper.insertBefore(fsBar, chartWrapper.firstChild);
+            }
+
+            const syncCleanButtons = (isClean) => {
+                scannerRoot.querySelectorAll('[data-mact="clean"]').forEach((b) => {
+                    b.classList.toggle('active', !!isClean);
+                });
+            };
+
+            const setFullscreen = (on) => {
+                const active = !!on;
+                chartWrapper.classList.toggle('cs-mobile-fullscreen', active);
+                if (document.body) {
+                    document.body.classList.toggle('cs-mob-fs-lock', active);
+                }
+                const titleEl = chartWrapper.querySelector('#cs-mob-fs-title');
+                const stockNameEl = scannerRoot.querySelector('.cs-sh-name');
+                const stockPxEl = scannerRoot.querySelector('.cs-sh-price');
+                if (titleEl && stockNameEl) {
+                    const nm = (stockNameEl.textContent || '').trim();
+                    const px = stockPxEl ? (stockPxEl.textContent || '').trim() : '';
+                    titleEl.textContent = (px ? `${nm} · ${px}` : nm || '차트 전체화면').slice(0, 30);
+                }
+                const fsBtn = ctrlBar.querySelector('[data-mact="fullscreen"]');
+                if (fsBtn) fsBtn.classList.toggle('active', active);
+                setTimeout(() => {
+                    if (window.ChartScanner && typeof window.ChartScanner.resizeChart === 'function') {
+                        window.ChartScanner.resizeChart();
+                    }
+                    window.dispatchEvent(new Event('resize'));
+                }, 80);
+            };
+
+            const handleAction = (act, btnEl) => {
+                const api = window.ChartScanner;
+                if (act === 'zoom-in' && api && typeof api.zoomBy === 'function') {
+                    api.zoomBy(0.68);
+                } else if (act === 'zoom-out' && api && typeof api.zoomBy === 'function') {
+                    api.zoomBy(1.42);
+                } else if (act === 'fit' && api && typeof api.resetMobileFit === 'function') {
+                    api.resetMobileFit();
+                } else if (act === 'clean' && api && typeof api.toggleCleanView === 'function') {
+                    const isClean = api.toggleCleanView();
+                    syncCleanButtons(isClean);
+                } else if (act === 'drawbar') {
+                    const open = chartWrapper.classList.toggle('mobile-drawbar-open');
+                    if (btnEl) btnEl.classList.toggle('active', open);
+                    setTimeout(() => {
+                        if (api && typeof api.resizeChart === 'function') api.resizeChart();
+                        window.dispatchEvent(new Event('resize'));
+                    }, 80);
+                } else if (act === 'fullscreen') {
+                    setFullscreen(!chartWrapper.classList.contains('cs-mobile-fullscreen'));
+                } else if (act === 'exit-fs') {
+                    setFullscreen(false);
+                }
+            };
+
+            ctrlBar.addEventListener('click', (e) => {
+                const btn = e.target.closest('[data-mact]');
+                if (btn) handleAction(btn.getAttribute('data-mact'), btn);
+            });
+
+            const fsBarEl = chartWrapper.querySelector('#cs-mob-fs-bar');
+            if (fsBarEl) {
+                fsBarEl.addEventListener('click', (e) => {
+                    const btn = e.target.closest('[data-mact]');
+                    if (btn) handleAction(btn.getAttribute('data-mact'), btn);
+                });
+            }
+
+            if (!window._csMobFsEscBound) {
+                window._csMobFsEscBound = true;
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape') {
+                        const fsWrap = document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen');
+                        if (fsWrap) {
+                            fsWrap.classList.remove('cs-mobile-fullscreen');
+                            if (document.body) document.body.classList.remove('cs-mob-fs-lock');
+                            setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+                        }
+                    }
+                });
+            }
+        }
     }
 
     function watchScannerMount() {
@@ -278,6 +395,11 @@
                 const legendBar = document.querySelector('.cs-chart-legend-bar.mobile-open');
                 if (stockPanel) stockPanel.classList.remove('mobile-open');
                 if (legendBar) legendBar.classList.remove('mobile-open');
+                const fsWrap = document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen');
+                if (fsWrap) {
+                    fsWrap.classList.remove('cs-mobile-fullscreen');
+                    if (document.body) document.body.classList.remove('cs-mob-fs-lock');
+                }
             }
         });
     }

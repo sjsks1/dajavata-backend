@@ -7199,7 +7199,7 @@
                 state.dayRangeBars = isNaN(bars) ? 135 : bars;
                 rangeBtns.forEach(b => b.classList.toggle('active', b === btn));
                 if (state.chartInstance && state.currentCandles && state.currentCandles.length > 0) {
-                    applyDailyVisibleRange(state.chartInstance, state.currentCandles.length);
+                    applyDailyVisibleRange(state.chartInstance, state.currentCandles.length, true);
                     setTimeout(() => {
                         refreshMarkersAndSeries();
                         redrawDrawings();
@@ -8339,8 +8339,16 @@
         }
     }
 
-    function applyDailyVisibleRange(chart, candlesLen) {
+    function applyDailyVisibleRange(chart, candlesLen, isExplicitRange = false) {
         if (!chart || !candlesLen) return;
+        const isMob = typeof window !== 'undefined' && window.innerWidth <= 768;
+        if (!isExplicitRange && isMob && candlesLen > 55) {
+            chart.timeScale().setVisibleLogicalRange({
+                from: Math.max(0, candlesLen - 55),
+                to: candlesLen + 4
+            });
+            return;
+        }
         if (state.activeTimeframe === '1D' && state.dayRangeBars > 0 && candlesLen > state.dayRangeBars) {
             chart.timeScale().setVisibleLogicalRange({
                 from: Math.max(0, candlesLen - state.dayRangeBars),
@@ -9540,10 +9548,22 @@
             const themeOpts = getLightweightChartThemeOpts();
 
             const chart = LightweightCharts.createChart(container, {
-                width: Math.max(300, container.clientWidth || 300),
-                height: Math.max(300, chartHeight || 600),
+                width: Math.max(200, container.clientWidth || 300),
+                height: Math.max(240, chartHeight || 600),
                 layout: themeOpts.layout,
                 grid: themeOpts.grid,
+                handleScale: {
+                    mouseWheel: true,
+                    pinch: true,
+                    axisPressedMouseMove: { time: true, price: true },
+                    axisDoubleClickReset: { time: true, price: true }
+                },
+                handleScroll: {
+                    mouseWheel: true,
+                    pressedMouseMove: true,
+                    horzTouchDrag: true,
+                    vertTouchDrag: false
+                },
                 crosshair: {
                     mode: LightweightCharts.CrosshairMode.Normal
                 },
@@ -9686,7 +9706,8 @@
             window._csChartResizeHandler = () => {
                 const cEl = document.getElementById('cs-tv-chart');
                 const wEl = document.getElementById('cs-chart-wrapper');
-                if (wEl) {
+                const isFs = !!(wEl && wEl.classList.contains('cs-mobile-fullscreen'));
+                if (wEl && !isFs) {
                     if (window.innerWidth <= 768) {
                         wEl.style.height = '';
                     } else if (!wEl.style.height) {
@@ -9699,14 +9720,66 @@
                     }
                 }
                 if (cEl && state.chartInstance && cEl.clientWidth >= 40) {
+                    const boxEl = document.getElementById('cs-chart-canvas-box');
+                    const hTarget = isFs && boxEl && boxEl.clientHeight >= 160
+                        ? boxEl.clientHeight
+                        : (wEl && wEl.clientHeight >= 40 ? Math.max(240, wEl.clientHeight) : 600);
                     state.chartInstance.applyOptions({
-                        width: Math.max(300, cEl.clientWidth),
-                        height: wEl && wEl.clientHeight >= 40 ? Math.max(300, wEl.clientHeight) : 600
+                        width: Math.max(200, cEl.clientWidth),
+                        height: hTarget
                     });
                 }
                 resizeDrawingOverlay();
             };
             window.addEventListener('resize', window._csChartResizeHandler);
+
+            // 모바일 2손가락 핀치줌 격리 (브라우저 전체 페이지 확대 차단 -> 차트 내부 캔들 확대/축소 전용)
+            const canvasBox = document.getElementById('cs-chart-canvas-box');
+            if (canvasBox && !canvasBox.dataset.pinchGuardBound) {
+                canvasBox.dataset.pinchGuardBound = '1';
+                let pinchStartDist = 0;
+                let pinchStartRange = null;
+                let pinchAnchorFrac = 0.5;
+
+                canvasBox.addEventListener('touchstart', (e) => {
+                    if (e.touches && e.touches.length === 2 && state.chartInstance) {
+                        e.preventDefault();
+                        const t0 = e.touches[0], t1 = e.touches[1];
+                        pinchStartDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+                        try {
+                            pinchStartRange = state.chartInstance.timeScale().getVisibleLogicalRange();
+                        } catch (err) { pinchStartRange = null; }
+                        const rect = canvasBox.getBoundingClientRect();
+                        const midX = (t0.clientX + t1.clientX) / 2;
+                        pinchAnchorFrac = rect.width > 0 ? Math.max(0.05, Math.min(0.95, (midX - rect.left) / rect.width)) : 0.5;
+                    }
+                }, { passive: false, capture: true });
+
+                canvasBox.addEventListener('touchmove', (e) => {
+                    if (e.touches && e.touches.length === 2 && state.chartInstance) {
+                        e.preventDefault();
+                        if (pinchStartDist > 8 && pinchStartRange) {
+                            const t0 = e.touches[0], t1 = e.touches[1];
+                            const curDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+                            const ratio = Math.max(0.25, Math.min(4.0, curDist / pinchStartDist));
+                            const origSpan = Math.max(5, pinchStartRange.to - pinchStartRange.from);
+                            const maxSpan = Math.max(80, (state.currentCandles ? state.currentCandles.length : 300) + 18);
+                            const newSpan = Math.max(10, Math.min(maxSpan, origSpan / ratio));
+                            const anchorLogical = pinchStartRange.from + origSpan * pinchAnchorFrac;
+                            const nextFrom = anchorLogical - newSpan * pinchAnchorFrac;
+                            const nextTo = nextFrom + newSpan;
+                            try {
+                                state.chartInstance.timeScale().setVisibleLogicalRange({ from: nextFrom, to: nextTo });
+                                redrawDrawings();
+                            } catch (err) {}
+                        }
+                    }
+                }, { passive: false, capture: true });
+
+                const resetPinch = () => { pinchStartDist = 0; pinchStartRange = null; };
+                canvasBox.addEventListener('touchend', resetPinch, { passive: true, capture: true });
+                canvasBox.addEventListener('touchcancel', resetPinch, { passive: true, capture: true });
+            }
 
         } catch (err) {
             console.error('[Chart Error]', err);
@@ -9894,8 +9967,8 @@
                     const chartWrapper = scannerContainer.querySelector('#cs-chart-wrapper');
                     if (state.chartInstance && chartCanvasBox && chartWrapper) {
                         state.chartInstance.applyOptions({
-                            width: Math.max(300, chartCanvasBox.clientWidth),
-                            height: Math.max(300, chartWrapper.clientHeight)
+                            width: Math.max(200, chartCanvasBox.clientWidth),
+                            height: Math.max(240, chartWrapper.clientHeight)
                         });
                     }
                     if (typeof resizeDrawingOverlay === 'function') resizeDrawingOverlay();
@@ -9966,6 +10039,75 @@
 
         setTimeframe(tf, shouldReload = true) {
             return setTimeframe(tf, shouldReload);
+        },
+
+        zoomBy(factor) {
+            if (!state.chartInstance) return false;
+            try {
+                const ts = state.chartInstance.timeScale();
+                const rng = ts.getVisibleLogicalRange();
+                if (!rng) return false;
+                const span = Math.max(6, rng.to - rng.from);
+                const maxSpan = Math.max(80, (state.currentCandles ? state.currentCandles.length : 300) + 18);
+                const nextSpan = Math.max(10, Math.min(maxSpan, span * factor));
+                const anchor = rng.from + span * 0.78;
+                const nextFrom = anchor - nextSpan * 0.78;
+                ts.setVisibleLogicalRange({ from: nextFrom, to: nextFrom + nextSpan });
+                requestAnimationFrame(() => redrawDrawings());
+                return true;
+            } catch (e) { return false; }
+        },
+
+        resetMobileFit() {
+            if (!state.chartInstance || !state.currentCandles || !state.currentCandles.length) return false;
+            applyDailyVisibleRange(state.chartInstance, state.currentCandles.length, false);
+            requestAnimationFrame(() => redrawDrawings());
+            return true;
+        },
+
+        toggleCleanView() {
+            const keys = [
+                { stateKey: 'showICTZones', ind: 'ict-zones' },
+                { stateKey: 'showICTSignals', ind: 'ict-signals' },
+                { stateKey: 'showHTSSignals', ind: 'hts-signals' },
+                { stateKey: 'showWilderRSI', ind: 'wilder-rsi' },
+                { stateKey: 'showSupportLine', ind: 'support-line' }
+            ];
+            if (!state._cleanViewSaved) {
+                const snap = {};
+                let anyActive = false;
+                keys.forEach(({ stateKey }) => {
+                    snap[stateKey] = !!state[stateKey];
+                    if (state[stateKey]) anyActive = true;
+                });
+                if (!anyActive) return false;
+                state._cleanViewSaved = snap;
+                keys.forEach(({ stateKey, ind }) => {
+                    state[stateKey] = false;
+                    const btn = document.querySelector(`.cs-ind-btn[data-ind="${ind}"]`);
+                    if (btn) btn.classList.remove('active');
+                });
+                refreshMarkersAndSeries();
+                redrawDrawings();
+                return true;
+            } else {
+                const snap = state._cleanViewSaved;
+                state._cleanViewSaved = null;
+                keys.forEach(({ stateKey, ind }) => {
+                    state[stateKey] = !!snap[stateKey];
+                    const btn = document.querySelector(`.cs-ind-btn[data-ind="${ind}"]`);
+                    if (btn) btn.classList.toggle('active', !!state[stateKey]);
+                });
+                refreshMarkersAndSeries();
+                redrawDrawings();
+                return false;
+            }
+        },
+
+        resizeChart() {
+            if (typeof window._csChartResizeHandler === 'function') {
+                window._csChartResizeHandler();
+            }
         },
 
         applyQuantPreset(preset) {

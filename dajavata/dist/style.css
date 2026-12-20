@@ -910,6 +910,7 @@ tbody tr:hover td {
 #theme-table.single-insight-table {
     min-width: 0 !important;
     width: 100% !important;
+    table-layout: fixed !important;
 }
 
 #theme-table.single-insight-table td {

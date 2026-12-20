@@ -204,6 +204,10 @@ def main():
     pro_js = read_text(DIST / "dajavata_pro.js")
     check("v89 Engine 14 Brian Shannon Anchored VWAP (auto + manual + screener)", "function computeAnchoredVwap(" in cql_js and "computeManualAvwapPoints" in cs_js and "avwap_anchor" in cs_js and "섀넌 AVWAP" in pro_js)
     check("v93 sanitizeSafeUrl allows relative data/ asset paths safely", "(?:data|images|img|assets)" in app_js and "is_safe_rel" in main_py)
+    mob_css = read_text(DIST / "mobile.css")
+    mob_js = read_text(DIST / "mobile_ux.js")
+    mn_css = read_text(DIST / "market_note.css")
+    check("v94 mobile article unwrap, K-export toolbar stack & chart pinch-zoom/controls", "#theme-table:not(.single-insight-table)" in mob_css and "mn-toolbar-sorts" in mn_css and "pinchGuardBound" in cs_js and "cs-mob-chart-controls" in mob_js and "cs-mobile-fullscreen" in mob_css)
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

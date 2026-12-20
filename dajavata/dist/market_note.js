@@ -1050,11 +1050,11 @@
                     <span>📦 K-수출 10대 주도 품목 12개월 모멘텀 (관세청 공식 API)</span>
                     <span style="font-size:11.5px; color:var(--text-muted);">에메랄드 에어리어: 월간 추이 · 점선: 12M 평균 · 대표주 클릭 시 차트 스캐너 직행</span>
                 </h3>
-                <div class="mn-toolbar">
-                    <div style="display:flex; gap:6px; flex-wrap:wrap; flex:1;">
+                <div class="mn-toolbar mn-toolbar-split">
+                    <div class="mn-toolbar-cats">
                         ${catBtns.map(c => `<button type="button" class="mn-pill-btn ${state.hsCategory === c.id ? 'active' : ''}" data-hs-cat="${c.id}">${c.label}</button>`).join('')}
                     </div>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <div class="mn-toolbar-sorts">
                         ${sortBtns.map(sb => `<button type="button" class="mn-pill-btn ${state.hsSort === sb.id ? 'active' : ''}" data-hs-sort="${sb.id}">${sb.label}</button>`).join('')}
                     </div>
                 </div>
