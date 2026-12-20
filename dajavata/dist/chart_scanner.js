@@ -2736,22 +2736,42 @@
                                         <input type="checkbox" id="cs-chk-ql-avwap">
                                         <span>⚓ 앵커드 VWAP</span>
                                     </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-ml" title="트레이딩뷰 #1: 로렌츠 거리 머신러닝 분류(jdehorty k-NN) + 인과적 RQ 커널 추세 필터 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-ml">
+                                        <span>🤖 로렌츠 ML</span>
+                                    </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-cipher" title="트레이딩뷰 #2·#4·#6: WaveTrend + VuManChu Cipher B 자금흐름 구름 + QQE MOD 하단 오실레이터 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-cipher">
+                                        <span>🌊 웨이브·사이퍼B</span>
+                                    </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-mdiv" title="트레이딩뷰 #5: 10대 오실레이터(RSI·MACD·Stoch·CCI·OBV·CMF·MFI 등) 자동 합의 다이버전스 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-mdiv">
+                                        <span>🔀 10종 다이버전스</span>
+                                    </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-atrend" title="트레이딩뷰 #7·#11·#12·#13·#17: AlphaTrend + Hull Suite + Chandelier Exit + Pivot ST + UT Bot 통합 추세팩 ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-atrend">
+                                        <span>🎯 알파·헐·샹들리에</span>
+                                    </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-nw" title="트레이딩뷰 #8·#19: 리페인팅 없는 인과적 Nadaraya-Watson 커널 회귀 밴드 + 자동 추세선 돌파(B) ON/OFF">
+                                        <input type="checkbox" id="cs-chk-ql-nw">
+                                        <span>📈 커널 회귀 밴드</span>
+                                    </label>
                                     <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
                                         <span>⏱️ 타임머신</span>
                                     </button>
-                                    <button type="button" class="cs-ind-btn cql-bt-launch-btn" id="cs-btn-ql-backtest" title="현재 종목 3년 캔들 기준 6대 퀀트 엔진 승률·Profit Factor·MFE/MAE 즉시 백테스트 & 차트 점프">
+                                    <button type="button" class="cs-ind-btn cql-bt-launch-btn" id="cs-btn-ql-backtest" title="현재 종목 3년 캔들 기준 11대 퀀트 엔진 승률·Profit Factor·MFE/MAE 즉시 백테스트 & 차트 점프">
                                         <span>📈 신호 백테스트</span>
                                     </button>
-                                    <button type="button" class="cs-ind-btn cql-cons-launch-btn" id="cs-btn-ql-consensus" title="14대 퀀트 엔진 4대 축 컨센서스 레이더 & 통합 지지·저항 매그넷 래더">
+                                    <button type="button" class="cs-ind-btn cql-cons-launch-btn" id="cs-btn-ql-consensus" title="19대 퀀트 엔진 4대 축 컨센서스 레이더 & 통합 지지·저항 매그넷 래더">
                                         <span>🧠 컨센서스</span>
                                     </button>
-                                    <button type="button" class="cs-ind-btn cs-replay-launch-btn" id="cs-btn-bar-replay" title="미래 봉을 가리고 1봉씩 진행하며 13개 퀀트 엔진을 미래참조 0%로 실전 연습 (무료 바 리플레이)">
+                                    <button type="button" class="cs-ind-btn cs-replay-launch-btn" id="cs-btn-bar-replay" title="미래 봉을 가리고 1봉씩 진행하며 19대 퀀트 엔진을 미래참조 0%로 실전 연습 (무료 바 리플레이)">
                                         <span>▶ 바 리플레이</span>
                                     </button>
-                                    <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 13대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
+                                    <button type="button" class="cs-ind-btn cql-guide-btn" id="cs-btn-ql-guide" title="차트 퀀트 랩 19대 지표 해석 가이드" aria-label="차트 퀀트 랩 지표 가이드">
                                         <span>?</span>
                                     </button>
-                                    <select id="cs-sel-ql-preset" class="cs-ind-btn cql-quick-preset-sel" title="1클릭 실전 지표 조합 프리셋 (기본 5종 + 내 프리셋 8종)" aria-label="실전 지표 조합 프리셋">
+                                    <select id="cs-sel-ql-preset" class="cs-ind-btn cql-quick-preset-sel" title="1클릭 실전 지표 조합 프리셋 (기본 7종 + 내 프리셋 8종)" aria-label="실전 지표 조합 프리셋">
                                         <option value="">⚡ 퀵 프리셋 ▾</option>
                                         <option value="swing">🌊 스윙 추세 (VCP·SMC·오토패턴)</option>
                                         <option value="confluence">🎯 타점 합류 (피보·볼륨S/R·키레벨)</option>
@@ -2759,6 +2779,7 @@
                                         <option value="top5">⚡ 추세·공포 포착 (ST·스퀴즈·VixFix)</option>
                                         <option value="classic">📚 클래식 풀세트 (일목·5EMA·BB·Stoch·ADX)</option>
                                         <option value="avwap">⚓ 섀넌 AVWAP (앵커드VWAP·20일선·5단계타점)</option>
+                                        <option value="tvtop">🏆 트레이딩뷰 Top20 (로렌츠ML·사이퍼B·알파트렌드)</option>
                                         <option value="reset">🧹 전체 OFF</option>
                                     </select>
                                     <button type="button" class="cs-ind-btn" id="cs-btn-save-ql-preset" title="현재 켜진 지표·구름대·로그 스케일 조합을 내 프리셋으로 저장 (최대 8개)">
@@ -3106,6 +3127,9 @@
 
                         <!-- 📚 클래식 오실레이터 드로어: 스토캐스틱 & ADX·±DI (기본 숨김 · 메인 차트 무간섭) -->
                         <div class="cql-mtf-panel cql-top5-panel" id="cs-classic-osc-panel" style="display: none;"></div>
+
+                        <!-- 🌊 트레이딩뷰 Top20 오실레이터 드로어: VuManChu Cipher B · WaveTrend · QQE MOD (기본 숨김 · 메인 차트 무간섭) -->
+                        <div class="cql-mtf-panel cql-tv-osc-panel" id="cs-tv-legend-osc-panel" style="display: none;"></div>
 
                         <!-- [차트 하단 안내] 자동 수집 & 재배포 금지 바 -->
                         <div class="cs-anti-scrape-bar">
@@ -9844,7 +9868,7 @@
 
             refreshMarkersAndSeries();
 
-            // 하위 오실레이터 패널(MTF · Top5 · 클래식) 실시간 십자선 동기화 + Alt+A 호버 가격 추적 + 2분할 MTF 동기화
+            // 하위 오실레이터 패널(MTF · Top5 · 클래식 · TV레전드) 실시간 십자선 동기화 + Alt+A 호버 가격 추적 + 2분할 MTF 동기화
             chart.subscribeCrosshairMove((param) => {
                 if (param && param.point && state.candlestickSeries) {
                     try {
@@ -10380,7 +10404,7 @@
 
         applyQuantPreset(preset) {
             const p = String(preset || '').trim().toLowerCase();
-            if (!['swing', 'confluence', 'mtf', 'top5', 'classic', 'avwap', 'reset'].includes(p)) return false;
+            if (!['swing', 'confluence', 'mtf', 'top5', 'classic', 'avwap', 'tvtop', 'reset'].includes(p)) return false;
             const sel = document.getElementById('cs-sel-ql-preset');
             if (!sel) return false;
             sel.value = p;

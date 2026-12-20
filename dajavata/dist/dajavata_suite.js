@@ -2050,6 +2050,8 @@
             const qlSt = (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function') ? window.ChartQuantLab.getState() : {};
             const qlTags = [
                 qlSt.showAvwap && 'AVWAP',
+                qlSt.showMl && '로렌츠ML', qlSt.showCipher && '사이퍼B', qlSt.showMdiv && '10종다이버',
+                qlSt.showAtrend && '알파트렌드', qlSt.showNw && '커널밴드',
                 qlSt.showVcp && 'VCP', qlSt.showOneil && 'FTD', qlSt.showStockbee && 'MB·EP',
                 qlSt.showAutoFib && '피보나치', qlSt.showVolSr && '볼륨S/R', qlSt.showSmc && 'SMC',
                 qlSt.showKlc && '키레벨', qlSt.showMtf && 'MTF', qlSt.showAcp && '오토패턴',

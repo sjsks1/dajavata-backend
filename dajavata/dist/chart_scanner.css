@@ -3561,3 +3561,99 @@ body.light-theme .cql-bar-journal-btn {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
+
+/* TradingView Top-20 Legend Oscillator Panel (WaveTrend · Cipher B · QQE MOD) */
+.cql-tv-osc-panel {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
+}
+.cql-tv-osc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: nowrap;
+    margin-bottom: 10px;
+}
+.cql-tv-osc-head .cql-mini-btn {
+    flex-shrink: 0;
+    margin-left: auto;
+}
+.cql-tv-osc-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #e2e8f0;
+}
+.cql-tv-osc-meta {
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+}
+.cql-tv-osc-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+.cql-tv-osc-card {
+    position: relative;
+    background: rgba(9, 15, 29, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 9px;
+    padding: 8px 10px;
+    min-width: 0;
+    box-sizing: border-box;
+}
+.cql-tv-osc-card-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #cbd5e1;
+    margin-bottom: 6px;
+}
+.cql-tv-osc-canvas {
+    display: block;
+    width: 100%;
+    height: 135px;
+    border-radius: 6px;
+}
+body.light-theme .cql-tv-osc-panel {
+    background: #ffffff;
+    border-color: #bae6fd;
+}
+body.light-theme .cql-tv-osc-title {
+    color: #0f172a;
+}
+body.light-theme .cql-tv-osc-meta {
+    color: #475569;
+}
+body.light-theme .cql-tv-osc-card {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+body.light-theme .cql-tv-osc-card-hdr {
+    color: #1e293b;
+}
+@media (max-width: 768px) {
+    .cql-tv-osc-grid {
+        grid-template-columns: 1fr;
+    }
+    .cql-tv-osc-panel {
+        padding: 10px;
+    }
+}

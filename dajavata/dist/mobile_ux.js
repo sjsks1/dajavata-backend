@@ -195,6 +195,7 @@
                     st.showVcp, st.showOneil, st.showStockbee, st.showScorecard,
                     st.showAutoFib, st.showVolSr, st.showSmc, st.showKlc,
                     st.showMtf, st.showAcp, st.showTop5, st.showClassic, st.showAvwap,
+                    st.showMl, st.showCipher, st.showMdiv, st.showAtrend, st.showNw,
                 ].filter(Boolean).length;
                 const sp = btnInd.querySelector('span');
                 if (sp) sp.textContent = activeCnt > 0 ? `지표 · 퀀트랩 (${activeCnt})` : '지표 · 퀀트랩';

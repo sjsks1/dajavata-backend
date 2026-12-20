@@ -63,13 +63,18 @@ def main():
         (smoke.stderr or smoke.stdout).strip()[:300],
     )
 
-    # 3. JavaScript syntax check (node --check)
+    # 3. JavaScript full eager syntax check (vm.Script catches inner-block syntax errors that node --check can miss)
     js_files = sorted(DIST.glob("*.js"))
     check("dist JS files discovered", len(js_files) >= 10, f"found {len(js_files)}")
     for jf in js_files:
-        res = subprocess.run(["node", "--check", str(jf)], capture_output=True, text=True, timeout=15)
+        res = subprocess.run(
+            ["node", "-e", "const fs=require('fs'),vm=require('vm'); new vm.Script(fs.readFileSync(process.argv[1],'utf8'),{filename:process.argv[1]});", str(jf)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
         check(
-            f"node --check {jf.name}",
+            f"vm.Script syntax {jf.name}",
             res.returncode == 0,
             (res.stderr or res.stdout).strip()[:300],
         )
@@ -213,6 +218,23 @@ def main():
     check("v95 U1 VRVP, AVWAP sigma bands, 14-engine consensus & 2-pane MTF", "renderVrvpOnCanvas" in cs_js and "avwapShowBands" in cql_js and "openConsensusModal" in cql_js and "toggleSplitMtfView" in cs_js)
     check("v95 U2 Dual-market screener, persistent risk profile, tax harvest & /slash cmdk", "pro-scr-mkt-toggle" in pro_js and "dj-tax-harvest-card" in suite_js and "reloadFromStorage" in suite_js and "dajavata_recent_stocks_v1" in pro_js)
     check("v95 U3 Home breadth/search, News dedupe/bookmarks & B-02/B-07 fixes", "mh-breadth-bar" in ch_js and "mh-treemap-search" in ch_js and "dajavata_news_bookmarks_v1" in nw_js and "nw-btn-dedupe" in nw_js and "kospiAdrNow" in ch_js)
+    tvl_js = read_text(DIST / "chart_tv_legends.js") if (DIST / "chart_tv_legends.js").exists() else ""
+    check(
+        "v96 TradingView Top-20 5-Engine Full Pack (ML, Cipher B, MultiDiv, AlphaTrend, NW Kernel)",
+        bool(tvl_js)
+        and "window.ChartTvLegends" in tvl_js
+        and "computeLorentzianML" in tvl_js
+        and "computeWaveCipherQqe" in tvl_js
+        and "computeMultiDivergence" in tvl_js
+        and "computeAlphaTrendPack" in tvl_js
+        and "computeKernelBands" in tvl_js
+        and "chart_tv_legends.js" in idx_html
+        and "cs-chk-ql-ml" in cs_js
+        and "cs-tv-legend-osc-panel" in cs_js
+        and "renderTvOscPanel" in cql_js
+        and "tvtop" in cql_js
+        and "cql-tv-osc-panel" in cs_css,
+    )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

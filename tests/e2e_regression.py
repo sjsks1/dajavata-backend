@@ -532,8 +532,9 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             hasSearch: !!document.getElementById('mh-treemap-search')
         })""")
         page.goto(f"{base_url}/?view=scanner&code=000660", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-tv-chart canvas", state="visible", timeout=timeout_ms)
         page.wait_for_selector("#cs-btn-ql-consensus", state="visible", timeout=timeout_ms)
-        page.wait_for_timeout(900)
+        page.wait_for_timeout(600)
         page.locator("#cs-btn-ql-consensus").click()
         page.wait_for_timeout(450)
         sc_v95 = page.evaluate("""() => ({
@@ -550,6 +551,75 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         page.wait_for_selector("#nw-btn-dedupe", state="visible", timeout=timeout_ms)
         nw_v95 = page.evaluate("() => !!document.getElementById('nw-btn-dedupe') && !!document.querySelector('[data-nw-tab=\"saved\"]')")
         record("v95 Full Upgrades (Breadth/Search, Consensus/VRVP/SplitMTF, US Screener, News Dedupe/Bookmarks)", mh_v95["hasBreadth"] and mh_v95["hasSearch"] and sc_v95["consensusOpen"] and sc_v95["hasVrvp"] and sc_v95["hasSplitMtf"] and scr_v95 and nw_v95 and len(p_err) == 0, f"mh={mh_v95} sc={sc_v95} scr={scr_v95} nw={nw_v95}")
+
+        # 7) v96 TradingView Top-20 5-Engine Full Pack (ML, Cipher B 2-panel, 10-Osc Div, AlphaTrend, NW Kernel + Backtest)
+        page.goto(f"{base_url}/?view=scanner&code=000660", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-tv-chart canvas", state="visible", timeout=timeout_ms)
+        page.wait_for_selector("#cs-chk-ql-ml", state="attached", timeout=timeout_ms)
+        page.wait_for_timeout(700)
+        # Ensure clean baseline, then test tvtop preset + mdiv + nw overlays
+        tv_base = page.evaluate("""() => {
+            if (window.ChartScanner && typeof window.ChartScanner.applyQuantPreset === 'function') {
+                window.ChartScanner.applyQuantPreset('reset');
+            }
+            const cv = document.getElementById('cs-drawing-overlay');
+            const ctx = cv ? cv.getContext('2d') : null;
+            if (!cv || !ctx) return -1;
+            const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+            let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++;
+            return n;
+        }""")
+        page.wait_for_timeout(250)
+        page.evaluate("""() => {
+            window.ChartScanner.applyQuantPreset('tvtop');
+            ['#cs-chk-ql-mdiv', '#cs-chk-ql-nw'].forEach(sel => {
+                const el = document.querySelector(sel);
+                if (el && !el.checked) { el.checked = true; el.dispatchEvent(new Event('change')); }
+            });
+        }""")
+        page.wait_for_timeout(550)
+        tv_res = page.evaluate("""() => {
+            const cv = document.getElementById('cs-drawing-overlay');
+            const d = cv ? cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data : [];
+            let px = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) px++;
+            const oscHost = document.getElementById('cs-tv-legend-osc-panel');
+            const wtCv = document.getElementById('cql-tv-wt-canvas');
+            const qqeCv = document.getElementById('cql-tv-qqe-canvas');
+            const st = window.ChartQuantLab ? window.ChartQuantLab.getState() : {};
+            return {
+                px,
+                oscVisible: !!(oscHost && oscHost.style.display !== 'none'),
+                wtW: wtCv ? wtCv.width : 0,
+                qqeW: qqeCv ? qqeCv.width : 0,
+                allOn: !!(st.showMl && st.showCipher && st.showMdiv && st.showAtrend && st.showNw)
+            };
+        }""")
+        # Verify 11-engine backtest includes ML & AlphaTrend with non-zero signals
+        page.locator("#cs-btn-ql-backtest").click()
+        page.wait_for_selector("#cql-backtest-modal", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(350)
+        tv_bt = page.evaluate("""() => {
+            const rows = Array.from(document.querySelectorAll('#cql-backtest-modal [data-bt-eng]'));
+            const map = {};
+            rows.forEach(r => { map[r.getAttribute('data-bt-eng')] = r.textContent.trim(); });
+            return { rowCnt: rows.length, ml: map.ml || '', atrend: map.atrend || '', cipher: map.cipher || '', mdiv: map.mdiv || '' };
+        }""")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(150)
+        page.evaluate("() => window.ChartScanner && window.ChartScanner.applyQuantPreset('reset')")
+        tv_px_delta = tv_res["px"] - max(0, tv_base)
+        tv_ok = (
+            tv_res["allOn"]
+            and tv_px_delta >= 500
+            and tv_res["oscVisible"]
+            and tv_res["wtW"] > 200
+            and tv_res["qqeW"] > 200
+            and tv_bt["rowCnt"] >= 11
+            and "0건" not in tv_bt["ml"]
+            and "0건" not in tv_bt["atrend"]
+            and len(p_err) == 0
+        )
+        record("v96 TradingView Top-20 5-Engine Full Pack (Overlay Pixels, Cipher B Panel, 11-Engine Backtest)", tv_ok, f"deltaPx={tv_px_delta} osc={tv_res['oscVisible']} wtW={tv_res['wtW']} btRows={tv_bt['rowCnt']} ml='{tv_bt['ml'][:24]}'")
 
         record("Secondary views zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()

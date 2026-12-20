@@ -33,6 +33,22 @@
         showTop5: false,
         showClassic: false,
         showAvwap: false,
+        showMl: false,
+        showCipher: false,
+        showMdiv: false,
+        showAtrend: false,
+        showNw: false,
+        mlK: 8,                   // 5 | 8 | 12 (Lorentzian k-NN 이웃 수)
+        mlUseKernel: true,        // Causal Rational Quadratic 커널 추세 필터
+        mdivMin: 2,               // 2 | 3 | 4 (다이버전스 최소 합의 오실레이터 수)
+        mdivHidden: false,        // 히든 다이버전스 포함 여부
+        atShowAlpha: true,        // AlphaTrend (MFI+ATR 동적 추세선)
+        atShowHull: true,         // Hull Suite (HMA 55 리본)
+        atShowChand: true,        // Chandelier Exit (22, 3.0 ATR)
+        atShowPivotSt: false,     // Pivot Point SuperTrend (옵션)
+        atShowUtBot: false,       // UT Bot Alerts (옵션)
+        nwMult: 2.8,              // 2.2 | 2.8 | 3.4 (커널 밴드 MAE 배수)
+        nwShowTl: true,           // Trendlines with Breaks 동시 표시
         avwapSwingLen: 7,         // 5 (단기) | 7 (표준) | 10 (중기)
         avwapShowHigh: true,      // 최근 고점 앵커 AVWAP (저항선) 동시 표시
         avwapShowSma20: true,     // 20일 이동평균선 비교선 표시
@@ -126,6 +142,11 @@
         top5: null,
         classic: null,
         avwap: null,
+        ml: null,
+        cipher: null,
+        mdiv: null,
+        atrend: null,
+        nw: null,
         redrawCallback: null,
     };
 
@@ -219,6 +240,22 @@
             const p = JSON.parse(raw);
             if (typeof p.showVcp === 'boolean') state.showVcp = p.showVcp;
             if (typeof p.showAvwap === 'boolean') state.showAvwap = p.showAvwap;
+            if (typeof p.showMl === 'boolean') state.showMl = p.showMl;
+            if (typeof p.showCipher === 'boolean') state.showCipher = p.showCipher;
+            if (typeof p.showMdiv === 'boolean') state.showMdiv = p.showMdiv;
+            if (typeof p.showAtrend === 'boolean') state.showAtrend = p.showAtrend;
+            if (typeof p.showNw === 'boolean') state.showNw = p.showNw;
+            if ([5, 8, 12].includes(Number(p.mlK))) state.mlK = Number(p.mlK);
+            if (typeof p.mlUseKernel === 'boolean') state.mlUseKernel = p.mlUseKernel;
+            if ([2, 3, 4].includes(Number(p.mdivMin))) state.mdivMin = Number(p.mdivMin);
+            if (typeof p.mdivHidden === 'boolean') state.mdivHidden = p.mdivHidden;
+            if (typeof p.atShowAlpha === 'boolean') state.atShowAlpha = p.atShowAlpha;
+            if (typeof p.atShowHull === 'boolean') state.atShowHull = p.atShowHull;
+            if (typeof p.atShowChand === 'boolean') state.atShowChand = p.atShowChand;
+            if (typeof p.atShowPivotSt === 'boolean') state.atShowPivotSt = p.atShowPivotSt;
+            if (typeof p.atShowUtBot === 'boolean') state.atShowUtBot = p.atShowUtBot;
+            if ([2.2, 2.8, 3.4].includes(Number(p.nwMult))) state.nwMult = Number(p.nwMult);
+            if (typeof p.nwShowTl === 'boolean') state.nwShowTl = p.nwShowTl;
             if ([5, 7, 10].includes(Number(p.avwapSwingLen))) state.avwapSwingLen = Number(p.avwapSwingLen);
             if (typeof p.avwapShowHigh === 'boolean') state.avwapShowHigh = p.avwapShowHigh;
             if (typeof p.avwapShowSma20 === 'boolean') state.avwapShowSma20 = p.avwapShowSma20;
@@ -316,6 +353,22 @@
             localStorage.setItem(PREF_KEY, JSON.stringify({
                 showVcp: state.showVcp,
                 showAvwap: state.showAvwap,
+                showMl: state.showMl,
+                showCipher: state.showCipher,
+                showMdiv: state.showMdiv,
+                showAtrend: state.showAtrend,
+                showNw: state.showNw,
+                mlK: state.mlK,
+                mlUseKernel: state.mlUseKernel,
+                mdivMin: state.mdivMin,
+                mdivHidden: state.mdivHidden,
+                atShowAlpha: state.atShowAlpha,
+                atShowHull: state.atShowHull,
+                atShowChand: state.atShowChand,
+                atShowPivotSt: state.atShowPivotSt,
+                atShowUtBot: state.atShowUtBot,
+                nwMult: state.nwMult,
+                nwShowTl: state.nwShowTl,
                 avwapSwingLen: state.avwapSwingLen,
                 avwapShowHigh: state.avwapShowHigh,
                 avwapShowSma20: state.avwapShowSma20,
@@ -3911,8 +3964,13 @@
             drawClassicOnCanvas(ctx, timeScale, series, W, H, rightX, state.classic);
         }
 
-        // 12. Brian Shannon Anchored VWAP (Higher-Low Support AVWAP + High Resistance AVWAP + SMA20 + 5-Step Signals)
-        if (state.showAvwap && state.avwap) {
+        // 12~19. Anchored VWAP + TradingView Top-20 Legend Overlay Engines
+        const needTightRight = (state.showAvwap && state.avwap)
+            || (state.showNw && state.nw)
+            || (state.showAtrend && state.atrend)
+            || (state.showMdiv && state.mdiv)
+            || (state.showMl && state.ml);
+        if (needTightRight) {
             let priceScaleW = 84;
             try {
                 if (chart && typeof chart.priceScale === 'function') {
@@ -3924,7 +3982,37 @@
                 }
             } catch (e) {}
             const avRightX = Math.max(120, Math.min(rightX, W - priceScaleW));
-            drawAvwapOnCanvas(ctx, timeScale, series, W, H, avRightX, state.avwap);
+
+            if (state.showAvwap && state.avwap) {
+                drawAvwapOnCanvas(ctx, timeScale, series, W, H, avRightX, state.avwap);
+            }
+            const tvl = window.ChartTvLegends;
+            if (tvl) {
+                if (state.showNw && state.nw && typeof tvl.drawKernelBandsOnCanvas === 'function') {
+                    tvl.drawKernelBandsOnCanvas(ctx, timeScale, series, W, H, avRightX, state.candles, state.nw, {
+                        isOverseas: state.isOverseas,
+                        showTrendlines: state.nwShowTl
+                    });
+                }
+                if (state.showAtrend && state.atrend && typeof tvl.drawAlphaPackOnCanvas === 'function') {
+                    tvl.drawAlphaPackOnCanvas(ctx, timeScale, series, W, H, avRightX, state.candles, state.atrend, {
+                        isOverseas: state.isOverseas,
+                        showAlpha: state.atShowAlpha,
+                        showHull: state.atShowHull,
+                        showChand: state.atShowChand,
+                        showPivotSt: state.atShowPivotSt,
+                        showUtBot: state.atShowUtBot
+                    });
+                }
+                if (state.showMdiv && state.mdiv && typeof tvl.drawMultiDivOnCanvas === 'function') {
+                    tvl.drawMultiDivOnCanvas(ctx, timeScale, series, W, H, avRightX, state.candles, state.mdiv);
+                }
+                if (state.showMl && state.ml && typeof tvl.drawLorentzianOnCanvas === 'function') {
+                    tvl.drawLorentzianOnCanvas(ctx, timeScale, series, W, H, avRightX, state.candles, state.ml, {
+                        showKernel: state.mlUseKernel
+                    });
+                }
+            }
         }
     }
 
@@ -7826,13 +7914,37 @@
     }
 
     // =========================================================================
+    // TradingView Top-20 Oscillator Drawer (WaveTrend · Cipher B MFI Cloud · QQE MOD)
+    // =========================================================================
+    function renderTvOscPanel(hoverTime = null) {
+        const host = document.getElementById('cs-tv-legend-osc-panel');
+        if (!host) return;
+        const tvl = window.ChartTvLegends;
+        if (!state.showCipher || !state.cipher || !state.candles.length || !tvl || typeof tvl.renderCipherPanel !== 'function') {
+            host.style.display = 'none';
+            host.innerHTML = '';
+            return;
+        }
+        tvl.renderCipherPanel(host, state.candles, state.cipher, {
+            hoverTime,
+            onClose: () => {
+                state.showCipher = false;
+                savePrefs();
+                syncAllToolbarCheckboxes();
+                renderSummaryBar();
+                renderTvOscPanel();
+            }
+        });
+    }
+
+    // =========================================================================
     // Compact Quant Lab Summary Strip (Visible only when any of the 4 toggles is ON)
     // =========================================================================
     function renderSummaryBar() {
         const bar = document.getElementById('cs-quant-lab-bar');
         if (!bar) return;
 
-        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5 || state.showClassic || state.showAvwap;
+        const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5 || state.showClassic || state.showAvwap || state.showMl || state.showCipher || state.showMdiv || state.showAtrend || state.showNw;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.classList.remove('cql-bar-collapsed');
@@ -7844,6 +7956,7 @@
             state.showVcp, state.showOneil, state.showStockbee, state.showScorecard,
             state.showAutoFib, state.showVolSr, state.showSmc, state.showKlc,
             state.showMtf, state.showAcp, state.showTop5, state.showClassic, state.showAvwap,
+            state.showMl, state.showCipher, state.showMdiv, state.showAtrend, state.showNw,
         ].filter(Boolean).length;
         const showCtrlRow = activeCount >= 1;
         const isCollapsed = showCtrlRow && !!state.barCollapsed;
@@ -8335,6 +8448,92 @@
                 </div>
             `);
         }
+        if (state.showMl && state.ml) {
+            const ml = state.ml;
+            const dirLabel = ml.lastDir > 0 ? '▲ 매수 우위' : (ml.lastDir < 0 ? '▼ 매도 우위' : '● 중립');
+            const kLabel = ml.kernelRising ? '커널 ↗ 상승' : '커널 ↘ 하락';
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🤖 로렌츠 ML 분류 (k-NN)</strong>
+                    <span class="cql-fib-controls">
+                        <select id="cql-ml-k-sel" class="cql-fib-sel" title="로렌츠 거리 최근접 이웃 개수(k)">
+                            <option value="5" ${state.mlK === 5 ? 'selected' : ''}>민감 k=5</option>
+                            <option value="8" ${state.mlK === 8 ? 'selected' : ''}>표준 k=8(권장)</option>
+                            <option value="12" ${state.mlK === 12 ? 'selected' : ''}>안정 k=12</option>
+                        </select>
+                        <label class="cql-fib-chk" title="Rational Quadratic 커널 추세선 및 필터 동시 적용"><input type="checkbox" id="cql-ml-kernel" ${state.mlUseKernel ? 'checked' : ''}> RQ 커널 필터</label>
+                    </span>
+                    <span class="cql-sub">${esc(dirLabel)} (점수 ${ml.lastPred >= 0 ? '+' : ''}${ml.lastPred}) · ${esc(kLabel)} (${fmtPx(ml.lastKernel, state.isOverseas)}) · 누적 전환 ${ml.totalSignals}회</span>
+                </div>
+            `);
+        }
+        if (state.showCipher && state.cipher) {
+            const cp = state.cipher;
+            const mfTxt = cp.lastMf >= 0 ? `자금유입 +${cp.lastMf.toFixed(1)}` : `자금유출 ${cp.lastMf.toFixed(1)}`;
+            const qqeTxt = cp.lastQqeDir > 0 ? 'QQE 매수' : (cp.lastQqeDir < 0 ? 'QQE 매도' : 'QQE 횡보');
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🌊 웨이브·사이퍼B·QQE</strong>
+                    <span class="cql-fib-controls">
+                        <button type="button" class="cql-fib-sel" id="cql-cipher-jump-osc" title="하단 WaveTrend·Cipher B·QQE MOD 오실레이터 패널로 이동">↓ 오실레이터 보기</button>
+                    </span>
+                    <span class="cql-sub">WT1 ${cp.lastWt1.toFixed(1)} / WT2 ${cp.lastWt2.toFixed(1)} · ${esc(mfTxt)} · ${esc(qqeTxt)} (${cp.lastQqe >= 0 ? '+' : ''}${cp.lastQqe.toFixed(1)})</span>
+                </div>
+            `);
+        }
+        if (state.showMdiv && state.mdiv) {
+            const md = state.mdiv;
+            const latTxt = md.latest ? `최근 ${md.latest.label} (${formatCandleTime(md.latest.pivotTime)})` : '최근 구간 다이버전스 없음';
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🔀 10종 다이버전스 합의</strong>
+                    <span class="cql-fib-controls">
+                        <select id="cql-mdiv-min-sel" class="cql-fib-sel" title="다이버전스로 인정할 최소 오실레이터 합의 수">
+                            <option value="2" ${state.mdivMin === 2 ? 'selected' : ''}>2종↑ 합의</option>
+                            <option value="3" ${state.mdivMin === 3 ? 'selected' : ''}>3종↑ 합의(권장)</option>
+                            <option value="4" ${state.mdivMin === 4 ? 'selected' : ''}>4종↑ 강력</option>
+                        </select>
+                        <label class="cql-fib-chk" title="추세 지속형 히든 다이버전스 포함"><input type="checkbox" id="cql-mdiv-hid" ${state.mdivHidden ? 'checked' : ''}> 히든 포함</label>
+                    </span>
+                    <span class="cql-sub">상승 ${md.bullCount}회 · 하락 ${md.bearCount}회 · ${esc(latTxt)}</span>
+                </div>
+            `);
+        }
+        if (state.showAtrend && state.atrend) {
+            const ap = state.atrend;
+            const canSendAt = !!(ap.lastClose > 0 && ((ap.lastAlpha > 0 && ap.lastAlpha < ap.lastClose) || (ap.lastChand > 0 && ap.lastChand < ap.lastClose)));
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>🎯 알파·헐·샹들리에 추세팩</strong>
+                    <span class="cql-fib-controls">
+                        <label class="cql-fib-chk" title="AlphaTrend (MFI+ATR 동적 추세선)"><input type="checkbox" id="cql-at-alpha" ${state.atShowAlpha ? 'checked' : ''}> Alpha</label>
+                        <label class="cql-fib-chk" title="Hull Suite (HMA 55 리본)"><input type="checkbox" id="cql-at-hull" ${state.atShowHull ? 'checked' : ''}> Hull</label>
+                        <label class="cql-fib-chk" title="Chandelier Exit (22, 3.0 ATR 트레일링 스탑)"><input type="checkbox" id="cql-at-chand" ${state.atShowChand ? 'checked' : ''}> 샹들리에</label>
+                        <label class="cql-fib-chk" title="Pivot Point SuperTrend"><input type="checkbox" id="cql-at-ppst" ${state.atShowPivotSt ? 'checked' : ''}> 피벗ST</label>
+                        <label class="cql-fib-chk" title="UT Bot Alerts"><input type="checkbox" id="cql-at-ut" ${state.atShowUtBot ? 'checked' : ''}> UT Bot</label>
+                        ${canSendAt ? `<button type="button" class="cql-fib-calc-btn" id="cql-at-send-calc" title="AlphaTrend/샹들리에 지지선을 손절가로 리스크 계산기에 즉시 전송">🧮 계산기 전송</button>` : ''}
+                    </span>
+                    <span class="cql-sub">Alpha ${fmtPx(ap.lastAlpha, state.isOverseas)}(${ap.alphaBull ? '↗' : '↘'}) · Hull ${ap.hullBull ? '상승' : '하락'} · 샹들리에 ${fmtPx(ap.lastChand, state.isOverseas)}</span>
+                </div>
+            `);
+        }
+        if (state.showNw && state.nw) {
+            const nw = state.nw;
+            parts.push(`
+                <div class="cql-chip cql-fib-chip">
+                    <strong>📈 커널 회귀 밴드 (Non-Repainting)</strong>
+                    <span class="cql-fib-controls">
+                        <select id="cql-nw-mult-sel" class="cql-fib-sel" title="커널 MAE 밴드 폭 배수">
+                            <option value="2.2" ${state.nwMult === 2.2 ? 'selected' : ''}>좁게 2.2×</option>
+                            <option value="2.8" ${state.nwMult === 2.8 ? 'selected' : ''}>표준 2.8×</option>
+                            <option value="3.4" ${state.nwMult === 3.4 ? 'selected' : ''}>넓게 3.4×</option>
+                        </select>
+                        <label class="cql-fib-chk" title="LuxAlgo Trendlines with Breaks 동시 표시"><input type="checkbox" id="cql-nw-tl" ${state.nwShowTl ? 'checked' : ''}> 추세선 돌파</label>
+                    </span>
+                    <span class="cql-sub">${esc(nw.posLabel)} · 상단 ${fmtPx(nw.lastUpper, state.isOverseas)} · 하단 ${fmtPx(nw.lastLower, state.isOverseas)}</span>
+                </div>
+            `);
+        }
         const metricCount = (state.showVcp && state.vcp ? 1 : 0)
             + (state.showOneil && state.oneil ? 1 : 0)
             + (state.showStockbee && state.stockbee ? 1 : 0)
@@ -8347,7 +8546,12 @@
             + (state.showAcp && state.acp ? 1 : 0)
             + (state.showTop5 && state.top5 ? 1 : 0)
             + (state.showClassic && state.classic ? 1 : 0)
-            + (state.showAvwap && state.avwap ? 1 : 0);
+            + (state.showAvwap && state.avwap ? 1 : 0)
+            + (state.showMl && state.ml ? 1 : 0)
+            + (state.showCipher && state.cipher ? 1 : 0)
+            + (state.showMdiv && state.mdiv ? 1 : 0)
+            + (state.showAtrend && state.atrend ? 1 : 0)
+            + (state.showNw && state.nw ? 1 : 0);
         if (metricCount === 0) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -8772,6 +8976,82 @@
                 });
             }
         }
+        if (state.showMl) {
+            const recompMl = () => {
+                savePrefs();
+                state.ml = null;
+                ensureComputed('showMl');
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            };
+            const kSel = bar.querySelector('#cql-ml-k-sel');
+            if (kSel) kSel.addEventListener('change', () => { state.mlK = Number(kSel.value) || 8; recompMl(); });
+            const kChk = bar.querySelector('#cql-ml-kernel');
+            if (kChk) kChk.addEventListener('change', () => { state.mlUseKernel = kChk.checked; recompMl(); });
+        }
+        if (state.showCipher) {
+            const jumpCip = bar.querySelector('#cql-cipher-jump-osc');
+            if (jumpCip) jumpCip.addEventListener('click', () => {
+                const host = document.getElementById('cs-tv-legend-osc-panel');
+                if (host) host.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            });
+        }
+        if (state.showMdiv) {
+            const recompMd = () => {
+                savePrefs();
+                state.mdiv = null;
+                ensureComputed('showMdiv');
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            };
+            const mSel = bar.querySelector('#cql-mdiv-min-sel');
+            if (mSel) mSel.addEventListener('change', () => { state.mdivMin = Number(mSel.value) || 2; recompMd(); });
+            const hChk = bar.querySelector('#cql-mdiv-hid');
+            if (hChk) hChk.addEventListener('change', () => { state.mdivHidden = hChk.checked; recompMd(); });
+        }
+        if (state.showAtrend) {
+            const bindAt = (sel, key) => {
+                const el = bar.querySelector(sel);
+                if (el) el.addEventListener('change', () => {
+                    state[key] = el.checked;
+                    savePrefs();
+                    if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+                });
+            };
+            bindAt('#cql-at-alpha', 'atShowAlpha');
+            bindAt('#cql-at-hull', 'atShowHull');
+            bindAt('#cql-at-chand', 'atShowChand');
+            bindAt('#cql-at-ppst', 'atShowPivotSt');
+            bindAt('#cql-at-ut', 'atShowUtBot');
+            const atCalcBtn = bar.querySelector('#cql-at-send-calc');
+            if (atCalcBtn) {
+                atCalcBtn.addEventListener('click', () => {
+                    const ap = state.atrend;
+                    if (!ap || !(ap.lastClose > 0)) return;
+                    const rPx = (v) => state.isOverseas ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+                    const entry = rPx(ap.lastClose);
+                    const cands = [ap.lastAlpha, ap.lastChand].filter(v => v > 0 && v < ap.lastClose);
+                    const rawStop = cands.length ? Math.max(...cands) * 0.994 : ap.lastClose * 0.95;
+                    const stop = rPx(Math.max(state.isOverseas ? 0.01 : 1, rawStop));
+                    const risk = Math.max(state.isOverseas ? 0.01 : 1, entry - stop);
+                    const target = rPx(entry + risk * 2.2);
+                    sendToRiskCalculator(entry, stop, target, 'AlphaTrend·샹들리에 추세팩');
+                });
+            }
+        }
+        if (state.showNw) {
+            const recompNw = () => {
+                savePrefs();
+                state.nw = null;
+                ensureComputed('showNw');
+                renderSummaryBar();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            };
+            const mSel = bar.querySelector('#cql-nw-mult-sel');
+            if (mSel) mSel.addEventListener('change', () => { state.nwMult = Number(mSel.value) || 2.8; recompNw(); });
+            const tChk = bar.querySelector('#cql-nw-tl');
+            if (tChk) tChk.addEventListener('change', () => { state.nwShowTl = tChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+        }
     }
 
     // =========================================================================
@@ -9000,7 +9280,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 14대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 19대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -9013,6 +9293,7 @@
                     <button type="button" class="cql-fib-sel" data-qpreset="top5">⚡ 추세·공포 포착 (슈퍼트렌드·스퀴즈·VixFix)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="classic">📚 클래식 풀세트 (일목·5EMA·BB·스토캐스틱·ADX)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="avwap">⚓ 섀넌 AVWAP (앵커드VWAP·20일선·5단계타점)</button>
+                    <button type="button" class="cql-fib-sel" data-qpreset="tvtop">🏆 트레이딩뷰 Top20 (로렌츠ML·사이퍼B·알파트렌드)</button>
                     <button type="button" class="cql-fib-sel cql-bar-reset-btn" data-qpreset="reset">🧹 전체 OFF</button>
                 </div>
                 <div class="cql-guide-list">
@@ -9067,6 +9348,26 @@
                     <div class="cql-guide-item">
                         <strong>⚓ 앵커드 VWAP (브라이언 섀넌 5단계 매매전략)</strong>
                         <p>가격과 거래량을 한 선에 결합해 <b>높아진 새 저점(Higher Low)</b>에서 자동 리앵커링되는 <b>지지 AVWAP</b>과 <b>최근 고점 저항 AVWAP</b>, <b>20일선 대조선</b>을 함께 표시합니다. 기울기(↗상승/→평평/↘하락)와 <b>Pinch(수렴 압축)</b>를 자동 판독하며, <b>① AVWAP 터치 후 양봉 재안착(🟢) · ② 최대 거래량 돌파(💥) · ③ 익일 대량음봉 즉각 손절(⚠️) · ④ 저거래량 음봉 흔들기 홀딩(🛡️) · ⑤ 종가 이탈 전량 청산(🔴)</b> 5단계 타점을 제공합니다. 좌측 작도 툴바의 <b>[⚓ 수동 AVWAP]</b>으로 원하는 캔들에도 자유롭게 추가할 수 있습니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🤖 로렌츠 ML 분류 (Lorentzian Classification · jdehorty)</strong>
+                        <p>RSI(14)·WaveTrend·CCI(20)·ADX(20)·RSI(9) 5차원 정규화 특징 공간에서 <b>로렌츠 거리</b>로 과거 유사 패턴 k개(5/8/12)를 탐색해 방향 점수를 산출하며, <b>인과적 Rational Quadratic 커널 추세선</b>으로 역추세 잡음을 필터링합니다. (미래참조 0%)</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🌊 웨이브·사이퍼B·QQE (WaveTrend · VuManChu Cipher B · QQE MOD)</strong>
+                        <p>하단 2분할 오실레이터 패널에서 <b>WaveTrend(10,21) 과매도/과매수 교차 도트</b>와 <b>자금흐름(MFI) 구름</b>, 그리고 <b>QQE MOD 회색 횡보 필터 + 블루/레드 모멘텀 막대</b>를 메인 차트 십자선과 동기화해 확인합니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🔀 10종 다이버전스 합의 (Divergence for Many Indicators v4)</strong>
+                        <p>RSI·MACD·Hist·Stoch·CCI·Mom·OBV·VW-MACD·CMF·MFI 10대 오실레이터의 확정 피벗 다이버전스를 동시 스캔해 <b>최소 2~4종 이상 합의</b>된 반전 자리만 연결선과 합의 배지로 표시합니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>🎯 알파·헐·샹들리에 추세팩 (AlphaTrend · Hull Suite · Chandelier · Pivot ST · UT Bot)</strong>
+                        <p>거래량·MFI 기반 <b>AlphaTrend</b>, 초저지연 <b>Hull Suite(HMA55)</b>, <b>Chandelier Exit</b> 트레일링 스탑을 기본 표시하고 <b>Pivot Point SuperTrend</b>·<b>UT Bot Alerts</b>를 선택 조합하며, 1클릭 손절가 계산기 전송을 지원합니다.</p>
+                    </div>
+                    <div class="cql-guide-item">
+                        <strong>📈 커널 회귀 밴드 (Non-Repainting Nadaraya-Watson · Trendlines with Breaks)</strong>
+                        <p>리페인팅 없는 <b>인과적 Endpoint Rational Quadratic 커널</b>과 MAE 변동성 엔벨로프(상·하단 반전 삼각형), 그리고 <b>LuxAlgo 자동 추세선 돌파(B↑/B↓)</b>를 메인 차트에 함께 표시합니다.</p>
                     </div>
                     <div class="cql-guide-item">
                         <strong>⏱️ 타임머신 몬테카를로 시뮬레이터</strong>
@@ -9383,6 +9684,16 @@
             state.classic = computeClassicPack(state.candles);
         } else if (key === 'showAvwap' && !state.avwap) {
             state.avwap = computeAnchoredVwap(state.candles);
+        } else if (key === 'showMl' && !state.ml && window.ChartTvLegends) {
+            state.ml = window.ChartTvLegends.computeLorentzianML(state.candles, { k: state.mlK, useKernel: state.mlUseKernel });
+        } else if (key === 'showCipher' && !state.cipher && window.ChartTvLegends) {
+            state.cipher = window.ChartTvLegends.computeWaveCipherQqe(state.candles);
+        } else if (key === 'showMdiv' && !state.mdiv && window.ChartTvLegends) {
+            state.mdiv = window.ChartTvLegends.computeMultiDivergence(state.candles, { minDiv: state.mdivMin, showHidden: state.mdivHidden });
+        } else if (key === 'showAtrend' && !state.atrend && window.ChartTvLegends) {
+            state.atrend = window.ChartTvLegends.computeAlphaTrendPack(state.candles);
+        } else if (key === 'showNw' && !state.nw && window.ChartTvLegends) {
+            state.nw = window.ChartTvLegends.computeKernelBands(state.candles, { mult: state.nwMult });
         } else if (key === 'showMtf' && !state.mtf) {
             recomputeMtfAsyncIfNeeded();
         }
@@ -9402,6 +9713,11 @@
         ['#cs-chk-ql-top5', '#cs-lbl-ql-top5', 'showTop5'],
         ['#cs-chk-ql-classic', '#cs-lbl-ql-classic', 'showClassic'],
         ['#cs-chk-ql-avwap', '#cs-lbl-ql-avwap', 'showAvwap'],
+        ['#cs-chk-ql-ml', '#cs-lbl-ql-ml', 'showMl'],
+        ['#cs-chk-ql-cipher', '#cs-lbl-ql-cipher', 'showCipher'],
+        ['#cs-chk-ql-mdiv', '#cs-lbl-ql-mdiv', 'showMdiv'],
+        ['#cs-chk-ql-atrend', '#cs-lbl-ql-atrend', 'showAtrend'],
+        ['#cs-chk-ql-nw', '#cs-lbl-ql-nw', 'showNw'],
     ];
 
     function syncAllToolbarCheckboxes() {
@@ -9427,6 +9743,11 @@
         top5: 'showTop5',
         classic: 'showClassic',
         avwap: 'showAvwap',
+        ml: 'showMl',
+        cipher: 'showCipher',
+        mdiv: 'showMdiv',
+        atrend: 'showAtrend',
+        nw: 'showNw',
     };
 
     function getActiveQuantSlugs() {
@@ -9457,12 +9778,13 @@
         renderMtfMatrixPanel();
         renderTop5OscPanel();
         renderClassicOscPanel();
+        renderTvOscPanel();
         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
         return true;
     }
 
     function applyQuantPreset(name) {
-        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap'];
+        const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap', 'showMl', 'showCipher', 'showMdiv', 'showAtrend', 'showNw'];
         allKeys.forEach((k) => { state[k] = false; });
         state.barCollapsed = false;
         if (name === 'avwap') {
@@ -9470,6 +9792,10 @@
             state.avwapShowHigh = true;
             state.avwapShowSma20 = true;
             state.avwapShowMarkers = true;
+        } else if (name === 'tvtop') {
+            state.showMl = true;
+            state.showCipher = true;
+            state.showAtrend = true;
         } else if (name === 'swing') {
             state.showVcp = true;
             state.showSmc = true;
@@ -9508,6 +9834,7 @@
         renderMtfMatrixPanel();
         renderTop5OscPanel();
         renderClassicOscPanel();
+        renderTvOscPanel();
         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
     }
 
@@ -9519,6 +9846,7 @@
             if (state.showMtf && !state.mtfDrawerCollapsed && state.mtf && !state.mtf.insufficient) paintMtfCanvases(state.mtf);
             if (state.showTop5 && !state.top5DrawerCollapsed && state.top5 && (state.top5ShowSqz || state.top5ShowWvf)) paintTop5OscCanvases(state.top5);
             if (state.showClassic && !state.clsDrawerCollapsed && state.classic && (state.clsShowStoch || state.clsShowAdx)) paintClassicOscCanvases(state.classic);
+            if (state.showCipher && state.cipher) renderTvOscPanel();
         }, 140);
     });
     if (typeof MutationObserver !== 'undefined' && document.body) {
@@ -9535,6 +9863,9 @@
             }
             if (state.showClassic && !state.clsDrawerCollapsed && state.classic && (state.clsShowStoch || state.clsShowAdx)) {
                 requestAnimationFrame(() => paintClassicOscCanvases(state.classic));
+            }
+            if (state.showCipher && state.cipher) {
+                requestAnimationFrame(() => renderTvOscPanel());
             }
             if (typeof activeZoomRedraw === 'function' && document.getElementById('cql-zoom-modal-overlay')) {
                 requestAnimationFrame(() => activeZoomRedraw());
@@ -9553,6 +9884,22 @@
             return {
                 showVcp: state.showVcp,
                 showAvwap: state.showAvwap,
+                showMl: state.showMl,
+                showCipher: state.showCipher,
+                showMdiv: state.showMdiv,
+                showAtrend: state.showAtrend,
+                showNw: state.showNw,
+                mlK: state.mlK,
+                mlUseKernel: state.mlUseKernel,
+                mdivMin: state.mdivMin,
+                mdivHidden: state.mdivHidden,
+                atShowAlpha: state.atShowAlpha,
+                atShowHull: state.atShowHull,
+                atShowChand: state.atShowChand,
+                atShowPivotSt: state.atShowPivotSt,
+                atShowUtBot: state.atShowUtBot,
+                nwMult: state.nwMult,
+                nwShowTl: state.nwShowTl,
                 avwapSwingLen: state.avwapSwingLen,
                 avwapShowHigh: state.avwapShowHigh,
                 avwapShowSma20: state.avwapShowSma20,
@@ -9667,6 +10014,24 @@
             bindChk('#cs-chk-ql-klc', '#cs-lbl-ql-klc', 'showKlc');
             bindChk('#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp');
             bindChk('#cs-chk-ql-avwap', '#cs-lbl-ql-avwap', 'showAvwap');
+            bindChk('#cs-chk-ql-ml', '#cs-lbl-ql-ml', 'showMl');
+            bindChk('#cs-chk-ql-mdiv', '#cs-lbl-ql-mdiv', 'showMdiv');
+            bindChk('#cs-chk-ql-atrend', '#cs-lbl-ql-atrend', 'showAtrend');
+            bindChk('#cs-chk-ql-nw', '#cs-lbl-ql-nw', 'showNw');
+            const cipChk = container.querySelector('#cs-chk-ql-cipher');
+            const cipLbl = container.querySelector('#cs-lbl-ql-cipher');
+            if (cipChk) {
+                cipChk.checked = !!state.showCipher;
+                if (cipLbl) cipLbl.classList.toggle('active', !!state.showCipher);
+                cipChk.addEventListener('change', () => {
+                    state.showCipher = cipChk.checked;
+                    if (cipLbl) cipLbl.classList.toggle('active', state.showCipher);
+                    savePrefs();
+                    if (state.showCipher) ensureComputed('showCipher');
+                    renderSummaryBar();
+                    renderTvOscPanel();
+                });
+            }
             const t5Chk = container.querySelector('#cs-chk-ql-top5');
             const t5Lbl = container.querySelector('#cs-lbl-ql-top5');
             if (t5Chk) {
@@ -9808,6 +10173,11 @@
             state.top5 = null;
             state.classic = null;
             state.avwap = null;
+            state.ml = null;
+            state.cipher = null;
+            state.mdiv = null;
+            state.atrend = null;
+            state.nw = null;
             state.mtf = null;
             if (state.showVcp) ensureComputed('showVcp');
             if (state.showOneil) ensureComputed('showOneil');
@@ -9821,8 +10191,14 @@
             if (state.showTop5) ensureComputed('showTop5');
             if (state.showClassic) ensureComputed('showClassic');
             if (state.showAvwap) ensureComputed('showAvwap');
+            if (state.showMl) ensureComputed('showMl');
+            if (state.showCipher) ensureComputed('showCipher');
+            if (state.showMdiv) ensureComputed('showMdiv');
+            if (state.showAtrend) ensureComputed('showAtrend');
+            if (state.showNw) ensureComputed('showNw');
             renderTop5OscPanel();
             renderClassicOscPanel();
+            renderTvOscPanel();
             if (state.showMtf) {
                 recomputeMtfAsyncIfNeeded();
             } else {
@@ -9867,8 +10243,8 @@
                 const total = arr.length;
                 const win = Math.min(total, Math.max(25, winBars || 90));
                 const start = total - win;
-                host.querySelectorAll('.cql-mtf-card').forEach(card => {
-                    const cv = card.querySelector('canvas.cql-mtf-canvas');
+                host.querySelectorAll('.cql-mtf-card, .cql-tv-osc-card').forEach(card => {
+                    const cv = card.querySelector('canvas.cql-mtf-canvas, canvas.cql-tv-osc-canvas');
                     if (!cv) return;
                     let line = card.querySelector('.cql-xhair-line');
                     if (!line) {
@@ -9892,6 +10268,7 @@
             };
             placeOnPanel('cs-top5-osc-panel', state.candles, state.top5OscBars || 90, 46);
             placeOnPanel('cs-classic-osc-panel', state.candles, state.clsOscBars || 90, 40);
+            placeOnPanel('cs-tv-legend-osc-panel', state.candles, Math.min(state.candles.length, 150), 34);
             if (state.mtf && Array.isArray(state.mtf.candles) && state.mtf.candles.length) {
                 placeOnPanel('cs-mtf-matrix-panel', state.mtf.candles, state.mtfBars || 90, 46);
             }
@@ -9911,6 +10288,22 @@
                 showTop5: !!state.showTop5,
                 showClassic: !!state.showClassic,
                 showAvwap: !!state.showAvwap,
+                showMl: !!state.showMl,
+                showCipher: !!state.showCipher,
+                showMdiv: !!state.showMdiv,
+                showAtrend: !!state.showAtrend,
+                showNw: !!state.showNw,
+                mlK: state.mlK,
+                mlUseKernel: !!state.mlUseKernel,
+                mdivMin: state.mdivMin,
+                mdivHidden: !!state.mdivHidden,
+                atShowAlpha: !!state.atShowAlpha,
+                atShowHull: !!state.atShowHull,
+                atShowChand: !!state.atShowChand,
+                atShowPivotSt: !!state.atShowPivotSt,
+                atShowUtBot: !!state.atShowUtBot,
+                nwMult: state.nwMult,
+                nwShowTl: !!state.nwShowTl,
                 avwapSwingLen: state.avwapSwingLen,
                 avwapShowHigh: !!state.avwapShowHigh,
                 avwapShowSma20: !!state.avwapShowSma20,
@@ -9932,12 +10325,17 @@
             const boolKeys = [
                 'showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib',
                 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap',
+                'showMl', 'showCipher', 'showMdiv', 'showAtrend', 'showNw',
+                'mlUseKernel', 'mdivHidden', 'atShowAlpha', 'atShowHull', 'atShowChand', 'atShowPivotSt', 'atShowUtBot', 'nwShowTl',
                 'avwapShowHigh', 'avwapShowSma20', 'avwapShowMarkers', 'avwapShowBands',
                 'vsrShowMtfWick', 'clsShowIchi', 'clsShowEma5', 'clsShowBb', 'clsShowStoch', 'clsShowAdx',
                 'top5ShowSt', 'top5ShowSqz', 'top5ShowWvf'
             ];
             boolKeys.forEach(k => { if (typeof snap[k] === 'boolean') state[k] = snap[k]; });
             if ([5, 7, 10].includes(Number(snap.avwapSwingLen))) state.avwapSwingLen = Number(snap.avwapSwingLen);
+            if ([5, 8, 12].includes(Number(snap.mlK))) state.mlK = Number(snap.mlK);
+            if ([2, 3, 4].includes(Number(snap.mdivMin))) state.mdivMin = Number(snap.mdivMin);
+            if ([2.2, 2.8, 3.4].includes(Number(snap.nwMult))) state.nwMult = Number(snap.nwMult);
             const map = [
                 ['#cs-chk-ql-vcp', '#cs-lbl-ql-vcp', 'showVcp'],
                 ['#cs-chk-ql-oneil', '#cs-lbl-ql-oneil', 'showOneil'],
@@ -9951,7 +10349,12 @@
                 ['#cs-chk-ql-acp', '#cs-lbl-ql-acp', 'showAcp'],
                 ['#cs-chk-ql-top5', '#cs-lbl-ql-top5', 'showTop5'],
                 ['#cs-chk-ql-classic', '#cs-lbl-ql-classic', 'showClassic'],
-                ['#cs-chk-ql-avwap', '#cs-lbl-ql-avwap', 'showAvwap']
+                ['#cs-chk-ql-avwap', '#cs-lbl-ql-avwap', 'showAvwap'],
+                ['#cs-chk-ql-ml', '#cs-lbl-ql-ml', 'showMl'],
+                ['#cs-chk-ql-cipher', '#cs-lbl-ql-cipher', 'showCipher'],
+                ['#cs-chk-ql-mdiv', '#cs-lbl-ql-mdiv', 'showMdiv'],
+                ['#cs-chk-ql-atrend', '#cs-lbl-ql-atrend', 'showAtrend'],
+                ['#cs-chk-ql-nw', '#cs-lbl-ql-nw', 'showNw']
             ];
             map.forEach(([cid, lid, key]) => {
                 const c = document.querySelector(cid);
@@ -9964,6 +10367,7 @@
             renderSummaryBar();
             renderTop5OscPanel();
             renderClassicOscPanel();
+            renderTvOscPanel();
             if (state.showMtf) recomputeMtfAsyncIfNeeded();
             else renderMtfMatrixPanel();
             if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
@@ -10097,6 +10501,24 @@
                 label: '★ FTD'
             }));
         });
+        if (window.ChartTvLegends) {
+            safeCollect('ml', '로렌츠 ML 분류', '🤖', () => {
+                const ml = state.ml || window.ChartTvLegends.computeLorentzianML(candles, { k: state.mlK, useKernel: state.mlUseKernel });
+                return ((ml && ml.allEntrySignals) || []).map(s => ({ idx: s.idx, time: s.time, dir: s.dir, price: s.price, label: s.label }));
+            });
+            safeCollect('cipher', '웨이브·사이퍼B', '🌊', () => {
+                const cp = state.cipher || window.ChartTvLegends.computeWaveCipherQqe(candles);
+                return ((cp && cp.allEntrySignals) || []).map(s => ({ idx: s.idx, time: s.time, dir: s.dir, price: s.price, label: s.label }));
+            });
+            safeCollect('mdiv', '10종 다이버전스', '🔀', () => {
+                const md = state.mdiv || window.ChartTvLegends.computeMultiDivergence(candles, { minDiv: state.mdivMin, showHidden: state.mdivHidden });
+                return ((md && md.allEntrySignals) || []).map(s => ({ idx: s.idx, time: s.time, dir: s.dir, price: s.price, label: s.label }));
+            });
+            safeCollect('atrend', '알파트렌드 추세전환', '🎯', () => {
+                const ap = state.atrend || window.ChartTvLegends.computeAlphaTrendPack(candles);
+                return ((ap && ap.allEntrySignals) || []).map(s => ({ idx: s.idx, time: s.time, dir: s.dir, price: s.price, label: s.label }));
+            });
+        }
 
         const evalEngine = (eng) => {
             const valid = eng.signals
@@ -10364,6 +10786,12 @@
         const top5 = safeGet(state.top5, () => computeTop5Pack(candles));
         const classic = safeGet(state.classic, () => computeClassicPack(candles));
         const avwap = safeGet(state.avwap, () => computeAnchoredVwap(candles));
+        const tvl = window.ChartTvLegends;
+        const mlRes = tvl ? safeGet(state.ml, () => tvl.computeLorentzianML(candles, { k: state.mlK, useKernel: state.mlUseKernel })) : null;
+        const cipRes = tvl ? safeGet(state.cipher, () => tvl.computeWaveCipherQqe(candles)) : null;
+        const mdivRes = tvl ? safeGet(state.mdiv, () => tvl.computeMultiDivergence(candles, { minDiv: state.mdivMin, showHidden: state.mdivHidden })) : null;
+        const atRes = tvl ? safeGet(state.atrend, () => tvl.computeAlphaTrendPack(candles)) : null;
+        const nwRes = tvl ? safeGet(state.nw, () => tvl.computeKernelBands(candles, { mult: state.nwMult })) : null;
 
         let ictZones = [];
         try {
@@ -10399,6 +10827,14 @@
             const pos = String(classic.ichi.pos || '');
             const b = pos.includes('위') ? 'bull' : (pos.includes('아래') ? 'bear' : 'neutral');
             pushItem('trend', '☁️', '일목 구름대', b, `${pos || '구름대 내'} · ${classic.ichi.cloudBull ? '양운' : '음운'}`);
+        }
+        if (mlRes) {
+            const b = mlRes.lastDir > 0 ? 'bull' : (mlRes.lastDir < 0 ? 'bear' : 'neutral');
+            pushItem('trend', '🤖', '로렌츠 ML', b, `${b === 'bull' ? '매수 우위' : (b === 'bear' ? '매도 우위' : '중립')} (${mlRes.lastPred >= 0 ? '+' : ''}${mlRes.lastPred})`);
+        }
+        if (atRes) {
+            const b = (atRes.alphaBull && atRes.hullBull) ? 'bull' : ((!atRes.alphaBull && !atRes.hullBull) ? 'bear' : 'neutral');
+            pushItem('trend', '🎯', '알파·헐 추세', b, `Alpha ${atRes.alphaBull ? '↗' : '↘'} · Hull ${atRes.hullBull ? '상승' : '하락'}`);
         }
 
         // --- Pillar 2: Structure (구조) ---
@@ -10437,6 +10873,15 @@
             const b = scorecard.total >= 65 ? 'bull' : (scorecard.total <= 40 ? 'bear' : 'neutral');
             pushItem('momentum', '📊', '4축 정량 스코어', b, `${scorecard.total}/100점 · ATR ${scorecard.atrPct}%`);
         }
+        if (cipRes) {
+            const b = (cipRes.lastQqeDir > 0 || (cipRes.lastWt1 > cipRes.lastWt2 && cipRes.lastMf >= 0)) ? 'bull'
+                : ((cipRes.lastQqeDir < 0 || (cipRes.lastWt1 < cipRes.lastWt2 && cipRes.lastMf < 0)) ? 'bear' : 'neutral');
+            pushItem('momentum', '🌊', '사이퍼B·QQE', b, `WT ${cipRes.lastWt1.toFixed(0)} · MFI ${cipRes.lastMf >= 0 ? '+' : ''}${cipRes.lastMf.toFixed(1)}`);
+        }
+        if (mdivRes && mdivRes.latest && (candles.length - 1 - mdivRes.latest.idx) <= 25) {
+            const b = mdivRes.latest.dir > 0 ? 'bull' : 'bear';
+            pushItem('momentum', '🔀', '10종 다이버전스', b, `${mdivRes.latest.label}`);
+        }
 
         // --- Pillar 4: Levels (핵심 가격대 위치) ---
         if (volSr) {
@@ -10448,6 +10893,10 @@
             const resD = klc.nearestRes ? Math.abs((klc.nearestRes.lo - lastClose) / lastClose) * 100 : 99;
             const b = supD <= 3.0 ? 'bull' : (resD <= 2.5 ? 'bear' : 'neutral');
             pushItem('levels', '🎯', '키레벨 합류존', b, supD <= 3.0 ? `지지 -${supD.toFixed(1)}% 근접` : (resD <= 2.5 ? `저항 +${resD.toFixed(1)}% 근접` : `활성 존 ${(klc.zones || []).length}개`));
+        }
+        if (nwRes) {
+            const b = nwRes.posLabel === '하단 과매도권' ? 'bull' : (nwRes.posLabel === '상단 과열권' ? 'bear' : 'neutral');
+            pushItem('levels', '📈', '커널 회귀 밴드', b, `${nwRes.posLabel}`);
         }
 
         const bullCnt = items.filter(x => x.bias === 'bull').length;
@@ -10501,6 +10950,14 @@
         }
         if (top5 && top5.st && top5.st.lastVal > 0) {
             addLvl(top5.st.lastVal, top5.st.lastVal, top5.st.lastVal, 'SuperTrend', `ST ${top5.st.lastDir > 0 ? '지지' : '저항'}`);
+        }
+        if (atRes) {
+            if (atRes.lastAlpha > 0) addLvl(atRes.lastAlpha, atRes.lastAlpha, atRes.lastAlpha, 'AlphaTrend', 'AlphaTrend 추세선');
+            if (atRes.lastChand > 0) addLvl(atRes.lastChand, atRes.lastChand, atRes.lastChand, 'Chandelier', '샹들리에 스탑');
+        }
+        if (nwRes) {
+            if (nwRes.lastUpper > 0) addLvl(nwRes.lastUpper, nwRes.lastUpper, nwRes.lastUpper, 'NW Kernel', '커널 상단 밴드');
+            if (nwRes.lastLower > 0) addLvl(nwRes.lastLower, nwRes.lastLower, nwRes.lastLower, 'NW Kernel', '커널 하단 밴드');
         }
         ictZones.slice(-10).forEach(z => {
             const lo = Number(z.bottom), hi = Number(z.top);
@@ -10571,7 +11028,7 @@
             <div class="cql-modal cql-cons-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>🧠 14대 엔진 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${esc(st.name)} (${esc(st.code)})</h3>
+                        <h3>🧠 19대 엔진 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${esc(st.name)} (${esc(st.code)})</h3>
                         <p>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) · 현재가 <b>${fmtPx(lastClose, isOv)}</b> · 추가 API 0회 즉시 집계</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-cons-close" aria-label="닫기">✕</button>
@@ -10625,7 +11082,7 @@
                 </div>
 
                 <div class="cql-tm-footer">
-                    <span class="cql-disclaimer">※ 14대 엔진의 객관적 관찰 지표와 가격대를 한눈에 집계한 참고 화면이며, 최종 진입·손절 결정은 본인의 리스크 원칙에 따릅니다.</span>
+                    <span class="cql-disclaimer">※ 19대 엔진의 객관적 관찰 지표와 가격대를 한눈에 집계한 참고 화면이며, 최종 진입·손절 결정은 본인의 리스크 원칙에 따릅니다.</span>
                 </div>
             </div>
         `;
