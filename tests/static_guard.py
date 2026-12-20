@@ -208,6 +208,11 @@ def main():
     mob_js = read_text(DIST / "mobile_ux.js")
     mn_css = read_text(DIST / "market_note.css")
     check("v94 mobile article unwrap, K-export toolbar stack & chart pinch-zoom/controls", "#theme-table:not(.single-insight-table)" in mob_css and "mn-toolbar-sorts" in mn_css and "pinchGuardBound" in cs_js and "cs-mob-chart-controls" in mob_js and "cs-mobile-fullscreen" in mob_css)
+    nw_js = read_text(DIST / "news_wire.js")
+    check("v95 B-01 briefing modal initializes activeTargets object (never null)", "activeTargets = null;" not in app_js and "sb-peer-strip" in app_js and "dj-img-lightbox" in app_js)
+    check("v95 U1 VRVP, AVWAP sigma bands, 14-engine consensus & 2-pane MTF", "renderVrvpOnCanvas" in cs_js and "avwapShowBands" in cql_js and "openConsensusModal" in cql_js and "toggleSplitMtfView" in cs_js)
+    check("v95 U2 Dual-market screener, persistent risk profile, tax harvest & /slash cmdk", "pro-scr-mkt-toggle" in pro_js and "dj-tax-harvest-card" in suite_js and "reloadFromStorage" in suite_js and "dajavata_recent_stocks_v1" in pro_js)
+    check("v95 U3 Home breadth/search, News dedupe/bookmarks & B-02/B-07 fixes", "mh-breadth-bar" in ch_js and "mh-treemap-search" in ch_js and "dajavata_news_bookmarks_v1" in nw_js and "nw-btn-dedupe" in nw_js and "kospiAdrNow" in ch_js)
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

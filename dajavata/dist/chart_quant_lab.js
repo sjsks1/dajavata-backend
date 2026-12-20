@@ -37,6 +37,7 @@
         avwapShowHigh: true,      // 최근 고점 앵커 AVWAP (저항선) 동시 표시
         avwapShowSma20: true,     // 20일 이동평균선 비교선 표시
         avwapShowMarkers: true,   // 섀넌 5단계 타점(안착·돌파·홀딩·손절·청산) 마커 표시
+        avwapShowBands: false,    // AVWAP ±1σ / ±2σ 표준편차 밴드 (옵트인, 기본 OFF)
         mtfMacdColor: true,       // MTF MACD 커스텀: 교차 상태별 선 색상(초록/빨강) + 골든/데드 도트
         mtfRsiDiv: true,          // MTF RSI 자동 다이버전스(상승·하락 피벗 연결선) 표시
         clsShowIchi: true,        // 메인 차트 일목균형표 구름대 (9·26·52, 미래 26봉 선행 투영)
@@ -201,6 +202,10 @@
         if (acpPop) acpPop.remove();
         const zm = document.getElementById('cql-zoom-modal-overlay');
         if (zm) zm.remove();
+        const bt = document.getElementById('cql-backtest-modal');
+        if (bt) bt.remove();
+        const cons = document.getElementById('cql-consensus-modal');
+        if (cons) cons.remove();
         if (activeEscHandler) {
             document.removeEventListener('keydown', activeEscHandler);
             activeEscHandler = null;
@@ -218,6 +223,7 @@
             if (typeof p.avwapShowHigh === 'boolean') state.avwapShowHigh = p.avwapShowHigh;
             if (typeof p.avwapShowSma20 === 'boolean') state.avwapShowSma20 = p.avwapShowSma20;
             if (typeof p.avwapShowMarkers === 'boolean') state.avwapShowMarkers = p.avwapShowMarkers;
+            if (typeof p.avwapShowBands === 'boolean') state.avwapShowBands = p.avwapShowBands;
             if (typeof p.showOneil === 'boolean') state.showOneil = p.showOneil;
             if (typeof p.showStockbee === 'boolean') state.showStockbee = p.showStockbee;
             if (typeof p.showScorecard === 'boolean') state.showScorecard = p.showScorecard;
@@ -314,6 +320,7 @@
                 avwapShowHigh: state.avwapShowHigh,
                 avwapShowSma20: state.avwapShowSma20,
                 avwapShowMarkers: state.avwapShowMarkers,
+                avwapShowBands: state.avwapShowBands,
                 showOneil: state.showOneil,
                 showStockbee: state.showStockbee,
                 showScorecard: state.showScorecard,
@@ -365,7 +372,6 @@
                 showAcp: state.showAcp,
                 showTop5: state.showTop5,
                 showClassic: state.showClassic,
-                showAvwap: state.showAvwap,
                 clsShowIchi: state.clsShowIchi,
                 clsIchiLines: state.clsIchiLines,
                 clsShowEma5: state.clsShowEma5,
@@ -3526,24 +3532,39 @@
             if (isH) highConfirmAt.set(i, { idx: p, confirmIdx: i, price: pH, time: candles[p].time });
         }
 
-        const calcAvwapFrom = (anchorIdx, endIdx) => {
+        const calcAvwapFrom = (anchorIdx, endIdx, withBands = false) => {
             const out = new Array(n).fill(null);
-            let pv = 0, vv = 0;
+            const u1 = withBands ? new Array(n).fill(null) : null;
+            const l1 = withBands ? new Array(n).fill(null) : null;
+            const u2 = withBands ? new Array(n).fill(null) : null;
+            const l2 = withBands ? new Array(n).fill(null) : null;
+            let pv = 0, pv2 = 0, vv = 0;
             for (let k = anchorIdx; k <= endIdx; k++) {
                 const c = candles[k];
                 const typ = ((Number(c.high) || 0) + (Number(c.low) || 0) + (Number(c.close) || 0)) / 3;
                 const vol = Number(c.volume) > 0 ? Number(c.volume) : 1;
                 pv += typ * vol;
+                pv2 += typ * typ * vol;
                 vv += vol;
-                out[k] = vv > 0 ? pv / vv : typ;
+                const vwap = vv > 0 ? pv / vv : typ;
+                out[k] = vwap;
+                if (withBands) {
+                    const variance = vv > 0 ? Math.max(0, (pv2 / vv) - (vwap * vwap)) : 0;
+                    const std = Math.sqrt(variance);
+                    u1[k] = vwap + std;
+                    l1[k] = Math.max(0.0001, vwap - std);
+                    u2[k] = vwap + std * 2;
+                    l2[k] = Math.max(0.0001, vwap - std * 2);
+                }
             }
-            return out;
+            return withBands ? { vwap: out, upper1: u1, lower1: l1, upper2: u2, lower2: l2 } : out;
         };
 
         // Step-by-step causal simulation with Higher-Low Re-anchoring
         let curLowAnchor = null;
         let prevLowPrice = null;
         let curLowSeries = new Array(n).fill(null);
+        let curLowBands = null;
         let curHighAnchor = null;
         let curHighSeries = new Array(n).fill(null);
 
@@ -3687,6 +3708,9 @@
         }
 
         // Latest status telemetry
+        if (curLowAnchor) {
+            curLowBands = calcAvwapFrom(curLowAnchor.idx, n - 1, true);
+        }
         const lastLowAvwap = curLowSeries[n - 1];
         const lastHighAvwap = curHighSeries[n - 1];
         const lastSma20 = sma20[n - 1];
@@ -3709,6 +3733,10 @@
             lowAnchor: curLowAnchor,
             highAnchor: curHighAnchor,
             lowSeries: curLowSeries,
+            lowUpper1: curLowBands ? curLowBands.upper1 : null,
+            lowLower1: curLowBands ? curLowBands.lower1 : null,
+            lowUpper2: curLowBands ? curLowBands.upper2 : null,
+            lowLower2: curLowBands ? curLowBands.lower2 : null,
             highSeries: curHighSeries,
             activeLowHistory: activeLowVal,
             sma20,
@@ -4009,8 +4037,41 @@
             }
         }
 
-        // 4) Active Higher-Low Support AVWAP (Shannon Signature Bold Line)
+        // 4) Active Higher-Low Support AVWAP (Shannon Signature Bold Line) + Optional ±1σ / ±2σ Bands
         const lowClr = isLight ? '#0f172a' : '#10b981';
+        if (state.avwapShowBands && Array.isArray(av.lowUpper1) && Array.isArray(av.lowLower1)) {
+            const fillBand = (upArr, loArr, fillStyle) => {
+                const topPts = [];
+                const botPts = [];
+                for (let i = 0; i < state.candles.length; i++) {
+                    const u = upArr[i], l = loArr[i];
+                    if (u == null || l == null || !(u > 0) || !(l > 0)) continue;
+                    const x = toX(state.candles[i].time);
+                    const yu = toY(u), yl = toY(l);
+                    if (x == null || yu == null || yl == null || x < 2 || x > rightX + 4) continue;
+                    topPts.push({ x, y: yu });
+                    botPts.push({ x, y: yl });
+                }
+                if (topPts.length >= 2) {
+                    ctx.save();
+                    ctx.fillStyle = fillStyle;
+                    ctx.beginPath();
+                    topPts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+                    for (let idx = botPts.length - 1; idx >= 0; idx--) ctx.lineTo(botPts[idx].x, botPts[idx].y);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                }
+            };
+            if (Array.isArray(av.lowUpper2) && Array.isArray(av.lowLower2)) {
+                fillBand(av.lowUpper2, av.lowLower2, isLight ? 'rgba(14, 165, 233, 0.05)' : 'rgba(56, 189, 248, 0.05)');
+                drawCurveSeries(av.lowUpper2, isLight ? 'rgba(217, 119, 6, 0.55)' : 'rgba(251, 191, 36, 0.45)', 1.1, [3, 4]);
+                drawCurveSeries(av.lowLower2, isLight ? 'rgba(217, 119, 6, 0.55)' : 'rgba(251, 191, 36, 0.45)', 1.1, [3, 4]);
+            }
+            fillBand(av.lowUpper1, av.lowLower1, isLight ? 'rgba(16, 185, 129, 0.08)' : 'rgba(16, 185, 129, 0.09)');
+            drawCurveSeries(av.lowUpper1, isLight ? 'rgba(5, 150, 105, 0.62)' : 'rgba(52, 211, 153, 0.58)', 1.25, [5, 4]);
+            drawCurveSeries(av.lowLower1, isLight ? 'rgba(5, 150, 105, 0.62)' : 'rgba(52, 211, 153, 0.58)', 1.25, [5, 4]);
+        }
         drawCurveSeries(av.lowSeries, lowClr, 2.6, []);
         if (av.lowAnchor) {
             const lx = toX(av.lowAnchor.time), ly = toY(av.lowAnchor.price);
@@ -7793,11 +7854,18 @@
                 <div class="cql-bar-ctrl-row">
                     <span class="cql-bar-ctrl-info">📐 퀀트 랩 <b>${activeCount}개</b> 활성 (차트 표시 유지 중 · 요약 접힘)</span>
                     <span class="cql-bar-ctrl-btns">
+                        <button type="button" class="cql-fib-sel cql-bar-journal-btn" id="cql-bar-save-journal" title="현재 차트 이미지와 활성 퀀트 지표·가격대를 트레이더 룸 매매일지에 1클릭 저장">📓 일지 저장</button>
                         <button type="button" class="cql-fib-sel" id="cql-bar-toggle-btn">▼ 요약 펼치기</button>
                         <button type="button" class="cql-fib-sel cql-bar-reset-btn" id="cql-bar-reset-all">🧹 전체 OFF</button>
                     </span>
                 </div>
             `;
+            const jBtn = bar.querySelector('#cql-bar-save-journal');
+            if (jBtn) jBtn.addEventListener('click', () => {
+                if (window.ChartScanner && typeof window.ChartScanner.saveCurrentTradeToJournal === 'function') {
+                    window.ChartScanner.saveCurrentTradeToJournal({ source: '차트 퀀트 랩' });
+                }
+            });
             const tBtn = bar.querySelector('#cql-bar-toggle-btn');
             if (tBtn) tBtn.addEventListener('click', () => { state.barCollapsed = false; savePrefs(); renderSummaryBar(); });
             const rBtn = bar.querySelector('#cql-bar-reset-all');
@@ -7816,6 +7884,7 @@
                 <div class="cql-bar-ctrl-row">
                     <span class="cql-bar-ctrl-info">${ctrlTitle}</span>
                     <span class="cql-bar-ctrl-btns">
+                        <button type="button" class="cql-fib-sel cql-bar-journal-btn" id="cql-bar-save-journal" title="현재 차트 이미지와 활성 퀀트 지표·가격대를 트레이더 룸 매매일지에 1클릭 저장">📓 일지 저장</button>
                         <button type="button" class="cql-fib-sel" id="cql-bar-toggle-btn">▲ 요약 접기</button>
                         <button type="button" class="cql-fib-sel cql-bar-reset-btn" id="cql-bar-reset-all">🧹 전체 OFF</button>
                     </span>
@@ -8239,7 +8308,7 @@
         }
         if (state.showAvwap && state.avwap) {
             const av = state.avwap;
-            const ancDate = av.lowAnchor ? String(av.lowAnchor.time || '').slice(0, 10) : '-';
+            const ancDate = av.lowAnchor ? formatCandleTime(av.lowAnchor.time) : '-';
             const distTxt = `${av.distPct >= 0 ? '+' : ''}${av.distPct.toFixed(2)}%`;
             const pinchTxt = av.isPinch ? ' · 🔥 Pinch 수렴(돌파임박)' : '';
             const smaTxt = av.beatsSma20 ? ' · ✨ 20일선 이탈 자리 AVWAP 지지 중' : '';
@@ -8259,6 +8328,7 @@
                         <label class="cql-fib-chk" title="최근 고점 앵커 저항 AVWAP 동시 표시"><input type="checkbox" id="cql-avwap-high" ${state.avwapShowHigh ? 'checked' : ''}> 고점 AVWAP</label>
                         <label class="cql-fib-chk" title="20일 이동평균선 비교선 표시"><input type="checkbox" id="cql-avwap-sma20" ${state.avwapShowSma20 ? 'checked' : ''}> 20일선 대조</label>
                         <label class="cql-fib-chk" title="섀넌 5단계(안착·돌파·홀딩·손절·청산) 마커 표시"><input type="checkbox" id="cql-avwap-mk" ${state.avwapShowMarkers ? 'checked' : ''}> 5단계 타점</label>
+                        <label class="cql-fib-chk" title="지지 AVWAP 기준 ±1σ / ±2σ 표준편차 밴드 표시"><input type="checkbox" id="cql-avwap-bands" ${state.avwapShowBands ? 'checked' : ''}> ±σ 밴드</label>
                         ${canSendAv ? `<button type="button" class="cql-fib-calc-btn" id="cql-avwap-send-calc" title="현재 저점 AVWAP 지지선을 손절 기준으로 리스크 계산기 즉시 전송">🧮 계산기 전송</button>` : ''}
                     </span>
                     <span class="cql-sub">${esc(av.slopeLabel)} · 지지 ${fmtPx(av.lastLowAvwap, state.isOverseas)} (${distTxt}) · 기준 ${esc(ancDate)}${esc(pinchTxt)}${esc(smaTxt)}${esc(statTxt)}</span>
@@ -8288,6 +8358,12 @@
         }
         bar.innerHTML = parts.join('');
 
+        const barJournalBtn = bar.querySelector('#cql-bar-save-journal');
+        if (barJournalBtn) barJournalBtn.addEventListener('click', () => {
+            if (window.ChartScanner && typeof window.ChartScanner.saveCurrentTradeToJournal === 'function') {
+                window.ChartScanner.saveCurrentTradeToJournal({ source: '차트 퀀트 랩' });
+            }
+        });
         const barToggleBtn = bar.querySelector('#cql-bar-toggle-btn');
         if (barToggleBtn) barToggleBtn.addEventListener('click', () => { state.barCollapsed = !state.barCollapsed; savePrefs(); renderSummaryBar(); });
         const barResetBtn = bar.querySelector('#cql-bar-reset-all');
@@ -8677,6 +8753,8 @@
             if (smaChk) smaChk.addEventListener('change', () => { state.avwapShowSma20 = smaChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
             const mkChk = bar.querySelector('#cql-avwap-mk');
             if (mkChk) mkChk.addEventListener('change', () => { state.avwapShowMarkers = mkChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
+            const bandChk = bar.querySelector('#cql-avwap-bands');
+            if (bandChk) bandChk.addEventListener('change', () => { state.avwapShowBands = bandChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
             const avCalcBtn = bar.querySelector('#cql-avwap-send-calc');
             if (avCalcBtn) {
                 avCalcBtn.addEventListener('click', () => {
@@ -8922,7 +9000,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 13대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 14대 지표 가이드</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -8934,6 +9012,7 @@
                     <button type="button" class="cql-fib-sel" data-qpreset="mtf">🧩 멀티 타임프레임 (MTF 6분할·꼬리존)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="top5">⚡ 추세·공포 포착 (슈퍼트렌드·스퀴즈·VixFix)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="classic">📚 클래식 풀세트 (일목·5EMA·BB·스토캐스틱·ADX)</button>
+                    <button type="button" class="cql-fib-sel" data-qpreset="avwap">⚓ 섀넌 AVWAP (앵커드VWAP·20일선·5단계타점)</button>
                     <button type="button" class="cql-fib-sel cql-bar-reset-btn" data-qpreset="reset">🧹 전체 OFF</button>
                 </div>
                 <div class="cql-guide-list">
@@ -9478,6 +9557,7 @@
                 avwapShowHigh: state.avwapShowHigh,
                 avwapShowSma20: state.avwapShowSma20,
                 avwapShowMarkers: state.avwapShowMarkers,
+                avwapShowBands: state.avwapShowBands,
                 showOneil: state.showOneil,
                 showStockbee: state.showStockbee,
                 showScorecard: state.showScorecard,
@@ -9508,7 +9588,6 @@
                 showAcp: state.showAcp,
                 showTop5: state.showTop5,
                 showClassic: state.showClassic,
-                showAvwap: state.showAvwap,
                 clsShowIchi: state.clsShowIchi,
                 clsIchiLines: state.clsIchiLines,
                 clsShowEma5: state.clsShowEma5,
@@ -9679,6 +9758,10 @@
             if (btBtn) {
                 btBtn.addEventListener('click', openBacktestModal);
             }
+            const consBtn = container.querySelector('#cs-btn-ql-consensus');
+            if (consBtn) {
+                consBtn.addEventListener('click', openConsensusModal);
+            }
             const guideBtn = container.querySelector('#cs-btn-ql-guide');
             if (guideBtn) {
                 guideBtn.addEventListener('click', openGuideModal);
@@ -9828,6 +9911,11 @@
                 showTop5: !!state.showTop5,
                 showClassic: !!state.showClassic,
                 showAvwap: !!state.showAvwap,
+                avwapSwingLen: state.avwapSwingLen,
+                avwapShowHigh: !!state.avwapShowHigh,
+                avwapShowSma20: !!state.avwapShowSma20,
+                avwapShowMarkers: !!state.avwapShowMarkers,
+                avwapShowBands: !!state.avwapShowBands,
                 vsrShowMtfWick: !!state.vsrShowMtfWick,
                 clsShowIchi: !!state.clsShowIchi,
                 clsShowEma5: !!state.clsShowEma5,
@@ -9844,10 +9932,12 @@
             const boolKeys = [
                 'showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib',
                 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap',
+                'avwapShowHigh', 'avwapShowSma20', 'avwapShowMarkers', 'avwapShowBands',
                 'vsrShowMtfWick', 'clsShowIchi', 'clsShowEma5', 'clsShowBb', 'clsShowStoch', 'clsShowAdx',
                 'top5ShowSt', 'top5ShowSqz', 'top5ShowWvf'
             ];
             boolKeys.forEach(k => { if (typeof snap[k] === 'boolean') state[k] = snap[k]; });
+            if ([5, 7, 10].includes(Number(snap.avwapSwingLen))) state.avwapSwingLen = Number(snap.avwapSwingLen);
             const map = [
                 ['#cs-chk-ql-vcp', '#cs-lbl-ql-vcp', 'showVcp'],
                 ['#cs-chk-ql-oneil', '#cs-lbl-ql-oneil', 'showOneil'],
@@ -9879,6 +9969,7 @@
             if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
         },
         openBacktest: openBacktestModal,
+        openConsensus: openConsensusModal,
         openTimeMachine: openTimeMachineModal,
         openGuide: openGuideModal,
         closeModals: closeAllModals,
@@ -9917,9 +10008,9 @@
             return list.map(s => ({
                 idx: s.idx != null ? s.idx : idxByTime.get(String(s.time)),
                 time: s.time,
-                dir: s.dir === 'bear' || s.type === 'sell' ? -1 : 1,
+                dir: s.dir === 'short' || s.dir === 'bear' || s.type === 'sell' ? -1 : 1,
                 price: s.price || (candles[s.idx] ? candles[s.idx].close : 0),
-                label: s.label || (s.dir === 'bear' ? '피보 저항' : '피보 반등')
+                label: s.label || (s.dir === 'short' || s.dir === 'bear' ? '피보 저항' : '피보 반등')
             }));
         });
         safeCollect('smc', 'SMC 유동성 스윕', '🏛️', () => {
@@ -10076,7 +10167,7 @@
         const drawEq = (cv, res) => {
             if (!cv || !res) return;
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            const w = Math.max(300, cv.clientWidth || 640);
+            const w = Math.max(240, cv.clientWidth || 320);
             const h = 140;
             cv.width = Math.round(w * dpr);
             cv.height = Math.round(h * dpr);
@@ -10112,13 +10203,18 @@
             ctx.fillText(`${(minV - 100).toFixed(0)}%`, 4, h - padB);
             ctx.fillStyle = lineClr;
             ctx.font = 'bold 11px Pretendard, sans-serif';
-            ctx.fillText(`${res.icon} ${res.name} · 10봉 보유 누적 ${res.finalEq >= 0 ? '+' : ''}${res.finalEq.toFixed(1)}% (${res.count}회)`, padL + 6, padT + 2);
+            let titleTxt = `${res.icon} ${res.name} · 10봉 누적 ${res.finalEq >= 0 ? '+' : ''}${res.finalEq.toFixed(1)}% (${res.count}회)`;
+            const maxTxtW = Math.max(120, w - padL - padR - 8);
+            while (titleTxt.length > 10 && ctx.measureText(titleTxt).width > maxTxtW) {
+                titleTxt = titleTxt.slice(0, -2) + '…';
+            }
+            ctx.fillText(titleTxt, padL + 6, padT + 2);
         };
 
         const renderBody = () => {
             const cur = results.find(r => r.id === selectedId) || results[0];
             overlay.innerHTML = `
-                <div class="cql-modal" style="max-width:min(980px, 95vw); width:95vw; max-height:90vh; overflow-y:auto; padding:20px 22px; box-sizing:border-box;">
+                <div class="cql-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:16px 18px; box-sizing:border-box;">
                     <div class="cql-modal-head">
                         <div>
                             <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
@@ -10206,7 +10302,7 @@
                 </div>
             `;
 
-            overlay.querySelector('#cql-bt-close').addEventListener('click', () => overlay.remove());
+            overlay.querySelector('#cql-bt-close').addEventListener('click', closeAllModals);
             overlay.querySelectorAll('[data-bt-eng]').forEach(tr => {
                 tr.addEventListener('click', () => {
                     selectedId = tr.getAttribute('data-bt-eng');
@@ -10217,7 +10313,7 @@
                 tr.addEventListener('click', () => {
                     const t = cur.trades[Number(tr.getAttribute('data-bt-jump'))];
                     if (t && window.ChartScanner && typeof window.ChartScanner.jumpToCandleTime === 'function') {
-                        overlay.remove();
+                        closeAllModals();
                         window.ChartScanner.jumpToCandleTime(t.time, t.entry, `${cur.icon} ${t.label}`);
                     }
                 });
@@ -10225,8 +10321,331 @@
             requestAnimationFrame(() => drawEq(overlay.querySelector('#cql-bt-eq-canvas'), cur));
         };
 
-        overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
+        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
+        document.addEventListener('keydown', activeEscHandler);
         document.body.appendChild(overlay);
         renderBody();
+    }
+
+    // =========================================================================
+    // [U1 #2] 14-Engine Quant Consensus Radar & Unified S/R Magnet Ladder
+    //         (Zero-API Read-Only Cross-Engine Aggregation + 1-Click Stop Transfer)
+    // =========================================================================
+    function openConsensusModal() {
+        closeAllModals();
+        const candles = state.candles || [];
+        if (candles.length < 30) {
+            alert('컨센서스 레이더를 분석하려면 최소 30봉 이상의 캔들 데이터가 필요합니다.');
+            return;
+        }
+        const st = state.stock || { name: '현재 종목', code: '' };
+        const tfMeta = getTfMeta(state.timeframe);
+        const lastClose = Number(candles[candles.length - 1].close) || 0;
+        if (!(lastClose > 0)) return;
+        const isOv = !!state.isOverseas;
+        const roundPx = (v) => isOv ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+        const floorPx = isOv ? 0.01 : 1;
+
+        const safeGet = (cached, fn) => {
+            if (cached) return cached;
+            try { return fn(); } catch (e) { return null; }
+        };
+
+        const vcp = safeGet(state.vcp, () => computeVcp(candles));
+        const oneil = safeGet(state.oneil, () => computeOneil(candles, tfMeta.isDaily));
+        const stockbee = safeGet(state.stockbee, () => computeStockbee(candles));
+        const scorecard = safeGet(state.scorecard, () => computeScorecard(candles, vcp, oneil));
+        const autoFib = safeGet(state.autoFib, () => computeAutoFibZones(candles));
+        const volSr = safeGet(state.volSr, () => computeVolumeSr(candles));
+        const smc = safeGet(state.smc, () => computeSmcStructure(candles, tfMeta));
+        const klc = safeGet(state.klc, () => computeKeyLevelConfluence(candles, tfMeta, isOv));
+        const acp = safeGet(state.acp, () => computeAutoPatterns(candles));
+        const top5 = safeGet(state.top5, () => computeTop5Pack(candles));
+        const classic = safeGet(state.classic, () => computeClassicPack(candles));
+        const avwap = safeGet(state.avwap, () => computeAnchoredVwap(candles));
+
+        let ictZones = [];
+        try {
+            const csSt = window.ChartScanner && typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
+            if (csSt && Array.isArray(csSt.currentICTZones)) {
+                ictZones = csSt.currentICTZones.filter(z => z && z.active);
+            }
+        } catch (e) {}
+
+        const items = [];
+        const pushItem = (pillar, icon, name, bias, detail) => items.push({ pillar, icon, name, bias, detail });
+
+        // --- Pillar 1: Trend (추세) ---
+        if (vcp) {
+            const b = vcp.passCnt >= 6 ? 'bull' : (vcp.passCnt <= 3 ? 'bear' : 'neutral');
+            pushItem('trend', '📐', 'VCP Stage 2', b, `${vcp.passCnt}/${vcp.totalCrit} 충족${vcp.isTightening ? ' · 수축' : ''}`);
+        }
+        if (top5 && top5.st) {
+            const b = top5.st.lastDir > 0 ? 'bull' : (top5.st.lastDir < 0 ? 'bear' : 'neutral');
+            pushItem('trend', '⚡', '슈퍼트렌드', b, `${b === 'bull' ? '상승 추세' : '하락 추세'} (${top5.st.distPct >= 0 ? '+' : ''}${top5.st.distPct}%)`);
+        }
+        if (avwap) {
+            const aboveLow = avwap.lastLowAvwap > 0 && lastClose >= avwap.lastLowAvwap;
+            const b = (avwap.slopeNow === 'rising' && aboveLow) ? 'bull' : ((avwap.slopeNow === 'falling' || !aboveLow) ? 'bear' : 'neutral');
+            pushItem('trend', '⚓', '앵커드 VWAP', b, `${avwap.slopeLabel} (${avwap.distPct >= 0 ? '+' : ''}${avwap.distPct.toFixed(1)}%)`);
+        }
+        if (classic && classic.ema5) {
+            const al = String(classic.ema5.align || '');
+            const b = al.includes('정배열') ? 'bull' : (al.includes('역배열') ? 'bear' : 'neutral');
+            pushItem('trend', '📈', '5-EMA 리본', b, `${al || '혼조'}${classic.ema5.aboveEma200 ? ' · 200선↑' : ' · 200선↓'}`);
+        }
+        if (classic && classic.ichi) {
+            const pos = String(classic.ichi.pos || '');
+            const b = pos.includes('위') ? 'bull' : (pos.includes('아래') ? 'bear' : 'neutral');
+            pushItem('trend', '☁️', '일목 구름대', b, `${pos || '구름대 내'} · ${classic.ichi.cloudBull ? '양운' : '음운'}`);
+        }
+
+        // --- Pillar 2: Structure (구조) ---
+        if (smc) {
+            const b = smc.trend === 'bull' ? 'bull' : (smc.trend === 'bear' ? 'bear' : 'neutral');
+            const pdTxt = smc.pd ? ` · ${smc.pd.zone === 'discount' ? '할인권' : (smc.pd.zone === 'premium' ? '프리미엄' : '균형')}` : '';
+            pushItem('structure', '🏛️', 'SMC 구조', b, `${b === 'bull' ? '상승 BOS' : (b === 'bear' ? '하락 BOS' : '중립')}${pdTxt}`);
+        }
+        if (autoFib && autoFib.wave) {
+            const b = autoFib.wave.bias === 'bull' ? 'bull' : (autoFib.wave.bias === 'bear' ? 'bear' : 'neutral');
+            pushItem('structure', '🌀', '자동 피보나치', b, `${b === 'bull' ? '상승 파동' : '하락 파동'} · PB ${autoFib.wave.pbState}`);
+        }
+        if (acp) {
+            const lat = acp.latest;
+            const b = lat ? (lat.breakout === 'up' || acp.emaBias === 'bull' ? 'bull' : (lat.breakout === 'down' ? 'bear' : 'neutral')) : (acp.emaBias === 'bull' ? 'bull' : (acp.emaBias === 'bear' ? 'bear' : 'neutral'));
+            pushItem('structure', '🔺', '오토 패턴', b, lat ? `${lat.name}${lat.breakout ? ` (${lat.breakout === 'up' ? '상방돌파' : '하방이탈'})` : ''}` : `EMA200 ${acp.emaBias === 'bull' ? '상방' : '하방'}`);
+        }
+
+        // --- Pillar 3: Momentum (모멘텀) ---
+        if (oneil) {
+            const recentFtd = oneil.latestFtd && (candles.length - 1 - oneil.latestFtd.idx) <= 20;
+            const b = oneil.activeDist25 >= 5 ? 'bear' : (recentFtd || oneil.activeDist25 <= 2 ? 'bull' : 'neutral');
+            pushItem('momentum', '🛡️', '오닐 분배·FTD', b, `분배일 ${oneil.activeDist25}회${recentFtd ? ' · ★FTD' : ''}`);
+        }
+        if (stockbee) {
+            const recentEv = (stockbee.events || []).filter(e => (candles.length - 1 - e.idx) <= 15);
+            const b = recentEv.length > 0 ? 'bull' : 'neutral';
+            pushItem('momentum', '🚀', 'Stockbee MB·EP', b, recentEv.length > 0 ? `최근 15봉 ${recentEv.length}건 발생` : `누적 ${stockbee.totalCount}건`);
+        }
+        if (top5 && top5.sqz) {
+            const v = Number(top5.sqz.latestVal) || 0;
+            const b = v > 0 ? 'bull' : (v < 0 ? 'bear' : 'neutral');
+            pushItem('momentum', '🔥', '스퀴즈 모멘텀', b, `${top5.sqz.momLabel || (v >= 0 ? '양의 모멘텀' : '음의 모멘텀')}`);
+        }
+        if (scorecard) {
+            const b = scorecard.total >= 65 ? 'bull' : (scorecard.total <= 40 ? 'bear' : 'neutral');
+            pushItem('momentum', '📊', '4축 정량 스코어', b, `${scorecard.total}/100점 · ATR ${scorecard.atrPct}%`);
+        }
+
+        // --- Pillar 4: Levels (핵심 가격대 위치) ---
+        if (volSr) {
+            const b = volSr.supNear ? 'bull' : (volSr.resNear ? 'bear' : 'neutral');
+            pushItem('levels', '🧱', '볼륨 S/R', b, volSr.supNear ? '지지대 근접' : (volSr.resNear ? '저항대 근접' : '구간 중앙'));
+        }
+        if (klc) {
+            const supD = klc.nearestSup ? Math.abs((lastClose - klc.nearestSup.hi) / lastClose) * 100 : 99;
+            const resD = klc.nearestRes ? Math.abs((klc.nearestRes.lo - lastClose) / lastClose) * 100 : 99;
+            const b = supD <= 3.0 ? 'bull' : (resD <= 2.5 ? 'bear' : 'neutral');
+            pushItem('levels', '🎯', '키레벨 합류존', b, supD <= 3.0 ? `지지 -${supD.toFixed(1)}% 근접` : (resD <= 2.5 ? `저항 +${resD.toFixed(1)}% 근접` : `활성 존 ${(klc.zones || []).length}개`));
+        }
+
+        const bullCnt = items.filter(x => x.bias === 'bull').length;
+        const neutCnt = items.filter(x => x.bias === 'neutral').length;
+        const bearCnt = items.filter(x => x.bias === 'bear').length;
+        const totalCnt = Math.max(1, items.length);
+        const bullPct = (bullCnt / totalCnt) * 100;
+        const neutPct = (neutCnt / totalCnt) * 100;
+        const bearPct = (bearCnt / totalCnt) * 100;
+
+        // Build Unified S/R Price Magnet Ladder across 6 engines
+        const rawLevels = [];
+        const addLvl = (price, lo, hi, engine, label) => {
+            const p = Number(price);
+            if (!Number.isFinite(p) || p <= 0) return;
+            const distPct = ((p - lastClose) / lastClose) * 100;
+            if (Math.abs(distPct) > 35) return;
+            rawLevels.push({
+                price: p,
+                lo: Number.isFinite(Number(lo)) && Number(lo) > 0 ? Number(lo) : p,
+                hi: Number.isFinite(Number(hi)) && Number(hi) > 0 ? Number(hi) : p,
+                engine,
+                label,
+                distPct
+            });
+        };
+
+        if (avwap) {
+            if (avwap.lastLowAvwap > 0) addLvl(avwap.lastLowAvwap, avwap.lastLowAvwap, avwap.lastLowAvwap, 'AVWAP', '지지 AVWAP');
+            if (avwap.lastHighAvwap > 0) addLvl(avwap.lastHighAvwap, avwap.lastHighAvwap, avwap.lastHighAvwap, 'AVWAP', '고점 AVWAP');
+            const nLast = candles.length - 1;
+            if (avwap.lowUpper1 && avwap.lowUpper1[nLast] > 0) addLvl(avwap.lowUpper1[nLast], avwap.lowUpper1[nLast], avwap.lowUpper1[nLast], 'AVWAP', 'AVWAP +1σ');
+            if (avwap.lowLower1 && avwap.lowLower1[nLast] > 0) addLvl(avwap.lowLower1[nLast], avwap.lowLower1[nLast], avwap.lowLower1[nLast], 'AVWAP', 'AVWAP -1σ');
+        }
+        if (volSr) {
+            if (volSr.activeRes) addLvl(volSr.activeRes.mid || volSr.activeRes.lo, volSr.activeRes.lo, volSr.activeRes.hi, 'Vol S/R', '볼륨 저항대');
+            if (volSr.activeSup) addLvl(volSr.activeSup.mid || volSr.activeSup.hi, volSr.activeSup.lo, volSr.activeSup.hi, 'Vol S/R', '볼륨 지지대');
+        }
+        if (klc && Array.isArray(klc.zones)) {
+            klc.zones.forEach(z => {
+                const mid = (Number(z.lo) + Number(z.hi)) / 2;
+                addLvl(mid, z.lo, z.hi, 'KLC', `KLC ${z.role === 'res' ? '저항' : (z.role === 'sup' ? '지지' : '테스트')}`);
+            });
+        }
+        if (autoFib && autoFib.wave) {
+            const w = autoFib.wave;
+            if (w.pullback) addLvl((w.pullback.lo + w.pullback.hi) / 2, w.pullback.lo, w.pullback.hi, 'AutoFib', '피보 눌림(0.5~0.618)');
+            if (w.rev1) addLvl((w.rev1.lo + w.rev1.hi) / 2, w.rev1.lo, w.rev1.hi, 'AutoFib', '피보 1차반전(1.414~1.618)');
+            if (w.line1 > 0) addLvl(w.line1, w.line1, w.line1, 'AutoFib', '피보 파동 B(1.0)');
+            if (w.line0 > 0) addLvl(w.line0, w.line0, w.line0, 'AutoFib', '피보 파동 A(0.0)');
+        }
+        if (top5 && top5.st && top5.st.lastVal > 0) {
+            addLvl(top5.st.lastVal, top5.st.lastVal, top5.st.lastVal, 'SuperTrend', `ST ${top5.st.lastDir > 0 ? '지지' : '저항'}`);
+        }
+        ictZones.slice(-10).forEach(z => {
+            const lo = Number(z.bottom), hi = Number(z.top);
+            if (lo > 0 && hi > 0) {
+                addLvl((lo + hi) / 2, lo, hi, 'ICT', z.type || 'ICT 구름대');
+            }
+        });
+
+        rawLevels.sort((a, b) => b.price - a.price);
+        const clusters = [];
+        rawLevels.forEach(lvl => {
+            const match = clusters.find(cl => Math.abs(lvl.price - cl.avgPrice) / Math.max(1e-9, cl.avgPrice) <= 0.012);
+            if (match) {
+                match.items.push(lvl);
+                match.engines.add(lvl.engine);
+                match.lo = Math.min(match.lo, lvl.lo);
+                match.hi = Math.max(match.hi, lvl.hi);
+                match.avgPrice = match.items.reduce((s, it) => s + it.price, 0) / match.items.length;
+                match.distPct = ((match.avgPrice - lastClose) / lastClose) * 100;
+            } else {
+                clusters.push({
+                    avgPrice: lvl.price,
+                    lo: lvl.lo,
+                    hi: lvl.hi,
+                    distPct: lvl.distPct,
+                    items: [lvl],
+                    engines: new Set([lvl.engine])
+                });
+            }
+        });
+        clusters.sort((a, b) => b.avgPrice - a.avgPrice);
+
+        const resClusters = clusters.filter(c => c.avgPrice >= lastClose).slice(-6);
+        const supClusters = clusters.filter(c => c.avgPrice < lastClose).slice(0, 6);
+        const nearestResPrice = resClusters.length ? resClusters[resClusters.length - 1].avgPrice : 0;
+
+        const pillarMeta = [
+            { key: 'trend', title: '📈 추세 (Trend)' },
+            { key: 'structure', title: '🏛️ 구조 (Structure)' },
+            { key: 'momentum', title: '🔥 모멘텀 (Momentum)' },
+            { key: 'levels', title: '🎯 핵심 구간 (Levels)' }
+        ];
+
+        const renderClusterRow = (cl, isSup, idx) => {
+            const engCnt = cl.engines.size;
+            const isConfluence = engCnt >= 2;
+            const tags = Array.from(new Set(cl.items.map(i => i.label))).slice(0, 4);
+            const stopCandidate = roundPx(Math.max(floorPx, Math.min(cl.lo, cl.avgPrice) * 0.994));
+            return `
+                <div class="cql-cons-cluster ${isSup ? 'is-sup' : 'is-res'} ${isConfluence ? 'is-conf' : ''}">
+                    <div class="cql-cons-cl-main">
+                        <span class="cql-cons-cl-px">${fmtPx(cl.avgPrice, isOv)}</span>
+                        <span class="cql-cons-cl-dist ${cl.distPct >= 0 ? 'up' : 'dn'}">${cl.distPct >= 0 ? '+' : ''}${cl.distPct.toFixed(2)}%</span>
+                        ${isConfluence ? `<span class="cql-cons-star">★ ${engCnt}중 합류</span>` : `<span class="cql-cons-single">${esc(Array.from(cl.engines)[0])}</span>`}
+                    </div>
+                    <div class="cql-cons-cl-tags">${tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>
+                    ${isSup ? `<button type="button" class="cql-fib-calc-btn cql-cons-stop-btn" data-cons-stop="${stopCandidate}" data-cons-idx="${idx}" title="이 지지 가격대 하단(${fmtPx(stopCandidate, isOv)})을 손절가로 리스크 계산기에 즉시 전송">🧮 이 가격을 손절로 계산기 전송</button>` : ''}
+                </div>
+            `;
+        };
+
+        const overlay = document.createElement('div');
+        overlay.className = 'cql-modal-overlay';
+        overlay.id = 'cql-consensus-modal';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.innerHTML = `
+            <div class="cql-modal cql-cons-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:18px 20px; box-sizing:border-box;">
+                <div class="cql-modal-head">
+                    <div>
+                        <h3>🧠 14대 엔진 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${esc(st.name)} (${esc(st.code)})</h3>
+                        <p>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) · 현재가 <b>${fmtPx(lastClose, isOv)}</b> · 추가 API 0회 즉시 집계</p>
+                    </div>
+                    <button type="button" class="cql-close-btn" id="cql-cons-close" aria-label="닫기">✕</button>
+                </div>
+
+                <div class="cql-cons-meter-box">
+                    <div class="cql-cons-meter-head">
+                        <span class="bull">▲ 상승 우위 <b>${bullCnt}</b></span>
+                        <span class="neut">● 중립 <b>${neutCnt}</b></span>
+                        <span class="bear">▼ 하락 우위 <b>${bearCnt}</b></span>
+                    </div>
+                    <div class="cql-cons-meter-bar">
+                        <span class="seg-bull" style="width:${bullPct.toFixed(1)}%"></span>
+                        <span class="seg-neut" style="width:${neutPct.toFixed(1)}%"></span>
+                        <span class="seg-bear" style="width:${bearPct.toFixed(1)}%"></span>
+                    </div>
+                </div>
+
+                <div class="cql-cons-pillars">
+                    ${pillarMeta.map(pm => {
+                        const pItems = items.filter(x => x.pillar === pm.key);
+                        return `
+                            <div class="cql-cons-pillar-card">
+                                <div class="cql-cons-pillar-title">${pm.title}</div>
+                                <div class="cql-cons-pills">
+                                    ${pItems.map(it => `
+                                        <div class="cql-cons-pill bias-${it.bias}">
+                                            <span class="nm">${it.icon} ${esc(it.name)}</span>
+                                            <span class="dt">${esc(it.detail)}</span>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+
+                <div class="cql-cons-ladder-section">
+                    <div class="cql-cons-ladder-head">
+                        <strong>🧲 통합 지지·저항 매그넷 래더 (AVWAP · Vol S/R · KLC · AutoFib · SuperTrend · ICT OB/FVG · 1.2% 합류 클러스터)</strong>
+                    </div>
+                    <div class="cql-cons-ladder">
+                        ${resClusters.length ? resClusters.map((c, i) => renderClusterRow(c, false, i)).join('') : '<div class="cql-cons-empty">상단 ±35% 이내 탐지된 저항 매물대 없음</div>'}
+                        <div class="cql-cons-cur-row">
+                            <span>📍 현재가 기준선</span>
+                            <strong>${fmtPx(lastClose, isOv)}</strong>
+                            <span>상단 저항 ${resClusters.length}개 · 하단 지지 ${supClusters.length}개</span>
+                        </div>
+                        ${supClusters.length ? supClusters.map((c, i) => renderClusterRow(c, true, i)).join('') : '<div class="cql-cons-empty">하단 ±35% 이내 탐지된 지지 매물대 없음</div>'}
+                    </div>
+                </div>
+
+                <div class="cql-tm-footer">
+                    <span class="cql-disclaimer">※ 14대 엔진의 객관적 관찰 지표와 가격대를 한눈에 집계한 참고 화면이며, 최종 진입·손절 결정은 본인의 리스크 원칙에 따릅니다.</span>
+                </div>
+            </div>
+        `;
+
+        overlay.querySelector('#cql-cons-close').addEventListener('click', closeAllModals);
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
+        overlay.querySelectorAll('.cql-cons-stop-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const stopVal = Number(btn.getAttribute('data-cons-stop'));
+                const entryVal = roundPx(lastClose);
+                if (!(stopVal > 0) || !(entryVal > stopVal)) return;
+                const risk = entryVal - stopVal;
+                const targetVal = roundPx((nearestResPrice > entryVal + risk * 0.8) ? nearestResPrice : (entryVal + risk * 2.2));
+                closeAllModals();
+                sendToRiskCalculator(entryVal, stopVal, targetVal, '14대 엔진 컨센서스 합류 지지', 'Long');
+            });
+        });
+
+        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
+        document.addEventListener('keydown', activeEscHandler);
+        document.body.appendChild(overlay);
     }
 })();

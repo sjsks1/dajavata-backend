@@ -11,6 +11,10 @@
     const API_BASE = (window.DAJAVATA_API_BASE || 'https://dajavata-backend.onrender.com').replace(/\/$/, '');
     const WATCH_STORAGE_KEY = 'dajavata_news_watch_v1';
     const PREF_STORAGE_KEY = 'dajavata_news_pref_v1';
+    const BOOKMARK_STORAGE_KEY = 'dajavata_news_bookmarks_v1';
+    const READ_STORAGE_KEY = 'dajavata_news_read_v1';
+    const MAX_BOOKMARKS = 80;
+    const MAX_READ_IDS = 300;
     const POLL_INTERVAL_MS = 75000;
     const INITIAL_VISIBLE = 50;
 
@@ -23,12 +27,18 @@
         dataSource: '',
         loading: false,
         liveRefreshing: false,
-        activeTab: 'all',          // all | kr | us | disc | watch
+        activeTab: 'all',          // all | kr | us | disc | watch | saved
         discSub: 'all',            // all | dart | sec_8k | sec_form4
         highOnly: false,
+        dedupeEnabled: true,
         searchQuery: '',
         visibleLimit: INITIAL_VISIBLE,
         watchTerms: [],
+        bookmarks: [],
+        bookmarkIdSet: new Set(),
+        readIds: [],
+        readIdSet: new Set(),
+        expandedClusters: new Set(),
         autoRefresh: true,
         notifyEnabled: false,
         compactMode: false,
@@ -68,8 +78,25 @@
                 const p = JSON.parse(rawP);
                 if (typeof p.autoRefresh === 'boolean') state.autoRefresh = p.autoRefresh;
                 if (typeof p.compactMode === 'boolean') state.compactMode = p.compactMode;
+                if (typeof p.dedupeEnabled === 'boolean') state.dedupeEnabled = p.dedupeEnabled;
                 if (typeof p.notifyEnabled === 'boolean' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
                     state.notifyEnabled = p.notifyEnabled;
+                }
+            }
+            const rawB = localStorage.getItem(BOOKMARK_STORAGE_KEY);
+            if (rawB) {
+                const arr = JSON.parse(rawB);
+                if (Array.isArray(arr)) {
+                    state.bookmarks = arr.filter((x) => x && x.id && x.title).slice(0, MAX_BOOKMARKS);
+                    state.bookmarkIdSet = new Set(state.bookmarks.map((x) => x.id));
+                }
+            }
+            const rawR = localStorage.getItem(READ_STORAGE_KEY);
+            if (rawR) {
+                const arr = JSON.parse(rawR);
+                if (Array.isArray(arr)) {
+                    state.readIds = arr.map((x) => String(x || '')).filter(Boolean).slice(0, MAX_READ_IDS);
+                    state.readIdSet = new Set(state.readIds);
                 }
             }
         } catch (e) {
@@ -89,8 +116,157 @@
                 autoRefresh: state.autoRefresh,
                 notifyEnabled: state.notifyEnabled,
                 compactMode: state.compactMode,
+                dedupeEnabled: state.dedupeEnabled,
             }));
         } catch (e) {}
+    }
+
+    function saveBookmarks() {
+        try {
+            localStorage.setItem(BOOKMARK_STORAGE_KEY, JSON.stringify(state.bookmarks.slice(0, MAX_BOOKMARKS)));
+        } catch (e) {}
+    }
+
+    function saveReadIds() {
+        try {
+            localStorage.setItem(READ_STORAGE_KEY, JSON.stringify(state.readIds.slice(0, MAX_READ_IDS)));
+        } catch (e) {}
+    }
+
+    function markItemRead(itemId) {
+        const id = String(itemId || '');
+        if (!id || state.readIdSet.has(id)) return;
+        state.readIdSet.add(id);
+        state.readIds.unshift(id);
+        if (state.readIds.length > MAX_READ_IDS) {
+            const removed = state.readIds.splice(MAX_READ_IDS);
+            removed.forEach((r) => state.readIdSet.delete(r));
+        }
+        saveReadIds();
+        const cardEl = document.querySelector(`.nw-card[data-nw-card-id="${CSS.escape ? CSS.escape(id) : id.replace(/"/g, '\\"')}"]`);
+        if (cardEl) cardEl.classList.add('is-read');
+    }
+
+    function toggleBookmark(itemId) {
+        const id = String(itemId || '');
+        if (!id) return;
+        if (state.bookmarkIdSet.has(id)) {
+            state.bookmarks = state.bookmarks.filter((x) => x.id !== id);
+            state.bookmarkIdSet.delete(id);
+        } else {
+            const item = state.items.find((x) => x.id === id);
+            if (!item) return;
+            const snap = {
+                id: item.id,
+                title: item.title,
+                titleOrig: item.titleOrig || '',
+                summary: item.summary || '',
+                source: item.source || '',
+                url: item.url || '',
+                market: item.market || 'KR',
+                kind: item.kind || 'news',
+                signal: item.signal || 'normal',
+                badge: item.badge || '실시간 속보',
+                importance: item.importance || 'normal',
+                publishedAt: item.publishedAt || '',
+                publishedTs: item.publishedTs || 0,
+                tickers: Array.isArray(item.tickers) ? item.tickers.slice(0, 6) : [],
+                savedAt: Date.now(),
+            };
+            state.bookmarks.unshift(snap);
+            if (state.bookmarks.length > MAX_BOOKMARKS) {
+                const dropped = state.bookmarks.splice(MAX_BOOKMARKS);
+                dropped.forEach((d) => state.bookmarkIdSet.delete(d.id));
+            }
+            state.bookmarkIdSet.add(id);
+        }
+        saveBookmarks();
+        renderFeedOnly();
+        updateCountersAndHotBar();
+    }
+
+    function escapeRegExp(s) {
+        return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function getActiveHighlightTerms() {
+        const set = new Set();
+        const q = (state.searchQuery || '').trim();
+        if (q.length >= 2) set.add(q);
+        state.watchTerms.forEach((t) => {
+            const c = String(t || '').trim();
+            if (c.length >= 2) set.add(c);
+        });
+        return Array.from(set).sort((a, b) => b.length - a.length).slice(0, 20);
+    }
+
+    function highlightTextSafe(rawText) {
+        const text = String(rawText == null ? '' : rawText);
+        if (!text) return '';
+        const terms = getActiveHighlightTerms();
+        if (!terms.length) return esc(text);
+        try {
+            const re = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
+            const parts = text.split(re);
+            if (parts.length <= 1) return esc(text);
+            return parts.map((part, idx) => (idx % 2 === 1 ? `<mark class="nw-hl">${esc(part)}</mark>` : esc(part))).join('');
+        } catch (e) {
+            return esc(text);
+        }
+    }
+
+    function tokenizeHeadline(title) {
+        const norm = String(title || '')
+            .replace(/\[[^\]]{1,18}\]/g, ' ')
+            .replace(/\((종합|상보|속보|1보|2보|3보|재송|특징주|단독|마켓인|공시)[^)]*\)/gi, ' ')
+            .replace(/[^\uAC00-\uD7A3a-zA-Z0-9\s]/g, ' ')
+            .toLowerCase()
+            .replace(/\s+/g, ' ')
+            .trim();
+        const tokens = new Set(norm.split(' ').filter((w) => w.length >= 2));
+        return { norm, tokens };
+    }
+
+    function jaccardSim(setA, setB) {
+        if (!setA.size || !setB.size) return 0;
+        let inter = 0;
+        const small = setA.size <= setB.size ? setA : setB;
+        const big = setA.size <= setB.size ? setB : setA;
+        small.forEach((tok) => { if (big.has(tok)) inter += 1; });
+        const union = setA.size + setB.size - inter;
+        return union > 0 ? inter / union : 0;
+    }
+
+    function clusterDuplicateItems(list) {
+        if (!state.dedupeEnabled || state.activeTab === 'saved') {
+            return list.map((it) => ({ item: it, dupes: [] }));
+        }
+        const clusters = [];
+        const WINDOW_SEC = 6 * 3600;
+        for (let i = 0; i < list.length; i++) {
+            const it = list[i];
+            const { norm, tokens } = tokenizeHeadline(it.title);
+            const ts = Number(it.publishedTs || 0);
+            let matchedCluster = null;
+            if (norm.length >= 6) {
+                for (let j = clusters.length - 1; j >= Math.max(0, clusters.length - 45); j--) {
+                    const cl = clusters[j];
+                    if (cl.item.market !== it.market) continue;
+                    const clTs = Number(cl.item.publishedTs || 0);
+                    if (ts && clTs && Math.abs(ts - clTs) > WINDOW_SEC) continue;
+                    if (cl.norm === norm || jaccardSim(cl.tokens, tokens) >= 0.62) {
+                        matchedCluster = cl;
+                        break;
+                    }
+                }
+            }
+            if (matchedCluster) {
+                matchedCluster.dupes.push(it);
+            } else {
+                clusters.push({ item: it, norm, tokens, dupes: [] });
+            }
+        }
+        return clusters;
     }
 
     function isContainerVisible() {
@@ -125,7 +301,8 @@
 
     function getFilteredItems() {
         const q = (state.searchQuery || '').trim().toLowerCase();
-        return state.items.filter((item) => {
+        const sourceList = state.activeTab === 'saved' ? state.bookmarks : state.items;
+        return sourceList.filter((item) => {
             if (state.activeTab === 'kr' && !(item.market === 'KR' && item.kind === 'news')) return false;
             if (state.activeTab === 'us' && !(item.market === 'US' && item.kind === 'news')) return false;
             if (state.activeTab === 'disc') {
@@ -477,9 +654,14 @@
         render();
     }
 
-    function renderCardHtml(item) {
+    function renderCardHtml(entry) {
+        const item = entry && entry.item ? entry.item : entry;
+        const dupes = (entry && Array.isArray(entry.dupes)) ? entry.dupes : [];
         const isWatchHit = matchesWatchlist(item);
         const isNew = state.newIds.has(item.id);
+        const isBookmarked = state.bookmarkIdSet.has(item.id);
+        const isRead = state.readIdSet.has(item.id);
+        const isClusterOpen = state.expandedClusters.has(item.id);
         const sigCls = item.signal || 'normal';
         const url = safeHttpUrl(item.url);
         const mktCls = item.market === 'US' ? 'us' : 'kr';
@@ -535,30 +717,53 @@
             }
         }
 
+        const clusterHtml = (dupes.length && isClusterOpen) ? `
+            <div class="nw-cluster-list">
+                ${dupes.map((dItem) => {
+                    const dUrl = safeHttpUrl(dItem.url);
+                    return `
+                        <div class="nw-cluster-row">
+                            <span class="nw-cluster-src">${esc(dItem.source || '유사보도')}</span>
+                            <span class="nw-cluster-title">
+                                ${dUrl ? `<a href="${esc(dUrl)}" target="_blank" rel="noopener noreferrer" data-nw-read-id="${esc(dItem.id)}">${highlightTextSafe(dItem.title)}</a>` : highlightTextSafe(dItem.title)}
+                            </span>
+                            <span class="nw-cluster-time">${esc(formatRelativeTime(dItem.publishedTs, dItem.publishedAt))}</span>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        ` : '';
+
         return `
-            <article class="nw-card sig-${esc(sigCls)}${isWatchHit ? ' watch-hit' : ''}">
+            <article class="nw-card sig-${esc(sigCls)}${isWatchHit ? ' watch-hit' : ''}${isRead ? ' is-read' : ''}" data-nw-card-id="${esc(item.id)}">
                 <div class="nw-card-meta">
                     <span class="nw-time">${esc(formatRelativeTime(item.publishedTs, item.publishedAt))}</span>
                     <span class="nw-mkt-badge ${mktCls}">${mktLabel}</span>
                     <span class="nw-sig-badge ${esc(sigCls)}">${esc(item.badge || '실시간 속보')}</span>
                     ${isNew ? '<span class="nw-new-badge">NEW</span>' : ''}
                     ${isWatchHit ? '<span class="nw-watch-badge">⭐ 내 관심</span>' : ''}
+                    ${isRead ? '<span class="nw-read-badge">읽음</span>' : ''}
+                    ${dupes.length ? `<button type="button" class="nw-dupe-pill${isClusterOpen ? ' open' : ''}" data-nw-expand-cluster="${esc(item.id)}" title="유사·중복 보도 펼쳐보기">+${dupes.length} 유사 보도 ${isClusterOpen ? '▴' : '▾'}</button>` : ''}
                     <span class="nw-source">${esc(item.source || '')}</span>
                 </div>
                 <h3 class="nw-headline">
-                    ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a>` : esc(item.title)}
+                    ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-nw-read-id="${esc(item.id)}">${highlightTextSafe(item.title)}</a>` : highlightTextSafe(item.title)}
                 </h3>
-                ${item.titleOrig ? `<p class="nw-orig-title">${esc(item.titleOrig)}</p>` : ''}
-                ${item.summary ? `<p class="nw-excerpt">${esc(item.summary)}</p>` : ''}
+                ${item.titleOrig ? `<p class="nw-orig-title">${highlightTextSafe(item.titleOrig)}</p>` : ''}
+                ${item.summary ? `<p class="nw-excerpt">${highlightTextSafe(item.summary)}</p>` : ''}
                 <div class="nw-card-footer">
                     <div class="nw-tickers">${tickersHtml}</div>
                     <div class="nw-actions">
+                        <button type="button" class="nw-bm-btn${isBookmarked ? ' active' : ''}" data-nw-bookmark="${esc(item.id)}" title="${isBookmarked ? '저장함에서 해제' : '저장함에 보관 (로컬 저장)'}" aria-label="북마크">
+                            ${isBookmarked ? '★ 저장됨' : '☆ 저장'}
+                        </button>
                         <button type="button" class="nw-ai-btn${aiState && aiState.open ? ' open' : ''}" data-nw-ai="${esc(item.id)}">
                             🤖 ${aiState && aiState.open ? '요약 닫기' : 'AI 3줄 요약'}
                         </button>
-                        ${url ? `<a class="nw-ext-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">원문 ↗</a>` : ''}
+                        ${url ? `<a class="nw-ext-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-nw-read-id="${esc(item.id)}">원문 ↗</a>` : ''}
                     </div>
                 </div>
+                ${clusterHtml}
                 ${aiBoxHtml}
             </article>
         `;
@@ -581,7 +786,7 @@
         const statsArr = [`${state.items.length}건`, `${highCnt}건`, `${krNewsCnt}건`, `${usNewsCnt}건`, `${discCnt}건`];
         statVals.forEach((el, i) => { if (statsArr[i] !== undefined) el.textContent = statsArr[i]; });
 
-        const tabCounts = { all: state.items.length, kr: krNewsCnt, us: usNewsCnt, disc: discCnt, watch: watchCnt };
+        const tabCounts = { all: state.items.length, kr: krNewsCnt, us: usNewsCnt, disc: discCnt, watch: watchCnt, saved: state.bookmarks.length };
         root.querySelectorAll('.nw-tabs [data-nw-tab]').forEach((btn) => {
             const t = btn.getAttribute('data-nw-tab');
             const cntEl = btn.querySelector('.nw-tab-cnt');
@@ -627,20 +832,24 @@
 
         const filtered = getFilteredItems();
         if (!filtered.length) {
-            const msg = state.activeTab === 'watch' && !state.watchTerms.length
-                ? '상단 "내 관심 종목·키워드"에 종목명이나 키워드(예: 삼성전자, NVDA, FOMC)를 추가하면 맞춤 속보만 모아볼 수 있습니다.'
-                : '선택한 필터 조건에 일치하는 속보·공시가 없습니다.';
+            let msg = '선택한 필터 조건에 일치하는 속보·공시가 없습니다.';
+            if (state.activeTab === 'watch' && !state.watchTerms.length) {
+                msg = '상단 "내 관심 종목·키워드"에 종목명이나 키워드(예: 삼성전자, NVDA, FOMC)를 추가하면 맞춤 속보만 모아볼 수 있습니다.';
+            } else if (state.activeTab === 'saved' && !state.bookmarks.length) {
+                msg = '저장된 속보가 없습니다. 각 뉴스 카드 우측 하단의 "☆ 저장" 버튼을 눌러 보관해 보세요. (브라우저 로컬 저장 · 최대 80건)';
+            }
             listEl.innerHTML = `<div class="nw-empty">${esc(msg)}</div>`;
             return;
         }
 
-        const visible = filtered.slice(0, state.visibleLimit);
+        const clustered = clusterDuplicateItems(filtered);
+        const visible = clustered.slice(0, state.visibleLimit);
         let htmlStr = visible.map(renderCardHtml).join('');
-        if (filtered.length > visible.length) {
+        if (clustered.length > visible.length) {
             htmlStr += `
                 <div class="nw-load-more-wrap">
                     <button type="button" class="nw-ctrl-btn" id="nw-btn-load-more">
-                        더 보기 (+40건 · 남은 ${filtered.length - visible.length}건)
+                        더 보기 (+40건 · 남은 ${clustered.length - visible.length}건)
                     </button>
                 </div>
             `;
@@ -776,8 +985,14 @@
                         <button type="button" class="nw-tab-btn${state.activeTab === 'watch' ? ' active' : ''}" data-nw-tab="watch">
                             ⭐ 내 관심만 <span class="nw-tab-cnt">${watchCnt}</span>
                         </button>
+                        <button type="button" class="nw-tab-btn${state.activeTab === 'saved' ? ' active' : ''}" data-nw-tab="saved">
+                            ⭐ 저장함 <span class="nw-tab-cnt">${state.bookmarks.length}</span>
+                        </button>
                     </div>
                     <div class="nw-toolbar-right">
+                        <button type="button" class="nw-ctrl-btn${state.dedupeEnabled ? ' active' : ''}" id="nw-btn-dedupe" title="6시간 내 유사 헤드라인 자동 묶기">
+                            🧩 중복묶기 ${state.dedupeEnabled ? 'ON' : 'OFF'}
+                        </button>
                         <button type="button" class="nw-ctrl-btn${state.highOnly ? ' active' : ''}" id="nw-btn-high">
                             🔴 긴급·핵심만
                         </button>
@@ -855,6 +1070,16 @@
             });
         }
 
+        const dedupeBtn = root.querySelector('#nw-btn-dedupe');
+        if (dedupeBtn) {
+            dedupeBtn.addEventListener('click', () => {
+                state.dedupeEnabled = !state.dedupeEnabled;
+                state.visibleLimit = INITIAL_VISIBLE;
+                savePrefs();
+                render();
+            });
+        }
+
         const highBtn = root.querySelector('#nw-btn-high');
         if (highBtn) {
             highBtn.addEventListener('click', () => {
@@ -896,7 +1121,7 @@
                     }
                 });
                 if (added > 0) {
-                    savePrefs();
+                    saveWatchTerms();
                     render();
                 } else {
                     alert('새로 동기화할 워치리스트/시나리오 종목이 없거나 이미 모두 등록되어 있습니다.');
@@ -959,9 +1184,31 @@
                 );
                 return;
             }
+            const bmBtn = e.target.closest('[data-nw-bookmark]');
+            if (bmBtn) {
+                toggleBookmark(bmBtn.getAttribute('data-nw-bookmark'));
+                return;
+            }
+            const clBtn = e.target.closest('[data-nw-expand-cluster]');
+            if (clBtn) {
+                const cid = clBtn.getAttribute('data-nw-expand-cluster');
+                if (cid) {
+                    if (state.expandedClusters.has(cid)) state.expandedClusters.delete(cid);
+                    else state.expandedClusters.add(cid);
+                    renderFeedOnly();
+                }
+                return;
+            }
+            const readLink = e.target.closest('[data-nw-read-id]');
+            if (readLink) {
+                markItemRead(readLink.getAttribute('data-nw-read-id'));
+                return;
+            }
             const aiBtn = e.target.closest('[data-nw-ai]');
             if (aiBtn) {
-                toggleAiSummary(aiBtn.getAttribute('data-nw-ai'));
+                const aid = aiBtn.getAttribute('data-nw-ai');
+                markItemRead(aid);
+                toggleAiSummary(aid);
                 return;
             }
             const hotBtn = e.target.closest('[data-nw-hot]');
@@ -1023,7 +1270,7 @@
             }
             loadSavedPrefs();
             closeMobileSidebar();
-            if (tab && ['all', 'kr', 'us', 'disc', 'watch'].includes(tab)) {
+            if (tab && ['all', 'kr', 'us', 'disc', 'watch', 'saved'].includes(tab)) {
                 state.activeTab = tab;
             }
             hideAllOtherContainers();

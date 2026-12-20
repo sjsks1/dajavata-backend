@@ -191,6 +191,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
 }
 
 .tw-next-step-info h4 {
@@ -1903,6 +1905,350 @@ body.light-theme .tw-day-trade-note {
     background: #f8fafc;
     border: 1px solid #e2e8f0;
     color: #1e293b;
+}
+
+/* ==========================================================================
+   v95 NEW COMPONENTS: Account Risk Profile Bar, Residual Heat, Tilt Guard,
+   Closed-Loop Lifecycle & Behavior Coach + Light Theme + 375px Mobile Fixes
+   ========================================================================== */
+.tw-risk-profile-bar {
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(56, 189, 248, 0.26);
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 18px;
+}
+.tw-rp-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.tw-rp-title {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #e2e8f0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.tw-rp-title i { color: #38bdf8; }
+.tw-rp-fx {
+    font-size: 11.5px;
+    color: #94a3b8;
+}
+.tw-rp-fx b { color: #38bdf8; }
+.tw-rp-fields {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+    gap: 8px;
+    align-items: end;
+}
+.tw-rp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+}
+.tw-rp-field span {
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+    white-space: nowrap;
+}
+.tw-rp-field input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 9px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    background: rgba(10, 15, 28, 0.8);
+    color: #f8fafc;
+    font-size: 12.5px;
+    font-weight: 700;
+    font-family: inherit;
+}
+.tw-rp-field input:focus {
+    outline: none;
+    border-color: #38bdf8;
+}
+.tw-rp-save-btn {
+    height: 33px;
+    white-space: nowrap;
+}
+
+.tw-heat-summary-row {
+    border-radius: 8px;
+    padding: 9px 11px !important;
+    margin: 8px 0;
+    border-bottom: none !important;
+}
+.tw-heat-summary-row.ok {
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.26);
+}
+.tw-heat-summary-row.warn {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.4);
+}
+.tw-heat-residual-note {
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+    margin-top: 2px;
+}
+.tw-heat-nostop-note {
+    display: block;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fbbf24;
+    margin-top: 2px;
+}
+
+.tw-tilt-alert {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 8px 0;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.42);
+    color: #fbbf24;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.45;
+}
+.tw-tilt-alert.danger {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #fca5a5;
+}
+
+.tw-lifecycle-box {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: rgba(16, 185, 129, 0.09);
+    border: 1px solid rgba(16, 185, 129, 0.32);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.tw-lifecycle-title {
+    font-size: 12px;
+    font-weight: 800;
+    color: #34d399;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.tw-lifecycle-chk {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: #e2e8f0;
+    cursor: pointer;
+    margin: 0;
+}
+.tw-lifecycle-chk input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: #10b981;
+}
+
+.tw-coach-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    margin-bottom: 6px;
+    font-size: 12px;
+}
+.tw-coach-box {
+    padding: 7px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    text-align: center;
+}
+.tw-coach-dow-box {
+    padding: 5px 4px;
+    border-radius: 6px;
+    text-align: center;
+    font-size: 11px;
+}
+.tw-coach-dow-box.pos { background: rgba(16, 185, 129, 0.14); }
+.tw-coach-dow-box.neg { background: rgba(239, 68, 68, 0.14); }
+.tw-coach-dow-box.empty { background: rgba(148, 163, 184, 0.08); color: var(--text-muted, #8b92a5); }
+.tw-coach-pos { color: #34d399; }
+.tw-coach-neg { color: #f87171; }
+
+/* Light Theme Contrast Fixes (WCAG AA) */
+body.light-theme .tw-calc-hero-qty-box .sub-val {
+    color: #334155;
+}
+body.light-theme .tw-cal-nav-group {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+body.light-theme .tw-cal-nav-btn {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .tw-cal-nav-btn:hover {
+    background: #e2e8f0;
+    border-color: #94a3b8;
+}
+body.light-theme .tw-dir-badge-lock {
+    color: #047857;
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+}
+body.light-theme .tw-tick-pill {
+    color: #047857;
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+}
+body.light-theme .tw-empty-box {
+    border-color: #cbd5e1;
+    color: #475569;
+    background: #f8fafc;
+}
+body.light-theme .tw-empty-box i {
+    color: #94a3b8;
+}
+body.light-theme .tw-cal-cell {
+    background: #ffffff;
+    border-color: #e2e8f0;
+    color: #0f172a;
+}
+body.light-theme .tw-cal-cell:hover {
+    background: #f1f5f9;
+    border-color: #94a3b8;
+}
+body.light-theme .tw-cal-cell.other-month {
+    background: #f8fafc;
+    opacity: 0.45;
+}
+body.light-theme .tw-cal-cell.has-trades {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+body.light-theme .tw-cal-date-num {
+    color: #334155;
+}
+body.light-theme .tw-cal-stat-pill.neutral {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+body.light-theme .tw-risk-profile-bar {
+    background: #ffffff;
+    border-color: #93c5fd;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+body.light-theme .tw-rp-title { color: #0f172a; }
+body.light-theme .tw-rp-title i,
+body.light-theme .tw-rp-fx b { color: #0284c7; }
+body.light-theme .tw-rp-fx,
+body.light-theme .tw-rp-field span { color: #475569; }
+body.light-theme .tw-rp-field input {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .tw-heat-summary-row.ok {
+    background: #f0f9ff;
+    border-color: #7dd3fc;
+}
+body.light-theme .tw-heat-summary-row.warn {
+    background: #fef2f2;
+    border-color: #fca5a5;
+}
+body.light-theme .tw-heat-residual-note { color: #475569; }
+body.light-theme .tw-heat-nostop-note { color: #b45309; }
+body.light-theme .tw-tilt-alert {
+    background: #fffbeb;
+    border-color: #f59e0b;
+    color: #92400e;
+}
+body.light-theme .tw-tilt-alert.danger {
+    background: #fef2f2;
+    border-color: #f87171;
+    color: #b91c1c;
+}
+body.light-theme .tw-lifecycle-box {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+}
+body.light-theme .tw-lifecycle-title { color: #047857; }
+body.light-theme .tw-lifecycle-chk { color: #0f172a; }
+body.light-theme #tw-behavior-coach-card .tw-coach-row,
+body.light-theme #tw-behavior-coach-card .tw-coach-box {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #0f172a;
+}
+body.light-theme #tw-behavior-coach-card .tw-coach-dow-box.pos { background: #ecfdf5; color: #0f172a; }
+body.light-theme #tw-behavior-coach-card .tw-coach-dow-box.neg { background: #fef2f2; color: #0f172a; }
+body.light-theme #tw-behavior-coach-card .tw-coach-dow-box.empty { background: #f1f5f9; color: #64748b; }
+body.light-theme .tw-coach-pos { color: #047857 !important; }
+body.light-theme .tw-coach-neg { color: #b91c1c !important; }
+
+/* Mobile 375px Calendar & Profile Responsive Fixes */
+@media (max-width: 900px) {
+    .tw-rp-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .tw-rp-save-btn {
+        grid-column: 1 / -1;
+        width: 100%;
+    }
+}
+
+@media (max-width: 640px) {
+    .tw-calendar-header {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    .tw-cal-header-right {
+        align-items: flex-start;
+    }
+    .tw-cal-nav-group {
+        flex-wrap: wrap;
+        width: 100%;
+        justify-content: space-between;
+    }
+    .tw-calendar-grid {
+        gap: 3px;
+    }
+    .tw-cal-cell {
+        min-height: 54px;
+        padding: 4px;
+        font-size: 10px;
+        border-radius: 6px;
+    }
+    .tw-cal-today-badge {
+        display: none;
+    }
+    .tw-cal-trades-badge {
+        padding: 2px 3px;
+        font-size: 9px;
+        flex-direction: column;
+        gap: 1px;
+    }
+    .tw-next-step-card {
+        padding: 14px;
+    }
 }
 
 

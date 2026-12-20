@@ -335,6 +335,7 @@
 
     .table-container:not(.is-article-view)::before,
     .qh-table-wrap::before,
+    .qh-table-scroll::before,
     .pro-table-wrap::before {
         content: "← 좌우로 밀어 전체 지표를 확인하세요 →";
         display: block;
@@ -343,6 +344,48 @@
         color: #64748b;
         padding: 0 0 6px 2px;
         letter-spacing: -0.2px;
+    }
+
+    /* 스크리너 테이블은 1열이 체크박스이므로 2열(종목명)을 좌측 고정 */
+    .pro-screener-table th:first-child,
+    .pro-screener-table td:first-child {
+        position: static !important;
+        box-shadow: none !important;
+        max-width: 34px !important;
+        background: transparent !important;
+    }
+
+    .pro-screener-table th:nth-child(2),
+    .pro-screener-table td:nth-child(2) {
+        position: sticky;
+        left: 0;
+        z-index: 3;
+        background: #0d121d;
+        box-shadow: 3px 0 8px rgba(0, 0, 0, 0.32);
+        max-width: 145px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .pro-screener-table th:nth-child(2) {
+        z-index: 5;
+        background: #131a29;
+    }
+
+    body.light-theme .pro-screener-table td:nth-child(2) {
+        background: #ffffff;
+        box-shadow: 3px 0 8px rgba(15, 23, 42, 0.08);
+    }
+
+    body.light-theme .pro-screener-table th:nth-child(2) {
+        background: #f1f5f9;
+    }
+
+    /* 워치리스트 인라인 수정 입력창 모바일 최소 폭 보강 */
+    .pro-table input[type="number"],
+    .pro-table input[type="text"] {
+        min-width: 74px;
+        font-size: 13px !important;
     }
 
     .table-container.is-article-view,
@@ -894,6 +937,24 @@
         touch-action: pan-y !important;
     }
 
+    /* 차트 헤더 메타: 시가총액·테마·RSI 단어 찢어짐 방지 */
+    .cs-sh-meta {
+        flex-wrap: wrap !important;
+        gap: 6px 10px !important;
+        width: 100%;
+    }
+
+    .cs-sh-meta-item {
+        word-break: keep-all !important;
+        white-space: nowrap;
+    }
+
+    .cs-feed-meta-pill {
+        white-space: normal !important;
+        word-break: keep-all !important;
+        line-height: 1.4;
+    }
+
     /* 모바일 기본은 좌측 작도바 접어서 차트 가로 폭 +34px 확보, [✏️ 작도] 탭 시 펼침 */
     .cs-drawing-toolbar {
         display: none !important;
@@ -903,86 +964,6 @@
 
     #cs-chart-wrapper.mobile-drawbar-open .cs-drawing-toolbar {
         display: flex !important;
-    }
-
-    /* 모바일 차트 전체화면 모드 (트레이딩뷰 모바일 앱 스타일, 가로 회전 자동 대응) */
-    body.cs-mob-fs-lock {
-        overflow: hidden !important;
-    }
-
-    #cs-chart-wrapper.cs-mobile-fullscreen {
-        position: fixed !important;
-        inset: 0 !important;
-        width: 100vw !important;
-        height: 100dvh !important;
-        min-height: 100dvh !important;
-        max-height: 100dvh !important;
-        z-index: 11500 !important;
-        background: #0a0e17 !important;
-        flex-direction: column !important;
-        margin: 0 !important;
-        border: none !important;
-        border-radius: 0 !important;
-        touch-action: none !important;
-    }
-
-    body.light-theme #cs-chart-wrapper.cs-mobile-fullscreen {
-        background: #ffffff !important;
-    }
-
-    #cs-chart-wrapper.cs-mobile-fullscreen #cs-chart-canvas-box,
-    #cs-chart-wrapper.cs-mobile-fullscreen #cs-tv-chart,
-    #cs-chart-wrapper.cs-mobile-fullscreen #cs-tv-chart canvas {
-        touch-action: none !important;
-        flex: 1 1 auto !important;
-        width: 100% !important;
-        height: auto !important;
-    }
-
-    #cs-chart-wrapper.cs-mobile-fullscreen .cs-mob-fs-bar {
-        display: flex !important;
-        position: relative;
-        z-index: 30;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 8px 10px;
-        background: rgba(15, 23, 42, 0.96);
-        border-bottom: 1px solid rgba(148, 163, 184, 0.2);
-        flex-shrink: 0;
-        width: 100%;
-        box-sizing: border-box;
-    }
-
-    body.light-theme #cs-chart-wrapper.cs-mobile-fullscreen .cs-mob-fs-bar {
-        background: #f8fafc;
-        border-bottom-color: #e2e8f0;
-    }
-
-    .cs-mob-fs-title {
-        font-size: 13px;
-        font-weight: 800;
-        color: #f8fafc;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        min-width: 0;
-    }
-
-    body.light-theme .cs-mob-fs-title {
-        color: #0f172a;
-    }
-
-    .cs-mob-fs-actions {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        flex-shrink: 0;
-    }
-
-    .cs-mob-fs-actions .cs-mctrl-btn {
-        min-width: 34px;
-        padding: 4px 8px;
     }
 
     .cs-briefing-section,
@@ -1548,4 +1529,86 @@
     #pane-sources > div {
         grid-template-columns: 1fr !important;
     }
+}
+
+/* ============================================================================
+ * 모바일 차트 전체화면 모드 (가로 회전 769px~960px 폰에서도 풀스크린 유지되도록 @media 밖 배치)
+ * ============================================================================ */
+body.cs-mob-fs-lock {
+    overflow: hidden !important;
+}
+
+#cs-chart-wrapper.cs-mobile-fullscreen {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    min-height: 100dvh !important;
+    max-height: 100dvh !important;
+    z-index: 11500 !important;
+    background: #0a0e17 !important;
+    flex-direction: column !important;
+    margin: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    touch-action: none !important;
+}
+
+body.light-theme #cs-chart-wrapper.cs-mobile-fullscreen {
+    background: #ffffff !important;
+}
+
+#cs-chart-wrapper.cs-mobile-fullscreen #cs-chart-canvas-box,
+#cs-chart-wrapper.cs-mobile-fullscreen #cs-tv-chart,
+#cs-chart-wrapper.cs-mobile-fullscreen #cs-tv-chart canvas {
+    touch-action: none !important;
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    height: auto !important;
+}
+
+#cs-chart-wrapper.cs-mobile-fullscreen .cs-mob-fs-bar {
+    display: flex !important;
+    position: relative;
+    z-index: 30;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    background: rgba(15, 23, 42, 0.96);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    flex-shrink: 0;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+body.light-theme #cs-chart-wrapper.cs-mobile-fullscreen .cs-mob-fs-bar {
+    background: #f8fafc;
+    border-bottom-color: #e2e8f0;
+}
+
+.cs-mob-fs-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #f8fafc;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+body.light-theme .cs-mob-fs-title {
+    color: #0f172a;
+}
+
+.cs-mob-fs-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.cs-mob-fs-actions .cs-mctrl-btn {
+    min-width: 34px;
+    padding: 4px 8px;
 }

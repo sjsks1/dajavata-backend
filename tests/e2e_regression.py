@@ -507,7 +507,7 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         })""")
         record("v86 Main Home Macro Pulse Bar & My Tickers toggle", mh_v86["hasMyBtn"] and mh_v86["pulseVisible"], str(mh_v86))
 
-        # 5) v93 Company detail article relative images render cleanly (naturalWidth > 100)
+        # 5) v93 Company detail article relative images render cleanly + v95 Reading Studio (lightbox, font, prev/next)
         page.goto(f"{base_url}/?view=company-detail&id=comp_20261219_046120", wait_until="domcontentloaded")
         page.wait_for_selector("figure img", state="visible", timeout=timeout_ms)
         page.wait_for_timeout(1500)
@@ -516,10 +516,40 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             return {
                 total: imgs.length,
                 loaded: imgs.filter(im => im.complete && im.naturalWidth > 100).length,
-                broken: imgs.filter(im => !im.complete || im.naturalWidth <= 100).map(im => im.getAttribute('src'))
+                broken: imgs.filter(im => !im.complete || im.naturalWidth <= 100).map(im => im.getAttribute('src')),
+                hasProgress: !!document.getElementById('dj-article-progress-bar'),
+                hasPrevNext: !!document.getElementById('dj-article-prevnext'),
+                hasFontCtrl: !!document.querySelector('.dj-reader-font-ctrl')
             };
         }""")
-        record("v93 Company detail relative images all load cleanly", img_stats["total"] >= 5 and img_stats["loaded"] == img_stats["total"], str(img_stats))
+        record("v93/v95 Company detail relative images & Reading Studio", img_stats["total"] >= 5 and img_stats["loaded"] == img_stats["total"] and img_stats["hasProgress"] and img_stats["hasFontCtrl"], str(img_stats))
+
+        # 6) v95 Main Home Breadth Bar & Treemap Search + Scanner Consensus & VRVP + Dual-Market Screener + News Dedupe/Bookmarks
+        page.goto(f"{base_url}/", wait_until="domcontentloaded")
+        page.wait_for_selector("#mh-breadth-bar", state="visible", timeout=timeout_ms)
+        mh_v95 = page.evaluate("""() => ({
+            hasBreadth: !!document.getElementById('mh-breadth-bar'),
+            hasSearch: !!document.getElementById('mh-treemap-search')
+        })""")
+        page.goto(f"{base_url}/?view=scanner&code=000660", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-btn-ql-consensus", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(900)
+        page.locator("#cs-btn-ql-consensus").click()
+        page.wait_for_timeout(450)
+        sc_v95 = page.evaluate("""() => ({
+            consensusOpen: !!document.getElementById('cql-consensus-modal'),
+            hasVrvp: !!document.getElementById('cs-chk-vrvp'),
+            hasSplitMtf: !!document.getElementById('cs-btn-split-mtf')
+        })""")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(200)
+        page.goto(f"{base_url}/?view=screener", wait_until="domcontentloaded")
+        page.wait_for_selector("#pro-scr-mkt-toggle", state="visible", timeout=timeout_ms)
+        scr_v95 = page.evaluate("() => !!document.getElementById('pro-scr-mkt-toggle')")
+        page.goto(f"{base_url}/?view=news-wire", wait_until="domcontentloaded")
+        page.wait_for_selector("#nw-btn-dedupe", state="visible", timeout=timeout_ms)
+        nw_v95 = page.evaluate("() => !!document.getElementById('nw-btn-dedupe') && !!document.querySelector('[data-nw-tab=\"saved\"]')")
+        record("v95 Full Upgrades (Breadth/Search, Consensus/VRVP/SplitMTF, US Screener, News Dedupe/Bookmarks)", mh_v95["hasBreadth"] and mh_v95["hasSearch"] and sc_v95["consensusOpen"] and sc_v95["hasVrvp"] and sc_v95["hasSplitMtf"] and scr_v95 and nw_v95 and len(p_err) == 0, f"mh={mh_v95} sc={sc_v95} scr={scr_v95} nw={nw_v95}")
 
         record("Secondary views zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()

@@ -264,7 +264,7 @@
                 <button type="button" class="cs-mctrl-btn" data-mact="fit">⟲ 맞춤</button>
                 <button type="button" class="cs-mctrl-btn" data-mact="clean">👁️ 깔끔</button>
                 <button type="button" class="cs-mctrl-btn" data-mact="drawbar">✏️ 작도</button>
-                <button type="button" class="cs-mctrl-btn primary" data-mact="fullscreen">⛶ 전체</button>
+                <button type="button" class="cs-mctrl-btn primary" data-mact="fullscreen" aria-expanded="false">⛶ 전체</button>
             `;
             chartWrapper.parentNode.insertBefore(ctrlBar, chartWrapper);
 
@@ -292,12 +292,7 @@
                 });
             };
 
-            const setFullscreen = (on) => {
-                const active = !!on;
-                chartWrapper.classList.toggle('cs-mobile-fullscreen', active);
-                if (document.body) {
-                    document.body.classList.toggle('cs-mob-fs-lock', active);
-                }
+            const updateFsTitle = () => {
                 const titleEl = chartWrapper.querySelector('#cs-mob-fs-title');
                 const stockNameEl = scannerRoot.querySelector('.cs-sh-name');
                 const stockPxEl = scannerRoot.querySelector('.cs-sh-price');
@@ -306,8 +301,30 @@
                     const px = stockPxEl ? (stockPxEl.textContent || '').trim() : '';
                     titleEl.textContent = (px ? `${nm} · ${px}` : nm || '차트 전체화면').slice(0, 30);
                 }
+            };
+
+            const stockHeaderEl = scannerRoot.querySelector('#cs-stock-header');
+            if (stockHeaderEl && !stockHeaderEl.dataset.mobFsTitleWatched) {
+                stockHeaderEl.dataset.mobFsTitleWatched = '1';
+                new MutationObserver(() => updateFsTitle()).observe(stockHeaderEl, {
+                    childList: true,
+                    subtree: true,
+                    characterData: true
+                });
+            }
+
+            const setFullscreen = (on) => {
+                const active = !!on;
+                chartWrapper.classList.toggle('cs-mobile-fullscreen', active);
+                if (document.body) {
+                    document.body.classList.toggle('cs-mob-fs-lock', active);
+                }
+                updateFsTitle();
                 const fsBtn = ctrlBar.querySelector('[data-mact="fullscreen"]');
-                if (fsBtn) fsBtn.classList.toggle('active', active);
+                if (fsBtn) {
+                    fsBtn.classList.toggle('active', active);
+                    fsBtn.setAttribute('aria-expanded', active ? 'true' : 'false');
+                }
                 setTimeout(() => {
                     if (window.ChartScanner && typeof window.ChartScanner.resizeChart === 'function') {
                         window.ChartScanner.resizeChart();
@@ -362,7 +379,17 @@
                         if (fsWrap) {
                             fsWrap.classList.remove('cs-mobile-fullscreen');
                             if (document.body) document.body.classList.remove('cs-mob-fs-lock');
-                            setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+                            const fsBtn = document.querySelector('#cs-mob-chart-controls [data-mact="fullscreen"]');
+                            if (fsBtn) {
+                                fsBtn.classList.remove('active');
+                                fsBtn.setAttribute('aria-expanded', 'false');
+                            }
+                            setTimeout(() => {
+                                if (window.ChartScanner && typeof window.ChartScanner.resizeChart === 'function') {
+                                    window.ChartScanner.resizeChart();
+                                }
+                                window.dispatchEvent(new Event('resize'));
+                            }, 60);
                         }
                     }
                 });
@@ -388,17 +415,44 @@
         window.addEventListener('popstate', () => {
             setTimeout(syncBottomNavActive, 120);
         });
+        window.addEventListener('orientationchange', () => {
+            setTimeout(() => {
+                if (window.ChartScanner && typeof window.ChartScanner.resizeChart === 'function') {
+                    window.ChartScanner.resizeChart();
+                }
+                window.dispatchEvent(new Event('resize'));
+            }, 180);
+        });
         window.addEventListener('resize', () => {
+            const isTrueDesktop = Math.min(window.innerWidth, window.innerHeight) > MOBILE_BP;
             if (!isMobileView()) {
                 // PC 해상도로 돌아오면 모바일 서랍 상태 안전 초기화
                 const stockPanel = document.querySelector('#cs-stock-panel.mobile-open');
                 const legendBar = document.querySelector('.cs-chart-legend-bar.mobile-open');
                 if (stockPanel) stockPanel.classList.remove('mobile-open');
                 if (legendBar) legendBar.classList.remove('mobile-open');
+                const btnStocks = document.getElementById('cs-mob-btn-stocks');
+                if (btnStocks) {
+                    btnStocks.classList.remove('active');
+                    btnStocks.setAttribute('aria-expanded', 'false');
+                }
+                const btnInd = document.getElementById('cs-mob-btn-indicators');
+                if (btnInd) {
+                    btnInd.classList.remove('active');
+                    btnInd.setAttribute('aria-expanded', 'false');
+                }
+            }
+            if (isTrueDesktop) {
+                // 폰 가로 회전(min(w,h) <= 768)에서는 전체화면을 강제 종료하지 않음
                 const fsWrap = document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen');
                 if (fsWrap) {
                     fsWrap.classList.remove('cs-mobile-fullscreen');
                     if (document.body) document.body.classList.remove('cs-mob-fs-lock');
+                    const fsBtn = document.querySelector('#cs-mob-chart-controls [data-mact="fullscreen"]');
+                    if (fsBtn) {
+                        fsBtn.classList.remove('active');
+                        fsBtn.setAttribute('aria-expanded', 'false');
+                    }
                 }
             }
         });

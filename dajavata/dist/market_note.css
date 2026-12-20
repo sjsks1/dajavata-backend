@@ -913,6 +913,25 @@ body.light-theme .mn-chart-btn { color: #0369a1; }
 body.light-theme .mn-chart-btn:hover { color: #ffffff; }
 body.light-theme .mn-dday-urgent { color: #b91c1c; }
 body.light-theme .mn-dday-soon { color: #b45309; }
+body.light-theme .mn-cons-btn {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .mn-cons-btn:hover {
+    background: #f1f5f9;
+    border-color: #0284c7;
+}
+body.light-theme .mn-cons-bull.selected {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(5, 150, 105, 0.22));
+    border-color: #059669;
+    color: #064e3b;
+}
+body.light-theme .mn-cons-bear.selected {
+    background: linear-gradient(135deg, rgba(2, 132, 199, 0.14), rgba(37, 99, 235, 0.2));
+    border-color: #0284c7;
+    color: #0c4a6e;
+}
 
 /* ---------- Responsive (Mobile 390px: 0px Overflow) ---------- */
 @media (max-width: 1080px) {
@@ -923,12 +942,23 @@ body.light-theme .mn-dday-soon { color: #b45309; }
 }
 
 @media (max-width: 768px) {
-    #market-note-container { padding: 12px 12px 92px; }
+    #market-note-container {
+        padding: 12px 12px 92px;
+        height: auto;
+        min-height: 0;
+        overflow-y: visible;
+        overflow-x: clip;
+    }
     .mn-hs-grid,
     .mn-adr-summary,
     .mn-ring-layout { grid-template-columns: 1fr; }
     .mn-compact-matrix { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .mn-rank-row { grid-template-columns: 112px 1fr 68px 58px; gap: 6px; padding: 7px 8px; }
+    .mn-rank-row {
+        grid-template-columns: minmax(92px, 1.05fr) minmax(96px, 1.35fr) auto auto;
+        gap: 8px;
+        padding: 8px 10px;
+    }
+    .mn-div-track { min-width: 84px; height: 11px; }
     .mn-search-input { font-size: 16px; min-width: 100%; }
     .mn-consensus-cards { grid-template-columns: 1fr; }
     .mn-mq-odds-grid { grid-template-columns: 1fr; }
@@ -959,6 +989,21 @@ body.light-theme .mn-dday-soon { color: #b45309; }
     .mn-toolbar .mn-pill-btn {
         padding: 6px 10px;
         font-size: 11.5px;
+    }
+}
+
+@media (max-width: 480px) {
+    .mn-rank-row {
+        grid-template-columns: minmax(0, 1fr) auto auto;
+        row-gap: 6px;
+        column-gap: 8px;
+    }
+    .mn-rank-row .mn-div-track {
+        grid-column: 1 / -1;
+        order: 4;
+        width: 100%;
+        min-width: 0;
+        height: 10px;
     }
 }
 

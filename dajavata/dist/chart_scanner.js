@@ -670,12 +670,28 @@
         logScale: (() => {
             try { return localStorage.getItem('dajavata_log_scale_v1') === '1'; } catch (e) { return false; }
         })(),
+        showVrvp: (() => {
+            try { return localStorage.getItem('dajavata_show_vrvp_v1') === '1'; } catch (e) { return false; }
+        })(),
+        splitMtfEnabled: false,
+        splitMtfChart: null,
+        splitMtfSeries: null,
+        splitMtfCandles: [],
+        splitMtfPriceLines: [],
+        _splitMtfHorizSig: '',
+        _lastCrosshairPrice: null,
+        _pendingAutoIndicators: null,
+        _pendingPreset: '',
+        currentSupportLineData: [],
         replayMode: false,
+        replayPickStartMode: false,
         replayFullCandles: null,
         replayIdx: 0,
         replayTimer: null,
         replaySpeedMs: 700,
-        replayPaper: { pos: null, realizedPct: 0, trades: 0 },
+        replaySlPct: 3,
+        replayTpPct: 6,
+        replayPaper: { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [] },
         drawingUndoStack: [],
         drawingRedoStack: [],
 
@@ -2549,6 +2565,7 @@
                                         <option value="NVDA">🇺🇸 엔비디아 (NVDA)</option>
                                     </select>
                                     <span id="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 7px; border-radius:5px; font-family:monospace;"></span>
+                                    <button type="button" class="cs-ind-btn cs-split-mtf-btn" id="cs-btn-split-mtf" title="데스크톱 전용: 추가 API 없이 상위 타임프레임(일봉→주봉 / 분봉→일봉) 2분할 동기화 차트">◫ 2분할 MTF</button>
                                     <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 1200x630 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
                                     <button type="button" class="cs-share-link-btn" id="cs-btn-share-link" title="현재 종목·타임프레임·프리셋 상태로 바로 열리는 차트 딥링크 URL 복사">🔗 링크</button>
                                 </div>
@@ -2663,6 +2680,10 @@
                                         <input type="checkbox" id="cs-chk-log-scale" ${state.logScale ? 'checked' : ''}>
                                         <span>📐 로그(L)</span>
                                     </label>
+                                    <label class="cs-ind-btn cs-accum-check-btn ${state.showVrvp ? 'active' : ''}" id="cs-lbl-vrvp" title="가시 구간 거래량 매물대(VRVP): 현재 화면에 보이는 캔들의 30구간 매수/매도 거래량 히스토그램 + POC 골드라인 + 70% Value Area(VAH/VAL) 표시 (국내·미국 전 주기 지원)">
+                                        <input type="checkbox" id="cs-chk-vrvp" ${state.showVrvp ? 'checked' : ''}>
+                                        <span>📊 매물대 VRVP</span>
+                                    </label>
                                     <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-vcp" title="마크 미너비니 VCP(변동성 수축 패턴) & Stage 2 상승추세 피벗 오버레이 ON/OFF">
                                         <input type="checkbox" id="cs-chk-ql-vcp">
                                         <span>📐 VCP 패턴</span>
@@ -2720,6 +2741,9 @@
                                     </button>
                                     <button type="button" class="cs-ind-btn cql-bt-launch-btn" id="cs-btn-ql-backtest" title="현재 종목 3년 캔들 기준 6대 퀀트 엔진 승률·Profit Factor·MFE/MAE 즉시 백테스트 & 차트 점프">
                                         <span>📈 신호 백테스트</span>
+                                    </button>
+                                    <button type="button" class="cs-ind-btn cql-cons-launch-btn" id="cs-btn-ql-consensus" title="14대 퀀트 엔진 4대 축 컨센서스 레이더 & 통합 지지·저항 매그넷 래더">
+                                        <span>🧠 컨센서스</span>
                                     </button>
                                     <button type="button" class="cs-ind-btn cs-replay-launch-btn" id="cs-btn-bar-replay" title="미래 봉을 가리고 1봉씩 진행하며 13개 퀀트 엔진을 미래참조 0%로 실전 연습 (무료 바 리플레이)">
                                         <span>▶ 바 리플레이</span>
@@ -3055,6 +3079,16 @@
                                 <canvas class="cs-drawing-overlay" id="cs-drawing-overlay"></canvas>
                                 <div id="cs-draw-sel-bar" class="cs-draw-sel-bar" style="display:none;"></div>
                             </div>
+
+                            <!-- 우측 2분할 MTF 상위봉 동기화 차트 패널 (데스크톱 옵트인 ON 시 표시) -->
+                            <div class="cs-split-mtf-pane" id="cs-split-mtf-pane" style="display:none;">
+                                <div class="cs-split-mtf-head">
+                                    <span class="cs-split-mtf-title" id="cs-split-mtf-title">◫ 상위봉 주봉(1W)</span>
+                                    <span class="cs-split-mtf-legend">SMA20 · SMA60</span>
+                                    <button type="button" class="cs-split-mtf-close" id="cs-split-mtf-close" aria-label="2분할 MTF 닫기">✕ 닫기</button>
+                                </div>
+                                <div class="cs-split-mtf-chart" id="cs-split-mtf-chart"></div>
+                            </div>
                         </div>
 
                         <!-- 상하 스플리터: 차트 높이 마우스 드래그 조절 바 -->
@@ -3131,6 +3165,7 @@
                     state.chartInstance.applyOptions({ width: w, height: h });
                 }
             }
+            resizeSplitMtfChart();
             resizeDrawingOverlay();
         }
 
@@ -3710,9 +3745,24 @@
             if (!scannerEl || scannerEl.style.display === 'none') return;
             const activeEl = document.activeElement;
             const isTyping = !!(activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT' || activeEl.isContentEditable));
-            if (e.altKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF')) {
+            if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'f' || e.key === 'F' || e.code === 'KeyF')) {
                 e.preventDefault();
                 selectTool('fibonacci');
+                return;
+            }
+            if (!isTyping && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 't' || e.key === 'T' || e.code === 'KeyT')) {
+                e.preventDefault();
+                selectTool('trendline');
+                return;
+            }
+            if (!isTyping && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'h' || e.key === 'H' || e.code === 'KeyH')) {
+                e.preventDefault();
+                selectTool('horizontal');
+                return;
+            }
+            if (!isTyping && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'a' || e.key === 'A' || e.code === 'KeyA')) {
+                e.preventDefault();
+                triggerQuickCrosshairAlert();
                 return;
             }
             if (!isTyping && (e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'z' || e.key === 'Z' || e.code === 'KeyZ')) {
@@ -3749,8 +3799,7 @@
                 const tfTarget = tfMap[e.key];
                 if (tfTarget) {
                     e.preventDefault();
-                    const tfBtn = document.querySelector(`.cs-tf-btn[data-tf="${tfTarget}"], .cs-tf-opt[data-tf="${tfTarget}"]`);
-                    if (tfBtn) tfBtn.click();
+                    setTimeframe(tfTarget);
                 }
                 return;
             }
@@ -3773,6 +3822,13 @@
                 if (scHelp) { scHelp.remove(); return; }
                 const alModal = document.getElementById('cs-alerts-modal');
                 if (alModal) { alModal.remove(); return; }
+                const rpRep = document.getElementById('cs-replay-report-modal');
+                if (rpRep) { rpRep.remove(); return; }
+                if (state.replayMode && state.replayPickStartMode) {
+                    state.replayPickStartMode = false;
+                    applyReplayStep(state.replayIdx);
+                    return;
+                }
                 if (state.multiPoints && state.multiPoints.length > 0) {
                     state.multiPoints = [];
                     redrawDrawings();
@@ -3926,6 +3982,7 @@
                 ${isText ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-edit-txt">✎ 문구 수정</button>` : ''}
                 ${canAlert ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-alert" title="이 가격선 도달 시 로컬 알림 발생">🔔 가격 알림</button>` : ''}
                 ${isRR ? `<button type="button" class="cs-dsb-btn primary" id="cs-dsb-send-calc">🧮 계산기 전송</button>` : ''}
+                ${isRR ? `<button type="button" class="cs-dsb-btn" id="cs-dsb-save-journal" title="이 진입·손절·목표 시나리오와 차트 썸네일을 매매일지에 1클릭 저장">📓 일지 저장</button>` : ''}
                 <button type="button" class="cs-dsb-btn" id="cs-dsb-undo" title="실행 취소 (Ctrl+Z)">↶</button>
                 <button type="button" class="cs-dsb-btn" id="cs-dsb-redo" title="다시 실행 (Ctrl+Shift+Z)">↷</button>
                 <button type="button" class="cs-dsb-btn danger" id="cs-dsb-del">🗑 삭제</button>
@@ -4040,6 +4097,24 @@
                     });
                 });
             }
+            const jrnBtn = bar.querySelector('#cs-dsb-save-journal');
+            if (jrnBtn && isRR) {
+                jrnBtn.addEventListener('click', () => {
+                    const st = state.currentStock;
+                    if (!st) return;
+                    const s = projectShapeToPixels(raw);
+                    const isOv = isOverseasStock(st.code, st.market);
+                    const g = getPosBoxGeometry(s);
+                    const rPx = (v) => isOv ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+                    saveCurrentTradeToJournal({
+                        entryPrice: g.entryP > 0 ? rPx(g.entryP) : undefined,
+                        stopLoss: g.stopP > 0 ? rPx(g.stopP) : undefined,
+                        targetPrice: g.targetP > 0 ? rPx(g.targetP) : undefined,
+                        direction: g.isShort ? 'Short' : 'Long',
+                        source: g.isShort ? '숏 손익비 박스' : '롱 손익비 박스'
+                    });
+                });
+            }
         }
 
         // 캔버스 마우스 다운 이벤트 (작도 선택·드래그 이동 + 차트 가격·시간 좌표 고정 + OHLC 자석 스냅)
@@ -4088,6 +4163,7 @@
             if (multiCfg) {
                 state.multiPoints.push(anchor);
                 if (state.multiPoints.length === multiCfg.count) {
+                    pushDrawingHistory();
                     state.userDrawings.push({
                         type: state.activeTool,
                         tf: state.activeTimeframe,
@@ -4149,6 +4225,7 @@
             } else if (state.activeTool === 'text') {
                 const text = prompt('차트에 남길 메모를 입력하세요:', '주요 매물대 체크');
                 if (text) {
+                    pushDrawingHistory();
                     state.userDrawings.push({
                         type: 'text',
                         tf: state.activeTimeframe,
@@ -4326,6 +4403,7 @@
                     activeBrushPoints.push(endAnchor);
                 }
                 if (activeBrushPoints.length >= 2) {
+                    pushDrawingHistory();
                     state.userDrawings.push({
                         type: 'brush',
                         tf: state.activeTimeframe,
@@ -4435,6 +4513,11 @@
             renderInvestorAccumOnCanvas(ctx, state.chartInstance, state.candlestickSeries, state.currentInvestorAccum);
         }
 
+        // 0.5. 가시 구간 거래량 매물대 (VRVP) + POC 골드라인 + 70% Value Area (옵트인 ON 시)
+        if (state.showVrvp && state.chartInstance && state.candlestickSeries && state.currentCandles && state.currentCandles.length >= 10) {
+            renderVrvpOnCanvas(ctx, state.chartInstance, state.candlestickSeries, state.currentCandles);
+        }
+
         // 1. 스마트 머니 ICT 8대 구름대 렌더링 (from app3.py)
         if (state.showICTZones && state.chartInstance && state.candlestickSeries && state.currentICTZones.length > 0) {
             renderICTZonesOnCanvas(ctx, state.chartInstance, state.candlestickSeries, state.currentICTZones);
@@ -4449,6 +4532,9 @@
         state.userDrawings.forEach((shape, idx) => {
             drawSingleShape(ctx, shape, false, idx === state.selectedDrawingIdx);
         });
+        if (state.splitMtfEnabled && state.splitMtfSeries) {
+            syncSplitMtfHorizontalLines();
+        }
 
         // 3. ICT 표 행 클릭 점프 하이라이트 링
         if (state.jumpHighlight && state.chartInstance && state.candlestickSeries) {
@@ -5296,10 +5382,12 @@
             const x2 = shape.endX !== undefined ? shape.endX : (shape.points ? shape.points[1].x : 0);
             const y2 = shape.endY !== undefined ? shape.endY : (shape.points ? shape.points[1].y : 0);
 
+            ctx.setLineDash(shape.dashed ? [6, 4] : []);
             ctx.beginPath();
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
             ctx.stroke();
+            ctx.setLineDash([]);
 
             ctx.beginPath();
             ctx.arc(x1, y1, 4, 0, Math.PI * 2);
@@ -5309,7 +5397,9 @@
         // 2. 수평선 (Horizontal Line — 실제 가격 + 현재가 대비 괴리율 표시)
         else if (shape.type === 'horizontal') {
             const lineRight = Math.max(80, ctx.canvas.width - 66);
-            ctx.setLineDash([5, 4]);
+            const hClr = shape.color || (isLightTheme ? '#0284c7' : '#38bdf8');
+            ctx.strokeStyle = hClr;
+            ctx.setLineDash(shape.dashed === false ? [] : (shape.dashed ? [6, 4] : [5, 4]));
             ctx.beginPath();
             ctx.moveTo(0, shape.y);
             ctx.lineTo(lineRight, shape.y);
@@ -5335,7 +5425,7 @@
             const by = Math.max(4, Math.min(ctx.canvas.height - 24, shape.y - 22));
             ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.95)' : 'rgba(15, 23, 42, 0.92)';
             ctx.fillRect(bx, by, tw, 19);
-            ctx.strokeStyle = isLightTheme ? '#0284c7' : '#38bdf8';
+            ctx.strokeStyle = hClr;
             ctx.lineWidth = 1.1;
             ctx.strokeRect(bx, by, tw, 19);
             ctx.fillStyle = isLightTheme ? '#0369a1' : '#7dd3fc';
@@ -5347,6 +5437,8 @@
             const avRes = computeManualAvwapPoints(shape);
             if (avRes && avRes.points.length >= 2) {
                 const lineClr = shape.color || (isLightTheme ? '#0f172a' : '#10b981');
+                const hexM = /^#([0-9a-f]{6})$/i.exec(String(lineClr || '').trim());
+                const isLightSwatch = hexM ? ((0.299 * ((parseInt(hexM[1], 16) >> 16) & 255) + 0.587 * ((parseInt(hexM[1], 16) >> 8) & 255) + 0.114 * (parseInt(hexM[1], 16) & 255)) > 180) : false;
                 ctx.save();
                 ctx.strokeStyle = lineClr;
                 ctx.lineWidth = isSelected ? 2.8 : 2.2;
@@ -5365,7 +5457,7 @@
                 ctx.beginPath();
                 ctx.arc(p0.x, p0.y, 5, 0, Math.PI * 2);
                 ctx.fill();
-                ctx.strokeStyle = isLightTheme ? '#ffffff' : '#020617';
+                ctx.strokeStyle = isLightSwatch ? '#0f172a' : (isLightTheme ? '#ffffff' : '#020617');
                 ctx.lineWidth = 1.5;
                 ctx.stroke();
 
@@ -5382,7 +5474,12 @@
                 const by = Math.max(6, Math.min(ctx.canvas.height - 24, pLast.y - 20));
                 ctx.fillStyle = lineClr;
                 ctx.fillRect(bx, by, tw, 18);
-                ctx.fillStyle = '#ffffff';
+                if (isLightSwatch) {
+                    ctx.strokeStyle = '#475569';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(bx, by, tw, 18);
+                }
+                ctx.fillStyle = isLightSwatch ? '#0f172a' : '#ffffff';
                 ctx.textBaseline = 'middle';
                 ctx.fillText(lbl, bx + 6, by + 9);
                 ctx.restore();
@@ -5392,10 +5489,24 @@
         else if (shape.type === 'box') {
             const w = shape.endX - shape.startX;
             const h = shape.endY - shape.startY;
-            ctx.fillStyle = 'rgba(56, 189, 248, 0.15)';
+            const rawClr = shape.color || '#38bdf8';
+            let boxFill = 'rgba(56, 189, 248, 0.16)';
+            let boxStroke = '#38bdf8';
+            const hexB = /^#([0-9a-f]{6})$/i.exec(String(rawClr).trim());
+            if (hexB) {
+                const v = parseInt(hexB[1], 16);
+                boxFill = `rgba(${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255}, 0.16)`;
+                boxStroke = rawClr;
+            } else if (String(rawClr).startsWith('rgba(')) {
+                boxFill = rawClr;
+                boxStroke = rawClr.replace(/rgba\(([^,]+,[^,]+,[^,]+),[^)]+\)/, 'rgb($1)');
+            }
+            ctx.fillStyle = boxFill;
             ctx.fillRect(shape.startX, shape.startY, w, h);
-            ctx.strokeStyle = '#38bdf8';
+            ctx.strokeStyle = boxStroke;
+            ctx.setLineDash(shape.dashed ? [6, 4] : []);
             ctx.strokeRect(shape.startX, shape.startY, w, h);
+            ctx.setLineDash([]);
         }
         // 3-B. 롱/숏 손익비 박스 (3-Handle Entry/Target/Stop 독립 조절 + 실시간 계좌 권장수량)
         else if (shape.type === 'long_pos' || shape.type === 'short_pos') {
@@ -7017,6 +7128,28 @@
             });
         }
 
+        // 📊 가시 구간 거래량 매물대 (VRVP) 토글 (localStorage 저장, 기본 OFF)
+        const chkVrvp = container.querySelector('#cs-chk-vrvp');
+        const vrvpLbl = container.querySelector('#cs-lbl-vrvp');
+        if (chkVrvp) {
+            chkVrvp.addEventListener('change', () => {
+                state.showVrvp = chkVrvp.checked;
+                if (vrvpLbl) vrvpLbl.classList.toggle('active', state.showVrvp);
+                try { localStorage.setItem('dajavata_show_vrvp_v1', state.showVrvp ? '1' : '0'); } catch (e) {}
+                requestAnimationFrame(() => redrawDrawings());
+            });
+        }
+
+        // ◫ 데스크톱 전용 제로-API 2분할 MTF 동기화 차트 토글
+        const splitMtfBtn = container.querySelector('#cs-btn-split-mtf');
+        if (splitMtfBtn) {
+            splitMtfBtn.addEventListener('click', () => toggleSplitMtfView());
+        }
+        const splitMtfClose = container.querySelector('#cs-split-mtf-close');
+        if (splitMtfClose) {
+            splitMtfClose.addEventListener('click', () => toggleSplitMtfView(false));
+        }
+
         // ▶ 제로-미래참조 바 리플레이 버튼
         const replayBtn = container.querySelector('#cs-btn-bar-replay');
         if (replayBtn) {
@@ -7038,8 +7171,11 @@
                 const v = presetSel.value;
                 if (v && v.startsWith('user:')) {
                     ev.stopImmediatePropagation();
+                    state.lastAppliedPreset = '';
                     applyUserPreset(v.slice(5));
                     presetSel.value = '';
+                } else if (v) {
+                    state.lastAppliedPreset = (v === 'reset') ? '' : v;
                 }
             }, true);
         }
@@ -7340,13 +7476,6 @@
 
         // 차트 상태 딥링크(종목+타임프레임+프리셋) 1클릭 URL 복사 버튼 바인딩
         const shareBtn = container.querySelector('#cs-btn-share-link');
-        const presetSelTrack = container.querySelector('#cs-sel-ql-preset');
-        if (presetSelTrack) {
-            presetSelTrack.addEventListener('change', () => {
-                const pv = presetSelTrack.value || '';
-                state.lastAppliedPreset = (pv && pv !== 'reset') ? pv : '';
-            });
-        }
         if (shareBtn) {
             shareBtn.addEventListener('click', () => {
                 const code = (state.currentStock && state.currentStock.code) || state.selectedStockCode || '000660';
@@ -8822,6 +8951,17 @@
                 state.currentDatasetMeta.actualTf || state.activeTimeframe,
                 state.currentDatasetMeta
             );
+            if (Array.isArray(state._pendingAutoIndicators) && state._pendingAutoIndicators.length) {
+                const pendingInds = state._pendingAutoIndicators.slice();
+                state._pendingAutoIndicators = null;
+                if (typeof window.ChartQuantLab.applyCustomKeys === 'function') {
+                    window.ChartQuantLab.applyCustomKeys(pendingInds);
+                }
+            } else if (state._pendingPreset) {
+                const pendingP = state._pendingPreset;
+                state._pendingPreset = '';
+                window.ChartScanner.applyQuantPreset(pendingP);
+            }
         }
 
         // 실제 캔들 및 ICT 구름대·RSI 결과를 바탕으로 종목 브리핑 및 시그널 상태 실시간 최신화
@@ -8856,6 +8996,9 @@
         renderBriefingAndTables(stock);
         renderChart(stock, dataset);
         resizeDrawingOverlay();
+        if (state.splitMtfEnabled) {
+            renderSplitMtfChart();
+        }
 
         // 🏦 외국인·기관 매집대 ON 상태이면 선택된 종목의 수급 매집 가격대 즉시 계산/로드
         if (state.showInvestorAccum) {
@@ -9438,11 +9581,14 @@
             { name: '🔥 3대 시그널 종합 매매', res: runSignalBacktestOnCandles(candles, combinedEntries, cfg.tp, cfg.sl, cfg.hold), highlight: true }
         ];
 
-        const btnStyle = (k) => `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; border:1px solid ${preset === k ? '#38bdf8' : 'rgba(148,163,184,0.22)'}; background:${preset === k ? 'rgba(56,189,248,0.18)' : 'rgba(15,23,42,0.5)'}; color:${preset === k ? '#38bdf8' : '#94a3b8'};`;
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const btnStyle = (k) => isLight
+            ? `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; border:1px solid ${preset === k ? '#0284c7' : '#cbd5e1'}; background:${preset === k ? '#e0f2fe' : '#f1f5f9'}; color:${preset === k ? '#0369a1' : '#334155'};`
+            : `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; border:1px solid ${preset === k ? '#38bdf8' : 'rgba(148,163,184,0.22)'}; background:${preset === k ? 'rgba(56,189,248,0.18)' : 'rgba(15,23,42,0.5)'}; color:${preset === k ? '#38bdf8' : '#94a3b8'};`;
 
         return `
             <div class="cs-table-header" style="flex-wrap:wrap; gap:8px;">
-                <span><i class="ph-fill ph-chart-bar" style="color:#a78bfa;"></i> 시그널 실전 승률 백테스터 (${candles.length}봉 시뮬레이션)</span>
+                <span><i class="ph-fill ph-chart-bar" style="color:${isLight ? '#7c3aed' : '#a78bfa'};"></i> 시그널 실전 승률 백테스터 (${candles.length}봉 시뮬레이션)</span>
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     <button type="button" data-bt-preset="short" style="${btnStyle('short')}">단기 +5%/-3%</button>
                     <button type="button" data-bt-preset="swing" style="${btnStyle('swing')}">스윙 +8%/-4%</button>
@@ -9452,27 +9598,36 @@
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; padding:12px;">
                 ${strategies.map(st => {
                     const r = st.res;
-                    const retColor = r.cumRet > 0 ? '#34d399' : (r.cumRet < 0 ? '#f87171' : '#94a3b8');
-                    const wrColor = r.winRate >= 55 ? '#34d399' : (r.winRate >= 45 ? '#fbbf24' : '#94a3b8');
+                    const retColor = r.cumRet > 0 ? (isLight ? '#059669' : '#34d399') : (r.cumRet < 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#475569' : '#94a3b8'));
+                    const wrColor = r.winRate >= 55 ? (isLight ? '#059669' : '#34d399') : (r.winRate >= 45 ? (isLight ? '#b45309' : '#fbbf24') : (isLight ? '#475569' : '#94a3b8'));
+                    const cardBg = isLight
+                        ? (st.highlight ? '#eff6ff' : '#f8fafc')
+                        : (st.highlight ? 'rgba(56,189,248,0.08)' : 'rgba(15,23,42,0.65)');
+                    const cardBorder = isLight
+                        ? (st.highlight ? '#38bdf8' : '#e2e8f0')
+                        : (st.highlight ? 'rgba(56,189,248,0.35)' : 'rgba(148,163,184,0.14)');
+                    const titleClr = isLight ? '#0f172a' : '#e2e8f0';
+                    const mutedClr = isLight ? '#475569' : '#64748b';
+                    const valClr = isLight ? '#1e293b' : '#cbd5e1';
                     return `
-                        <div style="background:${st.highlight ? 'rgba(56,189,248,0.08)' : 'rgba(15,23,42,0.65)'}; border:1px solid ${st.highlight ? 'rgba(56,189,248,0.35)' : 'rgba(148,163,184,0.14)'}; border-radius:9px; padding:11px 13px;">
-                            <div style="font-size:12px; font-weight:800; color:#e2e8f0; margin-bottom:6px; display:flex; justify-content:space-between;">
+                        <div class="cs-bt-stat-card" style="background:${cardBg}; border:1px solid ${cardBorder}; border-radius:9px; padding:11px 13px;">
+                            <div style="font-size:12px; font-weight:800; color:${titleClr}; margin-bottom:6px; display:flex; justify-content:space-between;">
                                 <span>${st.name}</span>
-                                <span style="font-family:monospace; color:#94a3b8;">${r.trades}회</span>
+                                <span style="font-family:monospace; color:${mutedClr};">${r.trades}회</span>
                             </div>
                             ${r.trades > 0 ? `
                                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:11.5px;">
-                                    <div><span style="color:#64748b;">승률</span> <strong style="color:${wrColor}; font-family:monospace;">${r.winRate.toFixed(1)}%</strong></div>
-                                    <div><span style="color:#64748b;">누적</span> <strong style="color:${retColor}; font-family:monospace;">${r.cumRet >= 0 ? '+' : ''}${r.cumRet.toFixed(1)}%</strong></div>
-                                    <div><span style="color:#64748b;">손익비</span> <strong style="color:#cbd5e1; font-family:monospace;">${r.avgRR !== null ? `1:${r.avgRR.toFixed(2)}` : (r.winRate === 100 ? '무손실(∞)' : '산출 불가')}</strong></div>
-                                    <div><span style="color:#64748b;">MDD</span> <strong style="color:#f87171; font-family:monospace;">-${r.mdd.toFixed(1)}%</strong></div>
+                                    <div><span style="color:${mutedClr};">승률</span> <strong style="color:${wrColor}; font-family:monospace;">${r.winRate.toFixed(1)}%</strong></div>
+                                    <div><span style="color:${mutedClr};">누적</span> <strong style="color:${retColor}; font-family:monospace;">${r.cumRet >= 0 ? '+' : ''}${r.cumRet.toFixed(1)}%</strong></div>
+                                    <div><span style="color:${mutedClr};">손익비</span> <strong style="color:${valClr}; font-family:monospace;">${r.avgRR !== null ? `1:${r.avgRR.toFixed(2)}` : (r.winRate === 100 ? '무손실(∞)' : '산출 불가')}</strong></div>
+                                    <div><span style="color:${mutedClr};">MDD</span> <strong style="color:${isLight ? '#dc2626' : '#f87171'}; font-family:monospace;">-${r.mdd.toFixed(1)}%</strong></div>
                                 </div>
-                            ` : `<div style="font-size:11.5px; color:#64748b; padding:6px 0;">해당 기간 발생 시그널 없음</div>`}
+                            ` : `<div style="font-size:11.5px; color:${mutedClr}; padding:6px 0;">해당 기간 발생 시그널 없음</div>`}
                         </div>
                     `;
                 }).join('')}
             </div>
-            <div style="padding:0 12px 10px; font-size:11px; color:#64748b;">
+            <div style="padding:0 12px 10px; font-size:11px; color:${isLight ? '#475569' : '#64748b'};">
                 * ${cfg.label} 기준 과거 차트 캔들 시뮬레이션 참고치(갭 시가 체결·동시 도달 시 손절 우선 적용)이며, 수수료·슬리피지 및 미래 수익을 보장하지 않습니다.
             </div>
         `;
@@ -9517,6 +9672,21 @@
                         rightPriceScale: tOpts.rightPriceScale,
                         timeScale: tOpts.timeScale
                     });
+                    if (state.splitMtfChart) {
+                        state.splitMtfChart.applyOptions({
+                            layout: tOpts.layout,
+                            grid: tOpts.grid,
+                            rightPriceScale: { borderColor: tOpts.rightPriceScale.borderColor },
+                            timeScale: tOpts.timeScale
+                        });
+                    }
+                    if (state.currentStock) {
+                        const btPanel = document.getElementById('cs-backtest-panel');
+                        if (btPanel) {
+                            btPanel.innerHTML = renderSignalBacktestHtml(state.currentStock);
+                            bindSignalBacktestEvents(state.currentStock);
+                        }
+                    }
                     redrawDrawings();
                 } catch (e) {}
             }
@@ -9647,6 +9817,10 @@
                 });
                 if (uniqSup.length >= 2) supportSeries.setData(uniqSup);
                 state.supportLineSeries = supportSeries;
+                state.currentSupportLineData = uniqSup;
+            } else {
+                state.supportLineSeries = null;
+                state.currentSupportLineData = [];
             }
 
             // 원칙 손절가 시리즈
@@ -9670,10 +9844,36 @@
 
             refreshMarkersAndSeries();
 
-            // 하위 오실레이터 패널(MTF · Top5 · 클래식) 실시간 십자선 동기화
+            // 하위 오실레이터 패널(MTF · Top5 · 클래식) 실시간 십자선 동기화 + Alt+A 호버 가격 추적 + 2분할 MTF 동기화
             chart.subscribeCrosshairMove((param) => {
+                if (param && param.point && state.candlestickSeries) {
+                    try {
+                        const px = state.candlestickSeries.coordinateToPrice(param.point.y);
+                        state._lastCrosshairPrice = (px != null && Number.isFinite(px) && px > 0) ? Number(px) : null;
+                    } catch (e) { state._lastCrosshairPrice = null; }
+                } else {
+                    state._lastCrosshairPrice = null;
+                }
                 if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') {
                     window.ChartQuantLab.syncCrosshairTime(param && param.time != null ? param.time : null);
+                }
+                if (state.splitMtfEnabled && state.splitMtfChart && state.splitMtfSeries && !state._syncingSplitXhair) {
+                    syncCrosshairToSplitMtf(param && param.time != null ? param.time : null);
+                }
+            });
+
+            // 바 리플레이 [✂️ 시작봉 선택] 모드: 차트 캔들 클릭 시 해당 봉을 시작점으로 설정
+            chart.subscribeClick((param) => {
+                if (!state.replayMode || !state.replayPickStartMode || !state.replayFullCandles) return;
+                if (!param || param.time == null) return;
+                const clickedIdx = findCandleIndexByTime(state.replayFullCandles, param.time);
+                if (clickedIdx >= 0) {
+                    state.replayPickStartMode = false;
+                    const minIdx = Math.min(12, Math.max(0, state.replayFullCandles.length - 2));
+                    const startIdx = Math.max(minIdx, Math.min(state.replayFullCandles.length - 2, clickedIdx));
+                    state.replayPaper = { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [] };
+                    applyReplayStep(startIdx);
+                    showScannerToast(`✂️ 바 리플레이 시작봉을 ${startIdx + 1}번째 캔들로 설정했습니다`);
                 }
             });
 
@@ -9728,6 +9928,11 @@
                         width: Math.max(200, cEl.clientWidth),
                         height: hTarget
                     });
+                }
+                if (state.splitMtfEnabled && window.innerWidth <= 768) {
+                    toggleSplitMtfView(false);
+                } else {
+                    resizeSplitMtfChart();
                 }
                 resizeDrawingOverlay();
             };
@@ -9978,6 +10183,13 @@
         },
 
         hide() {
+            if (state.replayTimer) {
+                clearInterval(state.replayTimer);
+                state.replayTimer = null;
+            }
+            if (state.splitMtfEnabled || state.splitMtfChart) {
+                toggleSplitMtfView(false);
+            }
             if (window.ChartQuantLab && typeof window.ChartQuantLab.closeModals === 'function') {
                 window.ChartQuantLab.closeModals();
             }
@@ -10073,6 +10285,7 @@
                 { stateKey: 'showWilderRSI', ind: 'wilder-rsi' },
                 { stateKey: 'showSupportLine', ind: 'support-line' }
             ];
+            const qlApi = window.ChartQuantLab;
             if (!state._cleanViewSaved) {
                 const snap = {};
                 let anyActive = false;
@@ -10080,13 +10293,49 @@
                     snap[stateKey] = !!state[stateKey];
                     if (state[stateKey]) anyActive = true;
                 });
+                snap.showInvestorAccum = !!state.showInvestorAccum;
+                if (snap.showInvestorAccum) anyActive = true;
+                snap.showVrvp = !!state.showVrvp;
+                if (snap.showVrvp) anyActive = true;
+
+                let qlSnap = null;
+                if (qlApi && typeof qlApi.exportPresetSnapshot === 'function') {
+                    qlSnap = qlApi.exportPresetSnapshot();
+                    const qlActive = typeof qlApi.getActiveKeys === 'function' ? qlApi.getActiveKeys() : [];
+                    if (qlActive.length > 0) anyActive = true;
+                }
                 if (!anyActive) return false;
+                snap.qlSnap = qlSnap;
                 state._cleanViewSaved = snap;
+
                 keys.forEach(({ stateKey, ind }) => {
                     state[stateKey] = false;
                     const btn = document.querySelector(`.cs-ind-btn[data-ind="${ind}"]`);
                     if (btn) btn.classList.remove('active');
                 });
+                if (state.showInvestorAccum) {
+                    state.showInvestorAccum = false;
+                    const chkAcc = document.getElementById('cs-chk-investor-accum');
+                    const lblAcc = document.getElementById('cs-accum-master-label');
+                    const barAcc = document.getElementById('cs-accum-control-bar');
+                    if (chkAcc) chkAcc.checked = false;
+                    if (lblAcc) lblAcc.classList.remove('active');
+                    if (barAcc) barAcc.style.display = 'none';
+                }
+                if (state.showVrvp) {
+                    state.showVrvp = false;
+                    const chkV = document.getElementById('cs-chk-vrvp');
+                    const lblV = document.getElementById('cs-lbl-vrvp');
+                    if (chkV) chkV.checked = false;
+                    if (lblV) lblV.classList.remove('active');
+                }
+                if (qlApi && typeof qlApi.applyPresetSnapshot === 'function' && qlSnap) {
+                    const allOff = { ...qlSnap };
+                    ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap'].forEach(k => {
+                        allOff[k] = false;
+                    });
+                    qlApi.applyPresetSnapshot(allOff);
+                }
                 refreshMarkersAndSeries();
                 redrawDrawings();
                 return true;
@@ -10098,6 +10347,25 @@
                     const btn = document.querySelector(`.cs-ind-btn[data-ind="${ind}"]`);
                     if (btn) btn.classList.toggle('active', !!state[stateKey]);
                 });
+                if (typeof snap.showInvestorAccum === 'boolean') {
+                    state.showInvestorAccum = snap.showInvestorAccum;
+                    const chkAcc = document.getElementById('cs-chk-investor-accum');
+                    const lblAcc = document.getElementById('cs-accum-master-label');
+                    const barAcc = document.getElementById('cs-accum-control-bar');
+                    if (chkAcc) chkAcc.checked = state.showInvestorAccum;
+                    if (lblAcc) lblAcc.classList.toggle('active', state.showInvestorAccum);
+                    if (barAcc) barAcc.style.display = state.showInvestorAccum ? '' : 'none';
+                }
+                if (typeof snap.showVrvp === 'boolean') {
+                    state.showVrvp = snap.showVrvp;
+                    const chkV = document.getElementById('cs-chk-vrvp');
+                    const lblV = document.getElementById('cs-lbl-vrvp');
+                    if (chkV) chkV.checked = state.showVrvp;
+                    if (lblV) lblV.classList.toggle('active', state.showVrvp);
+                }
+                if (qlApi && typeof qlApi.applyPresetSnapshot === 'function' && snap.qlSnap) {
+                    qlApi.applyPresetSnapshot(snap.qlSnap);
+                }
                 refreshMarkersAndSeries();
                 redrawDrawings();
                 return false;
@@ -10112,7 +10380,7 @@
 
         applyQuantPreset(preset) {
             const p = String(preset || '').trim().toLowerCase();
-            if (!['swing', 'confluence', 'mtf', 'top5', 'classic', 'reset'].includes(p)) return false;
+            if (!['swing', 'confluence', 'mtf', 'top5', 'classic', 'avwap', 'reset'].includes(p)) return false;
             const sel = document.getElementById('cs-sel-ql-preset');
             if (!sel) return false;
             sel.value = p;
@@ -10165,7 +10433,12 @@
         },
 
         startBarReplay() { startBarReplay(); },
-        stopBarReplay() { stopBarReplay(); }
+        stopBarReplay() { stopBarReplay(); },
+        saveCurrentTradeToJournal(opts) { return saveCurrentTradeToJournal(opts); },
+        toggleSplitMtf(force) { return toggleSplitMtfView(force); },
+        queueAutoIndicators(list) {
+            state._pendingAutoIndicators = Array.isArray(list) ? list.slice() : null;
+        }
     };
 
     // =========================================================================
@@ -10318,19 +10591,26 @@
         if (old) old.remove();
         const list = loadLocalPriceAlerts();
         const st = state.currentStock;
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const inputBg = isLight ? '#f8fafc' : 'rgba(15,23,42,0.7)';
+        const inputFg = isLight ? '#0f172a' : '#ffffff';
+        const inputBr = isLight ? '#cbd5e1' : 'rgba(148,163,184,0.3)';
+        const rowBr = isLight ? '#e2e8f0' : 'rgba(148,163,184,0.2)';
+        const rowBg = isLight ? '#f8fafc' : 'transparent';
+        const mutedFg = isLight ? '#475569' : '#94a3b8';
         const ov = document.createElement('div');
         ov.id = 'cs-alerts-modal';
         ov.className = 'cql-modal-overlay';
         ov.innerHTML = `
-            <div class="cql-modal" style="max-width:540px; width:92vw; padding:18px 20px; box-sizing:border-box;">
+            <div class="cql-modal" style="width:min(94vw, 540px); max-width:100%; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
                     <h3 style="margin:0; font-size:15px;">🔔 무서버 로컬 가격 알림 (${list.length}건)</h3>
                     <button type="button" class="cql-close-btn" id="cs-al-close">✕</button>
                 </div>
                 ${st ? `
                     <div style="display:flex; gap:6px; margin:10px 0 12px; flex-wrap:wrap;">
-                        <input type="number" step="any" id="cs-al-px" value="${st.price || ''}" placeholder="목표 가격" style="flex:1; min-width:110px; padding:6px 9px; border-radius:7px; border:1px solid rgba(148,163,184,0.3); background:rgba(15,23,42,0.7); color:#fff;">
-                        <select id="cs-al-dir" style="padding:6px 8px; border-radius:7px; border:1px solid rgba(148,163,184,0.3); background:rgba(15,23,42,0.7); color:#fff;">
+                        <input type="number" step="any" id="cs-al-px" value="${st.price || ''}" placeholder="목표 가격" style="flex:1; min-width:110px; padding:6px 9px; border-radius:7px; border:1px solid ${inputBr}; background:${inputBg}; color:${inputFg};">
+                        <select id="cs-al-dir" style="padding:6px 8px; border-radius:7px; border:1px solid ${inputBr}; background:${inputBg}; color:${inputFg};">
                             <option value="above">▲ 이상 돌파</option>
                             <option value="below">▼ 이하 이탈</option>
                         </select>
@@ -10339,14 +10619,14 @@
                 ` : ''}
                 <div style="max-height:260px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;">
                     ${list.length ? list.map(a => `
-                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; border:1px solid rgba(148,163,184,0.2);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; border-radius:8px; background:${rowBg}; border:1px solid ${rowBr};">
                             <div>
-                                <strong>${escCsHtml(a.name)}</strong> <span style="font-size:11px; color:#94a3b8;">${escCsHtml(a.code)}</span>
+                                <strong>${escCsHtml(a.name)}</strong> <span style="font-size:11px; color:${mutedFg};">${escCsHtml(a.code)}</span>
                                 <div style="font-size:12px;">${a.dir === 'above' ? '▲ 돌파' : '▼ 이탈'} <b>${formatPrice(a.price, isOverseasStock(a.code))}</b> · ${escCsHtml(a.note)} ${a.triggered ? '<span style="color:#10b981;font-weight:800;">✓ 도달완료</span>' : ''}</div>
                             </div>
                             <button type="button" class="cs-dsb-btn danger" data-al-del="${escCsHtml(a.id)}">삭제</button>
                         </div>
-                    `).join('') : '<div style="padding:18px; text-align:center; color:#94a3b8; font-size:12.5px;">등록된 알림이 없습니다. 차트에서 수평선이나 롱/숏 박스를 선택한 뒤 [🔔 가격 알림]을 눌러 등록할 수 있습니다.</div>'}
+                    `).join('') : `<div style="padding:18px; text-align:center; color:${mutedFg}; font-size:12.5px;">등록된 알림이 없습니다. 차트 위에서 <b>Alt+A</b>를 누르거나 수평선·롱/숏 박스에서 [🔔 가격 알림]으로 등록할 수 있습니다.</div>`}
                 </div>
             </div>
         `;
@@ -10404,6 +10684,7 @@
                     <b>Alt + 1~5</b><span>5분 / 15분 / 1시간 / 일봉 / 주봉 즉시 전환</span>
                     <b>/</b><span>전 종목 검색창 바로 포커스</span>
                     <b>Alt + T / H / F</b><span>추세선 / 수평선 / 피보나치 작도</span>
+                    <b>Alt + A</b><span>커서 위치 가격에 1클릭 로컬 가격 알림 등록</span>
                     <b>Ctrl + Z / Shift+Z</b><span>작도 20단계 실행취소 / 다시실행</span>
                     <b>Delete / Esc</b><span>선택 작도 삭제 / 도구·선택 해제</span>
                     <b>?</b><span>이 단축키 안내 창 열기 / 닫기</span>
@@ -10415,7 +10696,82 @@
         document.body.appendChild(ov);
     }
 
-    // ▶ 제로-미래참조 바 리플레이 엔진 (13대 퀀트 엔진 실시간 재연산)
+    // ▶ 제로-미래참조 바 리플레이 프로 드릴 엔진 (ICT·HTS·RSI·지지선·14대 퀀트 엔진 미래참조 0%)
+    function findCandleIndexByTime(candles, targetTime) {
+        if (!Array.isArray(candles) || !candles.length || targetTime == null) return -1;
+        const toKey = (t) => (t && typeof t === 'object' && t.year)
+            ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`
+            : String(t);
+        const tk = toKey(targetTime);
+        for (let i = 0; i < candles.length; i++) {
+            if (toKey(candles[i].time) === tk) return i;
+        }
+        return -1;
+    }
+
+    function recordReplayTrade(side, entry, exitPx, reason, timeStr) {
+        const pp = state.replayPaper;
+        if (!pp || !(entry > 0) || !(exitPx > 0)) return 0;
+        const pct = ((exitPx - entry) / entry) * 100 * (side === 'short' ? -1 : 1);
+        pp.realizedPct = Number((pp.realizedPct + pct).toFixed(2));
+        pp.trades += 1;
+        if (pct > 0) pp.wins = (pp.wins || 0) + 1;
+        pp.eq = Number(((pp.eq || 100) * (1 + Math.max(-50, Math.min(100, pct)) / 100)).toFixed(2));
+        pp.peakEq = Math.max(pp.peakEq || 100, pp.eq);
+        const dd = pp.peakEq > 0 ? ((pp.peakEq - pp.eq) / pp.peakEq) * 100 : 0;
+        pp.maxDd = Number(Math.max(pp.maxDd || 0, dd).toFixed(2));
+        pp.history = pp.history || [];
+        pp.history.unshift({ side, entry, exitPx, pct: Number(pct.toFixed(2)), reason, timeStr });
+        pp.pos = null;
+        return pct;
+    }
+
+    function openReplaySessionReport(pp, stock) {
+        if (!pp || !(pp.trades > 0)) return;
+        const old = document.getElementById('cs-replay-report-modal');
+        if (old) old.remove();
+        const isOv = stock ? isOverseasStock(stock.code, stock.market) : false;
+        const winRate = pp.trades > 0 ? ((pp.wins / pp.trades) * 100) : 0;
+        const ov = document.createElement('div');
+        ov.id = 'cs-replay-report-modal';
+        ov.className = 'cql-modal-overlay';
+        ov.innerHTML = `
+            <div class="cql-modal cs-rp-report-modal" style="width:min(94vw, 560px); max-width:100%; padding:18px 20px; box-sizing:border-box;">
+                <div class="cql-modal-head">
+                    <div>
+                        <h3 style="margin:0; font-size:15.5px;">🏁 바 리플레이 세션 리포트 — ${escCsHtml(stock ? stock.name : '')}</h3>
+                        <p style="margin:3px 0 0; font-size:11.5px;">미래참조 0% 실전 드릴 모의 매매 성적표</p>
+                    </div>
+                    <button type="button" class="cql-close-btn" id="cs-rprep-close">✕</button>
+                </div>
+                <div class="cql-tm-kpis" style="margin:12px 0;">
+                    <div class="cql-tm-kpi cyan"><span>총 거래 수</span><strong>${pp.trades}회</strong><small>승 ${pp.wins} · 패 ${pp.trades - pp.wins}</small></div>
+                    <div class="cql-tm-kpi ${winRate >= 50 ? 'ok' : 'risk'}"><span>승률</span><strong>${winRate.toFixed(1)}%</strong><small>청산 기준</small></div>
+                    <div class="cql-tm-kpi ${pp.realizedPct >= 0 ? 'ok' : 'risk'}"><span>누적 수익률</span><strong>${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</strong><small>단리 합산</small></div>
+                    <div class="cql-tm-kpi risk"><span>최대 낙폭(MDD)</span><strong>-${(pp.maxDd || 0).toFixed(2)}%</strong><small>자산곡선 기준</small></div>
+                </div>
+                ${(pp.history && pp.history.length) ? `
+                    <div style="max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:5px;">
+                        ${pp.history.slice(0, 20).map(h => `
+                            <div class="cs-rprep-row">
+                                <span><b>${h.side === 'short' ? '📉 숏' : '📈 롱'}</b> · ${escCsHtml(h.reason)}</span>
+                                <span style="font-family:monospace;">${formatPrice(h.entry, isOv)} → ${formatPrice(h.exitPx, isOv)}</span>
+                                <strong style="color:${h.pct >= 0 ? '#10b981' : '#ef4444'}; font-family:monospace;">${h.pct >= 0 ? '+' : ''}${h.pct.toFixed(2)}%</strong>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : ''}
+                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+                    <button type="button" class="cs-dsb-btn primary" id="cs-rprep-ok">확인 · 닫기</button>
+                </div>
+            </div>
+        `;
+        ov.querySelector('#cs-rprep-close').addEventListener('click', () => ov.remove());
+        ov.querySelector('#cs-rprep-ok').addEventListener('click', () => ov.remove());
+        ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+        document.body.appendChild(ov);
+    }
+
     function startBarReplay() {
         const full = state.currentCandles || [];
         if (full.length < 15) {
@@ -10423,18 +10779,28 @@
             return;
         }
         state.replayMode = true;
+        state.replayPickStartMode = false;
         state.replayFullCandles = full.slice();
-        state.replayIdx = Math.max(12, Math.floor(full.length * 0.65));
-        state.replayPaper = { pos: null, realizedPct: 0, trades: 0 };
+        const minIdx = Math.min(12, Math.max(0, full.length - 2));
+        state.replayIdx = Math.max(minIdx, Math.floor(full.length * 0.65));
+        state.replayPaper = { pos: null, realizedPct: 0, trades: 0, wins: 0, eq: 100, peakEq: 100, maxDd: 0, history: [] };
         const btn = document.getElementById('cs-btn-bar-replay');
         if (btn) btn.classList.add('active');
         applyReplayStep(state.replayIdx);
         renderReplayDeck();
     }
-    function stopBarReplay() {
+    function stopBarReplay(showReport = false) {
         if (state.replayTimer) { clearInterval(state.replayTimer); state.replayTimer = null; }
         const full = state.replayFullCandles;
+        const paperSnap = state.replayPaper ? { ...state.replayPaper, history: [...(state.replayPaper.history || [])] } : null;
+        const stSnap = state.currentStock;
+        if (showReport && paperSnap && paperSnap.pos && Array.isArray(full) && full[state.replayIdx]) {
+            const curC = full[state.replayIdx];
+            recordReplayTrade(paperSnap.pos.side, paperSnap.pos.entry, curC.close, '종료 시가 청산', String(curC.time || ''));
+            Object.assign(paperSnap, state.replayPaper);
+        }
         state.replayMode = false;
+        state.replayPickStartMode = false;
         state.replayFullCandles = null;
         const btn = document.getElementById('cs-btn-bar-replay');
         if (btn) btn.classList.remove('active');
@@ -10443,37 +10809,104 @@
         if (Array.isArray(full) && full.length && state.candlestickSeries) {
             state.currentCandles = full;
             state.candlestickSeries.setData(full);
+            state.currentICTZones = calculateICTConcepts(full, state.strictMode);
+            state.currentICTSignals = calculateICTSignals(full);
+            state.currentHTSSignals = calculateHTSSignals(full);
+            state.currentRSIInfo = computeHTSRSI(full, 14);
+            if (state.supportLineSeries && Array.isArray(state.currentSupportLineData) && state.currentSupportLineData.length >= 2) {
+                try { state.supportLineSeries.setData(state.currentSupportLineData); } catch (e) {}
+            }
+            if (state.stoplossLineSeries && state.currentStock && state.currentStock.stopPrice > 0) {
+                const t0 = full[0].time, t1 = full[full.length - 1].time;
+                if (String(t0) !== String(t1)) {
+                    try {
+                        state.stoplossLineSeries.setData([
+                            { time: t0, value: state.currentStock.stopPrice },
+                            { time: t1, value: state.currentStock.stopPrice }
+                        ]);
+                    } catch (e) {}
+                }
+            }
             if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
                 window.ChartQuantLab.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
             }
+            refreshMarkersAndSeries();
             redrawDrawings();
+        }
+        if (showReport && paperSnap && paperSnap.trades > 0) {
+            openReplaySessionReport(paperSnap, stSnap);
         }
     }
     function applyReplayStep(idx) {
         if (!state.replayMode || !state.replayFullCandles) return;
         const full = state.replayFullCandles;
-        const clamped = Math.max(25, Math.min(full.length - 1, idx));
+        const minIdx = Math.min(12, Math.max(0, full.length - 2));
+        const prevIdx = state.replayIdx;
+        const clamped = Math.max(minIdx, Math.min(full.length - 1, idx));
         state.replayIdx = clamped;
         const slice = full.slice(0, clamped + 1);
+        const lastC = slice[slice.length - 1];
+        const toTs = (t) => (typeof t === 'number' ? t : new Date(t).getTime());
+        const lastTs = lastC ? toTs(lastC.time) : Infinity;
+
+        // Forward step bracket SL/TP intrabar breach check
+        if (clamped > prevIdx && state.replayPaper && state.replayPaper.pos && lastC) {
+            const pos = state.replayPaper.pos;
+            const isShort = pos.side === 'short';
+            const hitSl = pos.slPrice > 0 && (isShort ? lastC.high >= pos.slPrice : lastC.low <= pos.slPrice);
+            const hitTp = pos.tpPrice > 0 && (isShort ? lastC.low <= pos.tpPrice : lastC.high >= pos.tpPrice);
+            if (hitSl) {
+                const p = recordReplayTrade(pos.side, pos.entry, pos.slPrice, '자동 손절(SL)', String(lastC.time || ''));
+                showScannerToast(`🛑 모의 ${isShort ? '숏' : '롱'} 자동 손절 체결 (${p.toFixed(2)}%)`);
+            } else if (hitTp) {
+                const p = recordReplayTrade(pos.side, pos.entry, pos.tpPrice, '자동 익절(TP)', String(lastC.time || ''));
+                showScannerToast(`🎯 모의 ${isShort ? '숏' : '롱'} 자동 익절 체결 (+${p.toFixed(2)}%)`);
+            }
+        }
+
         state.currentCandles = slice;
         if (state.candlestickSeries) {
             state.candlestickSeries.setData(slice);
         }
+        // Zero-lookahead recomputation of ICT/HTS/RSI & slicing of support/stoploss series
+        state.currentICTZones = calculateICTConcepts(slice, state.strictMode);
+        state.currentICTSignals = calculateICTSignals(slice);
+        state.currentHTSSignals = calculateHTSSignals(slice);
+        state.currentRSIInfo = computeHTSRSI(slice, 14);
+        if (state.supportLineSeries) {
+            const slicedSup = (state.currentSupportLineData || []).filter(pt => toTs(pt.time) <= lastTs);
+            try { state.supportLineSeries.setData(slicedSup.length >= 2 ? slicedSup : []); } catch (e) {}
+        }
+        if (state.stoplossLineSeries && state.currentStock && state.currentStock.stopPrice > 0 && slice.length >= 2) {
+            const t0 = slice[0].time, t1 = lastC.time;
+            try {
+                state.stoplossLineSeries.setData(String(t0) !== String(t1)
+                    ? [{ time: t0, value: state.currentStock.stopPrice }, { time: t1, value: state.currentStock.stopPrice }]
+                    : []);
+            } catch (e) {}
+        }
         if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
             window.ChartQuantLab.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
         }
+        refreshMarkersAndSeries();
         redrawDrawings();
         renderReplayDeck();
-        if (clamped >= full.length - 1 && state.replayTimer) {
-            clearInterval(state.replayTimer);
-            state.replayTimer = null;
-            renderReplayDeck();
+        if (clamped >= full.length - 1) {
+            if (state.replayTimer) {
+                clearInterval(state.replayTimer);
+                state.replayTimer = null;
+                renderReplayDeck();
+            }
+            if (state.replayPaper && state.replayPaper.trades > 0 && clamped > prevIdx) {
+                openReplaySessionReport(state.replayPaper, state.currentStock);
+            }
         }
     }
     function renderReplayDeck() {
         const deck = document.getElementById('cs-replay-deck');
         if (!deck || !state.replayMode || !state.replayFullCandles) return;
         const full = state.replayFullCandles;
+        const minIdx = Math.min(12, Math.max(0, full.length - 2));
         const curC = full[state.replayIdx] || full[full.length - 1];
         const isOv = state.currentStock ? isOverseasStock(state.currentStock.code, state.currentStock.market) : false;
         const tStr = typeof curC.time === 'number'
@@ -10481,11 +10914,13 @@
             : String(curC.time || '');
         const pp = state.replayPaper;
         const openPct = pp.pos ? (((curC.close - pp.pos.entry) / pp.pos.entry) * 100 * (pp.pos.side === 'short' ? -1 : 1)) : 0;
+        const winRate = pp.trades > 0 ? Math.round((pp.wins / pp.trades) * 100) : 0;
         deck.style.display = 'flex';
         deck.innerHTML = `
             <span class="cs-rp-badge">▶ 바 리플레이 (미래참조 0%)</span>
             <span class="cs-rp-date">${escCsHtml(tStr)} · ${state.replayIdx + 1}/${full.length}봉 · 종가 <b>${formatPrice(curC.close, isOv)}</b></span>
-            <input type="range" id="cs-rp-slider" min="25" max="${full.length - 1}" value="${state.replayIdx}" style="width:120px;">
+            <button type="button" class="cs-dsb-btn ${state.replayPickStartMode ? 'primary' : ''}" id="cs-rp-pick-start" title="차트의 원하는 캔들을 클릭해 리플레이 시작봉으로 지정">${state.replayPickStartMode ? '✂️ 캔들 클릭 대기중…' : '✂️ 시작봉 선택'}</button>
+            <input type="range" id="cs-rp-slider" min="${minIdx}" max="${full.length - 1}" value="${state.replayIdx}" style="width:110px;">
             <button type="button" class="cs-dsb-btn" id="cs-rp-prev" title="이전 1봉">◀</button>
             <button type="button" class="cs-dsb-btn primary" id="cs-rp-play">${state.replayTimer ? '⏸ 정지' : '▶ 재생'}</button>
             <button type="button" class="cs-dsb-btn" id="cs-rp-next" title="다음 1봉">▶ +1봉</button>
@@ -10494,13 +10929,29 @@
                 <option value="700" ${state.replaySpeedMs === 700 ? 'selected' : ''}>2x</option>
                 <option value="320" ${state.replaySpeedMs === 320 ? 'selected' : ''}>5x</option>
             </select>
+            <label class="cs-rp-bracket-lbl" title="자동 손절 % (0 또는 빈칸=해제)">SL-<input type="number" id="cs-rp-sl" min="0" max="50" step="0.5" value="${state.replaySlPct || ''}" class="cs-rp-num">%</label>
+            <label class="cs-rp-bracket-lbl" title="자동 익절 % (0 또는 빈칸=해제)">TP+<input type="number" id="cs-rp-tp" min="0" max="200" step="0.5" value="${state.replayTpPct || ''}" class="cs-rp-num">%</label>
             ${!pp.pos
-                ? `<button type="button" class="cs-dsb-btn" id="cs-rp-buy" style="border-color:#10b981;color:#10b981;">모의 매수</button>`
-                : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:#f59e0b;color:#f59e0b;">청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`
+                ? `<button type="button" class="cs-dsb-btn" id="cs-rp-buy" style="border-color:#10b981;color:#10b981;">📈 모의 매수</button>
+                   <button type="button" class="cs-dsb-btn" id="cs-rp-short" style="border-color:#ef4444;color:#ef4444;">📉 모의 숏</button>`
+                : `<button type="button" class="cs-dsb-btn" id="cs-rp-close-pos" style="border-color:#f59e0b;color:#f59e0b;">${pp.pos.side === 'short' ? '숏' : '롱'} 청산 (${openPct >= 0 ? '+' : ''}${openPct.toFixed(2)}%)</button>`
             }
-            <span class="cs-rp-pnl">누적 모의: <b style="color:${pp.realizedPct >= 0 ? '#10b981' : '#ef4444'};">${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</b> (${pp.trades}회)</span>
+            <span class="cs-rp-pnl">누적: <b style="color:${pp.realizedPct >= 0 ? '#10b981' : '#ef4444'};">${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}%</b> (${pp.trades}회${pp.trades ? `·승률${winRate}%` : ''})</span>
             <button type="button" class="cs-dsb-btn danger" id="cs-rp-exit">✕ 종료</button>
         `;
+        deck.querySelector('#cs-rp-pick-start').addEventListener('click', () => {
+            if (state.replayTimer) { clearInterval(state.replayTimer); state.replayTimer = null; }
+            state.replayPickStartMode = !state.replayPickStartMode;
+            if (state.replayPickStartMode && state.candlestickSeries) {
+                const cursorBtn = document.querySelector('#cs-drawing-toolbar .cs-draw-btn[data-tool="cursor"]');
+                if (cursorBtn) cursorBtn.click();
+                state.candlestickSeries.setData(full);
+                showScannerToast('✂️ 차트에서 리플레이를 시작할 캔들을 클릭하세요 (ESC 취소)');
+            } else {
+                applyReplayStep(state.replayIdx);
+            }
+            renderReplayDeck();
+        });
         deck.querySelector('#cs-rp-slider').addEventListener('input', (e) => applyReplayStep(Number(e.target.value)));
         deck.querySelector('#cs-rp-prev').addEventListener('click', () => applyReplayStep(state.replayIdx - 1));
         deck.querySelector('#cs-rp-next').addEventListener('click', () => applyReplayStep(state.replayIdx + 1));
@@ -10509,6 +10960,7 @@
                 clearInterval(state.replayTimer); state.replayTimer = null;
                 renderReplayDeck();
             } else {
+                state.replayPickStartMode = false;
                 state.replayTimer = setInterval(() => applyReplayStep(state.replayIdx + 1), state.replaySpeedMs);
                 renderReplayDeck();
             }
@@ -10520,20 +10972,638 @@
                 state.replayTimer = setInterval(() => applyReplayStep(state.replayIdx + 1), state.replaySpeedMs);
             }
         });
+        const slIn = deck.querySelector('#cs-rp-sl');
+        if (slIn) slIn.addEventListener('change', () => { state.replaySlPct = Math.max(0, Number(slIn.value) || 0); });
+        const tpIn = deck.querySelector('#cs-rp-tp');
+        if (tpIn) tpIn.addEventListener('change', () => { state.replayTpPct = Math.max(0, Number(tpIn.value) || 0); });
+        const openPos = (side) => {
+            const slP = state.replaySlPct > 0 ? (side === 'short' ? curC.close * (1 + state.replaySlPct / 100) : curC.close * (1 - state.replaySlPct / 100)) : 0;
+            const tpP = state.replayTpPct > 0 ? (side === 'short' ? curC.close * (1 - state.replayTpPct / 100) : curC.close * (1 + state.replayTpPct / 100)) : 0;
+            pp.pos = { side, entry: curC.close, slPrice: slP, tpPrice: tpP };
+            renderReplayDeck();
+        };
         const buyBtn = deck.querySelector('#cs-rp-buy');
-        if (buyBtn) buyBtn.addEventListener('click', () => { pp.pos = { side: 'long', entry: curC.close }; renderReplayDeck(); });
+        if (buyBtn) buyBtn.addEventListener('click', () => openPos('long'));
+        const shortBtn = deck.querySelector('#cs-rp-short');
+        if (shortBtn) shortBtn.addEventListener('click', () => openPos('short'));
         const closePosBtn = deck.querySelector('#cs-rp-close-pos');
         if (closePosBtn) closePosBtn.addEventListener('click', () => {
-            pp.realizedPct = Number((pp.realizedPct + openPct).toFixed(2));
-            pp.trades += 1;
-            pp.pos = null;
+            recordReplayTrade(pp.pos.side, pp.pos.entry, curC.close, '수동 청산', tStr);
             renderReplayDeck();
         });
-        deck.querySelector('#cs-rp-exit').addEventListener('click', stopBarReplay);
+        deck.querySelector('#cs-rp-exit').addEventListener('click', () => stopBarReplay(true));
     }
+
+    // =========================================================================
+    // [U1 #1] Visible-Range Volume Profile (📊 매물대 VRVP + POC + 70% Value Area)
+    // =========================================================================
+    function renderVrvpOnCanvas(ctx, chart, series, candles) {
+        if (!ctx || !chart || !series || !Array.isArray(candles) || candles.length < 10) return;
+        const W = ctx.canvas.width || 0;
+        const H = ctx.canvas.height || 0;
+        if (W < 180 || H < 120) return;
+        let vr = null;
+        try { vr = chart.timeScale().getVisibleLogicalRange(); } catch (e) {}
+        const fromIdx = vr ? Math.max(0, Math.floor(vr.from)) : Math.max(0, candles.length - 135);
+        const toIdx = vr ? Math.min(candles.length - 1, Math.ceil(vr.to)) : candles.length - 1;
+        if (toIdx - fromIdx < 5) return;
+
+        let minLo = Infinity, maxHi = -Infinity;
+        for (let i = fromIdx; i <= toIdx; i++) {
+            const c = candles[i];
+            if (!c) continue;
+            if (c.low > 0 && c.low < minLo) minLo = c.low;
+            if (c.high > 0 && c.high > maxHi) maxHi = c.high;
+        }
+        if (!(maxHi > minLo) || !Number.isFinite(minLo)) return;
+
+        const NUM_BINS = 30;
+        const step = (maxHi - minLo) / NUM_BINS;
+        const bins = Array.from({ length: NUM_BINS }, (_, idx) => ({
+            lo: minLo + idx * step,
+            hi: minLo + (idx + 1) * step,
+            mid: minLo + (idx + 0.5) * step,
+            upVol: 0,
+            dnVol: 0,
+            total: 0
+        }));
+
+        let totalVol = 0;
+        for (let i = fromIdx; i <= toIdx; i++) {
+            const c = candles[i];
+            const v = Number(c.volume) > 0 ? Number(c.volume) : 1;
+            const isUp = Number(c.close) >= Number(c.open);
+            const bStart = Math.max(0, Math.min(NUM_BINS - 1, Math.floor((c.low - minLo) / step)));
+            const bEnd = Math.max(0, Math.min(NUM_BINS - 1, Math.floor((c.high - minLo) / step)));
+            const span = Math.max(1, bEnd - bStart + 1);
+            const share = v / span;
+            for (let b = bStart; b <= bEnd; b++) {
+                if (isUp) bins[b].upVol += share;
+                else bins[b].dnVol += share;
+                bins[b].total += share;
+            }
+            totalVol += v;
+        }
+        if (!(totalVol > 0)) return;
+
+        let pocIdx = 0, maxBinVol = 0;
+        bins.forEach((b, idx) => {
+            if (b.total > maxBinVol) { maxBinVol = b.total; pocIdx = idx; }
+        });
+        if (!(maxBinVol > 0)) return;
+
+        // Expand greedily from POC for 70% Value Area
+        let vaLoIdx = pocIdx, vaHiIdx = pocIdx, vaSum = bins[pocIdx].total;
+        const vaTarget = totalVol * 0.70;
+        while (vaSum < vaTarget && (vaLoIdx > 0 || vaHiIdx < NUM_BINS - 1)) {
+            const upNext = vaHiIdx < NUM_BINS - 1 ? bins[vaHiIdx + 1].total : -1;
+            const dnNext = vaLoIdx > 0 ? bins[vaLoIdx - 1].total : -1;
+            if (upNext >= dnNext && vaHiIdx < NUM_BINS - 1) {
+                vaHiIdx++; vaSum += bins[vaHiIdx].total;
+            } else if (vaLoIdx > 0) {
+                vaLoIdx--; vaSum += bins[vaLoIdx].total;
+            } else break;
+        }
+
+        let priceScaleW = 74;
+        try {
+            const ps = chart.priceScale('right');
+            if (ps && typeof ps.width === 'function') {
+                const pw = Number(ps.width());
+                if (Number.isFinite(pw) && pw > 40) priceScaleW = Math.ceil(pw) + 4;
+            }
+        } catch (e) {}
+        const rightEdge = Math.max(120, W - priceScaleW);
+        const maxBarW = Math.min(130, Math.max(54, Math.round(rightEdge * 0.18)));
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const isOv = state.currentStock ? isOverseasStock(state.currentStock.code, state.currentStock.market) : false;
+
+        // 1) Shaded 70% Value Area Band (VAH ~ VAL)
+        const yVah = series.priceToCoordinate(bins[vaHiIdx].hi);
+        const yVal = series.priceToCoordinate(bins[vaLoIdx].lo);
+        if (yVah != null && yVal != null && Number.isFinite(yVah) && Number.isFinite(yVal)) {
+            const topY = Math.min(yVah, yVal);
+            const bandH = Math.max(2, Math.abs(yVal - yVah));
+            ctx.save();
+            ctx.fillStyle = isLight ? 'rgba(245, 158, 11, 0.06)' : 'rgba(251, 191, 36, 0.06)';
+            ctx.fillRect(44, topY, Math.max(20, rightEdge - 44), bandH);
+            ctx.strokeStyle = isLight ? 'rgba(217, 119, 6, 0.35)' : 'rgba(251, 191, 36, 0.28)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 4]);
+            ctx.beginPath();
+            ctx.moveTo(44, yVah); ctx.lineTo(rightEdge, yVah);
+            ctx.moveTo(44, yVal); ctx.lineTo(rightEdge, yVal);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.font = '700 9.5px monospace';
+            ctx.fillStyle = isLight ? '#b45309' : '#fcd34d';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'bottom';
+            ctx.fillText('VAH', rightEdge - 4, yVah - 2);
+            ctx.textBaseline = 'top';
+            ctx.fillText('VAL', rightEdge - 4, yVal + 2);
+            ctx.restore();
+        }
+
+        // 2) 30-Bucket Up/Down Horizontal Volume Histogram along Right Margin
+        ctx.save();
+        for (let i = 0; i < NUM_BINS; i++) {
+            const b = bins[i];
+            if (!(b.total > 0)) continue;
+            const yTop = series.priceToCoordinate(b.hi);
+            const yBot = series.priceToCoordinate(b.lo);
+            if (yTop == null || yBot == null || !Number.isFinite(yTop) || !Number.isFinite(yBot)) continue;
+            const rectTop = Math.min(yTop, yBot) + 0.5;
+            const rectH = Math.max(1.5, Math.abs(yBot - yTop) - 1);
+            const totalW = Math.max(2, (b.total / maxBinVol) * maxBarW);
+            const upW = totalW * (b.upVol / b.total);
+            const dnW = totalW - upW;
+            const inVa = i >= vaLoIdx && i <= vaHiIdx;
+            const alpha = i === pocIdx ? 0.72 : (inVa ? 0.42 : 0.22);
+
+            // Down volume (left half of bar)
+            if (dnW > 0.5) {
+                ctx.fillStyle = isLight ? `rgba(59, 130, 246, ${alpha})` : `rgba(96, 165, 250, ${alpha})`;
+                ctx.fillRect(rightEdge - totalW, rectTop, dnW, rectH);
+            }
+            // Up volume (right half touching price axis)
+            if (upW > 0.5) {
+                ctx.fillStyle = isLight ? `rgba(239, 68, 68, ${alpha})` : `rgba(248, 113, 113, ${alpha})`;
+                ctx.fillRect(rightEdge - upW, rectTop, upW, rectH);
+            }
+        }
+        ctx.restore();
+
+        // 3) POC Gold Horizontal Line + Right-Edge Price Pill
+        const pocPrice = bins[pocIdx].mid;
+        const yPoc = series.priceToCoordinate(pocPrice);
+        if (yPoc != null && Number.isFinite(yPoc) && yPoc > 8 && yPoc < H - 8) {
+            ctx.save();
+            ctx.strokeStyle = isLight ? '#d97706' : '#facc15';
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([6, 3]);
+            ctx.beginPath();
+            ctx.moveTo(44, yPoc);
+            ctx.lineTo(rightEdge, yPoc);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const pocLbl = `POC ${formatPrice(pocPrice, isOv)}`;
+            ctx.font = '800 10.5px Pretendard, sans-serif';
+            const tw = ctx.measureText(pocLbl).width + 12;
+            const bx = Math.max(48, rightEdge - tw - 4);
+            const by = Math.max(6, Math.min(H - 22, yPoc - 9));
+            ctx.fillStyle = isLight ? '#d97706' : '#eab308';
+            ctx.fillRect(bx, by, tw, 18);
+            ctx.fillStyle = '#0f172a';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(pocLbl, bx + 6, by + 9);
+            ctx.restore();
+        }
+    }
+
+    // =========================================================================
+    // [U1 #3] Zero-API 2-Pane Synchronized MTF Split View (Desktop Opt-In)
+    // =========================================================================
+    function aggregateToHigherTfCandles(candles, targetTf) {
+        if (!Array.isArray(candles) || candles.length < 5) return [];
+        const groups = new Map();
+        const getKey = (t) => {
+            let dt = null;
+            if (typeof t === 'number' && Number.isFinite(t)) {
+                dt = new Date((t > 1e12 ? t : t * 1000) + 9 * 3600 * 1000);
+            } else if (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t)) {
+                const [y, m, d] = t.slice(0, 10).split('-').map(Number);
+                dt = new Date(Date.UTC(y, m - 1, d));
+            } else if (t && typeof t === 'object' && t.year) {
+                dt = new Date(Date.UTC(t.year, t.month - 1, t.day));
+            }
+            if (!dt || isNaN(dt.getTime())) return String(t);
+            if (targetTf === '1D') {
+                return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+            }
+            if (targetTf === '1M') {
+                return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-01`;
+            }
+            // Default 1W (Monday of the week)
+            const day = dt.getUTCDay();
+            const diffToMon = (day === 0 ? -6 : 1 - day);
+            const mon = new Date(dt.getTime() + diffToMon * 86400000);
+            return `${mon.getUTCFullYear()}-${String(mon.getUTCMonth() + 1).padStart(2, '0')}-${String(mon.getUTCDate()).padStart(2, '0')}`;
+        };
+        candles.forEach(c => {
+            const k = getKey(c.time);
+            const ex = groups.get(k);
+            if (!ex) {
+                groups.set(k, { time: k, open: c.open, high: c.high, low: c.low, close: c.close, volume: Number(c.volume) || 0 });
+            } else {
+                if (c.high > ex.high) ex.high = c.high;
+                if (c.low < ex.low) ex.low = c.low;
+                ex.close = c.close;
+                ex.volume += (Number(c.volume) || 0);
+            }
+        });
+        return Array.from(groups.values());
+    }
+
+    function computeSimpleSmaData(candles, period) {
+        const out = [];
+        let sum = 0;
+        for (let i = 0; i < candles.length; i++) {
+            sum += Number(candles[i].close) || 0;
+            if (i >= period) sum -= Number(candles[i - period].close) || 0;
+            if (i >= period - 1) {
+                out.push({ time: candles[i].time, value: sum / period });
+            }
+        }
+        return out;
+    }
+
+    function destroySplitMtfChart() {
+        if (state.splitMtfChart) {
+            try { state.splitMtfChart.remove(); } catch (e) {}
+            state.splitMtfChart = null;
+        }
+        state.splitMtfSeries = null;
+        state.splitMtfCandles = [];
+        state.splitMtfPriceLines = [];
+        state._splitMtfHorizSig = '';
+        const box = document.getElementById('cs-split-mtf-chart');
+        if (box) box.innerHTML = '';
+    }
+
+    function resizeSplitMtfChart() {
+        if (!state.splitMtfEnabled || !state.splitMtfChart) return;
+        const chartEl = document.getElementById('cs-split-mtf-chart');
+        if (chartEl && chartEl.clientWidth >= 40 && chartEl.clientHeight >= 40) {
+            try {
+                state.splitMtfChart.applyOptions({
+                    width: chartEl.clientWidth,
+                    height: chartEl.clientHeight
+                });
+            } catch (e) {}
+        }
+    }
+
+    function syncSplitMtfHorizontalLines() {
+        if (!state.splitMtfSeries) return;
+        const horiz = (state.userDrawings || []).filter(d => d && d.type === 'horizontal' && Number(d.price) > 0);
+        const sig = horiz.map(h => `${Number(h.price).toFixed(4)}:${h.color || ''}:${h.dashed ? 1 : 0}`).join('|');
+        if (sig === state._splitMtfHorizSig) return;
+        state._splitMtfHorizSig = sig;
+        (state.splitMtfPriceLines || []).forEach(pl => {
+            try { state.splitMtfSeries.removePriceLine(pl); } catch (e) {}
+        });
+        state.splitMtfPriceLines = [];
+        horiz.forEach(h => {
+            try {
+                const pl = state.splitMtfSeries.createPriceLine({
+                    price: Number(h.price),
+                    color: h.color || '#38bdf8',
+                    lineWidth: 1,
+                    lineStyle: h.dashed === false ? LightweightCharts.LineStyle.Solid : LightweightCharts.LineStyle.Dashed,
+                    axisLabelVisible: true,
+                    title: '수평선'
+                });
+                state.splitMtfPriceLines.push(pl);
+            } catch (e) {}
+        });
+    }
+
+    function timeToDayStr(t) {
+        if (typeof t === 'number' && Number.isFinite(t)) {
+            return new Date((t > 1e12 ? t : t * 1000) + 9 * 3600 * 1000).toISOString().slice(0, 10);
+        }
+        if (t && typeof t === 'object' && t.year) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return String(t || '').slice(0, 10);
+    }
+
+    function syncCrosshairToSplitMtf(mainTime) {
+        if (!state.splitMtfChart || !state.splitMtfSeries || !state.splitMtfCandles.length) return;
+        state._syncingSplitXhair = true;
+        try {
+            if (mainTime == null) {
+                if (typeof state.splitMtfChart.clearCrosshairPosition === 'function') state.splitMtfChart.clearCrosshairPosition();
+            } else {
+                const targetDay = timeToDayStr(mainTime);
+                let match = null;
+                for (let i = state.splitMtfCandles.length - 1; i >= 0; i--) {
+                    if (timeToDayStr(state.splitMtfCandles[i].time) <= targetDay) {
+                        match = state.splitMtfCandles[i];
+                        break;
+                    }
+                }
+                if (match && typeof state.splitMtfChart.setCrosshairPosition === 'function') {
+                    state.splitMtfChart.setCrosshairPosition(match.close, match.time, state.splitMtfSeries);
+                }
+            }
+        } catch (e) {} finally {
+            state._syncingSplitXhair = false;
+        }
+    }
+
+    function syncCrosshairToMainFromSplit(splitTime) {
+        if (!state.chartInstance || !state.candlestickSeries || !state.currentCandles.length) return;
+        state._syncingSplitXhair = true;
+        try {
+            if (splitTime == null) {
+                if (typeof state.chartInstance.clearCrosshairPosition === 'function') state.chartInstance.clearCrosshairPosition();
+            } else {
+                const targetDay = timeToDayStr(splitTime);
+                let match = null;
+                for (let i = state.currentCandles.length - 1; i >= 0; i--) {
+                    if (timeToDayStr(state.currentCandles[i].time) <= targetDay) {
+                        match = state.currentCandles[i];
+                        break;
+                    }
+                }
+                if (match && typeof state.chartInstance.setCrosshairPosition === 'function') {
+                    state.chartInstance.setCrosshairPosition(match.close, match.time, state.candlestickSeries);
+                }
+            }
+        } catch (e) {} finally {
+            state._syncingSplitXhair = false;
+        }
+    }
+
+    function renderSplitMtfChart() {
+        destroySplitMtfChart();
+        if (!state.splitMtfEnabled) return;
+        const pane = document.getElementById('cs-split-mtf-pane');
+        const chartEl = document.getElementById('cs-split-mtf-chart');
+        const titleEl = document.getElementById('cs-split-mtf-title');
+        if (!pane || !chartEl || !state.currentCandles || state.currentCandles.length < 5) return;
+
+        const tf = state.activeTimeframe || '1D';
+        const isIntraday = tf.endsWith('m') || tf.endsWith('h');
+        const code = (state.currentStock && state.currentStock.code) ? String(state.currentStock.code).toUpperCase() : '';
+        let higherCandles = [];
+        let titleText = '◫ 상위봉 주봉(1W)';
+
+        if (isIntraday) {
+            titleText = '◫ 상위봉 일봉(1D)';
+            const cached1D = liveChartMemCache.get(`${code}:1D`);
+            if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 5) {
+                higherCandles = cached1D.dataset.candles.slice();
+            } else {
+                higherCandles = aggregateToHigherTfCandles(state.currentCandles, '1D');
+            }
+        } else if (tf === '1W') {
+            titleText = '◫ 상위봉 월봉(1M)';
+            higherCandles = aggregateToHigherTfCandles(state.currentCandles, '1M');
+        } else {
+            titleText = '◫ 상위봉 주봉(1W)';
+            higherCandles = aggregateToHigherTfCandles(state.currentCandles, '1W');
+        }
+
+        if (titleEl) titleEl.textContent = `${titleText} (${higherCandles.length}봉)`;
+        if (higherCandles.length < 3) {
+            chartEl.innerHTML = '<div style="padding:24px; text-align:center; color:#94a3b8; font-size:12px;">상위봉 집계에 필요한 캔들이 부족합니다.</div>';
+            return;
+        }
+
+        state.splitMtfCandles = higherCandles;
+        const themeOpts = getLightweightChartThemeOpts();
+        const ch = LightweightCharts.createChart(chartEl, {
+            width: Math.max(200, chartEl.clientWidth || 340),
+            height: Math.max(200, chartEl.clientHeight || 540),
+            layout: themeOpts.layout,
+            grid: themeOpts.grid,
+            crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+            rightPriceScale: { borderColor: themeOpts.rightPriceScale.borderColor },
+            timeScale: { borderColor: themeOpts.timeScale.borderColor, timeVisible: false }
+        });
+        const cs = ch.addCandlestickSeries({
+            upColor: '#ef4444',
+            downColor: '#3b82f6',
+            borderVisible: false,
+            wickUpColor: '#ef4444',
+            wickDownColor: '#3b82f6'
+        });
+        cs.setData(higherCandles);
+
+        const sma20 = computeSimpleSmaData(higherCandles, 20);
+        if (sma20.length >= 2) {
+            const s20 = ch.addLineSeries({ color: '#f59e0b', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
+            s20.setData(sma20);
+        }
+        const sma60 = computeSimpleSmaData(higherCandles, 60);
+        if (sma60.length >= 2) {
+            const s60 = ch.addLineSeries({ color: '#10b981', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
+            s60.setData(sma60);
+        }
+
+        ch.timeScale().fitContent();
+        state.splitMtfChart = ch;
+        state.splitMtfSeries = cs;
+        syncSplitMtfHorizontalLines();
+
+        ch.subscribeCrosshairMove((param) => {
+            if (!state._syncingSplitXhair) {
+                syncCrosshairToMainFromSplit(param && param.time != null ? param.time : null);
+            }
+        });
+    }
+
+    function toggleSplitMtfView(force) {
+        if (window.innerWidth <= 768 && force !== false) {
+            showScannerToast('2분할 MTF 보기는 데스크톱(>768px) 화면에서 지원됩니다.');
+            return false;
+        }
+        const next = typeof force === 'boolean' ? force : !state.splitMtfEnabled;
+        state.splitMtfEnabled = next;
+        const wrap = document.getElementById('cs-chart-wrapper');
+        const pane = document.getElementById('cs-split-mtf-pane');
+        const btn = document.getElementById('cs-btn-split-mtf');
+        if (wrap) wrap.classList.toggle('cs-split-active', next);
+        if (pane) pane.style.display = next ? 'flex' : 'none';
+        if (btn) btn.classList.toggle('active', next);
+
+        if (next) {
+            requestAnimationFrame(() => {
+                if (typeof window._csChartResizeHandler === 'function') window._csChartResizeHandler();
+                renderSplitMtfChart();
+            });
+        } else {
+            destroySplitMtfChart();
+            requestAnimationFrame(() => {
+                if (typeof window._csChartResizeHandler === 'function') window._csChartResizeHandler();
+            });
+        }
+        return next;
+    }
+
+    // =========================================================================
+    // [U1 #4] 1-Click Trade Journal Saver (📓 일지 저장) & Alt+A Quick Alert
+    // =========================================================================
+    function captureCompactChartThumb() {
+        try {
+            const box = document.getElementById('cs-chart-canvas-box');
+            if (!box) return '';
+            const canvases = Array.from(box.querySelectorAll('canvas'));
+            if (!canvases.length) return '';
+            const srcW = box.clientWidth || 640;
+            const srcH = box.clientHeight || 380;
+            const targetW = Math.min(480, Math.max(240, srcW));
+            const targetH = Math.max(140, Math.round((srcH / Math.max(1, srcW)) * targetW));
+            const out = document.createElement('canvas');
+            out.width = targetW;
+            out.height = targetH;
+            const octx = out.getContext('2d');
+            const isLight = document.body && document.body.classList.contains('light-theme');
+            octx.fillStyle = isLight ? '#ffffff' : '#0b0f19';
+            octx.fillRect(0, 0, targetW, targetH);
+            const boxRect = box.getBoundingClientRect();
+            const sx = targetW / Math.max(1, boxRect.width);
+            const sy = targetH / Math.max(1, boxRect.height);
+            canvases.forEach(cv => {
+                if (!cv.width || !cv.height) return;
+                const r = cv.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) return;
+                const dx = (r.left - boxRect.left) * sx;
+                const dy = (r.top - boxRect.top) * sy;
+                const dw = r.width * sx;
+                const dh = r.height * sy;
+                try { octx.drawImage(cv, dx, dy, dw, dh); } catch (e) {}
+            });
+            return out.toDataURL('image/jpeg', 0.62);
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function saveCurrentTradeToJournal(opts = {}) {
+        const st = state.currentStock;
+        if (!st) {
+            showScannerToast('먼저 차트에 종목을 불러온 뒤 매매일지에 저장해 주세요.');
+            return false;
+        }
+        const isOv = isOverseasStock(st.code, st.market);
+        const rPx = (v) => isOv ? Number(Number(v).toFixed(2)) : Math.round(Number(v));
+        const lastC = (state.currentCandles && state.currentCandles.length) ? state.currentCandles[state.currentCandles.length - 1] : null;
+        const curPx = (lastC && lastC.close > 0) ? lastC.close : (Number(st.price) || 0);
+        const entryPrice = Number(opts.entryPrice) > 0 ? rPx(opts.entryPrice) : rPx(curPx);
+        const stopLoss = Number(opts.stopLoss) > 0 ? rPx(opts.stopLoss) : rPx(st.stopPrice || curPx * 0.96);
+        const targetPrice = Number(opts.targetPrice) > 0 ? rPx(opts.targetPrice) : rPx(st.targetPrice || curPx * 1.08);
+        const direction = opts.direction === 'Short' ? 'Short' : 'Long';
+        const engineTags = (window.ChartQuantLab && typeof window.ChartQuantLab.getActiveKeys === 'function')
+            ? window.ChartQuantLab.getActiveKeys()
+            : [];
+        const thumb = captureCompactChartThumb();
+        const kstToday = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+        const source = opts.source || 'AI 차트 스캐너';
+        const riskAbs = Math.abs(entryPrice - stopLoss);
+        const rewardAbs = Math.abs(targetPrice - entryPrice);
+        const estRR = riskAbs > 0 ? Number((rewardAbs / riskAbs).toFixed(2)) : 0;
+
+        try {
+            const DB_KEY = 'dajavata_trader_db_v1';
+            let db = {};
+            const raw = localStorage.getItem(DB_KEY);
+            if (raw) db = JSON.parse(raw) || {};
+            if (!Array.isArray(db.journal)) db.journal = [];
+            const entry = {
+                id: 'journal-cs-' + Date.now(),
+                entryDate: kstToday,
+                exitDate: '',
+                stockName: st.name || st.code,
+                stockCode: st.code,
+                market: st.market || (isOv ? 'NASDAQ' : 'KOSPI'),
+                direction,
+                timeframe: state.activeTimeframe || '1D',
+                setup: `${source}${engineTags.length ? ` (${engineTags.join(', ')})` : ''}`,
+                entryPrice,
+                exitPrice: targetPrice,
+                stopLoss,
+                targetPrice,
+                shares: 0,
+                pnlAmount: 0,
+                realizedR: estRR,
+                ruleCompliance: 'Yes',
+                mistakes: [],
+                notes: `[${source}] ${state.activeTimeframe || '1D'} · 진입 ${formatPrice(entryPrice, isOv)} / 손절 ${formatPrice(stopLoss, isOv)} / 목표 ${formatPrice(targetPrice, isOv)} (예상 R:R 1:${estRR})${engineTags.length ? ` · 활성 엔진: ${engineTags.join(', ')}` : ''}`,
+                reviewed: false,
+                engineTags,
+                chartThumb: thumb
+            };
+            db.journal.unshift(entry);
+            localStorage.setItem(DB_KEY, JSON.stringify(db));
+            showScannerToast(`📓 매매일지에 저장 완료! (${st.name} · 진입 ${formatPrice(entryPrice, isOv)})`);
+            return true;
+        } catch (e) {
+            showScannerToast('매매일지 저장 공간이 부족합니다. 오래된 이미지를 정리해 주세요.');
+            return false;
+        }
+    }
+
+    function triggerQuickCrosshairAlert() {
+        const st = state.currentStock;
+        if (!st) return;
+        const isOv = isOverseasStock(st.code, st.market);
+        const lastC = (state.currentCandles && state.currentCandles.length) ? state.currentCandles[state.currentCandles.length - 1] : null;
+        const curPx = (lastC && lastC.close > 0) ? Number(lastC.close) : Number(st.price || 0);
+        const hoveredPx = Number(state._lastCrosshairPrice);
+        const targetRaw = (hoveredPx > 0) ? hoveredPx : curPx;
+        if (!(targetRaw > 0)) return;
+        const targetPx = isOv ? Number(targetRaw.toFixed(2)) : Math.round(targetRaw);
+        const dir = targetPx >= curPx ? 'above' : 'below';
+        addLocalPriceAlert({
+            code: st.code,
+            name: st.name,
+            price: targetPx,
+            dir,
+            note: 'Alt+A 퀵 알림'
+        });
+    }
+
+    // 차트 스캐너 연동 헬퍼 확장: window.openInDajavataScanner(code, name, opts)
+    // opts.autoIndicators (예: ['avwap']) / opts.preset / opts.timeframe 지원
+    function installOpenInDajavataScanner() {
+        window.openInDajavataScanner = function (code, name, opts = null) {
+            if (!code || code === 'MACRO') return;
+            if (window.ChartScanner && typeof window.ChartScanner.show === 'function') {
+                if (typeof window._dajavataUpdateUrlState === 'function') {
+                    window._dajavataUpdateUrlState({ view: 'scanner', code: code, id: null, name: null, tab: null, action: null, market: null, page: null });
+                }
+                if (opts && typeof opts === 'object') {
+                    if (opts.timeframe) {
+                        const normTf = normalizeTfParam(opts.timeframe);
+                        if (normTf) state.activeTimeframe = normTf;
+                    }
+                    if (Array.isArray(opts.autoIndicators) && opts.autoIndicators.length) {
+                        state._pendingAutoIndicators = opts.autoIndicators.slice();
+                    }
+                    if (opts.preset) {
+                        state._pendingPreset = String(opts.preset);
+                    }
+                }
+                window.ChartScanner.show();
+                if (opts && opts.timeframe) {
+                    const normTf = normalizeTfParam(opts.timeframe);
+                    if (normTf) syncTimeframeUi(normTf);
+                }
+                if (typeof window.ChartScanner.selectStock === 'function') {
+                    setTimeout(() => {
+                        window.ChartScanner.selectStock(code, name || '');
+                    }, 80);
+                }
+            } else {
+                const isKR = /^\d{6}$/.test(code);
+                const url = isKR
+                    ? `https://finance.naver.com/item/main.naver?code=${code}`
+                    : `https://finance.yahoo.com/quote/${code}`;
+                window.open(url, '_blank');
+            }
+        };
+    }
+    installOpenInDajavataScanner();
 
     // URL 딥링크(?view=scanner&market=US&code=NVDA&tf=15m&preset=classic&cmp=005930)로 직접 진입 시 중복 요청 없이 1회 즉시 렌더링
     document.addEventListener('DOMContentLoaded', () => {
+        installOpenInDajavataScanner();
         try {
             const params = new URLSearchParams(window.location.search);
             if (params.get('view') === 'scanner') {

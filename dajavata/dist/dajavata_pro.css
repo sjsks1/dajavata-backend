@@ -257,6 +257,59 @@
 .pro-cmdk-badge.us { background: rgba(16, 185, 129, 0.2); color: #34d399; }
 .pro-cmdk-badge.theme { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
 .pro-cmdk-badge.nav { background: rgba(168, 85, 247, 0.2); color: #c084fc; }
+.pro-cmdk-badge.cmd { background: rgba(14, 165, 233, 0.22); color: #38bdf8; }
+.pro-cmdk-badge.recent { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
+
+.pro-cmdk-wl-pill {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.pro-cmdk-wl-pill.tp { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); }
+.pro-cmdk-wl-pill.sl { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); }
+.pro-cmdk-wl-pill.pos { background: rgba(244, 63, 94, 0.16); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.35); }
+.pro-cmdk-wl-pill.neg { background: rgba(56, 189, 248, 0.16); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); }
+.pro-cmdk-wl-pill.watch { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+
+.pro-mkt-toggle {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    gap: 3px;
+}
+.pro-mkt-btn {
+    padding: 5px 11px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.14s ease;
+}
+.pro-mkt-btn.active {
+    background: linear-gradient(135deg, #2563eb, #0ea5e9);
+    color: #ffffff;
+}
+.pro-inline-tag {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+    margin-left: 4px;
+    white-space: nowrap;
+}
+.pro-inline-tag.draw { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
+.pro-inline-tag.watch { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+.pro-inline-tag.warn { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
 
 .pro-cmdk-name {
     font-size: 13.5px;
@@ -658,6 +711,63 @@ body.light-theme .pro-chip {
     color: #1e293b;
     border-color: #cbd5e1;
 }
+body.light-theme .pro-btn.success {
+    background: #ecfdf5;
+    border-color: #34d399;
+    color: #047857;
+}
+body.light-theme .pro-btn.success:hover {
+    background: #d1fae5;
+    color: #065f46;
+}
+body.light-theme .pro-btn.danger {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+body.light-theme .pro-btn.danger:hover {
+    background: #fee2e2;
+    color: #991b1b;
+}
+body.light-theme .pro-alert-pill.tp {
+    background: #ecfdf5;
+    border-color: #34d399;
+    color: #047857;
+}
+body.light-theme .pro-alert-pill.sl {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+body.light-theme .pro-alert-pill.wait {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+body.light-theme .pro-cmdk-badge.kr { background: #dbeafe; color: #1d4ed8; }
+body.light-theme .pro-cmdk-badge.us { background: #d1fae5; color: #047857; }
+body.light-theme .pro-cmdk-badge.theme { background: #fef3c7; color: #b45309; }
+body.light-theme .pro-cmdk-badge.nav { background: #f3e8ff; color: #6d28d9; }
+body.light-theme .pro-cmdk-badge.cmd { background: #e0f2fe; color: #0369a1; }
+body.light-theme .pro-cmdk-badge.recent { background: #f1f5f9; color: #475569; }
+body.light-theme .pro-cmdk-wl-pill.tp { background: #ecfdf5; color: #047857; border-color: #34d399; }
+body.light-theme .pro-cmdk-wl-pill.sl { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
+body.light-theme .pro-cmdk-wl-pill.pos { background: #ffe4e6; color: #be123c; border-color: #fda4af; }
+body.light-theme .pro-cmdk-wl-pill.neg { background: #e0f2fe; color: #0369a1; border-color: #7dd3fc; }
+body.light-theme .pro-cmdk-wl-pill.watch { background: #fef3c7; color: #b45309; border-color: #fbbf24; }
+body.light-theme .pro-mkt-toggle {
+    background: #eef2f7;
+    border-color: #cbd5e1;
+}
+body.light-theme .pro-mkt-btn {
+    color: #475569;
+}
+body.light-theme .pro-mkt-btn.active {
+    color: #ffffff;
+}
+body.light-theme .pro-inline-tag.draw { background: #e0f2fe; color: #0369a1; }
+body.light-theme .pro-inline-tag.watch { background: #fef3c7; color: #b45309; }
+body.light-theme .pro-inline-tag.warn { background: #fef3c7; color: #b45309; }
 body.light-theme .pro-preset-chip {
     background: #eff6ff;
     color: #1d4ed8;

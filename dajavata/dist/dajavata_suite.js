@@ -144,6 +144,8 @@
 
     function getLiveUsdKrw() {
         try {
+            const winMi = window._dajavataMarketIndicesCache && window._dajavataMarketIndicesCache.indices && window._dajavataMarketIndicesCache.indices.USDKRW;
+            if (winMi && Number(winMi.price || winMi.val) > 900) return Number(winMi.price || winMi.val);
             const u = memCache.marketIndices && memCache.marketIndices.indices && memCache.marketIndices.indices.USDKRW;
             if (u && Number(u.price || u.val) > 900) return Number(u.price || u.val);
             const ob = memCache.marketNote && memCache.marketNote.overnight_board && memCache.marketNote.overnight_board.items;
@@ -152,7 +154,7 @@
                 if (fx && Number(fx.price) > 900) return Number(fx.price);
             }
         } catch (e) {}
-        return 1350;
+        return 1380;
     }
 
     // =========================================================================
@@ -550,7 +552,7 @@
                         cat: 'econ',
                         diff,
                         tag: diff === 0 ? '오늘 지표' : `지표 D-${diff}`,
-                        color: impStr === 'high' ? '#f87171' : '#f59e0b',
+                        tone: impStr === 'high' ? 'red' : 'amber',
                         title: ev.event || ev.name || '경제지표',
                         sub: rawDt
                     });
@@ -573,7 +575,7 @@
                         cat: 'earn',
                         diff,
                         tag: diff === 0 ? '오늘 실적' : `실적 D-${diff}`,
-                        color: '#a78bfa',
+                        tone: 'purple',
                         title: `${er.symbol || ''} ${er.name || ''}`.trim(),
                         sub: rawDt,
                         code: er.symbol || ''
@@ -590,7 +592,7 @@
                         cat: 'ipo_lock',
                         diff,
                         tag: diff === 0 ? '오늘 해제' : `의무보유 D-${diff}`,
-                        color: '#f87171',
+                        tone: 'red',
                         title: `${lk.name || lk.stockName || '-'}${ratio}`,
                         sub: lk.date,
                         code: lk.code || ''
@@ -610,7 +612,7 @@
                         cat: 'ipo_lock',
                         diff: Math.max(0, subDiff),
                         tag: subDiff <= 0 ? '청약 진행중' : `청약 D-${subDiff}`,
-                        color: '#34d399',
+                        tone: 'green',
                         title: `${ip.name || '-'} ${priceLabel ? `(${priceLabel})` : ''}`.trim(),
                         sub: subStart
                     });
@@ -619,7 +621,7 @@
                         cat: 'ipo_lock',
                         diff: listDiff,
                         tag: listDiff === 0 ? '오늘 상장' : `신규상장 D-${listDiff}`,
-                        color: '#38bdf8',
+                        tone: 'blue',
                         title: `${ip.name || '-'} ${priceLabel ? `(공모가 ${priceLabel})` : ''}`.trim(),
                         sub: listDt
                     });
@@ -772,9 +774,9 @@
                             <div class="dj-list-rows">
                                 ${filteredEvents.length > 0 ? filteredEvents.slice(0, 6).map(ev => `
                                     <div class="dj-list-row ${ev.code ? 'clickable' : ''}" ${ev.code ? `data-dj-scan-code="${esc(ev.code)}" data-dj-scan-name="${esc(ev.title)}"` : ''}>
-                                        <span style="font-size:10.5px; font-weight:800; padding:2px 7px; border-radius:6px; background:${ev.color}22; color:${ev.color}; flex-shrink:0;">${esc(ev.tag)}</span>
+                                        <span class="dj-ev-tag ev-${esc(ev.tone || 'blue')}">${esc(ev.tag)}</span>
                                         <span class="dj-list-title">${esc(ev.title)}</span>
-                                        <span style="font-size:11px; color:#94a3b8; flex-shrink:0;">${esc(String(ev.sub || '').slice(5, 10))}</span>
+                                        <span class="dj-muted" style="font-size:11px; flex-shrink:0;">${esc(String(ev.sub || '').slice(5, 10))}</span>
                                     </div>
                                 `).join('') : `
                                     <div class="dj-list-row" style="color:#94a3b8;">
@@ -997,7 +999,9 @@
             mount.querySelectorAll('[data-dj-theme]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const name = btn.getAttribute('data-dj-theme');
-                    if (name && typeof window.openThemeDetailByName === 'function') {
+                    if (name && window.DajavataApp && typeof window.DajavataApp.openTheme === 'function') {
+                        window.DajavataApp.openTheme(name);
+                    } else if (name && typeof window.openThemeDetailByName === 'function') {
                         window.openThemeDetailByName(name);
                     } else if (name) {
                         const u = new URL(window.location.href);
@@ -1037,8 +1041,9 @@
     };
 
     const XRAY_STATE_KEY = 'dajavata_xray_state_v1';
-    function loadXRayState() {
-        const def = {
+    let _lastSavedXrayRaw = null;
+    function getDefaultXRayState() {
+        return {
             holdings: XRAY_PRESETS.barbell.map(x => ({ ...x })),
             days: 252,
             initialMan: 1000,
@@ -1046,24 +1051,52 @@
             rebalance: 'none',
             benchmark: 'SPY',
         };
+    }
+    function loadXRayState() {
+        const def = getDefaultXRayState();
         try {
-            const raw = JSON.parse(localStorage.getItem(XRAY_STATE_KEY) || 'null');
+            const rawStr = localStorage.getItem(XRAY_STATE_KEY);
+            _lastSavedXrayRaw = rawStr;
+            const raw = JSON.parse(rawStr || 'null');
             if (raw && Array.isArray(raw.holdings) && raw.holdings.length >= 1) {
                 return { ...def, ...raw, loading: false, result: null, error: '' };
             }
         } catch (e) {}
         return { ...def, loading: false, result: null, error: '' };
     }
+    function syncXRayFromStorage(force = false) {
+        try {
+            const rawStr = localStorage.getItem(XRAY_STATE_KEY);
+            if (!force && rawStr === _lastSavedXrayRaw) return false;
+            _lastSavedXrayRaw = rawStr;
+            const def = getDefaultXRayState();
+            const raw = JSON.parse(rawStr || 'null');
+            const next = (raw && Array.isArray(raw.holdings) && raw.holdings.length >= 1) ? { ...def, ...raw } : def;
+            xrayState.holdings = next.holdings.map(h => ({ ...h }));
+            xrayState.days = Number(next.days) || 252;
+            xrayState.initialMan = Number(next.initialMan) || 1000;
+            xrayState.monthlyMan = Number(next.monthlyMan) || 0;
+            xrayState.rebalance = next.rebalance || 'none';
+            xrayState.benchmark = next.benchmark || 'SPY';
+            xrayState.result = null;
+            xrayState.error = '';
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
     function saveXRayState() {
         try {
-            localStorage.setItem(XRAY_STATE_KEY, JSON.stringify({
+            const serialized = JSON.stringify({
                 holdings: xrayState.holdings,
                 days: xrayState.days,
                 initialMan: xrayState.initialMan,
                 monthlyMan: xrayState.monthlyMan,
                 rebalance: xrayState.rebalance,
                 benchmark: xrayState.benchmark,
-            }));
+            });
+            localStorage.setItem(XRAY_STATE_KEY, serialized);
+            _lastSavedXrayRaw = serialized;
         } catch (e) {}
     }
 
@@ -1397,6 +1430,7 @@
     }
 
     function renderPortfolioXRay(targetEl) {
+        syncXRayFromStorage(false);
         saveXRayState();
         const totalWeight = xrayState.holdings.reduce((s, h) => s + (Number(h.weight) || 0), 0);
         const benchNames = { SPY: 'S&P 500 (SPY)', QQQ: 'NASDAQ 100 (QQQ)', '069500': 'KOSPI 200 (KODEX)' };
@@ -1624,11 +1658,21 @@
                             .slice(0, 8);
                         if (held.length >= 2) {
                             const sumVal = held.reduce((s, x) => s + x.valKrw, 0);
-                            xrayState.holdings = held.map(x => ({
+                            const mapped = held.map(x => ({
                                 code: x.code,
                                 name: x.name,
+                                valKrw: x.valKrw,
                                 weight: Math.max(1, Math.round((x.valKrw / sumVal) * 100))
                             }));
+                            const wSum = mapped.reduce((s, x) => s + x.weight, 0);
+                            if (wSum !== 100) {
+                                let maxIdx = 0;
+                                for (let i = 1; i < mapped.length; i++) {
+                                    if (mapped[i].valKrw > mapped[maxIdx].valKrw) maxIdx = i;
+                                }
+                                mapped[maxIdx].weight = Math.max(1, mapped[maxIdx].weight + (100 - wSum));
+                            }
+                            xrayState.holdings = mapped.map(({ code, name, weight }) => ({ code, name, weight }));
                             xrayState.error = '';
                         } else {
                             xrayState.error = '워치리스트에 수량과 단가가 입력된 보유 종목이 2개 이상 있어야 실보유 평가비중으로 불러올 수 있습니다.';
@@ -1805,9 +1849,12 @@
                     window.history.replaceState({}, '', u.toString());
                 } catch (e) {}
             }
-            if (tab === 'xray' && !xrayWrap.dataset.rendered) {
-                xrayWrap.dataset.rendered = '1';
-                renderPortfolioXRay(xrayWrap);
+            if (tab === 'xray') {
+                const changed = syncXRayFromStorage(false);
+                if (!xrayWrap.dataset.rendered || changed) {
+                    xrayWrap.dataset.rendered = '1';
+                    renderPortfolioXRay(xrayWrap);
+                }
             }
         };
 
@@ -2002,6 +2049,7 @@
             const feedSuffix = metaFeedBits.length ? `  ·  ${metaFeedBits.join(' · ')}` : '';
             const qlSt = (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function') ? window.ChartQuantLab.getState() : {};
             const qlTags = [
+                qlSt.showAvwap && 'AVWAP',
                 qlSt.showVcp && 'VCP', qlSt.showOneil && 'FTD', qlSt.showStockbee && 'MB·EP',
                 qlSt.showAutoFib && '피보나치', qlSt.showVolSr && '볼륨S/R', qlSt.showSmc && 'SMC',
                 qlSt.showKlc && '키레벨', qlSt.showMtf && 'MTF', qlSt.showAcp && '오토패턴',
@@ -2058,7 +2106,7 @@
             const entry = g('sb-val-entry');
             const stop = g('sb-val-stop');
             const target = g('sb-val-target');
-            const mom = g('sb-val-momentum');
+            const mom = g('sb-val-tech');
 
             drawCardBaseFrame(ctx, W, H, 'AI STOCK BRIEFING', `${name} (${code})`, `현재가 ${price} (${chg})  ·  AI 진단: ${verdict}`);
 
@@ -2067,7 +2115,7 @@
                 { lbl: '🎯 추천 매수 진입 구간', val: entry, col: '#38bdf8' },
                 { lbl: '✂️ 원칙 손절가 (-1R)', val: stop, col: '#f87171' },
                 { lbl: '🏆 1차 목표가 (TP1)', val: target, col: '#34d399' },
-                { lbl: '⚡ 추세 · 모멘텀 스코어', val: mom, col: '#fbbf24' },
+                { lbl: '⚡ 추세 · 기술적 모멘텀', val: mom, col: '#fbbf24' },
             ];
             cards.forEach((c, idx) => {
                 const cw = 262, ch = 128;
@@ -2085,8 +2133,11 @@
                 ctx.fillText(c.lbl, cx + 18, cy + 36);
 
                 ctx.fillStyle = c.col;
-                ctx.font = '900 24px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(c.val.slice(0, 16), cx + 18, cy + 86);
+                const vStr = String(c.val || '-');
+                ctx.font = vStr.length > 15
+                    ? '900 18px Pretendard, "Malgun Gothic", sans-serif'
+                    : '900 24px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(vStr.slice(0, 22), cx + 18, cy + 86);
             });
 
             // 모달 내 미니 캔버스 차트 합성
@@ -2319,55 +2370,113 @@
     // FEATURE 4: 실전 투자 통합 계산기 스위트 (물타기 · 미국주식 양도세 · 월배당 복리)
     // =========================================================================
     const CALC_SUITE_KEY = 'dajavata_calc_suite_v1';
+    let _lastSavedCalcRaw = null;
+    function getDefaultAvgState() {
+        return {
+            currency: 'KRW',
+            curPrice: 80000,
+            curQty: 100,
+            stages: [
+                { price: 65000, qty: 100 },
+                { price: 58000, qty: 100 },
+            ],
+            targetAvg: 70000,
+            nextBuyPrice: 62000,
+        };
+    }
+    function getDefaultTaxState() {
+        return {
+            fxRate: 1380,
+            fxCustom: false,
+            rows: [
+                { name: 'NVDA (수익 실현)', gainUsd: 4500 },
+                { name: 'TSLA (수익 실현)', gainUsd: 1800 },
+                { name: 'INTC (손실 통산)', gainUsd: -1200 },
+            ],
+        };
+    }
+    function getDefaultDivState() {
+        return {
+            initMan: 3000,
+            monthlyMan: 100,
+            divYield: 4.5,
+            priceGrowth: 5.0,
+            years: 15,
+            drip: true,
+            taxFree: false, // false = 일반 15.4%, true = ISA/연금 0%
+        };
+    }
     function loadSavedCalcSuite() {
-        try { return JSON.parse(localStorage.getItem(CALC_SUITE_KEY) || 'null') || {}; }
-        catch (e) { return {}; }
+        try {
+            const rawStr = localStorage.getItem(CALC_SUITE_KEY);
+            _lastSavedCalcRaw = rawStr;
+            return JSON.parse(rawStr || 'null') || {};
+        } catch (e) {
+            return {};
+        }
     }
     function saveCalcSuite() {
         try {
-            localStorage.setItem(CALC_SUITE_KEY, JSON.stringify({
+            const serialized = JSON.stringify({
                 avg: avgCalcState,
                 tax: taxCalcState,
                 div: divCalcState,
-            }));
+            });
+            localStorage.setItem(CALC_SUITE_KEY, serialized);
+            _lastSavedCalcRaw = serialized;
         } catch (e) {}
     }
 
     const _savedCalc = loadSavedCalcSuite();
     const avgCalcState = {
-        curPrice: 80000,
-        curQty: 100,
-        stages: [
-            { price: 65000, qty: 100 },
-            { price: 58000, qty: 100 },
-        ],
-        targetAvg: 70000,
-        nextBuyPrice: 62000,
+        ...getDefaultAvgState(),
         ...(_savedCalc.avg || {}),
     };
+    if (!avgCalcState.currency) {
+        avgCalcState.currency = (Number(avgCalcState.curPrice) > 0 && Number(avgCalcState.curPrice) < 1000 && String(avgCalcState.curPrice).includes('.')) ? 'USD' : 'KRW';
+    }
 
     const taxCalcState = {
-        fxRate: 1350,
-        rows: [
-            { name: 'NVDA (수익 실현)', gainUsd: 4500 },
-            { name: 'TSLA (수익 실현)', gainUsd: 1800 },
-            { name: 'INTC (손실 통산)', gainUsd: -1200 },
-        ],
+        ...getDefaultTaxState(),
         ...(_savedCalc.tax || {}),
     };
 
     const divCalcState = {
-        initMan: 3000,
-        monthlyMan: 100,
-        divYield: 4.5,
-        priceGrowth: 5.0,
-        years: 15,
-        drip: true,
-        taxFree: false, // false = 일반 15.4%, true = ISA/연금 0%
+        ...getDefaultDivState(),
         ...(_savedCalc.div || {}),
     };
 
+    function syncCalcFromStorage(force = false) {
+        try {
+            const rawStr = localStorage.getItem(CALC_SUITE_KEY);
+            if (!force && rawStr === _lastSavedCalcRaw) return false;
+            _lastSavedCalcRaw = rawStr;
+            const parsed = JSON.parse(rawStr || 'null') || {};
+            const nextAvg = { ...getDefaultAvgState(), ...(parsed.avg || {}) };
+            if (!nextAvg.currency) {
+                nextAvg.currency = (Number(nextAvg.curPrice) > 0 && Number(nextAvg.curPrice) < 1000 && String(nextAvg.curPrice).includes('.')) ? 'USD' : 'KRW';
+            }
+            Object.keys(avgCalcState).forEach(k => delete avgCalcState[k]);
+            Object.assign(avgCalcState, nextAvg);
+            const nextTax = { ...getDefaultTaxState(), ...(parsed.tax || {}) };
+            Object.keys(taxCalcState).forEach(k => delete taxCalcState[k]);
+            Object.assign(taxCalcState, nextTax);
+            const nextDiv = { ...getDefaultDivState(), ...(parsed.div || {}) };
+            Object.keys(divCalcState).forEach(k => delete divCalcState[k]);
+            Object.assign(divCalcState, nextDiv);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function reloadFromStorage() {
+        syncXRayFromStorage(true);
+        syncCalcFromStorage(true);
+    }
+
     function renderAvgCalculator(el) {
+        syncCalcFromStorage(false);
         saveCalcSuite();
         const curTot = (Number(avgCalcState.curPrice) || 0) * (Number(avgCalcState.curQty) || 0);
         let addQty = 0, addTot = 0;
@@ -2388,7 +2497,7 @@
         const tgt = Number(avgCalcState.targetAvg) || 0;
         const nbp = Number(avgCalcState.nextBuyPrice) || 0;
         let reqSharesText = '목표 평단가는 현재 평단가와 추가매수가 사이여야 합니다.';
-        const isUsdLike = (Number(avgCalcState.curPrice) > 0 && Number(avgCalcState.curPrice) < 1000) || String(avgCalcState.curPrice).includes('.');
+        const isUsdLike = avgCalcState.currency === 'USD';
         const fmtAvgPx = (v) => isUsdLike ? `$${fmtNum(v, 2)}` : `${fmtNum(Math.round(v))}원`;
         if (tgt > nbp && tgt < avgCalcState.curPrice && avgCalcState.curQty > 0) {
             const reqQty = isUsdLike
@@ -2401,10 +2510,16 @@
         el.innerHTML = `
             <div class="dj-calc-grid">
                 <div class="dj-panel">
-                    <div class="dj-panel-title">📉 현재 보유 & 분할 추가매수 입력</div>
+                    <div class="dj-panel-title">
+                        <span>📉 현재 보유 & 분할 추가매수 입력</span>
+                        <div class="dj-subpill-bar" id="dj-avg-cur-toggle">
+                            <button type="button" class="dj-subpill ${!isUsdLike ? 'active' : ''}" data-avg-cur="KRW">🇰🇷 원화 (KRW)</button>
+                            <button type="button" class="dj-subpill ${isUsdLike ? 'active' : ''}" data-avg-cur="USD">🇺🇸 달러 (USD)</button>
+                        </div>
+                    </div>
                     <div class="dj-controls-grid" style="grid-template-columns:1fr 1fr;">
                         <div>
-                            <label class="dj-field-lbl">현재 보유 평단가 (원 또는 $)</label>
+                            <label class="dj-field-lbl">현재 보유 평단가 (${isUsdLike ? '$' : '원'})</label>
                             <input type="number" class="dj-input" id="dj-avg-cur-px" value="${avgCalcState.curPrice}" step="any">
                         </div>
                         <div>
@@ -2416,7 +2531,7 @@
                     ${avgCalcState.stages.map((s, i) => `
                         <div class="dj-calc-stage-row">
                             <span class="dj-suite-badge">${i + 1}차 물타기</span>
-                            <input type="number" class="dj-input" data-avg-st="price" data-idx="${i}" value="${s.price}" step="any" placeholder="매수가">
+                            <input type="number" class="dj-input" data-avg-st="price" data-idx="${i}" value="${s.price}" step="any" placeholder="매수가(${isUsdLike ? '$' : '원'})">
                             <input type="number" class="dj-input" data-avg-st="qty" data-idx="${i}" value="${s.qty}" step="any" placeholder="수량(주)">
                             <button type="button" class="dj-btn-danger-icon" data-avg-del="${i}">✕</button>
                         </div>
@@ -2427,11 +2542,11 @@
                         <div class="dj-panel-title" style="font-size:13.5px;">🎯 목표 평단가 역산기</div>
                         <div class="dj-controls-grid" style="grid-template-columns:1fr 1fr;">
                             <div>
-                                <label class="dj-field-lbl">목표 평단가</label>
+                                <label class="dj-field-lbl">목표 평단가 (${isUsdLike ? '$' : '원'})</label>
                                 <input type="number" class="dj-input" id="dj-avg-tgt" value="${avgCalcState.targetAvg}" step="any">
                             </div>
                             <div>
-                                <label class="dj-field-lbl">예정 추가 매수가</label>
+                                <label class="dj-field-lbl">예정 추가 매수가 (${isUsdLike ? '$' : '원'})</label>
                                 <input type="number" class="dj-input" id="dj-avg-nbp" value="${avgCalcState.nextBuyPrice}" step="any">
                             </div>
                         </div>
@@ -2470,6 +2585,12 @@
             </div>
         `;
 
+        el.querySelectorAll('[data-avg-cur]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                avgCalcState.currency = btn.getAttribute('data-avg-cur') === 'USD' ? 'USD' : 'KRW';
+                renderAvgCalculator(el);
+            });
+        });
         const bindNum = (id, key) => {
             const inp = el.querySelector(id);
             if (inp) inp.addEventListener('change', () => { avgCalcState[key] = Number(inp.value) || 0; renderAvgCalculator(el); });
@@ -2491,12 +2612,44 @@
             });
         });
         const addSt = el.querySelector('#dj-avg-add-st');
-        if (addSt) addSt.addEventListener('click', () => { avgCalcState.stages.push({ price: 50000, qty: 50 }); renderAvgCalculator(el); });
+        if (addSt) addSt.addEventListener('click', () => { avgCalcState.stages.push({ price: isUsdLike ? 100 : 50000, qty: 10 }); renderAvgCalculator(el); });
+    }
+
+    function getWatchlistUsLossHarvestCandidates(fx) {
+        try {
+            const raw = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
+            if (!Array.isArray(raw)) return [];
+            const out = [];
+            raw.forEach(w => {
+                const code = String(w.code || '').trim().toUpperCase();
+                const isUs = /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code);
+                const avg = Number(w.avgPrice || 0);
+                const last = Number(w.lastPrice || 0);
+                const qty = Number(w.qty || 0);
+                if (isUs && qty > 0 && avg > 0 && last > 0 && last < avg) {
+                    const lossUsd = (last - avg) * qty; // negative
+                    const lossKrw = Math.round(Math.abs(lossUsd) * fx);
+                    out.push({
+                        code,
+                        name: w.name || code,
+                        avgPrice: avg,
+                        lastPrice: last,
+                        qty,
+                        lossUsd: Number(lossUsd.toFixed(2)),
+                        lossKrw,
+                    });
+                }
+            });
+            return out.sort((a, b) => b.lossKrw - a.lossKrw);
+        } catch (e) {
+            return [];
+        }
     }
 
     function renderUsTaxCalculator(el) {
+        syncCalcFromStorage(false);
         saveCalcSuite();
-        const fx = Number(taxCalcState.fxRate) || 1350;
+        const fx = Number(taxCalcState.fxRate) || getLiveUsdKrw();
         let totalGainUsd = 0, totalLossUsd = 0;
         taxCalcState.rows.forEach(r => {
             const v = Number(r.gainUsd) || 0;
@@ -2511,6 +2664,12 @@
         const totalTax = natTax + locTax;
         const effRate = netKrw > 0 ? (totalTax / netKrw) * 100 : 0;
 
+        // U2 #7: 워치리스트 평가손실 미국주식 스캔 → 연말 손익통산(절세) 도우미
+        const tlhList = getWatchlistUsLossHarvestCandidates(fx);
+        const totalUnrealizedLossKrw = tlhList.reduce((s, x) => s + x.lossKrw, 0);
+        const offsetableKrw = Math.min(taxBase, totalUnrealizedLossKrw);
+        const potentialTaxSaveKrw = Math.round(offsetableKrw * 0.22);
+
         el.innerHTML = `
             <div class="dj-calc-grid">
                 <div class="dj-panel">
@@ -2523,7 +2682,7 @@
                         <input type="number" class="dj-input" id="dj-tax-fx" value="${fx.toFixed(1)}" step="1">
                     </div>
                     ${taxCalcState.rows.map((r, i) => `
-                        <div class="dj-calc-stage-row" style="grid-template-columns:1.3fr 1fr 34px;">
+                        <div class="dj-calc-stage-row dj-tax-stage-row">
                             <input type="text" class="dj-input" data-tax-f="name" data-idx="${i}" value="${esc(r.name)}" placeholder="종목명">
                             <input type="number" class="dj-input" data-tax-f="gainUsd" data-idx="${i}" value="${r.gainUsd}" step="100" placeholder="실현손익($, 손실은 음수)">
                             <button type="button" class="dj-btn-danger-icon" data-tax-del="${i}">✕</button>
@@ -2570,10 +2729,78 @@
                     `}
                 </div>
             </div>
+
+            <!-- U2 #7: 연말 손익통산(절세) 도우미 카드 -->
+            <div class="dj-panel" id="dj-tax-harvest-card" style="margin-top:14px;">
+                <div class="dj-panel-title">
+                    <span>💡 연말 손익통산(절세) 도우미 · 워치리스트 평가손실 미국주 스캔</span>
+                    <span class="dj-suite-badge ${potentialTaxSaveKrw > 0 ? 'dj-suite-badge-ok' : ''}">
+                        ${potentialTaxSaveKrw > 0 ? `최대 ${fmtNum(potentialTaxSaveKrw)}원 절세 가능` : '실시간 워치리스트 연동'}
+                    </span>
+                </div>
+                ${tlhList.length > 0 ? `
+                    <div class="dj-kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); margin-bottom:12px;">
+                        <div class="dj-kpi-card">
+                            <span class="k-lbl">손실 확정 가능 미국주</span>
+                            <span class="k-val">${tlhList.length}종목</span>
+                            <span class="k-sub">현재가 &lt; 평단가 보유 기준</span>
+                        </div>
+                        <div class="dj-kpi-card">
+                            <span class="k-lbl">총 평가손실 규모 (환산)</span>
+                            <span class="k-val dj-neg">-${fmtNum(totalUnrealizedLossKrw)}원</span>
+                            <span class="k-sub">-$${fmtNum(tlhList.reduce((s, x) => s + Math.abs(x.lossUsd), 0), 2)}</span>
+                        </div>
+                        <div class="dj-kpi-card">
+                            <span class="k-lbl">250만 초과 과세표준 상계액</span>
+                            <span class="k-val">${fmtNum(offsetableKrw)}원</span>
+                            <span class="k-sub">현재 과세표준 ${fmtNum(taxBase)}원 대비</span>
+                        </div>
+                        <div class="dj-kpi-card">
+                            <span class="k-lbl">연말 매도 시 예상 절세액 (22%)</span>
+                            <span class="k-val dj-em">${fmtNum(potentialTaxSaveKrw)}원</span>
+                            <span class="k-sub">${taxBase > 0 ? '손익통산 즉시 절감 효과' : '현재 과세표준 0원'}</span>
+                        </div>
+                    </div>
+                    <div class="dj-table-wrap" style="margin-bottom:10px;">
+                        <table class="dj-table">
+                            <thead>
+                                <tr>
+                                    <th>종목</th>
+                                    <th class="right">보유수량</th>
+                                    <th class="right">평단가 → 현재가</th>
+                                    <th class="right">평가손실 ($)</th>
+                                    <th class="right">환산 손실 (원)</th>
+                                    <th class="right">개별 절세효과(22%)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${tlhList.map(h => `
+                                    <tr>
+                                        <td><strong>${esc(h.code)}</strong> <span class="dj-muted">${esc(h.name !== h.code ? h.name : '')}</span></td>
+                                        <td class="right">${fmtNum(h.qty, 2)}주</td>
+                                        <td class="right">$${fmtNum(h.avgPrice, 2)} → $${fmtNum(h.lastPrice, 2)}</td>
+                                        <td class="right dj-neg" style="font-weight:800;">-$${fmtNum(Math.abs(h.lossUsd), 2)}</td>
+                                        <td class="right dj-neg">-${fmtNum(h.lossKrw)}원</td>
+                                        <td class="right dj-em" style="font-weight:800;">${fmtNum(Math.round(h.lossKrw * 0.22))}원</td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+                        <button type="button" class="dj-btn-primary" id="dj-tax-apply-harvest">📥 손실 종목 상단 시뮬레이션에 반영</button>
+                        <span class="dj-muted" style="font-size:11.5px;">* 미국주식은 T+1 결제 기준이므로 연말 마지막 거래일 최소 1영업일 전 체결 필요</span>
+                    </div>
+                ` : `
+                    <div class="dj-list-row dj-muted" style="padding:12px;">
+                        워치리스트에 현재 평가손실 중인 미국주식(수량 &gt; 0, 현재가 &lt; 평단가)이 없습니다. 워치리스트에 보유 미국주식을 등록하면 연말 손익통산 절세 가능 금액을 자동 계산해 드립니다.
+                    </div>
+                `}
+            </div>
         `;
 
         const fxInp = el.querySelector('#dj-tax-fx');
-        if (fxInp) fxInp.addEventListener('change', () => { taxCalcState.fxRate = Number(fxInp.value) || 1350; taxCalcState.fxCustom = true; renderUsTaxCalculator(el); });
+        if (fxInp) fxInp.addEventListener('change', () => { taxCalcState.fxRate = Number(fxInp.value) || getLiveUsdKrw(); taxCalcState.fxCustom = true; renderUsTaxCalculator(el); });
         el.querySelectorAll('[data-tax-f]').forEach(inp => {
             inp.addEventListener('change', () => {
                 const idx = Number(inp.getAttribute('data-idx'));
@@ -2591,6 +2818,18 @@
         });
         const addBtn = el.querySelector('#dj-tax-add');
         if (addBtn) addBtn.addEventListener('click', () => { taxCalcState.rows.push({ name: '신규 종목', gainUsd: 1000 }); renderUsTaxCalculator(el); });
+        const harvestBtn = el.querySelector('#dj-tax-apply-harvest');
+        if (harvestBtn && tlhList.length > 0) {
+            harvestBtn.addEventListener('click', () => {
+                tlhList.forEach(h => {
+                    const tagName = `${h.code} (손익통산 후보)`;
+                    const existing = taxCalcState.rows.find(r => r.name === tagName);
+                    if (existing) existing.gainUsd = h.lossUsd;
+                    else taxCalcState.rows.push({ name: tagName, gainUsd: h.lossUsd });
+                });
+                renderUsTaxCalculator(el);
+            });
+        }
         const impBtn = el.querySelector('#dj-tax-from-journal');
         if (impBtn) {
             impBtn.addEventListener('click', () => {
@@ -2624,7 +2863,12 @@
     }
 
     function renderDividendCompoundCalculator(el) {
+        syncCalcFromStorage(false);
         saveCalcSuite();
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const svgAxisClr = isLight ? '#475569' : '#94a3b8';
+        const svgAssetClr = isLight ? '#047857' : '#34d399';
+        const svgPrinClr = isLight ? '#1d4ed8' : '#60a5fa';
         const init = Math.max(0, Number(divCalcState.initMan) || 0) * 10000;
         const monthly = Math.max(0, Number(divCalcState.monthlyMan) || 0) * 10000;
         const yld = Math.max(0, Number(divCalcState.divYield) || 0) / 100;
@@ -2717,14 +2961,14 @@
                     <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:195px; display:block;" aria-label="복리 자산 성장 차트">
                         <polygon points="${aArea}" fill="rgba(16,185,129,0.22)"/>
                         <polygon points="${pArea}" fill="rgba(59,130,246,0.22)"/>
-                        <polyline points="${aPts}" fill="none" stroke="#10b981" stroke-width="2.5"/>
-                        <polyline points="${pPts}" fill="none" stroke="#60a5fa" stroke-width="2" stroke-dasharray="4 3"/>
-                        <text x="${padL - 6}" y="${padT + 6}" text-anchor="end" font-size="10" fill="#94a3b8">${(maxA / 1e8).toFixed(1)}억</text>
-                        <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="#94a3b8">0</text>
-                        <text x="${padL}" y="${H - 6}" font-size="10" fill="#94a3b8">${yrs === 1 ? '시작(0년)' : '1년차'}</text>
-                        <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="#94a3b8">${yrs}년차</text>
-                        <text x="${padL + 8}" y="${padT + 10}" font-size="11" font-weight="700" fill="#34d399">● 최종 평가자산</text>
-                        <text x="${padL + 115}" y="${padT + 10}" font-size="11" font-weight="700" fill="#60a5fa">--- 누적 납입원금</text>
+                        <polyline points="${aPts}" fill="none" stroke="${svgAssetClr}" stroke-width="2.5"/>
+                        <polyline points="${pPts}" fill="none" stroke="${svgPrinClr}" stroke-width="2" stroke-dasharray="4 3"/>
+                        <text x="${padL - 6}" y="${padT + 6}" text-anchor="end" font-size="10" fill="${svgAxisClr}">${(maxA / 1e8).toFixed(1)}억</text>
+                        <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="${svgAxisClr}">0</text>
+                        <text x="${padL}" y="${H - 6}" font-size="10" fill="${svgAxisClr}">${yrs === 1 ? '시작(0년)' : '1년차'}</text>
+                        <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="${svgAxisClr}">${yrs}년차</text>
+                        <text x="${padL + 8}" y="${padT + 10}" font-size="11" font-weight="700" fill="${svgAssetClr}">● 최종 평가자산</text>
+                        <text x="${padL + 115}" y="${padT + 10}" font-size="11" font-weight="700" fill="${svgPrinClr}">--- 누적 납입원금</text>
                     </svg>
                 </div>
             </div>
@@ -2745,6 +2989,7 @@
 
     function attachCalculatorSuiteTabs(workspace) {
         if (!workspace || workspace.querySelector('#dj-calc-tabs')) return;
+        syncCalcFromStorage(false);
         const originalNodes = Array.from(workspace.childNodes);
         const origWrap = document.createElement('div');
         origWrap.id = 'dj-calc-orig-pane';
@@ -2784,6 +3029,7 @@
                 subWrap.style.display = 'none';
                 return;
             }
+            syncCalcFromStorage(false);
             origWrap.style.display = 'none';
             subWrap.style.display = '';
             if (tab === 'avg') {
@@ -2817,5 +3063,7 @@
         attachAnalyticsXRayTabs,
         attachCalculatorSuiteTabs,
         openSnapshotModal,
+        reloadFromStorage,
+        getLiveUsdKrw,
     };
 })();

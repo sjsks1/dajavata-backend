@@ -786,6 +786,139 @@ body.light-theme .nw-hot-clear { background: #f1f5f9; color: #334155; border-col
     color: #f8fafc;
 }
 
+/* --- U3 #12: Bookmarks, Dedupe Cluster, Read Dimming, Keyword Highlight --- */
+.nw-bm-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(30, 41, 59, 0.55);
+    color: #cbd5e1;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: inherit;
+}
+
+.nw-bm-btn:hover {
+    border-color: #f59e0b;
+    color: #fde68a;
+}
+
+.nw-bm-btn.active {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: #f59e0b;
+    color: #fcd34d;
+}
+
+.nw-dupe-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(139, 92, 246, 0.45);
+    background: rgba(139, 92, 246, 0.16);
+    color: #c4b5fd;
+    font-size: 0.71rem;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.14s ease;
+}
+
+.nw-dupe-pill:hover,
+.nw-dupe-pill.open {
+    background: rgba(139, 92, 246, 0.28);
+    color: #ede9fe;
+}
+
+.nw-cluster-list {
+    margin-top: 10px;
+    padding: 8px 11px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.52);
+    border: 1px solid rgba(139, 92, 246, 0.28);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.nw-cluster-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    padding-bottom: 5px;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.15);
+}
+
+.nw-cluster-row:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+.nw-cluster-src {
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #94a3b8;
+    flex-shrink: 0;
+}
+
+.nw-cluster-title {
+    flex: 1;
+    min-width: 0;
+    color: #e2e8f0;
+}
+
+.nw-cluster-title a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.nw-cluster-title a:hover {
+    color: #38bdf8;
+    text-decoration: underline;
+}
+
+.nw-cluster-time {
+    font-size: 0.7rem;
+    color: #64748b;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.nw-card.is-read {
+    opacity: 0.64;
+    transition: opacity 0.15s ease;
+}
+
+.nw-card.is-read:hover {
+    opacity: 0.98;
+}
+
+.nw-read-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    background: rgba(148, 163, 184, 0.16);
+    color: #94a3b8;
+}
+
+.nw-hl {
+    background: rgba(250, 204, 21, 0.26);
+    color: #fef08a;
+    padding: 0 2px;
+    border-radius: 3px;
+    font-weight: 700;
+}
+
 /* --- AI 3-Line Summary Drawer --- */
 .nw-ai-box {
     margin-top: 10px;
@@ -919,6 +1052,12 @@ body.light-theme .nw-ai-head { color: #047857; }
 body.light-theme .nw-ai-bullets { color: #1e293b; }
 body.light-theme .nw-ai-impact { background: #e0f2fe; color: #0c4a6e; }
 body.light-theme .nw-empty { background: #ffffff; color: #475569; }
+body.light-theme .nw-bm-btn { background: #f8fafc; color: #334155; border-color: #cbd5e1; }
+body.light-theme .nw-bm-btn.active { background: #fef3c7; color: #b45309; border-color: #f59e0b; }
+body.light-theme .nw-dupe-pill { background: #f3e8ff; color: #6d28d9; border-color: #c4b5fd; }
+body.light-theme .nw-cluster-list { background: #f8fafc; border-color: #ddd6fe; }
+body.light-theme .nw-cluster-title { color: #1e293b; }
+body.light-theme .nw-hl { background: #fef08a; color: #854d0e; }
 
 /* =========================================================================
    Responsive (Mobile <= 768px — Guaranteed 0px horizontal overflow)
@@ -935,6 +1074,37 @@ body.light-theme .nw-empty { background: #ffffff; color: #475569; }
         overflow-y: visible;
         flex: none;
         padding: 12px 12px 44px;
+    }
+    .nw-watch-top {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+    }
+    .nw-watch-form {
+        width: 100%;
+        display: flex;
+        gap: 6px;
+    }
+    .nw-watch-input {
+        flex: 1;
+        min-width: 0;
+        width: 100%;
+    }
+    .nw-tabs {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        width: 100%;
+        padding-bottom: 2px;
+    }
+    .nw-tabs::-webkit-scrollbar {
+        display: none;
+    }
+    .nw-tab-btn {
+        flex-shrink: 0;
+        white-space: nowrap;
     }
 }
 

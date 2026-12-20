@@ -118,6 +118,7 @@
         if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null;
         return Math.round((t1 - t0) / 86400000);
     }
+    window._dajavataCalcKstDDay = diffDaysFromToday;
 
     function mapTabToDesk(tabId) {
         const t = String(tabId || '').toLowerCase();
@@ -179,7 +180,10 @@
                 }
             }
 
-            if (best) state.data = best;
+            if (best) {
+                state.data = best;
+                window._dajavataMarketNoteCache = best;
+            }
             if (fetchedAny) {
                 state.loadedAt = Date.now();
                 state.liveSyncDone = false;
@@ -289,6 +293,7 @@
                 const baseTs = String(state.data.updated_at || '').replace(/\s*·\s*LIVE.*$/i, '').trim();
                 state.data.updated_at = `${baseTs} · LIVE (${kstTime} KST)`;
                 state.liveSyncDone = true;
+                window._dajavataMarketNoteCache = state.data;
 
                 const root = document.getElementById('market-note-container');
                 if (root && root.style.display !== 'none') {

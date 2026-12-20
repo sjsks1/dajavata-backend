@@ -1595,6 +1595,7 @@ def resolve_theme_details(theme_name: str):
     ]
     
     file_candidates = [
+        os.path.join(os.path.dirname(__file__), 'data', 'theme_details.json'),
         'data/theme_details.json',
         '../data/theme_details.json',
         'dajavata_backend/data/theme_details.json'
@@ -1730,27 +1731,47 @@ def get_stocks_fundamentals():
     fallback_stocks = [{"code": s.get("code"), "name": s.get("name"), "current_price": 0, "day1": 0, "day3": 0, "marcap": 0, "update": now_kst_fb.strftime("%m.%d %H:%M")} for s in stock_list]
     return {"stocks": sanitize(fallback_stocks), "updated_at": now_kst_fb.strftime("%Y-%m-%d %H:%M:%S")}
 
+_kr_realtime_cache = {}
+_KR_REALTIME_TTL_SEC = 20.0
+
 @app.get("/api/stocks/realtime")
 def get_stocks_realtime(codes: str):
     """
-    네이버 실시간 폴링 API 프록시: 종목코드 목록(쉼표 구분)을 받아 현재가 및 당일 등락률을 실시간 반환 (20개 단위 자동 분할 처리)
+    네이버 실시간 폴링 API 프록시: 종목코드 목록(쉼표 구분)을 받아 현재가 및 당일 등락률을 실시간 반환
+    (20초 종목별 메모리 캐시 + 20개 단위 청크 ThreadPoolExecutor 병렬 처리)
     """
+    seen = set()
     code_list = []
-    for raw_c in codes.split(","):
+    for raw_c in str(codes or "").split(","):
         c_clean = raw_c.strip().upper()
-        if c_clean and _VALID_TICKER_RE.match(c_clean) and ".." not in c_clean and not c_clean.startswith(".") and not c_clean.endswith("."):
+        if c_clean and c_clean not in seen and _VALID_TICKER_RE.match(c_clean) and ".." not in c_clean and not c_clean.startswith(".") and not c_clean.endswith("."):
+            seen.add(c_clean)
             code_list.append(c_clean)
     if not code_list:
         return {"realtime": {}}
+
+    now_ts = time.time()
+    realtime_map = {}
+    to_fetch = []
+    for c in code_list:
+        hit = _kr_realtime_cache.get(c)
+        if hit and (now_ts - hit["ts"] < _KR_REALTIME_TTL_SEC):
+            realtime_map[c] = hit["data"]
+        else:
+            to_fetch.append(c)
+
+    if not to_fetch:
+        return {"realtime": realtime_map}
 
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         'Referer': 'https://finance.naver.com'
     }
-    realtime_map = {}
-    for idx_start in range(0, len(code_list), 20):
-        chunk = ",".join(code_list[idx_start:idx_start + 20])
+
+    def _fetch_kr_chunk(chunk_codes):
+        chunk = ",".join(chunk_codes)
         url = f"https://polling.finance.naver.com/api/realtime/domestic/stock/{chunk}"
+        chunk_out = {}
         try:
             r = requests.get(url, headers=headers, timeout=4)
             if r.status_code == 200:
@@ -1771,7 +1792,7 @@ def get_stocks_realtime(codes: str):
                                 ratio = -ratio
                         except Exception:
                             ratio = None
-                        realtime_map[code] = {
+                        chunk_out[code] = {
                             "code": code,
                             "name": item.get("stockName"),
                             "current_price": price,
@@ -1781,6 +1802,26 @@ def get_stocks_realtime(codes: str):
                         }
         except Exception as e:
             print(f"[Realtime API Error]: {e}")
+        return chunk_out
+
+    chunks = [to_fetch[i:i + 20] for i in range(0, len(to_fetch), 20)]
+    if len(chunks) == 1:
+        fetched = _fetch_kr_chunk(chunks[0])
+        for k, v in fetched.items():
+            realtime_map[k] = v
+            _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex:
+            for chunk_res in ex.map(_fetch_kr_chunk, chunks):
+                for k, v in chunk_res.items():
+                    realtime_map[k] = v
+                    _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
+
+    if len(_kr_realtime_cache) > 2500:
+        cutoff = now_ts - _KR_REALTIME_TTL_SEC * 3
+        for old_k in [k for k, v in list(_kr_realtime_cache.items()) if v["ts"] < cutoff]:
+            _kr_realtime_cache.pop(old_k, None)
+
     return {"realtime": realtime_map}
 
 
@@ -1794,10 +1835,14 @@ def get_us_stocks_realtime(codes: str):
     """
     import urllib.parse
     raw_list = [c.strip().upper() for c in str(codes or "").split(",") if c.strip()]
-    # 중복 제거 & 요청당 최대 65종목 제한
+    # 티커 유효성 검증 + 중복 제거 & 요청당 최대 65종목 제한
     seen = set()
     code_list = []
-    for c in raw_list:
+    for raw_c in raw_list:
+        try:
+            c = _validate_ticker_code(raw_c)
+        except HTTPException:
+            continue
         if c not in seen and len(code_list) < 65:
             seen.add(c)
             code_list.append(c)
@@ -3824,8 +3869,34 @@ def _verify_owner_secret(provided_secret: str, stored_hash: str) -> bool:
     return hmac.compare_digest(cand, stored_hash)
 
 
+_COMMUNITY_DB_MEM_CACHE = None
+_ANALYTICS_MEM_CACHE = None
+_ANALYTICS_LAST_FLUSH_TS = 0.0
+_ANALYTICS_FLUSH_INTERVAL_SEC = 30.0
+
+
+def _default_community_db():
+    return {
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M"),
+        "profiles": {},
+        "vaultItems": [],
+        "loungePosts": [],
+        "researchRequests": [],
+        "supportTickets": [],
+    }
+
+
+def _load_community_db_cached():
+    global _COMMUNITY_DB_MEM_CACHE
+    with _JSON_IO_LOCK:
+        if _COMMUNITY_DB_MEM_CACHE is None:
+            _COMMUNITY_DB_MEM_CACHE = _load_json_first(COMMUNITY_DB_PATHS, _default_community_db)
+        return _COMMUNITY_DB_MEM_CACHE
+
+
 def _save_community_db(payload):
     """커뮤니티 DB 저장 시 공개 정적 디렉토리(dist/data)에는 비밀글 본문·비밀번호 해시·소유권 해시를 마스킹하여 유출 방지"""
+    global _COMMUNITY_DB_MEM_CACHE
     public_payload = dict(payload)
     public_tickets = []
     for t in (payload.get("supportTickets") or []):
@@ -3841,6 +3912,7 @@ def _save_community_db(payload):
     public_payload["supportTickets"] = public_tickets
 
     with _JSON_IO_LOCK:
+        _COMMUNITY_DB_MEM_CACHE = None
         for p in COMMUNITY_DB_PATHS:
             try:
                 norm_p = p.replace("\\", "/")
@@ -3848,6 +3920,7 @@ def _save_community_db(payload):
                 _write_json_atomic(p, to_write, indent=2)
             except Exception:
                 pass
+        _COMMUNITY_DB_MEM_CACHE = payload
 
 
 def _recompute_user_tiers(profiles_map: dict):
@@ -3877,16 +3950,15 @@ def _recompute_user_tiers(profiles_map: dict):
 
 @app.get("/api/community/data")
 def get_community_data(request: Request, user_id: Optional[str] = None, is_admin: Optional[bool] = False, admin_token: Optional[str] = None):
-    db = _load_json_first(COMMUNITY_DB_PATHS, lambda: {
-        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M"),
-        "profiles": {},
-        "vaultItems": [],
-        "loungePosts": [],
-        "researchRequests": [],
-        "supportTickets": [],
-    })
-    profiles = db.get("profiles") or {}
-    _recompute_user_tiers(profiles)
+    with _JSON_IO_LOCK:
+        db = _load_community_db_cached()
+        profiles = dict(db.get("profiles") or {})
+        _recompute_user_tiers(profiles)
+        vault_items = list(db.get("vaultItems") or [])
+        lounge_posts = list(db.get("loungePosts") or [])
+        research_requests = list(db.get("researchRequests") or [])
+        raw_tickets = list(db.get("supportTickets") or [])
+        updated_at = db.get("updated_at")
 
     # 관리자 열람 권한은 단순 쿼리(?is_admin=true)가 아닌 실제 서명 토큰 검증으로만 허용
     hdr_token = request.headers.get("x-admin-token") or admin_token
@@ -3895,7 +3967,7 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
 
     # 비밀 문의글 마스킹 보호 (토큰 검증된 관리자 또는 작성자 본인의 소유권 시크릿 일치 시에만 열람 가능)
     safe_tickets = []
-    for t in (db.get("supportTickets") or []):
+    for t in raw_tickets:
         t_copy = dict(t)
         stored_owner_hash = str(t_copy.pop("ownerSecretHash", "") or "")
         t_copy.pop("password", None)
@@ -3914,11 +3986,11 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
         safe_tickets.append(t_copy)
 
     return {
-        "updated_at": db.get("updated_at"),
+        "updated_at": updated_at,
         "profiles": profiles,
-        "vaultItems": db.get("vaultItems") or [],
-        "loungePosts": db.get("loungePosts") or [],
-        "researchRequests": db.get("researchRequests") or [],
+        "vaultItems": vault_items,
+        "loungePosts": lounge_posts,
+        "researchRequests": research_requests,
         "supportTickets": safe_tickets,
     }
 
@@ -3943,14 +4015,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
         raise HTTPException(status_code=400, detail="유효하지 않은 요청 본문입니다.")
     action = str(body.get("action") or "").strip()
     with _JSON_IO_LOCK:
-        db = _load_json_first(COMMUNITY_DB_PATHS, lambda: {
-            "updated_at": now_kst().strftime("%Y-%m-%d %H:%M"),
-            "profiles": {},
-            "vaultItems": [],
-            "loungePosts": [],
-            "researchRequests": [],
-            "supportTickets": [],
-        })
+        db = _load_community_db_cached()
         profiles = db.setdefault("profiles", {})
         now_str = now_kst().strftime("%Y-%m-%d %H:%M")
         today_str = now_str[:10]
@@ -4332,7 +4397,19 @@ def _classify_referrer(ref_url: str, utm_source: str = "") -> str:
     return "기타 외부 링크 (Referral)"
 
 
+def _default_analytics_db():
+    return {
+        "daily": {},
+        "hourly": {f"{h:02d}": 0 for h in range(24)},
+        "sources": {},
+        "views": {},
+        "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
+        "recentVisits": [],
+    }
+
+
 def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
+    global _ANALYTICS_MEM_CACHE, _ANALYTICS_LAST_FLUSH_TS
     kst_now = now_kst()
     date_str = kst_now.strftime("%Y-%m-%d")
     hour_str = kst_now.strftime("%H")
@@ -4346,14 +4423,9 @@ def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
     source_cat = _classify_referrer(ref_raw, utm_raw)
 
     with _JSON_IO_LOCK:
-        adb = _load_json_first(ANALYTICS_DB_PATHS, lambda: {
-            "daily": {},
-            "hourly": {f"{h:02d}": 0 for h in range(24)},
-            "sources": {},
-            "views": {},
-            "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
-            "recentVisits": [],
-        })
+        if _ANALYTICS_MEM_CACHE is None:
+            _ANALYTICS_MEM_CACHE = _load_json_first(ANALYTICS_DB_PATHS, _default_analytics_db)
+        adb = _ANALYTICS_MEM_CACHE
 
         # 1. 일별 PV & UV(고유 방문자) 집계
         day_obj = adb.setdefault("daily", {}).setdefault(date_str, {"pv": 0, "uv_list": []})
@@ -4394,7 +4466,10 @@ def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
         })
         adb["recentVisits"] = recent[:80]
 
-        _save_json_all(ANALYTICS_DB_PATHS, adb)
+        now_mono = time.time()
+        if (now_mono - _ANALYTICS_LAST_FLUSH_TS) >= _ANALYTICS_FLUSH_INTERVAL_SEC:
+            _save_json_all(ANALYTICS_DB_PATHS, adb)
+            _ANALYTICS_LAST_FLUSH_TS = now_mono
     return {"ok": True}
 
 
@@ -4412,30 +4487,21 @@ async def track_visitor_hit(req: Request):
 
 
 def _admin_analytics_summary_sync(body: dict) -> dict:
+    global _ANALYTICS_MEM_CACHE, _ANALYTICS_LAST_FLUSH_TS
     if not isinstance(body, dict) or not is_authorized_admin(token=body.get("token")):
         raise HTTPException(status_code=403, detail="관리자 전용 통계입니다. (권한 없음)")
 
     with _JSON_IO_LOCK:
         if body.get("reset") is True:
-            empty_adb = {
-                "daily": {},
-                "hourly": {f"{h:02d}": 0 for h in range(24)},
-                "sources": {},
-                "views": {},
-                "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
-                "recentVisits": [],
-            }
+            empty_adb = _default_analytics_db()
+            _ANALYTICS_MEM_CACHE = empty_adb
             _save_json_all(ANALYTICS_DB_PATHS, empty_adb)
+            _ANALYTICS_LAST_FLUSH_TS = time.time()
             adb = empty_adb
         else:
-            adb = _load_json_first(ANALYTICS_DB_PATHS, lambda: {
-                "daily": {},
-                "hourly": {},
-                "sources": {},
-                "views": {},
-                "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
-                "recentVisits": [],
-            })
+            if _ANALYTICS_MEM_CACHE is None:
+                _ANALYTICS_MEM_CACHE = _load_json_first(ANALYTICS_DB_PATHS, _default_analytics_db)
+            adb = _ANALYTICS_MEM_CACHE
 
     kst_now = now_kst()
     today_str = kst_now.strftime("%Y-%m-%d")

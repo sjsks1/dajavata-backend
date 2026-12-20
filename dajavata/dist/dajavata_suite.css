@@ -773,6 +773,8 @@
 .dj-snap-modal {
     width: 100%;
     max-width: 760px;
+    max-height: 92dvh;
+    overflow-y: auto;
     background: #0f172a;
     border: 1px solid rgba(56, 189, 248, 0.35);
     border-radius: 16px;
@@ -825,6 +827,23 @@
     align-items: center;
     margin-bottom: 8px;
 }
+
+.dj-calc-stage-row.dj-tax-stage-row {
+    grid-template-columns: 1.3fr 1fr 34px;
+}
+
+.dj-ev-tag {
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+.dj-ev-tag.ev-red    { background: rgba(248, 113, 113, 0.16); color: #f87171; }
+.dj-ev-tag.ev-amber  { background: rgba(245, 158, 11, 0.16);  color: #fbbf24; }
+.dj-ev-tag.ev-purple { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; }
+.dj-ev-tag.ev-green  { background: rgba(52, 211, 153, 0.16);  color: #34d399; }
+.dj-ev-tag.ev-blue   { background: rgba(56, 189, 248, 0.16);  color: #38bdf8; }
 
 .dj-pos { color: #f87171 !important; }
 .dj-neg { color: #38bdf8 !important; }
@@ -989,6 +1008,11 @@ body.light-theme .dj-pos { color: #dc2626 !important; }
 body.light-theme .dj-neg { color: #0284c7 !important; }
 body.light-theme .dj-em  { color: #059669 !important; }
 body.light-theme .dj-amb { color: #b45309 !important; }
+body.light-theme .dj-ev-tag.ev-red    { background: #fee2e2; color: #b91c1c; }
+body.light-theme .dj-ev-tag.ev-amber  { background: #fef3c7; color: #b45309; }
+body.light-theme .dj-ev-tag.ev-purple { background: #ede9fe; color: #6d28d9; }
+body.light-theme .dj-ev-tag.ev-green  { background: #d1fae5; color: #047857; }
+body.light-theme .dj-ev-tag.ev-blue   { background: #e0f2fe; color: #0369a1; }
 
 /* =========================================================================
    Mobile Responsive (<= 768px & 390px) — Zero Horizontal Overflow
@@ -1013,6 +1037,12 @@ body.light-theme .dj-amb { color: #b45309 !important; }
     }
     .dj-calc-stage-row {
         grid-template-columns: 1fr 1fr;
+    }
+    .dj-calc-stage-row.dj-tax-stage-row {
+        grid-template-columns: 1fr 34px;
+    }
+    .dj-calc-stage-row.dj-tax-stage-row input:first-child {
+        grid-column: 1 / -1;
     }
     .dj-suite-tab-btn {
         font-size: 12px;

@@ -575,9 +575,14 @@ body.light-theme .cs-range-btn.active {
 .cs-sh-meta {
     display: flex;
     align-items: center;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 6px 10px;
     font-size: 12px;
     color: var(--cs-text-secondary);
+}
+
+.cs-sh-meta-item {
+    word-break: keep-all;
 }
 
 .cs-sh-meta-item strong {
@@ -1906,8 +1911,8 @@ body.light-theme .cql-guide-preset-lbl { color: #0369a1; }
     box-sizing: border-box;
 }
 .cql-modal {
-    width: 100%;
-    max-width: 640px;
+    width: min(94vw, 640px);
+    max-width: 100%;
     max-height: 90vh;
     overflow-y: auto;
     border-radius: 16px;
@@ -1915,6 +1920,7 @@ body.light-theme .cql-guide-preset-lbl { color: #0369a1; }
     border: 1px solid rgba(56, 189, 248, 0.34);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     padding: 20px;
+    box-sizing: border-box;
     color: #e2e8f0;
     display: flex;
     flex-direction: column;
@@ -3193,4 +3199,365 @@ body.light-theme .cs-toast-banner {
     position: static !important;
     background-color: transparent !important;
     padding: 7px 8px !important;
+}
+
+/* =========================================================================
+   v95 Track 1 Upgrades:
+   - U1 #2: 14-Engine Consensus Radar & Unified S/R Magnet Ladder
+   - U1 #3: Zero-API 2-Pane Synchronized MTF Split View
+   - U1 #4: Bar Replay Pro Drill, Session Report & 1-Click Journal Save
+   ========================================================================= */
+
+/* Consensus Launch Button */
+.cql-cons-launch-btn {
+    border-color: rgba(167, 139, 250, 0.45) !important;
+    background: rgba(124, 58, 237, 0.16) !important;
+    color: #ddd6fe !important;
+}
+.cql-cons-launch-btn:hover {
+    background: rgba(124, 58, 237, 0.30) !important;
+    border-color: #a78bfa !important;
+}
+body.light-theme .cql-cons-launch-btn {
+    background: #f5f3ff !important;
+    color: #6d28d9 !important;
+    border-color: #c4b5fd !important;
+}
+body.light-theme .cql-cons-launch-btn:hover {
+    background: #ede9fe !important;
+    border-color: #8b5cf6 !important;
+}
+
+/* Consensus Radar Modal */
+.cql-cons-meter-box {
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 12px;
+    padding: 12px 14px;
+}
+.cql-cons-meter-head {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+.cql-cons-meter-head .bull { color: #34d399; }
+.cql-cons-meter-head .neut { color: #94a3b8; }
+.cql-cons-meter-head .bear { color: #f87171; }
+.cql-cons-meter-bar {
+    display: flex;
+    height: 11px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: rgba(148, 163, 184, 0.18);
+}
+.cql-cons-meter-bar .seg-bull { background: linear-gradient(90deg, #10b981, #34d399); }
+.cql-cons-meter-bar .seg-neut { background: #64748b; }
+.cql-cons-meter-bar .seg-bear { background: linear-gradient(90deg, #f87171, #ef4444); }
+
+.cql-cons-pillars {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+.cql-cons-pillar-card {
+    background: rgba(30, 41, 59, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 10px;
+    padding: 10px 12px;
+}
+.cql-cons-pillar-title {
+    font-size: 12px;
+    font-weight: 800;
+    color: #e2e8f0;
+    margin-bottom: 8px;
+}
+.cql-cons-pills {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.cql-cons-pill {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    border: 1px solid transparent;
+}
+.cql-cons-pill .nm { font-weight: 700; white-space: nowrap; }
+.cql-cons-pill .dt { font-size: 11px; text-align: right; word-break: keep-all; }
+.cql-cons-pill.bias-bull { background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.3); color: #a7f3d0; }
+.cql-cons-pill.bias-neutral { background: rgba(148, 163, 184, 0.10); border-color: rgba(148, 163, 184, 0.24); color: #cbd5e1; }
+.cql-cons-pill.bias-bear { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.3); color: #fecaca; }
+
+.cql-cons-ladder-section {
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 12px;
+    padding: 12px;
+    background: rgba(15, 23, 42, 0.55);
+}
+.cql-cons-ladder-head {
+    font-size: 12px;
+    color: #e2e8f0;
+    margin-bottom: 10px;
+}
+.cql-cons-ladder {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.cql-cons-cluster {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    background: rgba(30, 41, 59, 0.45);
+}
+.cql-cons-cluster.is-res { border-left: 3px solid #f87171; }
+.cql-cons-cluster.is-sup { border-left: 3px solid #34d399; }
+.cql-cons-cluster.is-conf {
+    background: rgba(250, 204, 21, 0.08);
+    border-color: rgba(250, 204, 21, 0.38);
+}
+.cql-cons-cl-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+}
+.cql-cons-cl-px { font-weight: 800; font-family: monospace; color: #f8fafc; }
+.cql-cons-cl-dist { font-family: monospace; font-size: 11.5px; font-weight: 700; }
+.cql-cons-cl-dist.up { color: #f87171; }
+.cql-cons-cl-dist.dn { color: #34d399; }
+.cql-cons-star {
+    background: rgba(250, 204, 21, 0.2);
+    color: #fde047;
+    border: 1px solid rgba(250, 204, 21, 0.5);
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+}
+.cql-cons-single {
+    background: rgba(148, 163, 184, 0.16);
+    color: #cbd5e1;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+.cql-cons-cl-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    flex: 1;
+}
+.cql-cons-cl-tags span {
+    font-size: 10.5px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: rgba(15, 23, 42, 0.6);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.cql-cons-cur-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: linear-gradient(90deg, rgba(14, 165, 233, 0.22), rgba(56, 189, 248, 0.1));
+    border: 1px solid rgba(56, 189, 248, 0.5);
+    color: #e0f2fe;
+    font-size: 12px;
+    font-weight: 700;
+}
+.cql-cons-cur-row strong { font-size: 14px; font-family: monospace; color: #38bdf8; }
+.cql-cons-empty { font-size: 11.5px; color: #94a3b8; text-align: center; padding: 10px; }
+
+body.light-theme .cql-cons-meter-box,
+body.light-theme .cql-cons-ladder-section { background: #f8fafc; border-color: #cbd5e1; }
+body.light-theme .cql-cons-meter-head .bull { color: #059669; }
+body.light-theme .cql-cons-meter-head .neut { color: #475569; }
+body.light-theme .cql-cons-meter-head .bear { color: #dc2626; }
+body.light-theme .cql-cons-pillar-card { background: #ffffff; border-color: #e2e8f0; }
+body.light-theme .cql-cons-pillar-title,
+body.light-theme .cql-cons-ladder-head,
+body.light-theme .cql-cons-cl-px { color: #0f172a; }
+body.light-theme .cql-cons-pill.bias-bull { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
+body.light-theme .cql-cons-pill.bias-neutral { background: #f1f5f9; border-color: #cbd5e1; color: #334155; }
+body.light-theme .cql-cons-pill.bias-bear { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
+body.light-theme .cql-cons-cluster { background: #ffffff; border-color: #e2e8f0; }
+body.light-theme .cql-cons-cluster.is-conf { background: #fffbeb; border-color: #f59e0b; }
+body.light-theme .cql-cons-cl-dist.up { color: #dc2626; }
+body.light-theme .cql-cons-cl-dist.dn { color: #059669; }
+body.light-theme .cql-cons-star { background: #fef3c7; color: #92400e; border-color: #f59e0b; }
+body.light-theme .cql-cons-single { background: #e2e8f0; color: #334155; }
+body.light-theme .cql-cons-cl-tags span { background: #f1f5f9; color: #334155; border-color: #cbd5e1; }
+body.light-theme .cql-cons-cur-row { background: #e0f2fe; border-color: #0284c7; color: #0c4a6e; }
+body.light-theme .cql-cons-cur-row strong { color: #0369a1; }
+
+/* 2-Pane Synchronized MTF Split View (Desktop Opt-In) */
+.cs-split-mtf-btn {
+    border-color: rgba(56, 189, 248, 0.35) !important;
+    background: rgba(14, 165, 233, 0.12) !important;
+    color: #7dd3fc !important;
+    padding: 5px 10px !important;
+    font-size: 11.5px !important;
+    font-weight: 700 !important;
+    border-radius: 7px !important;
+}
+.cs-split-mtf-btn.active {
+    background: rgba(14, 165, 233, 0.28) !important;
+    border-color: #38bdf8 !important;
+    color: #ffffff !important;
+}
+body.light-theme .cs-split-mtf-btn {
+    background: #f0f9ff !important;
+    color: #0369a1 !important;
+    border-color: #7dd3fc !important;
+}
+body.light-theme .cs-split-mtf-btn.active {
+    background: #0284c7 !important;
+    color: #ffffff !important;
+    border-color: #0284c7 !important;
+}
+#cs-chart-wrapper.cs-split-active .cs-chart-canvas-box {
+    flex: 0 0 62%;
+    max-width: 62%;
+}
+.cs-split-mtf-pane {
+    flex: 1 1 38%;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    border-left: 2px solid rgba(56, 189, 248, 0.35);
+    background: #0b0f19;
+}
+.cs-split-mtf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 10px;
+    background: rgba(15, 23, 42, 0.92);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    font-size: 11.5px;
+    flex-shrink: 0;
+}
+.cs-split-mtf-title { font-weight: 800; color: #38bdf8; }
+.cs-split-mtf-legend { font-size: 10.5px; color: #94a3b8; margin-left: auto; }
+.cs-split-mtf-close {
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.85);
+    color: #e2e8f0;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cs-split-mtf-chart {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+}
+body.light-theme .cs-split-mtf-pane {
+    background: #ffffff;
+    border-left-color: #7dd3fc;
+}
+body.light-theme .cs-split-mtf-head {
+    background: #f8fafc;
+    border-bottom-color: #cbd5e1;
+}
+body.light-theme .cs-split-mtf-title { color: #0369a1; }
+body.light-theme .cs-split-mtf-legend { color: #475569; }
+body.light-theme .cs-split-mtf-close {
+    background: #f1f5f9;
+    color: #0f172a;
+    border-color: #cbd5e1;
+}
+
+/* Bar Replay Pro Drill Controls & Report */
+.cs-rp-bracket-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #cbd5e1;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 6px;
+    padding: 2px 6px;
+}
+.cs-rp-num {
+    width: 36px;
+    background: transparent;
+    border: none;
+    color: #f8fafc;
+    font-size: 11.5px;
+    font-weight: 800;
+    font-family: monospace;
+    text-align: right;
+    outline: none;
+}
+body.light-theme .cs-rp-bracket-lbl {
+    background: #ffffff;
+    color: #334155;
+    border-color: #cbd5e1;
+}
+body.light-theme .cs-rp-num {
+    color: #0f172a;
+}
+.cs-rprep-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    background: rgba(30, 41, 59, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    font-size: 11.5px;
+}
+body.light-theme .cs-rprep-row {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+    color: #0f172a;
+}
+.cql-bar-journal-btn {
+    border-color: rgba(16, 185, 129, 0.45) !important;
+    color: #34d399 !important;
+}
+body.light-theme .cql-bar-journal-btn {
+    background: #ecfdf5 !important;
+    border-color: #34d399 !important;
+    color: #047857 !important;
+}
+
+@media (max-width: 768px) {
+    .cs-split-mtf-btn,
+    .cs-split-mtf-pane {
+        display: none !important;
+    }
+    .cql-cons-pillars {
+        grid-template-columns: 1fr;
+    }
+    .cql-tm-kpis {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }

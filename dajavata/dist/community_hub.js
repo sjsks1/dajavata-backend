@@ -944,7 +944,7 @@
             <!-- 실시간 최근 방문자 유입 상세 로그 -->
             <div style="background:#101420; border:1px solid rgba(148,163,184,0.16); border-radius:12px; padding:16px;">
                 <strong style="font-size:14px; color:#f8fafc; display:block; margin-bottom:10px;">🕒 실시간 최근 방문자 & 상세 유입 주소(Referrer URL) 로그</strong>
-                <div style="max-height:220px; overflow-y:auto;">
+                <div class="al-table-scroll" style="max-height:220px; overflow-y:auto;">
                     <table class="al-feed-table">
                         <thead>
                             <tr>
@@ -1025,7 +1025,7 @@
                 ${adminAnalyticsBtnHtml}
                 <button type="button" class="al-ghost-btn" id="al-header-user-btn" title="클릭하여 프로필 및 트레이더 룸 클라우드 동기화 열기" style="border-color:rgba(59,130,246,0.35);">
                     ${renderTierEmblem(u.tier || 1, 16)}
-                    <span style="color:#fff; font-weight:800;">${esc(u.nickname)}</span>
+                    <span style="color:var(--text-main); font-weight:800;">${esc(u.nickname)}</span>
                     <span style="color:#fcd34d; font-size:11.5px; font-weight:800;">🎯${Number(u.passes) || 0}</span>
                 </button>
                 <button type="button" class="al-ghost-btn" id="al-header-cloud-btn" title="트레이더 룸 데이터 클라우드 백업/복원" style="padding:5px 8px;">
@@ -1147,7 +1147,7 @@
                                 <div class="al-vault-top-tags">
                                     <div style="display:flex; align-items:center; gap:6px;">
                                         <span style="background:rgba(59,130,246,0.22); color:#93c5fd; font-weight:800; font-size:11px; padding:2px 7px; border-radius:4px; font-family:monospace;">${esc(it.ticker)}</span>
-                                        <strong style="font-size:13px; color:#fff;">${esc(it.stockName)}</strong>
+                                        <strong style="font-size:13px; color:var(--text-main);">${esc(it.stockName)}</strong>
                                         <span style="font-size:11px; color:#94a3b8;">· ${esc(it.timeframe || '일봉')}</span>
                                     </div>
                                     <span class="al-stance-badge al-stance-${esc(it.stance || 'BULL')}">${stanceLabel}</span>
@@ -1212,7 +1212,7 @@
         }
         const modal = openModal('📐 내 AI 차트 작도 · 매매 시나리오 볼트 공유 (+1 AP & +1 패스 적립)', `
             <form id="al-share-vault-form" style="display:flex; flex-direction:column; gap:12px;">
-                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+                <div class="al-modal-grid-3">
                     <div>
                         <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:4px;">공유 유형</label>
                         <select id="al-sv-kind" class="al-search-input" style="width:100%;">
@@ -1230,7 +1230,7 @@
                     </div>
                 </div>
 
-                <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:10px;">
+                <div class="al-modal-grid-4">
                     <div>
                         <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:4px;">포지션 관점</label>
                         <select id="al-sv-stance" class="al-search-input" style="width:100%;">
@@ -1553,7 +1553,7 @@
                 </div>
             ` : ''}
 
-            <div class="qh-table-card">
+            <div class="qh-table-card al-table-scroll">
                 <table class="al-feed-table">
                     <thead>
                         <tr>
@@ -1622,7 +1622,7 @@
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-bottom:10px; border-bottom:1px solid rgba(148,163,184,0.14);">
                 <div style="display:flex; align-items:center; gap:8px;">
                     ${renderTierBadge(p.authorTier || 1)}
-                    <strong style="font-size:13.5px; color:#fff;">${esc(p.authorNick)}</strong>
+                    <strong style="font-size:13.5px; color:var(--text-main);">${esc(p.authorNick)}</strong>
                     <span style="font-size:12px; color:#64748b; font-family:monospace;">· ${esc(p.created_at)}</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px;">
@@ -1738,7 +1738,7 @@
         }
         const modal = openModal('💬 마켓 라운지 새 인사이트 작성', `
             <form id="al-new-post-form" style="display:flex; flex-direction:column; gap:12px;">
-                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+                <div class="al-modal-grid-3">
                     <div>
                         <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:4px;">라운지 채널</label>
                         <select id="al-np-channel" class="al-search-input" style="width:100%;">
@@ -2011,7 +2011,7 @@
         const maxReward = Math.min(5, Math.max(1, Number(state.user.passes) || 1));
         const modal = openModal('🎯 종목·차트 리서치 분석 의뢰 올리기', `
             <form id="al-new-req-form" style="display:flex; flex-direction:column; gap:12px;">
-                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+                <div class="al-modal-grid-3">
                     <div>
                         <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:4px;">의뢰 종목코드/티커</label>
                         <input type="text" id="al-rq-ticker" class="al-search-input" style="width:100%;" required placeholder="예: 035420 또는 TSLA">
@@ -2126,7 +2126,7 @@
                 </button>
             </div>
 
-            <div class="qh-table-card">
+            <div class="qh-table-card al-table-scroll">
                 <table class="al-feed-table">
                     <thead>
                         <tr>
@@ -2173,7 +2173,7 @@
 
         const modal = openModal(`${t.isSecret ? '🔒 ' : ''}${t.title}`, `
             <div style="display:flex; justify-content:space-between; font-size:12.5px; color:#94a3b8; padding-bottom:10px; border-bottom:1px solid rgba(148,163,184,0.14);">
-                <span>분류: <strong style="color:#93c5fd;">${esc(SUPPORT_CATEGORIES[t.category] || '문의')}</strong> · 작성자: <strong style="color:#fff;">${esc(t.authorNick)}</strong></span>
+                <span>분류: <strong style="color:#93c5fd;">${esc(SUPPORT_CATEGORIES[t.category] || '문의')}</strong> · 작성자: <strong style="color:var(--text-main);">${esc(t.authorNick)}</strong></span>
                 <span style="font-family:monospace;">${esc(t.created_at)}</span>
             </div>
             <div style="font-size:14px; color:#e2e8f0; line-height:1.75; white-space:pre-wrap; padding:10px 0;">${esc(t.body)}</div>
@@ -3719,6 +3719,8 @@
                     <div class="mh-tm-tile"
                          data-tm-code="${esc(st.code)}"
                          data-tm-name="${esc(st.fullName || st.name)}"
+                         data-tm-short="${esc(st.name)}"
+                         data-tm-sector="${esc(sec.sector)}"
                          data-tm-theme="${st.isTheme ? '1' : '0'}"
                          title="${esc(tip)}"
                          style="left:${stLeftPct.toFixed(2)}%; top:${stTopPct.toFixed(2)}%; width:${stWidthPct.toFixed(2)}%; height:${stHeightPct.toFixed(2)}%; background:${bg};">
@@ -3847,6 +3849,95 @@
         }
     }
 
+    function renderTreemapBreadthBarHtml(activeTree) {
+        if (!Array.isArray(activeTree) || activeTree.length === 0) return '';
+        let adv = 0, flat = 0, dec = 0;
+        const secStats = [];
+        activeTree.forEach(sec => {
+            const list = Array.isArray(sec.stocks) ? sec.stocks : [];
+            if (!list.length) return;
+            let wSum = 0, chgWSum = 0;
+            list.forEach(st => {
+                const c = Number(st.chg) || 0;
+                if (c > 0.05) adv += 1;
+                else if (c < -0.05) dec += 1;
+                else flat += 1;
+                const w = Math.max(1, Number(st.weight) || 10);
+                wSum += w;
+                chgWSum += c * w;
+            });
+            secStats.push({
+                sector: sec.sector || '',
+                avgChg: wSum > 0 ? chgWSum / wSum : 0,
+                count: list.length
+            });
+        });
+        const total = adv + flat + dec;
+        if (total === 0) return '';
+        const advPct = (adv / total) * 100;
+        const flatPct = (flat / total) * 100;
+        const decPct = Math.max(0, 100 - advPct - flatPct);
+        const sortedDesc = [...secStats].sort((a, b) => b.avgChg - a.avgChg);
+        const topStrong = sortedDesc.slice(0, 2);
+        const topWeak = [...secStats].sort((a, b) => a.avgChg - b.avgChg).slice(0, 2).filter(w => !topStrong.some(s => s.sector === w.sector));
+        const fmtS = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+
+        return `
+            <div class="mh-breadth-bar" id="mh-breadth-bar">
+                <div class="mh-breadth-left">
+                    <span class="mh-breadth-counts">
+                        <b class="mh-bc-up">상승 ${adv}</b>
+                        <span class="mh-bc-sep">·</span>
+                        <b class="mh-bc-flat">보합 ${flat}</b>
+                        <span class="mh-bc-sep">·</span>
+                        <b class="mh-bc-dn">하락 ${dec}</b>
+                    </span>
+                    <div class="mh-breadth-track" title="상승 ${advPct.toFixed(1)}% · 보합 ${flatPct.toFixed(1)}% · 하락 ${decPct.toFixed(1)}%">
+                        <span class="mh-bt-up" style="width:${advPct.toFixed(1)}%;"></span>
+                        <span class="mh-bt-flat" style="width:${flatPct.toFixed(1)}%;"></span>
+                        <span class="mh-bt-dn" style="width:${decPct.toFixed(1)}%;"></span>
+                    </div>
+                </div>
+                <div class="mh-breadth-sectors">
+                    ${topStrong.map(s => `<button type="button" class="mh-bs-pill strong" data-mh-sec-pick="${esc(s.sector)}" title="클릭하여 히트맵에서 해당 업종 강조">🔥 ${esc(s.sector)} <b>${fmtS(s.avgChg)}</b></button>`).join('')}
+                    ${topWeak.map(s => `<button type="button" class="mh-bs-pill weak" data-mh-sec-pick="${esc(s.sector)}" title="클릭하여 히트맵에서 해당 업종 강조">🧊 ${esc(s.sector)} <b>${fmtS(s.avgChg)}</b></button>`).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    function applyTreemapSearchHighlight(box) {
+        const vp = box && box.querySelector('#mh-treemap-viewport');
+        if (!vp) return;
+        const q = String(homeState.treemapSearch || '').trim().toLowerCase();
+        const cntEl = box.querySelector('#mh-treemap-search-cnt');
+        const clrBtn = box.querySelector('#mh-treemap-search-clear');
+        if (clrBtn) clrBtn.style.display = q ? 'inline-flex' : 'none';
+        if (!q) {
+            vp.classList.remove('mh-tm-search-mode');
+            vp.querySelectorAll('.mh-tm-tile.mh-tm-match').forEach(t => t.classList.remove('mh-tm-match'));
+            if (cntEl) cntEl.textContent = '';
+            return;
+        }
+        vp.classList.add('mh-tm-search-mode');
+        let matched = 0;
+        vp.querySelectorAll('.mh-tm-tile').forEach(t => {
+            const hay = (
+                (t.getAttribute('data-tm-code') || '') + ' ' +
+                (t.getAttribute('data-tm-name') || '') + ' ' +
+                (t.getAttribute('data-tm-short') || '') + ' ' +
+                (t.getAttribute('data-tm-sector') || '')
+            ).toLowerCase();
+            if (hay.includes(q)) {
+                t.classList.add('mh-tm-match');
+                matched += 1;
+            } else {
+                t.classList.remove('mh-tm-match');
+            }
+        });
+        if (cntEl) cntEl.textContent = `${matched}건`;
+    }
+
     function renderMainHomeDashboard() {
         const box = document.getElementById('main-home-dashboard');
         if (!box) return;
@@ -3962,6 +4053,11 @@
                             <button type="button" class="al-pill-btn ${homeState.highlightMyTickers ? 'active' : ''}" id="mh-btn-my-highlight" style="padding:4px 10px; font-size:11.5px; border:1px solid rgba(245,158,11,0.45);" title="워치리스트·시나리오·관심종목에 등록된 타일만 금색 테두리로 강조">
                                 ⭐ 내 종목 강조
                             </button>
+                            <div class="mh-tm-search-wrap">
+                                <input type="text" id="mh-treemap-search" class="mh-tm-search-input" value="${esc(homeState.treemapSearch || '')}" placeholder="🔍 히트맵 검색 (종목·티커·업종)" autocomplete="off">
+                                <span id="mh-treemap-search-cnt" class="mh-tm-search-cnt"></span>
+                                <button type="button" id="mh-treemap-search-clear" class="mh-tm-search-clear" style="display:${homeState.treemapSearch ? 'inline-flex' : 'none'};" aria-label="검색 지우기">×</button>
+                            </div>
                         ` : ''}
 
                         <div class="al-pill-group">
@@ -3983,7 +4079,7 @@
 
                 ${homeState.heatmapTab === 'RRG'
                     ? `<div id="mh-rrg-viewport">${renderRrgRotationHtml()}</div>`
-                    : `<div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
+                    : `${renderTreemapBreadthBarHtml(activeTree)}<div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
                 }
             </div>
 
@@ -4061,6 +4157,47 @@
                 }
             }
         }
+        // [U3 #10] 히트맵 즉시 검색 하이라이터 + 업종 펄스 클릭 연동
+        const tmSearchInput = box.querySelector('#mh-treemap-search');
+        const tmSearchClear = box.querySelector('#mh-treemap-search-clear');
+        if (tmSearchInput) {
+            tmSearchInput.addEventListener('input', () => {
+                homeState.treemapSearch = tmSearchInput.value;
+                applyTreemapSearchHighlight(box);
+            });
+            tmSearchInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    const firstMatch = box.querySelector('#mh-treemap-viewport .mh-tm-tile.mh-tm-match');
+                    if (firstMatch) {
+                        e.preventDefault();
+                        firstMatch.click();
+                    }
+                } else if (e.key === 'Escape') {
+                    homeState.treemapSearch = '';
+                    tmSearchInput.value = '';
+                    applyTreemapSearchHighlight(box);
+                }
+            });
+            if (homeState.treemapSearch) applyTreemapSearchHighlight(box);
+        }
+        if (tmSearchClear && tmSearchInput) {
+            tmSearchClear.addEventListener('click', () => {
+                homeState.treemapSearch = '';
+                tmSearchInput.value = '';
+                applyTreemapSearchHighlight(box);
+                tmSearchInput.focus();
+            });
+        }
+        box.querySelectorAll('[data-mh-sec-pick]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const secName = btn.getAttribute('data-mh-sec-pick') || '';
+                const nextQ = (homeState.treemapSearch || '').trim() === secName ? '' : secName;
+                homeState.treemapSearch = nextQ;
+                if (tmSearchInput) tmSearchInput.value = nextQ;
+                applyTreemapSearchHighlight(box);
+            });
+        });
+
         scheduleMainHomeMacroPulse();
 
         box.querySelectorAll('.mh-tm-tile').forEach(tile => {
@@ -4414,6 +4551,20 @@
             return streak;
         } catch (e) { return 1; }
     }
+    function calcKstDDay(dateStr) {
+        if (!dateStr || String(dateStr).length < 10) return null;
+        try {
+            const todayIso = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
+            }).format(new Date());
+            const t0 = new Date(`${todayIso}T00:00:00+09:00`).getTime();
+            const t1 = new Date(`${String(dateStr).slice(0, 10)}T00:00:00+09:00`).getTime();
+            if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null;
+            return Math.round((t1 - t0) / 86400000);
+        } catch (e) {
+            return null;
+        }
+    }
     function renderMainHomeMacroPulse(mn) {
         const slot = document.getElementById('mh-macro-pulse-slot');
         if (!slot || !mn) return;
@@ -4422,16 +4573,25 @@
         const krFg = sent.kr_fear_greed || sent.krFearGreed || {};
         const fgScore = krFg.score != null ? Math.round(Number(krFg.score)) : null;
         const fgLabel = krFg.label || '';
-        const adrVal = sent.kospi_adr != null ? Number(sent.kospi_adr).toFixed(0) : (sent.adr20 != null ? Number(sent.adr20).toFixed(0) : null);
+        const kpAdrRaw = sent.kospiAdrNow != null ? sent.kospiAdrNow : (sent.kospi_adr != null ? sent.kospi_adr : sent.adr20);
+        const kqAdrRaw = sent.kosdaqAdrNow != null ? sent.kosdaqAdrNow : sent.kosdaq_adr;
+        const adrVal = kpAdrRaw != null && Number.isFinite(Number(kpAdrRaw)) ? Number(kpAdrRaw).toFixed(0) : null;
+        const kqAdrVal = kqAdrRaw != null && Number.isFinite(Number(kqAdrRaw)) ? Number(kqAdrRaw).toFixed(0) : null;
         const mqp = mn.macro_quant_pulse || {};
         const vixT = mqp.vixTerm || {};
         const fred = mqp.fredRegime || {};
         const lockItems = (mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) ? mn.lockup_schedule.items : [];
-        const d7Lock = lockItems.filter(x => Number(x.dDay) >= 0 && Number(x.dDay) <= 7).length;
+        const d7Items = lockItems.filter(it => {
+            const d = calcKstDDay(it && it.date);
+            return d != null && d >= 0 && d <= 7;
+        });
+        const d7Lock = d7Items.length;
+        const d7High = d7Items.filter(it => Number(it.ratioPct || 0) >= 5.0).length;
 
         const pills = [];
         if (fgScore != null) {
-            pills.push(`<button type="button" class="mh-mp-pill" data-mp-act="pulse">🇰🇷 공포·탐욕 <b>${fgScore}</b> ${esc(fgLabel)}${adrVal ? ` · ADR ${adrVal}%` : ''}</button>`);
+            const adrTxt = adrVal ? ` · ADR ${adrVal}%${kqAdrVal ? `/${kqAdrVal}%` : ''}` : '';
+            pills.push(`<button type="button" class="mh-mp-pill" data-mp-act="pulse">🇰🇷 공포·탐욕 <b>${fgScore}</b> ${esc(fgLabel)}${adrTxt}</button>`);
         }
         if (vixT && vixT.ratio != null) {
             pills.push(`<button type="button" class="mh-mp-pill" data-mp-act="pulse">📉 VIX 기간구조 <b>${Number(vixT.ratio).toFixed(2)}</b> (${esc(vixT.structure || '정상')})</button>`);
@@ -4439,7 +4599,7 @@
         if (fred && fred.overall) {
             pills.push(`<button type="button" class="mh-mp-pill" data-mp-act="pulse">🏛️ FRED 거시국면: <b>${esc(fred.overall)}</b></button>`);
         }
-        pills.push(`<button type="button" class="mh-mp-pill${d7Lock > 0 ? ' warn' : ''}" data-mp-act="lockup">🚨 D-7 의무보유 해제 <b>${d7Lock}건</b></button>`);
+        pills.push(`<button type="button" class="mh-mp-pill${d7Lock > 0 ? ' warn' : ''}" data-mp-act="lockup">🚨 D-7 의무보유 해제 <b>${d7Lock}건</b>${d7High > 0 ? ` (5%↑ ${d7High})` : ''}</button>`);
         pills.push(`<button type="button" class="mh-mp-pill streak" data-mp-act="routine">🔥 연속 마켓체크 <b>${streak}일</b> · 1분 루틴 →</button>`);
 
         slot.style.display = 'block';

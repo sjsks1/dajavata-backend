@@ -17,6 +17,21 @@
 (function () {
     'use strict';
 
+    function calcKstDDay(dateStr) {
+        if (!dateStr || String(dateStr).length < 10) return null;
+        try {
+            const todayIso = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit'
+            }).format(new Date());
+            const t0 = new Date(`${todayIso}T00:00:00+09:00`).getTime();
+            const t1 = new Date(`${String(dateStr).slice(0, 10)}T00:00:00+09:00`).getTime();
+            if (!Number.isFinite(t0) || !Number.isFinite(t1)) return null;
+            return Math.round((t1 - t0) / 86400000);
+        } catch (e) {
+            return null;
+        }
+    }
+
     const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
         ? 'http://localhost:8001'
         : 'https://dajavata-backend.onrender.com';
@@ -718,15 +733,79 @@
             { id: 'analyst', label: mkt === 'KR' ? '밸류 리레이팅(×0.8)' : 'Analyst 상향(×0.8)', count: counts.analyst || 0 }
         ];
 
-        // [Package H-3] 스마트머니 멀티 시그널 교집합 (Zero-API 클라이언트 교차 조인)
-        const guruRows = mkt === 'KR'
-            ? ((state.cache.guru && state.cache.guru.kr && state.cache.guru.kr.stocks) || [])
-            : ((state.cache.guru && state.cache.guru.us && state.cache.guru.us.stocks) || []);
-        const guruSet = new Set(guruRows.map(g => String(g.s || g.symbol || g.code || '').toUpperCase()));
+        // [Package H-3] 스마트머니 멀티 시그널 교집합 (Zero-API 클라이언트 교차 조인 — 실제 캐시 스키마 정합)
+        const guruSet = new Set();
+        if (mkt === 'KR') {
+            const krGurus = state.cache.guru && state.cache.guru.kr;
+            if (Array.isArray(krGurus)) {
+                krGurus.forEach(g => {
+                    (g.holdings || []).forEach(h => {
+                        const s = String(h.symbol || h.s || h.code || '').toUpperCase();
+                        if (s) guruSet.add(s);
+                    });
+                });
+            } else if (krGurus && Array.isArray(krGurus.stocks)) {
+                krGurus.stocks.forEach(g => {
+                    const s = String(g.symbol || g.s || g.code || '').toUpperCase();
+                    if (s) guruSet.add(s);
+                });
+            }
+        } else {
+            const usGuru = (state.cache.guru && state.cache.guru.us) || {};
+            const sampleMap = usGuru.holdingsSample || {};
+            Object.values(sampleMap).forEach(arr => {
+                if (!Array.isArray(arr)) return;
+                arr.forEach(h => {
+                    const s = String(h.symbol || h.s || h.code || '').toUpperCase();
+                    if (s) guruSet.add(s);
+                });
+            });
+            if (Array.isArray(usGuru.items)) {
+                usGuru.items.forEach(it => {
+                    (it.holdings || it.topHoldings || []).forEach(h => {
+                        const s = String((typeof h === 'string' ? h : (h.symbol || h.s || h.code)) || '').toUpperCase();
+                        if (s) guruSet.add(s);
+                    });
+                });
+            }
+            if (Array.isArray(usGuru.stocks)) {
+                usGuru.stocks.forEach(g => {
+                    const s = String(g.symbol || g.s || g.code || '').toUpperCase();
+                    if (s) guruSet.add(s);
+                });
+            }
+        }
+
         const finraRows = (state.cache.money_flow && state.cache.money_flow.finraShortVolume && state.cache.money_flow.finraShortVolume.items) || [];
         const finraMap = new Map(finraRows.map(f => [String(f.symbol || f.ticker || '').toUpperCase(), f]));
-        const lockupItems = (window._dajavataMarketNoteCache && window._dajavataMarketNoteCache.lockup_schedule && window._dajavataMarketNoteCache.lockup_schedule.items) || [];
-        const lockupMap = new Map(lockupItems.filter(x => Number(x.dDay) >= 0 && Number(x.dDay) <= 14).map(x => [String(x.code || '').toUpperCase(), x]));
+
+        const mnCache = window._dajavataMarketNoteCache;
+        const hasLockupCache = Boolean(mnCache && mnCache.lockup_schedule && Array.isArray(mnCache.lockup_schedule.items));
+        const lockupItems = hasLockupCache ? mnCache.lockup_schedule.items : [];
+        const lockupMap = new Map();
+        if (hasLockupCache) {
+            lockupItems.forEach(x => {
+                const d = calcKstDDay(x.date);
+                if (d != null && d >= 0 && d <= 14) {
+                    const c = String(x.code || '').toUpperCase();
+                    if (c && (!lockupMap.has(c) || d < lockupMap.get(c)._dDay)) {
+                        lockupMap.set(c, { ...x, _dDay: d });
+                    }
+                }
+            });
+        } else if (mkt === 'KR' && !window._dajavataMnPrefetching) {
+            window._dajavataMnPrefetching = true;
+            fetch('data/market_note_cache.json', { cache: 'no-cache' })
+                .then(r => (r.ok ? r.json() : null))
+                .then(d => {
+                    if (d && d.lockup_schedule) {
+                        window._dajavataMarketNoteCache = d;
+                        if (state.currentTab === 'quant-rising' && state.risingSignal === 'converge') render();
+                    }
+                })
+                .catch(() => {})
+                .finally(() => { window._dajavataMnPrefetching = false; });
+        }
 
         const convergeList = [];
         const convSeen = new Set();
@@ -735,16 +814,27 @@
             if (!sym || convSeen.has(sym)) return;
             const inGuru = guruSet.has(sym) || (Array.isArray(r.hits) && r.hits.includes('guru'));
             const fh = finraMap.get(sym);
-            const highShort = fh && Number(fh.shortRatio || fh.ratio || 0) >= 48;
+            const shortPct = fh ? Number(fh.shortRatioPct != null ? fh.shortRatioPct : (fh.shortRatio != null ? fh.shortRatio : (fh.ratio || 0))) : 0;
+            const highShort = Boolean(fh && shortPct >= 48);
             const multiHits = Array.isArray(r.hits) && r.hits.length >= 2;
             if (inGuru || highShort || multiHits) {
                 convSeen.add(sym);
                 const extraTags = [];
                 if (inGuru) extraTags.push(mkt === 'KR' ? '👑 메이저 수급 교집합' : '👑 13F 대가 교집합');
-                if (highShort) extraTags.push(`🔥 FINRA 공매도 ${Number(fh.shortRatio || fh.ratio).toFixed(0)}%`);
+                if (highShort) extraTags.push(`🔥 FINRA 공매도 ${shortPct.toFixed(1)}%`);
                 if (mkt === 'KR') {
-                    const lk = lockupMap.get(sym);
-                    extraTags.push(lk ? `⚠️ 의무보유 D-${lk.dDay}` : '✓ 의무보유 안전');
+                    if (!hasLockupCache) {
+                        extraTags.push('⏳ 의무보유 미조회');
+                    } else {
+                        const lk = lockupMap.get(sym);
+                        if (lk) {
+                            const dTxt = lk._dDay === 0 ? '오늘' : `D-${lk._dDay}`;
+                            const rTxt = lk.ratioPct != null ? `(${Number(lk.ratioPct).toFixed(1)}%)` : '';
+                            extraTags.push(`⚠️ 의무보유 ${dTxt}${rTxt}`);
+                        } else {
+                            extraTags.push('✓ 의무보유 안전');
+                        }
+                    }
                 }
                 convergeList.push({ ...r, _convNote: extraTags.join(' · ') });
             }
@@ -2870,7 +2960,7 @@
                 </div>
 
                 <!-- [우측 컬럼] 최근 신규 상장 주요 IPO 종목 (GoodStock123 Latest IPOs 가로 공모규모 게이지 + AI 차트 버튼) -->
-                <div class="qh-table-card" style="position:sticky; top:12px;">
+                <div class="qh-table-card qh-mf-ipo-sticky" style="position:sticky; top:12px;">
                     <div style="padding:14px 16px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
                         <strong style="font-size:15px;">
                             🚀 ${mkt === 'KR' ? '최근 국내 신규 상장 주요 IPO 종목' : '최근 미국 신규 상장 주요 IPO (Latest IPOs)'}
@@ -2879,31 +2969,31 @@
                     </div>
 
                     <!-- 상단 요약 밴드 (Raised 총액 & Biggest IPO) -->
-                    <div style="padding:10px 16px; background:rgba(15,23,42,0.65); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:700; color:#fbbf24;">
+                    <div class="qh-mf-ipo-summary" style="padding:10px 16px; background:rgba(15,23,42,0.65); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; font-weight:700; color:#fbbf24;">
                         <span>총 조달(Raised): ${mkt === 'KR' ? fmtKRW(totalRaisedRecent) : fmtUSD(totalRaisedRecent)}</span>
                         ${biggestIpo ? `<span>최대어: ${esc(biggestIpo.sym)} (${mkt === 'KR' ? fmtKRW(biggestIpo.deal) : fmtUSD(biggestIpo.deal)})</span>` : ''}
                     </div>
 
                     <!-- 범례 (Company vs SPAC) -->
-                    <div style="padding:8px 16px; border-bottom:1px solid var(--border); display:flex; gap:16px; font-size:11px; color:var(--text-muted);">
+                    <div style="padding:8px 16px; border-bottom:1px solid var(--border); display:flex; gap:16px; flex-wrap:wrap; font-size:11px; color:var(--text-muted);">
                         <span style="display:inline-flex; align-items:center; gap:6px;"><i style="width:12px; height:8px; background:#38bdf8; display:inline-block; border-radius:2px;"></i> 일반 상장기업 (Company)</span>
                         <span style="display:inline-flex; align-items:center; gap:6px;"><i style="width:12px; height:8px; background:#64748b; display:inline-block; border-radius:2px;"></i> 스팩/합병 (SPAC)</span>
                     </div>
 
                     <!-- 종목별 2줄 카드 리스트 (티커·기업명·첫 상장일(YYYY-MM-DD) + 공모규모 게이지 바 + AI 차트 직결 버튼) -->
-                    <div style="max-height:1180px; overflow-y:auto;">
+                    <div class="qh-mf-ipo-list" style="max-height:1180px; overflow-y:auto;">
                         ${normalizedIpos.map((ip, idx) => {
                 const barPct = ip.deal > 0 ? Math.max(4, Math.min(100, Math.round((ip.deal / maxDealSize) * 100))) : 3;
                 const barColor = ip.isSpac ? '#64748b' : '#38bdf8';
                 const dealText = ip.deal > 0 ? (mkt === 'KR' ? fmtKRW(ip.deal) : fmtUSD(ip.deal)) : '-';
                 return `
-                                <div style="padding:10px 14px; border-bottom:1px solid rgba(148,163,184,0.1); background:${idx % 2 === 0 ? 'rgba(255,255,255,0.01)' : 'transparent'};">
-                                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
-                                        <div style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
-                                            <span style="color:#fbbf24; font-weight:800; font-family:monospace; font-size:13px; min-width:54px;">${esc(ip.sym)}</span>
-                                            <span style="font-weight:700; font-size:13px; color:var(--text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${esc(ip.comp)}">${esc(ip.comp)}</span>
+                                <div class="qh-mf-ipo-row" style="padding:10px 14px; border-bottom:1px solid rgba(148,163,184,0.1); background:${idx % 2 === 0 ? 'rgba(255,255,255,0.01)' : 'transparent'};">
+                                    <div class="qh-mf-ipo-head" style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+                                        <div class="qh-mf-ipo-title" style="display:flex; align-items:center; gap:8px; min-width:0; flex:1;">
+                                            <span style="color:#fbbf24; font-weight:800; font-family:monospace; font-size:13px; min-width:54px; flex-shrink:0;">${esc(ip.sym)}</span>
+                                            <span class="qh-mf-ipo-comp" style="font-weight:700; font-size:13px; color:var(--text-main); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${esc(ip.comp)}">${esc(ip.comp)}</span>
                                         </div>
-                                        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                                        <div class="qh-mf-ipo-actions" style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
                                             <span style="font-size:11px; font-weight:700; color:#93c5fd; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.3); padding:2px 7px; border-radius:4px; font-family:monospace; white-space:nowrap;" title="첫 상장일 (${esc(ip.ex)})">상장일 ${esc(ip.dt)}</span>
                                             <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ip.sym)}" data-qh-chart-name="${esc(ip.comp)}">AI 차트</button>
                                         </div>
