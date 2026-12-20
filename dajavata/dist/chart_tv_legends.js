@@ -583,6 +583,7 @@
         const mfTxt = res.lastMf >= 0 ? `자금유입 +${res.lastMf.toFixed(1)}` : `자금유출 ${res.lastMf.toFixed(1)}`;
         const qqeTxt = res.lastQqeDir > 0 ? '🔵 매수 모멘텀' : (res.lastQqeDir < 0 ? '🔴 매도 모멘텀' : '⚪ 중립(관망)');
         const bars = Math.min(candles.length, 150);
+        const collapsed = !!opts.collapsed;
 
         if (!hostEl.querySelector('#cql-tv-osc-grid')) {
             hostEl.innerHTML = `
@@ -591,22 +592,31 @@
                         <span>🌊 트레이딩뷰 레전드 오실레이터 (VuManChu Cipher B · WaveTrend · QQE MOD)</span>
                         <span class="cql-tv-osc-meta" id="cql-tv-osc-meta"></span>
                     </div>
-                    <button type="button" class="cql-mini-btn" id="cql-tv-osc-close">✕ 닫기</button>
+                    <div class="cql-tv-osc-actions">
+                        <button type="button" class="cql-mini-btn" id="cql-tv-osc-fold" title="패널 접기/펼치기">▲ 접기</button>
+                        <button type="button" class="cql-mini-btn" id="cql-tv-osc-close">✕ 닫기</button>
+                    </div>
                 </div>
                 <div class="cql-tv-osc-grid" id="cql-tv-osc-grid">
                     <div class="cql-tv-osc-card">
                         <div class="cql-tv-osc-card-hdr">
                             <span>① VuManChu Cipher B (WaveTrend + 자금흐름 구름)</span>
-                            <span id="cql-tv-wt-badge"></span>
+                            <span class="cql-mtf-badges">
+                                <span id="cql-tv-wt-badge"></span>
+                                <button type="button" class="cql-zoom-btn" data-zoom-kind="tv" data-zoom-key="wt" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button>
+                            </span>
                         </div>
-                        <canvas id="cql-tv-wt-canvas" class="cql-tv-osc-canvas"></canvas>
+                        <canvas id="cql-tv-wt-canvas" class="cql-tv-osc-canvas cql-zoomable-cv" data-zoom-kind="tv" data-zoom-key="wt" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                     <div class="cql-tv-osc-card">
                         <div class="cql-tv-osc-card-hdr">
                             <span>② Mihkel00 QQE MOD (회색 횡보 필터 + 모멘텀)</span>
-                            <span id="cql-tv-qqe-badge"></span>
+                            <span class="cql-mtf-badges">
+                                <span id="cql-tv-qqe-badge"></span>
+                                <button type="button" class="cql-zoom-btn" data-zoom-kind="tv" data-zoom-key="qqe" title="크게 확대해서 보기 (휠 줌·드래그·십자선)">🔍</button>
+                            </span>
                         </div>
-                        <canvas id="cql-tv-qqe-canvas" class="cql-tv-osc-canvas"></canvas>
+                        <canvas id="cql-tv-qqe-canvas" class="cql-tv-osc-canvas cql-zoomable-cv" data-zoom-kind="tv" data-zoom-key="qqe" title="클릭하여 크게 확대 보기"></canvas>
                     </div>
                 </div>
             `;
@@ -614,10 +624,28 @@
             if (closeBtn && typeof opts.onClose === 'function') {
                 closeBtn.addEventListener('click', opts.onClose);
             }
+            const foldBtn = hostEl.querySelector('#cql-tv-osc-fold');
+            if (foldBtn && typeof opts.onToggleCollapse === 'function') {
+                foldBtn.addEventListener('click', opts.onToggleCollapse);
+            }
+            hostEl.querySelectorAll('[data-zoom-kind="tv"]').forEach(el => {
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    if (typeof opts.onZoom === 'function') {
+                        opts.onZoom(el.getAttribute('data-zoom-key') || 'wt');
+                    }
+                });
+            });
         }
+
+        const gridEl = hostEl.querySelector('#cql-tv-osc-grid');
+        const foldBtn = hostEl.querySelector('#cql-tv-osc-fold');
+        if (gridEl) gridEl.style.display = collapsed ? 'none' : '';
+        if (foldBtn) foldBtn.textContent = collapsed ? '▼ 펼치기' : '▲ 접기';
 
         const metaEl = hostEl.querySelector('#cql-tv-osc-meta');
         if (metaEl) metaEl.textContent = `최근 ${bars}봉 · WT1 ${res.lastWt1.toFixed(1)} / WT2 ${res.lastWt2.toFixed(1)} · ${mfTxt} · ${qqeTxt}`;
+        if (collapsed) return;
         const wtBadge = hostEl.querySelector('#cql-tv-wt-badge');
         if (wtBadge) {
             wtBadge.textContent = `WT ${res.lastWt1.toFixed(1)} · ${mfTxt}`;
@@ -636,7 +664,7 @@
         const wtCv = hostEl.querySelector('#cql-tv-wt-canvas');
         if (wtCv) {
             const cw = Math.max(240, wtCv.clientWidth || 440);
-            const ch = 135;
+            const ch = 170;
             wtCv.width = Math.round(cw * dpr);
             wtCv.height = Math.round(ch * dpr);
             const ctx = wtCv.getContext('2d');
@@ -724,7 +752,7 @@
         const qqeCv = hostEl.querySelector('#cql-tv-qqe-canvas');
         if (qqeCv) {
             const cw = Math.max(240, qqeCv.clientWidth || 440);
-            const ch = 135;
+            const ch = 170;
             qqeCv.width = Math.round(cw * dpr);
             qqeCv.height = Math.round(ch * dpr);
             const ctx = qqeCv.getContext('2d');
@@ -1234,7 +1262,8 @@
     function computeKernelBands(candles, opts = {}) {
         if (!Array.isArray(candles) || candles.length < 30) return null;
         const n = candles.length;
-        const mult = [2.0, 2.8, 3.5].includes(Number(opts.mult)) ? Number(opts.mult) : 2.8;
+        const rawMult = Number(opts.mult);
+        const mult = (Number.isFinite(rawMult) && rawMult >= 1.0 && rawMult <= 5.0) ? rawMult : 2.8;
         const closes = candles.map(c => Number(c.close) || 0);
         const highs = candles.map(c => Number(c.high) || 0);
         const lows = candles.map(c => Number(c.low) || 0);

@@ -235,6 +235,17 @@ def main():
         and "tvtop" in cql_js
         and "cql-tv-osc-panel" in cs_css,
     )
+    check(
+        "v97 Cipher B zoom modal, Kernel mult range fix, active bottom tables & TP/SL backtester",
+        "rawMult >= 1.0 && rawMult <= 5.0" in tvl_js
+        and 'data-zoom-kind="tv"' in tvl_js
+        and "activeKey === 'wt'" in cql_js
+        and "getBottomAnalysisData" in cql_js
+        and "getBacktestEntrySets" in cql_js
+        and "cs-ql-bottom-tables-slot" in cs_js
+        and "data-bt-qlmode" in cs_js
+        and "dajavata:ql-updated" in cs_js,
+    )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

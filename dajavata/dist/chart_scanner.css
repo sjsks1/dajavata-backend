@@ -3584,6 +3584,12 @@ body.light-theme .cql-bar-journal-btn {
 }
 .cql-tv-osc-head .cql-mini-btn {
     flex-shrink: 0;
+}
+.cql-tv-osc-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
     margin-left: auto;
 }
 .cql-tv-osc-title {
@@ -3629,8 +3635,9 @@ body.light-theme .cql-bar-journal-btn {
 .cql-tv-osc-canvas {
     display: block;
     width: 100%;
-    height: 135px;
+    height: 170px;
     border-radius: 6px;
+    cursor: zoom-in;
 }
 body.light-theme .cql-tv-osc-panel {
     background: #ffffff;
@@ -3656,4 +3663,139 @@ body.light-theme .cql-tv-osc-card-hdr {
     .cql-tv-osc-panel {
         padding: 10px;
     }
+}
+
+/* v97 Active Quant Lab Bottom Tables & TP/SL Backtester Extension */
+.cs-ql-filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+.cs-ql-fchip {
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(15, 23, 42, 0.55);
+    color: #94a3b8;
+    transition: all 0.15s ease;
+}
+.cs-ql-fchip.active {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.18);
+    color: #38bdf8;
+}
+.cs-ql-sig-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.cs-ql-sig-buy {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #34d399;
+}
+.cs-ql-sig-sell {
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: #f87171;
+}
+.cs-ql-sig-neut {
+    background: rgba(148, 163, 184, 0.14);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #cbd5e1;
+}
+.cs-ql-bias-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.cs-ql-bias-pill.is-bull {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.38);
+}
+.cs-ql-bias-pill.is-bear {
+    background: rgba(239, 68, 68, 0.16);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.38);
+}
+.cs-ql-bias-pill.is-neut {
+    background: rgba(148, 163, 184, 0.14);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+}
+.cs-bt-ql-divider {
+    padding: 8px 12px 6px;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #a78bfa;
+    border-top: 1px dashed rgba(148, 163, 184, 0.22);
+}
+.cs-bt-ql-hint {
+    padding: 4px 12px 8px;
+    font-size: 11.5px;
+    color: #94a3b8;
+    border-top: 1px dashed rgba(148, 163, 184, 0.16);
+}
+body.light-theme .cs-ql-fchip {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+body.light-theme .cs-ql-fchip.active {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0369a1;
+}
+body.light-theme .cs-ql-sig-buy,
+body.light-theme .cs-ql-bias-pill.is-bull {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #047857;
+}
+body.light-theme .cs-ql-sig-sell,
+body.light-theme .cs-ql-bias-pill.is-bear {
+    background: #fef2f2;
+    border-color: #ef4444;
+    color: #b91c1c;
+}
+body.light-theme .cs-ql-sig-neut,
+body.light-theme .cs-ql-bias-pill.is-neut {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cs-bt-ql-divider {
+    color: #6d28d9;
+    border-top-color: #cbd5e1;
+}
+body.light-theme .cs-bt-ql-hint {
+    color: #475569;
+    border-top-color: #e2e8f0;
+}
+#cs-ql-bottom-tables .cs-table-card {
+    overflow-x: auto;
+}
+#cs-ql-bottom-tables .cs-data-table {
+    min-width: 0 !important;
+    width: 100% !important;
+}
+#cs-ql-bottom-tables .cs-data-table td:last-child {
+    white-space: normal;
+    word-break: keep-all;
+    line-height: 1.45;
 }

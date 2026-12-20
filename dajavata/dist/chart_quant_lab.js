@@ -118,6 +118,7 @@
         mtfDrawerCollapsed: false,
         top5DrawerCollapsed: false,
         clsDrawerCollapsed: false,
+        tvDrawerCollapsed: false,
         acpEnabled: {
             ch_rising: true, ch_falling: true, ch_ranging: true,
             wd_con_rise: true, wd_con_fall: true, wd_exp_rise: true, wd_exp_fall: true,
@@ -340,6 +341,7 @@
             if (typeof p.mtfDrawerCollapsed === 'boolean') state.mtfDrawerCollapsed = p.mtfDrawerCollapsed;
             if (typeof p.top5DrawerCollapsed === 'boolean') state.top5DrawerCollapsed = p.top5DrawerCollapsed;
             if (typeof p.clsDrawerCollapsed === 'boolean') state.clsDrawerCollapsed = p.clsDrawerCollapsed;
+            if (typeof p.tvDrawerCollapsed === 'boolean') state.tvDrawerCollapsed = p.tvDrawerCollapsed;
             if (p.acpEnabled && typeof p.acpEnabled === 'object') {
                 Object.keys(state.acpEnabled).forEach((k) => {
                     if (typeof p.acpEnabled[k] === 'boolean') state.acpEnabled[k] = p.acpEnabled[k];
@@ -449,6 +451,7 @@
                 mtfDrawerCollapsed: state.mtfDrawerCollapsed,
                 top5DrawerCollapsed: state.top5DrawerCollapsed,
                 clsDrawerCollapsed: state.clsDrawerCollapsed,
+                tvDrawerCollapsed: state.tvDrawerCollapsed,
                 acpEnabled: state.acpEnabled,
             }));
         } catch (e) {}
@@ -5990,12 +5993,15 @@
     function openMiniChartZoomModal(kind, initialKey) {
         const isMtf = (kind === 'mtf');
         const isCls = (kind === 'classic');
+        const isTv = (kind === 'tv');
         const m = isMtf ? state.mtf : null;
         const t5 = (kind === 'top5') ? state.top5 : null;
         const cls = isCls ? state.classic : null;
+        const tv = isTv ? state.cipher : null;
         if (isMtf && (!m || m.insufficient)) return;
         if (kind === 'top5' && !t5) return;
         if (isCls && !cls) return;
+        if (isTv && !tv) return;
 
         closeAllModals();
         const candles = isMtf ? m.candles : state.candles;
@@ -6012,13 +6018,16 @@
         ] : (isCls ? [
             { key: 'stoch', label: '🌊 스토캐스틱 (14,3,3)', desc: '%K / %D · 80 과매수 데드 / 20 과매도 골든 교차 도트' },
             { key: 'adx', label: '💪 ADX · +DI / -DI (14)', desc: 'ADX 추세 강도 · +DI(상승) / -DI(하락) · 20/40 기준선' },
+        ] : (isTv ? [
+            { key: 'wt', label: '🌊 VuManChu Cipher B (WaveTrend + 자금흐름 구름)', desc: 'WT1/WT2 파형 · +60/-60 과매수·과매도 교차 도트 · 자금흐름(MFI) 구름' },
+            { key: 'qqe', label: '🔵 Mihkel00 QQE MOD (회색 횡보 필터 + 모멘텀)', desc: 'RSI(6) 평활 모멘텀 · BB 횡보 필터(회색 구간) · 블루 매수 / 레드 매도' },
         ] : [
             { key: 'sqz', label: '🔥 스퀴즈 모멘텀', desc: 'BB(20,2) vs KC(20,1.5) 압축(⚫/🔴)→해제(⚪) · 4색 선형회귀' },
             { key: 'wvf', label: '😱 윌리엄스 Vix Fix', desc: '가격 기반 합성 공포 지수 · BB(20,2) 상단 · 50봉 85% 기준선' },
-        ]);
+        ]));
 
         let activeKey = tabs.some((t) => t.key === initialKey) ? initialKey : tabs[0].key;
-        const defaultWin = Math.min(total, Math.max(30, isMtf ? (Number(state.mtfBars) || 90) : (isCls ? (Number(state.clsOscBars) || 90) : (Number(state.top5OscBars) || 90))));
+        const defaultWin = Math.min(total, Math.max(30, isMtf ? (Number(state.mtfBars) || 90) : (isCls ? (Number(state.clsOscBars) || 90) : (isTv ? Math.min(total, 150) : (Number(state.top5OscBars) || 90)))));
         let winSize = defaultWin;
         let endIdx = total; // exclusive
         let hoverIdx = total - 1;
@@ -6158,6 +6167,21 @@
                     + `<span>ADX <b>${fNum(av, 1)} (${st})</b></span>`
                     + `<span>+DI <b style="color:#22c55e">${fNum(pv, 1)}</b></span>`
                     + `<span>-DI <b style="color:#ef4444">${fNum(mv, 1)}</b></span>`;
+            } else if (activeKey === 'wt' && tv) {
+                const w1 = tv.wt1[idx], w2 = tv.wt2[idx], mf = tv.mfCloud[idx] || 0;
+                const zone = w1 != null ? (w1 >= 60 ? '🔴 과매수권' : (w1 <= -60 ? '🟢 과매도권' : '중립권')) : '-';
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>WT1 <b style="color:#38bdf8">${fNum(w1, 1)}</b></span>`
+                    + `<span>WT2 <b style="color:#818cf8">${fNum(w2, 1)}</b></span>`
+                    + `<span>자금흐름(MFI) <b style="color:${mf >= 0 ? '#34d399' : '#fb7185'}">${mf >= 0 ? '+' : ''}${fNum(mf, 1)}</b></span>`
+                    + `<span>구간 <b>${zone}</b></span>`;
+            } else if (activeKey === 'qqe' && tv) {
+                const qv = tv.qqeZero[idx] || 0, qs = tv.qqeState[idx] || 0;
+                const stTxt = qs > 0 ? '🔵 매수 모멘텀' : (qs < 0 ? '🔴 매도 모멘텀' : '⚪ 횡보(중립 필터)');
+                html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
+                    + `<span>QQE MOD <b style="color:${qs > 0 ? '#38bdf8' : (qs < 0 ? '#f87171' : '#94a3b8')}">${qv >= 0 ? '+' : ''}${fNum(qv, 2)}</b></span>`
+                    + `<span>임계밴드 <b style="color:#fbbf24">±${fNum(Math.abs(tv.bbUp[idx] || 0), 2)}</b></span>`
+                    + `<span>상태 <b>${stTxt}</b></span>`;
             }
             hudEl.innerHTML = html;
         };
@@ -6440,6 +6464,73 @@
                 drawCurve(cls.adx.pdi, isLight ? '#059669' : '#22c55e', 1.7);
                 drawCurve(cls.adx.mdi, isLight ? '#dc2626' : '#ef4444', 1.7);
                 drawCurve(cls.adx.adx, isLight ? '#0f172a' : '#f8fafc', 2.2);
+            } else if (activeKey === 'wt' && tv) {
+                yMin = -95; yMax = 95;
+                drawHGrid([-60, -40, 0, 40, 60], (v) => String(v), {
+                    60: 'rgba(239,68,68,0.45)',
+                    '-60': 'rgba(16,185,129,0.45)',
+                    0: isLight ? 'rgba(100,116,139,0.5)' : 'rgba(148,163,184,0.4)'
+                });
+                const toY = (v) => padT + (1 - (Math.max(yMin, Math.min(yMax, v)) - yMin) / (yMax - yMin)) * plotH;
+                const y0 = toY(0);
+                const bw = Math.max(2, Math.min(14, (plotW / winSize) * 0.85));
+                for (let i = start; i < endIdx; i++) {
+                    const mf = (tv.mfCloud[i] || 0) * 3.0;
+                    const x = toX(i), yM = toY(mf);
+                    ctx.fillStyle = mf >= 0 ? 'rgba(16,185,129,0.26)' : 'rgba(244,63,94,0.26)';
+                    ctx.fillRect(x - bw / 2, Math.min(y0, yM), bw, Math.abs(yM - y0));
+                }
+                const drawWtCurve = (arr, col, lw) => {
+                    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
+                    let st = false;
+                    for (let i = start; i < endIdx; i++) {
+                        const v = arr[i]; if (v == null) { st = false; continue; }
+                        const x = toX(i), y = toY(v);
+                        if (!st) { ctx.moveTo(x, y); st = true; } else ctx.lineTo(x, y);
+                    }
+                    ctx.stroke(); ctx.restore();
+                };
+                drawWtCurve(tv.wt1, isLight ? '#0284c7' : '#38bdf8', 2.2);
+                drawWtCurve(tv.wt2, isLight ? '#1e3a8a' : '#818cf8', 1.6);
+                (tv.allEntrySignals || tv.signals || []).forEach((s) => {
+                    if (s.idx < start || s.idx >= endIdx) return;
+                    const x = toX(s.idx), y = toY(s.wt);
+                    ctx.save();
+                    ctx.fillStyle = s.dir > 0 ? '#10b981' : '#ef4444';
+                    ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2); ctx.fill();
+                    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4; ctx.stroke();
+                    ctx.restore();
+                });
+            } else if (activeKey === 'qqe' && tv) {
+                let maxAbs = 18;
+                for (let i = start; i < endIdx; i++) {
+                    maxAbs = Math.max(maxAbs, Math.abs(tv.qqeZero[i] || 0), Math.abs(tv.bbUp[i] || 0), Math.abs(tv.bbLo[i] || 0));
+                }
+                yMin = -maxAbs * 1.12; yMax = maxAbs * 1.12;
+                drawHGrid([-Math.round(maxAbs), 0, Math.round(maxAbs)], (v) => String(v), {
+                    0: isLight ? 'rgba(100,116,139,0.5)' : 'rgba(148,163,184,0.4)'
+                });
+                const toY = (v) => padT + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+                const y0 = toY(0);
+                const bw = Math.max(2, Math.min(12, (plotW / winSize) * 0.72));
+                for (let i = start; i < endIdx; i++) {
+                    const v = tv.qqeZero[i] || 0;
+                    const qst = tv.qqeState[i] || 0;
+                    const x = toX(i), y = toY(v);
+                    ctx.fillStyle = qst > 0
+                        ? (isLight ? '#0284c7' : '#38bdf8')
+                        : (qst < 0 ? (isLight ? '#e11d48' : '#fb7185') : (isLight ? 'rgba(148,163,184,0.55)' : 'rgba(148,163,184,0.34)'));
+                    ctx.fillRect(x - bw / 2, Math.min(y0, y), bw, Math.max(1.2, Math.abs(y - y0)));
+                }
+                [tv.bbUp, tv.bbLo].forEach((band) => {
+                    ctx.save(); ctx.strokeStyle = isLight ? 'rgba(217,119,6,0.72)' : 'rgba(251,191,36,0.62)';
+                    ctx.lineWidth = 1.4; ctx.setLineDash([5, 3]); ctx.beginPath();
+                    for (let i = start; i < endIdx; i++) {
+                        const x = toX(i), y = toY(band[i] || 0);
+                        if (i === start) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                    }
+                    ctx.stroke(); ctx.restore();
+                });
             }
 
             // Live Crosshair overlay
@@ -7927,6 +8018,15 @@
         }
         tvl.renderCipherPanel(host, state.candles, state.cipher, {
             hoverTime,
+            collapsed: !!state.tvDrawerCollapsed,
+            onToggleCollapse: () => {
+                state.tvDrawerCollapsed = !state.tvDrawerCollapsed;
+                savePrefs();
+                renderTvOscPanel();
+            },
+            onZoom: (key) => {
+                openMiniChartZoomModal('tv', key || 'wt');
+            },
             onClose: () => {
                 state.showCipher = false;
                 savePrefs();
@@ -7937,18 +8037,25 @@
         });
     }
 
+    function notifyQuantLabUpdated() {
+        try {
+            window.dispatchEvent(new CustomEvent('dajavata:ql-updated'));
+        } catch (e) {}
+    }
+
     // =========================================================================
     // Compact Quant Lab Summary Strip (Visible only when any of the 4 toggles is ON)
     // =========================================================================
     function renderSummaryBar() {
         const bar = document.getElementById('cs-quant-lab-bar');
-        if (!bar) return;
+        if (!bar) { notifyQuantLabUpdated(); return; }
 
         const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5 || state.showClassic || state.showAvwap || state.showMl || state.showCipher || state.showMdiv || state.showAtrend || state.showNw;
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
             bar.classList.remove('cql-bar-collapsed');
             bar.innerHTML = '';
+            notifyQuantLabUpdated();
             return;
         }
         bar.style.display = 'flex';
@@ -7983,6 +8090,7 @@
             if (tBtn) tBtn.addEventListener('click', () => { state.barCollapsed = false; savePrefs(); renderSummaryBar(); });
             const rBtn = bar.querySelector('#cql-bar-reset-all');
             if (rBtn) rBtn.addEventListener('click', () => applyQuantPreset('reset'));
+            notifyQuantLabUpdated();
             return;
         }
 
@@ -9052,6 +9160,309 @@
             const tChk = bar.querySelector('#cql-nw-tl');
             if (tChk) tChk.addEventListener('change', () => { state.nwShowTl = tChk.checked; savePrefs(); if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback()); });
         }
+        notifyQuantLabUpdated();
+    }
+
+    // =========================================================================
+    // Bottom Visual Analysis Tables & Real TP/SL Backtester Data Providers (v97)
+    // =========================================================================
+    function getBottomAnalysisData() {
+        const candles = state.candles || [];
+        if (!candles.length) return { activeCount: 0, engines: [], signals: [], levels: [] };
+        const isOv = !!state.isOverseas;
+        const idxByTime = new Map();
+        candles.forEach((c, i) => idxByTime.set(String(c.time), i));
+
+        const engines = [];
+        const signals = [];
+        const levels = [];
+        const addEng = (id, icon, name) => engines.push({ id, icon, name });
+        const addSig = (engineId, engineIcon, engineName, idx, time, price, dir, badgeText, logic) => {
+            const ix = Number.isFinite(idx) ? idx : idxByTime.get(String(time));
+            const c = Number.isFinite(ix) ? candles[ix] : null;
+            const resolvedTime = time != null ? time : (c ? c.time : null);
+            const resolvedPx = (Number(price) > 0) ? Number(price) : (c ? Number(c.close) : 0);
+            if (resolvedTime == null) return;
+            signals.push({
+                engineId, engineIcon, engineName,
+                idx: Number.isFinite(ix) ? ix : -1,
+                time: resolvedTime,
+                timeText: formatCandleTime(resolvedTime),
+                price: resolvedPx,
+                priceText: fmtPx(resolvedPx, isOv),
+                dir: dir > 0 ? 1 : (dir < 0 ? -1 : 0),
+                badgeText: String(badgeText || engineName),
+                logic: String(logic || '')
+            });
+        };
+        const addLvl = (engineId, icon, name, bias, statusText, keyLevelsText, detailText) => {
+            levels.push({ engineId, icon, name, bias, statusText, keyLevelsText, detailText });
+        };
+
+        if (state.showVcp && state.vcp) {
+            const v = state.vcp;
+            addEng('vcp', '📐', 'VCP 패턴');
+            const bias = v.passCnt >= 6 ? 'bull' : (v.passCnt <= 3 ? 'bear' : 'neutral');
+            addLvl('vcp', '📐', 'VCP · Stage 2', bias, `${v.passCnt}/${v.totalCrit} 충족${v.isTightening ? ' · 수축' : ''}`, v.pivotPrice ? `피벗 ${fmtPx(v.pivotPrice, isOv)}` : '-', `변동성 수축 ${v.contractions ? v.contractions.length : 0}단계${v.volDryUp ? ' · 거래량 고갈' : ''}`);
+        }
+        if (state.showOneil && state.oneil) {
+            const o = state.oneil;
+            addEng('oneil', '🛡️', '오닐 FTD·분배');
+            const bias = o.activeDist25 >= 5 ? 'bear' : (o.latestFtd ? 'bull' : 'neutral');
+            addLvl('oneil', '🛡️', '오닐 분배·FTD', bias, `분배일 ${o.activeDist25}회${o.latestFtd ? ' · ★FTD 포착' : ''}`, o.latestFtd ? `FTD ${fmtPx(o.latestFtd.price, isOv)}` : '-', `최근 25봉 기관 분배일 ${o.activeDist25}회 (5회↑ 경계)`);
+            (o.ftdDays || []).slice(-6).forEach(d => addSig('oneil', '🛡️', '오닐 FTD', d.idx, d.time, d.price, 1, '★ FTD 바닥확인', '조정 후 4~10봉 내 거래량 동반 +1.5%↑ 반등'));
+            (o.distDays || []).slice(-4).forEach(d => addSig('oneil', '🛡️', '오닐 분배', d.idx, d.time, d.price, -1, 'D 분배일', '거래량 증가 동반 -0.2%↓ 하락'));
+        }
+        if (state.showStockbee && state.stockbee) {
+            const s = state.stockbee;
+            addEng('stockbee', '🚀', 'Stockbee MB·EP');
+            const bias = s.totalCount > 0 ? 'bull' : 'neutral';
+            addLvl('stockbee', '🚀', 'Stockbee MB·EP', bias, `누적 ${s.totalCount}회`, s.avg5 != null ? `5봉 평균 ${s.avg5 >= 0 ? '+' : ''}${s.avg5.toFixed(1)}%` : '-', `20봉 평균 ${s.avg20 != null ? `${s.avg20 >= 0 ? '+' : ''}${s.avg20.toFixed(1)}%` : '-'}`);
+            (s.events || []).slice(-8).forEach(e => addSig('stockbee', '🚀', 'Stockbee', e.idx, e.time, e.price, e.dir === 'down' || e.type === '4down' ? -1 : 1, e.label || 'MB·EP', e.type === 'ep' ? '대량거래 갭/박스권 돌파(EP)' : '거래량 폭발 +4%↑ 모멘텀 버스트'));
+        }
+        if (state.showScorecard && state.scorecard) {
+            const sc = state.scorecard;
+            addEng('score', '📊', '4축 스코어');
+            const bias = sc.total >= 65 ? 'bull' : (sc.total <= 40 ? 'bear' : 'neutral');
+            addLvl('score', '📊', '4축 정량 스코어', bias, `${sc.total}/100점`, `ATR ${sc.atrPct}% · 50선 ${sc.dist50 >= 0 ? '+' : ''}${sc.dist50}%`, `추세·돌파·안정·수급 4축 정량 합산`);
+        }
+        if (state.showAutoFib && state.autoFib) {
+            const f = state.autoFib;
+            addEng('fib', '🌀', '자동 피보나치');
+            const w = f.wave;
+            const bias = w ? (w.bias === 'bull' ? 'bull' : 'bear') : 'neutral';
+            const lvlTxt = w && w.pullback ? `눌림 ${fmtPx(w.pullback.lo, isOv)}~${fmtPx(w.pullback.hi, isOv)}` : '-';
+            addLvl('fib', '🌀', '자동 피보나치', bias, w ? `${w.bias === 'bull' ? '상승 파동' : '하락 파동'} · ${w.pbState}` : '파동 탐색', lvlTxt, `확정 시그널 ${(f.allSignals || f.signals || []).length}건`);
+            (f.allSignals || f.signals || []).slice(-8).forEach(s => {
+                const isSh = s.dir === 'short' || s.dir === 'bear' || s.type === 'sell';
+                addSig('fib', '🌀', '자동 피보나치', s.idx, s.time, s.price, isSh ? -1 : 1, s.label || (isSh ? '피보 과열/저항' : '피보 눌림 반등'), 'ATR 파동 0.5~0.618/1.618 마감봉 반응 확정');
+            });
+        }
+        if (state.showVolSr && state.volSr) {
+            const v = state.volSr;
+            addEng('vsr', '🧱', '볼륨 지지·저항');
+            const bias = v.supNear ? 'bull' : (v.resNear ? 'bear' : 'neutral');
+            const rTxt = v.activeRes ? `저항 ${fmtPx(v.activeRes.lo, isOv)}` : '저항 -';
+            const sTxt = v.activeSup ? `지지 ${fmtPx(v.activeSup.hi, isOv)}` : '지지 -';
+            addLvl('vsr', '🧱', '볼륨 지지·저항', bias, v.supNear ? '지지대 근접' : (v.resNear ? '저항대 근접' : '구간 중립'), `${sTxt} / ${rTxt}`, `거래량 상위 ${state.vsrVolThresh}%↑ 피벗 매물대`);
+            (v.retests || []).slice(-6).forEach(r => addSig('vsr', '🧱', '볼륨 S/R', r.idx, r.time, r.price, r.kind === 'sup' ? 1 : -1, r.kind === 'sup' ? '◆ 지지 리테스트' : '◆ 저항 리테스트', '대량거래 매물대 터치 후 반전 반응'));
+        }
+        if (state.showSmc && state.smc) {
+            const sm = state.smc;
+            addEng('smc', '🏛️', 'SMC 구조·유동성');
+            const bias = sm.trend === 'bull' ? 'bull' : (sm.trend === 'bear' ? 'bear' : 'neutral');
+            const pdTxt = sm.pd ? `${sm.pd.zone === 'discount' ? '할인권' : (sm.pd.zone === 'premium' ? '프리미엄' : '균형')} (EQ ${fmtPx(sm.pd.eq, isOv)})` : '-';
+            addLvl('smc', '🏛️', 'SMC 구조·유동성', bias, sm.trend === 'bull' ? '상승 BOS 구조' : (sm.trend === 'bear' ? '하락 BOS 구조' : '중립'), pdTxt, `BOS·CHoCH ${(sm.breaks || []).length}건 · 스윕 ${state.smcSweep && state.smcSweep.selected ? (state.smcSweep.selected.signals || []).length : 0}건`);
+            (sm.breaks || []).slice(-6).forEach(b => addSig('smc', '🏛️', 'SMC 구조', b.idx, b.time, b.price, b.dir === 'bull' ? 1 : -1, `${b.kind || 'BOS'} ${b.dir === 'bull' ? '상승' : '하락'}`, b.kind === 'CHoCH' ? '시장 추세 성격 전환(CHoCH)' : '기존 추세 구조 돌파(BOS)'));
+            if (state.smcSweep && state.smcSweep.selected) {
+                (state.smcSweep.selected.signals || []).slice(-6).forEach(s => {
+                    const isSh = s.dir === 'short' || s.dir === 'bear';
+                    addSig('smc', '🏛️', 'SMC 스윕', s.idx, s.time, s.poolPrice, isSh ? -1 : 1, isSh ? 'BSL 고점 스윕' : 'SSL 저점 스윕', `유동성 꼬리 이탈 후 종가 회복 (흡수 ${s.score || 0}점)`);
+                });
+            }
+        }
+        if (state.showKlc && state.klc) {
+            const k = state.klc;
+            addEng('klc', '🎯', '키레벨 합류존');
+            const bias = k.nearestSup && (!k.nearestRes || Math.abs(k.lastClose - k.nearestSup.hi) <= Math.abs(k.nearestRes.lo - k.lastClose)) ? 'bull' : 'neutral';
+            const kTxt = `${k.nearestSup ? `지지 ${fmtPx(k.nearestSup.hi, isOv)}` : '지지 -'} / ${k.nearestRes ? `저항 ${fmtPx(k.nearestRes.lo, isOv)}` : '저항 -'}`;
+            addLvl('klc', '🎯', '키레벨 합류존', bias, `활성 합류존 ${(k.zones || []).length}개`, kTxt, `다중 근거(전주/전월·피벗·라운드넘버) 합류 구간`);
+            if (k.selected) {
+                (k.selected.allSignals || k.selected.signals || []).slice(-8).forEach(s => {
+                    const isSh = s.dir === 'short' || s.dir === 'bear' || s.side === 'short';
+                    addSig('klc', '🎯', '키레벨 합류', s.idx, s.time, s.price, isSh ? -1 : 1, `KLC ${s.kind || '반응'} ${isSh ? '저항' : '지지'}`, `다중 키레벨 합류존 마감봉 반응 (${s.score || 0}점)`);
+                });
+            }
+        }
+        if (state.showMtf && state.mtf && !state.mtf.insufficient) {
+            const m = state.mtf;
+            addEng('mtf', '🧩', 'MTF 매트릭스');
+            const rsiVal = m.vals && m.vals.rsi ? m.vals.rsi.conf : null;
+            const macdVal = m.vals && m.vals.macd ? m.vals.macd.conf : null;
+            const bias = (macdVal != null && macdVal > 0) ? 'bull' : ((macdVal != null && macdVal < 0) ? 'bear' : 'neutral');
+            addLvl('mtf', '🧩', `MTF (${m.effectiveTf || '상위'})`, bias, `상위 RSI ${rsiVal != null ? Number(rsiVal).toFixed(1) : '-'}`, `MACD ${macdVal != null ? Number(macdVal).toFixed(2) : '-'}`, '상위 시간대 6분할 추세·모멘텀 동조화');
+        }
+        if (state.showAcp && state.acp) {
+            const a = state.acp;
+            addEng('acp', '🔺', '오토 패턴');
+            const lat = a.latest;
+            const bias = lat ? (lat.breakout === 'up' ? 'bull' : (lat.breakout === 'down' ? 'bear' : 'neutral')) : (a.emaBias === 'bull' ? 'bull' : 'bear');
+            addLvl('acp', '🔺', '오토 패턴(13종)', bias, lat ? `${lat.name}${lat.breakout ? ` (${lat.breakout === 'up' ? '상방돌파' : '하방이탈'})` : ''}` : '패턴 탐색 중', lat ? `상단 ${fmtPx(lat.upperNow, isOv)} / 하단 ${fmtPx(lat.lowerNow, isOv)}` : '-', `탐지 패턴 ${(a.patterns || []).length}개 · EMA200 ${a.emaBias === 'bull' ? '상방' : '하방'}`);
+        }
+        if (state.showTop5 && state.top5) {
+            const t5 = state.top5;
+            addEng('top5', '⚡', '슈퍼트렌드·스퀴즈');
+            const stBull = t5.st && t5.st.lastDir > 0;
+            addLvl('top5', '⚡', '슈퍼트렌드·스퀴즈', stBull ? 'bull' : 'bear', `${stBull ? '상승 추세' : '하락 추세'} · ${t5.sqz ? t5.sqz.statusText : ''}`, t5.st && t5.st.lastVal ? `ST 기준 ${fmtPx(t5.st.lastVal, isOv)}` : '-', `VixFix ${t5.wvf ? t5.wvf.latestVal : '-'}${t5.wvf && t5.wvf.nowExtreme ? ' (🟢 공포극단)' : ''}`);
+            if (t5.st && Array.isArray(t5.st.dir)) {
+                const flips = [];
+                for (let i = 1; i < t5.st.dir.length; i++) {
+                    if (t5.st.dir[i] && t5.st.dir[i - 1] && t5.st.dir[i] !== t5.st.dir[i - 1]) {
+                        flips.push({ idx: i, dir: t5.st.dir[i] > 0 ? 1 : -1 });
+                    }
+                }
+                flips.slice(-6).forEach(fl => addSig('top5', '⚡', '슈퍼트렌드', fl.idx, candles[fl.idx].time, candles[fl.idx].close, fl.dir, fl.dir > 0 ? 'ST 상승 전환' : 'ST 하락 전환', 'ATR 동적 트레일링 추세선 돌파 전환'));
+            }
+        }
+        if (state.showClassic && state.classic) {
+            const cl = state.classic;
+            addEng('classic', '📚', '클래식 팩');
+            const al = cl.ema5 ? String(cl.ema5.align || '') : '';
+            const bias = al.includes('정배열') ? 'bull' : (al.includes('역배열') ? 'bear' : 'neutral');
+            addLvl('classic', '📚', '클래식 5종 팩', bias, `${al || '혼조'} · 일목 ${cl.ichi ? cl.ichi.pos : '-'}`, cl.ema5 && cl.ema5.last200 ? `EMA200 ${fmtPx(cl.ema5.last200, isOv)}` : '-', `스토캐스틱 ${cl.stoch ? `${cl.stoch.lastK}/${cl.stoch.lastD}` : '-'} · ADX ${cl.adx ? cl.adx.lastAdx : '-'}`);
+        }
+        if (state.showAvwap && state.avwap) {
+            const av = state.avwap;
+            addEng('avwap', '⚓', '앵커드 VWAP');
+            const bias = av.slopeNow === 'rising' && av.distPct >= 0 ? 'bull' : (av.slopeNow === 'falling' ? 'bear' : 'neutral');
+            addLvl('avwap', '⚓', '섀넌 앵커드 VWAP', bias, `${av.slopeLabel} (${av.distPct >= 0 ? '+' : ''}${av.distPct.toFixed(2)}%)`, `지지 ${fmtPx(av.lastLowAvwap, isOv)}${av.lastHighAvwap > 0 ? ` / 고점 ${fmtPx(av.lastHighAvwap, isOv)}` : ''}`, av.isPinch ? '🔥 Pinch 수렴 압축(돌파 임박)' : `Higher-Low 기준 ${av.lowAnchor ? formatCandleTime(av.lowAnchor.time) : '-'}`);
+            (av.allEntrySignals || av.markers || []).slice(-8).forEach(s => addSig('avwap', '⚓', '앵커드 VWAP', s.idx, s.time, s.price, s.kind === 'stop' || s.kind === 'exit' ? -1 : 1, s.label || 'AVWAP 안착', '브라이언 섀넌 5단계 AVWAP 거래량·가격 타점'));
+        }
+        if (state.showMl && state.ml) {
+            const ml = state.ml;
+            addEng('ml', '🤖', '로렌츠 ML');
+            const bias = ml.lastDir > 0 ? 'bull' : (ml.lastDir < 0 ? 'bear' : 'neutral');
+            addLvl('ml', '🤖', `로렌츠 ML (k=${state.mlK})`, bias, `${ml.lastDir > 0 ? '매수 우위' : (ml.lastDir < 0 ? '매도 우위' : '중립')} (점수 ${ml.lastPred >= 0 ? '+' : ''}${ml.lastPred})`, `RQ 커널 ${fmtPx(ml.lastKernel, isOv)} (${ml.kernelRising ? '↗' : '↘'})`, `5차원 로렌츠 거리 k-NN · 누적 전환 ${ml.totalSignals}회`);
+            (ml.signals || []).slice(-8).forEach(s => addSig('ml', '🤖', '로렌츠 ML', s.idx, s.time, s.price, s.dir, s.label, `k=${state.mlK} 유사 패턴 합의 점수 ${s.score >= 0 ? '+' : ''}${s.score}`));
+        }
+        if (state.showCipher && state.cipher) {
+            const cp = state.cipher;
+            addEng('cipher', '🌊', '웨이브·사이퍼B');
+            const bias = cp.lastQqeDir > 0 ? 'bull' : (cp.lastQqeDir < 0 ? 'bear' : 'neutral');
+            addLvl('cipher', '🌊', '웨이브·사이퍼B·QQE', bias, `WT ${cp.lastWt1.toFixed(1)} / MFI ${cp.lastMf >= 0 ? '+' : ''}${cp.lastMf.toFixed(1)}`, `QQE ${cp.lastQqe >= 0 ? '+' : ''}${cp.lastQqe.toFixed(1)}`, cp.lastQqeDir > 0 ? 'QQE 매수 모멘텀 우위' : (cp.lastQqeDir < 0 ? 'QQE 매도 모멘텀 우위' : 'QQE 회색 횡보 필터'));
+            (cp.signals || []).slice(-8).forEach(s => addSig('cipher', '🌊', '웨이브·사이퍼B', s.idx, s.time, s.price, s.dir, s.label, `WaveTrend ${s.wt != null ? s.wt.toFixed(1) : ''} 과매도/과매수 교차`));
+        }
+        if (state.showMdiv && state.mdiv) {
+            const md = state.mdiv;
+            addEng('mdiv', '🔀', '10종 다이버전스');
+            const bias = md.latest ? (md.latest.dir > 0 ? 'bull' : 'bear') : 'neutral';
+            addLvl('mdiv', '🔀', `10종 다이버전스 (${state.mdivMin}종↑)`, bias, `상승 ${md.bullCount}회 · 하락 ${md.bearCount}회`, md.latest ? `최근 ${fmtPx(md.latest.price, isOv)}` : '-', md.latest ? md.latest.label : '최근 구간 다이버전스 없음');
+            (md.divergences || []).slice(-8).forEach(d => addSig('mdiv', '🔀', '10종 다이버전스', d.idx, d.time, d.price, d.dir, d.label, `합의 지표: ${(d.names || []).join('·')}`));
+        }
+        if (state.showAtrend && state.atrend) {
+            const ap = state.atrend;
+            addEng('atrend', '🎯', '알파·헐·샹들리에');
+            const bias = (ap.alphaBull && ap.hullBull) ? 'bull' : ((!ap.alphaBull && !ap.hullBull) ? 'bear' : 'neutral');
+            addLvl('atrend', '🎯', '알파·헐·샹들리에', bias, `Alpha ${ap.alphaBull ? '↗ 상승' : '↘ 하락'} · Hull ${ap.hullBull ? '상승' : '하락'}`, `Alpha ${fmtPx(ap.lastAlpha, isOv)} / 샹들리에 ${fmtPx(ap.lastChand, isOv)}`, 'MFI+ATR 동적 추세선 및 샹들리에 트레일링 스탑');
+            (ap.alphaSignals || []).slice(-6).forEach(s => addSig('atrend', '🎯', '알파트렌드', s.idx, s.time, s.price, s.dir, s.label, 'AlphaTrend(2봉 lag) 골든/데드 교차'));
+            if (state.atShowUtBot) {
+                (ap.utSignals || []).slice(-4).forEach(s => addSig('atrend', '🎯', 'UT Bot', s.idx, s.time, s.price, s.dir, s.label, 'UT Bot ATR 트레일링 스탑 돌파'));
+            }
+        }
+        if (state.showNw && state.nw) {
+            const nw = state.nw;
+            addEng('nw', '📈', '커널 회귀 밴드');
+            const bias = nw.posLabel === '하단 과매도권' ? 'bull' : (nw.posLabel === '상단 과열권' ? 'bear' : 'neutral');
+            addLvl('nw', '📈', `커널 밴드 (${nw.mult}×)`, bias, nw.posLabel, `상단 ${fmtPx(nw.lastUpper, isOv)} / 하단 ${fmtPx(nw.lastLower, isOv)}`, `중심 커널 ${fmtPx(nw.lastMid, isOv)} (Non-Repainting)`);
+            (nw.signals || []).slice(-6).forEach(s => addSig('nw', '📈', '커널 밴드', s.idx, s.time, s.price, s.dir, s.label, `MAE ${nw.mult}× 엔벨로프 극단 터치 후 반전`));
+            if (state.nwShowTl) {
+                (nw.breaks || []).slice(-4).forEach(b => addSig('nw', '📈', '추세선 돌파', b.idx, b.time, b.price, b.dir, b.label, 'LuxAlgo 자동 피벗 추세선 종가 돌파'));
+            }
+        }
+
+        signals.sort((a, b) => (b.idx - a.idx));
+        return {
+            activeCount: engines.length,
+            engines,
+            signals: signals.slice(0, 32),
+            levels
+        };
+    }
+
+    function getBacktestEntrySets(mode = 'active') {
+        const candles = state.candles || [];
+        if (candles.length < 30) return [];
+        const isAll = (mode === 'all');
+        const idxByTime = new Map();
+        candles.forEach((c, i) => idxByTime.set(String(c.time), i));
+        const toIdx = (s) => (s && Number.isFinite(s.idx) ? s.idx : idxByTime.get(String(s && s.time)));
+        const sets = [];
+
+        const pushSet = (id, name, activeFlag, collectFn) => {
+            if (!isAll && !activeFlag) return;
+            try {
+                const raw = collectFn() || [];
+                const uniq = Array.from(new Set(raw.filter(i => Number.isFinite(i) && i >= 0 && i < candles.length - 1))).sort((a, b) => a - b);
+                sets.push({ id, name, active: !!activeFlag, entries: uniq });
+            } catch (e) {
+                sets.push({ id, name, active: !!activeFlag, entries: [] });
+            }
+        };
+
+        const tfMeta = getTfMeta(state.timeframe);
+        const tvl = window.ChartTvLegends;
+
+        pushSet('oneil', '🛡️ 오닐 FTD 바닥확인', state.showOneil, () => {
+            const o = state.oneil || computeOneil(candles, tfMeta.isDaily);
+            return ((o && o.ftdDays) || []).map(toIdx);
+        });
+        pushSet('stockbee', '🚀 Stockbee MB·EP', state.showStockbee, () => {
+            const sb = state.stockbee || computeStockbee(candles);
+            return ((sb && sb.events) || []).filter(e => e.dir !== 'down' && e.type !== '4down').map(toIdx);
+        });
+        pushSet('fib', '🌀 자동 피보나치 반등', state.showAutoFib, () => {
+            const f = state.autoFib || computeAutoFibZones(candles);
+            return ((f && (f.allSignals || f.signals)) || []).filter(s => s.dir !== 'short' && s.dir !== 'bear' && s.type !== 'sell').map(toIdx);
+        });
+        pushSet('vsr', '🧱 볼륨 지지 리테스트', state.showVolSr, () => {
+            const v = state.volSr || computeVolumeSr(candles);
+            return ((v && v.retests) || []).filter(r => r.kind === 'sup').map(toIdx);
+        });
+        pushSet('smc', '🏛️ SMC 유동성 스윕', state.showSmc, () => {
+            const sw = computeSmcSweepReversal(candles, { fullHistory: true });
+            const list = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
+            return list.filter(s => s.dir !== 'short' && s.dir !== 'bear').map(toIdx);
+        });
+        pushSet('klc', '🎯 키레벨 합류존 지지', state.showKlc, () => {
+            const kl = state.klc || computeKeyLevelConfluence(candles, tfMeta, state.isOverseas);
+            const list = (kl && kl.selected && (kl.selected.allSignals || kl.selected.signals)) || [];
+            return list.filter(s => s.dir !== 'short' && s.dir !== 'bear' && s.side !== 'short').map(toIdx);
+        });
+        pushSet('top5', '⚡ 슈퍼트렌드 매수전환', state.showTop5, () => {
+            const t5 = state.top5 || computeTop5Pack(candles, state.top5StPreset, state.top5WvfPreset);
+            const dirs = t5 && t5.st && t5.st.dir;
+            if (!Array.isArray(dirs)) return [];
+            const out = [];
+            for (let i = 1; i < dirs.length; i++) if (dirs[i] > 0 && dirs[i - 1] < 0) out.push(i);
+            return out;
+        });
+        pushSet('classic', '📚 클래식 스토캐스틱 골든', state.showClassic, () => {
+            const cl = state.classic || computeClassicPack(candles);
+            if (!cl || !cl.stoch || !Array.isArray(cl.stoch.k)) return [];
+            const out = [];
+            for (let i = 2; i < cl.stoch.k.length; i++) {
+                const pk = cl.stoch.k[i - 1], pd = cl.stoch.d[i - 1], ck = cl.stoch.k[i], cd = cl.stoch.d[i];
+                if (pk != null && pd != null && ck != null && cd != null && pk <= pd && ck > cd && ck <= 35) out.push(i);
+            }
+            return out;
+        });
+        pushSet('avwap', '⚓ 섀넌 앵커드 VWAP', state.showAvwap, () => {
+            const av = state.avwap || computeAnchoredVwap(candles);
+            return ((av && av.allEntrySignals) || []).map(toIdx);
+        });
+        if (tvl) {
+            pushSet('ml', '🤖 로렌츠 ML 매수', state.showMl, () => {
+                const ml = state.ml || tvl.computeLorentzianML(candles, { k: state.mlK, useKernel: state.mlUseKernel });
+                return ((ml && ml.allEntrySignals) || []).filter(s => s.dir > 0).map(toIdx);
+            });
+            pushSet('cipher', '🌊 웨이브·사이퍼B 바닥', state.showCipher, () => {
+                const cp = state.cipher || tvl.computeWaveCipherQqe(candles);
+                return ((cp && cp.allEntrySignals) || []).filter(s => s.dir > 0).map(toIdx);
+            });
+            pushSet('mdiv', '🔀 10종 다이버전스 상승', state.showMdiv, () => {
+                const md = state.mdiv || tvl.computeMultiDivergence(candles, { minDiv: state.mdivMin, showHidden: state.mdivHidden });
+                return ((md && md.allEntrySignals) || []).filter(d => d.dir > 0).map(toIdx);
+            });
+            pushSet('atrend', '🎯 알파트렌드 매수', state.showAtrend, () => {
+                const ap = state.atrend || tvl.computeAlphaTrendPack(candles);
+                return ((ap && ap.allEntrySignals) || []).filter(s => s.dir > 0).map(toIdx);
+            });
+            pushSet('nw', `📈 커널 회귀 (${state.nwMult}×) 반전`, state.showNw, () => {
+                const nw = state.nw || tvl.computeKernelBands(candles, { mult: state.nwMult });
+                return ((nw && nw.allEntrySignals) || []).filter(s => s.dir > 0).map(toIdx);
+            });
+        }
+        return sets;
     }
 
     // =========================================================================
@@ -9959,6 +10370,7 @@
                 mtfDrawerCollapsed: state.mtfDrawerCollapsed,
                 top5DrawerCollapsed: state.top5DrawerCollapsed,
                 clsDrawerCollapsed: state.clsDrawerCollapsed,
+                tvDrawerCollapsed: state.tvDrawerCollapsed,
                 acpEnabled: state.acpEnabled,
             };
         },
@@ -10376,6 +10788,9 @@
         openConsensus: openConsensusModal,
         openTimeMachine: openTimeMachineModal,
         openGuide: openGuideModal,
+        openMiniZoom: openMiniChartZoomModal,
+        getBottomAnalysisData,
+        getBacktestEntrySets,
         closeModals: closeAllModals,
     };
 

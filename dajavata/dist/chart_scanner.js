@@ -9451,11 +9451,16 @@
                 </div>
             </div>
 
+            <!-- 활성 퀀트 랩 보조지표 실시간 타점 & 핵심 수치 분석표 (활성 시에만 자동 표시 · 기존 ICT 표 무영향) -->
+            <div id="cs-ql-bottom-tables-slot"></div>
+
             <!-- 시그널 실전 승률 백테스터 (로컬 캔들 시뮬레이션 · 서버 부하 0) -->
             <div id="cs-backtest-panel" class="cs-table-card" style="margin-top:14px;">
                 ${renderSignalBacktestHtml(stock)}
             </div>
         `;
+
+        renderQuantLabBottomTables();
 
         const btnBriefAccum = briefingEl.querySelector('#cs-btn-brief-enable-accum');
         if (btnBriefAccum) {
@@ -9605,10 +9610,62 @@
             { name: '🔥 3대 시그널 종합 매매', res: runSignalBacktestOnCandles(candles, combinedEntries, cfg.tp, cfg.sl, cfg.hold), highlight: true }
         ];
 
+        const qlBtMode = state.backtestQlMode || 'active';
+        const qlEntrySets = (window.ChartQuantLab && typeof window.ChartQuantLab.getBacktestEntrySets === 'function')
+            ? window.ChartQuantLab.getBacktestEntrySets(qlBtMode)
+            : [];
+        const qlStrategies = qlEntrySets.map(set => ({
+            name: set.name,
+            active: set.active,
+            res: runSignalBacktestOnCandles(candles, set.entries, cfg.tp, cfg.sl, cfg.hold)
+        }));
+        if (qlBtMode === 'active' && qlEntrySets.length >= 2) {
+            const mergedQl = qlEntrySets.reduce((acc, s) => acc.concat(s.entries || []), []);
+            qlStrategies.push({
+                name: `⚡ 활성 퀀트 지표 종합 (${qlEntrySets.length}종)`,
+                highlight: true,
+                res: runSignalBacktestOnCandles(candles, mergedQl, cfg.tp, cfg.sl, cfg.hold)
+            });
+        }
+
         const isLight = document.body && document.body.classList.contains('light-theme');
         const btnStyle = (k) => isLight
             ? `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; border:1px solid ${preset === k ? '#0284c7' : '#cbd5e1'}; background:${preset === k ? '#e0f2fe' : '#f1f5f9'}; color:${preset === k ? '#0369a1' : '#334155'};`
             : `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; border:1px solid ${preset === k ? '#38bdf8' : 'rgba(148,163,184,0.22)'}; background:${preset === k ? 'rgba(56,189,248,0.18)' : 'rgba(15,23,42,0.5)'}; color:${preset === k ? '#38bdf8' : '#94a3b8'};`;
+        const modeBtnStyle = (m) => isLight
+            ? `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; border:1px solid ${qlBtMode === m ? '#7c3aed' : '#cbd5e1'}; background:${qlBtMode === m ? '#f3e8ff' : '#f8fafc'}; color:${qlBtMode === m ? '#6d28d9' : '#475569'};`
+            : `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:700; cursor:pointer; border:1px solid ${qlBtMode === m ? '#a78bfa' : 'rgba(148,163,184,0.22)'}; background:${qlBtMode === m ? 'rgba(167,139,250,0.18)' : 'rgba(15,23,42,0.45)'}; color:${qlBtMode === m ? '#c4b5fd' : '#94a3b8'};`;
+
+        const renderStatCard = (st) => {
+            const r = st.res;
+            const retColor = r.cumRet > 0 ? (isLight ? '#059669' : '#34d399') : (r.cumRet < 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#475569' : '#94a3b8'));
+            const wrColor = r.winRate >= 55 ? (isLight ? '#059669' : '#34d399') : (r.winRate >= 45 ? (isLight ? '#b45309' : '#fbbf24') : (isLight ? '#475569' : '#94a3b8'));
+            const cardBg = isLight
+                ? (st.highlight ? '#eff6ff' : '#f8fafc')
+                : (st.highlight ? 'rgba(56,189,248,0.08)' : 'rgba(15,23,42,0.65)');
+            const cardBorder = isLight
+                ? (st.highlight ? '#38bdf8' : '#e2e8f0')
+                : (st.highlight ? 'rgba(56,189,248,0.35)' : 'rgba(148,163,184,0.14)');
+            const titleClr = isLight ? '#0f172a' : '#e2e8f0';
+            const mutedClr = isLight ? '#475569' : '#64748b';
+            const valClr = isLight ? '#1e293b' : '#cbd5e1';
+            return `
+                <div class="cs-bt-stat-card" style="background:${cardBg}; border:1px solid ${cardBorder}; border-radius:9px; padding:11px 13px;">
+                    <div style="font-size:12px; font-weight:800; color:${titleClr}; margin-bottom:6px; display:flex; justify-content:space-between; gap:6px;">
+                        <span>${st.name}</span>
+                        <span style="font-family:monospace; color:${mutedClr}; flex-shrink:0;">${r.trades}회</span>
+                    </div>
+                    ${r.trades > 0 ? `
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:11.5px;">
+                            <div><span style="color:${mutedClr};">승률</span> <strong style="color:${wrColor}; font-family:monospace;">${r.winRate.toFixed(1)}%</strong></div>
+                            <div><span style="color:${mutedClr};">누적</span> <strong style="color:${retColor}; font-family:monospace;">${r.cumRet >= 0 ? '+' : ''}${r.cumRet.toFixed(1)}%</strong></div>
+                            <div><span style="color:${mutedClr};">손익비</span> <strong style="color:${valClr}; font-family:monospace;">${r.avgRR !== null ? `1:${r.avgRR.toFixed(2)}` : (r.winRate === 100 ? '무손실(∞)' : '산출 불가')}</strong></div>
+                            <div><span style="color:${mutedClr};">MDD</span> <strong style="color:${isLight ? '#dc2626' : '#f87171'}; font-family:monospace;">-${r.mdd.toFixed(1)}%</strong></div>
+                        </div>
+                    ` : `<div style="font-size:11.5px; color:${mutedClr}; padding:6px 0;">해당 기간 발생 시그널 없음</div>`}
+                </div>
+            `;
+        };
 
         return `
             <div class="cs-table-header" style="flex-wrap:wrap; gap:8px;">
@@ -9617,44 +9674,138 @@
                     <button type="button" data-bt-preset="short" style="${btnStyle('short')}">단기 +5%/-3%</button>
                     <button type="button" data-bt-preset="swing" style="${btnStyle('swing')}">스윙 +8%/-4%</button>
                     <button type="button" data-bt-preset="trend" style="${btnStyle('trend')}">추세 +15%/-6%</button>
+                    <span style="opacity:0.35; margin:0 2px;">|</span>
+                    <button type="button" data-bt-qlmode="active" style="${modeBtnStyle('active')}" title="현재 차트에서 켠(ON) 보조지표의 실전 승률 카드만 연동 표시">활성 지표 연동</button>
+                    <button type="button" data-bt-qlmode="all" style="${modeBtnStyle('all')}" title="체크 여부와 무관하게 14대 시그널형 보조지표 전체 실전 승률을 비교">전체 14대 비교</button>
                 </div>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; padding:12px;">
-                ${strategies.map(st => {
-                    const r = st.res;
-                    const retColor = r.cumRet > 0 ? (isLight ? '#059669' : '#34d399') : (r.cumRet < 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#475569' : '#94a3b8'));
-                    const wrColor = r.winRate >= 55 ? (isLight ? '#059669' : '#34d399') : (r.winRate >= 45 ? (isLight ? '#b45309' : '#fbbf24') : (isLight ? '#475569' : '#94a3b8'));
-                    const cardBg = isLight
-                        ? (st.highlight ? '#eff6ff' : '#f8fafc')
-                        : (st.highlight ? 'rgba(56,189,248,0.08)' : 'rgba(15,23,42,0.65)');
-                    const cardBorder = isLight
-                        ? (st.highlight ? '#38bdf8' : '#e2e8f0')
-                        : (st.highlight ? 'rgba(56,189,248,0.35)' : 'rgba(148,163,184,0.14)');
-                    const titleClr = isLight ? '#0f172a' : '#e2e8f0';
-                    const mutedClr = isLight ? '#475569' : '#64748b';
-                    const valClr = isLight ? '#1e293b' : '#cbd5e1';
-                    return `
-                        <div class="cs-bt-stat-card" style="background:${cardBg}; border:1px solid ${cardBorder}; border-radius:9px; padding:11px 13px;">
-                            <div style="font-size:12px; font-weight:800; color:${titleClr}; margin-bottom:6px; display:flex; justify-content:space-between;">
-                                <span>${st.name}</span>
-                                <span style="font-family:monospace; color:${mutedClr};">${r.trades}회</span>
-                            </div>
-                            ${r.trades > 0 ? `
-                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:11.5px;">
-                                    <div><span style="color:${mutedClr};">승률</span> <strong style="color:${wrColor}; font-family:monospace;">${r.winRate.toFixed(1)}%</strong></div>
-                                    <div><span style="color:${mutedClr};">누적</span> <strong style="color:${retColor}; font-family:monospace;">${r.cumRet >= 0 ? '+' : ''}${r.cumRet.toFixed(1)}%</strong></div>
-                                    <div><span style="color:${mutedClr};">손익비</span> <strong style="color:${valClr}; font-family:monospace;">${r.avgRR !== null ? `1:${r.avgRR.toFixed(2)}` : (r.winRate === 100 ? '무손실(∞)' : '산출 불가')}</strong></div>
-                                    <div><span style="color:${mutedClr};">MDD</span> <strong style="color:${isLight ? '#dc2626' : '#f87171'}; font-family:monospace;">-${r.mdd.toFixed(1)}%</strong></div>
-                                </div>
-                            ` : `<div style="font-size:11.5px; color:${mutedClr}; padding:6px 0;">해당 기간 발생 시그널 없음</div>`}
-                        </div>
-                    `;
-                }).join('')}
+                ${strategies.map(renderStatCard).join('')}
             </div>
+            ${qlStrategies.length > 0 ? `
+                <div class="cs-bt-ql-divider">
+                    <span>📐 ${qlBtMode === 'all' ? '전체 14대 퀀트 랩 보조지표 실전 TP/SL 승률 비교' : `현재 활성 퀀트 랩 보조지표 실전 TP/SL 승률 (${qlEntrySets.length}종 연동)`}</span>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; padding:0 12px 12px;" id="cs-bt-ql-cards-grid">
+                    ${qlStrategies.map(renderStatCard).join('')}
+                </div>
+            ` : (qlBtMode === 'active' ? `
+                <div class="cs-bt-ql-hint">💡 상단 퀀트 랩 지표(로렌츠 ML · 사이퍼B · 알파트렌드 · 커널 밴드 · AVWAP 등)를 체크하거나 우측 <b>[전체 14대 비교]</b>를 누르면 해당 지표들의 실전 TP/SL 승률 카드가 이곳에 즉시 표시됩니다.</div>
+            ` : '')}
             <div style="padding:0 12px 10px; font-size:11px; color:${isLight ? '#475569' : '#64748b'};">
                 * ${cfg.label} 기준 과거 차트 캔들 시뮬레이션 참고치(갭 시가 체결·동시 도달 시 손절 우선 적용)이며, 수수료·슬리피지 및 미래 수익을 보장하지 않습니다.
             </div>
         `;
+    }
+
+    function renderQuantLabBottomTables() {
+        const slot = document.getElementById('cs-ql-bottom-tables-slot');
+        if (!slot) return;
+        const data = (window.ChartQuantLab && typeof window.ChartQuantLab.getBottomAnalysisData === 'function')
+            ? window.ChartQuantLab.getBottomAnalysisData()
+            : null;
+        if (!data || data.activeCount === 0) {
+            slot.innerHTML = '';
+            return;
+        }
+        const activeFilter = state.qlBottomSigFilter || 'all';
+        const validFilter = (activeFilter === 'all' || data.engines.some(e => e.id === activeFilter)) ? activeFilter : 'all';
+        state.qlBottomSigFilter = validFilter;
+
+        const filteredSigs = validFilter === 'all'
+            ? data.signals
+            : data.signals.filter(s => s.engineId === validFilter);
+
+        const sigRowsHtml = filteredSigs.length > 0 ? `
+            <table class="cs-data-table">
+                <thead>
+                    <tr>
+                        <th>발생 일시/봉</th>
+                        <th>지표 · 신호 구분</th>
+                        <th>발생 가격</th>
+                        <th>포착 알고리즘 근거</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${filteredSigs.slice(0, 12).map(s => {
+                        const badgeCls = s.dir > 0 ? 'cs-ql-sig-buy' : (s.dir < 0 ? 'cs-ql-sig-sell' : 'cs-ql-sig-neut');
+                        return `
+                            <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(s.time))}" data-jump-price="${s.price}" title="클릭하여 차트에서 해당 타점 캔들로 이동">
+                                <td style="color: var(--cs-text-muted); font-family: monospace; white-space: nowrap;">${escCsHtml(s.timeText)} <span style="opacity:.55;font-size:10px;">↗</span></td>
+                                <td><span class="cs-ql-sig-badge ${badgeCls}">${escCsHtml(s.engineIcon)} ${escCsHtml(s.badgeText)}</span></td>
+                                <td style="font-weight: 700; white-space: nowrap;">${escCsHtml(s.priceText)}</td>
+                                <td style="font-size: 11.5px; color: var(--cs-text-muted);">${escCsHtml(s.logic)}</td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+            </table>
+        ` : `<div style="padding: 22px; text-align: center; color: var(--cs-text-muted); font-size: 12px;">선택한 활성 지표에서 최근 발생한 이산 타점 신호가 없습니다 (우측 핵심 수치·구간 표를 참고하세요).</div>`;
+
+        const lvlRowsHtml = data.levels.length > 0 ? `
+            <table class="cs-data-table">
+                <thead>
+                    <tr>
+                        <th>활성 보조지표</th>
+                        <th>현재 상태</th>
+                        <th>핵심 가격대 / 수치</th>
+                        <th>해석 요약</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${data.levels.map(lv => {
+                        const bCls = lv.bias === 'bull' ? 'is-bull' : (lv.bias === 'bear' ? 'is-bear' : 'is-neut');
+                        return `
+                            <tr>
+                                <td style="font-weight: 700; white-space: nowrap;">${escCsHtml(lv.icon)} ${escCsHtml(lv.name)}</td>
+                                <td><span class="cs-ql-bias-pill ${bCls}">${escCsHtml(lv.statusText)}</span></td>
+                                <td style="font-family: monospace; font-weight: 700; font-size: 11.5px;">${escCsHtml(lv.keyLevelsText)}</td>
+                                <td style="font-size: 11.5px; color: var(--cs-text-muted);">${escCsHtml(lv.detailText)}</td>
+                            </tr>
+                        `;
+                    }).join('')}
+                </tbody>
+            </table>
+        ` : '';
+
+        slot.innerHTML = `
+            <div class="cs-ict-tables-wrap" style="margin-top: 14px;" id="cs-ql-bottom-tables">
+                <div class="cs-table-card">
+                    <div class="cs-table-header" style="flex-wrap:wrap; gap:6px;">
+                        <span><i class="ph-fill ph-sparkle" style="color: #38bdf8;"></i> 활성 보조지표 최근 타점·시그널 (실시간 연동)</span>
+                        <span style="font-size: 11px; color: var(--cs-text-muted);">최근 ${filteredSigs.length}건</span>
+                    </div>
+                    ${data.engines.length > 1 ? `
+                        <div class="cs-ql-filter-chips">
+                            <button type="button" class="cs-ql-fchip ${validFilter === 'all' ? 'active' : ''}" data-ql-sig-filter="all">전체 (${data.signals.length})</button>
+                            ${data.engines.map(e => `<button type="button" class="cs-ql-fchip ${validFilter === e.id ? 'active' : ''}" data-ql-sig-filter="${escCsHtml(e.id)}">${escCsHtml(e.icon)} ${escCsHtml(e.name)}</button>`).join('')}
+                        </div>
+                    ` : ''}
+                    ${sigRowsHtml}
+                </div>
+                <div class="cs-table-card">
+                    <div class="cs-table-header">
+                        <span><i class="ph-fill ph-sliders" style="color: #a78bfa;"></i> 활성 보조지표 핵심 수치·구간(레벨) 요약표</span>
+                        <span style="font-size: 11px; color: var(--cs-text-muted);">활성 ${data.activeCount}개 지표</span>
+                    </div>
+                    ${lvlRowsHtml}
+                </div>
+            </div>
+        `;
+
+        slot.querySelectorAll('[data-ql-sig-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.qlBottomSigFilter = btn.getAttribute('data-ql-sig-filter') || 'all';
+                renderQuantLabBottomTables();
+            });
+        });
+        slot.querySelectorAll('tr.cs-jumpable-row[data-jump-time]').forEach(tr => {
+            tr.addEventListener('click', () => {
+                const jt = tr.getAttribute('data-jump-time');
+                const jp = Number(tr.getAttribute('data-jump-price') || 0);
+                if (jt) jumpChartToTime(jt, jp);
+            });
+        });
     }
 
     function bindSignalBacktestEvents(stock) {
@@ -9665,6 +9816,31 @@
                 state.backtestPreset = btn.getAttribute('data-bt-preset') || 'swing';
                 panel.innerHTML = renderSignalBacktestHtml(stock);
                 bindSignalBacktestEvents(stock);
+            });
+        });
+        panel.querySelectorAll('[data-bt-qlmode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.backtestQlMode = btn.getAttribute('data-bt-qlmode') || 'active';
+                panel.innerHTML = renderSignalBacktestHtml(stock);
+                bindSignalBacktestEvents(stock);
+            });
+        });
+    }
+
+    if (!window._csQlBottomSyncBound) {
+        window._csQlBottomSyncBound = true;
+        let _qlSyncRaf = 0;
+        window.addEventListener('dajavata:ql-updated', () => {
+            if (_qlSyncRaf) cancelAnimationFrame(_qlSyncRaf);
+            _qlSyncRaf = requestAnimationFrame(() => {
+                _qlSyncRaf = 0;
+                if (!state.currentStock || !state.currentCandles || !state.currentCandles.length) return;
+                renderQuantLabBottomTables();
+                const panel = document.getElementById('cs-backtest-panel');
+                if (panel) {
+                    panel.innerHTML = renderSignalBacktestHtml(state.currentStock);
+                    bindSignalBacktestEvents(state.currentStock);
+                }
             });
         });
     }

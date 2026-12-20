@@ -621,6 +621,71 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         )
         record("v96 TradingView Top-20 5-Engine Full Pack (Overlay Pixels, Cipher B Panel, 11-Engine Backtest)", tv_ok, f"deltaPx={tv_px_delta} osc={tv_res['oscVisible']} wtW={tv_res['wtW']} btRows={tv_bt['rowCnt']} ml='{tv_bt['ml'][:24]}'")
 
+        # 8) v97 Cipher B Zoom Lightbox + Kernel Mult 2.2 vs 3.4 + Active Bottom Tables & TP/SL Backtester
+        page.evaluate("""() => {
+            window.ChartScanner.applyQuantPreset('tvtop');
+            const nw = document.querySelector('#cs-chk-ql-nw');
+            if (nw && !nw.checked) { nw.checked = true; nw.dispatchEvent(new Event('change')); }
+        }""")
+        page.wait_for_timeout(500)
+        # 8-a) Cipher B interactive zoom modal (wt -> qqe -> Escape)
+        page.locator('#cs-tv-legend-osc-panel button[data-zoom-kind="tv"][data-zoom-key="wt"]').click()
+        page.wait_for_selector("#cql-zoom-modal-overlay", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(200)
+        z_wt_hud = page.locator("#cql-zoom-hud").inner_text()
+        page.locator('#cql-zoom-tabs [data-ztab="qqe"]').click()
+        page.wait_for_timeout(200)
+        z_qqe_hud = page.locator("#cql-zoom-hud").inner_text()
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(150)
+        z_closed = page.evaluate("() => !document.getElementById('cql-zoom-modal-overlay')")
+
+        # 8-b) Kernel Regression Band mult 2.2x vs 3.4x genuinely updates values
+        page.select_option("#cql-nw-mult-sel", "2.2")
+        page.wait_for_timeout(250)
+        nw_sub_22 = page.evaluate("""() => {
+            const d = window.ChartQuantLab.getBottomAnalysisData();
+            const row = (d.levels || []).find(l => l.engineId === 'nw');
+            return row ? row.keyLevelsText : '';
+        }""")
+        page.select_option("#cql-nw-mult-sel", "3.4")
+        page.wait_for_timeout(250)
+        nw_sub_34 = page.evaluate("""() => {
+            const d = window.ChartQuantLab.getBottomAnalysisData();
+            const row = (d.levels || []).find(l => l.engineId === 'nw');
+            return row ? row.keyLevelsText : '';
+        }""")
+
+        # 8-c) Active bottom tables & TP/SL backtester (active mode + all 14 mode)
+        bt_active_cnt = page.locator("#cs-bt-ql-cards-grid .cs-bt-stat-card").count()
+        bottom_tbl_ok = page.evaluate("""() => {
+            const tbl = document.getElementById('cs-ql-bottom-tables');
+            const sigRows = tbl ? tbl.querySelectorAll('tr.cs-jumpable-row').length : 0;
+            const lvlRows = tbl ? tbl.querySelectorAll('.cs-ql-bias-pill').length : 0;
+            return { exists: !!tbl, sigRows, lvlRows };
+        }""")
+        page.locator('#cs-backtest-panel [data-bt-qlmode="all"]').click()
+        page.wait_for_timeout(350)
+        bt_all_cnt = page.locator("#cs-bt-ql-cards-grid .cs-bt-stat-card").count()
+        page.locator('#cs-backtest-panel [data-bt-qlmode="active"]').click()
+        page.evaluate("() => window.ChartScanner && window.ChartScanner.applyQuantPreset('reset')")
+        page.wait_for_timeout(200)
+        v97_ok = (
+            ("WT1" in z_wt_hud)
+            and ("QQE" in z_qqe_hud)
+            and z_closed
+            and bool(nw_sub_22)
+            and bool(nw_sub_34)
+            and (nw_sub_22 != nw_sub_34)
+            and bottom_tbl_ok["exists"]
+            and bottom_tbl_ok["sigRows"] >= 3
+            and bottom_tbl_ok["lvlRows"] >= 4
+            and bt_active_cnt >= 4
+            and bt_all_cnt >= 14
+            and len(p_err) == 0
+        )
+        record("v97 Cipher B Zoom Lightbox, Kernel 2.2x vs 3.4x, Active Bottom Tables & 14-Engine TP/SL Backtester", v97_ok, f"nw22='{nw_sub_22}' nw34='{nw_sub_34}' tbl={bottom_tbl_ok} btActive={bt_active_cnt} btAll={bt_all_cnt}")
+
         record("Secondary views zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
 
