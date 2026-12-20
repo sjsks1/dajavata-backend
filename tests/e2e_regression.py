@@ -507,6 +507,20 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         })""")
         record("v86 Main Home Macro Pulse Bar & My Tickers toggle", mh_v86["hasMyBtn"] and mh_v86["pulseVisible"], str(mh_v86))
 
+        # 5) v93 Company detail article relative images render cleanly (naturalWidth > 100)
+        page.goto(f"{base_url}/?view=company-detail&id=comp_20261219_046120", wait_until="domcontentloaded")
+        page.wait_for_selector("figure img", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1500)
+        img_stats = page.evaluate("""() => {
+            const imgs = Array.from(document.querySelectorAll('figure img'));
+            return {
+                total: imgs.length,
+                loaded: imgs.filter(im => im.complete && im.naturalWidth > 100).length,
+                broken: imgs.filter(im => !im.complete || im.naturalWidth <= 100).map(im => im.getAttribute('src'))
+            };
+        }""")
+        record("v93 Company detail relative images all load cleanly", img_stats["total"] >= 5 and img_stats["loaded"] == img_stats["total"], str(img_stats))
+
         record("Secondary views zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
 

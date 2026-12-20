@@ -1439,7 +1439,12 @@ document.addEventListener('DOMContentLoaded', () => {
     function sanitizeSafeUrl(rawUrl, allowDataImage = false) {
         const cleaned = String(rawUrl || '').replace(/[\u0000-\u0020]+/g, '');
         if (!cleaned) return '#';
-        if (/^(?:https?:\/\/|\/|#)/i.test(cleaned)) return String(rawUrl || '').trim();
+        // Allow http(s), hash anchors, and single-slash root-relative paths (block protocol-relative //evil.com)
+        if (/^(?:https?:\/\/|#(?!)|\/(?!\/))/i.test(cleaned)) return String(rawUrl || '').trim();
+        // Allow safe site-relative asset paths (e.g. data/company_images/..., ./data/..., images/..., assets/...) without traversal or scheme
+        if (!cleaned.includes('..') && !cleaned.includes(':') && /^(?:\.\/)?(?:data|images|img|assets)\/[a-zA-Z0-9._\-\/%]+$/i.test(cleaned)) {
+            return String(rawUrl || '').trim();
+        }
         if (allowDataImage && /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(cleaned)) {
             return String(rawUrl || '').trim();
         }

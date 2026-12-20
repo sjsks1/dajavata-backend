@@ -426,7 +426,12 @@ def sanitize_insight_post(post: dict) -> dict:
                     b_copy.pop("html", None)
             if "url" in b_copy:
                 url_str = str(b_copy["url"]).strip()
-                if not (url_str.startswith("http://") or url_str.startswith("https://") or url_str.startswith("data:image/")):
+                is_safe_rel = (
+                    url_str.startswith(("data/", "/data/", "./data/", "images/", "/images/", "assets/", "/assets/"))
+                    and ".." not in url_str
+                    and ":" not in url_str
+                )
+                if not (url_str.startswith("http://") or url_str.startswith("https://") or url_str.startswith("data:image/") or is_safe_rel):
                     b_copy["url"] = ""
                 else:
                     b_copy["url"] = url_str

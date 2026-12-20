@@ -203,6 +203,7 @@ def main():
     check("v86 H-2/H-3 home macro pulse streak & quant smart-money converge", "mh-macro-pulse-slot" in ch_js and "dajavata_visit_streak_v1" in ch_js and "'converge'" in qh_js)
     pro_js = read_text(DIST / "dajavata_pro.js")
     check("v89 Engine 14 Brian Shannon Anchored VWAP (auto + manual + screener)", "function computeAnchoredVwap(" in cql_js and "computeManualAvwapPoints" in cs_js and "avwap_anchor" in cs_js and "섀넌 AVWAP" in pro_js)
+    check("v93 sanitizeSafeUrl allows relative data/ asset paths safely", "(?:data|images|img|assets)" in app_js and "is_safe_rel" in main_py)
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:
