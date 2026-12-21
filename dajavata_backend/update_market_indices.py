@@ -254,6 +254,28 @@ def collect_market_snapshot():
     if fx_merged:
         indices_out["USDKRW"] = fx_merged
 
+    # 모든 28대 지수에 대해 low <= price <= high (및 52주 범위) 정합성 클램프 적용
+    for idx_k, idx_v in indices_out.items():
+        if not isinstance(idx_v, dict):
+            continue
+        px = float(idx_v.get("price") or 0)
+        if px <= 0:
+            continue
+        raw_h = float(idx_v.get("high") or 0)
+        raw_l = float(idx_v.get("low") or 0)
+        clamped_h = max(raw_h, px) if raw_h > 0 else px
+        clamped_l = min(raw_l, px) if raw_l > 0 else px
+        if clamped_l > clamped_h:
+            clamped_l, clamped_h = min(px, clamped_l), max(px, clamped_h)
+        idx_v["high"] = round(clamped_h, 2)
+        idx_v["low"] = round(clamped_l, 2)
+        if idx_v.get("high52") is not None:
+            h52 = float(idx_v.get("high52") or 0)
+            idx_v["high52"] = round(max(h52, clamped_h), 2) if h52 > 0 else round(clamped_h, 2)
+        if idx_v.get("low52") is not None:
+            l52 = float(idx_v.get("low52") or 0)
+            idx_v["low52"] = round(min(l52, clamped_l), 2) if l52 > 0 else round(clamped_l, 2)
+
     mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
     with ThreadPoolExecutor(max_workers=6) as ex_mkt:
         for chunk_map in ex_mkt.map(fetch_kr_mkt_page, mkt_tasks):
@@ -357,9 +379,13 @@ def build_daily_briefing(payload, base_dir):
     headline = f"{mood} ({fmt_idx('KOSPI', kospi)} · {fmt_idx('KOSDAQ', kosdaq)})"
     us_parts = [p for p in (fmt_idx("나스닥", nasdaq), fmt_idx("S&P500", sp500), fmt_idx("원/달러", usdkrw)) if p]
     theme_str = ", ".join([f"{t['name']}({t['day1']:+.2f}%)" for t in top_themes[:3]]) if top_themes else "주요 섹터 순환매 진행"
+    kst_now = datetime.datetime.now(KST)
+    kr_status = str(kospi.get("marketStatus") or "").strip().upper()
+    is_closed_or_weekend = (kst_now.weekday() >= 5) or (kr_status in ("CLOSE", "CLOSED", "END", "AFTER_CLOSE", "AFTER_MARKET", "PRE_OPEN"))
+    theme_lead_phrase = "직전 거래일 주도 테마는" if is_closed_or_weekend else "당일 주도 테마는"
     summary = (
         f"국내 시총 상위 600종목 중 상승 {up_cnt}종목 · 하락 {dn_cnt}종목 기록. "
-        f"당일 주도 테마는 {theme_str} 순으로 수급이 집중되고 있습니다."
+        f"{theme_lead_phrase} {theme_str} 순으로 수급이 집중되고 있습니다."
         + (f" 글로벌 지표: {' / '.join(us_parts)}." if us_parts else "")
     )
     bullets = [f"🔥 {t['name']} {t['day1']:+.2f}%" for t in top_themes[:4]]

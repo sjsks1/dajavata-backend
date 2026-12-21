@@ -8,7 +8,7 @@ window.dajavataIsUsStock = function (stockOrCode) {
     const currency = String(isObj ? (stockOrCode.currency || '') : '').trim().toUpperCase();
     if (['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'KR'].includes(market) || currency === 'KRW') return false;
     if (['NASDAQ', 'NYSE', 'AMEX', 'US', 'NMS', 'NYQ', 'PCX', 'BTS', 'ARCA'].includes(market) || currency === 'USD') return true;
-    if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
+    if (/^\d{6}$/.test(code) || /^Q\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
     return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code);
 };
 
@@ -1078,7 +1078,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 4. AI 차트 스캐너 (?view=scanner&code=NVDA&tf=15m&preset=classic&cmp=005930)
             if (view === 'scanner') {
+                if (!window.ChartScanner && typeof window.ensureChartScannerLoaded === 'function') {
+                    await window.ensureChartScannerLoaded();
+                }
                 if (window.ChartScanner) {
+                    const isPopState = isHandlingPopState;
                     currentMode = 'scanner';
                     window.ChartScanner.show();
                     const codeParam = params.get('code') || params.get('symbol');
@@ -1088,11 +1092,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     const curState = typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
                     const alreadySelected = curState && codeParam && String(curState.selectedStockCode || '').toUpperCase() === String(codeParam).trim().toUpperCase();
                     const tfChanged = !!(tfParam && curState && String(curState.activeTimeframe || '').toLowerCase() !== String(tfParam).trim().toLowerCase());
-                    if (tfChanged && typeof window.ChartScanner.setTimeframe === 'function') {
-                        window.ChartScanner.setTimeframe(tfParam, !codeParam || alreadySelected);
-                    }
-                    if (codeParam && !alreadySelected && typeof window.ChartScanner.selectStock === 'function') {
-                        setTimeout(() => window.ChartScanner.selectStock(codeParam, ''), 80);
+                    if (codeParam && (!alreadySelected || tfChanged) && typeof window.ChartScanner.selectStock === 'function') {
+                        window.ChartScanner.selectStock(codeParam, '', {
+                            skipUrlSync: isPopState,
+                            tfOverride: tfParam || undefined
+                        });
+                    } else if (!codeParam && tfChanged && typeof window.ChartScanner.setTimeframe === 'function') {
+                        window.ChartScanner.setTimeframe(tfParam, true);
                     }
                     if (presetParam && typeof window.ChartScanner.applyQuantPreset === 'function') {
                         setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam), 120);
@@ -1421,8 +1427,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     fetchThemesWithFallback(false);
 
-    // 5분 주기로 백그라운드 자동 동기화 (브라우저를 켜두어도 매시 15분 업데이트 즉시 반영)
+    // 5분 주기로 백그라운드 자동 동기화 (브라우저를 켜두어도 매시 15분 업데이트 즉시 반영, 비활성 탭 절전 가드)
     setInterval(() => {
+        if (document.hidden) return;
         fetchThemesWithFallback(true);
     }, 5 * 60 * 1000);
 
@@ -1486,22 +1493,28 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Helper functions for Notion Blocks
     function escapeHtml(str) {
-        const div = document.createElement('div');
-        div.textContent = str || '';
-        return div.innerHTML;
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     function sanitizeSafeUrl(rawUrl, allowDataImage = false) {
-        const cleaned = String(rawUrl || '').replace(/[\u0000-\u0020]+/g, '');
+        const raw = String(rawUrl || '').trim();
+        if (!raw) return '#';
+        if (/["'<>\u0000-\u001f\u007f]/.test(raw)) return '#';
+        const cleaned = raw.replace(/\s+/g, '');
         if (!cleaned) return '#';
         // Allow http(s), hash anchors, and single-slash root-relative paths (block protocol-relative //evil.com)
-        if (/^(?:https?:\/\/|#(?!)|\/(?!\/))/i.test(cleaned)) return String(rawUrl || '').trim();
+        if (/^(?:https?:\/\/|#(?!)|\/(?!\/))/i.test(cleaned)) return raw;
         // Allow safe site-relative asset paths (e.g. data/company_images/..., ./data/..., images/..., assets/...) without traversal or scheme
         if (!cleaned.includes('..') && !cleaned.includes(':') && /^(?:\.\/)?(?:data|images|img|assets)\/[a-zA-Z0-9._\-\/%]+$/i.test(cleaned)) {
-            return String(rawUrl || '').trim();
+            return raw;
         }
         if (allowDataImage && /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(cleaned)) {
-            return String(rawUrl || '').trim();
+            return raw;
         }
         return '#';
     }
@@ -4041,12 +4054,15 @@ document.addEventListener('DOMContentLoaded', () => {
     // AI 차트 스캐너 메뉴 클릭 이벤트
     const scannerMenus = document.querySelectorAll('#scanner-menu-list li');
     scannerMenus.forEach(menu => {
-        menu.addEventListener('click', (e) => {
+        menu.addEventListener('click', async (e) => {
             e.preventDefault();
             currentMode = 'scanner';
             if (window.updateAdminUI) window.updateAdminUI();
             updateUrlState({ view: 'scanner', id: null, name: null, tab: null, action: null });
             setPageSeo("AI 차트 스캐너", "다자바타 AI 실시간 차트 분석 및 시그널 랩");
+            if (!window.ChartScanner && typeof window.ensureChartScannerLoaded === 'function') {
+                await window.ensureChartScannerLoaded();
+            }
             if (window.ChartScanner) {
                 window.ChartScanner.show();
             }
@@ -4450,907 +4466,47 @@ document.addEventListener('DOMContentLoaded', () => {
         return blocks;
     }
 
+    // 홈페이지 공개 관리자 로그인 경로 제거됨 (콘텐츠 발행은 로컬 전용 스튜디오/API만 사용)
     function initAdminCMS() {
-        const adminAuthModal = document.getElementById('dajavata-admin-auth-modal');
-        const adminPinInput = document.getElementById('admin-pin-input');
-        const adminAuthSubmitBtn = document.getElementById('admin-auth-submit-btn');
-        const adminAuthCloseBtn = document.getElementById('admin-auth-close-btn');
-        const adminAuthCancelBtn = document.getElementById('admin-auth-cancel-btn');
-        const adminPinError = document.getElementById('admin-pin-error');
+        try {
+            sessionStorage.removeItem('dajavata_admin');
+            sessionStorage.removeItem('dajavata_admin_token');
+            sessionStorage.removeItem('dajavata_admin_key');
+            sessionStorage.removeItem('dajavata_admin_fails');
+            sessionStorage.removeItem('dajavata_admin_lockout');
+        } catch (e) {}
 
-        const adminNewPostBtn = document.getElementById('admin-new-post-btn');
-        const adminActiveBadge = document.getElementById('admin-active-badge');
-        const footerAdminBtn = document.getElementById('footer-admin-btn');
+        window.isDajavataAdmin = false;
 
-        const editorModal = document.getElementById('dajavata-editor-modal');
-        const editorModalCloseBtn = document.getElementById('editor-modal-close-btn');
-        const editorModalTitle = document.getElementById('editor-modal-title');
-        const editorDraftStatus = document.getElementById('editor-draft-status');
-        const editorPostTitle = document.getElementById('editor-post-title');
-        const editorPostDate = document.getElementById('editor-post-date');
-        const editorPostTicker = document.getElementById('editor-post-ticker');
-        const editorContentCanvas = document.getElementById('editor-content-canvas');
-        const editorPreviewContainer = document.getElementById('editor-preview-container');
-        const btnTogglePreview = document.getElementById('btn-toggle-preview');
-        const btnDraftSave = document.getElementById('btn-draft-save');
-        const btnEditorCancel = document.getElementById('btn-editor-cancel');
-        const btnPublishPost = document.getElementById('btn-publish-post');
-        const btnInsertTable = document.getElementById('btn-insert-table');
-        const btnInsertCallout = document.getElementById('btn-insert-callout');
-        const editorImageFileInput = document.getElementById('editor-image-file-input');
-
-        let currentEditingPostId = null;
-        let draftTimer = null;
+        function hideResidualAdminElements() {
+            const adminIds = [
+                'admin-new-post-btn', 'admin-active-badge', 'footer-admin-btn', 'footer-admin-dot',
+                'btn-admin-mode', 'btn-new-insight', 'btn-admin-logout',
+                'dajavata-admin-auth-modal', 'dajavata-cms-editor-modal', 'dajavata-editor-modal'
+            ];
+            adminIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.classList.remove('active');
+                    el.style.display = 'none';
+                }
+            });
+        }
 
         function updateAdminUI() {
-            const isAdmin = (sessionStorage.getItem('dajavata_admin') === '1');
-            window.isDajavataAdmin = isAdmin;
-
-            // 글 작성 버튼은 실제 글을 작성하는 3대 카테고리(company, learning, insights)에서만 노출
-            const isWritingView = (currentMode === 'company' || currentMode === 'learning' || currentMode === 'insights');
-            if (adminNewPostBtn) {
-                adminNewPostBtn.style.display = (isAdmin && isWritingView) ? 'inline-flex' : 'none';
-                if (isAdmin && isWritingView) {
-                    if (currentMode === 'company') {
-                        adminNewPostBtn.innerHTML = '<i class="ph ph-pen-nib"></i> 기업분석 글 작성';
-                    } else if (currentMode === 'learning') {
-                        adminNewPostBtn.innerHTML = '<i class="ph ph-pen-nib"></i> 학습 자료 작성';
-                    } else {
-                        adminNewPostBtn.innerHTML = '<i class="ph ph-pen-nib"></i> 새 칼럼 작성';
-                    }
-                }
-            }
-            if (adminActiveBadge) adminActiveBadge.style.display = isAdmin ? 'inline-flex' : 'none';
-            if (footerAdminBtn) footerAdminBtn.style.display = isAdmin ? 'inline-flex' : 'none';
-            const footerAdminDot = document.getElementById('footer-admin-dot');
-            if (footerAdminDot) footerAdminDot.style.display = isAdmin ? 'inline-block' : 'none';
+            window.isDajavataAdmin = false;
+            hideResidualAdminElements();
             if (window.CommunityHub && typeof window.CommunityHub.syncHeaderAuthWidget === 'function') {
                 window.CommunityHub.syncHeaderAuthWidget();
             }
         }
         window.updateAdminUI = updateAdminUI;
+        window.openEditorModal = function () {};
+        window.deleteInsightPost = async function () {};
+        window.deleteCompanyPost = async function () {};
+        window.deleteLearningPost = async function () {};
+        window.deleteMathPost = async function () {};
         updateAdminUI();
-
-        // 1. PIN 인증 모달 (보안 및 무차별 대입 방지)
-        function openAuthModal() {
-            if (!adminAuthModal) return;
-            if (adminPinInput) adminPinInput.value = '';
-            if (adminPinError) {
-                adminPinError.style.display = 'none';
-                adminPinError.textContent = 'PIN 번호가 일치하지 않습니다.';
-            }
-
-            // 5회 연속 실패 락아웃 검사
-            const lockoutUntil = parseInt(sessionStorage.getItem('dajavata_admin_lockout') || '0', 10);
-            const now = Date.now();
-            if (now < lockoutUntil) {
-                const remainSec = Math.ceil((lockoutUntil - now) / 1000);
-                if (adminPinError) {
-                    adminPinError.textContent = `연속 5회 실패로 입력이 일시 제한되었습니다. (${remainSec}초 후 재시도)`;
-                    adminPinError.style.display = 'block';
-                }
-            }
-
-            adminAuthModal.style.display = 'flex';
-            adminAuthModal.classList.add('active');
-            setTimeout(() => { if (adminPinInput) adminPinInput.focus(); }, 120);
-        }
-
-        function closeAuthModal() {
-            if (!adminAuthModal) return;
-            adminAuthModal.classList.remove('active');
-            adminAuthModal.style.display = 'none';
-        }
-
-        async function handleAuthSubmit() {
-            const lockoutUntil = parseInt(sessionStorage.getItem('dajavata_admin_lockout') || '0', 10);
-            const now = Date.now();
-            if (now < lockoutUntil) {
-                const remainSec = Math.ceil((lockoutUntil - now) / 1000);
-                if (adminPinError) {
-                    adminPinError.textContent = `비밀번호 5회 연속 오류로 입력이 차단되었습니다. (${remainSec}초 남음)`;
-                    adminPinError.style.display = 'block';
-                }
-                return;
-            }
-
-            const pin = (adminPinInput ? adminPinInput.value : '').trim();
-            if (!pin) {
-                if (adminPinError) {
-                    adminPinError.textContent = 'PIN 번호를 입력해주세요.';
-                    adminPinError.style.display = 'block';
-                }
-                return;
-            }
-
-            // 보안 백엔드 API 단방향 해시 검증 및 세션 토큰 수신
-            try {
-                if (adminAuthSubmitBtn) adminAuthSubmitBtn.disabled = true;
-                const res = await fetch(`${API_BASE}/api/insights/verify-admin`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ pin: pin })
-                });
-                const data = await res.json();
-                if (res.ok && data.success) {
-                    sessionStorage.removeItem('dajavata_admin_fails');
-                    sessionStorage.removeItem('dajavata_admin_lockout');
-                    sessionStorage.setItem('dajavata_admin', '1');
-                    if (data.token) {
-                        sessionStorage.setItem('dajavata_admin_token', data.token);
-                    }
-                    sessionStorage.removeItem('dajavata_admin_key');
-                    updateAdminUI();
-                    closeAuthModal();
-                    showToast('관리자 인증이 완료되었습니다.');
-                    if (currentMode === 'insights') {
-                        renderTable(window.allInsights, 'insights');
-                    }
-                    return;
-                } else {
-                    const errMsg = (data && (data.detail || data.message)) ? (data.detail || data.message) : 'PIN 번호가 일치하지 않습니다.';
-                    throw new Error(errMsg);
-                }
-            } catch (e) {
-                let fails = parseInt(sessionStorage.getItem('dajavata_admin_fails') || '0', 10) + 1;
-                const isServerLockout = e.message && e.message.includes('차단');
-                if (fails >= 5 || isServerLockout) {
-                    sessionStorage.setItem('dajavata_admin_lockout', String(Date.now() + 5 * 60 * 1000));
-                    sessionStorage.setItem('dajavata_admin_fails', '0');
-                    if (adminPinError) {
-                        adminPinError.textContent = isServerLockout ? e.message : '비밀번호를 5회 연속 잘못 입력하여 5분간 입력이 제한됩니다.';
-                        adminPinError.style.display = 'block';
-                    }
-                } else {
-                    sessionStorage.setItem('dajavata_admin_fails', String(fails));
-                    if (adminPinError) {
-                        adminPinError.textContent = e.message || `PIN 번호가 일치하지 않습니다. (실패 ${fails}/5회)`;
-                        adminPinError.style.display = 'block';
-                    }
-                    if (adminPinInput) adminPinInput.focus();
-                }
-            } finally {
-                if (adminAuthSubmitBtn) adminAuthSubmitBtn.disabled = false;
-            }
-        }
-
-        if (adminAuthSubmitBtn) adminAuthSubmitBtn.addEventListener('click', handleAuthSubmit);
-        if (adminPinInput) {
-            adminPinInput.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') handleAuthSubmit();
-            });
-        }
-        if (adminAuthCloseBtn) adminAuthCloseBtn.addEventListener('click', closeAuthModal);
-        if (adminAuthCancelBtn) adminAuthCancelBtn.addEventListener('click', closeAuthModal);
-        if (adminAuthModal) {
-            adminAuthModal.addEventListener('click', (e) => {
-                if (e.target === adminAuthModal) closeAuthModal();
-            });
-        }
-
-        // 푸터 관리자 버튼 (로그인 상태에서만 로그아웃 버튼으로 작동)
-        if (footerAdminBtn) {
-            footerAdminBtn.addEventListener('click', (e) => {
-                e.preventDefault();
-                if (window.isDajavataAdmin) {
-                    if (confirm('현재 관리자 모드입니다.\n관리자 모드를 종료(로그아웃)하시겠습니까?')) {
-                        sessionStorage.removeItem('dajavata_admin');
-                        sessionStorage.removeItem('dajavata_admin_token');
-                        sessionStorage.removeItem('dajavata_admin_key');
-                        updateAdminUI();
-                        showToast('관리자 모드가 종료되었습니다.');
-                        if (currentMode === 'insights') {
-                            renderTable(window.allInsights, 'insights');
-                        }
-                    }
-                } else {
-                    openAuthModal();
-                }
-            });
-        }
-
-        // 비밀 진입 방법 1: 키보드 단축키 Ctrl+Shift+A (또는 Mac Cmd+Shift+A)
-        document.addEventListener('keydown', (e) => {
-            if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'A' || e.key === 'a' || e.code === 'KeyA')) {
-                e.preventDefault();
-                openAuthModal();
-            }
-        });
-
-        // 비밀 진입 방법 2: URL ?admin=1 자동 감지
-        try {
-            const urlParams = new URLSearchParams(window.location.search);
-            if (urlParams.get('admin') === '1' && !window.isDajavataAdmin) {
-                openAuthModal();
-            }
-        } catch (e) {}
-
-        // 2. 에디터 열기/닫기 및 카테고리 탭 선택기
-        let currentEditingCategory = 'company';
-
-        function setEditorCategory(cat) {
-            currentEditingCategory = cat || 'company';
-            // 탭 버튼 스타일 갱신
-            document.querySelectorAll('.editor-cat-tab').forEach(btn => {
-                const bCat = btn.getAttribute('data-cat');
-                const isSelected = (bCat === currentEditingCategory);
-                btn.classList.toggle('active', isSelected);
-                btn.style.border = isSelected ? '1px solid #3b82f6' : '1px solid var(--border)';
-                btn.style.background = isSelected ? 'rgba(59,130,246,0.22)' : 'rgba(255,255,255,0.04)';
-                btn.style.color = isSelected ? '#60a5fa' : '#94a3b8';
-            });
-
-            // 타이틀 레이블 동적 변경
-            let titleLabel = '기업 개요 및 차트 분석 에디터';
-            if (currentEditingCategory === 'learning') titleLabel = '학습 자료 에디터';
-            else if (currentEditingCategory === 'insights') titleLabel = '이것저것 칼럼 에디터';
-            if (currentEditingPostId) {
-                titleLabel = titleLabel.replace('에디터', '수정');
-            }
-            if (editorModalTitle) editorModalTitle.textContent = titleLabel;
-        }
-
-        // 카테고리 탭 클릭 이벤트 바인딩
-        document.querySelectorAll('.editor-cat-tab').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const cat = btn.getAttribute('data-cat');
-                setEditorCategory(cat);
-            });
-        });
-
-        window.openEditorModal = function(post = null, category = null) {
-            if (!editorModal) return;
-
-            // 카테고리 결정 1순위: 명시적 매개변수 -> 2순위: 기존 글 카테고리 -> 3순위: 사이드바 active 메뉴 -> 4순위: currentMode
-            let targetCat = category;
-            if (!targetCat && post && post.category) {
-                targetCat = post.category;
-            } else if (!targetCat && post && window.allCompanyPosts && window.allCompanyPosts.some(p => String(p.id) === String(post.id))) {
-                targetCat = 'company';
-            } else if (!targetCat && post && window.allLearningPosts && window.allLearningPosts.some(p => String(p.id) === String(post.id))) {
-                targetCat = 'learning';
-            }
-
-            if (!targetCat) {
-                const activeLi = document.querySelector('#insight-menu-list li.active');
-                if (activeLi) {
-                    targetCat = activeLi.getAttribute('data-action');
-                }
-            }
-
-            if (!targetCat) {
-                if (currentMode === 'learning') targetCat = 'learning';
-                else if (currentMode === 'insights') targetCat = 'insights';
-                else targetCat = 'company';
-            }
-
-            setEditorCategory(targetCat);
-
-            // 미리보기 모드 리셋
-            if (editorPreviewContainer) editorPreviewContainer.style.display = 'none';
-            if (editorContentCanvas) editorContentCanvas.style.display = 'block';
-            if (btnTogglePreview) btnTogglePreview.innerHTML = '<i class="ph ph-eye"></i> 미리보기';
-
-            if (post) {
-                currentEditingPostId = post.id;
-                let titleLabel = '칼럼 수정';
-                if (currentEditingCategory === 'company') titleLabel = '기업 개요 분석 수정';
-                else if (currentEditingCategory === 'learning') titleLabel = '학습 자료 수정';
-                else if (currentEditingCategory === 'insights') titleLabel = '이것저것 칼럼 수정';
-
-                if (editorModalTitle) editorModalTitle.textContent = titleLabel;
-                if (editorPostTitle) editorPostTitle.value = post.title || '';
-                if (editorPostDate) editorPostDate.value = post.date || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-                
-                const tickerMatch = (post.title || '').match(/\((\d{6})\)/);
-                if (editorPostTicker) editorPostTicker.value = tickerMatch ? tickerMatch[1] : '';
-
-                if (editorContentCanvas) {
-                    editorContentCanvas.innerHTML = blocksToHtml(post.blocks);
-                }
-                if (editorDraftStatus) editorDraftStatus.textContent = '기존 글 불러옴';
-            } else {
-                currentEditingPostId = null;
-                let placeholderHtml = '<p>이곳에 내용을 작성하세요...</p>';
-                let draftKey = 'dajavata_company_draft';
-
-                if (currentEditingCategory === 'company') {
-                    placeholderHtml = '<p>이곳에 기업 분석 및 차트 분석 내용을 작성하세요...</p>';
-                    draftKey = 'dajavata_company_draft';
-                } else if (currentEditingCategory === 'learning') {
-                    placeholderHtml = '<p>이곳에 실전 주식 투자 및 차트 분석 학습 자료를 작성하세요...</p>';
-                    draftKey = 'dajavata_learning_draft';
-                } else {
-                    placeholderHtml = '<p>이곳에 시장 분석 및 이것저것 칼럼 내용을 작성하세요...</p>';
-                    draftKey = 'dajavata_post_draft';
-                }
-
-                if (editorPostTitle) editorPostTitle.value = '';
-                if (editorPostDate) editorPostDate.value = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-                if (editorPostTicker) editorPostTicker.value = '';
-
-                // 임시저장 데이터 확인 (카테고리별 분리)
-                const savedDraft = localStorage.getItem(draftKey);
-                if (savedDraft) {
-                    try {
-                        const d = JSON.parse(savedDraft);
-                        if (editorPostTitle) editorPostTitle.value = d.title || '';
-                        if (editorPostDate && d.date) editorPostDate.value = d.date;
-                        if (editorPostTicker) editorPostTicker.value = d.ticker || '';
-                        if (editorContentCanvas) editorContentCanvas.innerHTML = d.html || placeholderHtml;
-                        if (editorDraftStatus) editorDraftStatus.textContent = `임시저장 복원됨 (${d.savedAt || ''})`;
-                    } catch (e) {
-                        if (editorContentCanvas) editorContentCanvas.innerHTML = placeholderHtml;
-                    }
-                } else {
-                    if (editorContentCanvas) editorContentCanvas.innerHTML = placeholderHtml;
-                    if (editorDraftStatus) editorDraftStatus.textContent = '새 작성 모드';
-                }
-            }
-
-            editorModal.style.display = 'flex';
-            editorModal.classList.add('active');
-            setTimeout(() => {
-                if (editorContentCanvas) editorContentCanvas.focus();
-            }, 100);
-        };
-
-        function closeEditorModal() {
-            if (!editorModal) return;
-            editorModal.classList.remove('active');
-            editorModal.style.display = 'none';
-        }
-
-        if (adminNewPostBtn) {
-            adminNewPostBtn.addEventListener('click', () => {
-                const activeLi = document.querySelector('#insight-menu-list li.active');
-                const actionFromLi = activeLi ? activeLi.getAttribute('data-action') : null;
-                const activeCat = actionFromLi || (currentMode === 'learning' ? 'learning' : (currentMode === 'insights' ? 'insights' : 'company'));
-                window.openEditorModal(null, activeCat);
-            });
-        }
-        if (editorModalCloseBtn) editorModalCloseBtn.addEventListener('click', closeEditorModal);
-        if (btnEditorCancel) btnEditorCancel.addEventListener('click', closeEditorModal);
-
-        // 3. 서식 툴바 (execCommand)
-        document.querySelectorAll('.editor-tool-btn[data-cmd]').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                const cmd = btn.getAttribute('data-cmd');
-                const val = btn.getAttribute('data-val') || null;
-                if (editorContentCanvas) {
-                    editorContentCanvas.focus();
-                    document.execCommand(cmd, false, val);
-                }
-            });
-        });
-
-        // 3-1. 서체 변경 드롭다운
-        const editorFontFamily = document.getElementById('editor-font-family');
-        if (editorFontFamily) {
-            editorFontFamily.addEventListener('change', () => {
-                const font = editorFontFamily.value;
-                if (font && editorContentCanvas) {
-                    editorContentCanvas.focus();
-                    document.execCommand('fontName', false, font);
-                }
-            });
-        }
-
-        // 3-2. 글자 크기 변경 드롭다운 (정밀 span 픽셀 적용)
-        const editorFontSize = document.getElementById('editor-font-size');
-        if (editorFontSize) {
-            editorFontSize.addEventListener('change', () => {
-                const size = editorFontSize.value;
-                if (!size || !editorContentCanvas) return;
-                editorContentCanvas.focus();
-                const sel = window.getSelection();
-                if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
-                    const range = sel.getRangeAt(0);
-                    const span = document.createElement('span');
-                    span.style.fontSize = size;
-                    try {
-                        span.appendChild(range.extractContents());
-                        range.insertNode(span);
-                        sel.selectAllChildren(span);
-                    } catch (e) {
-                        document.execCommand('fontSize', false, '4');
-                    }
-                } else {
-                    document.execCommand('fontSize', false, '4');
-                }
-            });
-        }
-
-        // 3-3. 글자 색상 프리셋 버튼 및 컬러피커
-        document.querySelectorAll('.editor-color-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                const color = btn.getAttribute('data-color');
-                if (color && editorContentCanvas) {
-                    editorContentCanvas.focus();
-                    document.execCommand('foreColor', false, color);
-                }
-            });
-        });
-        const editorColorPicker = document.getElementById('editor-color-picker');
-        if (editorColorPicker) {
-            editorColorPicker.addEventListener('input', () => {
-                const color = editorColorPicker.value;
-                if (color && editorContentCanvas) {
-                    editorContentCanvas.focus();
-                    document.execCommand('foreColor', false, color);
-                }
-            });
-        }
-
-        // 4. 표 삽입
-        if (btnInsertTable) {
-            btnInsertTable.addEventListener('click', (e) => {
-                e.preventDefault();
-                const rowsInput = prompt('표의 행(Row) 개수를 입력하세요 (헤더 포함):', '4');
-                if (!rowsInput) return;
-                const colsInput = prompt('표의 열(Column) 개수를 입력하세요:', '3');
-                if (!colsInput) return;
-
-                const r = Math.max(1, Math.min(20, parseInt(rowsInput) || 4));
-                const c = Math.max(1, Math.min(10, parseInt(colsInput) || 3));
-
-                let tableHtml = '<table style="width:100%; border-collapse:collapse; margin:18px 0; font-size:14px; text-align:left;">';
-                for (let i = 0; i < r; i++) {
-                    tableHtml += '<tr>';
-                    for (let j = 0; j < c; j++) {
-                        if (i === 0) {
-                            tableHtml += `<th style="border:1px solid var(--border); padding:10px; background:rgba(255,255,255,0.06); color:white;">구분 ${j + 1}</th>`;
-                        } else {
-                            tableHtml += `<td style="border:1px solid var(--border); padding:10px; color:var(--text-main);">내용</td>`;
-                        }
-                    }
-                    tableHtml += '</tr>';
-                }
-                tableHtml += '</table><p><br></p>';
-
-                if (editorContentCanvas) {
-                    editorContentCanvas.focus();
-                    document.execCommand('insertHTML', false, tableHtml);
-                }
-            });
-        }
-
-        // 5. 핵심 요약 박스 삽입
-        if (btnInsertCallout) {
-            btnInsertCallout.addEventListener('click', (e) => {
-                e.preventDefault();
-                const calloutHtml = `
-                    <div class="editor-callout-box" style="background: rgba(59,130,246,0.08); border-left: 4px solid var(--primary); padding: 14px 16px; border-radius: 6px; margin: 18px 0; font-size: 14px; line-height: 1.6; color: var(--text-main);">
-                        <strong>💡 핵심 요약:</strong> 핵심 투자 포인트 또는 리스크 요인을 입력하세요.
-                    </div><p><br></p>
-                `;
-                if (editorContentCanvas) {
-                    editorContentCanvas.focus();
-                    document.execCommand('insertHTML', false, calloutHtml);
-                }
-            });
-        }
-
-        // 6. 이미지 WebP 캔버스 압축 & 본문 삽입 함수
-        function processAndInsertImage(file) {
-            if (!file || !file.type.startsWith('image/')) {
-                showToast('이미지 파일만 삽입할 수 있습니다.');
-                return;
-            }
-            showToast('이미지 고효율 WebP 압축 중...');
-            const reader = new FileReader();
-            reader.onload = function(evt) {
-                const img = new Image();
-                img.onload = function() {
-                    const maxWidth = 1200;
-                    let w = img.width;
-                    let h = img.height;
-                    if (w > maxWidth) {
-                        h = Math.round((h * maxWidth) / w);
-                        w = maxWidth;
-                    }
-                    const canvas = document.createElement('canvas');
-                    canvas.width = w;
-                    canvas.height = h;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0, w, h);
-                    const webpDataUrl = canvas.toDataURL('image/webp', 0.82);
-
-                    const figureHtml = `
-                        <figure style="margin: 20px 0; text-align: center;">
-                            <img src="${webpDataUrl}" style="max-width: 100%; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.3);">
-                            <figcaption style="font-size: 12px; color: var(--text-muted); margin-top: 8px; text-align: center;">[사진 설명 입력]</figcaption>
-                        </figure><p><br></p>
-                    `;
-                    if (editorContentCanvas) {
-                        editorContentCanvas.focus();
-                        document.execCommand('insertHTML', false, figureHtml);
-                        showToast('이미지 삽입 완료 (WebP 고효율 압축)');
-                    }
-                };
-                img.src = evt.target.result;
-            };
-            reader.readAsDataURL(file);
-        }
-
-        // 캔버스 내 클립보드 붙여넣기 (Ctrl+V) 핸들러
-        if (editorContentCanvas) {
-            editorContentCanvas.addEventListener('paste', (e) => {
-                if (e.clipboardData && e.clipboardData.items) {
-                    for (let i = 0; i < e.clipboardData.items.length; i++) {
-                        const item = e.clipboardData.items[i];
-                        if (item.type && item.type.indexOf('image') !== -1) {
-                            e.preventDefault();
-                            const blob = item.getAsFile();
-                            processAndInsertImage(blob);
-                            return;
-                        }
-                    }
-                }
-            });
-        }
-
-        // 파일 선택 인풋 핸들러
-        if (editorImageFileInput) {
-            editorImageFileInput.addEventListener('change', (e) => {
-                if (e.target.files && e.target.files[0]) {
-                    processAndInsertImage(e.target.files[0]);
-                    e.target.value = '';
-                }
-            });
-        }
-
-        // 7. 자동 임시저장 (Autosave)
-        function autoSaveDraft() {
-            if (currentEditingPostId) return; // 기존 글 수정 중에는 초안 덮어쓰기 방지
-            let draftKey = 'dajavata_company_draft';
-            if (currentEditingCategory === 'company') draftKey = 'dajavata_company_draft';
-            else if (currentEditingCategory === 'learning') draftKey = 'dajavata_learning_draft';
-            else draftKey = 'dajavata_post_draft';
-
-            const draft = {
-                title: editorPostTitle ? editorPostTitle.value.trim() : '',
-                date: editorPostDate ? editorPostDate.value : '',
-                ticker: editorPostTicker ? editorPostTicker.value.trim() : '',
-                html: editorContentCanvas ? editorContentCanvas.innerHTML : '',
-                savedAt: new Date().toLocaleTimeString('ko-KR')
-            };
-            safeSetLocalStorage(draftKey, JSON.stringify(draft));
-            if (editorDraftStatus) {
-                editorDraftStatus.textContent = `자동 임시저장 (${draft.savedAt})`;
-            }
-        }
-
-        if (editorContentCanvas) {
-            editorContentCanvas.addEventListener('input', () => {
-                clearTimeout(draftTimer);
-                draftTimer = setTimeout(autoSaveDraft, 1500);
-            });
-        }
-        if (editorPostTitle) {
-            editorPostTitle.addEventListener('input', () => {
-                clearTimeout(draftTimer);
-                draftTimer = setTimeout(autoSaveDraft, 1500);
-            });
-        }
-        if (btnDraftSave) {
-            btnDraftSave.addEventListener('click', () => {
-                autoSaveDraft();
-                showToast('초안이 브라우저에 임시저장되었습니다.');
-            });
-        }
-
-        // 8. 실시간 미리보기 토글
-        if (btnTogglePreview) {
-            btnTogglePreview.addEventListener('click', () => {
-                const isPreview = (editorPreviewContainer && editorPreviewContainer.style.display !== 'none');
-                if (isPreview) {
-                    editorPreviewContainer.style.display = 'none';
-                    editorContentCanvas.style.display = 'block';
-                    btnTogglePreview.innerHTML = '<i class="ph ph-eye"></i> 미리보기';
-                } else {
-                    let catLabel = '기업 개요 분석 제목 없음';
-                    if (currentEditingCategory === 'company') catLabel = '기업 개요 분석 제목 없음';
-                    else if (currentEditingCategory === 'learning') catLabel = '학습 자료 제목 없음';
-                    else catLabel = '이것저것 칼럼 제목 없음';
-
-                    const title = (editorPostTitle ? editorPostTitle.value.trim() : '') || catLabel;
-                    const date = (editorPostDate ? editorPostDate.value : '') || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-                    const bodyHtml = editorContentCanvas ? editorContentCanvas.innerHTML : '';
-
-                    let disclaimerHtml = '본 기업 분석은 정보 제공 목적으로 작성되었으며 모든 투자 판단의 최종 책임은 투자자 본인에게 귀속됩니다.';
-                    if (currentEditingCategory === 'learning') {
-                        disclaimerHtml = '본 학습 자료는 투자 기법 및 차트 분석 연구, 교육 목적으로 작성되었으며 특정 금융상품의 매수·매도를 권유하지 않습니다.';
-                    }
-
-                    if (editorPreviewContainer) {
-                        editorPreviewContainer.innerHTML = `
-                            <div style="padding: 10px 0 20px;">
-                                <h1 style="color: white; font-size: 24px; margin-bottom: 8px;">${escapeHtml(title)}</h1>
-                                <div class="insight-meta-bar" style="margin-bottom: 20px;">
-                                    <span>작성일: ${date}</span>
-                                    <span style="color: var(--accent); font-weight: 600;">[실시간 미리보기]</span>
-                                </div>
-                                <div class="insight-body-content">
-                                    ${sanitizeRichHtmlDom(bodyHtml)}
-                                </div>
-                                <div class="insight-disclaimer-card" style="margin-top: 30px;">
-                                    <div class="insight-disclaimer-header">
-                                        <i class="ph-bold ph-warning-circle"></i> 투자 유의사항 및 면책 고지 (미리보기)
-                                    </div>
-                                    <p class="insight-disclaimer-text">
-                                        ${disclaimerHtml}
-                                    </p>
-                                </div>
-                            </div>
-                        `;
-                        editorContentCanvas.style.display = 'none';
-                        editorPreviewContainer.style.display = 'block';
-                        btnTogglePreview.innerHTML = '<i class="ph ph-pencil-simple"></i> 에디터로 복귀';
-                    }
-                }
-            });
-        }
-
-        // 9. 사이트에 즉시 발행 (Save & Publish)
-        if (btnPublishPost) {
-            btnPublishPost.addEventListener('click', async () => {
-                let title = editorPostTitle ? editorPostTitle.value.trim() : '';
-                if (!title) {
-                    alert('제목을 입력해주세요.');
-                    if (editorPostTitle) editorPostTitle.focus();
-                    return;
-                }
-
-                const ticker = editorPostTicker ? editorPostTicker.value.trim() : '';
-                if (ticker && !title.includes(ticker)) {
-                    title = `${title} (${ticker})`;
-                }
-
-                const date = (editorPostDate ? editorPostDate.value : '') || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-                const blocks = canvasToBlocks(editorContentCanvas);
-                if (blocks.length === 0) {
-                    alert('본문 내용을 입력해주세요.');
-                    if (editorContentCanvas) editorContentCanvas.focus();
-                    return;
-                }
-
-                const category = currentEditingCategory || 'company';
-                const postId = currentEditingPostId || ('post-' + Date.now().toString(36) + '-' + Math.random().toString(36).substr(2, 6));
-                const newPost = {
-                    id: postId,
-                    title: title,
-                    date: date,
-                    category: category,
-                    blocks: blocks,
-                    updated_at: new Date().toISOString()
-                };
-
-                const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-
-                if (category === 'company') {
-                    // === 기업 개요 및 차트 분석 저장 (자체 CMS & 3-디렉터리 동기화) ===
-                    if (!window.allCompanyPosts) window.allCompanyPosts = [];
-                    const existingIdx = window.allCompanyPosts.findIndex(p => String(p.id) === String(postId));
-                    if (existingIdx !== -1) {
-                        window.allCompanyPosts[existingIdx] = newPost;
-                    } else {
-                        window.allCompanyPosts.unshift(newPost);
-                    }
-
-                    const localDb = { posts: window.allCompanyPosts, updated_at: new Date().toISOString() };
-                    safeSetLocalStorage('dajavata_local_company_db', JSON.stringify(localDb));
-                    localStorage.removeItem('dajavata_company_draft');
-
-                    try {
-                        showToast('기업 개요 분석 저장 중...');
-                        const res = await fetch(`${API_BASE}/api/company/save`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                token: adminToken,
-                                post: newPost
-                            })
-                        });
-                        if (res.ok) {
-                            showToast('기업 개요 분석이 성공적으로 저장되었습니다!');
-                        } else {
-                            showToast('로컬에 안전하게 저장되었습니다.');
-                        }
-                    } catch (err) {
-                        console.warn('Backend company save failed:', err);
-                        showToast('로컬 저장 완료 (오프라인 모드)');
-                    }
-
-                    closeEditorModal();
-                    // 🌟 맨 위 1번부터 스크롤 0으로 즉각 이동하여 완벽하게 보여줌!
-                    renderSingleCompany(newPost);
-
-                } else if (category === 'learning') {
-                    // === 학습 자료 저장 분기 (자체 CMS & 3-디렉터리 동기화) ===
-                    if (!window.allLearningPosts) window.allLearningPosts = [];
-                    const existingIdx = window.allLearningPosts.findIndex(p => String(p.id) === String(postId));
-                    if (existingIdx !== -1) {
-                        window.allLearningPosts[existingIdx] = newPost;
-                    } else {
-                        window.allLearningPosts.unshift(newPost);
-                    }
-
-                    const localDb = { posts: window.allLearningPosts, updated_at: new Date().toISOString() };
-                    safeSetLocalStorage('dajavata_local_learning_db', JSON.stringify(localDb));
-                    localStorage.removeItem('dajavata_learning_draft');
-
-                    try {
-                        showToast('학습 자료 저장 중...');
-                        const res = await fetch(`${API_BASE}/api/learning/save`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                token: adminToken,
-                                post: newPost
-                            })
-                        });
-                        if (res.ok) {
-                            showToast('학습 자료가 성공적으로 저장되었습니다!');
-                        } else {
-                            showToast('로컬에 안전하게 저장되었습니다.');
-                        }
-                    } catch (err) {
-                        console.warn('Backend learning save failed:', err);
-                        showToast('로컬 저장 완료 (오프라인 모드)');
-                    }
-
-                    closeEditorModal();
-                    // 🌟 맨 위 1번부터 스크롤 0으로 즉각 이동하여 완벽하게 보여줌!
-                    renderSingleLearning(newPost);
-
-                } else {
-                    // === 이것저것 칼럼 저장 분기 ===
-                    if (!window.allInsights) window.allInsights = [];
-                    const existingIdx = window.allInsights.findIndex(p => String(p.id) === String(postId));
-                    if (existingIdx !== -1) {
-                        window.allInsights[existingIdx] = newPost;
-                    } else {
-                        window.allInsights.unshift(newPost);
-                    }
-
-                    const localDb = { posts: window.allInsights, updated_at: new Date().toISOString() };
-                    safeSetLocalStorage('dajavata_local_insights_db', JSON.stringify(localDb));
-                    localStorage.removeItem('dajavata_post_draft');
-
-                    try {
-                        showToast('이것저것 칼럼 저장 중...');
-                        const res = await fetch(`${API_BASE}/api/insights/save`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                token: adminToken,
-                                post: newPost
-                            })
-                        });
-                        if (res.ok) {
-                            showToast('칼럼이 성공적으로 발행되었습니다!');
-                        } else {
-                            showToast('로컬에 안전하게 저장되었습니다.');
-                        }
-                    } catch (err) {
-                        console.warn('Backend save failed, saved locally:', err);
-                        showToast('로컬 저장 완료 (오프라인 모드)');
-                    }
-
-                    closeEditorModal();
-                    // 🌟 맨 위 1번부터 스크롤 0으로 즉각 이동하여 완벽하게 보여줌!
-                    renderSingleInsight(newPost);
-                }
-            });
-        }
-
-        // 10. 이것저것 칼럼 삭제 핸들러
-        window.deleteInsightPost = async function(id) {
-            const post = (window.allInsights || []).find(p => String(p.id) === String(id));
-            const postTitle = post ? post.title : '해당';
-            if (!confirm(`"${postTitle}" 칼럼을 정말 삭제하시겠습니까?\n삭제 후에는 복구할 수 없습니다.`)) {
-                return;
-            }
-
-            window.allInsights = (window.allInsights || []).filter(p => String(p.id) !== String(id));
-            const localDb = { posts: window.allInsights, updated_at: new Date().toISOString() };
-            safeSetLocalStorage('dajavata_local_insights_db', JSON.stringify(localDb));
-
-            try {
-                const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                await fetch(`${API_BASE}/api/insights/delete`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: adminToken, id: id })
-                });
-                showToast('칼럼이 삭제되었습니다.');
-            } catch (e) {
-                showToast('로컬 목록에서 삭제되었습니다.');
-            }
-
-            renderTable(window.allInsights, 'insights');
-        };
-
-        // 11. 기업 개요 및 차트 분석 삭제 핸들러
-        window.deleteCompanyPost = async function(id) {
-            const post = (window.allCompanyPosts || []).find(p => String(p.id) === String(id));
-            const postTitle = post ? post.title : '해당';
-            if (!confirm(`"${postTitle}" 기업 개요 글을 정말 삭제하시겠습니까?\n삭제 후에는 복구할 수 없습니다.`)) {
-                return;
-            }
-
-            window.allCompanyPosts = (window.allCompanyPosts || []).filter(p => String(p.id) !== String(id));
-            const localDb = { posts: window.allCompanyPosts, updated_at: new Date().toISOString() };
-            safeSetLocalStorage('dajavata_local_company_db', JSON.stringify(localDb));
-
-            try {
-                const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                await fetch(`${API_BASE}/api/company/delete`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: adminToken, id: id })
-                });
-                showToast('기업 개요 글이 삭제되었습니다.');
-            } catch (err) {
-                showToast('로컬에서 삭제되었습니다.');
-            }
-
-            renderTable(window.allCompanyPosts, 'company');
-        };
-
-        // 12. 학습 자료 삭제 핸들러
-        window.deleteLearningPost = async function(id) {
-            const post = (window.allLearningPosts || []).find(p => String(p.id) === String(id));
-            const postTitle = post ? post.title : '해당';
-            if (!confirm(`"${postTitle}" 학습 자료를 정말 삭제하시겠습니까?\n삭제 후에는 복구할 수 없습니다.`)) {
-                return;
-            }
-
-            window.allLearningPosts = (window.allLearningPosts || []).filter(p => String(p.id) !== String(id));
-            const localDb = { posts: window.allLearningPosts, updated_at: new Date().toISOString() };
-            safeSetLocalStorage('dajavata_local_learning_db', JSON.stringify(localDb));
-
-            try {
-                const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                await fetch(`${API_BASE}/api/learning/delete`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: adminToken, id: id })
-                });
-                showToast('학습 자료가 삭제되었습니다.');
-            } catch (err) {
-                showToast('로컬에서 삭제되었습니다.');
-            }
-
-            renderTable(window.allLearningPosts, 'learning');
-        };
-
-        // 13. 수학 자료 삭제 핸들러
-        window.deleteMathPost = async function(id) {
-            const post = (window.allMathPosts || []).find(p => String(p.id) === String(id));
-            const postTitle = post ? post.title : '해당';
-            if (!confirm(`"${postTitle}" 수학 자료를 정말 삭제하시겠습니까?\n삭제 후에는 복구할 수 없습니다.`)) {
-                return;
-            }
-            window.allMathPosts = (window.allMathPosts || []).filter(p => String(p.id) !== String(id));
-            const localDb = { posts: window.allMathPosts, updated_at: new Date().toISOString() };
-            safeSetLocalStorage('dajavata_local_math_db', JSON.stringify(localDb));
-            try {
-                const adminToken = sessionStorage.getItem('dajavata_admin_token') || '';
-                await fetch(`${API_BASE}/api/math/delete`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: adminToken, id: id })
-                });
-                showToast('수학 자료가 삭제되었습니다.');
-            } catch (err) {
-                showToast('로컬에서 삭제되었습니다.');
-            }
-            renderTable(window.allMathPosts, 'math');
-        };
     }
 
     // =========================================================================
@@ -5553,10 +4709,35 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function formatBriefingCandleDate(rawDt) {
-            const s = String(rawDt || '').replace(/[^0-9]/g, '');
-            if (s.length >= 12) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(8, 10)}:${s.slice(10, 12)}`;
-            if (s.length >= 8) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
-            return rawDt || '-';
+            const raw = String(rawDt || '').trim();
+            if (!raw) return '-';
+            const fullMatch = raw.match(/^((?:19|20)\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:[ T]+(\d{1,2}):(\d{2}))?/);
+            if (fullMatch) {
+                const [, y, mo, d, hh, mi] = fullMatch;
+                const datePart = `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
+                return (hh !== undefined && mi !== undefined)
+                    ? `${datePart} ${hh.padStart(2, '0')}:${mi}`
+                    : datePart;
+            }
+            const mdTimeMatch = raw.match(/^(\d{1,2})[./-](\d{1,2})\s+(\d{1,2}):(\d{2})/);
+            if (mdTimeMatch) {
+                const [, mo, d, hh, mi] = mdTimeMatch;
+                const kstYear = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric' }).format(new Date());
+                return `${kstYear}-${mo.padStart(2, '0')}-${d.padStart(2, '0')} ${hh.padStart(2, '0')}:${mi}`;
+            }
+            const mdOnlyMatch = raw.match(/^(\d{1,2})[./-](\d{1,2})$/);
+            if (mdOnlyMatch) {
+                const [, mo, d] = mdOnlyMatch;
+                return `${mo.padStart(2, '0')}.${d.padStart(2, '0')}`;
+            }
+            const s = raw.replace(/[^0-9]/g, '');
+            if ((s.startsWith('20') || s.startsWith('19')) && s.length >= 12) {
+                return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(8, 10)}:${s.slice(10, 12)}`;
+            }
+            if ((s.startsWith('20') || s.startsWith('19')) && s.length >= 8) {
+                return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+            }
+            return raw;
         }
 
         function updateBriefingTrustStrip({ dateStr, sourceStr, statusStr }) {
@@ -5594,14 +4775,21 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // 1. AI 차트 스캐너 전체화면 연동
-        document.getElementById('sb-btn-open-scanner').addEventListener('click', () => {
+        document.getElementById('sb-btn-open-scanner').addEventListener('click', async () => {
             if (!activeStock) return;
+            const targetCode = activeStock.code;
+            const targetName = activeStock.name;
             closeBriefingModal();
             if (window.openInDajavataScanner) {
-                window.openInDajavataScanner(activeStock.code, activeStock.name);
-            } else if (window.ChartScanner) {
-                window.ChartScanner.show();
-                window.ChartScanner.selectStock(activeStock.code, activeStock.name);
+                window.openInDajavataScanner(targetCode, targetName);
+            } else {
+                if (!window.ChartScanner && typeof window.ensureChartScannerLoaded === 'function') {
+                    await window.ensureChartScannerLoaded();
+                }
+                if (window.ChartScanner) {
+                    window.ChartScanner.show();
+                    window.ChartScanner.selectStock(targetCode, targetName);
+                }
             }
         });
 
@@ -6990,7 +6178,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         </a>
                     `).join('');
                 } else {
-                    newsListEl.innerHTML = `<div style="padding:14px; color:#94a3b8; font-size:12.5px; text-align:center;">최근 집계된 특징주 뉴스가 없습니다. 우측 상단 '네이버 금융 원문 ↗'에서 공시를 확인하세요.</div>`;
+                    const isUsNews = !!(activeStock && window.dajavataIsUsStock(activeStock));
+                    const extSourceLabel = isUsNews ? 'Yahoo Finance 원문 ↗' : '네이버 금융 원문 ↗';
+                    newsListEl.innerHTML = `<div style="padding:14px; color:#94a3b8; font-size:12.5px; text-align:center;">최근 집계된 특징주 뉴스가 없습니다. 우측 상단 '${extSourceLabel}'에서 공시를 확인하세요.</div>`;
                 }
             }
         }

@@ -867,6 +867,7 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        min-width: 0;
         min-height: 32px;
         padding: 4px 5px;
         border-radius: 7px;
@@ -877,6 +878,8 @@
         font-weight: 700;
         font-family: inherit;
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         cursor: pointer;
         -webkit-tap-highlight-color: transparent;
     }
@@ -1289,10 +1292,19 @@
         height: 40px !important;
     }
 
-    .pro-table-wrap {
+    .pro-table-wrap,
+    .tw-table-wrap,
+    .dj-table-wrap {
         overflow-x: auto !important;
         -webkit-overflow-scrolling: touch;
         max-width: 100%;
+        width: 100%;
+    }
+
+    .pro-table,
+    .tw-table,
+    .dj-table {
+        min-width: 0 !important;
     }
 
     .pro-cmdk-overlay {
@@ -1611,4 +1623,22 @@ body.light-theme .cs-mob-fs-title {
 .cs-mob-fs-actions .cs-mctrl-btn {
     min-width: 34px;
     padding: 4px 8px;
+}
+
+/* [L-2] 360px-390px 소형 모바일 차트 퀵 컨트롤 바 오버플로우/밀집 방지 */
+@media (max-width: 390px) {
+    .cs-mob-chart-controls {
+        grid-template-columns: 32px 32px repeat(4, minmax(0, 1fr));
+        gap: 4px;
+        padding: 5px 6px;
+    }
+
+    .cs-mctrl-btn {
+        min-width: 0;
+        padding: 4px 3px;
+        font-size: 11px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
 }

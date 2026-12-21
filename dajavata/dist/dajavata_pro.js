@@ -384,14 +384,25 @@
             window.ChartScanner.show();
             window.ChartScanner.selectStock(code, name || code);
             if (autoIndicators.length > 0 && window.ChartQuantLab && typeof window.ChartQuantLab.applyCustomKeys === 'function') {
-                const keyMap = { avwap: 'showAvwap', vcp: 'showVcp', smc: 'showSmc', autofib: 'showAutoFib' };
-                const idMap = { avwap: 'cs-chk-ql-avwap', vcp: 'cs-chk-ql-vcp', smc: 'cs-chk-ql-smc', autofib: 'cs-chk-ql-fib' };
-                const keys = autoIndicators.map(ind => keyMap[String(ind).toLowerCase()]).filter(Boolean);
-                if (keys.length > 0) {
-                    try { window.ChartQuantLab.applyCustomKeys(keys, { persist: false }); } catch (e) {}
+                const slugMap = {
+                    avwap: 'avwap', showavwap: 'avwap',
+                    vcp: 'vcp', showvcp: 'vcp',
+                    smc: 'smc', showsmc: 'smc',
+                    autofib: 'fib', fib: 'fib', showautofib: 'fib',
+                    ml: 'ml', cipher: 'cipher', mdiv: 'mdiv', atrend: 'atrend',
+                    nw: 'nw', oneil: 'oneil', stockbee: 'stockbee', volsr: 'volsr',
+                    klc: 'klc', mtf: 'mtf', acp: 'acp', top5: 'top5', classic: 'classic'
+                };
+                const idMap = { avwap: 'cs-chk-ql-avwap', vcp: 'cs-chk-ql-vcp', smc: 'cs-chk-ql-smc', fib: 'cs-chk-ql-fib', autofib: 'cs-chk-ql-fib' };
+                const slugs = autoIndicators.map(ind => {
+                    const low = String(ind || '').trim().toLowerCase();
+                    return slugMap[low] || low;
+                }).filter(Boolean);
+                if (slugs.length > 0) {
+                    try { window.ChartQuantLab.applyCustomKeys(slugs, { persist: false }); } catch (e) {}
                 }
-                autoIndicators.forEach(ind => {
-                    const chkId = idMap[String(ind).toLowerCase()];
+                slugs.forEach(slug => {
+                    const chkId = idMap[slug];
                     const chk = chkId ? document.getElementById(chkId) : null;
                     if (chk) chk.checked = true;
                 });
@@ -454,7 +465,7 @@
         { label: '머니 플로우 (IPO·예탁금·금리·유동성)', action: 'quant-money-flow', keywords: '머니플로우 유동성 예탁금 ipo cot money flow' },
         { label: '트레이더 룸 · 오늘의 매매', action: 'trader-today', keywords: '트레이더룸 오늘의매매 trader' },
         { label: '트레이더 룸 · 리스크 & 비중 계산기', action: 'trader-calc', keywords: '리스크 계산기 비중 손절 calc' },
-        { label: '📦 전체 워크스페이스 통합 백업 (Vault v2 JSON)', action: 'workspace-backup-v2', keywords: '백업 저장 내보내기 볼트 vault backup json' },
+        { label: '📦 전체 워크스페이스 통합 백업 (Vault v3 JSON)', action: 'workspace-backup-v2', keywords: '백업 저장 내보내기 볼트 vault backup json' },
         { label: '알파 차트·시나리오 볼트 (커뮤니티)', action: 'community-vault', keywords: '커뮤니티 볼트 라운지 community' }
     ];
 
@@ -467,7 +478,7 @@
         { cmd: '/scanner', needsTicker: true, label: '/scanner <종목>', desc: 'AI 차트 스캐너에서 종목 차트 즉시 열기' },
         { cmd: '/watch', needsTicker: true, label: '/watch <종목>', desc: '실시간 워치리스트에 종목 즉시 등록' },
         { cmd: '/xray', needsTicker: false, label: '/xray', desc: '포트폴리오 X-Ray 백테스트 & 상관계수 열기' },
-        { cmd: '/backup', needsTicker: false, label: '/backup', desc: '전체 워크스페이스 통합 백업 (Vault v2 JSON) 즉시 저장' },
+        { cmd: '/backup', needsTicker: false, label: '/backup', desc: '전체 워크스페이스 통합 백업 (Vault v3 JSON) 즉시 저장' },
         { cmd: '/theme', needsTicker: false, label: '/theme', desc: '다크 / 라이트 테마 즉시 전환' }
     ];
 
@@ -567,7 +578,7 @@
         if (cmd === '/backup') {
             if (window.TraderRoom && typeof window.TraderRoom.exportWorkspaceV2 === 'function') {
                 window.TraderRoom.exportWorkspaceV2();
-                showProToast('📦 전체 워크스페이스 통합 백업(v2) 파일을 다운로드했습니다.');
+                showProToast('📦 전체 워크스페이스 통합 백업(Vault v3) 파일을 다운로드했습니다.');
             }
             return;
         }
@@ -687,7 +698,7 @@
             if (item.action === 'workspace-backup-v2') {
                 if (window.TraderRoom && typeof window.TraderRoom.exportWorkspaceV2 === 'function') {
                     window.TraderRoom.exportWorkspaceV2();
-                    showProToast('📦 전체 워크스페이스 통합 백업(v2) 파일을 다운로드했습니다.');
+                    showProToast('📦 전체 워크스페이스 통합 백업(Vault v3) 파일을 다운로드했습니다.');
                 }
                 return;
             }
@@ -1048,6 +1059,7 @@
         },
         {
             name: '🔥 단기 3일 수급 강세',
+            usName: '🔥 최근 모멘텀 강세',
             filters: { minMarcapEok: '1000', minDay1: '2', minDay3: '5' },
             usFilters: { minMarcapEok: '1000', minDay1: '1.5', minDay3: '5' }
         },
@@ -1291,9 +1303,11 @@
             <div class="pro-card" style="display:flex; flex-direction:column; gap:14px;">
                 <div class="pro-preset-bar">
                     <span style="font-size:12px; font-weight:800; color:#94a3b8; margin-right:4px;">⚡ 원클릭 전략 프리셋:</span>
-                    ${BUILTIN_PRESETS.map((p, i) => `
-                        <button type="button" class="pro-preset-chip ${proState.activePresetName === p.name ? 'active' : ''}" data-builtin-preset="${i}">${esc(p.name)}</button>
-                    `).join('')}
+                    ${BUILTIN_PRESETS.map((p, i) => {
+                        const presetLabel = (isUsMkt && p.usName) ? p.usName : p.name;
+                        const isActive = proState.activePresetName === p.name || (p.usName && proState.activePresetName === p.usName);
+                        return `<button type="button" class="pro-preset-chip ${isActive ? 'active' : ''}" data-builtin-preset="${i}">${esc(presetLabel)}</button>`;
+                    }).join('')}
                     ${savedPresets.map((p, i) => `
                         <span class="pro-preset-chip user-saved ${proState.activePresetName === p.name ? 'active' : ''}" data-user-preset="${i}">
                             ⭐ ${esc(p.name)}
@@ -2107,6 +2121,15 @@
                 });
                 proState.editingWatchCode = null;
                 saveWatchlist(next);
+                try {
+                    delete proState.alertedStates[cd];
+                    delete proState.alertedStates[`${getProKstTodayIso()}:${cd}`];
+                    const persistedAlerts = loadAlertStates();
+                    if (persistedAlerts && Object.prototype.hasOwnProperty.call(persistedAlerts, cd)) {
+                        delete persistedAlerts[cd];
+                        saveAlertStates(persistedAlerts);
+                    }
+                } catch (e) {}
                 showProToast('✅ 워치리스트 항목이 수정되었습니다.');
                 renderWatchlistView(container, false);
             });
@@ -2361,9 +2384,24 @@
         return true;
     }
 
+    async function ensureMarketNoteLoaded() {
+        if (window._dajavataMarketNoteCache || proState._marketNoteFetched) return;
+        proState._marketNoteFetched = true;
+        try {
+            const cb = Math.floor(Date.now() / 120000);
+            const res = await fetch(`data/market_note_cache.json?t=${cb}`, { cache: 'no-cache' });
+            if (res && res.ok) {
+                const data = await res.json();
+                if (data && typeof data === 'object') {
+                    window._dajavataMarketNoteCache = data;
+                }
+            }
+        } catch (e) {}
+    }
+
     async function renderWatchlistView(container, doLiveFetch = true) {
         document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
-        await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
+        await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded(), ensureMarketNoteLoaded()]);
         const list = loadWatchlist();
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);
         const notifPerm = (window.Notification && Notification.permission) || 'unsupported';

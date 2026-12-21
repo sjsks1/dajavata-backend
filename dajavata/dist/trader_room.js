@@ -36,6 +36,19 @@
         }
     }
 
+    function getKstTodayParts() {
+        const iso = getKstIsoDate(0);
+        const [y, m, d] = iso.split('-').map(Number);
+        const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+        return { year: y, month: m - 1, date: d, dow, iso };
+    }
+
+    function parseIsoUtcMs(iso) {
+        const m = String(iso || '').trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+        if (!m) return NaN;
+        return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    }
+
     const SAMPLE_JOURNAL_TEMPLATE = {
         id: "journal-sample-1",
         isSample: true,
@@ -343,7 +356,13 @@
             { key: 'dajavata_accum_period_v1', label: '투자자 매집 기간', type: 'raw' },
             { key: 'dajavata_cloud_types_v1', label: '구름대 지표 타입 설정', type: 'json' },
             { key: 'dajavata_cloud_show_all_v1', label: '구름대 전체 표시 설정', type: 'raw' },
-            { key: 'dajavata_read_articles_v1', label: '읽은 칼럼·인사이트 기록', type: 'json' }
+            { key: 'dajavata_read_articles_v1', label: '읽은 칼럼·인사이트 기록', type: 'json' },
+            { key: 'dajavata_chart_workspace_v1', label: '차트 스캐너 워크스페이스 레이아웃', type: 'json' },
+            { key: 'dajavata_reader_font_v1', label: '칼럼·인사이트 리더 글자 크기', type: 'raw' },
+            { key: 'dajavata_news_read_v1', label: '읽은 실시간 속보·공시 기록', type: 'json' },
+            { key: 'dajavata_theme', label: '다크 / 라이트 테마 설정', type: 'raw' },
+            { key: 'dajavata_user_lang', label: 'UI 표시 언어 설정 (KR/EN)', type: 'raw' },
+            { key: 'dajavata_alpha_user_v1', label: '알파 라운지 닉네임·프로필', type: 'json' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {
@@ -466,6 +485,12 @@
             if (!confirm(`직전 자동 백업(${tsLabel} · ${keys.length}개 모듈) 상태로 롤백할까요?`)) {
                 return;
             }
+            const snapshotKeySet = new Set(keys);
+            this.WORKSPACE_VAULT_KEYS.forEach(({ key }) => {
+                if (!snapshotKeySet.has(key)) {
+                    try { localStorage.removeItem(key); } catch (e) {}
+                }
+            });
             this.applySelectedStores(latest.stores, keys);
             ring.shift();
             try { localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify(ring)); } catch (e) {}
@@ -1435,9 +1460,85 @@
                     <button type="button" class="tw-btn tw-btn-primary tw-btn-sm tw-rp-save-btn" id="${idPrefix}-save-btn">
                         <i class="ph ph-floppy-disk"></i> 프로필 저장
                     </button>
+                    <button type="button" class="tw-btn tw-btn-secondary tw-btn-sm tw-rp-sync-btn" id="tw-rp-sync-pnl" data-rp-prefix="${idPrefix}" title="매매일지 실현손익(KRW/USD)을 기준 자본금에 반영하여 1R 및 Portfolio Heat를 자동 동기화합니다">
+                        <i class="ph ph-arrows-clockwise"></i> 매매일지 손익 → 자본금 반영
+                    </button>
                 </div>
             </div>
         `;
+    }
+
+    function showTraderToast(msg) {
+        let el = document.getElementById('tw-trader-toast');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'tw-trader-toast';
+            el.style.cssText = 'position:fixed; bottom:24px; right:24px; z-index:99999; max-width:420px; padding:11px 16px; border-radius:10px; font-size:12.5px; font-weight:700; color:#fff; background:rgba(15,23,42,0.96); border:1px solid #38bdf8; box-shadow:0 12px 28px rgba(0,0,0,0.45); transition:opacity 0.25s ease; opacity:0; pointer-events:none;';
+            document.body.appendChild(el);
+        }
+        el.textContent = msg;
+        el.style.opacity = '1';
+        clearTimeout(el._tid);
+        el._tid = setTimeout(() => { el.style.opacity = '0'; }, 3400);
+    }
+
+    function computeJournalRealizedTotals(db) {
+        const list = getRealJournal(db);
+        let krwPnl = 0;
+        let usdPnl = 0;
+        list.forEach(j => {
+            const amt = Number(j.pnlAmount) || 0;
+            const cur = detectTradeCurrency(j);
+            if (cur === 'KRW') krwPnl += amt;
+            else usdPnl += amt;
+        });
+        return { krwPnl: Math.round(krwPnl), usdPnl: Number(usdPnl.toFixed(2)), count: list.length };
+    }
+
+    function bindRiskProfileSyncPnl(container, idPrefix, onSynced) {
+        const syncBtn = container.querySelector('#tw-rp-sync-pnl');
+        if (!syncBtn) return;
+        syncBtn.addEventListener('click', () => {
+            const dbNow = Storage.load();
+            const p = dbNow.profile || {};
+            const totals = computeJournalRealizedTotals(dbNow);
+            if (totals.count === 0) {
+                showTraderToast('ℹ️ 매매일지에 기록된 실전 청산 거래가 아직 없습니다.');
+                return;
+            }
+            const curKrw = Math.max(100000, parseFloat(container.querySelector(`#${idPrefix}-krw-cap`)?.value) || Number(p.accountBalance || 10000000));
+            const curUsd = Math.max(100, parseFloat(container.querySelector(`#${idPrefix}-usd-cap`)?.value) || Number(p.usdAccountBalance || 10000));
+            const prevSyncedKrw = Number(p.syncedJournalPnlKrw || 0);
+            const prevSyncedUsd = Number(p.syncedJournalPnlUsd || 0);
+            const deltaKrw = Math.round(totals.krwPnl - prevSyncedKrw);
+            const deltaUsd = Number((totals.usdPnl - prevSyncedUsd).toFixed(2));
+            if (deltaKrw === 0 && deltaUsd === 0) {
+                showTraderToast(`✅ 최신 매매일지 실현손익이 이미 반영되어 있습니다 (누적 KRW ${totals.krwPnl >= 0 ? '+' : ''}${formatKRW(totals.krwPnl)} · USD ${totals.usdPnl >= 0 ? '+' : ''}${formatUSD(totals.usdPnl)}).`);
+                return;
+            }
+            const nextKrw = Math.max(100000, Math.round(curKrw + deltaKrw));
+            const nextUsd = Math.max(100, Number((curUsd + deltaUsd).toFixed(2)));
+            const previewMsg = [
+                `매매일지 미반영 실현손익(${totals.count}건 누적 기준)을 자본금에 반영할까요?`,
+                `• KRW 반영액: ${deltaKrw >= 0 ? '+' : ''}${formatKRW(deltaKrw)} (${formatKRW(curKrw)} → ${formatKRW(nextKrw)})`,
+                `• USD 반영액: ${deltaUsd >= 0 ? '+' : ''}${formatUSD(deltaUsd)} (${formatUSD(curUsd, 0)} → ${formatUSD(nextUsd, 2)})`,
+                '반영 시 1R 사이징 및 계좌 Portfolio Heat 한도가 즉시 동기화됩니다.'
+            ].join('\n');
+            if (!confirm(previewMsg)) return;
+            dbNow.profile = Object.assign(p, {
+                accountBalance: nextKrw,
+                usdAccountBalance: nextUsd,
+                syncedJournalPnlKrw: totals.krwPnl,
+                syncedJournalPnlUsd: totals.usdPnl
+            });
+            Storage.save(dbNow);
+            const krwInp = container.querySelector(`#${idPrefix}-krw-cap`);
+            const usdInp = container.querySelector(`#${idPrefix}-usd-cap`);
+            if (krwInp) krwInp.value = String(nextKrw);
+            if (usdInp) usdInp.value = String(nextUsd);
+            if (typeof onSynced === 'function') onSynced(nextKrw, nextUsd);
+            showTraderToast(`✅ 매매일지 손익 반영 완료! KRW ${formatKRW(nextKrw)} · USD ${formatUSD(nextUsd, 2)}`);
+        });
     }
 
     function computePortfolioHeatAndTilt() {
@@ -1523,21 +1624,18 @@
     }
 
     function getKSTDateString() {
-        const d = new Date();
+        const kst = getKstTodayParts();
         const days = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
-        const year = d.getFullYear();
-        const month = d.getMonth() + 1;
-        const date = d.getDate();
-        const day = days[d.getDay()];
-        return `${year}년 ${month}월 ${date}일 ${day}`;
+        return `${kst.year}년 ${kst.month + 1}월 ${kst.date}일 ${days[kst.dow]}`;
     }
 
     // -------------------------------------------------------------
     // VIEW RENDERERS
     // -------------------------------------------------------------
+    const _initKst = getKstTodayParts();
     const Views = {
-        calYear: new Date().getFullYear(),
-        calMonth: new Date().getMonth(),
+        calYear: _initKst.year,
+        calMonth: _initKst.month,
         currentJournalTab: 'tab-all-journal',
 
         // 1. 오늘의 매매 (Trading Room Dashboard)
@@ -1683,7 +1781,7 @@
                                         [새 시나리오 작성] 버튼을 눌러 다음 매매 계획을 먼저 수립하세요.
                                     </div>
                                 ` : `
-                                    <table class="tw-table">
+                                    <div class="tw-table-wrap"><table class="tw-table">
                                         <thead>
                                             <tr>
                                                 <th>종목명</th>
@@ -1711,7 +1809,7 @@
                                                 </tr>
                                             `).join('')}
                                         </tbody>
-                                    </table>
+                                    </table></div>
                                 `}
                             </div>
                         </div>
@@ -1728,7 +1826,7 @@
                                         아직 등록된 매매일지가 없습니다.
                                     </div>
                                 ` : `
-                                    <table class="tw-table">
+                                    <div class="tw-table-wrap"><table class="tw-table">
                                         <thead>
                                             <tr>
                                                 <th>청산일</th>
@@ -1753,7 +1851,7 @@
                                                 </tr>
                                             `).join('')}
                                         </tbody>
-                                    </table>
+                                    </table></div>
                                 `}
                             </div>
                         </div>
@@ -2247,13 +2345,18 @@
                     const defR = Math.max(0.1, Math.min(10, parseFloat(container.querySelector('#calc-rp-def-r')?.value) || 1.0));
                     const maxHeat = Math.max(1, Math.min(30, parseFloat(container.querySelector('#calc-rp-max-heat')?.value) || 5.0));
                     const dailyLim = Math.max(0.5, Math.min(10, parseFloat(container.querySelector('#calc-rp-daily-lim')?.value) || 2.0));
+                    const totalsNow = computeJournalRealizedTotals(dbNow);
+                    const capEdited = krwCap !== Number(p.accountBalance) || usdCap !== Number(p.usdAccountBalance);
                     dbNow.profile = Object.assign(p, {
                         accountBalance: krwCap,
                         usdAccountBalance: usdCap,
                         defaultRiskPercent: defR,
                         maxHeatPct: maxHeat,
                         dailyLossLimitR: dailyLim
-                    });
+                    }, capEdited ? {
+                        syncedJournalPnlKrw: totalsNow.krwPnl,
+                        syncedJournalPnlUsd: totalsNow.usdPnl
+                    } : {});
                     Storage.save(dbNow);
                     if (currentAsset === 'krx' || currentAsset === 'custom') capitalInput.value = String(krwCap);
                     else if (currentAsset === 'us' || currentAsset === 'futures') capitalInput.value = String(usdCap);
@@ -2262,6 +2365,12 @@
                     alert('✅ 계좌 리스크 프로필이 저장되었습니다.');
                 });
             }
+
+            bindRiskProfileSyncPnl(container, 'calc-rp', (nextKrw, nextUsd) => {
+                if (currentAsset === 'krx' || currentAsset === 'custom') capitalInput.value = String(nextKrw);
+                else if (currentAsset === 'us' || currentAsset === 'futures' || currentAsset === 'crypto') capitalInput.value = String(nextUsd);
+                recalc();
+            });
 
             // 자산 탭 활성화 상태 동기화
             container.querySelectorAll('.tw-market-tab-btn').forEach(btn => {
@@ -2311,16 +2420,37 @@
                 }
             };
 
+            // 자산별 실제 호가 틱 크기 및 동적 소수점 도우미
+            const getActiveTickSize = () => {
+                if (currentAsset === 'futures') {
+                    const fSym = container.querySelector('#calc-futures-symbol')?.value || 'NQ';
+                    return FUTURES_SPECS[fSym]?.tickSize || 0.25;
+                }
+                if (currentAsset === 'us') return 0.01;
+                if (currentAsset === 'crypto') {
+                    const cSym = container.querySelector('#calc-crypto-symbol')?.value || 'BTCUSDT';
+                    return CRYPTO_SPECS[cSym]?.tickSize || 0.01;
+                }
+                if (currentAsset === 'custom') {
+                    const cTick = parseFloat(container.querySelector('#calc-custom-tick')?.value);
+                    return (Number.isFinite(cTick) && cTick > 0) ? cTick : 0.05;
+                }
+                return 1;
+            };
+
+            const getTickDecimals = (tickSz) => {
+                if (!Number.isFinite(tickSz) || tickSz >= 1) return currentAsset === 'krx' ? 0 : 2;
+                const s = tickSz.toFixed(8).replace(/0+$/, '');
+                const dot = s.indexOf('.');
+                return dot >= 0 ? Math.min(6, s.length - dot - 1) : 0;
+            };
+
             // 소수점 포맷팅 도우미
             const formatAutoDecimals = (v) => {
                 if (currentAsset === 'krx') return Math.round(v);
-                if (currentAsset === 'futures') {
-                    const fSym = container.querySelector('#calc-futures-symbol')?.value || 'NQ';
-                    const tickSz = FUTURES_SPECS[fSym]?.tickSize || 0.25;
-                    const dec = tickSz < 0.001 ? 5 : (tickSz < 0.01 ? 4 : (tickSz < 0.1 ? 2 : (tickSz < 1 ? 2 : 0)));
-                    return parseFloat(v.toFixed(dec));
-                }
-                return parseFloat(v.toFixed(2));
+                const tickSz = getActiveTickSize();
+                const dec = getTickDecimals(tickSz);
+                return parseFloat(v.toFixed(dec));
             };
 
             let isTypingStopInput = false; // 수동 손절가 타이핑 여부 플래그
@@ -2945,13 +3075,14 @@
                         const sym = cSelect.value;
                         const spec = CRYPTO_SPECS[sym];
                         if (spec) {
+                            const cDec = getTickDecimals(spec.tickSize || 0.01);
                             entryInput.value = spec.samplePrice;
                             if (currentDirection === 'Short') {
-                                stopInput.value = (spec.samplePrice * 1.02).toFixed(2);
-                                targetInput.value = (spec.samplePrice * 0.96).toFixed(2);
+                                stopInput.value = (spec.samplePrice * 1.02).toFixed(cDec);
+                                targetInput.value = (spec.samplePrice * 0.96).toFixed(cDec);
                             } else {
-                                stopInput.value = (spec.samplePrice * 0.98).toFixed(2);
-                                targetInput.value = (spec.samplePrice * 1.04).toFixed(2);
+                                stopInput.value = (spec.samplePrice * 0.98).toFixed(cDec);
+                                targetInput.value = (spec.samplePrice * 1.04).toFixed(cDec);
                             }
                         }
                         recalc();
@@ -3054,33 +3185,21 @@
                     }
                 }
 
-                // 틱/포인트 차이 뱃지 업데이트
+                // 틱/포인트 차이 뱃지 업데이트 (선물·미국·가상자산·사용자정의 실제 tickSize & 동적 소수점 반영)
+                const activeTickSz = getActiveTickSize();
+                const activeDec = getTickDecimals(activeTickSz);
                 if (entryVal > 0 && stopVal > 0) {
                     const diff = Math.abs(entryVal - stopVal);
-                    let tickSz = 1;
-                    if (currentAsset === 'futures') {
-                        const fSym = container.querySelector('#calc-futures-symbol')?.value || 'NQ';
-                        tickSz = FUTURES_SPECS[fSym]?.tickSize || 0.25;
-                    } else if (currentAsset === 'us') {
-                        tickSz = 0.01;
-                    }
-                    const ticks = tickSz > 0 ? Math.round(diff / tickSz) : 0;
-                    badgeStopTicks.textContent = `손절폭: ${diff.toFixed(2)} (${ticks.toLocaleString()} 틱)`;
+                    const ticks = activeTickSz > 0 ? Math.round(diff / activeTickSz) : 0;
+                    badgeStopTicks.textContent = `손절폭: ${diff.toFixed(activeDec)} (${ticks.toLocaleString()} 틱)`;
                 } else {
                     badgeStopTicks.textContent = `손절폭: 0`;
                 }
 
                 if (entryVal > 0 && targetVal > 0) {
                     const diff = Math.abs(targetVal - entryVal);
-                    let tickSz = 1;
-                    if (currentAsset === 'futures') {
-                        const fSym = container.querySelector('#calc-futures-symbol')?.value || 'NQ';
-                        tickSz = FUTURES_SPECS[fSym]?.tickSize || 0.25;
-                    } else if (currentAsset === 'us') {
-                        tickSz = 0.01;
-                    }
-                    const ticks = tickSz > 0 ? Math.round(diff / tickSz) : 0;
-                    badgeTargetTicks.textContent = `기대폭: ${diff.toFixed(2)} (${ticks.toLocaleString()} 틱)`;
+                    const ticks = activeTickSz > 0 ? Math.round(diff / activeTickSz) : 0;
+                    badgeTargetTicks.textContent = `기대폭: ${diff.toFixed(activeDec)} (${ticks.toLocaleString()} 틱)`;
                 } else {
                     badgeTargetTicks.textContent = `기대폭: 0`;
                 }
@@ -3272,7 +3391,7 @@
                         const blendedAvg = totQ > 0 ? ((e1 * q1 + e2 * q2 + e3 * q3) / totQ) : entryVal;
                         const blendedRiskUnit = Math.abs(blendedAvg - stopVal);
                         const blendedRiskTotal = blendedRiskUnit * totQ * res.multiplier;
-                        const singleRiskTotal = res.lossPerUnit * totQ * res.multiplier;
+                        const singleRiskTotal = res.lossPerUnit * totQ;
                         const riskSavedPct = singleRiskTotal > 0 ? Math.max(0, ((singleRiskTotal - blendedRiskTotal) / singleRiskTotal) * 100) : 0;
                         const tp1Px = formatAutoDecimals(isLongDir ? (blendedAvg + 1.5 * blendedRiskUnit) : (blendedAvg - 1.5 * blendedRiskUnit));
                         const tp2Raw = (targetVal > 0 && ((isLongDir && targetVal > blendedAvg) || (!isLongDir && targetVal < blendedAvg)))
@@ -3515,7 +3634,7 @@
                             우측 상단의 [+ 새 매매 시나리오] 버튼을 눌러 첫 계획을 작성해보세요.
                         </div>
                     ` : `
-                        <table class="tw-table">
+                        <div class="tw-table-wrap"><table class="tw-table">
                             <thead>
                                 <tr>
                                     <th>종목명</th>
@@ -3555,7 +3674,7 @@
                                     </tr>
                                 `).join('')}
                             </tbody>
-                        </table>
+                        </table></div>
                     `}
                 </div>
             `;
@@ -4115,7 +4234,7 @@
                                 [+ 새 매매 기록] 버튼을 눌러 첫 거래를 복기해보세요.
                             </div>
                         ` : `
-                            <table class="tw-table">
+                            <div class="tw-table-wrap"><table class="tw-table">
                                 <thead>
                                     <tr>
                                         <th>진입일 / 청산일</th>
@@ -4152,7 +4271,7 @@
                                         </tr>
                                     `).join('')}
                                 </tbody>
-                            </table>
+                            </table></div>
                         `}
                     </div>
                 </div>
@@ -4166,7 +4285,7 @@
                                 모든 매매의 복기가 완료되었습니다! 성실한 복기는 트레이더의 가장 강력한 무기입니다.
                             </div>
                         ` : `
-                            <table class="tw-table">
+                            <div class="tw-table-wrap"><table class="tw-table">
                                 <thead>
                                     <tr>
                                         <th>청산일</th>
@@ -4189,7 +4308,7 @@
                                         </tr>
                                     `).join('')}
                                 </tbody>
-                            </table>
+                            </table></div>
                         `}
                     </div>
                 </div>
@@ -4207,7 +4326,7 @@
                                 아직 기록된 비진입 사유가 없습니다.
                             </div>
                         ` : `
-                            <table class="tw-table">
+                            <div class="tw-table-wrap"><table class="tw-table">
                                 <thead>
                                     <tr>
                                         <th>일자</th>
@@ -4226,7 +4345,7 @@
                                         </tr>
                                     `).join('')}
                                 </tbody>
-                            </table>
+                            </table></div>
                         `}
                     </div>
                 </div>
@@ -4453,25 +4572,98 @@
             };
 
             const parseNum = (v) => {
-                const s = String(v == null ? '' : v).replace(/[,원$₩%\s"']/g, '').replace(/^\+/, '');
+                let raw = String(v == null ? '' : v).trim();
+                if (!raw || raw === '-') return NaN;
+                const isParenNeg = /^\(.*\)$/.test(raw);
+                if (isParenNeg) raw = raw.slice(1, -1).trim();
+                const s = raw.replace(/[,원$₩%\s"']/g, '').replace(/^\+/, '');
                 if (!s || s === '-') return NaN;
                 const n = Number(s);
-                return Number.isFinite(n) ? n : NaN;
+                if (!Number.isFinite(n)) return NaN;
+                return isParenNeg ? -Math.abs(n) : n;
             };
 
-            const normDate = (v) => {
+            const isValidYmd = (y, m, d) => {
+                if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+                if (y < 1990 || y > 2099 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+                const dt = new Date(Date.UTC(y, m - 1, d));
+                return dt.getUTCFullYear() === y && (dt.getUTCMonth() + 1) === m && dt.getUTCDate() === d;
+            };
+
+            const normDateStrict = (v) => {
                 const s = String(v == null ? '' : v).trim();
-                const m1 = s.match(/(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})/);
-                if (m1) return `${m1[1]}-${m1[2].padStart(2, '0')}-${m1[3].padStart(2, '0')}`;
-                const m2 = s.match(/^(\d{4})(\d{2})(\d{2})$/);
-                if (m2) return `${m2[1]}-${m2[2]}-${m2[3]}`;
-                return getKstIsoDate(0);
+                if (!s) return '';
+                // YYYY-MM-DD, YYYY.MM.DD, YYYY/MM/DD (with optional time)
+                let m = s.match(/(?:^|\D)(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})(?:\D|$)/);
+                if (m) {
+                    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+                    if (isValidYmd(y, mo, d)) return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                }
+                // MM/DD/YYYY (US broker format)
+                m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\D|$)/);
+                if (m) {
+                    const mo = Number(m[1]), d = Number(m[2]), y = Number(m[3]);
+                    if (isValidYmd(y, mo, d)) return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                }
+                // YY.MM.DD, YY-MM-DD, YY/MM/DD
+                m = s.match(/^(\d{2})[.\-\/](\d{1,2})[.\-\/](\d{1,2})(?:\D|$)/);
+                if (m) {
+                    const y = 2000 + Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+                    if (isValidYmd(y, mo, d)) return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                }
+                // YYYYMMDD
+                m = s.match(/^(\d{4})(\d{2})(\d{2})(?:\D|$)/);
+                if (m) {
+                    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+                    if (isValidYmd(y, mo, d)) return `${String(y).padStart(4, '0')}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                }
+                return '';
+            };
+
+            const makeTradeFingerprint = (t) => {
+                const dt = String(t.exitDate || t.entryDate || '').trim();
+                const cd = String(t.stockCode || t.stockName || '').trim().toUpperCase();
+                const ep = Number(t.entryPrice || 0).toFixed(4);
+                const xp = Number(t.exitPrice || 0).toFixed(4);
+                const sh = Number(t.shares || 0).toFixed(4);
+                const pn = Number(t.pnlAmount || 0).toFixed(2);
+                return `${dt}|${cd}|${ep}|${xp}|${sh}|${pn}`;
             };
 
             const buildTradesFromText = (text, preset) => {
                 const matrix = parseCsvLines(text);
-                if (matrix.length < 2) return [];
-                const headers = matrix[0].map(h => h.replace(/\s+/g, '').toLowerCase());
+                if (matrix.length < 2) return { rows: [], dupCount: 0, invalidDateRows: [] };
+
+                // IBKR 멀티섹션 CSV 자동 감지 (Trades,Header,...)
+                let headerRowIdx = 0;
+                let dataRows = [];
+                let effectivePreset = preset;
+                const ibkrHeaderIdx = matrix.findIndex(cols =>
+                    cols.length >= 4
+                    && String(cols[0] || '').trim().toLowerCase() === 'trades'
+                    && String(cols[1] || '').trim().toLowerCase() === 'header'
+                );
+                if (ibkrHeaderIdx >= 0) {
+                    headerRowIdx = ibkrHeaderIdx;
+                    effectivePreset = 'ibkr';
+                    for (let r = ibkrHeaderIdx + 1; r < matrix.length; r++) {
+                        const cols = matrix[r];
+                        if (!cols || cols.length < 4) continue;
+                        const sec = String(cols[0] || '').trim().toLowerCase();
+                        const kind = String(cols[1] || '').trim().toLowerCase();
+                        if (sec === 'trades' && kind === 'data') {
+                            dataRows.push({ rowNum: r + 1, cols });
+                        }
+                    }
+                } else {
+                    for (let r = 1; r < matrix.length; r++) {
+                        if (matrix[r] && matrix[r].length >= 2) {
+                            dataRows.push({ rowNum: r + 1, cols: matrix[r] });
+                        }
+                    }
+                }
+
+                const headers = matrix[headerRowIdx].map(h => h.replace(/\s+/g, '').toLowerCase());
                 const findCol = (patterns) => {
                     for (const pat of patterns) {
                         const idx = headers.findIndex(h => pat.test(h));
@@ -4479,28 +4671,33 @@
                     }
                     return -1;
                 };
-                const idxEntryDate = findCol([/^진입일/, /매수일/, /entrydate/, /opendate/, /일자|거래일|체결일|매매일|정산일|date|time/]);
-                const idxExitDate = findCol([/^청산일/, /매도일/, /exitdate/, /closedate/, /일자|거래일|체결일|매매일|정산일|date|time/]);
-                const idxName = findCol([/종목명/, /상품명/, /종목/, /symbol|ticker|name|description|stock/]);
-                const idxCode = findCol([/종목코드|단축코드|티커|코드/, /^code$|^symbol$|^ticker$/]);
-                const idxMarket = findCol([/시장|거래소|통화|market|exchange|currency/]);
-                const idxEntry = findCol([/매수가|매입단가|매입가|평균매입|entry|buyprice|openprice|avgcost/]);
-                const idxExit = findCol([/청산가|매도단가|매도가|체결단가|체결가|exit|sellprice|closeprice|t\.price|price/]);
-                const idxStop = findCol([/손절가|stop/]);
-                const idxQty = findCol([/수량|체결수량|매도수량|주수|qty|quantity|shares/]);
-                const idxPnl = findCol([/실현손익|손익금액|순손익|매매손익|손익|realizedp\/l|realizedpnl|pnl|profit/]);
-                const idxR = findCol([/실현r|realizedr|^r$/]);
-                const idxSetup = findCol([/매매기법|셋업|전략|setup/]);
-                const idxNotes = findCol([/복기노트|메모|비고|notes|memo/]);
+                const idxEntryDate = findCol([/^진입일/, /매수일/, /entrydate/, /opendate/, /일자|거래일|체결일|매매일|정산일|date\/time|datetime|date|time/i]);
+                const idxExitDate = findCol([/^청산일/, /매도일/, /exitdate/, /closedate/, /일자|거래일|체결일|매매일|정산일|date\/time|datetime|date|time/i]);
+                const idxName = findCol([/종목명|상품명|name|description|symbol/i, /종목(?!코드)/i, /ticker|stock/i]);
+                const idxCode = findCol([/종목코드|단축코드|티커|코드/i, /^code$|^symbol$|^ticker$/i]);
+                const idxMarket = findCol([/시장|거래소|통화|market|exchange|currency/i]);
+                const idxSide = findCol([/방향|매매구분|구분|포지션|side|direction|action|buysell/i]);
+                const idxEntry = findCol([/매수가|매입단가|매입가|평균매입|entry|buyprice|openprice|avgcost/i]);
+                const idxExit = findCol([/청산가|매도단가|매도가|체결단가|체결가|exit|sellprice|closeprice|t\.price|c\.price|price/i]);
+                const idxStop = findCol([/손절가|stop/i]);
+                const idxQty = findCol([/수량|체결수량|매도수량|주수|qty|quantity|shares/i]);
+                const idxPnl = findCol([/실현손익|손익금액|순손익|매매손익|손익|realizedp\/l|realizedpnl|pnl|profit/i]);
+                const idxR = findCol([/실현r|realizedr|^r$/i]);
+                const idxSetup = findCol([/매매기법|셋업|전략|setup/i]);
+                const idxNotes = findCol([/복기노트|메모|비고|notes|memo/i]);
 
+                const existingSet = new Set(getRealJournal(Storage.load()).map(makeTradeFingerprint));
+                const seenBatchSet = new Set();
                 const out = [];
-                for (let r = 1; r < matrix.length; r++) {
-                    const cols = matrix[r];
-                    if (!cols || cols.length < 2) continue;
+                let dupCount = 0;
+                const invalidDateRows = [];
+
+                for (let idx = 0; idx < dataRows.length; idx++) {
+                    const { rowNum, cols } = dataRows[idx];
                     const rawName = (idxName >= 0 ? cols[idxName] : cols[1] || '').replace(/^'+/, '').trim();
                     const rawCode = (idxCode >= 0 ? cols[idxCode] : '').replace(/^['\t]+/, '').trim().toUpperCase();
                     if (!rawName && !rawCode) continue;
-                    if (/합계|총계|소계|total/i.test(rawName)) continue;
+                    if (/합계|총계|소계|subtotal|total/i.test(rawName)) continue;
 
                     const stockName = rawName || rawCode;
                     let stockCode = rawCode;
@@ -4509,7 +4706,7 @@
                     }
                     const rawMkt = idxMarket >= 0 ? cols[idxMarket] : '';
                     let market = 'KOSPI';
-                    if (preset === 'ibkr' || /US|USD|NASDAQ|NYSE|AMEX|미국/i.test(rawMkt) || (stockCode && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(stockCode))) {
+                    if (effectivePreset === 'ibkr' || /US|USD|NASDAQ|NYSE|AMEX|미국/i.test(rawMkt) || (stockCode && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(stockCode))) {
                         market = 'US Equity';
                     } else if (/CME|FUT|선물/i.test(rawMkt)) {
                         market = 'CME Futures';
@@ -4519,51 +4716,86 @@
                         market = 'KOSDAQ';
                     }
 
-                    const entryDate = normDate(idxEntryDate >= 0 ? cols[idxEntryDate] : (idxExitDate >= 0 ? cols[idxExitDate] : ''));
-                    const exitDate = normDate(idxExitDate >= 0 ? cols[idxExitDate] : entryDate);
+                    const rawEntryDate = idxEntryDate >= 0 ? cols[idxEntryDate] : (idxExitDate >= 0 ? cols[idxExitDate] : '');
+                    const rawExitDate = idxExitDate >= 0 ? cols[idxExitDate] : rawEntryDate;
+                    const parsedEntryDate = normDateStrict(rawEntryDate);
+                    const parsedExitDate = normDateStrict(rawExitDate);
+                    const entryDate = parsedEntryDate || parsedExitDate;
+                    const exitDate = parsedExitDate || parsedEntryDate;
+                    const hasInvalidDate = !entryDate && !exitDate;
+
                     let entryPrice = idxEntry >= 0 ? parseNum(cols[idxEntry]) : NaN;
                     let exitPrice = idxExit >= 0 ? parseNum(cols[idxExit]) : NaN;
                     let stopLoss = idxStop >= 0 ? parseNum(cols[idxStop]) : NaN;
-                    let shares = idxQty >= 0 ? Math.abs(parseNum(cols[idxQty])) : NaN;
+                    const rawQtySigned = idxQty >= 0 ? parseNum(cols[idxQty]) : NaN;
+                    let shares = Number.isFinite(rawQtySigned) ? Math.abs(rawQtySigned) : NaN;
                     let pnlAmount = idxPnl >= 0 ? parseNum(cols[idxPnl]) : NaN;
+
+                    const rawSide = idxSide >= 0 ? String(cols[idxSide] || '').trim() : '';
+                    let direction = 'Long';
+                    if (/short|매도|공매도|sell|^s$/i.test(rawSide)) {
+                        direction = 'Short';
+                    } else if (/long|매수|buy|^b$|^l$/i.test(rawSide)) {
+                        direction = 'Long';
+                    } else if (Number.isFinite(stopLoss) && Number.isFinite(entryPrice) && stopLoss > entryPrice) {
+                        direction = 'Short';
+                    }
 
                     if (!Number.isFinite(shares) || shares <= 0) shares = 1;
                     if (!Number.isFinite(pnlAmount)) {
                         if (Number.isFinite(entryPrice) && Number.isFinite(exitPrice)) {
-                            pnlAmount = (exitPrice - entryPrice) * shares;
+                            pnlAmount = direction === 'Short'
+                                ? (entryPrice - exitPrice) * shares
+                                : (exitPrice - entryPrice) * shares;
                         } else {
                             continue;
                         }
                     }
                     if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
-                        entryPrice = Number.isFinite(exitPrice) && exitPrice > 0
-                            ? Math.max(0.01, exitPrice - (pnlAmount / shares))
-                            : Math.max(1, Math.abs(pnlAmount / shares));
+                        if (Number.isFinite(exitPrice) && exitPrice > 0) {
+                            entryPrice = direction === 'Short'
+                                ? Math.max(0.01, exitPrice + (pnlAmount / shares))
+                                : Math.max(0.01, exitPrice - (pnlAmount / shares));
+                        } else {
+                            entryPrice = Math.max(1, Math.abs(pnlAmount / shares));
+                        }
                     }
                     if (!Number.isFinite(exitPrice) || exitPrice <= 0) {
-                        exitPrice = Math.max(0.01, entryPrice + (pnlAmount / shares));
+                        exitPrice = direction === 'Short'
+                            ? Math.max(0.01, entryPrice - (pnlAmount / shares))
+                            : Math.max(0.01, entryPrice + (pnlAmount / shares));
                     }
                     const cur = detectTradeCurrency({ market, stockCode });
                     const base1R = cur === 'KRW' ? krw1R : usd1R;
                     if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
-                        stopLoss = Number(Math.max(0.01, entryPrice * 0.96).toFixed(cur === 'KRW' ? 0 : 2));
+                        const stopMult = direction === 'Short' ? 1.04 : 0.96;
+                        stopLoss = Number(Math.max(0.01, entryPrice * stopMult).toFixed(cur === 'KRW' ? 0 : 2));
                     }
                     let realizedR = idxR >= 0 ? parseNum(cols[idxR]) : NaN;
                     if (!Number.isFinite(realizedR)) {
                         realizedR = base1R > 0 ? Number((pnlAmount / base1R).toFixed(2)) : 0;
                     }
 
-                    out.push({
-                        id: `journal-csv-${Date.now()}-${r}`,
+                    if (hasInvalidDate) {
+                        invalidDateRows.push({
+                            rowNum,
+                            stockName,
+                            rawDate: String(rawExitDate || rawEntryDate || '(빈값)').trim()
+                        });
+                        continue;
+                    }
+
+                    const tradeObj = {
+                        id: `journal-csv-${Date.now()}-${rowNum}`,
                         entryDate,
                         exitDate,
                         stockName,
                         stockCode,
-                        direction: stopLoss > entryPrice ? 'Short' : 'Long',
+                        direction,
                         market,
                         currency: cur,
                         pointValue: 1,
-                        setup: (idxSetup >= 0 && cols[idxSetup]) ? cols[idxSetup] : `CSV 가져오기 (${preset.toUpperCase()})`,
+                        setup: (idxSetup >= 0 && cols[idxSetup]) ? cols[idxSetup] : `CSV 가져오기 (${effectivePreset.toUpperCase()})`,
                         entryPrice: cur === 'KRW' ? Math.round(entryPrice) : Number(entryPrice.toFixed(4)),
                         exitPrice: cur === 'KRW' ? Math.round(exitPrice) : Number(exitPrice.toFixed(4)),
                         stopLoss,
@@ -4574,40 +4806,65 @@
                         mistakes: [],
                         notes: (idxNotes >= 0 && cols[idxNotes]) ? cols[idxNotes] : '증권사 CSV 일괄 가져오기',
                         reviewed: false
-                    });
+                    };
+
+                    const fp = makeTradeFingerprint(tradeObj);
+                    if (existingSet.has(fp) || seenBatchSet.has(fp)) {
+                        dupCount += 1;
+                        continue;
+                    }
+                    seenBatchSet.add(fp);
+                    out.push(tradeObj);
                 }
-                return out;
+                return { rows: out, dupCount, invalidDateRows };
             };
+
+            let lastDupCount = 0;
+            let lastInvalidDates = [];
 
             const renderPreview = () => {
                 const txt = modal.querySelector('#csv-paste-input').value;
                 const preset = modal.querySelector('#csv-broker-preset').value;
-                parsedRows = buildTradesFromText(txt, preset);
+                const parsed = buildTradesFromText(txt, preset);
+                parsedRows = parsed.rows;
+                lastDupCount = parsed.dupCount;
+                lastInvalidDates = parsed.invalidDateRows;
                 const statusEl = modal.querySelector('#csv-preview-status');
                 const wrapEl = modal.querySelector('#csv-preview-wrap');
                 const sumEl = modal.querySelector('#csv-import-summary');
                 const btnImp = modal.querySelector('#btn-csv-confirm-import');
 
+                const notes = [];
+                if (lastDupCount > 0) notes.push(`중복 ${lastDupCount}건 자동 건너뜀`);
+                if (lastInvalidDates.length > 0) {
+                    const sampleRows = lastInvalidDates.slice(0, 3).map(x => `${x.rowNum}행(${x.stockName}: ${x.rawDate})`).join(', ');
+                    notes.push(`⚠️ 날짜 형식 오류 ${lastInvalidDates.length}건 제외 [${sampleRows}${lastInvalidDates.length > 3 ? ' 외' : ''}]`);
+                }
+
                 if (!parsedRows.length) {
-                    statusEl.textContent = txt.trim()
-                        ? '⚠️ 유효한 거래 행을 찾지 못했습니다. 헤더(일자, 종목명, 실현손익 또는 매수가/청산가)가 포함되어 있는지 확인해 주세요.'
-                        : '파일을 선택하거나 텍스트를 붙여넣으면 미리보기가 표시됩니다.';
+                    if (txt.trim() && (lastDupCount > 0 || lastInvalidDates.length > 0)) {
+                        statusEl.textContent = `ℹ️ 신규 등록할 거래가 없습니다. (${notes.join(' · ')})`;
+                    } else {
+                        statusEl.textContent = txt.trim()
+                            ? '⚠️ 유효한 거래 행을 찾지 못했습니다. 헤더(일자, 종목명, 실현손익 또는 매수가/청산가)가 포함되어 있는지 확인해 주세요.'
+                            : '파일을 선택하거나 텍스트를 붙여넣으면 미리보기가 표시됩니다.';
+                    }
                     wrapEl.innerHTML = '';
                     sumEl.textContent = '';
                     btnImp.disabled = true;
                     return;
                 }
                 const totalR = parsedRows.reduce((s, r) => s + (Number(r.realizedR) || 0), 0);
-                statusEl.textContent = `✅ 총 ${parsedRows.length}건 파싱 완료 (상위 30건 미리보기)`;
-                sumEl.textContent = `가져올 거래: ${parsedRows.length}건 · 합산 ${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R`;
+                statusEl.textContent = `✅ 총 ${parsedRows.length}건 파싱 완료 (상위 30건 미리보기)${notes.length ? ` · ${notes.join(' · ')}` : ''}`;
+                sumEl.textContent = `가져올 거래: ${parsedRows.length}건 · 합산 ${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R${lastDupCount > 0 ? ` · 중복 ${lastDupCount}건 건너뜀` : ''}`;
                 btnImp.disabled = false;
                 wrapEl.innerHTML = `
-                    <table class="tw-table" style="font-size:11.5px;">
+                    <div class="tw-table-wrap"><table class="tw-table" style="font-size:11.5px;">
                         <thead>
                             <tr>
                                 <th>청산일</th>
                                 <th>종목명</th>
-                                <th>시장</th>
+                                <th>방향/시장</th>
                                 <th>매수가 → 청산가</th>
                                 <th>수량</th>
                                 <th>실현손익</th>
@@ -4619,7 +4876,7 @@
                                 <tr>
                                     <td>${escHtml(t.exitDate)}</td>
                                     <td><strong>${escHtml(t.stockName)}</strong> <small style="color:var(--text-muted);">${escHtml(t.stockCode)}</small></td>
-                                    <td>${escHtml(t.market)}</td>
+                                    <td><span class="tw-badge ${t.direction === 'Short' ? 'tw-badge-short' : 'tw-badge-long'}">${escHtml(t.direction)}</span> ${escHtml(t.market)}</td>
                                     <td>${formatTradeMoney(t.entryPrice, t)} → ${formatTradeMoney(t.exitPrice, t)}</td>
                                     <td>${t.shares.toLocaleString()}</td>
                                     <td class="${t.pnlAmount >= 0 ? 'pos' : 'neg'}"><strong>${formatTradeMoney(t.pnlAmount, t, true)}</strong></td>
@@ -4627,7 +4884,7 @@
                                 </tr>
                             `).join('')}
                         </tbody>
-                    </table>
+                    </table></div>
                 `;
             };
 
@@ -4659,12 +4916,23 @@
                 if (!parsedRows.length) return;
                 const dbNow = Storage.load();
                 dbNow.journal = dbNow.journal || [];
+                const liveFpSet = new Set(getRealJournal(dbNow).map(makeTradeFingerprint));
+                const freshRows = parsedRows.filter(item => {
+                    const fp = makeTradeFingerprint(item);
+                    if (liveFpSet.has(fp)) return false;
+                    liveFpSet.add(fp);
+                    return true;
+                });
+                const skippedTotal = lastDupCount + (parsedRows.length - freshRows.length);
                 // 시간순 정렬 후 최신순으로 unshift
-                const ordered = parsedRows.slice().sort((a, b) => String(a.exitDate).localeCompare(String(b.exitDate)));
+                const ordered = freshRows.slice().sort((a, b) => String(a.exitDate).localeCompare(String(b.exitDate)));
                 ordered.forEach(item => dbNow.journal.unshift(item));
                 Storage.save(dbNow);
                 close();
-                alert(`✅ 총 ${parsedRows.length}건의 거래가 매매일지에 일괄 등록되었습니다!`);
+                const extraParts = [];
+                if (skippedTotal > 0) extraParts.push(`중복 ${skippedTotal}건 자동 건너뜀`);
+                if (lastInvalidDates.length > 0) extraParts.push(`날짜 오류 ${lastInvalidDates.length}건 제외`);
+                alert(`✅ 총 ${freshRows.length}건의 거래가 매매일지에 일괄 등록되었습니다!${extraParts.length ? ` (${extraParts.join(', ')})` : ''}`);
                 this.renderJournal(container, { activeTab: 'tab-all-journal' });
             });
         },
@@ -5087,9 +5355,9 @@
             const yearSelect = calBox.querySelector('#cal-year-select');
             const monthSelect = calBox.querySelector('#cal-month-select');
 
-            // 연도 셀렉트 동적 채우기 (현재 연도 기준 과거 3년 ~ 미래 8년 등 넉넉하게 생성)
+            // 연도 셀렉트 동적 채우기 (KST 현재 연도 기준 과거 3년 ~ 미래 8년 등 넉넉하게 생성)
             if (yearSelect) {
-                const currentRealYear = new Date().getFullYear();
+                const currentRealYear = getKstTodayParts().year;
                 const startYear = Math.min(2023, currentRealYear - 2);
                 const endYear = Math.max(2035, currentRealYear + 8);
                 let yearHtml = '';
@@ -5146,9 +5414,9 @@
 
             if (todayBtn) {
                 todayBtn.addEventListener('click', () => {
-                    const now = new Date();
-                    this.calYear = now.getFullYear();
-                    this.calMonth = now.getMonth();
+                    const nowKst = getKstTodayParts();
+                    this.calYear = nowKst.year;
+                    this.calMonth = nowKst.month;
                     this.updateCalendarView(container, journal);
                 });
             }
@@ -5207,20 +5475,20 @@
             }
         },
 
-        // 매매 캘린더 그리드 렌더러 (연도/월 동적 계산 및 무한 달력 자동 생성)
+        // 매매 캘린더 그리드 렌더러 (연도/월 동적 계산 및 무한 달력 자동 생성 · KST/UTC 안전)
         renderCalendarGrid(container, journal, year = null, month = null, rootContainer = null) {
-            const realNow = new Date();
-            const realYear = realNow.getFullYear();
-            const realMonth = realNow.getMonth();
-            const realDate = realNow.getDate();
+            const realNowKst = getKstTodayParts();
+            const realYear = realNowKst.year;
+            const realMonth = realNowKst.month;
+            const realDate = realNowKst.date;
 
             const targetYear = (year !== null && year !== undefined) ? year : realYear;
             const targetMonth = (month !== null && month !== undefined) ? month : realMonth;
 
-            // 자바스크립트 Date 표준 수식: 해당 연/월의 1일 시작 요일 및 해당 월의 마지막 일자 계산
-            const firstDay = new Date(targetYear, targetMonth, 1).getDay(); // 0(일) ~ 6(토)
-            const lastDate = new Date(targetYear, targetMonth + 1, 0).getDate(); // 28 ~ 31일 (윤년 자동 반영)
-            const prevMonthLastDate = new Date(targetYear, targetMonth, 0).getDate();
+            // UTC 기준 해당 연/월의 1일 시작 요일 및 말일 계산 (비-KST 타임존 시프트 원천 차단)
+            const firstDay = new Date(Date.UTC(targetYear, targetMonth, 1)).getUTCDay(); // 0(일) ~ 6(토)
+            const lastDate = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate(); // 28 ~ 31일 (윤년 자동 반영)
+            const prevMonthLastDate = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
 
             // 일별 거래 맵 매핑
             const dateMap = {};
@@ -5645,15 +5913,22 @@
                         if (r > 0) { curW++; curL = 0; if (curW > maxWinStreak) maxWinStreak = curW; }
                         else if (r < 0) { curL++; curW = 0; if (curL > maxLossStreak) maxLossStreak = curL; }
                         if (j.entryDate && j.exitDate) {
-                            const diff = Math.round((new Date(j.exitDate) - new Date(j.entryDate)) / 86400000);
-                            if (diff <= 0) holdGroups['당일(0일)'].push(j);
-                            else if (diff <= 5) holdGroups['단기(1~5일)'].push(j);
-                            else holdGroups['스윙(6일+)'].push(j);
+                            const entMs = parseIsoUtcMs(j.entryDate);
+                            const extMs = parseIsoUtcMs(j.exitDate);
+                            if (Number.isFinite(entMs) && Number.isFinite(extMs)) {
+                                const diff = Math.round((extMs - entMs) / 86400000);
+                                if (diff <= 0) holdGroups['당일(0일)'].push(j);
+                                else if (diff <= 5) holdGroups['단기(1~5일)'].push(j);
+                                else holdGroups['스윙(6일+)'].push(j);
+                            }
                         }
                         const dRef = j.exitDate || j.entryDate;
                         if (dRef) {
-                            const dow = new Date(dRef).getDay();
-                            if (dow >= 0 && dow <= 6) { dowStats[dow].n++; dowStats[dow].sumR += r; }
+                            const utcMs = parseIsoUtcMs(dRef);
+                            if (Number.isFinite(utcMs)) {
+                                const dow = new Date(utcMs).getUTCDay();
+                                if (dow >= 0 && dow <= 6) { dowStats[dow].n++; dowStats[dow].sumR += r; }
+                            }
                         }
                     });
                     const ht = computePortfolioHeatAndTilt();
@@ -6007,7 +6282,7 @@
                             <i class="ph ph-trash"></i> 트레이더 룸 데이터만 초기화
                         </button>
                         <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-reset-workspace-all" style="border-color:rgba(249,77,93,0.4); color:var(--pos);">
-                            <i class="ph ph-bomb"></i> 전체 워크스페이스(Vault v2 전체) 초기화
+                            <i class="ph ph-bomb"></i> 전체 워크스페이스(Vault v3 전체) 초기화
                         </button>
                     </div>
                 </div>
@@ -6019,17 +6294,25 @@
                 vRpSaveBtn.addEventListener('click', () => {
                     const dbNow = Storage.load();
                     const p = dbNow.profile || {};
+                    const krwCap = Math.max(100000, parseFloat(container.querySelector('#vault-rp-krw-cap')?.value) || 10000000);
+                    const usdCap = Math.max(100, parseFloat(container.querySelector('#vault-rp-usd-cap')?.value) || 10000);
+                    const totalsNow = computeJournalRealizedTotals(dbNow);
+                    const capEdited = krwCap !== Number(p.accountBalance) || usdCap !== Number(p.usdAccountBalance);
                     dbNow.profile = Object.assign(p, {
-                        accountBalance: Math.max(100000, parseFloat(container.querySelector('#vault-rp-krw-cap')?.value) || 10000000),
-                        usdAccountBalance: Math.max(100, parseFloat(container.querySelector('#vault-rp-usd-cap')?.value) || 10000),
+                        accountBalance: krwCap,
+                        usdAccountBalance: usdCap,
                         defaultRiskPercent: Math.max(0.1, Math.min(10, parseFloat(container.querySelector('#vault-rp-def-r')?.value) || 1.0)),
                         maxHeatPct: Math.max(1, Math.min(30, parseFloat(container.querySelector('#vault-rp-max-heat')?.value) || 5.0)),
                         dailyLossLimitR: Math.max(0.5, Math.min(10, parseFloat(container.querySelector('#vault-rp-daily-lim')?.value) || 2.0))
-                    });
+                    }, capEdited ? {
+                        syncedJournalPnlKrw: totalsNow.krwPnl,
+                        syncedJournalPnlUsd: totalsNow.usdPnl
+                    } : {});
                     Storage.save(dbNow);
                     alert('✅ 계좌 리스크 가드레일 프로필이 저장되었습니다.');
                 });
             }
+            bindRiskProfileSyncPnl(container, 'vault-rp');
 
             container.querySelector('#btn-request-persist').addEventListener('click', () => Storage.requestPersist());
             const v2Btn = container.querySelector('#btn-export-workspace-v2');
@@ -6196,7 +6479,7 @@
                                 <span><strong>로컬 데이터 안전 백업 안내:</strong> ${statusTxt} 브라우저 캐시 삭제 전 1클릭 JSON 백업을 권장합니다.</span>
                             </div>
                             <div class="tw-br-actions">
-                                <button type="button" class="tw-br-btn-save" id="tw-br-btn-export">📥 통합 백업 (v2 JSON)</button>
+                                <button type="button" class="tw-br-btn-save" id="tw-br-btn-export">📥 통합 백업 (Vault v3 JSON)</button>
                                 <button type="button" class="tw-br-btn-close" id="tw-br-btn-dismiss" aria-label="안내 닫기">×</button>
                             </div>
                         `;

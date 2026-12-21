@@ -1082,6 +1082,21 @@
         `;
     }
 
+    function isUsSafe(code, market) {
+        if (typeof window.dajavataIsUsStock === 'function') {
+            return window.dajavataIsUsStock({ code, market });
+        }
+        const mkt = String(market || '').trim().toUpperCase();
+        if (['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'KR'].includes(mkt)) return false;
+        if (['NASDAQ', 'NYSE', 'AMEX', 'US', 'NMS', 'NYQ', 'PCX', 'BTS', 'ARCA'].includes(mkt)) return true;
+        const c = String(code || '').trim().toUpperCase();
+        if (/^\d{6}$/.test(c) || /^Q\d{6}$/.test(c) || /^[0-9][0-9A-Z]{5}$/.test(c)) return false;
+        return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(c);
+    }
+
+    let _alVaultSearchTimer = null;
+    let _alLoungeSearchTimer = null;
+
     // =========================================================================
     // 4. [모듈 1] 알파 차트·시나리오 볼트 렌더링 및 작도 공유/가져오기
     // =========================================================================
@@ -1091,7 +1106,7 @@
 
         let filtered = items.filter(it => {
             if (state.vaultKind !== 'ALL' && it.kind !== state.vaultKind) return false;
-            const isKr = /^\d{6}$/.test(String(it.ticker || '')) || it.market === 'KOSPI' || it.market === 'KOSDAQ' || it.market === 'KRX';
+            const isKr = !isUsSafe(it.ticker, it.market);
             if (state.vaultMarket === 'KR' && !isKr) return false;
             if (state.vaultMarket === 'US' && isKr) return false;
             if (q) {
@@ -1112,7 +1127,7 @@
         const fmtPx = (v, mkt, ticker) => {
             const n = Number(v) || 0;
             if (!n) return '-';
-            const isKr = /^\d{6}$/.test(String(ticker || '')) || mkt === 'KOSPI' || mkt === 'KOSDAQ' || mkt === 'KRX';
+            const isKr = !isUsSafe(ticker, mkt);
             return isKr ? Math.round(n).toLocaleString('ko-KR') + '원' : '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         };
 
@@ -1301,7 +1316,7 @@
             const risk = Math.abs(entryP - stopP);
             const reward = Math.abs(targetP - entryP);
             const rr = risk > 0 ? `1 : ${(reward / risk).toFixed(1)}` : '1 : 2.5';
-            const isKr = /^\d{6}$/.test(ticker);
+            const isKr = !isUsSafe(ticker);
 
             const newItem = {
                 id: 'vault-' + Date.now(),
@@ -1328,7 +1343,7 @@
                     candles: [entryP * 0.94, entryP * 0.96, entryP * 0.95, entryP * 0.98, entryP, entryP * 0.99, entryP * 1.03, targetP * 0.98]
                 },
                 drawings: prefill.drawings || [
-                    { type: 'hline', label: '추천 진입선 (ENTRY)', price: entryP },
+                    { type: 'hline', label: '관찰 진입선 (ENTRY)', price: entryP },
                     { type: 'hline', label: '1차 목표선 (TARGET)', price: targetP },
                     { type: 'hline', label: '원칙 손절선 (STOP)', price: stopP }
                 ]
@@ -2032,7 +2047,7 @@
                 </div>
                 <div>
                     <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:4px;">의뢰 제목</label>
-                    <input type="text" id="al-rq-title" class="al-search-input" style="width:100%;" required placeholder="예: 삼성전자 주봉 엘리엇 파동 카운팅 및 1차 지지 매수 타점 작도 의뢰합니다">
+                    <input type="text" id="al-rq-title" class="al-search-input" style="width:100%;" required placeholder="예: 삼성전자 주봉 엘리엇 파동 카운팅 및 1차 지지 관찰 타점 작도 의뢰합니다">
                 </div>
                 <div>
                     <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:4px;">상세 요청 내용 (궁금한 타임프레임, 매수가격대 등)</label>
@@ -2435,20 +2450,28 @@
         const vSearch = container.querySelector('#al-vault-search');
         if (vSearch) {
             let vComposing = false;
+            const applyVaultSearch = (inputEl) => {
+                const selStart = inputEl.selectionStart != null ? inputEl.selectionStart : inputEl.value.length;
+                const selEnd = inputEl.selectionEnd != null ? inputEl.selectionEnd : selStart;
+                render();
+                const el = container.querySelector('#al-vault-search');
+                if (el) {
+                    el.focus();
+                    try { el.setSelectionRange(selStart, selEnd); } catch (err) {}
+                }
+            };
             vSearch.addEventListener('compositionstart', () => { vComposing = true; });
             vSearch.addEventListener('compositionend', (e) => {
                 vComposing = false;
                 state.vaultSearch = e.target.value;
-                render();
-                const el = container.querySelector('#al-vault-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+                if (_alVaultSearchTimer) clearTimeout(_alVaultSearchTimer);
+                _alVaultSearchTimer = setTimeout(() => applyVaultSearch(e.target), 150);
             });
             vSearch.addEventListener('input', (e) => {
                 state.vaultSearch = e.target.value;
                 if (vComposing || e.isComposing) return;
-                render();
-                const el = container.querySelector('#al-vault-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+                if (_alVaultSearchTimer) clearTimeout(_alVaultSearchTimer);
+                _alVaultSearchTimer = setTimeout(() => applyVaultSearch(e.target), 150);
             });
         }
         const shareBtn = container.querySelector('#al-btn-open-share-vault');
@@ -2493,20 +2516,28 @@
         const lSearch = container.querySelector('#al-lounge-search');
         if (lSearch) {
             let lComposing = false;
+            const applyLoungeSearch = (inputEl) => {
+                const selStart = inputEl.selectionStart != null ? inputEl.selectionStart : inputEl.value.length;
+                const selEnd = inputEl.selectionEnd != null ? inputEl.selectionEnd : selStart;
+                render();
+                const el = container.querySelector('#al-lounge-search');
+                if (el) {
+                    el.focus();
+                    try { el.setSelectionRange(selStart, selEnd); } catch (err) {}
+                }
+            };
             lSearch.addEventListener('compositionstart', () => { lComposing = true; });
             lSearch.addEventListener('compositionend', (e) => {
                 lComposing = false;
                 state.loungeSearch = e.target.value;
-                render();
-                const el = container.querySelector('#al-lounge-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+                if (_alLoungeSearchTimer) clearTimeout(_alLoungeSearchTimer);
+                _alLoungeSearchTimer = setTimeout(() => applyLoungeSearch(e.target), 150);
             });
             lSearch.addEventListener('input', (e) => {
                 state.loungeSearch = e.target.value;
                 if (lComposing || e.isComposing) return;
-                render();
-                const el = container.querySelector('#al-lounge-search');
-                if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+                if (_alLoungeSearchTimer) clearTimeout(_alLoungeSearchTimer);
+                _alLoungeSearchTimer = setTimeout(() => applyLoungeSearch(e.target), 150);
             });
         }
         const npBtn = container.querySelector('#al-btn-new-post');
@@ -4342,7 +4373,7 @@
                 }
 
                 if (typeof window.openStockBriefingModal === 'function') {
-                    if (/^\d{6}$/.test(code)) {
+                    if (!isUsSafe(code)) {
                         let found = (window.allStocks || []).find(s => s && s.code === code);
                         let hmStock = null;
                         KR_SECTOR_TREE.forEach(sec => {

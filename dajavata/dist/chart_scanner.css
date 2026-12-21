@@ -4116,3 +4116,17 @@ body.light-theme .cs-feed-meta-pill {
     color: #334155;
     border-color: #cbd5e1;
 }
+
+/* v100 [L-1] Keyboard Accessibility :focus-visible Outlines */
+.cs-search-input:focus-visible,
+#cs-search-input:focus-visible,
+.cs-search-input-box input:focus-visible,
+.cql-tm-input:focus-visible,
+.cql-tm-form input:focus-visible,
+.cql-tm-form select:focus-visible,
+.cql-quick-preset-sel:focus-visible,
+.cs-compare-select:focus-visible,
+.cs-rp-num:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+}

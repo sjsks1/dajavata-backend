@@ -696,9 +696,16 @@
     color: #6ee7b7;
 }
 
-/* Trading Plan Table */
+/* Trading Plan & Journal Table Wrapper */
+.tw-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
 .tw-table {
     width: 100%;
+    min-width: 0;
     border-collapse: separate;
     border-spacing: 0;
 }
@@ -1663,11 +1670,14 @@ body.light-theme #tw-analytics-mistake-card [style*="#f87171"] {
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
         max-width: 100%;
+        width: 100%;
     }
     .tw-table {
-        display: block;
-        overflow-x: auto;
-        max-width: 100%;
+        min-width: 0;
+        width: 100%;
+    }
+    .tw-table th,
+    .tw-table td {
         white-space: nowrap;
     }
 }

@@ -1020,6 +1020,99 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         record("v99 M-09/M-10 Light mode contrast & drawing toolbar aria-labels", m09_m10["btnCount"] >= 6 and m09_m10["missingAria"] == 0 and m09_m10["upColor"] != "rgb(239, 68, 68)", str(m09_m10))
 
         record("v99 Edge Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
+
+        # ------------------------------------------------------------
+        # 9. v100 Master Audit Remediation & Admin Removal Checks
+        # ------------------------------------------------------------
+        # 9-1. Admin login modals/buttons removed from public DOM & Ctrl+Shift+A does nothing
+        page.goto(f"{base_url}/?admin=1", wait_until="domcontentloaded")
+        page.wait_for_selector("#main-home-dashboard", state="visible", timeout=timeout_ms)
+        page.keyboard.press("Control+Shift+A")
+        page.wait_for_timeout(400)
+        admin_removed = page.evaluate("""() => ({
+            hasAuthModal: !!document.getElementById('dajavata-admin-auth-modal'),
+            hasEditorModal: !!document.getElementById('dajavata-editor-modal'),
+            hasNewPostBtn: !!document.getElementById('admin-new-post-btn'),
+            hasFooterAdmin: !!document.getElementById('footer-admin-btn'),
+            isAdminFlag: !!window.isDajavataAdmin,
+            hasLazyLoader: typeof window.ensureChartScannerLoaded === 'function'
+        })""")
+        record(
+            "v100 Public Admin login UI/modals/shortcuts completely removed + U-2 lazy loader ready",
+            (not admin_removed["hasAuthModal"])
+            and (not admin_removed["hasEditorModal"])
+            and (not admin_removed["hasNewPostBtn"])
+            and (not admin_removed["hasFooterAdmin"])
+            and (not admin_removed["isAdminFlag"])
+            and admin_removed["hasLazyLoader"],
+            str(admin_removed),
+        )
+
+        # 9-2. H-1: Stock Briefing Modal date format has NO '1221-00-21' corruption
+        page.goto(f"{base_url}/?view=stocks&action=stock-high52", wait_until="domcontentloaded")
+        page.wait_for_selector("#theme-table tbody tr", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(600)
+        h1_date = page.evaluate(r"""async () => {
+            const st = (window.allStocks || []).find(s => s.code === '0120X0') || (window.allStocks || [])[0];
+            if (!st) return { ok: false };
+            window.openStockBriefingModal(st);
+            await new Promise(r => setTimeout(r, 800));
+            const txt = document.getElementById('sb-trust-meta')?.innerText || '';
+            const closeBtn = document.getElementById('sb-btn-close');
+            if (closeBtn) closeBtn.click();
+            return { ok: !txt.includes('1221-00-21') && !/기준일:\s*\d{4}-00-/.test(txt), txt };
+        }""")
+        record("v100 H-1 Briefing modal date formatting clean (no 1221-00-21)", bool(h1_date.get("ok")), str(h1_date))
+
+        # 9-3. C-3 & U-5: 3-Tranche Ladder NQ multiplier fix + PnL->Capital sync button
+        page.goto(f"{base_url}/?view=trader&tab=trader-calc", wait_until="domcontentloaded")
+        page.wait_for_selector("#tw-rp-sync-pnl", state="visible", timeout=timeout_ms)
+        page.locator('#calc-market-tabs [data-asset="futures"]').click()
+        page.wait_for_timeout(400)
+        c3_res = page.evaluate("""() => {
+            const en = document.getElementById('calc-entry-price');
+            const st = document.getElementById('calc-stop-loss');
+            const tg = document.getElementById('calc-target-price');
+            if (en && st && tg) {
+                en.value = '20450'; st.value = '20245.5'; tg.value = '20859';
+                en.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            const ladderTxt = document.getElementById('tw-tranche-ladder-box')?.innerText || '';
+            return { hasSyncBtn: !!document.getElementById('tw-rp-sync-pnl'), ladderTxt: ladderTxt.slice(0, 140), inflated96: ladderTxt.includes('-96%') || ladderTxt.includes('-98%') };
+        }""")
+        record("v100 C-3/U-5 Futures 3-Tranche Ladder no multiplier^2 inflation + PnL sync btn", c3_res["hasSyncBtn"] and (not c3_res["inflated96"]), str(c3_res))
+
+        # 9-4. H-6 & U-4: 14-Engine Backtest Scorecard (including nw/vsr/classic) + non-overlapping toggle
+        page.goto(f"{base_url}/?view=scanner&code=000660&tf=1D", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-btn-ql-backtest", state="visible", timeout=timeout_ms)
+        page.wait_for_function(
+            "() => (document.getElementById('cs-stock-header')?.innerText || '').includes('000660') && (document.getElementById('cs-stock-header')?.innerText || '').includes('마지막 봉')",
+            timeout=timeout_ms,
+        )
+        page.locator("#cs-btn-ql-backtest").click()
+        page.wait_for_selector("#cql-backtest-modal", state="visible", timeout=10000)
+        page.wait_for_timeout(400)
+        u4_bt = page.evaluate("""() => {
+            const m = document.getElementById('cql-backtest-modal');
+            const rows = m ? m.querySelectorAll('tbody tr[data-bt-eng]').length : 0;
+            const modalOpenFlag = document.body.dataset.csModalOpen === '1';
+            const txt = m ? m.innerText : '';
+            return { rows, modalOpenFlag, hasNonOverlap: txt.includes('비중첩') };
+        }""")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(200)
+        record("v100 H-6/U-3/U-4 14-Engine Backtester + non-overlap + Modal A11y Guard", u4_bt["rows"] >= 14 and u4_bt["modalOpenFlag"] and u4_bt["hasNonOverlap"], str(u4_bt))
+
+        # 9-5. C-7 & U-1: X-Ray FX Mode toggle + H-12 Light Theme Legal Modal contrast
+        page.goto(f"{base_url}/?view=trader&tab=trader-analytics&sub=xray", wait_until="domcontentloaded")
+        page.wait_for_timeout(900)
+        u1_xr = page.evaluate("""() => {
+            const bodyTxt = document.body.innerText || '';
+            return { hasFxToggle: bodyTxt.includes('환노출') && bodyTxt.includes('환헤지') };
+        }""")
+        record("v100 C-7/U-1 Portfolio X-Ray FX exposed/hedged toggle visible", bool(u1_xr["hasFxToggle"]), str(u1_xr))
+
+        record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()
 

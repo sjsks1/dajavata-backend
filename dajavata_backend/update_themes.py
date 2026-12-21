@@ -161,7 +161,7 @@ def calculate_stock_metrics(code, df_krx):
         # 3일 합산
         day3 = ((current_price / df['Close'].iloc[-4]) - 1) * 100 if len(df) >= 4 and df['Close'].iloc[-4] > 0 else 0
         
-        # 52주 (거래정지/무거래일의 High=0, Low=0 이상치 제외)
+        # 52주 (거래정지/무거래일의 High=0, Low=0 이상치 제외 + 유효 종가 및 현재가 포함)
         if len(df) > 250:
             cutoff = df.index.max() - pd.DateOffset(weeks=52)
             df_52w = df[df.index >= cutoff]
@@ -170,24 +170,28 @@ def calculate_stock_metrics(code, df_krx):
         valid_h52 = df_52w.loc[df_52w['High'] > 0, 'High']
         valid_l52 = df_52w.loc[df_52w['Low'] > 0, 'Low']
         valid_c52 = df_52w.loc[df_52w['Close'] > 0, 'Close']
-        high52 = valid_h52.max() if not valid_h52.empty else (valid_c52.max() if not valid_c52.empty else current_price)
-        low52 = valid_l52.min() if not valid_l52.empty else (valid_c52.min() if not valid_c52.empty else current_price)
-        high52_change = ((high52 / current_price) - 1) * 100
-        low52_change = ((low52 / current_price) - 1) * 100
-        neglect52 = ((current_price - low52) / (high52 - low52)) * 100 if high52 != low52 else 0
+        h52_pool = [*valid_h52.tolist(), *valid_c52.tolist(), float(current_price)]
+        l52_pool = [*valid_l52.tolist(), *valid_c52.tolist(), float(current_price)]
+        high52 = max(h52_pool)
+        low52 = min(l52_pool)
+        high52_change = max(0.0, ((high52 / current_price) - 1) * 100)
+        low52_change = min(0.0, ((low52 / current_price) - 1) * 100)
+        neglect52 = max(0.0, min(100.0, ((current_price - low52) / (high52 - low52)) * 100)) if high52 > low52 else 0.0
         
-        # 3년 (거래정지/무거래일의 High=0, Low=0 이상치 제외)
+        # 3년 (거래정지/무거래일의 High=0, Low=0 이상치 제외 + 유효 종가 및 현재가 포함)
         valid_h3y = df.loc[df['High'] > 0, 'High']
         valid_l3y = df.loc[df['Low'] > 0, 'Low']
         valid_c3y = df.loc[df['Close'] > 0, 'Close']
-        high3y = valid_h3y.max() if not valid_h3y.empty else (valid_c3y.max() if not valid_c3y.empty else current_price)
-        low3y = valid_l3y.min() if not valid_l3y.empty else (valid_c3y.min() if not valid_c3y.empty else current_price)
-        high3y_change = ((high3y / current_price) - 1) * 100
-        low3y_change = ((low3y / current_price) - 1) * 100
-        neglect3y = ((current_price - low3y) / (high3y - low3y)) * 100 if high3y != low3y else 0
+        h3y_pool = [*valid_h3y.tolist(), *valid_c3y.tolist(), float(current_price)]
+        l3y_pool = [*valid_l3y.tolist(), *valid_c3y.tolist(), float(current_price)]
+        high3y = max(h3y_pool)
+        low3y = min(l3y_pool)
+        high3y_change = max(0.0, ((high3y / current_price) - 1) * 100)
+        low3y_change = min(0.0, ((low3y / current_price) - 1) * 100)
+        neglect3y = max(0.0, min(100.0, ((current_price - low3y) / (high3y - low3y)) * 100)) if high3y > low3y else 0.0
         
         # 기대수익률 (단순 예시)
-        exp_return = max(0, high52_change)
+        exp_return = max(0.0, high52_change)
         
         # Market Cap & Market (KOSPI/KOSDAQ/KONEX) from KRX
         marcap = 0
@@ -223,7 +227,11 @@ def calculate_stock_metrics(code, df_krx):
             'low3y': float(low3y_change),
             'neglect3y': float(neglect3y),
             'expReturn': float(exp_return),
-            'marcap': float(marcap)
+            'marcap': float(marcap),
+            '_high52_px': float(high52),
+            '_low52_px': float(low52),
+            '_high3y_px': float(high3y),
+            '_low3y_px': float(low3y),
         }
     except Exception as e:
         return None
@@ -343,11 +351,33 @@ async def main():
                                 live_day1 = None
                             
                             if c in stock_metrics_dict:
-                                if live_price is not None:
-                                    stock_metrics_dict[c]['current_price'] = live_price
+                                m_entry = stock_metrics_dict[c]
+                                if live_price is not None and live_price > 0:
+                                    m_entry['current_price'] = live_price
+                                    # 실시간 현재가 오버레이 후 52주/3년 고점·저점·소외지수 정밀 재계산 및 클램프
+                                    h52_px = max(float(m_entry.get('_high52_px') or live_price), live_price)
+                                    raw_l52 = float(m_entry.get('_low52_px') or 0)
+                                    l52_px = min(raw_l52, live_price) if raw_l52 > 0 else live_price
+                                    h52_chg = max(0.0, ((h52_px / live_price) - 1.0) * 100.0)
+                                    l52_chg = min(0.0, ((l52_px / live_price) - 1.0) * 100.0)
+                                    neg52 = max(0.0, min(100.0, ((live_price - l52_px) / (h52_px - l52_px)) * 100.0)) if h52_px > l52_px else 0.0
+                                    m_entry['high52'] = float(h52_chg)
+                                    m_entry['low52'] = float(l52_chg)
+                                    m_entry['neglect52'] = float(neg52)
+                                    m_entry['expReturn'] = float(max(0.0, h52_chg))
+
+                                    h3y_px = max(float(m_entry.get('_high3y_px') or h52_px), live_price)
+                                    raw_l3y = float(m_entry.get('_low3y_px') or 0)
+                                    l3y_px = min(raw_l3y, live_price) if raw_l3y > 0 else live_price
+                                    h3y_chg = max(0.0, ((h3y_px / live_price) - 1.0) * 100.0)
+                                    l3y_chg = min(0.0, ((l3y_px / live_price) - 1.0) * 100.0)
+                                    neg3y = max(0.0, min(100.0, ((live_price - l3y_px) / (h3y_px - l3y_px)) * 100.0)) if h3y_px > l3y_px else 0.0
+                                    m_entry['high3y'] = float(h3y_chg)
+                                    m_entry['low3y'] = float(l3y_chg)
+                                    m_entry['neglect3y'] = float(neg3y)
                                 if live_day1 is not None:
-                                    stock_metrics_dict[c]['day1'] = live_day1
-                                stock_metrics_dict[c]['update'] = kst_update_str
+                                    m_entry['day1'] = live_day1
+                                m_entry['update'] = kst_update_str
                             else:
                                 stock_name = item.get('stockName') or c
                                 stock_metrics_dict[c] = {
@@ -368,6 +398,25 @@ async def main():
                                 }
             except Exception as pe:
                 print(f"Error fetching live batch {i}: {pe}")
+
+    # 내부 임시 고점/저점 가격 키 제거 및 최종 클램프 보증
+    for m_entry in stock_metrics_dict.values():
+        for _pk in ('_high52_px', '_low52_px', '_high3y_px', '_low3y_px'):
+            m_entry.pop(_pk, None)
+        if m_entry.get('high52') is not None:
+            m_entry['high52'] = float(max(0.0, float(m_entry['high52'])))
+        if m_entry.get('low52') is not None:
+            m_entry['low52'] = float(min(0.0, float(m_entry['low52'])))
+        if m_entry.get('neglect52') is not None:
+            m_entry['neglect52'] = float(max(0.0, min(100.0, float(m_entry['neglect52']))))
+        if m_entry.get('high3y') is not None:
+            m_entry['high3y'] = float(max(0.0, float(m_entry['high3y'])))
+        if m_entry.get('low3y') is not None:
+            m_entry['low3y'] = float(min(0.0, float(m_entry['low3y'])))
+        if m_entry.get('neglect3y') is not None:
+            m_entry['neglect3y'] = float(max(0.0, min(100.0, float(m_entry['neglect3y']))))
+        if m_entry.get('expReturn') is not None:
+            m_entry['expReturn'] = float(max(0.0, float(m_entry['expReturn'])))
 
     print("Aggregating theme metrics...")
     final_themes = []

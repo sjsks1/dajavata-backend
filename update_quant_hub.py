@@ -102,29 +102,29 @@ def build_kr_rising_and_promising(all_stocks, theme_details):
             continue
         day1 = float(s.get("day1") or 0)
         day3 = float(s.get("day3") or 0)
-        high52 = float(s.get("high52") if s.get("high52") is not None else -50)
+        raw_high52 = s.get("high52")
+        high52 = float(raw_high52 if raw_high52 is not None else -50)
         low52 = float(s.get("low52") if s.get("low52") is not None else 0)
         neglect52 = float(s.get("neglect52") if s.get("neglect52") is not None else 50)
         high3y = float(s.get("high3y") if s.get("high3y") is not None else high52)
         per = float(s.get("PER") or 0)
         pbr = float(s.get("PBR") or 0)
+        raw_vol = s.get("volume")
+        is_zero_vol_halted = (raw_vol is not None and float(raw_vol or 0) == 0 and day1 == 0 and day3 == 0)
+        is_high52_anomaly = (raw_high52 is None or high52 < 0)
         themes = stock_themes.get(code, [])
         primary_sector = themes[0] if themes else "일반산업"
 
         # all_stocks.json의 high52/high3y는 '((고점/현재가)-1)*100'(고점까지 상승여력, >=0)
         # -> 고점 대비 하락률(off_high, <=0) = -100 * upside / (100 + upside)
-        # (거래정지 등으로 High=0이 되어 high52 <= -99.9로 깨진 이상치는 0.0 처리해 낙폭과대 오염 방지)
+        # (거래정지 등으로 High=0이 되어 high52 < 0으로 깨진 이상치는 0.0 처리해 낙폭과대 오염 방지)
         if high52 >= 0:
             off_high52 = -100.0 * high52 / (100.0 + high52)
-        elif high52 > -99.0:
-            off_high52 = high52
         else:
             off_high52 = 0.0
 
         if high3y >= 0:
             off_high3y = -100.0 * high3y / (100.0 + high3y)
-        elif high3y > -99.0:
-            off_high3y = high3y
         else:
             off_high3y = off_high52
 
@@ -141,14 +141,15 @@ def build_kr_rising_and_promising(all_stocks, theme_details):
             "day1": day1,
             "day3": day3,
             "high52": round(off_high52, 2),      # 고점 대비 하락률 (음수, 예: -35.2%)
-            "upside52": round(high52, 2),        # 고점까지 상승여력 (양수, 예: +54.3%)
+            "upside52": round(max(0.0, high52), 2),  # 고점까지 상승여력 (양수, 예: +54.3%)
             "low52": round(from_low52, 2),       # 저점 대비 상승률 (양수, 예: +28.4%)
-            "neglect52": neglect52,
+            "neglect52": max(0.0, min(100.0, neglect52)),
             "high3y": round(off_high3y, 2),
             "PER": per,
             "PBR": pbr,
             "sector": primary_sector,
-            "themes": themes[:3]
+            "themes": themes[:3],
+            "_promising_invalid": bool(is_zero_vol_halted or is_high52_anomaly),
         })
 
     # 시총 500억 이상 유니버스 필터 (잡주 배제)
@@ -287,10 +288,10 @@ def build_kr_rising_and_promising(all_stocks, theme_details):
     }
 
     # 2. Promising Stock Ranking (고점 대비 낙폭과대 우량주 랭킹)
-    # 시총 1,000억 이상 & 52주 고점 대비 -15% 이하 종목 추출 (프론트에서 시총/낙폭 슬라이더로 즉시 필터링)
+    # 시총 1,000억 이상 & 52주 고점 대비 -15% 이하 종목 추출 (거래정지/무거래/음수 high52 이상치 원천 제외)
     promising_candidates = [
         s for s in valid_stocks
-        if s["marcap"] >= 100000000000 and s["high52"] <= -15.0
+        if s["marcap"] >= 100000000000 and s["high52"] <= -15.0 and not s.get("_promising_invalid")
     ]
     promising_candidates.sort(key=lambda x: x["high52"])  # 낙폭 큰 순서(-80% -> -15%)
     kr_promising = [
@@ -1420,21 +1421,28 @@ def main():
     except Exception as nq_e:
         print(f"  [WARN] Nasdaq 12-month IPO calendar fetch warning: {nq_e}")
 
-    # Merge any Priced ETFs/Stocks from calendar_months into us_ipo_map_all
+    # Merge any Priced ETFs/Stocks from calendar_months into us_ipo_map_all (and non-ETF Priced IPOs into us_ipo_map_comp)
     for cm_val in calendar_months.values():
         for c_ipo in (cm_val.get("ipos") or []):
             if str(c_ipo.get("actions") or "") == "Priced":
                 sym_c = str(c_ipo.get("symbol") or "").strip()
                 dt_c = str(c_ipo.get("date") or "").strip()
-                if sym_c and dt_c and sym_c not in us_ipo_map_all:
-                    us_ipo_map_all[sym_c] = {
+                comp_c = str(c_ipo.get("company") or sym_c).strip()
+                comp_up = comp_c.upper()
+                is_etf_c = ("ETF" in comp_up) or ("FUND" in comp_up) or ("TRUST" in comp_up)
+                if sym_c and dt_c:
+                    entry_c = {
                         "date": dt_c,
                         "symbol": sym_c,
-                        "company": str(c_ipo.get("company") or sym_c).strip(),
+                        "company": comp_c,
                         "exchange": str(c_ipo.get("exchange") or "NYSE").strip(),
                         "dealSize": int(float(c_ipo.get("marketCap") or 0)),
-                        "kind": "Fund" if "ETF" in str(c_ipo.get("company") or "") else "Company",
+                        "kind": "Fund" if is_etf_c else "Company",
                     }
+                    if sym_c not in us_ipo_map_all:
+                        us_ipo_map_all[sym_c] = entry_c
+                    if not is_etf_c and sym_c not in us_ipo_map_comp:
+                        us_ipo_map_comp[sym_c] = entry_c
 
     us_ipo_latest_comp = sorted(us_ipo_map_comp.values(), key=lambda x: str(x.get("date") or ""), reverse=True)[:250]
     us_ipo_latest_all = sorted(us_ipo_map_all.values(), key=lambda x: str(x.get("date") or ""), reverse=True)[:280]

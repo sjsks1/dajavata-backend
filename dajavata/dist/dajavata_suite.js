@@ -1136,6 +1136,7 @@
             monthlyMan: 0,
             rebalance: 'none',
             benchmark: 'SPY',
+            fxMode: 'exposed',
         };
     }
     function loadXRayState() {
@@ -1145,7 +1146,8 @@
             _lastSavedXrayRaw = rawStr;
             const raw = JSON.parse(rawStr || 'null');
             if (raw && Array.isArray(raw.holdings) && raw.holdings.length >= 1) {
-                return { ...def, ...raw, loading: false, result: null, error: '' };
+                const fxMode = raw.fxMode === 'hedged' ? 'hedged' : 'exposed';
+                return { ...def, ...raw, fxMode, loading: false, result: null, error: '' };
             }
         } catch (e) {}
         return { ...def, loading: false, result: null, error: '' };
@@ -1164,6 +1166,7 @@
             xrayState.monthlyMan = Number(next.monthlyMan) || 0;
             xrayState.rebalance = next.rebalance || 'none';
             xrayState.benchmark = next.benchmark || 'SPY';
+            xrayState.fxMode = next.fxMode === 'hedged' ? 'hedged' : 'exposed';
             xrayState.result = null;
             xrayState.error = '';
             return true;
@@ -1180,6 +1183,7 @@
                 monthlyMan: xrayState.monthlyMan,
                 rebalance: xrayState.rebalance,
                 benchmark: xrayState.benchmark,
+                fxMode: xrayState.fxMode === 'hedged' ? 'hedged' : 'exposed',
             });
             localStorage.setItem(XRAY_STATE_KEY, serialized);
             _lastSavedXrayRaw = serialized;
@@ -1253,7 +1257,7 @@
         return Number.isFinite(r) ? r : null;
     }
 
-    function runBacktestMath(seriesMap, holdings, benchRows, opts) {
+    function runBacktestMath(seriesMap, holdings, benchRows, opts, fxRows = null) {
         // 공통 날짜 축 생성 (가장 늦은 시작일 ~ 가장 빠른 종료일, 공휴일 차이 forward-fill)
         const validHoldings = holdings.filter(h => seriesMap[h.code] && seriesMap[h.code].length > 15);
         const failedHoldings = holdings.filter(h => !seriesMap[h.code] || seriesMap[h.code].length <= 15);
@@ -1263,8 +1267,46 @@
         if (totalW <= 0) throw new Error('종목 비중 합계가 0%보다 커야 합니다.');
         const normH = validHoldings.map(h => ({ ...h, w: (Math.max(0, Number(h.weight) || 0)) / totalW }));
 
-        const allSets = normH.map(h => seriesMap[h.code]);
-        if (benchRows && benchRows.length > 15) allSets.push(benchRows);
+        const hasUsHoldings = normH.some(h => isUsStockSafe(h.code));
+        const benchIsUs = !!(benchRows && benchRows.length > 15 && isUsStockSafe(opts.benchmark));
+        let fxAppliedMode = 'kr_only';
+        if (hasUsHoldings || benchIsUs) {
+            if (opts.fxMode === 'hedged') {
+                fxAppliedMode = 'hedged';
+            } else if (Array.isArray(fxRows) && fxRows.length > 15) {
+                fxAppliedMode = 'exposed';
+            } else {
+                fxAppliedMode = 'hedged_fallback';
+            }
+        }
+
+        // 환노출 KRW 모드: 미국 종목/벤치마크 일봉 종가에 해당 거래일(또는 직전 영업일) USD/KRW 일봉 종가를 곱해 실제 원화 환산 가격 시계열 생성
+        const applyFxToSeries = (assetRows, fxSeries) => {
+            if (!Array.isArray(assetRows) || !Array.isArray(fxSeries) || fxSeries.length === 0) return assetRows;
+            let fi = 0;
+            let lastFx = fxSeries[0].close;
+            return assetRows.map(r => {
+                while (fi < fxSeries.length && fxSeries[fi].time <= r.time) {
+                    lastFx = fxSeries[fi].close;
+                    fi++;
+                }
+                return { time: r.time, close: r.close * lastFx };
+            });
+        };
+
+        const effSeriesMap = {};
+        normH.forEach(h => {
+            const rawSeries = seriesMap[h.code];
+            effSeriesMap[h.code] = (fxAppliedMode === 'exposed' && isUsStockSafe(h.code))
+                ? applyFxToSeries(rawSeries, fxRows)
+                : rawSeries;
+        });
+        const effBenchRows = (benchRows && benchRows.length > 15)
+            ? ((fxAppliedMode === 'exposed' && benchIsUs) ? applyFxToSeries(benchRows, fxRows) : benchRows)
+            : null;
+
+        const allSets = normH.map(h => effSeriesMap[h.code]);
+        if (effBenchRows && effBenchRows.length > 15) allSets.push(effBenchRows);
 
         const startDate = allSets.reduce((mx, arr) => arr[0].time > mx ? arr[0].time : mx, '0000-00-00');
         const endDate = allSets.reduce((mn, arr) => arr[arr.length - 1].time < mn ? arr[arr.length - 1].time : mn, '9999-12-31');
@@ -1292,16 +1334,16 @@
         const realDatePriceByCode = {};
         normH.forEach(h => {
             const rawMap = {};
-            seriesMap[h.code].forEach(r => { rawMap[r.time] = r.close; });
+            effSeriesMap[h.code].forEach(r => { rawMap[r.time] = r.close; });
             realDatePriceByCode[h.code] = rawMap;
-            const px = alignPrices(seriesMap[h.code]);
+            const px = alignPrices(effSeriesMap[h.code]);
             pxByCode[h.code] = px;
             const rets = [];
             for (let i = 1; i < px.length; i++) rets.push((px[i] / px[i - 1]) - 1);
             retByCode[h.code] = rets;
         });
 
-        const benchPx = (benchRows && benchRows.length > 15) ? alignPrices(benchRows) : null;
+        const benchPx = (effBenchRows && effBenchRows.length > 15) ? alignPrices(effBenchRows) : null;
 
         // 포트폴리오 시뮬레이션 (거치식 + 월 적립식 DCA + 실제 리밸런싱 반영 TWR)
         const initCap = Math.max(10, Number(opts.initialMan) || 1000) * 10000;
@@ -1418,20 +1460,39 @@
         const avgCorr = (normH.length >= 2 && pairCnt > 0) ? (pairSum / pairCnt) : null;
         const corrCommonDays = pairCommonDaysList.length > 0 ? Math.min(...pairCommonDaysList) : allCommonDaysCount;
 
-        // 종목별 성과 요약
+        // 종목별 성과 요약 (각 종목 고유 실제 거래일만 사용해 공휴일 보간 0% 수익률에 의한 변동성 과소추정 제거)
         const assetStats = normH.map(h => {
             const px = pxByCode[h.code];
-            const rets = retByCode[h.code];
-            const totRet = ((px[px.length - 1] / px[0]) - 1) * 100;
-            let pk = px[0], mdd = 0;
-            for (const p of px) {
+            const rawMap = realDatePriceByCode[h.code];
+            const ownDates = dates.filter(dt => rawMap[dt] != null);
+            const ownClose = ownDates.map(dt => rawMap[dt]);
+            const totRet = ownClose.length >= 2
+                ? ((ownClose[ownClose.length - 1] / ownClose[0]) - 1) * 100
+                : ((px[px.length - 1] / px[0]) - 1) * 100;
+            const mddSrc = ownClose.length >= 2 ? ownClose : px;
+            let pk = mddSrc[0], mdd = 0;
+            for (const p of mddSrc) {
                 if (p > pk) pk = p;
                 const d = ((p - pk) / pk) * 100;
                 if (d < mdd) mdd = d;
             }
-            const m = rets.reduce((a, b) => a + b, 0) / rets.length;
-            const v = rets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, rets.length - 1);
-            const vol = Math.sqrt(v) * Math.sqrt(252) * 100;
+            let vol = 0;
+            if (ownClose.length >= 3) {
+                const ownRets = [];
+                for (let i = 1; i < ownClose.length; i++) ownRets.push((ownClose[i] / ownClose[i - 1]) - 1);
+                const ownStartMs = new Date(`${ownDates[0]}T00:00:00Z`).getTime();
+                const ownEndMs = new Date(`${ownDates[ownDates.length - 1]}T00:00:00Z`).getTime();
+                const ownCalYears = Math.max(0.1, (ownEndMs - ownStartMs) / (365.25 * 86400000));
+                const ownEffPeriods = Math.max(50, ownRets.length / ownCalYears);
+                const m = ownRets.reduce((a, b) => a + b, 0) / ownRets.length;
+                const v = ownRets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, ownRets.length - 1);
+                vol = Math.sqrt(v) * Math.sqrt(ownEffPeriods) * 100;
+            } else {
+                const rets = retByCode[h.code];
+                const m = rets.reduce((a, b) => a + b, 0) / Math.max(1, rets.length);
+                const v = rets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, rets.length - 1);
+                vol = Math.sqrt(v) * Math.sqrt(effPeriodsPerYear) * 100;
+            }
             return {
                 code: h.code,
                 name: h.name,
@@ -1447,6 +1508,8 @@
             dates,
             normH,
             failedHoldings,
+            fxAppliedMode,
+            hasUsHoldings,
             totalInvested,
             finalValue: portEq[portEq.length - 1],
             cumRetPct: portRetPct[portRetPct.length - 1],
@@ -1560,8 +1623,16 @@
         };
 
         const res = xrayState.result;
-        const xrFxMeta = getUsdKrwMeta();
-        const xrFxTrustTxt = formatFxSourceLabel(xrFxMeta, false);
+        const xrFxMode = xrayState.fxMode === 'hedged' ? 'hedged' : 'exposed';
+        const xrFxAppliedText = !res
+            ? ''
+            : (res.fxAppliedMode === 'exposed'
+                ? '환노출 KRW (KRW=X 일봉 반영)'
+                : (res.fxAppliedMode === 'hedged_fallback'
+                    ? '환헤지 로컬 (KRW=X 일봉 조회 실패 → 원화 환율 변동 제외)'
+                    : (res.fxAppliedMode === 'hedged'
+                        ? '환헤지 로컬 (원화 환율 변동 제외)'
+                        : '국내 KRW 단독 (환율 변환 불필요)')));
         const hasValidCorr = !!(res && res.avgCorr !== null && Number.isFinite(res.avgCorr));
         const validPairsCnt = res ? (res.validPairCount || 0) : 0;
         const corrCommonCnt = res ? (res.corrCommonDays != null ? res.corrCommonDays : res.dates.length) : 0;
@@ -1638,6 +1709,15 @@
                     </div>
                 </div>
 
+                <div style="display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin:10px 0 12px; padding:8px 12px; border-radius:8px; background:${isLightMode ? '#f8fafc' : 'rgba(15,23,42,0.52)'}; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.22)'};">
+                    <span style="font-size:12px; font-weight:800; color:${isLightMode ? '#334155' : '#cbd5e1'};">💱 환율 반영 모드:</span>
+                    <div style="display:inline-flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="${xrFxMode === 'exposed' ? 'dj-btn-primary' : 'dj-btn-secondary'}" data-xr-fxmode="exposed" style="padding:5px 11px; font-size:11.5px;">환노출 KRW (KRW=X 일봉)</button>
+                        <button type="button" class="${xrFxMode === 'hedged' ? 'dj-btn-primary' : 'dj-btn-secondary'}" data-xr-fxmode="hedged" style="padding:5px 11px; font-size:11.5px;">환헤지 로컬 (환율 제외)</button>
+                    </div>
+                    <span style="font-size:11px; color:${isLightMode ? '#64748b' : '#94a3b8'};">${xrFxMode === 'exposed' ? '미국 종목에 역사적 원/달러 일봉 환율을 실제 반영' : '원화 환율 변동을 배제한 현지 통화 수익률 기준'}</span>
+                </div>
+
                 <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
                     <button type="button" class="dj-btn-primary" id="dj-xr-run" ${xrayState.loading ? 'disabled' : ''}>
                         ${xrayState.loading ? '⏳ 실제 일봉 수집 및 상관계수 연산 중...' : '🚀 포트폴리오 X-Ray 분석 실행'}
@@ -1650,7 +1730,7 @@
             ${res ? `
                 <div class="dj-trust-strip" style="display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; justify-content:space-between; margin:0 0 12px; padding:8px 12px; border-radius:8px; font-size:11.5px; background:${isLightMode ? '#f8fafc' : 'rgba(15,23,42,0.55)'}; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.2)'}; color:${isLightMode ? '#475569' : '#94a3b8'};">
                     <span>🛡️ <strong>산출 기준:</strong> 공통 거래일 기준 (${esc(res.dates[0])} ~ ${esc(res.dates[res.dates.length - 1])} · 분석 ${res.dates.length}거래일 / 유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일)</span>
-                    <span>📊 <strong>데이터 출처:</strong> 수정종가(일봉 API) · ${esc(xrFxTrustTxt)}</span>
+                    <span>📊 <strong>데이터 출처:</strong> 수정종가(일봉 API) · <strong>${esc(xrFxAppliedText)}</strong></span>
                 </div>
                 <div class="dj-kpi-grid">
                     <div class="dj-kpi-card" title="투자원금 대비 손익률 = (최종 평가금 / 누적 투입원금 - 1) × 100. 월 적립식(DCA) 현금흐름이 반영된 실제 계좌 손익률입니다.">
@@ -1888,6 +1968,21 @@
         bindSel('#dj-xr-rebal', 'rebalance', false);
         bindSel('#dj-xr-bench', 'benchmark', false);
 
+        targetEl.querySelectorAll('[data-xr-fxmode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-xr-fxmode') === 'hedged' ? 'hedged' : 'exposed';
+                if (xrayState.fxMode === mode) return;
+                xrayState.fxMode = mode;
+                saveXRayState();
+                const hadResult = !!xrayState.result;
+                renderPortfolioXRay(targetEl);
+                if (hadResult && !xrayState.loading) {
+                    const runBtnNow = targetEl.querySelector('#dj-xr-run');
+                    if (runBtnNow) runBtnNow.click();
+                }
+            });
+        });
+
         const xrSnapBtn = targetEl.querySelector('#dj-xr-snapshot');
         if (xrSnapBtn && xrayState.result) {
             xrSnapBtn.addEventListener('click', () => openSnapshotModal('xray', { result: xrayState.result }));
@@ -1933,10 +2028,14 @@
                 renderPortfolioXRay(targetEl);
                 try {
                     const codes = Array.from(new Set([...clean.map(h => h.code), xrayState.benchmark]));
-                    const fetched = await Promise.all(codes.map(c => fetchDailyCloses(c).then(rows => [c, rows])));
+                    const needsFxSeries = (xrayState.fxMode !== 'hedged') && (clean.some(h => isUsStockSafe(h.code)) || isUsStockSafe(xrayState.benchmark));
+                    const [fetched, fxRows] = await Promise.all([
+                        Promise.all(codes.map(c => fetchDailyCloses(c).then(rows => [c, rows]))),
+                        needsFxSeries ? fetchDailyCloses('KRW=X').catch(() => null) : Promise.resolve(null),
+                    ]);
                     const map = {};
                     fetched.forEach(([c, rows]) => { if (rows) map[c] = rows; });
-                    xrayState.result = runBacktestMath(map, clean, map[xrayState.benchmark] || null, xrayState);
+                    xrayState.result = runBacktestMath(map, clean, map[xrayState.benchmark] || null, xrayState, fxRows);
                 } catch (err) {
                     xrayState.error = `분석 오류: ${err && err.message ? err.message : '시세 조회에 실패했습니다.'}`;
                 } finally {
@@ -2019,12 +2118,28 @@
         ctx.closePath();
     }
 
+    function fitCanvasEllipsis(ctx, text, maxW) {
+        const str = String(text || '');
+        if (!str || ctx.measureText(str).width <= maxW) return str;
+        let out = str;
+        while (out.length > 1 && ctx.measureText(`${out}…`).width > maxW) {
+            out = out.slice(0, -1);
+        }
+        return `${out}…`;
+    }
+
     function drawCardBaseFrame(ctx, W, H, badgeText, titleText, subText) {
-        const bg = ctx.createLinearGradient(0, 0, W, H);
-        bg.addColorStop(0, '#070d1a');
-        bg.addColorStop(1, '#111c33');
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, W, H);
+        const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+        if (isLight) {
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(0, 0, W, H);
+        } else {
+            const bg = ctx.createLinearGradient(0, 0, W, H);
+            bg.addColorStop(0, '#070d1a');
+            bg.addColorStop(1, '#111c33');
+            ctx.fillStyle = bg;
+            ctx.fillRect(0, 0, W, H);
+        }
 
         // 상단 악센트 바
         const acc = ctx.createLinearGradient(0, 0, W, 0);
@@ -2036,41 +2151,41 @@
 
         // 테두리 프레임
         drawRoundRect(ctx, 20, 22, W - 40, H - 44, 18);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+        ctx.strokeStyle = isLight ? 'rgba(148, 163, 184, 0.45)' : 'rgba(56, 189, 248, 0.28)';
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
         // 브랜드 뱃지
-        drawRoundRect(ctx, 44, 42, 168, 30, 8);
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+        drawRoundRect(ctx, 44, 42, 178, 30, 8);
+        ctx.fillStyle = isLight ? 'rgba(2, 132, 199, 0.12)' : 'rgba(56, 189, 248, 0.16)';
         ctx.fill();
-        ctx.fillStyle = '#38bdf8';
+        ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
         ctx.font = '800 13px Pretendard, "Malgun Gothic", sans-serif';
-        ctx.fillText(badgeText, 56, 62);
+        ctx.fillText(badgeText, 56, 62, 156);
 
         // 제목
-        ctx.fillStyle = '#f8fafc';
+        ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
         ctx.font = '900 32px Pretendard, "Malgun Gothic", sans-serif';
-        ctx.fillText(titleText.slice(0, 36), 44, 114);
+        ctx.fillText(fitCanvasEllipsis(ctx, titleText, W - 88), 44, 114, W - 88);
 
         if (subText) {
-            ctx.fillStyle = '#94a3b8';
+            ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
             ctx.font = '600 16px Pretendard, "Malgun Gothic", sans-serif';
-            ctx.fillText(subText.slice(0, 68), 44, 144);
+            ctx.fillText(fitCanvasEllipsis(ctx, subText, W - 88), 44, 144, W - 88);
         }
 
         // 하단 워터마크 푸터
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+        ctx.strokeStyle = isLight ? 'rgba(148, 163, 184, 0.35)' : 'rgba(148, 163, 184, 0.18)';
         ctx.beginPath();
         ctx.moveTo(44, H - 64);
         ctx.lineTo(W - 44, H - 64);
         ctx.stroke();
 
         const now = getKstNowParts();
-        ctx.fillStyle = '#38bdf8';
+        ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
         ctx.font = '900 16px Pretendard, "Malgun Gothic", sans-serif';
         ctx.fillText('DAJAVATA', 44, H - 36);
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
         ctx.font = '600 14px Pretendard, "Malgun Gothic", sans-serif';
         ctx.fillText('https://dajavata.com · 실시간 테마 수급 · AI 차트 스캐너 · 글로벌 퀀트', 142, H - 36);
         ctx.textAlign = 'right';
@@ -2085,34 +2200,40 @@
         canvas.height = H;
         const ctx = canvas.getContext('2d');
         if (mode === 'analytics') {
-            const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-            bgGrad.addColorStop(0, '#070b14');
-            bgGrad.addColorStop(0.55, '#0f172a');
-            bgGrad.addColorStop(1, '#1e1b4b');
-            ctx.fillStyle = bgGrad;
-            ctx.fillRect(0, 0, W, H);
-            ctx.fillStyle = '#38bdf8';
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+            if (isLight) {
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(0, 0, W, H);
+            } else {
+                const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+                bgGrad.addColorStop(0, '#070b14');
+                bgGrad.addColorStop(0.55, '#0f172a');
+                bgGrad.addColorStop(1, '#1e1b4b');
+                ctx.fillStyle = bgGrad;
+                ctx.fillRect(0, 0, W, H);
+            }
+            ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
             ctx.font = '800 18px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText('DAJAVATA TRADER ROOM · R-ONLY PERFORMANCE REPORT (금액 비공개)', 44, 54);
-            ctx.fillStyle = '#f8fafc';
+            ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
             ctx.font = '900 34px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText(`월간 매매 성과 리포트 · ${getKstNowParts().ymd}`, 44, 102);
 
             const netR = Number(payload.netR || 0);
             const kpis = [
-                { lbl: '누적 Net R', val: `${netR >= 0 ? '+' : ''}${netR.toFixed(2)} R`, clr: netR >= 0 ? '#34d399' : '#f87171' },
-                { lbl: '승률 (Win Rate)', val: `${payload.winRate || 0}% (${payload.totalTrades || 0}건)`, clr: '#38bdf8' },
-                { lbl: '원칙 준수율', val: `${payload.complianceRate || 100}%`, clr: '#a78bfa' },
-                { lbl: '기대값 / PF', val: `${payload.expectancy || '0.00'}R · PF ${payload.profitFactor || '0'}`, clr: '#fbbf24' }
+                { lbl: '누적 Net R', val: `${netR >= 0 ? '+' : ''}${netR.toFixed(2)} R`, clr: netR >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171') },
+                { lbl: '승률 (Win Rate)', val: `${payload.winRate || 0}% (${payload.totalTrades || 0}건)`, clr: isLight ? '#0284c7' : '#38bdf8' },
+                { lbl: '원칙 준수율', val: `${payload.complianceRate || 100}%`, clr: isLight ? '#7c3aed' : '#a78bfa' },
+                { lbl: '기대값 / PF', val: `${payload.expectancy || '0.00'}R · PF ${payload.profitFactor || '0'}`, clr: isLight ? '#b45309' : '#fbbf24' }
             ];
             kpis.forEach((k, i) => {
                 const cx = 44 + i * 282, cy = 132, cw = 266, ch = 122;
                 drawRoundRect(ctx, cx, cy, cw, ch, 14);
-                ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+                ctx.fillStyle = isLight ? '#ffffff' : 'rgba(30, 41, 59, 0.85)';
                 ctx.fill();
-                ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+                ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148, 163, 184, 0.25)';
                 ctx.stroke();
-                ctx.fillStyle = '#94a3b8';
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
                 ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
                 ctx.fillText(k.lbl, cx + 18, cy + 36, 232);
                 ctx.fillStyle = k.clr;
@@ -2127,9 +2248,9 @@
             const rc = Array.isArray(payload.rCurve) && payload.rCurve.length >= 2 ? payload.rCurve : [0, netR];
             const gx = 44, gy = 282, gw = 1112, gh = 240;
             drawRoundRect(ctx, gx, gy, gw, gh, 16);
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(56, 189, 248, 0.35)';
             ctx.stroke();
             const minR = Math.min(-1, ...rc), maxR = Math.max(1, ...rc);
             const xOf = (idx) => gx + 54 + (idx / Math.max(1, rc.length - 1)) * (gw - 88);
@@ -2141,13 +2262,13 @@
             ctx.setLineDash([]);
             ctx.beginPath();
             rc.forEach((v, i) => { const x = xOf(i), y = yOf(v); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
-            ctx.strokeStyle = netR >= 0 ? '#34d399' : '#f87171';
+            ctx.strokeStyle = netR >= 0 ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
             ctx.lineWidth = 4;
             ctx.stroke();
-            ctx.fillStyle = '#e2e8f0';
+            ctx.fillStyle = isLight ? '#1e293b' : '#e2e8f0';
             ctx.font = '700 17px Pretendard, "Malgun Gothic", sans-serif';
-            ctx.fillText(`🏆 최고 수익 셋업: ${payload.bestSetup || '데이터 축적 중'}   |   🔒 계좌 금액 미노출 R-Only 프라이버시 모드`, 44, 574);
-            ctx.fillStyle = '#64748b';
+            ctx.fillText(`🏆 최고 수익 셋업: ${payload.bestSetup || '데이터 축적 중'}   |   🔒 계좌 금액 미노출 R-Only 프라이버시 모드`, 44, 574, W - 88);
+            ctx.fillStyle = isLight ? '#475569' : '#64748b';
             ctx.font = '600 14px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText('www.dajavata.com · Local-First Zero-PII Quant Trading Desk', 44, 602);
             return { canvas, filename: `dajavata_ronly_report_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
@@ -2199,14 +2320,15 @@
             drawCardBaseFrame(ctx, W, H, 'AI CHART SCANNER', `${name} ${code ? `(${code})` : ''}`, `${priceTxt} ${chgTxt}  ·  ${tfTxt}${qlStr}${feedSuffix}`.trim());
 
             // 차트 영역 배경
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
             const bx = 44, by = 164, bw = W - 88, bh = 382;
             drawRoundRect(ctx, bx, by, bw, bh, 12);
-            ctx.fillStyle = '#091020';
+            ctx.fillStyle = isLight ? '#ffffff' : '#091020';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148, 163, 184, 0.2)';
             ctx.stroke();
 
-            // #cs-chart-wrapper 안의 모든 캔버스(Lightweight Charts + 오버레이 드로잉/ICT/매집대) 순차 합성
+            // #cs-chart-wrapper 안의 모든 캔버스를 비율 유지(contain)로 중앙 합성하여 모바일 가로 왜곡 방지
             const wrap = document.getElementById('cs-chart-wrapper');
             const canvases = wrap ? Array.from(wrap.querySelectorAll('canvas')).filter(c => c.width > 10 && c.height > 10) : [];
             if (canvases.length > 0) {
@@ -2214,15 +2336,21 @@
                 drawRoundRect(ctx, bx + 2, by + 2, bw - 4, bh - 4, 10);
                 ctx.clip();
                 const wrapRect = wrap.getBoundingClientRect();
-                const scaleX = bw / Math.max(1, wrapRect.width);
-                const scaleY = bh / Math.max(1, wrapRect.height);
+                const pad = 4;
+                const availW = bw - pad * 2;
+                const availH = bh - pad * 2;
+                const wrapW = Math.max(1, wrapRect.width);
+                const wrapH = Math.max(1, wrapRect.height);
+                const scale = Math.min(availW / wrapW, availH / wrapH);
+                const offX = bx + pad + (availW - wrapW * scale) / 2;
+                const offY = by + pad + (availH - wrapH * scale) / 2;
                 canvases.forEach(c => {
                     try {
                         const r = c.getBoundingClientRect();
-                        const dx = bx + (r.left - wrapRect.left) * scaleX;
-                        const dy = by + (r.top - wrapRect.top) * scaleY;
-                        const dw = r.width * scaleX;
-                        const dh = r.height * scaleY;
+                        const dx = offX + (r.left - wrapRect.left) * scale;
+                        const dy = offY + (r.top - wrapRect.top) * scale;
+                        const dw = r.width * scale;
+                        const dh = r.height * scale;
                         if (dw > 2 && dh > 2) ctx.drawImage(c, dx, dy, dw, dh);
                     } catch (e) {}
                 });
@@ -2236,6 +2364,7 @@
         }
 
         if (mode === 'briefing') {
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
             const g = (id) => (document.getElementById(id)?.textContent || '-').trim();
             const name = g('sb-stock-name');
             const code = g('sb-stock-code');
@@ -2251,52 +2380,57 @@
 
             // 4개 핵심 타점 카드
             const cards = [
-                { lbl: '🎯 추천 매수 진입 구간', val: entry, col: '#38bdf8' },
-                { lbl: '✂️ 원칙 손절가 (-1R)', val: stop, col: '#f87171' },
-                { lbl: '🏆 1차 목표가 (TP1)', val: target, col: '#34d399' },
-                { lbl: '⚡ 추세 · 기술적 모멘텀', val: mom, col: '#fbbf24' },
+                { lbl: '🎯 기술적 관찰 가격 구간', val: entry, col: isLight ? '#0284c7' : '#38bdf8' },
+                { lbl: '✂️ 원칙 손절가 (-1R)', val: stop, col: isLight ? '#dc2626' : '#f87171' },
+                { lbl: '🏆 1차 목표가 (TP1)', val: target, col: isLight ? '#047857' : '#34d399' },
+                { lbl: '⚡ 추세 · 기술적 모멘텀', val: mom, col: isLight ? '#b45309' : '#fbbf24' },
             ];
             cards.forEach((c, idx) => {
                 const cw = 262, ch = 128;
                 const cx = 44 + idx * (cw + 21);
                 const cy = 176;
                 drawRoundRect(ctx, cx, cy, cw, ch, 14);
-                ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+                ctx.fillStyle = isLight ? '#ffffff' : 'rgba(30, 41, 59, 0.72)';
                 ctx.fill();
                 ctx.strokeStyle = c.col + '66';
                 ctx.lineWidth = 1.5;
                 ctx.stroke();
 
-                ctx.fillStyle = '#94a3b8';
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
                 ctx.font = '700 14px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(c.lbl, cx + 18, cy + 36);
+                ctx.fillText(c.lbl, cx + 18, cy + 36, cw - 36);
 
                 ctx.fillStyle = c.col;
                 const vStr = String(c.val || '-');
                 ctx.font = vStr.length > 15
                     ? '900 18px Pretendard, "Malgun Gothic", sans-serif'
                     : '900 24px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(vStr.slice(0, 22), cx + 18, cy + 86);
+                ctx.fillText(fitCanvasEllipsis(ctx, vStr, cw - 36), cx + 18, cy + 86, cw - 36);
             });
 
             // 모달 내 미니 캔버스 차트 합성
             const sbCanvas = document.querySelector('#stock-briefing-modal-overlay canvas');
             const cbx = 44, cby = 326, cbw = W - 88, cbh = 220;
             drawRoundRect(ctx, cbx, cby, cbw, cbh, 14);
-            ctx.fillStyle = '#091020';
+            ctx.fillStyle = isLight ? '#ffffff' : '#091020';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148, 163, 184, 0.2)';
             ctx.stroke();
             if (sbCanvas && sbCanvas.width > 10) {
                 try {
                     ctx.save();
                     drawRoundRect(ctx, cbx + 4, cby + 4, cbw - 8, cbh - 8, 10);
                     ctx.clip();
-                    ctx.drawImage(sbCanvas, cbx + 4, cby + 4, cbw - 8, cbh - 8);
+                    const sScale = Math.min((cbw - 8) / Math.max(1, sbCanvas.width), (cbh - 8) / Math.max(1, sbCanvas.height));
+                    const dw = sbCanvas.width * sScale;
+                    const dh = sbCanvas.height * sScale;
+                    const dx = cbx + 4 + ((cbw - 8) - dw) / 2;
+                    const dy = cby + 4 + ((cbh - 8) - dh) / 2;
+                    ctx.drawImage(sbCanvas, dx, dy, dw, dh);
                     ctx.restore();
                 } catch (e) {}
             } else {
-                ctx.fillStyle = '#cbd5e1';
+                ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
                 ctx.font = '600 18px Pretendard, "Malgun Gothic", sans-serif';
                 ctx.fillText('본 카드는 다자바타 실시간 데이터 기반 참고용 요약 리포트입니다.', cbx + 28, cby + 115);
             }
@@ -2304,62 +2438,64 @@
         }
 
         if (mode === 'xray' && payload.result) {
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
             const r = payload.result;
             const holdStr = r.normH.map(h => `${h.name}(${Math.round(h.w * 100)}%)`).join(' · ');
             drawCardBaseFrame(ctx, W, H, 'PORTFOLIO X-RAY', '포트폴리오 백테스트 · 상관계수 리포트', `${holdStr}  (${r.dates.length}거래일)`);
 
             const corrSnapTxt = (r.avgCorr !== null && Number.isFinite(r.avgCorr)) ? `r=${r.avgCorr.toFixed(2)}` : '계산 불가';
             const cards = [
-                { lbl: '누적 수익률', val: fmtPct(r.cumRetPct), col: r.cumRetPct >= 0 ? '#f87171' : '#38bdf8' },
-                { lbl: '연환산 수익률 (CAGR)', val: fmtPct(r.cagr), col: r.cagr >= 0 ? '#34d399' : '#38bdf8' },
-                { lbl: '최대낙폭 (MDD)', val: `${r.maxDD.toFixed(2)}%`, col: '#38bdf8' },
-                { lbl: '샤프 비율 / 평균 상관', val: `${r.sharpe.toFixed(2)} / ${corrSnapTxt}`, col: '#fbbf24' },
+                { lbl: '누적 수익률', val: fmtPct(r.cumRetPct), col: r.cumRetPct >= 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#0284c7' : '#38bdf8') },
+                { lbl: '연환산 수익률 (CAGR)', val: fmtPct(r.cagr), col: r.cagr >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#0284c7' : '#38bdf8') },
+                { lbl: '최대낙폭 (MDD)', val: `${r.maxDD.toFixed(2)}%`, col: isLight ? '#0284c7' : '#38bdf8' },
+                { lbl: '샤프 비율 / 평균 상관', val: `${r.sharpe.toFixed(2)} / ${corrSnapTxt}`, col: isLight ? '#b45309' : '#fbbf24' },
             ];
             cards.forEach((c, idx) => {
                 const cw = 262, ch = 128;
                 const cx = 44 + idx * (cw + 21);
                 const cy = 176;
                 drawRoundRect(ctx, cx, cy, cw, ch, 14);
-                ctx.fillStyle = 'rgba(30, 41, 59, 0.78)';
+                ctx.fillStyle = isLight ? '#ffffff' : 'rgba(30, 41, 59, 0.78)';
                 ctx.fill();
                 ctx.strokeStyle = c.col + '66';
                 ctx.lineWidth = 1.5;
                 ctx.stroke();
-                ctx.fillStyle = '#94a3b8';
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
                 ctx.font = '700 14px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(c.lbl, cx + 18, cy + 36);
+                ctx.fillText(c.lbl, cx + 18, cy + 36, cw - 36);
                 ctx.fillStyle = c.col;
                 ctx.font = '900 24px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(c.val, cx + 18, cy + 86);
+                ctx.fillText(c.val, cx + 18, cy + 86, 200);
             });
 
             // 종목별 성과 요약 바
             drawRoundRect(ctx, 44, 328, W - 88, 212, 14);
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148, 163, 184, 0.25)';
             ctx.stroke();
-            ctx.fillStyle = '#e2e8f0';
+            ctx.fillStyle = isLight ? '#0f172a' : '#e2e8f0';
             ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText('📋 종목별 비중 · 기간 수익률 · 개별 MDD', 68, 364);
             r.assetStats.slice(0, 5).forEach((a, i) => {
                 const y = 398 + i * 28;
-                ctx.fillStyle = '#f8fafc';
+                ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
                 ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(`${a.name} (${a.code})`, 68, y);
-                ctx.fillStyle = '#94a3b8';
+                ctx.fillText(fitCanvasEllipsis(ctx, `${a.name} (${a.code})`, 270), 68, y, 270);
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
                 ctx.fillText(`비중 ${a.weightPct.toFixed(0)}%`, 380, y);
-                ctx.fillStyle = a.totRet >= 0 ? '#f87171' : '#38bdf8';
+                ctx.fillStyle = a.totRet >= 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#0284c7' : '#38bdf8');
                 ctx.fillText(`수익률 ${fmtPct(a.totRet)}`, 540, y);
-                ctx.fillStyle = '#38bdf8';
+                ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
                 ctx.fillText(`MDD ${a.mdd.toFixed(1)}%`, 760, y);
-                ctx.fillStyle = '#34d399';
+                ctx.fillStyle = isLight ? '#047857' : '#34d399';
                 ctx.fillText(`기여도 ${fmtPct(a.contrib)}`, 950, y);
             });
             return { canvas, filename: `dajavata_xray_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
         }
 
         // mode === 'daily' (메인 홈 AI 데일리 시황 카드)
+        const isLight = !!(document.body && document.body.classList.contains('light-theme'));
         const headline = (payload.headline || document.querySelector('.mh-daily-ai-head strong')?.textContent || 'DAJAVATA 오늘의 증시 시황').trim();
         const summary = (payload.summary || '').trim();
         const themes = Array.isArray(payload.themes) ? payload.themes.slice(0, 4) : [];
@@ -2368,30 +2504,42 @@
 
         // 요약 박스
         drawRoundRect(ctx, 44, 174, W - 88, 128, 14);
-        ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+        ctx.fillStyle = isLight ? '#ffffff' : 'rgba(30, 41, 59, 0.72)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.3)';
+        ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(56, 189, 248, 0.3)';
         ctx.stroke();
 
-        ctx.fillStyle = '#e2e8f0';
+        ctx.fillStyle = isLight ? '#1e293b' : '#e2e8f0';
         ctx.font = '600 20px Pretendard, "Malgun Gothic", sans-serif';
-        const words = (summary || headline).split(' ');
+        const maxLineW = W - 140;
+        const words = (summary || headline).split(/\s+/).filter(Boolean);
         let line = '', ly = 216;
-        for (const w of words) {
+        const maxLines = 3;
+        let lineIdx = 0;
+        for (let wi = 0; wi < words.length; wi++) {
+            const w = words[wi];
             const test = line ? `${line} ${w}` : w;
-            if (ctx.measureText(test).width > W - 140) {
-                ctx.fillText(line, 68, ly);
-                line = w;
+            if (ctx.measureText(test).width > maxLineW) {
+                if (lineIdx >= maxLines - 1) {
+                    const remaining = line ? `${line} ${words.slice(wi).join(' ')}` : words.slice(wi).join(' ');
+                    ctx.fillText(fitCanvasEllipsis(ctx, remaining, maxLineW), 68, ly, maxLineW);
+                    line = '';
+                    break;
+                }
+                ctx.fillText(fitCanvasEllipsis(ctx, line || w, maxLineW), 68, ly, maxLineW);
+                line = line ? w : '';
                 ly += 34;
-                if (ly > 290) break;
+                lineIdx += 1;
             } else {
                 line = test;
             }
         }
-        if (line && ly <= 290) ctx.fillText(line, 68, ly);
+        if (line && lineIdx < maxLines) {
+            ctx.fillText(fitCanvasEllipsis(ctx, line, maxLineW), 68, ly, maxLineW);
+        }
 
         // 주도 테마 4개 카드
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
         ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
         ctx.fillText('🔥 당일 실시간 주도 테마 TOP 4', 44, 344);
 
@@ -2400,23 +2548,23 @@
             const cx = 44 + idx * (cw + 21);
             const cy = 364;
             drawRoundRect(ctx, cx, cy, cw, ch, 14);
-            ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(30, 41, 59, 0.85)';
             ctx.fill();
-            ctx.strokeStyle = 'rgba(59, 130, 246, 0.42)';
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(59, 130, 246, 0.42)';
             ctx.stroke();
 
-            ctx.fillStyle = '#38bdf8';
+            ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8';
             ctx.font = '800 14px Pretendard, "Malgun Gothic", sans-serif';
             ctx.fillText(`RANK #${idx + 1}`, cx + 20, cy + 36);
 
-            ctx.fillStyle = '#f8fafc';
+            ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
             ctx.font = '900 22px Pretendard, "Malgun Gothic", sans-serif';
-            ctx.fillText(String(t.name || '').slice(0, 11), cx + 20, cy + 82);
+            ctx.fillText(fitCanvasEllipsis(ctx, String(t.name || ''), cw - 40), cx + 20, cy + 82, cw - 40);
 
             const d1 = Number(t.day1 || 0);
-            ctx.fillStyle = d1 >= 0 ? '#f87171' : '#38bdf8';
+            ctx.fillStyle = d1 >= 0 ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#0284c7' : '#38bdf8');
             ctx.font = '900 28px Pretendard, "Malgun Gothic", sans-serif';
-            ctx.fillText(fmtPct(d1), cx + 20, cy + 128);
+            ctx.fillText(fmtPct(d1), cx + 20, cy + 128, cw - 40);
         });
 
         return { canvas, filename: `dajavata_daily_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
@@ -2849,7 +2997,10 @@
                     </div>
                     <div style="margin-bottom:12px;">
                         <label class="dj-field-lbl">적용 원/달러 환율 · <span id="dj-tax-fx-badge" data-fx-source="${esc(effectiveFxMeta.source)}">${esc(fxHonestLabel)}</span></label>
-                        <input type="number" class="dj-input" id="dj-tax-fx" value="${fx.toFixed(1)}" step="1">
+                        <div style="display:flex; gap:6px; align-items:center;">
+                            <input type="number" class="dj-input" id="dj-tax-fx" value="${fx.toFixed(1)}" step="1" style="flex:1;">
+                            <button type="button" class="dj-btn-secondary" id="dj-tax-fx-reset" style="white-space:nowrap; padding:7px 10px; font-size:11.5px;" title="수동 환율 입력을 해제하고 실시간/캐시 환율로 자동 동기화">🔄 자동 환율 복원</button>
+                        </div>
                     </div>
                     ${taxCalcState.rows.map((r, i) => `
                         <div class="dj-calc-stage-row dj-tax-stage-row">
@@ -2980,6 +3131,21 @@
             taxCalcState.fxUpdatedAt = null;
             renderUsTaxCalculator(el);
         });
+        const fxResetBtn = el.querySelector('#dj-tax-fx-reset');
+        if (fxResetBtn) fxResetBtn.addEventListener('click', async () => {
+            taxCalcState.fxCustom = false;
+            let meta = getUsdKrwMeta();
+            if (meta.source === 'fallback') {
+                await ensureSuiteDatasets();
+                meta = getUsdKrwMeta();
+            }
+            if (meta.rate > 900 && meta.rate < 2500) {
+                taxCalcState.fxRate = meta.rate;
+                taxCalcState.fxSource = meta.source;
+                taxCalcState.fxUpdatedAt = meta.updatedAt || null;
+            }
+            if (el && el.isConnected) renderUsTaxCalculator(el);
+        });
         if (!taxCalcState.fxCustom && effectiveFxMeta.source === 'fallback' && !memCache.marketIndices) {
             ensureSuiteDatasets().then(() => {
                 if (taxCalcState.fxCustom || !el || !el.isConnected) return;
@@ -3091,6 +3257,7 @@
 
         let asset = init;
         let principal = init;
+        let cumCashDiv = 0;
         const yearly = [];
         for (let y = 1; y <= yrs; y++) {
             for (let m = 0; m < 12; m++) {
@@ -3098,22 +3265,35 @@
                 principal += monthly;
                 asset *= (1 + grw / 12);
                 const monthDivNet = asset * (yld / 12) * (1 - taxRate);
-                if (divCalcState.drip) asset += monthDivNet;
+                if (divCalcState.drip) {
+                    asset += monthDivNet;
+                } else {
+                    cumCashDiv += monthDivNet;
+                }
             }
             const netMonthlyDiv = (asset * yld * (1 - taxRate)) / 12;
-            yearly.push({ year: y, principal, asset, profit: asset - principal, netMonthlyDiv });
+            const totalWealth = asset + cumCashDiv;
+            yearly.push({
+                year: y,
+                principal,
+                asset,
+                cumCashDiv,
+                totalWealth,
+                profit: totalWealth - principal,
+                netMonthlyDiv,
+            });
         }
 
         const last = yearly[yearly.length - 1];
-        // SVG 스택드 성장 차트
+        // SVG 스택드 성장 차트 (비재투자 시 누적 현금배당 포함 총 자산 기준)
         const W = 680, H = 190, padL = 56, padR = 16, padT = 16, padB = 24;
         const plotYearly = yearly.length === 1
-            ? [{ year: 0, asset: init, principal: init }, ...yearly]
+            ? [{ year: 0, totalWealth: init, asset: init, principal: init }, ...yearly]
             : yearly;
-        const maxA = Math.max(1, ...plotYearly.map(d => Math.max(Number(d.asset) || 0, Number(d.principal) || 0)));
+        const maxA = Math.max(1, ...plotYearly.map(d => Math.max(Number(d.totalWealth) || 0, Number(d.principal) || 0)));
         const xOf = (i) => padL + (i / Math.max(1, plotYearly.length - 1)) * (W - padL - padR);
         const yOf = (v) => padT + (1 - v / maxA) * (H - padT - padB);
-        const aPts = plotYearly.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.asset).toFixed(1)}`).join(' ');
+        const aPts = plotYearly.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.totalWealth).toFixed(1)}`).join(' ');
         const pPts = plotYearly.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.principal).toFixed(1)}`).join(' ');
         const aArea = `${padL},${H - padB} ${aPts} ${W - padR},${H - padB}`;
         const pArea = `${padL},${H - padB} ${pPts} ${W - padR},${H - padB}`;
@@ -3161,14 +3341,18 @@
                     <div class="dj-panel-title">📈 ${yrs}년 후 예상 자산 & 세후 월배당</div>
                     <div class="dj-kpi-grid" style="grid-template-columns:1fr 1fr;">
                         <div class="dj-kpi-card">
-                            <span class="k-lbl">${yrs}년 후 최종 평가자산</span>
-                            <span class="k-val dj-em">${(last.asset / 1e8).toFixed(2)}억 원</span>
-                            <span class="k-sub">원금 ${(last.principal / 1e8).toFixed(2)}억 + 수익 ${(last.profit / 1e8).toFixed(2)}억</span>
+                            <span class="k-lbl">${divCalcState.drip ? `${yrs}년 후 최종 평가자산` : `${yrs}년 후 총 자산 (평가 + 현금배당)`}</span>
+                            <span class="k-val dj-em">${(last.totalWealth / 1e8).toFixed(2)}억 원</span>
+                            <span class="k-sub">${divCalcState.drip
+                                ? `원금 ${(last.principal / 1e8).toFixed(2)}억 + 수익 ${(last.profit / 1e8).toFixed(2)}억`
+                                : `평가 ${(last.asset / 1e8).toFixed(2)}억 + 누적 현금배당 ${(last.cumCashDiv / 1e8).toFixed(2)}억 · 총수익 ${(last.profit >= 0 ? '+' : '')}${(last.profit / 1e8).toFixed(2)}억`}</span>
                         </div>
                         <div class="dj-kpi-card">
                             <span class="k-lbl">${yrs}년 차 세후 월 수령 배당금</span>
                             <span class="k-val dj-amb">월 ${fmtNum(Math.round(last.netMonthlyDiv / 10000))}만 원</span>
-                            <span class="k-sub">연간 세후 ${fmtNum(Math.round((last.netMonthlyDiv * 12) / 10000))}만 원</span>
+                            <span class="k-sub">${divCalcState.drip
+                                ? `연간 세후 ${fmtNum(Math.round((last.netMonthlyDiv * 12) / 10000))}만 원`
+                                : `연간 세후 ${fmtNum(Math.round((last.netMonthlyDiv * 12) / 10000))}만 · 누적 현금배당 ${fmtNum(Math.round(last.cumCashDiv / 10000))}만 원`}</span>
                         </div>
                     </div>
                     <svg viewBox="0 0 ${W} ${H}" width="100%" style="max-height:195px; display:block;" aria-label="복리 자산 성장 차트">
@@ -3180,8 +3364,8 @@
                         <text x="${padL - 6}" y="${H - padB}" text-anchor="end" font-size="10" fill="${svgAxisClr}">0</text>
                         <text x="${padL}" y="${H - 6}" font-size="10" fill="${svgAxisClr}">${yrs === 1 ? '시작(0년)' : '1년차'}</text>
                         <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="${svgAxisClr}">${yrs}년차</text>
-                        <text x="${padL + 8}" y="${padT + 10}" font-size="11" font-weight="700" fill="${svgAssetClr}">● 최종 평가자산</text>
-                        <text x="${padL + 115}" y="${padT + 10}" font-size="11" font-weight="700" fill="${svgPrinClr}">--- 누적 납입원금</text>
+                        <text x="${padL + 8}" y="${padT + 10}" font-size="11" font-weight="700" fill="${svgAssetClr}">${divCalcState.drip ? '● 최종 평가자산' : '● 총 자산 (평가+현금배당)'}</text>
+                        <text x="${divCalcState.drip ? padL + 115 : padL + 165}" y="${padT + 10}" font-size="11" font-weight="700" fill="${svgPrinClr}">--- 누적 납입원금</text>
                     </svg>
                 </div>
             </div>

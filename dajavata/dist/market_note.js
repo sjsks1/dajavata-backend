@@ -1377,6 +1377,7 @@
             pctPos = Math.round((below / vals.length) * 100);
         }
         const pctZone = pctPos <= 25 ? '역사적 저평가권' : (pctPos >= 75 ? '역사적 고평가권' : '역사적 중립 구간');
+        const topPctLabel = pctPos >= 100 ? '상위 1% (5년 최고권)' : `상위 ${Math.max(1, 100 - pctPos)}%`;
 
         // Leverage ratio: Credit / Customer Deposit %
         const levRatio = (Number(latestFund.depositJo) > 0 && Number(latestFund.creditJo) > 0)
@@ -1436,7 +1437,7 @@
                 </h3>
                 <div class="mn-pct-box">
                     <div class="mn-pct-head">
-                        <span><strong>5년 역사적 위치:</strong> 상위 ${(100 - pctPos)}% (백분위 <strong>${pctPos}%</strong>)</span>
+                        <span><strong>5년 역사적 위치:</strong> ${topPctLabel} (백분위 <strong>${pctPos}%</strong>)</span>
                         <span class="mn-badge-risk ${pctPos <= 25 ? 'mn-badge-low' : (pctPos >= 75 ? 'mn-badge-high' : 'mn-badge-blue')}">${pctZone}</span>
                     </div>
                     <div class="mn-pct-track"><div class="mn-pct-marker" style="left:${Math.max(3, Math.min(97, pctPos))}%;"></div></div>
@@ -1567,6 +1568,37 @@
         }
     }
 
+    function syncMarketNoteSeoAndDrawer(deskId) {
+        const metaMap = {
+            pulse: {
+                title: '마켓 인텔리전스 (PULSE)',
+                desc: '장전 반도체 상관, 한·미 공포탐욕·20일 ADR, 관세청 10대 수출 모멘텀, SEIBro 의무보유 해제, 공모주 청약, 5년 시장 밸류에이션'
+            },
+            exports: {
+                title: 'K-수출 모멘텀 · 마켓 인텔리전스',
+                desc: '관세청 10대 수출 품목 YoY 모멘텀 및 국내 관련주 실시간 스크리닝'
+            },
+            events: {
+                title: '수급 이벤트 레이더 · 마켓 인텔리전스',
+                desc: 'SEIBro 의무보유 등록 해제 물량, 공모주 청약 및 주요 수급 이벤트 레이더'
+            },
+            valuation: {
+                title: '시장 밸류 · 컨센서스 · 마켓 인텔리전스',
+                desc: 'KOSPI·KOSDAQ 5년 PER/PBR 밸류에이션 밴드, 예탁금·신용 추이 및 시장 컨센서스'
+            }
+        };
+        const m = metaMap[deskId] || metaMap.pulse;
+        if (typeof window.dajavataUpdateSeoMeta === 'function') {
+            window.dajavataUpdateSeoMeta(m.title, m.desc);
+        } else {
+            document.title = `${m.title} | DAJAVATA(다자바타)`;
+        }
+        const sidebarEl = document.getElementById('sidebar') || document.querySelector('.sidebar');
+        if (sidebarEl) sidebarEl.classList.remove('mobile-open', 'open');
+        const overlayEl = document.getElementById('sidebar-overlay') || document.querySelector('.sidebar-overlay');
+        if (overlayEl) overlayEl.classList.remove('active', 'open');
+    }
+
     function switchDesk(deskId, opts = {}) {
         const valid = ['pulse', 'exports', 'events', 'valuation'];
         if (!valid.includes(deskId)) deskId = 'pulse';
@@ -1574,6 +1606,8 @@
         if (opts.eventsSub) state.eventsSub = opts.eventsSub;
         else if (deskId === 'events') state.eventsSub = 'all';
         if (opts.anchor) state.pendingAnchor = opts.anchor;
+
+        syncMarketNoteSeoAndDrawer(deskId);
 
         const root = document.getElementById('market-note-container');
         if (root) {
@@ -1723,6 +1757,7 @@
             document.querySelectorAll('.menu-group li').forEach(li => li.classList.remove('active'));
             const mnLi = document.querySelector('#home-menu-list li[data-action="market-note"]');
             if (mnLi) mnLi.classList.add('active');
+            syncMarketNoteSeoAndDrawer(state.activeDesk);
 
             if (updateUrl) {
                 try {

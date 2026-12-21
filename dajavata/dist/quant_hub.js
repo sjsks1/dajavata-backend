@@ -9,7 +9,7 @@
  *   4. 섹터·동종업계 비교 (quant-peer) — 계층형 섹터/테마 자금 쏠림 & 1:1 Peer 비교
  *   5. 한·미 ETF 파인더 (quant-etf-finder) — 카테고리별 ETF 스크리너 & 비교
  *   6. 증시 일정 캘린더 (quant-calendar) — 실적·IPO·분할·배당·거시경제 월간 달력
- *   7. 대가·큰손 포트폴리오 (quant-guru) — 미국 338명 구루(13F) & 한국 6대 큰손 포트폴리오
+ *   7. 대가·큰손 포트폴리오 (quant-guru) — 미국 월가 구루(SEC 13F) & 한국 6대 큰손 포트폴리오
  *   8. 머니 플로우 (quant-money-flow) — 연도별 IPO·기준금리·MMF/예탁금·선물 포지셔닝
  * ============================================================================
  */
@@ -69,8 +69,8 @@
         },
         'quant-guru': {
             badge: 'GURU & SMART MONEY',
-            title: '대가·큰손 포트폴리오 (Guru Portfolio — 338 Gurus & KRX 큰손)',
-            sub: '워런 버핏·레이 달리오 등 월가 대가 338명(SEC 13F)과 국민연금·외국인·한국 가치투자 대가의 핵심 보유 종목 추적'
+            title: '대가·큰손 포트폴리오 (Guru Portfolio — US Gurus & KRX 큰손)',
+            sub: '워런 버핏·레이 달리오 등 월가 대가(SEC 13F)와 국민연금·외국인·한국 가치투자 대가의 핵심 보유 종목 추적'
         },
         'quant-money-flow': {
             badge: 'MACRO LIQUIDITY',
@@ -87,6 +87,46 @@
         breakout: { label: 'Breakout(돌파)', cls: 'qh-sig-breakout', weight: '×0.8' },
         analyst: { label: 'Analyst(리레이팅)', cls: 'qh-sig-analyst', weight: '×0.8' }
     };
+
+    function getNowKstParts() {
+        const nowBase = new Date();
+        const nowUtc = nowBase.getTime() + (nowBase.getTimezoneOffset() * 60000);
+        const nowKst = new Date(nowUtc + (9 * 3600000));
+        return {
+            year: nowKst.getFullYear(),
+            month: nowKst.getMonth() + 1,
+            day: nowKst.getDate()
+        };
+    }
+
+    function isUsSafe(code) {
+        if (typeof window.dajavataIsUsStock === 'function') {
+            return window.dajavataIsUsStock(code);
+        }
+        const c = String(code || '').trim().toUpperCase();
+        if (/^\d{6}$/.test(c) || /^Q\d{6}$/.test(c) || /^[0-9][0-9A-Z]{5}$/.test(c)) return false;
+        return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(c);
+    }
+
+    function getResolvedModuleMeta(tabId) {
+        const base = MODULE_META[tabId] || MODULE_META['quant-rising'];
+        if (tabId === 'quant-guru') {
+            const gItems = state.cache && state.cache.guru && state.cache.guru.us && Array.isArray(state.cache.guru.us.items)
+                ? state.cache.guru.us.items
+                : [];
+            const cnt = gItems.length;
+            if (cnt > 0) {
+                return {
+                    ...base,
+                    title: `대가·큰손 포트폴리오 (Guru Portfolio — ${cnt} Gurus & KRX 큰손)`,
+                    sub: `워런 버핏·레이 달리오 등 월가 대가 ${cnt}명(SEC 13F)과 국민연금·외국인·한국 가치투자 대가의 핵심 보유 종목 추적`
+                };
+            }
+        }
+        return base;
+    }
+
+    const _initKst = getNowKstParts();
 
     // 내부 상태 관리
     const state = {
@@ -113,8 +153,8 @@
         etfCategoryUS: 'ALL',
         etfSearch: '',
         calCategory: 'earnings',        // 'earnings' | 'ipo' | 'split' | 'dividend' | 'economic'
-        calYear: new Date().getFullYear(),
-        calMonth: new Date().getMonth() + 1,
+        calYear: _initKst.year,
+        calMonth: _initKst.month,
         calSelectedDate: null,
         calFilterMode: 'key',           // 'key' (S&P500/Nasdaq100/KOSPI200 주요주) | 'all' (전체 종목)
         calSearch: '',
@@ -192,20 +232,23 @@
     }
 
     // 차트 스캐너 연동 헬퍼 (한국 전 종목 + 미국 6,000+ 전 종목 완벽 직결)
-    window.openInDajavataScanner = function (code, name) {
+    window.openInDajavataScanner = async function (code, name) {
         if (!code || code === 'MACRO') return;
+        if (!window.ChartScanner && typeof window.ensureChartScannerLoaded === 'function') {
+            try {
+                await window.ensureChartScannerLoaded();
+            } catch (e) {}
+        }
         if (window.ChartScanner && typeof window.ChartScanner.show === 'function') {
             if (typeof window._dajavataUpdateUrlState === 'function') {
                 window._dajavataUpdateUrlState({ view: 'scanner', code: code, id: null, name: null, tab: null, action: null, market: null, page: null });
             }
             window.ChartScanner.show();
             if (typeof window.ChartScanner.selectStock === 'function') {
-                setTimeout(() => {
-                    window.ChartScanner.selectStock(code, name || '');
-                }, 80);
+                window.ChartScanner.selectStock(code, name || '', { skipUrlSync: false });
             }
         } else {
-            const isKR = /^\d{6}$/.test(code);
+            const isKR = !isUsSafe(code);
             const url = isKR
                 ? `https://finance.naver.com/item/main.naver?code=${code}`
                 : `https://finance.yahoo.com/quote/${code}`;
@@ -433,8 +476,8 @@
             // 2차: 현재 캐시의 Rising Top / Peer / Guru / 상위 KR ETF 60종 중 1차에 없는 종목·ETF 추가 실시간 조회
             const missingCodes = new Set();
             const collect = (code) => {
-                const s = String(code || '');
-                if (/^\d{6}$/.test(s) && !pmap[s]) missingCodes.add(s);
+                const s = String(code || '').trim();
+                if (s && !isUsSafe(s) && !pmap[s]) missingCodes.add(s);
             };
             ((state.cache.rising && state.cache.rising.kr && state.cache.rising.kr.top) || []).forEach(r => collect(r.s));
             ((state.cache.peer && state.cache.peer.kr) || []).slice(0, 10).forEach(g => (g.peers || []).forEach(p => collect(p.code)));
@@ -691,7 +734,7 @@
 
     // 상단 공통 헤더 및 8대 모듈 네비게이션 렌더링
     function renderTopHeader() {
-        const meta = MODULE_META[state.currentTab] || MODULE_META['quant-rising'];
+        const meta = getResolvedModuleMeta(state.currentTab);
         const rawUpd = (state.cache && state.cache.updated_at) ? state.cache.updated_at : '';
         const updatedStr = formatEffectiveQuantUpdateTime(rawUpd);
 
@@ -1080,7 +1123,7 @@
                     <span class="qh-filter-label">정렬:</span>
                     <button type="button" class="qh-pill ${state.promisingSort === 'drop' ? 'active' : ''}" data-prom-sort="drop">낙폭 큰 순</button>
                     <button type="button" class="qh-pill ${state.promisingSort === 'mc' ? 'active' : ''}" data-prom-sort="mc">시가총액 순</button>
-                    <button type="button" class="qh-pill ${state.promisingSort === 'chg' ? 'active' : ''}" data-prom-sort="chg">당일 반등 순</button>
+                    <button type="button" class="qh-pill ${state.promisingSort === 'chg' ? 'active' : ''}" data-prom-sort="chg">${mkt === 'US' ? '1년 변동률 순' : '당일 반등 순'}</button>
                     <input type="text" class="qh-search-input" id="qh-prom-search" placeholder="종목명·섹터 검색..." value="${esc(state.promisingSearch)}">
                 </div>
             </div>
@@ -1681,7 +1724,9 @@
             };
         };
 
-        const earnings = [
+        // 실제 분기 실적 발표 월(1, 2, 4, 5, 7, 8, 10, 11월)에만 국내 주요 기업 정기 실적 예상 일정 표시 (비실적월 3, 6, 9, 12월 제외)
+        const isEarningsSeasonMonth = [1, 2, 4, 5, 7, 8, 10, 11].includes(Number(month));
+        const earnings = isEarningsSeasonMonth ? [
             { date: clampBusinessDay(year, month, 7), code: '005930', name: '삼성전자', when: 'pre', title: `삼성전자 (005930) ${qLabel} 잠정실적 및 가이던스`, sub: '반도체(DS)·디스플레이·MX 부문 영업이익 컨센서스 점검', badge: '잠정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
             { date: clampBusinessDay(year, month, 8), code: '373220', name: 'LG에너지솔루션', when: 'post', title: `LG에너지솔루션 (373220) ${qLabel} 잠정실적 발표`, sub: '북미 AMPC 세액공제 반영 규모 및 배터리 출하량 점검', badge: '잠정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
             { date: clampBusinessDay(year, month, 15), code: '005490', name: 'POSCO홀딩스', when: 'post', title: `POSCO홀딩스 (005490) ${qLabel} 기업설명회(IR)`, sub: '철강 스프레드 및 리튬·이차전지소재 부문 실적 발표', badge: '기업IR', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
@@ -1697,7 +1742,7 @@
             { date: clampBusinessDay(year, month, 30), code: '005930', name: '삼성전자', when: 'pre', title: `삼성전자 (005930) 사업부별 확정 실적 및 컨퍼런스콜`, sub: 'DS(반도체)·SDC·MX 사업부별 세부 손익 및 CAPEX 발표', badge: '컨퍼런스콜', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
             { date: clampBusinessDay(year, month, 30), code: '034020', name: '두산에너빌리티', when: 'post', title: `두산에너빌리티 (034020) ${qLabel} 실적 및 원전/SMR 수주 점검`, sub: '체코 원전 및 북미 SMR 기자재 수주 파이프라인 발표', badge: '확정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
             { date: clampBusinessDay(year, month, 31), code: '035420', name: 'NAVER', when: 'pre', title: `NAVER (035420) ${qLabel} 경영실적 컨퍼런스콜`, sub: '서치플랫폼 AI 광고 효율 개선 및 커머스 성장률 점검', badge: '장전발표', key: true, isEstimated: true, scheduleSource: 'rule_estimate' }
-        ].map(enrichKrEvent);
+        ].map(enrichKrEvent) : [];
 
         const ymPrefix = `${year}-${String(month).padStart(2, '0')}`;
         const liveKrIpos = ((state.cache && state.cache.money_flow && state.cache.money_flow.krLatestIpos) || [])
@@ -2229,7 +2274,7 @@
                                     ${mkt === 'KR' ? `<td class="right" style="font-family:monospace; font-weight:700; color:var(--text-main);" title="최근 주가 (당일 기준)">${ev.recentPrice ? `${Math.round(ev.recentPrice).toLocaleString('ko-KR')}원` : '-'}</td>` : ''}
                                     <td class="center">
                                         ${ev.code && ev.code !== 'MACRO' ? `
-                                            <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.title)}">AI 차트</button>
+                                            <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.title)}">AI 차트</button>
                                         ` : '-'}
                                     </td>
                                 </tr>
@@ -2242,7 +2287,7 @@
     }
 
     // =========================================================================
-    // [모듈 7] 대가·큰손 포트폴리오 (Guru Portfolio — 338 US Gurus & KR 큰손)
+    // [모듈 7] 대가·큰손 포트폴리오 (Guru Portfolio — US Gurus & KR 큰손)
     // =========================================================================
     function renderGuruView() {
         const mkt = state.market;
@@ -2327,7 +2372,7 @@
             `;
         }
 
-        // US 338 Gurus View
+        // US Gurus View (SEC 13F)
         const usData = state.cache.guru.us || {};
         const allGurus = usData.items || [];
         const term = state.guruSearch.trim().toLowerCase();
@@ -2372,7 +2417,7 @@
                 <!-- 좌측: 구루 카드 목록 -->
                 <div class="qh-table-card" style="padding:14px; max-height:700px; overflow-y:auto;">
                     <div style="margin-bottom:10px; font-size:12.5px; color:var(--text-muted);">
-                        검색된 월가 구루: <b style="color:var(--text-main);">${filteredGurus.length}명</b> / 전체 338명 (SEC 13F 공시 기준)
+                        검색된 월가 구루: <b style="color:var(--text-main);">${filteredGurus.length}명</b> / 전체 ${allGurus.length}명 (SEC 13F 공시 기준)
                     </div>
                     <div class="qh-guru-grid">
                         ${filteredGurus.slice(0, 90).map(g => `
@@ -3392,9 +3437,9 @@
         const todayMonthBtn = container.querySelector('#qh-cal-today-btn');
         if (todayMonthBtn) {
             todayMonthBtn.addEventListener('click', () => {
-                const now = new Date();
-                state.calYear = now.getFullYear();
-                state.calMonth = now.getMonth() + 1;
+                const kstNow = getNowKstParts();
+                state.calYear = kstNow.year;
+                state.calMonth = kstNow.month;
                 state.calSelectedDate = null;
                 ensureCalendarMonthLoaded(state.calYear, state.calMonth);
             });
@@ -3579,7 +3624,7 @@
 
     function syncQuantDocumentTitle() {
         try {
-            const meta = MODULE_META[state.currentTab] || MODULE_META['quant-rising'];
+            const meta = getResolvedModuleMeta(state.currentTab);
             const tabTitle = (meta && meta.title) ? meta.title : '글로벌 퀀트 & 마켓 허브';
             const mktLabel = state.market === 'US' ? 'US' : 'KR';
             const fullTitle = `${tabTitle} (${mktLabel}) | DAJAVATA(다자바타)`;

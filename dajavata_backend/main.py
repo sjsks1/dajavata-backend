@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
@@ -389,8 +389,8 @@ def sanitize_html_content(raw_html: str) -> str:
         cleaned,
         flags=re.IGNORECASE,
     )
-    # 3. 인라인 이벤트 핸들러 제거 (큰따옴표/작은따옴표/무따옴표/개행 포함)
-    cleaned = re.sub(r'\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+    # 3. 인라인 이벤트 핸들러 제거 (큰따옴표/작은따옴표/무따옴표/개행 및 HTML5 '/' 구분자 우회 포함)
+    cleaned = re.sub(r'[\s/]+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
     # 4. 위험 URI 스킴(javascript:, vbscript:, data:text/html 등) 무력화
     cleaned = re.sub(
         r'(href|src|action|formaction|xlink:href)\s*=\s*(["\']?)\s*(?:javascript|vbscript|data\s*:\s*text/html)[^"\'\s>]*\2',
@@ -1328,7 +1328,8 @@ def get_effective_kst_slot(file_kst_dt):
     return slot_dt
 
 @app.get("/api/themes")
-def get_themes():
+def get_themes(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     cache_candidates = [
         'data/theme_cache.json',
         '../data/theme_cache.json',
@@ -1646,8 +1647,9 @@ _live_fundamentals_cache = None
 _live_fundamentals_time = 0
 
 @app.get("/api/stocks/fundamentals")
-def get_stocks_fundamentals():
+def get_stocks_fundamentals(response: Response):
     global _live_fundamentals_cache, _live_fundamentals_time
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now = time.time()
     if _live_fundamentals_cache and (now - _live_fundamentals_time < 60):
         return _live_fundamentals_cache
@@ -2001,13 +2003,14 @@ _heatmap_refresh_lock = threading.Lock()
 
 
 @app.get("/api/market/heatmap-live")
-def get_market_heatmap_live(refresh: bool = False):
+def get_market_heatmap_live(response: Response, refresh: bool = False):
     """
     메인 홈 히트맵 및 지수 상황판용 실시간 동기화 API:
     1) 한국·미국·유럽·아시아·환율·원자재 28대 글로벌 지수 실시간 시세·고가/저가·52주 최고/최저·당일 스파크라인(Yahoo Finance v8 + 네이버)
     2) 네이버 증권 KOSPI/KOSDAQ 시가총액 상위 600개 종목의 당일 실시간 종가·등락률·시총 일괄 반환
     """
     import urllib.parse
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now_ts = time.time()
     min_ttl = 20.0 if refresh else 45.0
     if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
@@ -3041,9 +3044,12 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     if idx_t >= len(closes) or closes[idx_t] is None:
                                         continue
                                     c_val = float(closes[idx_t])
+                                    if c_val <= 0:
+                                        continue
                                     o_val = float(opens[idx_t]) if (idx_t < len(opens) and opens[idx_t] is not None) else c_val
                                     h_val = float(highs[idx_t]) if (idx_t < len(highs) and highs[idx_t] is not None) else max(o_val, c_val)
                                     l_val = float(lows[idx_t]) if (idx_t < len(lows) and lows[idx_t] is not None) else min(o_val, c_val)
+                                    o_val, h_val, l_val, c_val = _sanitize_ohlc_bar(o_val, h_val, l_val, c_val)
                                     v_val = int(vols[idx_t]) if (idx_t < len(vols) and vols[idx_t] is not None) else 0
                                     if is_intra and us_needs_resample and us_bucket_min:
                                         raw_intra_bars.append((ts, o_val, h_val, l_val, c_val, v_val))
@@ -3058,19 +3064,23 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                             "volume": v_val
                                         })
                                     else:
-                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=_us_eastern_tz_for_ts(ts))
                                         d_str = dt_obj.strftime("%Y%m%d")
-                                        if d_str in seen_dates:
-                                            continue
-                                        seen_dates.add(d_str)
-                                        priceInfos.append({
+                                        bar_obj = {
                                             "localDate": d_str,
                                             "openPrice": round(o_val, 4),
                                             "highPrice": round(h_val, 4),
                                             "lowPrice": round(l_val, 4),
                                             "closePrice": round(c_val, 4),
                                             "volume": v_val
-                                        })
+                                        }
+                                        if priceInfos and priceInfos[-1]["localDate"] == d_str:
+                                            priceInfos[-1] = bar_obj
+                                            continue
+                                        if d_str in seen_dates:
+                                            continue
+                                        seen_dates.add(d_str)
+                                        priceInfos.append(bar_obj)
                                 if is_intra and us_needs_resample and us_bucket_min and raw_intra_bars:
                                     priceInfos = _resample_yahoo_intraday(raw_intra_bars, us_bucket_min, tz_mode="US", vol_key="volume", price_digits=4)
                                 elif periodType in ("yearCandle", "year") and priceInfos:
@@ -3202,9 +3212,12 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                         if idx_t >= len(closes) or closes[idx_t] is None:
                                             continue
                                         c_val = float(closes[idx_t])
+                                        if c_val <= 0:
+                                            continue
                                         o_val = float(opens[idx_t]) if (idx_t < len(opens) and opens[idx_t] is not None) else c_val
                                         h_val = float(highs[idx_t]) if (idx_t < len(highs) and highs[idx_t] is not None) else max(o_val, c_val)
                                         l_val = float(lows[idx_t]) if (idx_t < len(lows) and lows[idx_t] is not None) else min(o_val, c_val)
+                                        o_val, h_val, l_val, c_val = _sanitize_ohlc_bar(o_val, h_val, l_val, c_val)
                                         v_val = int(vols[idx_t]) if (idx_t < len(vols) and vols[idx_t] is not None) else 0
                                         if kr_needs_resample:
                                             raw_bars.append((ts, o_val, h_val, l_val, c_val, v_val))
@@ -3445,8 +3458,9 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
 _quant_hub_live_cache = {"ts": 0.0, "data": None}
 
 @app.get("/api/quant/hub")
-def get_quant_hub():
+def get_quant_hub(response: Response):
     """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 + 국내 전 종목 실시간 시세 자동 오버레이 반환"""
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now_ts = time.time()
     if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
         return _quant_hub_live_cache["data"]
@@ -4091,7 +4105,7 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
         safe_tickets.append(t_copy)
 
     safe_profiles = {
-        uid: {k: v for k, v in prof.items() if k != "ownerSecretHash"}
+        uid: _strip_profile_secrets(prof)
         for uid, prof in profiles.items()
         if isinstance(prof, dict)
     }
@@ -4121,10 +4135,43 @@ def _safe_int(val, default: int = 0) -> int:
         return default
 
 
-def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
+_RESERVED_PROFILE_IDS = frozenset({"official_desk", "admin", "system"})
+_PRIVATE_PROFILE_KEYS = frozenset({"ownerSecretHash", "ownerSecret", "password", "passwordHash", "secret", "token"})
+
+
+def _strip_profile_secrets(prof: Optional[dict]) -> Optional[dict]:
+    """프로필 응답에서 ownerSecretHash 등 민감 키를 일괄 제거한 안전 복사본 반환"""
+    if not isinstance(prof, dict):
+        return None
+    return {k: v for k, v in prof.items() if k not in _PRIVATE_PROFILE_KEYS}
+
+
+def _enforce_profile_mutation_auth(
+    uid: str,
+    profiles: dict,
+    body: dict,
+    header_owner_secret: str,
+    is_admin: bool,
+) -> str:
+    """예약 ID 사칭 차단 및 기존 프로필 ownerSecretHash 소유권 검증"""
+    uid_clean = str(uid or "").strip()
+    if uid_clean.lower() in _RESERVED_PROFILE_IDS and not is_admin:
+        raise HTTPException(status_code=403, detail="예약된 프로필 ID는 사용할 수 없습니다.")
+    owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
+    existing_prof = profiles.get(uid_clean)
+    if isinstance(existing_prof, dict):
+        stored_owner_hash = str(existing_prof.get("ownerSecretHash") or "")
+        if stored_owner_hash and not is_admin:
+            if not _verify_owner_secret(owner_secret_raw, stored_owner_hash):
+                raise HTTPException(status_code=403, detail="프로필 소유권 인증에 실패했습니다.")
+    return owner_secret_raw
+
+
+def _handle_community_action_sync(body: dict, header_owner_secret: str, header_admin_token: str = "") -> dict:
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="유효하지 않은 요청 본문입니다.")
     action = str(body.get("action") or "").strip()
+    is_admin = is_authorized_admin(token=body.get("token") or header_admin_token)
     with _JSON_IO_LOCK:
         db = _load_community_db_cached()
         profiles = db.setdefault("profiles", {})
@@ -4136,9 +4183,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
             nick = sanitize_html_content(str(body.get("nickname") or "트레이더").strip())[:24]
             if not uid:
                 raise HTTPException(status_code=400, detail="Missing userId")
-            if uid.lower() in ("official_desk", "admin", "system") and not is_authorized_admin(token=body.get("token")):
-                raise HTTPException(status_code=403, detail="예약된 프로필 ID는 변경할 수 없습니다.")
-            owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
+            owner_secret_raw = _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
             prof = profiles.get(uid)
             if not prof:
@@ -4157,10 +4202,6 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
                     prof["ownerSecretHash"] = owner_secret_hash
                 profiles[uid] = prof
             else:
-                stored_owner_hash = str(prof.get("ownerSecretHash") or "")
-                if stored_owner_hash and not is_authorized_admin(token=body.get("token")):
-                    if not _verify_owner_secret(owner_secret_raw, stored_owner_hash):
-                        raise HTTPException(status_code=403, detail="프로필 소유권 인증에 실패했습니다.")
                 if nick:
                     prof["nickname"] = nick
                 if body.get("avatar"):
@@ -4172,20 +4213,26 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
             _recompute_user_tiers(profiles)
             db["updated_at"] = now_str
             _save_community_db(db)
-            safe_prof = {k: v for k, v in profiles[uid].items() if k != "ownerSecretHash"}
-            return {"ok": True, "profile": safe_prof}
+            return {"ok": True, "profile": _strip_profile_secrets(profiles[uid])}
 
         elif action == "share_vault":
             uid = str(body.get("authorId") or "guest").strip()[:64]
-            prof = profiles.setdefault(uid, {
-                "id": uid,
-                "nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
-                "provider": "kakao",
-                "ap": 1,
-                "passes": 3,
-                "tier": 1,
-                "joined_at": today_str,
-            })
+            owner_secret_raw = _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+            owner_secret_hash = _hash_owner_secret(owner_secret_raw)
+            prof = profiles.get(uid)
+            if not prof:
+                prof = {
+                    "id": uid,
+                    "nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                    "provider": "kakao",
+                    "ap": 1,
+                    "passes": 3,
+                    "tier": 1,
+                    "joined_at": today_str,
+                }
+                if owner_secret_hash:
+                    prof["ownerSecretHash"] = owner_secret_hash
+                profiles[uid] = prof
             prof["ap"] = _safe_int(prof.get("ap"), 0) + 1
             prof["passes"] = _safe_int(prof.get("passes"), 0) + 1
             _recompute_user_tiers(profiles)
@@ -4220,11 +4267,13 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
                 del vaults[500:]
             db["updated_at"] = now_str
             _save_community_db(db)
-            return {"ok": True, "item": new_item, "profile": prof}
+            return {"ok": True, "item": new_item, "profile": _strip_profile_secrets(prof)}
 
         elif action == "import_vault":
             item_id = str(body.get("itemId") or "")
-            uid = str(body.get("userId") or "")
+            uid = str(body.get("userId") or "").strip()[:64]
+            if uid:
+                _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             for it in db.get("vaultItems") or []:
                 if it.get("id") == item_id:
                     it["imports"] = _safe_int(it.get("imports"), 0) + 1
@@ -4236,11 +4285,12 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
                     _recompute_user_tiers(profiles)
                     db["updated_at"] = now_str
                     _save_community_db(db)
-                    return {"ok": True, "item": it, "profile": profiles.get(uid)}
+                    return {"ok": True, "item": it, "profile": _strip_profile_secrets(profiles.get(uid))}
             raise HTTPException(status_code=404, detail="Vault item not found")
 
         elif action == "create_post":
             uid = str(body.get("authorId") or "guest").strip()[:64]
+            _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             prof = profiles.get(uid) or {"nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24], "tier": 1}
             new_post = {
                 "id": f"post-{int(time.time() * 1000)}",
@@ -4303,6 +4353,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
 
         elif action == "create_request":
             uid = str(body.get("authorId") or "guest").strip()[:64]
+            _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             reward = max(0, min(5, _safe_int(body.get("rewardPass"), 1)))
             prof = profiles.get(uid)
             if prof and reward > 0:
@@ -4331,7 +4382,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
                 del reqs[300:]
             db["updated_at"] = now_str
             _save_community_db(db)
-            return {"ok": True, "request": new_req, "profile": prof}
+            return {"ok": True, "request": new_req, "profile": _strip_profile_secrets(prof)}
 
         elif action == "submit_research_answer":
             req_id = str(body.get("requestId") or "")
@@ -4367,7 +4418,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
                         raise HTTPException(status_code=403, detail="요청 작성자 본인만 답변을 채택할 수 있습니다.")
                     req_prof = profiles.get(requester_id) or {}
                     stored_req_hash = str(req_prof.get("ownerSecretHash") or "")
-                    if stored_req_hash and not is_authorized_admin(token=body.get("token")):
+                    if stored_req_hash and not is_admin:
                         if not _verify_owner_secret(owner_secret_raw, stored_req_hash):
                             raise HTTPException(status_code=403, detail="요청 작성자 소유권 인증에 실패했습니다.")
                     for ans in (rq.get("answers") or []):
@@ -4442,7 +4493,12 @@ async def post_community_action(req: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="유효하지 않은 JSON 본문입니다.")
     hdr_secret = req.headers.get("x-owner-secret") or ""
-    return await asyncio.to_thread(_handle_community_action_sync, body, hdr_secret)
+    hdr_admin_tok = req.headers.get("x-admin-token") or ""
+    if not hdr_admin_tok:
+        auth_hdr = req.headers.get("authorization") or ""
+        if auth_hdr.lower().startswith("bearer "):
+            hdr_admin_tok = auth_hdr[7:].strip()
+    return await asyncio.to_thread(_handle_community_action_sync, body, hdr_secret, hdr_admin_tok)
 
 
 # --- 트레이더 룸 & 차트 작도 클라우드 백업/복원 API (기기 소유권 시크릿 검증 필수) ---

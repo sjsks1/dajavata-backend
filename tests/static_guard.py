@@ -309,6 +309,42 @@ def main():
         and "isUsStockSafe" in pro_js
         and "나만의 조건검색식 (PRO)" in pro_js,
     )
+    check(
+        "v100 Public homepage admin login UI & modals cleanly removed",
+        "dajavata-admin-auth-modal" not in idx_html
+        and "dajavata-editor-modal" not in idx_html
+        and "admin-new-post-btn" not in idx_html
+        and "footer-admin-btn" not in idx_html
+        and "window.isDajavataAdmin = false" in app_js,
+    )
+    check(
+        "v100 Security C-1/C-2 (Alpha Lounge secret stripping & 5-entity escapeHtml + slash XSS)",
+        "_strip_profile_secrets" in main_py
+        and "_RESERVED_PROFILE_IDS" in main_py
+        and "[\\s/]+on" in main_py
+        and "&quot;" in app_js
+        and "&#39;" in app_js,
+    )
+    check(
+        "v100 Scanner/QuantLab C-5/C-6/H-2..H-6/U-2/U-3/U-4 invariants",
+        "ensureChartScannerLoaded" in idx_html
+        and "isMarketCurrentlyOpen" in cs_js
+        and "createModalA11yGuard" in cql_js
+        and "nextAllowedIdx" in cql_js
+        and "dajavata:vault-restored" in cs_js
+        and "runChartScannerUrlBoot" in cs_js,
+    )
+    check(
+        "v100 Trader/Suite/Pro/CSS C-3/C-4/C-7/H-11..H-13/U-1/U-5 invariants",
+        "res.lossPerUnit * totQ * res.multiplier" not in tr_js
+        and "tw-table-wrap" in tr_js
+        and "tw-rp-sync-pnl" in tr_js
+        and "dajavata_chart_workspace_v1" in tr_js
+        and "fxMode" in suite_js
+        and "dj-tax-fx-reset" in suite_js
+        and "body.light-theme .dajavata-modal-tabs" in st_css
+        and "#theme-table:not(.single-insight-table)" in st_css,
+    )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

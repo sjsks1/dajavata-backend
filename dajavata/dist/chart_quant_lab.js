@@ -231,6 +231,83 @@
     let activeEscHandler = null;
     let activeZoomCleanup = null;
     let activeZoomRedraw = null;
+    let activeModalGuardCleanup = null;
+
+    function createModalA11yGuard(overlayEl, onClose) {
+        const prevFocus = document.activeElement;
+        if (document.body) document.body.dataset.csModalOpen = '1';
+
+        const getFocusables = () => {
+            if (!overlayEl) return [];
+            return Array.from(overlayEl.querySelectorAll(
+                'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )).filter((el) => el.offsetParent !== null);
+        };
+
+        const focusFirst = () => {
+            if (!overlayEl || !overlayEl.isConnected) return;
+            const list = getFocusables();
+            if (list.length > 0 && typeof list[0].focus === 'function') {
+                try { list[0].focus(); } catch (e) {}
+            } else {
+                const dlg = overlayEl.querySelector('.cql-modal, [role="dialog"]') || overlayEl;
+                if (dlg) {
+                    if (!dlg.hasAttribute('tabindex')) dlg.setAttribute('tabindex', '-1');
+                    try { dlg.focus(); } catch (e) {}
+                }
+            }
+        };
+        requestAnimationFrame(focusFirst);
+
+        const onKeydownCapture = (e) => {
+            if (!overlayEl || !overlayEl.isConnected) {
+                cleanup();
+                return;
+            }
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (typeof onClose === 'function') onClose();
+                return;
+            }
+            if (e.key === 'Tab') {
+                const list = getFocusables();
+                if (list.length > 0) {
+                    const first = list[0];
+                    const last = list[list.length - 1];
+                    if (e.shiftKey) {
+                        if (document.activeElement === first || !overlayEl.contains(document.activeElement)) {
+                            e.preventDefault();
+                            last.focus();
+                        }
+                    } else {
+                        if (document.activeElement === last || !overlayEl.contains(document.activeElement)) {
+                            e.preventDefault();
+                            first.focus();
+                        }
+                    }
+                }
+                e.stopPropagation();
+            }
+        };
+        window.addEventListener('keydown', onKeydownCapture, true);
+
+        let cleaned = false;
+        const cleanup = () => {
+            if (cleaned) return;
+            cleaned = true;
+            window.removeEventListener('keydown', onKeydownCapture, true);
+            if (document.body) {
+                const anyStillOpen = document.querySelector('.cql-modal-overlay, .dajavata-modal-overlay.active');
+                if (!anyStillOpen) delete document.body.dataset.csModalOpen;
+            }
+            if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') {
+                try { prevFocus.focus(); } catch (e) {}
+            }
+        };
+        return cleanup;
+    }
+
     function closeAllModals() {
         if (typeof activeZoomCleanup === 'function') {
             try { activeZoomCleanup(); } catch (e) {}
@@ -249,9 +326,17 @@
         if (bt) bt.remove();
         const cons = document.getElementById('cql-consensus-modal');
         if (cons) cons.remove();
+        if (typeof activeModalGuardCleanup === 'function') {
+            const fn = activeModalGuardCleanup;
+            activeModalGuardCleanup = null;
+            try { fn(); } catch (e) {}
+        }
         if (activeEscHandler) {
             document.removeEventListener('keydown', activeEscHandler);
             activeEscHandler = null;
+        }
+        if (document.body && !document.querySelector('.cql-modal-overlay, .dajavata-modal-overlay.active')) {
+            delete document.body.dataset.csModalOpen;
         }
     }
 
@@ -525,17 +610,14 @@
             const pc = Number(candles[i - 1].close) || 0;
             tr[i] = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
         }
-        let sum = 0;
-        for (let i = 0; i < Math.min(period, n); i++) sum += tr[i];
-        if (n >= period) {
-            atr[period - 1] = sum / period;
-            for (let i = period; i < n; i++) {
-                atr[i] = (atr[i - 1] * (period - 1) + tr[i]) / period;
-            }
-            for (let i = 0; i < period - 1; i++) atr[i] = atr[period - 1];
-        } else {
-            const avg = sum / n;
-            for (let i = 0; i < n; i++) atr[i] = avg;
+        let trSum = 0;
+        const seedLen = Math.min(period, n);
+        for (let i = 0; i < seedLen; i++) {
+            trSum += tr[i];
+            atr[i] = trSum / (i + 1);
+        }
+        for (let i = period; i < n; i++) {
+            atr[i] = (atr[i - 1] * (period - 1) + tr[i]) / period;
         }
         return atr;
     }
@@ -2285,22 +2367,27 @@
             const o = Number(c.open), h = Number(c.high), l = Number(c.low), cl = Number(c.close), v = Number(c.volume) || 0;
             if (!(cl > 0)) continue;
             let key = '';
+            let barTime = null;
             if (targetTf === '60m') {
                 if (typeof c.time === 'number' && Number.isFinite(c.time)) {
                     const sec = c.time > 1e12 ? Math.floor(c.time / 1000) : Math.floor(c.time);
-                    key = String(Math.floor(sec / 3600) * 3600);
+                    const bucketSec = Math.floor(sec / 3600) * 3600;
+                    key = String(bucketSec);
+                    barTime = bucketSec;
                 } else {
                     const p = candleTimeToDateParts(c.time, useUsSession);
                     key = p ? p.dayKey : String(i);
+                    barTime = key;
                 }
             } else {
                 const p = candleTimeToDateParts(c.time, useUsSession);
                 if (!p) continue;
                 key = targetTf === '1D' ? p.dayKey : (targetTf === '1W' ? p.weekKey : (targetTf === '1Y' ? p.yearKey : p.monthKey));
+                barTime = key;
             }
             const cur = buckets.get(key);
             if (!cur) {
-                const item = { time: key, open: o || cl, high: h || cl, low: l || cl, close: cl, volume: v };
+                const item = { time: barTime, open: o || cl, high: h || cl, low: l || cl, close: cl, volume: v };
                 buckets.set(key, item);
                 order.push(item);
             } else {
@@ -2316,19 +2403,24 @@
     function computeEmaSeries(values, period) {
         const n = values.length;
         const out = new Array(n).fill(null);
-        if (n < period) return out;
+        if (n < period || period < 1) return out;
         const k = 2 / (period + 1);
         let sum = 0;
-        let firstValid = -1;
+        let validCnt = 0;
+        let prevEma = null;
         for (let i = 0; i < n; i++) {
-            if (values[i] == null || !Number.isFinite(values[i])) continue;
-            if (firstValid < 0) firstValid = i;
-            if (i - firstValid < period) {
-                sum += values[i];
-                if (i - firstValid === period - 1) out[i] = sum / period;
+            const v = values[i];
+            if (v == null || !Number.isFinite(v)) continue;
+            if (prevEma === null) {
+                sum += v;
+                validCnt++;
+                if (validCnt === period) {
+                    prevEma = sum / period;
+                    out[i] = prevEma;
+                }
             } else {
-                const prev = out[i - 1];
-                out[i] = prev == null ? values[i] : (values[i] * k + prev * (1 - k));
+                prevEma = v * k + prevEma * (1 - k);
+                out[i] = prevEma;
             }
         }
         return out;
@@ -5754,8 +5846,7 @@
         overlay.querySelector('#cql-acp-close').addEventListener('click', closeAllModals);
         overlay.querySelector('#cql-acp-done').addEventListener('click', closeAllModals);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
-        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
-        document.addEventListener('keydown', activeEscHandler);
+        activeModalGuardCleanup = createModalA11yGuard(overlay, closeAllModals);
     }
 
     function drawMtfWickZonesOnCanvas(ctx, timeScale, series, W, H, rightX, mtfWick) {
@@ -6128,6 +6219,7 @@
             </div>
         `;
         document.body.appendChild(overlay);
+        if (document.body) document.body.dataset.csModalOpen = '1';
         const zoomCloseBtn = overlay.querySelector('#cql-zoom-close');
         if (zoomCloseBtn && typeof zoomCloseBtn.focus === 'function') {
             zoomCloseBtn.focus();
@@ -6658,7 +6750,7 @@
                 octx.fillStyle = isLight ? '#475569' : '#94a3b8';
                 octx.font = `600 ${Math.round(11 * scale)}px Pretendard, sans-serif`;
                 const hudPlain = (hudEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-                octx.fillText(hudPlain, Math.round(14 * scale), Math.round(44 * scale));
+                octx.fillText(hudPlain, Math.round(14 * scale), Math.round(44 * scale), Math.max(120, out.width - Math.round(32 * scale)));
                 octx.drawImage(cv, 0, padTop);
                 const a = document.createElement('a');
                 const safeName = `${(state.stock && state.stock.code) || stockName || 'chart'}_${activeKey}`.replace(/[^\w가-힣-]/g, '');
@@ -6784,6 +6876,9 @@
             window.removeEventListener('resize', onZoomResize);
             window.removeEventListener('keydown', onZoomKeydownCapture, true);
             if (overlay && overlay.parentNode) overlay.remove();
+            if (document.body && !document.querySelector('.cql-modal-overlay, .dajavata-modal-overlay.active')) {
+                delete document.body.dataset.csModalOpen;
+            }
             if (prevFocusEl && prevFocusEl.isConnected && typeof prevFocusEl.focus === 'function') {
                 try { prevFocusEl.focus(); } catch (err) {}
             }
@@ -9921,8 +10016,7 @@
         });
         overlay.querySelector('#cql-guide-close').addEventListener('click', closeAllModals);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
-        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
-        document.addEventListener('keydown', activeEscHandler);
+        activeModalGuardCleanup = createModalA11yGuard(overlay, closeAllModals);
     }
 
     function openTimeMachineModal() {
@@ -10105,8 +10199,7 @@
 
         overlay.querySelector('#cql-tm-close').addEventListener('click', closeAllModals);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
-        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
-        document.addEventListener('keydown', activeEscHandler);
+        activeModalGuardCleanup = createModalA11yGuard(overlay, closeAllModals);
         overlay.querySelector('#cql-run-sim').addEventListener('click', () => { updateRrPreview(); renderSim(); });
         overlay.querySelector('#cql-preset-atr').addEventListener('click', () => {
             document.getElementById('cql-in-entry').value = defEntry;
@@ -10757,12 +10850,60 @@
                 return String(t || '');
             };
             const targetKey = toKey(timeVal);
-            const findIdx = (arr) => {
+            const targetParts = candleTimeToDateParts(timeVal, !!state.isOverseas);
+            const findIdx = (arr, effectiveTf) => {
                 if (!Array.isArray(arr) || !arr.length) return -1;
+                // 1) Exact match (handles same-TF bars & exact numeric/date hits)
                 for (let i = arr.length - 1; i >= 0; i--) {
                     if (toKey(arr[i].time) === targetKey) return i;
                 }
-                if (typeof targetKey === 'string' && /^\d{4}-\d{2}-\d{2}/.test(targetKey)) {
+                // 2) Numeric intraday timeVal matched against higher-TF MTF bars
+                if (typeof targetKey === 'number' && Number.isFinite(targetKey)) {
+                    const sec = targetKey > 1e12 ? Math.floor(targetKey / 1000) : Math.floor(targetKey);
+                    const sampleT = arr[arr.length - 1].time;
+                    if (effectiveTf === '60m' || typeof sampleT === 'number') {
+                        const bucketSec = Math.floor(sec / 3600) * 3600;
+                        for (let i = arr.length - 1; i >= 0; i--) {
+                            const bt = Number(arr[i].time);
+                            if (!Number.isFinite(bt)) continue;
+                            const bSec = bt > 1e12 ? Math.floor(bt / 1000) : Math.floor(bt);
+                            if (bSec === bucketSec || bSec <= sec) return i;
+                        }
+                        return -1;
+                    }
+                    if (targetParts) {
+                        for (let i = arr.length - 1; i >= 0; i--) {
+                            const bp = candleTimeToDateParts(arr[i].time, !!state.isOverseas);
+                            if (!bp) continue;
+                            if (effectiveTf === '1Y') {
+                                if (bp.yearKey <= targetParts.yearKey) return i;
+                            } else if (effectiveTf === '1M') {
+                                if (bp.monthKey <= targetParts.monthKey) return i;
+                            } else if (effectiveTf === '1W') {
+                                if (bp.weekKey === targetParts.weekKey || bp.dayKey <= targetParts.dayKey) return i;
+                            } else {
+                                if (bp.dayKey <= targetParts.dayKey) return i;
+                            }
+                        }
+                        return -1;
+                    }
+                }
+                // 3) String date matched against higher-TF bars (1D/1W/1M/1Y)
+                if (targetParts) {
+                    for (let i = arr.length - 1; i >= 0; i--) {
+                        const bp = candleTimeToDateParts(arr[i].time, !!state.isOverseas);
+                        if (!bp) continue;
+                        if (effectiveTf === '1Y') {
+                            if (bp.yearKey <= targetParts.yearKey) return i;
+                        } else if (effectiveTf === '1M') {
+                            if (bp.monthKey <= targetParts.monthKey) return i;
+                        } else if (effectiveTf === '1W') {
+                            if (bp.weekKey === targetParts.weekKey || bp.dayKey <= targetParts.dayKey) return i;
+                        } else {
+                            if (bp.dayKey <= targetParts.dayKey) return i;
+                        }
+                    }
+                } else if (typeof targetKey === 'string' && /^\d{4}-\d{2}-\d{2}/.test(targetKey)) {
                     const dayStr = targetKey.slice(0, 10);
                     for (let i = arr.length - 1; i >= 0; i--) {
                         if (String(toKey(arr[i].time)).slice(0, 10) <= dayStr) return i;
@@ -10770,10 +10911,10 @@
                 }
                 return -1;
             };
-            const placeOnPanel = (panelId, arr, winBars, padR) => {
+            const placeOnPanel = (panelId, arr, winBars, padR, effectiveTf) => {
                 const host = document.getElementById(panelId);
                 if (!host || host.style.display === 'none' || !arr || !arr.length) return;
-                const idx = findIdx(arr);
+                const idx = findIdx(arr, effectiveTf);
                 const total = arr.length;
                 const win = Math.min(total, Math.max(25, winBars || 90));
                 const start = total - win;
@@ -10804,11 +10945,11 @@
                     line.style.height = `${cv.clientHeight}px`;
                 });
             };
-            placeOnPanel('cs-top5-osc-panel', state.candles, state.top5OscBars || 90, 46);
-            placeOnPanel('cs-classic-osc-panel', state.candles, state.clsOscBars || 90, 40);
-            placeOnPanel('cs-tv-legend-osc-panel', state.candles, Math.min(state.candles.length, 150), 34);
+            placeOnPanel('cs-top5-osc-panel', state.candles, state.top5OscBars || 90, 46, 'cur');
+            placeOnPanel('cs-classic-osc-panel', state.candles, state.clsOscBars || 90, 40, 'cur');
+            placeOnPanel('cs-tv-legend-osc-panel', state.candles, Math.min(state.candles.length, 150), 34, 'cur');
             if (state.mtf && Array.isArray(state.mtf.candles) && state.mtf.candles.length) {
-                placeOnPanel('cs-mtf-matrix-panel', state.mtf.candles, state.mtfBars || 90, 46);
+                placeOnPanel('cs-mtf-matrix-panel', state.mtf.candles, state.mtfBars || 90, 46, state.mtf.effectiveTf || 'cur');
             }
         },
         exportPresetSnapshot() {
@@ -10917,11 +11058,12 @@
         openMiniZoom: openMiniChartZoomModal,
         getBottomAnalysisData,
         getBacktestEntrySets,
+        createModalA11yGuard,
         closeModals: closeAllModals,
     };
 
     // =========================================================================
-    // [Package C-3] Instant 3-Year Signal Backtest Scorecard (Zero-Cost Client Engine)
+    // [Package C-3] Instant 3-Year 14-Engine Signal Backtest Scorecard (Zero-Cost Client Engine)
     // =========================================================================
     function openBacktestModal() {
         closeAllModals();
@@ -10931,9 +11073,10 @@
             return;
         }
         const st = state.stock || { name: '종목', code: '' };
+        const tfMeta = getTfMeta(state.timeframe);
         const isLight = document.body && document.body.classList.contains('light-theme');
 
-        // 6대 엔진 시그널을 읽기 전용으로 수집 (기존 상태 오염 없이 미계산 엔진만 임시 산출)
+        // 14대 엔진 시그널을 읽기 전용으로 수집 (기존 상태 오염 없이 미계산 엔진만 임시 산출)
         const engines = [];
         const safeCollect = (id, name, icon, collectFn) => {
             try {
@@ -10958,13 +11101,27 @@
                 label: s.label || (s.dir === 'short' || s.dir === 'bear' ? '피보 저항' : '피보 반등')
             }));
         });
+        safeCollect('vsr', '볼륨 지지·저항', '🧱', () => {
+            const v = state.volSr || computeVolumeSr(candles);
+            return ((v && v.diamonds) || []).map(d => {
+                const ix = d.idx != null ? d.idx : idxByTime.get(String(d.time));
+                const isSup = d.kind === 'sup';
+                return {
+                    idx: ix,
+                    time: d.time,
+                    dir: isSup ? 1 : -1,
+                    price: d.price || (candles[ix] ? candles[ix].close : 0),
+                    label: isSup ? '◆ 볼륨 지지 리테스트' : '◆ 볼륨 저항 리테스트'
+                };
+            });
+        });
         safeCollect('smc', 'SMC 유동성 스윕', '🏛️', () => {
             const sw = computeSmcSweepReversal(candles, { fullHistory: true });
             const selList = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
             const aggList = (sw && sw.byMode && sw.byMode.aggressive && (sw.byMode.aggressive.allSignals || sw.byMode.aggressive.signals)) || [];
             const selValid = selList.filter(s => {
                 const ix = s.idx != null ? s.idx : idxByTime.get(String(s.time));
-                return Number.isFinite(ix) && ix >= 0 && ix < candles.length - 5;
+                return Number.isFinite(ix) && ix >= 0 && ix + 10 < candles.length;
             });
             const list = selValid.length >= 2 ? selList : (aggList.length ? aggList : selList);
             return list.map(s => {
@@ -10980,7 +11137,7 @@
             });
         });
         safeCollect('klc', '키레벨 합류존', '🎯', () => {
-            const kl = state.klc || computeKeyLevelConfluence(candles, getTfMeta(state.timeframe), state.isOverseas);
+            const kl = state.klc || computeKeyLevelConfluence(candles, tfMeta, state.isOverseas);
             const list = (kl && kl.selected && (kl.selected.allSignals || kl.selected.signals)) || [];
             return list.map(s => {
                 const ix = s.idx != null ? s.idx : idxByTime.get(String(s.time));
@@ -11012,6 +11169,21 @@
             }
             return out;
         });
+        safeCollect('classic', '클래식 스토캐스틱', '🌊', () => {
+            const cl = state.classic || computeClassicPack(candles);
+            if (!cl || !cl.stoch || !Array.isArray(cl.stoch.k)) return [];
+            const out = [];
+            for (let i = 2; i < cl.stoch.k.length; i++) {
+                const pk = cl.stoch.k[i - 1], pd = cl.stoch.d[i - 1], ck = cl.stoch.k[i], cd = cl.stoch.d[i];
+                if (pk == null || pd == null || ck == null || cd == null) continue;
+                if (pk <= pd && ck > cd && ck <= 35) {
+                    out.push({ idx: i, time: candles[i].time, dir: 1, price: candles[i].close, label: '스토캐스틱 과매도 골든' });
+                } else if (pk >= pd && ck < cd && ck >= 65) {
+                    out.push({ idx: i, time: candles[i].time, dir: -1, price: candles[i].close, label: '스토캐스틱 과매수 데드' });
+                }
+            }
+            return out;
+        });
         safeCollect('stockbee', 'Stockbee MB·EP', '🚀', () => {
             const sb = state.stockbee || computeStockbee(candles);
             return ((sb && sb.events) || []).map(e => ({
@@ -11033,7 +11205,7 @@
             }));
         });
         safeCollect('oneil', '오닐 FTD 바닥확인', '🛡️', () => {
-            const on = state.oneil || computeOneil(candles);
+            const on = state.oneil || computeOneil(candles, tfMeta.isDaily);
             return ((on && on.ftdDays) || []).map(d => ({
                 idx: d.idx != null ? d.idx : idxByTime.get(String(d.time)),
                 time: d.time,
@@ -11059,29 +11231,45 @@
                 const ap = state.atrend || window.ChartTvLegends.computeAlphaTrendPack(candles);
                 return ((ap && ap.allEntrySignals) || []).map(s => ({ idx: s.idx, time: s.time, dir: s.dir, price: s.price, label: s.label }));
             });
+            safeCollect('nw', '커널 회귀 반전', '📈', () => {
+                const nw = state.nw || window.ChartTvLegends.computeKernelBands(candles, { mult: state.nwMult });
+                return ((nw && (nw.allEntrySignals || nw.signals)) || []).map(s => ({
+                    idx: s.idx != null ? s.idx : idxByTime.get(String(s.time)),
+                    time: s.time,
+                    dir: s.dir === -1 ? -1 : 1,
+                    price: s.price || (candles[s.idx] ? candles[s.idx].close : 0),
+                    label: s.label || (s.dir === -1 ? '▼ 커널 과열 반전' : '▲ 커널 과매도 반전')
+                }));
+            });
         }
 
-        const evalEngine = (eng) => {
+        let nonOverlap = true;
+
+        const evalEngine = (eng, useNonOverlap) => {
             const valid = eng.signals
-                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx < candles.length - 5)
+                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < candles.length)
                 .sort((a, b) => a.idx - b.idx);
             const trades = [];
             let eq = 100;
             const eqPts = [{ label: '시작', val: 100 }];
             let win10 = 0, sum5 = 0, sum10 = 0, sum20 = 0, cnt20 = 0;
             let grossWin = 0, grossLoss = 0, sumMfe = 0, sumMae = 0;
-            valid.forEach(s => {
+            let nextAllowedIdx = -1;
+            for (let vi = 0; vi < valid.length; vi++) {
+                const s = valid[vi];
+                if (useNonOverlap && s.idx < nextAllowedIdx) continue;
                 const entry = candles[s.idx].close;
-                if (!(entry > 0)) return;
-                const c5 = candles[Math.min(candles.length - 1, s.idx + 5)];
-                const c10 = candles[Math.min(candles.length - 1, s.idx + 10)];
+                if (!(entry > 0)) continue;
+                if (useNonOverlap) nextAllowedIdx = s.idx + 10;
+                const c5 = candles[s.idx + 5];
+                const c10 = candles[s.idx + 10];
                 const has20 = s.idx + 20 < candles.length;
                 const c20 = has20 ? candles[s.idx + 20] : null;
                 const r5 = ((c5.close - entry) / entry) * 100 * s.dir;
                 const r10 = ((c10.close - entry) / entry) * 100 * s.dir;
                 const r20 = c20 ? ((c20.close - entry) / entry) * 100 * s.dir : null;
                 let maxF = 0, maxA = 0;
-                const endI = Math.min(candles.length - 1, s.idx + 10);
+                const endI = s.idx + 10;
                 for (let k = s.idx + 1; k <= endI; k++) {
                     const hiR = ((candles[k].high - entry) / entry) * 100 * s.dir;
                     const loR = ((candles[k].low - entry) / entry) * 100 * s.dir;
@@ -11098,7 +11286,7 @@
                 const tStr = formatCandleTime(s.time);
                 eqPts.push({ label: tStr, val: eq });
                 trades.push({ ...s, dateStr: tStr, entry, r5, r10, r20, mfe: maxF, mae: maxA });
-            });
+            }
             const n = trades.length;
             return {
                 ...eng,
@@ -11116,7 +11304,11 @@
             };
         };
 
-        const results = engines.map(evalEngine).sort((a, b) => (b.count > 0 ? b.pf : -1) - (a.count > 0 ? a.pf : -1));
+        const computeAllResults = () => engines
+            .map(eng => evalEngine(eng, nonOverlap))
+            .sort((a, b) => (b.count > 0 ? b.pf : -1) - (a.count > 0 ? a.pf : -1));
+
+        let results = computeAllResults();
         let selectedId = (results.find(r => r.count > 0) || results[0]).id;
 
         const overlay = document.createElement('div');
@@ -11178,9 +11370,13 @@
                 <div class="cql-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:16px 18px; box-sizing:border-box;">
                     <div class="cql-modal-head">
                         <div>
-                            <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
-                            <div style="font-size:11.5px; color:${isLight ? '#475569' : '#94a3b8'}; margin-top:3px;">
-                                현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · 신호 발생 종가 진입 → 5/10/20봉 보유 시뮬레이션 (수수료 미포함 참고 통계)
+                            <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 14대 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
+                            <div style="font-size:11.5px; color:${isLight ? '#475569' : '#94a3b8'}; margin-top:3px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px;">
+                                <span>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · 완전 10봉 윈도우 진입 → 5/10/20봉 보유 시뮬레이션 (수수료 미포함 참고 통계)</span>
+                                <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#0369a1' : '#7dd3fc'}; cursor:pointer; user-select:none;">
+                                    <input type="checkbox" id="cql-bt-nonoverlap" ${nonOverlap ? 'checked' : ''}>
+                                    <span>비중첩 10봉 포지션</span>
+                                </label>
                             </div>
                         </div>
                         <button type="button" class="cql-close-btn" id="cql-bt-close" aria-label="닫기">✕</button>
@@ -11266,6 +11462,17 @@
             `;
 
             overlay.querySelector('#cql-bt-close').addEventListener('click', closeAllModals);
+            const nonOvChk = overlay.querySelector('#cql-bt-nonoverlap');
+            if (nonOvChk) {
+                nonOvChk.addEventListener('change', () => {
+                    nonOverlap = nonOvChk.checked;
+                    results = computeAllResults();
+                    if (!results.some(r => r.id === selectedId)) {
+                        selectedId = (results.find(r => r.count > 0) || results[0]).id;
+                    }
+                    renderBody();
+                });
+            }
             overlay.querySelectorAll('[data-bt-eng]').forEach(tr => {
                 tr.addEventListener('click', () => {
                     selectedId = tr.getAttribute('data-bt-eng');
@@ -11295,10 +11502,9 @@
         };
 
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
-        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
-        document.addEventListener('keydown', activeEscHandler);
         document.body.appendChild(overlay);
         renderBody();
+        activeModalGuardCleanup = createModalA11yGuard(overlay, closeAllModals);
     }
 
     // =========================================================================
@@ -11653,8 +11859,7 @@
             });
         });
 
-        activeEscHandler = (e) => { if (e.key === 'Escape') closeAllModals(); };
-        document.addEventListener('keydown', activeEscHandler);
         document.body.appendChild(overlay);
+        activeModalGuardCleanup = createModalA11yGuard(overlay, closeAllModals);
     }
 })();

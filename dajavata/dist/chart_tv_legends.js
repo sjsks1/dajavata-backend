@@ -1357,26 +1357,26 @@
             const slp = (atr14[i] || closes[i] * 0.02) / tlLen;
             if (isH) {
                 upSlope = slp;
-                upVal = highs[p] - upSlope * tlLen;
+                upVal = Math.max(0, highs[p] - upSlope * tlLen);
                 upBroken = false;
             } else if (upVal != null) {
-                upVal -= upSlope;
+                upVal = Math.max(0, upVal - upSlope);
             }
             if (isL) {
                 dnSlope = slp;
-                dnVal = lows[p] + dnSlope * tlLen;
+                dnVal = Math.max(0, lows[p] + dnSlope * tlLen);
                 dnBroken = false;
             } else if (dnVal != null) {
-                dnVal += dnSlope;
+                dnVal = Math.max(0, dnVal + dnSlope);
             }
             upperLine[i] = upVal;
             lowerLine[i] = dnVal;
 
-            if (upVal != null && !upBroken && closes[i] > upVal && closes[i - 1] <= (upperLine[i - 1] || upVal)) {
+            if (!isH && upVal != null && !upBroken && closes[i] > upVal && upperLine[i - 1] != null && closes[i - 1] <= upperLine[i - 1]) {
                 upBroken = true;
                 breaks.push({ idx: i, time: candles[i].time, dir: 1, price: closes[i], label: 'B 추세돌파' });
             }
-            if (dnVal != null && !dnBroken && closes[i] < dnVal && closes[i - 1] >= (lowerLine[i - 1] || dnVal)) {
+            if (!isL && dnVal != null && !dnBroken && closes[i] < dnVal && lowerLine[i - 1] != null && closes[i - 1] >= lowerLine[i - 1]) {
                 dnBroken = true;
                 breaks.push({ idx: i, time: candles[i].time, dir: -1, price: closes[i], label: 'B 추세이탈' });
             }
