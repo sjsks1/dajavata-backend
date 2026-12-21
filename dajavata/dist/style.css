@@ -2348,3 +2348,74 @@ body.light-theme .sb-tag-pill.active {
     border-color: #0284c7;
     color: #0369a1;
 }
+
+/* =========================================================================
+   U6: CMS Read History Pills & Auto-Detected Ticker Briefing Preview Chip
+   ========================================================================= */
+.dj-read-pill {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 8px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.dj-read-pill.done {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(16, 185, 129, 0.42);
+    color: #34d399;
+}
+
+.dj-read-pill.resume {
+    background: rgba(56, 189, 248, 0.16);
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    color: #7dd3fc;
+}
+
+.company-briefing-chip {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #34d399;
+    padding: 4px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: inherit;
+    transition: all 0.16s ease;
+}
+
+.company-briefing-chip:hover {
+    background: rgba(16, 185, 129, 0.28);
+    color: #ecfdf5;
+}
+
+body.light-theme .dj-read-pill.done {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #047857;
+}
+
+body.light-theme .dj-read-pill.resume {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0369a1;
+}
+
+body.light-theme .company-briefing-chip {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #047857;
+}
+
+body.light-theme .company-briefing-chip:hover {
+    background: #d1fae5;
+    color: #065f46;
+}

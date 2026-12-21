@@ -420,11 +420,25 @@
         };
     }
 
+    function isYAxisInverted(candles, toY) {
+        if (!Array.isArray(candles)) return false;
+        for (let i = candles.length - 1; i >= 0; i--) {
+            const c = candles[i];
+            if (c && Number(c.high) > Number(c.low)) {
+                const yh = toY(c.high);
+                const yl = toY(c.low);
+                if (yh != null && yl != null) return yl < yh;
+            }
+        }
+        return false;
+    }
+
     function drawLorentzianOnCanvas(ctx, timeScale, series, W, H, rightX, candles, ml, opts = {}) {
         if (!ml || !candles.length) return;
         const isLight = document.body && document.body.classList.contains('light-theme');
         const toX = (t) => { try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; } };
         const toY = (p) => { try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; } };
+        const invScale = isYAxisInverted(candles, toY);
 
         // 1) Causal RQ Kernel Line (color-coded by slope)
         if (opts.showKernel !== false && Array.isArray(ml.kernelLine)) {
@@ -455,13 +469,17 @@
             const x = toX(s.time);
             if (x == null || x < 14 || x > rightX - 10) return;
             const isUp = s.dir > 0;
-            const yBase = isUp ? toY(c.low) : toY(c.high);
+            const yLow = toY(c.low);
+            const yHigh = toY(c.high);
+            const yBase = isUp ? yLow : yHigh;
             if (yBase == null) return;
+            const inv = (yLow != null && yHigh != null && yLow !== yHigh) ? (yLow < yHigh) : invScale;
+            const placeBelow = isUp ? !inv : inv;
             const accent = isUp ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
 
             // Triangle pointer
-            const tipY = isUp ? Math.min(H - 12, yBase + 4) : Math.max(12, yBase - 4);
-            const baseY = isUp ? tipY + 6 : tipY - 6;
+            const tipY = placeBelow ? Math.min(H - 12, yBase + 4) : Math.max(12, yBase - 4);
+            const baseY = placeBelow ? tipY + 6 : tipY - 6;
             ctx.save();
             ctx.fillStyle = accent;
             ctx.beginPath();
@@ -476,7 +494,7 @@
             const tw = Math.ceil(ctx.measureText(lbl).width) + 10;
             const th = 16;
             const bx = Math.max(6, Math.min(rightX - tw - 6, Math.round(x - tw / 2)));
-            const offsets = isUp ? [13, 31] : [-29, -47];
+            const offsets = placeBelow ? [13, 31] : [-29, -47];
             for (let oi = 0; oi < offsets.length; oi++) {
                 const cy = Math.max(6, Math.min(H - th - 6, Math.round(yBase + offsets[oi])));
                 if (!collides(bx, cy, tw, th)) {
@@ -849,9 +867,11 @@
         }
         const pv = closes.map((c, i) => c * (vols[i] > 0 ? vols[i] : 1));
         const vv = vols.map(v => (v > 0 ? v : 1));
-        const v12 = computeEma(pv, 12).map((v, i) => v / Math.max(1e-9, computeEma(vv, 12)[i]));
-        const v26 = computeEma(pv, 26).map((v, i) => v / Math.max(1e-9, computeEma(vv, 26)[i]));
-        const vwMacd = v12.map((v, i) => v - v26[i]);
+        const ev12 = computeEma(vv, 12);
+        const ev26 = computeEma(vv, 26);
+        const v12 = computeEma(pv, 12).map((v, i) => (v != null && ev12[i] != null) ? (v / Math.max(1e-9, ev12[i])) : null);
+        const v26 = computeEma(pv, 26).map((v, i) => (v != null && ev26[i] != null) ? (v / Math.max(1e-9, ev26[i])) : null);
+        const vwMacd = v12.map((v, i) => (v != null && v26[i] != null ? v - v26[i] : null));
 
         const cmf = new Array(n).fill(null);
         for (let i = 20; i < n; i++) {
@@ -984,6 +1004,7 @@
         const isLight = document.body && document.body.classList.contains('light-theme');
         const toX = (t) => { try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; } };
         const toY = (p) => { try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; } };
+        const invScale = isYAxisInverted(candles, toY);
         const placed = [];
         const collides = (x1, y1, w1, h1) => placed.some(b => x1 < b.x + b.w + 4 && x1 + w1 + 4 > b.x && y1 < b.y + b.h + 3 && y1 + h1 + 3 > b.y);
 
@@ -991,6 +1012,11 @@
             const x1 = toX(d.prevTime), y1 = toY(d.prevPrice);
             const x2 = toX(d.pivotTime), y2 = toY(d.price);
             if (x2 == null || y2 == null || x2 < 10 || x2 > rightX - 6) return;
+            const pc = candles[d.pivotIdx];
+            const yPLo = pc ? toY(pc.low) : null;
+            const yPHi = pc ? toY(pc.high) : null;
+            const inv = (yPLo != null && yPHi != null && yPLo !== yPHi) ? (yPLo < yPHi) : invScale;
+            const placeBelow = d.dir > 0 ? !inv : inv;
             const accent = d.dir > 0 ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
 
             // Connecting divergence line between previous pivot & current pivot
@@ -1013,7 +1039,7 @@
             const tw = Math.ceil(ctx.measureText(lbl).width) + 10;
             const th = 16;
             const bx = Math.max(6, Math.min(rightX - tw - 6, Math.round(x2 - tw / 2)));
-            const offsets = d.dir > 0 ? [10, 28] : [-26, -44];
+            const offsets = placeBelow ? [10, 28] : [-26, -44];
             for (let oi = 0; oi < offsets.length; oi++) {
                 const cy = Math.max(6, Math.min(H - th - 6, Math.round(y2 + offsets[oi])));
                 if (!collides(bx, cy, tw, th)) {
@@ -1049,7 +1075,20 @@
         const atr10 = computeAtr(candles, 10);
         const mfi14 = computeMfi(candles, 14);
         const rsi14 = computeRsi(closes, 14);
-        const hasVol = candles.some(c => Number(c.volume) > 0);
+        let volBars = 0;
+        const volSum14 = new Float64Array(n);
+        let rollingVol14 = 0;
+        for (let i = 0; i < n; i++) {
+            const v = Number(candles[i].volume) > 0 ? Number(candles[i].volume) : 0;
+            if (v > 0) volBars++;
+            rollingVol14 += v;
+            if (i >= 14) {
+                const oldV = Number(candles[i - 14].volume) > 0 ? Number(candles[i - 14].volume) : 0;
+                rollingVol14 -= oldV;
+            }
+            volSum14[i] = rollingVol14;
+        }
+        const hasReliableVol = volBars >= n * 0.5;
 
         // 1) AlphaTrend (KivancOzbilgic, coeff=1.0, period=14)
         const alpha = new Array(n).fill(null);
@@ -1060,7 +1099,8 @@
             const upT = lows[i] - atr * 1.0;
             const dnT = highs[i] + atr * 1.0;
             const prev = alpha[i - 1] != null ? alpha[i - 1] : closes[i];
-            const mom = hasVol ? (mfi14[i] != null ? mfi14[i] : 50) : (rsi14[i] != null ? rsi14[i] : 50);
+            const useMfi = hasReliableVol && volSum14[i] > 0 && mfi14[i] != null;
+            const mom = useMfi ? mfi14[i] : (rsi14[i] != null ? rsi14[i] : 50);
             alpha[i] = mom >= 50 ? Math.max(upT, prev) : Math.min(dnT, prev);
             if (i >= 17 && alpha[i - 2] != null && alpha[i - 3] != null) {
                 const pA = alpha[i - 1], pB = alpha[i - 3], cA = alpha[i], cB = alpha[i - 2];
@@ -1170,6 +1210,7 @@
         const isOverseas = !!opts.isOverseas;
         const toX = (t) => { try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; } };
         const toY = (p) => { try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; } };
+        const invScale = isYAxisInverted(candles, toY);
         const placedTags = [];
 
         // 1) Hull Suite Ribbon
@@ -1198,16 +1239,19 @@
                 const c = candles[s.idx];
                 if (!c) return;
                 const x = toX(s.time);
-                const yBase = s.dir > 0 ? toY(c.low) : toY(c.high);
+                const yLow = toY(c.low), yHigh = toY(c.high);
+                const yBase = s.dir > 0 ? yLow : yHigh;
                 if (x == null || yBase == null || x < 12 || x > rightX - 10) return;
+                const inv = (yLow != null && yHigh != null && yLow !== yHigh) ? (yLow < yHigh) : invScale;
+                const placeBelow = s.dir > 0 ? !inv : inv;
                 const col = s.dir > 0 ? (isLight ? '#0284c7' : '#38bdf8') : (isLight ? '#dc2626' : '#f87171');
                 ctx.save();
                 ctx.fillStyle = col;
-                const ty = s.dir > 0 ? Math.min(H - 12, yBase + 6) : Math.max(12, yBase - 6);
+                const ty = placeBelow ? Math.min(H - 12, yBase + 6) : Math.max(12, yBase - 6);
                 ctx.beginPath();
                 ctx.moveTo(x, ty);
-                ctx.lineTo(x - 4.5, ty + (s.dir > 0 ? 7 : -7));
-                ctx.lineTo(x + 4.5, ty + (s.dir > 0 ? 7 : -7));
+                ctx.lineTo(x - 4.5, ty + (placeBelow ? 7 : -7));
+                ctx.lineTo(x + 4.5, ty + (placeBelow ? 7 : -7));
                 ctx.closePath();
                 ctx.fill();
                 ctx.restore();
@@ -1233,14 +1277,17 @@
                 const c = candles[s.idx];
                 if (!c) return;
                 const x = toX(s.time);
-                const y = s.dir > 0 ? toY(c.low) : toY(c.high);
+                const yLow = toY(c.low), yHigh = toY(c.high);
+                const y = s.dir > 0 ? yLow : yHigh;
                 if (x == null || y == null || x < 12 || x > rightX - 10) return;
+                const inv = (yLow != null && yHigh != null && yLow !== yHigh) ? (yLow < yHigh) : invScale;
+                const placeBelow = s.dir > 0 ? !inv : inv;
                 ctx.save();
                 ctx.font = '800 9.5px Pretendard, sans-serif';
                 const col = s.dir > 0 ? '#10b981' : '#ef4444';
                 const tw = Math.ceil(ctx.measureText(s.label).width) + 8;
                 const bx = Math.max(6, Math.min(rightX - tw - 6, Math.round(x - tw / 2)));
-                const by = s.dir > 0 ? Math.min(H - 20, y + 14) : Math.max(6, y - 30);
+                const by = placeBelow ? Math.min(H - 20, y + 14) : Math.max(6, y - 30);
                 ctx.fillStyle = isLight ? 'rgba(255,255,255,0.92)' : 'rgba(15,23,42,0.88)';
                 safeRoundRect(ctx, bx, by, tw, 15, 3);
                 ctx.fill();
@@ -1357,6 +1404,7 @@
         const isOverseas = !!opts.isOverseas;
         const toX = (t) => { try { const x = timeScale.timeToCoordinate(t); return x != null && Number.isFinite(x) ? x : null; } catch (e) { return null; } };
         const toY = (p) => { try { const y = series.priceToCoordinate(p); return y != null && Number.isFinite(y) ? y : null; } catch (e) { return null; } };
+        const invScale = isYAxisInverted(candles, toY);
 
         // 1) Shaded Non-Repainting Kernel Envelope
         const upPts = [], loPts = [];
@@ -1388,15 +1436,19 @@
             (nw.breaks || []).forEach(b => {
                 const c = candles[b.idx];
                 if (!c) return;
-                const x = toX(b.time), y = b.dir > 0 ? toY(c.low) : toY(c.high);
+                const x = toX(b.time);
+                const yLow = toY(c.low), yHigh = toY(c.high);
+                const y = b.dir > 0 ? yLow : yHigh;
                 if (x == null || y == null || x < 12 || x > rightX - 10) return;
+                const inv = (yLow != null && yHigh != null && yLow !== yHigh) ? (yLow < yHigh) : invScale;
+                const placeBelow = b.dir > 0 ? !inv : inv;
                 const col = b.dir > 0 ? '#10b981' : '#ef4444';
                 ctx.save();
                 ctx.font = '800 9.5px Pretendard, sans-serif';
                 const lbl = b.dir > 0 ? 'B↑' : 'B↓';
                 const tw = Math.ceil(ctx.measureText(lbl).width) + 8;
                 const bx = Math.max(6, Math.min(rightX - tw - 6, Math.round(x - tw / 2)));
-                const by = b.dir > 0 ? Math.min(H - 20, y + 10) : Math.max(6, y - 26);
+                const by = placeBelow ? Math.min(H - 20, y + 10) : Math.max(6, y - 26);
                 ctx.fillStyle = col;
                 safeRoundRect(ctx, bx, by, tw, 15, 3);
                 ctx.fill();
@@ -1412,15 +1464,19 @@
         (nw.signals || []).forEach(s => {
             const c = candles[s.idx];
             if (!c) return;
-            const x = toX(s.time), y = s.dir > 0 ? toY(c.low) : toY(c.high);
+            const x = toX(s.time);
+            const yLow = toY(c.low), yHigh = toY(c.high);
+            const y = s.dir > 0 ? yLow : yHigh;
             if (x == null || y == null || x < 12 || x > rightX - 10) return;
+            const inv = (yLow != null && yHigh != null && yLow !== yHigh) ? (yLow < yHigh) : invScale;
+            const placeBelow = s.dir > 0 ? !inv : inv;
             ctx.save();
             ctx.fillStyle = s.dir > 0 ? '#10b981' : '#ef4444';
-            const ty = s.dir > 0 ? Math.min(H - 12, y + 5) : Math.max(12, y - 5);
+            const ty = placeBelow ? Math.min(H - 12, y + 5) : Math.max(12, y - 5);
             ctx.beginPath();
             ctx.moveTo(x, ty);
-            ctx.lineTo(x - 4.5, ty + (s.dir > 0 ? 7 : -7));
-            ctx.lineTo(x + 4.5, ty + (s.dir > 0 ? 7 : -7));
+            ctx.lineTo(x - 4.5, ty + (placeBelow ? 7 : -7));
+            ctx.lineTo(x + 4.5, ty + (placeBelow ? 7 : -7));
             ctx.closePath();
             ctx.fill();
             ctx.restore();

@@ -1149,3 +1149,84 @@ body.light-theme .nw-hl { background: #fef08a; color: #854d0e; }
         justify-content: flex-end;
     }
 }
+
+/* --- U6: Stock Notes Cross-Surface Pill & Saved-Clip Exporter Bar --- */
+.nw-note-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(16, 185, 129, 0.48);
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    font-size: 0.71rem;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.14s ease;
+}
+
+.nw-note-pill:hover {
+    background: rgba(16, 185, 129, 0.28);
+    color: #ecfdf5;
+}
+
+.nw-saved-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 13px;
+    border-radius: 11px;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.34);
+    font-size: 0.8rem;
+    color: #a7f3d0;
+}
+
+.nw-memo-clip-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(16, 185, 129, 0.42);
+    background: rgba(16, 185, 129, 0.12);
+    color: #6ee7b7;
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.14s ease;
+}
+
+.nw-memo-clip-btn:hover {
+    background: rgba(16, 185, 129, 0.24);
+    color: #ecfdf5;
+}
+
+body.light-theme .nw-note-pill {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #047857;
+}
+body.light-theme .nw-note-pill:hover {
+    background: #d1fae5;
+    color: #065f46;
+}
+body.light-theme .nw-saved-bar {
+    background: #f0fdf4;
+    border-color: #86efac;
+    color: #065f46;
+}
+body.light-theme .nw-memo-clip-btn {
+    background: #ecfdf5;
+    border-color: #34d399;
+    color: #047857;
+}
+body.light-theme .nw-memo-clip-btn:hover {
+    background: #d1fae5;
+    color: #065f46;
+}

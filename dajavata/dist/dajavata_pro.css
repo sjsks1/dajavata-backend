@@ -310,6 +310,7 @@
 .pro-inline-tag.draw { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
 .pro-inline-tag.watch { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
 .pro-inline-tag.warn { background: rgba(245, 158, 11, 0.18); color: #f59e0b; }
+.pro-inline-tag.short { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
 
 .pro-cmdk-name {
     font-size: 13.5px;
@@ -768,6 +769,7 @@ body.light-theme .pro-mkt-btn.active {
 body.light-theme .pro-inline-tag.draw { background: #e0f2fe; color: #0369a1; }
 body.light-theme .pro-inline-tag.watch { background: #fef3c7; color: #b45309; }
 body.light-theme .pro-inline-tag.warn { background: #fef3c7; color: #b45309; }
+body.light-theme .pro-inline-tag.short { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
 body.light-theme .pro-preset-chip {
     background: #eff6ff;
     color: #1d4ed8;

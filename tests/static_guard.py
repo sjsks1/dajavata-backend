@@ -246,6 +246,37 @@ def main():
         and "data-bt-qlmode" in cs_js
         and "dajavata:ql-updated" in cs_js,
     )
+    check(
+        "v98 Track 1 Scanner/QuantLab schema fixes, O(n) mdiv, causal split replay & U1/U2",
+        "v.diamonds" in cql_js
+        and "sc.extFrom50" in cql_js
+        and "cl.adx.curAdx" in cql_js
+        and "const ev12 = computeEma(vv, 12)" in tvl_js
+        and "syncSplitMtfForReplaySlice" in cs_js
+        and "cs-bt-inline-detail" in cs_js
+        and "startBarReplayAtTime" in cs_js
+        and 'data-ql-sig-filter="confluence"' in cs_js,
+    )
+    check(
+        "v98 Track 2 Trader/Pro/Suite Vault v3, Heat USD, CSV import, MC Ruin & 3-Tranche Ladder",
+        "dajavata_workspace_v3" in tr_js
+        and "dajavata_vault_rollback_v1" in tr_js
+        and "btn-journal-csv-import" in tr_js
+        and "tw-mc-ruin-card" in tr_js
+        and "tw-tranche-ladder-box" in tr_js
+        and "sortJournalChronological" in tr_js
+        and "usdAccountBalance" in pro_js
+        and "CME Futures" in suite_js,
+    )
+    check(
+        "v98 Track 3 Home/Quant/News/CMS/Backend P0 fixes & U6 notes/export/read-history",
+        "isDisclosureKind" in nw_js
+        and "nw-btn-export-saved-md" in nw_js
+        and "mh-btn-my-notes" in ch_js
+        and "dajavata_read_articles_v1" in app_js
+        and "ownerSecretHash" in main_py
+        and "Number(a.chg ?? a.day1)" in qh_js,
+    )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

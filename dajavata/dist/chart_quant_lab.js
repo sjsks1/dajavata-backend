@@ -9203,7 +9203,7 @@
             const v = state.vcp;
             addEng('vcp', '📐', 'VCP 패턴');
             const bias = v.passCnt >= 6 ? 'bull' : (v.passCnt <= 3 ? 'bear' : 'neutral');
-            addLvl('vcp', '📐', 'VCP · Stage 2', bias, `${v.passCnt}/${v.totalCrit} 충족${v.isTightening ? ' · 수축' : ''}`, v.pivotPrice ? `피벗 ${fmtPx(v.pivotPrice, isOv)}` : '-', `변동성 수축 ${v.contractions ? v.contractions.length : 0}단계${v.volDryUp ? ' · 거래량 고갈' : ''}`);
+            addLvl('vcp', '📐', 'VCP · Stage 2', bias, `${v.passCnt}/${v.totalCrit} 충족${v.isTightening ? ' · 수축' : ''}`, v.pivotPrice ? `피벗 ${fmtPx(v.pivotPrice, isOv)}` : '-', `변동성 수축 ${v.contractions ? v.contractions.length : 0}단계${v.isVolDry ? ' · 거래량 고갈' : ''}`);
         }
         if (state.showOneil && state.oneil) {
             const o = state.oneil;
@@ -9218,13 +9218,16 @@
             addEng('stockbee', '🚀', 'Stockbee MB·EP');
             const bias = s.totalCount > 0 ? 'bull' : 'neutral';
             addLvl('stockbee', '🚀', 'Stockbee MB·EP', bias, `누적 ${s.totalCount}회`, s.avg5 != null ? `5봉 평균 ${s.avg5 >= 0 ? '+' : ''}${s.avg5.toFixed(1)}%` : '-', `20봉 평균 ${s.avg20 != null ? `${s.avg20 >= 0 ? '+' : ''}${s.avg20.toFixed(1)}%` : '-'}`);
-            (s.events || []).slice(-8).forEach(e => addSig('stockbee', '🚀', 'Stockbee', e.idx, e.time, e.price, e.dir === 'down' || e.type === '4down' ? -1 : 1, e.label || 'MB·EP', e.type === 'ep' ? '대량거래 갭/박스권 돌파(EP)' : '거래량 폭발 +4%↑ 모멘텀 버스트'));
+            (s.events || []).slice(-8).forEach(e => {
+                const isEp = String(e.type || '').toUpperCase() === 'EP';
+                addSig('stockbee', '🚀', 'Stockbee', e.idx, e.time, e.price, e.dir === 'down' || e.type === '4down' ? -1 : 1, e.label || (isEp ? '⚡ EP 돌파' : '🚀 MB 버스트'), isEp ? '대량거래 갭/박스권 돌파(EP)' : '거래량 폭발 +4%↑ 모멘텀 버스트');
+            });
         }
         if (state.showScorecard && state.scorecard) {
             const sc = state.scorecard;
             addEng('score', '📊', '4축 스코어');
             const bias = sc.total >= 65 ? 'bull' : (sc.total <= 40 ? 'bear' : 'neutral');
-            addLvl('score', '📊', '4축 정량 스코어', bias, `${sc.total}/100점`, `ATR ${sc.atrPct}% · 50선 ${sc.dist50 >= 0 ? '+' : ''}${sc.dist50}%`, `추세·돌파·안정·수급 4축 정량 합산`);
+            addLvl('score', '📊', '4축 정량 스코어', bias, `${sc.total}/100점`, `ATR ${sc.atrPct}% · 50선 ${sc.extFrom50 >= 0 ? '+' : ''}${sc.extFrom50}%`, `추세·돌파·안정·수급 4축 정량 합산`);
         }
         if (state.showAutoFib && state.autoFib) {
             const f = state.autoFib;
@@ -9245,15 +9248,15 @@
             const rTxt = v.activeRes ? `저항 ${fmtPx(v.activeRes.lo, isOv)}` : '저항 -';
             const sTxt = v.activeSup ? `지지 ${fmtPx(v.activeSup.hi, isOv)}` : '지지 -';
             addLvl('vsr', '🧱', '볼륨 지지·저항', bias, v.supNear ? '지지대 근접' : (v.resNear ? '저항대 근접' : '구간 중립'), `${sTxt} / ${rTxt}`, `거래량 상위 ${state.vsrVolThresh}%↑ 피벗 매물대`);
-            (v.retests || []).slice(-6).forEach(r => addSig('vsr', '🧱', '볼륨 S/R', r.idx, r.time, r.price, r.kind === 'sup' ? 1 : -1, r.kind === 'sup' ? '◆ 지지 리테스트' : '◆ 저항 리테스트', '대량거래 매물대 터치 후 반전 반응'));
+            (v.diamonds || []).slice(-6).forEach(d => addSig('vsr', '🧱', '볼륨 S/R', d.idx, d.time, d.price, d.kind === 'sup' ? 1 : -1, d.kind === 'sup' ? '◆ 지지 리테스트' : '◆ 저항 리테스트', '대량거래 매물대 터치 후 반전 반응'));
         }
         if (state.showSmc && state.smc) {
             const sm = state.smc;
             addEng('smc', '🏛️', 'SMC 구조·유동성');
-            const bias = sm.trend === 'bull' ? 'bull' : (sm.trend === 'bear' ? 'bear' : 'neutral');
-            const pdTxt = sm.pd ? `${sm.pd.zone === 'discount' ? '할인권' : (sm.pd.zone === 'premium' ? '프리미엄' : '균형')} (EQ ${fmtPx(sm.pd.eq, isOv)})` : '-';
-            addLvl('smc', '🏛️', 'SMC 구조·유동성', bias, sm.trend === 'bull' ? '상승 BOS 구조' : (sm.trend === 'bear' ? '하락 BOS 구조' : '중립'), pdTxt, `BOS·CHoCH ${(sm.breaks || []).length}건 · 스윕 ${state.smcSweep && state.smcSweep.selected ? (state.smcSweep.selected.signals || []).length : 0}건`);
-            (sm.breaks || []).slice(-6).forEach(b => addSig('smc', '🏛️', 'SMC 구조', b.idx, b.time, b.price, b.dir === 'bull' ? 1 : -1, `${b.kind || 'BOS'} ${b.dir === 'bull' ? '상승' : '하락'}`, b.kind === 'CHoCH' ? '시장 추세 성격 전환(CHoCH)' : '기존 추세 구조 돌파(BOS)'));
+            const bias = sm.trend === 1 ? 'bull' : (sm.trend === -1 ? 'bear' : 'neutral');
+            const pdTxt = sm.pd ? `${sm.pd.zoneKey === 'discount' ? '할인권' : (sm.pd.zoneKey === 'premium' ? '프리미엄' : '균형')} (EQ ${fmtPx(sm.pd.eq, isOv)})` : '-';
+            addLvl('smc', '🏛️', 'SMC 구조·유동성', bias, sm.trend === 1 ? '상승 BOS 구조' : (sm.trend === -1 ? '하락 BOS 구조' : '중립'), pdTxt, `BOS·CHoCH ${(sm.breaks || []).length}건 · 스윕 ${state.smcSweep && state.smcSweep.selected ? (state.smcSweep.selected.signals || []).length : 0}건`);
+            (sm.breaks || []).slice(-6).forEach(b => addSig('smc', '🏛️', 'SMC 구조', b.toIdx, b.toTime, b.price, b.dir === 'bull' ? 1 : -1, `${b.type || 'BOS'} ${b.dir === 'bull' ? '상승' : '하락'}`, b.type === 'CHoCH' ? '시장 추세 성격 전환(CHoCH)' : '기존 추세 구조 돌파(BOS)'));
             if (state.smcSweep && state.smcSweep.selected) {
                 (state.smcSweep.selected.signals || []).slice(-6).forEach(s => {
                     const isSh = s.dir === 'short' || s.dir === 'bear';
@@ -9277,8 +9280,8 @@
         if (state.showMtf && state.mtf && !state.mtf.insufficient) {
             const m = state.mtf;
             addEng('mtf', '🧩', 'MTF 매트릭스');
-            const rsiVal = m.vals && m.vals.rsi ? m.vals.rsi.conf : null;
-            const macdVal = m.vals && m.vals.macd ? m.vals.macd.conf : null;
+            const rsiVal = m.vals && m.vals.rsi ? m.vals.rsi.closed : null;
+            const macdVal = m.vals && m.vals.macd ? m.vals.macd.closed : null;
             const bias = (macdVal != null && macdVal > 0) ? 'bull' : ((macdVal != null && macdVal < 0) ? 'bear' : 'neutral');
             addLvl('mtf', '🧩', `MTF (${m.effectiveTf || '상위'})`, bias, `상위 RSI ${rsiVal != null ? Number(rsiVal).toFixed(1) : '-'}`, `MACD ${macdVal != null ? Number(macdVal).toFixed(2) : '-'}`, '상위 시간대 6분할 추세·모멘텀 동조화');
         }
@@ -9286,8 +9289,12 @@
             const a = state.acp;
             addEng('acp', '🔺', '오토 패턴');
             const lat = a.latest;
-            const bias = lat ? (lat.breakout === 'up' ? 'bull' : (lat.breakout === 'down' ? 'bear' : 'neutral')) : (a.emaBias === 'bull' ? 'bull' : 'bear');
-            addLvl('acp', '🔺', '오토 패턴(13종)', bias, lat ? `${lat.name}${lat.breakout ? ` (${lat.breakout === 'up' ? '상방돌파' : '하방이탈'})` : ''}` : '패턴 탐색 중', lat ? `상단 ${fmtPx(lat.upperNow, isOv)} / 하단 ${fmtPx(lat.lowerNow, isOv)}` : '-', `탐지 패턴 ${(a.patterns || []).length}개 · EMA200 ${a.emaBias === 'bull' ? '상방' : '하방'}`);
+            const emaDir = a.emaBias === 'above' ? 'bull' : (a.emaBias === 'below' ? 'bear' : 'neutral');
+            const bias = lat ? (lat.statusTone === 'bull' ? 'bull' : (lat.statusTone === 'bear' ? 'bear' : emaDir)) : emaDir;
+            const acpStatus = lat ? `${lat.name}${lat.statusText ? ` · ${lat.statusText}` : ''}` : '패턴 탐색 중';
+            const acpLevels = (lat && lat.curU != null && lat.curL != null) ? `상단 ${fmtPx(lat.curU, isOv)} / 하단 ${fmtPx(lat.curL, isOv)}` : '-';
+            const acpEmaTxt = a.emaBias === 'above' ? '상방' : (a.emaBias === 'below' ? '하방' : '미계산');
+            addLvl('acp', '🔺', '오토 패턴(13종)', bias, acpStatus, acpLevels, `탐지 패턴 ${(a.patterns || []).length}개 · EMA200 ${acpEmaTxt}`);
         }
         if (state.showTop5 && state.top5) {
             const t5 = state.top5;
@@ -9309,7 +9316,19 @@
             addEng('classic', '📚', '클래식 팩');
             const al = cl.ema5 ? String(cl.ema5.align || '') : '';
             const bias = al.includes('정배열') ? 'bull' : (al.includes('역배열') ? 'bear' : 'neutral');
-            addLvl('classic', '📚', '클래식 5종 팩', bias, `${al || '혼조'} · 일목 ${cl.ichi ? cl.ichi.pos : '-'}`, cl.ema5 && cl.ema5.last200 ? `EMA200 ${fmtPx(cl.ema5.last200, isOv)}` : '-', `스토캐스틱 ${cl.stoch ? `${cl.stoch.lastK}/${cl.stoch.lastD}` : '-'} · ADX ${cl.adx ? cl.adx.lastAdx : '-'}`);
+            let lastEma200 = null;
+            if (cl.ema5 && Array.isArray(cl.ema5.ema200)) {
+                for (let k = cl.ema5.ema200.length - 1; k >= 0; k--) {
+                    if (cl.ema5.ema200[k] != null && Number.isFinite(Number(cl.ema5.ema200[k]))) {
+                        lastEma200 = Number(cl.ema5.ema200[k]);
+                        break;
+                    }
+                }
+            }
+            const fmtNum1 = (val) => (val != null && Number.isFinite(Number(val))) ? Number(val).toFixed(1) : '-';
+            const stochTxt = cl.stoch ? `${fmtNum1(cl.stoch.lastK)}/${fmtNum1(cl.stoch.lastD)}` : '-';
+            const adxTxt = cl.adx ? fmtNum1(cl.adx.curAdx) : '-';
+            addLvl('classic', '📚', '클래식 5종 팩', bias, `${al || '혼조'} · 일목 ${cl.ichi ? cl.ichi.pos : '-'}`, lastEma200 != null ? `EMA200 ${fmtPx(lastEma200, isOv)}` : '-', `스토캐스틱 ${stochTxt} · ADX ${adxTxt}`);
         }
         if (state.showAvwap && state.avwap) {
             const av = state.avwap;
@@ -9406,7 +9425,7 @@
         });
         pushSet('vsr', '🧱 볼륨 지지 리테스트', state.showVolSr, () => {
             const v = state.volSr || computeVolumeSr(candles);
-            return ((v && v.retests) || []).filter(r => r.kind === 'sup').map(toIdx);
+            return ((v && v.diamonds) || []).filter(d => d.kind === 'sup').map(toIdx);
         });
         pushSet('smc', '🏛️ SMC 유동성 스윕', state.showSmc, () => {
             const sw = computeSmcSweepReversal(candles, { fullHistory: true });
@@ -10659,6 +10678,10 @@
                     const cv = card.querySelector('canvas.cql-mtf-canvas, canvas.cql-tv-osc-canvas');
                     if (!cv) return;
                     let line = card.querySelector('.cql-xhair-line');
+                    if (cv.clientWidth <= 0 || cv.clientHeight <= 0) {
+                        if (line) line.style.display = 'none';
+                        return;
+                    }
                     if (!line) {
                         card.style.position = 'relative';
                         line = document.createElement('div');
@@ -10969,9 +10992,7 @@
                 sum5 += r5; sum10 += r10; sumMfe += maxF; sumMae += maxA;
                 if (r20 != null) { sum20 += r20; cnt20++; }
                 eq *= (1 + Math.max(-45, Math.min(80, r10)) / 100);
-                const tStr = typeof s.time === 'number'
-                    ? new Date(s.time * 1000 + 9 * 3600 * 1000).toISOString().slice(0, 10)
-                    : String(s.time || '').slice(0, 10);
+                const tStr = formatCandleTime(s.time);
                 eqPts.push({ label: tStr, val: eq });
                 trades.push({ ...s, dateStr: tStr, entry, r5, r10, r20, mfe: maxF, mae: maxA });
             });
@@ -11118,6 +11139,7 @@
                                         <th style="padding:6px 8px;">10봉</th>
                                         <th style="padding:6px 8px;">20봉</th>
                                         <th style="padding:6px 8px;">MFE / MAE</th>
+                                        <th style="padding:6px 8px; text-align:center;">리플레이</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -11130,6 +11152,7 @@
                                             <td style="padding:6px 8px; font-weight:700; color:${t.r10 >= 0 ? '#10b981' : '#ef4444'};">${t.r10 >= 0 ? '+' : ''}${t.r10.toFixed(1)}%</td>
                                             <td style="padding:6px 8px; color:${t.r20 != null && t.r20 >= 0 ? '#10b981' : '#ef4444'};">${t.r20 != null ? (t.r20 >= 0 ? '+' : '') + t.r20.toFixed(1) + '%' : '-'}</td>
                                             <td style="padding:6px 8px; font-family:monospace;">+${t.mfe.toFixed(1)}% / ${t.mae.toFixed(1)}%</td>
+                                            <td style="padding:6px 8px; text-align:center;"><button type="button" class="cs-ql-replay-btn" data-bt-replay="${cur.trades.length - 1 - i}" title="이 시그널 직전 봉부터 바 리플레이 시작">▶ 리플레이</button></td>
                                         </tr>
                                     `).join('')}
                                 </tbody>
@@ -11152,6 +11175,16 @@
                     if (t && window.ChartScanner && typeof window.ChartScanner.jumpToCandleTime === 'function') {
                         closeAllModals();
                         window.ChartScanner.jumpToCandleTime(t.time, t.entry, `${cur.icon} ${t.label}`);
+                    }
+                });
+            });
+            overlay.querySelectorAll('[data-bt-replay]').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const t = cur.trades[Number(btn.getAttribute('data-bt-replay'))];
+                    if (t && window.ChartScanner && typeof window.ChartScanner.startBarReplayAtTime === 'function') {
+                        closeAllModals();
+                        window.ChartScanner.startBarReplayAtTime(t.time);
                     }
                 });
             });
@@ -11254,8 +11287,8 @@
 
         // --- Pillar 2: Structure (구조) ---
         if (smc) {
-            const b = smc.trend === 'bull' ? 'bull' : (smc.trend === 'bear' ? 'bear' : 'neutral');
-            const pdTxt = smc.pd ? ` · ${smc.pd.zone === 'discount' ? '할인권' : (smc.pd.zone === 'premium' ? '프리미엄' : '균형')}` : '';
+            const b = smc.trend === 1 ? 'bull' : (smc.trend === -1 ? 'bear' : 'neutral');
+            const pdTxt = smc.pd ? ` · ${smc.pd.zoneKey === 'discount' ? '할인권' : (smc.pd.zoneKey === 'premium' ? '프리미엄' : '균형')}` : '';
             pushItem('structure', '🏛️', 'SMC 구조', b, `${b === 'bull' ? '상승 BOS' : (b === 'bear' ? '하락 BOS' : '중립')}${pdTxt}`);
         }
         if (autoFib && autoFib.wave) {
@@ -11264,8 +11297,9 @@
         }
         if (acp) {
             const lat = acp.latest;
-            const b = lat ? (lat.breakout === 'up' || acp.emaBias === 'bull' ? 'bull' : (lat.breakout === 'down' ? 'bear' : 'neutral')) : (acp.emaBias === 'bull' ? 'bull' : (acp.emaBias === 'bear' ? 'bear' : 'neutral'));
-            pushItem('structure', '🔺', '오토 패턴', b, lat ? `${lat.name}${lat.breakout ? ` (${lat.breakout === 'up' ? '상방돌파' : '하방이탈'})` : ''}` : `EMA200 ${acp.emaBias === 'bull' ? '상방' : '하방'}`);
+            const emaDir = acp.emaBias === 'above' ? 'bull' : (acp.emaBias === 'below' ? 'bear' : 'neutral');
+            const b = lat ? (lat.statusTone === 'bull' ? 'bull' : (lat.statusTone === 'bear' ? 'bear' : emaDir)) : emaDir;
+            pushItem('structure', '🔺', '오토 패턴', b, lat ? `${lat.name}${lat.statusText ? ` (${lat.statusText})` : ''}` : `EMA200 ${acp.emaBias === 'above' ? '상방' : (acp.emaBias === 'below' ? '하방' : '중립')}`);
         }
 
         // --- Pillar 3: Momentum (모멘텀) ---
@@ -11483,7 +11517,7 @@
 
                 <div class="cql-cons-ladder-section">
                     <div class="cql-cons-ladder-head">
-                        <strong>🧲 통합 지지·저항 매그넷 래더 (AVWAP · Vol S/R · KLC · AutoFib · SuperTrend · ICT OB/FVG · 1.2% 합류 클러스터)</strong>
+                        <strong>🧲 통합 지지·저항 매그넷 래더 (AVWAP · Vol S/R · KLC · AutoFib · SuperTrend · AlphaTrend · Chandelier · NW Kernel · ICT OB/FVG · 1.2% 합류 클러스터)</strong>
                     </div>
                     <div class="cql-cons-ladder">
                         ${resClusters.length ? resClusters.map((c, i) => renderClusterRow(c, false, i)).join('') : '<div class="cql-cons-empty">상단 ±35% 이내 탐지된 저항 매물대 없음</div>'}
@@ -11512,7 +11546,7 @@
                 const risk = entryVal - stopVal;
                 const targetVal = roundPx((nearestResPrice > entryVal + risk * 0.8) ? nearestResPrice : (entryVal + risk * 2.2));
                 closeAllModals();
-                sendToRiskCalculator(entryVal, stopVal, targetVal, '14대 엔진 컨센서스 합류 지지', 'Long');
+                sendToRiskCalculator(entryVal, stopVal, targetVal, '19대 엔진 컨센서스 합류 지지', 'Long');
             });
         });
 

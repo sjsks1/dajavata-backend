@@ -686,6 +686,57 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         )
         record("v97 Cipher B Zoom Lightbox, Kernel 2.2x vs 3.4x, Active Bottom Tables & 14-Engine TP/SL Backtester", v97_ok, f"nw22='{nw_sub_22}' nw34='{nw_sub_34}' tbl={bottom_tbl_ok} btActive={bt_active_cnt} btAll={bt_all_cnt}")
 
+        # 9) v98 Full-Site P0 Fixes & U1~U6 Upgrades (Schemas, Inline Equity Sparkline, Confluence, Replay Jump, U3/U4/U5/U6)
+        page.evaluate("""() => {
+            window.ChartScanner.applyQuantPreset('tvtop');
+            ['#cs-chk-ql-vsr', '#cs-chk-ql-smc', '#cs-chk-ql-acp', '#cs-chk-ql-score', '#cs-chk-ql-classic'].forEach(sel => {
+                const el = document.querySelector(sel);
+                if (el && !el.checked) { el.checked = true; el.dispatchEvent(new Event('change')); }
+            });
+        }""")
+        page.wait_for_timeout(600)
+        v98_sc = page.evaluate("""() => {
+            const tbl = document.getElementById('cs-ql-bottom-tables');
+            const txt = tbl ? tbl.innerText : '';
+            const hasUndef = /undefined|NaN/i.test(txt);
+            const hasConfChip = !!document.querySelector('[data-ql-sig-filter="confluence"]');
+            const hasReplayJump = !!document.querySelector('#cs-ql-bottom-tables .cs-ql-replay-btn, #cs-ql-bottom-tables [data-replay-time]');
+            const firstCard = document.querySelector('#cs-backtest-panel .cs-bt-stat-card[data-bt-card-idx]');
+            if (firstCard) firstCard.click();
+            const inlineDetail = !!document.getElementById('cs-bt-inline-detail');
+            return { hasUndef, hasConfChip, hasReplayJump, inlineDetail };
+        }""")
+        page.evaluate("() => window.ChartScanner && window.ChartScanner.applyQuantPreset('reset')")
+
+        page.goto(f"{base_url}/?view=trader&tab=trader-calc", wait_until="domcontentloaded")
+        page.wait_for_selector("#tw-tranche-ladder-box", state="attached", timeout=timeout_ms)
+        has_tranche = page.locator("#tw-tranche-ladder-box").count() > 0
+
+        page.goto(f"{base_url}/?view=trader&tab=trader-journal", wait_until="domcontentloaded")
+        page.wait_for_selector("#btn-journal-csv-import", state="visible", timeout=timeout_ms)
+        has_csv_btn = page.locator("#btn-journal-csv-import").is_visible()
+
+        page.goto(f"{base_url}/?view=trader&tab=trader-analytics", wait_until="domcontentloaded")
+        page.wait_for_selector("#tw-mc-ruin-card", state="visible", timeout=timeout_ms)
+        has_mc_ruin = page.locator("#tw-mc-ruin-card").is_visible()
+
+        page.goto(f"{base_url}/", wait_until="domcontentloaded")
+        page.wait_for_selector("#mh-btn-my-notes", state="visible", timeout=timeout_ms)
+        has_my_notes = page.locator("#mh-btn-my-notes").is_visible()
+
+        v98_ok = (
+            (not v98_sc["hasUndef"])
+            and v98_sc["hasConfChip"]
+            and v98_sc["hasReplayJump"]
+            and v98_sc["inlineDetail"]
+            and has_tranche
+            and has_csv_btn
+            and has_mc_ruin
+            and has_my_notes
+            and len(p_err) == 0
+        )
+        record("v98 Full Upgrades (0-Undefined Schemas, U1 Equity/Confluence, U2 Replay Jump, U4 CSV/MC, U5 Ladder, U6 Notes)", v98_ok, f"sc={v98_sc} tr={has_tranche} csv={has_csv_btn} mc={has_mc_ruin} notes={has_my_notes}")
+
         record("Secondary views zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
 
@@ -787,6 +838,20 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         page.wait_for_timeout(200)
         fs_closed = page.evaluate("() => !document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen')")
         record("v94 Mobile 375px Scanner quick controls & fullscreen mode", fs_ok["isFs"] and fs_ok["fsBarVisible"] and fs_ok["drawOpen"] and fs_ok["cleanActive"] and fs_closed and len(p_err) == 0, str(fs_ok))
+
+        # v98 Mobile 375px Cipher B panel 0px right protrusion check
+        page.wait_for_selector("#cs-tv-chart canvas", state="visible", timeout=timeout_ms)
+        page.locator('#cs-mob-chart-controls [data-mact="clean"]').click()
+        page.wait_for_timeout(200)
+        page.evaluate("() => window.ChartScanner && window.ChartScanner.applyQuantPreset('tvtop')")
+        page.wait_for_timeout(600)
+        osc_mob = page.evaluate("""() => {
+            const el = document.getElementById('cs-tv-legend-osc-panel');
+            const r = el ? Math.round(el.getBoundingClientRect().right) : 0;
+            return { right: r, sw: document.documentElement.scrollWidth, iw: window.innerWidth };
+        }""")
+        page.evaluate("() => window.ChartScanner && window.ChartScanner.applyQuantPreset('reset')")
+        record("v98 Mobile 375px Cipher B panel 0px overflow", osc_mob["right"] > 0 and osc_mob["right"] <= osc_mob["iw"] + 2 and osc_mob["sw"] <= osc_mob["iw"] + 2, str(osc_mob))
 
         record("Mobile & Light theme zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()

@@ -319,9 +319,12 @@
 
     async function postCommunityApi(payload) {
         try {
+            const ownerSecret = getDeviceOwnerSecret();
+            const headers = { 'Content-Type': 'application/json' };
+            if (ownerSecret) headers['X-Owner-Secret'] = ownerSecret;
             const r = await fetch(`${API_BASE}/api/community/action`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers,
                 body: JSON.stringify(payload)
             });
             if (r.ok) return await r.json();
@@ -2613,8 +2616,41 @@
         staticIndicesLoaded: false,
         indicesUpdatedAt: '',
         autoRefreshTimer: null,
-        quantCache: null
+        quantCache: null,
+        highlightMyNotes: false,
+        rrgSearchQuery: '',
+        rrgExpandedQuads: {},
+        rrgExpandAll: false,
+        treemapComposing: false,
+        rrgComposing: false,
+        pendingMainHomeRefresh: false
     };
+
+    function getSavedStockNotesMap() {
+        try {
+            const raw = localStorage.getItem('dajavata_stock_notes_v1');
+            const parsed = raw ? JSON.parse(raw) : {};
+            return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function isMainHomeSearchFocused() {
+        const act = document.activeElement;
+        if (homeState.treemapComposing || homeState.rrgComposing) return true;
+        if (!act) return false;
+        return act.id === 'mh-treemap-search' || act.id === 'mh-rrg-list-search';
+    }
+
+    function renderMainHomeDashboardSafe(isBackground = false) {
+        if (isBackground && isMainHomeSearchFocused()) {
+            homeState.pendingMainHomeRefresh = true;
+            return;
+        }
+        homeState.pendingMainHomeRefresh = false;
+        renderMainHomeDashboard();
+    }
 
     const INDEX_GROUPS = {"GLOBAL": {"featured": [{"id": "KOSPI", "flag": "🇰🇷", "name": "코스피 (KOSPI)", "mktType": "KR", "price": 5518.27, "chg": 169.41, "chgPct": 3.17, "high52": "9,385.59", "low52": "3,975.50", "prev": "5,348.86", "high": "5,548.02", "low": "5,351.82", "ticks": ["09:00", "11:30", "14:00", "15:30"], "series": [5386.57, 5388.39, 5404.79, 5457.09, 5483.99, 5464.93, 5486.85, 5516.58, 5509.04, 5542.21, 5534.98, 5518.27]}, {"id": "KOSDAQ", "flag": "🇰🇷", "name": "코스닥 (KOSDAQ)", "mktType": "KR", "price": 756.13, "chg": 23.93, "chgPct": 3.27, "high52": "1,229.42", "low52": "618.74", "prev": "732.20", "high": "756.19", "low": "734.28", "ticks": ["09:00", "11:30", "14:00", "15:30"], "series": [741.94, 741.31, 746.8, 748.87, 749.79, 747.68, 749.97, 751.87, 750.58, 753.77, 755.97, 756.13]}, {"id": "NASDAQ", "flag": "🇺🇸", "name": "나스닥 종합 (NASDAQ)", "mktType": "US", "price": 24689.01, "chg": -111.03, "chgPct": -0.45, "high52": "27,722.75", "low52": "20,690.25", "prev": "24,800.05", "high": "24,782.67", "low": "24,551.68", "ticks": ["23:30", "01:30", "03:30", "06:00"], "series": [24625.16, 24671.99, 24582.78, 24685.15, 24636.7, 24648.2, 24742.69, 24718.88, 24725.49, 24744.47, 24737.73, 24689.01]}, {"id": "SP500", "flag": "🇺🇸", "name": "S&P 500", "mktType": "US", "price": 7401.26, "chg": -2.94, "chgPct": -0.04, "high52": "7,844.52", "low52": "6,316.91", "prev": "7,404.20", "high": "7,427.36", "low": "7,381.75", "ticks": ["23:30", "01:30", "03:30", "06:00"], "series": [7399.25, 7405.03, 7393.4, 7412.27, 7400.45, 7401.88, 7421.8, 7417.11, 7413.55, 7419.39, 7414.05, 7401.26]}], "bottomLeft": {"id": "SOX", "flag": "🇺🇸", "name": "필라델피아 반도체", "mktType": "US", "price": 9626.8, "chg": -256.39, "chgPct": -2.59, "high52": "14,655.29", "low52": "6,680.68", "prev": "9,883.19", "high": "9,786.01", "low": "9,498.89", "ticks": ["23:30", "02:00", "05:00"], "series": [9647.36, 9631.07, 9567.82, 9662.44, 9634.84, 9652.28, 9728.92, 9707.98, 9710.53, 9718.12, 9703.88, 9626.8]}, "pairs": [[{"id": "DOW", "flag": "🇺🇸", "name": "다우존스 산업", "mktType": "US", "prefix": "", "suffix": "", "price": "51,257.32", "chgText": "▲ 322.02(+0.63%)", "up": true, "sub": "52주 최고 54,744.33"}, {"id": "N225", "flag": "🇯🇵", "name": "일본 닛케이 225", "mktType": "JP", "prefix": "", "suffix": "", "price": "61,609.90", "chgText": "▲ 977.17(+1.61%)", "up": true, "sub": "52주 최고 72,831.73"}, {"id": "RUT", "flag": "🇺🇸", "name": "러셀 2000", "mktType": "US", "prefix": "", "suffix": "", "price": "2,781.24", "chgText": "▲ 15.18(+0.55%)", "up": true, "sub": "52주 최고 3,069.71"}, {"id": "TWII", "flag": "🇹🇼", "name": "대만 가권", "mktType": "TW", "prefix": "", "suffix": "", "price": "42,043.09", "chgText": "▲ 503.09(+1.21%)", "up": true, "sub": "52주 최고 49,968.92"}], [{"id": "STOXX50", "flag": "🇪🇺", "name": "유로스톡스 50", "mktType": "EU", "prefix": "", "suffix": "", "price": "6,182.18", "chgText": "▼ 28.41(-0.46%)", "up": false, "sub": "52주 최고 6,577.20"}, {"id": "DAX", "flag": "🇩🇪", "name": "독일 DAX", "mktType": "EU", "prefix": "", "suffix": "", "price": "25,721.69", "chgText": "▼ 79.55(-0.31%)", "up": false, "sub": "52주 최고 27,001.67"}, {"id": "FTSE100", "flag": "🇬🇧", "name": "영국 FTSE 100", "mktType": "EU", "prefix": "", "suffix": "", "price": "10,928.53", "chgText": "▲ 4.43(+0.04%)", "up": true, "sub": "52주 최고 10,989.50"}, {"id": "CAC40", "flag": "🇫🇷", "name": "프랑스 CAC 40", "mktType": "EU", "prefix": "", "suffix": "", "price": "8,358.61", "chgText": "▼ 0.48(-0.01%)", "up": false, "sub": "52주 최고 8,755.03"}], [{"id": "USDKRW", "flag": "💵", "name": "원/달러 환율", "mktType": "FX24", "prefix": "", "suffix": "", "price": "1,322.38", "chgText": "▼ 3.92(-0.30%)", "up": false, "sub": "52주 최고 1,587.70"}, {"id": "US10Y", "flag": "🏦", "name": "미 국채 10년물", "mktType": "FX24", "prefix": "", "suffix": "%", "price": "5.08%", "chgText": "▲ 0.02(+0.40%)", "up": true, "sub": "52주 최고 5.36%"}, {"id": "GOLD", "flag": "🪙", "name": "국제 금 (Gold)", "mktType": "FX24", "prefix": "$", "suffix": "", "price": "$3,772.90", "chgText": "▲ 93.40(+2.54%)", "up": true, "sub": "52주 최고 $5,586.20"}, {"id": "WTI", "flag": "🛢️", "name": "WTI 원유 선물", "mktType": "FX24", "prefix": "$", "suffix": "", "price": "$85.64", "chgText": "▼ 1.35(-1.55%)", "up": false, "sub": "52주 최고 $119.48"}]]}, "EUROPE": {"featured": [{"id": "STOXX50", "flag": "🇪🇺", "name": "유로스톡스 50", "mktType": "EU", "price": 6182.18, "chg": -28.41, "chgPct": -0.46, "high52": "6,577.20", "low52": "5,376.81", "prev": "6,210.59", "high": "6,234.23", "low": "6,181.62", "ticks": ["10:45", "13:30", "16:15"], "series": [6231.35, 6227.87, 6223.02, 6212.62, 6223.54, 6220.73, 6219.32, 6197.09, 6208.62, 6216.61, 6207.65, 6182.18]}, {"id": "STOXX50F", "flag": "🇪🇺", "name": "유로스톡스 50 선물", "mktType": "EU_FUT", "price": 6182.18, "chg": -28.41, "chgPct": -0.46, "high52": "6,577.20", "low52": "5,376.81", "prev": "6,210.59", "high": "6,234.23", "low": "6,181.62", "ticks": ["06:30", "11:45", "17:45"], "series": [6231.35, 6227.87, 6223.02, 6212.62, 6223.54, 6220.73, 6219.32, 6197.09, 6208.62, 6216.61, 6207.65, 6182.18]}, {"id": "DAX", "flag": "🇩🇪", "name": "독일 DAX", "mktType": "EU", "price": 25721.69, "chg": -79.55, "chgPct": -0.31, "high52": "27,001.67", "low52": "21,863.81", "prev": "25,801.24", "high": "25,940.45", "low": "25,721.69", "ticks": ["10:45", "13:15", "15:45"], "series": [25917.88, 25929.85, 25905.64, 25850.41, 25898.85, 25916.99, 25908.55, 25830.72, 25837.07, 25848.24, 25839.24, 25721.69]}, {"id": "DAXF", "flag": "🇩🇪", "name": "독일 DAX 선물", "mktType": "EU_FUT", "price": 25721.69, "chg": -79.55, "chgPct": -0.31, "high52": "27,001.67", "low52": "21,863.81", "prev": "25,801.24", "high": "25,940.45", "low": "25,721.69", "ticks": ["06:30", "11:45", "17:45"], "series": [25917.88, 25929.85, 25905.64, 25850.41, 25898.85, 25916.99, 25908.55, 25830.72, 25837.07, 25848.24, 25839.24, 25721.69]}], "bottomLeft": {"id": "FTSE100", "flag": "🇬🇧", "name": "영국 FTSE 100", "mktType": "EU", "price": 10928.53, "chg": 4.43, "chgPct": 0.04, "high52": "10,989.50", "low52": "9,622.70", "prev": "10,924.10", "high": "10,974.68", "low": "10,916.14", "ticks": ["09:45", "12:15", "14:45"], "series": [10957.45, 10954.07, 10951.24, 10950.09, 10958.81, 10968.58, 10963.95, 10952.74, 10955.44, 10961.13, 10948.49, 10928.53]}, "pairs": [[{"id": "CAC40", "flag": "🇫🇷", "name": "프랑스 CAC 40", "mktType": "EU", "prefix": "", "suffix": "", "price": "8,358.61", "chgText": "▼ 0.48(-0.01%)", "up": false, "sub": "52주 최고 8,755.03"}, {"id": "FTSEMIB", "flag": "🇮🇹", "name": "이탈리아 FTSE MIB", "mktType": "EU", "prefix": "", "suffix": "", "price": "49,779.20", "chgText": "▼ 648.95(-1.29%)", "up": false, "sub": "52주 최고 54,042.00"}, {"id": "AEX", "flag": "🇳🇱", "name": "네덜란드 AEX", "mktType": "EU", "prefix": "", "suffix": "", "price": "1,112.36", "chgText": "▼ 3.64(-0.33%)", "up": false, "sub": "52주 최고 1,147.35"}, {"id": "BEL20", "flag": "🇧🇪", "name": "벨기에 BEL 20", "mktType": "EU", "prefix": "", "suffix": "", "price": "6,234.37", "chgText": "▲ 10.57(+0.17%)", "up": true, "sub": "52주 최고 6,251.58"}], [{"id": "IBEX35", "flag": "🇪🇸", "name": "스페인 IBEX 35", "mktType": "EU", "prefix": "", "suffix": "", "price": "19,481.40", "chgText": "▼ 165.70(-0.84%)", "up": false, "sub": "52주 최고 20,356.50"}, {"id": "PSI20", "flag": "🇵🇹", "name": "포르투갈 PSI 20", "mktType": "EU", "prefix": "", "suffix": "", "price": "9,566.30", "chgText": "▼ 159.04(-1.64%)", "up": false, "sub": "52주 최고 9,759.12"}, {"id": "ISEQ", "flag": "🇮🇪", "name": "아일랜드 ISEQ", "mktType": "EU", "prefix": "", "suffix": "", "price": "14,568.06", "chgText": "▼ 119.55(-0.81%)", "up": false, "sub": "52주 최고 15,144.35"}, {"id": "OMXC", "flag": "🇩🇰", "name": "덴마크 OMXC", "mktType": "EU", "prefix": "", "suffix": "", "price": "2,036.82", "chgText": "▲ 26.29(+1.31%)", "up": true, "sub": "52주 최고 2,046.25"}], [{"id": "OMXS", "flag": "🇸🇪", "name": "스웨덴 OMXS", "mktType": "EU", "prefix": "", "suffix": "", "price": "3,342.12", "chgText": "▲ 6.81(+0.20%)", "up": true, "sub": "52주 최고 3,373.51"}, {"id": "OMXH", "flag": "🇫🇮", "name": "핀란드 OMXH", "mktType": "EU", "prefix": "", "suffix": "", "price": "6,169.90", "chgText": "▼ 10.51(-0.17%)", "up": false, "sub": "52주 최고 6,663.46"}, {"id": "ATG", "flag": "🇬🇷", "name": "그리스 ATG", "mktType": "EU", "prefix": "", "suffix": "", "price": "2,595.93", "chgText": "▼ 31.00(-1.18%)", "up": false, "sub": "52주 최고 2,745.54"}, {"id": "BUX", "flag": "🇭🇺", "name": "헝가리 BUX", "mktType": "EU", "prefix": "", "suffix": "", "price": "140,690.16", "chgText": "▼ 1,736.14(-1.22%)", "up": false, "sub": "52주 최고 143,711.31"}]]}};
 
@@ -3053,7 +3089,7 @@
                     if (bestSnap && applySnapshotPayload(bestSnap, false)) {
                         const box = document.getElementById('main-home-dashboard');
                         if (box && box.style.display !== 'none') {
-                            renderMainHomeDashboard();
+                            renderMainHomeDashboardSafe(true);
                         }
                     }
                 }).catch(() => {});
@@ -3068,7 +3104,7 @@
                         syncMainHomeLivePrices(false);
                         const bUs = document.getElementById('main-home-dashboard');
                         if (bUs && bUs.style.display !== 'none' && homeState.heatmapTab === 'US') {
-                            renderMainHomeDashboard();
+                            renderMainHomeDashboardSafe(true);
                         }
                     }).catch(() => {});
                 }
@@ -3100,7 +3136,7 @@
                 const updated = applySnapshotPayload(data, true);
                 const box = document.getElementById('main-home-dashboard');
                 if (updated && box && box.style.display !== 'none') {
-                    renderMainHomeDashboard();
+                    renderMainHomeDashboardSafe(!forceFetch);
                 } else {
                     const btnR = document.getElementById('mh-btn-live-refresh');
                     if (btnR) { btnR.disabled = false; btnR.textContent = '↻ 실시간 갱신'; }
@@ -3131,7 +3167,7 @@
                             });
                             const b2 = document.getElementById('main-home-dashboard');
                             if (patchUpdated && b2 && b2.style.display !== 'none' && homeState.heatmapTab === 'KR') {
-                                renderMainHomeDashboard();
+                                renderMainHomeDashboardSafe(true);
                             }
                         }).catch(() => {});
                 }
@@ -3206,7 +3242,7 @@
                 syncMainHomeLivePrices(false);
                 const box = document.getElementById('main-home-dashboard');
                 if (box && box.style.display !== 'none' && homeState.heatmapTab === 'US') {
-                    renderMainHomeDashboard();
+                    renderMainHomeDashboardSafe(true);
                 }
             };
             const triggerQuantLoad = () => {
@@ -3233,10 +3269,14 @@
             syncUsHeatmapLivePrices(forceFetch);
         }
 
-        // 6. 3분 주기로 현재 보고 있는 탭만 경량 자동 갱신 (비활성 백그라운드 탭·중복 실행 일시 정지)
+        // 6. 3분 주기로 현재 보고 있는 탭만 경량 자동 갱신 (비활성 백그라운드 탭·검색 입력 중·중복 실행 일시 정지)
         if (!homeState.autoRefreshTimer) {
             homeState.autoRefreshTimer = setInterval(() => {
                 if (document.hidden || homeState.liveSyncInFlight) return;
+                if (isMainHomeSearchFocused()) {
+                    homeState.pendingMainHomeRefresh = true;
+                    return;
+                }
                 const box = document.getElementById('main-home-dashboard');
                 if (box && box.style.display !== 'none') {
                     homeState.liveSyncStarted = false;
@@ -3292,7 +3332,7 @@
                     });
                     const bNow = document.getElementById('main-home-dashboard');
                     if (usUpdated && bNow && bNow.style.display !== 'none' && homeState.heatmapTab === 'US') {
-                        renderMainHomeDashboard();
+                        renderMainHomeDashboardSafe(true);
                     }
                 }
             }
@@ -3516,16 +3556,18 @@
             }
         });
 
-        const renderQuadCard = (qKey, title, sub, color, list) => `
+        const renderQuadCard = (qKey, title, sub, color, list) => {
+            const isExp = !!(homeState.rrgExpandAll || (homeState.rrgExpandedQuads && homeState.rrgExpandedQuads[qKey]));
+            return `
             <div class="mh-rrg-quad-card" data-rrg-quad-card="${qKey}" style="background:rgba(15,23,42,0.72); border:1px solid ${color}44; border-top:3px solid ${color}; border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:8px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
                     <strong style="font-size:13px; color:${color};">${title} (<span data-rrg-qcount="${qKey}">${list.length}</span>)</strong>
                     <div style="display:flex; align-items:center; gap:6px;">
                         <span style="font-size:11px; color:#94a3b8;">${sub}</span>
-                        <button type="button" data-rrg-expand="${qKey}" style="font-size:10.5px; font-weight:700; color:#cbd5e1; background:rgba(148,163,184,0.14); border:1px solid rgba(148,163,184,0.28); border-radius:5px; padding:2px 7px; cursor:pointer;">펼치기</button>
+                        <button type="button" data-rrg-expand="${qKey}" style="font-size:10.5px; font-weight:700; color:#cbd5e1; background:rgba(148,163,184,0.14); border:1px solid rgba(148,163,184,0.28); border-radius:5px; padding:2px 7px; cursor:pointer;">${isExp ? '접기' : '펼치기'}</button>
                     </div>
                 </div>
-                <div class="mh-rrg-quad-list" data-rrg-list="${qKey}" style="display:flex; flex-direction:column; gap:5px; max-height:340px; overflow-y:auto; padding-right:4px;">
+                <div class="mh-rrg-quad-list" data-rrg-list="${qKey}" data-expanded="${isExp ? '1' : '0'}" style="display:flex; flex-direction:column; gap:5px; max-height:${isExp ? 'none' : '340px'}; overflow-y:${isExp ? 'visible' : 'auto'}; padding-right:4px;">
                     ${list.map((p, idx) => `
                         <button type="button" class="mh-rrg-list-row" data-rrg-theme="${esc(p.name)}" data-rrg-search-key="${esc(p.name.toLowerCase())}"
                             style="display:flex; justify-content:space-between; align-items:center; gap:6px; background:rgba(30,41,59,0.65); border:1px solid rgba(148,163,184,0.14); border-radius:6px; padding:6px 9px; color:#e2e8f0; font-size:12px; cursor:pointer; text-align:left; flex-shrink:0;">
@@ -3542,6 +3584,7 @@
                 </div>
             </div>
         `;
+        };
 
         return `
             <div style="padding:14px; display:flex; flex-direction:column; gap:14px;">
@@ -3588,12 +3631,12 @@
                 <!-- 4사분면 전체 테마 검색 및 전체 펼치기 툴바 -->
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
                     <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:220px; max-width:420px;">
-                        <input type="text" id="mh-rrg-list-search" placeholder="🔍 4사분면 전체 ${pts.length}개 테마 검색 (예: 반도체, 바이오, 엔터)"
+                        <input type="text" id="mh-rrg-list-search" value="${esc(homeState.rrgSearchQuery || '')}" placeholder="🔍 4사분면 전체 ${pts.length}개 테마 검색 (예: 반도체, 바이오, 엔터)"
                             style="width:100%; padding:7px 12px; border-radius:8px; background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.28); color:#f8fafc; font-size:12.5px; outline:none;">
                     </div>
                     <div style="display:flex; align-items:center; gap:8px;">
                         <span style="font-size:11.5px; color:#94a3b8;">각 박스 안에서 스크롤하거나 [전체 펼치기]로 ${pts.length}개 테마 모두 확인 · 괄호는 3일 등락률</span>
-                        <button type="button" id="mh-rrg-expand-all" style="font-size:11.5px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.35); border-radius:7px; padding:5px 11px; cursor:pointer;">전체 펼치기</button>
+                        <button type="button" id="mh-rrg-expand-all" data-expanded="${homeState.rrgExpandAll ? '1' : '0'}" style="font-size:11.5px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.35); border-radius:7px; padding:5px 11px; cursor:pointer;">${homeState.rrgExpandAll ? '전체 접기 (스크롤 보기)' : '전체 펼치기'}</button>
                     </div>
                 </div>
 
@@ -3656,10 +3699,13 @@
     }
 
     function renderTreemapHtml(containerWidthPx, containerHeightPx) {
-        const isCompactView = window.innerWidth < 768;
+        const isCompactView = window.innerWidth <= 768;
         const W_PX = Math.max(isCompactView ? 320 : 960, Number(containerWidthPx) || (isCompactView ? 360 : 1520));
-        const H_PX = Math.max(isCompactView ? 640 : 760, Number(containerHeightPx) || homeState.heatmapHeight || 1280);
+        const H_PX = isCompactView
+            ? Math.max(460, Number(containerHeightPx) || 560)
+            : Math.max(760, Number(containerHeightPx) || homeState.heatmapHeight || 1280);
         const tree = buildActiveSectorTree();
+        const notesMap = getSavedStockNotesMap();
 
         const sectorRects = computePixelTreemap(tree, 0, 0, W_PX, H_PX);
 
@@ -3711,7 +3757,12 @@
                 const pxInfo = priceLabel ? ` · 주가 ${priceLabel}` : '';
                 const capInfo = capLabel ? ` · 시총 ${capLabel}` : '';
                 const fullLabel = st.fullName ? `${st.fullName} (${st.name})` : st.name;
-                const tip = `[${sec.sector}] ${fullLabel} · ${chgStr}${pxInfo}${capInfo}`;
+                const noteRec = !st.isTheme ? notesMap[String(st.code || '').trim().toUpperCase()] : null;
+                const noteTags = (noteRec && Array.isArray(noteRec.tags)) ? noteRec.tags.filter(Boolean) : [];
+                const noteMemo = (noteRec && noteRec.memo) ? String(noteRec.memo).trim() : '';
+                const hasNote = Boolean(noteMemo || noteTags.length);
+                const noteTipPart = hasNote ? ` · 📝 ${noteTags.join(' ')}${noteMemo ? (noteTags.length ? ' ' : '') + noteMemo : ''}` : '';
+                const tip = `[${sec.sector}] ${fullLabel} · ${chgStr}${pxInfo}${capInfo}${noteTipPart}`;
                 const showPriceInside = !st.isTheme && priceLabel && minDim >= 76 && tileArea >= 8500;
                 const showCapInside = !st.isTheme && capLabel && minDim >= 104 && tileArea >= 14500;
 
@@ -3722,8 +3773,10 @@
                          data-tm-short="${esc(st.name)}"
                          data-tm-sector="${esc(sec.sector)}"
                          data-tm-theme="${st.isTheme ? '1' : '0'}"
+                         data-tm-has-note="${hasNote ? '1' : '0'}"
                          title="${esc(tip)}"
                          style="left:${stLeftPct.toFixed(2)}%; top:${stTopPct.toFixed(2)}%; width:${stWidthPct.toFixed(2)}%; height:${stHeightPct.toFixed(2)}%; background:${bg};">
+                        ${hasNote && st.wPx >= 36 && st.hPx >= 24 ? `<span class="mh-tm-note-dot" aria-hidden="true">📝</span>` : ''}
                         ${showName ? `<span class="tm-name" style="font-size:${nameSize}px;">${esc(st.name)}</span>` : ''}
                         ${showChg ? `<span class="tm-chg" style="font-size:${chgSize}px;">${chgStr}</span>` : ''}
                         ${showPriceInside ? `<span style="font-size:10.5px; font-weight:700; opacity:0.92; font-family:monospace; margin-top:2px;">${esc(priceLabel)}</span>` : ''}
@@ -3947,11 +4000,11 @@
         const grp = INDEX_GROUPS[homeState.indexRegion] || INDEX_GROUPS.GLOBAL;
         const activeTree = buildActiveSectorTree();
         const totalTilesCount = activeTree.reduce((s, sec) => s + (sec.stocks ? sec.stocks.length : 0), 0);
-        const isCompactView = window.innerWidth < 768;
+        const isCompactView = window.innerWidth <= 768;
         const estWidth = isCompactView
             ? Math.max(320, (box.clientWidth || window.innerWidth) - 24)
             : Math.max(1050, (box.clientWidth || window.innerWidth - 310) - 44);
-        const hmHeight = homeState.heatmapHeight || 1280;
+        const hmHeight = isCompactView ? 560 : (homeState.heatmapHeight || 1280);
         const syncLiveTag = homeState.liveSyncStarted ? ' · LIVE' : '';
         const syncTimeBadge = homeState.indicesUpdatedAt
             ? `<span style="font-size:11px; color:#34d399; background:rgba(16,185,129,0.12); border:1px solid rgba(16,185,129,0.3); padding:2px 8px; border-radius:999px; font-family:monospace;">기준 ${esc(homeState.indicesUpdatedAt.slice(0, 16))} KST${syncLiveTag}</span>`
@@ -4053,6 +4106,9 @@
                             <button type="button" class="al-pill-btn ${homeState.highlightMyTickers ? 'active' : ''}" id="mh-btn-my-highlight" style="padding:4px 10px; font-size:11.5px; border:1px solid rgba(245,158,11,0.45);" title="워치리스트·시나리오·관심종목에 등록된 타일만 금색 테두리로 강조">
                                 ⭐ 내 종목 강조
                             </button>
+                            <button type="button" class="al-pill-btn ${homeState.highlightMyNotes ? 'active' : ''}" id="mh-btn-my-notes" style="padding:4px 10px; font-size:11.5px; border:1px solid rgba(16,185,129,0.45);" title="종목 브리핑에서 내 메모·태그를 남긴 타일만 에메랄드 테두리로 강조">
+                                📝 내 메모 종목
+                            </button>
                             <div class="mh-tm-search-wrap">
                                 <input type="text" id="mh-treemap-search" class="mh-tm-search-input" value="${esc(homeState.treemapSearch || '')}" placeholder="🔍 히트맵 검색 (종목·티커·업종)" autocomplete="off">
                                 <span id="mh-treemap-search-cnt" class="mh-tm-search-cnt"></span>
@@ -4128,8 +4184,30 @@
         if (myHlBtn) {
             myHlBtn.addEventListener('click', () => {
                 homeState.highlightMyTickers = !homeState.highlightMyTickers;
+                if (homeState.highlightMyTickers) homeState.highlightMyNotes = false;
                 renderMainHomeDashboard();
             });
+        }
+        // [U6] 히트맵 내 메모·태그 종목 강조 토글
+        const myNotesBtn = box.querySelector('#mh-btn-my-notes');
+        if (myNotesBtn) {
+            myNotesBtn.addEventListener('click', () => {
+                homeState.highlightMyNotes = !homeState.highlightMyNotes;
+                if (homeState.highlightMyNotes) homeState.highlightMyTickers = false;
+                renderMainHomeDashboard();
+            });
+        }
+        if (homeState.highlightMyNotes) {
+            const vpN = box.querySelector('#mh-treemap-viewport');
+            if (vpN) {
+                const notedTiles = vpN.querySelectorAll('.mh-tm-tile[data-tm-has-note="1"]');
+                if (notedTiles.length > 0) {
+                    vpN.classList.add('mh-tm-notes-mode');
+                    notedTiles.forEach(t => t.classList.add('mh-tm-is-noted'));
+                } else {
+                    notify('저장된 종목 메모가 아직 없습니다. 종목을 클릭해 브리핑 모달에서 한 줄 메모/태그를 남겨보세요.');
+                }
+            }
         }
         if (homeState.highlightMyTickers) {
             const vp = box.querySelector('#mh-treemap-viewport');
@@ -4161,9 +4239,26 @@
         const tmSearchInput = box.querySelector('#mh-treemap-search');
         const tmSearchClear = box.querySelector('#mh-treemap-search-clear');
         if (tmSearchInput) {
-            tmSearchInput.addEventListener('input', () => {
+            tmSearchInput.addEventListener('compositionstart', () => { homeState.treemapComposing = true; });
+            tmSearchInput.addEventListener('compositionend', () => {
+                homeState.treemapComposing = false;
                 homeState.treemapSearch = tmSearchInput.value;
                 applyTreemapSearchHighlight(box);
+            });
+            tmSearchInput.addEventListener('input', () => {
+                homeState.treemapSearch = tmSearchInput.value;
+                if (homeState.treemapComposing) return;
+                applyTreemapSearchHighlight(box);
+            });
+            tmSearchInput.addEventListener('blur', () => {
+                homeState.treemapComposing = false;
+                if (homeState.pendingMainHomeRefresh) {
+                    setTimeout(() => {
+                        if (!isMainHomeSearchFocused() && homeState.pendingMainHomeRefresh) {
+                            renderMainHomeDashboardSafe(false);
+                        }
+                    }, 120);
+                }
             });
             tmSearchInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') {
@@ -4288,7 +4383,7 @@
             });
         }
 
-        // 4사분면 전체 테마 검색(DOM 보존형) 및 개별/전체 펼치기 토글
+        // 4사분면 전체 테마 검색(DOM 보존형) 및 개별/전체 펼치기 토글 (상태 보존 + IME 보호)
         const rrgSearchInp = box.querySelector('#mh-rrg-list-search');
         if (rrgSearchInp) {
             const applyRrgFilter = () => {
@@ -4306,7 +4401,28 @@
                     if (cntEl) cntEl.textContent = String(visCount);
                 });
             };
-            rrgSearchInp.addEventListener('input', applyRrgFilter);
+            rrgSearchInp.addEventListener('compositionstart', () => { homeState.rrgComposing = true; });
+            rrgSearchInp.addEventListener('compositionend', () => {
+                homeState.rrgComposing = false;
+                homeState.rrgSearchQuery = rrgSearchInp.value;
+                applyRrgFilter();
+            });
+            rrgSearchInp.addEventListener('input', () => {
+                homeState.rrgSearchQuery = rrgSearchInp.value;
+                if (homeState.rrgComposing) return;
+                applyRrgFilter();
+            });
+            rrgSearchInp.addEventListener('blur', () => {
+                homeState.rrgComposing = false;
+                if (homeState.pendingMainHomeRefresh) {
+                    setTimeout(() => {
+                        if (!isMainHomeSearchFocused() && homeState.pendingMainHomeRefresh) {
+                            renderMainHomeDashboardSafe(false);
+                        }
+                    }, 120);
+                }
+            });
+            if (homeState.rrgSearchQuery) applyRrgFilter();
         }
 
         box.querySelectorAll('[data-rrg-expand]').forEach(btn => {
@@ -4315,10 +4431,12 @@
                 const listEl = box.querySelector(`[data-rrg-list="${qKey}"]`);
                 if (!listEl) return;
                 const isExpanded = listEl.dataset.expanded === '1';
-                listEl.dataset.expanded = isExpanded ? '0' : '1';
-                listEl.style.maxHeight = isExpanded ? '340px' : 'none';
-                listEl.style.overflowY = isExpanded ? 'auto' : 'visible';
-                btn.textContent = isExpanded ? '펼치기' : '접기';
+                const nextState = !isExpanded;
+                homeState.rrgExpandedQuads[qKey] = nextState;
+                listEl.dataset.expanded = nextState ? '1' : '0';
+                listEl.style.maxHeight = nextState ? 'none' : '340px';
+                listEl.style.overflowY = nextState ? 'visible' : 'auto';
+                btn.textContent = nextState ? '접기' : '펼치기';
             });
         });
 
@@ -4326,6 +4444,10 @@
         if (expandAllBtn) {
             expandAllBtn.addEventListener('click', () => {
                 const nextExpand = expandAllBtn.dataset.expanded !== '1';
+                homeState.rrgExpandAll = nextExpand;
+                ['LEADING', 'IMPROVING', 'WEAKENING', 'LAGGING'].forEach(k => {
+                    homeState.rrgExpandedQuads[k] = nextExpand;
+                });
                 expandAllBtn.dataset.expanded = nextExpand ? '1' : '0';
                 expandAllBtn.textContent = nextExpand ? '전체 접기 (스크롤 보기)' : '전체 펼치기';
                 box.querySelectorAll('.mh-rrg-quad-list').forEach(listEl => {
@@ -4609,7 +4731,7 @@
                 const a = b.getAttribute('data-mp-act');
                 if (a === 'routine') {
                     const rt = document.getElementById('dj-routine-desk-mount');
-                    if (rt) rt.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    if (rt && rt.offsetParent !== null) rt.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     else if (window.TraderRoom) window.TraderRoom.navigate('trader-today');
                 } else if (window.MarketNote && typeof window.MarketNote.open === 'function') {
                     window.MarketNote.open(a);

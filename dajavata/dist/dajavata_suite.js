@@ -276,10 +276,11 @@
     function resolveWatchItem(rawText) {
         const q = String(rawText || '').trim();
         if (!q) return null;
-        // 6자리 국내 코드 또는 영문 티커 직접 입력
-        if (/^\d{6}$/.test(q)) {
-            const found = Array.isArray(window.allStocks) ? window.allStocks.find(s => String(s.code) === q) : null;
-            return { code: q, name: found ? found.name : q };
+        // 6자리 국내 코드 (숫자 6자리 및 영문 혼합 KRX 코드 예: 005930, 38380K, 0233A0)
+        if (/^[0-9][0-9A-Za-z]{5}$/.test(q)) {
+            const up = q.toUpperCase();
+            const found = Array.isArray(window.allStocks) ? window.allStocks.find(s => String(s.code || '').toUpperCase() === up) : null;
+            return { code: up, name: found ? found.name : up };
         }
         if (/^[A-Za-z][A-Za-z0-9.\-]{0,6}$/.test(q)) {
             return { code: q.toUpperCase(), name: q.toUpperCase() };
@@ -1766,6 +1767,10 @@
         const runBtn = targetEl.querySelector('#dj-xr-run');
         if (runBtn) {
             runBtn.addEventListener('click', async () => {
+                // 한글 종목명 매핑 전 전종목 풀(window.allStocks) 미로드 시 선행 로드
+                if ((!Array.isArray(window.allStocks) || window.allStocks.length < 50) && typeof window.loadAllStocks === 'function') {
+                    try { await window.loadAllStocks(); } catch (e) {}
+                }
                 // 한글 종목명 입력 시 자동 코드/티커 변환 + 동일 종목 중복 입력 비중 합산 병합
                 const mergedMap = new Map();
                 let mergedDupCount = 0;
@@ -1980,10 +1985,13 @@
                 ctx.stroke();
                 ctx.fillStyle = '#94a3b8';
                 ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(k.lbl, cx + 18, cy + 36);
+                ctx.fillText(k.lbl, cx + 18, cy + 36, 232);
                 ctx.fillStyle = k.clr;
-                ctx.font = '900 28px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(k.val, cx + 18, cy + 88);
+                const valStr = String(k.val || '');
+                ctx.font = valStr.length > 12
+                    ? '900 22px Pretendard, "Malgun Gothic", sans-serif'
+                    : '900 28px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(valStr, cx + 18, cy + 88, 232);
             });
 
             // Mini R-Curve
@@ -2666,8 +2674,17 @@
         const totalTax = natTax + locTax;
         const effRate = netKrw > 0 ? (totalTax / netKrw) * 100 : 0;
 
-        // U2 #7: 워치리스트 평가손실 미국주식 스캔 → 연말 손익통산(절세) 도우미
-        const tlhList = getWatchlistUsLossHarvestCandidates(fx);
+        // U2 #7: 워치리스트 평가손실 미국주식 스캔 → 연말 손익통산(절세) 도우미 (이미 상단 rows에 반영된 종목 중복 제외)
+        const existingTaxCodes = new Set();
+        taxCalcState.rows.forEach(r => {
+            if (!r) return;
+            if (r.code) existingTaxCodes.add(String(r.code).trim().toUpperCase());
+            const m = String(r.name || '').trim().toUpperCase().match(/^([A-Z][A-Z0-9.\-]{0,9})(?:\s|\(|$)/);
+            if (m && m[1]) existingTaxCodes.add(m[1]);
+        });
+        const allTlhList = getWatchlistUsLossHarvestCandidates(fx);
+        const tlhList = allTlhList.filter(h => !existingTaxCodes.has(String(h.code || '').toUpperCase()));
+        const alreadyAppliedTlhCount = allTlhList.length - tlhList.length;
         const totalUnrealizedLossKrw = tlhList.reduce((s, x) => s + x.lossKrw, 0);
         const offsetableKrw = Math.min(taxBase, totalUnrealizedLossKrw);
         const potentialTaxSaveKrw = Math.round(offsetableKrw * 0.22);
@@ -2791,11 +2808,14 @@
                     </div>
                     <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
                         <button type="button" class="dj-btn-primary" id="dj-tax-apply-harvest">📥 손실 종목 상단 시뮬레이션에 반영</button>
+                        ${alreadyAppliedTlhCount > 0 ? `<span class="dj-suite-badge dj-suite-badge-ok">이미 상단 반영 ${alreadyAppliedTlhCount}종목 중복 제외됨</span>` : ''}
                         <span class="dj-muted" style="font-size:11.5px;">* 미국주식은 T+1 결제 기준이므로 연말 마지막 거래일 최소 1영업일 전 체결 필요</span>
                     </div>
                 ` : `
                     <div class="dj-list-row dj-muted" style="padding:12px;">
-                        워치리스트에 현재 평가손실 중인 미국주식(수량 &gt; 0, 현재가 &lt; 평단가)이 없습니다. 워치리스트에 보유 미국주식을 등록하면 연말 손익통산 절세 가능 금액을 자동 계산해 드립니다.
+                        ${alreadyAppliedTlhCount > 0
+                            ? `✅ 워치리스트의 평가손실 미국주식 ${alreadyAppliedTlhCount}종목이 이미 상단 양도세 시뮬레이션에 모두 반영되어 있습니다. (중복 합산 차단됨)`
+                            : `워치리스트에 현재 평가손실 중인 미국주식(수량 &gt; 0, 현재가 &lt; 평단가)이 없습니다. 워치리스트에 보유 미국주식을 등록하면 연말 손익통산 절세 가능 금액을 자동 계산해 드립니다.`}
                     </div>
                 `}
             </div>
@@ -2824,10 +2844,17 @@
         if (harvestBtn && tlhList.length > 0) {
             harvestBtn.addEventListener('click', () => {
                 tlhList.forEach(h => {
-                    const tagName = `${h.code} (손익통산 후보)`;
-                    const existing = taxCalcState.rows.find(r => r.name === tagName);
-                    if (existing) existing.gainUsd = h.lossUsd;
-                    else taxCalcState.rows.push({ name: tagName, gainUsd: h.lossUsd });
+                    const codeUp = String(h.code || '').toUpperCase();
+                    const tagName = `${codeUp} (손익통산 후보)`;
+                    const existing = taxCalcState.rows.find(r =>
+                        (r.code && String(r.code).toUpperCase() === codeUp) || r.name === tagName
+                    );
+                    if (existing) {
+                        existing.code = codeUp;
+                        existing.gainUsd = h.lossUsd;
+                    } else {
+                        taxCalcState.rows.push({ code: codeUp, name: tagName, gainUsd: h.lossUsd });
+                    }
                 });
                 renderUsTaxCalculator(el);
             });
@@ -2840,8 +2867,11 @@
                     const curYear = getKstNowParts().ymd.slice(0, 4);
                     const list = (Array.isArray(tdb.journal) ? tdb.journal : []).filter(j => {
                         if (!j || j.isSample || j.id === 'journal-sample-1') return false;
+                        // 해외선물(CME Futures) 및 가상자산(Crypto)은 미국주식 양도세 집계에서 명시 제외
+                        const mkt = String(j.market || '').trim();
+                        if (mkt === 'CME Futures' || mkt === 'Crypto' || /CME|FUT|CRYPTO|COIN/i.test(mkt)) return false;
                         const dt = String(j.exitDate || j.entryDate || '');
-                        const isUs = /US|NASDAQ|NYSE|AMEX/i.test(String(j.market || '')) || /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(j.stockCode || '').trim());
+                        const isUs = /US|NASDAQ|NYSE|AMEX/i.test(mkt) || /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(j.stockCode || '').trim());
                         return isUs && (!dt || dt.startsWith(curYear));
                     });
                     if (!list.length) {
@@ -2850,12 +2880,17 @@
                     }
                     const grouped = new Map();
                     list.forEach(j => {
-                        const nm = j.stockName || j.stockCode || 'US종목';
-                        grouped.set(nm, (grouped.get(nm) || 0) + (Number(j.pnlAmount) || 0));
+                        const codeUp = String(j.stockCode || '').trim().toUpperCase();
+                        const nm = j.stockName || codeUp || 'US종목';
+                        const key = codeUp || nm;
+                        const prev = grouped.get(key) || { code: codeUp, name: nm, gainUsd: 0 };
+                        prev.gainUsd += (Number(j.pnlAmount) || 0);
+                        grouped.set(key, prev);
                     });
-                    taxCalcState.rows = Array.from(grouped.entries()).map(([name, gainUsd]) => ({
-                        name,
-                        gainUsd: Number(gainUsd.toFixed(2))
+                    taxCalcState.rows = Array.from(grouped.values()).map(item => ({
+                        code: item.code || undefined,
+                        name: item.name,
+                        gainUsd: Number(item.gainUsd.toFixed(2))
                     }));
                     taxCalcState.fxRate = getLiveUsdKrw();
                     renderUsTaxCalculator(el);
@@ -3058,6 +3093,11 @@
             if (sub === 'avg' || sub === 'tax' || sub === 'div') activate(sub, false);
         } catch (e) {}
     }
+
+    // Vault v3 복원 시 X-Ray 및 계산기 스위트 메모리 상태 자동 재동기화
+    window.addEventListener('dajavata:vault-restored', () => {
+        reloadFromStorage();
+    });
 
     // 외부 공개 API
     window.DajavataSuite = {

@@ -1156,6 +1156,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 브라우저 뒤로가기 / 앞으로가기 이벤트 연동 (popstate 처리 중 중복 pushState 완벽 차단)
     window.addEventListener('popstate', async () => {
+        if (typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
         const briefingModal = document.getElementById('stock-briefing-modal-overlay');
         if (briefingModal) briefingModal.classList.remove('active');
         isHandlingPopState = true;
@@ -1889,7 +1890,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 tr.innerHTML = `
                     <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date)}</td>
                     <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title)}</h3>
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title)}${buildReadStatusPillHtml(post.id)}</h3>
                         <div style="line-height: 1.6; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; margin-top: 15px;">
                             <button class="read-more-btn" data-id="${escapeHtml(post.id)}" style="background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer;">자세히 읽기</button>
@@ -1955,7 +1956,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 tr.innerHTML = `
                     <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date || '')}</td>
                     <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;"><a href="${postHref}" class="read-company-btn" data-id="${escapeHtml(post.id)}" style="color: inherit; text-decoration: none;">${escapeHtml(post.title || '')}</a></h3>
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;"><a href="${postHref}" class="read-company-btn" data-id="${escapeHtml(post.id)}" style="color: inherit; text-decoration: none;">${escapeHtml(post.title || '')}</a>${buildReadStatusPillHtml(post.id)}</h3>
                         <div style="line-height: 1.6; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; margin-top: 15px;">
                             <a href="${postHref}" class="read-company-btn" data-id="${escapeHtml(post.id)}" style="display: inline-block; background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer; text-decoration: none; font-size: 13.5px;">자세히 읽기</a>
@@ -2022,7 +2023,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 tr.innerHTML = `
                     <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date)}</td>
                     <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title)}</h3>
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title)}${buildReadStatusPillHtml(post.id)}</h3>
                         <div style="line-height: 1.6; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; margin-top: 15px;">
                             <button class="read-learning-btn" data-id="${escapeHtml(post.id)}" style="background: transparent; border: 1px solid var(--border); color: var(--text-main); padding: 5px 15px; border-radius: 4px; cursor: pointer;">자세히 읽기</button>
@@ -2103,7 +2104,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 tr.innerHTML = `
                     <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date || '-')}</td>
                     <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title || '')}</h3>
+                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title || '')}${buildReadStatusPillHtml(post.id)}</h3>
                         <div class="math-preview-snippet" style="line-height: 1.65; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; margin-top: 15px;">
                             <button class="read-math-btn" data-id="${escapeHtml(post.id)}" style="background: rgba(139,92,246,0.14); border: 1px solid rgba(139,92,246,0.42); color: #c4b5fd; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-weight: 700;">자세히 읽기</button>
@@ -2309,11 +2310,101 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // =========================================================================
-    // [U3 #9] CMS Article Reading Studio (진행률 바 · 라이트박스 · 폰트 조절 · 이전/다음 글)
+    // [U3 #9 + U6] CMS Article Reading Studio (진행률 바 · 읽기 이력 · 자동 티커 칩 · 라이트박스 · 폰트 조절 · 이전/다음 글)
     // =========================================================================
     const READER_FONT_STORAGE_KEY = 'dajavata_reader_font_v1';
+    const READ_ARTICLES_KEY = 'dajavata_read_articles_v1';
+    const MAX_READ_ARTICLES = 100;
     const READER_FONT_SIZES = [14, 16, 18];
     let _articleProgressScrollBound = false;
+    let _articleProgressObserverBound = false;
+    let _activeReadingArticleId = null;
+    let _readHistorySaveTimer = null;
+
+    function loadReadArticlesMap() {
+        try {
+            const raw = localStorage.getItem(READ_ARTICLES_KEY);
+            const parsed = raw ? JSON.parse(raw) : {};
+            return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function saveReadArticleProgress(articleId, pctVal) {
+        const key = String(articleId || '').trim();
+        if (!key) return;
+        const pct = Math.max(0, Math.min(100, Math.round(Number(pctVal) || 0)));
+        try {
+            const map = loadReadArticlesMap();
+            const prev = map[key];
+            const prevPct = prev ? Number(prev.pct || 0) : 0;
+            const nextPct = prevPct >= 92 ? Math.max(prevPct, pct) : (pct >= 5 ? pct : prevPct);
+            if (nextPct <= 0 && !prev) return;
+            map[key] = { pct: nextPct, at: Date.now() };
+            const keys = Object.keys(map);
+            if (keys.length > MAX_READ_ARTICLES) {
+                keys.sort((a, b) => (Number((map[b] || {}).at) || 0) - (Number((map[a] || {}).at) || 0));
+                keys.slice(MAX_READ_ARTICLES).forEach((oldK) => delete map[oldK]);
+            }
+            localStorage.setItem(READ_ARTICLES_KEY, JSON.stringify(map));
+        } catch (e) {}
+    }
+
+    function buildReadStatusPillHtml(articleId) {
+        const key = String(articleId || '').trim();
+        if (!key) return '';
+        const rec = loadReadArticlesMap()[key];
+        if (!rec) return '';
+        const pct = Math.round(Number(rec.pct || 0));
+        if (pct >= 92) return '<span class="dj-read-pill done">✓ 읽음</span>';
+        if (pct >= 15) return `<span class="dj-read-pill resume">이어서 (${pct}%)</span>`;
+        return '';
+    }
+
+    function extractKrxTickerFromArticle(title, postId) {
+        const t = String(title || '');
+        const mTitle = t.match(/\(\s*(\d{6})\s*\)/);
+        const mId = String(postId || '').match(/_(\d{6})$/);
+        const code = (mTitle && mTitle[1]) || (mId && mId[1]) || '';
+        if (!code) return null;
+        const nmMatch = t.match(new RegExp(`([가-힣A-Za-z0-9·&]+)\\s*\\(\\s*${code}\\s*\\)`));
+        const name = nmMatch ? nmMatch[1].trim() : code;
+        return { code, name };
+    }
+
+    function applyArticleInitialScroll(postId) {
+        const key = String(postId || '').trim();
+        const rec = key ? loadReadArticlesMap()[key] : null;
+        const pct = rec ? Number(rec.pct || 0) : 0;
+        if (pct >= 15 && pct < 92) {
+            const ratio = pct / 100;
+            const doRestore = () => {
+                let applied = false;
+                ['.table-container', '.main-content', '#default-view-container'].forEach((sel) => {
+                    const sc = document.querySelector(sel);
+                    if (sc) {
+                        const maxSc = sc.scrollHeight - sc.clientHeight;
+                        if (maxSc > 40) {
+                            sc.scrollTop = Math.round(maxSc * ratio);
+                            applied = true;
+                        }
+                    }
+                });
+                if (!applied) {
+                    const docEl = document.documentElement;
+                    const winMax = (docEl.scrollHeight || 0) - (window.innerHeight || 0);
+                    if (winMax > 40) window.scrollTo(0, Math.round(winMax * ratio));
+                }
+                updateArticleProgressBar();
+            };
+            requestAnimationFrame(doRestore);
+            setTimeout(doRestore, 140);
+            showToast(`📖 이전 읽던 위치(${Math.round(pct)}%)로 이어서 이동했습니다.`);
+            return;
+        }
+        scrollToTopInstantly();
+    }
 
     function getSavedReaderFontSize() {
         try {
@@ -2353,6 +2444,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (sc) sc.addEventListener('scroll', onScroll, { passive: true });
             });
         }
+        if (!_articleProgressObserverBound && typeof MutationObserver !== 'undefined') {
+            const defBox = document.getElementById('default-view-container');
+            if (defBox) {
+                _articleProgressObserverBound = true;
+                new MutationObserver(() => {
+                    if (defBox.style.display === 'none' || defBox.offsetParent === null) {
+                        hideArticleProgressBar();
+                    }
+                }).observe(defBox, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+            }
+        }
         bar.style.display = 'block';
         updateArticleProgressBar();
     }
@@ -2364,8 +2466,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!fill) return;
         const tableEl = document.getElementById('theme-table');
         const defBox = document.getElementById('default-view-container');
-        if (!tableEl || !tableEl.classList.contains('single-insight-table') || (defBox && defBox.style.display === 'none')) {
-            bar.style.display = 'none';
+        if (!tableEl || !tableEl.classList.contains('single-insight-table') || tableEl.offsetParent === null || !defBox || defBox.offsetParent === null || defBox.style.display === 'none') {
+            hideArticleProgressBar();
             return;
         }
         let maxRatio = 0;
@@ -2381,11 +2483,17 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         const pct = Math.max(0, Math.min(100, maxRatio * 100));
         fill.style.width = `${pct.toFixed(1)}%`;
+        if (_activeReadingArticleId && pct >= 5) {
+            const targetId = _activeReadingArticleId;
+            if (_readHistorySaveTimer) clearTimeout(_readHistorySaveTimer);
+            _readHistorySaveTimer = setTimeout(() => saveReadArticleProgress(targetId, pct), 220);
+        }
     }
 
     function hideArticleProgressBar() {
         const bar = document.getElementById('dj-article-progress-bar');
         if (bar) bar.style.display = 'none';
+        _activeReadingArticleId = null;
     }
 
     function ensureArticleLightbox() {
@@ -2455,32 +2563,62 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function mountArticleReadingStudio(tr, post, listArr, openFn) {
         if (!tr || !post) return;
+        _activeReadingArticleId = String(post.id || '').trim() || null;
 
-        // 1. Reader font-size toolbar in .insight-meta-bar
+        // 1. Reader font-size toolbar + auto-detected 6-digit KRX ticker briefing preview chip in .insight-meta-bar
         const metaBar = tr.querySelector('.insight-meta-bar');
         const bodyEl = tr.querySelector('.insight-body-content');
         const curSize = getSavedReaderFontSize();
         if (bodyEl) bodyEl.style.fontSize = `${curSize}px`;
 
-        if (metaBar && !metaBar.querySelector('.dj-reader-font-ctrl')) {
+        if (metaBar) {
             const actionWrap = metaBar.children[1] || metaBar;
-            const ctrl = document.createElement('div');
-            ctrl.className = 'dj-reader-font-ctrl';
-            ctrl.title = '본문 글자 크기 조절 (자동 저장)';
-            ctrl.innerHTML = `
-                <button type="button" class="dj-rf-btn" data-rf-step="-1" aria-label="글자 작게">가-</button>
-                <span class="dj-reader-font-val">${curSize}px</span>
-                <button type="button" class="dj-rf-btn" data-rf-step="1" aria-label="글자 크게">가+</button>
-            `;
-            actionWrap.insertBefore(ctrl, actionWrap.firstChild);
-            ctrl.querySelectorAll('.dj-rf-btn').forEach((btn) => {
-                btn.addEventListener('click', () => {
-                    const step = Number(btn.getAttribute('data-rf-step')) || 0;
-                    const idx = READER_FONT_SIZES.indexOf(getSavedReaderFontSize());
-                    const nextIdx = Math.max(0, Math.min(READER_FONT_SIZES.length - 1, (idx === -1 ? 1 : idx) + step));
-                    setSavedReaderFontSize(READER_FONT_SIZES[nextIdx]);
+            if (!metaBar.querySelector('.company-briefing-chip')) {
+                const detectedTicker = extractKrxTickerFromArticle(post.title, post.id);
+                if (detectedTicker && detectedTicker.code) {
+                    const brBtn = document.createElement('button');
+                    brBtn.type = 'button';
+                    brBtn.className = 'company-briefing-chip';
+                    brBtn.title = `${detectedTicker.name} (${detectedTicker.code}) 종목 트레이딩 브리핑 모달 즉시 열기`;
+                    brBtn.textContent = '🔍 종목 브리핑';
+                    brBtn.addEventListener('click', () => {
+                        const found = (window.allStocks || []).find(s => s && String(s.code) === detectedTicker.code);
+                        const stockPayload = found || { code: detectedTicker.code, name: detectedTicker.name };
+                        if (typeof window.openStockBriefingModal === 'function') {
+                            window.openStockBriefingModal(stockPayload);
+                        } else if (typeof window.openInDajavataScanner === 'function') {
+                            window.openInDajavataScanner(detectedTicker.code, detectedTicker.name);
+                        }
+                    });
+                    const scannerBtn = actionWrap.querySelector('#company-open-scanner-btn');
+                    if (scannerBtn && scannerBtn.nextSibling) {
+                        actionWrap.insertBefore(brBtn, scannerBtn.nextSibling);
+                    } else if (scannerBtn) {
+                        actionWrap.appendChild(brBtn);
+                    } else {
+                        actionWrap.insertBefore(brBtn, actionWrap.firstChild);
+                    }
+                }
+            }
+            if (!metaBar.querySelector('.dj-reader-font-ctrl')) {
+                const ctrl = document.createElement('div');
+                ctrl.className = 'dj-reader-font-ctrl';
+                ctrl.title = '본문 글자 크기 조절 (자동 저장)';
+                ctrl.innerHTML = `
+                    <button type="button" class="dj-rf-btn" data-rf-step="-1" aria-label="글자 작게">가-</button>
+                    <span class="dj-reader-font-val">${curSize}px</span>
+                    <button type="button" class="dj-rf-btn" data-rf-step="1" aria-label="글자 크게">가+</button>
+                `;
+                actionWrap.insertBefore(ctrl, actionWrap.firstChild);
+                ctrl.querySelectorAll('.dj-rf-btn').forEach((btn) => {
+                    btn.addEventListener('click', () => {
+                        const step = Number(btn.getAttribute('data-rf-step')) || 0;
+                        const idx = READER_FONT_SIZES.indexOf(getSavedReaderFontSize());
+                        const nextIdx = Math.max(0, Math.min(READER_FONT_SIZES.length - 1, (idx === -1 ? 1 : idx) + step));
+                        setSavedReaderFontSize(READER_FONT_SIZES[nextIdx]);
+                    });
                 });
-            });
+            }
         }
 
         // 2. Click-to-Zoom Lightbox on every article image
@@ -2686,8 +2824,8 @@ document.addEventListener('DOMContentLoaded', () => {
             renderTable(window.allInsights, 'insights');
         });
 
-        // 🌟 [핵심 해결] 칼럼 상세 진입 시 스크롤을 즉각 맨 위(0,0)로 강제 초기화!
-        scrollToTopInstantly();
+        // 🌟 칼럼 상세 진입 시 읽기 이력 복원 또는 상단 초기화
+        applyArticleInitialScroll(post.id);
     }
 
     // =========================================================================
@@ -2881,8 +3019,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     const foundLearn = (window.allLearningPosts || []).find((p) => p && p.id === learnId);
                     if (foundLearn) {
-                        document.querySelectorAll('.menu-list li').forEach((el) => el.classList.remove('active'));
-                        const learnLi = document.querySelector('.menu-list li[data-action="learning"]');
+                        document.querySelectorAll('.menu-section li').forEach((el) => el.classList.remove('active'));
+                        const learnLi = document.querySelector('.menu-section li[data-action="learning"]');
                         if (learnLi) learnLi.classList.add('active');
                         renderSingleLearning(foundLearn, true);
                         return;
@@ -2953,8 +3091,8 @@ document.addEventListener('DOMContentLoaded', () => {
             renderTable(window.allCompanyPosts, 'company');
         });
 
-        // 🌟 스크롤 상단 즉각 리셋
-        scrollToTopInstantly();
+        // 🌟 읽기 이력 복원 또는 스크롤 상단 즉각 리셋
+        applyArticleInitialScroll(post.id);
     }
 
     // =========================================================================
@@ -3133,8 +3271,8 @@ document.addEventListener('DOMContentLoaded', () => {
             renderTable(window.allLearningPosts, 'learning');
         });
 
-        // 🌟 스크롤 상단 즉각 리셋 (모든 스크롤러 0으로 강제 초기화)
-        scrollToTopInstantly();
+        // 🌟 읽기 이력 복원 또는 스크롤 상단 즉각 리셋 (모든 스크롤러 0으로 강제 초기화)
+        applyArticleInitialScroll(post.id);
     }
 
     // =========================================================================
@@ -3261,7 +3399,7 @@ document.addEventListener('DOMContentLoaded', () => {
             renderTable(window.allMathPosts, 'math');
         });
 
-        scrollToTopInstantly();
+        applyArticleInitialScroll(post.id);
     }
 
     // 테마 상세 로드 (3단계 장애 방지 캐싱 & 글로벌 프리페치 엔진)
@@ -3479,6 +3617,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showMainHomeView(pushHistory = true) {
         currentMode = 'home';
+        if (typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
         showDefaultView(true);
         document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
         const homeLi = document.querySelector('#home-menu-list li[data-action="main-home"]');
@@ -5713,7 +5852,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 let mn = window._dajavataMarketNoteCache;
                 if (!mn) {
                     try {
-                        const r = await fetch('data/market_note_cache.json', { cache: 'force-cache' });
+                        const r = await fetch('data/market_note_cache.json', { cache: 'no-cache' });
                         if (r && r.ok) { mn = await r.json(); window._dajavataMarketNoteCache = mn; }
                     } catch (e) {}
                 }
@@ -5795,7 +5934,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 let nw = window._dajavataNewsWireCache;
                 if (!nw) {
                     try {
-                        const r = await fetch('data/news_wire_cache.json', { cache: 'force-cache' });
+                        const r = await fetch('data/news_wire_cache.json', { cache: 'no-cache' });
                         if (r && r.ok) { nw = await r.json(); window._dajavataNewsWireCache = nw; }
                     } catch (e) {}
                 }
@@ -5931,7 +6070,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            if (tooltip) tooltip.textContent = '차트 데이터를 불러오는 중입니다...';
+            if (tooltip) {
+                tooltip.style.display = 'block';
+                tooltip.textContent = '차트 데이터를 불러오는 중입니다...';
+            }
 
             if (chartAbortCtrl) { try { chartAbortCtrl.abort(); } catch (e) {} }
             chartAbortCtrl = new AbortController();
@@ -5967,7 +6109,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (err && err.name === 'AbortError') return;
                 console.warn('Chart fetch failed:', err);
             }
-            if (sessionId === briefingSessionId && tooltip) tooltip.textContent = '차트 데이터를 불러올 수 없습니다.';
+            if (sessionId === briefingSessionId && tooltip) {
+                tooltip.style.display = 'block';
+                tooltip.textContent = '차트 데이터를 불러올 수 없습니다.';
+            }
         }
 
         function computeAndRenderTargets(stock, candles) {
@@ -6277,6 +6422,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     : (hc.dt.length >= 8 ? `${hc.dt.slice(0, 4)}.${hc.dt.slice(4, 6)}.${hc.dt.slice(6, 8)}` : hc.dt);
                 const frnStr = hc.frnRate != null && !isNaN(hc.frnRate) ? ` · 외인 ${hc.frnRate.toFixed(2)}%` : '';
                 const closeSuffix = isUsCanvas ? '' : '원';
+                tooltip.style.display = 'block';
                 tooltip.innerHTML = `<b>${dtStr}</b> &nbsp; 시: ${fmtAxis(hc.open)} &nbsp; 고: <span style="color:#f87171">${fmtAxis(hc.high)}</span> &nbsp; 저: <span style="color:#60a5fa">${fmtAxis(hc.low)}</span> &nbsp; 종: <b>${fmtAxis(hc.close)}${closeSuffix} (${chgPct >= 0 ? '+' : ''}${chgPct}%)</b> &nbsp; 거래량: ${fmtVol(hc.volume)}${frnStr}`;
             }
         }
@@ -6376,12 +6522,50 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
-        // 일봉 캔들의 외인소진율/거래량 기반 폴백 수급 표 (백엔드/프록시 응답 전 또는 실패 시 즉시 표시)
+        // 일봉 캔들의 외인소진율/거래량 기반 폴백 수급 표 (미국주식은 $ 기반 일별 시세·거래량 추이로 깔끔 렌더링)
         function renderChartFallbackFlowsIfNeeded(candles) {
             const tbodyEl = document.getElementById('sb-flow-tbody');
             if (!tbodyEl || tbodyEl.getAttribute('data-loaded') === 'true') return;
+            const isUs = !!(activeStock && !/^\d{6}$/.test(String(activeStock.code || '').trim()));
+            const tableEl = tbodyEl.closest('table');
+            const theadRow = tableEl && tableEl.querySelector('thead tr');
             const recent = candles.slice(-6).reverse();
-            const fmt = (n) => new Intl.NumberFormat('ko-KR').format(Math.round(n || 0));
+            const fmtInt = (n) => new Intl.NumberFormat('ko-KR').format(Math.round(n || 0));
+            const fmtUsd = (n) => `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+            if (isUs) {
+                if (theadRow) {
+                    theadRow.innerHTML = '<th>일자</th><th>종가 ($)</th><th>등락률</th><th>시가 ($)</th><th>고가 ($)</th><th>저가 ($)</th><th>거래량</th>';
+                }
+                const flowBadge = document.getElementById('sb-flow-summary-badge');
+                if (flowBadge) {
+                    flowBadge.textContent = '미국주식 일별 시세·거래량 추이';
+                    flowBadge.style.color = '#38bdf8';
+                }
+                tbodyEl.innerHTML = recent.map((c, idx) => {
+                    const prev = recent[idx + 1] || c;
+                    const chgPct = prev.close > 0 ? (((c.close - prev.close) / prev.close) * 100) : 0;
+                    const chgCls = chgPct > 0 ? 'pos' : (chgPct < 0 ? 'neg' : '');
+                    const chgSign = chgPct > 0 ? '+' : '';
+                    const dtFmt = c.dt.length >= 8 ? `${c.dt.slice(4, 6)}.${c.dt.slice(6, 8)}` : c.dt;
+                    return `
+                        <tr>
+                            <td>${dtFmt}</td>
+                            <td style="color:#fff; font-weight:700;">${fmtUsd(c.close)}</td>
+                            <td><span class="${chgCls}" style="font-weight:700;">${chgSign}${chgPct.toFixed(2)}%</span></td>
+                            <td>${fmtUsd(c.open)}</td>
+                            <td style="color:#f87171;">${fmtUsd(c.high)}</td>
+                            <td style="color:#60a5fa;">${fmtUsd(c.low)}</td>
+                            <td>${fmtInt(c.volume)}</td>
+                        </tr>
+                    `;
+                }).join('');
+                return;
+            }
+
+            if (theadRow) {
+                theadRow.innerHTML = '<th>일자</th><th>종가</th><th>외국인 순매수</th><th>기관 순매수</th><th>개인 순매수</th><th>외인보유율</th><th>거래량</th>';
+            }
             tbodyEl.innerHTML = recent.map((c, idx) => {
                 const prev = recent[idx + 1] || c;
                 const frnDiff = (c.frnRate != null && prev.frnRate != null) ? (c.frnRate - prev.frnRate) : 0;
@@ -6390,12 +6574,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `
                     <tr>
                         <td>${dtFmt}</td>
-                        <td style="color:#fff; font-weight:700;">${fmt(c.close)}원</td>
+                        <td style="color:#fff; font-weight:700;">${fmtInt(c.close)}원</td>
                         <td>${frnDiffStr}</td>
                         <td style="color:#94a3b8;">집계중</td>
                         <td style="color:#94a3b8;">집계중</td>
                         <td>${c.frnRate != null ? c.frnRate.toFixed(2) + '%' : '-'}</td>
-                        <td>${fmt(c.volume)}</td>
+                        <td>${fmtInt(c.volume)}</td>
                     </tr>
                 `;
             }).join('');
@@ -6565,11 +6749,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 핵심 지표 바 업데이트
             const ti = briefingData.totalInfos || {};
-            if (ti.accumulatedTradingValue && document.getElementById('sb-m-trval')) {
-                document.getElementById('sb-m-trval').textContent = ti.accumulatedTradingValue.value || '-';
+            if (document.getElementById('sb-m-trval')) {
+                if (ti.accumulatedTradingValue && ti.accumulatedTradingValue.value) {
+                    document.getElementById('sb-m-trval').textContent = ti.accumulatedTradingValue.value;
+                } else if (ti.highPriceOf52Weeks && ti.lowPriceOf52Weeks) {
+                    document.getElementById('sb-m-trval').textContent = `${ti.lowPriceOf52Weeks.value} ~ ${ti.highPriceOf52Weeks.value}`;
+                } else if (!isKrCodeForProxy) {
+                    document.getElementById('sb-m-trval').textContent = '-';
+                }
             }
             if (ti.marketValue && document.getElementById('sb-m-marcap')) {
                 document.getElementById('sb-m-marcap').textContent = ti.marketValue.value || marcapStr;
+            }
+            if ((ti.per || ti.pbr) && document.getElementById('sb-m-perpbr')) {
+                const perStr = (ti.per && ti.per.value) ? String(ti.per.value).trim() : (stock.PER ? stock.PER.toFixed(1) + '배' : '-');
+                const pbrStr = (ti.pbr && ti.pbr.value) ? String(ti.pbr.value).trim() : (stock.PBR ? stock.PBR.toFixed(2) + '배' : '-');
+                document.getElementById('sb-m-perpbr').textContent = `${perStr} / ${pbrStr}`;
             }
             const cnsTarget = briefingData.consensus && briefingData.consensus.priceTargetMean;
             if (document.getElementById('sb-m-target')) {
@@ -6724,10 +6919,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 const el = document.getElementById(id);
                 if (el) el.textContent = '-';
             });
+            const isUs = !/^\d{6}$/.test(String(stock.code || '').trim());
             const flowBadge = document.getElementById('sb-flow-summary-badge');
             if (flowBadge) {
-                flowBadge.textContent = '수급 조회 중...';
-                flowBadge.style.cssText = '';
+                flowBadge.textContent = isUs ? '미국주식 일별 시세·거래량 추이' : '수급 조회 중...';
+                flowBadge.style.cssText = isUs ? 'color:#38bdf8;' : '';
             }
             const tTip = document.getElementById('sb-chart-tooltip');
             if (tTip) tTip.style.display = 'none';
@@ -6744,7 +6940,6 @@ document.addEventListener('DOMContentLoaded', () => {
             const day1 = stock.day1 !== undefined ? Number(stock.day1) : 0;
             const day3 = stock.day3 !== undefined ? Number(stock.day3) : 0;
 
-            const isUs = !/^\d{6}$/.test(String(stock.code || '').trim());
             document.getElementById('sb-stock-name').textContent = stock.name || stock.code;
             document.getElementById('sb-stock-code').textContent = stock.code;
             document.getElementById('sb-market-badge').textContent = stock.market || (isUs ? 'US MARKET' : 'KRX');
@@ -6766,8 +6961,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const tbodyEl = document.getElementById('sb-flow-tbody');
             if (tbodyEl) {
+                const tblEl = tbodyEl.closest('table');
+                const theadRow = tblEl && tblEl.querySelector('thead tr');
+                if (theadRow) {
+                    theadRow.innerHTML = isUs
+                        ? '<th>일자</th><th>종가 ($)</th><th>등락률</th><th>시가 ($)</th><th>고가 ($)</th><th>저가 ($)</th><th>거래량</th>'
+                        : '<th>일자</th><th>종가</th><th>외국인 순매수</th><th>기관 순매수</th><th>개인 순매수</th><th>외인보유율</th><th>거래량</th>';
+                }
                 tbodyEl.removeAttribute('data-loaded');
-                tbodyEl.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:18px; color:#64748b;">투자자별 수급 데이터를 불러오는 중입니다...</td></tr>`;
+                tbodyEl.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:18px; color:#64748b;">${isUs ? '미국주식 일별 시세·거래량 추이를 불러오는 중입니다...' : '투자자별 수급 데이터를 불러오는 중입니다...'}</td></tr>`;
             }
 
             // 기본 일봉 탭 활성화

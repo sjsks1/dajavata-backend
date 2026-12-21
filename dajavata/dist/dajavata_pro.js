@@ -193,8 +193,7 @@
     }
 
     async function ensureUsPoolLoaded() {
-        if (proState.usPoolLoaded && proState.usPool.length > 0) return proState.usPool;
-        proState.usPoolLoaded = true;
+        if (proState.usPoolLoaded && proState.usScreenerPool.length > 0) return proState.usPool;
         const map = new Map();
         try {
             const csPool = window.ChartScanner?.getState?.()?.overseasUniverse || [];
@@ -203,7 +202,7 @@
             });
         } catch (e) {}
 
-        if (!proState.quantCache) {
+        if (!proState.quantCache || proState.usScreenerPool.length === 0) {
             try {
                 let qh = window._dajavataQuantHubCache || null;
                 if (!qh && window._dajavataQuantHubPromise) {
@@ -263,6 +262,7 @@
             } catch (e) {}
         }
         proState.usPool = Array.from(map.values());
+        proState.usPoolLoaded = proState.usScreenerPool.length > 0;
         return proState.usPool;
     }
 
@@ -362,26 +362,19 @@
         } else if (window.ChartScanner) {
             window.ChartScanner.show();
             window.ChartScanner.selectStock(code, name || code);
-        }
-        // Fallback deterministic UI checkbox toggle in case ChartScanner hasn't applied opts directly
-        if (autoIndicators.length > 0) {
-            setTimeout(() => {
-                const idMap = {
-                    avwap: 'cs-chk-ql-avwap',
-                    vcp: 'cs-chk-ql-vcp',
-                    smc: 'cs-chk-ql-smc',
-                    autofib: 'cs-chk-ql-autofib'
-                };
+            if (autoIndicators.length > 0 && window.ChartQuantLab && typeof window.ChartQuantLab.applyCustomKeys === 'function') {
+                const keyMap = { avwap: 'showAvwap', vcp: 'showVcp', smc: 'showSmc', autofib: 'showAutoFib' };
+                const idMap = { avwap: 'cs-chk-ql-avwap', vcp: 'cs-chk-ql-vcp', smc: 'cs-chk-ql-smc', autofib: 'cs-chk-ql-fib' };
+                const keys = autoIndicators.map(ind => keyMap[String(ind).toLowerCase()]).filter(Boolean);
+                if (keys.length > 0) {
+                    try { window.ChartQuantLab.applyCustomKeys(keys, { persist: false }); } catch (e) {}
+                }
                 autoIndicators.forEach(ind => {
                     const chkId = idMap[String(ind).toLowerCase()];
-                    if (!chkId) return;
-                    const chk = document.getElementById(chkId);
-                    if (chk && !chk.checked) {
-                        chk.checked = true;
-                        chk.dispatchEvent(new Event('change'));
-                    }
+                    const chk = chkId ? document.getElementById(chkId) : null;
+                    if (chk) chk.checked = true;
                 });
-            }, 220);
+            }
         }
     }
 
@@ -465,15 +458,20 @@
             const hit = wl.find(x => String(x.code || '').toUpperCase() === up);
             if (!hit) return '';
             const px = Number(hit.lastPrice || fallbackPx || 0);
+            const isShort = hit.direction === 'Short';
             const badges = [];
-            if (hit.targetPrice > 0 && px > 0 && px >= hit.targetPrice) {
+            const isTp = hit.targetPrice > 0 && px > 0 && (isShort ? px <= hit.targetPrice : px >= hit.targetPrice);
+            const isSl = hit.stopPrice > 0 && px > 0 && (isShort ? px >= hit.stopPrice : px <= hit.stopPrice);
+            if (isTp) {
                 badges.push(`<span class="pro-cmdk-wl-pill tp">🎯 TP</span>`);
-            } else if (hit.stopPrice > 0 && px > 0 && px <= hit.stopPrice) {
+            } else if (isSl) {
                 badges.push(`<span class="pro-cmdk-wl-pill sl">🚨 SL</span>`);
             }
             if (hit.avgPrice > 0 && hit.qty > 0 && px > 0) {
-                const pct = ((px - hit.avgPrice) / hit.avgPrice) * 100;
-                badges.push(`<span class="pro-cmdk-wl-pill ${pct >= 0 ? 'pos' : 'neg'}">보유 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>`);
+                const pct = isShort
+                    ? ((hit.avgPrice - px) / hit.avgPrice) * 100
+                    : ((px - hit.avgPrice) / hit.avgPrice) * 100;
+                badges.push(`<span class="pro-cmdk-wl-pill ${pct >= 0 ? 'pos' : 'neg'}">${isShort ? '숏 ' : '보유 '}${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>`);
             } else if (!badges.length) {
                 badges.push(`<span class="pro-cmdk-wl-pill watch">⭐ 감시</span>`);
             }
@@ -553,11 +551,14 @@
             return;
         }
         if (cmd === '/theme') {
-            const themeBtn = document.getElementById('theme-toggle-btn') || document.querySelector('[data-action="toggle-theme"]');
+            const themeBtn = document.getElementById('footer-theme-toggle')
+                || document.getElementById('theme-toggle-btn')
+                || document.querySelector('[data-action="toggle-theme"]');
             if (themeBtn) {
                 themeBtn.click();
             } else {
                 const isLight = document.body.classList.toggle('light-theme');
+                document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
                 try { localStorage.setItem('dajavata_theme', isLight ? 'light' : 'dark'); } catch (e) {}
             }
             showProToast(`🎨 ${document.body.classList.contains('light-theme') ? '라이트' : '다크'} 테마로 전환했습니다.`);
@@ -1493,12 +1494,14 @@
             }
         };
 
-        // KR / US 시장 전환 토글
+        // KR / US 시장 전환 토글 (억원 <-> $M 단위 충돌 방지를 위해 시총 필터 자동 초기화)
         container.querySelectorAll('[data-scr-mkt]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const nextMkt = btn.getAttribute('data-scr-mkt') === 'US' ? 'US' : 'KR';
                 if (nextMkt === proState.screenerMarket) return;
                 proState.screenerMarket = nextMkt;
+                proState.screenerFilters.minMarcapEok = '';
+                proState.screenerFilters.maxMarcapEok = '';
                 proState.activePresetName = '';
                 renderCustomScreenerView(container);
             });
@@ -1569,6 +1572,9 @@
                 }
                 const p = loadSavedPresets()[idx];
                 if (!p) return;
+                if (p.market === 'KR' || p.market === 'US') {
+                    proState.screenerMarket = p.market;
+                }
                 Object.keys(proState.screenerFilters).forEach(k => { proState.screenerFilters[k] = ''; });
                 Object.assign(proState.screenerFilters, p.filters || {});
                 proState.activePresetName = p.name;
@@ -1577,13 +1583,14 @@
             });
         });
 
-        // Save preset
+        // Save preset (현재 KR/US 시장 구분 함께 영속 저장)
         container.querySelector('#pro-scr-save-preset').addEventListener('click', () => {
             const name = prompt('저장할 나만의 조건검색식 이름을 입력하세요:', proState.activePresetName || '내 전략 조건식');
             if (!name || !name.trim()) return;
             const list = loadSavedPresets();
             list.push({
                 name: name.trim().slice(0, 30),
+                market: proState.screenerMarket,
                 filters: { ...proState.screenerFilters },
                 autoIndicators: [...proState.activeAutoIndicators]
             });
@@ -1670,6 +1677,8 @@
         const tpV = pickOpt('targetPrice');
         const slV = pickOpt('stopPrice');
         const memoV = pickOpt('memo');
+        const dirRaw = pickOpt('direction');
+        const dirNorm = String(dirRaw || '').trim().toLowerCase() === 'short' ? 'Short' : (String(dirRaw || '').trim().toLowerCase() === 'long' ? 'Long' : '');
 
         if (existing) {
             // 기존 감시 종목 재등록 시 빈 입력란은 기존 평단·수량·목표·손절·메모 보존
@@ -1678,18 +1687,22 @@
             if (hasVal(tpV) && Number(tpV) > 0) existing.targetPrice = Number(tpV);
             if (hasVal(slV) && Number(slV) > 0) existing.stopPrice = Number(slV);
             if (hasVal(memoV)) existing.memo = String(memoV).trim();
+            if (dirNorm) existing.direction = dirNorm;
             if (curPx > 0) existing.lastPrice = curPx;
         } else {
             const isUs = isUsStockCode(code);
             const roundPx = (v) => isUs ? Number(v.toFixed(2)) : Math.round(v);
+            const finalDir = dirNorm || 'Long';
+            const isShort = finalDir === 'Short';
             list.unshift({
                 id: 'wl_' + Date.now(),
                 code,
                 name: stockObj.name || code,
+                direction: finalDir,
                 avgPrice: Number(avgV || 0),
                 qty: Number(qtyV || 0),
-                targetPrice: Number(tpV || (curPx > 0 ? roundPx(curPx * 1.1) : 0)),
-                stopPrice: Number(slV || (curPx > 0 ? roundPx(curPx * 0.95) : 0)),
+                targetPrice: Number(tpV || (curPx > 0 ? roundPx(curPx * (isShort ? 0.9 : 1.1)) : 0)),
+                stopPrice: Number(slV || (curPx > 0 ? roundPx(curPx * (isShort ? 1.05 : 0.95)) : 0)),
                 memo: String(memoV || ''),
                 lastPrice: curPx,
                 lastDay1: Number(stockObj.day1 || stockObj.chg || 0),
@@ -1701,11 +1714,11 @@
     }
 
     async function refreshWatchlistLivePrices(notifyAlerts = true) {
-        const list = loadWatchlist();
-        if (list.length === 0) return;
+        const snapshot = loadWatchlist();
+        if (snapshot.length === 0) return;
 
-        const krCodes = list.filter(x => isKrStockCode(x.code)).map(x => x.code);
-        const usCodes = list.filter(x => isUsStockCode(x.code)).map(x => x.code);
+        const krCodes = snapshot.filter(x => isKrStockCode(x.code)).map(x => x.code);
+        const usCodes = snapshot.filter(x => isUsStockCode(x.code)).map(x => x.code);
         if (krCodes.length === 0 && usCodes.length === 0) return;
 
         try {
@@ -1728,33 +1741,44 @@
                 );
             }
             await Promise.all(reqs);
+
+            // await 완료 후 최신 localStorage 상태를 다시 읽어 동시 인라인 수정/추가/삭제 유실 차단
+            const latest = loadWatchlist();
+            if (latest.length === 0) return;
+            const nowIso = new Date().toISOString();
             let changed = false;
 
-            list.forEach(item => {
+            latest.forEach(item => {
                 const live = rmap[item.code];
                 const livePx = live ? Number(live.current_price || live.price || 0) : 0;
                 if (live && livePx > 0) {
                     const isUs = isUsStockCode(item.code);
+                    const isShort = item.direction === 'Short';
                     item.lastPrice = livePx;
                     if (live.day1 !== null && live.day1 !== undefined) item.lastDay1 = Number(live.day1);
                     if (live.name && (!isUs || item.name === item.code)) item.name = live.name;
+                    item.updatedAt = nowIso;
                     changed = true;
 
-                    // 목표가 도달 / 손절가 이탈 판정 (새로고침 및 자정 롤오버 시 날짜 키 기반 당일 중복 알림 방지)
+                    // 목표가 도달 / 손절가 이탈 판정 (Long/Short 방향별 비교 + 당일 중복 알림 방지)
                     const persistedAlerts = loadAlertStates();
                     const alertMemKey = `${getProKstTodayIso()}:${item.code}`;
                     let statusNow = 'WAIT';
-                    if (item.targetPrice > 0 && item.lastPrice >= item.targetPrice) statusNow = 'TP';
-                    else if (item.stopPrice > 0 && item.lastPrice <= item.stopPrice) statusNow = 'SL';
+                    const tpHit = item.targetPrice > 0 && (isShort ? item.lastPrice <= item.targetPrice : item.lastPrice >= item.targetPrice);
+                    const slHit = item.stopPrice > 0 && (isShort ? item.lastPrice >= item.stopPrice : item.lastPrice <= item.stopPrice);
+                    if (tpHit) statusNow = 'TP';
+                    else if (slHit) statusNow = 'SL';
 
                     if (notifyAlerts && statusNow !== 'WAIT' && proState.alertedStates[alertMemKey] !== statusNow && persistedAlerts[item.code] !== statusNow) {
                         proState.alertedStates[alertMemKey] = statusNow;
                         persistedAlerts[item.code] = statusNow;
                         saveAlertStates(persistedAlerts);
                         const pxFmt = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
+                        const tpOp = isShort ? '≤' : '≥';
+                        const slOp = isShort ? '≥' : '≤';
                         const msg = statusNow === 'TP'
-                            ? `🎯 [목표가 도달] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ≥ 목표 ${pxFmt(item.targetPrice)}`
-                            : `🚨 [손절선 이탈] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ≤ 손절 ${pxFmt(item.stopPrice)}`;
+                            ? `🎯 [목표가 도달] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ${tpOp} 목표 ${pxFmt(item.targetPrice)}`
+                            : `🚨 [손절선 이탈] ${item.name}(${item.code}) 현재가 ${pxFmt(item.lastPrice)} ${slOp} 손절 ${pxFmt(item.stopPrice)}`;
                         showProToast(msg, statusNow === 'SL');
                         if (proState.watchlistSound) playAlertBeep(statusNow === 'TP');
                         if (window.Notification && Notification.permission === 'granted') {
@@ -1771,13 +1795,13 @@
             });
 
             if (changed) {
-                saveWatchlist(list);
+                saveWatchlist(latest);
                 const now = new Date();
                 proState.watchlistLastUpdated = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
                 const box = document.getElementById('pro-workspace-container');
                 if (proState.activeView === 'pro-watchlist' && box && box.style.display !== 'none') {
                     // 폼 입력값을 보존하기 위해 KPI와 테이블 본문만 부분 갱신
-                    if (!updateWatchlistPartial(box, list)) {
+                    if (!updateWatchlistPartial(box, latest)) {
                         renderWatchlistView(box, false);
                     }
                 }
@@ -1796,30 +1820,33 @@
     }
 
     function buildWatchlistKpiAndRows(list) {
-        let totalCostKR = 0, totalValueKR = 0;
-        let totalCostUS = 0, totalValueUS = 0;
+        let totalCostKR = 0, totalPnlKR = 0;
+        let totalCostUS = 0, totalPnlUS = 0;
         let tpHits = 0;
         let slHits = 0;
 
         list.forEach(item => {
             const isUs = isUsStockCode(item.code);
+            const isShort = item.direction === 'Short';
             const px = Number(item.lastPrice || 0);
             if (item.avgPrice > 0 && item.qty > 0 && px > 0) {
+                const cost = item.avgPrice * item.qty;
+                const pnl = isShort ? (item.avgPrice - px) * item.qty : (px - item.avgPrice) * item.qty;
                 if (isUs) {
-                    totalCostUS += item.avgPrice * item.qty;
-                    totalValueUS += px * item.qty;
+                    totalCostUS += cost;
+                    totalPnlUS += pnl;
                 } else {
-                    totalCostKR += item.avgPrice * item.qty;
-                    totalValueKR += px * item.qty;
+                    totalCostKR += cost;
+                    totalPnlKR += pnl;
                 }
             }
-            if (item.targetPrice > 0 && px > 0 && px >= item.targetPrice) tpHits++;
-            if (item.stopPrice > 0 && px > 0 && px <= item.stopPrice) slHits++;
+            if (item.targetPrice > 0 && px > 0 && (isShort ? px <= item.targetPrice : px >= item.targetPrice)) tpHits++;
+            if (item.stopPrice > 0 && px > 0 && (isShort ? px >= item.stopPrice : px <= item.stopPrice)) slHits++;
         });
 
-        const totalPnlKR = totalValueKR - totalCostKR;
+        const totalValueKR = totalCostKR + totalPnlKR;
         const totalPnlPctKR = totalCostKR > 0 ? ((totalPnlKR / totalCostKR) * 100) : 0;
-        const totalPnlUS = totalValueUS - totalCostUS;
+        const totalValueUS = totalCostUS + totalPnlUS;
         const totalPnlPctUS = totalCostUS > 0 ? ((totalPnlUS / totalCostUS) * 100) : 0;
         const hasKR = totalCostKR > 0;
         const hasUS = totalCostUS > 0;
@@ -1860,26 +1887,32 @@
             <tr><td colspan="9" style="text-align:center; padding:36px; color:#64748b;">등록된 실시간 감시 종목이 없습니다. 위 입력창이나 <code>Ctrl+K</code> 통합검색에서 [+감시] 버튼으로 종목을 추가하세요.</td></tr>
         ` : list.map(it => {
             const isUs = isUsStockCode(it.code);
+            const isShort = it.direction === 'Short';
             const fmtWlPx = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
             const px = Number(it.lastPrice || 0);
             const d1 = Number(it.lastDay1 || 0);
             const hasPos = it.avgPrice > 0 && it.qty > 0 && px > 0;
-            const pnl = hasPos ? (px - it.avgPrice) * it.qty : 0;
-            const pnlPct = hasPos ? ((px - it.avgPrice) / it.avgPrice) * 100 : 0;
+            const pnl = hasPos ? (isShort ? (it.avgPrice - px) * it.qty : (px - it.avgPrice) * it.qty) : 0;
+            const pnlPct = hasPos ? (isShort ? ((it.avgPrice - px) / it.avgPrice) * 100 : ((px - it.avgPrice) / it.avgPrice) * 100) : 0;
 
             let statusHtml = '<span class="pro-alert-pill wait">감시 중</span>';
-            if (it.targetPrice > 0 && px > 0 && px >= it.targetPrice) {
+            if (it.targetPrice > 0 && px > 0 && (isShort ? px <= it.targetPrice : px >= it.targetPrice)) {
                 statusHtml = '<span class="pro-alert-pill tp">🎯 목표 도달</span>';
-            } else if (it.stopPrice > 0 && px > 0 && px <= it.stopPrice) {
+            } else if (it.stopPrice > 0 && px > 0 && (isShort ? px >= it.stopPrice : px <= it.stopPrice)) {
                 statusHtml = '<span class="pro-alert-pill sl">🚨 손절 이탈</span>';
             }
 
-            // TP/SL 진행률 미니 바 및 실시간 R:R 계산
+            // TP/SL 진행률 미니 바 및 실시간 R:R 계산 (Long/Short 모두 지원)
             let barHtml = '';
-            if (px > 0 && it.targetPrice > 0 && it.stopPrice > 0 && it.targetPrice > it.stopPrice) {
-                const posPct = Math.max(0, Math.min(100, ((px - it.stopPrice) / (it.targetPrice - it.stopPrice)) * 100));
-                const upRem = ((it.targetPrice - px) / px) * 100;
-                const dnRem = ((px - it.stopPrice) / px) * 100;
+            const validSpan = isShort
+                ? (px > 0 && it.targetPrice > 0 && it.stopPrice > 0 && it.stopPrice > it.targetPrice)
+                : (px > 0 && it.targetPrice > 0 && it.stopPrice > 0 && it.targetPrice > it.stopPrice);
+            if (validSpan) {
+                const posPct = isShort
+                    ? Math.max(0, Math.min(100, ((it.stopPrice - px) / (it.stopPrice - it.targetPrice)) * 100))
+                    : Math.max(0, Math.min(100, ((px - it.stopPrice) / (it.targetPrice - it.stopPrice)) * 100));
+                const upRem = isShort ? ((px - it.targetPrice) / px) * 100 : ((it.targetPrice - px) / px) * 100;
+                const dnRem = isShort ? ((it.stopPrice - px) / px) * 100 : ((px - it.stopPrice) / px) * 100;
                 const liveRr = dnRem > 0.05 ? (upRem / dnRem).toFixed(1) : '-';
                 barHtml = `
                     <div style="margin-top:4px; min-width:96px;" title="손절 여유 -${dnRem.toFixed(1)}% / 목표 잔여 +${upRem.toFixed(1)}% / 현재가 기준 R:R ${liveRr}:1">
@@ -1960,6 +1993,7 @@
                         <div>
                             <strong class="pro-strong-title" style="cursor:pointer;" data-wl-brief="${esc(it.code)}">${esc(it.name)}</strong>
                             <span style="font-size:11px; color:#64748b; margin-left:4px; font-family:monospace;">${esc(it.code)}</span>
+                            ${isShort ? `<span class="pro-inline-tag short">SHORT</span>` : ''}
                         </div>
                         ${evBadges.length ? `<div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:3px;">${evBadges.join('')}</div>` : ''}
                     </td>
@@ -2090,6 +2124,7 @@
                         stockCode: cd,
                         stockName: it.name || cd,
                         market: isUs ? 'US Equity' : 'KOSPI',
+                        direction: it.direction || 'Long',
                         entryPrice: Number(it.avgPrice || it.lastPrice || 0),
                         exitPrice: Number(it.lastPrice || it.avgPrice || 0),
                         stopLoss: Number(it.stopPrice || 0),
@@ -2213,19 +2248,26 @@
         }
         upcoming.sort((a, b) => a.diffDays - b.diffDays);
 
-        // 1.5 총 계좌 오픈 리스크 (Portfolio Heat) 계산 (실시간 환율 & 계좌 프로필 maxHeatPct 연동)
+        // 1.5 총 계좌 오픈 리스크 (Portfolio Heat) 계산 (KRW + USD*FX 합산 총자본 및 Long/Short 방향 반영)
         let openRiskKrw = 0, noStopCnt = 0, capKrw = 0, maxHeatPct = 5.0;
         try {
             const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
-            capKrw = Number(tdb && tdb.profile && tdb.profile.accountBalance) || 0;
-            maxHeatPct = Number(tdb && tdb.profile && tdb.profile.maxHeatPct) || 5.0;
+            const prof = (tdb && tdb.profile) || {};
+            capKrw = (Number(prof.accountBalance) || 0) + (Number(prof.usdAccountBalance) || 0) * liveFx;
+            maxHeatPct = Number(prof.maxHeatPct) || 5.0;
         } catch (e) {}
         list.forEach(it => {
             const qty = Number(it.qty || 0), avg = Number(it.avgPrice || 0), sl = Number(it.stopPrice || 0);
             if (qty > 0 && avg > 0) {
                 const isUs = isUsStockCode(it.code);
-                if (sl > 0 && sl < avg) openRiskKrw += (avg - sl) * qty * (isUs ? liveFx : 1);
-                else if (!(sl > 0)) noStopCnt++;
+                const isShort = it.direction === 'Short';
+                if (isShort) {
+                    if (sl > avg) openRiskKrw += (sl - avg) * qty * (isUs ? liveFx : 1);
+                    else if (!(sl > 0)) noStopCnt++;
+                } else {
+                    if (sl > 0 && sl < avg) openRiskKrw += (avg - sl) * qty * (isUs ? liveFx : 1);
+                    else if (!(sl > 0)) noStopCnt++;
+                }
             }
         });
         const heatPct = capKrw > 0 ? (openRiskKrw / capKrw) * 100 : 0;
@@ -2613,7 +2655,29 @@
                 wrappedBrief._proRecentWrapped = true;
                 window.openStockBriefingModal = wrappedBrief;
             }
+            if (window.ChartScanner && typeof window.ChartScanner.selectStock === 'function' && !window.ChartScanner.selectStock._proRecentWrapped) {
+                const origSel = window.ChartScanner.selectStock;
+                const wrappedSel = function (code, name) {
+                    if (code) recordRecentStock({ code, name: name || code });
+                    return origSel.apply(this, arguments);
+                };
+                wrappedSel._proRecentWrapped = true;
+                window.ChartScanner.selectStock = wrappedSel;
+            }
         } catch (e) {}
+
+        // 스캐너 내부 종목 전환 커스텀 이벤트 및 Vault v3 복원 이벤트 수신
+        window.addEventListener('dajavata:stock-selected', (ev) => {
+            const d = ev && ev.detail;
+            if (d && d.code) recordRecentStock(d);
+        });
+        window.addEventListener('dajavata:vault-restored', () => {
+            const box = document.getElementById('pro-workspace-container');
+            if (box && box.style.display !== 'none') {
+                if (proState.activeView === 'pro-watchlist') renderWatchlistView(box, false);
+                else if (proState.activeView === 'custom-screener') renderCustomScreenerView(box);
+            }
+        });
 
         // 글로벌 Ctrl+K / Cmd+K 단축키 바인딩
         window.addEventListener('keydown', (e) => {

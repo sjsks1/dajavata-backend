@@ -111,6 +111,26 @@
         }
     }
 
+    function getNextKstTradingDateIso() {
+        const todayIso = getKstTodayIso();
+        let addDays = 1;
+        try {
+            const hmParts = new Intl.DateTimeFormat('en-GB', {
+                timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false
+            }).formatToParts(new Date());
+            const hh = Number((hmParts.find(p => p.type === 'hour') || {}).value || 0) % 24;
+            const mm = Number((hmParts.find(p => p.type === 'minute') || {}).value || 0);
+            if (hh * 60 + mm >= 23 * 60 + 30) addDays = 2;
+        } catch (e) {}
+        let dMs = new Date(`${todayIso}T12:00:00+09:00`).getTime() + addDays * 86400000;
+        while (true) {
+            const kstDow = new Date(dMs + 9 * 3600000).getUTCDay();
+            if (kstDow !== 0 && kstDow !== 6) break;
+            dMs += 86400000;
+        }
+        return new Date(dMs + 9 * 3600000).toISOString().slice(0, 10);
+    }
+
     function diffDaysFromToday(isoDate) {
         if (!isoDate || isoDate.length < 10) return null;
         const t0 = new Date(`${getKstTodayIso()}T00:00:00+09:00`).getTime();
@@ -335,10 +355,7 @@
         if (!state.voteData) {
             let local = null;
             try { local = JSON.parse(localStorage.getItem(LOCAL_VOTE_CACHE_KEY) || 'null'); } catch (e) {}
-            const now = new Date();
-            const next = new Date(now.getTime() + 86400000);
-            while (next.getDay() === 0 || next.getDay() === 6) next.setDate(next.getDate() + 1);
-            const td = next.toISOString().slice(0, 10);
+            const td = getNextKstTradingDateIso();
             state.voteData = (local && local.targetDate === td) ? local : {
                 ok: true, offlineFallback: true, targetDate: td,
                 cutoffNote: '매일 23:30 KST 마감 · 익일 KOSPI 종가 기준 자동 정산',
@@ -353,11 +370,8 @@
         if (state.voteSubmitting) return;
         state.voteSubmitting = true;
         if (!state.voteData) {
-            const now = new Date();
-            const next = new Date(now.getTime() + 86400000);
-            while (next.getDay() === 0 || next.getDay() === 6) next.setDate(next.getDate() + 1);
             state.voteData = {
-                ok: true, targetDate: next.toISOString().slice(0, 10),
+                ok: true, targetDate: getNextKstTradingDateIso(),
                 cutoffNote: '매일 23:30 KST 마감 · 익일 KOSPI 종가 기준 자동 정산',
                 longCount: 0, shortCount: 0, totalVotes: 0, longPct: 50, shortPct: 50,
                 myVote: null, accuracyPct: null, settledCount: 0, history: [],

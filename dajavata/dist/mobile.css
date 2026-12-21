@@ -1052,14 +1052,14 @@
         font-size: 11px !important;
     }
 
-    /* 히트맵: PC용 높이 버튼(920/1280/1680px) 숨기고 모바일 520px 맞춤 고정 */
+    /* 히트맵: PC용 높이 버튼(920/1280/1680px) 숨기고 모바일 560px 맞춤 고정 */
     .al-pill-group[title="히트맵 세로 높이 조절"] {
         display: none !important;
     }
 
     .mh-treemap-viewport {
         min-height: 460px !important;
-        height: 520px !important;
+        height: 560px !important;
         max-height: 620px !important;
     }
 

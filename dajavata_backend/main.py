@@ -3898,6 +3898,13 @@ def _save_community_db(payload):
     """커뮤니티 DB 저장 시 공개 정적 디렉토리(dist/data)에는 비밀글 본문·비밀번호 해시·소유권 해시를 마스킹하여 유출 방지"""
     global _COMMUNITY_DB_MEM_CACHE
     public_payload = dict(payload)
+    public_profiles = {}
+    for uid, prof in (payload.get("profiles") or {}).items():
+        if isinstance(prof, dict):
+            pc = dict(prof)
+            pc.pop("ownerSecretHash", None)
+            public_profiles[uid] = pc
+    public_payload["profiles"] = public_profiles
     public_tickets = []
     for t in (payload.get("supportTickets") or []):
         tc = dict(t)
@@ -3985,9 +3992,15 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
             t_copy["locked"] = False
         safe_tickets.append(t_copy)
 
+    safe_profiles = {
+        uid: {k: v for k, v in prof.items() if k != "ownerSecretHash"}
+        for uid, prof in profiles.items()
+        if isinstance(prof, dict)
+    }
+
     return {
         "updated_at": updated_at,
-        "profiles": profiles,
+        "profiles": safe_profiles,
         "vaultItems": vault_items,
         "loungePosts": lounge_posts,
         "researchRequests": research_requests,
@@ -4027,6 +4040,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
                 raise HTTPException(status_code=400, detail="Missing userId")
             if uid.lower() in ("official_desk", "admin", "system") and not is_authorized_admin(token=body.get("token")):
                 raise HTTPException(status_code=403, detail="예약된 프로필 ID는 변경할 수 없습니다.")
+            owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
+            owner_secret_hash = _hash_owner_secret(owner_secret_raw)
             prof = profiles.get(uid)
             if not prof:
                 prof = {
@@ -4040,8 +4055,14 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
                     "lastRefillDate": today_str,
                     "joined_at": today_str,
                 }
+                if owner_secret_hash:
+                    prof["ownerSecretHash"] = owner_secret_hash
                 profiles[uid] = prof
             else:
+                stored_owner_hash = str(prof.get("ownerSecretHash") or "")
+                if stored_owner_hash and not is_authorized_admin(token=body.get("token")):
+                    if not _verify_owner_secret(owner_secret_raw, stored_owner_hash):
+                        raise HTTPException(status_code=403, detail="프로필 소유권 인증에 실패했습니다.")
                 if nick:
                     prof["nickname"] = nick
                 if body.get("avatar"):
@@ -4053,7 +4074,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
             _recompute_user_tiers(profiles)
             db["updated_at"] = now_str
             _save_community_db(db)
-            return {"ok": True, "profile": profiles[uid]}
+            safe_prof = {k: v for k, v in profiles[uid].items() if k != "ownerSecretHash"}
+            return {"ok": True, "profile": safe_prof}
 
         elif action == "share_vault":
             uid = str(body.get("authorId") or "guest").strip()[:64]
@@ -4240,10 +4262,16 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str) -> dict:
             req_id = str(body.get("requestId") or "")
             ans_id = str(body.get("answerId") or "")
             requester_id = str(body.get("requesterId") or body.get("userId") or "").strip()
+            owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
             for rq in (db.get("researchRequests") or []):
                 if rq.get("id") == req_id and rq.get("status") == "open":
                     if not requester_id or (rq.get("authorId") and rq.get("authorId") != requester_id):
                         raise HTTPException(status_code=403, detail="요청 작성자 본인만 답변을 채택할 수 있습니다.")
+                    req_prof = profiles.get(requester_id) or {}
+                    stored_req_hash = str(req_prof.get("ownerSecretHash") or "")
+                    if stored_req_hash and not is_authorized_admin(token=body.get("token")):
+                        if not _verify_owner_secret(owner_secret_raw, stored_req_hash):
+                            raise HTTPException(status_code=403, detail="요청 작성자 소유권 인증에 실패했습니다.")
                     for ans in (rq.get("answers") or []):
                         if ans.get("id") == ans_id:
                             ans["isAccepted"] = True
@@ -4427,13 +4455,19 @@ def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
             _ANALYTICS_MEM_CACHE = _load_json_first(ANALYTICS_DB_PATHS, _default_analytics_db)
         adb = _ANALYTICS_MEM_CACHE
 
-        # 1. 일별 PV & UV(고유 방문자) 집계
-        day_obj = adb.setdefault("daily", {}).setdefault(date_str, {"pv": 0, "uv_list": []})
+        # 1. 일별 PV & UV(고유 방문자) 집계 + 180일 초과 일별 기록 정리 + 일별 UV 상한(20,000)
+        daily_map = adb.setdefault("daily", {})
+        cutoff_date_str = (kst_now - datetime.timedelta(days=180)).strftime("%Y-%m-%d")
+        for old_k in [k for k in list(daily_map.keys()) if str(k) < cutoff_date_str]:
+            daily_map.pop(old_k, None)
+        day_obj = daily_map.setdefault(date_str, {"pv": 0, "uv_list": []})
         day_obj["pv"] = int(day_obj.get("pv") or 0) + 1
         is_new_uv = False
-        if vid not in day_obj.setdefault("uv_list", []):
-            day_obj["uv_list"].append(vid)
-            is_new_uv = True
+        uv_list = day_obj.setdefault("uv_list", [])
+        if vid not in uv_list:
+            if len(uv_list) < 20000:
+                uv_list.append(vid)
+                is_new_uv = True
 
         # 2. 시간대별 집계
         hr_map = adb.setdefault("hourly", {})
@@ -4445,9 +4479,12 @@ def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
             src_map = adb.setdefault("sources", {})
             src_map[source_cat] = int(src_map.get(source_cat) or 0) + 1
 
-        # 4. 인기 메뉴/뷰 집계
+        # 4. 인기 메뉴/뷰 집계 (최대 60개 키 상한, 초과 시 "other"로 합산)
         vw_map = adb.setdefault("views", {})
-        vw_map[view_name] = int(vw_map.get(view_name) or 0) + 1
+        if view_name in vw_map or len(vw_map) < 60:
+            vw_map[view_name] = int(vw_map.get(view_name) or 0) + 1
+        else:
+            vw_map["other"] = int(vw_map.get("other") or 0) + 1
 
         # 5. 기기별 집계 (방문자 세션 진입 기준으로 집계)
         if is_entry or is_new_uv:
@@ -4502,12 +4539,24 @@ def _admin_analytics_summary_sync(body: dict) -> dict:
             if _ANALYTICS_MEM_CACHE is None:
                 _ANALYTICS_MEM_CACHE = _load_json_first(ANALYTICS_DB_PATHS, _default_analytics_db)
             adb = _ANALYTICS_MEM_CACHE
+        daily_snapshot = {
+            str(k): {
+                "pv": int(v.get("pv") or 0),
+                "uv": len(v.get("uv_list") or []),
+            }
+            for k, v in (adb.get("daily") or {}).items()
+            if isinstance(v, dict)
+        }
+        hourly_snap = dict(adb.get("hourly") or {})
+        sources_snap = dict(adb.get("sources") or {})
+        views_snap = dict(adb.get("views") or {})
+        devices_snap = dict(adb.get("devices") or {})
+        recent_snap = list((adb.get("recentVisits") or [])[:50])
 
     kst_now = now_kst()
     today_str = kst_now.strftime("%Y-%m-%d")
     yest_str = (kst_now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
 
-    daily_map = adb.get("daily") or {}
     daily_series = []
     uv_7d = 0
     pv_7d = 0
@@ -4516,38 +4565,34 @@ def _admin_analytics_summary_sync(body: dict) -> dict:
 
     for d_off in range(13, -1, -1):
         d_key = (kst_now - datetime.timedelta(days=d_off)).strftime("%Y-%m-%d")
-        d_info = daily_map.get(d_key) or {"pv": 0, "uv_list": []}
-        uv_c = len(d_info.get("uv_list") or [])
-        pv_c = int(d_info.get("pv") or 0)
-        daily_series.append({"date": d_key, "uv": uv_c, "pv": pv_c})
+        d_info = daily_snapshot.get(d_key) or {"pv": 0, "uv": 0}
+        daily_series.append({"date": d_key, "uv": d_info["uv"], "pv": d_info["pv"]})
 
     for d_off in range(30):
         d_key = (kst_now - datetime.timedelta(days=d_off)).strftime("%Y-%m-%d")
-        d_info = daily_map.get(d_key)
+        d_info = daily_snapshot.get(d_key)
         if d_info:
-            u_c = len(d_info.get("uv_list") or [])
-            p_c = int(d_info.get("pv") or 0)
-            uv_30d += u_c
-            pv_30d += p_c
+            uv_30d += d_info["uv"]
+            pv_30d += d_info["pv"]
             if d_off < 7:
-                uv_7d += u_c
-                pv_7d += p_c
+                uv_7d += d_info["uv"]
+                pv_7d += d_info["pv"]
 
-    today_info = daily_map.get(today_str) or {"pv": 0, "uv_list": []}
-    yest_info = daily_map.get(yest_str) or {"pv": 0, "uv_list": []}
+    today_info = daily_snapshot.get(today_str) or {"pv": 0, "uv": 0}
+    yest_info = daily_snapshot.get(yest_str) or {"pv": 0, "uv": 0}
 
     return {
         "ok": True,
-        "today": {"date": today_str, "uv": len(today_info.get("uv_list") or []), "pv": int(today_info.get("pv") or 0)},
-        "yesterday": {"date": yest_str, "uv": len(yest_info.get("uv_list") or []), "pv": int(yest_info.get("pv") or 0)},
+        "today": {"date": today_str, "uv": today_info["uv"], "pv": today_info["pv"]},
+        "yesterday": {"date": yest_str, "uv": yest_info["uv"], "pv": yest_info["pv"]},
         "sum7d": {"uv": uv_7d, "pv": pv_7d},
         "sum30d": {"uv": uv_30d, "pv": pv_30d},
         "dailySeries": daily_series,
-        "hourly": adb.get("hourly") or {},
-        "sources": adb.get("sources") or {},
-        "views": adb.get("views") or {},
-        "devices": adb.get("devices") or {},
-        "recentVisits": (adb.get("recentVisits") or [])[:50],
+        "hourly": hourly_snap,
+        "sources": sources_snap,
+        "views": views_snap,
+        "devices": devices_snap,
+        "recentVisits": recent_snap,
     }
 
 

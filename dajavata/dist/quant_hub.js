@@ -167,6 +167,30 @@
         }[c]));
     }
 
+    function getStockNotesMap() {
+        try {
+            const raw = localStorage.getItem('dajavata_stock_notes_v1');
+            const parsed = raw ? JSON.parse(raw) : {};
+            return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function renderNoteTagPill(code, name) {
+        const key = String(code || '').trim().toUpperCase();
+        if (!key || key === 'MACRO') return '';
+        const notes = getStockNotesMap();
+        const rec = notes[key];
+        if (!rec) return '';
+        const memo = String(rec.memo || '').trim();
+        const tags = Array.isArray(rec.tags) ? rec.tags.filter(Boolean) : [];
+        if (!memo && !tags.length) return '';
+        const firstTag = tags.length ? ` ${esc(tags[0])}` : '';
+        const tip = `내 종목 메모: ${tags.join(' ')}${memo ? (tags.length ? ' · ' : '') + memo : ''}`;
+        return `<button type="button" class="qh-note-pill" data-qh-note-code="${esc(code)}" data-qh-note-name="${esc(name || code)}" title="${esc(tip)}" style="margin-left:5px; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:800; background:rgba(16,185,129,0.16); border:1px solid rgba(16,185,129,0.48); color:#10b981; cursor:pointer; vertical-align:middle; font-family:inherit;">📝${firstTag}</button>`;
+    }
+
     // 차트 스캐너 연동 헬퍼 (한국 전 종목 + 미국 6,000+ 전 종목 완벽 직결)
     window.openInDajavataScanner = function (code, name) {
         if (!code || code === 'MACRO') return;
@@ -949,7 +973,7 @@
                                 <tr>
                                     <td class="center"><b>#${item.rank}</b></td>
                                     <td>
-                                        <div style="font-weight:700; color:var(--text-main);">${esc(item.name)}</div>
+                                        <div style="font-weight:700; color:var(--text-main);">${esc(item.name)}${renderNoteTagPill(item.code, item.name)}</div>
                                         <div style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">${esc(item.code)}</div>
                                     </td>
                                     <td>
@@ -1086,7 +1110,7 @@
                                 <tr>
                                     <td class="center"><b>#${i + 1}</b></td>
                                     <td>
-                                        <div style="font-weight:700;">${esc(r.n)}</div>
+                                        <div style="font-weight:700;">${esc(r.n)}${renderNoteTagPill(r.s, r.n)}</div>
                                         <div style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">${esc(r.s)}</div>
                                     </td>
                                     <td>${esc(r.sec || r.ind || '-')}</td>
@@ -1163,8 +1187,8 @@
             });
         } else if (state.mvSort === 'guru') {
             filtered.sort((a, b) => {
-                const ga = mkt === 'KR' ? (Number(a.day1) || 0) : (Number(a.guruCount) || 0);
-                const gb = mkt === 'KR' ? (Number(b.day1) || 0) : (Number(b.guruCount) || 0);
+                const ga = mkt === 'KR' ? (Number(a.chg ?? a.day1) || 0) : (Number(a.guruCount) || 0);
+                const gb = mkt === 'KR' ? (Number(b.chg ?? b.day1) || 0) : (Number(b.guruCount) || 0);
                 return gb - ga;
             });
         }
@@ -1209,7 +1233,7 @@
                                 <tr>
                                     <td class="center"><b>#${i + 1}</b></td>
                                     <td>
-                                        <div style="font-weight:700;">${esc(r.name)}</div>
+                                        <div style="font-weight:700;">${esc(r.name)}${renderNoteTagPill(r.ticker, r.name)}</div>
                                         <div style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">${esc(r.ticker)}</div>
                                     </td>
                                     <td>
@@ -1327,7 +1351,7 @@
             return `
                                             <tr>
                                                 <td>
-                                                    <div style="font-weight:700;">${esc(p.name)}</div>
+                                                    <div style="font-weight:700;">${esc(p.name)}${renderNoteTagPill(p.code, p.name)}</div>
                                                     <div style="font-size:11px; color:var(--text-muted); font-family:monospace;">${esc(p.code)}</div>
                                                 </td>
                                                 <td class="right">${fmtPrice(p.price, 'KR')}</td>
@@ -1464,7 +1488,7 @@
                                 <tr>
                                     <td class="center"><b>#${i + 1}</b></td>
                                     <td>
-                                        <div style="font-weight:700;">${esc(r.name)}</div>
+                                        <div style="font-weight:700;">${esc(r.name)}${renderNoteTagPill(r.ticker, r.name)}</div>
                                         <div style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">${esc(r.ticker)}</div>
                                     </td>
                                     <td><span class="qh-sig-badge qh-sig-news">${esc(r.type || '-')}</span></td>
@@ -2181,7 +2205,7 @@
                                 <tr>
                                     <td style="font-family:monospace; font-weight:700;">${esc(ev.date)}</td>
                                     <td><span class="qh-sig-badge qh-sig-turnover">${esc(ev.badge)}</span></td>
-                                    <td style="font-weight:700;">${esc(ev.title)}</td>
+                                    <td style="font-weight:700;">${esc(ev.title)}${renderNoteTagPill(ev.code, ev.name || ev.title)}</td>
                                     <td style="color:var(--text-muted); font-size:12.5px;">${esc(ev.sub)}</td>
                                     <td class="center">
                                         ${ev.code && ev.code !== 'MACRO' ? `
@@ -2263,7 +2287,7 @@
                                     ${(activeGuru.holdings || []).map(h => `
                                         <tr>
                                             <td>
-                                                <div style="font-weight:700;">${esc(h.nameOfIssuer)}</div>
+                                                <div style="font-weight:700;">${esc(h.nameOfIssuer)}${renderNoteTagPill(h.symbol, h.nameOfIssuer)}</div>
                                                 <div style="font-size:11px; color:var(--text-muted); font-family:monospace;">${esc(h.symbol)}</div>
                                             </td>
                                             <td class="right">${fmtPrice(h.price, 'KR')}</td>
@@ -2373,7 +2397,7 @@
                                 ${holdings.map(h => `
                                     <tr>
                                         <td>
-                                            <div style="font-weight:700;">${esc(h.nameOfIssuer)}</div>
+                                            <div style="font-weight:700;">${esc(h.nameOfIssuer)}${renderNoteTagPill(h.symbol, h.nameOfIssuer)}</div>
                                             <div style="font-size:11.5px; color:var(--text-muted); font-family:monospace;">${esc(h.symbol)}</div>
                                         </td>
                                         <td class="right"><b style="color:#60a5fa;">${Number(h.pct || 0).toFixed(2)}%</b></td>
@@ -2939,7 +2963,7 @@
                                         const rCol = Number(sv.shortRatioPct) >= 52 ? '#f87171' : 'var(--text-main)';
                                         return `
                                             <tr>
-                                                <td><strong>${esc(sv.symbol)}</strong> <span style="font-size:11.5px; color:var(--text-muted);">${esc(sv.name)}</span></td>
+                                                <td><strong>${esc(sv.symbol)}</strong> <span style="font-size:11.5px; color:var(--text-muted);">${esc(sv.name)}</span>${renderNoteTagPill(sv.symbol, sv.name)}</td>
                                                 <td class="right" style="font-weight:800; color:${rCol}; font-variant-numeric:tabular-nums;">${Number(sv.shortRatioPct).toFixed(1)}%</td>
                                                 <td class="right" style="color:var(--text-muted); font-variant-numeric:tabular-nums;">${Number(sv.avg10Pct).toFixed(1)}%</td>
                                                 <td class="right" style="font-weight:800; color:${dCol}; font-variant-numeric:tabular-nums;">${dVal > 0 ? '+' : ''}${dVal.toFixed(1)}%p</td>
@@ -3069,10 +3093,22 @@
     }
 
     function bindEvents(container, buildCurrentBodyHtml, skipSearchInputs = false) {
-        // 0. 안전 위임 클릭: AI 차트 버튼 (작은따옴표 포함 미국 기업명 McDonald's 등 100% 무오류 처리)
+        // 0. 안전 위임 클릭: AI 차트 버튼 & 내 메모 태그 필 (작은따옴표 포함 미국 기업명 McDonald's 등 100% 무오류 처리)
         if (!container._qhDelegatedChartClick) {
             container._qhDelegatedChartClick = true;
             container.addEventListener('click', (e) => {
+                const noteBtn = e.target.closest('[data-qh-note-code]');
+                if (noteBtn) {
+                    e.stopPropagation();
+                    const code = noteBtn.getAttribute('data-qh-note-code') || '';
+                    const name = noteBtn.getAttribute('data-qh-note-name') || code;
+                    if (code && typeof window.openStockBriefingModal === 'function') {
+                        window.openStockBriefingModal({ code, name });
+                    } else if (code && typeof window.openInDajavataScanner === 'function') {
+                        window.openInDajavataScanner(code, name);
+                    }
+                    return;
+                }
                 const btn = e.target.closest('[data-qh-chart-code]');
                 if (!btn) return;
                 e.stopPropagation();

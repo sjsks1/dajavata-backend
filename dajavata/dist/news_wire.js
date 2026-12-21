@@ -13,6 +13,8 @@
     const PREF_STORAGE_KEY = 'dajavata_news_pref_v1';
     const BOOKMARK_STORAGE_KEY = 'dajavata_news_bookmarks_v1';
     const READ_STORAGE_KEY = 'dajavata_news_read_v1';
+    const STOCK_NOTES_KEY = 'dajavata_stock_notes_v1';
+    const MAX_WATCH_TERMS = 30;
     const MAX_BOOKMARKS = 80;
     const MAX_READ_IDS = 300;
     const POLL_INTERVAL_MS = 75000;
@@ -64,13 +66,48 @@
         return /^https?:\/\//i.test(s) ? s : '';
     }
 
+    function getStockNotesMap() {
+        try {
+            const raw = localStorage.getItem(STOCK_NOTES_KEY);
+            const parsed = raw ? JSON.parse(raw) : {};
+            return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    function appendNewsClipToStockNote(item) {
+        if (!item || !Array.isArray(item.tickers) || !item.tickers.length) return false;
+        const primary = item.tickers[0];
+        const code = String((primary && primary.code) || '').trim().toUpperCase();
+        if (!code) return false;
+        try {
+            const all = getStockNotesMap();
+            const cur = all[code] || { memo: '', tags: [] };
+            const dtPart = String(item.publishedAt || '').slice(5, 10) || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', month: '2-digit', day: '2-digit' }).format(new Date());
+            const digest = `[${dtPart}] ${String(item.title || '').replace(/\s+/g, ' ').trim().slice(0, 62)}`;
+            const prevMemo = String(cur.memo || '').trim();
+            let nextMemo = prevMemo ? (prevMemo.includes(digest.slice(0, 24)) ? prevMemo : `${prevMemo} | ${digest}`) : digest;
+            if (nextMemo.length > 140) nextMemo = nextMemo.slice(nextMemo.length - 140);
+            all[code] = {
+                memo: nextMemo,
+                tags: Array.isArray(cur.tags) ? cur.tags.slice(0, 8) : [],
+                updatedAt: Date.now(),
+            };
+            localStorage.setItem(STOCK_NOTES_KEY, JSON.stringify(all));
+            return primary.name || code;
+        } catch (e) {
+            return false;
+        }
+    }
+
     function loadSavedPrefs() {
         try {
             const rawW = localStorage.getItem(WATCH_STORAGE_KEY);
             if (rawW) {
                 const arr = JSON.parse(rawW);
                 if (Array.isArray(arr)) {
-                    state.watchTerms = arr.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 25);
+                    state.watchTerms = arr.map((x) => String(x || '').trim()).filter(Boolean).slice(0, MAX_WATCH_TERMS);
                 }
             }
             const rawP = localStorage.getItem(PREF_STORAGE_KEY);
@@ -237,6 +274,26 @@
         return union > 0 ? inter / union : 0;
     }
 
+    function isDisclosureKind(item) {
+        return !!(item && (item.kind === 'dart' || item.kind === 'sec_8k' || item.kind === 'sec_form4'));
+    }
+
+    function getDisclosureEntityKey(item) {
+        if (!item) return '';
+        if (Array.isArray(item.tickers) && item.tickers.length > 0) {
+            const t0 = item.tickers[0];
+            const k = String((t0 && (t0.code || t0.name)) || '').trim().toUpperCase();
+            if (k) return k;
+        }
+        const title = String(item.title || '');
+        const emIdx = title.indexOf('—');
+        if (emIdx > 0) {
+            const pref = title.slice(0, emIdx).replace(/^\[[^\]]*\]\s*/, '').trim().toUpperCase();
+            if (pref) return pref;
+        }
+        return '';
+    }
+
     function clusterDuplicateItems(list) {
         if (!state.dedupeEnabled || state.activeTab === 'saved') {
             return list.map((it) => ({ item: it, dupes: [] }));
@@ -247,11 +304,17 @@
             const it = list[i];
             const { norm, tokens } = tokenizeHeadline(it.title);
             const ts = Number(it.publishedTs || 0);
+            const itIsDisc = isDisclosureKind(it);
+            const itEntity = itIsDisc ? getDisclosureEntityKey(it) : '';
             let matchedCluster = null;
             if (norm.length >= 6) {
                 for (let j = clusters.length - 1; j >= Math.max(0, clusters.length - 45); j--) {
                     const cl = clusters[j];
                     if (cl.item.market !== it.market) continue;
+                    if (cl.isDisc !== itIsDisc) continue;
+                    if (itIsDisc) {
+                        if (!itEntity || !cl.entityKey || cl.entityKey !== itEntity) continue;
+                    }
                     const clTs = Number(cl.item.publishedTs || 0);
                     if (ts && clTs && Math.abs(ts - clTs) > WINDOW_SEC) continue;
                     if (cl.norm === norm || jaccardSim(cl.tokens, tokens) >= 0.62) {
@@ -263,7 +326,7 @@
             if (matchedCluster) {
                 matchedCluster.dupes.push(it);
             } else {
-                clusters.push({ item: it, norm, tokens, dupes: [] });
+                clusters.push({ item: it, norm, tokens, isDisc: itIsDisc, entityKey: itEntity, dupes: [] });
             }
         }
         return clusters;
@@ -569,7 +632,7 @@
             renderFeedOnly();
             return;
         }
-        const item = state.items.find((x) => x.id === itemId);
+        const item = state.items.find((x) => x.id === itemId) || state.bookmarks.find((x) => x.id === itemId);
         if (!item) return;
 
         state.aiSummaries[itemId] = { loading: true, data: null, open: true };
@@ -642,7 +705,7 @@
         if (!term) return;
         if (!state.watchTerms.some((t) => t.toLowerCase() === term.toLowerCase())) {
             state.watchTerms.unshift(term);
-            state.watchTerms = state.watchTerms.slice(0, 25);
+            state.watchTerms = state.watchTerms.slice(0, MAX_WATCH_TERMS);
             saveWatchTerms();
         }
         render();
@@ -668,11 +731,19 @@
         const mktLabel = item.market === 'US' ? '🇺🇸 US' : '🇰🇷 KR';
         const aiState = state.aiSummaries[item.id];
 
+        const notesMap = getStockNotesMap();
         const tickersHtml = (item.tickers || []).map((t) => {
             const isKr = t.market === 'KR';
             const chipLabel = isKr ? `${esc(t.name)} ${esc(t.code)}` : `$${esc(t.code)}`;
             const primaryMode = isKr ? 'briefing' : 'scanner';
             const primaryTitle = isKr ? '종목 트레이딩 브리핑 열기' : 'AI 차트 스캐너에서 열기';
+            const noteRec = notesMap[String(t.code || '').trim().toUpperCase()];
+            const hasNote = !!(noteRec && (String(noteRec.memo || '').trim() || (Array.isArray(noteRec.tags) && noteRec.tags.length)));
+            const firstTag = hasNote && Array.isArray(noteRec.tags) && noteRec.tags.length ? noteRec.tags[0] : '';
+            const noteTip = hasNote ? `내 종목 메모: ${(noteRec.tags || []).join(' ')} ${noteRec.memo || ''}`.trim() : '';
+            const notePillHtml = hasNote
+                ? `<button type="button" class="nw-note-pill" data-nw-note-code="${esc(t.code)}" data-nw-note-name="${esc(t.name)}" title="${esc(noteTip)}">📝${firstTag ? ` ${esc(firstTag)}` : ''}</button>`
+                : '';
             return `
                 <span class="nw-ticker-group">
                     <button type="button" class="nw-ticker-btn"
@@ -685,7 +756,7 @@
                         data-nw-ticker="${esc(t.code)}" data-nw-name="${esc(t.name)}"
                         data-nw-mkt="${esc(t.market)}" data-nw-mode="scanner"
                         title="AI 차트 스캐너 바로가기">차트</button>
-                </span>
+                </span>${notePillHtml}
             `;
         }).join('');
 
@@ -754,6 +825,11 @@
                 <div class="nw-card-footer">
                     <div class="nw-tickers">${tickersHtml}</div>
                     <div class="nw-actions">
+                        ${state.activeTab === 'saved' && item.tickers && item.tickers.length ? `
+                            <button type="button" class="nw-memo-clip-btn" data-nw-add-memo="${esc(item.id)}" title="이 속보의 날짜와 제목 요약을 해당 종목 로컬 메모에 1줄 추가">
+                                📝 종목 메모에 추가
+                            </button>
+                        ` : ''}
                         <button type="button" class="nw-bm-btn${isBookmarked ? ' active' : ''}" data-nw-bookmark="${esc(item.id)}" title="${isBookmarked ? '저장함에서 해제' : '저장함에 보관 (로컬 저장)'}" aria-label="북마크">
                             ${isBookmarked ? '★ 저장됨' : '☆ 저장'}
                         </button>
@@ -844,7 +920,13 @@
 
         const clustered = clusterDuplicateItems(filtered);
         const visible = clustered.slice(0, state.visibleLimit);
-        let htmlStr = visible.map(renderCardHtml).join('');
+        const savedExportBar = (state.activeTab === 'saved' && filtered.length > 0) ? `
+            <div class="nw-saved-bar">
+                <span>⭐ 저장된 리서치 클립 <b>${filtered.length}건</b> (Zero-PII 로컬 보관)</span>
+                <button type="button" class="nw-ctrl-btn primary" id="nw-btn-export-saved-md">📋 마크다운 리서치 복사</button>
+            </div>
+        ` : '';
+        let htmlStr = savedExportBar + visible.map(renderCardHtml).join('');
         if (clustered.length > visible.length) {
             htmlStr += `
                 <div class="nw-load-more-wrap">
@@ -1115,7 +1197,7 @@
                 let added = 0;
                 terms.forEach(t => {
                     const clean = t.slice(0, 24);
-                    if (clean && !state.watchTerms.some(x => x.toLowerCase() === clean.toLowerCase()) && state.watchTerms.length < 30) {
+                    if (clean && !state.watchTerms.some(x => x.toLowerCase() === clean.toLowerCase()) && state.watchTerms.length < MAX_WATCH_TERMS) {
                         state.watchTerms.push(clean);
                         added++;
                     }
@@ -1182,6 +1264,78 @@
                     tkBtn.getAttribute('data-nw-mkt'),
                     tkBtn.getAttribute('data-nw-mode')
                 );
+                return;
+            }
+            const notePillBtn = e.target.closest('[data-nw-note-code]');
+            if (notePillBtn) {
+                const c = notePillBtn.getAttribute('data-nw-note-code');
+                const n = notePillBtn.getAttribute('data-nw-note-name') || c;
+                if (c && typeof window.openStockBriefingModal === 'function') {
+                    window.openStockBriefingModal({ code: c, name: n });
+                } else if (c && typeof window.openInDajavataScanner === 'function') {
+                    window.openInDajavataScanner(c, n);
+                }
+                return;
+            }
+            const addMemoBtn = e.target.closest('[data-nw-add-memo]');
+            if (addMemoBtn) {
+                const mid = addMemoBtn.getAttribute('data-nw-add-memo');
+                const targetItem = state.bookmarks.find((x) => x.id === mid) || state.items.find((x) => x.id === mid);
+                if (targetItem) {
+                    const addedLabel = appendNewsClipToStockNote(targetItem);
+                    if (addedLabel) {
+                        addMemoBtn.textContent = `✓ ${addedLabel} 메모 반영됨`;
+                        setTimeout(() => renderFeedOnly(), 900);
+                    }
+                }
+                return;
+            }
+            const exportMdBtn = e.target.closest('#nw-btn-export-saved-md');
+            if (exportMdBtn) {
+                const list = getFilteredItems();
+                if (!list.length) return;
+                const todayKst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+                const lines = [`## DAJAVATA 저장 속보·공시 리서치 클립 (${todayKst} · ${list.length}건)`, ''];
+                list.forEach((it) => {
+                    const dt = it.publishedAt || '';
+                    const tks = (it.tickers || []).map((t) => (t.market === 'KR' ? `${t.name}(${t.code})` : `$${t.code}`)).join(', ');
+                    const tkStr = tks ? ` [${tks}]` : '';
+                    const u = safeHttpUrl(it.url);
+                    const titleMd = u ? `[${it.title}](${u})` : it.title;
+                    lines.push(`- **${dt || '최신'}** (${it.source || it.market || '속보'})${tkStr} — ${titleMd}`);
+                });
+                const mdText = lines.join('\n');
+                const finishCopy = () => {
+                    exportMdBtn.textContent = '✓ 마크다운 복사 완료!';
+                    setTimeout(() => { exportMdBtn.textContent = '📋 마크다운 리서치 복사'; }, 1800);
+                };
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(mdText).then(finishCopy).catch(() => {
+                        try {
+                            const ta = document.createElement('textarea');
+                            ta.value = mdText;
+                            ta.style.position = 'fixed';
+                            ta.style.opacity = '0';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            document.execCommand('copy');
+                            ta.remove();
+                            finishCopy();
+                        } catch (err) {}
+                    });
+                } else {
+                    try {
+                        const ta = document.createElement('textarea');
+                        ta.value = mdText;
+                        ta.style.position = 'fixed';
+                        ta.style.opacity = '0';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        ta.remove();
+                        finishCopy();
+                    } catch (err) {}
+                }
                 return;
             }
             const bmBtn = e.target.closest('[data-nw-bookmark]');
@@ -1315,6 +1469,12 @@
             return loadData({ forceRefresh: true, isPoll: false });
         },
     };
+
+    // Vault/백업 복원 시 저장함·관심 키워드 즉시 리로드
+    window.addEventListener('dajavata:vault-restored', () => {
+        loadSavedPrefs();
+        if (isContainerVisible()) render();
+    });
 
     // Deep-link auto-open ONLY when URL explicitly requests ?view=news-wire (ZERO cost on Main Home!)
     document.addEventListener('DOMContentLoaded', () => {

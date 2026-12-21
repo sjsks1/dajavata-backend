@@ -90,6 +90,14 @@
         return ((db && db.journal) || []).filter(j => !isUntouchedSampleJournal(j));
     }
 
+    function sortJournalChronological(list) {
+        return (list || []).slice().reverse().sort((a, b) => {
+            const da = String((a && (a.exitDate || a.entryDate)) || '');
+            const db = String((b && (b.exitDate || b.entryDate)) || '');
+            return da.localeCompare(db);
+        });
+    }
+
     function getRealSkipLogs(db) {
         return ((db && db.skipLogs) || []).filter(s => !isUntouchedSampleSkip(s));
     }
@@ -287,28 +295,164 @@
             try { localStorage.setItem('dajavata_trader_last_backup_ts', String(Date.now())); } catch (e) {}
         },
         WORKSPACE_VAULT_KEYS: [
-            { key: DB_KEY, label: '트레이더 룸 (시나리오·일지·체크)' },
-            { key: 'dajavata_watchlist_v1', label: '실시간 워치리스트·TP/SL' },
-            { key: 'dajavata_custom_screeners_v1', label: '나만의 조건검색식' },
-            { key: 'dajavata_user_drawings_v1', label: 'AI 차트 스캐너 작도 전체' },
-            { key: 'dajavata_ql_user_presets_v1', label: '차트 지표 커스텀 프리셋' },
-            { key: 'dajavata_price_alerts_v1', label: '차트 로컬 가격 알림' },
-            { key: 'dajavata_xray_state_v1', label: '포트폴리오 X-Ray 설정' },
-            { key: 'dajavata_calc_suite_v1', label: '물타기·양도세·배당 계산기' },
-            { key: 'dajavata_routine_prefs_v1', label: '1분 루틴 데스크 설정' },
-            { key: 'dajavata_routine_check_v1', label: '데일리 루틴 체크 기록' },
-            { key: 'dajavata_news_watch_v1', label: '실시간 속보 관심 키워드' }
+            { key: DB_KEY, label: '트레이더 룸 (시나리오·일지·체크)', type: 'json' },
+            { key: 'dajavata_watchlist_v1', label: '실시간 워치리스트·TP/SL', type: 'json' },
+            { key: 'dajavata_custom_screeners_v1', label: '나만의 조건검색식', type: 'json' },
+            { key: 'dajavata_user_drawings_v1', label: 'AI 차트 스캐너 작도 전체', type: 'json' },
+            { key: 'dajavata_ql_user_presets_v1', label: '차트 지표 커스텀 프리셋', type: 'json' },
+            { key: 'dajavata_price_alerts_v1', label: '차트 로컬 가격 알림', type: 'json' },
+            { key: 'dajavata_xray_state_v1', label: '포트폴리오 X-Ray 설정', type: 'json' },
+            { key: 'dajavata_calc_suite_v1', label: '물타기·양도세·배당 계산기', type: 'json' },
+            { key: 'dajavata_routine_prefs_v1', label: '1분 루틴 데스크 설정', type: 'json' },
+            { key: 'dajavata_routine_check_v1', label: '데일리 루틴 체크 기록', type: 'json' },
+            { key: 'dajavata_news_watch_v1', label: '실시간 속보 관심 키워드', type: 'json' },
+            { key: 'dajavata_stock_notes_v1', label: '종목별 개인 메모 노트', type: 'json' },
+            { key: 'dajavata_news_bookmarks_v1', label: '속보·공시 북마크', type: 'json' },
+            { key: 'dajavata_news_pref_v1', label: '뉴스 와이어 필터 설정', type: 'json' },
+            { key: 'dajavata_recent_stocks_v1', label: 'Ctrl+K 최근 조회 종목', type: 'json' },
+            { key: 'dajavata_chart_quant_lab_v1', label: '차트 퀀트랩 활성 지표', type: 'json' },
+            { key: 'dajavata_chart_height_v1', label: '차트 캔버스 높이', type: 'raw' },
+            { key: 'dajavata_log_scale_v1', label: '차트 로그 스케일 설정', type: 'raw' },
+            { key: 'dajavata_show_vrvp_v1', label: '차트 매물대(VRVP) 표시', type: 'raw' },
+            { key: 'dajavata_show_investor_accum_v1', label: '투자자 매집대 표시', type: 'raw' },
+            { key: 'dajavata_accum_entities_v1', label: '투자자 매집 주체 선택', type: 'json' },
+            { key: 'dajavata_accum_period_v1', label: '투자자 매집 기간', type: 'raw' },
+            { key: 'dajavata_cloud_types_v1', label: '구름대 지표 타입 설정', type: 'json' },
+            { key: 'dajavata_cloud_show_all_v1', label: '구름대 전체 표시 설정', type: 'raw' },
+            { key: 'dajavata_read_articles_v1', label: '읽은 칼럼·인사이트 기록', type: 'json' }
         ],
-        exportWorkspaceV2() {
+        ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
+        sanitizeTraderDb(rawObj) {
+            const filterObjs = (arr) => Array.isArray(arr) ? arr.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : [];
+            const base = cloneDefaultData();
+            if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return base;
+            return Object.assign(base, rawObj, {
+                profile: Object.assign(base.profile || {}, (rawObj.profile && typeof rawObj.profile === 'object' && !Array.isArray(rawObj.profile)) ? rawObj.profile : {}),
+                plans: rawObj.plans !== undefined ? filterObjs(rawObj.plans) : base.plans,
+                journal: rawObj.journal !== undefined ? filterObjs(rawObj.journal) : base.journal,
+                skipLogs: rawObj.skipLogs !== undefined ? filterObjs(rawObj.skipLogs) : base.skipLogs,
+                focusList: rawObj.focusList !== undefined ? filterObjs(rawObj.focusList) : base.focusList,
+            });
+        },
+        collectWorkspaceStores() {
             const stores = {};
-            this.WORKSPACE_VAULT_KEYS.forEach(({ key }) => {
+            this.WORKSPACE_VAULT_KEYS.forEach(({ key, type }) => {
                 try {
                     const raw = localStorage.getItem(key);
-                    if (raw !== null) stores[key] = JSON.parse(raw);
+                    if (raw === null) return;
+                    if (type === 'raw') {
+                        stores[key] = raw;
+                    } else {
+                        try { stores[key] = JSON.parse(raw); } catch (e) { stores[key] = raw; }
+                    }
                 } catch (e) {}
             });
+            return stores;
+        },
+        describeStoreValue(spec, val) {
+            if (val === undefined || val === null || val === '') return '비어있음';
+            if (spec && spec.key === DB_KEY && typeof val === 'object' && !Array.isArray(val)) {
+                const pCnt = Array.isArray(val.plans) ? val.plans.length : 0;
+                const jCnt = Array.isArray(val.journal) ? val.journal.filter(j => !isUntouchedSampleJournal(j)).length : 0;
+                return `시나리오 ${pCnt} · 일지 ${jCnt}`;
+            }
+            if (spec && spec.type === 'raw') {
+                const s = String(val);
+                return s.length > 16 ? s.slice(0, 16) + '…' : s;
+            }
+            if (Array.isArray(val)) return `${val.length}건`;
+            if (typeof val === 'object') return `${Object.keys(val).length}항목`;
+            return String(val);
+        },
+        loadRollbackSnapshots() {
+            try {
+                const raw = localStorage.getItem(this.ROLLBACK_KEY);
+                const arr = raw ? JSON.parse(raw) : [];
+                return Array.isArray(arr) ? arr : [];
+            } catch (e) {
+                return [];
+            }
+        },
+        saveRollbackSnapshot(reason = '복원 전 자동 백업') {
+            try {
+                const snap = {
+                    id: 'rb_' + Date.now(),
+                    createdAt: new Date().toISOString(),
+                    reason,
+                    stores: this.collectWorkspaceStores()
+                };
+                const ring = this.loadRollbackSnapshots();
+                ring.unshift(snap);
+                const trimmed = ring.slice(0, 3);
+                try {
+                    localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify(trimmed));
+                } catch (e) {
+                    localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify([snap]));
+                }
+                return true;
+            } catch (e) {
+                return false;
+            }
+        },
+        applySelectedStores(storesObj, selectedKeys) {
+            const specMap = new Map(this.WORKSPACE_VAULT_KEYS.map(s => [s.key, s]));
+            const applied = [];
+            selectedKeys.forEach(k => {
+                const spec = specMap.get(k);
+                if (!spec || !(k in storesObj)) return;
+                const val = storesObj[k];
+                try {
+                    if (k === DB_KEY) {
+                        const sanitized = this.sanitizeTraderDb(typeof val === 'string' ? JSON.parse(val) : val);
+                        localStorage.setItem(k, JSON.stringify(sanitized));
+                    } else if (spec.type === 'raw') {
+                        let rawStr = typeof val === 'string' ? val : String(val);
+                        // v2 호환: raw 값이 JSON 문자열로 이중 따옴표 저장된 경우 안전 언래핑
+                        if (/^".*"$/.test(rawStr)) {
+                            try { rawStr = String(JSON.parse(rawStr)); } catch (e) {}
+                        }
+                        localStorage.setItem(k, rawStr);
+                    } else {
+                        const outStr = typeof val === 'string' ? val : JSON.stringify(val);
+                        localStorage.setItem(k, outStr);
+                    }
+                    applied.push(k);
+                } catch (err) {}
+            });
+            if (window.DajavataSuite && typeof window.DajavataSuite.reloadFromStorage === 'function') {
+                window.DajavataSuite.reloadFromStorage();
+            }
+            if (window.DajavataPro && typeof window.DajavataPro.refreshWatchlist === 'function') {
+                window.DajavataPro.refreshWatchlist(false);
+            }
+            try {
+                window.dispatchEvent(new CustomEvent('dajavata:vault-restored', { detail: { keys: applied } }));
+            } catch (e) {}
+            return applied;
+        },
+        rollbackLatest(onSuccess) {
+            const ring = this.loadRollbackSnapshots();
+            if (!ring.length || !ring[0] || !ring[0].stores) {
+                alert('롤백할 직전 스냅샷이 없습니다. 백업 복원을 실행하면 복원 직전 상태가 자동으로 저장됩니다.');
+                return;
+            }
+            const latest = ring[0];
+            const tsLabel = new Date(latest.createdAt).toLocaleString();
+            const keys = Object.keys(latest.stores);
+            if (!confirm(`직전 자동 백업(${tsLabel} · ${keys.length}개 모듈) 상태로 롤백할까요?`)) {
+                return;
+            }
+            this.applySelectedStores(latest.stores, keys);
+            ring.shift();
+            try { localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify(ring)); } catch (e) {}
+            alert(`↩ 직전 백업(${tsLabel})으로 안전하게 롤백되었습니다!`);
+            if (onSuccess) onSuccess();
+        },
+        exportWorkspaceV2() {
+            const stores = this.collectWorkspaceStores();
             const payload = {
-                _format: 'dajavata_workspace_v2',
+                schema: 'dajavata_workspace_v3',
+                _format: 'dajavata_workspace_v3',
                 exportedAt: new Date().toISOString(),
                 stores
             };
@@ -317,10 +461,91 @@
             const a = document.createElement('a');
             const dateStr = getKstIsoDate(0).replace(/-/g, '');
             a.href = url;
-            a.download = `dajavata_workspace_v2_${dateStr}.json`;
+            a.download = `dajavata_workspace_v3_${dateStr}.json`;
             a.click();
             URL.revokeObjectURL(url);
             try { localStorage.setItem('dajavata_trader_last_backup_ts', String(Date.now())); } catch (e) {}
+        },
+        showVaultDiffModal(candidateStores, metaLabel, onSuccess) {
+            const old = document.getElementById('tw-vault-diff-modal');
+            if (old) old.remove();
+            const curStores = this.collectWorkspaceStores();
+            const availableSpecs = this.WORKSPACE_VAULT_KEYS.filter(spec => Object.prototype.hasOwnProperty.call(candidateStores, spec.key));
+            if (!availableSpecs.length) {
+                alert('복원 가능한 워크스페이스 데이터가 없습니다.');
+                return;
+            }
+
+            const modal = document.createElement('div');
+            modal.id = 'tw-vault-diff-modal';
+            modal.className = 'tw-modal-overlay';
+            modal.innerHTML = `
+                <div class="tw-modal tw-vault-diff-dialog" style="max-width:680px;">
+                    <div class="tw-modal-header">
+                        <div>
+                            <h3><i class="ph ph-git-diff" style="color:#38bdf8;"></i> 워크스페이스 복원 미리보기 & 선택 복원</h3>
+                            <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">${escTwHtml(metaLabel)} · 복원 직전 현재 데이터는 롤백 슬롯에 자동 백업됩니다.</div>
+                        </div>
+                        <button type="button" class="tw-icon-btn btn-close-modal"><i class="ph ph-x"></i></button>
+                    </div>
+                    <div class="tw-modal-body" style="max-height:58vh; overflow-y:auto;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+                            <span style="font-size:12px; color:var(--text-muted);">복원할 모듈을 선택하세요 (총 ${availableSpecs.length}개 모듈 감지됨)</span>
+                            <div style="display:flex; gap:6px;">
+                                <button type="button" class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-vdiff-all">전체 선택</button>
+                                <button type="button" class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-vdiff-none">전체 해제</button>
+                            </div>
+                        </div>
+                        <div class="tw-vdiff-list">
+                            ${availableSpecs.map(spec => {
+                                const curTxt = this.describeStoreValue(spec, curStores[spec.key]);
+                                const bakTxt = this.describeStoreValue(spec, candidateStores[spec.key]);
+                                const isDiff = curTxt !== bakTxt;
+                                return `
+                                    <label class="tw-vdiff-row ${isDiff ? 'changed' : ''}">
+                                        <input type="checkbox" class="tw-vdiff-chk" value="${escTwHtml(spec.key)}" checked>
+                                        <span class="tw-vdiff-name">${escTwHtml(spec.label)}</span>
+                                        <span class="tw-vdiff-diff">
+                                            <span class="tw-vdiff-cur">${escTwHtml(curTxt)}</span>
+                                            <span class="tw-vdiff-arrow">→</span>
+                                            <span class="tw-vdiff-bak">${escTwHtml(bakTxt)}</span>
+                                        </span>
+                                    </label>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+                    <div class="tw-modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <span style="font-size:11.5px; color:var(--text-muted);">🛡️ 복원 후 문제가 있으면 [↩ 직전 백업으로 롤백]으로 즉시 되돌릴 수 있습니다.</span>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="tw-btn tw-btn-secondary btn-close-modal">취소</button>
+                            <button type="button" class="tw-btn tw-btn-primary" id="btn-vdiff-confirm">✅ 선택 모듈 복원 실행</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+
+            const close = () => modal.remove();
+            modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', close));
+            modal.querySelector('#btn-vdiff-all')?.addEventListener('click', () => {
+                modal.querySelectorAll('.tw-vdiff-chk').forEach(c => { c.checked = true; });
+            });
+            modal.querySelector('#btn-vdiff-none')?.addEventListener('click', () => {
+                modal.querySelectorAll('.tw-vdiff-chk').forEach(c => { c.checked = false; });
+            });
+            modal.querySelector('#btn-vdiff-confirm')?.addEventListener('click', () => {
+                const selectedKeys = Array.from(modal.querySelectorAll('.tw-vdiff-chk:checked')).map(c => c.value);
+                if (!selectedKeys.length) {
+                    alert('최소 1개 이상의 모듈을 선택해 주세요.');
+                    return;
+                }
+                this.saveRollbackSnapshot(`복원 전 자동 스냅샷 (${metaLabel})`);
+                const applied = this.applySelectedStores(candidateStores, selectedKeys);
+                close();
+                alert(`✅ 총 ${applied.length}개 모듈이 안전하게 복원되었습니다! (직전 상태는 롤백 슬롯에 보관됨)`);
+                if (onSuccess) onSuccess();
+            });
         },
         importJSON(file, onSuccess) {
             if (!file) return;
@@ -329,30 +554,25 @@
                 try {
                     const parsed = JSON.parse(e.target.result);
                     const isValidObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed);
-                    // Vault v2 통합 백업 자동 감지 및 전체 복원
-                    if (isValidObj && parsed._format === 'dajavata_workspace_v2' && parsed.stores && typeof parsed.stores === 'object') {
+                    // Vault v3 & v2 통합 백업 자동 감지 및 모듈별 Diff 선택 복원
+                    const isV3 = isValidObj && (parsed.schema === 'dajavata_workspace_v3' || parsed._format === 'dajavata_workspace_v3');
+                    const isV2 = isValidObj && parsed._format === 'dajavata_workspace_v2';
+                    if ((isV3 || isV2) && parsed.stores && typeof parsed.stores === 'object') {
                         const allowedKeys = new Set(this.WORKSPACE_VAULT_KEYS.map(x => x.key));
-                        const keysToRestore = Object.keys(parsed.stores).filter(k => allowedKeys.has(k));
-                        if (!keysToRestore.length) {
+                        const candidateStores = {};
+                        Object.keys(parsed.stores).forEach(k => {
+                            if (allowedKeys.has(k)) candidateStores[k] = parsed.stores[k];
+                        });
+                        if (!Object.keys(candidateStores).length) {
                             alert("복원 가능한 워크스페이스 데이터가 없습니다.");
                             return;
                         }
-                        if (!confirm(`통합 워크스페이스 백업(v2 · 총 ${keysToRestore.length}개 모듈: 매매일지·워치리스트·차트작도·조건식 등)을 복원할까요?`)) {
-                            return;
-                        }
-                        keysToRestore.forEach(k => {
-                            try { localStorage.setItem(k, JSON.stringify(parsed.stores[k])); } catch (err) {}
-                        });
-                        if (window.DajavataSuite && typeof window.DajavataSuite.reloadFromStorage === 'function') {
-                            window.DajavataSuite.reloadFromStorage();
-                        }
-                        if (window.DajavataPro && typeof window.DajavataPro.refreshWatchlist === 'function') {
-                            window.DajavataPro.refreshWatchlist(false);
-                        }
-                        alert(`통합 워크스페이스 ${keysToRestore.length}개 모듈이 안전하게 복원되었습니다!`);
-                        if (onSuccess) onSuccess();
+                        const verTag = isV3 ? 'Vault v3 통합 백업' : 'Vault v2 통합 백업';
+                        const expStr = parsed.exportedAt ? ` (${new Date(parsed.exportedAt).toLocaleDateString()})` : '';
+                        this.showVaultDiffModal(candidateStores, `${verTag}${expStr}`, onSuccess);
                         return;
                     }
+                    // Vault v1 (단독 트레이더 룸 백업) 호환 감지
                     const hasCoreKey = isValidObj && (parsed.plans || parsed.journal || parsed.profile);
                     const arraysOk = isValidObj
                         && (parsed.plans === undefined || Array.isArray(parsed.plans))
@@ -363,27 +583,8 @@
                         alert("올바른 다자바타 백업 파일 형식이 아니거나 데이터가 손상되었습니다.");
                         return;
                     }
-                    const planCnt = Array.isArray(parsed.plans) ? parsed.plans.length : 0;
-                    const jCnt = Array.isArray(parsed.journal) ? parsed.journal.length : 0;
-                    if (!confirm(`백업 파일(시나리오 ${planCnt}건, 매매일지 ${jCnt}건)을 불러와 현재 로컬 데이터를 덮어쓸까요?`)) {
-                        return;
-                    }
-                    const filterObjs = (arr) => Array.isArray(arr) ? arr.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : [];
-                    const base = cloneDefaultData();
-                    const merged = Object.assign(base, parsed, {
-                        profile: Object.assign(base.profile || {}, (parsed.profile && typeof parsed.profile === 'object' && !Array.isArray(parsed.profile)) ? parsed.profile : {}),
-                        plans: filterObjs(parsed.plans),
-                        journal: filterObjs(parsed.journal),
-                        skipLogs: filterObjs(parsed.skipLogs),
-                        focusList: filterObjs(parsed.focusList),
-                    });
-                    if (this.save(merged)) {
-                        if (window.DajavataSuite && typeof window.DajavataSuite.reloadFromStorage === 'function') {
-                            window.DajavataSuite.reloadFromStorage();
-                        }
-                        alert("데이터가 안전하게 복원되었습니다!");
-                        if (onSuccess) onSuccess();
-                    }
+                    const sanitizedV1 = this.sanitizeTraderDb(parsed);
+                    this.showVaultDiffModal({ [DB_KEY]: sanitizedV1 }, 'Vault v1 트레이더 룸 단독 백업', onSuccess);
                 } catch (err) {
                     alert("파일을 읽는 중 오류가 발생했습니다: " + err.message);
                 }
@@ -887,6 +1088,13 @@
                     feeCost = notionalValue * 0.0008;
                     netProfit = Math.max(0, targetProfit - feeCost);
                     netLoss = (qty * lossPerUnit) + feeCost;
+                } else if (assetType === 'custom') {
+                    // 사용자 정의 왕복 수수료 (기본 0.10%)
+                    const cFeePct = parseFloat(params.customFeePct);
+                    const cRate = (Number.isFinite(cFeePct) && cFeePct >= 0) ? (cFeePct / 100) : 0.001;
+                    feeCost = notionalValue * cRate;
+                    netProfit = Math.max(0, targetProfit - feeCost);
+                    netLoss = (qty * lossPerUnit) + feeCost;
                 }
             }
 
@@ -1090,11 +1298,13 @@
     function computePortfolioHeatAndTilt() {
         const db = Storage.load();
         const profile = (db && db.profile) || {};
-        const capKrw = Number(profile.accountBalance) || 0;
+        const fx = getLiveUsdKrw();
+        const krwCap = Number(profile.accountBalance) || 0;
+        const usdCap = Number(profile.usdAccountBalance) || 0;
+        const capKrw = krwCap + (usdCap * fx);
         const maxHeatPct = Number(profile.maxHeatPct) || 5.0;
         const dailyLossLimitR = Number(profile.dailyLossLimitR) || 2.0;
         const defaultRiskPercent = Number(profile.defaultRiskPercent) || 1.0;
-        const fx = getLiveUsdKrw();
         let openRiskKrw = 0;
         let heldCount = 0;
         let noStopCount = 0;
@@ -1108,10 +1318,19 @@
                     if (qty > 0 && avg > 0) {
                         heldCount++;
                         const isUs = /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(it.code || '').trim());
-                        if (sl > 0 && sl < avg) {
-                            openRiskKrw += (avg - sl) * qty * (isUs ? fx : 1);
-                        } else if (!(sl > 0)) {
-                            noStopCount++;
+                        const isShort = it.direction === 'Short';
+                        if (isShort) {
+                            if (sl > avg) {
+                                openRiskKrw += (sl - avg) * qty * (isUs ? fx : 1);
+                            } else if (!(sl > 0)) {
+                                noStopCount++;
+                            }
+                        } else {
+                            if (sl > 0 && sl < avg) {
+                                openRiskKrw += (avg - sl) * qty * (isUs ? fx : 1);
+                            } else if (!(sl > 0)) {
+                                noStopCount++;
+                            }
                         }
                     }
                 });
@@ -1121,13 +1340,14 @@
         const residualHeatPct = Math.max(0, maxHeatPct - openHeatPct);
         const residualRiskKrw = capKrw > 0 ? Math.max(0, (capKrw * (maxHeatPct / 100)) - openRiskKrw) : 0;
         const journal = getRealJournal(db);
+        const chronoJournal = sortJournalChronological(journal);
         const todayIso = getKstIsoDate(0);
-        const todayNetR = journal
+        const todayNetR = chronoJournal
             .filter(j => (j.exitDate || j.entryDate) === todayIso)
             .reduce((acc, j) => acc + (parseFloat(j.realizedR) || 0), 0);
         let curLossStreak = 0;
-        for (let i = 0; i < journal.length; i++) {
-            const r = parseFloat(journal[i].realizedR) || 0;
+        for (let i = chronoJournal.length - 1; i >= 0; i--) {
+            const r = parseFloat(chronoJournal[i].realizedR) || 0;
             if (r < 0) curLossStreak++;
             else break;
         }
@@ -2010,7 +2230,12 @@
             };
 
             // 자산별 기본값 세팅 함수
-            const renderDynamicFields = (asset, forceResetPrices = false) => {
+            const renderDynamicFields = (asset, forceResetPrices = false, prevAsset = null) => {
+                const isKrwAsset = (a) => a === 'krx' || a === 'custom';
+                const isUsdAsset = (a) => a === 'us' || a === 'futures' || a === 'crypto';
+                const profNow = (Storage.load().profile || {});
+                const profKrwVal = Number(profNow.accountBalance || 10000000);
+                const profUsdVal = Number(profNow.usdAccountBalance || 10000);
                 // 자산군별 숏 버튼 지원 여부 및 가이드 제어
                 if (asset === 'krx') {
                     // 1. 국내 주식: 숏 버튼 완전 제거, 현물 매수(롱) 전용 시장 락 배지만 단독 표시
@@ -2069,9 +2294,9 @@
                     unitEntry.textContent = "원";
                     unitStop.textContent = "원";
                     unitTarget.textContent = "원";
-                    const profKrw = Number((Storage.load().profile || {}).accountBalance || 10000000);
-                    const profUsd = Number((Storage.load().profile || {}).usdAccountBalance || 10000);
-                    if (!capitalInput.value || Number(capitalInput.value) === profUsd || capitalInput.value === "10000" || capitalInput.value === "5000") {
+                    const profKrw = profKrwVal;
+                    const profUsd = profUsdVal;
+                    if (!capitalInput.value || (prevAsset && isUsdAsset(prevAsset)) || Number(capitalInput.value) === profUsd || capitalInput.value === "10000" || capitalInput.value === "5000") {
                         capitalInput.value = String(profKrw);
                     }
                     entryInput.placeholder = "종목 선택 시 자동입력 (또는 직접 입력)";
@@ -2134,9 +2359,9 @@
                     unitEntry.textContent = "$";
                     unitStop.textContent = "$";
                     unitTarget.textContent = "$";
-                    const profKrwUs = Number((Storage.load().profile || {}).accountBalance || 10000000);
-                    const profUsdUs = Number((Storage.load().profile || {}).usdAccountBalance || 10000);
-                    if (!capitalInput.value || Number(capitalInput.value) === profKrwUs || capitalInput.value === "10000000") {
+                    const profKrwUs = profKrwVal;
+                    const profUsdUs = profUsdVal;
+                    if (!capitalInput.value || (prevAsset && isKrwAsset(prevAsset)) || Number(capitalInput.value) === profKrwUs || capitalInput.value === "10000000") {
                         capitalInput.value = String(profUsdUs);
                     }
                     entryInput.placeholder = "예: 135.50";
@@ -2207,9 +2432,9 @@
                     unitEntry.textContent = "pt";
                     unitStop.textContent = "pt";
                     unitTarget.textContent = "pt";
-                    const profKrwFut = Number((Storage.load().profile || {}).accountBalance || 10000000);
-                    const profUsdFut = Number((Storage.load().profile || {}).usdAccountBalance || 10000);
-                    if (!capitalInput.value || Number(capitalInput.value) === profKrwFut || capitalInput.value === "10000000") {
+                    const profKrwFut = profKrwVal;
+                    const profUsdFut = profUsdVal;
+                    if (!capitalInput.value || (prevAsset && isKrwAsset(prevAsset)) || Number(capitalInput.value) === profKrwFut || capitalInput.value === "10000000") {
                         capitalInput.value = String(profUsdFut);
                     }
 
@@ -2253,8 +2478,9 @@
                     unitEntry.textContent = "$";
                     unitStop.textContent = "$";
                     unitTarget.textContent = "$";
-                    if (capitalInput.value === "10000000" || !capitalInput.value) {
-                        capitalInput.value = "5000";
+                    const cryptoDefCap = profUsdVal > 0 ? profUsdVal : 5000;
+                    if (!capitalInput.value || (prevAsset && isKrwAsset(prevAsset)) || Number(capitalInput.value) === profKrwVal || capitalInput.value === "10000000") {
+                        capitalInput.value = String(cryptoDefCap);
                     }
                     entryInput.placeholder = "예: 68500";
                     stopInput.placeholder = "예: 67200";
@@ -2296,10 +2522,16 @@
                             </div>
                         </div>
                     `;
-                    feeLabel.textContent = "사용자 정의 거래 수수료 반영";
+                    feeLabel.textContent = "사용자 정의 왕복 수수료 (기본 0.10%) 반영";
                     capitalUnit.textContent = "원";
                     if (riskMode === 'fixed') {
                         riskUnit.textContent = "원";
+                        if (parseFloat(riskValInput.value) > 0 && parseFloat(riskValInput.value) < 5000) {
+                            riskValInput.value = "100000";
+                        }
+                    }
+                    if (!capitalInput.value || (prevAsset && isUsdAsset(prevAsset)) || Number(capitalInput.value) === profUsdVal || capitalInput.value === "5000" || capitalInput.value === "10000") {
+                        capitalInput.value = String(profKrwVal);
                     }
                     unitEntry.textContent = isKrStockSim ? "원" : "pt";
                     unitStop.textContent = isKrStockSim ? "원" : "pt";
@@ -2601,7 +2833,7 @@
                     btn.classList.add('active');
                     const oldAsset = currentAsset;
                     currentAsset = btn.getAttribute('data-asset');
-                    renderDynamicFields(currentAsset, oldAsset !== currentAsset);
+                    renderDynamicFields(currentAsset, oldAsset !== currentAsset, oldAsset);
                 });
             });
 
@@ -2651,6 +2883,8 @@
                     recalc();
                 });
             });
+
+            let trancheLadderOpen = false;
 
             // 핵심 실시간 계산 로직
             const recalc = () => {
@@ -2870,7 +3104,80 @@
                             <i class="ph ph-file-plus"></i> 이 조건으로 매매 시나리오 수립하기
                         </button>
                     </div>
+
+                    ${(() => {
+                        if (!(res.qty > 0)) return '';
+                        const isLongDir = res.direction === 'Long';
+                        const e1 = entryVal;
+                        const e2 = formatAutoDecimals(entryVal + (stopVal - entryVal) * 0.35);
+                        const e3 = formatAutoDecimals(entryVal + (stopVal - entryVal) * 0.65);
+                        let q1, q2, q3;
+                        if (res.isFractional) {
+                            const decs = currentAsset === 'crypto' ? 4 : 3;
+                            q1 = Number((res.qty * 0.5).toFixed(decs));
+                            q2 = Number((res.qty * 0.3).toFixed(decs));
+                            q3 = Math.max(0, Number((res.qty - q1 - q2).toFixed(decs)));
+                        } else {
+                            q1 = Math.max(1, Math.round(res.qty * 0.5));
+                            q2 = Math.max(0, Math.round(res.qty * 0.3));
+                            q3 = Math.max(0, res.qty - q1 - q2);
+                            if (q1 + q2 > res.qty) { q2 = Math.max(0, res.qty - q1); q3 = 0; }
+                        }
+                        const totQ = q1 + q2 + q3;
+                        const blendedAvg = totQ > 0 ? ((e1 * q1 + e2 * q2 + e3 * q3) / totQ) : entryVal;
+                        const blendedRiskUnit = Math.abs(blendedAvg - stopVal);
+                        const blendedRiskTotal = blendedRiskUnit * totQ * res.multiplier;
+                        const singleRiskTotal = res.lossPerUnit * totQ * res.multiplier;
+                        const riskSavedPct = singleRiskTotal > 0 ? Math.max(0, ((singleRiskTotal - blendedRiskTotal) / singleRiskTotal) * 100) : 0;
+                        const tp1Px = formatAutoDecimals(isLongDir ? (blendedAvg + 1.5 * blendedRiskUnit) : (blendedAvg - 1.5 * blendedRiskUnit));
+                        const tp2Raw = (targetVal > 0 && ((isLongDir && targetVal > blendedAvg) || (!isLongDir && targetVal < blendedAvg)))
+                            ? targetVal
+                            : formatAutoDecimals(isLongDir ? (blendedAvg + 3.0 * blendedRiskUnit) : (blendedAvg - 3.0 * blendedRiskUnit));
+                        const tp2R = blendedRiskUnit > 0 ? Math.abs(tp2Raw - blendedAvg) / blendedRiskUnit : 0;
+                        const netBlendedRR = 0.5 * 1.5 + 0.5 * tp2R;
+                        const fmtP = (v) => currentAsset === 'krx'
+                            ? `${Math.round(v).toLocaleString()}원`
+                            : (currentAsset === 'custom' ? `${Number(v).toLocaleString()}pt` : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`);
+                        return `
+                            <details id="tw-tranche-ladder-box" class="tw-tranche-ladder-box" ${trancheLadderOpen ? 'open' : ''}>
+                                <summary class="tw-tranche-summary">
+                                    <span>🪜 3단계 분할 진입·익절 래더 (50/30/20%)</span>
+                                    <span class="tw-tranche-pill">평균단가 ${fmtP(blendedAvg)} · 순 R:R 1:${netBlendedRR.toFixed(2)}</span>
+                                </summary>
+                                <div class="tw-tranche-body">
+                                    <div class="tw-tranche-grid">
+                                        <div class="tw-tranche-step">
+                                            <span class="t-lbl">1차 진입 (50%)</span>
+                                            <strong class="t-px">${fmtP(e1)}</strong>
+                                            <span class="t-qty">${q1.toLocaleString()} ${escTwHtml(res.unitName)}</span>
+                                        </div>
+                                        <div class="tw-tranche-step">
+                                            <span class="t-lbl">2차 눌림 (30%)</span>
+                                            <strong class="t-px">${fmtP(e2)}</strong>
+                                            <span class="t-qty">${q2.toLocaleString()} ${escTwHtml(res.unitName)}</span>
+                                        </div>
+                                        <div class="tw-tranche-step">
+                                            <span class="t-lbl">3차 방어 (20%)</span>
+                                            <strong class="t-px">${fmtP(e3)}</strong>
+                                            <span class="t-qty">${q3.toLocaleString()} ${escTwHtml(res.unitName)}</span>
+                                        </div>
+                                    </div>
+                                    <div class="tw-tranche-meta">
+                                        <div><span>분할 평균 진입가 (Blended Avg)</span><strong>${fmtP(blendedAvg)}</strong></div>
+                                        <div><span>분할 완료 시 실손실 (손절가 기준)</span><strong class="neg">-${formatAssetVal(blendedRiskTotal, currentAsset)} <small>(단일 대비 -${riskSavedPct.toFixed(0)}% 절감)</small></strong></div>
+                                        <div><span>TP1 (+1.5R · 50% 익절 후 본절 스탑)</span><strong class="pos">${fmtP(tp1Px)} → 잔여 50% 스탑 ${fmtP(blendedAvg)} (무위험 0R)</strong></div>
+                                        <div><span>TP2 최종 목표 &amp; 순 블렌디드 R:R</span><strong class="pos">${fmtP(tp2Raw)} (순 1 : ${netBlendedRR.toFixed(2)})</strong></div>
+                                    </div>
+                                </div>
+                            </details>
+                        `;
+                    })()}
                 `;
+
+                const ladderEl = resultBox.querySelector('#tw-tranche-ladder-box');
+                if (ladderEl) {
+                    ladderEl.addEventListener('toggle', () => { trancheLadderOpen = !!ladderEl.open; });
+                }
 
                 // 틸트 0.5R 자동 적용 버튼 바인딩
                 const tiltBtn = resultBox.querySelector('#btn-apply-tilt-half-r');
@@ -2907,17 +3214,25 @@
                             const cSym = container.querySelector('#calc-crypto-symbol')?.value || 'BTCUSDT';
                             cleanCode = cSym;
                             cleanName = cSym;
+                        } else if (currentAsset === 'custom') {
+                            cleanName = (container.querySelector('#calc-custom-name')?.value || '').trim() || 'Custom Asset';
+                            cleanCode = cleanName.slice(0, 12).toUpperCase();
                         } else if (currentAsset === 'krx' && !cleanCode && rawItemName) {
                             const hitKr = (window.allStocks || []).find(s => s.name === rawItemName || s.code === rawItemName);
                             if (hitKr) { cleanCode = hitKr.code; cleanName = hitKr.name; }
                         }
+                        const resolvedMarket = currentAsset === 'krx'
+                            ? (container.querySelector('#calc-market')?.value || 'KOSDAQ')
+                            : (currentAsset === 'futures' ? 'CME Futures'
+                                : (currentAsset === 'us' ? 'US Equity'
+                                    : (currentAsset === 'custom' ? 'Custom' : 'Crypto')));
                         window.TraderRoom.navigate('trader-plan', {
                             action: 'newFromCalc',
                             calcData: {
                                 assetType: currentAsset,
                                 stockName: cleanName,
                                 stockCode: cleanCode,
-                                market: currentAsset === 'krx' ? (container.querySelector('#calc-market')?.value || 'KOSDAQ') : (currentAsset === 'futures' ? 'CME Futures' : (currentAsset === 'us' ? 'US Equity' : 'Crypto')),
+                                market: resolvedMarket,
                                 direction: res.direction,
                                 entryPrice: parseFloat(entryInput.value),
                                 stopLoss: parseFloat(stopInput.value),
@@ -3163,6 +3478,7 @@
                                         <option value="US Equity" ${calcData && (calcData.market === 'US Equity' || calcData.market === 'NASDAQ' || calcData.market === 'NYSE') ? 'selected' : ''}>미국 주식 (US Equity)</option>
                                         <option value="CME Futures" ${calcData && calcData.market === 'CME Futures' ? 'selected' : ''}>해외선물 (CME Futures)</option>
                                         <option value="Crypto" ${calcData && calcData.market === 'Crypto' ? 'selected' : ''}>가상자산 (Crypto)</option>
+                                        <option value="Custom" ${calcData && calcData.market === 'Custom' ? 'selected' : ''}>사용자 정의 (Custom)</option>
                                     </select>
                                 </div>
                             </div>
@@ -3546,13 +3862,15 @@
                             {
                                 code: stCode,
                                 name: plan.stockName,
-                                price: entryPx
+                                price: entryPx,
+                                direction: plan.direction || 'Long'
                             },
                             {
                                 avgPrice: entryPx,
                                 qty: Number(rc.shares || 0),
                                 targetPrice: Number(rc.targetPrice || 0),
                                 stopPrice: Number(rc.stopLoss || 0),
+                                direction: plan.direction || 'Long',
                                 memo: `[시나리오] ${plan.setup || ''}`.trim()
                             }
                         );
@@ -3582,6 +3900,10 @@
                 this.renderJournalEditor(container, options.plan || null);
                 return;
             }
+            if (options.action === 'edit' && options.trade) {
+                this.renderJournalEditor(container, null, null, options.trade);
+                return;
+            }
 
             container.innerHTML = `
                 <div class="tw-header">
@@ -3591,6 +3913,9 @@
                         <p class="tw-desc">"솔직하게 기록하고, 차분하게 복기해야 비로소 성장합니다." <span style="font-size:11.5px; color:var(--text-muted);">(거래일 기본값: KST · 예시 기록은 내 성과 통계에서 자동 제외)</span></p>
                     </div>
                     <div class="tw-header-right" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-journal-csv-import" type="button">
+                            <i class="ph ph-upload-simple"></i> 📥 CSV 일괄 가져오기
+                        </button>
                         <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-toggle-journal-sample" type="button">
                             <i class="ph ph-eye"></i> 예시 보기
                         </button>
@@ -3664,10 +3989,12 @@
                                             <td>
                                                 ${renderComplianceBadge(j.ruleCompliance, true)}
                                             </td>
-                                            <td>
+                                            <td style="white-space:nowrap;">
                                                 <button class="tw-btn tw-btn-secondary tw-btn-sm btn-view-review" data-id="${j.id}">
                                                     ${j.reviewed ? '복기 보기' : '복기 작성'}
                                                 </button>
+                                                <button class="tw-btn tw-btn-secondary tw-btn-sm btn-edit-journal" data-id="${j.id}" title="매매일지 수정">✏️ 수정</button>
+                                                <button class="tw-btn tw-btn-danger tw-btn-sm btn-del-journal" data-id="${j.id}" title="매매일지 삭제">🗑️ 삭제</button>
                                             </td>
                                         </tr>
                                     `).join('')}
@@ -3823,6 +4150,9 @@
             const createBtn = container.querySelector('#btn-create-journal');
             if (createBtn) createBtn.addEventListener('click', () => this.renderJournalEditor(container));
 
+            const csvImportBtn = container.querySelector('#btn-journal-csv-import');
+            if (csvImportBtn) csvImportBtn.addEventListener('click', () => this.showCsvImportModal(container));
+
             const skipBtn = container.querySelector('#btn-add-skip-journal');
             if (skipBtn) skipBtn.addEventListener('click', () => this.showSkipLogModal(container));
 
@@ -3847,35 +4177,384 @@
                     if (target) this.showReviewModal(container, target);
                 });
             });
+
+            // 인라인 수정 버튼
+            container.querySelectorAll('.btn-edit-journal').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const id = btn.getAttribute('data-id');
+                    const target = journal.find(j => j.id === id);
+                    if (target) this.renderJournalEditor(container, null, null, target);
+                });
+            });
+
+            // 인라인 삭제 버튼
+            container.querySelectorAll('.btn-del-journal').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const id = btn.getAttribute('data-id');
+                    const target = journal.find(j => j.id === id);
+                    if (!target) return;
+                    if (!confirm(`[${target.stockName}] (${target.exitDate || target.entryDate}) 매매일지 기록을 삭제하시겠습니까?`)) return;
+                    const dbNow = Storage.load();
+                    dbNow.journal = (dbNow.journal || []).filter(j => j.id !== id);
+                    Storage.save(dbNow);
+                    this.renderJournal(container, { activeTab: this.currentJournalTab });
+                });
+            });
         },
 
-        // 매매일지 작성기 (U2 #7: Closed-Loop Trade Lifecycle 시나리오 완료 & 워치리스트 수량 자동 차감 연동)
-        renderJournalEditor(container, plan = null, defaultDate = null) {
-            const todayStr = defaultDate || getKstIsoDate(0);
+        // 로컬 증권사 CSV 일괄 가져오기 모달 (100% 브라우저 파싱 · UTF-8/EUC-KR 자동 감지)
+        showCsvImportModal(container) {
+            const old = document.getElementById('tw-csv-import-modal');
+            if (old) old.remove();
+
             const dbCur = Storage.load();
-            const planCodeNorm = String((plan && (plan.stockCode || plan.code)) || '').trim().toUpperCase();
-            const planNameNorm = String((plan && plan.stockName) || '').trim();
-            const matchedPlan = (plan && plan.id)
+            const prof = dbCur.profile || {};
+            const krw1R = Math.max(1000, (Number(prof.accountBalance) || 10000000) * ((Number(prof.defaultRiskPercent) || 1.0) / 100));
+            const usd1R = Math.max(10, (Number(prof.usdAccountBalance) || 10000) * ((Number(prof.defaultRiskPercent) || 1.0) / 100));
+
+            const modal = document.createElement('div');
+            modal.id = 'tw-csv-import-modal';
+            modal.className = 'tw-modal-overlay';
+            modal.innerHTML = `
+                <div class="tw-modal tw-csv-modal-dialog" style="max-width:780px;">
+                    <div class="tw-modal-header">
+                        <div>
+                            <h3><i class="ph ph-file-csv" style="color:#38bdf8;"></i> 로컬 증권사 CSV 매매일지 일괄 가져오기</h3>
+                            <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">100% 브라우저 내부 파싱 (서버 전송 없음) · UTF-8 / EUC-KR 자동 감지 · 리스크 프로필 기반 실현 R 자동 산출</div>
+                        </div>
+                        <button type="button" class="tw-icon-btn btn-close-modal"><i class="ph ph-x"></i></button>
+                    </div>
+                    <div class="tw-modal-body" style="max-height:66vh; overflow-y:auto;">
+                        <div class="tw-input-grid-2" style="margin-bottom:12px;">
+                            <div class="tw-form-group" style="margin-bottom:0;">
+                                <label>증권사 / CSV 포맷 프리셋</label>
+                                <div class="tw-input-wrapper">
+                                    <select id="csv-broker-preset">
+                                        <option value="auto" selected>🔍 자동 감지 (추천 · 한/영 헤더 자동 매핑)</option>
+                                        <option value="kiwoom">키움증권 (영웅문 실현손익/체결 CSV)</option>
+                                        <option value="mirae">미래에셋증권 (M-STOCK/카이로스)</option>
+                                        <option value="nh">NH투자증권 (나무/QV)</option>
+                                        <option value="toss">토스증권 (국내·해외 거래내역)</option>
+                                        <option value="ibkr">IBKR (Interactive Brokers Trades)</option>
+                                        <option value="generic">다자바타 내보내기 / 범용 CSV</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="tw-form-group" style="margin-bottom:0;">
+                                <label>CSV / TSV 파일 선택 (.csv, .txt)</label>
+                                <div class="tw-input-wrapper" style="padding:5px 8px;">
+                                    <input type="file" id="csv-file-input" accept=".csv,.txt,.tsv" style="width:100%; font-size:12px;">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="tw-form-group" style="margin-bottom:12px;">
+                            <label style="display:flex; justify-content:space-between; align-items:center;">
+                                <span>또는 CSV/엑셀 복사 텍스트 직접 붙여넣기</span>
+                                <span style="font-size:11px; color:var(--text-muted);">1R 기준: KRW ${formatKRW(krw1R)} · USD ${formatUSD(usd1R, 0)}</span>
+                            </label>
+                            <textarea class="tw-note-textarea" id="csv-paste-input" style="min-height:76px; font-family:monospace; font-size:11.5px;" placeholder="일자,종목명,종목코드,시장,매수가,청산가,수량,실현손익&#10;2026-04-10,삼성전자,005930,KOSPI,72000,76500,50,225000&#10;2026-04-12,NVDA,NVDA,US Equity,130.5,142.0,20,230"></textarea>
+                        </div>
+                        <div id="csv-preview-status" style="font-size:12px; color:var(--text-muted); margin-bottom:8px;">파일을 선택하거나 텍스트를 붙여넣으면 미리보기가 표시됩니다.</div>
+                        <div id="csv-preview-wrap" class="tw-csv-preview-wrap"></div>
+                    </div>
+                    <div class="tw-modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <span id="csv-import-summary" style="font-size:12px; font-weight:700; color:#38bdf8;"></span>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="tw-btn tw-btn-secondary btn-close-modal">취소</button>
+                            <button type="button" class="tw-btn tw-btn-primary" id="btn-csv-confirm-import" disabled>✅ 매매일지로 일괄 가져오기</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+
+            let parsedRows = [];
+
+            const parseCsvLines = (text) => {
+                const cleaned = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+                const firstLine = cleaned.split('\n').find(l => l.trim().length > 0) || '';
+                const delim = (firstLine.split('\t').length > firstLine.split(',').length) ? '\t' : ',';
+                const rows = [];
+                let row = [], cell = '', inQ = false;
+                for (let i = 0; i < cleaned.length; i++) {
+                    const ch = cleaned[i];
+                    if (inQ) {
+                        if (ch === '"' && cleaned[i + 1] === '"') { cell += '"'; i++; }
+                        else if (ch === '"') inQ = false;
+                        else cell += ch;
+                    } else {
+                        if (ch === '"') inQ = true;
+                        else if (ch === delim) { row.push(cell.trim()); cell = ''; }
+                        else if (ch === '\n') {
+                            row.push(cell.trim());
+                            if (row.some(c => c !== '')) rows.push(row);
+                            row = []; cell = '';
+                        } else {
+                            cell += ch;
+                        }
+                    }
+                }
+                row.push(cell.trim());
+                if (row.some(c => c !== '')) rows.push(row);
+                return rows;
+            };
+
+            const parseNum = (v) => {
+                const s = String(v == null ? '' : v).replace(/[,원$₩%\s"']/g, '').replace(/^\+/, '');
+                if (!s || s === '-') return NaN;
+                const n = Number(s);
+                return Number.isFinite(n) ? n : NaN;
+            };
+
+            const normDate = (v) => {
+                const s = String(v == null ? '' : v).trim();
+                const m1 = s.match(/(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})/);
+                if (m1) return `${m1[1]}-${m1[2].padStart(2, '0')}-${m1[3].padStart(2, '0')}`;
+                const m2 = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+                if (m2) return `${m2[1]}-${m2[2]}-${m2[3]}`;
+                return getKstIsoDate(0);
+            };
+
+            const buildTradesFromText = (text, preset) => {
+                const matrix = parseCsvLines(text);
+                if (matrix.length < 2) return [];
+                const headers = matrix[0].map(h => h.replace(/\s+/g, '').toLowerCase());
+                const findCol = (patterns) => {
+                    for (const pat of patterns) {
+                        const idx = headers.findIndex(h => pat.test(h));
+                        if (idx !== -1) return idx;
+                    }
+                    return -1;
+                };
+                const idxEntryDate = findCol([/^진입일/, /매수일/, /entrydate/, /opendate/, /일자|거래일|체결일|매매일|정산일|date|time/]);
+                const idxExitDate = findCol([/^청산일/, /매도일/, /exitdate/, /closedate/, /일자|거래일|체결일|매매일|정산일|date|time/]);
+                const idxName = findCol([/종목명/, /상품명/, /종목/, /symbol|ticker|name|description|stock/]);
+                const idxCode = findCol([/종목코드|단축코드|티커|코드/, /^code$|^symbol$|^ticker$/]);
+                const idxMarket = findCol([/시장|거래소|통화|market|exchange|currency/]);
+                const idxEntry = findCol([/매수가|매입단가|매입가|평균매입|entry|buyprice|openprice|avgcost/]);
+                const idxExit = findCol([/청산가|매도단가|매도가|체결단가|체결가|exit|sellprice|closeprice|t\.price|price/]);
+                const idxStop = findCol([/손절가|stop/]);
+                const idxQty = findCol([/수량|체결수량|매도수량|주수|qty|quantity|shares/]);
+                const idxPnl = findCol([/실현손익|손익금액|순손익|매매손익|손익|realizedp\/l|realizedpnl|pnl|profit/]);
+                const idxR = findCol([/실현r|realizedr|^r$/]);
+                const idxSetup = findCol([/매매기법|셋업|전략|setup/]);
+                const idxNotes = findCol([/복기노트|메모|비고|notes|memo/]);
+
+                const out = [];
+                for (let r = 1; r < matrix.length; r++) {
+                    const cols = matrix[r];
+                    if (!cols || cols.length < 2) continue;
+                    const rawName = (idxName >= 0 ? cols[idxName] : cols[1] || '').replace(/^'+/, '').trim();
+                    const rawCode = (idxCode >= 0 ? cols[idxCode] : '').replace(/^['\t]+/, '').trim().toUpperCase();
+                    if (!rawName && !rawCode) continue;
+                    if (/합계|총계|소계|total/i.test(rawName)) continue;
+
+                    const stockName = rawName || rawCode;
+                    let stockCode = rawCode;
+                    if (!stockCode && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(stockName.toUpperCase())) {
+                        stockCode = stockName.toUpperCase();
+                    }
+                    const rawMkt = idxMarket >= 0 ? cols[idxMarket] : '';
+                    let market = 'KOSPI';
+                    if (preset === 'ibkr' || /US|USD|NASDAQ|NYSE|AMEX|미국/i.test(rawMkt) || (stockCode && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(stockCode))) {
+                        market = 'US Equity';
+                    } else if (/CME|FUT|선물/i.test(rawMkt)) {
+                        market = 'CME Futures';
+                    } else if (/CRYPTO|USDT|코인|가상/i.test(rawMkt)) {
+                        market = 'Crypto';
+                    } else if (/KOSDAQ|코스닥/i.test(rawMkt)) {
+                        market = 'KOSDAQ';
+                    }
+
+                    const entryDate = normDate(idxEntryDate >= 0 ? cols[idxEntryDate] : (idxExitDate >= 0 ? cols[idxExitDate] : ''));
+                    const exitDate = normDate(idxExitDate >= 0 ? cols[idxExitDate] : entryDate);
+                    let entryPrice = idxEntry >= 0 ? parseNum(cols[idxEntry]) : NaN;
+                    let exitPrice = idxExit >= 0 ? parseNum(cols[idxExit]) : NaN;
+                    let stopLoss = idxStop >= 0 ? parseNum(cols[idxStop]) : NaN;
+                    let shares = idxQty >= 0 ? Math.abs(parseNum(cols[idxQty])) : NaN;
+                    let pnlAmount = idxPnl >= 0 ? parseNum(cols[idxPnl]) : NaN;
+
+                    if (!Number.isFinite(shares) || shares <= 0) shares = 1;
+                    if (!Number.isFinite(pnlAmount)) {
+                        if (Number.isFinite(entryPrice) && Number.isFinite(exitPrice)) {
+                            pnlAmount = (exitPrice - entryPrice) * shares;
+                        } else {
+                            continue;
+                        }
+                    }
+                    if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
+                        entryPrice = Number.isFinite(exitPrice) && exitPrice > 0
+                            ? Math.max(0.01, exitPrice - (pnlAmount / shares))
+                            : Math.max(1, Math.abs(pnlAmount / shares));
+                    }
+                    if (!Number.isFinite(exitPrice) || exitPrice <= 0) {
+                        exitPrice = Math.max(0.01, entryPrice + (pnlAmount / shares));
+                    }
+                    const cur = detectTradeCurrency({ market, stockCode });
+                    const base1R = cur === 'KRW' ? krw1R : usd1R;
+                    if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
+                        stopLoss = Number(Math.max(0.01, entryPrice * 0.96).toFixed(cur === 'KRW' ? 0 : 2));
+                    }
+                    let realizedR = idxR >= 0 ? parseNum(cols[idxR]) : NaN;
+                    if (!Number.isFinite(realizedR)) {
+                        realizedR = base1R > 0 ? Number((pnlAmount / base1R).toFixed(2)) : 0;
+                    }
+
+                    out.push({
+                        id: `journal-csv-${Date.now()}-${r}`,
+                        entryDate,
+                        exitDate,
+                        stockName,
+                        stockCode,
+                        direction: stopLoss > entryPrice ? 'Short' : 'Long',
+                        market,
+                        currency: cur,
+                        pointValue: 1,
+                        setup: (idxSetup >= 0 && cols[idxSetup]) ? cols[idxSetup] : `CSV 가져오기 (${preset.toUpperCase()})`,
+                        entryPrice: cur === 'KRW' ? Math.round(entryPrice) : Number(entryPrice.toFixed(4)),
+                        exitPrice: cur === 'KRW' ? Math.round(exitPrice) : Number(exitPrice.toFixed(4)),
+                        stopLoss,
+                        shares,
+                        pnlAmount: cur === 'KRW' ? Math.round(pnlAmount) : Number(pnlAmount.toFixed(2)),
+                        realizedR: Number(realizedR.toFixed(2)),
+                        ruleCompliance: 'Yes',
+                        mistakes: [],
+                        notes: (idxNotes >= 0 && cols[idxNotes]) ? cols[idxNotes] : '증권사 CSV 일괄 가져오기',
+                        reviewed: false
+                    });
+                }
+                return out;
+            };
+
+            const renderPreview = () => {
+                const txt = modal.querySelector('#csv-paste-input').value;
+                const preset = modal.querySelector('#csv-broker-preset').value;
+                parsedRows = buildTradesFromText(txt, preset);
+                const statusEl = modal.querySelector('#csv-preview-status');
+                const wrapEl = modal.querySelector('#csv-preview-wrap');
+                const sumEl = modal.querySelector('#csv-import-summary');
+                const btnImp = modal.querySelector('#btn-csv-confirm-import');
+
+                if (!parsedRows.length) {
+                    statusEl.textContent = txt.trim()
+                        ? '⚠️ 유효한 거래 행을 찾지 못했습니다. 헤더(일자, 종목명, 실현손익 또는 매수가/청산가)가 포함되어 있는지 확인해 주세요.'
+                        : '파일을 선택하거나 텍스트를 붙여넣으면 미리보기가 표시됩니다.';
+                    wrapEl.innerHTML = '';
+                    sumEl.textContent = '';
+                    btnImp.disabled = true;
+                    return;
+                }
+                const totalR = parsedRows.reduce((s, r) => s + (Number(r.realizedR) || 0), 0);
+                statusEl.textContent = `✅ 총 ${parsedRows.length}건 파싱 완료 (상위 30건 미리보기)`;
+                sumEl.textContent = `가져올 거래: ${parsedRows.length}건 · 합산 ${totalR >= 0 ? '+' : ''}${totalR.toFixed(2)}R`;
+                btnImp.disabled = false;
+                wrapEl.innerHTML = `
+                    <table class="tw-table" style="font-size:11.5px;">
+                        <thead>
+                            <tr>
+                                <th>청산일</th>
+                                <th>종목명</th>
+                                <th>시장</th>
+                                <th>매수가 → 청산가</th>
+                                <th>수량</th>
+                                <th>실현손익</th>
+                                <th>추정 R</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${parsedRows.slice(0, 30).map(t => `
+                                <tr>
+                                    <td>${escHtml(t.exitDate)}</td>
+                                    <td><strong>${escHtml(t.stockName)}</strong> <small style="color:var(--text-muted);">${escHtml(t.stockCode)}</small></td>
+                                    <td>${escHtml(t.market)}</td>
+                                    <td>${formatTradeMoney(t.entryPrice, t)} → ${formatTradeMoney(t.exitPrice, t)}</td>
+                                    <td>${t.shares.toLocaleString()}</td>
+                                    <td class="${t.pnlAmount >= 0 ? 'pos' : 'neg'}"><strong>${formatTradeMoney(t.pnlAmount, t, true)}</strong></td>
+                                    <td class="${t.realizedR >= 0 ? 'pos' : 'neg'}"><strong>${t.realizedR >= 0 ? '+' : ''}${t.realizedR.toFixed(2)}R</strong></td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            };
+
+            const close = () => modal.remove();
+            modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', close));
+
+            modal.querySelector('#csv-file-input').addEventListener('change', async (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (!file) return;
+                try {
+                    const buf = await file.arrayBuffer();
+                    let decoded = new TextDecoder('utf-8').decode(buf);
+                    if (decoded.includes('\uFFFD')) {
+                        try {
+                            decoded = new TextDecoder('euc-kr').decode(buf);
+                        } catch (decErr) {}
+                    }
+                    modal.querySelector('#csv-paste-input').value = decoded;
+                    renderPreview();
+                } catch (err) {
+                    alert('CSV 파일 읽기 오류: ' + err.message);
+                }
+            });
+
+            modal.querySelector('#csv-paste-input').addEventListener('input', renderPreview);
+            modal.querySelector('#csv-broker-preset').addEventListener('change', renderPreview);
+
+            modal.querySelector('#btn-csv-confirm-import').addEventListener('click', () => {
+                if (!parsedRows.length) return;
+                const dbNow = Storage.load();
+                dbNow.journal = dbNow.journal || [];
+                // 시간순 정렬 후 최신순으로 unshift
+                const ordered = parsedRows.slice().sort((a, b) => String(a.exitDate).localeCompare(String(b.exitDate)));
+                ordered.forEach(item => dbNow.journal.unshift(item));
+                Storage.save(dbNow);
+                close();
+                alert(`✅ 총 ${parsedRows.length}건의 거래가 매매일지에 일괄 등록되었습니다!`);
+                this.renderJournal(container, { activeTab: 'tab-all-journal' });
+            });
+        },
+
+        // 매매일지 작성기 & 수정기 (U2 #7 Closed-Loop + U4 Full Edit 지원)
+        renderJournalEditor(container, plan = null, defaultDate = null, editTrade = null) {
+            const isEdit = !!(editTrade && editTrade.id);
+            const src = isEdit ? editTrade : plan;
+            const todayStr = defaultDate || getKstIsoDate(0);
+            const entryDateVal = isEdit ? (editTrade.entryDate || todayStr) : todayStr;
+            const exitDateVal = isEdit ? (editTrade.exitDate || entryDateVal) : todayStr;
+            const dbCur = Storage.load();
+            const planCodeNorm = String((!isEdit && plan && (plan.stockCode || plan.code)) || '').trim().toUpperCase();
+            const planNameNorm = String((!isEdit && plan && plan.stockName) || '').trim();
+            const matchedPlan = isEdit ? null : ((plan && plan.id)
                 ? (dbCur.plans || []).find(p => p && p.id === plan.id && p.status !== '완료')
                 : ((planCodeNorm || planNameNorm)
                     ? (dbCur.plans || []).find(p => p && (p.status === '진행중' || p.status === '초안')
                         && ((planCodeNorm && String(p.stockCode || '').toUpperCase() === planCodeNorm) || (planNameNorm && p.stockName === planNameNorm)))
-                    : null);
+                    : null));
             let matchedWl = null;
-            try {
-                const wlArr = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
-                if (Array.isArray(wlArr) && (planCodeNorm || planNameNorm)) {
-                    matchedWl = wlArr.find(w => Number(w.qty || 0) > 0
-                        && ((planCodeNorm && String(w.code || '').toUpperCase() === planCodeNorm) || (planNameNorm && w.name === planNameNorm))) || null;
-                }
-            } catch (e) {}
+            if (!isEdit) {
+                try {
+                    const wlArr = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+                    if (Array.isArray(wlArr) && (planCodeNorm || planNameNorm)) {
+                        matchedWl = wlArr.find(w => Number(w.qty || 0) > 0
+                            && ((planCodeNorm && String(w.code || '').toUpperCase() === planCodeNorm) || (planNameNorm && w.name === planNameNorm))) || null;
+                    }
+                } catch (e) {}
+            }
+            const initRule = isEdit ? (editTrade.ruleCompliance || 'Yes') : 'Yes';
+            const srcMarket = src ? (src.market || '') : '';
+            const srcEntryPx = isEdit ? editTrade.entryPrice : (plan && plan.riskCalc ? (plan.riskCalc.entryPrice || '') : (plan && plan.entryPrice ? plan.entryPrice : ''));
+            const srcStopPx = isEdit ? editTrade.stopLoss : (plan && plan.riskCalc ? (plan.riskCalc.stopLoss || '') : (plan && plan.stopLoss ? plan.stopLoss : ''));
+            const srcExitPx = isEdit ? editTrade.exitPrice : (plan && plan.exitPrice ? plan.exitPrice : '');
+            const srcShares = isEdit ? editTrade.shares : (plan && plan.riskCalc ? (plan.riskCalc.shares || '') : (plan && plan.shares ? plan.shares : ''));
 
             container.innerHTML = `
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-arrow-left"></i> <a href="#" id="link-back-journal" style="color:inherit; text-decoration:none;">매매일지 목록으로</a></div>
-                        <h1>실전 매매 기록 등록</h1>
-                        <p class="tw-desc">체결된 거래의 매수가, 손절가, 청산가를 솔직하게 기록하세요.</p>
+                        <h1>${isEdit ? `매매일지 수정: ${escHtml(editTrade.stockName)}` : '실전 매매 기록 등록'}</h1>
+                        <p class="tw-desc">${isEdit ? '체결 가격·손절가·수량·메모를 수정하면 실현손익과 R값이 자동으로 재계산됩니다.' : '체결된 거래의 매수가, 손절가, 청산가를 솔직하게 기록하세요.'}</p>
                     </div>
                 </div>
 
@@ -3884,24 +4563,25 @@
                         <div class="tw-form-group">
                             <label>종목명 <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="text" id="j-stock-name" value="${escHtml(plan ? (plan.stockName || '') : '')}" placeholder="예: SK하이닉스 / NVDA">
+                                <input type="text" id="j-stock-name" value="${escHtml(src ? (src.stockName || '') : '')}" placeholder="예: SK하이닉스 / NVDA">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label>종목코드 / 티커</label>
                             <div class="tw-input-wrapper">
-                                <input type="text" id="j-stock-code" value="${escHtml(plan ? (plan.stockCode || plan.code || '') : '')}" placeholder="예: 000660 / NVDA">
+                                <input type="text" id="j-stock-code" value="${escHtml(src ? (src.stockCode || src.code || '') : '')}" placeholder="예: 000660 / NVDA">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label>시장 구분</label>
                             <div class="tw-input-wrapper">
                                 <select id="j-market">
-                                    <option value="KOSPI" ${(!plan || !plan.market || plan.market === 'KOSPI') ? 'selected' : ''}>코스피 (KOSPI · 원)</option>
-                                    <option value="KOSDAQ" ${(plan && plan.market === 'KOSDAQ') ? 'selected' : ''}>코스닥 (KOSDAQ · 원)</option>
-                                    <option value="US Equity" ${(plan && /US|NASDAQ|NYSE|AMEX/i.test(plan.market || '')) ? 'selected' : ''}>미국주식 (US · $)</option>
-                                    <option value="CME Futures" ${(plan && /CME|FUT/i.test(plan.market || '')) ? 'selected' : ''}>해외선물 (CME · $)</option>
-                                    <option value="Crypto" ${(plan && /CRYPTO|COIN/i.test(plan.market || '')) ? 'selected' : ''}>가상자산 (Crypto · USDT)</option>
+                                    <option value="KOSPI" ${(!srcMarket || srcMarket === 'KOSPI') ? 'selected' : ''}>코스피 (KOSPI · 원)</option>
+                                    <option value="KOSDAQ" ${(srcMarket === 'KOSDAQ') ? 'selected' : ''}>코스닥 (KOSDAQ · 원)</option>
+                                    <option value="US Equity" ${(/US|NASDAQ|NYSE|AMEX/i.test(srcMarket)) ? 'selected' : ''}>미국주식 (US · $)</option>
+                                    <option value="CME Futures" ${(/CME|FUT/i.test(srcMarket)) ? 'selected' : ''}>해외선물 (CME · $)</option>
+                                    <option value="Crypto" ${(/CRYPTO|COIN/i.test(srcMarket)) ? 'selected' : ''}>가상자산 (Crypto · USDT)</option>
+                                    <option value="Custom" ${(srcMarket === 'Custom') ? 'selected' : ''}>사용자 정의 (Custom · 원)</option>
                                 </select>
                             </div>
                         </div>
@@ -3911,13 +4591,13 @@
                         <div class="tw-form-group">
                             <label>진입일자</label>
                             <div class="tw-input-wrapper">
-                                <input type="date" id="j-entry-date" value="${todayStr}">
+                                <input type="date" id="j-entry-date" value="${escHtml(entryDateVal)}">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label>청산일자</label>
                             <div class="tw-input-wrapper">
-                                <input type="date" id="j-exit-date" value="${todayStr}">
+                                <input type="date" id="j-exit-date" value="${escHtml(exitDateVal)}">
                             </div>
                         </div>
                     </div>
@@ -3926,19 +4606,19 @@
                         <div class="tw-form-group">
                             <label id="j-lbl-entry">실제 매수가 <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="number" step="any" id="j-entry-price" value="${plan && plan.riskCalc ? (plan.riskCalc.entryPrice || '') : (plan && plan.entryPrice ? plan.entryPrice : '')}" placeholder="예: 185000 또는 141.5">
+                                <input type="number" step="any" id="j-entry-price" value="${srcEntryPx}" placeholder="예: 185000 또는 141.5">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label>원칙 손절가 (1R 기준) <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="number" step="any" id="j-stop-loss" value="${plan && plan.riskCalc ? (plan.riskCalc.stopLoss || '') : (plan && plan.stopLoss ? plan.stopLoss : '')}" placeholder="예: 181000 또는 136.0">
+                                <input type="number" step="any" id="j-stop-loss" value="${srcStopPx}" placeholder="예: 181000 또는 136.0">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label id="j-lbl-exit">실제 청산가 <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="number" step="any" id="j-exit-price" value="${plan && plan.exitPrice ? plan.exitPrice : ''}" placeholder="예: 194000 또는 152.0">
+                                <input type="number" step="any" id="j-exit-price" value="${srcExitPx}" placeholder="예: 194000 또는 152.0">
                             </div>
                         </div>
                     </div>
@@ -3947,19 +4627,19 @@
                         <div class="tw-form-group">
                             <label id="j-lbl-shares">체결 수량 (주/계약) <span class="req">*</span></label>
                             <div class="tw-input-wrapper">
-                                <input type="number" step="any" id="j-shares" value="${plan && plan.riskCalc ? (plan.riskCalc.shares || '') : (plan && plan.shares ? plan.shares : '')}" placeholder="예: 25">
+                                <input type="number" step="any" id="j-shares" value="${srcShares}" placeholder="예: 25">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label>선물 승수 (선물 거래 시 1pt=$)</label>
                             <div class="tw-input-wrapper">
-                                <input type="number" step="any" id="j-multiplier" value="${plan && plan.pointValue ? plan.pointValue : 1}" min="0.01" placeholder="주식=1, MNQ=2, NQ=20">
+                                <input type="number" step="any" id="j-multiplier" value="${src && src.pointValue ? src.pointValue : 1}" min="0.01" placeholder="주식=1, MNQ=2, NQ=20">
                             </div>
                         </div>
                         <div class="tw-form-group">
                             <label>적용된 셋업 전략</label>
                             <div class="tw-input-wrapper">
-                                <input type="text" id="j-setup" value="${escHtml(plan ? (plan.setup || '') : '')}" placeholder="예: 신고점 돌파">
+                                <input type="text" id="j-setup" value="${escHtml(src ? (src.setup || '') : '')}" placeholder="예: 신고점 돌파">
                             </div>
                         </div>
                     </div>
@@ -3967,15 +4647,15 @@
                     <div class="tw-form-group">
                         <label>원칙 준수 평가</label>
                         <div class="tw-toggle-group">
-                            <button class="tw-toggle-btn active" data-rule="Yes" id="btn-rule-yes">원칙 완벽 준수 (Yes)</button>
-                            <button class="tw-toggle-btn" data-rule="Partial" id="btn-rule-partial">일부 타협 (Partial)</button>
-                            <button class="tw-toggle-btn" data-rule="No" id="btn-rule-no">원칙 미준수/뇌동 (No)</button>
+                            <button class="tw-toggle-btn ${initRule === 'Yes' ? 'active' : ''}" data-rule="Yes" id="btn-rule-yes">원칙 완벽 준수 (Yes)</button>
+                            <button class="tw-toggle-btn ${initRule === 'Partial' ? 'active' : ''}" data-rule="Partial" id="btn-rule-partial">일부 타협 (Partial)</button>
+                            <button class="tw-toggle-btn ${initRule === 'No' ? 'active' : ''}" data-rule="No" id="btn-rule-no">원칙 미준수/뇌동 (No)</button>
                         </div>
                     </div>
 
                     <div class="tw-form-group">
                         <label>복기 메모 & 배운 점</label>
-                        <textarea class="tw-note-textarea" id="j-notes" placeholder="진입 및 청산 과정에서의 심리 상태, 개선점 등을 기록하세요..."></textarea>
+                        <textarea class="tw-note-textarea" id="j-notes" placeholder="진입 및 청산 과정에서의 심리 상태, 개선점 등을 기록하세요...">${escHtml(isEdit ? (editTrade.notes || '') : '')}</textarea>
                     </div>
 
                     ${(matchedPlan || matchedWl) ? `
@@ -3999,13 +4679,13 @@
                     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:24px; padding-top:16px; border-top:1px solid rgba(255,255,255,0.08);">
                         <button class="tw-btn tw-btn-secondary" id="btn-cancel-journal">취소</button>
                         <button class="tw-btn tw-btn-primary" id="btn-save-journal">
-                            <i class="ph ph-check"></i> 매매일지 저장
+                            <i class="ph ph-check"></i> ${isEdit ? '수정 내용 저장 (R 재계산)' : '매매일지 저장'}
                         </button>
                     </div>
                 </div>
             `;
 
-            let ruleCompliance = 'Yes';
+            let ruleCompliance = initRule;
             const btnYes = container.querySelector('#btn-rule-yes');
             const btnPart = container.querySelector('#btn-rule-partial');
             const btnNo = container.querySelector('#btn-rule-no');
@@ -4045,6 +4725,39 @@
                 const pnlAmount = shares * gainPerShare * pointMultiplier;
                 const realizedR = riskPerShare > 0 ? Number((gainPerShare / riskPerShare).toFixed(2)) : 0;
 
+                const db = Storage.load();
+                db.journal = db.journal || [];
+
+                if (isEdit) {
+                    const idx = db.journal.findIndex(j => j.id === editTrade.id);
+                    if (idx !== -1) {
+                        db.journal[idx] = Object.assign({}, db.journal[idx], {
+                            entryDate: container.querySelector('#j-entry-date').value,
+                            exitDate: container.querySelector('#j-exit-date').value,
+                            stockName,
+                            stockCode,
+                            direction: isShort ? "Short" : "Long",
+                            market: marketVal,
+                            currency: detectTradeCurrency({ market: marketVal, stockCode }),
+                            pointValue: pointMultiplier,
+                            setup: container.querySelector('#j-setup').value,
+                            entryPrice,
+                            exitPrice,
+                            stopLoss,
+                            shares,
+                            pnlAmount,
+                            realizedR,
+                            ruleCompliance,
+                            notes: container.querySelector('#j-notes').value,
+                            reviewed: true
+                        });
+                        Storage.save(db);
+                        alert("✅ 매매일지가 수정되었습니다! (실현손익 및 R값 재계산 완료)");
+                        this.renderJournal(container, { activeTab: this.currentJournalTab });
+                        return;
+                    }
+                }
+
                 const newTrade = {
                     id: "journal-" + Date.now(),
                     entryDate: container.querySelector('#j-entry-date').value,
@@ -4068,8 +4781,6 @@
                     reviewed: true
                 };
 
-                const db = Storage.load();
-                db.journal = db.journal || [];
                 db.journal.unshift(newTrade);
 
                 // U2 #7: Closed-Loop Trade Lifecycle — 연결 시나리오 '완료' 처리
@@ -4151,15 +4862,34 @@
                             <textarea class="tw-note-textarea" id="review-notes-input" placeholder="다음 매매를 위해 개선할 점을 솔직하게 기록하세요...">${escHtml(trade.notes || '')}</textarea>
                         </div>
                     </div>
-                    <div class="tw-modal-footer">
-                        <button class="tw-btn tw-btn-secondary btn-close-modal">닫기</button>
-                        <button class="tw-btn tw-btn-primary" id="btn-save-review-detail">복기 완료 저장</button>
+                    <div class="tw-modal-footer" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <div style="display:flex; gap:6px;">
+                            <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-review-edit-trade">✏️ 가격·수량 수정</button>
+                            <button class="tw-btn tw-btn-danger tw-btn-sm" id="btn-review-del-trade">🗑️ 삭제</button>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                            <button class="tw-btn tw-btn-secondary btn-close-modal">닫기</button>
+                            <button class="tw-btn tw-btn-primary" id="btn-save-review-detail">복기 완료 저장</button>
+                        </div>
                     </div>
                 </div>
             `;
             document.body.appendChild(modal);
 
             modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', () => modal.remove()));
+
+            modal.querySelector('#btn-review-edit-trade')?.addEventListener('click', () => {
+                modal.remove();
+                this.renderJournalEditor(container, null, null, trade);
+            });
+            modal.querySelector('#btn-review-del-trade')?.addEventListener('click', () => {
+                if (!confirm(`[${trade.stockName}] 매매일지 기록을 삭제하시겠습니까?`)) return;
+                const dbNow = Storage.load();
+                dbNow.journal = (dbNow.journal || []).filter(j => j.id !== trade.id);
+                Storage.save(dbNow);
+                modal.remove();
+                this.renderJournal(container, { activeTab: this.currentJournalTab });
+            });
 
             // 태그 토글
             modal.querySelectorAll('.btn-tag').forEach(tagBtn => {
@@ -4473,10 +5203,12 @@
                                             ${escHtml(t.notes)}
                                         </div>
                                     ` : ''}
-                                    <div style="display:flex; justify-content:flex-end;">
+                                    <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
                                         <button class="tw-btn tw-btn-secondary tw-btn-sm btn-open-review-detail" data-trade-id="${t.id}">
                                             <i class="ph ph-note-pencil"></i> 복기 상세 / 실수 수정
                                         </button>
+                                        <button class="tw-btn tw-btn-secondary tw-btn-sm btn-edit-day-trade" data-trade-id="${t.id}">✏️ 수정</button>
+                                        <button class="tw-btn tw-btn-danger tw-btn-sm btn-del-day-trade" data-trade-id="${t.id}">🗑️ 삭제</button>
                                     </div>
                                 </div>
                             `).join('')}
@@ -4501,6 +5233,27 @@
                     if (target) {
                         this.showReviewModal(container, target);
                     }
+                });
+            });
+            modal.querySelectorAll('.btn-edit-day-trade').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const tradeId = btn.getAttribute('data-trade-id');
+                    const target = trades.find(t => t.id === tradeId);
+                    modal.remove();
+                    if (target) this.renderJournalEditor(container, null, null, target);
+                });
+            });
+            modal.querySelectorAll('.btn-del-day-trade').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const tradeId = btn.getAttribute('data-trade-id');
+                    const target = trades.find(t => t.id === tradeId);
+                    if (!target) return;
+                    if (!confirm(`[${target.stockName}] 매매일지 기록을 삭제하시겠습니까?`)) return;
+                    const dbNow = Storage.load();
+                    dbNow.journal = (dbNow.journal || []).filter(j => j.id !== tradeId);
+                    Storage.save(dbNow);
+                    modal.remove();
+                    this.renderJournal(container, { activeTab: 'tab-calendar' });
                 });
             });
             const addBtn = modal.querySelector('#btn-add-trade-this-day');
@@ -4734,7 +5487,7 @@
                     const dowNames = ['일', '월', '화', '수', '목', '금', '토'];
                     const dowStats = dowNames.map(d => ({ d, n: 0, sumR: 0 }));
                     let maxWinStreak = 0, maxLossStreak = 0, curW = 0, curL = 0;
-                    journal.slice().reverse().forEach(j => {
+                    sortJournalChronological(journal).forEach(j => {
                         const r = parseFloat(j.realizedR) || 0;
                         if (r > 0) { curW++; curL = 0; if (curW > maxWinStreak) maxWinStreak = curW; }
                         else if (r < 0) { curL++; curW = 0; if (curL > maxLossStreak) maxLossStreak = curL; }
@@ -4803,6 +5556,15 @@
                     `;
                 })()}
 
+                <!-- [U4] 1,000회 몬테카를로 파산확률(Risk-of-Ruin) & Half-Kelly 최적 1R 비중 카드 -->
+                <div class="tw-section-card" id="tw-mc-ruin-card">
+                    <div class="tw-section-title" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                        <h3><i class="ph ph-dice-five" style="color:#38bdf8;"></i> 몬테카를로 파산확률(Risk-of-Ruin) &amp; Half-Kelly 최적 1R 진단</h3>
+                        ${totalTrades >= 5 ? `<button type="button" class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-mc-rerun"><i class="ph ph-arrows-clockwise"></i> 1,000회 재시뮬레이션</button>` : `<span class="tw-badge tw-badge-status-draft">${totalTrades} / 5건 누적 중</span>`}
+                    </div>
+                    <div id="tw-mc-ruin-body"></div>
+                </div>
+
                 <!-- 분석 인사이트 & 피드백 루프 -->
                 <div class="tw-section-card">
                     <div class="tw-section-title">
@@ -4833,6 +5595,102 @@
                 </div>
             `;
 
+            // [U4] 몬테카를로 1,000회 파산확률(20% DD) & Half-Kelly 카드 렌더러
+            const renderMonteCarloCard = () => {
+                const mcBody = container.querySelector('#tw-mc-ruin-body');
+                if (!mcBody) return;
+                if (totalTrades < 5) {
+                    const pct = Math.min(100, Math.round((totalTrades / 5) * 100));
+                    mcBody.innerHTML = `
+                        <div class="tw-mc-guide-box">
+                            <p style="margin:0 0 8px; font-size:13px; line-height:1.55;">
+                                <strong>최소 5건 이상의 실전 매매일지</strong>가 누적되면, 고객님의 실제 승률과 R-배수 분포를 바탕으로
+                                <strong>1,000회 부트스트랩 몬테카를로 시뮬레이션(향후 50회 매매)</strong>과 <strong>Half-Kelly 최적 1R%</strong>를 자동 산출합니다.
+                            </p>
+                            <div class="tw-mc-prog-track"><div class="tw-mc-prog-fill" style="width:${pct}%;"></div></div>
+                            <div style="font-size:11.5px; color:var(--text-muted); margin-top:6px;">현재 실전 완료 매매: <strong>${totalTrades}건</strong> (남은 필요 기록: ${5 - totalTrades}건)</div>
+                        </div>
+                    `;
+                    return;
+                }
+                const rSeries = sortJournalChronological(journal).map(j => parseFloat(j.realizedR) || 0);
+                const winRs = rSeries.filter(r => r > 0);
+                const lossRs = rSeries.filter(r => r < 0).map(r => Math.abs(r));
+                const pWin = winRs.length / rSeries.length;
+                const avgWinR = winRs.length > 0 ? (winRs.reduce((a, b) => a + b, 0) / winRs.length) : 0;
+                const avgLossR = lossRs.length > 0 ? (lossRs.reduce((a, b) => a + b, 0) / lossRs.length) : 1.0;
+                const curRiskPct = Math.max(0.1, Number((db.profile && db.profile.defaultRiskPercent) || 1.0));
+                const riskFrac = curRiskPct / 100;
+
+                // R-배수 기반 정확 켈리 공식: r* = (p*W - (1-p)*L) / (W*L)
+                let fullKellyPct = 0;
+                if (avgWinR > 0 && avgLossR > 0) {
+                    const rawK = ((pWin * avgWinR) - ((1 - pWin) * avgLossR)) / (avgWinR * avgLossR);
+                    fullKellyPct = Math.max(0, Math.min(25, rawK * 100));
+                }
+                const halfKellyPct = Number((fullKellyPct / 2).toFixed(2));
+
+                // 1,000회 부트스트랩 몬테카를로 (향후 50회 매매, 현재 1R 비중 기준)
+                const TRIALS = 1000;
+                const HORIZON = 50;
+                const maxDDs = [];
+                const finalRets = [];
+                let ruin20Cnt = 0;
+                for (let t = 0; t < TRIALS; t++) {
+                    let eq = 1.0, peak = 1.0, maxDd = 0;
+                    for (let s = 0; s < HORIZON; s++) {
+                        const sampledR = rSeries[Math.floor(Math.random() * rSeries.length)];
+                        eq *= Math.max(0.01, 1 + sampledR * riskFrac);
+                        if (eq > peak) peak = eq;
+                        const dd = (peak - eq) / peak;
+                        if (dd > maxDd) maxDd = dd;
+                    }
+                    if (maxDd >= 0.20) ruin20Cnt++;
+                    maxDDs.push(maxDd * 100);
+                    finalRets.push((eq - 1) * 100);
+                }
+                maxDDs.sort((a, b) => a - b);
+                finalRets.sort((a, b) => a - b);
+                const ruin20Prob = (ruin20Cnt / TRIALS) * 100;
+                const medDd = maxDDs[Math.floor(TRIALS * 0.5)];
+                const p95Dd = maxDDs[Math.floor(TRIALS * 0.95)];
+                const medRet = finalRets[Math.floor(TRIALS * 0.5)];
+                const riskStatus = halfKellyPct <= 0
+                    ? '기대값이 음수(-)입니다. 비중 확대 대신 셋업·원칙 점검이 우선입니다.'
+                    : (curRiskPct > halfKellyPct
+                        ? `현재 1R(${curRiskPct}%)이 Half-Kelly 권장(${halfKellyPct}%)보다 높습니다. 비중을 ${halfKellyPct}% 이하로 낮추면 파산 리스크가 급감합니다.`
+                        : `현재 1R(${curRiskPct}%)은 Half-Kelly 권장(${halfKellyPct}%) 이내의 안전한 복리 성장 구간입니다.`);
+
+                mcBody.innerHTML = `
+                    <div class="tw-mc-kpi-grid">
+                        <div class="tw-mc-kpi">
+                            <span class="mc-lbl">20% 낙폭(Ruin) 도달 확률</span>
+                            <strong class="mc-val ${ruin20Prob >= 20 ? 'neg' : (ruin20Prob >= 5 ? 'tw-mc-warn' : 'pos')}">${ruin20Prob.toFixed(1)}%</strong>
+                            <span class="mc-sub">향후 50회 매매 · 1R=${curRiskPct}% 기준</span>
+                        </div>
+                        <div class="tw-mc-kpi">
+                            <span class="mc-lbl">예상 최대낙폭 (중앙값 / 최악 5%)</span>
+                            <strong class="mc-val neg">-${medDd.toFixed(1)}% / -${p95Dd.toFixed(1)}%</strong>
+                            <span class="mc-sub">1,000회 부트스트랩 분포</span>
+                        </div>
+                        <div class="tw-mc-kpi">
+                            <span class="mc-lbl">Half-Kelly 권장 1R 비중</span>
+                            <strong class="mc-val pos">${halfKellyPct.toFixed(2)}%</strong>
+                            <span class="mc-sub">Full-Kelly ${fullKellyPct.toFixed(2)}% · 승률 ${(pWin * 100).toFixed(0)}% · 평균 +${avgWinR.toFixed(2)}R / -${avgLossR.toFixed(2)}R</span>
+                        </div>
+                        <div class="tw-mc-kpi">
+                            <span class="mc-lbl">50회 매매 후 중앙값 수익률</span>
+                            <strong class="mc-val ${medRet >= 0 ? 'pos' : 'neg'}">${medRet >= 0 ? '+' : ''}${medRet.toFixed(1)}%</strong>
+                            <span class="mc-sub">실제 R 분포 복원추출 시뮬레이션</span>
+                        </div>
+                    </div>
+                    <div class="tw-mc-advice">${escTwHtml(riskStatus)}</div>
+                `;
+            };
+            renderMonteCarloCard();
+            const mcRerunBtn = container.querySelector('#btn-mc-rerun');
+            if (mcRerunBtn) mcRerunBtn.addEventListener('click', renderMonteCarloCard);
+
             const rCardBtn = container.querySelector('#btn-analytics-ronly-card');
             if (rCardBtn) {
                 rCardBtn.addEventListener('click', () => {
@@ -4846,7 +5704,7 @@
                         });
                         const bestSetup = Object.entries(setupSums).sort((a, b) => b[1] - a[1])[0];
                         let acc = 0;
-                        const rCurve = [0, ...journal.slice().reverse().map(j => { acc += (parseFloat(j.realizedR) || 0); return Number(acc.toFixed(2)); })];
+                        const rCurve = [0, ...sortJournalChronological(journal).map(j => { acc += (parseFloat(j.realizedR) || 0); return Number(acc.toFixed(2)); })];
                         window.DajavataSuite.openSnapshotModal('analytics', {
                             totalTrades,
                             winRate,
@@ -4914,22 +5772,24 @@
                     </div>
 
                     <div style="margin-top:16px; border-top:1px solid rgba(148,163,184,0.16); padding-top:12px;">
-                        <div style="font-size:12.5px; font-weight:800; margin-bottom:8px;">📦 전체 워크스페이스 모듈별 저장 현황 (Vault v2)</div>
+                        <div style="font-size:12.5px; font-weight:800; margin-bottom:8px;">📦 전체 워크스페이스 모듈별 저장 현황 (Vault v3 · ${Storage.WORKSPACE_VAULT_KEYS.length}개 저장소)</div>
                         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:6px;">
-                            ${Storage.WORKSPACE_VAULT_KEYS.map(({ key, label }) => {
+                            ${Storage.WORKSPACE_VAULT_KEYS.map((spec) => {
                                 let raw = '';
                                 let cntTxt = '비어있음';
                                 try {
-                                    raw = localStorage.getItem(key) || '';
+                                    raw = localStorage.getItem(spec.key) || '';
                                     if (raw) {
-                                        const parsed = JSON.parse(raw);
-                                        if (Array.isArray(parsed)) cntTxt = `${parsed.length}건`;
-                                        else if (parsed && typeof parsed === 'object') cntTxt = `${Object.keys(parsed).length}항목`;
-                                        else cntTxt = '저장됨';
+                                        if (spec.type === 'raw') {
+                                            cntTxt = Storage.describeStoreValue(spec, raw);
+                                        } else {
+                                            const parsed = JSON.parse(raw);
+                                            cntTxt = Storage.describeStoreValue(spec, parsed);
+                                        }
                                     }
-                                } catch (e) {}
+                                } catch (e) { cntTxt = raw ? '저장됨' : '비어있음'; }
                                 const kb = raw ? (new Blob([raw]).size / 1024).toFixed(1) + ' KB' : '0 KB';
-                                return `<div style="display:flex; justify-content:space-between; font-size:11.5px; padding:6px 9px; border-radius:7px; border:1px solid rgba(148,163,184,0.16);"><span>${escHtml(label)}</span><span style="font-family:monospace; color:var(--text-muted);">${cntTxt} · ${kb}</span></div>`;
+                                return `<div style="display:flex; justify-content:space-between; gap:8px; font-size:11.5px; padding:6px 9px; border-radius:7px; border:1px solid rgba(148,163,184,0.16);"><span>${escHtml(spec.label)}</span><span style="font-family:monospace; color:var(--text-muted); white-space:nowrap;">${escHtml(cntTxt)} · ${kb}</span></div>`;
                             }).join('')}
                         </div>
                     </div>
@@ -4943,17 +5803,17 @@
 
                 <div class="tw-section-card">
                     <div class="tw-section-title">
-                        <h3><i class="ph ph-floppy-disk"></i> 데이터 백업 및 복구</h3>
+                        <h3><i class="ph ph-floppy-disk"></i> 데이터 백업 및 복구 (Vault v3 · Diff 선택 복원 · 3슬롯 자동 롤백)</h3>
                     </div>
 
                     <p style="font-size:13px; color:var(--text-muted); line-height:1.6; margin-bottom:16px;">
                         인터넷 사용 기록 삭제나 기기 변경 시에도 기록을 잃어버리지 않도록 정기적으로 JSON 백업 파일을 다운로드하세요.<br>
-                        <strong>[전체 워크스페이스 통합 백업 v2]</strong>는 매매일지·워치리스트·차트 작도·조건검색식·X-Ray·루틴 설정까지 1개 파일로 완전 백업·복원합니다.
+                        <strong>[전체 워크스페이스 통합 백업 (v3)]</strong>는 매매일지·워치리스트·차트 작도·퀀트랩 지표·조건검색식·X-Ray·루틴·종목메모·북마크 등 전체 ${Storage.WORKSPACE_VAULT_KEYS.length}개 저장소를 1개 파일로 백업하며, 복원 시 모듈별 Diff 비교와 직전 자동 롤백을 지원합니다.
                     </p>
 
                     <div style="display:flex; flex-wrap:wrap; gap:12px;">
                         <button class="tw-btn tw-btn-primary" id="btn-export-workspace-v2">
-                            <i class="ph ph-package"></i> 전체 워크스페이스 통합 백업 (v2)
+                            <i class="ph ph-package"></i> 전체 워크스페이스 통합 백업 (Vault v3)
                         </button>
 
                         <button class="tw-btn tw-btn-secondary" id="btn-export-json">
@@ -4965,9 +5825,20 @@
                         </button>
 
                         <label class="tw-btn tw-btn-secondary" style="margin:0; cursor:pointer;">
-                            <i class="ph ph-upload-simple"></i> JSON 백업 파일 복원 (v1·v2 호환)
+                            <i class="ph ph-upload-simple"></i> JSON 백업 파일 복원 (v1·v2·v3 호환)
                             <input type="file" id="input-import-json" accept=".json" style="display:none;">
                         </label>
+
+                        ${(() => {
+                            const rbList = Storage.loadRollbackSnapshots();
+                            const latestRb = rbList[0];
+                            const rbTitle = latestRb ? `최근 자동 스냅샷: ${new Date(latestRb.createdAt).toLocaleString()} (총 ${rbList.length}/3 슬롯)` : '백업 복원 실행 시 직전 상태가 자동 보관됩니다';
+                            return `
+                                <button type="button" class="tw-btn tw-btn-secondary" id="btn-vault-rollback" title="${escHtml(rbTitle)}" ${latestRb ? '' : 'disabled style="opacity:0.55; cursor:not-allowed;"'}>
+                                    <i class="ph ph-arrow-u-up-left"></i> ↩ 직전 백업으로 롤백${rbList.length ? ` (${rbList.length})` : ''}
+                                </button>
+                            `;
+                        })()}
                     </div>
                 </div>
 
@@ -5009,6 +5880,8 @@
             container.querySelector('#btn-request-persist').addEventListener('click', () => Storage.requestPersist());
             const v2Btn = container.querySelector('#btn-export-workspace-v2');
             if (v2Btn) v2Btn.addEventListener('click', () => Storage.exportWorkspaceV2());
+            const rbBtn = container.querySelector('#btn-vault-rollback');
+            if (rbBtn) rbBtn.addEventListener('click', () => Storage.rollbackLatest(() => this.renderVault(container)));
             container.querySelector('#btn-export-json').addEventListener('click', () => Storage.exportJSON());
             container.querySelector('#btn-export-csv').addEventListener('click', () => Storage.exportCSV());
 
