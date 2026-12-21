@@ -3112,6 +3112,10 @@
 
     // 실시간 시세 동기화 (구버전 all_stocks.json이 최신 실시간 데이터를 덮어쓰지 못하도록 _liveLocked 보호)
     function syncMainHomeLivePrices(forceFetch = false) {
+        // 0. 통합 시세 버스(DajavataLiveQuotes)에 이미 확보된 스캐너·타탭 실시간 시세 즉시 선반영
+        if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function') {
+            applyBusQuotesToSectorTrees(window.DajavataLiveQuotes.getAllQuotes());
+        }
         // 1. window.allStocks 에도 히트맵의 최신 내장 시세를 역동기화하여 브리핑 모달과 100% 일치 보장
         if (Array.isArray(window.allStocks) && window.allStocks.length > 50) {
             const smap = new Map();
@@ -3178,6 +3182,11 @@
                                 st.chg = Number(info.chg);
                                 if (isLiveBackend) st._liveLocked = true;
                                 updated = true;
+                            }
+                            if (Number(info.marcap_eok) > 0) {
+                                const eok = Math.round(Number(info.marcap_eok));
+                                st.marcapEok = eok;
+                                st.weight = Number(Math.pow(Math.max(eok, 300), 0.72).toFixed(2));
                             }
                         }
                     });
@@ -3321,6 +3330,9 @@
                                 });
                             });
                             const b2 = document.getElementById('main-home-dashboard');
+                            if (patchUpdated && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                                window.DajavataLiveQuotes.upsertQuotes(rt, { source: 'heatmap-kr35', market: 'KR' });
+                            }
                             if (patchUpdated && b2 && b2.style.display !== 'none' && homeState.heatmapTab === 'KR') {
                                 renderMainHomeDashboardSafe(true);
                             }
@@ -3486,6 +3498,9 @@
                         });
                     });
                     const bNow = document.getElementById('main-home-dashboard');
+                    if (usUpdated && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                        window.DajavataLiveQuotes.upsertQuotes(rt, { source: 'heatmap-us', market: 'US' });
+                    }
                     if (usUpdated && bNow && bNow.style.display !== 'none' && homeState.heatmapTab === 'US') {
                         renderMainHomeDashboardSafe(true);
                     }
@@ -5007,6 +5022,67 @@
                 runFetch();
             }
         }, 1500);
+    }
+
+    // [v104] 양방향 시세 버스 구독: 차트 스캐너·타 탭에서 갱신된 KR/US 시세를 메인 히트맵에 즉시 반영
+    function applyBusQuotesToSectorTrees(qMap) {
+        if (!qMap || typeof qMap !== 'object') return false;
+        let krChanged = false;
+        let usChanged = false;
+        KR_SECTOR_TREE.forEach(sec => {
+            sec.stocks.forEach(st => {
+                const info = qMap[st.code] || qMap[String(st.code || '').toUpperCase()];
+                if (!info || !(Number(info.price) > 0)) return;
+                const px = Number(info.price);
+                const chg = (info.chg !== null && info.chg !== undefined && Number.isFinite(Number(info.chg))) ? Number(info.chg) : null;
+                if (Math.abs(Number(st.price || 0) - px) > 1e-6 || (chg !== null && Math.abs(Number(st.chg || 0) - chg) > 1e-4)) {
+                    krChanged = true;
+                }
+                st.price = px;
+                if (chg !== null) st.chg = chg;
+                if (Number(info.marcap_eok) > 0) {
+                    const eok = Math.round(Number(info.marcap_eok));
+                    if (Math.abs(Number(st.marcapEok || 0) - eok) >= 1) krChanged = true;
+                    st.marcapEok = eok;
+                    st.weight = Number(Math.pow(Math.max(eok, 300), 0.72).toFixed(2));
+                }
+                st._liveLocked = true;
+            });
+        });
+        US_SECTOR_TREE.forEach(sec => {
+            sec.stocks.forEach(st => {
+                const up = String(st.code || '').toUpperCase();
+                const info = qMap[up] || qMap[up.replace('.', '-')];
+                if (!info || !(Number(info.price) > 0)) return;
+                const px = Number(info.price);
+                const chg = (info.chg !== null && info.chg !== undefined && Number.isFinite(Number(info.chg))) ? Number(info.chg) : null;
+                if (Math.abs(Number(st.price || 0) - px) > 1e-6 || (chg !== null && Math.abs(Number(st.chg || 0) - chg) > 1e-4)) {
+                    usChanged = true;
+                }
+                st.price = px;
+                if (chg !== null) st.chg = chg;
+                st._liveLocked = true;
+            });
+        });
+        return (homeState.heatmapTab === 'US') ? usChanged : krChanged;
+    }
+
+    if (!window._mhLiveQuotesBusBound) {
+        window._mhLiveQuotesBusBound = true;
+        window.addEventListener('dajavata:live-quotes-updated', (ev) => {
+            try {
+                const detail = (ev && ev.detail) || {};
+                if (detail.source === 'heatmap-kr35' || detail.source === 'heatmap-us') return;
+                const qMap = (detail.quotes && typeof detail.quotes === 'object')
+                    ? detail.quotes
+                    : (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function' ? window.DajavataLiveQuotes.getAllQuotes() : null);
+                const changed = applyBusQuotesToSectorTrees(qMap);
+                const box = document.getElementById('main-home-dashboard');
+                if (changed && box && box.style.display !== 'none') {
+                    renderMainHomeDashboardSafe(true);
+                }
+            } catch (e) {}
+        });
     }
 
     window.MainHome = {

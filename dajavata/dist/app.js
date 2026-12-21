@@ -48,6 +48,56 @@ function dajavataIsValidHigh52Candidate(s) {
         : 'https://dajavata-backend.onrender.com';
     let _inFlightPromise = null;
     let _quotesBc = null;
+    const _extraQuotesByCode = Object.create(null);
+
+    function normalizeSingleQuote(raw, fallbackTs) {
+        if (!raw || typeof raw !== 'object') return null;
+        const px = Number(raw.price ?? raw.current_price);
+        if (!Number.isFinite(px) || px <= 0) return null;
+        const chgRaw = (raw.chg !== undefined && raw.chg !== null) ? raw.chg : raw.day1;
+        const chg = (chgRaw !== undefined && chgRaw !== null && Number.isFinite(Number(chgRaw))) ? Number(chgRaw) : null;
+        const mcRaw = raw.marcap_eok ?? raw.marcapEok ?? (Number(raw.marcap) > 0 ? Number(raw.marcap) / 1e8 : null);
+        const marcap_eok = (mcRaw !== null && mcRaw !== undefined && Number.isFinite(Number(mcRaw)) && Number(mcRaw) > 0) ? Number(mcRaw) : null;
+        return {
+            price: px,
+            chg,
+            marcap_eok,
+            ts: Number(raw.ts || fallbackTs || Date.now())
+        };
+    }
+
+    function mergeIntoStore(quoteMap, ts) {
+        if (!quoteMap || typeof quoteMap !== 'object') return {};
+        const nowTs = Number(ts || Date.now());
+        const normalized = {};
+        const hmStocks = (window._dajavataHeatmapLiveCache && window._dajavataHeatmapLiveCache.data && window._dajavataHeatmapLiveCache.data.stocks)
+            ? window._dajavataHeatmapLiveCache.data.stocks
+            : null;
+        for (const [rawCode, rawInfo] of Object.entries(quoteMap)) {
+            const up = String(rawCode || '').trim().toUpperCase();
+            if (!up) continue;
+            const norm = normalizeSingleQuote(rawInfo, nowTs);
+            if (!norm) continue;
+            const prev = _extraQuotesByCode[up];
+            if (prev && Number(prev.ts || 0) > norm.ts) continue;
+            // 기존 marcap_eok 보존 (단발 realtime API는 marcap_eok를 안 주는 경우가 있음)
+            if (norm.marcap_eok === null) {
+                const prevMc = (prev && prev.marcap_eok) || (hmStocks && hmStocks[up] && Number(hmStocks[up].marcap_eok) > 0 ? Number(hmStocks[up].marcap_eok) : null);
+                if (prevMc) norm.marcap_eok = prevMc;
+            }
+            _extraQuotesByCode[up] = norm;
+            normalized[up] = norm;
+            if (hmStocks) {
+                const prevHm = hmStocks[up] || {};
+                hmStocks[up] = {
+                    price: norm.price,
+                    chg: norm.chg !== null ? norm.chg : prevHm.chg,
+                    marcap_eok: norm.marcap_eok !== null ? norm.marcap_eok : prevHm.marcap_eok
+                };
+            }
+        }
+        return normalized;
+    }
 
     function isKrOrUsMarketHours() {
         try {
@@ -87,14 +137,21 @@ function dajavataIsValidHigh52Candidate(s) {
             _quotesBc.onmessage = (ev) => {
                 try {
                     const msg = ev && ev.data;
-                    if (!msg || msg.type !== 'quotes' || !msg.data || !msg.data.ok) return;
-                    const msgTs = Number(msg.ts || 0);
-                    const curCache = window._dajavataHeatmapLiveCache;
-                    if (curCache && Number(curCache.ts || 0) >= msgTs) return;
-                    window._dajavataHeatmapLiveCache = { ts: msgTs || Date.now(), data: msg.data };
-                    applyToGlobalPools(msg.data);
-                    const count = (msg.data.stocks && typeof msg.data.stocks === 'object') ? Object.keys(msg.data.stocks).length : 0;
-                    window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: msgTs || Date.now(), count, fromTab: true } }));
+                    if (!msg) return;
+                    if (msg.type === 'quotes' && msg.data && msg.data.ok) {
+                        const msgTs = Number(msg.ts || 0);
+                        const curCache = window._dajavataHeatmapLiveCache;
+                        if (curCache && Number(curCache.ts || 0) >= msgTs) return;
+                        window._dajavataHeatmapLiveCache = { ts: msgTs || Date.now(), data: msg.data };
+                        if (msg.data.stocks) mergeIntoStore(msg.data.stocks, msgTs || Date.now());
+                        if (msg.data.updated_at) window._mainHomeLiveUpdatedAt = String(msg.data.updated_at);
+                        applyToGlobalPools(msg.data);
+                        if (typeof window.updateDajavataHeaderBadge === 'function') window.updateDajavataHeaderBadge();
+                        const count = (msg.data.stocks && typeof msg.data.stocks === 'object') ? Object.keys(msg.data.stocks).length : 0;
+                        window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: msgTs || Date.now(), count, fromTab: true, source: 'broadcast', quotes: msg.data.stocks || {} } }));
+                    } else if (msg.type === 'upsert' && msg.quotes && typeof msg.quotes === 'object') {
+                        upsertQuotes(msg.quotes, { source: msg.source || 'broadcast', market: msg.market || 'MIXED', fromTab: true, ts: Number(msg.ts || Date.now()) });
+                    }
                 } catch (e) {}
             };
         }
@@ -138,19 +195,85 @@ function dajavataIsValidHigh52Candidate(s) {
     }
 
     function getStockQuote(code) {
-        const cd = String(code || '').trim();
+        const cd = String(code || '').trim().toUpperCase();
         if (!cd) return null;
+        const extra = _extraQuotesByCode[cd] || null;
         const cache = window._dajavataHeatmapLiveCache;
         const stMap = cache && cache.data && cache.data.stocks;
-        if (!stMap || typeof stMap !== 'object') return null;
-        const info = stMap[cd] || stMap[cd.toUpperCase()];
-        if (!info || !(Number(info.price) > 0)) return null;
-        return {
-            price: Number(info.price),
-            chg: (info.chg !== null && info.chg !== undefined && Number.isFinite(Number(info.chg))) ? Number(info.chg) : null,
-            marcap_eok: Number(info.marcap_eok) > 0 ? Number(info.marcap_eok) : null,
-            ts: Number(cache.ts || Date.now())
-        };
+        const rawHm = (stMap && typeof stMap === 'object') ? (stMap[cd] || stMap[String(code || '').trim()]) : null;
+        const hmNorm = rawHm ? normalizeSingleQuote(rawHm, Number(cache.ts || Date.now())) : null;
+        if (extra && hmNorm) {
+            const best = extra.ts >= hmNorm.ts ? extra : hmNorm;
+            return {
+                price: best.price,
+                chg: best.chg !== null ? best.chg : (extra.chg !== null ? extra.chg : hmNorm.chg),
+                marcap_eok: best.marcap_eok !== null ? best.marcap_eok : (extra.marcap_eok || hmNorm.marcap_eok || null),
+                ts: best.ts
+            };
+        }
+        return extra || hmNorm || null;
+    }
+
+    function getAllQuotes() {
+        const merged = Object.create(null);
+        const cache = window._dajavataHeatmapLiveCache;
+        const stMap = cache && cache.data && cache.data.stocks;
+        if (stMap && typeof stMap === 'object') {
+            const cTs = Number(cache.ts || Date.now());
+            for (const [k, v] of Object.entries(stMap)) {
+                const norm = normalizeSingleQuote(v, cTs);
+                if (norm) merged[String(k).toUpperCase()] = norm;
+            }
+        }
+        for (const [k, v] of Object.entries(_extraQuotesByCode)) {
+            if (!merged[k] || Number(v.ts || 0) >= Number(merged[k].ts || 0)) {
+                merged[k] = {
+                    price: v.price,
+                    chg: v.chg !== null ? v.chg : (merged[k] ? merged[k].chg : null),
+                    marcap_eok: v.marcap_eok !== null ? v.marcap_eok : (merged[k] ? merged[k].marcap_eok : null),
+                    ts: v.ts
+                };
+            }
+        }
+        return merged;
+    }
+
+    function upsertQuotes(quoteMap, opts = {}) {
+        const nowTs = Number(opts.ts || Date.now());
+        const normalized = mergeIntoStore(quoteMap, nowTs);
+        const keys = Object.keys(normalized);
+        if (keys.length === 0) return 0;
+        applyToGlobalPools({ stocks: normalized });
+        if (opts.updatedAt) {
+            window._mainHomeLiveUpdatedAt = String(opts.updatedAt);
+            if (typeof window.updateDajavataHeaderBadge === 'function') window.updateDajavataHeaderBadge();
+        }
+        if (!opts.fromTab && _quotesBc) {
+            try {
+                _quotesBc.postMessage({
+                    type: 'upsert',
+                    ts: nowTs,
+                    source: opts.source || 'upsert',
+                    market: opts.market || 'MIXED',
+                    quotes: normalized
+                });
+            } catch (e) {}
+        }
+        if (!opts.silent) {
+            try {
+                window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', {
+                    detail: {
+                        ts: nowTs,
+                        count: keys.length,
+                        source: opts.source || 'upsert',
+                        market: opts.market || 'MIXED',
+                        fromTab: !!opts.fromTab,
+                        quotes: normalized
+                    }
+                }));
+            } catch (e) {}
+        }
+        return keys.length;
     }
 
     async function fetchOrReuse(force = false, ttlMs = 60000) {
@@ -179,13 +302,20 @@ function dajavataIsValidHigh52Candidate(s) {
                 if (!data || !data.ok) return null;
                 const nowTs = Date.now();
                 window._dajavataHeatmapLiveCache = { ts: nowTs, data };
+                const mergedBatch = data.stocks ? mergeIntoStore(data.stocks, nowTs) : {};
+                if (data.updated_at) {
+                    window._mainHomeLiveUpdatedAt = String(data.updated_at);
+                }
                 applyToGlobalPools(data);
+                if (typeof window.updateDajavataHeaderBadge === 'function') {
+                    window.updateDajavataHeaderBadge();
+                }
                 const count = (data.stocks && typeof data.stocks === 'object') ? Object.keys(data.stocks).length : 0;
                 try {
                     if (_quotesBc) _quotesBc.postMessage({ type: 'quotes', ts: nowTs, data });
                 } catch (e) {}
                 try {
-                    window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: nowTs, count } }));
+                    window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: nowTs, count, source: 'heatmap-live', market: 'KR', quotes: mergedBatch } }));
                 } catch (e) {}
                 return data;
             } catch (e) {
@@ -203,6 +333,8 @@ function dajavataIsValidHigh52Candidate(s) {
         fetchOrReuse,
         applyToGlobalPools,
         getStockQuote,
+        getAllQuotes,
+        upsertQuotes,
     };
 
     try {
@@ -522,8 +654,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (badgeWrap) badgeWrap.style.display = 'inline-flex';
         let targetDate = (currentMode === 'stocks') ? (window._stockUpdatedAt || window._themeUpdatedAt) : (window._themeUpdatedAt || window._stockUpdatedAt);
-        if (currentMode === 'home' && window._mainHomeLiveUpdatedAt) {
-            const liveDt = getKstDate(window._mainHomeLiveUpdatedAt);
+        const liveUpdatedRaw = window._mainHomeLiveUpdatedAt || (window._dajavataHeatmapLiveCache && window._dajavataHeatmapLiveCache.data && window._dajavataHeatmapLiveCache.data.updated_at);
+        if (liveUpdatedRaw) {
+            const liveDt = getKstDate(liveUpdatedRaw);
             if (!targetDate || (liveDt && liveDt.getTime() > targetDate.getTime())) {
                 targetDate = liveDt;
             }

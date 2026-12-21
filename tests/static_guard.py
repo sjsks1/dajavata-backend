@@ -408,7 +408,16 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v103" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v104" in (DIST / "sw.js").read_text(encoding="utf-8"),
+    )
+    check(
+        "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
+        "upsertQuotes" in app_js
+        and "getAllQuotes" in app_js
+        and "applyBusQuotesToSectorTrees" in ch_js
+        and "_mhLiveQuotesBusBound" in ch_js
+        and "_csLiveQuotesBusHandler" in cs_js
+        and "_csLiveScrollBound" in cs_js,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

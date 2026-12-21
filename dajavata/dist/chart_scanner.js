@@ -7675,8 +7675,58 @@
                 btn.classList.add('active');
                 state.stockSort = btn.getAttribute('data-sort') || 'default';
                 updateStockList({ skipAutoSelect: true });
+                syncScannerListLiveQuotes({ onlyVisible: true });
             });
         });
+
+        // [v104] 좌측 종목 리스트 스크롤 시 뷰포트 진입 카드(46~250위 중소형주·미국주) 자동 실시간 시세 보강
+        const stockListScrollEl = container.querySelector('#cs-stock-list');
+        if (stockListScrollEl && !stockListScrollEl._csLiveScrollBound) {
+            stockListScrollEl._csLiveScrollBound = true;
+            stockListScrollEl.addEventListener('scroll', () => {
+                if (state.liveListScrollTimer) clearTimeout(state.liveListScrollTimer);
+                state.liveListScrollTimer = setTimeout(() => {
+                    if (!isScannerVisible()) return;
+                    syncScannerListLiveQuotes({ onlyVisible: true });
+                }, 320);
+            }, { passive: true });
+        }
+
+        // [v104] 양방향 시세 버스 구독: 메인 홈 히트맵·타 탭에서 갱신된 실시간 시세 즉시 스캐너 풀/DOM 반영
+        if (window._csLiveQuotesBusHandler) {
+            window.removeEventListener('dajavata:live-quotes-updated', window._csLiveQuotesBusHandler);
+        }
+        window._csLiveQuotesBusHandler = (ev) => {
+            try {
+                const detail = (ev && ev.detail) || {};
+                if (detail.source === 'scanner-list') return;
+                const qMap = (detail.quotes && typeof detail.quotes === 'object')
+                    ? detail.quotes
+                    : (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function' ? window.DajavataLiveQuotes.getAllQuotes() : null);
+                if (!qMap || typeof qMap !== 'object') return;
+                const changed = new Map();
+                for (const [cd, q] of Object.entries(qMap)) {
+                    if (!q) continue;
+                    const px = Number(q.price ?? q.current_price);
+                    if (!Number.isFinite(px) || px <= 0) continue;
+                    const chg = (q.chg !== undefined && q.chg !== null) ? q.chg : q.day1;
+                    const mc = q.marcap_eok ?? q.marcapEok ?? null;
+                    const up = String(cd).trim().toUpperCase();
+                    const r = applyLiveQuoteToPools(up, px, chg, mc);
+                    if (r.updated) changed.set(up, r);
+                }
+                if (changed.size > 0) {
+                    state.liveListLastSyncTs = Date.now();
+                    if (isScannerVisible()) {
+                        patchVisibleStockCardsInDom(changed);
+                        const anyOpen = isMarketCurrentlyOpen(false) || isMarketCurrentlyOpen(true);
+                        const tStr = formatKstHmsNow();
+                        setLiveSyncStatusUi(anyOpen ? 'is-live' : 'is-closed', anyOpen ? `실시간 ${tStr}` : `종가 ${tStr.slice(0, 5)} 기준`);
+                    }
+                }
+            } catch (e) {}
+        };
+        window.addEventListener('dajavata:live-quotes-updated', window._csLiveQuotesBusHandler);
 
         // 전략 필터 칩
         const chips = container.querySelectorAll('.cs-strategy-chip');
@@ -10299,18 +10349,56 @@
                 }
             }
 
-            // [2단계] 현재 좌측 화면 가시권(상위 45개) 중 미커버 국내 종목 + 미국 종목 일괄 배치 조회
+            // [2단계] 현재 좌측 스크롤 뷰포트 가시권(+상단 15개 버퍼, 최대 45개) 중 미커버 국내 종목 + 미국 종목 일괄 배치 조회
             const listContainer = document.getElementById('cs-stock-list');
-            const visibleCards = listContainer ? Array.from(listContainer.querySelectorAll('.cs-stock-item[data-code]')).slice(0, 45) : [];
+            const allCards = listContainer ? Array.from(listContainer.querySelectorAll('.cs-stock-item[data-code]')) : [];
+            const visibleCards = [];
+            const seenCardEl = new Set();
+            if (listContainer && allCards.length > 0) {
+                const sTop = listContainer.scrollTop || 0;
+                const cHeight = listContainer.clientHeight || 640;
+                const vMin = Math.max(0, sTop - 300);
+                const vMax = sTop + cHeight + 650;
+                for (let i = 0; i < allCards.length && visibleCards.length < 45; i++) {
+                    const card = allCards[i];
+                    const top = card.offsetTop || 0;
+                    const bot = top + (card.offsetHeight || 72);
+                    if (bot >= vMin && top <= vMax) {
+                        visibleCards.push(card);
+                        seenCardEl.add(card);
+                    }
+                }
+                for (let i = 0; i < Math.min(allCards.length, 45) && visibleCards.length < 45; i++) {
+                    if (!seenCardEl.has(allCards[i])) {
+                        visibleCards.push(allCards[i]);
+                        seenCardEl.add(allCards[i]);
+                    }
+                }
+            }
             const krRemain = [];
             const usBatch = [];
             const nowMs = Date.now();
+            const busGetQuote = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function')
+                ? window.DajavataLiveQuotes.getStockQuote
+                : null;
 
             visibleCards.forEach(card => {
                 const cd = String(card.getAttribute('data-code') || '').trim().toUpperCase();
                 if (!cd) return;
                 const st = findStockObjectByCode(cd);
                 const isOv = isUsStockSafe(st || cd);
+                // 먼저 공용 시세 버스(메인 히트맵 KR 35종목 / US 히트맵 포함)에서 최신 시세 선반영
+                if (!force && busGetQuote) {
+                    const bq = busGetQuote(cd);
+                    if (bq && bq.price > 0 && (!st || !st._liveQuoteTs || bq.ts > st._liveQuoteTs)) {
+                        const br = applyLiveQuoteToPools(cd, bq.price, bq.chg, bq.marcap_eok);
+                        if (br.updated) {
+                            anySuccess = true;
+                            changedCodes.set(cd, br);
+                            if (br.promotedPending) anyPromotedPending = true;
+                        }
+                    }
+                }
                 const fresh = !force && st && st._liveQuoteTs && (nowMs - st._liveQuoteTs < 25000);
                 if (isOv) {
                     if ((!fresh || (st && st.quoteStatus === 'pending')) && usBatch.length < 45 && !usBatch.includes(cd)) {
@@ -10335,7 +10423,12 @@
                             const j = await res.json();
                             const rmap = (j && j.realtime) || {};
                             const keys = Object.keys(rmap);
-                            if (keys.length > 0) anySuccess = true;
+                            if (keys.length > 0) {
+                                anySuccess = true;
+                                if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                                    window.DajavataLiveQuotes.upsertQuotes(rmap, { source: 'scanner-list', market: 'KR' });
+                                }
+                            }
                             for (const [cd, q] of Object.entries(rmap)) {
                                 if (!q || !(Number(q.current_price) > 0)) continue;
                                 const upCode = String(cd).toUpperCase();
@@ -10362,7 +10455,12 @@
                             const j = await res.json();
                             const rmap = (j && j.realtime) || {};
                             const keys = Object.keys(rmap);
-                            if (keys.length > 0) anySuccess = true;
+                            if (keys.length > 0) {
+                                anySuccess = true;
+                                if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                                    window.DajavataLiveQuotes.upsertQuotes(rmap, { source: 'scanner-list', market: 'US' });
+                                }
+                            }
                             for (const [cd, q] of Object.entries(rmap)) {
                                 const px = q && (q.current_price || q.price);
                                 if (!px || !(Number(px) > 0)) continue;
@@ -12915,6 +13013,22 @@
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
             const scannerMenuItem = document.querySelector('.menu-section li[data-action="chart-scanner"]');
             if (scannerMenuItem) scannerMenuItem.classList.add('active');
+
+            // [v104] 진입 즉시 공용 시세 버스(메인 히트맵에서 이미 받은 상위 600 + 누락 35종목 + 미국주) 선반영 -> 0ms 일치
+            if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function') {
+                const preQuotes = window.DajavataLiveQuotes.getAllQuotes();
+                if (preQuotes && typeof preQuotes === 'object') {
+                    const preChanged = new Map();
+                    for (const [cd, q] of Object.entries(preQuotes)) {
+                        if (!q || !(Number(q.price) > 0)) continue;
+                        const r = applyLiveQuoteToPools(cd, q.price, q.chg, q.marcap_eok);
+                        if (r.updated) preChanged.set(cd, r);
+                    }
+                    if (preChanged.size > 0 && state.isMounted) {
+                        patchVisibleStockCardsInDom(preChanged);
+                    }
+                }
+            }
 
             if (!state.isMounted || !scannerContainer.querySelector('#cs-tv-chart')) {
                 state.isMounted = true;

@@ -1221,6 +1221,46 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             f"nw={nw_tab_ok} cmdk_heat={cmdk_heat}",
         )
 
+        # 9-11. v104: Main Home Heatmap <-> Chart Scanner Bidirectional Live Quote Parity (0ms Bus Sync)
+        page.goto(f"{base_url}/", wait_until="domcontentloaded")
+        page.wait_for_selector("#main-home-dashboard", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1500)
+        hm_prices = page.evaluate("""() => {
+            const trees = window.MainHome && typeof window.MainHome.getSectorTrees === 'function' ? window.MainHome.getSectorTrees() : null;
+            const out = {};
+            if (trees && Array.isArray(trees.kr)) {
+                trees.kr.forEach(sec => (sec.stocks || []).forEach(s => {
+                    if (['005930', '000660', '005380', '196170'].includes(s.code)) {
+                        out[s.code] = { price: Number(s.price), chg: Number(s.chg) };
+                    }
+                }));
+            }
+            const hasUpsert = !!(window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function');
+            return { out, hasUpsert };
+        }""")
+        page.evaluate("() => window.ChartScanner && window.ChartScanner.show()")
+        page.wait_for_selector("#cs-stock-list .cs-stock-item", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(800)
+        sc_parity = page.evaluate("""(hmMap) => {
+            const mismatches = [];
+            const checked = [];
+            Object.entries(hmMap || {}).forEach(([cd, hv]) => {
+                const card = document.querySelector(`.cs-stock-item[data-code="${cd}"] .cs-stock-item-price`);
+                if (!card || !(hv.price > 0)) return;
+                const scPx = Number(String(card.innerText || '').replace(/[^0-9.]/g, ''));
+                checked.push(`${cd}:${hv.price}/${scPx}`);
+                if (Math.abs(scPx - hv.price) > 0.01) {
+                    mismatches.push(`${cd}(hm=${hv.price},sc=${scPx})`);
+                }
+            });
+            return { checked, mismatches };
+        }""", hm_prices.get("out", {}))
+        record(
+            "v104 Main Home Heatmap <-> Chart Scanner live price 100% parity",
+            hm_prices.get("hasUpsert", False) and len(sc_parity["checked"]) >= 3 and len(sc_parity["mismatches"]) == 0 and len(p_err) == 0,
+            f"checked={sc_parity['checked']} mismatches={sc_parity['mismatches']}",
+        )
+
         record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()
