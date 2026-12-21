@@ -115,6 +115,8 @@
         acpShowZigZag: true,      // 내부 지그재그 연결선 표시
         acpShowEma200: false,     // EMA 200 추세 방향 필터 표시
         barCollapsed: false,      // 요약 바 접힘 상태 (2개 이상 ON 시)
+        barSizeMode: 'default',   // 'default' (260px) | 'wide' (480px) | 'full' (전체 펼치기)
+        barCustomHeight: 0,       // 사용자 하단 드래그 커스텀 높이 (160~900px, 0이면 barSizeMode 따름)
         mtfDrawerCollapsed: false,
         top5DrawerCollapsed: false,
         clsDrawerCollapsed: false,
@@ -445,6 +447,10 @@
             if (typeof p.acpShowZigZag === 'boolean') state.acpShowZigZag = p.acpShowZigZag;
             if (typeof p.acpShowEma200 === 'boolean') state.acpShowEma200 = p.acpShowEma200;
             if (typeof p.barCollapsed === 'boolean') state.barCollapsed = p.barCollapsed;
+            if (['default', 'wide', 'full'].includes(p.barSizeMode)) state.barSizeMode = p.barSizeMode;
+            if (Number.isFinite(Number(p.barCustomHeight)) && Number(p.barCustomHeight) >= 160 && Number(p.barCustomHeight) <= 900) {
+                state.barCustomHeight = Math.round(Number(p.barCustomHeight));
+            }
             if (typeof p.mtfDrawerCollapsed === 'boolean') state.mtfDrawerCollapsed = p.mtfDrawerCollapsed;
             if (typeof p.top5DrawerCollapsed === 'boolean') state.top5DrawerCollapsed = p.top5DrawerCollapsed;
             if (typeof p.clsDrawerCollapsed === 'boolean') state.clsDrawerCollapsed = p.clsDrawerCollapsed;
@@ -555,6 +561,8 @@
                 acpShowZigZag: state.acpShowZigZag,
                 acpShowEma200: state.acpShowEma200,
                 barCollapsed: state.barCollapsed,
+                barSizeMode: state.barSizeMode,
+                barCustomHeight: state.barCustomHeight,
                 mtfDrawerCollapsed: state.mtfDrawerCollapsed,
                 top5DrawerCollapsed: state.top5DrawerCollapsed,
                 clsDrawerCollapsed: state.clsDrawerCollapsed,
@@ -8309,10 +8317,13 @@
         if (!bar) { notifyQuantLabUpdated(); return; }
 
         const anyOn = state.showVcp || state.showOneil || state.showStockbee || state.showScorecard || state.showAutoFib || state.showVolSr || state.showSmc || state.showKlc || state.showMtf || state.showAcp || state.showTop5 || state.showClassic || state.showAvwap || state.showMl || state.showCipher || state.showMdiv || state.showAtrend || state.showNw;
+        let barResizer = document.getElementById('cql-bar-resizer');
         if (!anyOn || !state.candles.length) {
             bar.style.display = 'none';
-            bar.classList.remove('cql-bar-collapsed');
+            bar.style.maxHeight = '';
+            bar.classList.remove('cql-bar-collapsed', 'cql-bar-size-wide', 'cql-bar-size-full');
             bar.innerHTML = '';
+            if (barResizer) barResizer.style.display = 'none';
             notifyQuantLabUpdated();
             return;
         }
@@ -8326,6 +8337,61 @@
         const showCtrlRow = activeCount >= 1;
         const isCollapsed = showCtrlRow && !!state.barCollapsed;
         bar.classList.toggle('cql-bar-collapsed', isCollapsed);
+        const sizeMode = state.barSizeMode || 'default';
+        bar.classList.toggle('cql-bar-size-wide', !isCollapsed && !state.barCustomHeight && sizeMode === 'wide');
+        bar.classList.toggle('cql-bar-size-full', !isCollapsed && !state.barCustomHeight && sizeMode === 'full');
+        if (!isCollapsed && state.barCustomHeight >= 160 && state.barCustomHeight <= 900) {
+            bar.style.maxHeight = `${state.barCustomHeight}px`;
+        } else {
+            bar.style.maxHeight = '';
+        }
+
+        // 하단 자유 드래그 높이 조절 핸들 생성/상태 동기화
+        if (!barResizer && bar.parentNode) {
+            barResizer = document.createElement('div');
+            barResizer.id = 'cql-bar-resizer';
+            barResizer.className = 'cql-bar-resizer';
+            barResizer.title = '드래그하여 보조지표 조정창 높이 자유 조절 · 더블클릭 시 기본 높이 복원';
+            barResizer.innerHTML = '<span class="cql-bar-resizer-grip"></span><span class="cql-bar-resizer-lbl">↕ 드래그로 보조지표 조정창 높이 조절 (더블클릭 초기화)</span>';
+            bar.parentNode.insertBefore(barResizer, bar.nextSibling);
+            barResizer.addEventListener('mousedown', (ev) => {
+                if (ev.button !== 0) return;
+                ev.preventDefault();
+                const startY = ev.clientY;
+                const startH = bar.getBoundingClientRect().height || 260;
+                barResizer.classList.add('is-dragging');
+                document.body.style.cursor = 'ns-resize';
+                document.body.style.userSelect = 'none';
+                const onMove = (mv) => {
+                    const nextH = Math.max(160, Math.min(900, Math.round(startH + (mv.clientY - startY))));
+                    state.barCustomHeight = nextH;
+                    state.barSizeMode = 'default';
+                    bar.classList.remove('cql-bar-size-wide', 'cql-bar-size-full');
+                    bar.style.maxHeight = `${nextH}px`;
+                };
+                const onUp = () => {
+                    barResizer.classList.remove('is-dragging');
+                    document.body.style.cursor = '';
+                    document.body.style.userSelect = '';
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                    savePrefs();
+                    renderSummaryBar();
+                };
+                window.addEventListener('mousemove', onMove);
+                window.addEventListener('mouseup', onUp);
+            });
+            barResizer.addEventListener('dblclick', () => {
+                state.barCustomHeight = 0;
+                state.barSizeMode = 'default';
+                savePrefs();
+                renderSummaryBar();
+            });
+        }
+        if (barResizer) {
+            const showHandle = !isCollapsed && (sizeMode !== 'full' || state.barCustomHeight > 0);
+            barResizer.style.display = showHandle ? 'flex' : 'none';
+        }
 
         if (isCollapsed) {
             bar.innerHTML = `
@@ -8359,10 +8425,19 @@
             const ctrlTitle = activeCount >= 2
                 ? `📐 퀀트 랩 <b>${activeCount}개</b> 동시 활성`
                 : `📐 퀀트 랩 <b>1개</b> 활성`;
+            const isDefAct = !state.barCustomHeight && sizeMode === 'default';
+            const isWideAct = !state.barCustomHeight && sizeMode === 'wide';
+            const isFullAct = !state.barCustomHeight && sizeMode === 'full';
+            const customTag = state.barCustomHeight ? ` (${state.barCustomHeight}px)` : '';
             parts.push(`
                 <div class="cql-bar-ctrl-row">
-                    <span class="cql-bar-ctrl-info">${ctrlTitle}</span>
+                    <span class="cql-bar-ctrl-info">${ctrlTitle}${customTag}</span>
                     <span class="cql-bar-ctrl-btns">
+                        <span class="cql-size-group" role="group" aria-label="조정창 높이 모드">
+                            <button type="button" class="cql-size-btn ${isDefAct ? 'active' : ''}" data-cql-size="default" title="기본 높이 (260px)">기본</button>
+                            <button type="button" class="cql-size-btn ${isWideAct ? 'active' : ''}" data-cql-size="wide" title="넓은 조정창 (480px)">↕ 넓게</button>
+                            <button type="button" class="cql-size-btn ${isFullAct ? 'active' : ''}" data-cql-size="full" title="스크롤 없이 전체 조정창 한눈에 펼치기">⤢ 전체</button>
+                        </span>
                         <button type="button" class="cql-fib-sel cql-bar-journal-btn" id="cql-bar-save-journal" title="현재 차트 이미지와 활성 퀀트 지표·가격대를 트레이더 룸 매매일지에 1클릭 저장">📓 일지 저장</button>
                         <button type="button" class="cql-fib-sel" id="cql-bar-toggle-btn">▲ 요약 접기</button>
                         <button type="button" class="cql-fib-sel cql-bar-reset-btn" id="cql-bar-reset-all">🧹 전체 OFF</button>
@@ -8928,6 +9003,65 @@
         }
         bar.innerHTML = parts.join('');
 
+        // [v105] 3단 높이 토글 바인딩 (기본 / 넓게 / 전체)
+        bar.querySelectorAll('[data-cql-size]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const mode = btn.getAttribute('data-cql-size') || 'default';
+                state.barSizeMode = mode;
+                state.barCustomHeight = 0;
+                savePrefs();
+                renderSummaryBar();
+            });
+        });
+
+        // [v105] 각 활성 지표 카드 우측에 개별 빠른 끄기(×) 버튼 자동 부착
+        const chipOffRules = [
+            ['📐 VCP', 'showVcp'],
+            ['🛡️ 오닐', 'showOneil'],
+            ['🚀 Stockbee', 'showStockbee'],
+            ['📊 4축', 'showScorecard'],
+            ['🌀 자동 피보나치', 'showAutoFib'],
+            ['🧱 볼륨 지지', 'showVolSr'],
+            ['🏛️ SMC', 'showSmc'],
+            ['🎯 키레벨', 'showKlc'],
+            ['🧩 MTF', 'showMtf'],
+            ['🔺 오토 패턴', 'showAcp'],
+            ['⚡ 슈퍼트렌드', 'showTop5'],
+            ['📚 클래식', 'showClassic'],
+            ['⚓ 앵커드', 'showAvwap'],
+            ['🤖 로렌츠', 'showMl'],
+            ['🌊 웨이브', 'showCipher'],
+            ['🔀 10종', 'showMdiv'],
+            ['🎯 알파', 'showAtrend'],
+            ['📈 커널', 'showNw'],
+        ];
+        bar.querySelectorAll('.cql-chip').forEach((chipEl) => {
+            const strongTxt = (chipEl.querySelector('strong') && chipEl.querySelector('strong').textContent) || '';
+            const matched = chipOffRules.find(([prefix]) => strongTxt.includes(prefix));
+            if (!matched) return;
+            const key = matched[1];
+            const xBtn = document.createElement('button');
+            xBtn.type = 'button';
+            xBtn.className = 'cql-chip-close';
+            xBtn.setAttribute('data-cql-off', key);
+            xBtn.setAttribute('aria-label', `${strongTxt.trim()} 끄기`);
+            xBtn.title = `${strongTxt.trim()} 끄기`;
+            xBtn.textContent = '×';
+            xBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                state[key] = false;
+                savePrefs();
+                syncAllToolbarCheckboxes();
+                renderSummaryBar();
+                renderMtfMatrixPanel();
+                renderTop5OscPanel();
+                renderClassicOscPanel();
+                renderTvOscPanel();
+                if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
+            });
+            chipEl.appendChild(xBtn);
+        });
+
         const barJournalBtn = bar.querySelector('#cql-bar-save-journal');
         if (barJournalBtn) barJournalBtn.addEventListener('click', () => {
             if (window.ChartScanner && typeof window.ChartScanner.saveCurrentTradeToJournal === 'function') {
@@ -9462,6 +9596,27 @@
             addEng('vcp', '📐', 'VCP 패턴');
             const bias = v.passCnt >= 6 ? 'bull' : (v.passCnt <= 3 ? 'bear' : 'neutral');
             addLvl('vcp', '📐', 'VCP · Stage 2', bias, `${v.passCnt}/${v.totalCrit} 충족${v.isTightening ? ' · 수축' : ''}`, v.pivotPrice ? `피벗 ${fmtPx(v.pivotPrice, isOv)}` : '-', `변동성 수축 ${v.contractions ? v.contractions.length : 0}단계${v.isVolDry ? ' · 거래량 고갈' : ''}`);
+            // [v105] VCP 수축 단계 완료 및 피벗/50일선 돌파 타점 추출
+            (v.contractions || []).forEach((c) => {
+                const cIdx = idxByTime.get(String(c.endTime));
+                addSig('vcp', '📐', 'VCP 패턴', cIdx, c.endTime, c.high, 1, `VCP ${c.label} 수축 (-${c.depthPct}%)`, `고점 ${fmtPx(c.high, isOv)}~저점 ${fmtPx(c.low, isOv)} 변동성 수축 완료`);
+            });
+            if (v.pivotPrice > 0 && candles.length >= 20) {
+                const startScan = Math.max(1, candles.length - 120);
+                const pivHits = [];
+                for (let i = startScan; i < candles.length; i++) {
+                    const prevC = Number(candles[i - 1].close) || 0;
+                    const curC = Number(candles[i].close) || 0;
+                    if (prevC <= v.pivotPrice && curC > v.pivotPrice) {
+                        pivHits.push({ idx: i, px: curC });
+                    }
+                }
+                pivHits.slice(-3).forEach((h) => addSig('vcp', '📐', 'VCP 피벗돌파', h.idx, candles[h.idx].time, h.px, 1, '🚀 VCP 피벗 돌파', `수축 피벗 ${fmtPx(v.pivotPrice, isOv)} 종가 상향 돌파`));
+            }
+            if (!((v.contractions || []).length) && candles.length >= 52 && v.ma50 > 0) {
+                const lastI = candles.length - 1;
+                addSig('vcp', '📐', 'VCP 추세점검', lastI, candles[lastI].time, candles[lastI].close, v.passCnt >= 6 ? 1 : (v.passCnt <= 3 ? -1 : 0), `Stage2 ${v.passCnt}/${v.totalCrit}`, `피벗 ${fmtPx(v.pivotPrice, isOv)} 대비 ${v.distPivotPct > 0 ? '+' : ''}${v.distPivotPct}%`);
+            }
         }
         if (state.showOneil && state.oneil) {
             const o = state.oneil;
@@ -9486,6 +9641,24 @@
             addEng('score', '📊', '4축 스코어');
             const bias = sc.total >= 65 ? 'bull' : (sc.total <= 40 ? 'bear' : 'neutral');
             addLvl('score', '📊', '4축 정량 스코어', bias, `${sc.total}/100점`, `ATR ${sc.atrPct}% · 50선 ${sc.extFrom50 >= 0 ? '+' : ''}${sc.extFrom50}%`, `추세·돌파·안정·수급 4축 정량 합산`);
+            // [v105] 4축 스코어 추세·수급 전환 타점 + 현재 구간 정량 체크포인트 추출
+            const scEvents = [];
+            const startI = Math.max(51, candles.length - 180);
+            for (let i = startI; i < candles.length; i++) {
+                const p20 = smaAt(candles, i - 1, 20), p50 = smaAt(candles, i - 1, 50);
+                const c20 = smaAt(candles, i, 20), c50 = smaAt(candles, i, 50);
+                if (p20 != null && p50 != null && c20 != null && c50 != null) {
+                    if (p20 <= p50 && c20 > c50) {
+                        scEvents.push({ idx: i, dir: 1, badge: '4축 추세 골든(20/50)', logic: '20봉·50봉 중기 추세 상향 전환' });
+                    } else if (p20 >= p50 && c20 < c50) {
+                        scEvents.push({ idx: i, dir: -1, badge: '4축 추세 데드(20/50)', logic: '20봉·50봉 중기 추세 하향 전환' });
+                    }
+                }
+            }
+            scEvents.slice(-5).forEach((ev) => addSig('score', '📊', '4축 스코어', ev.idx, candles[ev.idx].time, candles[ev.idx].close, ev.dir, ev.badge, ev.logic));
+            const lastIdxSc = candles.length - 1;
+            const scDir = sc.total >= 65 ? 1 : (sc.total <= 40 ? -1 : 0);
+            addSig('score', '📊', '4축 스코어', lastIdxSc, candles[lastIdxSc].time, candles[lastIdxSc].close, scDir, `4축 ${sc.total}/100점 (${scDir > 0 ? '강세권' : (scDir < 0 ? '약세권' : '중립권')})`, `추세·돌파·변동성·수급 합산 · 50선 이격 ${sc.extFrom50 >= 0 ? '+' : ''}${sc.extFrom50}%`);
         }
         if (state.showAutoFib && state.autoFib) {
             const f = state.autoFib;
@@ -9542,6 +9715,32 @@
             const macdVal = m.vals && m.vals.macd ? m.vals.macd.closed : null;
             const bias = (macdVal != null && macdVal > 0) ? 'bull' : ((macdVal != null && macdVal < 0) ? 'bear' : 'neutral');
             addLvl('mtf', '🧩', `MTF (${m.effectiveTf || '상위'})`, bias, `상위 RSI ${rsiVal != null ? Number(rsiVal).toFixed(1) : '-'}`, `MACD ${macdVal != null ? Number(macdVal).toFixed(2) : '-'}`, '상위 시간대 6분할 추세·모멘텀 동조화');
+            // [v105] MTF 상위 시간대 MACD 골든/데드 교차 + RSI 다이버전스 타점 추출
+            const htfCs = Array.isArray(m.candles) ? m.candles : [];
+            const mapHtfToMain = (hIdx) => {
+                const hc = htfCs[hIdx];
+                if (!hc) return null;
+                const exact = idxByTime.get(String(hc.time));
+                if (Number.isFinite(exact)) return { idx: exact, time: candles[exact].time, price: candles[exact].close };
+                const hTimeStr = String(hc.time);
+                let bestIdx = candles.length - 1;
+                for (let k = candles.length - 1; k >= 0; k--) {
+                    if (String(candles[k].time) <= hTimeStr) { bestIdx = k; break; }
+                }
+                return { idx: bestIdx, time: candles[bestIdx].time, price: Number(hc.close) || candles[bestIdx].close };
+            };
+            (m.macdCrosses || []).slice(-5).forEach((cr) => {
+                const mapped = mapHtfToMain(cr.idx);
+                if (!mapped) return;
+                const isBull = cr.type === 'gold';
+                addSig('mtf', '🧩', `MTF (${m.effectiveTf || '상위'})`, mapped.idx, mapped.time, mapped.price, isBull ? 1 : -1, isBull ? `MTF MACD 골든 (${m.effectiveTf || '상위'})` : `MTF MACD 데드 (${m.effectiveTf || '상위'})`, `${m.effectiveTf || '상위'} MACD 시그널 ${isBull ? '상향' : '하향'} 교차${cr.aboveZero ? ' (0선 위)' : ' (0선 아래)'}`);
+            });
+            (m.rsiDivs || []).slice(-3).forEach((dv) => {
+                const mapped = mapHtfToMain(dv.i2);
+                if (!mapped) return;
+                const isBull = dv.type === 'bull';
+                addSig('mtf', '🧩', `MTF RSI (${m.effectiveTf || '상위'})`, mapped.idx, mapped.time, mapped.price, isBull ? 1 : -1, isBull ? 'MTF RSI 상승 다이버전스' : 'MTF RSI 하락 다이버전스', `상위 RSI ${Number(dv.r1 || 0).toFixed(1)} → ${Number(dv.r2 || 0).toFixed(1)} 추세 반전 괴리`);
+            });
         }
         if (state.showAcp && state.acp) {
             const a = state.acp;
@@ -9553,6 +9752,25 @@
             const acpLevels = (lat && lat.curU != null && lat.curL != null) ? `상단 ${fmtPx(lat.curU, isOv)} / 하단 ${fmtPx(lat.curL, isOv)}` : '-';
             const acpEmaTxt = a.emaBias === 'above' ? '상방' : (a.emaBias === 'below' ? '하방' : '미계산');
             addLvl('acp', '🔺', '오토 패턴(13종)', bias, acpStatus, acpLevels, `탐지 패턴 ${(a.patterns || []).length}개 · EMA200 ${acpEmaTxt}`);
+            // [v105] 오토 패턴 13종 개별 패턴 돌파/이탈 및 패턴 완성 타점 추출
+            (a.patterns || []).slice(-6).forEach((pt) => {
+                const projEnd = Math.min(candles.length - 1, pt.x1 + Math.max(28, pt.dx || 20));
+                let brkIdx = -1;
+                let brkDir = 0;
+                for (let k = pt.x1 + 1; k <= projEnd; k++) {
+                    const uAt = pt.upLine && typeof pt.upLine.at === 'function' ? pt.upLine.at(k) : null;
+                    const lAt = pt.loLine && typeof pt.loLine.at === 'function' ? pt.loLine.at(k) : null;
+                    const cl = Number(candles[k].close) || 0;
+                    if (uAt != null && cl > uAt) { brkIdx = k; brkDir = 1; break; }
+                    if (lAt != null && cl < lAt) { brkIdx = k; brkDir = -1; break; }
+                }
+                if (brkIdx >= 0 && candles[brkIdx]) {
+                    addSig('acp', '🔺', '오토 패턴', brkIdx, candles[brkIdx].time, candles[brkIdx].close, brkDir, `${brkDir > 0 ? '▲' : '▼'} ${pt.name} ${brkDir > 0 ? '상단 돌파' : '하단 이탈'}`, `${pt.dx || 0}봉 수렴 패턴 경계선 종가 ${brkDir > 0 ? '상향 돌파' : '하향 이탈'}`);
+                } else if (pt.x1 >= 0 && candles[pt.x1]) {
+                    const pDir = pt.bias === 'bull' ? 1 : (pt.bias === 'bear' ? -1 : 0);
+                    addSig('acp', '🔺', '오토 패턴', pt.x1, candles[pt.x1].time, candles[pt.x1].close, pDir, `🔺 ${pt.name} 완성`, `패턴 내부 진행 중 (${pt.dx || 0}봉 구간) · 경계선 돌파 주시`);
+                }
+            });
         }
         if (state.showTop5 && state.top5) {
             const t5 = state.top5;
@@ -9587,6 +9805,41 @@
             const stochTxt = cl.stoch ? `${fmtNum1(cl.stoch.lastK)}/${fmtNum1(cl.stoch.lastD)}` : '-';
             const adxTxt = cl.adx ? fmtNum1(cl.adx.curAdx) : '-';
             addLvl('classic', '📚', '클래식 5종 팩', bias, `${al || '혼조'} · 일목 ${cl.ichi ? cl.ichi.pos : '-'}`, lastEma200 != null ? `EMA200 ${fmtPx(lastEma200, isOv)}` : '-', `스토캐스틱 ${stochTxt} · ADX ${adxTxt}`);
+            // [v105] 클래식 5종 팩: 스토캐스틱 골든/데드 + 일목 구름대 돌파 + EMA200 교차 타점 추출
+            if (cl.stoch && Array.isArray(cl.stoch.crosses)) {
+                cl.stoch.crosses.slice(-4).forEach((cr) => {
+                    if (!candles[cr.idx]) return;
+                    const isBull = cr.type === 'gold';
+                    addSig('classic', '📚', '클래식 스토캐스틱', cr.idx, candles[cr.idx].time, candles[cr.idx].close, isBull ? 1 : -1, isBull ? '스토캐스틱 과매도 골든' : '스토캐스틱 과매수 데드', `Stoch %K ${Number(cr.val || 0).toFixed(1)} ${isBull ? '과매도권 상향 교차' : '과매수권 하향 교차'}`);
+                });
+            }
+            if (cl.ichi && Array.isArray(cl.ichi.spanA) && Array.isArray(cl.ichi.spanB)) {
+                const icHits = [];
+                const stI = Math.max(1, candles.length - 180);
+                for (let k = stI; k < candles.length; k++) {
+                    const pA = cl.ichi.spanA[k - 1], pB = cl.ichi.spanB[k - 1];
+                    const cA = cl.ichi.spanA[k], cB = cl.ichi.spanB[k];
+                    if (pA == null || pB == null || cA == null || cB == null) continue;
+                    const pTop = Math.max(pA, pB), pBot = Math.min(pA, pB);
+                    const cTop = Math.max(cA, cB), cBot = Math.min(cA, cB);
+                    const pCl = Number(candles[k - 1].close) || 0, cCl = Number(candles[k].close) || 0;
+                    if (pCl <= pTop && cCl > cTop) icHits.push({ idx: k, dir: 1, badge: '일목 구름대 상향 돌파', logic: `선행스팬 상단(${fmtPx(cTop, isOv)}) 돌파 마감` });
+                    else if (pCl >= pBot && cCl < cBot) icHits.push({ idx: k, dir: -1, badge: '일목 구름대 하향 이탈', logic: `선행스팬 하단(${fmtPx(cBot, isOv)}) 이탈 마감` });
+                }
+                icHits.slice(-3).forEach((h) => addSig('classic', '📚', '클래식 일목균형표', h.idx, candles[h.idx].time, candles[h.idx].close, h.dir, h.badge, h.logic));
+            }
+            if (cl.ema5 && Array.isArray(cl.ema5.ema200)) {
+                const eHits = [];
+                const stI = Math.max(1, candles.length - 180);
+                for (let k = stI; k < candles.length; k++) {
+                    const pE = cl.ema5.ema200[k - 1], cE = cl.ema5.ema200[k];
+                    if (pE == null || cE == null) continue;
+                    const pCl = Number(candles[k - 1].close) || 0, cCl = Number(candles[k].close) || 0;
+                    if (pCl <= pE && cCl > cE) eHits.push({ idx: k, dir: 1, badge: 'EMA200 상향 돌파', logic: `장기 추세선 EMA200(${fmtPx(cE, isOv)}) 돌파` });
+                    else if (pCl >= pE && cCl < cE) eHits.push({ idx: k, dir: -1, badge: 'EMA200 하향 이탈', logic: `장기 추세선 EMA200(${fmtPx(cE, isOv)}) 이탈` });
+                }
+                eHits.slice(-2).forEach((h) => addSig('classic', '📚', '클래식 EMA200', h.idx, candles[h.idx].time, candles[h.idx].close, h.dir, h.badge, h.logic));
+            }
         }
         if (state.showAvwap && state.avwap) {
             const av = state.avwap;
@@ -9641,7 +9894,8 @@
         return {
             activeCount: engines.length,
             engines,
-            signals: signals.slice(0, 32),
+            signals: signals.slice(0, 48),
+            allSignals: signals,
             levels
         };
     }
@@ -10645,6 +10899,8 @@
                 acpShowZigZag: state.acpShowZigZag,
                 acpShowEma200: state.acpShowEma200,
                 barCollapsed: state.barCollapsed,
+                barSizeMode: state.barSizeMode,
+                barCustomHeight: state.barCustomHeight,
                 mtfDrawerCollapsed: state.mtfDrawerCollapsed,
                 top5DrawerCollapsed: state.top5DrawerCollapsed,
                 clsDrawerCollapsed: state.clsDrawerCollapsed,

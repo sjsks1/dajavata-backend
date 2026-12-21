@@ -162,7 +162,7 @@
     <link rel="stylesheet" href="mobile.css?v=9">
     <link rel="stylesheet" href="dajavata_suite.css?v=6">
     <link rel="stylesheet" href="trader_room.css?v=18" media="print" onload="this.media='all'" data-view-css="trader">
-    <link rel="stylesheet" href="chart_scanner.css?v=42" media="print" onload="this.media='all'" data-view-css="scanner">
+    <link rel="stylesheet" href="chart_scanner.css?v=43" media="print" onload="this.media='all'" data-view-css="scanner">
     <link rel="stylesheet" href="quant_hub.css?v=9" media="print" onload="this.media='all'" data-view-css="quant">
     <link rel="stylesheet" href="market_note.css?v=9" media="print" onload="this.media='all'" data-view-css="market-note">
     <link rel="stylesheet" href="news_wire.css?v=8" media="print" onload="this.media='all'" data-view-css="news-wire">
@@ -186,7 +186,7 @@
     </script>
     <noscript>
         <link rel="stylesheet" href="trader_room.css?v=18">
-        <link rel="stylesheet" href="chart_scanner.css?v=42">
+        <link rel="stylesheet" href="chart_scanner.css?v=43">
         <link rel="stylesheet" href="quant_hub.css?v=9">
         <link rel="stylesheet" href="market_note.css?v=9">
         <link rel="stylesheet" href="news_wire.css?v=8">
@@ -749,8 +749,8 @@
                     'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js'
                 ])
                     .then(function () { return loadScriptSeq(['chart_tv_legends.js?v=4']); })
-                    .then(function () { return loadScriptSeq(['chart_quant_lab.js?v=39']); })
-                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=86']); })
+                    .then(function () { return loadScriptSeq(['chart_quant_lab.js?v=40']); })
+                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=87']); })
                     .then(function () {
                         if (window.ChartScanner) window.ChartScanner.__loaded = true;
                         return window.ChartScanner;

@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v104" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v105" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -418,6 +418,17 @@ def main():
         and "_mhLiveQuotesBusBound" in ch_js
         and "_csLiveQuotesBusHandler" in cs_js
         and "_csLiveScrollBound" in cs_js,
+    )
+    check(
+        "v105 All-18 Indicator Bottom Signals (no slice-32 starvation) & Quant Lab 3-Stage/Drag/Sticky/X Panel",
+        "allSignals: signals" in cql_js
+        and "cql-bar-resizer" in cql_js
+        and "data-cql-size" in cql_js
+        and "cql-chip-close" in cql_js
+        and "barSizeMode" in cql_js
+        and "cs-ql-fchip-cnt" in cs_js
+        and ".cql-bar-size-full" in cs_css
+        and "position: sticky;" in cs_css,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

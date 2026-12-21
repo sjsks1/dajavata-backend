@@ -12215,7 +12215,14 @@
         }
 
         // Compute multi-engine confluence (±2 bars, same direction, >=2 distinct active engines)
-        const enrichedSignals = (data.signals || []).map(s => ({ ...s, confluenceCount: 1 }));
+        // [v105] data.allSignals 전체 풀 사용 -> 18개 동시 활성 시에도 개별 엔진 타점이 32건 절단으로 증발하지 않음
+        const rawPool = Array.isArray(data.allSignals) && data.allSignals.length ? data.allSignals : (data.signals || []);
+        const enrichedSignals = rawPool.map(s => ({ ...s, confluenceCount: 1 }));
+        const countByEng = Object.create(null);
+        for (let i = 0; i < enrichedSignals.length; i++) {
+            const eid = enrichedSignals[i].engineId;
+            countByEng[eid] = (countByEng[eid] || 0) + 1;
+        }
         if (data.engines.length >= 2) {
             for (let i = 0; i < enrichedSignals.length; i++) {
                 const a = enrichedSignals[i];
@@ -12258,7 +12265,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    ${filteredSigs.slice(0, 12).map(s => {
+                    ${filteredSigs.slice(0, 16).map(s => {
                         const badgeCls = s.dir > 0 ? 'cs-ql-sig-buy' : (s.dir < 0 ? 'cs-ql-sig-sell' : 'cs-ql-sig-neut');
                         const confBadge = s.confluenceCount >= 2
                             ? ` <span class="cs-ql-conf-badge" title="±2봉 내 ${s.confluenceCount}개 활성 엔진이 같은 방향으로 합의">★ ${s.confluenceCount}중합의</span>`
@@ -12316,7 +12323,10 @@
                         <div class="cs-ql-filter-chips">
                             <button type="button" class="cs-ql-fchip ${validFilter === 'all' ? 'active' : ''}" data-ql-sig-filter="all">전체 (${enrichedSignals.length})</button>
                             <button type="button" class="cs-ql-fchip cs-ql-fchip-conf ${validFilter === 'confluence' ? 'active' : ''}" data-ql-sig-filter="confluence" title="±2봉 이내에 2개 이상 활성 엔진이 같은 방향으로 합의한 시그널만 필터">🎯 2+엔진 합의 (${confluenceSignals.length})</button>
-                            ${data.engines.map(e => `<button type="button" class="cs-ql-fchip ${validFilter === e.id ? 'active' : ''}" data-ql-sig-filter="${escCsHtml(e.id)}">${escCsHtml(e.icon)} ${escCsHtml(e.name)}</button>`).join('')}
+                            ${data.engines.map(e => {
+                                const c = countByEng[e.id] || 0;
+                                return `<button type="button" class="cs-ql-fchip ${validFilter === e.id ? 'active' : ''}" data-ql-sig-filter="${escCsHtml(e.id)}">${escCsHtml(e.icon)} ${escCsHtml(e.name)} <span class="cs-ql-fchip-cnt">(${c})</span></button>`;
+                            }).join('')}
                         </div>
                     ` : ''}
                     ${sigRowsHtml}

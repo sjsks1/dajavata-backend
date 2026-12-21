@@ -1261,6 +1261,57 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             f"checked={sc_parity['checked']} mismatches={sc_parity['mismatches']}",
         )
 
+        # 9-12. v105: All-18 Indicators Bottom Signals (mtf/acp/classic/vcp/score/fib non-zero) & Quant Lab 3-Stage/Drag/Sticky/X Panel
+        page.goto(f"{base_url}/?view=scanner&code=000250&tf=1D", wait_until="domcontentloaded")
+        page.wait_for_function(
+            "() => (document.getElementById('cs-stock-header')?.innerText || '').includes('마지막 봉')",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(500)
+        v105_res = page.evaluate("""async () => {
+            const wait = (ms) => new Promise(r => setTimeout(r, ms));
+            const qlChecks = Array.from(document.querySelectorAll('input[id^="cs-chk-ql-"]'));
+            qlChecks.forEach(c => { if (!c.checked) { c.checked = true; c.dispatchEvent(new Event('change', { bubbles: true })); } });
+            await wait(650);
+            const data = window.ChartQuantLab.getBottomAnalysisData();
+            const counts = {};
+            (data.allSignals || []).forEach(s => { counts[s.engineId] = (counts[s.engineId] || 0) + 1; });
+            const bar = document.getElementById('cs-quant-lab-bar');
+            const defaultH = bar ? Math.round(bar.getBoundingClientRect().height) : 0;
+            const resizerVisible = !!(document.getElementById('cql-bar-resizer') && getComputedStyle(document.getElementById('cql-bar-resizer')).display !== 'none');
+            const closeBtnCount = bar ? bar.querySelectorAll('.cql-chip-close').length : 0;
+            const wideBtn = bar ? bar.querySelector('[data-cql-size="wide"]') : null;
+            if (wideBtn) wideBtn.click();
+            await wait(250);
+            const wideH = bar ? Math.round(bar.getBoundingClientRect().height) : 0;
+            const fullBtn = bar ? bar.querySelector('[data-cql-size="full"]') : null;
+            if (fullBtn) fullBtn.click();
+            await wait(250);
+            const fullH = bar ? Math.round(bar.getBoundingClientRect().height) : 0;
+            const defBtn = bar ? bar.querySelector('[data-cql-size="default"]') : null;
+            if (defBtn) defBtn.click();
+            await wait(150);
+            // Reset all QL toggles so we leave clean state
+            window.ChartScanner.applyQuantPreset('reset');
+            return {
+                counts,
+                hasAll5New: (counts.mtf || 0) > 0 && (counts.acp || 0) > 0 && (counts.classic || 0) > 0 && (counts.vcp || 0) > 0 && (counts.score || 0) > 0,
+                hasFibPreserved: (counts.fib || 0) > 0,
+                defaultH, wideH, fullH, resizerVisible, closeBtnCount
+            };
+        }""")
+        record(
+            "v105 All-18 Indicator Signals (mtf/acp/classic/vcp/score/fib) & Quant Lab 3-Stage/Drag/X Panel",
+            v105_res["hasAll5New"]
+            and v105_res["hasFibPreserved"]
+            and v105_res["wideH"] > v105_res["defaultH"] + 120
+            and v105_res["fullH"] > v105_res["wideH"] + 120
+            and v105_res["resizerVisible"]
+            and v105_res["closeBtnCount"] >= 16
+            and len(p_err) == 0,
+            str(v105_res),
+        )
+
         record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()
