@@ -1112,6 +1112,29 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
         }""")
         record("v100 C-7/U-1 Portfolio X-Ray FX exposed/hedged toggle visible", bool(u1_xr["hasFxToggle"]), str(u1_xr))
 
+        # 9-6. v101: Scanner Left Stock List Live Quote Sync & Refresh Button
+        page.goto(f"{base_url}/?view=scanner&code=005930&tf=1D", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-btn-refresh-list-quotes", state="visible", timeout=timeout_ms)
+        page.wait_for_function(
+            """() => {
+                const txt = document.getElementById('cs-live-sync-time')?.innerText || '';
+                return txt.includes('실시간') || txt.includes('종가') || txt.includes('스냅샷');
+            }""",
+            timeout=timeout_ms,
+        )
+        v101_res = page.evaluate("""() => ({
+            hasBtn: !!document.getElementById('cs-btn-refresh-list-quotes'),
+            statusTxt: document.getElementById('cs-live-sync-time')?.innerText || '',
+            alteoPrice: document.querySelector('.cs-stock-item[data-code="196170"] .cs-stock-item-price')?.innerText || ''
+        })""")
+        page.locator("#cs-btn-refresh-list-quotes").click()
+        page.wait_for_timeout(400)
+        record(
+            "v101 Scanner left-list live quote sync status & refresh button working",
+            v101_res["hasBtn"] and len(v101_res["statusTxt"]) > 0 and len(p_err) == 0,
+            str(v101_res),
+        )
+
         record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()

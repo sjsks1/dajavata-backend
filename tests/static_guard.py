@@ -345,6 +345,15 @@ def main():
         and "body.light-theme .dajavata-modal-tabs" in st_css
         and "#theme-table:not(.single-insight-table)" in st_css,
     )
+    check(
+        "v101 Scanner left-list 3-stage live quote sync & manual refresh button",
+        "syncScannerListLiveQuotes" in cs_js
+        and "cs-btn-refresh-list-quotes" in cs_js
+        and "patchVisibleStockCardsInDom" in cs_js
+        and "startScannerLivePoll" in cs_js
+        and "_dajavataHeatmapLiveCache" in ch_js
+        and ".cs-live-refresh-btn" in cs_css,
+    )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

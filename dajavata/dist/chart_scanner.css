@@ -438,6 +438,135 @@ body.light-theme .cs-range-btn.active {
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
 
+/* v101 Left Stock List Live Quote Sync & Refresh Button */
+.cs-live-sync-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cs-live-sync-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+    white-space: nowrap;
+}
+
+.cs-live-sync-status.is-live {
+    color: #34d399;
+}
+
+.cs-live-sync-status.is-syncing {
+    color: #38bdf8;
+}
+
+.cs-live-sync-status.is-closed {
+    color: #94a3b8;
+}
+
+.cs-live-sync-status.is-fallback {
+    color: #f59e0b;
+}
+
+.cs-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #38bdf8;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.cs-live-sync-status.is-live .cs-live-dot {
+    background: #10b981;
+    box-shadow: 0 0 6px rgba(16, 185, 129, 0.75);
+}
+
+.cs-live-sync-status.is-closed .cs-live-dot {
+    background: #64748b;
+}
+
+.cs-live-sync-status.is-fallback .cs-live-dot {
+    background: #f59e0b;
+}
+
+.cs-live-refresh-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(56, 189, 248, 0.1);
+    color: #38bdf8;
+    cursor: pointer;
+    padding: 0;
+    font-size: 12px;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cs-live-refresh-btn:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+.cs-live-refresh-btn:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
+}
+
+.cs-live-refresh-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.cs-live-refresh-btn.is-spinning i {
+    animation: csSpin 0.8s linear infinite;
+}
+
+@keyframes csSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+.cs-stock-item.cs-quote-flash {
+    animation: csQuoteFlash 0.65s ease-out;
+}
+
+@keyframes csQuoteFlash {
+    0% { background-color: rgba(56, 189, 248, 0.22); }
+    100% { background-color: transparent; }
+}
+
+body.light-theme .cs-live-sync-status.is-live {
+    color: #047857;
+}
+
+body.light-theme .cs-live-sync-status.is-syncing {
+    color: #0369a1;
+}
+
+body.light-theme .cs-live-sync-status.is-closed {
+    color: #475569;
+}
+
+body.light-theme .cs-live-refresh-btn {
+    background: #eff6ff;
+    border-color: #93c5fd;
+    color: #1d4ed8;
+}
+
+body.light-theme .cs-live-refresh-btn:hover:not(:disabled) {
+    background: #dbeafe;
+    border-color: #2563eb;
+    color: #1e40af;
+}
+
 .cs-stock-item-top {
     display: flex;
     align-items: center;

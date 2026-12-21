@@ -3197,6 +3197,7 @@
                 }
                 homeState.liveSyncStarted = true;
                 homeState.liveRetryCount = 0;
+                window._dajavataHeatmapLiveCache = { ts: Date.now(), data };
                 const updated = applySnapshotPayload(data, true);
                 const box = document.getElementById('main-home-dashboard');
                 if (updated && box && box.style.display !== 'none') {
