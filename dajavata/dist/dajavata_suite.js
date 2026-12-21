@@ -395,6 +395,14 @@
     function lookupLiveChgPct(code, name) {
         const c = String(code || '').trim().toUpperCase();
         const n = String(name || '').trim();
+        // 0. DajavataLiveQuotes 실시간 통합 시세 버스 (0ms 최우선)
+        try {
+            const busQ = c ? window.DajavataLiveQuotes?.getStockQuote?.(c) : null;
+            const busChg = (busQ && busQ.chg !== undefined && busQ.chg !== null && busQ.chg !== '')
+                ? Number(busQ.chg)
+                : NaN;
+            if (Number.isFinite(busChg)) return busChg;
+        } catch (e) {}
         // 1. market_indices_cache.stocks (KR 상위 600)
         const miSt = memCache.marketIndices && memCache.marketIndices.stocks && memCache.marketIndices.stocks[c];
         if (miSt && miSt.chg != null && Number.isFinite(Number(miSt.chg))) return Number(miSt.chg);
@@ -1199,7 +1207,7 @@
         if (cached && (Date.now() - cached.ts < 300000) && cached.rows.length > 20) {
             return cached.rows;
         }
-        const url = `${getApiBase()}/api/chart/${encodeURIComponent(key)}?timeframe=day`;
+        const url = `${getApiBase()}/api/chart/${encodeURIComponent(key)}?periodType=dayCandle`;
         const d = await fetchJsonSafe(url, 26000);
         const arr = (d && Array.isArray(d.priceInfos))
             ? d.priceInfos

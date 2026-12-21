@@ -157,6 +157,26 @@
         return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(code);
     }
 
+    function getLiveBusQuote(code) {
+        try {
+            const c = String(code || '').trim().toUpperCase();
+            if (!c) return null;
+            const q = window.DajavataLiveQuotes?.getStockQuote?.(c);
+            if (!q || typeof q !== 'object') return null;
+            const pxRaw = q.price != null ? q.price : q.current_price;
+            const px = (pxRaw !== undefined && pxRaw !== null && pxRaw !== '') ? Number(pxRaw) : NaN;
+            const chgRaw = q.chg != null ? q.chg : (q.day1 != null ? q.day1 : q.changeRate);
+            const chg = (chgRaw !== undefined && chgRaw !== null && chgRaw !== '') ? Number(chgRaw) : NaN;
+            if (!(Number.isFinite(px) && px > 0) && !Number.isFinite(chg)) return null;
+            return {
+                price: (Number.isFinite(px) && px > 0) ? px : null,
+                chg: Number.isFinite(chg) ? chg : null
+            };
+        } catch (e) {
+            return null;
+        }
+    }
+
     function normalizeCalcParams(raw = {}) {
         const p = (raw && typeof raw === 'object') ? raw : {};
         const keys = Object.keys(p).filter(k => p[k] !== undefined && p[k] !== null && p[k] !== '');
@@ -2912,7 +2932,10 @@
                     }
 
                     // 당일 현재가 기준 3단계 가격 자동 주입 (롱/숏 방향에 맞게 손절·목표 자동 배치)
-                    const livePrice = parseFloat(stock.current_price || stock.price || 0);
+                    const liveBus = getLiveBusQuote(stock.code);
+                    const livePrice = (liveBus && liveBus.price !== null)
+                        ? liveBus.price
+                        : parseFloat(stock.current_price || stock.price || 0);
                     if (livePrice > 0) {
                         entryInput.value = livePrice;
                         const isShortDir = currentDirection === 'Short';
@@ -2940,16 +2963,17 @@
                     }
 
                     debounceTimer = setTimeout(async () => {
+                        const scannerState = typeof window.ChartScanner?.getState === 'function' ? window.ChartScanner.getState() : null;
                         let pool = [];
                         if (window.allStocks && window.allStocks.length > 0) {
                             pool = window.allStocks;
                         } else if (window.loadAllStocks) {
                             pool = await window.loadAllStocks();
-                        } else if (window.ChartScanner?.getState()?.universeStocks?.length > 0) {
-                            pool = window.ChartScanner.getState().universeStocks;
+                        } else if (scannerState?.universeStocks?.length > 0) {
+                            pool = scannerState.universeStocks;
                         }
 
-                        const overseasList = window.OVERSEAS_STOCKS || window.ChartScanner?.getState()?.overseasStocks || [];
+                        const overseasList = window.OVERSEAS_STOCKS || scannerState?.overseasUniverse || scannerState?.overseasStocks || [];
 
                         // 1. 국내 종목 필터링 (코드 일치 및 이름 일치 우선 정렬)
                         const krxMatches = pool.filter(s => {
@@ -2987,8 +3011,13 @@
                                 <span>클릭 시 현재가·손절가 자동 입력</span>
                             </div>
                             ${currentMatches.map((s, idx) => {
-                                const price = parseFloat(s.current_price || s.price || 0);
-                                const chg = s.day1 !== undefined && s.day1 !== null ? parseFloat(s.day1) : (s.changeRate !== undefined ? parseFloat(s.changeRate) : 0);
+                                const liveBus = getLiveBusQuote(s.code);
+                                const price = (liveBus && liveBus.price !== null)
+                                    ? liveBus.price
+                                    : parseFloat(s.current_price || s.price || 0);
+                                const chg = (liveBus && liveBus.chg !== null)
+                                    ? liveBus.chg
+                                    : (s.day1 !== undefined && s.day1 !== null ? parseFloat(s.day1) : (s.changeRate !== undefined ? parseFloat(s.changeRate) : 0));
                                 const isUp = chg >= 0;
                                 const chgClass = isUp ? 'up' : 'down';
                                 const sign = isUp ? '+' : '';
@@ -3950,24 +3979,45 @@
                         const krPool = Array.isArray(window.allStocks) ? window.allStocks : [];
                         const krHits = krPool.filter(s =>
                             String(s.name || '').toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q)
-                        ).slice(0, 7).map(s => ({ code: String(s.code), name: String(s.name), market: resolveTraderKrMarket(s), price: Number(s.current_price || 0) }));
-                        const usPool = window.ChartScanner?.getState?.()?.overseasUniverse || [];
+                        ).slice(0, 7).map(s => {
+                            const liveBus = getLiveBusQuote(s.code);
+                            const px = (liveBus && liveBus.price !== null) ? liveBus.price : Number(s.current_price || s.price || 0);
+                            const chg = (liveBus && liveBus.chg !== null) ? liveBus.chg : (s.day1 !== undefined && s.day1 !== null ? Number(s.day1) : null);
+                            return { code: String(s.code), name: String(s.name), market: resolveTraderKrMarket(s), price: px, chg, isOverseas: false };
+                        });
+                        const scannerState = typeof window.ChartScanner?.getState === 'function' ? window.ChartScanner.getState() : null;
+                        const usPool = window.OVERSEAS_STOCKS || scannerState?.overseasUniverse || scannerState?.overseasStocks || [];
                         const usHits = usPool.filter(u =>
                             String(u.code || '').toLowerCase().includes(q) || String(u.name || '').toLowerCase().includes(q)
-                        ).slice(0, 5).map(u => ({ code: String(u.code).toUpperCase(), name: String(u.name || u.code), market: 'US Equity', price: Number(u.price || 0) }));
+                        ).slice(0, 5).map(u => {
+                            const codeUp = String(u.code).toUpperCase();
+                            const liveBus = getLiveBusQuote(codeUp);
+                            const px = (liveBus && liveBus.price !== null) ? liveBus.price : Number(u.price || u.current_price || 0);
+                            const chg = (liveBus && liveBus.chg !== null) ? liveBus.chg : (u.changeRate !== undefined && u.changeRate !== null ? Number(u.changeRate) : (u.day1 !== undefined && u.day1 !== null ? Number(u.day1) : null));
+                            return { code: codeUp, name: String(u.name || u.code), market: 'US Equity', price: px, chg, isOverseas: true };
+                        });
                         const list = [...krHits, ...usHits].slice(0, 10);
                         if (!list.length) { hidePlanAc(); return; }
-                        planAcBox.innerHTML = list.map((it, idx) => `
+                        planAcBox.innerHTML = list.map((it, idx) => {
+                            const pxHtml = it.price > 0
+                                ? `<span class="tw-stock-autocomplete-price">${it.isOverseas ? `$${it.price.toLocaleString()}` : `${it.price.toLocaleString()}원`}</span>`
+                                : '';
+                            const chgHtml = (it.chg !== null && Number.isFinite(it.chg))
+                                ? `<span class="tw-stock-autocomplete-chg ${it.chg >= 0 ? 'up' : 'down'}">${it.chg >= 0 ? '+' : ''}${it.chg.toFixed(2)}%</span>`
+                                : '';
+                            return `
                             <div class="tw-stock-autocomplete-item" data-pac-idx="${idx}">
                                 <div class="tw-stock-autocomplete-left">
                                     <span class="tw-stock-autocomplete-name">${escTwHtml(it.name)}</span>
                                     <span class="tw-stock-autocomplete-code">${escTwHtml(it.code)}</span>
-                                </div>
-                                <div class="tw-stock-autocomplete-right">
                                     <span class="tw-stock-autocomplete-badge">${escTwHtml(it.market)}</span>
                                 </div>
+                                <div class="tw-stock-autocomplete-right">
+                                    ${pxHtml}${chgHtml}
+                                </div>
                             </div>
-                        `).join('');
+                        `;
+                        }).join('');
                         planAcBox.style.display = 'block';
                         planAcBox.querySelectorAll('[data-pac-idx]').forEach(el => {
                             el.addEventListener('click', (ev) => {
@@ -3980,6 +4030,10 @@
                                     if (picked.market === 'KOSPI' || picked.market === 'KOSDAQ' || picked.market === 'US Equity') {
                                         planMarketSel.value = picked.market;
                                     }
+                                }
+                                const planEntryInp = container.querySelector('#plan-calc-entry');
+                                if (planEntryInp && !planEntryInp.value && picked.price > 0) {
+                                    planEntryInp.value = picked.price;
                                 }
                                 hidePlanAc();
                             });

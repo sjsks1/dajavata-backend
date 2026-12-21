@@ -231,21 +231,48 @@
         return `<button type="button" class="qh-note-pill" data-qh-note-code="${esc(code)}" data-qh-note-name="${esc(name || code)}" title="${esc(tip)}" style="margin-left:5px; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:800; background:rgba(16,185,129,0.16); border:1px solid rgba(16,185,129,0.48); color:#10b981; cursor:pointer; vertical-align:middle; font-family:inherit;">📝${firstTag}</button>`;
     }
 
-    // 차트 스캐너 연동 헬퍼 (한국 전 종목 + 미국 6,000+ 전 종목 완벽 직결)
-    window.openInDajavataScanner = async function (code, name) {
+    // 차트 스캐너 연동 헬퍼 (한국 전 종목 + 미국 6,000+ 전 종목 완벽 직결 + 3rd opts 완전 전달)
+    const _preLoadOpenInDajavataScanner = async function (code, name, opts = null) {
         if (!code || code === 'MACRO') return;
-        if (!window.ChartScanner && typeof window.ensureChartScannerLoaded === 'function') {
+        if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
             try {
                 await window.ensureChartScannerLoaded();
             } catch (e) {}
+        }
+        // chart_scanner.js 로드 완료 후 실제 구현이 설치되었으면 opts(autoIndicators/preset/tf/invertScale) 포함 그대로 위임
+        if (window.openInDajavataScanner && window.openInDajavataScanner !== _preLoadOpenInDajavataScanner) {
+            const normOpts = (opts && typeof opts === 'object') ? { ...opts } : null;
+            if (normOpts && normOpts.tf && !normOpts.timeframe) {
+                normOpts.timeframe = normOpts.tf;
+            }
+            const ret = window.openInDajavataScanner(code, name, normOpts);
+            if (normOpts && normOpts.invertScale !== undefined && window.ChartScanner && typeof window.ChartScanner.setInvertScale === 'function') {
+                setTimeout(() => window.ChartScanner.setInvertScale(!!normOpts.invertScale), 180);
+            }
+            return ret;
         }
         if (window.ChartScanner && typeof window.ChartScanner.show === 'function') {
             if (typeof window._dajavataUpdateUrlState === 'function') {
                 window._dajavataUpdateUrlState({ view: 'scanner', code: code, id: null, name: null, tab: null, action: null, market: null, page: null });
             }
+            if (opts && typeof opts === 'object') {
+                if (Array.isArray(opts.autoIndicators) && opts.autoIndicators.length && typeof window.ChartScanner.queueAutoIndicators === 'function') {
+                    window.ChartScanner.queueAutoIndicators(opts.autoIndicators);
+                }
+                if (opts.preset && typeof window.ChartScanner.applyQuantPreset === 'function') {
+                    setTimeout(() => window.ChartScanner.applyQuantPreset(String(opts.preset)), 140);
+                }
+                const tfVal = opts.tf || opts.timeframe;
+                if (tfVal && typeof window.ChartScanner.setTimeframe === 'function') {
+                    setTimeout(() => window.ChartScanner.setTimeframe(tfVal, true), 120);
+                }
+            }
             window.ChartScanner.show();
             if (typeof window.ChartScanner.selectStock === 'function') {
-                window.ChartScanner.selectStock(code, name || '', { skipUrlSync: false });
+                window.ChartScanner.selectStock(code, name || '', { skipUrlSync: false, tfOverride: (opts && (opts.tf || opts.timeframe)) || undefined });
+            }
+            if (opts && opts.invertScale !== undefined && typeof window.ChartScanner.setInvertScale === 'function') {
+                setTimeout(() => window.ChartScanner.setInvertScale(!!opts.invertScale), 180);
             }
         } else {
             const isKR = !isUsSafe(code);
@@ -255,6 +282,7 @@
             window.open(url, '_blank');
         }
     };
+    window.openInDajavataScanner = _preLoadOpenInDajavataScanner;
 
     // KST 기준 현재 슬롯 시각 포맷 헬퍼 (평일 08:15 ~ 20:15 매시 15분 정기 슬롯 동기화)
     function formatEffectiveQuantUpdateTime(rawUpdatedStr) {
@@ -456,10 +484,15 @@
 
         try {
             const pmap = {};
-            // 1차: 시총 상위 600종목 일괄 실시간 조회 (1회 호출로 대형주·Peer·MarketView·Guru 거의 100% 커버)
-            const r1 = await fetch(`${API_BASE}/api/market/heatmap-live`, { cache: 'no-cache' });
-            if (r1.ok) {
-                const d1 = await r1.json();
+            // 1차: 통합 실시간 시세 버스(window.DajavataLiveQuotes) 우선 재사용 -> 시총 상위 600종목 0ms 캐시/중복제거 조회
+            let d1 = null;
+            if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function') {
+                d1 = await window.DajavataLiveQuotes.fetchOrReuse(false, 60000);
+            } else {
+                const r1 = await fetch(`${API_BASE}/api/market/heatmap-live`, { cache: 'no-cache' });
+                if (r1.ok) d1 = await r1.json();
+            }
+            if (d1) {
                 const stObj = (d1 && d1.stocks) || {};
                 Object.keys(stObj).forEach(code => {
                     const it = stObj[code];

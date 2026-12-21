@@ -50,6 +50,12 @@
 /news_wire.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/dajavata_suite.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/chart_tv_legends.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /style.css
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 

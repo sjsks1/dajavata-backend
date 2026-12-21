@@ -4468,7 +4468,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             return {"ok": True, "ticket": safe_tkt}
 
         elif action == "admin_reply_ticket":
-            if not is_authorized_admin(token=body.get("token")):
+            if not is_admin:
                 raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다.")
             tkt_id = str(body.get("ticketId") or "")
             reply_txt = sanitize_html_content(str(body.get("reply") or "")).strip()

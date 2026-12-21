@@ -33,6 +33,7 @@
         discSub: 'all',            // all | dart | sec_8k | sec_form4
         highOnly: false,
         dedupeEnabled: true,
+        autoSyncHoldings: true,
         searchQuery: '',
         visibleLimit: INITIAL_VISIBLE,
         watchTerms: [],
@@ -116,6 +117,7 @@
                 if (typeof p.autoRefresh === 'boolean') state.autoRefresh = p.autoRefresh;
                 if (typeof p.compactMode === 'boolean') state.compactMode = p.compactMode;
                 if (typeof p.dedupeEnabled === 'boolean') state.dedupeEnabled = p.dedupeEnabled;
+                if (typeof p.autoSyncHoldings === 'boolean') state.autoSyncHoldings = p.autoSyncHoldings;
                 if (typeof p.notifyEnabled === 'boolean' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
                     state.notifyEnabled = p.notifyEnabled;
                 }
@@ -154,6 +156,7 @@
                 notifyEnabled: state.notifyEnabled,
                 compactMode: state.compactMode,
                 dedupeEnabled: state.dedupeEnabled,
+                autoSyncHoldings: state.autoSyncHoldings,
             }));
         } catch (e) {}
     }
@@ -351,7 +354,58 @@
         return shortDt ? `${rel} · ${shortDt}` : rel;
     }
 
-    function matchesWatchlist(item) {
+    function getSyncedPortfolioTerms() {
+        const codes = new Set();
+        const krNames = new Set();
+
+        const addPair = (rawCode, rawName) => {
+            const c = String(rawCode || '').trim().toUpperCase();
+            if (c) codes.add(c);
+            const n = String(rawName || '').trim();
+            if (n.length >= 2 && /[가-힣]/.test(n)) {
+                krNames.add(n.toLowerCase());
+            }
+        };
+
+        // 1) PRO 실시간 워치리스트 (dajavata_watchlist_v1)
+        try {
+            const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+            if (Array.isArray(wl)) {
+                wl.forEach((w) => {
+                    if (w && typeof w === 'object') addPair(w.code || w.symbol, w.name || w.stockName);
+                });
+            }
+        } catch (e) {}
+
+        // 2) 포트폴리오 X-Ray 보유 종목 (dajavata_xray_state_v1.holdings)
+        try {
+            const xray = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
+            if (xray && Array.isArray(xray.holdings)) {
+                xray.holdings.forEach((h) => {
+                    if (h && typeof h === 'object') addPair(h.code || h.symbol, h.name || h.stockName);
+                });
+            }
+        } catch (e) {}
+
+        // 3) 트레이더 룸 오늘의 매매 관심종목 (dajavata_trader_db_v1.focusList)
+        try {
+            const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+            if (tdb && Array.isArray(tdb.focusList)) {
+                tdb.focusList.forEach((f) => {
+                    if (!f || typeof f !== 'object') return;
+                    addPair(f.code || f.symbol || f.stockCode, f.name || f.stockName);
+                    if (typeof f.text === 'string' && f.text) {
+                        const m = f.text.match(/(?:\[관심종목\]\s*)?([가-힣A-Za-z0-9&.\-\s]{2,24}?)\s*\(([0-9]{6}|[A-Z][A-Z0-9.\-]{0,5})\)/);
+                        if (m) addPair(m[2], m[1]);
+                    }
+                });
+            }
+        } catch (e) {}
+
+        return { codes, krNames };
+    }
+
+    function matchesManualWatchlist(item) {
         if (!state.watchTerms.length) return false;
         const hay = (
             (item.title || '') + ' ' +
@@ -362,9 +416,37 @@
         return state.watchTerms.some((term) => hay.includes(term.toLowerCase()));
     }
 
+    function matchesSyncedPortfolio(item, syncedTerms) {
+        if (!state.autoSyncHoldings) return false;
+        const synced = syncedTerms || getSyncedPortfolioTerms();
+        if (!synced || (synced.codes.size === 0 && synced.krNames.size === 0)) return false;
+
+        // 1) 엄격한 ticker code 일치 (1~2글자 미국 티커 F, T, MU, AI 등 본문 오탐 원천 차단)
+        const tickers = Array.isArray(item.tickers) ? item.tickers : [];
+        if (synced.codes.size > 0 && tickers.some((t) => t && t.code && synced.codes.has(String(t.code).trim().toUpperCase()))) {
+            return true;
+        }
+        // 2) 한글 종목명 (2글자 이상) 부분일치
+        if (synced.krNames.size > 0) {
+            if (tickers.some((t) => t && t.name && synced.krNames.has(String(t.name).trim().toLowerCase()))) {
+                return true;
+            }
+            const krHay = ((item.title || '') + ' ' + (item.summary || '')).toLowerCase();
+            for (const krName of synced.krNames) {
+                if (krName.length >= 2 && krHay.includes(krName)) return true;
+            }
+        }
+        return false;
+    }
+
+    function matchesWatchlist(item, syncedTerms) {
+        return matchesManualWatchlist(item) || matchesSyncedPortfolio(item, syncedTerms);
+    }
+
     function getFilteredItems() {
         const q = (state.searchQuery || '').trim().toLowerCase();
         const sourceList = state.activeTab === 'saved' ? state.bookmarks : state.items;
+        const syncedTerms = (state.activeTab === 'watch' && state.autoSyncHoldings) ? getSyncedPortfolioTerms() : null;
         return sourceList.filter((item) => {
             if (state.activeTab === 'kr' && !(item.market === 'KR' && item.kind === 'news')) return false;
             if (state.activeTab === 'us' && !(item.market === 'US' && item.kind === 'news')) return false;
@@ -374,7 +456,7 @@
                     if (!(item.kind === 'sec_form4' && item.insiderMeta && item.insiderMeta.action === 'BUY')) return false;
                 } else if (state.discSub !== 'all' && item.kind !== state.discSub) return false;
             }
-            if (state.activeTab === 'watch' && !matchesWatchlist(item)) return false;
+            if (state.activeTab === 'watch' && !matchesWatchlist(item, syncedTerms)) return false;
             if (state.highOnly && item.importance !== 'high') return false;
             if (q) {
                 const hay = (
@@ -416,8 +498,10 @@
 
         // Opt-in desktop notification ONLY on subsequent live polls for truly new items
         if (isPollUpdate && state.notifyEnabled && arrivedNew.length && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-            const matched = state.watchTerms.length
-                ? arrivedNew.filter((it) => matchesWatchlist(it))
+            const synced = state.autoSyncHoldings ? getSyncedPortfolioTerms() : { codes: new Set(), krNames: new Set() };
+            const hasWatchSource = state.watchTerms.length > 0 || (state.autoSyncHoldings && (synced.codes.size > 0 || synced.krNames.size > 0));
+            const matched = hasWatchSource
+                ? arrivedNew.filter((it) => matchesWatchlist(it, synced))
                 : arrivedNew.filter((it) => it.importance === 'high');
             if (matched.length) {
                 const top = matched[0];
@@ -717,10 +801,12 @@
         render();
     }
 
-    function renderCardHtml(entry) {
+    function renderCardHtml(entry, syncedTerms) {
         const item = entry && entry.item ? entry.item : entry;
         const dupes = (entry && Array.isArray(entry.dupes)) ? entry.dupes : [];
-        const isWatchHit = matchesWatchlist(item);
+        const isManualWatchHit = matchesManualWatchlist(item);
+        const isPortfolioHit = matchesSyncedPortfolio(item, syncedTerms);
+        const isWatchHit = isManualWatchHit || isPortfolioHit;
         const isNew = state.newIds.has(item.id);
         const isBookmarked = state.bookmarkIdSet.has(item.id);
         const isRead = state.readIdSet.has(item.id);
@@ -812,7 +898,8 @@
                     <span class="nw-mkt-badge ${mktCls}">${mktLabel}</span>
                     <span class="nw-sig-badge ${esc(sigCls)}">${esc(item.badge || '실시간 속보')}</span>
                     ${isNew ? '<span class="nw-new-badge">NEW</span>' : ''}
-                    ${isWatchHit ? '<span class="nw-watch-badge">⭐ 내 관심</span>' : ''}
+                    ${isPortfolioHit ? '<span class="nw-portfolio-badge" title="내 워치리스트·포트폴리오 X-Ray·트레이더 룸 관심종목 자동 연동 매칭">💼 내 보유/관심</span>' : ''}
+                    ${isManualWatchHit ? '<span class="nw-watch-badge">⭐ 내 관심</span>' : ''}
                     ${isRead ? '<span class="nw-read-badge">읽음</span>' : ''}
                     ${dupes.length ? `<button type="button" class="nw-dupe-pill${isClusterOpen ? ' open' : ''}" data-nw-expand-cluster="${esc(item.id)}" title="유사·중복 보도 펼쳐보기">+${dupes.length} 유사 보도 ${isClusterOpen ? '▴' : '▾'}</button>` : ''}
                     <span class="nw-source">${esc(item.source || '')}</span>
@@ -856,7 +943,9 @@
         const secF4BuyCnt = state.items.filter((x) => x.kind === 'sec_form4' && x.insiderMeta && x.insiderMeta.action === 'BUY').length;
         const discCnt = dartCnt + sec8kCnt + secF4Cnt;
         const highCnt = state.items.filter((x) => x.importance === 'high').length;
-        const watchCnt = state.watchTerms.length ? state.items.filter(matchesWatchlist).length : 0;
+        const synced = state.autoSyncHoldings ? getSyncedPortfolioTerms() : { codes: new Set(), krNames: new Set() };
+        const hasWatchSource = state.watchTerms.length > 0 || (state.autoSyncHoldings && (synced.codes.size > 0 || synced.krNames.size > 0));
+        const watchCnt = hasWatchSource ? state.items.filter((it) => matchesWatchlist(it, synced)).length : 0;
 
         const statVals = root.querySelectorAll('.nw-stats-grid .nw-stat-val');
         const statsArr = [`${state.items.length}건`, `${highCnt}건`, `${krNewsCnt}건`, `${usNewsCnt}건`, `${discCnt}건`];
@@ -907,10 +996,12 @@
         }
 
         const filtered = getFilteredItems();
+        const syncedForRender = state.autoSyncHoldings ? getSyncedPortfolioTerms() : { codes: new Set(), krNames: new Set() };
         if (!filtered.length) {
             let msg = '선택한 필터 조건에 일치하는 속보·공시가 없습니다.';
-            if (state.activeTab === 'watch' && !state.watchTerms.length) {
-                msg = '상단 "내 관심 종목·키워드"에 종목명이나 키워드(예: 삼성전자, NVDA, FOMC)를 추가하면 맞춤 속보만 모아볼 수 있습니다.';
+            const hasWatchSource = state.watchTerms.length > 0 || (state.autoSyncHoldings && (syncedForRender.codes.size > 0 || syncedForRender.krNames.size > 0));
+            if (state.activeTab === 'watch' && !hasWatchSource) {
+                msg = '상단 "내 관심 종목·키워드"에 종목명이나 키워드(예: 삼성전자, NVDA, FOMC)를 추가하거나 워치리스트·포트폴리오를 등록하면 맞춤 속보만 모아볼 수 있습니다.';
             } else if (state.activeTab === 'saved' && !state.bookmarks.length) {
                 msg = '저장된 속보가 없습니다. 각 뉴스 카드 우측 하단의 "☆ 저장" 버튼을 눌러 보관해 보세요. (브라우저 로컬 저장 · 최대 80건)';
             }
@@ -926,7 +1017,7 @@
                 <button type="button" class="nw-ctrl-btn primary" id="nw-btn-export-saved-md">📋 마크다운 리서치 복사</button>
             </div>
         ` : '';
-        let htmlStr = savedExportBar + visible.map(renderCardHtml).join('');
+        let htmlStr = savedExportBar + visible.map((en) => renderCardHtml(en, syncedForRender)).join('');
         if (clustered.length > visible.length) {
             htmlStr += `
                 <div class="nw-load-more-wrap">
@@ -964,7 +1055,10 @@
         const secCnt = state.items.filter((x) => x.kind === 'sec_8k' || x.kind === 'sec_form4').length;
         const discCnt = dartCnt + secCnt;
         const highCnt = state.items.filter((x) => x.importance === 'high').length;
-        const watchCnt = state.watchTerms.length ? state.items.filter(matchesWatchlist).length : 0;
+        const syncedPortfolio = getSyncedPortfolioTerms();
+        const syncedTotalCnt = new Set([...syncedPortfolio.codes, ...syncedPortfolio.krNames]).size;
+        const hasWatchSource = state.watchTerms.length > 0 || (state.autoSyncHoldings && (syncedPortfolio.codes.size > 0 || syncedPortfolio.krNames.size > 0));
+        const watchCnt = hasWatchSource ? state.items.filter((it) => matchesWatchlist(it, syncedPortfolio)).length : 0;
         const hotTickers = computeHotTickers();
 
         const unusedPresets = PRESET_KEYWORDS.filter(
@@ -1072,6 +1166,9 @@
                         </button>
                     </div>
                     <div class="nw-toolbar-right">
+                        <button type="button" class="nw-ctrl-btn nw-auto-sync-btn${state.autoSyncHoldings ? ' active' : ''}" id="nw-btn-auto-sync" title="워치리스트·포트폴리오 X-Ray·트레이더 룸 관심종목을 속보·공시와 자동 연동">
+                            🔗 내 보유·관심 자동 연동${syncedTotalCnt > 0 ? ` (${syncedTotalCnt})` : ''}
+                        </button>
                         <button type="button" class="nw-ctrl-btn${state.dedupeEnabled ? ' active' : ''}" id="nw-btn-dedupe" title="6시간 내 유사 헤드라인 자동 묶기">
                             🧩 중복묶기 ${state.dedupeEnabled ? 'ON' : 'OFF'}
                         </button>
@@ -1149,6 +1246,16 @@
         if (refreshBtn) {
             refreshBtn.addEventListener('click', () => {
                 loadData({ forceRefresh: true, isPoll: false });
+            });
+        }
+
+        const autoSyncBtn = root.querySelector('#nw-btn-auto-sync');
+        if (autoSyncBtn) {
+            autoSyncBtn.addEventListener('click', () => {
+                state.autoSyncHoldings = !state.autoSyncHoldings;
+                state.visibleLimit = INITIAL_VISIBLE;
+                savePrefs();
+                render();
             });
         }
 
@@ -1387,6 +1494,7 @@
     }
 
     function hideAllOtherContainers() {
+        if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
         const ids = [
             'default-view-container',
             'chart-scanner-container',

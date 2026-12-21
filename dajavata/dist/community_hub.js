@@ -328,8 +328,31 @@
                 body: JSON.stringify(payload)
             });
             if (r.ok) return await r.json();
+            if (r.status === 403) {
+                let detail = '';
+                try {
+                    const errJson = await r.json();
+                    if (errJson && (errJson.detail || errJson.error || errJson.message)) {
+                        detail = String(errJson.detail || errJson.error || errJson.message);
+                    }
+                } catch (e) {}
+                return {
+                    ok: false,
+                    status: 403,
+                    error: detail || '다른 기기에서 등록된 동기화 코드입니다. 복구 키를 입력해 주세요.'
+                };
+            }
         } catch (e) {}
         return null;
+    }
+
+    function handleCrossDevice403(res) {
+        if (res && res.status === 403) {
+            notify('이 동기화 코드는 다른 기기의 보안 키로 보호되고 있습니다. [클라우드 백업/복구]에서 기존 기기의 복구 키를 입력해 연동해 주세요.');
+            openCloudSyncModal();
+            return true;
+        }
+        return false;
     }
 
     // 공통 모달 빌더
@@ -445,18 +468,26 @@
                 joined_at: cur ? cur.joined_at : today
             };
 
+            const regRes = await postCommunityApi({
+                action: 'register_profile',
+                userId: uid,
+                nickname: nick,
+                provider: 'kakao'
+            });
+            if (regRes && regRes.status === 403) {
+                saveCurrentUser(newProfile);
+                modal.close();
+                render();
+                handleCrossDevice403(regRes);
+                return;
+            }
+
             saveCurrentUser(newProfile);
             if (state.db) {
                 state.db.profiles[uid] = newProfile;
                 recomputeAllTiers();
                 saveLocalCommunityDb();
             }
-            await postCommunityApi({
-                action: 'register_profile',
-                userId: uid,
-                nickname: nick,
-                provider: 'kakao'
-            });
 
             modal.close();
             render();
@@ -1349,6 +1380,19 @@
                 ]
             };
 
+            const svRes = await postCommunityApi({
+                action: 'share_vault',
+                ...newItem
+            });
+            if (svRes && svRes.status === 403) {
+                modal.close();
+                handleCrossDevice403(svRes);
+                return;
+            }
+            if (svRes && svRes.item && svRes.item.id) {
+                newItem.id = svRes.item.id;
+            }
+
             state.db.vaultItems.unshift(newItem);
             state.user.ap = (Number(state.user.ap) || 0) + 1;
             state.user.passes = (Number(state.user.passes) || 0) + 1;
@@ -1356,15 +1400,6 @@
             recomputeAllTiers();
             saveCurrentUser(state.user);
             saveLocalCommunityDb();
-
-            const svRes = await postCommunityApi({
-                action: 'share_vault',
-                ...newItem
-            });
-            if (svRes && svRes.item && svRes.item.id) {
-                newItem.id = svRes.item.id;
-                saveLocalCommunityDb();
-            }
 
             modal.close();
             render();
@@ -1393,6 +1428,10 @@
                 notify('보유한 인사이트 패스가 부족합니다. 내 작도를 1건 공유하면 즉시 +1 패스가 충전됩니다!');
                 return;
             }
+            const impRes = await postCommunityApi({ action: 'import_vault', itemId: it.id, userId: state.user.id });
+            if (handleCrossDevice403(impRes)) {
+                return;
+            }
             state.user.passes = Math.max(0, (Number(state.user.passes) || 0) - 1);
             if (state.user.id && state.db.profiles && state.db.profiles[state.user.id]) {
                 state.db.profiles[state.user.id].passes = state.user.passes;
@@ -1408,7 +1447,6 @@
             recomputeAllTiers();
             saveCurrentUser(state.user);
             saveLocalCommunityDb();
-            postCommunityApi({ action: 'import_vault', itemId: it.id, userId: state.user.id });
         }
 
         if (toTraderRoom) {
@@ -1818,13 +1856,17 @@
                 created_at: getKstNowStamp(),
                 comments: []
             };
-            state.db.loungePosts.unshift(newP);
-            saveLocalCommunityDb();
             const postRes = await postCommunityApi({ action: 'create_post', ...newP });
+            if (postRes && postRes.status === 403) {
+                modal.close();
+                handleCrossDevice403(postRes);
+                return;
+            }
             if (postRes && postRes.post && postRes.post.id) {
                 newP.id = postRes.post.id;
-                saveLocalCommunityDb();
             }
+            state.db.loungePosts.unshift(newP);
+            saveLocalCommunityDb();
             modal.close();
             render();
             notify('마켓 라운지에 새 글이 등록되었습니다!');
@@ -2080,12 +2122,6 @@
             const title = modal.querySelector('#al-rq-title').value.trim();
             const body = modal.querySelector('#al-rq-body').value.trim();
 
-            state.user.passes = Math.max(0, curPasses - reward);
-            if (state.user.id && state.db.profiles && state.db.profiles[state.user.id]) {
-                state.db.profiles[state.user.id].passes = state.user.passes;
-            }
-            saveCurrentUser(state.user);
-
             const newRq = {
                 id: 'req-' + Date.now(),
                 status: 'open',
@@ -2102,13 +2138,22 @@
                 acceptedAnswerId: null,
                 answers: []
             };
-            state.db.researchRequests.unshift(newRq);
-            saveLocalCommunityDb();
             const rqRes = await postCommunityApi({ action: 'create_request', ...newRq });
+            if (rqRes && rqRes.status === 403) {
+                modal.close();
+                handleCrossDevice403(rqRes);
+                return;
+            }
             if (rqRes && rqRes.request && rqRes.request.id) {
                 newRq.id = rqRes.request.id;
-                saveLocalCommunityDb();
             }
+            state.user.passes = Math.max(0, curPasses - reward);
+            if (state.user.id && state.db.profiles && state.db.profiles[state.user.id]) {
+                state.db.profiles[state.user.id].passes = state.user.passes;
+            }
+            saveCurrentUser(state.user);
+            state.db.researchRequests.unshift(newRq);
+            saveLocalCommunityDb();
             modal.close();
             render();
             notify('리서치 의뢰가 등록되었습니다!');
@@ -3181,15 +3226,22 @@
         homeState.liveSyncInFlight = true;
 
         // 3. 백엔드 일괄 실시간 히트맵 & 28대 글로벌 지수 API (/api/market/heatmap-live) 호출
-        //    Render 콜드 부팅 + 실시간 수집 여유 타임아웃(35초) 및 실패 시 자동 재시도(최대 2회)
-        const ctrlLive = new AbortController();
-        const tidLive = setTimeout(() => ctrlLive.abort(), 35000);
-        const liveUrl = `${API_BASE}/api/market/heatmap-live${forceFetch ? '?refresh=true&t=' + Date.now() : '?t=' + Math.floor(Date.now() / 60000)}`;
-        fetch(liveUrl, { signal: ctrlLive.signal, cache: 'no-store' })
-            .then(r => {
-                clearTimeout(tidLive);
-                return r.ok ? r.json() : null;
-            })
+        //    [U-1] 통합 시세 버스(window.DajavataLiveQuotes) 우선 재사용 + Render 콜드 부팅 여유 타임아웃(35초) 및 자동 재시도
+        let ctrlLive = null;
+        let tidLive = null;
+        const liveFetchPromise = (!forceFetch && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function')
+            ? window.DajavataLiveQuotes.fetchOrReuse(false, 60000)
+            : (() => {
+                ctrlLive = new AbortController();
+                tidLive = setTimeout(() => ctrlLive.abort(), 35000);
+                const liveUrl = `${API_BASE}/api/market/heatmap-live${forceFetch ? '?refresh=true&t=' + Date.now() : '?t=' + Math.floor(Date.now() / 60000)}`;
+                return fetch(liveUrl, { signal: ctrlLive.signal, cache: 'no-store' })
+                    .then(r => {
+                        clearTimeout(tidLive);
+                        return r.ok ? r.json() : null;
+                    });
+            })();
+        liveFetchPromise
             .then(data => {
                 homeState.liveSyncInFlight = false;
                 if (!data || !data.ok) {
@@ -3198,6 +3250,15 @@
                 homeState.liveSyncStarted = true;
                 homeState.liveRetryCount = 0;
                 window._dajavataHeatmapLiveCache = { ts: Date.now(), data };
+                if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.applyToGlobalPools === 'function') {
+                    window.DajavataLiveQuotes.applyToGlobalPools(data);
+                }
+                if (forceFetch) {
+                    const cnt = (data.stocks && typeof data.stocks === 'object') ? Object.keys(data.stocks).length : 0;
+                    try {
+                        window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: Date.now(), count: cnt } }));
+                    } catch (e) {}
+                }
                 const updated = applySnapshotPayload(data, true);
                 const box = document.getElementById('main-home-dashboard');
                 if (updated && box && box.style.display !== 'none') {
@@ -3238,7 +3299,7 @@
                 }
             })
             .catch(() => {
-                clearTimeout(tidLive);
+                if (tidLive) clearTimeout(tidLive);
                 homeState.liveSyncInFlight = false;
                 const btnR = document.getElementById('mh-btn-live-refresh');
                 if (btnR) { btnR.disabled = false; btnR.textContent = '↻ 실시간 갱신'; }

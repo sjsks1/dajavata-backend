@@ -354,6 +354,28 @@ def main():
         and "_dajavataHeatmapLiveCache" in ch_js
         and ".cs-live-refresh-btn" in cs_css,
     )
+    check(
+        "v102 Unified Live Quote Bus, complete ChartScanner proxy stub & off-screen CSS deferral",
+        "window.DajavataLiveQuotes" in app_js
+        and "dajavata:live-quotes-updated" in app_js
+        and "getState: function" in idx_html
+        and "media=\"print\" onload=\"this.media='all'\"" in idx_html
+        and "dajavata-backend.onrender.com" in idx_html
+        and "dajavata:scanner-loaded" in cs_js
+        and "attachProScannerHooks" in pro_js,
+    )
+    check(
+        "v102 Scanner Watchlist tab, Sort pills, My Position overlay, Inline Compare & News auto-sync",
+        'data-market="watchlist"' in cs_js
+        and "btn-scanner-watchlist-toggle" in cs_js
+        and "cs-sort-bar" in cs_js
+        and "getSavedPositionLevels" in cs_js
+        and "cs-compare-custom-pop" in cs_js
+        and "COMPARE_BENCHMARK_LIST" in cs_js
+        and "nw-btn-auto-sync" in nw_js
+        and "handleCrossDevice403" in ch_js
+        and "if not is_admin:" in main_py,
+    )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

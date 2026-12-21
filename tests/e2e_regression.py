@@ -1135,6 +1135,45 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             str(v101_res),
         )
 
+        # 9-7. v102: Scanner Watchlist tab, Sort pills, Header Watchlist toggle, My Position overlay & Inline Compare popover
+        v102_sc = page.evaluate("""() => {
+            const hasBus = !!(window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function');
+            const hasWlTab = !!document.querySelector('.cs-market-tab-btn[data-market="watchlist"]');
+            const hasSortBar = document.querySelectorAll('.cs-sort-bar button').length >= 4;
+            const hasWlBtn = !!document.getElementById('btn-scanner-watchlist-toggle');
+            const hasMyPos = !!document.getElementById('cs-chk-my-pos');
+            const cmpSel = document.getElementById('cs-compare-select');
+            let hasPop = false;
+            if (cmpSel) {
+                cmpSel.value = '__CUSTOM__';
+                cmpSel.dispatchEvent(new Event('change', { bubbles: true }));
+                const pop = document.getElementById('cs-compare-custom-pop');
+                hasPop = !!(pop && getComputedStyle(pop).display !== 'none');
+                if (pop) pop.style.display = 'none';
+            }
+            return { hasBus, hasWlTab, hasSortBar, hasWlBtn, hasMyPos, hasPop };
+        }""")
+        record(
+            "v102 U-1/U-2/U-3/U-6 Live Quote Bus, Scanner Watchlist/Sort/MyPos & Inline Compare Popover",
+            all(v102_sc.values()) and len(p_err) == 0,
+            str(v102_sc),
+        )
+
+        # 9-8. v102: News Wire Auto-Sync holdings toggle & Trader Room direct autocomplete (C-1 guard)
+        page.goto(f"{base_url}/?view=news-wire", wait_until="domcontentloaded")
+        page.wait_for_selector("#nw-btn-auto-sync", state="visible", timeout=timeout_ms)
+        has_nw_sync = page.locator("#nw-btn-auto-sync").is_visible()
+
+        page.goto(f"{base_url}/?view=trader&tab=trader-calc", wait_until="domcontentloaded")
+        page.wait_for_selector("#calc-item-name", state="visible", timeout=timeout_ms)
+        page.fill("#calc-item-name", "삼성")
+        page.wait_for_timeout(350)
+        record(
+            "v102 C-1/U-4 Trader Room autocomplete zero TypeError & News Wire auto-sync visible",
+            has_nw_sync and len(p_err) == 0,
+            f"has_nw_sync={has_nw_sync} errs={p_err[:2]}",
+        )
+
         record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()

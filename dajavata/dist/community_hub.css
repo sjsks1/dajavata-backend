@@ -1158,6 +1158,21 @@ body.light-theme .al-modal-box {
     color: #0f172a;
     box-shadow: 0 20px 60px rgba(15, 23, 42, 0.18);
 }
+body.light-theme .al-modal-box div[style*="rgba(16,185,129"] {
+    background: #ecfdf5 !important;
+    border-color: #a7f3d0 !important;
+    color: #065f46 !important;
+    box-shadow: 0 2px 10px rgba(6, 95, 70, 0.08) !important;
+}
+body.light-theme .al-modal-box [style*="#ecfdf5"],
+body.light-theme .al-modal-box strong[style*="#34d399"],
+body.light-theme .al-modal-box i[style*="#34d399"] {
+    color: #065f46 !important;
+}
+body.light-theme .al-modal-box [style*="#a7f3d0"],
+body.light-theme .al-modal-box [style*="#a7f3d0"] b {
+    color: #047857 !important;
+}
 body.light-theme .al-modal-header {
     background: #f8fafc;
     border-bottom-color: #e2e8f0;

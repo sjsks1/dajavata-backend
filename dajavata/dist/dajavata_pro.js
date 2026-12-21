@@ -36,6 +36,36 @@
         }
     }
 
+    function getLiveBusQuote(code) {
+        try {
+            const c = String(code || '').trim().toUpperCase();
+            if (!c) return null;
+            const q = window.DajavataLiveQuotes?.getStockQuote?.(c);
+            if (!q || typeof q !== 'object') return null;
+            const pxRaw = q.price != null ? q.price : q.current_price;
+            const px = (pxRaw !== undefined && pxRaw !== null && pxRaw !== '') ? Number(pxRaw) : NaN;
+            const chgRaw = q.chg != null ? q.chg : (q.day1 != null ? q.day1 : q.changeRate);
+            const chg = (chgRaw !== undefined && chgRaw !== null && chgRaw !== '') ? Number(chgRaw) : NaN;
+            if (!(Number.isFinite(px) && px > 0) && !Number.isFinite(chg)) return null;
+            return {
+                price: (Number.isFinite(px) && px > 0) ? px : null,
+                chg: Number.isFinite(chg) ? chg : null
+            };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function resolveLivePriceChg(code, fallbackPx, fallbackChg) {
+        const lq = getLiveBusQuote(code);
+        const px = (lq && lq.price !== null) ? lq.price : Number(fallbackPx || 0);
+        const chg = (lq && lq.chg !== null) ? lq.chg : Number(fallbackChg || 0);
+        return {
+            price: Number.isFinite(px) ? px : 0,
+            chg: Number.isFinite(chg) ? chg : 0
+        };
+    }
+
     function recordRecentStock(stockObj) {
         try {
             if (!stockObj || !stockObj.code) return;
@@ -43,15 +73,16 @@
             if (!code) return;
             const isUs = isUsStockSafe(stockObj);
             const name = String(stockObj.name || code).trim();
-            const price = Number(stockObj.current_price || stockObj.price || stockObj.lastPrice || 0);
-            const chg = Number(stockObj.day1 != null ? stockObj.day1 : (stockObj.chg != null ? stockObj.chg : 0));
+            const fallbackPx = Number(stockObj.current_price || stockObj.price || stockObj.lastPrice || 0);
+            const fallbackChg = Number(stockObj.day1 != null ? stockObj.day1 : (stockObj.chg != null ? stockObj.chg : 0));
+            const live = resolveLivePriceChg(code, fallbackPx, fallbackChg);
             const list = loadRecentStocks().filter(x => String(x.code || '').toUpperCase() !== code);
             list.unshift({
                 code,
                 name,
                 kind: isUs ? 'us' : 'kr',
-                price: Number.isFinite(price) ? price : 0,
-                chg: Number.isFinite(chg) ? chg : 0,
+                price: live.price,
+                chg: live.chg,
                 ts: Date.now()
             });
             localStorage.setItem(RECENT_STOCKS_KEY, JSON.stringify(list.slice(0, 8)));
@@ -217,7 +248,8 @@
         if (proState.usPoolLoaded && proState.usScreenerPool.length > 0) return proState.usPool;
         const map = new Map();
         try {
-            const csPool = window.ChartScanner?.getState?.()?.overseasUniverse || [];
+            const scannerState = typeof window.ChartScanner?.getState === 'function' ? window.ChartScanner.getState() : null;
+            const csPool = scannerState?.overseasUniverse || [];
             csPool.forEach(s => {
                 if (s && s.code) map.set(String(s.code).toUpperCase(), { code: String(s.code).toUpperCase(), name: s.name || s.code, price: s.price || 0, chg: s.changeRate || 0 });
             });
@@ -424,7 +456,8 @@
         if (!stockObj || !window.TraderRoom) return;
         recordRecentStock(stockObj);
         const isUs = isUsStockSafe(stockObj);
-        const px = Number(stockObj.current_price || stockObj.price || 0);
+        const live = resolveLivePriceChg(stockObj.code, stockObj.current_price || stockObj.price || 0, stockObj.day1 || 0);
+        const px = live.price;
         if (typeof window._dajavataUpdateUrlState === 'function') {
             window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', id: null, name: null, action: null, market: null, page: null });
         }
@@ -489,7 +522,8 @@
             const wl = loadWatchlist();
             const hit = wl.find(x => String(x.code || '').toUpperCase() === up);
             if (!hit) return '';
-            const px = Number(hit.lastPrice || fallbackPx || 0);
+            const busQ = getLiveBusQuote(up);
+            const px = (busQ && busQ.price !== null) ? busQ.price : Number(hit.lastPrice || fallbackPx || 0);
             const isShort = hit.direction === 'Short';
             const badges = [];
             const isTp = hit.targetPrice > 0 && px > 0 && (isShort ? px <= hit.targetPrice : px >= hit.targetPrice);
@@ -532,7 +566,8 @@
                 const c = String(s.code || '').toUpperCase();
                 if (!seen.has(c)) {
                     seen.add(c);
-                    results.push({ kind: 'kr', code: s.code, name: s.name, price: s.current_price || 0, chg: Number(s.day1 || 0), raw: s });
+                    const live = resolveLivePriceChg(c, s.current_price, s.day1);
+                    results.push({ kind: 'kr', code: s.code, name: s.name, price: live.price, chg: live.chg, raw: { ...s, current_price: live.price, day1: live.chg } });
                 }
             });
 
@@ -546,18 +581,21 @@
             }).slice(0, 5).forEach(u => {
                 if (!seen.has(u.code)) {
                     seen.add(u.code);
-                    results.push({ kind: 'us', code: u.code, name: u.name, price: u.price || 0, chg: Number(u.chg || 0), raw: { code: u.code, name: u.name, current_price: u.price || 0, day1: Number(u.chg || 0), isOverseas: true } });
+                    const live = resolveLivePriceChg(u.code, u.price, u.chg);
+                    results.push({ kind: 'us', code: u.code, name: u.name, price: live.price, chg: live.chg, raw: { code: u.code, name: u.name, current_price: live.price, day1: live.chg, isOverseas: true } });
                 }
             });
 
             if (/^[A-Z]{1,6}([.-][A-Z])?$/.test(qUpper) && !seen.has(qUpper)) {
-                results.unshift({ kind: 'us', code: qUpper, name: `${qUpper} (미국 티커)`, price: 0, chg: 0, raw: { code: qUpper, name: qUpper, current_price: 0, day1: 0, isOverseas: true } });
+                const live = resolveLivePriceChg(qUpper, 0, 0);
+                results.unshift({ kind: 'us', code: qUpper, name: `${qUpper} (미국 티커)`, price: live.price, chg: live.chg, raw: { code: qUpper, name: qUpper, current_price: live.price, day1: live.chg, isOverseas: true } });
             }
         } else {
             loadRecentStocks().slice(0, limit).forEach(r => {
                 if (!seen.has(r.code)) {
                     seen.add(r.code);
-                    results.push({ kind: r.kind || (isUsStockCode(r.code) ? 'us' : 'kr'), code: r.code, name: r.name, price: r.price || 0, chg: r.chg || 0, raw: { code: r.code, name: r.name, current_price: r.price || 0, day1: r.chg || 0, isOverseas: isUsStockCode(r.code) } });
+                    const live = resolveLivePriceChg(r.code, r.price, r.chg);
+                    results.push({ kind: r.kind || (isUsStockCode(r.code) ? 'us' : 'kr'), code: r.code, name: r.name, price: live.price, chg: live.chg, raw: { code: r.code, name: r.name, current_price: live.price, day1: live.chg, isOverseas: isUsStockCode(r.code) } });
                 }
             });
         }
@@ -824,19 +862,25 @@
                     const idx = cmdkFlatItems.length;
                     const isUs = r.kind === 'us' ? isUsStockSafe(r) : isUsStockSafe(r.code);
                     const liveKr = !isUs ? (window.allStocks || []).find(x => String(x.code) === String(r.code)) : null;
-                    const px = liveKr ? Number(liveKr.current_price || 0) : Number(r.price || 0);
-                    const chg = liveKr ? Number(liveKr.day1 || 0) : Number(r.chg || 0);
+                    const fallbackPx = liveKr ? Number(liveKr.current_price || 0) : Number(r.price || 0);
+                    const fallbackChg = liveKr ? Number(liveKr.day1 || 0) : Number(r.chg || 0);
+                    const live = resolveLivePriceChg(r.code, fallbackPx, fallbackChg);
+                    const px = live.price;
+                    const chg = live.chg;
                     const wlBadges = getWatchlistStatusBadgesHtml(r.code, px);
-                    const rawObj = liveKr || { code: r.code, name: r.name, current_price: px, day1: chg, isOverseas: isUs };
+                    const rawObj = liveKr
+                        ? { ...liveKr, current_price: px, day1: chg }
+                        : { code: r.code, name: r.name, current_price: px, day1: chg, isOverseas: isUs };
                     cmdkFlatItems.push({ kind: isUs ? 'us' : 'kr', code: r.code, name: r.name, price: px, chg, raw: rawObj });
                     const pxMeta = px > 0 ? (isUs ? `$${fmtNum(px, 2)}` : `${fmtNum(px)}원`) : '';
+                    const chgMeta = px > 0 ? ` · <span class="${chg >= 0 ? 'pro-pos' : 'pro-neg'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>` : '';
                     html += `
                         <div class="pro-cmdk-item ${idx === 0 ? 'active' : ''}" data-cmdk-idx="${idx}">
                             <div class="pro-cmdk-item-main">
                                 <span class="pro-cmdk-badge recent">최근</span>
                                 <span class="pro-cmdk-badge ${isUs ? 'us' : 'kr'}">${isUs ? 'US' : 'KRX'}</span>
                                 <span class="pro-cmdk-name">${esc(r.name)}</span>
-                                <span class="pro-cmdk-meta">${esc(r.code)}${pxMeta ? ` · ${pxMeta}` : ''}</span>
+                                <span class="pro-cmdk-meta">${esc(r.code)}${pxMeta ? ` · ${pxMeta}${chgMeta}` : ''}</span>
                                 ${wlBadges}
                             </div>
                             <div class="pro-cmdk-actions">
@@ -876,15 +920,16 @@
             html += `<div class="pro-cmdk-group-title">${q ? '🇰🇷 국내 주식 검색 결과' : '🇰🇷 국내 대표 대형주 빠른 이동'}</div>`;
             krMatches.forEach(s => {
                 const idx = cmdkFlatItems.length;
-                const d1 = Number(s.day1 || 0);
-                const wlBadges = getWatchlistStatusBadgesHtml(s.code, s.current_price);
-                cmdkFlatItems.push({ kind: 'kr', code: s.code, name: s.name, price: s.current_price, chg: d1, raw: s });
+                const live = resolveLivePriceChg(s.code, s.current_price, s.day1);
+                const d1 = live.chg;
+                const wlBadges = getWatchlistStatusBadgesHtml(s.code, live.price);
+                cmdkFlatItems.push({ kind: 'kr', code: s.code, name: s.name, price: live.price, chg: d1, raw: { ...s, current_price: live.price, day1: d1 } });
                 html += `
                     <div class="pro-cmdk-item ${idx === 0 ? 'active' : ''}" data-cmdk-idx="${idx}">
                         <div class="pro-cmdk-item-main">
                             <span class="pro-cmdk-badge kr">KRX</span>
                             <span class="pro-cmdk-name">${esc(s.name)}</span>
-                            <span class="pro-cmdk-meta">${esc(s.code)} · ${fmtNum(s.current_price)}원 · <span class="${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</span></span>
+                            <span class="pro-cmdk-meta">${esc(s.code)} · ${fmtNum(live.price)}원 · <span class="${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</span></span>
                             ${wlBadges}
                         </div>
                         <div class="pro-cmdk-actions">
@@ -920,10 +965,13 @@
                 html += `<div class="pro-cmdk-group-title">🇺🇸 미국 주식 · ETF</div>`;
                 usMatches.forEach(u => {
                     const idx = cmdkFlatItems.length;
-                    const chg = Number(u.chg || 0);
-                    const pxStr = u.price > 0 ? `$${fmtNum(u.price, 2)}` : '실시간 조회';
-                    const wlBadges = getWatchlistStatusBadgesHtml(u.code, u.price);
-                    cmdkFlatItems.push({ kind: 'us', code: u.code, name: u.name, price: u.price, chg, raw: { code: u.code, name: u.name, current_price: u.price, day1: chg, isOverseas: true } });
+                    const live = resolveLivePriceChg(u.code, u.price, u.chg);
+                    const chg = live.chg;
+                    const pxStr = live.price > 0
+                        ? `$${fmtNum(live.price, 2)} · <span class="${chg >= 0 ? 'pro-pos' : 'pro-neg'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span>`
+                        : '실시간 조회';
+                    const wlBadges = getWatchlistStatusBadgesHtml(u.code, live.price);
+                    cmdkFlatItems.push({ kind: 'us', code: u.code, name: u.name, price: live.price, chg, raw: { code: u.code, name: u.name, current_price: live.price, day1: chg, isOverseas: true } });
                     html += `
                         <div class="pro-cmdk-item ${idx === 0 ? 'active' : ''}" data-cmdk-idx="${idx}">
                             <div class="pro-cmdk-item-main">
@@ -1135,8 +1183,10 @@
 
         const out = [];
         for (const s of (stocks || [])) {
-            if (!s || !s.code || !s.name || Number(s.current_price || 0) <= 0) continue;
+            if (!s || !s.code || !s.name) continue;
             const upCode = String(s.code).trim().toUpperCase();
+            const live = resolveLivePriceChg(upCode, s.current_price, s.day1);
+            if (live.price <= 0) continue;
             if (drawnSet && !drawnSet.has(upCode)) continue;
             if (watchSet && !watchSet.has(upCode)) continue;
             if (q && !String(s.name).toLowerCase().includes(q) && !String(s.code).toLowerCase().includes(q)) continue;
@@ -1146,7 +1196,7 @@
             if (minMc !== null && mcUnit < minMc) continue;
             if (maxMc !== null && mcUnit > maxMc) continue;
 
-            const d1 = Number(s.day1 || 0);
+            const d1 = live.chg;
             if (minD1 !== null && d1 < minD1) continue;
             if (maxD1 !== null && d1 > maxD1) continue;
 
@@ -1170,7 +1220,7 @@
             if (minNeg !== null && (isNaN(neg52) || neg52 < minNeg)) continue;
             if (maxNeg !== null && (isNaN(neg52) || neg52 > maxNeg)) continue;
 
-            out.push({ ...s, _offHigh52: off52, _mcEok: mcUnit });
+            out.push({ ...s, current_price: live.price, day1: d1, _offHigh52: off52, _mcEok: mcUnit });
         }
 
         const { col, dir } = proState.screenerSort;
@@ -1679,6 +1729,7 @@
     function saveWatchlist(list) {
         try {
             localStorage.setItem(WATCHLIST_KEY, JSON.stringify(list));
+            window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { source: 'dajavata-pro', count: Array.isArray(list) ? list.length : 0 } }));
         } catch (e) {}
     }
 
@@ -2501,10 +2552,16 @@
             if (!q) { acBox.style.display = 'none'; return; }
             const krMatches = (window.allStocks || []).filter(s =>
                 String(s.name || '').toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q)
-            ).slice(0, 6).map(m => ({ code: m.code, name: m.name, px: Number(m.current_price || 0), isUs: false }));
+            ).slice(0, 6).map(m => {
+                const live = resolveLivePriceChg(m.code, m.current_price, m.day1);
+                return { code: m.code, name: m.name, px: live.price, isUs: false };
+            });
             const usMatches = (proState.usPool || []).filter(u =>
                 u.code.toLowerCase().includes(q) || String(u.name || '').toLowerCase().includes(q)
-            ).slice(0, 5).map(u => ({ code: u.code, name: u.name, px: Number(u.price || 0), isUs: true }));
+            ).slice(0, 5).map(u => {
+                const live = resolveLivePriceChg(u.code, u.price, u.chg);
+                return { code: u.code, name: u.name, px: live.price, isUs: true };
+            });
             const combined = [...krMatches, ...usMatches];
             if (/^[A-Z]{1,6}([.-][A-Z])?$/.test(qUp) && !combined.some(x => x.code === qUp)) {
                 combined.unshift({ code: qUp, name: `${qUp} (미국 티커)`, px: 0, isUs: true });
@@ -2686,22 +2743,9 @@
         }
     }
 
-    window.DajavataPro = {
-        openCommandPalette,
-        closeCommandPalette,
-        navigate: navigateProView,
-        hide: hideProView,
-        addToWatchlist,
-        refreshWatchlist: refreshWatchlistLivePrices,
-        recordRecentStock,
-        getLiveUsdKrw
-    };
-
-    document.addEventListener('DOMContentLoaded', () => {
-        injectCmdkTriggerButton();
-        startWatchlistPolling();
-
+    function attachProScannerHooks() {
         // 타 모듈(테마/브리핑/차트스캐너)에서 종목을 열어도 Ctrl+K 최근 조회 8종목에 자동 기록
+        // 실제 함수 객체의 _proRecentWrapped 플래그를 검사해 chart_scanner.js 지연 로드 시 새 함수를 안전하게 재래핑
         try {
             if (typeof window.openInDajavataScanner === 'function' && !window.openInDajavataScanner._proRecentWrapped) {
                 const origOpenScanner = window.openInDajavataScanner;
@@ -2731,6 +2775,49 @@
                 window.ChartScanner.selectStock = wrappedSel;
             }
         } catch (e) {}
+    }
+
+    window.DajavataPro = {
+        openCommandPalette,
+        closeCommandPalette,
+        navigate: navigateProView,
+        hide: hideProView,
+        addToWatchlist,
+        refreshWatchlist: refreshWatchlistLivePrices,
+        recordRecentStock,
+        getLiveUsdKrw,
+        attachScannerHooks: attachProScannerHooks
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+        injectCmdkTriggerButton();
+        startWatchlistPolling();
+        attachProScannerHooks();
+
+        // chart_scanner.js 지연 로드 완료 시 새 ChartScanner / openInDajavataScanner 함수를 자동 재래핑
+        window.addEventListener('dajavata:scanner-loaded', attachProScannerHooks);
+
+        // 차트 스캐너 헤더 등 외부 모듈에서 ⭐ 관심종목 토글 시 워치리스트/스크리너/Ctrl+K 상태 즉시 동기화
+        window.addEventListener('dajavata:watchlist-updated', (ev) => {
+            if (ev && ev.detail && ev.detail.source === 'dajavata-pro') return;
+            startWatchlistPolling();
+            const box = document.getElementById('pro-workspace-container');
+            if (box && box.style.display !== 'none') {
+                if (proState.activeView === 'pro-watchlist') {
+                    const latest = loadWatchlist();
+                    if (!updateWatchlistPartial(box, latest)) {
+                        renderWatchlistView(box, false);
+                    }
+                } else if (proState.activeView === 'custom-screener') {
+                    renderCustomScreenerView(box);
+                }
+            }
+            const cmdkOv = document.getElementById('pro-cmdk-overlay');
+            if (cmdkOv && cmdkOv.classList.contains('open')) {
+                const cmdkInp = cmdkOv.querySelector('#pro-cmdk-input');
+                renderCmdkResults(cmdkInp ? cmdkInp.value : '');
+            }
+        });
 
         // 스캐너 내부 종목 전환 커스텀 이벤트 및 Vault v3 복원 이벤트 수신
         window.addEventListener('dajavata:stock-selected', (ev) => {

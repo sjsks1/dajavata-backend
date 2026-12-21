@@ -144,7 +144,7 @@
 
     <!-- Fonts & Resource Hints -->
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous" />
-    <link rel="preconnect" href="https://unpkg.com" crossorigin="anonymous" />
+    <link rel="preconnect" href="https://dajavata-backend.onrender.com" crossorigin="anonymous" />
     <link rel="dns-prefetch" href="https://raw.githubusercontent.com" />
     <link rel="preload" as="style"
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
@@ -155,17 +155,24 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/bold/style.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/fill/style.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/light/style.css" />
-    <!-- Styles -->
+    <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint) -->
     <link rel="stylesheet" href="style.css?v=21">
-    <link rel="stylesheet" href="trader_room.css?v=17">
-    <link rel="stylesheet" href="chart_scanner.css?v=40">
-    <link rel="stylesheet" href="quant_hub.css?v=9">
-    <link rel="stylesheet" href="community_hub.css?v=15">
+    <link rel="stylesheet" href="community_hub.css?v=16">
     <link rel="stylesheet" href="dajavata_pro.css?v=7">
     <link rel="stylesheet" href="mobile.css?v=8">
-    <link rel="stylesheet" href="market_note.css?v=8">
-    <link rel="stylesheet" href="news_wire.css?v=6">
     <link rel="stylesheet" href="dajavata_suite.css?v=5">
+    <link rel="stylesheet" href="trader_room.css?v=17" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="chart_scanner.css?v=41" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="quant_hub.css?v=9" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="market_note.css?v=8" media="print" onload="this.media='all'">
+    <link rel="stylesheet" href="news_wire.css?v=7" media="print" onload="this.media='all'">
+    <noscript>
+        <link rel="stylesheet" href="trader_room.css?v=17">
+        <link rel="stylesheet" href="chart_scanner.css?v=41">
+        <link rel="stylesheet" href="quant_hub.css?v=9">
+        <link rel="stylesheet" href="market_note.css?v=8">
+        <link rel="stylesheet" href="news_wire.css?v=7">
+    </noscript>
 </head>
 
 <body>
@@ -608,7 +615,7 @@
 
                     <h3 class="legal-section-title"><i class="ph-bold ph-megaphone"></i> 제4조 (Google AdSense 제3자 광고 쿠키 고지)
                     </h3>
-                    <p>본 서비스는 무료 운영을 위해 Google 등 제3자 광고 공급업체의 광고를 게재할 수 있으며, 이 과정에서 이전 방문 기록에 기반한 맞춤형 광고 제공을 위해 광고 쿠키가 사용될 수 있습니다. 이용자는 언제든지 <a href="https://adssettings.google.com/" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:underline;">Google 광고 설정</a> 또는 <a href="https://optout.aboutads.info/" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:underline;">aboutads.info</a>에서 맞춤형 광고를 해제할 수 있습니다. (시행일: 2026-10-19 · 자세한 내용은 <a href="/privacy" style="color:#38bdf8; text-decoration:underline;">개인정보처리방침 전문</a> 참조)</p>
+                    <p>본 서비스는 무료 운영을 위해 Google 등 제3자 광고 공급업체의 광고를 게재할 수 있으며, 이 과정에서 이전 방문 기록에 기반한 맞춤형 광고 제공을 위해 광고 쿠키가 사용될 수 있습니다. 이용자는 언제든지 <a href="https://adssettings.google.com/" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:underline;">Google 광고 설정</a> 또는 <a href="https://optout.aboutads.info/" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; text-decoration:underline;">aboutads.info</a>에서 맞춤형 광고를 해제할 수 있습니다. (시행일: 2026-12-10 · 자세한 내용은 <a href="/privacy" style="color:#38bdf8; text-decoration:underline;">개인정보처리방침 전문</a> 참조)</p>
                 </div>
 
                 <!-- 탭 3: 면책 고지 -->
@@ -725,7 +732,7 @@
                 ])
                     .then(function () { return loadScriptSeq(['chart_tv_legends.js?v=4']); })
                     .then(function () { return loadScriptSeq(['chart_quant_lab.js?v=38']); })
-                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=83']); })
+                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=84']); })
                     .then(function () {
                         if (window.ChartScanner) window.ChartScanner.__loaded = true;
                         return window.ChartScanner;
@@ -736,13 +743,27 @@
                     });
                 return _chartLoadPromise;
             };
-            // Lightweight proxy stub so any caller invoking window.ChartScanner.* before idle preload works seamlessly
+            // Complete lightweight proxy stub (C-1 / H-2 safe) so any caller invoking ChartScanner.* before idle preload works seamlessly
             if (!window.ChartScanner) {
                 window.ChartScanner = {
                     __loaded: false,
+                    getState: function () {
+                        return {
+                            stocksList: [],
+                            universeStocks: Array.isArray(window.allStocks) ? window.allStocks : [],
+                            overseasUniverse: [],
+                            isMounted: false
+                        };
+                    },
                     show: function () { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.show && cs.show(); }); },
                     hide: function () { if (window.ChartScanner && window.ChartScanner.__loaded && window.ChartScanner.hide) window.ChartScanner.hide(); },
                     selectStock: function (code, name, opts) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.selectStock && cs.selectStock(code, name, opts); }); },
+                    setTimeframe: function (tf, reload) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.setTimeframe && cs.setTimeframe(tf, reload); }); },
+                    applyCompare: function (sym, lbl) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.applyCompare && cs.applyCompare(sym, lbl); }); },
+                    setInvertScale: function (en) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.setInvertScale && cs.setInvertScale(en); }); },
+                    resizeChart: function () { if (window.ChartScanner && window.ChartScanner.__loaded && window.ChartScanner.resizeChart) window.ChartScanner.resizeChart(); },
+                    zoomBy: function (f) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.zoomBy && cs.zoomBy(f); }); },
+                    toggleCleanView: function () { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.toggleCleanView && cs.toggleCleanView(); }); },
                     setMarketFilter: function (m) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.setMarketFilter && cs.setMarketFilter(m); }); },
                     applyQuantPreset: function (p) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.applyQuantPreset && cs.applyQuantPreset(p); }); },
                     applyQuantKeys: function (k) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.applyQuantKeys && cs.applyQuantKeys(k); }); }
@@ -761,15 +782,15 @@
             } catch (e) {}
         })();
     </script>
-    <script src="trader_room.js?v=25"></script>
-    <script src="quant_hub.js?v=33"></script>
-    <script src="community_hub.js?v=46"></script>
-    <script src="app.js?v=80"></script>
-    <script src="dajavata_pro.js?v=22"></script>
+    <script src="trader_room.js?v=26"></script>
+    <script src="quant_hub.js?v=34"></script>
+    <script src="community_hub.js?v=47"></script>
+    <script src="app.js?v=81"></script>
+    <script src="dajavata_pro.js?v=23"></script>
     <script src="mobile_ux.js?v=7"></script>
-    <script src="market_note.js?v=17"></script>
-    <script src="news_wire.js?v=12"></script>
-    <script src="dajavata_suite.js?v=14"></script>
+    <script src="market_note.js?v=18"></script>
+    <script src="news_wire.js?v=13"></script>
+    <script src="dajavata_suite.js?v=15"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->
     <script>

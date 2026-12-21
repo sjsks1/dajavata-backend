@@ -38,6 +38,117 @@ function dajavataIsValidHigh52Candidate(s) {
     return h52 < 5;
 }
 
+// =========================================================================
+// [U-1] Cross-Site Unified Live Quote Bus (window.DajavataLiveQuotes)
+// =========================================================================
+(function initDajavataLiveQuotesBus() {
+    if (window.DajavataLiveQuotes) return;
+    const LIVE_API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+        ? 'http://localhost:8001'
+        : 'https://dajavata-backend.onrender.com';
+    let _inFlightPromise = null;
+
+    function applyToGlobalPools(payload) {
+        const stMap = payload && payload.stocks;
+        if (!stMap || typeof stMap !== 'object') return 0;
+        const nowTs = Date.now();
+        let patched = 0;
+
+        const patchRow = (item) => {
+            if (!item) return;
+            const cd = String(item.code || item.symbol || '').trim();
+            if (!cd) return;
+            const info = stMap[cd] || stMap[cd.toUpperCase()];
+            if (!info || !(Number(info.price) > 0)) return;
+            item.current_price = Number(info.price);
+            if (info.chg !== null && info.chg !== undefined && Number.isFinite(Number(info.chg))) {
+                item.day1 = Number(info.chg);
+            }
+            if (Number(info.marcap_eok) > 0) {
+                item.marcap = Number(info.marcap_eok) * 1e8;
+            }
+            item._liveLocked = true;
+            item._liveQuoteTs = nowTs;
+            patched += 1;
+        };
+
+        if (Array.isArray(window.allStocks)) {
+            window.allStocks.forEach(patchRow);
+        }
+        if (window.globalThemeDetailsStore && typeof window.globalThemeDetailsStore === 'object') {
+            Object.values(window.globalThemeDetailsStore).forEach((arr) => {
+                if (Array.isArray(arr)) arr.forEach(patchRow);
+            });
+        }
+        return patched;
+    }
+
+    function getStockQuote(code) {
+        const cd = String(code || '').trim();
+        if (!cd) return null;
+        const cache = window._dajavataHeatmapLiveCache;
+        const stMap = cache && cache.data && cache.data.stocks;
+        if (!stMap || typeof stMap !== 'object') return null;
+        const info = stMap[cd] || stMap[cd.toUpperCase()];
+        if (!info || !(Number(info.price) > 0)) return null;
+        return {
+            price: Number(info.price),
+            chg: (info.chg !== null && info.chg !== undefined && Number.isFinite(Number(info.chg))) ? Number(info.chg) : null,
+            marcap_eok: Number(info.marcap_eok) > 0 ? Number(info.marcap_eok) : null,
+            ts: Number(cache.ts || Date.now())
+        };
+    }
+
+    async function fetchOrReuse(force = false, ttlMs = 60000) {
+        const cache = window._dajavataHeatmapLiveCache;
+        if (!force && cache && cache.data && cache.data.stocks && Object.keys(cache.data.stocks).length > 0) {
+            if ((Date.now() - Number(cache.ts || 0)) < ttlMs) {
+                return cache.data;
+            }
+        }
+        if (_inFlightPromise && !force) {
+            return _inFlightPromise;
+        }
+        if (_inFlightPromise && force) {
+            try { await _inFlightPromise; } catch (e) {}
+        }
+
+        const url = `${LIVE_API_BASE}/api/market/heatmap-live${force ? `?refresh=true&t=${Date.now()}` : `?t=${Math.floor(Date.now() / 30000)}`}`;
+        const p = (async () => {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 35000);
+            try {
+                const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+                clearTimeout(tid);
+                if (!res || !res.ok) return null;
+                const data = await res.json();
+                if (!data || !data.ok) return null;
+                const nowTs = Date.now();
+                window._dajavataHeatmapLiveCache = { ts: nowTs, data };
+                applyToGlobalPools(data);
+                const count = (data.stocks && typeof data.stocks === 'object') ? Object.keys(data.stocks).length : 0;
+                try {
+                    window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: nowTs, count } }));
+                } catch (e) {}
+                return data;
+            } catch (e) {
+                clearTimeout(tid);
+                return null;
+            } finally {
+                if (_inFlightPromise === p) _inFlightPromise = null;
+            }
+        })();
+        _inFlightPromise = p;
+        return p;
+    }
+
+    window.DajavataLiveQuotes = {
+        fetchOrReuse,
+        applyToGlobalPools,
+        getStockQuote,
+    };
+})();
+
 document.addEventListener('DOMContentLoaded', () => {
     const tbody = document.getElementById('table-body');
     const headerTitle = document.querySelector('.header-title h1');
@@ -417,6 +528,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (best && best.list && best.list.length > 50) {
             window.allStocks = best.list;
+            if (window._dajavataHeatmapLiveCache && window._dajavataHeatmapLiveCache.data && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.applyToGlobalPools === 'function') {
+                window.DajavataLiveQuotes.applyToGlobalPools(window._dajavataHeatmapLiveCache.data);
+            }
             window._stockUpdatedAt = getKstDate(best.updated || new Date());
             updateHeaderBadge();
             const defViewEl = document.getElementById('default-view-container');
@@ -1078,7 +1192,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 4. AI 차트 스캐너 (?view=scanner&code=NVDA&tf=15m&preset=classic&cmp=005930)
             if (view === 'scanner') {
-                if (!window.ChartScanner && typeof window.ensureChartScannerLoaded === 'function') {
+                if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
                     await window.ensureChartScannerLoaded();
                 }
                 if (window.ChartScanner) {
@@ -3656,6 +3770,52 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // [U-1] 통합 실시간 시세 버스 갱신 이벤트 수신 시 현재 테이블 종목 셀만 무중단 패치
+    if (!window._dajavataLiveQuotesTableListenerBound) {
+        window._dajavataLiveQuotesTableListenerBound = true;
+        window.addEventListener('dajavata:live-quotes-updated', () => {
+            if (!window.DajavataLiveQuotes || typeof window.DajavataLiveQuotes.getStockQuote !== 'function') return;
+            if (Array.isArray(currentDataList) && currentDataList.length > 0) {
+                currentDataList.forEach(item => {
+                    if (!item || !item.code) return;
+                    const q = window.DajavataLiveQuotes.getStockQuote(item.code);
+                    if (q && q.price > 0) {
+                        item.current_price = q.price;
+                        if (q.chg !== null) item.day1 = q.chg;
+                        if (q.marcap_eok) item.marcap = q.marcap_eok * 1e8;
+                        item._liveLocked = true;
+                        item._liveQuoteTs = q.ts;
+                    }
+                });
+            }
+            const tbl = document.getElementById('theme-table');
+            if (!tbl) return;
+            const rows = tbl.querySelectorAll('tbody tr[data-stock-code]');
+            if (!rows || !rows.length) return;
+            const krFmt = new Intl.NumberFormat('ko-KR');
+            rows.forEach(tr => {
+                const code = tr.getAttribute('data-stock-code');
+                if (!code) return;
+                const q = window.DajavataLiveQuotes.getStockQuote(code);
+                if (!q || !(q.price > 0)) return;
+                const priceSpan = tr.querySelector('.cell-stock-price');
+                const day1Span = tr.querySelector('.cell-stock-day1');
+                if (priceSpan) {
+                    priceSpan.textContent = krFmt.format(q.price);
+                }
+                if (day1Span && q.chg !== null) {
+                    const day1Class = q.chg >= 0 ? 'pos' : 'neg';
+                    const day1Sign = q.chg > 0 ? '+' : '';
+                    day1Span.className = `${day1Class} price-main cell-stock-day1`;
+                    day1Span.textContent = `${day1Sign}${Number(q.chg).toFixed(2)}%`;
+                }
+                if (typeof window.updateModalHeroPrice === 'function') {
+                    window.updateModalHeroPrice(code, q.price, q.chg);
+                }
+            });
+        });
+    }
+
     function showDefaultView(isHome = false) {
         const defaultView = document.getElementById('default-view-container');
         const mainHomeBox = document.getElementById('main-home-dashboard');
@@ -4060,7 +4220,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (window.updateAdminUI) window.updateAdminUI();
             updateUrlState({ view: 'scanner', id: null, name: null, tab: null, action: null });
             setPageSeo("AI 차트 스캐너", "다자바타 AI 실시간 차트 분석 및 시그널 랩");
-            if (!window.ChartScanner && typeof window.ensureChartScannerLoaded === 'function') {
+            if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
                 await window.ensureChartScannerLoaded();
             }
             if (window.ChartScanner) {
@@ -4783,7 +4943,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (window.openInDajavataScanner) {
                 window.openInDajavataScanner(targetCode, targetName);
             } else {
-                if (!window.ChartScanner && typeof window.ensureChartScannerLoaded === 'function') {
+                if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
                     await window.ensureChartScannerLoaded();
                 }
                 if (window.ChartScanner) {
@@ -6220,7 +6380,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (chartAbortCtrl) { try { chartAbortCtrl.abort(); } catch (e) {} chartAbortCtrl = null; }
             if (briefingAbortCtrl) { try { briefingAbortCtrl.abort(); } catch (e) {} briefingAbortCtrl = null; }
 
-            // 0. 최신 실시간 시세가 메모리 풀에 있으면 우선 반영
+            // 0. 최신 실시간 시세가 메모리 풀 / 통합 라이브 버스에 있으면 즉시 우선 반영
             const pool = [...(window.allStocks || []), ...(currentDataList || [])];
             const fresh = pool.find(s => s && s.code === stock.code && s.current_price > 0);
             if (fresh && fresh.current_price > 0) {
@@ -6229,6 +6389,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     current_price: fresh.current_price,
                     day1: fresh.day1 != null ? fresh.day1 : stock.day1
                 };
+            }
+            if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function') {
+                const liveQ = window.DajavataLiveQuotes.getStockQuote(stock.code);
+                if (liveQ && liveQ.price > 0) {
+                    stock = {
+                        ...stock,
+                        current_price: liveQ.price,
+                        day1: liveQ.chg != null ? liveQ.chg : stock.day1,
+                        marcap: liveQ.marcap_eok ? liveQ.marcap_eok * 1e8 : stock.marcap
+                    };
+                }
             }
 
             activeStock = stock;

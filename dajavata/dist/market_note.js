@@ -241,8 +241,11 @@
 
         try {
             const usSyms = 'NQ=F,ES=F,EWY,^KS200,SOXX,NVDA,MU,AMD,AVGO,INTC,TSM';
+            const hmPromise = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function')
+                ? window.DajavataLiveQuotes.fetchOrReuse(false, 60000)
+                : fetchJsonTimeout(`${API_BASE}/api/market/heatmap-live`, 28000);
             const [hmRes, usRes] = await Promise.all([
-                fetchJsonTimeout(`${API_BASE}/api/market/heatmap-live`, 28000),
+                hmPromise,
                 fetchJsonTimeout(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usSyms)}`, 26000),
             ]);
 
@@ -418,11 +421,16 @@
         state.voteSubmitting = false;
     }
 
-    function openScanner(code, name, invert = false) {
+    async function openScanner(code, name, invert = false) {
         const clean = String(code || '').replace(/\.(KS|KQ)$/i, '').replace(/^\^/, '').trim();
         if (!clean || clean.includes('=')) return;
+        if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
+            try {
+                await window.ensureChartScannerLoaded();
+            } catch (e) {}
+        }
         if (typeof window.openInDajavataScanner === 'function') {
-            window.openInDajavataScanner(clean, name || clean);
+            await window.openInDajavataScanner(clean, name || clean, { invertScale: !!invert });
             if (window.ChartScanner && typeof window.ChartScanner.setInvertScale === 'function') {
                 setTimeout(() => window.ChartScanner.setInvertScale(!!invert), 180);
             }
@@ -1596,7 +1604,8 @@
         const sidebarEl = document.getElementById('sidebar') || document.querySelector('.sidebar');
         if (sidebarEl) sidebarEl.classList.remove('mobile-open', 'open');
         const overlayEl = document.getElementById('sidebar-overlay') || document.querySelector('.sidebar-overlay');
-        if (overlayEl) overlayEl.classList.remove('active', 'open');
+        if (overlayEl) overlayEl.classList.remove('active', 'open', 'visible');
+        if (document.body) document.body.style.overflow = '';
     }
 
     function switchDesk(deskId, opts = {}) {
@@ -1734,6 +1743,7 @@
     }
 
     function hideOtherViews() {
+        if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
         ['default-view-container', 'chart-scanner-container', 'trader-workspace-container', 'quant-hub-container', 'community-hub-container', 'pro-workspace-container', 'news-wire-container'].forEach((id) => {
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';
