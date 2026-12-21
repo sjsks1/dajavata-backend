@@ -43,7 +43,7 @@ def load_local_json(rel_path, default=None):
 def fetch_kr_m2_from_fred(prev_series=None):
     """FRED 공식 OECD 한국 광의통화(M3/M2, MABMM301KRM189S, 원화 단위 -> 조 원 변환) 실측 시계열 수집"""
     try:
-        cosd = (datetime.now() - timedelta(days=365 * 6)).strftime("%Y-%m-%d")
+        cosd = (datetime.datetime.now() - datetime.timedelta(days=365 * 6)).strftime("%Y-%m-%d")
         r = requests.get(
             f"https://fred.stlouisfed.org/graph/fredgraph.csv?id=MABMM301KRM189S&cosd={cosd}",
             headers={"User-Agent": "Mozilla/5.0"},
