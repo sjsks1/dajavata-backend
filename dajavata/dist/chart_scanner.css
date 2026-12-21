@@ -2902,6 +2902,22 @@ body.light-theme .chart-scanner-container {
     --cs-accent-gold: #b45309;
     --cs-accent-cyan: #0369a1;
     --cs-accent-emerald: #047857;
+    --cs-up: #c81e1e;
+    --cs-down: #1d4ed8;
+}
+body.light-theme .chart-scanner-container .text-up,
+body.light-theme .cs-stock-item-price.text-up,
+body.light-theme .cs-stock-item-chg.text-up,
+body.light-theme .cs-sh-price.text-up,
+body.light-theme .cs-sh-change.text-up {
+    color: #c81e1e !important;
+}
+body.light-theme .chart-scanner-container .text-down,
+body.light-theme .cs-stock-item-price.text-down,
+body.light-theme .cs-stock-item-chg.text-down,
+body.light-theme .cs-sh-price.text-down,
+body.light-theme .cs-sh-change.text-down {
+    color: #1d4ed8 !important;
 }
 body.light-theme .cs-header-section {
     background-image: none;
@@ -4002,4 +4018,101 @@ body.light-theme .cs-bt-reason-pill.is-exp {
     background: #f1f5f9;
     color: #334155;
     border-color: #94a3b8;
+}
+
+/* =========================================================================
+   v99 Verification Dual Badge, Forming Candle Badge & Pending Quote Styles
+   ========================================================================= */
+.cs-verify-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.4;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+.cs-verify-pill.is-verified {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.42);
+}
+.cs-verify-pill.is-candidate {
+    background: rgba(148, 163, 184, 0.14);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.32);
+}
+.cs-verify-pill.is-pending {
+    background: rgba(100, 116, 139, 0.16);
+    color: #94a3b8;
+    border: 1px dashed rgba(148, 163, 184, 0.38);
+}
+.cs-candle-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+.cs-candle-status-pill.is-forming {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+}
+.cs-candle-status-pill.is-confirmed {
+    background: rgba(16, 185, 129, 0.12);
+    color: #6ee7b7;
+    border: 1px solid rgba(16, 185, 129, 0.32);
+}
+.cs-signal-badge.pending {
+    background: rgba(100, 116, 139, 0.16);
+    color: #94a3b8;
+    border: 1px dashed rgba(148, 163, 184, 0.35);
+}
+.cs-price-pending,
+.cs-chg-pending {
+    color: var(--cs-text-muted) !important;
+    font-weight: 600;
+    font-size: 11.5px;
+}
+body.light-theme .cs-verify-pill.is-verified {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #10b981;
+}
+body.light-theme .cs-verify-pill.is-candidate {
+    background: #f1f5f9;
+    color: #475569;
+    border-color: #cbd5e1;
+}
+body.light-theme .cs-verify-pill.is-pending {
+    background: #f8fafc;
+    color: #475569;
+    border-color: #94a3b8;
+}
+body.light-theme .cs-candle-status-pill.is-forming {
+    background: #fffbeb;
+    color: #92400e;
+    border-color: #d97706;
+}
+body.light-theme .cs-candle-status-pill.is-confirmed {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #10b981;
+}
+body.light-theme .cs-signal-badge.pending {
+    background: #f1f5f9;
+    color: #475569;
+    border-color: #94a3b8;
+}
+body.light-theme .cs-feed-meta-pill {
+    background: #f1f5f9;
+    color: #334155;
+    border-color: #cbd5e1;
 }

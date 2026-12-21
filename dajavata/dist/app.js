@@ -1,3 +1,43 @@
+// =========================================================================
+// [C-02 / H-08] 전역 국내/미국 종목 판별기 및 부호 퍼센트 포맷터
+// =========================================================================
+window.dajavataIsUsStock = function (stockOrCode) {
+    const isObj = typeof stockOrCode === 'object' && stockOrCode !== null;
+    const code = String(isObj ? (stockOrCode.code || stockOrCode.symbol || '') : (stockOrCode || '')).trim().toUpperCase();
+    const market = String(isObj ? (stockOrCode.market || stockOrCode.exchange || '') : '').trim().toUpperCase();
+    const currency = String(isObj ? (stockOrCode.currency || '') : '').trim().toUpperCase();
+    if (['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'KR'].includes(market) || currency === 'KRW') return false;
+    if (['NASDAQ', 'NYSE', 'AMEX', 'US', 'NMS', 'NYQ', 'PCX', 'BTS', 'ARCA'].includes(market) || currency === 'USD') return true;
+    if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
+    return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code);
+};
+
+window.dajavataFormatSignedPct = function (v, digits = 1) {
+    if (v === null || v === undefined || v === '') return '-';
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '-';
+    const d = Number.isFinite(Number(digits)) ? Math.max(0, Math.floor(Number(digits))) : 1;
+    const threshold = 0.5 * Math.pow(10, -d);
+    const safeNum = Math.abs(n) < threshold ? 0 : n;
+    const fixed = safeNum.toFixed(d);
+    return safeNum > 0 ? `+${fixed}%` : `${fixed}%`;
+};
+
+function dajavataIsValidHigh52Candidate(s) {
+    if (!s) return false;
+    const px = Number(s.current_price || 0);
+    if (!Number.isFinite(px) || px <= 0) return false;
+    if (s.high52 === null || s.high52 === undefined || s.high52 === '') return false;
+    const h52 = Number(s.high52);
+    const l52 = (s.low52 !== null && s.low52 !== undefined && s.low52 !== '') ? Number(s.low52) : null;
+    if (!Number.isFinite(h52)) return false;
+    if (h52 === 0 && (l52 === null || l52 === 0)) return false;
+    const hasZeroVol = s.volume !== undefined && s.volume !== null && Number(s.volume) === 0;
+    const isAllFlat = Number(s.day1 || 0) === 0 && Number(s.day3 || 0) === 0;
+    if (hasZeroVol && isAllFlat) return false;
+    return h52 < 5;
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const tbody = document.getElementById('table-body');
     const headerTitle = document.querySelector('.header-title h1');
@@ -1012,7 +1052,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else if (stockAction === 'stock-high-marcap') {
                     filtered = filtered.sort((a, b) => (b.marcap || 0) - (a.marcap || 0));
                 } else if (stockAction === 'stock-high52') {
-                    filtered = filtered.filter(s => s.high52 !== null && s.high52 < 5).sort((a, b) => (a.high52 || 0) - (b.high52 || 0));
+                    filtered = filtered.filter(dajavataIsValidHigh52Candidate).sort((a, b) => (a.high52 || 0) - (b.high52 || 0));
                 }
                 const targetPage = Math.max(1, parseInt(params.get('page') || '1', 10) || 1);
                 renderTable(filtered, 'stocks', false);
@@ -1027,6 +1067,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if ((view === 'screener' || view === 'watchlist') && window.DajavataPro) {
                 currentMode = view;
                 if (window.ChartScanner) window.ChartScanner.hide();
+                if (view === 'screener') {
+                    setPageSeo("나만의 조건검색식", "다자바타 PRO 맞춤형 종목 조건검색식 스크리너");
+                } else {
+                    setPageSeo("관심종목 워치리스트", "다자바타 PRO 실시간 관심종목 워치리스트 및 목표가·손절가 알림");
+                }
                 window.DajavataPro.navigate(view === 'screener' ? 'custom-screener' : 'pro-watchlist', false);
                 return true;
             }
@@ -1084,8 +1129,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const marketParam = params.get('market');
                 if (marketParam === 'KR' || marketParam === 'US') window.QuantHub.market = marketParam;
                 const resolvedQTab = (view && view.startsWith('quant-')) ? view : (tab || 'quant-rising');
-                window.QuantHub.navigate(resolvedQTab);
                 setPageSeo("글로벌 퀀트 & 마켓 허브", "다자바타 국내주식(KRX) 및 미국주식(US) 8대 퀀트 스크리너");
+                window.QuantHub.navigate(resolvedQTab);
                 return true;
             }
             if (view === 'community' && window.CommunityHub) {
@@ -1173,7 +1218,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function normalizeRawTheme(t, fallbackUpdate) {
         if (!t) return null;
         if (typeof t.day1 === 'string' && t.day1.includes('%')) return t;
-        const fmtPct = (v, digits = 1) => (v !== null && v !== undefined && !isNaN(Number(v))) ? `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(digits)}%` : '-';
+        const fmtPct = (v, digits = 1) => window.dajavataFormatSignedPct(v, digits);
         const fmtInt = (v) => (v !== null && v !== undefined && !isNaN(Number(v))) ? `${Math.round(Number(v))}` : '-';
         const d1 = t.day1Pos !== undefined ? Number(t.day1Pos) : Number(t.day1 || 0);
         const d3 = t.day3Pos !== undefined ? Number(t.day3Pos) : Number(t.day3 || 0);
@@ -1802,12 +1847,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 const day3Class = stock.day3 >= 0 ? 'pos' : 'neg';
                 const day3Sign = stock.day3 > 0 ? '+' : '';
                 
-                const high52 = stock.high52 ? stock.high52.toFixed(1) : '0.0';
-                const low52 = stock.low52 ? stock.low52.toFixed(1) : '0.0';
+                const high52Num = (stock.high52 !== null && stock.high52 !== undefined && stock.high52 !== '') ? Number(stock.high52) : null;
+                const low52Num = (stock.low52 !== null && stock.low52 !== undefined && stock.low52 !== '') ? Number(stock.low52) : null;
+                const high52Str = (high52Num !== null && Number.isFinite(high52Num)) ? window.dajavataFormatSignedPct(high52Num, 1) : '-';
+                const low52Str = (low52Num !== null && Number.isFinite(low52Num)) ? window.dajavataFormatSignedPct(low52Num, 1) : '-';
+                const high52Class = (high52Num !== null && high52Num < 0) ? 'neg' : 'pos';
+                const low52Class = (low52Num !== null && low52Num > 0) ? 'pos' : 'neg';
                 const neglect52 = stock.neglect52 ? stock.neglect52.toFixed(0) : '0';
                 
-                const high3y = stock.high3y ? stock.high3y.toFixed(1) : '0.0';
-                const low3y = stock.low3y ? stock.low3y.toFixed(1) : '0.0';
+                const high3yNum = (stock.high3y !== null && stock.high3y !== undefined && stock.high3y !== '') ? Number(stock.high3y) : null;
+                const low3yNum = (stock.low3y !== null && stock.low3y !== undefined && stock.low3y !== '') ? Number(stock.low3y) : null;
+                const high3yStr = (high3yNum !== null && Number.isFinite(high3yNum)) ? window.dajavataFormatSignedPct(high3yNum, 1) : '-';
+                const low3yStr = (low3yNum !== null && Number.isFinite(low3yNum)) ? window.dajavataFormatSignedPct(low3yNum, 1) : '-';
+                const high3yClass = (high3yNum !== null && high3yNum < 0) ? 'neg' : 'pos';
+                const low3yClass = (low3yNum !== null && low3yNum > 0) ? 'pos' : 'neg';
                 const neglect3y = stock.neglect3y ? stock.neglect3y.toFixed(0) : '0';
                 
                 const pbr = stock.PBR ? stock.PBR.toFixed(2) : '-';
@@ -1838,9 +1891,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     <td class="right"><span class="price-main cell-stock-price" style="color: var(--text-main);">${price}</span></td>
                     <td class="right"><span class="${day1Class} price-main cell-stock-day1">${day1Sign}${day1}%</span></td>
                     <td class="right"><span class="${day3Class} price-main">${day3Sign}${day3}%</span></td>
-                    <td class="right" title="52주 고점까지 복귀 여력(+) / 52주 저점 대비 이격(-)"><span class="price-main"><span class="pos">+${high52}%</span> / <span class="neg">${low52}%</span></span></td>
+                    <td class="right" title="52주 고점까지 복귀 여력(+) / 52주 저점 대비 이격(-)"><span class="price-main"><span class="${high52Class}">${high52Str}</span> / <span class="${low52Class}">${low52Str}</span></span></td>
                     <td class="center"><span class="price-main" style="color: var(--text-main); font-weight: 800;">${neglect52}</span></td>
-                    <td class="right" title="3년 고점까지 복귀 여력(+) / 3년 저점 대비 이격(-)"><span class="price-main"><span class="pos">+${high3y}%</span> / <span class="neg">${low3y}%</span></span></td>
+                    <td class="right" title="3년 고점까지 복귀 여력(+) / 3년 저점 대비 이격(-)"><span class="price-main"><span class="${high3yClass}">${high3yStr}</span> / <span class="${low3yClass}">${low3yStr}</span></span></td>
                     <td class="center"><span class="price-main" style="color: var(--text-main); font-weight: 800;">${neglect3y}</span></td>
                     <td class="right"><span class="price-main">${pbr}</span></td>
                     <td class="right"><span class="price-main">${per}</span></td>
@@ -3810,7 +3863,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else if (action === 'stock-high-marcap') {
                     filtered = filtered.sort((a, b) => (b.marcap || 0) - (a.marcap || 0));
                 } else if (action === 'stock-high52') {
-                    filtered = filtered.filter(s => s.high52 !== null && s.high52 < 5).sort((a, b) => (a.high52 || 0) - (b.high52 || 0));
+                    filtered = filtered.filter(dajavataIsValidHigh52Candidate).sort((a, b) => (a.high52 || 0) - (b.high52 || 0));
                 }
                 
                 renderTable(filtered, 'stocks');
@@ -4016,6 +4069,18 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (window.QuantHub) {
                 window.QuantHub.navigate(action);
+            }
+        });
+    });
+
+    // PRO 나만의 조건검색식 / 실시간 워치리스트 사이드바 클릭 시 document.title 동기화
+    document.querySelectorAll('li[data-action="custom-screener"], li[data-action="pro-watchlist"]').forEach(li => {
+        li.addEventListener('click', () => {
+            const act = li.getAttribute('data-action');
+            if (act === 'custom-screener') {
+                setPageSeo("나만의 조건검색식", "다자바타 PRO 맞춤형 종목 조건검색식 스크리너");
+            } else if (act === 'pro-watchlist') {
+                setPageSeo("관심종목 워치리스트", "다자바타 PRO 실시간 관심종목 워치리스트 및 목표가·손절가 알림");
             }
         });
     });
@@ -5321,7 +5386,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <button type="button" class="sb-action-btn star" id="sb-btn-add-focus" title="트레이더 룸 [오늘의 매매] 관심종목 체크리스트에 즉시 추가">
                             <i class="ph ph-star"></i> 오늘의 관심종목 등록
                         </button>
-                        <button type="button" class="sb-action-btn" id="sb-btn-add-watchlist" title="AI 자동 산출 1차 목표가(TP1)와 원칙 손절가(SL)를 실시간 워치리스트 알림에 1클릭 등록" style="border-color:rgba(245,158,11,0.45); color:#fbbf24;">
+                        <button type="button" class="sb-action-btn" id="sb-btn-add-watchlist" title="AI 자동 산출 1차 목표가(TP1)와 시나리오 무효화 기준가(SL)를 실시간 워치리스트 알림에 1클릭 등록" style="border-color:rgba(245,158,11,0.45); color:#fbbf24;">
                             <i class="ph ph-bell-ringing"></i> TP/SL 알림 등록
                         </button>
                         <button type="button" class="sb-action-btn" id="sb-btn-snapshot" title="종목 브리핑 요약 카드를 1200x630 PNG 이미지로 저장하거나 클립보드에 복사">
@@ -5329,17 +5394,21 @@ document.addEventListener('DOMContentLoaded', () => {
                         </button>
                     </div>
                 </div>
+                <div class="sb-data-trust-strip" id="sb-data-trust-strip" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:6px 20px; font-size:11.5px; color:#94a3b8; background:rgba(15,23,42,0.55); border-bottom:1px solid rgba(148,163,184,0.16);">
+                    <span id="sb-trust-meta">데이터 기준일 확인 중 · 출처: KRX/Naver · 상태: 조회 중</span>
+                    <span style="font-size:11px; opacity:0.85;">※ 기술적 지표 참고용 (투자 판단 책임은 본인에게 있습니다)</span>
+                </div>
 
                 <div class="sb-modal-body">
                     <!-- 1. AI 매수/매도 핵심 타점 4단 매트릭스 -->
                     <div class="sb-target-grid">
                         <div class="sb-target-box" style="border-left: 3px solid #38bdf8;">
-                            <div class="lbl"><span>🎯 추천 매수 진입 구간</span><span style="color:#38bdf8;">ENTRY</span></div>
+                            <div class="lbl"><span>🎯 기술적 관찰 가격 구간</span><span style="color:#38bdf8;">ENTRY</span></div>
                             <div class="val" id="sb-val-entry">-</div>
                             <div class="sub" id="sb-sub-entry">현재가 및 1차 눌림 지지선 기준</div>
                         </div>
                         <div class="sb-target-box" style="border-left: 3px solid #ef4444;">
-                            <div class="lbl"><span>✂️ 원칙 손절가 (무효화선)</span><span style="color:#f87171;">STOP (-1R)</span></div>
+                            <div class="lbl"><span>✂️ 시나리오 무효화 기준가</span><span style="color:#f87171;">STOP (-1R)</span></div>
                             <div class="val" id="sb-val-stop" style="color:#f87171;">-</div>
                             <div class="sub" id="sb-sub-stop">ATR 변동성 및 직전 스윙 저점</div>
                         </div>
@@ -5471,6 +5540,33 @@ document.addEventListener('DOMContentLoaded', () => {
         const briefingChartCache = new Map();  // key: `${code}_${tf}` -> { ts, candles }
         const briefingDetailCache = new Map(); // key: code -> { ts, data }
         const BRIEFING_CACHE_TTL_MS = 180000;
+        const BRIEFING_CACHE_MAX_ENTRIES = 40;
+
+        function setBriefingCacheCapped(cacheMap, key, value) {
+            if (cacheMap.has(key)) cacheMap.delete(key);
+            cacheMap.set(key, value);
+            while (cacheMap.size > BRIEFING_CACHE_MAX_ENTRIES) {
+                const oldestKey = cacheMap.keys().next().value;
+                if (oldestKey === undefined) break;
+                cacheMap.delete(oldestKey);
+            }
+        }
+
+        function formatBriefingCandleDate(rawDt) {
+            const s = String(rawDt || '').replace(/[^0-9]/g, '');
+            if (s.length >= 12) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)} ${s.slice(8, 10)}:${s.slice(10, 12)}`;
+            if (s.length >= 8) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+            return rawDt || '-';
+        }
+
+        function updateBriefingTrustStrip({ dateStr, sourceStr, statusStr }) {
+            const metaEl = document.getElementById('sb-trust-meta');
+            if (!metaEl) return;
+            const dPart = dateStr ? `기준일: ${dateStr}` : '기준일: 확인 중';
+            const sPart = sourceStr ? `출처: ${sourceStr}` : '출처: KRX/Naver';
+            const stPart = statusStr ? `상태: ${statusStr}` : '상태: 실측 시세';
+            metaEl.textContent = `${dPart} · ${sPart} · ${stPart}`;
+        }
 
         function closeBriefingModal() {
             briefingSessionId++;
@@ -5515,7 +5611,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!activeTargets) activeTargets = { entry: 0, support: 0, stop: 0, tp1: 0, tp2: 0, market: 'KOSDAQ' };
             closeBriefingModal();
             if (window.TraderRoom) {
-                const isUs = !/^\d{6}$/.test(String(activeStock.code || '').trim());
+                const isUs = window.dajavataIsUsStock(activeStock);
                 const rawP = Number(activeTargets.entry || activeStock.current_price || 0);
                 const price = isUs ? Number(rawP.toFixed(2)) : Math.round(rawP);
                 const stopP = isUs ? Number((activeTargets.stop || rawP * 0.96).toFixed(2)) : Math.round(activeTargets.stop || rawP * 0.96);
@@ -5523,10 +5619,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateUrlState({ view: 'trader', tab: 'trader-calc', code: activeStock.code, id: null, name: null, action: null });
                 window.TraderRoom.navigate('trader-calc', {
                     assetType: isUs ? 'us' : 'krx',
+                    currency: isUs ? 'USD' : 'KRW',
                     stockName: activeStock.name,
                     symbol: activeStock.code,
                     code: activeStock.code,
-                    market: isUs ? 'US' : (activeTargets.market || 'KOSDAQ'),
+                    market: isUs ? (activeStock.market || 'US') : (activeStock.market || activeTargets.market || 'KOSDAQ'),
                     entryPrice: price,
                     stopPrice: stopP,
                     targetPrice: targetP
@@ -5561,7 +5658,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const raw = localStorage.getItem(dbKey);
                 const db = raw ? JSON.parse(raw) : { focusList: [] };
                 if (!Array.isArray(db.focusList)) db.focusList = [];
-                const isUsFocus = !/^\d{6}$/.test(String(activeStock.code || '').trim());
+                const isUsFocus = window.dajavataIsUsStock(activeStock);
                 const fmtFocusPrice = (n) => isUsFocus
                     ? `$${Number(n || 0).toFixed(2)}`
                     : `${new Intl.NumberFormat('ko-KR').format(Math.round(n || 0))}원`;
@@ -5583,7 +5680,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (btnAddWl) {
             btnAddWl.addEventListener('click', () => {
                 if (!activeStock) return;
-                const isUsWl = !/^\d{6}$/.test(String(activeStock.code || '').trim());
+                const isUsWl = window.dajavataIsUsStock(activeStock);
                 const curPx = Number((activeTargets && activeTargets.entry) || activeStock.current_price || 0);
                 const tpPx = Number((activeTargets && activeTargets.tp1) || (curPx > 0 ? curPx * 1.1 : 0));
                 const slPx = Number((activeTargets && activeTargets.stop) || (curPx > 0 ? curPx * 0.95 : 0));
@@ -5688,7 +5785,7 @@ document.addEventListener('DOMContentLoaded', () => {
             stripEl.innerHTML = '';
 
             const upCode = String(stock.code).trim().toUpperCase();
-            const isKr = /^\d{6}$/.test(upCode);
+            const isKr = !window.dajavataIsUsStock(stock);
             let label = '';
             let peers = [];
 
@@ -5904,7 +6001,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             badges.push({ text: `📅 실적발표 ${bestEarnD === 0 ? '오늘' : `D-${bestEarnD}`}`, clr: '#38bdf8', act: 'calendar' });
                         }
                     }
-                    const isKr = /^\d{6}$/.test(upCode);
+                    const isKr = !window.dajavataIsUsStock(stock);
                     const riseList = isKr ? (qh.rising && qh.rising.kr && qh.rising.kr.top) : (qh.rising && qh.rising.us && qh.rising.us.top);
                     if (Array.isArray(riseList) && riseList.some(r => String(r.s || r.ticker || r.code || '').toUpperCase() === upCode)) {
                         badges.push({ text: '⚡ 급등초입 Top Picks 포착', clr: '#10b981', act: 'rising' });
@@ -6005,7 +6102,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         function calcWilderRSI(candles, period = 14) {
-            if (!candles || candles.length < period + 1) return 50;
+            if (!candles || candles.length < period + 1) return null;
             let avgGain = 0, avgLoss = 0;
             for (let i = 1; i <= period; i++) {
                 const diff = candles[i].close - candles[i - 1].close;
@@ -6021,6 +6118,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 avgGain = (avgGain * (period - 1) + gain) / period;
                 avgLoss = (avgLoss * (period - 1) + loss) / period;
             }
+            if (avgGain === 0 && avgLoss === 0) return null;
             if (avgLoss === 0) return 100;
             const rs = avgGain / avgLoss;
             return 100 - (100 / (1 + rs));
@@ -6041,14 +6139,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
         async function loadAndDrawChart(stock, tf, sessionId = briefingSessionId) {
             const tooltip = document.getElementById('sb-chart-tooltip');
-            const applyCandles = (parsed) => {
+            const isUsModal = window.dajavataIsUsStock(stock);
+            const srcLabel = isUsModal ? 'Yahoo / US' : 'KRX / Naver';
+            const applyCandles = (parsed, fromCache = false) => {
                 if (sessionId !== briefingSessionId) return;
                 activeCandles = parsed.slice(-75);
                 const last = activeCandles[activeCandles.length - 1];
                 const prev = activeCandles.length >= 2 ? activeCandles[activeCandles.length - 2] : last;
 
+                if (last && last.dt) {
+                    updateBriefingTrustStrip({
+                        dateStr: formatBriefingCandleDate(last.dt),
+                        sourceStr: srcLabel,
+                        statusStr: fromCache ? '캐시 (3분 TTL)' : '실측 API'
+                    });
+                }
+
                 if (tf === 'dayCandle' && last && last.close > 0) {
-                    const isUsModal = !/^\d{6}$/.test(String(stock.code || '').trim());
                     const hasOfficialDay1 = !isUsModal && stock.day1 !== undefined && stock.day1 !== null && !isNaN(Number(stock.day1));
                     const candleChg = (prev && prev.close > 0) ? (((last.close - prev.close) / prev.close) * 100) : (stock.day1 || 0);
                     const finalDay1 = hasOfficialDay1 ? Number(stock.day1) : candleChg;
@@ -6066,7 +6173,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const cacheKey = `${stock.code}_${tf}`;
             const cached = briefingChartCache.get(cacheKey);
             if (cached && (Date.now() - cached.ts) < BRIEFING_CACHE_TTL_MS && cached.candles.length > 0) {
-                applyCandles(cached.candles);
+                applyCandles(cached.candles, true);
                 return;
             }
 
@@ -6100,8 +6207,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     }).filter(c => c.close > 0 && c.high > 0 && c.low > 0);
 
                     if (parsed.length > 0) {
-                        briefingChartCache.set(cacheKey, { ts: Date.now(), candles: parsed });
-                        applyCandles(parsed);
+                        setBriefingCacheCapped(briefingChartCache, cacheKey, { ts: Date.now(), candles: parsed });
+                        applyCandles(parsed, false);
                         return;
                     }
                 }
@@ -6117,7 +6224,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         function computeAndRenderTargets(stock, candles) {
             if (!activeTargets) activeTargets = { entry: 0, support: 0, stop: 0, tp1: 0, tp2: 0, market: 'KOSDAQ' };
-            const isUs = !/^\d{6}$/.test(String(stock.code || '').trim());
+            const isUs = window.dajavataIsUsStock(stock);
             const fmt = (n) => isUs
                 ? `$${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                 : `${new Intl.NumberFormat('ko-KR').format(Math.round(n || 0))}원`;
@@ -6157,19 +6264,37 @@ document.addEventListener('DOMContentLoaded', () => {
             activeTargets.tp1 = tp1;
             activeTargets.tp2 = tp2;
 
-            const stopPct = (((stopLoss - curPrice) / curPrice) * 100).toFixed(2);
-            const tp1Pct = (((tp1 - curPrice) / curPrice) * 100).toFixed(2);
-            const tp2Pct = (((tp2 - curPrice) / curPrice) * 100).toFixed(2);
+            const stopPct = curPrice > 0 ? (((stopLoss - curPrice) / curPrice) * 100).toFixed(2) : '0.00';
+            const tp1Pct = curPrice > 0 ? (((tp1 - curPrice) / curPrice) * 100).toFixed(2) : '0.00';
+            const tp2Pct = curPrice > 0 ? (((tp2 - curPrice) / curPrice) * 100).toFixed(2) : '0.00';
 
-            // 거래량 폭발 배수 (최근 20일 평균 대비 당일 거래량)
+            // 거래량 폭발 배수 (최근 20일 평균 대비 당일 거래량 · 무거래/보합 완벽 방어)
+            const recent20 = candles.slice(-20);
+            const volSum = recent20.reduce((a, b) => a + (Number(b.volume) || 0), 0);
             const vol20 = candles.slice(-21, -1);
-            const avgVol20 = vol20.length > 0 ? (vol20.reduce((a, b) => a + b.volume, 0) / vol20.length) : (last.volume || 1);
-            const volRatio = avgVol20 > 0 ? Math.round((last.volume / avgVol20) * 100) : 100;
+            const avgVol20 = vol20.length > 0 ? (vol20.reduce((a, b) => a + (Number(b.volume) || 0), 0) / vol20.length) : 0;
+            const isZeroVol = (avgVol20 === 0 || volSum === 0);
+            const volRatio = isZeroVol ? 0 : Math.round(((Number(last.volume) || 0) / avgVol20) * 100);
 
-            const isAligned = curPrice >= ma20 && ma5 >= ma20;
-            const alignText = (curPrice >= ma5 && ma5 >= ma20 && ma20 >= ma60)
-                ? '정배열 강세'
-                : (isAligned ? '단기 상승추세' : (curPrice < ma20 && curPrice >= support ? '눌림목 지지권' : '역배열/조정권'));
+            const recentCloses = recent20.map(c => c.close);
+            const isFlatPrice = recentCloses.length >= 2 && (Math.max(...recentCloses) === Math.min(...recentCloses));
+            const isFlatOrHalted = isZeroVol || isFlatPrice || rsi === null;
+
+            const isAligned = !isFlatOrHalted && curPrice > ma20 && ma5 > ma20;
+            let alignText;
+            if (isFlatOrHalted || (ma5 === ma20 && ma20 === ma60) || volSum === 0) {
+                alignText = '횡보 (보합/무거래)';
+            } else if (ma5 > ma20 && ma20 > ma60) {
+                alignText = '정배열 강세';
+            } else if (ma5 < ma20 && ma20 < ma60) {
+                alignText = '역배열';
+            } else if (isAligned) {
+                alignText = '단기 상승추세';
+            } else if (curPrice < ma20 && curPrice >= support) {
+                alignText = '눌림목 지지권';
+            } else {
+                alignText = '횡보/조정권';
+            }
 
             // 상단 4개 타점 박스 업데이트
             document.getElementById('sb-val-entry').textContent = `${fmt(support)} ~ ${fmt(curPrice)}`;
@@ -6182,26 +6307,35 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('sb-sub-target').textContent = `2차 목표가: ${fmt(tp2)} (+${tp2Pct}%) · 손익비 1 : 2.0`;
 
             const neglect52 = stock.neglect52 !== undefined ? Math.round(stock.neglect52) : '-';
-            document.getElementById('sb-val-tech').innerHTML = `RSI <span style="color:${rsi >= 70 ? '#f87171' : (rsi <= 35 ? '#38bdf8' : '#34d399')}">${rsi.toFixed(1)}</span> · 거래량 <span style="color:${volRatio >= 200 ? '#fbbf24' : '#e2e8f0'}">${volRatio}%</span>`;
+            const rsiHtml = (rsi === null)
+                ? `RSI <span style="color:#94a3b8">산출 불가 (무거래/보합)</span>`
+                : `RSI <span style="color:${rsi >= 70 ? '#f87171' : (rsi <= 35 ? '#38bdf8' : '#34d399')}">${rsi.toFixed(1)}</span>`;
+            const volHtml = isZeroVol
+                ? `거래량 <span style="color:#94a3b8">0% (거래 없음)</span>`
+                : `거래량 <span style="color:${volRatio >= 200 ? '#fbbf24' : '#e2e8f0'}">${volRatio}%</span>`;
+            document.getElementById('sb-val-tech').innerHTML = `${rsiHtml} · ${volHtml}`;
             document.getElementById('sb-sub-tech').textContent = `${alignText} · 52주 바닥권 소외지수: ${neglect52}`;
 
-            // 종합 매수/매도 AI 판정 배지
+            // 종합 기술적 관찰 배지 (무거래/정지 및 중립 YMYL 문구 준수)
             const verdictEl = document.getElementById('sb-verdict-badge');
             if (verdictEl) {
-                if (rsi >= 74) {
-                    verdictEl.textContent = '⚠️ 단기 과열 구간 (추격매수 자제 · 분할 익절 권장)';
+                if (isFlatOrHalted) {
+                    verdictEl.textContent = '⏸️ 거래 정지 또는 무거래 보합 구간 — 기술적 지표 산출 제한';
+                    verdictEl.style.cssText = 'background:rgba(148,163,184,0.18); color:#cbd5e1; border:1px solid rgba(148,163,184,0.4);';
+                } else if (rsi >= 74) {
+                    verdictEl.textContent = '⚠️ 단기 과열 · 변동성 확대 관찰 (추격 유의)';
                     verdictEl.style.cssText = 'background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.45);';
                 } else if (isAligned && volRatio >= 150 && rsi >= 50 && rsi < 74) {
-                    verdictEl.textContent = '🔥 수급·거래량 유입 강세 (돌파 및 눌림 매수 유리)';
+                    verdictEl.textContent = '🔥 수급·거래량 유입 강세 (돌파 및 눌림 관찰 구간)';
                     verdictEl.style.cssText = 'background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.45);';
                 } else if (rsi <= 38 || (stock.neglect52 !== undefined && stock.neglect52 <= 20)) {
-                    verdictEl.textContent = '🛡️ 과매도 바닥 지지권 (분할 저점 매수 · 손절선 엄수)';
+                    verdictEl.textContent = '🛡️ 과매도 바닥 지지권 (지지선 이탈 여부 관찰)';
                     verdictEl.style.cssText = 'background:rgba(56,189,248,0.18); color:#38bdf8; border:1px solid rgba(56,189,248,0.45);';
                 } else if (isAligned) {
-                    verdictEl.textContent = '📈 이평선 지지 양호 (지지선 손절 기준 스윙 적합)';
+                    verdictEl.textContent = '📈 이평선 지지 양호 (지지선 기준 추세 관찰)';
                     verdictEl.style.cssText = 'background:rgba(59,130,246,0.18); color:#60a5fa; border:1px solid rgba(59,130,246,0.45);';
                 } else {
-                    verdictEl.textContent = '⏳ 박스권·조정 탐색 구간 (20일선 돌파 또는 지지 확인 후 진입)';
+                    verdictEl.textContent = '⏳ 박스권·조정 탐색 구간 (20일선 돌파·지지 여부 관찰)';
                     verdictEl.style.cssText = 'background:rgba(148,163,184,0.16); color:#cbd5e1; border:1px solid rgba(148,163,184,0.35);';
                 }
             }
@@ -6238,7 +6372,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const candles = activeCandles;
             const n = candles.length;
 
-            const isUsCanvas = !!(activeStock && !/^\d{6}$/.test(String(activeStock.code || '').trim()));
+            const isUsCanvas = !!(activeStock && window.dajavataIsUsStock(activeStock));
             const fmtAxis = (v) => isUsCanvas
                 ? `$${Number(v || 0).toFixed(2)}`
                 : new Intl.NumberFormat('ko-KR').format(Math.round(v || 0));
@@ -6526,7 +6660,7 @@ document.addEventListener('DOMContentLoaded', () => {
         function renderChartFallbackFlowsIfNeeded(candles) {
             const tbodyEl = document.getElementById('sb-flow-tbody');
             if (!tbodyEl || tbodyEl.getAttribute('data-loaded') === 'true') return;
-            const isUs = !!(activeStock && !/^\d{6}$/.test(String(activeStock.code || '').trim()));
+            const isUs = !!(activeStock && window.dajavataIsUsStock(activeStock));
             const tableEl = tbodyEl.closest('table');
             const theadRow = tableEl && tableEl.querySelector('thead tr');
             const recent = candles.slice(-6).reverse();
@@ -6649,7 +6783,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             // 2차: 국내 종목이면서 백엔드 미배포 시에만 브라우저 CORS 프록시로 네이버 모바일 API 직접 조회 (미국 종목은 절대 네이버 국내 API 호출 금지)
-            const isKrCodeForProxy = /^\d{6}$/.test(String(stock.code || '').trim());
+            const isKrCodeForProxy = !window.dajavataIsUsStock(stock);
             if (isKrCodeForProxy && (!briefingData || (!briefingData.dealTrends?.length && !briefingData.news?.length))) {
                 const fetchViaProxy = async (targetUrl) => {
                     const proxies = [
@@ -6711,7 +6845,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (sessionId !== briefingSessionId) return;
             if (briefingData) {
-                briefingDetailCache.set(stock.code, { ts: Date.now(), data: briefingData });
+                setBriefingCacheCapped(briefingDetailCache, stock.code, { ts: Date.now(), data: briefingData });
                 // 네이버 실시간 체결가 및 등락률로 모달 상단 및 당일 캔들 즉시 동기화
                 const ti = briefingData.totalInfos || {};
                 const rawClose = briefingData.closePrice || (ti.now && ti.now.value) || (ti.closePrice && ti.closePrice.value);
@@ -6805,7 +6939,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 }).join('');
 
                 if (flowBadge) {
-                    if (frnSum > 0 && orgSum > 0) {
+                    if (frnSum === 0 && orgSum === 0) {
+                        flowBadge.textContent = '⏸️ 수급 중립 (거래 없음)';
+                        flowBadge.style.color = '#94a3b8';
+                    } else if (frnSum > 0 && orgSum > 0) {
                         flowBadge.textContent = '🔥 최근 외인·기관 동반 쌍끌이 순매수 유입!';
                         flowBadge.style.color = '#34d399';
                     } else if (frnSum > 0) {
@@ -6859,7 +6996,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function updateModalHeroPrice(price, day1, day3) {
-            const isUs = activeStock && !/^\d{6}$/.test(String(activeStock.code || '').trim());
+            const isUs = !!(activeStock && window.dajavataIsUsStock(activeStock));
             const heroPriceEl = document.getElementById('sb-price-hero');
             if (heroPriceEl && price > 0) {
                 heroPriceEl.textContent = isUs
@@ -6919,7 +7056,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 const el = document.getElementById(id);
                 if (el) el.textContent = '-';
             });
-            const isUs = !/^\d{6}$/.test(String(stock.code || '').trim());
+            const isUs = window.dajavataIsUsStock(stock);
+            updateBriefingTrustStrip({
+                dateStr: stock.update ? formatBriefingCandleDate(stock.update) : '확인 중',
+                sourceStr: isUs ? 'Yahoo / US' : 'KRX / Naver',
+                statusStr: '조회 중'
+            });
             const flowBadge = document.getElementById('sb-flow-summary-badge');
             if (flowBadge) {
                 flowBadge.textContent = isUs ? '미국주식 일별 시세·거래량 추이' : '수급 조회 중...';

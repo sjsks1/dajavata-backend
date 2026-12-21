@@ -41,7 +41,7 @@
             if (!stockObj || !stockObj.code) return;
             const code = String(stockObj.code).trim().toUpperCase();
             if (!code) return;
-            const isUs = isUsStockCode(code);
+            const isUs = isUsStockSafe(stockObj);
             const name = String(stockObj.name || code).trim();
             const price = Number(stockObj.current_price || stockObj.price || stockObj.lastPrice || 0);
             const chg = Number(stockObj.day1 != null ? stockObj.day1 : (stockObj.chg != null ? stockObj.chg : 0));
@@ -66,15 +66,36 @@
         return `$${Math.round(v / 1e6).toLocaleString()}M`;
     }
 
-    // 국내 6자리 종목코드(숫자 6자리 + 영문 혼합 우선주/ETF 예: 005930, 38380K, 0233A0) 공용 판정
+    function isUsStockSafe(stockOrCode) {
+        if (typeof window.dajavataIsUsStock === 'function') {
+            try { return !!window.dajavataIsUsStock(stockOrCode); } catch (e) {}
+        }
+        if (!stockOrCode) return false;
+        let code = '';
+        let market = '';
+        let currency = '';
+        if (typeof stockOrCode === 'object') {
+            code = String(stockOrCode.code || stockOrCode.symbol || stockOrCode.stockCode || '').trim().toUpperCase();
+            market = String(stockOrCode.market || stockOrCode.exchange || '').trim().toUpperCase();
+            currency = String(stockOrCode.currency || '').trim().toUpperCase();
+        } else {
+            code = String(stockOrCode).trim().toUpperCase();
+        }
+        if (currency === 'KRW' || /\b(KOSPI|KOSDAQ|KONEX|KRX)\b/.test(market)) return false;
+        if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
+        if (currency === 'USD' || /\b(NASDAQ|NYSE|AMEX|US|NMS|NYQ|ASE|ARCA|BATS)\b/.test(market)) return true;
+        return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(code);
+    }
+
+    // 국내 6자리 종목코드(숫자 6자리 + 영문 혼합 우선주/ETF 예: 005930, 38380K, 0120X0, 0233A0) 공용 판정
     function isKrStockCode(code) {
         const c = String(code || '').trim().toUpperCase();
         if (/^\d{6}$/.test(c)) return true;
-        return /^[0-9A-Z]{6}$/.test(c) && /\d/.test(c.slice(0, 3));
+        return /^[0-9][0-9A-Z]{5}$/.test(c);
     }
 
-    function isUsStockCode(code) {
-        return !isKrStockCode(code);
+    function isUsStockCode(stockOrCode) {
+        return isUsStockSafe(stockOrCode);
     }
 
     function esc(s) {
@@ -391,7 +412,7 @@
     function sendStockToCalc(stockObj) {
         if (!stockObj || !window.TraderRoom) return;
         recordRecentStock(stockObj);
-        const isUs = isUsStockCode(stockObj.code);
+        const isUs = isUsStockSafe(stockObj);
         const px = Number(stockObj.current_price || stockObj.price || 0);
         if (typeof window._dajavataUpdateUrlState === 'function') {
             window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', id: null, name: null, action: null, market: null, page: null });
@@ -790,7 +811,7 @@
                 html += `<div class="pro-cmdk-group-title">🕒 최근 조회 종목 (${recents.length})</div>`;
                 recents.forEach(r => {
                     const idx = cmdkFlatItems.length;
-                    const isUs = r.kind === 'us' || isUsStockCode(r.code);
+                    const isUs = r.kind === 'us' ? isUsStockSafe(r) : isUsStockSafe(r.code);
                     const liveKr = !isUs ? (window.allStocks || []).find(x => String(x.code) === String(r.code)) : null;
                     const px = liveKr ? Number(liveKr.current_price || 0) : Number(r.price || 0);
                     const chg = liveKr ? Number(liveKr.day1 || 0) : Number(r.chg || 0);
@@ -1196,6 +1217,7 @@
     }
 
     async function renderCustomScreenerView(container) {
+        document.title = '나만의 조건검색식 (PRO) | DAJAVATA(다자바타)';
         const isUsMkt = proState.screenerMarket === 'US';
         let stocks = [];
         if (isUsMkt) {
@@ -1208,8 +1230,8 @@
         const savedPresets = loadSavedPresets();
         const f = proState.screenerFilters;
         const sortIcon = (c) => proState.screenerSort.col === c ? (proState.screenerSort.dir === 'asc' ? ' ▲' : ' ▼') : '';
-        const fmtScrPx = (v) => isUsMkt ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
-        const fmtScrMc = (v) => isUsMkt ? fmtMarcapUsd(v) : fmtMarcapEok(v);
+        const fmtScrPx = (v, sObj) => (isUsMkt && (!sObj || isUsStockSafe(sObj))) ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
+        const fmtScrMc = (v, sObj) => (isUsMkt && (!sObj || isUsStockSafe(sObj))) ? fmtMarcapUsd(v) : fmtMarcapEok(v);
 
         const buildRowsHtml = (listNow) => {
             const drawnSet = getDrawnCodeSet();
@@ -1233,10 +1255,10 @@
                             ${hasDraw ? `<span title="차트 작도 저장됨" class="pro-inline-tag draw">✏️ 작도</span>` : ''}
                             ${inWatch ? `<span title="워치리스트 감시 중" class="pro-inline-tag watch">⭐ 감시</span>` : ''}
                         </td>
-                        <td class="right">${fmtScrPx(s.current_price)}</td>
+                        <td class="right">${fmtScrPx(s.current_price, s)}</td>
                         <td class="right ${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</td>
                         <td class="right ${d3 >= 0 ? 'pro-pos' : 'pro-neg'}">${d3 ? `${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%` : '-'}</td>
-                        <td class="right">${fmtScrMc(s.marcap)}</td>
+                        <td class="right">${fmtScrMc(s.marcap, s)}</td>
                         <td class="right">${Number(s.PER || 0) > 0 ? Number(s.PER).toFixed(1) : '-'}</td>
                         <td class="right">${Number(s.PBR || 0) > 0 ? Number(s.PBR).toFixed(2) : '-'}</td>
                         <td class="right ${off !== null && off <= -20 ? 'pro-neg' : ''}">${off !== null ? `${off.toFixed(1)}%` : '-'}</td>
@@ -1690,7 +1712,7 @@
             if (dirNorm) existing.direction = dirNorm;
             if (curPx > 0) existing.lastPrice = curPx;
         } else {
-            const isUs = isUsStockCode(code);
+            const isUs = isUsStockSafe(stockObj);
             const roundPx = (v) => isUs ? Number(v.toFixed(2)) : Math.round(v);
             const finalDir = dirNorm || 'Long';
             const isShort = finalDir === 'Short';
@@ -2340,6 +2362,7 @@
     }
 
     async function renderWatchlistView(container, doLiveFetch = true) {
+        document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
         await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
         const list = loadWatchlist();
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);
@@ -2567,6 +2590,11 @@
         const box = document.getElementById('pro-workspace-container');
         if (!box) return;
         closeMobileSidebarIfOpen();
+        if (viewName === 'custom-screener') {
+            document.title = '나만의 조건검색식 (PRO) | DAJAVATA(다자바타)';
+        } else if (viewName === 'pro-watchlist') {
+            document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
+        }
         if (!pushHistory && proState.activeView === viewName && box.style.display !== 'none') {
             return;
         }

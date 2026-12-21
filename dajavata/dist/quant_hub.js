@@ -1648,52 +1648,55 @@
         }
         const enrichKrEvent = (ev) => {
             const isPast = ev.date < todayStr;
-            if (ev.code && ev.code !== 'MACRO') {
-                const st = stockMap.get(String(ev.code));
-                if (isPast && st) {
-                    const pxStr = st.current_price ? Math.round(st.current_price).toLocaleString('ko-KR') + '원' : '';
-                    const perStr = st.PER ? `PER ${Number(st.PER).toFixed(1)}배` : '';
-                    const pbrStr = st.PBR ? `PBR ${Number(st.PBR).toFixed(2)}배` : '';
-                    const epsStr = st.EPS ? `확정 EPS ${Math.round(Number(st.EPS)).toLocaleString('ko-KR')}원` : '';
-                    const metrics = [pxStr ? `종가 ${pxStr}` : '', epsStr, perStr, pbrStr].filter(Boolean).join(' · ');
-                    return {
-                        ...ev,
-                        badge: `${ev.badge} (발표완료)`,
-                        sub: metrics ? `[발표 완료] ${metrics} | ${ev.sub}` : `[발표 완료] ${ev.sub}`
-                    };
-                } else if (isPast) {
-                    return {
-                        ...ev,
-                        badge: `${ev.badge} (발표완료)`,
-                        sub: `[발표 완료] ${ev.sub}`
-                    };
-                }
-            } else if (isPast) {
+            const isEstimated = ev.isEstimated !== undefined ? Boolean(ev.isEstimated) : true;
+            const scheduleSource = ev.scheduleSource || (isEstimated ? 'rule_estimate' : 'krx_api');
+            const st = (ev.code && ev.code !== 'MACRO') ? stockMap.get(String(ev.code)) : null;
+            const recentPrice = (ev.recentPrice != null && Number(ev.recentPrice) > 0)
+                ? Number(ev.recentPrice)
+                : ((st && st.current_price > 0) ? Number(st.current_price) : null);
+
+            if (isEstimated) {
+                const pxStr = recentPrice ? `최근 주가 ${Math.round(recentPrice).toLocaleString('ko-KR')}원` : '';
+                const perStr = st && st.PER ? `PER ${Number(st.PER).toFixed(1)}배` : '';
+                const pbrStr = st && st.PBR ? `PBR ${Number(st.PBR).toFixed(2)}배` : '';
+                const metrics = [pxStr, perStr, pbrStr].filter(Boolean).join(' · ');
+                const prefix = isPast ? '[예상 일정 · 공시 확인 필요]' : '[정기 예상 일정]';
                 return {
                     ...ev,
-                    badge: `${ev.badge} (발표완료)`,
-                    sub: `[일정 완료] ${ev.sub}`
+                    isEstimated: true,
+                    scheduleSource,
+                    recentPrice,
+                    badge: `${ev.badge} · 정기 예상 일정`,
+                    sub: metrics ? `${prefix} ${metrics} | ${ev.sub}` : `${prefix} ${ev.sub}`
                 };
             }
-            return ev;
+
+            // 실제 KRX API 확정 기록 (예: 신규 상장 공시)만 확정 표기 허용
+            return {
+                ...ev,
+                isEstimated: false,
+                scheduleSource,
+                recentPrice,
+                badge: isPast ? `${ev.badge} (확정)` : ev.badge
+            };
         };
 
         const earnings = [
-            { date: clampBusinessDay(year, month, 7), code: '005930', name: '삼성전자', when: 'pre', title: `삼성전자 (005930) ${qLabel} 잠정실적 및 가이던스`, sub: '반도체(DS)·디스플레이·MX 부문 영업이익 컨센서스 점검', badge: '잠정실적', key: true },
-            { date: clampBusinessDay(year, month, 8), code: '373220', name: 'LG에너지솔루션', when: 'post', title: `LG에너지솔루션 (373220) ${qLabel} 잠정실적 발표`, sub: '북미 AMPC 세액공제 반영 규모 및 배터리 출하량 점검', badge: '잠정실적', key: true },
-            { date: clampBusinessDay(year, month, 15), code: '005490', name: 'POSCO홀딩스', when: 'post', title: `POSCO홀딩스 (005490) ${qLabel} 기업설명회(IR)`, sub: '철강 스프레드 및 리튬·이차전지소재 부문 실적 발표', badge: '기업IR', key: true },
-            { date: clampBusinessDay(year, month, 22), code: '207940', name: '삼성바이오로직스', when: 'post', title: `삼성바이오로직스 (207940) ${qLabel} 확정 실적 발표`, sub: '4공장 가동률 상승 및 글로벌 CDMO 수주 잔고 점검', badge: '확정실적', key: true },
-            { date: clampBusinessDay(year, month, 24), code: '000660', name: 'SK하이닉스', when: 'pre', title: `SK하이닉스 (000660) ${qLabel} 경영실적 및 컨퍼런스콜`, sub: 'HBM3E/HBM4 매출 비중 및 AI 서버용 DRAM 수익성 발표', badge: '장전발표', key: true },
-            { date: clampBusinessDay(year, month, 24), code: '005380', name: '현대차', when: 'post', title: `현대차 (005380) ${qLabel} 경영실적 및 주주환원 발표`, sub: '북미 하이브리드·SUV 판매 믹스 개선 및 분기배당 확정', badge: '확정실적', key: true },
-            { date: clampBusinessDay(year, month, 25), code: '105560', name: 'KB금융', when: 'post', title: `KB금융 (105560) ${qLabel} 실적 및 밸류업 자사주 소각`, sub: '보통주자본비율(CET1) 기반 주주환원율 확대 공시', badge: '밸류업공시', key: true },
-            { date: clampBusinessDay(year, month, 25), code: '055550', name: '신한지주', when: 'post', title: `신한지주 (055550) ${qLabel} 경영실적 발표`, sub: '분기 균등배당 및 자사주 매입·소각 이행 현황 발표', badge: '확정실적', key: true },
-            { date: clampBusinessDay(year, month, 28), code: '000270', name: '기아', when: 'pre', title: `기아 (000270) ${qLabel} 경영실적 컨퍼런스콜`, sub: '글로벌 완성차 최고 수준 영업이익률 및 주주가치 제고 점검', badge: '장전발표', key: true },
-            { date: clampBusinessDay(year, month, 28), code: '068270', name: '셀트리온', when: 'post', title: `셀트리온 (068270) ${qLabel} 실적 및 짐펜트라 매출 발표`, sub: '미국 PBM 처방 확대 및 바이오시밀러 점유율 점검', badge: '확정실적', key: true },
-            { date: clampBusinessDay(year, month, 29), code: '012450', name: '한화에어로스페이스', when: 'post', title: `한화에어로스페이스 (012450) ${qLabel} 확정 실적 발표`, sub: '폴란드·루마니아향 K9 자주포 및 천무 인도 물량 급증 반영', badge: '확정실적', key: true },
-            { date: clampBusinessDay(year, month, 29), code: '267260', name: 'HD현대일렉트릭', when: 'pre', title: `HD현대일렉트릭 (267260) ${qLabel} 경영실적 발표`, sub: '북미·중동 초고압 변압기 수주잔고 및 영업이익률 점검', badge: '장전발표', key: true },
-            { date: clampBusinessDay(year, month, 30), code: '005930', name: '삼성전자', when: 'pre', title: `삼성전자 (005930) 사업부별 확정 실적 및 컨퍼런스콜`, sub: 'DS(반도체)·SDC·MX 사업부별 세부 손익 및 CAPEX 발표', badge: '컨퍼런스콜', key: true },
-            { date: clampBusinessDay(year, month, 30), code: '034020', name: '두산에너빌리티', when: 'post', title: `두산에너빌리티 (034020) ${qLabel} 실적 및 원전/SMR 수주 점검`, sub: '체코 원전 및 북미 SMR 기자재 수주 파이프라인 발표', badge: '확정실적', key: true },
-            { date: clampBusinessDay(year, month, 31), code: '035420', name: 'NAVER', when: 'pre', title: `NAVER (035420) ${qLabel} 경영실적 컨퍼런스콜`, sub: '서치플랫폼 AI 광고 효율 개선 및 커머스 성장률 점검', badge: '장전발표', key: true }
+            { date: clampBusinessDay(year, month, 7), code: '005930', name: '삼성전자', when: 'pre', title: `삼성전자 (005930) ${qLabel} 잠정실적 및 가이던스`, sub: '반도체(DS)·디스플레이·MX 부문 영업이익 컨센서스 점검', badge: '잠정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 8), code: '373220', name: 'LG에너지솔루션', when: 'post', title: `LG에너지솔루션 (373220) ${qLabel} 잠정실적 발표`, sub: '북미 AMPC 세액공제 반영 규모 및 배터리 출하량 점검', badge: '잠정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 15), code: '005490', name: 'POSCO홀딩스', when: 'post', title: `POSCO홀딩스 (005490) ${qLabel} 기업설명회(IR)`, sub: '철강 스프레드 및 리튬·이차전지소재 부문 실적 발표', badge: '기업IR', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 22), code: '207940', name: '삼성바이오로직스', when: 'post', title: `삼성바이오로직스 (207940) ${qLabel} 확정 실적 발표`, sub: '4공장 가동률 상승 및 글로벌 CDMO 수주 잔고 점검', badge: '확정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 24), code: '000660', name: 'SK하이닉스', when: 'pre', title: `SK하이닉스 (000660) ${qLabel} 경영실적 및 컨퍼런스콜`, sub: 'HBM3E/HBM4 매출 비중 및 AI 서버용 DRAM 수익성 발표', badge: '장전발표', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 24), code: '005380', name: '현대차', when: 'post', title: `현대차 (005380) ${qLabel} 경영실적 및 주주환원 발표`, sub: '북미 하이브리드·SUV 판매 믹스 개선 및 분기배당 확정', badge: '확정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 25), code: '105560', name: 'KB금융', when: 'post', title: `KB금융 (105560) ${qLabel} 실적 및 밸류업 자사주 소각`, sub: '보통주자본비율(CET1) 기반 주주환원율 확대 공시', badge: '밸류업공시', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 25), code: '055550', name: '신한지주', when: 'post', title: `신한지주 (055550) ${qLabel} 경영실적 발표`, sub: '분기 균등배당 및 자사주 매입·소각 이행 현황 발표', badge: '확정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 28), code: '000270', name: '기아', when: 'pre', title: `기아 (000270) ${qLabel} 경영실적 컨퍼런스콜`, sub: '글로벌 완성차 최고 수준 영업이익률 및 주주가치 제고 점검', badge: '장전발표', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 28), code: '068270', name: '셀트리온', when: 'post', title: `셀트리온 (068270) ${qLabel} 실적 및 짐펜트라 매출 발표`, sub: '미국 PBM 처방 확대 및 바이오시밀러 점유율 점검', badge: '확정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 29), code: '012450', name: '한화에어로스페이스', when: 'post', title: `한화에어로스페이스 (012450) ${qLabel} 확정 실적 발표`, sub: '폴란드·루마니아향 K9 자주포 및 천무 인도 물량 급증 반영', badge: '확정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 29), code: '267260', name: 'HD현대일렉트릭', when: 'pre', title: `HD현대일렉트릭 (267260) ${qLabel} 경영실적 발표`, sub: '북미·중동 초고압 변압기 수주잔고 및 영업이익률 점검', badge: '장전발표', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 30), code: '005930', name: '삼성전자', when: 'pre', title: `삼성전자 (005930) 사업부별 확정 실적 및 컨퍼런스콜`, sub: 'DS(반도체)·SDC·MX 사업부별 세부 손익 및 CAPEX 발표', badge: '컨퍼런스콜', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 30), code: '034020', name: '두산에너빌리티', when: 'post', title: `두산에너빌리티 (034020) ${qLabel} 실적 및 원전/SMR 수주 점검`, sub: '체코 원전 및 북미 SMR 기자재 수주 파이프라인 발표', badge: '확정실적', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 31), code: '035420', name: 'NAVER', when: 'pre', title: `NAVER (035420) ${qLabel} 경영실적 컨퍼런스콜`, sub: '서치플랫폼 AI 광고 효율 개선 및 커머스 성장률 점검', badge: '장전발표', key: true, isEstimated: true, scheduleSource: 'rule_estimate' }
         ].map(enrichKrEvent);
 
         const ymPrefix = `${year}-${String(month).padStart(2, '0')}`;
@@ -1705,7 +1708,7 @@
                 const dt = String(ip.date || ip.listedDate || '').slice(0, 10);
                 const mktTag = ip.market || ip.exchange || 'KRX';
                 const rawPx = ip.nowPrice || ip.price;
-                const pxStr = rawPx ? `현재가 ${Number(rawPx).toLocaleString()}원` : '신규 상장';
+                const pxStr = rawPx ? `최근 주가 ${Number(rawPx).toLocaleString()}원` : '신규 상장';
                 return {
                     date: dt,
                     code: cd,
@@ -1713,32 +1716,35 @@
                     title: `${nm} (${cd}) ${mktTag} 신규 상장`,
                     sub: `${pxStr} · KRX 공식 신규상장 데이터 연동`,
                     badge: 'IPO상장',
-                    key: true
+                    key: true,
+                    isEstimated: false,
+                    scheduleSource: 'krx_api',
+                    recentPrice: rawPx ? Number(rawPx) : null
                 };
             });
         const ipos = liveKrIpos.map(enrichKrEvent);
 
         const splits = [
-            { date: clampBusinessDay(year, month, 10), code: '105560', title: 'KB금융 (105560) 자사주 매입·소각 이행 공시', sub: '코리아 밸류업 지수 핵심 편입 종목 주주환원 실행', badge: '자사주소각', key: true },
-            { date: clampBusinessDay(year, month, 17), code: '138040', title: '메리츠금융지주 (138040) 주주환원 및 자사주 소각 점검', sub: '총주주수익률(TSR) 극대화 정책 기반 자사주 매입·소각', badge: '자사주소각', key: true },
-            { date: clampBusinessDay(year, month, 23), code: '068270', title: '셀트리온 (068270) 자사주 추가 소각 및 주주가치 제고', sub: '주주가치 제고를 위한 자사주 소각 일정', badge: '자사주소각', key: true },
-            { date: clampBusinessDay(year, month, 29), code: '086790', title: '하나금융지주 (086790) 자사주 소각 및 밸류업 공시', sub: '실적 발표와 함께 대규모 자사주 소각 결의', badge: '밸류업', key: true }
+            { date: clampBusinessDay(year, month, 10), code: '105560', title: 'KB금융 (105560) 자사주 매입·소각 이행 공시', sub: '코리아 밸류업 지수 핵심 편입 종목 주주환원 실행', badge: '자사주소각', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 17), code: '138040', title: '메리츠금융지주 (138040) 주주환원 및 자사주 소각 점검', sub: '총주주수익률(TSR) 극대화 정책 기반 자사주 매입·소각', badge: '자사주소각', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 23), code: '068270', title: '셀트리온 (068270) 자사주 추가 소각 및 주주가치 제고', sub: '주주가치 제고를 위한 자사주 소각 일정', badge: '자사주소각', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 29), code: '086790', title: '하나금융지주 (086790) 자사주 소각 및 밸류업 공시', sub: '실적 발표와 함께 대규모 자사주 소각 결의', badge: '밸류업', key: true, isEstimated: true, scheduleSource: 'rule_estimate' }
         ].map(enrichKrEvent);
 
         const dividends = [
-            { date: clampBusinessDay(year, month, 4), code: '005930', title: '삼성전자 (005930) 분기배당 기준일 / 배당금 지급 점검', sub: '보통주 및 우선주(005935) 분기 정규 배당 일정', badge: '분기배당', key: true },
-            { date: clampBusinessDay(year, month, 16), code: '005380', title: '현대차 (005380) 분기배당 기준일 및 우선주 배당 점검', sub: '배당성향 25% 이상 주주환원 정책 이행', badge: '분기배당', key: true },
-            { date: clampBusinessDay(year, month, 21), code: '017670', title: 'SK텔레콤 (017670) 분기배당 및 고배당 통신주 배당 일정', sub: '고배당 대표 통신주 분기 배당 기준일 점검', badge: '고배당', key: true },
-            { date: clampBusinessDay(year, month, 28), code: '105560', title: '4대 금융지주(KB·신한·하나·우리) 분기 균등배당 점검', sub: '분기 배당락 및 배당금 지급 예정일 확인', badge: '금융배당', key: true }
+            { date: clampBusinessDay(year, month, 4), code: '005930', title: '삼성전자 (005930) 분기배당 기준일 / 배당금 지급 점검', sub: '보통주 및 우선주(005935) 분기 정규 배당 일정', badge: '분기배당', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 16), code: '005380', title: '현대차 (005380) 분기배당 기준일 및 우선주 배당 점검', sub: '배당성향 25% 이상 주주환원 정책 이행', badge: '분기배당', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 21), code: '017670', title: 'SK텔레콤 (017670) 분기배당 및 고배당 통신주 배당 일정', sub: '고배당 대표 통신주 분기 배당 기준일 점검', badge: '고배당', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 28), code: '105560', title: '4대 금융지주(KB·신한·하나·우리) 분기 균등배당 점검', sub: '분기 배당락 및 배당금 지급 예정일 확인', badge: '금융배당', key: true, isEstimated: true, scheduleSource: 'rule_estimate' }
         ].map(enrichKrEvent);
 
         const economic = [
-            { date: clampBusinessDay(year, month, 1), code: 'MACRO', title: `한국 ${prevMonth}월 수출입동향 발표 (산업통상자원부)`, sub: '반도체·자동차·선박 수출 증가율 및 무역수지 흑자 규모 확인', badge: '수출입지표', key: true },
-            { date: clampBusinessDay(year, month, 3), code: 'MACRO', title: `한국 ${prevMonth}월 소비자물가지수 (CPI) 발표 (통계청)`, sub: '물가 안정 목표(2.0%) 수렴 여부 및 근원물가 점검', badge: '물가지표', key: true },
-            { date: dtOpt, code: 'MACRO', title: `KRX 코스피200 옵션/선물 만기일 (${month}월물 결제일)`, sub: '외국인·기관 프로그램 차익/비차익 수급 변동성 확대 구간 주의', badge: '옵션만기일', key: true },
-            { date: dtBok, code: 'MACRO', title: '한국은행 금융통화위원회 통화정책방향 / 기준금리 점검', sub: '국내 기준금리 및 가계부채·환율 관련 한은 총재 코멘트 확인', badge: '금통위(BOK)', key: true },
-            { date: clampBusinessDay(year, month, 24), code: 'MACRO', title: '한국 실질 GDP 성장률 및 소비자동향지수(CSI) 발표', sub: '수출 및 설비투자 성장 기여도 점검', badge: 'GDP/경기', key: true },
-            { date: clampBusinessDay(year, month, 30), code: 'MACRO', title: `한국 ${prevMonth}월 산업활동동향 및 반도체 재고순환지표`, sub: '광공업 생산 및 반도체 출하/재고 비율 확인', badge: '산업동향', key: true }
+            { date: clampBusinessDay(year, month, 1), code: 'MACRO', title: `한국 ${prevMonth}월 수출입동향 발표 (산업통상자원부)`, sub: '반도체·자동차·선박 수출 증가율 및 무역수지 흑자 규모 확인', badge: '수출입지표', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 3), code: 'MACRO', title: `한국 ${prevMonth}월 소비자물가지수 (CPI) 발표 (통계청)`, sub: '물가 안정 목표(2.0%) 수렴 여부 및 근원물가 점검', badge: '물가지표', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: dtOpt, code: 'MACRO', title: `KRX 코스피200 옵션/선물 만기일 (${month}월물 결제일)`, sub: '외국인·기관 프로그램 차익/비차익 수급 변동성 확대 구간 주의', badge: '옵션만기일', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: dtBok, code: 'MACRO', title: '한국은행 금융통화위원회 통화정책방향 / 기준금리 점검', sub: '국내 기준금리 및 가계부채·환율 관련 한은 총재 코멘트 확인', badge: '금통위(BOK)', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 24), code: 'MACRO', title: '한국 실질 GDP 성장률 및 소비자동향지수(CSI) 발표', sub: '수출 및 설비투자 성장 기여도 점검', badge: 'GDP/경기', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
+            { date: clampBusinessDay(year, month, 30), code: 'MACRO', title: `한국 ${prevMonth}월 산업활동동향 및 반도체 재고순환지표`, sub: '광공업 생산 및 반도체 출하/재고 비율 확인', badge: '산업동향', key: true, isEstimated: true, scheduleSource: 'rule_estimate' }
         ].map(enrichKrEvent);
 
         return { earnings, ipos, splits, dividends, economic };
@@ -2060,8 +2066,20 @@
 
         const yearsList = [2024, 2025, 2026, 2027, 2028];
         const monthsList = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        const estCount = displayEvents.filter(e => e.isEstimated).length;
+        const confirmedCount = Math.max(0, displayEvents.length - estCount);
 
         return `
+            <!-- 0. [U-01] 데이터 신뢰도 구분 배너 (확정 공시/API 일정 vs 정기 예상 일정) -->
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 14px; border-radius:9px; background:rgba(30,41,59,0.55); border:1px solid rgba(56,189,248,0.28); font-size:12px; color:var(--text-muted);">
+                <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px;">
+                    <span style="color:#34d399; font-weight:800;">✅ 확정 공시/API 일정 ${confirmedCount}건</span>
+                    <span style="opacity:0.4;">|</span>
+                    <span style="color:#fbbf24; font-weight:800;">🗓️ 정기 예상 일정 ${estCount}건</span>
+                    <span style="font-size:11.5px;">${mkt === 'KR' ? '국내 실적·배당·거시 일정은 정기 패턴 기반 예상 일정이며, 정확한 확정일·실적은 전자공시(DART)를 확인하세요. (신규 상장 IPO는 KRX 공식 API 연동)' : '미국 일정은 글로벌 실적·IPO·배당·거시 API 실측 데이터를 연동합니다.'}</span>
+                </div>
+            </div>
+
             <!-- 1. 5대 탭 & 종목 검색바 -->
             <div class="qh-filter-bar" style="padding:10px 16px;">
                 <div class="qh-filter-group">
@@ -2194,26 +2212,28 @@
                         <thead>
                             <tr>
                                 <th style="width:115px;">일자</th>
-                                <th style="width:130px;">구분</th>
+                                <th style="width:155px;">구분</th>
                                 <th>종목명 / 일정명</th>
                                 <th>컨센서스 및 세부 내용</th>
+                                ${mkt === 'KR' ? '<th class="right" style="width:110px;" title="과거 일정 당시 종가가 아닌 현재 기준 최근 주가">최근 주가</th>' : ''}
                                 <th class="center">차트 연동</th>
                             </tr>
                         </thead>
                         <tbody>
                             ${displayEvents.slice(0, 200).map(ev => `
-                                <tr>
+                                <tr data-is-estimated="${ev.isEstimated ? '1' : '0'}">
                                     <td style="font-family:monospace; font-weight:700;">${esc(ev.date)}</td>
-                                    <td><span class="qh-sig-badge qh-sig-turnover">${esc(ev.badge)}</span></td>
+                                    <td><span class="qh-sig-badge ${ev.isEstimated ? 'qh-sig-news' : 'qh-sig-turnover'}">${esc(ev.badge)}</span></td>
                                     <td style="font-weight:700;">${esc(ev.title)}${renderNoteTagPill(ev.code, ev.name || ev.title)}</td>
                                     <td style="color:var(--text-muted); font-size:12.5px;">${esc(ev.sub)}</td>
+                                    ${mkt === 'KR' ? `<td class="right" style="font-family:monospace; font-weight:700; color:var(--text-main);" title="최근 주가 (당일 기준)">${ev.recentPrice ? `${Math.round(ev.recentPrice).toLocaleString('ko-KR')}원` : '-'}</td>` : ''}
                                     <td class="center">
                                         ${ev.code && ev.code !== 'MACRO' ? `
                                             <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.title)}">AI 차트</button>
                                         ` : '-'}
                                     </td>
                                 </tr>
-                            `).join('') || '<tr><td colspan="5" class="center" style="padding:30px;">해당 날짜에 등록된 일정이 없습니다. 다른 날짜나 [이 달 전체 날짜 보기]를 클릭해보세요.</td></tr>'}
+                            `).join('') || `<tr><td colspan="${mkt === 'KR' ? 6 : 5}" class="center" style="padding:30px;">해당 날짜에 등록된 일정이 없습니다. 다른 날짜나 [이 달 전체 날짜 보기]를 클릭해보세요.</td></tr>`}
                         </tbody>
                     </table>
                 </div>
@@ -3080,6 +3100,9 @@
 
         container.innerHTML = renderTopHeader() + `<div id="qh-body-root" style="display:flex; flex-direction:column; gap:14px; flex-shrink:0;">${bodyHtml}</div>`;
         bindEvents(container, buildCurrentBodyHtml);
+        if (container.style.display !== 'none') {
+            syncQuantDocumentTitle();
+        }
 
         if (prevContainerScrollTop > 0) {
             container.scrollTop = prevContainerScrollTop;
@@ -3202,6 +3225,7 @@
                 btn.addEventListener('click', () => {
                     state.market = btn.getAttribute('data-mkt');
                     state.peerSearch = '';
+                    syncQuantDocumentTitle();
                     if (typeof window._dajavataUpdateUrlState === 'function') {
                         window._dajavataUpdateUrlState({ view: 'quant', tab: state.currentTab, market: state.market }, true);
                     }
@@ -3487,15 +3511,17 @@
                     const txt = tds.join(' ');
                     const dtMatch = txt.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
                     const dtStr = dtMatch ? dtMatch[1] : (state.calSelectedDate && state.calSelectedDate !== 'ALL' ? state.calSelectedDate : `${ymStr}-01`);
-                    // 컬럼 구조: [0: 일자, 1: 구분 배지, 2: 종목/일정명, 3: 세부/컨센서스, 4: AI 차트 버튼]
+                    // 컬럼 구조: [0: 일자, 1: 구분 배지, 2: 종목/일정명, 3: 세부/컨센서스, (KR: 4: 최근 주가), 마지막: AI 차트 버튼]
+                    const isEstimated = tr.getAttribute('data-is-estimated') === '1';
                     const badgeTxt = tds[1] || '';
                     const titleTxt = tds[2] || tds[1] || tds[0] || '';
                     if (!titleTxt || titleTxt.includes('등록된 일정이 없습니다')) return;
-                    const summary = (badgeTxt && badgeTxt !== titleTxt ? `[${badgeTxt}] ${titleTxt}` : titleTxt).slice(0, 110);
+                    const baseSummary = (badgeTxt && badgeTxt !== titleTxt ? `[${badgeTxt}] ${titleTxt}` : titleTxt);
+                    const summary = (isEstimated ? `[예상 일정] ${baseSummary}` : baseSummary).slice(0, 120);
                     const descParts = tds.slice(0, 4).filter(Boolean);
                     const desc = descParts.join(' | ').slice(0, 240);
                     const dtEnd = nextIsoDay(dtStr);
-                    calEvents.push({ dt: dtStr.replace(/-/g, ''), dtEnd, summary, desc, idx });
+                    calEvents.push({ dt: dtStr.replace(/-/g, ''), dtEnd, summary, desc, idx, isEstimated });
                 });
                 if (calEvents.length === 0) {
                     alert('내보낼 증시 일정이 없습니다. 다른 날짜나 카테고리를 선택해 주세요.');
@@ -3551,6 +3577,18 @@
         });
     }
 
+    function syncQuantDocumentTitle() {
+        try {
+            const meta = MODULE_META[state.currentTab] || MODULE_META['quant-rising'];
+            const tabTitle = (meta && meta.title) ? meta.title : '글로벌 퀀트 & 마켓 허브';
+            const mktLabel = state.market === 'US' ? 'US' : 'KR';
+            const fullTitle = `${tabTitle} (${mktLabel}) | DAJAVATA(다자바타)`;
+            document.title = fullTitle;
+            const ogTitle = document.querySelector('meta[property="og:title"]');
+            if (ogTitle) ogTitle.content = fullTitle;
+        } catch (e) {}
+    }
+
     // 외부 노출 인터페이스
     window.QuantHub = {
         get market() { return state.market; },
@@ -3586,6 +3624,7 @@
             const activeLi = document.querySelector(`.menu-section li[data-action="${state.currentTab}"]`);
             if (activeLi) activeLi.classList.add('active');
 
+            syncQuantDocumentTitle();
             render();
         }
     };

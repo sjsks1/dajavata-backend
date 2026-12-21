@@ -160,6 +160,27 @@
             .replace(/'/g, '&#39;');
     }
 
+    const _CQL_KR_BENCHMARKS = new Set(['KOSPI', 'KOSDAQ', '^KS11', '^KQ11']);
+    function isUsStockSafe(stockOrCode) {
+        if (typeof window.dajavataIsUsStock === 'function') {
+            try { return !!window.dajavataIsUsStock(stockOrCode); } catch (e) {}
+        }
+        if (!stockOrCode) return false;
+        let code = '', market = '', currency = '';
+        if (typeof stockOrCode === 'object') {
+            code = String(stockOrCode.code || stockOrCode.symbol || stockOrCode.ticker || '').trim().toUpperCase();
+            market = String(stockOrCode.market || stockOrCode.exchange || '').trim().toUpperCase();
+            currency = String(stockOrCode.currency || '').trim().toUpperCase();
+        } else {
+            code = String(stockOrCode).trim().toUpperCase();
+        }
+        if (['KOSPI', 'KOSDAQ', 'KONEX', 'KRX'].includes(market) || currency === 'KRW') return false;
+        if (_CQL_KR_BENCHMARKS.has(code)) return false;
+        if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
+        if (/^\d+$/.test(code)) return false;
+        return code.length > 0;
+    }
+
     function getTfMeta(tf) {
         const raw = String(tf || '1D').trim();
         if (raw === '1D' || raw === 'day' || raw === 'dayCandle' || raw === '1d') {
@@ -171,11 +192,11 @@
         if (raw === '1M' || raw === 'month' || raw === 'monthCandle') {
             return { code: '1M', isDaily: false, label: '월봉', unit: '봉', barWord: '봉' };
         }
-        if (raw === '1Y' || raw === 'year') {
+        if (raw === '1Y' || raw === 'year' || raw === 'yearCandle') {
             return { code: '1Y', isDaily: false, label: '년봉', unit: '봉', barWord: '봉' };
         }
-        if (/^\d+m$/i.test(raw)) {
-            return { code: raw, isDaily: false, label: raw.replace(/m$/i, '분봉'), unit: '봉', barWord: '봉' };
+        if (/^\d+m$/.test(raw)) {
+            return { code: raw, isDaily: false, label: raw.replace(/m$/, '분봉'), unit: '봉', barWord: '봉' };
         }
         if (/^\d+h$/i.test(raw)) {
             return { code: raw, isDaily: false, label: raw.replace(/h$/i, '시간봉'), unit: '봉', barWord: '봉' };
@@ -184,8 +205,8 @@
     }
 
     function fmtPx(v, isOverseas) {
+        if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) return '-';
         const n = Number(v);
-        if (!Number.isFinite(n)) return '-';
         if (isOverseas) return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         return Math.round(n).toLocaleString('ko-KR') + '원';
     }
@@ -1134,7 +1155,20 @@
     //    - Premium (>50%) / Equilibrium (50%) / Discount (<50%) Active Swing Range
     //    - Previous Day (PDH/PDL) · Week (PWH/PWL) · Month (PMH/PML) Reference Lines
     // =========================================================================
-    function candleTimeToDateParts(t) {
+    const _nyDateFmt = (() => {
+        try {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/New_York',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            });
+        } catch (e) {
+            return null;
+        }
+    })();
+
+    function candleTimeToDateParts(t, isOverseas = false) {
         let y = 0, m = 0, d = 0;
         if (typeof t === 'string') {
             const mt = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -1149,21 +1183,35 @@
             d = Number(t.day);
         } else if (typeof t === 'number' && Number.isFinite(t)) {
             const ms = t > 1e12 ? t : t * 1000;
-            const kst = new Date(ms + 9 * 3600 * 1000);
-            y = kst.getUTCFullYear();
-            m = kst.getUTCMonth() + 1;
-            d = kst.getUTCDate();
+            if (isOverseas && _nyDateFmt) {
+                try {
+                    const nyStr = _nyDateFmt.format(new Date(ms)); // YYYY-MM-DD in America/New_York (auto EST/EDT)
+                    const mt = nyStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+                    if (mt) {
+                        y = Number(mt[1]);
+                        m = Number(mt[2]);
+                        d = Number(mt[3]);
+                    }
+                } catch (e) {}
+            }
+            if (!y || !m || !d) {
+                const kst = new Date(ms + 9 * 3600 * 1000);
+                y = kst.getUTCFullYear();
+                m = kst.getUTCMonth() + 1;
+                d = kst.getUTCDate();
+            }
         }
         if (!y || !m || !d) return null;
         const pad2 = (v) => String(v).padStart(2, '0');
         const dayKey = `${y}-${pad2(m)}-${pad2(d)}`;
         const monthKey = `${y}-${pad2(m)}`;
+        const yearKey = `${y}`;
         const dt = new Date(Date.UTC(y, m - 1, d));
         const dow = dt.getUTCDay(); // 0=Sun..6=Sat
         const diffToMon = (dow + 6) % 7;
         const mon = new Date(dt.getTime() - diffToMon * 86400000);
         const weekKey = `${mon.getUTCFullYear()}-${pad2(mon.getUTCMonth() + 1)}-${pad2(mon.getUTCDate())}`;
-        return { dayKey, weekKey, monthKey };
+        return { dayKey, weekKey, monthKey, yearKey };
     }
 
     function computeSmcStructure(candles, tfMeta) {
@@ -1338,7 +1386,7 @@
             }
         };
         for (let k = 0; k < n; k++) {
-            const parts = candleTimeToDateParts(candles[k].time);
+            const parts = candleTimeToDateParts(candles[k].time, state.isOverseas);
             if (!parts) continue;
             const h = Number(candles[k].high) || 0;
             const l = Number(candles[k].low) || 0;
@@ -1843,7 +1891,7 @@
         let curA = null, lastA = null;
         let curB = null, lastB = null;
         for (let i = 0; i < n; i++) {
-            const parts = candleTimeToDateParts(candles[i].time);
+            const parts = candleTimeToDateParts(candles[i].time, isOverseas);
             const h = Number(candles[i].high) || 0;
             const l = Number(candles[i].low) || 0;
             const cl = Number(candles[i].close) || 0;
@@ -2189,14 +2237,14 @@
 
     function getMtfRank(code) {
         const c = String(code || '1D').trim();
-        const mMatch = c.match(/^(\d+)m$/i);
+        if (c === '1M' || c === 'month' || c === 'monthCandle') return 43200;
+        if (c === '1Y' || c === 'year' || c === 'yearCandle') return 525600;
+        if (c === '1W' || c === 'week' || c === 'weekCandle') return 10080;
+        if (c === '1D' || c === 'day' || c === 'dayCandle' || c === '1d') return 1440;
+        const mMatch = c.match(/^(\d+)m$/);
         if (mMatch) return Math.max(1, Number(mMatch[1]));
         const hMatch = c.match(/^(\d+)h$/i);
         if (hMatch) return Math.max(60, Number(hMatch[1]) * 60);
-        if (c === '1D' || c === 'day' || c === 'dayCandle') return 1440;
-        if (c === '1W' || c === 'week' || c === 'weekCandle') return 10080;
-        if (c === '1M' || c === 'month' || c === 'monthCandle') return 43200;
-        if (c === '1Y' || c === 'year') return 525600;
         return 1440;
     }
 
@@ -2208,6 +2256,7 @@
             { value: '1D', label: '일봉 (1D)', rank: 1440 },
             { value: '1W', label: '주봉 (1W)', rank: 10080 },
             { value: '1M', label: '월봉 (1M)', rank: 43200 },
+            { value: '1Y', label: '연봉 (1Y)', rank: 525600 },
         ];
         return all.filter((o) => o.value === 'cur' || o.rank > curRank);
     }
@@ -2225,9 +2274,10 @@
         return 'cur';
     }
 
-    function aggregateCandlesToTf(candles, targetTf) {
+    function aggregateCandlesToTf(candles, targetTf, isOverseas = state.isOverseas) {
         if (!Array.isArray(candles) || !candles.length) return [];
         if (targetTf === 'cur') return candles.slice();
+        const useUsSession = typeof isOverseas === 'boolean' ? isOverseas : (state.stock ? isUsStockSafe(state.stock) : !!state.isOverseas);
         const buckets = new Map();
         const order = [];
         for (let i = 0; i < candles.length; i++) {
@@ -2240,13 +2290,13 @@
                     const sec = c.time > 1e12 ? Math.floor(c.time / 1000) : Math.floor(c.time);
                     key = String(Math.floor(sec / 3600) * 3600);
                 } else {
-                    const p = candleTimeToDateParts(c.time);
+                    const p = candleTimeToDateParts(c.time, useUsSession);
                     key = p ? p.dayKey : String(i);
                 }
             } else {
-                const p = candleTimeToDateParts(c.time);
+                const p = candleTimeToDateParts(c.time, useUsSession);
                 if (!p) continue;
-                key = targetTf === '1D' ? p.dayKey : (targetTf === '1W' ? p.weekKey : p.monthKey);
+                key = targetTf === '1D' ? p.dayKey : (targetTf === '1W' ? p.weekKey : (targetTf === '1Y' ? p.yearKey : p.monthKey));
             }
             const cur = buckets.get(key);
             if (!cur) {
@@ -2416,12 +2466,12 @@
                 avgGain += g; avgLoss += l;
                 if (i === rsiP) {
                     avgGain /= rsiP; avgLoss /= rsiP;
-                    rsi[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+                    rsi[i] = (avgGain === 0 && avgLoss === 0) ? null : (avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss)));
                 }
             } else {
                 avgGain = (avgGain * (rsiP - 1) + g) / rsiP;
                 avgLoss = (avgLoss * (rsiP - 1) + l) / rsiP;
-                rsi[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+                rsi[i] = (avgGain === 0 && avgLoss === 0) ? null : (avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss)));
             }
         }
         const rsiSig = computeSmaSeries(rsi, 9);
@@ -2569,10 +2619,12 @@
     let mtfWickAbortCtrl = null;
     function setMtfDailyCache(code, candles) {
         if (!code || !Array.isArray(candles) || candles.length < 20) return;
+        if (mtfDailyCache.has(code)) mtfDailyCache.delete(code);
         mtfDailyCache.set(code, { ts: Date.now(), candles });
-        if (mtfDailyCache.size > 30) {
+        while (mtfDailyCache.size > 30) {
             const oldestKey = mtfDailyCache.keys().next().value;
-            if (oldestKey) mtfDailyCache.delete(oldestKey);
+            if (!oldestKey) break;
+            mtfDailyCache.delete(oldestKey);
         }
     }
 
@@ -6003,6 +6055,7 @@
         if (isCls && !cls) return;
         if (isTv && !tv) return;
 
+        const prevFocusEl = document.activeElement;
         closeAllModals();
         const candles = isMtf ? m.candles : state.candles;
         const total = candles.length;
@@ -6046,7 +6099,7 @@
         overlay.id = 'cql-zoom-modal-overlay';
         overlay.className = 'cql-modal-overlay';
         overlay.innerHTML = `
-            <div class="cql-modal cql-zoom-modal" role="dialog" aria-modal="true" aria-label="미니 차트 확대 보기">
+            <div class="cql-modal cql-zoom-modal" role="dialog" aria-modal="true" aria-label="미니 차트 확대 보기" tabindex="-1">
                 <div class="cql-modal-head cql-zoom-head">
                     <div>
                         <h3 id="cql-zoom-title">🔍 ${esc(stockName)} · ${esc(effLbl)}</h3>
@@ -6075,6 +6128,13 @@
             </div>
         `;
         document.body.appendChild(overlay);
+        const zoomCloseBtn = overlay.querySelector('#cql-zoom-close');
+        if (zoomCloseBtn && typeof zoomCloseBtn.focus === 'function') {
+            zoomCloseBtn.focus();
+        } else {
+            const modalBox = overlay.querySelector('.cql-zoom-modal');
+            if (modalBox && typeof modalBox.focus === 'function') modalBox.focus();
+        }
 
         const cv = overlay.querySelector('#cql-zoom-canvas');
         const hudEl = overlay.querySelector('#cql-zoom-hud');
@@ -6110,13 +6170,16 @@
             const fNum = (v, d = 2) => (v == null || !Number.isFinite(v)) ? '-' : Number(v).toFixed(d);
             let html = `<span class="cql-zh-dt">📅 ${esc(dt)}</span>`;
             if (activeKey === 'candle' && m) {
+                const sma20Txt = m.sma20[idx] != null ? fmtPx(m.sma20[idx], state.isOverseas) : (total < 20 ? `표본부족(${total}/20)` : '-');
+                const sma50Txt = m.sma50[idx] != null ? fmtPx(m.sma50[idx], state.isOverseas) : (total < 50 ? `표본부족(${total}/50)` : `표본부족(${idx + 1}/50)`);
+                const sma200Txt = m.sma200[idx] != null ? fmtPx(m.sma200[idx], state.isOverseas) : (total < 200 ? `표본부족(${total}/200)` : `표본부족(${idx + 1}/200)`);
                 html += `<span>시가 <b>${esc(fmtPx(c.open, state.isOverseas))}</b></span>`
                     + `<span>고가 <b class="up">${esc(fmtPx(c.high, state.isOverseas))}</b></span>`
                     + `<span>저가 <b class="dn">${esc(fmtPx(c.low, state.isOverseas))}</b></span>`
                     + `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
-                    + `<span>SMA20 <b style="color:#38bdf8">${esc(fmtPx(m.sma20[idx], state.isOverseas))}</b></span>`
-                    + `<span>SMA50 <b style="color:#f59e0b">${esc(fmtPx(m.sma50[idx], state.isOverseas))}</b></span>`
-                    + `<span>SMA200 <b style="color:#a855f7">${esc(fmtPx(m.sma200[idx], state.isOverseas))}</b></span>`
+                    + `<span>SMA20 <b style="color:#38bdf8">${esc(sma20Txt)}</b></span>`
+                    + `<span>SMA50 <b style="color:#f59e0b">${esc(sma50Txt)}</b></span>`
+                    + `<span>SMA200 <b style="color:#a855f7">${esc(sma200Txt)}</b></span>`
                     + `<span>VWAP <b style="color:#ec4899">${esc(fmtPx(m.swingVwap[idx], state.isOverseas))}</b></span>`;
             } else if (activeKey === 'rsi' && m) {
                 html += `<span>종가 <b>${esc(fmtPx(c.close, state.isOverseas))}</b></span>`
@@ -6663,29 +6726,69 @@
 
         const onZoomResize = () => { if (document.getElementById('cql-zoom-modal-overlay')) renderZoom(); };
         window.addEventListener('resize', onZoomResize);
-        activeZoomCleanup = () => {
-            window.removeEventListener('mouseup', onMouseUp);
-            window.removeEventListener('resize', onZoomResize);
-        };
-        activeZoomRedraw = renderZoom;
 
-        activeEscHandler = (e) => {
+        const onZoomKeydownCapture = (e) => {
             if (!document.getElementById('cql-zoom-modal-overlay')) return;
+            // Stop background scanner hotkeys while zoom modal is open
+            if (e.key === 'Tab') {
+                const focusables = Array.from(overlay.querySelectorAll(
+                    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                )).filter((el) => el.offsetParent !== null);
+                if (focusables.length > 0) {
+                    const first = focusables[0];
+                    const last = focusables[focusables.length - 1];
+                    if (e.shiftKey) {
+                        if (document.activeElement === first || !overlay.contains(document.activeElement)) {
+                            e.preventDefault();
+                            last.focus();
+                        }
+                    } else {
+                        if (document.activeElement === last || !overlay.contains(document.activeElement)) {
+                            e.preventDefault();
+                            first.focus();
+                        }
+                    }
+                }
+                e.stopPropagation();
+                return;
+            }
             if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
                 closeAllModals();
             } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                e.preventDefault();
+                e.stopPropagation();
                 const curI = tabs.findIndex((t) => t.key === activeKey);
                 const nextI = (curI + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
                 activeKey = tabs[nextI].key;
                 overlay.querySelectorAll('[data-ztab]').forEach((b) => b.classList.toggle('active', b.getAttribute('data-ztab') === activeKey));
                 renderZoom();
             } else if (e.key === '+' || e.key === '=') {
+                e.preventDefault();
+                e.stopPropagation();
                 zoomBy(0.75);
             } else if (e.key === '-') {
+                e.preventDefault();
+                e.stopPropagation();
                 zoomBy(1.3);
+            } else if (!e.ctrlKey && !e.metaKey) {
+                // Prevent scanner single-key hotkeys (j/k/l/?/etc.) from leaking to background
+                e.stopPropagation();
             }
         };
-        document.addEventListener('keydown', activeEscHandler);
+        window.addEventListener('keydown', onZoomKeydownCapture, true);
+
+        activeZoomCleanup = () => {
+            window.removeEventListener('mouseup', onMouseUp);
+            window.removeEventListener('resize', onZoomResize);
+            window.removeEventListener('keydown', onZoomKeydownCapture, true);
+            if (overlay && overlay.parentNode) overlay.remove();
+            if (prevFocusEl && prevFocusEl.isConnected && typeof prevFocusEl.focus === 'function') {
+                try { prevFocusEl.focus(); } catch (err) {}
+            }
+        };
+        activeZoomRedraw = renderZoom;
         requestAnimationFrame(renderZoom);
     }
 
@@ -10586,7 +10689,7 @@
             }
             state.candles = Array.isArray(candles) ? candles : [];
             state.stock = stock || null;
-            state.isOverseas = !!isOverseas;
+            state.isOverseas = stock ? isUsStockSafe(stock) : !!isOverseas;
             state.datasetMeta = datasetMeta || null;
             state.timeframe = nextTf;
             // Lazy Compute: reset cached outputs and compute ONLY currently active (ON) engines!

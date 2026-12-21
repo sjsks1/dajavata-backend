@@ -2874,6 +2874,23 @@
         const minY = Math.min(...series);
         const midY = (maxY + minY) / 2;
         const fmtN = (v) => Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const parseDisp = (v) => {
+            if (v === null || v === undefined || v === '') return NaN;
+            const n = Number(String(v).replace(/[^0-9.\-]/g, ''));
+            return Number.isFinite(n) ? n : NaN;
+        };
+        const pNum = Number(item.price);
+        let dispHighNum = parseDisp(item.high);
+        let dispLowNum = parseDisp(item.low);
+        if (Number.isFinite(dispHighNum) && dispHighNum > 0 && Number.isFinite(dispLowNum) && dispLowNum > 0 && dispLowNum > dispHighNum) {
+            const t = dispHighNum; dispHighNum = dispLowNum; dispLowNum = t;
+        }
+        if (Number.isFinite(pNum) && pNum > 0) {
+            if (Number.isFinite(dispHighNum) && dispHighNum > 0 && pNum > dispHighNum) dispHighNum = pNum;
+            if (Number.isFinite(dispLowNum) && dispLowNum > 0 && pNum < dispLowNum) dispLowNum = pNum;
+        }
+        const dispHigh = (Number.isFinite(dispHighNum) && dispHighNum > 0) ? fmtN(dispHighNum) : item.high;
+        const dispLow = (Number.isFinite(dispLowNum) && dispLowNum > 0) ? fmtN(dispLowNum) : item.low;
 
         return `
             <div class="mh-idx-card">
@@ -2913,8 +2930,8 @@
                     </div>
                     <div class="mh-idx-meta-col">
                         <div class="mh-idx-meta-line"><span>전일</span><b>${esc(item.prev)}</b></div>
-                        <div class="mh-idx-meta-line"><span>고가</span><b class="up">${esc(item.high)}</b></div>
-                        <div class="mh-idx-meta-line"><span>저가</span><b class="${isUp ? 'up' : 'down'}">${esc(item.low)}</b></div>
+                        <div class="mh-idx-meta-line"><span>고가</span><b class="up">${esc(dispHigh)}</b></div>
+                        <div class="mh-idx-meta-line"><span>저가</span><b class="${isUp ? 'up' : 'down'}">${esc(dispLow)}</b></div>
                     </div>
                 </div>
             </div>
@@ -2925,6 +2942,11 @@
     function applyLiveIndicesToGroups(idxMap) {
         if (!idxMap || typeof idxMap !== 'object') return false;
         const fmtN = (v) => Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        const parseIdxNum = (v) => {
+            if (v === null || v === undefined || v === '') return NaN;
+            const n = Number(String(v).replace(/[^0-9.\-]/g, ''));
+            return Number.isFinite(n) ? n : NaN;
+        };
         let changed = false;
 
         const patchFeatured = (item) => {
@@ -2932,12 +2954,23 @@
             const baseId = item.id.endsWith('F') && !idxMap[item.id] ? item.id.slice(0, -1) : item.id;
             const live = idxMap[item.id] || idxMap[baseId];
             if (!live || !live.price) return;
-            item.price = Number(live.price);
+            const price = Number(live.price);
+            if (!Number.isFinite(price) || price <= 0) return;
+            item.price = price;
             item.chg = Number(live.chg || 0);
             item.chgPct = Number(live.chgPct || 0);
             if (live.prev) item.prev = fmtN(live.prev);
-            if (live.high) item.high = fmtN(live.high);
-            if (live.low) item.low = fmtN(live.low);
+
+            let high = live.high ? Number(live.high) : parseIdxNum(item.high);
+            let low = live.low ? Number(live.low) : parseIdxNum(item.low);
+            if (Number.isFinite(high) && high > 0 && Number.isFinite(low) && low > 0 && low > high) {
+                const t = high; high = low; low = t;
+            }
+            if (Number.isFinite(high) && high > 0 && price > high) high = price;
+            if (Number.isFinite(low) && low > 0 && price < low) low = price;
+            if (Number.isFinite(high) && high > 0) item.high = fmtN(high);
+            if (Number.isFinite(low) && low > 0) item.low = fmtN(low);
+
             if (live.high52) item.high52 = fmtN(live.high52);
             if (live.low52) item.low52 = fmtN(live.low52);
             if (Array.isArray(live.series) && live.series.length >= 2) item.series = live.series;

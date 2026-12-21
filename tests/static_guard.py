@@ -277,6 +277,38 @@ def main():
         and "ownerSecretHash" in main_py
         and "Number(a.chg ?? a.day1)" in qh_js,
     )
+    check(
+        "v99 C-01/C-02/H-01..H-12/M-01..M-11/U-01..U-04 Scanner & QuantLab invariants",
+        "quoteStatus" in cs_js
+        and "drawingHistoryByCode" in cs_js
+        and "sslBrokenLevel" in cs_js
+        and "detectFormingLastCandle" in cs_js
+        and "dajavata_chart_workspace_v1" in cs_js
+        and "formatUsDisplayName" in cs_js
+        and "America/New_York" in cql_js
+        and "c.match(/^(\\d+)m$/i)" not in cql_js
+        and "#c81e1e" in cs_css
+        and "#1d4ed8" in cs_css,
+    )
+    check(
+        "v99 App/Home/QuantHub/Backend invariants (KR alphanumeric, flat RSI, 52W, KR calendar, index bounds)",
+        "window.dajavataIsUsStock" in app_js
+        and "window.dajavataFormatSignedPct" in app_js
+        and "dajavataIsValidHigh52Candidate" in app_js
+        and "sb-data-trust-strip" in app_js
+        and "isEstimated" in qh_js
+        and "syncQuantDocumentTitle" in qh_js
+        and "_normalize_yahoo_intraday_tail" in main_py,
+    )
+    check(
+        "v99 Trader/Suite/Pro invariants (FX honesty, X-Ray null corr, PRO title sync)",
+        "hydrateFxRateAsync" in tr_js
+        and "getUsdKrwMeta" in tr_js
+        and "arithSharpe" in suite_js
+        and "dj-trust-strip" in suite_js
+        and "isUsStockSafe" in pro_js
+        and "나만의 조건검색식 (PRO)" in pro_js,
+    )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

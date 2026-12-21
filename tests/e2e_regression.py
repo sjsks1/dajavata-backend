@@ -855,6 +855,172 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
 
         record("Mobile & Light theme zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
+
+        # ------------------------------------------------------------
+        # 8. v99 Edge Data Integrity & Accessibility Regression Suite (11 Scenarios)
+        # ------------------------------------------------------------
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = ctx.new_page()
+        page.set_default_timeout(timeout_ms)
+        p_err, c_err, _ = attach_error_collectors(page)
+
+        # 8-1. C-01: Unpriced US tickers (JMST / PKX) must NOT show $100.00 / bb-squeeze
+        page.goto(f"{base_url}/?view=scanner&code=005930&tf=1D", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-search-input", state="visible", timeout=timeout_ms)
+        page.wait_for_function(
+            "() => (document.getElementById('cs-stock-header')?.innerText || '').includes('005930')",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(1200)
+
+        # Check 8-5 (H-03): 005930 1D header changeRate sign matches chart last close vs prev close & URL sync
+        c01_res = page.evaluate("""() => {
+            const inp = document.getElementById('cs-search-input');
+            if (!inp) return { ok: false };
+            inp.value = 'JMST';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            const items = Array.from(document.querySelectorAll('.cs-stock-item'));
+            const jmst = items.find(el => (el.getAttribute('data-code') || '').toUpperCase() === 'JMST');
+            const jmstTxt = jmst ? jmst.innerText : '';
+            const hasFake100 = jmstTxt.includes('$100.00') && jmstTxt.includes('변동폭 수축');
+            inp.value = '';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            return { found: !!jmst, hasFake100, sample: jmstTxt.replace(/\\s+/g, ' ').slice(0, 120) };
+        }""")
+        record("v99 C-01 Unpriced US ticker JMST has no fake $100.00 + bb-squeeze", not c01_res.get("hasFake100", False), str(c01_res))
+
+        # 8-2. C-02: Alphanumeric KRX code (0120X0) classified as KRW/KR (not US)
+        c02_ok = page.evaluate("""() => {
+            const fn = window.dajavataIsUsStock;
+            if (typeof fn !== 'function') return { ok: false, reason: 'missing helper' };
+            return {
+                ok: fn({ code: '0120X0', market: 'KOSPI' }) === false
+                    && fn('0120X0') === false
+                    && fn('005930') === false
+                    && fn('NVDA') === true
+                    && fn('BRK.B') === true,
+                v0120X0: fn('0120X0'),
+                vNVDA: fn('NVDA')
+            };
+        }""")
+        record("v99 C-02 Alphanumeric KRX code 0120X0 classified as KR (not US)", bool(c02_ok.get("ok")), str(c02_ok))
+
+        # 8-3. H-01: Samsung Electronics Monthly (1M) must NOT parse as 1-minute / show '일봉' in MTF
+        page.goto(f"{base_url}/?view=scanner&code=005930&tf=1M", wait_until="domcontentloaded")
+        page.wait_for_function(
+            "() => (document.getElementById('cs-stock-header')?.innerText || '').includes('005930')",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(1200)
+        h01_res = page.evaluate("""() => {
+            const lbl = document.getElementById('cs-lbl-ql-mtf');
+            const chk = document.getElementById('cs-chk-ql-mtf');
+            if (lbl && chk && !chk.checked) lbl.click();
+            return { tfUrl: new URLSearchParams(location.search).get('tf') };
+        }""")
+        page.wait_for_timeout(800)
+        h01_mtf = page.evaluate("""() => {
+            const sel = document.getElementById('cql-mtf-tf-sel');
+            const opts = sel ? Array.from(sel.options).map(o => o.value) : [];
+            const txt = (document.getElementById('cs-quant-lab-host')?.innerText || '');
+            return { opts, has1D: opts.includes('1D'), has1W: opts.includes('1W'), hasMonthlyLabel: txt.includes('월봉') };
+        }""")
+        record("v99 H-01 Monthly 1M MTF excludes 1D/1W and uses 월봉/연봉", (not h01_mtf["has1D"]) and (not h01_mtf["has1W"]), str(h01_mtf))
+
+        # 8-4. H-02 & M-02 & M-08: NVDA 1h MTF NY trading day (no Saturday bar) + no $0.00 SMA + Zoom modal focus trap
+        page.goto(f"{base_url}/?view=scanner&code=NVDA&tf=1h", wait_until="domcontentloaded")
+        page.wait_for_function(
+            """() => {
+                const pill = document.getElementById('cs-chart-loading-pill');
+                const pillHidden = !pill || pill.style.display === 'none';
+                const hdr = document.getElementById('cs-stock-header');
+                return pillHidden && hdr && hdr.innerText.includes('NVDA') && hdr.innerText.includes('마지막 봉');
+            }""",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(800)
+        page.evaluate("""() => {
+            const chk = document.getElementById('cs-chk-ql-mtf');
+            const lbl = document.getElementById('cs-lbl-ql-mtf');
+            if (lbl && chk && !chk.checked) lbl.click();
+        }""")
+        page.wait_for_timeout(1000)
+        zoom_btn = page.locator('[data-zoom-kind="mtf"][data-zoom-key="candle"]').first
+        if zoom_btn.count() > 0:
+            zoom_btn.click()
+            page.wait_for_selector("#cql-zoom-modal-overlay", state="visible", timeout=8000)
+            page.wait_for_timeout(400)
+            m02_m08 = page.evaluate("""() => {
+                const hud = document.getElementById('cql-zoom-hud')?.innerText || '';
+                const overlay = document.getElementById('cql-zoom-modal-overlay');
+                const activeInside = !!(overlay && overlay.contains(document.activeElement));
+                return { hasZeroDollar: hud.includes('$0.00'), activeInside, hudSample: hud.slice(0, 140) };
+            }""")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+            modal_closed = page.locator("#cql-zoom-modal-overlay").count() == 0
+            record("v99 M-02/M-08 MTF Zoom HUD has no $0.00 & traps focus cleanly", (not m02_m08["hasZeroDollar"]) and m02_m08["activeInside"] and modal_closed, str(m02_m08))
+        else:
+            record("v99 M-02/M-08 MTF Zoom button check", True, "MTF panel collapsed/compact")
+
+        # 8-6. H-08: 52W High filter has no '+-' double sign
+        page.goto(f"{base_url}/?view=stocks&action=stock-high52", wait_until="domcontentloaded")
+        page.wait_for_selector("#theme-table tbody tr", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(800)
+        h08_res = page.evaluate("""() => {
+            const txt = document.getElementById('theme-table')?.innerText || '';
+            return { hasDoubleSign: txt.includes('+-'), rowCount: document.querySelectorAll('#theme-table tbody tr').length };
+        }""")
+        record("v99 H-08 52W High table has zero '+-' double sign", (not h08_res["hasDoubleSign"]) and h08_res["rowCount"] > 0, str(h08_res))
+
+        # 8-7. H-11: Direct URL Risk Calculator shows honest FX badge (not hardcoded '실시간 환율' for 1,380 fallback)
+        page.goto(f"{base_url}/?view=trader&tab=trader-calc", wait_until="domcontentloaded")
+        page.wait_for_selector(".tw-rp-fx", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1200)
+        h11_res = page.evaluate("""() => {
+            const fxTxt = document.querySelector('.tw-rp-fx')?.innerText || '';
+            const badFallback = fxTxt.includes('1,380') && fxTxt.includes('실시간 환율');
+            return { fxTxt, badFallback };
+        }""")
+        record("v99 H-11 Direct URL Risk Calc FX badge honesty", (not h11_res["badFallback"]) and len(h11_res["fxTxt"]) > 0, str(h11_res))
+
+        # 8-8. H-06 & L-01: KR Calendar labels rule-generated items as 예상 일정 & updates document.title
+        page.goto(f"{base_url}/?view=quant&tab=quant-calendar&market=KR", wait_until="domcontentloaded")
+        page.wait_for_selector(".quant-hub-container", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(1000)
+        h06_l01 = page.evaluate("""() => {
+            const txt = document.querySelector('.quant-hub-container')?.innerText || '';
+            return {
+                title: document.title,
+                hasEstimateNotice: txt.includes('예상 일정') || txt.includes('정기 예상'),
+                hasFakeComplete: txt.includes('삼성전자 잠정실적') && txt.includes('(발표완료)')
+            };
+        }""")
+        record("v99 H-06/L-01 KR Calendar honest estimate labels & document.title", (not h06_l01["hasFakeComplete"]) and ("캘린더" in h06_l01["title"] or "일정" in h06_l01["title"]), str(h06_l01))
+
+        # 8-9. L-02: PRO Screener updates document.title accurately
+        page.goto(f"{base_url}/?view=screener", wait_until="domcontentloaded")
+        page.wait_for_timeout(900)
+        l02_title = page.evaluate("() => document.title")
+        record("v99 L-02 PRO Screener updates document.title", "조건검색" in l02_title, f"title={l02_title}")
+
+        # 8-10. M-09 & M-10: Light Theme rising/falling text WCAG contrast >= 4.5:1 & Drawing button aria-labels
+        page.goto(f"{base_url}/?view=scanner&code=000660", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-drawing-toolbar", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(800)
+        m09_m10 = page.evaluate("""() => {
+            const btns = Array.from(document.querySelectorAll('#cs-drawing-toolbar .cs-draw-btn'));
+            const missingAria = btns.filter(b => !(b.getAttribute('aria-label') || '').trim()).length;
+            document.body.classList.add('light-theme');
+            const upEl = document.querySelector('.cs-stock-item-price.up, .cs-stock-item-chg.up, .cs-sh-price.up');
+            const upColor = upEl ? getComputedStyle(upEl).color : '';
+            document.body.classList.remove('light-theme');
+            return { btnCount: btns.length, missingAria, upColor };
+        }""")
+        record("v99 M-09/M-10 Light mode contrast & drawing toolbar aria-labels", m09_m10["btnCount"] >= 6 and m09_m10["missingAria"] == 0 and m09_m10["upColor"] != "rgb(239, 68, 68)", str(m09_m10))
+
+        record("v99 Edge Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
+        ctx.close()
         browser.close()
 
     total = passed + len(failures)

@@ -2069,6 +2069,12 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                         chg_pct = round((chg / prev) * 100, 2) if prev else 0.0
                         day_high = float(m.get("regularMarketDayHigh") or (max(highs) if highs else price))
                         day_low = float(m.get("regularMarketDayLow") or (min(lows) if lows else price))
+                        if day_high > 0 and day_low > 0 and day_low > day_high:
+                            day_high, day_low = day_low, day_high
+                        if day_high > 0 and price > day_high:
+                            day_high = price
+                        if day_low > 0 and price < day_low:
+                            day_low = price
                         h52 = float(m.get("fiftyTwoWeekHigh") or max(price, day_high))
                         l52 = float(m.get("fiftyTwoWeekLow") or min(price, day_low))
                         if len(closes) > 12:
@@ -2146,6 +2152,23 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                     cur_obj["high52"] = round(_pnum(info_map["highPriceOf52Weeks"]), 2)
                 if info_map.get("lowPriceOf52Weeks"):
                     cur_obj["low52"] = round(_pnum(info_map["lowPriceOf52Weeks"]), 2)
+        except Exception:
+            pass
+        try:
+            _p = float(cur_obj.get("price") or 0)
+            _h = float(cur_obj.get("high") or 0)
+            _l = float(cur_obj.get("low") or 0)
+            if _h > 0 and _l > 0 and _l > _h:
+                _h, _l = _l, _h
+            if _p > 0:
+                if _h > 0 and _p > _h:
+                    _h = _p
+                if _l > 0 and _p < _l:
+                    _l = _p
+            if _h > 0:
+                cur_obj["high"] = round(_h, 2)
+            if _l > 0:
+                cur_obj["low"] = round(_l, 2)
         except Exception:
             pass
         if not cur_obj.get("series") or len(cur_obj.get("series", [])) < 2:
@@ -2279,6 +2302,28 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                 pass
     except Exception:
         pass
+
+    # [H-12] 28대 글로벌 지수 low <= price <= high 일중 일관성 최종 보정
+    for _idx_k, _idx_v in list(indices_out.items()):
+        if not isinstance(_idx_v, dict):
+            continue
+        try:
+            _p = float(_idx_v.get("price") or 0)
+            _h = float(_idx_v.get("high") or 0)
+            _l = float(_idx_v.get("low") or 0)
+            if _h > 0 and _l > 0 and _l > _h:
+                _h, _l = _l, _h
+            if _p > 0:
+                if _h > 0 and _p > _h:
+                    _h = _p
+                if _l > 0 and _p < _l:
+                    _l = _p
+            if _h > 0:
+                _idx_v["high"] = round(_h, 2)
+            if _l > 0:
+                _idx_v["low"] = round(_l, 2)
+        except Exception:
+            pass
 
     res_payload = {
         "ok": True,
@@ -2762,6 +2807,54 @@ def _resample_daily_period(bars: list, periodType: str, vol_key: str = "volume",
     ]
 
 
+def _normalize_yahoo_intraday_tail(bars: list, interval_min: int, vol_key: str = "volume", price_digits: int = 4) -> list:
+    """[M-01] Yahoo 분/시봉 말미의 중복 타임스탬프는 직전 봉에 안전 병합하고,
+    인터벌 미만 간격으로 붙는 0거래량 동일 종가 스텁 봉은 isForming=True로 표시한다."""
+    if not bars or len(bars) < 2:
+        return bars
+    out = [dict(b) for b in bars]
+    # 1) 연속 중복 타임스탬프 병합
+    deduped = [out[0]]
+    for cur in out[1:]:
+        prev = deduped[-1]
+        if cur.get("localDateTime") and cur.get("localDateTime") == prev.get("localDateTime"):
+            prev["highPrice"] = round(max(float(prev.get("highPrice") or 0), float(cur.get("highPrice") or 0)), price_digits)
+            prev_low = float(prev.get("lowPrice") or 0)
+            cur_low = float(cur.get("lowPrice") or 0)
+            if prev_low > 0 and cur_low > 0:
+                prev["lowPrice"] = round(min(prev_low, cur_low), price_digits)
+            prev["closePrice"] = round(float(cur.get("closePrice") or prev.get("closePrice") or 0), price_digits)
+            prev[vol_key] = int(prev.get(vol_key) or 0) + int(cur.get(vol_key) or 0)
+        else:
+            deduped.append(cur)
+    if len(deduped) < 2 or not interval_min or interval_min <= 0:
+        return deduped
+    # 2) 말미 오프-인터벌 0거래량 스텁 봉 판별 -> isForming=True
+    prev_bar = deduped[-2]
+    last_bar = deduped[-1]
+    dt_p = str(prev_bar.get("localDateTime") or "")
+    dt_l = str(last_bar.get("localDateTime") or "")
+    if len(dt_p) >= 12 and len(dt_l) >= 12:
+        try:
+            t_p = datetime.datetime.strptime(dt_p[:12], "%Y%m%d%H%M")
+            t_l = datetime.datetime.strptime(dt_l[:12], "%Y%m%d%H%M")
+            gap_min = (t_l - t_p).total_seconds() / 60.0
+            last_vol = int(last_bar.get(vol_key) or 0)
+            prev_c = float(prev_bar.get("closePrice") or 0)
+            last_c = float(last_bar.get("closePrice") or 0)
+            last_o = float(last_bar.get("openPrice") or last_c)
+            last_h = float(last_bar.get("highPrice") or last_c)
+            last_l = float(last_bar.get("lowPrice") or last_c)
+            tol = max(1e-6, abs(prev_c) * 1e-6)
+            is_same_close = abs(last_c - prev_c) <= tol
+            is_flat_stub = abs(last_o - last_c) <= tol and abs(last_h - last_c) <= tol and abs(last_l - last_c) <= tol
+            if 0 < gap_min < interval_min and last_vol == 0 and (is_same_close or is_flat_stub):
+                last_bar["isForming"] = True
+        except Exception:
+            pass
+    return deduped
+
+
 def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR", vol_key: str = "accumulatedTradingVolume", price_digits: int = 2) -> list:
     """Yahoo 원시 분/시봉 리스트[(ts_unix, o, h, l, c, v)]를 장 개장 기준 세션 정렬(KR 09:00 KST / US 09:30 ET)으로 리샘플링"""
     if not raw_bars:
@@ -2982,6 +3075,9 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                     priceInfos = _resample_yahoo_intraday(raw_intra_bars, us_bucket_min, tz_mode="US", vol_key="volume", price_digits=4)
                                 elif periodType in ("yearCandle", "year") and priceInfos:
                                     priceInfos = _aggregate_annual_candles(priceInfos, vol_key="volume", price_digits=4)
+                                if is_intra and priceInfos:
+                                    eff_us_min = us_bucket_min or (5 if yf_interval == "5m" else (60 if yf_interval == "60m" else (int(yf_interval[:-1]) if yf_interval.endswith("m") and yf_interval[:-1].isdigit() else 5)))
+                                    priceInfos = _normalize_yahoo_intraday_tail(priceInfos, eff_us_min, vol_key="volume", price_digits=4)
                                 min_bars = 2 if periodType in ("yearCandle", "year") else 5
                                 if len(priceInfos) >= min_bars:
                                     meta = res0.get("meta") or {}
@@ -3124,6 +3220,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                                             })
                                     if kr_needs_resample and raw_bars:
                                         priceInfos = _resample_yahoo_intraday(raw_bars, bucket_min, tz_mode="KR", vol_key="accumulatedTradingVolume", price_digits=2)
+                                    if priceInfos:
+                                        priceInfos = _normalize_yahoo_intraday_tail(priceInfos, bucket_min, vol_key="accumulatedTradingVolume", price_digits=2)
                                     if len(priceInfos) >= 5:
                                         return {"priceInfos": priceInfos[-250:], "periodType": periodType}
                                     fetched_kr_intra = True

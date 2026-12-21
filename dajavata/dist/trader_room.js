@@ -123,6 +123,27 @@
         return 'KRX';
     }
 
+    function isUsStockSafe(stockOrCode) {
+        if (typeof window.dajavataIsUsStock === 'function') {
+            try { return !!window.dajavataIsUsStock(stockOrCode); } catch (e) {}
+        }
+        if (!stockOrCode) return false;
+        let code = '';
+        let market = '';
+        let currency = '';
+        if (typeof stockOrCode === 'object') {
+            code = String(stockOrCode.code || stockOrCode.symbol || stockOrCode.stockCode || '').trim().toUpperCase();
+            market = String(stockOrCode.market || stockOrCode.exchange || '').trim().toUpperCase();
+            currency = String(stockOrCode.currency || '').trim().toUpperCase();
+        } else {
+            code = String(stockOrCode).trim().toUpperCase();
+        }
+        if (currency === 'KRW' || /\b(KOSPI|KOSDAQ|KONEX|KRX)\b/.test(market)) return false;
+        if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
+        if (currency === 'USD' || /\b(NASDAQ|NYSE|AMEX|US|NMS|NYQ|ASE|ARCA|BATS)\b/.test(market)) return true;
+        return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(code);
+    }
+
     function normalizeCalcParams(raw = {}) {
         const p = (raw && typeof raw === 'object') ? raw : {};
         const keys = Object.keys(p).filter(k => p[k] !== undefined && p[k] !== null && p[k] !== '');
@@ -131,11 +152,14 @@
         const stockName = String(p.stockName || p.name || p.symbol || p.code || '').trim();
         const market = String(p.market || '').trim().toUpperCase();
         const rawAsset = String(p.assetType || '').trim().toLowerCase();
-        const looksUsCode = /^[A-Za-z.\-^=]{1,12}$/.test(code) && !/^\d{6}$/.test(code);
-        const looksUsMarket = /NASDAQ|NYSE|AMEX|US|ETF|NMS|NYQ/.test(market);
+        const isKr6Code = /^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code.toUpperCase());
+        const detectedUs = isUsStockSafe({ code, market, currency: p.currency });
         let assetType = rawAsset;
+        if (isKr6Code && assetType === 'us') {
+            assetType = 'krx';
+        }
         if (!['krx', 'us', 'futures', 'crypto', 'custom'].includes(assetType)) {
-            assetType = (looksUsCode || looksUsMarket || String(p.currency || '').toUpperCase() === 'USD') ? 'us' : 'krx';
+            assetType = detectedUs ? 'us' : 'krx';
         }
         const entryRaw = (p.entryPrice !== undefined && p.entryPrice !== '') ? p.entryPrice : p.entry;
         const stopRaw = (p.stopPrice !== undefined && p.stopPrice !== '') ? p.stopPrice : p.stop;
@@ -1174,12 +1198,16 @@
 
     function detectTradeCurrency(tradeOrMarket) {
         const m = typeof tradeOrMarket === 'object' && tradeOrMarket ? String(tradeOrMarket.market || '') : String(tradeOrMarket || '');
-        const c = typeof tradeOrMarket === 'object' && tradeOrMarket ? String(tradeOrMarket.stockCode || '') : '';
+        const c = typeof tradeOrMarket === 'object' && tradeOrMarket ? String(tradeOrMarket.stockCode || tradeOrMarket.code || '') : '';
         const up = m.toUpperCase();
         if (up.includes('CRYPTO') || up.includes('USDT') || up.includes('BTC') || up.includes('COIN')) return 'USDT';
-        if (up.includes('US') || up.includes('NASDAQ') || up.includes('NYSE') || up.includes('AMEX') || up.includes('CME') || up.includes('FUT')) return 'USD';
-        if (c && /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(c.trim())) return 'USD';
-        return 'KRW';
+        if (up.includes('CME') || up.includes('FUT')) return 'USD';
+        if (c && (/^\d{6}$/.test(c.trim()) || /^[0-9][0-9A-Z]{5}$/.test(c.trim().toUpperCase()))) return 'KRW';
+        if (typeof tradeOrMarket === 'object' && tradeOrMarket) {
+            return isUsStockSafe({ code: c, market: m, currency: tradeOrMarket.currency }) ? 'USD' : 'KRW';
+        }
+        if (up.includes('US') || up.includes('NASDAQ') || up.includes('NYSE') || up.includes('AMEX')) return 'USD';
+        return isUsStockSafe(m) ? 'USD' : 'KRW';
     }
 
     function formatTradeMoney(val, tradeOrMarket, withSign = false) {
@@ -1215,20 +1243,137 @@
         return Number(val).toFixed(decimals);
     }
 
-    function getLiveUsdKrw() {
+    const fxMetaState = {
+        rate: 1380,
+        source: 'fallback', // 'live' | 'cache' | 'manual' | 'fallback'
+        updatedAt: null,
+        hydratePromise: null,
+    };
+
+    function formatFxTimeHM(updatedAt) {
+        if (!updatedAt) return '';
+        const s = String(updatedAt).trim();
+        const m = s.match(/(\d{2}):(\d{2})/);
+        if (m) return `${m[1]}:${m[2]}`;
         try {
-            const winMi = window._dajavataMarketIndicesCache && window._dajavataMarketIndicesCache.indices && window._dajavataMarketIndicesCache.indices.USDKRW;
-            if (winMi && Number(winMi.price || winMi.val) > 900) return Number(winMi.price || winMi.val);
-            if (window.DajavataSuite && typeof window.DajavataSuite.getLiveUsdKrw === 'function') {
-                const v = Number(window.DajavataSuite.getLiveUsdKrw());
-                if (v > 900) return v;
-            }
-            if (window.DajavataPro && typeof window.DajavataPro.getLiveUsdKrw === 'function') {
-                const v = Number(window.DajavataPro.getLiveUsdKrw());
-                if (v > 900) return v;
+            const d = new Date(s);
+            if (!isNaN(d.getTime())) {
+                return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
             }
         } catch (e) {}
-        return 1380;
+        return '';
+    }
+
+    function formatFxDateShort(updatedAt) {
+        if (!updatedAt) return '';
+        const s = String(updatedAt).trim();
+        const m = s.match(/(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/);
+        if (m) return m[2] ? `${m[1]} ${m[2]}` : m[1];
+        return s.slice(0, 16);
+    }
+
+    function getUsdKrwMeta() {
+        if (fxMetaState.source === 'manual' && Number(fxMetaState.rate) > 900) {
+            return { rate: Number(fxMetaState.rate), source: 'manual', updatedAt: fxMetaState.updatedAt };
+        }
+        try {
+            const winCache = window._dajavataMarketIndicesCache;
+            const winMi = winCache && winCache.indices && winCache.indices.USDKRW;
+            if (winMi && Number(winMi.price || winMi.val) > 900) {
+                const isLive = !!(winCache._isLive || winCache.isLive || winCache.source === 'live' || winMi.isLive || winMi.source === 'live');
+                fxMetaState.rate = Number(winMi.price || winMi.val);
+                fxMetaState.source = isLive ? 'live' : 'cache';
+                fxMetaState.updatedAt = winCache.updated_at || winCache.updatedAt || winMi.updated_at || winMi.updatedAt || fxMetaState.updatedAt || null;
+                return { rate: fxMetaState.rate, source: fxMetaState.source, updatedAt: fxMetaState.updatedAt };
+            }
+            if (window.DajavataSuite && typeof window.DajavataSuite.getUsdKrwMeta === 'function') {
+                const sm = window.DajavataSuite.getUsdKrwMeta();
+                if (sm && Number(sm.rate) > 900 && sm.source && sm.source !== 'fallback') {
+                    fxMetaState.rate = Number(sm.rate);
+                    fxMetaState.source = sm.source;
+                    fxMetaState.updatedAt = sm.updatedAt || null;
+                    return { rate: fxMetaState.rate, source: fxMetaState.source, updatedAt: fxMetaState.updatedAt };
+                }
+            }
+        } catch (e) {}
+        if (fxMetaState.source !== 'fallback' && Number(fxMetaState.rate) > 900) {
+            return { rate: Number(fxMetaState.rate), source: fxMetaState.source, updatedAt: fxMetaState.updatedAt };
+        }
+        return { rate: 1380, source: 'fallback', updatedAt: null };
+    }
+
+    function getLiveUsdKrw() {
+        return getUsdKrwMeta().rate;
+    }
+
+    function formatFxBadgeHtml(meta) {
+        const m = meta || getUsdKrwMeta();
+        const rateStr = Math.round(Number(m.rate || 1380)).toLocaleString();
+        if (m.source === 'live') {
+            const hm = formatFxTimeHM(m.updatedAt);
+            return `실시간 환율 기준 · <b>1$ = ${rateStr}원</b>${hm ? ` (${escTwHtml(hm)})` : ''}`;
+        }
+        if (m.source === 'cache') {
+            const dt = formatFxDateShort(m.updatedAt);
+            return `캐시 환율 기준 · <b>1$ = ${rateStr}원</b>${dt ? ` (${escTwHtml(dt)})` : ''}`;
+        }
+        if (m.source === 'manual') {
+            return `사용자 입력 환율 · <b>1$ = ${rateStr}원</b>`;
+        }
+        return `기본 가정 환율 · <b>1$ = ${rateStr}원</b> <span style="opacity:0.85;">(실제 환율 동기화 중)</span>`;
+    }
+
+    function refreshRiskProfileFxBadges(scopeEl, meta) {
+        const m = meta || getUsdKrwMeta();
+        const html = formatFxBadgeHtml(m);
+        const root = scopeEl || document;
+        root.querySelectorAll('.tw-rp-fx').forEach(el => {
+            el.setAttribute('data-fx-source', m.source);
+            el.innerHTML = html;
+        });
+    }
+
+    async function hydrateFxRateAsync(onHydrated) {
+        const current = getUsdKrwMeta();
+        if (current.source === 'manual') return current;
+        if (current.source === 'live' || current.source === 'cache') {
+            if (typeof onHydrated === 'function') onHydrated(current);
+            return current;
+        }
+        if (!fxMetaState.hydratePromise) {
+            const cb = Math.floor(Date.now() / 120000);
+            fxMetaState.hydratePromise = (async () => {
+                try {
+                    const ctrl = new AbortController();
+                    const tm = setTimeout(() => ctrl.abort(), 5000);
+                    const res = await fetch(`data/market_indices_cache.json?t=${cb}`, { cache: 'no-cache', signal: ctrl.signal });
+                    clearTimeout(tm);
+                    if (res.ok) {
+                        const d = await res.json();
+                        const u = d && d.indices && d.indices.USDKRW;
+                        const px = u ? Number(u.price || u.val) : 0;
+                        if (px > 900 && px < 2500) {
+                            if (!window._dajavataMarketIndicesCache) {
+                                window._dajavataMarketIndicesCache = d;
+                            }
+                            if (fxMetaState.source !== 'manual') {
+                                fxMetaState.rate = px;
+                                fxMetaState.source = 'cache';
+                                fxMetaState.updatedAt = d.updated_at || d.updatedAt || null;
+                            }
+                        }
+                    }
+                } catch (e) {}
+                finally {
+                    fxMetaState.hydratePromise = null;
+                }
+                return getUsdKrwMeta();
+            })();
+        }
+        const hydrated = await fxMetaState.hydratePromise;
+        refreshRiskProfileFxBadges(document, hydrated);
+        if (typeof onHydrated === 'function') onHydrated(hydrated);
+        return hydrated;
     }
 
     function summarizeMultiCurrencyTrades(trades) {
@@ -1259,12 +1404,12 @@
         const defR = Number(profile.defaultRiskPercent || 1.0);
         const maxHeat = Number(profile.maxHeatPct || 5.0);
         const dailyLim = Number(profile.dailyLossLimitR || 2.0);
-        const liveFx = getLiveUsdKrw();
+        const fxMeta = getUsdKrwMeta();
         return `
             <div class="tw-risk-profile-bar" id="tw-risk-profile-bar-${idPrefix}">
                 <div class="tw-rp-head">
                     <span class="tw-rp-title"><i class="ph-fill ph-shield-check"></i> 계좌 리스크 가드레일 프로필</span>
-                    <span class="tw-rp-fx">실시간 환율 기준: <b>1$ = ${Math.round(liveFx).toLocaleString()}원</b></span>
+                    <span class="tw-rp-fx" data-fx-source="${escTwHtml(fxMeta.source)}">${formatFxBadgeHtml(fxMeta)}</span>
                 </div>
                 <div class="tw-rp-fields">
                     <label class="tw-rp-field">
@@ -1317,7 +1462,7 @@
                     const sl = Number(it.stopPrice || 0);
                     if (qty > 0 && avg > 0) {
                         heldCount++;
-                        const isUs = /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(it.code || '').trim());
+                        const isUs = isUsStockSafe(it);
                         const isShort = it.direction === 'Short';
                         if (isShort) {
                             if (sl > avg) {
@@ -2620,7 +2765,7 @@
                     nameInput.value = stock.name;
                     selectedStockCode = String(stock.code || '').trim().toUpperCase();
                     
-                    const isOverseas = /^[A-Za-z]+$/.test(stock.code);
+                    const isOverseas = isUsStockSafe(stock);
                     const marketSelect = container.querySelector('#calc-market');
                     if (marketSelect) {
                         if (stock.market) {
@@ -2630,7 +2775,7 @@
                             else if (mUpper.includes('NYSE')) marketSelect.value = 'NYSE';
                             else if (mUpper.includes('NASDAQ')) marketSelect.value = 'NASDAQ';
                             else if (mUpper.includes('ETF')) marketSelect.value = 'ETF';
-                        } else if (stock.code && /^[0-9]+$/.test(stock.code)) {
+                        } else if (!isOverseas && stock.code) {
                             const rm = resolveTraderKrMarket(stock);
                             if (rm === 'KOSPI' || rm === 'KOSDAQ') marketSelect.value = rm;
                         }
@@ -2717,7 +2862,7 @@
                                 const isUp = chg >= 0;
                                 const chgClass = isUp ? 'up' : 'down';
                                 const sign = isUp ? '+' : '';
-                                const isOverseas = /^[A-Za-z]+$/.test(s.code);
+                                const isOverseas = isUsStockSafe(s);
                                 const mkt = s.market || (isOverseas ? 'NASDAQ' : resolveTraderKrMarket(s));
                                 const mktClass = mkt.toLowerCase();
                                 const formattedPrice = isOverseas ? `$${price.toLocaleString()}` : `${price.toLocaleString()}원`;
@@ -3298,6 +3443,14 @@
                 }
             }
             recalc();
+
+            // [H-11 & U-01] URL 직접 진입(?view=trader&tab=trader-calc) 시에도 실제 환율 캐시 비동기 자동 수화
+            hydrateFxRateAsync((meta) => {
+                refreshRiskProfileFxBadges(container, meta);
+                if (container && container.isConnected && container.querySelector('#calc-result-box')) {
+                    recalc();
+                }
+            });
 
             // 초기화 버튼 이벤트
             const resetBtn = container.querySelector('#btn-reset-calc');
@@ -5861,6 +6014,7 @@
             `;
 
             const vRpSaveBtn = container.querySelector('#vault-rp-save-btn');
+            hydrateFxRateAsync((meta) => refreshRiskProfileFxBadges(container, meta));
             if (vRpSaveBtn) {
                 vRpSaveBtn.addEventListener('click', () => {
                     const dbNow = Storage.load();
@@ -5928,6 +6082,9 @@
         currentView: 'trader-today',
 
         exportWorkspaceV2() { Storage.exportWorkspaceV2(); },
+        getLiveUsdKrw() { return getLiveUsdKrw(); },
+        getUsdKrwMeta() { return getUsdKrwMeta(); },
+        hydrateFxRateAsync(cb) { return hydrateFxRateAsync(cb); },
 
         navigate(viewAction, params = {}, navOptions = {}) {
             this.currentView = viewAction;

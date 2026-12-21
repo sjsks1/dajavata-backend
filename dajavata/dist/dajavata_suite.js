@@ -142,19 +142,104 @@
         return items;
     }
 
-    function getLiveUsdKrw() {
+    function isUsStockSafe(stockOrCode) {
+        if (typeof window.dajavataIsUsStock === 'function') {
+            try { return !!window.dajavataIsUsStock(stockOrCode); } catch (e) {}
+        }
+        if (!stockOrCode) return false;
+        let code = '';
+        let market = '';
+        let currency = '';
+        if (typeof stockOrCode === 'object') {
+            code = String(stockOrCode.code || stockOrCode.symbol || stockOrCode.stockCode || '').trim().toUpperCase();
+            market = String(stockOrCode.market || stockOrCode.exchange || '').trim().toUpperCase();
+            currency = String(stockOrCode.currency || '').trim().toUpperCase();
+        } else {
+            code = String(stockOrCode).trim().toUpperCase();
+        }
+        if (currency === 'KRW' || /\b(KOSPI|KOSDAQ|KONEX|KRX)\b/.test(market)) return false;
+        if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
+        if (currency === 'USD' || /\b(NASDAQ|NYSE|AMEX|US|NMS|NYQ|ASE|ARCA|BATS)\b/.test(market)) return true;
+        return /^[A-Z][A-Z0-9.\-^=]{0,11}$/.test(code);
+    }
+
+    function formatFxTimeHM(updatedAt) {
+        if (!updatedAt) return '';
+        const s = String(updatedAt).trim();
+        const m = s.match(/(\d{2}):(\d{2})/);
+        if (m) return `${m[1]}:${m[2]}`;
         try {
-            const winMi = window._dajavataMarketIndicesCache && window._dajavataMarketIndicesCache.indices && window._dajavataMarketIndicesCache.indices.USDKRW;
-            if (winMi && Number(winMi.price || winMi.val) > 900) return Number(winMi.price || winMi.val);
+            const d = new Date(s);
+            if (!isNaN(d.getTime())) {
+                return new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+            }
+        } catch (e) {}
+        return '';
+    }
+
+    function formatFxDateShort(updatedAt) {
+        if (!updatedAt) return '';
+        const s = String(updatedAt).trim();
+        const m = s.match(/(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/);
+        if (m) return m[2] ? `${m[1]} ${m[2]}` : m[1];
+        return s.slice(0, 16);
+    }
+
+    function getUsdKrwMeta() {
+        try {
+            const winCache = window._dajavataMarketIndicesCache;
+            const winMi = winCache && winCache.indices && winCache.indices.USDKRW;
+            if (winMi && Number(winMi.price || winMi.val) > 900) {
+                const isLive = !!(winCache._isLive || winCache.isLive || winCache.source === 'live' || winMi.isLive || winMi.source === 'live');
+                return {
+                    rate: Number(winMi.price || winMi.val),
+                    source: isLive ? 'live' : 'cache',
+                    updatedAt: winCache.updated_at || winCache.updatedAt || winMi.updated_at || winMi.updatedAt || null,
+                };
+            }
             const u = memCache.marketIndices && memCache.marketIndices.indices && memCache.marketIndices.indices.USDKRW;
-            if (u && Number(u.price || u.val) > 900) return Number(u.price || u.val);
+            if (u && Number(u.price || u.val) > 900) {
+                return {
+                    rate: Number(u.price || u.val),
+                    source: 'cache',
+                    updatedAt: memCache.marketIndices.updated_at || memCache.marketIndices.updatedAt || null,
+                };
+            }
             const ob = memCache.marketNote && memCache.marketNote.overnight_board && memCache.marketNote.overnight_board.items;
             if (Array.isArray(ob)) {
                 const fx = ob.find(x => x.symbol === 'KRW=X');
-                if (fx && Number(fx.price) > 900) return Number(fx.price);
+                if (fx && Number(fx.price) > 900) {
+                    return {
+                        rate: Number(fx.price),
+                        source: 'cache',
+                        updatedAt: memCache.marketNote.updated_at || memCache.marketNote.generated_at || null,
+                    };
+                }
             }
         } catch (e) {}
-        return 1380;
+        return { rate: 1380, source: 'fallback', updatedAt: null };
+    }
+
+    function formatFxSourceLabel(meta, isManual = false, manualRate = null) {
+        const m = meta || getUsdKrwMeta();
+        if (isManual) {
+            const r = Number(manualRate || m.rate || 1380);
+            return `사용자 입력 환율 · 1$ = ${fmtNum(r, 1)}원`;
+        }
+        const rateStr = fmtNum(Number(m.rate || 1380), 1);
+        if (m.source === 'live') {
+            const hm = formatFxTimeHM(m.updatedAt);
+            return `실시간 환율 기준 · 1$ = ${rateStr}원${hm ? ` (${hm})` : ''}`;
+        }
+        if (m.source === 'cache') {
+            const dt = formatFxDateShort(m.updatedAt);
+            return `캐시 환율 기준 · 1$ = ${rateStr}원${dt ? ` (${dt})` : ''}`;
+        }
+        return `기본 가정 환율 · 1$ = ${rateStr}원 (실제 환율 동기화 중)`;
+    }
+
+    function getLiveUsdKrw() {
+        return getUsdKrwMeta().rate;
     }
 
     // =========================================================================
@@ -507,7 +592,7 @@
                 });
                 if (hit) {
                     const firstTk = Array.isArray(it.tickers) && it.tickers[0] ? it.tickers[0] : null;
-                    const scanCode = (/^\d{6}$/.test(hit.code) || /^[A-Z.\-]{1,6}$/.test(hit.code))
+                    const scanCode = (/^\d{6}$/.test(hit.code) || /^[0-9][0-9A-Z]{5}$/.test(String(hit.code || '').toUpperCase()) || /^[A-Z.\-]{1,6}$/.test(hit.code))
                         ? hit.code
                         : (firstTk ? (firstTk.code || '') : '');
                     matchedNews.push({ ...it, matchedName: hit.name, scanCode });
@@ -1149,8 +1234,9 @@
     }
 
     function calcPearson(a, b) {
+        if (!Array.isArray(a) || !Array.isArray(b)) return null;
         const n = Math.min(a.length, b.length);
-        if (n < 5) return 0;
+        if (n < 5) return null;
         let sa = 0, sb = 0;
         for (let i = 0; i < n; i++) { sa += a[i]; sb += b[i]; }
         const ma = sa / n, mb = sb / n;
@@ -1162,7 +1248,9 @@
             db += xb * xb;
         }
         const den = Math.sqrt(da * db);
-        return den > 1e-12 ? num / den : 0;
+        if (!Number.isFinite(den) || den <= 1e-12) return null;
+        const r = num / den;
+        return Number.isFinite(r) ? r : null;
     }
 
     function runBacktestMath(seriesMap, holdings, benchRows, opts) {
@@ -1281,22 +1369,32 @@
         const cagr = (Math.pow(Math.max(1e-6, nav), 1 / calendarYears) - 1) * 100;
         const meanR = portDailyRets.reduce((a, b) => a + b, 0) / portDailyRets.length;
         const varR = portDailyRets.reduce((a, b) => a + (b - meanR) ** 2, 0) / Math.max(1, portDailyRets.length - 1);
-        const annVol = Math.sqrt(varR) * Math.sqrt(effPeriodsPerYear) * 100;
+        const stdDaily = Math.sqrt(varR);
+        const annVol = stdDaily * Math.sqrt(effPeriodsPerYear) * 100;
         const sharpe = annVol > 0.01 ? ((cagr - 3.25) / annVol) : 0;
+        const rfDaily = Math.pow(1 + 0.0325, 1 / effPeriodsPerYear) - 1;
+        const arithSharpe = stdDaily > 1e-12
+            ? ((meanR - rfDaily) / stdDaily) * Math.sqrt(effPeriodsPerYear)
+            : 0;
 
-        // 상관계수 매트릭스: 두 종목 모두 실제 거래된 공통 거래일만 사용하여 휴장일 보간 왜곡 제거
+        // 상관계수 매트릭스: 두 종목 모두 실제 거래된 공통 거래일만 사용하여 휴장일 보간 왜곡 제거 (공통 거래일 부족/무분산 시 null)
         const corrMatrix = [];
         const highPairs = [];
         let pairSum = 0, pairCnt = 0;
+        const totalPairCount = (normH.length * (normH.length - 1)) / 2;
+        const pairCommonDaysList = [];
+        const allCommonDaysCount = dates.filter(dt => normH.every(h => realDatePriceByCode[h.code][dt] != null)).length;
         for (let i = 0; i < normH.length; i++) {
             const row = [];
             for (let j = 0; j < normH.length; j++) {
                 let r = 1.0;
+                let commonLen = dates.length;
                 if (i !== j) {
                     const mA = realDatePriceByCode[normH[i].code];
                     const mB = realDatePriceByCode[normH[j].code];
                     const commonD = dates.filter(dt => mA[dt] != null && mB[dt] != null);
-                    if (commonD.length >= 10) {
+                    commonLen = commonD.length;
+                    if (commonD.length >= 6) {
                         const rA = [], rB = [];
                         for (let k = 1; k < commonD.length; k++) {
                             rA.push((mA[commonD[k]] / mA[commonD[k - 1]]) - 1);
@@ -1304,19 +1402,21 @@
                         }
                         r = calcPearson(rA, rB);
                     } else {
-                        r = calcPearson(retByCode[normH[i].code], retByCode[normH[j].code]);
+                        r = null;
                     }
                 }
                 row.push(r);
-                if (j > i) {
+                if (j > i && r !== null && Number.isFinite(r)) {
                     pairSum += r;
                     pairCnt += 1;
+                    pairCommonDaysList.push(commonLen);
                     if (r >= 0.72) highPairs.push({ a: normH[i].name, b: normH[j].name, r });
                 }
             }
             corrMatrix.push(row);
         }
-        const avgCorr = pairCnt > 0 ? pairSum / pairCnt : 0;
+        const avgCorr = (normH.length >= 2 && pairCnt > 0) ? (pairSum / pairCnt) : null;
+        const corrCommonDays = pairCommonDaysList.length > 0 ? Math.min(...pairCommonDaysList) : allCommonDaysCount;
 
         // 종목별 성과 요약
         const assetStats = normH.map(h => {
@@ -1358,8 +1458,13 @@
             maxDD,
             annVol,
             sharpe,
+            arithSharpe,
             corrMatrix,
             avgCorr,
+            validPairCount: pairCnt,
+            totalPairCount,
+            corrCommonDays,
+            allCommonDaysCount,
             highPairs: highPairs.sort((a, b) => b.r - a.r),
             assetStats,
         };
@@ -1440,12 +1545,14 @@
         const corrBg = (r, isDiag) => {
             if (isLightMode) {
                 if (isDiag) return 'background:#e2e8f0; color:#334155;';
+                if (r === null || !Number.isFinite(r)) return 'background:#f1f5f9; color:#64748b;';
                 if (r >= 0.72) return 'background:#fee2e2; color:#991b1b;';
                 if (r >= 0.45) return 'background:#fef3c7; color:#92400e;';
                 if (r >= 0.15) return 'background:#d1fae5; color:#065f46;';
                 return 'background:#e0f2fe; color:#075985;';
             }
             if (isDiag) return 'background:rgba(148,163,184,0.16); color:#94a3b8;';
+            if (r === null || !Number.isFinite(r)) return 'background:rgba(148,163,184,0.10); color:#64748b;';
             if (r >= 0.72) return 'background:rgba(239,68,68,0.24); color:#fca5a5;';
             if (r >= 0.45) return 'background:rgba(245,158,11,0.18); color:#fcd34d;';
             if (r >= 0.15) return 'background:rgba(16,185,129,0.18); color:#6ee7b7;';
@@ -1453,6 +1560,12 @@
         };
 
         const res = xrayState.result;
+        const xrFxMeta = getUsdKrwMeta();
+        const xrFxTrustTxt = formatFxSourceLabel(xrFxMeta, false);
+        const hasValidCorr = !!(res && res.avgCorr !== null && Number.isFinite(res.avgCorr));
+        const validPairsCnt = res ? (res.validPairCount || 0) : 0;
+        const corrCommonCnt = res ? (res.corrCommonDays != null ? res.corrCommonDays : res.dates.length) : 0;
+        const arithSharpeVal = res && Number.isFinite(res.arithSharpe) ? res.arithSharpe : 0;
         const failedNoticeHtml = (res && Array.isArray(res.failedHoldings) && res.failedHoldings.length > 0)
             ? `<div style="margin:0 0 12px; padding:9px 12px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.38); color:${isLightMode ? '#92400e' : '#fcd34d'}; font-size:12px; font-weight:700;">⚠️ 시세 데이터 조회 실패로 제외된 종목: ${res.failedHoldings.map(f => esc(f.name || f.code)).join(', ')} (나머지 ${res.normH.length}종목 비중 100% 정규화 계산)</div>`
             : '';
@@ -1535,31 +1648,37 @@
             </div>
 
             ${res ? `
+                <div class="dj-trust-strip" style="display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; justify-content:space-between; margin:0 0 12px; padding:8px 12px; border-radius:8px; font-size:11.5px; background:${isLightMode ? '#f8fafc' : 'rgba(15,23,42,0.55)'}; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.2)'}; color:${isLightMode ? '#475569' : '#94a3b8'};">
+                    <span>🛡️ <strong>산출 기준:</strong> 공통 거래일 기준 (${esc(res.dates[0])} ~ ${esc(res.dates[res.dates.length - 1])} · 분석 ${res.dates.length}거래일 / 유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일)</span>
+                    <span>📊 <strong>데이터 출처:</strong> 수정종가(일봉 API) · ${esc(xrFxTrustTxt)}</span>
+                </div>
                 <div class="dj-kpi-grid">
-                    <div class="dj-kpi-card">
-                        <span class="k-lbl">누적 수익률 (${res.dates.length}거래일)</span>
+                    <div class="dj-kpi-card" title="투자원금 대비 손익률 = (최종 평가금 / 누적 투입원금 - 1) × 100. 월 적립식(DCA) 현금흐름이 반영된 실제 계좌 손익률입니다.">
+                        <span class="k-lbl">누적 수익률 (${res.dates.length}거래일) ⓘ</span>
                         <span class="k-val ${res.cumRetPct >= 0 ? 'dj-pos' : 'dj-neg'}">${fmtPct(res.cumRetPct)}</span>
-                        <span class="k-sub">최종 평가금 ${fmtNum(Math.round(res.finalValue / 10000))}만 원 (투입 ${fmtNum(Math.round(res.totalInvested / 10000))}만)</span>
+                        <span class="k-sub">투자원금 대비 손익률 · 최종 ${fmtNum(Math.round(res.finalValue / 10000))}만 (투입 ${fmtNum(Math.round(res.totalInvested / 10000))}만)</span>
                     </div>
-                    <div class="dj-kpi-card">
-                        <span class="k-lbl">연환산 수익률 (CAGR)</span>
+                    <div class="dj-kpi-card" title="현금흐름 제외 시간가중 수익률(TWR) 연환산(CAGR) = (NAV^(1/경과년수) - 1) × 100. 적립금 유입 왜곡을 배제한 순수 포트폴리오 복리 수익률입니다.">
+                        <span class="k-lbl">연환산 수익률 (CAGR) ⓘ</span>
                         <span class="k-val ${res.cagr >= 0 ? 'dj-pos' : 'dj-neg'}">${fmtPct(res.cagr)}</span>
-                        <span class="k-sub">${res.benchCumRetPct != null ? `벤치마크 대비 ${fmtPct(res.cumRetPct - res.benchCumRetPct)}` : '순수 시장수익률 기준'}</span>
+                        <span class="k-sub">현금흐름 제외 시간가중 TWR 연환산${res.benchCumRetPct != null ? ` · 벤치 대비 ${fmtPct(res.cumRetPct - res.benchCumRetPct)}` : ''}</span>
                     </div>
                     <div class="dj-kpi-card">
                         <span class="k-lbl">최대낙폭 (MDD)</span>
                         <span class="k-val dj-neg">${res.maxDD.toFixed(2)}%</span>
                         <span class="k-sub">연율화 변동성 ${res.annVol.toFixed(1)}%</span>
                     </div>
-                    <div class="dj-kpi-card">
-                        <span class="k-lbl">샤프 비율 (무위험 3.25%)</span>
+                    <div class="dj-kpi-card" title="기하 초과수익률 (CAGR - 무위험 3.25%) / 연환산 변동성 = ${res.sharpe.toFixed(2)} | 표준 일간 산술 초과샤프 ((일간평균 - 무위험일간) / 일간표준편차 × √연환산거래일) = ${arithSharpeVal.toFixed(2)}">
+                        <span class="k-lbl">샤프 비율 (무위험 3.25%) ⓘ</span>
                         <span class="k-val ${res.sharpe >= 1 ? 'dj-em' : 'dj-amb'}">${res.sharpe.toFixed(2)}</span>
-                        <span class="k-sub">${res.sharpe >= 1.2 ? '우수한 위험대비 수익' : (res.sharpe >= 0.6 ? '보통 수준' : '변동성 대비 수익 보완 필요')}</span>
+                        <span class="k-sub">(CAGR-3.25%)/변동성 · 일간 산술샤프 ${arithSharpeVal.toFixed(2)} · ${res.sharpe >= 1.2 ? '우수' : (res.sharpe >= 0.6 ? '보통' : '보완 필요')}</span>
                     </div>
-                    <div class="dj-kpi-card">
+                    <div class="dj-kpi-card" title="두 종목이 모두 실제 거래된 공통 거래일(최소 6거래일 이상, 무분산 제외)만 사용하여 피어슨 상관계수를 산출합니다.">
                         <span class="k-lbl">종목 간 평균 상관계수</span>
-                        <span class="k-val ${res.avgCorr >= 0.65 ? 'dj-pos' : 'dj-em'}">${res.avgCorr.toFixed(2)}</span>
-                        <span class="k-sub">${res.avgCorr >= 0.65 ? '동조화 높음 · 분산 보강 권장' : '양호한 분산 구조'}</span>
+                        <span class="k-val ${!hasValidCorr ? 'dj-amb' : (res.avgCorr >= 0.65 ? 'dj-pos' : 'dj-em')}">${hasValidCorr ? res.avgCorr.toFixed(2) : '계산 불가'}</span>
+                        <span class="k-sub">${hasValidCorr
+                            ? `${res.avgCorr >= 0.65 ? '동조화 높음 · 분산 보강 권장' : '양호한 분산 구조'} · 유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일`
+                            : `계산 불가 (단일 종목 / 유효 표본 부족) · 유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일`}</span>
                     </div>
                 </div>
 
@@ -1570,7 +1689,10 @@
                 </div>
 
                 <div class="dj-panel">
-                    <div class="dj-panel-title">🧩 종목 간 상관계수 히트맵 (Correlation Matrix)</div>
+                    <div class="dj-panel-title">
+                        <span>🧩 종목 간 상관계수 히트맵 (Correlation Matrix)</span>
+                        <span class="dj-suite-badge">유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일</span>
+                    </div>
                     <div class="dj-table-wrap">
                         <table class="dj-table">
                             <thead>
@@ -1584,24 +1706,31 @@
                                     <tr>
                                         <td style="font-weight:800;">${esc(rowH.name)} <span style="font-size:11px; color:#94a3b8;">${esc(rowH.code)}</span></td>
                                         ${res.corrMatrix[i].map((val, j) => `
-                                            <td class="dj-corr-cell" style="${corrBg(val, i === j)}">${val.toFixed(2)}</td>
+                                            <td class="dj-corr-cell" style="${corrBg(val, i === j)}">${val === null || !Number.isFinite(val) ? 'N/A' : val.toFixed(2)}</td>
                                         `).join('')}
                                     </tr>
                                 `).join('')}
                             </tbody>
                         </table>
                     </div>
-                    ${res.highPairs.length > 0 ? `
+                    ${!hasValidCorr ? `
+                        <div class="dj-warn-banner">
+                            ℹ️ <strong>계산 불가 (단일 종목 / 유효 표본 부족):</strong>
+                            유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일 — 상관계수 진단을 위해서는 최소 2개 이상의 종목과 6거래일 이상의 공통 거래일(비제로 분산)이 필요합니다.
+                        </div>
+                    ` : (res.highPairs.length > 0 ? `
                         <div class="dj-warn-banner">
                             ⚠️ <strong>고상관 동조화 경보 (r ≥ 0.72):</strong>
                             ${res.highPairs.slice(0, 3).map(p => `${esc(p.a)}–${esc(p.b)} (r=${p.r.toFixed(2)})`).join(', ')}
                             구간은 하락장에서 동시에 낙폭이 확대될 가능성이 높습니다. 저상관 자산(채권·금·타 섹터) 혼합을 검토해보세요.
+                            <span style="opacity:0.85;">(유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일)</span>
                         </div>
                     ` : `
                         <div class="dj-ok-banner">
                             ✅ <strong>분산 상태 양호:</strong> 상관계수 0.72 이상인 과도한 중복 종목 쌍이 발견되지 않았습니다.
+                            <span style="opacity:0.85;">(유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일)</span>
                         </div>
-                    `}
+                    `)}
                 </div>
 
                 <div class="dj-panel">
@@ -1652,7 +1781,7 @@
                             .map(w => {
                                 const px = Number(w.lastPrice || w.avgPrice || 0);
                                 const qty = Number(w.qty || 0);
-                                const isUs = /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(w.code || '').trim());
+                                const isUs = isUsStockSafe(w);
                                 return { code: String(w.code || '').toUpperCase(), name: w.name || w.code, valKrw: px * qty * (isUs ? fx : 1) };
                             })
                             .filter(x => x.code && x.valKrw > 0)
@@ -2035,7 +2164,7 @@
             const active = st.currentStock || st.selectedStock || {};
             const name = payload.name || active.name || (document.querySelector('#cs-stock-header .cs-sh-name, #cs-chart-title')?.textContent || 'DAJAVATA 차트').trim();
             const code = payload.code || active.code || st.selectedStockCode || '';
-            const isUs = /^[A-Za-z.\-]+$/.test(String(code || '')) && String(code).length <= 6;
+            const isUs = isUsStockSafe({ code, market: active.market, currency: active.currency });
             const rawPx = Number(active.price || 0);
             const rawChg = active.dailyChangeRate !== undefined ? Number(active.dailyChangeRate) : Number(active.changeRate || 0);
             const priceTxt = rawPx > 0
@@ -2179,11 +2308,12 @@
             const holdStr = r.normH.map(h => `${h.name}(${Math.round(h.w * 100)}%)`).join(' · ');
             drawCardBaseFrame(ctx, W, H, 'PORTFOLIO X-RAY', '포트폴리오 백테스트 · 상관계수 리포트', `${holdStr}  (${r.dates.length}거래일)`);
 
+            const corrSnapTxt = (r.avgCorr !== null && Number.isFinite(r.avgCorr)) ? `r=${r.avgCorr.toFixed(2)}` : '계산 불가';
             const cards = [
                 { lbl: '누적 수익률', val: fmtPct(r.cumRetPct), col: r.cumRetPct >= 0 ? '#f87171' : '#38bdf8' },
                 { lbl: '연환산 수익률 (CAGR)', val: fmtPct(r.cagr), col: r.cagr >= 0 ? '#34d399' : '#38bdf8' },
                 { lbl: '최대낙폭 (MDD)', val: `${r.maxDD.toFixed(2)}%`, col: '#38bdf8' },
-                { lbl: '샤프 비율 / 평균 상관', val: `${r.sharpe.toFixed(2)} / r=${r.avgCorr.toFixed(2)}`, col: '#fbbf24' },
+                { lbl: '샤프 비율 / 평균 상관', val: `${r.sharpe.toFixed(2)} / ${corrSnapTxt}`, col: '#fbbf24' },
             ];
             cards.forEach((c, idx) => {
                 const cw = 262, ch = 128;
@@ -2398,6 +2528,8 @@
         return {
             fxRate: 1380,
             fxCustom: false,
+            fxSource: 'fallback',
+            fxUpdatedAt: null,
             rows: [
                 { name: 'NVDA (수익 실현)', gainUsd: 4500 },
                 { name: 'TSLA (수익 실현)', gainUsd: 1800 },
@@ -2632,7 +2764,7 @@
             const out = [];
             raw.forEach(w => {
                 const code = String(w.code || '').trim().toUpperCase();
-                const isUs = /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code);
+                const isUs = isUsStockSafe(w);
                 const avg = Number(w.avgPrice || 0);
                 const last = Number(w.lastPrice || 0);
                 const qty = Number(w.qty || 0);
@@ -2658,8 +2790,27 @@
 
     function renderUsTaxCalculator(el) {
         syncCalcFromStorage(false);
+        const fxMetaNow = getUsdKrwMeta();
+        if (!taxCalcState.fxCustom) {
+            if (fxMetaNow.source !== 'fallback' && fxMetaNow.rate > 900 && fxMetaNow.rate < 2500) {
+                taxCalcState.fxRate = fxMetaNow.rate;
+                taxCalcState.fxSource = fxMetaNow.source;
+                taxCalcState.fxUpdatedAt = fxMetaNow.updatedAt || null;
+            } else if (!taxCalcState.fxSource || taxCalcState.fxSource === 'fallback') {
+                taxCalcState.fxSource = 'fallback';
+                taxCalcState.fxUpdatedAt = null;
+            }
+        } else {
+            taxCalcState.fxSource = 'manual';
+        }
         saveCalcSuite();
-        const fx = Number(taxCalcState.fxRate) || getLiveUsdKrw();
+        const fx = Number(taxCalcState.fxRate) || fxMetaNow.rate || 1380;
+        const effectiveFxMeta = taxCalcState.fxCustom
+            ? { rate: fx, source: 'manual', updatedAt: null }
+            : (fxMetaNow.source !== 'fallback'
+                ? fxMetaNow
+                : { rate: fx, source: taxCalcState.fxSource || 'fallback', updatedAt: taxCalcState.fxUpdatedAt || null });
+        const fxHonestLabel = formatFxSourceLabel(effectiveFxMeta, !!taxCalcState.fxCustom, fx);
         let totalGainUsd = 0, totalLossUsd = 0;
         taxCalcState.rows.forEach(r => {
             const v = Number(r.gainUsd) || 0;
@@ -2697,7 +2848,7 @@
                         <span class="dj-suite-badge">250만원 기본공제 · 22%</span>
                     </div>
                     <div style="margin-bottom:12px;">
-                        <label class="dj-field-lbl">적용 원/달러 환율 (다자바타 실시간 환율 자동 반영)</label>
+                        <label class="dj-field-lbl">적용 원/달러 환율 · <span id="dj-tax-fx-badge" data-fx-source="${esc(effectiveFxMeta.source)}">${esc(fxHonestLabel)}</span></label>
                         <input type="number" class="dj-input" id="dj-tax-fx" value="${fx.toFixed(1)}" step="1">
                     </div>
                     ${taxCalcState.rows.map((r, i) => `
@@ -2822,7 +2973,25 @@
         `;
 
         const fxInp = el.querySelector('#dj-tax-fx');
-        if (fxInp) fxInp.addEventListener('change', () => { taxCalcState.fxRate = Number(fxInp.value) || getLiveUsdKrw(); taxCalcState.fxCustom = true; renderUsTaxCalculator(el); });
+        if (fxInp) fxInp.addEventListener('change', () => {
+            taxCalcState.fxRate = Number(fxInp.value) || getLiveUsdKrw();
+            taxCalcState.fxCustom = true;
+            taxCalcState.fxSource = 'manual';
+            taxCalcState.fxUpdatedAt = null;
+            renderUsTaxCalculator(el);
+        });
+        if (!taxCalcState.fxCustom && effectiveFxMeta.source === 'fallback' && !memCache.marketIndices) {
+            ensureSuiteDatasets().then(() => {
+                if (taxCalcState.fxCustom || !el || !el.isConnected) return;
+                const hydrated = getUsdKrwMeta();
+                if (hydrated.source !== 'fallback' && hydrated.rate > 900 && hydrated.rate < 2500) {
+                    taxCalcState.fxRate = hydrated.rate;
+                    taxCalcState.fxSource = hydrated.source;
+                    taxCalcState.fxUpdatedAt = hydrated.updatedAt || null;
+                    renderUsTaxCalculator(el);
+                }
+            });
+        }
         el.querySelectorAll('[data-tax-f]').forEach(inp => {
             inp.addEventListener('change', () => {
                 const idx = Number(inp.getAttribute('data-idx'));
@@ -2871,7 +3040,7 @@
                         const mkt = String(j.market || '').trim();
                         if (mkt === 'CME Futures' || mkt === 'Crypto' || /CME|FUT|CRYPTO|COIN/i.test(mkt)) return false;
                         const dt = String(j.exitDate || j.entryDate || '');
-                        const isUs = /US|NASDAQ|NYSE|AMEX/i.test(mkt) || /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(j.stockCode || '').trim());
+                        const isUs = isUsStockSafe({ code: j.stockCode, market: mkt, currency: j.currency });
                         return isUs && (!dt || dt.startsWith(curYear));
                     });
                     if (!list.length) {
@@ -2892,7 +3061,14 @@
                         name: item.name,
                         gainUsd: Number(item.gainUsd.toFixed(2))
                     }));
-                    taxCalcState.fxRate = getLiveUsdKrw();
+                    if (!taxCalcState.fxCustom) {
+                        const fm = getUsdKrwMeta();
+                        if (fm.rate > 900 && fm.rate < 2500) {
+                            taxCalcState.fxRate = fm.rate;
+                            taxCalcState.fxSource = fm.source;
+                            taxCalcState.fxUpdatedAt = fm.updatedAt || null;
+                        }
+                    }
                     renderUsTaxCalculator(el);
                 } catch (e) {}
             });
@@ -3073,9 +3249,11 @@
                 renderAvgCalculator(subWrap);
             } else if (tab === 'tax') {
                 await ensureSuiteDatasets();
-                const liveFx = getLiveUsdKrw();
-                if (!taxCalcState.fxCustom && liveFx > 900 && liveFx < 2500) {
-                    taxCalcState.fxRate = liveFx;
+                const fxMeta = getUsdKrwMeta();
+                if (!taxCalcState.fxCustom && fxMeta.source !== 'fallback' && fxMeta.rate > 900 && fxMeta.rate < 2500) {
+                    taxCalcState.fxRate = fxMeta.rate;
+                    taxCalcState.fxSource = fxMeta.source;
+                    taxCalcState.fxUpdatedAt = fxMeta.updatedAt || null;
                 }
                 renderUsTaxCalculator(subWrap);
             } else if (tab === 'div') {
@@ -3107,5 +3285,6 @@
         openSnapshotModal,
         reloadFromStorage,
         getLiveUsdKrw,
+        getUsdKrwMeta,
     };
 })();
