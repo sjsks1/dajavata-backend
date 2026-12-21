@@ -4360,6 +4360,11 @@ body.light-theme .cs-feed-meta-pill {
     overflow: hidden;
 }
 
+.cs-compare-custom-pop.align-right {
+    right: 0;
+    left: auto;
+}
+
 .cs-cmp-pop-head {
     display: flex;
     align-items: center;
@@ -4617,4 +4622,311 @@ body.light-theme .cs-cmp-pop-badge {
     .cs-compare-custom-pop {
         width: min(300px, 92vw);
     }
+}
+
+/* =========================================================================
+   v103 Track 1: U-1 My Position Quick-Editor, U-2 3-TF Trend Strip, U-3 Signal Calc Bridge
+   ========================================================================= */
+.cs-my-pos-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.cs-btn-edit-my-pos.cs-ql-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 26px;
+    min-width: 26px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    background: rgba(14, 165, 233, 0.12);
+    color: #7dd3fc;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.cs-btn-edit-my-pos.cs-ql-chip:hover,
+.cs-btn-edit-my-pos.cs-ql-chip.active {
+    background: rgba(14, 165, 233, 0.28);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+.cs-my-pos-pop {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    width: 284px;
+    max-width: min(300px, 92vw);
+    background: #0f172a;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    border-radius: 10px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+    z-index: 1250;
+    padding: 10px 12px;
+    box-sizing: border-box;
+    color: #e2e8f0;
+}
+
+.cs-my-pos-pop.align-right {
+    right: 0;
+    left: auto;
+}
+
+.cs-mp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.cs-mp-title {
+    font-size: 12px;
+    font-weight: 800;
+    color: #f8fafc;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cs-mp-sub {
+    font-size: 10.5px;
+    color: #94a3b8;
+    margin-bottom: 8px;
+}
+
+.cs-mp-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px 8px;
+    margin-bottom: 10px;
+}
+
+.cs-mp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.cs-mp-field label {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #94a3b8;
+}
+
+.cs-mp-field input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 5px 7px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.85);
+    color: #f8fafc;
+    font-size: 12px;
+    font-weight: 700;
+    font-family: monospace;
+    outline: none;
+}
+
+.cs-mp-field input:focus {
+    border-color: #38bdf8;
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+
+.cs-mp-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.cs-mp-btn {
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.8);
+    color: #cbd5e1;
+    transition: all 0.15s ease;
+}
+
+.cs-mp-btn:hover {
+    background: rgba(51, 65, 85, 0.9);
+    color: #ffffff;
+}
+
+.cs-mp-btn.is-save {
+    background: linear-gradient(135deg, #0284c7, #2563eb);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+.cs-mp-btn.is-save:hover {
+    filter: brightness(1.1);
+}
+
+.cs-mp-btn.is-reset {
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.35);
+    background: rgba(127, 29, 29, 0.22);
+}
+
+.cs-mp-btn.is-reset:hover {
+    background: rgba(185, 28, 28, 0.35);
+    color: #ffffff;
+}
+
+/* U-2: 3-TF Trend Alignment Micro-Strip */
+.cs-mtf-trend-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    background: rgba(30, 41, 59, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.26);
+    white-space: nowrap;
+}
+
+.cs-mtf-tf.is-up {
+    color: #34d399;
+}
+
+.cs-mtf-tf.is-down {
+    color: #f87171;
+}
+
+.cs-mtf-tf.is-flat {
+    color: #94a3b8;
+}
+
+.cs-mtf-sep {
+    color: rgba(148, 163, 184, 0.45);
+    font-weight: 600;
+}
+
+/* U-3: Confluence Signal -> Calculator Bridge Button */
+.cs-ql-calc-btn {
+    padding: 2.5px 7px;
+    margin-left: 4px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 800;
+    cursor: pointer;
+    border: 1px solid rgba(16, 185, 129, 0.42);
+    background: rgba(16, 185, 129, 0.14);
+    color: #6ee7b7;
+    white-space: nowrap;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.cs-ql-calc-btn:hover {
+    background: rgba(16, 185, 129, 0.28);
+    border-color: #10b981;
+    color: #ffffff;
+}
+
+/* Light Theme Overrides for v103 Track 1 */
+body.light-theme .cs-btn-edit-my-pos.cs-ql-chip {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+}
+
+body.light-theme .cs-btn-edit-my-pos.cs-ql-chip:hover,
+body.light-theme .cs-btn-edit-my-pos.cs-ql-chip.active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+
+body.light-theme .cs-my-pos-pop {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+    color: #0f172a;
+}
+
+body.light-theme .cs-mp-head {
+    border-bottom-color: #e2e8f0;
+}
+
+body.light-theme .cs-mp-title {
+    color: #0f172a;
+}
+
+body.light-theme .cs-mp-sub,
+body.light-theme .cs-mp-field label {
+    color: #475569;
+}
+
+body.light-theme .cs-mp-field input {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+body.light-theme .cs-mp-btn {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+body.light-theme .cs-mp-btn:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+
+body.light-theme .cs-mp-btn.is-save {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+
+body.light-theme .cs-mp-btn.is-reset {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+
+body.light-theme .cs-mtf-trend-strip {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+
+body.light-theme .cs-mtf-tf.is-up {
+    color: #059669;
+}
+
+body.light-theme .cs-mtf-tf.is-down {
+    color: #dc2626;
+}
+
+body.light-theme .cs-mtf-tf.is-flat {
+    color: #64748b;
+}
+
+body.light-theme .cs-ql-calc-btn {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+
+body.light-theme .cs-ql-calc-btn:hover {
+    background: #10b981;
+    border-color: #059669;
+    color: #ffffff;
 }

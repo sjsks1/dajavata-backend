@@ -328,18 +328,26 @@
                 body: JSON.stringify(payload)
             });
             if (r.ok) return await r.json();
+            let detail = '';
+            try {
+                const errJson = await r.json();
+                if (errJson && (errJson.detail || errJson.error || errJson.message)) {
+                    detail = String(errJson.detail || errJson.error || errJson.message);
+                }
+            } catch (e) {}
             if (r.status === 403) {
-                let detail = '';
-                try {
-                    const errJson = await r.json();
-                    if (errJson && (errJson.detail || errJson.error || errJson.message)) {
-                        detail = String(errJson.detail || errJson.error || errJson.message);
-                    }
-                } catch (e) {}
                 return {
                     ok: false,
                     status: 403,
+                    detail: detail || '다른 기기에서 등록된 동기화 코드입니다. 복구 키를 입력해 주세요.',
                     error: detail || '다른 기기에서 등록된 동기화 코드입니다. 복구 키를 입력해 주세요.'
+                };
+            }
+            if (r.status >= 400 && r.status < 500) {
+                return {
+                    ok: false,
+                    status: r.status,
+                    detail: detail || `요청 처리에 실패했습니다. (HTTP ${r.status})`
                 };
             }
         } catch (e) {}
@@ -366,7 +374,7 @@
         backdrop.innerHTML = `
             <div class="al-modal-box ${isWide ? 'wide' : ''}" role="dialog" aria-modal="true">
                 <div class="al-modal-header">
-                    <strong style="font-size:16px; color:#f8fafc;">${esc(title)}</strong>
+                    <strong class="al-modal-title">${esc(title)}</strong>
                     <button type="button" class="al-ghost-btn" data-al-close>닫기 ✕</button>
                 </div>
                 <div class="al-modal-body">${bodyHtml}</div>
@@ -1770,7 +1778,7 @@
                     p.comments = Array.isArray(p.comments) ? p.comments : [];
                     p.comments.push(newC);
                     saveLocalCommunityDb();
-                    const cRes = await postCommunityApi({ action: 'add_comment', targetId: p.id, authorNick: newC.authorNick, authorTier: newC.authorTier, body: cBody });
+                    const cRes = await postCommunityApi({ action: 'add_comment', targetId: p.id, authorId: state.user.id, authorNick: newC.authorNick, authorTier: newC.authorTier, body: cBody });
                     if (cRes && cRes.comment && cRes.comment.id) {
                         newC.id = cRes.comment.id;
                         saveLocalCommunityDb();
@@ -1997,19 +2005,40 @@
                 const aid = btn.getAttribute('data-ans-accept');
                 const ans = (r.answers || []).find(a => a.id === aid);
                 if (!ans) return;
-                ans.isAccepted = true;
-                r.status = 'fulfilled';
-                r.acceptedAnswerId = aid;
-                if (ans.authorId && state.db.profiles[ans.authorId]) {
-                    state.db.profiles[ans.authorId].ap = (Number(state.db.profiles[ans.authorId].ap) || 0) + 3;
-                    state.db.profiles[ans.authorId].passes = (Number(state.db.profiles[ans.authorId].passes) || 0) + (Number(r.rewardPass) || 1);
+                if (btn.disabled) return;
+                btn.disabled = true;
+                try {
+                    const accRes = await postCommunityApi({
+                        action: 'accept_research_answer',
+                        requestId: r.id,
+                        answerId: aid,
+                        requesterId: state.user ? state.user.id : ''
+                    });
+                    if (handleCrossDevice403(accRes)) {
+                        btn.disabled = false;
+                        return;
+                    }
+                    if (accRes && accRes.ok === false) {
+                        notify(accRes.detail || '채택 처리에 실패했습니다.', 'error');
+                        btn.disabled = false;
+                        return;
+                    }
+                    ans.isAccepted = true;
+                    r.status = 'fulfilled';
+                    r.acceptedAnswerId = aid;
+                    if (ans.authorId && state.db.profiles[ans.authorId]) {
+                        state.db.profiles[ans.authorId].ap = (Number(state.db.profiles[ans.authorId].ap) || 0) + 3;
+                        state.db.profiles[ans.authorId].passes = (Number(state.db.profiles[ans.authorId].passes) || 0) + (Number(r.rewardPass) || 1);
+                    }
+                    recomputeAllTiers();
+                    saveLocalCommunityDb();
+                    modal.close();
+                    render();
+                    notify(`답변이 채택되어 ${ans.authorNick}님에게 현상금 ${r.rewardPass} 패스와 +3 AP가 지급되었습니다!`);
+                } catch (e) {
+                    btn.disabled = false;
+                    notify('채택 처리 중 오류가 발생했습니다.', 'error');
                 }
-                recomputeAllTiers();
-                saveLocalCommunityDb();
-                postCommunityApi({ action: 'accept_research_answer', requestId: r.id, answerId: aid, requesterId: state.user ? state.user.id : '' });
-                modal.close();
-                render();
-                notify(`답변이 채택되어 ${ans.authorNick}님에게 현상금 ${r.rewardPass} 패스와 +3 AP가 지급되었습니다!`);
             });
         });
 

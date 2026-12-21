@@ -155,23 +155,41 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/bold/style.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/fill/style.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/light/style.css" />
-    <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint) -->
-    <link rel="stylesheet" href="style.css?v=21">
-    <link rel="stylesheet" href="community_hub.css?v=16">
-    <link rel="stylesheet" href="dajavata_pro.css?v=7">
-    <link rel="stylesheet" href="mobile.css?v=8">
-    <link rel="stylesheet" href="dajavata_suite.css?v=5">
-    <link rel="stylesheet" href="trader_room.css?v=17" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="chart_scanner.css?v=41" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="quant_hub.css?v=9" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="market_note.css?v=8" media="print" onload="this.media='all'">
-    <link rel="stylesheet" href="news_wire.css?v=7" media="print" onload="this.media='all'">
+    <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint, deep-link promoted immediately) -->
+    <link rel="stylesheet" href="style.css?v=22">
+    <link rel="stylesheet" href="community_hub.css?v=17">
+    <link rel="stylesheet" href="dajavata_pro.css?v=8">
+    <link rel="stylesheet" href="mobile.css?v=9">
+    <link rel="stylesheet" href="dajavata_suite.css?v=6">
+    <link rel="stylesheet" href="trader_room.css?v=18" media="print" onload="this.media='all'" data-view-css="trader">
+    <link rel="stylesheet" href="chart_scanner.css?v=42" media="print" onload="this.media='all'" data-view-css="scanner">
+    <link rel="stylesheet" href="quant_hub.css?v=9" media="print" onload="this.media='all'" data-view-css="quant">
+    <link rel="stylesheet" href="market_note.css?v=9" media="print" onload="this.media='all'" data-view-css="market-note">
+    <link rel="stylesheet" href="news_wire.css?v=8" media="print" onload="this.media='all'" data-view-css="news-wire">
+    <script>
+        (function () {
+            try {
+                var sp = new URLSearchParams(window.location.search || '');
+                var v = (sp.get('view') || '').toLowerCase();
+                var target = '';
+                if (v === 'scanner' || sp.get('preset') || sp.get('ql')) target = 'scanner';
+                else if (v === 'trader') target = 'trader';
+                else if (v === 'quant') target = 'quant';
+                else if (v === 'market-note' || v === 'market-intel') target = 'market-note';
+                else if (v === 'news-wire' || v === 'news') target = 'news-wire';
+                if (target) {
+                    var lnk = document.querySelector('link[data-view-css="' + target + '"]');
+                    if (lnk) lnk.media = 'all';
+                }
+            } catch (e) {}
+        })();
+    </script>
     <noscript>
-        <link rel="stylesheet" href="trader_room.css?v=17">
-        <link rel="stylesheet" href="chart_scanner.css?v=41">
+        <link rel="stylesheet" href="trader_room.css?v=18">
+        <link rel="stylesheet" href="chart_scanner.css?v=42">
         <link rel="stylesheet" href="quant_hub.css?v=9">
-        <link rel="stylesheet" href="market_note.css?v=8">
-        <link rel="stylesheet" href="news_wire.css?v=7">
+        <link rel="stylesheet" href="market_note.css?v=9">
+        <link rel="stylesheet" href="news_wire.css?v=8">
     </noscript>
 </head>
 
@@ -731,8 +749,8 @@
                     'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js'
                 ])
                     .then(function () { return loadScriptSeq(['chart_tv_legends.js?v=4']); })
-                    .then(function () { return loadScriptSeq(['chart_quant_lab.js?v=38']); })
-                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=84']); })
+                    .then(function () { return loadScriptSeq(['chart_quant_lab.js?v=39']); })
+                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=85']); })
                     .then(function () {
                         if (window.ChartScanner) window.ChartScanner.__loaded = true;
                         return window.ChartScanner;
@@ -769,6 +787,20 @@
                     applyQuantKeys: function (k) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.applyQuantKeys && cs.applyQuantKeys(k); }); }
                 };
             }
+            if (!window.openInDajavataScanner) {
+                window.openInDajavataScanner = function (code, name, opts) {
+                    return window.ensureChartScannerLoaded().then(function () {
+                        if (typeof window.openInDajavataScanner === 'function' && !window.openInDajavataScanner.__isStub) {
+                            return window.openInDajavataScanner(code, name, opts);
+                        }
+                        if (window.ChartScanner && window.ChartScanner.__loaded) {
+                            window.ChartScanner.show();
+                            return window.ChartScanner.selectStock(code, name, opts);
+                        }
+                    });
+                };
+                window.openInDajavataScanner.__isStub = true;
+            }
             try {
                 var sp = new URLSearchParams(window.location.search || '');
                 if (sp.get('view') === 'scanner' || sp.get('preset') || sp.get('ql')) {
@@ -782,15 +814,15 @@
             } catch (e) {}
         })();
     </script>
-    <script src="trader_room.js?v=26"></script>
-    <script src="quant_hub.js?v=34"></script>
-    <script src="community_hub.js?v=47"></script>
-    <script src="app.js?v=81"></script>
-    <script src="dajavata_pro.js?v=23"></script>
+    <script src="trader_room.js?v=27"></script>
+    <script src="quant_hub.js?v=35"></script>
+    <script src="community_hub.js?v=48"></script>
+    <script src="app.js?v=82"></script>
+    <script src="dajavata_pro.js?v=24"></script>
     <script src="mobile_ux.js?v=7"></script>
-    <script src="market_note.js?v=18"></script>
-    <script src="news_wire.js?v=13"></script>
-    <script src="dajavata_suite.js?v=15"></script>
+    <script src="market_note.js?v=19"></script>
+    <script src="news_wire.js?v=14"></script>
+    <script src="dajavata_suite.js?v=16"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->
     <script>

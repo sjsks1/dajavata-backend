@@ -1427,6 +1427,54 @@
             ? ((meanR - rfDaily) / stdDaily) * Math.sqrt(effPeriodsPerYear)
             : 0;
 
+        // U-4: 기관급 리스크 지표 (Sortino Ratio · Benchmark Beta & Jensen's Alpha · Max Underwater Duration)
+        const downSqSum = portDailyRets.reduce((acc, r) => {
+            const ex = r - rfDaily;
+            return ex < 0 ? acc + (ex * ex) : acc;
+        }, 0);
+        const downDevDaily = portDailyRets.length > 0 ? Math.sqrt(downSqSum / portDailyRets.length) : 0;
+        const downDevAnn = downDevDaily * Math.sqrt(effPeriodsPerYear) * 100;
+        const sortino = downDevAnn > 0.01 ? ((cagr - 3.25) / downDevAnn) : null;
+
+        let beta = null;
+        let jensenAlpha = null;
+        if (benchPx && benchPx.length === dates.length && portDailyRets.length >= 6) {
+            const benchDailyRets = [];
+            let benchNav = 1.0;
+            for (let i = 1; i < benchPx.length; i++) {
+                const br = benchPx[i - 1] > 0 ? ((benchPx[i] / benchPx[i - 1]) - 1) : 0;
+                const cleanBr = Number.isFinite(br) ? br : 0;
+                benchDailyRets.push(cleanBr);
+                benchNav *= (1 + cleanBr);
+            }
+            const nB = benchDailyRets.length;
+            const meanB = benchDailyRets.reduce((a, b) => a + b, 0) / nB;
+            let covPB = 0;
+            let varB = 0;
+            for (let i = 0; i < nB; i++) {
+                const dP = portDailyRets[i] - meanR;
+                const dB = benchDailyRets[i] - meanB;
+                covPB += dP * dB;
+                varB += dB * dB;
+            }
+            if (varB > 1e-12) {
+                beta = covPB / varB;
+                const benchAnn = (Math.pow(Math.max(1e-6, benchNav), 1 / calendarYears) - 1) * 100;
+                jensenAlpha = (cagr - 3.25) - beta * (benchAnn - 3.25);
+            }
+        }
+
+        let curUnderwater = 0;
+        let maxUnderwaterDays = 0;
+        for (let i = 0; i < ddSeries.length; i++) {
+            if (ddSeries[i] < -1e-9) {
+                curUnderwater += 1;
+                if (curUnderwater > maxUnderwaterDays) maxUnderwaterDays = curUnderwater;
+            } else {
+                curUnderwater = 0;
+            }
+        }
+
         // 상관계수 매트릭스: 두 종목 모두 실제 거래된 공통 거래일만 사용하여 휴장일 보간 왜곡 제거 (공통 거래일 부족/무분산 시 null)
         const corrMatrix = [];
         const highPairs = [];
@@ -1530,6 +1578,11 @@
             annVol,
             sharpe,
             arithSharpe,
+            sortino,
+            downDevAnn,
+            beta,
+            jensenAlpha,
+            maxUnderwaterDays,
             corrMatrix,
             avgCorr,
             validPairCount: pairCnt,
@@ -1767,6 +1820,29 @@
                         <span class="k-sub">${hasValidCorr
                             ? `${res.avgCorr >= 0.65 ? '동조화 높음 · 분산 보강 권장' : '양호한 분산 구조'} · 유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일`
                             : `계산 불가 (단일 종목 / 유효 표본 부족) · 유효 종목쌍 ${validPairsCnt}쌍 · 공통 거래일 ${corrCommonCnt}일`}</span>
+                    </div>
+                </div>
+
+                <div class="dj-kpi-grid" id="dj-xray-inst-strip">
+                    <div class="dj-kpi-card" title="하방 위험(무위험수익률 3.25% 미달 일간 수익률의 연환산 하방편차)만 반영한 위험조정 성과 = (CAGR - 3.25%) / 연환산 하방편차">
+                        <span class="k-lbl">소르티노 비율 (Sortino) ⓘ</span>
+                        <span class="k-val ${res.sortino != null && Number.isFinite(res.sortino) ? (res.sortino >= 1.5 ? 'dj-em' : (res.sortino >= 0.8 ? 'dj-amb' : 'dj-neg')) : ''}">${res.sortino != null && Number.isFinite(res.sortino) ? res.sortino.toFixed(2) : '—'}</span>
+                        <span class="k-sub">${res.sortino != null && Number.isFinite(res.sortino) ? `하방변동성 ${(res.downDevAnn || 0).toFixed(1)}% · ${res.sortino >= 1.5 ? '하방 방어 우수' : (res.sortino >= 0.8 ? '보통' : '하방 변동성 주의')}` : '하방 변동성 0 또는 표본 부족'}</span>
+                    </div>
+                    <div class="dj-kpi-card" title="벤치마크 일간 수익률 대비 포트폴리오 민감도 = Cov(포트폴리오, 벤치마크) / Var(벤치마크). 1.0 초과 시 시장 대비 고변동, 미만 시 방어적입니다.">
+                        <span class="k-lbl">벤치마크 베타 (Beta) ⓘ</span>
+                        <span class="k-val">${res.beta != null && Number.isFinite(res.beta) ? res.beta.toFixed(2) : '—'}</span>
+                        <span class="k-sub">${res.beta != null && Number.isFinite(res.beta) ? `${esc(benchNames[xrayState.benchmark] || xrayState.benchmark)} 대비 · ${res.beta > 1.15 ? '공격적 민감도' : (res.beta < 0.85 ? '저베타 방어형' : '시장 중립 민감도')}` : '벤치마크 데이터 없음'}</span>
+                    </div>
+                    <div class="dj-kpi-card" title="연환산 젠센 알파 = (포트폴리오 CAGR - 3.25%) - Beta × (벤치마크 연환산 - 3.25%). 시장 위험(Beta)을 조정하고도 창출한 순 초과수익률입니다.">
+                        <span class="k-lbl">연환산 젠센 알파 (Alpha) ⓘ</span>
+                        <span class="k-val ${res.jensenAlpha != null && Number.isFinite(res.jensenAlpha) ? (res.jensenAlpha >= 0 ? 'dj-em' : 'dj-neg') : ''}">${res.jensenAlpha != null && Number.isFinite(res.jensenAlpha) ? `${res.jensenAlpha >= 0 ? '+' : ''}${res.jensenAlpha.toFixed(2)}%` : '—'}</span>
+                        <span class="k-sub">${res.jensenAlpha != null && Number.isFinite(res.jensenAlpha) ? (res.jensenAlpha >= 0 ? '위험조정 초과수익(+) 창출' : '벤치마크 위험조정 하회(-)') : '벤치마크 데이터 없음'}</span>
+                    </div>
+                    <div class="dj-kpi-card" title="고점(Peak) 갱신 실패 후 다시 전고점을 회복하기까지 걸린 최장 연속 언더워터 거래일 수입니다.">
+                        <span class="k-lbl">최대 회복 소요일 (Underwater) ⓘ</span>
+                        <span class="k-val ${res.maxUnderwaterDays > 120 ? 'dj-neg' : (res.maxUnderwaterDays > 40 ? 'dj-amb' : 'dj-em')}">${Number.isFinite(res.maxUnderwaterDays) ? `${res.maxUnderwaterDays}거래일` : '—'}</span>
+                        <span class="k-sub">${res.maxUnderwaterDays === 0 ? '기간 내 전고점 이탈 없음' : `최장 고점 미회복 구간 (약 ${(res.maxUnderwaterDays / 21).toFixed(1)}개월)`}</span>
                     </div>
                 </div>
 
@@ -2011,7 +2087,7 @@
                     if (!raw) return;
                     const resolved = resolveWatchItem(raw);
                     const normCode = (resolved && resolved.code ? resolved.code : raw).toUpperCase();
-                    const normName = String((resolved && resolved.code !== raw ? (h.name || resolved.name) : (h.name || normCode))).trim();
+                    const normName = String(h.name || (resolved && resolved.name) || normCode).trim();
                     const w = Number(h.weight) || 0;
                     if (mergedMap.has(normCode)) {
                         const prev = mergedMap.get(normCode);
@@ -2815,7 +2891,7 @@
                             <button type="button" class="dj-subpill ${isUsdLike ? 'active' : ''}" data-avg-cur="USD">🇺🇸 달러 (USD)</button>
                         </div>
                     </div>
-                    <div class="dj-controls-grid" style="grid-template-columns:1fr 1fr;">
+                    <div class="dj-controls-grid dj-grid-2col">
                         <div>
                             <label class="dj-field-lbl">현재 보유 평단가 (${isUsdLike ? '$' : '원'})</label>
                             <input type="number" class="dj-input" id="dj-avg-cur-px" value="${avgCalcState.curPrice}" step="any">
@@ -2838,7 +2914,7 @@
 
                     <div style="margin-top:16px; padding-top:14px; border-top:1px solid rgba(148,163,184,0.16);">
                         <div class="dj-panel-title" style="font-size:13.5px;">🎯 목표 평단가 역산기</div>
-                        <div class="dj-controls-grid" style="grid-template-columns:1fr 1fr;">
+                        <div class="dj-controls-grid dj-grid-2col">
                             <div>
                                 <label class="dj-field-lbl">목표 평단가 (${isUsdLike ? '$' : '원'})</label>
                                 <input type="number" class="dj-input" id="dj-avg-tgt" value="${avgCalcState.targetAvg}" step="any">
@@ -2854,7 +2930,7 @@
 
                 <div class="dj-panel">
                     <div class="dj-panel-title">📊 물타기 후 최종 평단가 & 본전 회복 분석</div>
-                    <div class="dj-kpi-grid" style="grid-template-columns:1fr 1fr;">
+                    <div class="dj-kpi-grid dj-grid-2col">
                         <div class="dj-kpi-card">
                             <span class="k-lbl">최종 평균 매입가</span>
                             <span class="k-val dj-em">${fmtAvgPx(newAvg)}</span>
@@ -3025,7 +3101,7 @@
 
                 <div class="dj-panel">
                     <div class="dj-panel-title">🧾 예상 양도소득세 산출 (익년 5월 신고)</div>
-                    <div class="dj-kpi-grid" style="grid-template-columns:1fr 1fr;">
+                    <div class="dj-kpi-grid dj-grid-2col">
                         <div class="dj-kpi-card">
                             <span class="k-lbl">연간 순실현손익 (손익통산 후)</span>
                             <span class="k-val ${netKrw >= 0 ? 'dj-pos' : 'dj-neg'}">${fmtNum(netKrw)}원</span>
@@ -3210,6 +3286,7 @@
                     const curYear = getKstNowParts().ymd.slice(0, 4);
                     const list = (Array.isArray(tdb.journal) ? tdb.journal : []).filter(j => {
                         if (!j || j.isSample || j.id === 'journal-sample-1') return false;
+                        if (j.status === 'snapshot' || Number(j.shares || 0) <= 0) return false;
                         // 해외선물(CME Futures) 및 가상자산(Crypto)은 미국주식 양도세 집계에서 명시 제외
                         const mkt = String(j.market || '').trim();
                         if (mkt === 'CME Futures' || mkt === 'Crypto' || /CME|FUT|CRYPTO|COIN/i.test(mkt)) return false;
@@ -3259,7 +3336,8 @@
         const init = Math.max(0, Number(divCalcState.initMan) || 0) * 10000;
         const monthly = Math.max(0, Number(divCalcState.monthlyMan) || 0) * 10000;
         const yld = Math.max(0, Number(divCalcState.divYield) || 0) / 100;
-        const grw = (Number(divCalcState.priceGrowth) || 0) / 100;
+        const grwPctClamped = Math.max(-50, Math.min(50, Number(divCalcState.priceGrowth) || 0));
+        const grw = grwPctClamped / 100;
         const yrs = Math.max(1, Math.min(35, Math.round(Number(divCalcState.years) || 10)));
         const taxRate = divCalcState.taxFree ? 0 : 0.154;
 
@@ -3271,7 +3349,7 @@
             for (let m = 0; m < 12; m++) {
                 asset += monthly;
                 principal += monthly;
-                asset *= (1 + grw / 12);
+                asset = Math.max(0, asset * (1 + grw / 12));
                 const monthDivNet = asset * (yld / 12) * (1 - taxRate);
                 if (divCalcState.drip) {
                     asset += monthDivNet;
@@ -3310,7 +3388,7 @@
             <div class="dj-calc-grid">
                 <div class="dj-panel">
                     <div class="dj-panel-title">💰 월배당 · 복리 자산 시뮬레이션 설정</div>
-                    <div class="dj-controls-grid" style="grid-template-columns:1fr 1fr;">
+                    <div class="dj-controls-grid dj-grid-2col">
                         <div>
                             <label class="dj-field-lbl">초기 투자금 (만 원)</label>
                             <input type="number" class="dj-input" id="dj-div-init" value="${divCalcState.initMan}" step="500">
@@ -3347,7 +3425,7 @@
 
                 <div class="dj-panel">
                     <div class="dj-panel-title">📈 ${yrs}년 후 예상 자산 & 세후 월배당</div>
-                    <div class="dj-kpi-grid" style="grid-template-columns:1fr 1fr;">
+                    <div class="dj-kpi-grid dj-grid-2col">
                         <div class="dj-kpi-card">
                             <span class="k-lbl">${divCalcState.drip ? `${yrs}년 후 최종 평가자산` : `${yrs}년 후 총 자산 (평가 + 현금배당)`}</span>
                             <span class="k-val dj-em">${(last.totalWealth / 1e8).toFixed(2)}억 원</span>

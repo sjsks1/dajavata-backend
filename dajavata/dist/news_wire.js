@@ -357,13 +357,33 @@
     function getSyncedPortfolioTerms() {
         const codes = new Set();
         const krNames = new Set();
+        const stockKeys = new Set();
+        const nameToCode = new Map();
+        const displayTerms = [];
+        const seenDisplay = new Set();
 
         const addPair = (rawCode, rawName) => {
             const c = String(rawCode || '').trim().toUpperCase();
-            if (c) codes.add(c);
             const n = String(rawName || '').trim();
+            const nLow = n.toLowerCase();
+            if (c) codes.add(c);
             if (n.length >= 2 && /[가-힣]/.test(n)) {
-                krNames.add(n.toLowerCase());
+                krNames.add(nLow);
+            }
+            if (c && nLow) {
+                nameToCode.set(nLow, c);
+                if (stockKeys.has(nLow)) stockKeys.delete(nLow);
+                stockKeys.add(c);
+            } else if (c) {
+                stockKeys.add(c);
+            } else if (nLow) {
+                const resolvedCode = nameToCode.get(nLow);
+                stockKeys.add(resolvedCode || nLow);
+            }
+            const disp = (n || c).slice(0, 24);
+            if (disp && !seenDisplay.has(disp.toLowerCase())) {
+                seenDisplay.add(disp.toLowerCase());
+                displayTerms.push(disp);
             }
         };
 
@@ -388,6 +408,7 @@
         } catch (e) {}
 
         // 3) 트레이더 룸 오늘의 매매 관심종목 (dajavata_trader_db_v1.focusList)
+        // 4) 트레이더 룸 진행 중 매매 시나리오 (dajavata_trader_db_v1.plans)
         try {
             const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
             if (tdb && Array.isArray(tdb.focusList)) {
@@ -395,14 +416,22 @@
                     if (!f || typeof f !== 'object') return;
                     addPair(f.code || f.symbol || f.stockCode, f.name || f.stockName);
                     if (typeof f.text === 'string' && f.text) {
-                        const m = f.text.match(/(?:\[관심종목\]\s*)?([가-힣A-Za-z0-9&.\-\s]{2,24}?)\s*\(([0-9]{6}|[A-Z][A-Z0-9.\-]{0,5})\)/);
+                        const m = f.text.match(/(?:\[관심종목\]\s*)?([가-힣A-Za-z0-9&.\-\s]{2,24}?)\s*\(([0-9][0-9A-Z]{5}|[A-Z][A-Z0-9.\-]{0,5})\)/i);
                         if (m) addPair(m[2], m[1]);
+                    }
+                });
+            }
+            if (tdb && Array.isArray(tdb.plans)) {
+                tdb.plans.forEach((pl) => {
+                    if (!pl || typeof pl !== 'object') return;
+                    if (!pl.status || pl.status === '진행중') {
+                        addPair(pl.code || pl.symbol || pl.stockCode, pl.stockName || pl.name);
                     }
                 });
             }
         } catch (e) {}
 
-        return { codes, krNames };
+        return { codes, krNames, totalCount: stockKeys.size, displayTerms };
     }
 
     function matchesManualWatchlist(item) {
@@ -1056,7 +1085,7 @@
         const discCnt = dartCnt + secCnt;
         const highCnt = state.items.filter((x) => x.importance === 'high').length;
         const syncedPortfolio = getSyncedPortfolioTerms();
-        const syncedTotalCnt = new Set([...syncedPortfolio.codes, ...syncedPortfolio.krNames]).size;
+        const syncedTotalCnt = syncedPortfolio.totalCount;
         const hasWatchSource = state.watchTerms.length > 0 || (state.autoSyncHoldings && (syncedPortfolio.codes.size > 0 || syncedPortfolio.krNames.size > 0));
         const watchCnt = hasWatchSource ? state.items.filter((it) => matchesWatchlist(it, syncedPortfolio)).length : 0;
         const hotTickers = computeHotTickers();
@@ -1290,20 +1319,11 @@
         const syncWlBtn = root.querySelector('#nw-btn-sync-wl');
         if (syncWlBtn) {
             syncWlBtn.addEventListener('click', () => {
-                const terms = [];
-                try {
-                    const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
-                    if (Array.isArray(wl)) wl.forEach(w => { if (w && (w.name || w.code)) terms.push(String(w.name || w.code).trim()); });
-                } catch (e) {}
-                try {
-                    const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
-                    if (tdb && Array.isArray(tdb.plans)) {
-                        tdb.plans.forEach(pl => { if (pl && pl.stockName && (!pl.status || pl.status === '진행중')) terms.push(String(pl.stockName).trim()); });
-                    }
-                } catch (e) {}
+                const synced = getSyncedPortfolioTerms();
+                const terms = Array.isArray(synced.displayTerms) ? synced.displayTerms : [];
                 let added = 0;
                 terms.forEach(t => {
-                    const clean = t.slice(0, 24);
+                    const clean = String(t || '').trim().slice(0, 24);
                     if (clean && !state.watchTerms.some(x => x.toLowerCase() === clean.toLowerCase()) && state.watchTerms.length < MAX_WATCH_TERMS) {
                         state.watchTerms.push(clean);
                         added++;
@@ -1313,7 +1333,7 @@
                     saveWatchTerms();
                     render();
                 } else {
-                    alert('새로 동기화할 워치리스트/시나리오 종목이 없거나 이미 모두 등록되어 있습니다.');
+                    alert('새로 동기화할 워치리스트/포트폴리오/시나리오 종목이 없거나 이미 모두 등록되어 있습니다.');
                 }
             });
         }
@@ -1341,8 +1361,16 @@
         root.onclick = (e) => {
             const tabBtn = e.target.closest('[data-nw-tab]');
             if (tabBtn) {
-                state.activeTab = tabBtn.getAttribute('data-nw-tab') || 'all';
+                const nextTab = tabBtn.getAttribute('data-nw-tab') || 'all';
+                state.activeTab = nextTab;
                 state.visibleLimit = INITIAL_VISIBLE;
+                try {
+                    const url = new URL(window.location.href);
+                    if (url.searchParams.get('view') === 'news-wire') {
+                        url.searchParams.set('tab', state.activeTab);
+                        window.history.pushState({ view: 'news-wire', tab: state.activeTab }, '', url.pathname + url.search);
+                    }
+                } catch (err) {}
                 render();
                 return;
             }
@@ -1526,14 +1554,16 @@
 
     window.NewsWire = {
         async open(tab, pushUrl = true) {
-            // Prevent duplicate initial dispatchRouteFromUrl() from resetting user's selected tab
-            if (!pushUrl && isContainerVisible() && state.hasInitializedFeed) {
+            const validTab = (tab && ['all', 'kr', 'us', 'disc', 'watch', 'saved'].includes(tab)) ? tab : null;
+            // Prevent duplicate initial dispatchRouteFromUrl() from resetting user's selected tab,
+            // while still allowing popstate Back/Forward to switch to a different tab cleanly.
+            if (!pushUrl && isContainerVisible() && state.hasInitializedFeed && (!validTab || validTab === state.activeTab)) {
                 return;
             }
             loadSavedPrefs();
             closeMobileSidebar();
-            if (tab && ['all', 'kr', 'us', 'disc', 'watch', 'saved'].includes(tab)) {
-                state.activeTab = tab;
+            if (validTab) {
+                state.activeTab = validTab;
             }
             hideAllOtherContainers();
 
@@ -1552,7 +1582,8 @@
                     const url = new URL(window.location.href);
                     url.search = '';
                     url.searchParams.set('view', 'news-wire');
-                    window.history.pushState({ view: 'news-wire' }, '', url.pathname + url.search);
+                    url.searchParams.set('tab', state.activeTab);
+                    window.history.pushState({ view: 'news-wire', tab: state.activeTab }, '', url.pathname + url.search);
                 } catch (e) {}
             }
 
@@ -1578,7 +1609,21 @@
         },
     };
 
-    // Vault/백업 복원 시 저장함·관심 키워드 즉시 리로드
+    // 워치리스트/보유종목 변경 시 자동 연동 배지 카운트 및 관심 탭 즉시 반영
+    window.addEventListener('dajavata:watchlist-updated', () => {
+        if (!isContainerVisible()) return;
+        const synced = getSyncedPortfolioTerms();
+        const autoSyncBtn = document.getElementById('nw-btn-auto-sync');
+        if (autoSyncBtn) {
+            autoSyncBtn.textContent = `🔗 내 보유·관심 자동 연동${synced.totalCount > 0 ? ` (${synced.totalCount})` : ''}`;
+        }
+        updateCountersAndHotBar();
+        if (state.activeTab === 'watch' || state.autoSyncHoldings) {
+            renderFeedOnly();
+        }
+    });
+
+    // Vault/백업 복원 시 저장함·관심 키워드·자동 연동 카운트 즉시 리로드
     window.addEventListener('dajavata:vault-restored', () => {
         loadSavedPrefs();
         if (isContainerVisible()) render();
@@ -1590,7 +1635,10 @@
             const sp = new URLSearchParams(window.location.search);
             if (sp.get('view') === 'news-wire') {
                 const tab = sp.get('tab') || 'all';
-                setTimeout(() => window.NewsWire.open(tab, false), 60);
+                setTimeout(() => {
+                    if (state.hasInitializedFeed || state.loading || state.liveRefreshing) return;
+                    window.NewsWire.open(tab, false);
+                }, 60);
             }
         } catch (e) {}
     });

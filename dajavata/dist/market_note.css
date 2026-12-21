@@ -933,6 +933,115 @@ body.light-theme .mn-cons-bear.selected {
     color: #0c4a6e;
 }
 
+.mn-cons-bull-title { font-size: 14.5px; color: #34d399; }
+.mn-cons-bear-title { font-size: 14.5px; color: #38bdf8; }
+body.light-theme .mn-cons-bull-title { color: #047857; }
+body.light-theme .mn-cons-bear-title { color: #0369a1; }
+
+/* ---------- U-8: Portfolio Lockup Risk Alert Strip & Highlight Badge ---------- */
+.mn-lockup-alert-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 11px;
+    background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(239, 68, 68, 0.12));
+    border: 1.5px solid rgba(245, 158, 11, 0.45);
+}
+.mn-lockup-alert-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.mn-lockup-alert-head strong {
+    font-size: 13.2px;
+    color: #fbbf24;
+    font-weight: 800;
+}
+.mn-lockup-alert-sub {
+    font-size: 11.2px;
+    color: var(--text-muted);
+}
+.mn-lockup-alert-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.mn-lockup-alert-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    background: rgba(15, 23, 42, 0.65);
+    color: #fef3c7;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.14s ease;
+}
+.mn-lockup-alert-chip:hover {
+    background: rgba(245, 158, 11, 0.28);
+    border-color: #fbbf24;
+}
+.mn-lockup-alert-meta {
+    font-size: 11px;
+    font-weight: 800;
+    color: #fca5a5;
+}
+.mn-table tbody tr.mn-lockup-mine {
+    background: rgba(245, 158, 11, 0.11);
+}
+.mn-table tbody tr.mn-lockup-mine:hover {
+    background: rgba(245, 158, 11, 0.18);
+}
+.mn-my-stock-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    background: rgba(245, 158, 11, 0.22);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    vertical-align: middle;
+}
+body.light-theme .mn-lockup-alert-strip {
+    background: linear-gradient(135deg, #fffbeb, #fef2f2);
+    border-color: #f59e0b;
+}
+body.light-theme .mn-lockup-alert-head strong {
+    color: #b45309;
+}
+body.light-theme .mn-lockup-alert-chip {
+    background: #ffffff;
+    border-color: #f59e0b;
+    color: #92400e;
+}
+body.light-theme .mn-lockup-alert-chip:hover {
+    background: #fef3c7;
+    color: #78350f;
+}
+body.light-theme .mn-lockup-alert-meta {
+    color: #dc2626;
+}
+body.light-theme .mn-table tbody tr.mn-lockup-mine {
+    background: #fffbeb;
+}
+body.light-theme .mn-table tbody tr.mn-lockup-mine:hover {
+    background: #fef3c7;
+}
+body.light-theme .mn-my-stock-badge {
+    background: #fef3c7;
+    color: #b45309;
+    border-color: #f59e0b;
+}
+
 /* ---------- Responsive (Mobile 390px: 0px Overflow) ---------- */
 @media (max-width: 1080px) {
     .mn-split-terminal,
@@ -961,7 +1070,6 @@ body.light-theme .mn-cons-bear.selected {
     .mn-div-track { min-width: 84px; height: 11px; }
     .mn-search-input { font-size: 16px; min-width: 100%; }
     .mn-consensus-cards { grid-template-columns: 1fr; }
-    .mn-mq-odds-grid { grid-template-columns: 1fr; }
     .mn-toolbar.mn-toolbar-split {
         flex-direction: column;
         align-items: stretch;
@@ -1051,6 +1159,7 @@ body.light-theme .mn-cons-bear.selected {
     gap: 10px;
 }
 @media (max-width: 1120px) { .mn-mq-odds-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 768px) { .mn-mq-odds-grid { grid-template-columns: 1fr; } }
 
 .mn-mq-odd-card {
     padding: 12px;

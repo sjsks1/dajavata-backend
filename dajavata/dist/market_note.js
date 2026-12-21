@@ -1189,8 +1189,63 @@
     }
 
     // ---------- Desk 3: Supply Events Radar (SEIBro Lockup + KRX IPO) ----------
-    function renderLockupRowsHtml() {
+    function getUserPortfolioLockupSet() {
+        const codes = new Set();
+        const names = new Set();
+        const addItem = (rawCode, rawName) => {
+            const c = String(rawCode || '').trim().toUpperCase();
+            if (/^[0-9][0-9A-Z]{5}$/.test(c)) codes.add(c);
+            const n = String(rawName || '').trim().toLowerCase();
+            if (n.length >= 2 && /[가-힣]/.test(n)) names.add(n);
+        };
+        try {
+            const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+            if (Array.isArray(wl)) {
+                wl.forEach(w => { if (w && typeof w === 'object') addItem(w.code || w.symbol, w.name || w.stockName); });
+            }
+        } catch (e) {}
+        try {
+            const xray = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
+            if (xray && Array.isArray(xray.holdings)) {
+                xray.holdings.forEach(h => { if (h && typeof h === 'object') addItem(h.code || h.symbol, h.name || h.stockName); });
+            }
+        } catch (e) {}
+        try {
+            const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+            if (tdb && Array.isArray(tdb.focusList)) {
+                tdb.focusList.forEach(f => {
+                    if (!f || typeof f !== 'object') return;
+                    addItem(f.code || f.symbol || f.stockCode, f.name || f.stockName);
+                    if (typeof f.text === 'string' && f.text) {
+                        const m = f.text.match(/(?:\[관심종목\]\s*)?([가-힣A-Za-z0-9&.\-\s]{2,24}?)\s*\(([0-9][0-9A-Z]{5})\)/i);
+                        if (m) addItem(m[2], m[1]);
+                    }
+                });
+            }
+            if (tdb && Array.isArray(tdb.plans)) {
+                tdb.plans.forEach(pl => {
+                    if (!pl || typeof pl !== 'object') return;
+                    if (!pl.status || pl.status === '진행중') {
+                        addItem(pl.code || pl.symbol || pl.stockCode, pl.stockName || pl.name);
+                    }
+                });
+            }
+        } catch (e) {}
+        return { codes, names };
+    }
+
+    function isUserLockupStock(it, userSet) {
+        if (!it || !userSet || (userSet.codes.size === 0 && userSet.names.size === 0)) return false;
+        const c = String(it.code || '').trim().toUpperCase();
+        if (c && userSet.codes.has(c)) return true;
+        const n = String(it.name || '').trim().toLowerCase();
+        if (n && userSet.names.has(n)) return true;
+        return false;
+    }
+
+    function renderLockupRowsHtml(userSetArg) {
         const lock = (state.data && state.data.lockup_schedule) || {};
+        const userSet = userSetArg || getUserPortfolioLockupSet();
         const q = (state.lockupQuery || '').trim().toLowerCase();
         const filtered = (lock.items || []).filter(it => {
             if (state.lockupRiskOnly && Number(it.ratioPct) < 5.0) return false;
@@ -1218,11 +1273,12 @@
             else if (dday != null && dday > 0 && dday <= 7) dChip = `<span class="mn-dday-chip mn-dday-urgent">D-${dday}</span>`;
             else if (dday != null && dday > 7 && dday <= 21) dChip = `<span class="mn-dday-chip mn-dday-soon">D-${dday}</span>`;
             else if (dday != null && dday < 0) dChip = `<span class="mn-dday-chip mn-dday-normal">경과</span>`;
+            const isMine = isUserLockupStock(it, userSet);
 
             return `
-                <tr>
+                <tr class="${isMine ? 'mn-lockup-mine' : ''}">
                     <td><strong>${esc(it.date)}</strong>${dChip}</td>
-                    <td><strong>${esc(it.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(it.code)})</span></td>
+                    <td><strong>${esc(it.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(it.code)})</span>${isMine ? '<span class="mn-my-stock-badge">⭐ 내 종목</span>' : ''}</td>
                     <td>${esc(it.market)}</td>
                     <td>${esc(it.period)}</td>
                     <td style="font-variant-numeric:tabular-nums;">${fmtNum(it.releaseQty)}주</td>
@@ -1293,6 +1349,30 @@
 
         const showLockup = state.eventsSub === 'all' || state.eventsSub === 'lockup';
         const showIpo = state.eventsSub === 'all' || state.eventsSub === 'ipo';
+        const userLockupSet = getUserPortfolioLockupSet();
+        const myUpcomingLockups = lockItems.filter(it => {
+            const d = diffDaysFromToday(it.date);
+            return d != null && d >= 0 && d <= 30 && isUserLockupStock(it, userLockupSet);
+        }).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+        const myLockupAlertHtml = myUpcomingLockups.length > 0 ? `
+            <div class="mn-lockup-alert-strip" role="alert">
+                <div class="mn-lockup-alert-head">
+                    <strong>💼 내 보유·관심 종목 의무보유 해제 임박 (${myUpcomingLockups.length}건)</strong>
+                    <span class="mn-lockup-alert-sub">향후 30일 이내 해제 예정 · Zero-PII 로컬 매칭</span>
+                </div>
+                <div class="mn-lockup-alert-chips">
+                    ${myUpcomingLockups.slice(0, 8).map(it => {
+                        const d = diffDaysFromToday(it.date);
+                        const dTxt = d === 0 ? '오늘' : `D-${d}`;
+                        const ratioTxt = `${Number(it.ratioPct || 0).toFixed(1)}%`;
+                        return it.code
+                            ? `<button type="button" class="mn-lockup-alert-chip" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}" title="${esc(it.date)} 해제 예정 · AI 차트 스캐너 열기">⭐ ${esc(it.name)} <span class="mn-lockup-alert-meta">${esc(dTxt)} · ${esc(ratioTxt)}</span></button>`
+                            : `<span class="mn-lockup-alert-chip">⭐ ${esc(it.name)} <span class="mn-lockup-alert-meta">${esc(dTxt)} · ${esc(ratioTxt)}</span></span>`;
+                    }).join('')}
+                </div>
+            </div>
+        ` : '';
 
         return `
             <div class="mn-kpi-grid">
@@ -1327,6 +1407,7 @@
             ${showLockup ? `
                 <div class="mn-panel">
                     <h3><span>🔒 한국예탁결제원(SEIBro) 의무보유등록 해제 레이더</span><span style="font-size:11.5px; color:var(--text-muted);">${esc(lock.range || '')}</span></h3>
+                    ${myLockupAlertHtml}
                     <div class="mn-toolbar">
                         <input type="text" id="mn-lockup-search" class="mn-search-input" value="${esc(state.lockupQuery)}" placeholder="종목명 · 종목코드 · 날짜(YYYY-MM-DD) · 사유 검색..." autocomplete="off">
                         <button type="button" class="mn-pill-btn ${!state.lockupRiskOnly ? 'active' : ''}" data-lockup-risk="0">전체 (${fmtNum(lock.count)})</button>
@@ -1337,7 +1418,7 @@
                             <thead>
                                 <tr><th>해제일 · D-Day</th><th>종목명 (코드)</th><th>시장</th><th>예탁기간</th><th>해제 주식수</th><th>총발행 대비 비중</th><th>의무보유 사유</th><th>차트</th></tr>
                             </thead>
-                            <tbody id="mn-lockup-tbody">${renderLockupRowsHtml()}</tbody>
+                            <tbody id="mn-lockup-tbody">${renderLockupRowsHtml(userLockupSet)}</tbody>
                         </table>
                     </div>
                 </div>
@@ -1469,11 +1550,11 @@
                     <div style="font-size:12.3px; color:var(--text-muted);">${esc(v.cutoffNote)}</div>
                     <div class="mn-consensus-cards">
                         <button type="button" class="mn-cons-btn mn-cons-bull ${v.myVote === 'long' ? 'selected' : ''}" data-mn-vote="long">
-                            <strong style="font-size:14.5px; color:#34d399;">📈 강세 우위 (Bullish)</strong>
+                            <strong class="mn-cons-bull-title">📈 강세 우위 (Bullish)</strong>
                             <span style="font-size:12px; color:var(--text-muted);">익일 상승 마감 전망 · <strong>${fmtNum(v.longCount)}표 (${v.longPct}%)</strong></span>
                         </button>
                         <button type="button" class="mn-cons-btn mn-cons-bear ${v.myVote === 'short' ? 'selected' : ''}" data-mn-vote="short">
-                            <strong style="font-size:14.5px; color:#38bdf8;">📉 약세 경계 (Bearish)</strong>
+                            <strong class="mn-cons-bear-title">📉 약세 경계 (Bearish)</strong>
                             <span style="font-size:12px; color:var(--text-muted);">익일 하락·조정 전망 · <strong>${fmtNum(v.shortCount)}표 (${v.shortPct}%)</strong></span>
                         </button>
                     </div>
@@ -1794,6 +1875,16 @@
             if (root) root.style.display = 'none';
         }
     };
+
+    // 워치리스트/포트폴리오/볼트 복원 시 의무보유 해제 내 종목 경고 스트립·배지 실시간 갱신
+    const refreshEventsLockupAlerts = () => {
+        const root = document.getElementById('market-note-container');
+        if (root && root.style.display !== 'none' && state.activeDesk === 'events') {
+            renderActiveDeskBody();
+        }
+    };
+    window.addEventListener('dajavata:watchlist-updated', refreshEventsLockupAlerts);
+    window.addEventListener('dajavata:vault-restored', refreshEventsLockupAlerts);
 
     document.addEventListener('DOMContentLoaded', () => {
         try {

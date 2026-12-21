@@ -324,6 +324,7 @@
         if (zm) zm.remove();
         const bt = document.getElementById('cql-backtest-modal');
         if (bt) bt.remove();
+        window._cqlRedrawBacktestModal = null;
         const cons = document.getElementById('cql-consensus-modal');
         if (cons) cons.remove();
         if (typeof activeModalGuardCleanup === 'function') {
@@ -2720,6 +2721,61 @@
         }
     }
 
+    function clipDailyBarsToCurrentCandles(dailyBars, curCandles, isOverseas) {
+        if (!Array.isArray(dailyBars) || !dailyBars.length) return [];
+        if (!Array.isArray(curCandles) || !curCandles.length) return dailyBars;
+        const lastBar = curCandles[curCandles.length - 1];
+        const lastParts = lastBar ? candleTimeToDateParts(lastBar.time, !!isOverseas) : null;
+        const lastDayStr = lastParts && lastParts.dayKey ? lastParts.dayKey : '';
+        if (!lastDayStr) return dailyBars;
+
+        // Zero-lookahead: strictly keep completed daily bars BEFORE lastDayStr
+        const pastDays = [];
+        for (let i = 0; i < dailyBars.length; i++) {
+            const c = dailyBars[i];
+            if (!c) continue;
+            const p = candleTimeToDateParts(c.time, !!isOverseas);
+            const dKey = p && p.dayKey ? p.dayKey : String(c.time || '').slice(0, 10);
+            if (dKey && dKey < lastDayStr) {
+                pastDays.push(c);
+            }
+        }
+
+        // Synthesize/update partial current day bar strictly from curCandles (no future bars)
+        let partialOpen = null;
+        let partialHigh = -Infinity;
+        let partialLow = Infinity;
+        let partialClose = null;
+        let partialVol = 0;
+        for (let i = 0; i < curCandles.length; i++) {
+            const b = curCandles[i];
+            if (!b) continue;
+            const bp = candleTimeToDateParts(b.time, !!isOverseas);
+            if (bp && bp.dayKey === lastDayStr) {
+                if (partialOpen === null) partialOpen = Number(b.open) || Number(b.close) || 0;
+                const hi = Number(b.high);
+                const lo = Number(b.low);
+                if (Number.isFinite(hi) && hi > partialHigh) partialHigh = hi;
+                if (Number.isFinite(lo) && lo < partialLow) partialLow = lo;
+                const cl = Number(b.close);
+                if (Number.isFinite(cl) && cl > 0) partialClose = cl;
+                partialVol += Number(b.volume) || 0;
+            }
+        }
+        if (partialClose !== null && partialClose > 0) {
+            const o = (partialOpen !== null && partialOpen > 0) ? partialOpen : partialClose;
+            pastDays.push({
+                time: lastDayStr,
+                open: o,
+                high: Number.isFinite(partialHigh) ? Math.max(partialHigh, o, partialClose) : Math.max(o, partialClose),
+                low: Number.isFinite(partialLow) ? Math.min(partialLow, o, partialClose) : Math.min(o, partialClose),
+                close: partialClose,
+                volume: partialVol
+            });
+        }
+        return pastDays;
+    }
+
     function recomputeMtfAsyncIfNeeded() {
         const mySeq = ++mtfFetchSeq;
         if (mtfAbortCtrl) { try { mtfAbortCtrl.abort(); } catch (e) {} mtfAbortCtrl = null; }
@@ -2755,7 +2811,8 @@
 
         const cached = mtfDailyCache.get(code);
         if (cached && (Date.now() - cached.ts) < 300000 && cached.candles.length >= 20) {
-            const htfCandles = effTf === '1D' ? cached.candles : aggregateCandlesToTf(cached.candles, effTf);
+            const clippedDaily = clipDailyBarsToCurrentCandles(cached.candles, state.candles, state.isOverseas);
+            const htfCandles = effTf === '1D' ? clippedDaily : aggregateCandlesToTf(clippedDaily, effTf);
             state.mtf = computeMtfIndicators(htfCandles, state.candles, effTf);
             renderSummaryBar();
             renderMtfMatrixPanel();
@@ -2790,7 +2847,8 @@
                 }).filter((c) => c.time && c.close > 0);
                 if (parsed.length >= 20) {
                     setMtfDailyCache(code, parsed);
-                    const htfCandles = effTf === '1D' ? parsed : aggregateCandlesToTf(parsed, effTf);
+                    const clippedDaily = clipDailyBarsToCurrentCandles(parsed, state.candles, state.isOverseas);
+                    const htfCandles = effTf === '1D' ? clippedDaily : aggregateCandlesToTf(clippedDaily, effTf);
                     state.mtf = computeMtfIndicators(htfCandles, state.candles, effTf);
                     renderSummaryBar();
                     renderMtfMatrixPanel();
@@ -2962,7 +3020,8 @@
 
         const cached = mtfDailyCache.get(code);
         if (cached && (Date.now() - cached.ts) < 300000 && cached.candles.length >= 20) {
-            state.mtfWick = computeMtfWickZones(state.candles, tfMeta, cached.candles);
+            const clippedDaily = clipDailyBarsToCurrentCandles(cached.candles, state.candles, state.isOverseas);
+            state.mtfWick = computeMtfWickZones(state.candles, tfMeta, clippedDaily);
             renderSummaryBar();
             if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
             return;
@@ -2995,7 +3054,8 @@
                 if (parsed.length >= 20) {
                     setMtfDailyCache(code, parsed);
                     if (state.showVolSr && state.vsrShowMtfWick) {
-                        state.mtfWick = computeMtfWickZones(state.candles, tfMeta, parsed);
+                        const clippedDaily = clipDailyBarsToCurrentCandles(parsed, state.candles, state.isOverseas);
+                        state.mtfWick = computeMtfWickZones(state.candles, tfMeta, clippedDaily);
                         renderSummaryBar();
                         if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
                     }
@@ -10499,6 +10559,9 @@
             if (typeof window._cqlRedrawTmFan === 'function' && document.getElementById('cql-tm-modal-overlay')) {
                 requestAnimationFrame(() => window._cqlRedrawTmFan());
             }
+            if (typeof window._cqlRedrawBacktestModal === 'function' && document.getElementById('cql-backtest-modal')) {
+                requestAnimationFrame(() => window._cqlRedrawBacktestModal());
+            }
             if (typeof state.redrawCallback === 'function') {
                 requestAnimationFrame(() => state.redrawCallback());
             }
@@ -11074,7 +11137,6 @@
         }
         const st = state.stock || { name: '종목', code: '' };
         const tfMeta = getTfMeta(state.timeframe);
-        const isLight = document.body && document.body.classList.contains('light-theme');
 
         // 14대 엔진 시그널을 읽기 전용으로 수집 (기존 상태 오염 없이 미계산 엔진만 임시 산출)
         const engines = [];
@@ -11319,6 +11381,7 @@
 
         const drawEq = (cv, res) => {
             if (!cv || !res) return;
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
             const w = Math.max(240, cv.clientWidth || 320);
             const h = 140;
@@ -11365,6 +11428,7 @@
         };
 
         const renderBody = () => {
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
             const cur = results.find(r => r.id === selectedId) || results[0];
             overlay.innerHTML = `
                 <div class="cql-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:16px 18px; box-sizing:border-box;">
@@ -11503,6 +11567,7 @@
 
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
         document.body.appendChild(overlay);
+        window._cqlRedrawBacktestModal = renderBody;
         renderBody();
         activeModalGuardCleanup = createModalA11yGuard(overlay, closeAllModals);
     }

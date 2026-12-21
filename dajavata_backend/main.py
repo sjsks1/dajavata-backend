@@ -1749,6 +1749,8 @@ def get_stocks_realtime(codes: str):
         if c_clean and c_clean not in seen and _VALID_TICKER_RE.match(c_clean) and ".." not in c_clean and not c_clean.startswith(".") and not c_clean.endswith("."):
             seen.add(c_clean)
             code_list.append(c_clean)
+            if len(code_list) >= 120:
+                break
     if not code_list:
         return {"realtime": {}}
 
@@ -2119,7 +2121,8 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                 pass
 
     def _fetch_kr_index(idx_code):
-        cur_obj = dict(indices_out.get(idx_code) or {})
+        # Worker thread MUST NOT read shared indices_out (prevents race & stale sparkline seed overwrite)
+        cur_obj = {}
         try:
             ri = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/basic", headers=headers, timeout=2.8)
             if ri.status_code == 200:
@@ -2174,19 +2177,6 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                 cur_obj["low"] = round(_l, 2)
         except Exception:
             pass
-        if not cur_obj.get("series") or len(cur_obj.get("series", [])) < 2:
-            try:
-                rc = requests.get(f"https://api.stock.naver.com/chart/domestic/index/{idx_code}?periodType=day", headers=headers, timeout=2.8)
-                if rc.status_code == 200:
-                    pts = rc.json().get("priceInfos") or []
-                    vals = [round(_pnum(p.get("currentPrice") or p.get("closePrice")), 2) for p in pts if p.get("currentPrice") or p.get("closePrice")]
-                    if len(vals) > 12:
-                        step = max(1, len(vals) // 12)
-                        cur_obj["series"] = vals[::step][:11] + [vals[-1]]
-                    elif len(vals) >= 2:
-                        cur_obj["series"] = vals
-            except Exception:
-                pass
         return idx_code, cur_obj
 
     def _fetch_usdkrw_naver():
@@ -2256,20 +2246,36 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             f_mkt = [ex_all.submit(_fetch_mkt_page, p) for p in mkt_tasks]
             f_themes = ex_all.submit(fetch_live_naver_theme_rankings)
 
+            yahoo_live_keys = set()
             for fut in f_yahoo:
                 try:
                     k, val = fut.result()
                     if val:
                         indices_out[k] = val
+                        if val.get("series") and len(val.get("series") or []) >= 2:
+                            yahoo_live_keys.add(k)
                 except Exception:
                     pass
             for fut in f_kr:
                 try:
                     c, obj = fut.result()
                     if obj and obj.get("price", 0) > 0:
-                        # Yahoo 스파크라인이 있으면 유지하면서 네이버 실시간 시세 오버레이
+                        # Yahoo 최신 스파크라인을 보존하면서 네이버 실시간 시세 필드만 오버레이
                         merged_kr = dict(indices_out.get(c) or {})
-                        merged_kr.update(obj)
+                        merged_kr.update({k: v for k, v in obj.items() if k != "series"})
+                        if (c not in yahoo_live_keys) or (not merged_kr.get("series")) or (len(merged_kr.get("series") or []) < 2):
+                            try:
+                                rc = requests.get(f"https://api.stock.naver.com/chart/domestic/index/{c}?periodType=day", headers=headers, timeout=2.8)
+                                if rc.status_code == 200:
+                                    pts = rc.json().get("priceInfos") or []
+                                    vals = [round(_pnum(p.get("currentPrice") or p.get("closePrice")), 2) for p in pts if p.get("currentPrice") or p.get("closePrice")]
+                                    if len(vals) > 12:
+                                        step = max(1, len(vals) // 12)
+                                        merged_kr["series"] = vals[::step][:11] + [vals[-1]]
+                                    elif len(vals) >= 2:
+                                        merged_kr["series"] = vals
+                            except Exception:
+                                pass
                         indices_out[c] = merged_kr
                 except Exception:
                     pass
@@ -4334,12 +4340,18 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             c_body = sanitize_html_content(str(body.get("body") or "")).strip()[:1000]
             if not c_body:
                 raise HTTPException(status_code=400, detail="Empty comment")
+            c_uid = str(body.get("authorId") or body.get("userId") or "").strip()[:64]
+            resolved_c_tier = (
+                (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
+                if is_admin
+                else max(1, min(5, _safe_int((profiles.get(c_uid) or {}).get("tier"), 1)))
+            )
             for p in (db.get("loungePosts") or []):
                 if p.get("id") == t_id:
                     new_c = {
                         "id": f"c-{int(time.time() * 1000)}",
                         "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
-                        "authorTier": max(1, min(9, _safe_int(body.get("authorTier"), 1))),
+                        "authorTier": resolved_c_tier,
                         "body": c_body,
                         "created_at": now_str,
                     }
@@ -4386,6 +4398,12 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
 
         elif action == "submit_research_answer":
             req_id = str(body.get("requestId") or "")
+            ans_uid = str(body.get("authorId") or "").strip()[:64]
+            resolved_ans_tier = (
+                (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
+                if is_admin
+                else max(1, min(5, _safe_int((profiles.get(ans_uid) or {}).get("tier"), 1)))
+            )
             for rq in (db.get("researchRequests") or []):
                 if rq.get("id") == req_id:
                     ans = {
@@ -4393,9 +4411,9 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                         "vaultItemId": str(body.get("vaultItemId") or "")[:64],
                         "vaultTitle": sanitize_html_content(str(body.get("vaultTitle") or "리서치 분석 답변"))[:100],
                         "comment": sanitize_html_content(str(body.get("comment") or ""))[:800],
-                        "authorId": str(body.get("authorId") or "")[:64],
+                        "authorId": ans_uid,
                         "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
-                        "authorTier": max(1, min(9, _safe_int(body.get("authorTier"), 1))),
+                        "authorTier": resolved_ans_tier,
                         "created_at": now_str,
                         "isAccepted": False,
                     }
@@ -4441,15 +4459,21 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             pw_hash = hashlib.sha256(raw_pw.encode("utf-8")).hexdigest() if raw_pw else ""
             owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
+            tkt_uid = str(body.get("authorId") or "guest").strip()[:64]
+            resolved_tkt_tier = (
+                (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
+                if is_admin
+                else max(1, min(5, _safe_int((profiles.get(tkt_uid) or {}).get("tier"), 1)))
+            )
             new_tkt = {
                 "id": f"tkt-{int(time.time() * 1000)}",
                 "category": str(body.get("category") or "feature")[:24],
                 "title": sanitize_html_content(str(body.get("title") or ""))[:120],
                 "body": sanitize_html_content(str(body.get("body") or ""))[:2500],
                 "contact": sanitize_html_content(str(body.get("contact") or ""))[:80],
-                "authorId": str(body.get("authorId") or "guest")[:64],
+                "authorId": tkt_uid,
                 "authorNick": sanitize_html_content(str(body.get("authorNick") or "방문자"))[:24],
-                "authorTier": max(1, min(9, _safe_int(body.get("authorTier"), 1))),
+                "authorTier": resolved_tkt_tier,
                 "isSecret": bool(body.get("isSecret")),
                 "passwordHash": pw_hash,
                 "ownerSecretHash": owner_secret_hash,

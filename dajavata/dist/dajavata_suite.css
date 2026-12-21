@@ -647,6 +647,12 @@
     border: 1px solid rgba(148, 163, 184, 0.16);
     border-radius: 12px;
     padding: 13px 15px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.dj-grid-2col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .dj-kpi-card .k-lbl {
@@ -909,6 +915,14 @@ body.light-theme .dj-btn-secondary {
     border-color: #cbd5e1;
     color: #1e293b;
 }
+body.light-theme .dj-btn-secondary:hover,
+body.light-theme .dj-subpill:not(.active):hover,
+body.light-theme .dj-theme-chip:hover,
+body.light-theme .dj-mini-act-btn:hover {
+    color: #0f172a;
+    background: #e2e8f0;
+    border-color: #94a3b8;
+}
 body.light-theme .dj-mode-pill.active {
     background: #2563eb;
     border-color: #1d4ed8;
@@ -1050,5 +1064,11 @@ body.light-theme .dj-ev-tag.ev-blue   { background: #e0f2fe; color: #0369a1; }
     }
     .dj-snap-modal {
         padding: 14px;
+    }
+}
+
+@media (max-width: 480px) {
+    .dj-grid-2col {
+        grid-template-columns: 1fr;
     }
 }

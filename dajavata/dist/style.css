@@ -471,7 +471,7 @@ tbody tr:hover td {
 @media (max-width: 768px) {
     html, body {
         height: auto;
-        overflow-x: hidden;
+        overflow-x: clip;
         overflow-y: auto;
     }
 
@@ -868,6 +868,7 @@ tbody tr:hover td {
 
 /* 라이트 테마 변수 대응 */
 [data-theme="light"], body.light-theme {
+    color-scheme: light;
     --bg-dark: #f8fafc;
     --bg-card: #ffffff;
     --bg-card-hover: #f1f5f9;

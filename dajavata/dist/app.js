@@ -47,6 +47,60 @@ function dajavataIsValidHigh52Candidate(s) {
         ? 'http://localhost:8001'
         : 'https://dajavata-backend.onrender.com';
     let _inFlightPromise = null;
+    let _quotesBc = null;
+
+    function isKrOrUsMarketHours() {
+        try {
+            const now = new Date();
+            const krParts = new Intl.DateTimeFormat('en-US', {
+                timeZone: 'Asia/Seoul',
+                weekday: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            }).formatToParts(now);
+            const krMap = {};
+            krParts.forEach(p => { krMap[p.type] = p.value; });
+            const krWk = !['Sat', 'Sun'].includes(krMap.weekday);
+            const krMin = (Number(krMap.hour) % 24) * 60 + Number(krMap.minute);
+            if (krWk && krMin >= 530 && krMin <= 940) return true; // 08:50 ~ 15:40 KST
+
+            const usParts = new Intl.DateTimeFormat('en-US', {
+                timeZone: 'America/New_York',
+                weekday: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            }).formatToParts(now);
+            const usMap = {};
+            usParts.forEach(p => { usMap[p.type] = p.value; });
+            const usWk = !['Sat', 'Sun'].includes(usMap.weekday);
+            const usMin = (Number(usMap.hour) % 24) * 60 + Number(usMap.minute);
+            if (usWk && usMin >= 560 && usMin <= 980) return true; // 09:20 ~ 16:20 ET
+        } catch (e) {}
+        return false;
+    }
+
+    try {
+        if (typeof BroadcastChannel !== 'undefined') {
+            _quotesBc = new BroadcastChannel('dajavata_quotes_v1');
+            _quotesBc.onmessage = (ev) => {
+                try {
+                    const msg = ev && ev.data;
+                    if (!msg || msg.type !== 'quotes' || !msg.data || !msg.data.ok) return;
+                    const msgTs = Number(msg.ts || 0);
+                    const curCache = window._dajavataHeatmapLiveCache;
+                    if (curCache && Number(curCache.ts || 0) >= msgTs) return;
+                    window._dajavataHeatmapLiveCache = { ts: msgTs || Date.now(), data: msg.data };
+                    applyToGlobalPools(msg.data);
+                    const count = (msg.data.stocks && typeof msg.data.stocks === 'object') ? Object.keys(msg.data.stocks).length : 0;
+                    window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: msgTs || Date.now(), count, fromTab: true } }));
+                } catch (e) {}
+            };
+        }
+    } catch (e) {
+        _quotesBc = null;
+    }
 
     function applyToGlobalPools(payload) {
         const stMap = payload && payload.stocks;
@@ -128,6 +182,9 @@ function dajavataIsValidHigh52Candidate(s) {
                 applyToGlobalPools(data);
                 const count = (data.stocks && typeof data.stocks === 'object') ? Object.keys(data.stocks).length : 0;
                 try {
+                    if (_quotesBc) _quotesBc.postMessage({ type: 'quotes', ts: nowTs, data });
+                } catch (e) {}
+                try {
                     window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: nowTs, count } }));
                 } catch (e) {}
                 return data;
@@ -147,6 +204,18 @@ function dajavataIsValidHigh52Candidate(s) {
         applyToGlobalPools,
         getStockQuote,
     };
+
+    try {
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState !== 'visible') return;
+            if (!isKrOrUsMarketHours()) return;
+            const cache = window._dajavataHeatmapLiveCache;
+            const age = (cache && cache.ts) ? (Date.now() - Number(cache.ts)) : Infinity;
+            if (age > 180000) {
+                fetchOrReuse(false, 180000);
+            }
+        });
+    } catch (e) {}
 })();
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -2544,11 +2613,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function extractKrxTickerFromArticle(title, postId) {
         const t = String(title || '');
-        const mTitle = t.match(/\(\s*(\d{6})\s*\)/);
-        const mId = String(postId || '').match(/_(\d{6})$/);
-        const code = (mTitle && mTitle[1]) || (mId && mId[1]) || '';
+        const mTitle = t.match(/\(\s*([0-9][0-9A-Z]{5})\s*\)/i);
+        const mId = String(postId || '').match(/_([0-9][0-9A-Z]{5})$/i);
+        const code = ((mTitle && mTitle[1]) || (mId && mId[1]) || '').toUpperCase();
         if (!code) return null;
-        const nmMatch = t.match(new RegExp(`([가-힣A-Za-z0-9·&]+)\\s*\\(\\s*${code}\\s*\\)`));
+        const nmMatch = t.match(new RegExp(`([가-힣A-Za-z0-9·&]+)\\s*\\(\\s*${code}\\s*\\)`, 'i'));
         const name = nmMatch ? nmMatch[1].trim() : code;
         return { code, name };
     }
@@ -3788,6 +3857,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 });
             }
+            // 열려있는 브리핑 모달의 활성 종목 현재가는 테이블 행 유무와 무관하게 1회 즉시 갱신
+            const modalOv = document.getElementById('stock-briefing-modal-overlay');
+            if (modalOv && modalOv.classList.contains('active') && typeof window.updateModalHeroPrice === 'function') {
+                const modalCodeEl = document.getElementById('sb-stock-code');
+                const modalCode = modalCodeEl ? String(modalCodeEl.textContent || '').trim() : '';
+                if (modalCode) {
+                    const mq = window.DajavataLiveQuotes.getStockQuote(modalCode);
+                    if (mq && mq.price > 0) {
+                        window.updateModalHeroPrice(modalCode, mq.price, mq.chg);
+                    }
+                }
+            }
             const tbl = document.getElementById('theme-table');
             if (!tbl) return;
             const rows = tbl.querySelectorAll('tbody tr[data-stock-code]');
@@ -3808,9 +3889,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     const day1Sign = q.chg > 0 ? '+' : '';
                     day1Span.className = `${day1Class} price-main cell-stock-day1`;
                     day1Span.textContent = `${day1Sign}${Number(q.chg).toFixed(2)}%`;
-                }
-                if (typeof window.updateModalHeroPrice === 'function') {
-                    window.updateModalHeroPrice(code, q.price, q.chg);
                 }
             });
         });
@@ -4384,40 +4462,37 @@ document.addEventListener('DOMContentLoaded', () => {
         const meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', isLight ? '#f8fafc' : '#0a0b10');
     }
-    if (footerThemeToggle) {
+    function applySavedThemePreference() {
         const savedTheme = localStorage.getItem('dajavata_theme') || 'dark';
-        if (savedTheme === 'light') {
+        const isLight = savedTheme === 'light';
+        if (isLight) {
             document.documentElement.setAttribute('data-theme', 'light');
             document.body.classList.add('light-theme');
             syncThemeColorMeta(true);
             if (footerThemeLabel) footerThemeLabel.textContent = '다크 테마로';
-            const icon = footerThemeToggle.querySelector('i');
+            const icon = footerThemeToggle && footerThemeToggle.querySelector('i');
             if (icon) icon.className = 'ph ph-moon';
         } else {
+            document.documentElement.removeAttribute('data-theme');
+            document.body.classList.remove('light-theme');
             syncThemeColorMeta(false);
+            if (footerThemeLabel) footerThemeLabel.textContent = '라이트 테마로';
+            const icon = footerThemeToggle && footerThemeToggle.querySelector('i');
+            if (icon) icon.className = 'ph ph-sun';
         }
+    }
+    if (footerThemeToggle) {
+        applySavedThemePreference();
 
         footerThemeToggle.addEventListener('click', () => {
             const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-            if (isLight) {
-                document.documentElement.removeAttribute('data-theme');
-                document.body.classList.remove('light-theme');
-                syncThemeColorMeta(false);
-                localStorage.setItem('dajavata_theme', 'dark');
-                if (footerThemeLabel) footerThemeLabel.textContent = '라이트 테마로';
-                const icon = footerThemeToggle.querySelector('i');
-                if (icon) icon.className = 'ph ph-sun';
-            } else {
-                document.documentElement.setAttribute('data-theme', 'light');
-                document.body.classList.add('light-theme');
-                syncThemeColorMeta(true);
-                localStorage.setItem('dajavata_theme', 'light');
-                if (footerThemeLabel) footerThemeLabel.textContent = '다크 테마로';
-                const icon = footerThemeToggle.querySelector('i');
-                if (icon) icon.className = 'ph ph-moon';
-            }
+            localStorage.setItem('dajavata_theme', isLight ? 'dark' : 'light');
+            applySavedThemePreference();
         });
     }
+    window.addEventListener('dajavata:vault-restored', () => {
+        applySavedThemePreference();
+    });
 
     // =========================================================================
     // [다자바타 자체 관리자 웹 에디터 (CMS)] 통합 컨트롤러

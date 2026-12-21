@@ -636,6 +636,46 @@
     color: #f8fafc;
 }
 
+.pro-muted {
+    color: #94a3b8;
+}
+
+.pro-cmdk-heat-card {
+    margin: 6px 4px 10px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #e2e8f0;
+}
+.pro-cmdk-heat-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    font-size: 13px;
+    font-weight: 800;
+}
+.pro-cmdk-heat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    gap: 8px;
+}
+.pro-cmdk-heat-stat {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.65);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.pro-cmdk-heat-stat .hlbl { font-size: 10.5px; color: #94a3b8; font-weight: 700; }
+.pro-cmdk-heat-stat .hval { font-size: 14px; font-weight: 800; color: #f8fafc; font-variant-numeric: tabular-nums; }
+.pro-cmdk-heat-stat .hsub { font-size: 10.5px; color: #94a3b8; }
+
 .pro-wl-tp { color: #34d399; font-weight: 700; }
 .pro-wl-sl { color: #f87171; font-weight: 700; }
 .pro-sec-warn {
@@ -653,6 +693,25 @@
 /* Light Theme Compatibility */
 body.light-theme .pro-strong-title {
     color: #0f172a !important;
+}
+body.light-theme .pro-muted {
+    color: #475569;
+}
+body.light-theme .pro-cmdk-heat-card {
+    background: #f8fafc;
+    border-color: #93c5fd;
+    color: #0f172a;
+}
+body.light-theme .pro-cmdk-heat-stat {
+    background: #ffffff;
+    border-color: #cbd5e1;
+}
+body.light-theme .pro-cmdk-heat-stat .hlbl,
+body.light-theme .pro-cmdk-heat-stat .hsub {
+    color: #475569;
+}
+body.light-theme .pro-cmdk-heat-stat .hval {
+    color: #0f172a;
 }
 body.light-theme .pro-wl-tp { color: #047857 !important; }
 body.light-theme .pro-wl-sl { color: #b91c1c !important; }
@@ -711,6 +770,11 @@ body.light-theme .pro-chip {
     background: #ffffff;
     color: #1e293b;
     border-color: #cbd5e1;
+}
+body.light-theme .pro-btn:not(.primary):not(.success):not(.danger):hover {
+    color: #0f172a;
+    background: #e2e8f0;
+    border-color: #94a3b8;
 }
 body.light-theme .pro-btn.success {
     background: #ecfdf5;

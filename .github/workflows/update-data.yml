@@ -35,6 +35,7 @@ jobs:
         working-directory: dajavata_backend
         env:
           DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
           SKIP_SUB_HOOKS: "1"
         run: |
           python update_market_indices.py || true

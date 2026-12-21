@@ -36,6 +36,17 @@
         ? 'http://localhost:8001'
         : 'https://dajavata-backend.onrender.com';
 
+    async function fetchWithTimeout(url, opts = {}, timeoutMs = 14000) {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const tid = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, timeoutMs) : null;
+        try {
+            const fetchOpts = ctrl ? { ...opts, signal: ctrl.signal } : opts;
+            return await fetch(url, fetchOpts);
+        } finally {
+            if (tid) clearTimeout(tid);
+        }
+    }
+
     const MODULE_META = {
         'quant-rising': {
             badge: 'MULTI-SIGNAL SCREENER',
@@ -160,6 +171,7 @@
         calSearch: '',
         calDynamicMonths: {},
         calLiveSyncedMonths: {},
+        calErrorMonths: {},
         calLoadingMonth: false,
         guruStyle: 'ALL',               // 'ALL' | 1..8
         guruSize: 'ALL',                // 'ALL' | 'Q' | 'W' | 'E' | 'R'
@@ -524,7 +536,7 @@
                     chunks.push(missArr.slice(i, i + 45));
                 }
                 const results = await Promise.allSettled(
-                    chunks.map(ch => fetch(`${API_BASE}/api/stocks/realtime?codes=${ch.join(',')}`, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null))
+                    chunks.map(ch => fetchWithTimeout(`${API_BASE}/api/stocks/realtime?codes=${ch.join(',')}`, { cache: 'no-cache' }, 14000).then(r => r.ok ? r.json() : null))
                 );
                 results.forEach(res => {
                     if (res.status !== 'fulfilled' || !res.value) return;
@@ -584,7 +596,7 @@
                 chunks.push(allSyms.slice(i, i + 60));
             }
             const results = await Promise.all(chunks.map(ch =>
-                fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`, { cache: 'no-cache' })
+                fetchWithTimeout(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(ch.join(','))}`, { cache: 'no-cache' }, 14000)
                     .then(r => r.ok ? r.json() : null)
                     .catch(() => null)
             ));
@@ -1831,19 +1843,21 @@
     async function ensureCalendarMonthLoaded(year, month, forceRefresh = false) {
         const ym = `${year}-${String(month).padStart(2, '0')}`;
         const calCache = (state.cache && state.cache.calendar && state.cache.calendar.months) || {};
-        if (!forceRefresh && (calCache[ym] || state.calDynamicMonths[ym])) {
+        if (!forceRefresh && (calCache[ym] || (state.calDynamicMonths[ym] && !state.calDynamicMonths[ym]._fetching))) {
             render();
             return calCache[ym] || state.calDynamicMonths[ym];
         }
+        delete state.calErrorMonths[ym];
         state.calLiveSyncedMonths[ym] = true;
-        const isSilentBackgroundRefresh = Boolean(forceRefresh && (calCache[ym] || state.calDynamicMonths[ym]));
+        const isSilentBackgroundRefresh = Boolean(forceRefresh && (calCache[ym] || (state.calDynamicMonths[ym] && !state.calDynamicMonths[ym]._fetching)));
         if (!isSilentBackgroundRefresh) {
             state.calLoadingMonth = true;
             render();
         }
+        let fetchedOk = false;
         try {
-            const res = await fetch(`${API_BASE}/api/quant/calendar?year=${year}&month=${month}`);
-            if (res.ok) {
+            const res = await fetchWithTimeout(`${API_BASE}/api/quant/calendar?year=${year}&month=${month}`, {}, 22000);
+            if (res && res.ok) {
                 const data = await res.json();
                 if (data && data.ym) {
                     if (Array.isArray(data.economic)) {
@@ -1854,10 +1868,21 @@
                     if (calCache[ym]) {
                         calCache[ym] = data;
                     }
+                    delete state.calErrorMonths[ym];
+                    fetchedOk = true;
                 }
             }
         } catch (e) {
             console.warn('Dynamic calendar fetch failed:', e);
+        }
+        if (!fetchedOk) {
+            if (!calCache[ym]) {
+                delete state.calDynamicMonths[ym];
+                delete state.calLiveSyncedMonths[ym];
+                state.calErrorMonths[ym] = true;
+            } else {
+                delete state.calLiveSyncedMonths[ym];
+            }
         }
         state.calLoadingMonth = false;
         render();
@@ -1891,10 +1916,10 @@
             economic: calRoot.us_economic || []
         } : null);
 
-        // 1) 아직 캐시에 없는 연/월이면 백그라운드 자동 로드
+        // 1) 아직 캐시에 없는 연/월이면 백그라운드 자동 로드 (실패 상태면 사용자가 재시도 버튼으로 호출)
         // 2) 캐시에 있더라도 과거 날짜(date < todayStr)의 주요 실적(key && epsAct==null)이 미반영된 상태면 딱 1회만 실시간 갱신 호출
         if (mkt === 'US' && !state.calLoadingMonth) {
-            if (!usMonthObj && !state.calDynamicMonths[ym]) {
+            if (!usMonthObj && !state.calDynamicMonths[ym] && !state.calErrorMonths[ym]) {
                 state.calLiveSyncedMonths[ym] = true;
                 state.calDynamicMonths[ym] = { earnings: [], ipos: [], splits: [], dividends: [], economic: [], _fetching: true };
                 setTimeout(() => ensureCalendarMonthLoaded(year, month, true), 10);
@@ -2194,6 +2219,13 @@
                     <button type="button" id="qh-cal-next-month" style="background:rgba(0,0,0,0.15); border:1px solid rgba(0,0,0,0.3); color:#0f172a; font-weight:900; padding:5px 12px; border-radius:5px; cursor:pointer;" title="다음 달">다음 달 &gt;</button>
                 </div>
             </div>
+
+            ${mkt === 'US' && state.calErrorMonths[ym] && !state.calLoadingMonth ? `
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:11px 16px; border-radius:9px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.42); font-size:12.5px; color:var(--text-main);">
+                    <span>⚠️ ${year}년 ${month}월 미국 증시 일정 서버 응답이 지연되었거나 일시적으로 실패했습니다.</span>
+                    <button type="button" id="qh-cal-retry-month" class="qh-pill active" style="padding:6px 14px; font-weight:800; cursor:pointer;">↻ 다시 불러오기</button>
+                </div>
+            ` : ''}
 
             <!-- 3. 월간 달력 그리드 (리스트 보기 모드에서는 숨김) -->
             ${state.calListMode ? '' : `
@@ -3491,6 +3523,16 @@
                 state.calMonth = Number(e.target.value);
                 state.calSelectedDate = 'ALL';
                 ensureCalendarMonthLoaded(state.calYear, state.calMonth);
+            });
+        }
+        const calRetryBtn = container.querySelector('#qh-cal-retry-month');
+        if (calRetryBtn) {
+            calRetryBtn.addEventListener('click', () => {
+                const curYm = `${state.calYear}-${String(state.calMonth).padStart(2, '0')}`;
+                delete state.calErrorMonths[curYm];
+                delete state.calDynamicMonths[curYm];
+                delete state.calLiveSyncedMonths[curYm];
+                ensureCalendarMonthLoaded(state.calYear, state.calMonth, true);
             });
         }
         bindImeSafeSearch('#qh-cal-search', 'calSearch');

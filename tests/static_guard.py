@@ -376,6 +376,40 @@ def main():
         and "handleCrossDevice403" in ch_js
         and "if not is_admin:" in main_py,
     )
+    check(
+        "v103 Scanner/QuantLab C-01/H-04..H-07/U-1..U-3 invariants",
+        "* 13800" in cs_js
+        and "sizeMeta.shortLabel" not in cs_js
+        and "watchlistStockCache" in cs_js
+        and "formatKrMarcapLabel" in cs_js
+        and "cs-btn-edit-my-pos" in cs_js
+        and "cs-mtf-trend-strip" in cs_js
+        and "data-cs-calc-sig" in cs_js
+        and "clipDailyBarsToCurrentCandles" in cql_js,
+    )
+    check(
+        "v103 Trader/Suite/Pro/CSS C-02/H-02/H-03/H-10/M-03..M-10/U-4..U-6 invariants",
+        "isClosedTrade" in tr_js
+        and "getClosedJournal" in tr_js
+        and "dajavata_show_my_pos_v1" in tr_js
+        and "dajavata_recent_compares_v1" in tr_js
+        and "dj-xray-inst-strip" in suite_js
+        and "dj-grid-2col" in suite_js
+        and "/heat" in pro_js
+        and "/note" in pro_js
+        and "color-scheme: light" in st_css,
+    )
+    check(
+        "v103 App/Home/Quant/News/MarketNote/Backend H-01/H-08..H-10/M-06..M-12/U-7..U-8 invariants",
+        "data-view-css" in idx_html
+        and "window.openInDajavataScanner.__isStub = true" in idx_html
+        and "BroadcastChannel('dajavata_quotes_v1')" in app_js
+        and "al-modal-title" in ch_js
+        and "qh-cal-retry-month" in qh_js
+        and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
+        and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
+        and "dajavata-static-v103" in (DIST / "sw.js").read_text(encoding="utf-8"),
+    )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
     if errors:

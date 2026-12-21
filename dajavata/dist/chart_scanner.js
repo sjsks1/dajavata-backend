@@ -573,6 +573,7 @@
         stocksList: [...INITIAL_FEATURED_STOCKS],
         universeStocks: [], // 코스피/코스닥 전 종목 (4,292개)
         overseasUniverse: [...OVERSEAS_STOCKS], // 미국 전 종목 유니버스 (수천 개 주식·ETF 통합)
+        watchlistStockCache: {}, // 관심종목 탭 전용 커스텀/비풀 티커 지속 캐시
         marketFilter: 'all', // 'all', 'kospi', 'kosdaq', 'overseas', 'watchlist'
         stockSort: 'default', // 'default' | 'chg_desc' | 'chg_asc' | 'marcap'
         selectedStrategy: 'all',
@@ -1282,6 +1283,14 @@
         return 'KRX';
     }
 
+    function formatKrMarcapLabel(marcapWon) {
+        const m = Number(marcapWon);
+        if (!Number.isFinite(m) || m <= 0) return '실시간';
+        if (m >= 1e12) return `시총 ${(m / 1e12).toFixed(1)}조`;
+        if (m >= 1e8) return `시총 ${Math.round(m / 1e8).toLocaleString()}억`;
+        return '실시간';
+    }
+
     function getStockSizeMeta(stock) {
         if (!stock) return { label: '시세', value: '실시간' };
         if (stock.sizeLabel && stock.sizeValue) {
@@ -1840,7 +1849,7 @@
                     stock.change = Math.round(stock.price * (chg / 100));
                 }
                 if (live.marcap && !stock._liveQuoteTs) {
-                    stock.tradeAmount = `시총 ${(live.marcap / 1e12).toFixed(1)}조`;
+                    stock.tradeAmount = formatKrMarcapLabel(live.marcap);
                 }
                 const det = classifyDeterministicStrategy(live, false);
                 if (stock.verificationLevel !== 'verified') {
@@ -1867,32 +1876,35 @@
         const sorted = [...rawStocks].sort((a, b) => (b.marcap || 0) - (a.marcap || 0));
 
         const enrichedList = sorted.slice(0, 150).map((st) => {
-            const chgRate = st.day1 !== null && st.day1 !== undefined ? parseFloat(st.day1) : 0;
-            const price = st.current_price || 10000;
-            const marcapTrillion = st.marcap ? (st.marcap / 1e12).toFixed(1) + '조' : '-';
+            const hasDay1 = st.day1 != null && Number.isFinite(Number(st.day1));
+            const chgRate = hasDay1 ? Number(st.day1) : null;
+            const rawPx = Number(st.current_price);
+            const hasPx = Number.isFinite(rawPx) && rawPx > 0;
+            const price = hasPx ? rawPx : null;
             const det = classifyDeterministicStrategy(st, false);
 
-            const stopP = Math.round(price * 0.965);
-            const targetP = Math.round(price * 1.09);
+            const stopP = hasPx ? Math.round(price * 0.965) : 0;
+            const targetP = hasPx ? Math.round(price * 1.09) : 0;
 
             return {
                 code: st.code,
                 name: st.name,
                 market: resolveKrMarket(st),
                 price: price,
-                change: Math.round(price * (chgRate / 100)),
+                change: (hasPx && chgRate !== null) ? Math.round(price * (chgRate / 100)) : 0,
                 changeRate: chgRate,
                 dailyChangeRate: chgRate,
-                _hasLiveDay1: true,
+                _hasLiveDay1: hasDay1,
                 volume: '실시간',
-                tradeAmount: `시총 ${marcapTrillion}`,
+                tradeAmount: formatKrMarcapLabel(st.marcap),
+                marcap: Number(st.marcap) > 0 ? Number(st.marcap) : 0,
                 strategy: det.strategy,
                 strategyId: det.strategy,
                 strategyName: det.strategyName,
-                verificationLevel: 'candidate',
-                quoteStatus: 'snapshot',
+                verificationLevel: hasPx ? 'candidate' : 'pending',
+                quoteStatus: hasPx ? 'snapshot' : 'pending',
                 theme: st.neglect52 ? `52주 위치 ${Number(st.neglect52).toFixed(1)}%` : '코스피/코스닥 대표주',
-                signalStatus: chgRate >= 0 ? 'good' : 'warn',
+                signalStatus: (chgRate !== null && chgRate < 0) ? 'warn' : 'good',
                 signalText: det.signalText,
                 signalBasis: det.signalBasis,
                 signalUpdatedAt: det.signalUpdatedAt,
@@ -1900,7 +1912,9 @@
                 targetPrice: targetP,
                 briefing: {
                     reason: null,
-                    tradePlan: `현재가(${price.toLocaleString()}원) 기준 손절가 ${stopP.toLocaleString()}원(-3.5%), 1차 목표가 ${targetP.toLocaleString()}원(+9.0%)의 손익비 참고 타점입니다.`,
+                    tradePlan: hasPx
+                        ? `현재가(${price.toLocaleString()}원) 기준 손절가 ${stopP.toLocaleString()}원(-3.5%), 1차 목표가 ${targetP.toLocaleString()}원(+9.0%)의 손익비 참고 타점입니다.`
+                        : '실시간 캔들 로딩 후 지지/손절가를 자동 계산합니다.',
                     supplyFlow: null
                 }
             };
@@ -1964,7 +1978,7 @@
                 }
             }
             if (currentLive && currentLive.marcap) {
-                state.currentStock.tradeAmount = `시총 ${(currentLive.marcap / 1e12).toFixed(1)}조`;
+                state.currentStock.tradeAmount = formatKrMarcapLabel(currentLive.marcap);
             }
             if (state.currentStock.price > 0 && !state.currentStock._liveQuoteDate) {
                 state.currentStock.stopPrice = Math.round(state.currentStock.price * 0.965);
@@ -2942,10 +2956,14 @@
                                         <input type="checkbox" id="cs-chk-vrvp" ${state.showVrvp ? 'checked' : ''}>
                                         <span>📊 매물대 VRVP</span>
                                     </label>
-                                    <label class="cs-ind-btn cs-accum-check-btn ${state.showMyPositionOverlay ? 'active' : ''}" id="cs-lbl-my-pos" title="관심종목 워치리스트(평단·목표·손절) 및 트레이더 룸 활성 매매계획의 진입/TP/SL 라인과 실시간 수익률·손익비(R:R)를 차트에 표시">
-                                        <input type="checkbox" id="cs-chk-my-pos" ${state.showMyPositionOverlay ? 'checked' : ''}>
-                                        <span>📌 내 포지션</span>
-                                    </label>
+                                    <span class="cs-my-pos-wrap">
+                                        <label class="cs-ind-btn cs-accum-check-btn ${state.showMyPositionOverlay ? 'active' : ''}" id="cs-lbl-my-pos" title="관심종목 워치리스트(평단·목표·손절) 및 트레이더 룸 활성 매매계획의 진입/TP/SL 라인과 실시간 수익률·손익비(R:R)를 차트에 표시">
+                                            <input type="checkbox" id="cs-chk-my-pos" ${state.showMyPositionOverlay ? 'checked' : ''}>
+                                            <span>📌 내 포지션</span>
+                                        </label>
+                                        <button type="button" class="cs-ql-chip cs-btn-edit-my-pos" id="cs-btn-edit-my-pos" title="현재 종목의 평단가·수량·목표가·손절가를 차트에서 바로 편집">✎</button>
+                                        <div id="cs-my-pos-pop" class="cs-my-pos-pop" style="display:none;" role="dialog" aria-label="내 포지션 빠른 편집"></div>
+                                    </span>
                                     <label class="cs-ind-btn cs-accum-check-btn" id="cs-lbl-ql-vcp" title="마크 미너비니 VCP(변동성 수축 패턴) & Stage 2 상승추세 피벗 오버레이 ON/OFF">
                                         <input type="checkbox" id="cs-chk-ql-vcp">
                                         <span>📐 VCP 패턴</span>
@@ -4044,8 +4062,11 @@
             });
         });
 
-        // 외부 클릭 시 모든 서브메뉴 닫기
-        document.addEventListener('click', (e) => {
+        // 외부 클릭 시 모든 서브메뉴 닫기 (재마운트 중복 리스너 방지)
+        if (window._csDocClickHandler) {
+            document.removeEventListener('click', window._csDocClickHandler);
+        }
+        window._csDocClickHandler = (e) => {
             if (!e.target.closest('.cs-draw-group-wrap')) {
                 toolbar.querySelectorAll('.cs-draw-flyout').forEach(fl => fl.classList.remove('show'));
                 toolbar.querySelectorAll('.cs-draw-btn').forEach(b => {
@@ -4053,10 +4074,20 @@
                     if (b.hasAttribute('aria-expanded')) b.setAttribute('aria-expanded', 'false');
                 });
             }
-        });
+            const myPosPop = document.getElementById('cs-my-pos-pop');
+            if (myPosPop && myPosPop.style.display !== 'none' && !e.target.closest('.cs-my-pos-wrap')) {
+                myPosPop.style.display = 'none';
+                const editBtn = document.getElementById('cs-btn-edit-my-pos');
+                if (editBtn) editBtn.classList.remove('active');
+            }
+        };
+        document.addEventListener('click', window._csDocClickHandler);
 
-        // 단축키 바인딩 (Alt+F: 피보나치 되돌림, Ctrl+Z: 직전 작도 취소, /: 종목 검색 포커스, ESC: 작도 취소)
-        window.addEventListener('keydown', (e) => {
+        // 단축키 바인딩 (Alt+F: 피보나치 되돌림, Ctrl+Z: 직전 작도 취소, /: 종목 검색 포커스, S: 관심종목, [/]: TF 전환, ESC: 작도 취소)
+        if (window._csKeydownHandler) {
+            window.removeEventListener('keydown', window._csKeydownHandler);
+        }
+        window._csKeydownHandler = (e) => {
             const scannerEl = document.getElementById('chart-scanner-container');
             if (!scannerEl || scannerEl.style.display === 'none') return;
             if ((document.body && document.body.dataset && document.body.dataset.csModalOpen === '1')
@@ -4102,6 +4133,27 @@
                 if (lChk) { lChk.checked = !lChk.checked; lChk.dispatchEvent(new Event('change')); }
                 return;
             }
+            if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 's' || e.key === 'S')) {
+                const wlBtn = document.getElementById('btn-scanner-watchlist-toggle');
+                if (wlBtn) {
+                    e.preventDefault();
+                    wlBtn.click();
+                }
+                return;
+            }
+            if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '[' || e.key === ']')) {
+                const coreTfs = ['5m', '15m', '1h', '1D', '1W', '1M'];
+                const curIdx = coreTfs.indexOf(state.activeTimeframe);
+                const baseIdx = curIdx >= 0 ? curIdx : coreTfs.indexOf('1D');
+                const nextIdx = e.key === '['
+                    ? Math.max(0, baseIdx - 1)
+                    : Math.min(coreTfs.length - 1, baseIdx + 1);
+                if (nextIdx !== baseIdx || curIdx < 0) {
+                    e.preventDefault();
+                    setTimeframe(coreTfs[nextIdx]);
+                }
+                return;
+            }
             if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K')) {
                 const items = Array.from(document.querySelectorAll('#cs-stock-list .cs-stock-item'));
                 if (items.length > 0) {
@@ -4138,12 +4190,31 @@
                 return;
             }
             if (e.key === 'Escape') {
+                const myPosPop = document.getElementById('cs-my-pos-pop');
+                if (myPosPop && myPosPop.style.display !== 'none') {
+                    myPosPop.style.display = 'none';
+                    const editBtn = document.getElementById('cs-btn-edit-my-pos');
+                    if (editBtn) editBtn.classList.remove('active');
+                    return;
+                }
                 const scHelp = document.getElementById('cs-shortcut-modal');
-                if (scHelp) { scHelp.remove(); return; }
+                if (scHelp) {
+                    if (typeof scHelp._csModalClose === 'function') scHelp._csModalClose();
+                    else scHelp.remove();
+                    return;
+                }
                 const alModal = document.getElementById('cs-alerts-modal');
-                if (alModal) { alModal.remove(); return; }
+                if (alModal) {
+                    if (typeof alModal._csModalClose === 'function') alModal._csModalClose();
+                    else alModal.remove();
+                    return;
+                }
                 const rpRep = document.getElementById('cs-replay-report-modal');
-                if (rpRep) { rpRep.remove(); return; }
+                if (rpRep) {
+                    if (typeof rpRep._csModalClose === 'function') rpRep._csModalClose();
+                    else rpRep.remove();
+                    return;
+                }
                 if (state.replayMode && state.replayPickStartMode) {
                     state.replayPickStartMode = false;
                     applyReplayStep(state.replayIdx);
@@ -4173,7 +4244,8 @@
                     redrawDrawings();
                 }
             }
-        });
+        };
+        window.addEventListener('keydown', window._csKeydownHandler);
 
         function getDrawingHistory(code) {
             const key = String(code || state.selectedStockCode || '').trim().toUpperCase() || '_DEFAULT';
@@ -4959,9 +5031,27 @@
                         const pnlPct = curPx > 0
                             ? (isShort ? ((pos.entry - curPx) / pos.entry) * 100 : ((curPx - pos.entry) / pos.entry) * 100)
                             : null;
-                        const pnlStr = pnlPct !== null && Number.isFinite(pnlPct)
-                            ? ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)`
-                            : '';
+                        let pnlStr = '';
+                        if (pnlPct !== null && Number.isFinite(pnlPct)) {
+                            if (pos.qty > 0 && curPx > 0) {
+                                const rawAmt = (isShort ? (pos.entry - curPx) : (curPx - pos.entry)) * pos.qty;
+                                const absAmt = Math.abs(rawAmt);
+                                const signAmt = rawAmt >= 0 ? '+' : '-';
+                                let amtStr = '';
+                                if (isOv) {
+                                    if (absAmt >= 1e6) amtStr = `${signAmt}$${(absAmt / 1e6).toFixed(2)}M`;
+                                    else if (absAmt >= 100) amtStr = `${signAmt}$${Math.round(absAmt).toLocaleString()}`;
+                                    else amtStr = `${signAmt}$${absAmt.toFixed(1)}`;
+                                } else {
+                                    if (absAmt >= 1e8) amtStr = `${signAmt}${(absAmt / 1e8).toFixed(2)}억`;
+                                    else if (absAmt >= 10000) amtStr = `${signAmt}${(absAmt / 10000).toFixed(1)}만`;
+                                    else amtStr = `${signAmt}${Math.round(absAmt).toLocaleString()}원`;
+                                }
+                                pnlStr = ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}% · ${amtStr})`;
+                            } else {
+                                pnlStr = ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)`;
+                            }
+                        }
                         posLines.push({
                             price: pos.entry,
                             dash: [],
@@ -7562,12 +7652,11 @@
             });
         });
 
-        // 좌측 종목 리스트 실시간 시세 수동 새로고침 버튼 (5초 쿨다운)
+        // 좌측 종목 리스트 실시간 시세 수동 새로고침 버튼 (5초 쿨다운 · 진행 중 요청이 있으면 1회 큐잉)
         const refreshQuotesBtn = container.querySelector('#cs-btn-refresh-list-quotes');
         if (refreshQuotesBtn) {
             refreshQuotesBtn.addEventListener('click', () => {
                 const nowMs = Date.now();
-                if (state.liveListSyncInFlight) return;
                 if (state.liveListManualCooldownUntil && nowMs < state.liveListManualCooldownUntil) {
                     const remain = Math.ceil((state.liveListManualCooldownUntil - nowMs) / 1000);
                     showScannerToast(`잠시 후 다시 시도해 주세요 (${remain}초 후 새로고침 가능)`);
@@ -7699,6 +7788,162 @@
                 if (myPosLbl) myPosLbl.classList.toggle('active', state.showMyPositionOverlay);
                 try { localStorage.setItem('dajavata_show_my_pos_v1', state.showMyPositionOverlay ? '1' : '0'); } catch (e) {}
                 requestAnimationFrame(() => redrawDrawings());
+            });
+        }
+
+        // [U-1] 차트 내 1클릭 내 포지션 빠른 편집 팝오버 (평단가·수량·TP·SL)
+        const editMyPosBtn = container.querySelector('#cs-btn-edit-my-pos');
+        const myPosPop = container.querySelector('#cs-my-pos-pop');
+        const myPosWrap = container.querySelector('.cs-my-pos-wrap');
+        const closeMyPosPop = () => {
+            if (myPosPop) myPosPop.style.display = 'none';
+            if (editMyPosBtn) editMyPosBtn.classList.remove('active');
+        };
+        const openMyPosPop = () => {
+            if (!myPosPop) return;
+            const st = state.currentStock;
+            if (!st || !st.code) {
+                showScannerToast('먼저 종목을 선택해 주세요.');
+                return;
+            }
+            const cleanCode = String(st.code).trim().toUpperCase();
+            const isOv = isUsStockSafe(st);
+            const wlItems = readScannerWatchlistItems();
+            const wl = wlItems.find(x => x && String(x.code || '').trim().toUpperCase() === cleanCode);
+            const savedPos = getSavedPositionLevels(cleanCode);
+            const initAvg = (wl && Number(wl.avgPrice) > 0) ? Number(wl.avgPrice) : (savedPos && savedPos.entry > 0 ? savedPos.entry : '');
+            const initQty = (wl && Number(wl.qty) > 0) ? Number(wl.qty) : (savedPos && savedPos.qty > 0 ? savedPos.qty : '');
+            const initTp = (wl && Number(wl.targetPrice) > 0) ? Number(wl.targetPrice) : (savedPos && savedPos.tp > 0 ? savedPos.tp : '');
+            const initSl = (wl && Number(wl.stopPrice) > 0) ? Number(wl.stopPrice) : (savedPos && savedPos.sl > 0 ? savedPos.sl : '');
+            const curPx = (state.currentCandles && state.currentCandles.length && Number(state.currentCandles[state.currentCandles.length - 1].close) > 0)
+                ? Number(state.currentCandles[state.currentCandles.length - 1].close)
+                : (Number(st.price) > 0 ? Number(st.price) : 0);
+            const stepAttr = isOv ? '0.01' : '1';
+            const wrapRect = myPosWrap ? myPosWrap.getBoundingClientRect() : null;
+            myPosPop.classList.toggle('align-right', !!(wrapRect && wrapRect.left + 300 > window.innerWidth));
+            myPosPop.innerHTML = `
+                <div class="cs-mp-head">
+                    <span class="cs-mp-title">📌 ${escCsHtml(st.name || cleanCode)} (${escCsHtml(cleanCode)})</span>
+                    <button type="button" class="cs-cmp-pop-close" id="cs-mp-close" aria-label="닫기">✕</button>
+                </div>
+                <div class="cs-mp-sub">${curPx > 0 ? `현재가 ${escCsHtml(formatPrice(curPx, isOv))} · ` : ''}관심종목 워치리스트에 즉시 저장</div>
+                <div class="cs-mp-grid">
+                    <div class="cs-mp-field">
+                        <label for="cs-mp-avg">평단가</label>
+                        <input type="number" id="cs-mp-avg" min="0" step="${stepAttr}" placeholder="${isOv ? '145.50' : '72000'}" value="${initAvg !== '' ? initAvg : ''}">
+                    </div>
+                    <div class="cs-mp-field">
+                        <label for="cs-mp-qty">수량 (주)</label>
+                        <input type="number" id="cs-mp-qty" min="0" step="1" placeholder="10" value="${initQty !== '' ? initQty : ''}">
+                    </div>
+                    <div class="cs-mp-field">
+                        <label for="cs-mp-tp">목표가 TP</label>
+                        <input type="number" id="cs-mp-tp" min="0" step="${stepAttr}" placeholder="${isOv ? '170.00' : '85000'}" value="${initTp !== '' ? initTp : ''}">
+                    </div>
+                    <div class="cs-mp-field">
+                        <label for="cs-mp-sl">손절가 SL</label>
+                        <input type="number" id="cs-mp-sl" min="0" step="${stepAttr}" placeholder="${isOv ? '135.00' : '68000'}" value="${initSl !== '' ? initSl : ''}">
+                    </div>
+                </div>
+                <div class="cs-mp-actions">
+                    <button type="button" class="cs-mp-btn is-reset" id="cs-mp-reset">초기화</button>
+                    <button type="button" class="cs-mp-btn is-save" id="cs-mp-save">저장</button>
+                </div>
+            `;
+            myPosPop.style.display = 'block';
+            if (editMyPosBtn) editMyPosBtn.classList.add('active');
+
+            const closeBtn = myPosPop.querySelector('#cs-mp-close');
+            if (closeBtn) closeBtn.addEventListener('click', closeMyPosPop);
+            const saveBtn = myPosPop.querySelector('#cs-mp-save');
+            const resetBtn = myPosPop.querySelector('#cs-mp-reset');
+            const parseNum = (id) => {
+                const el = myPosPop.querySelector(id);
+                const v = el ? parseFloat(el.value) : 0;
+                return (Number.isFinite(v) && v > 0) ? v : 0;
+            };
+            const commitPos = (avgV, qtyV, tpV, slV, isReset) => {
+                try {
+                    const list = readScannerWatchlistItems();
+                    const idx = list.findIndex(x => x && String(x.code || '').trim().toUpperCase() === cleanCode);
+                    const chgNum = (st.dailyChangeRate !== undefined && st.dailyChangeRate !== null)
+                        ? Number(st.dailyChangeRate)
+                        : Number(st.changeRate || 0);
+                    if (idx >= 0) {
+                        list[idx] = {
+                            ...list[idx],
+                            name: st.name || list[idx].name || cleanCode,
+                            market: st.market || list[idx].market || '',
+                            avgPrice: avgV,
+                            qty: qtyV,
+                            targetPrice: tpV,
+                            stopPrice: slV,
+                            lastPrice: curPx > 0 ? curPx : (list[idx].lastPrice || 0),
+                            lastDay1: Number.isFinite(chgNum) ? chgNum : (list[idx].lastDay1 || 0)
+                        };
+                    } else if (!isReset) {
+                        list.unshift({
+                            id: 'wl_' + Date.now(),
+                            code: cleanCode,
+                            name: st.name || cleanCode,
+                            market: st.market || '',
+                            direction: 'Long',
+                            avgPrice: avgV,
+                            qty: qtyV,
+                            targetPrice: tpV,
+                            stopPrice: slV,
+                            memo: '',
+                            lastPrice: curPx > 0 ? curPx : 0,
+                            lastDay1: Number.isFinite(chgNum) ? chgNum : 0,
+                            addedAt: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
+                        });
+                    }
+                    localStorage.setItem(SCANNER_WATCHLIST_KEY, JSON.stringify(list));
+                    if (!isReset && (avgV > 0 || tpV > 0 || slV > 0) && !state.showMyPositionOverlay) {
+                        state.showMyPositionOverlay = true;
+                        if (chkMyPos) chkMyPos.checked = true;
+                        if (myPosLbl) myPosLbl.classList.add('active');
+                        try { localStorage.setItem('dajavata_show_my_pos_v1', '1'); } catch (e) {}
+                    }
+                    window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { code: cleanCode, source: 'scanner-quick-pos' } }));
+                    showScannerToast(isReset
+                        ? `📌 ${st.name || cleanCode} 포지션 수치가 초기화되었습니다.`
+                        : `📌 ${st.name || cleanCode} 내 포지션이 저장되었습니다.`);
+                } catch (e) {
+                    showScannerToast('포지션 저장 중 오류가 발생했습니다.');
+                }
+                closeMyPosPop();
+                requestAnimationFrame(() => redrawDrawings());
+            };
+            if (saveBtn) {
+                saveBtn.addEventListener('click', () => {
+                    commitPos(parseNum('#cs-mp-avg'), parseNum('#cs-mp-qty'), parseNum('#cs-mp-tp'), parseNum('#cs-mp-sl'), false);
+                });
+            }
+            if (resetBtn) {
+                resetBtn.addEventListener('click', () => {
+                    commitPos(0, 0, 0, 0, true);
+                });
+            }
+            myPosPop.querySelectorAll('input').forEach(inp => {
+                inp.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter') {
+                        ev.preventDefault();
+                        if (saveBtn) saveBtn.click();
+                    } else if (ev.key === 'Escape') {
+                        ev.preventDefault();
+                        closeMyPosPop();
+                    }
+                });
+            });
+            const avgEl = myPosPop.querySelector('#cs-mp-avg');
+            if (avgEl) setTimeout(() => avgEl.focus(), 10);
+        };
+        if (editMyPosBtn) {
+            editMyPosBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (myPosPop && myPosPop.style.display !== 'none') closeMyPosPop();
+                else openMyPosPop();
             });
         }
 
@@ -8302,6 +8547,8 @@
 
         const openComparePopover = () => {
             if (!comparePop || !comparePopInput) return;
+            const wrapRect = compareWrap ? compareWrap.getBoundingClientRect() : null;
+            comparePop.classList.toggle('align-right', !!(wrapRect && wrapRect.left + 320 > window.innerWidth));
             comparePop.style.display = 'flex';
             comparePopInput.value = '';
             renderComparePopRecent();
@@ -9539,6 +9786,9 @@
         if (!stock) return 0;
         const directMc = Number(stock.marcap);
         if (Number.isFinite(directMc) && directMc > 0) return directMc / 1e8; // 억원 기준
+        if (isUsStockSafe(stock) && Number(stock.marketCap) > 0 && Number.isFinite(Number(stock.marketCap))) {
+            return (Number(stock.marketCap) * 1380) / 1e8;
+        }
         const raw = String(stock.tradeAmount || '').trim();
         if (!raw) return 0;
         const krJo = raw.match(/([\d,.]+)\s*조/);
@@ -9548,16 +9798,16 @@
         const usT = raw.match(/\$\s*([\d,.]+)\s*T/i);
         if (usT) return parseFloat(usT[1].replace(/,/g, '')) * 10000 * 1380;
         const usB = raw.match(/\$\s*([\d,.]+)\s*B/i);
-        if (usB) return parseFloat(usB[1].replace(/,/g, '')) * 13.8;
+        if (usB) return parseFloat(usB[1].replace(/,/g, '')) * 13800;
         const usM = raw.match(/\$\s*([\d,.]+)\s*M/i);
-        if (usM) return parseFloat(usM[1].replace(/,/g, '')) * 0.0138;
+        if (usM) return parseFloat(usM[1].replace(/,/g, '')) * 13.8;
         return 0;
     }
 
     function getSavedPositionLevels(code) {
         const clean = String(code || '').trim().toUpperCase();
         if (!clean) return null;
-        let entry = 0, tp = 0, sl = 0;
+        let entry = 0, tp = 0, sl = 0, qty = 0;
         let entryLabel = '평단/진입';
         let direction = 'Long';
 
@@ -9567,17 +9817,20 @@
         if (wl) {
             if (String(wl.direction || '').trim().toLowerCase() === 'short') direction = 'Short';
             const wlAvg = Number(wl.avgPrice);
+            const wlQty = Number(wl.qty);
             const wlTp = Number(wl.targetPrice);
             const wlSl = Number(wl.stopPrice);
             if (Number.isFinite(wlAvg) && wlAvg > 0) {
                 entry = wlAvg;
                 entryLabel = '평단';
             }
+            if (Number.isFinite(wlQty) && wlQty > 0) qty = wlQty;
             if (Number.isFinite(wlTp) && wlTp > 0) tp = wlTp;
             if (Number.isFinite(wlSl) && wlSl > 0) sl = wlSl;
         }
+        const wlHasLevels = !!(wl && (entry > 0 || tp > 0 || sl > 0));
 
-        // 2) 트레이더 룸 활성 매매계획 (dajavata_trader_db_v1.plans)
+        // 2) 트레이더 룸 활성 매매계획 (dajavata_trader_db_v1.plans) — 방향 불일치 시 병합 금지
         try {
             const rawDb = localStorage.getItem('dajavata_trader_db_v1');
             if (rawDb) {
@@ -9591,25 +9844,32 @@
                     const st = String(p.status || '').trim().toLowerCase();
                     return !inactiveStatuses.has(st);
                 });
-                if (matchedPlans.length > 0) {
-                    const p = matchedPlans[matchedPlans.length - 1];
+                const normDir = (p) => String((p && p.direction) || '').trim().toLowerCase() === 'short' ? 'Short' : 'Long';
+                const eligiblePlans = wlHasLevels
+                    ? matchedPlans.filter(p => normDir(p) === direction)
+                    : matchedPlans;
+                if (eligiblePlans.length > 0) {
+                    const p = eligiblePlans[eligiblePlans.length - 1];
+                    const pDir = normDir(p);
                     const rc = p.riskCalc || {};
                     const pEntry = Number(rc.entryPrice !== undefined && rc.entryPrice !== '' ? rc.entryPrice : p.entryPrice);
                     const pTp = Number(rc.targetPrice !== undefined && rc.targetPrice !== '' ? rc.targetPrice : p.targetPrice);
                     const pSl = Number(rc.stopLoss !== undefined && rc.stopLoss !== '' ? rc.stopLoss : (p.stopLoss !== undefined && p.stopLoss !== '' ? p.stopLoss : p.stopPrice));
+                    const pQty = Number(rc.qty !== undefined && rc.qty !== '' ? rc.qty : (p.qty !== undefined && p.qty !== '' ? p.qty : (rc.quantity || p.quantity)));
                     if (!(entry > 0) && Number.isFinite(pEntry) && pEntry > 0) {
                         entry = pEntry;
                         entryLabel = '진입';
                     }
                     if (!(tp > 0) && Number.isFinite(pTp) && pTp > 0) tp = pTp;
                     if (!(sl > 0) && Number.isFinite(pSl) && pSl > 0) sl = pSl;
-                    if (!wl && String(p.direction || '').trim().toLowerCase() === 'short') direction = 'Short';
+                    if (!(qty > 0) && Number.isFinite(pQty) && pQty > 0) qty = pQty;
+                    if (!wlHasLevels) direction = pDir;
                 }
             }
         } catch (e) {}
 
         if (!(entry > 0) && !(tp > 0) && !(sl > 0)) return null;
-        return { entry, entryLabel, tp, sl, direction };
+        return { entry, entryLabel, tp, sl, qty, direction };
     }
 
     function getCurrentMarketSourceList() {
@@ -9618,6 +9878,7 @@
             const wlItems = readScannerWatchlistItems();
             const out = [];
             const seen = new Set();
+            if (!state.watchlistStockCache) state.watchlistStockCache = {};
             wlItems.forEach(item => {
                 const clean = String(item.code || '').trim().toUpperCase();
                 if (!clean || seen.has(clean)) return;
@@ -9640,19 +9901,20 @@
                     const chg = (liveQ && liveQ.chg !== undefined && liveQ.chg !== null && Number.isFinite(Number(liveQ.chg)))
                         ? Number(liveQ.chg)
                         : ((item.lastDay1 !== undefined && item.lastDay1 !== null && Number.isFinite(Number(item.lastDay1))) ? Number(item.lastDay1) : null);
+                    let createdEntry = null;
                     if (isOv) {
-                        out.push(createUsStockEntry({
+                        createdEntry = createUsStockEntry({
                             code: clean,
                             name: item.name || clean,
                             market: item.market || 'US MARKET',
                             price: px,
                             changeRate: chg,
                             theme: item.memo ? `⭐ ${item.memo}` : '⭐ 내 관심종목'
-                        }, 0));
+                        }, 0);
                     } else {
                         const det = classifyDeterministicStrategy({ current_price: px || 0, day1: chg || 0 }, false);
                         const mcEok = (liveQ && Number(liveQ.marcap_eok) > 0) ? Number(liveQ.marcap_eok) : null;
-                        out.push({
+                        createdEntry = {
                             code: clean,
                             name: item.name || clean,
                             market: resolveKrMarket({ code: clean, market: item.market }),
@@ -9676,8 +9938,10 @@
                             stopPrice: px ? Math.round(px * 0.96) : 0,
                             targetPrice: px ? Math.round(px * 1.08) : 0,
                             briefing: null
-                        });
+                        };
                     }
+                    state.watchlistStockCache[clean] = createdEntry;
+                    out.push(createdEntry);
                 }
             });
             return out;
@@ -9818,6 +10082,7 @@
         };
         tryPool(state.stocksList);
         tryPool(state.overseasUniverse);
+        tryPool(Object.values(state.watchlistStockCache || {}));
         tryPool(INITIAL_FEATURED_STOCKS);
         tryPool(OVERSEAS_STOCKS);
 
@@ -9858,6 +10123,7 @@
         if (!clean) return null;
         const direct = (state.stocksList && state.stocksList.find(s => s && String(s.code).toUpperCase() === clean))
             || (state.overseasUniverse && state.overseasUniverse.find(s => s && String(s.code).toUpperCase() === clean))
+            || (state.watchlistStockCache && state.watchlistStockCache[clean])
             || OVERSEAS_STOCKS.find(s => s && String(s.code).toUpperCase() === clean);
         if (direct) return direct;
 
@@ -9872,9 +10138,7 @@
                 const hasPx = Number.isFinite(px) && px > 0;
                 const d1 = (u.day1 !== null && u.day1 !== undefined && Number.isFinite(Number(u.day1))) ? Number(u.day1) : null;
                 const mcVal = Number(u.marcap);
-                const tradeAmount = (Number.isFinite(mcVal) && mcVal > 0)
-                    ? (mcVal >= 1e12 ? `시총 ${(mcVal / 1e12).toFixed(1)}조` : `시총 ${Math.round(mcVal / 1e8).toLocaleString()}억`)
-                    : '-';
+                const tradeAmount = formatKrMarcapLabel(mcVal);
                 const det = classifyDeterministicStrategy(u, false);
                 return {
                     code: String(u.code).toUpperCase(),
@@ -9933,8 +10197,8 @@
             }
             const sizeMeta = getStockSizeMeta(st);
             const metaEl = card.querySelector('.cs-stock-item-meta, .cs-trade-amt');
-            if (metaEl && sizeMeta && sizeMeta.value && sizeMeta.value !== '-') {
-                metaEl.textContent = `${sizeMeta.shortLabel} ${sizeMeta.value}`;
+            if (metaEl && (st.tradeAmount || (sizeMeta && sizeMeta.value && sizeMeta.value !== '-'))) {
+                metaEl.textContent = st.tradeAmount || sizeMeta.value;
             }
             if (info.promotedPending) {
                 const pillEl = card.querySelector('.cs-verify-pill');
@@ -9964,7 +10228,15 @@
         const onlyVisible = !!opts.onlyVisible;
         const manual = !!opts.manual;
         if (!isScannerVisible() && !manual) return 0;
-        if (state.liveListSyncInFlight) return 0;
+        if (state.liveListSyncInFlight) {
+            const prev = state._queuedLiveSyncOpts;
+            state._queuedLiveSyncOpts = prev ? {
+                force: !!(prev.force || opts.force),
+                manual: !!(prev.manual || opts.manual),
+                onlyVisible: !!(prev.onlyVisible && opts.onlyVisible)
+            } : { ...opts };
+            return 0;
+        }
 
         state.liveListSyncInFlight = true;
         if (manual || !state.liveListLastSyncTs) {
@@ -10117,6 +10389,12 @@
             if (anyPromotedPending && !state.searchQuery) {
                 updateStrategyCounts();
             }
+            if (manual && state.stockSort && state.stockSort !== 'default' && changedCodes.size > 0) {
+                const listEl = document.getElementById('cs-stock-list');
+                const prevScrollTop = listEl ? listEl.scrollTop : 0;
+                updateStockList({ skipAutoSelect: true });
+                if (listEl) listEl.scrollTop = prevScrollTop;
+            }
 
             const krOpen = isMarketCurrentlyOpen(false);
             const usOpen = isMarketCurrentlyOpen(true);
@@ -10146,6 +10424,11 @@
             if (btnEl) {
                 btnEl.classList.remove('is-spinning');
                 btnEl.disabled = false;
+            }
+            const queuedOpts = state._queuedLiveSyncOpts;
+            state._queuedLiveSyncOpts = null;
+            if (queuedOpts) {
+                setTimeout(() => syncScannerListLiveQuotes(queuedOpts), 0);
             }
         }
     }
@@ -10186,35 +10469,43 @@
             let universeMatches = [];
             if (state.universeStocks && state.universeStocks.length > 0) {
                 universeMatches = state.universeStocks
-                    .filter(s => s.name.toLowerCase().includes(query) || s.code.includes(query))
+                    .filter(s => String(s.name || '').toLowerCase().includes(query) || String(s.code || '').toLowerCase().includes(query))
                     .slice(0, 35)
                     .map(s => {
-                        const price = s.current_price || 10000;
-                        const chg = s.day1 !== null ? parseFloat(s.day1) : 0;
+                        const rawPx = Number(s.current_price);
+                        const hasPx = Number.isFinite(rawPx) && rawPx > 0;
+                        const price = hasPx ? rawPx : null;
+                        const hasDay1 = s.day1 != null && Number.isFinite(Number(s.day1));
+                        const chg = hasDay1 ? Number(s.day1) : null;
                         const det = classifyDeterministicStrategy(s, false);
                         return {
                             code: s.code,
                             name: s.name,
                             market: resolveKrMarket(s),
                             price: price,
-                            change: Math.round(price * (chg / 100)),
+                            change: (hasPx && chg !== null) ? Math.round(price * (chg / 100)) : 0,
                             changeRate: chg,
                             dailyChangeRate: chg,
-                            _hasLiveDay1: true,
+                            _hasLiveDay1: hasDay1,
+                            quoteStatus: hasPx ? 'snapshot' : 'pending',
+                            verificationLevel: hasPx ? 'candidate' : 'pending',
                             volume: '실시간',
-                            tradeAmount: s.marcap ? `시총 ${(s.marcap / 1e12).toFixed(1)}조` : '-',
+                            tradeAmount: formatKrMarcapLabel(s.marcap),
+                            marcap: Number(s.marcap) > 0 ? Number(s.marcap) : 0,
                             strategy: det.strategy,
                             strategyName: det.strategyName,
                             theme: '코스피/코스닥 검색 종목',
-                            signalStatus: chg >= 0 ? 'good' : 'warn',
+                            signalStatus: (chg !== null && chg < 0) ? 'warn' : 'good',
                             signalText: det.signalText,
                             signalBasis: det.signalBasis,
                             signalUpdatedAt: det.signalUpdatedAt,
-                            stopPrice: Math.round(price * 0.96),
-                            targetPrice: Math.round(price * 1.08),
+                            stopPrice: hasPx ? Math.round(price * 0.96) : 0,
+                            targetPrice: hasPx ? Math.round(price * 1.08) : 0,
                             briefing: {
                                 reason: null,
-                                tradePlan: `현재가 ${price.toLocaleString()}원 기준 손절가 약 ${Math.round(price * 0.96).toLocaleString()}원입니다.`,
+                                tradePlan: hasPx
+                                    ? `현재가 ${price.toLocaleString()}원 기준 손절가 약 ${Math.round(price * 0.96).toLocaleString()}원입니다.`
+                                    : '실시간 캔들 로딩 후 지지/손절가를 자동 계산합니다.',
                                 supplyFlow: null
                             }
                         };
@@ -10384,7 +10675,7 @@
                         </span>
                         <span style="display:inline-flex; align-items:center; gap:5px;">
                             ${verifyPillHtml}
-                            <span>${escCsHtml(stock.tradeAmount || '실시간')}</span>
+                            <span class="cs-trade-amt">${escCsHtml(stock.tradeAmount || '실시간')}</span>
                         </span>
                     </div>
                 </div>
@@ -10492,7 +10783,10 @@
         }
 
         const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
-        let stock = state.stocksList.find(s => s.code === cleanCode) || usPool.find(s => s.code === cleanCode) || OVERSEAS_STOCKS.find(s => s.code === cleanCode);
+        let stock = state.stocksList.find(s => s.code === cleanCode)
+            || usPool.find(s => s.code === cleanCode)
+            || (state.watchlistStockCache && state.watchlistStockCache[cleanCode])
+            || OVERSEAS_STOCKS.find(s => s.code === cleanCode);
 
         // 전 종목 풀(universeStocks 또는 window.allStocks)에서 실시간 가격 및 시총 최신 동기화
         const krPool = (state.universeStocks && state.universeStocks.length > 0)
@@ -10500,20 +10794,24 @@
             : (Array.isArray(window.allStocks) ? window.allStocks : null);
         if (krPool) {
             const u = krPool.find(s => s && String(s.code).toUpperCase() === cleanCode);
-            if (u && u.current_price) {
-                const livePrice = u.current_price;
-                const liveChg = u.day1 !== null && u.day1 !== undefined ? parseFloat(u.day1) : (stock ? stock.changeRate : 0);
+            if (u && Number(u.current_price) > 0) {
+                const livePrice = Number(u.current_price);
+                const hasLiveDay1 = u.day1 != null && Number.isFinite(Number(u.day1));
+                const liveChg = hasLiveDay1 ? Number(u.day1) : (stock && stock.changeRate != null ? stock.changeRate : null);
                 if (stock) {
                     stock.price = livePrice;
-                    stock.changeRate = liveChg;
-                    stock.dailyChangeRate = liveChg;
-                    stock._hasLiveDay1 = true;
+                    if (liveChg !== null) {
+                        stock.changeRate = liveChg;
+                        stock.dailyChangeRate = liveChg;
+                        stock._hasLiveDay1 = true;
+                        stock.change = Math.round(livePrice * (liveChg / 100));
+                    }
                     if (u._liveQuoteTs) stock._liveQuoteTs = u._liveQuoteTs;
                     if (u._liveNaverDay1 !== undefined) stock._liveNaverDay1 = u._liveNaverDay1;
-                    else if (u._liveLocked && Number.isFinite(liveChg)) stock._liveNaverDay1 = liveChg;
-                    stock.change = Math.round(livePrice * (liveChg / 100));
+                    else if (u._liveLocked && liveChg !== null && Number.isFinite(liveChg)) stock._liveNaverDay1 = liveChg;
                     if (u.marcap) {
-                        stock.tradeAmount = `시총 ${(u.marcap / 1e12).toFixed(1)}조`;
+                        stock.tradeAmount = formatKrMarcapLabel(u.marcap);
+                        stock.marcap = Number(u.marcap);
                     }
                     stock.stopPrice = Math.round(livePrice * 0.965);
                     stock.targetPrice = Math.round(livePrice * 1.09);
@@ -10523,18 +10821,19 @@
                         name: u.name,
                         market: resolveKrMarket(u),
                         price: livePrice,
-                        change: Math.round(livePrice * (liveChg / 100)),
+                        change: liveChg !== null ? Math.round(livePrice * (liveChg / 100)) : 0,
                         changeRate: liveChg,
                         dailyChangeRate: liveChg,
-                        _hasLiveDay1: true,
+                        _hasLiveDay1: hasLiveDay1,
                         _liveQuoteTs: u._liveQuoteTs || 0,
-                        _liveNaverDay1: u._liveNaverDay1 !== undefined ? u._liveNaverDay1 : (u._liveLocked && Number.isFinite(liveChg) ? liveChg : undefined),
+                        _liveNaverDay1: u._liveNaverDay1 !== undefined ? u._liveNaverDay1 : (u._liveLocked && liveChg !== null && Number.isFinite(liveChg) ? liveChg : undefined),
                         volume: '실시간',
-                        tradeAmount: u.marcap ? `시총 ${(u.marcap / 1e12).toFixed(1)}조` : '-',
+                        tradeAmount: formatKrMarcapLabel(u.marcap),
+                        marcap: Number(u.marcap) > 0 ? Number(u.marcap) : 0,
                         strategy: 'support-bounce',
                         strategyName: '추세 지지선 반등',
                         theme: '코스피/코스닥 종목',
-                        signalStatus: liveChg >= 0 ? 'good' : 'warn',
+                        signalStatus: (liveChg !== null && liveChg < 0) ? 'warn' : 'good',
                         signalText: '실시간 연동',
                         stopPrice: Math.round(livePrice * 0.96),
                         targetPrice: Math.round(livePrice * 1.08),
@@ -10754,6 +11053,7 @@
             };
             syncVerifiedToEntry(state.stocksList.find(s => s.code === stock.code));
             syncVerifiedToEntry(state.overseasUniverse.find(s => s.code === stock.code));
+            syncVerifiedToEntry(state.watchlistStockCache && state.watchlistStockCache[String(stock.code || '').toUpperCase()]);
             if (wasPending && !state.searchQuery) {
                 updateStrategyCounts();
             }
@@ -10846,6 +11146,78 @@
         }
     }
 
+    function compute3TfTrendStripHtml(stock, dataset) {
+        if (!stock || !stock.code) return '';
+        const cleanCode = String(stock.code).trim().toUpperCase();
+        const isOv = isUsStockSafe(stock);
+        const curCandles = (dataset && Array.isArray(dataset.candles) && dataset.candles.length)
+            ? dataset.candles
+            : (state.currentCandles || []);
+        let dailyBars = null;
+        if (state.activeTimeframe === '1D' && curCandles.length >= 10) {
+            dailyBars = curCandles;
+        } else {
+            const cached1D = liveChartMemCache.get(`${cleanCode}:1D`);
+            if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 10) {
+                dailyBars = cached1D.dataset.candles;
+            }
+        }
+
+        const evalEma20Dir = (bars) => {
+            if (!Array.isArray(bars) || bars.length < 5) return null;
+            const period = Math.min(20, bars.length);
+            const k = 2 / (period + 1);
+            let ema = Number(bars[0].close) || 0;
+            let prevEma = ema;
+            for (let i = 1; i < bars.length; i++) {
+                prevEma = ema;
+                const cl = Number(bars[i].close) || 0;
+                if (cl > 0) ema = cl * k + ema * (1 - k);
+            }
+            const lastClose = Number(bars[bars.length - 1].close) || 0;
+            if (!(lastClose > 0) || !(ema > 0)) return null;
+            const slopePct = prevEma > 0 ? ((ema - prevEma) / prevEma) * 100 : 0;
+            const distPct = ((lastClose - ema) / ema) * 100;
+            let dir = 'flat';
+            if (distPct > 0.25 && slopePct > 0.015) dir = 'up';
+            else if (distPct < -0.25 && slopePct < -0.015) dir = 'down';
+            return { dir, distPct, slopePct, bars: bars.length };
+        };
+
+        let dRes = null, wRes = null, mRes = null;
+        if (dailyBars) {
+            dRes = evalEma20Dir(dailyBars);
+            wRes = evalEma20Dir(aggregateToHigherTfCandles(dailyBars, '1W', isOv));
+            mRes = evalEma20Dir(aggregateToHigherTfCandles(dailyBars, '1M', isOv));
+        } else if (state.activeTimeframe === '1W' && curCandles.length >= 5) {
+            wRes = evalEma20Dir(curCandles);
+            mRes = evalEma20Dir(aggregateToHigherTfCandles(curCandles, '1M', isOv));
+        } else if (state.activeTimeframe === '1M' && curCandles.length >= 5) {
+            mRes = evalEma20Dir(curCandles);
+        } else if ((state.activeTimeframe.endsWith('m') || state.activeTimeframe.endsWith('h')) && curCandles.length >= 15) {
+            const aggD = aggregateToHigherTfCandles(curCandles, '1D', isOv);
+            if (aggD.length >= 5) {
+                dRes = evalEma20Dir(aggD);
+                wRes = evalEma20Dir(aggregateToHigherTfCandles(aggD, '1W', isOv));
+            }
+        }
+        if (!dRes && !wRes && !mRes) return '';
+
+        const fmtCell = (lbl, res) => {
+            if (!res) return `<span class="cs-mtf-tf is-flat">${lbl}▬</span>`;
+            const icon = res.dir === 'up' ? '▲' : (res.dir === 'down' ? '▼' : '▬');
+            const cls = res.dir === 'up' ? 'is-up' : (res.dir === 'down' ? 'is-down' : 'is-flat');
+            return `<span class="cs-mtf-tf ${cls}">${lbl}${icon}</span>`;
+        };
+        const fmtTip = (lbl, res) => {
+            if (!res) return `${lbl}: 데이터 부족`;
+            const stTxt = res.dir === 'up' ? '상승(▲)' : (res.dir === 'down' ? '하락(▼)' : '횡보/중립(▬)');
+            return `${lbl}: ${stTxt} (종가 vs EMA20 ${res.distPct >= 0 ? '+' : ''}${res.distPct.toFixed(1)}%, 기울기 ${res.slopePct >= 0 ? '+' : ''}${res.slopePct.toFixed(2)}%)`;
+        };
+        const tip = `3-TF 추세 정렬 (EMA20 기울기 + 종가 위치 · API 0회) | ${fmtTip('일봉', dRes)} / ${fmtTip('주봉', wRes)} / ${fmtTip('월봉', mRes)}`;
+        return `<span class="cs-mtf-trend-strip" id="cs-mtf-trend-strip" title="${escCsHtml(tip)}">${fmtCell('일', dRes)}<span class="cs-mtf-sep">·</span>${fmtCell('주', wRes)}<span class="cs-mtf-sep">·</span>${fmtCell('월', mRes)}</span>`;
+    }
+
     function renderStockHeader(stock, dataset) {
         const headerEl = document.getElementById('cs-stock-header');
         if (!headerEl) return;
@@ -10897,6 +11269,7 @@
             }
         }
 
+        const mtfTrendStripHtml = compute3TfTrendStripHtml(stock, dataset);
         const sizeMeta = getStockSizeMeta(stock);
         const dsMeta = state.currentDatasetMeta || {};
         const actualTfLabel = getTimeframeLabel(dsMeta.actualTf || state.activeTimeframe);
@@ -10949,6 +11322,7 @@
                     <span class="cs-sh-meta-item">${escCsHtml(sizeMeta.label)} <strong>${escCsHtml(sizeMeta.value)}</strong></span>
                     <span class="cs-sh-meta-item">테마 <strong>${escCsHtml(stock.theme)}</strong></span>
                     ${rsiHtml}
+                    ${mtfTrendStripHtml}
                     ${candleStatusHtml}
                     ${feedMetaHtml}
                 </div>
@@ -11004,6 +11378,7 @@
                 const cleanCode = String(stock.code || '').trim().toUpperCase();
                 if (!cleanCode) return;
                 const currentlyWatched = isCodeInScannerWatchlist(cleanCode);
+                let dispatchedByPro = false;
                 if (currentlyWatched) {
                     try {
                         const next = readScannerWatchlistItems().filter(x => String(x.code || '').trim().toUpperCase() !== cleanCode);
@@ -11024,12 +11399,14 @@
                             market: stock.market || '',
                             current_price: Number.isFinite(pxNum) && pxNum > 0 ? pxNum : 0,
                             price: Number.isFinite(pxNum) && pxNum > 0 ? pxNum : 0,
-                            day1: Number.isFinite(chgNum) ? chgNum : 0
-                        });
+                            day1: Number.isFinite(chgNum) ? chgNum : 0,
+                            targetPrice: 0,
+                            stopPrice: 0
+                        }, { targetPrice: 0, stopPrice: 0 });
+                        dispatchedByPro = true;
                     } else {
                         try {
                             const list = readScannerWatchlistItems();
-                            const roundPx = (v) => isOverseas ? Number(v.toFixed(2)) : Math.round(v);
                             const validPx = Number.isFinite(pxNum) && pxNum > 0 ? pxNum : 0;
                             list.unshift({
                                 id: 'wl_' + Date.now(),
@@ -11039,12 +11416,12 @@
                                 direction: 'Long',
                                 avgPrice: 0,
                                 qty: 0,
-                                targetPrice: validPx > 0 ? roundPx(validPx * 1.1) : 0,
-                                stopPrice: validPx > 0 ? roundPx(validPx * 0.95) : 0,
+                                targetPrice: 0,
+                                stopPrice: 0,
                                 memo: '',
                                 lastPrice: validPx,
                                 lastDay1: Number.isFinite(chgNum) ? chgNum : 0,
-                                addedAt: new Date().toISOString().slice(0, 10)
+                                addedAt: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
                             });
                             localStorage.setItem(SCANNER_WATCHLIST_KEY, JSON.stringify(list));
                         } catch (e) {}
@@ -11054,9 +11431,11 @@
                     showScannerToast(`★ ${stock.name} 관심종목에 추가되었습니다.`);
                 }
                 updateScannerWatchlistTabCount();
-                try {
-                    window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { code: cleanCode } }));
-                } catch (e) {}
+                if (!dispatchedByPro) {
+                    try {
+                        window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { code: cleanCode } }));
+                    } catch (e) {}
+                }
             });
         }
 
@@ -11777,7 +12156,7 @@
                         <th>지표 · 신호 구분</th>
                         <th>발생 가격</th>
                         <th>포착 알고리즘 근거</th>
-                        <th style="text-align:center;">리플레이</th>
+                        <th style="text-align:center;">리플레이 · 계산</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -11786,13 +12165,15 @@
                         const confBadge = s.confluenceCount >= 2
                             ? ` <span class="cs-ql-conf-badge" title="±2봉 내 ${s.confluenceCount}개 활성 엔진이 같은 방향으로 합의">★ ${s.confluenceCount}중합의</span>`
                             : '';
+                        const calcDir = s.dir < 0 ? 'Short' : 'Long';
+                        const calcIdx = Number.isFinite(Number(s.idx)) ? Number(s.idx) : -1;
                         return `
                             <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(s.time))}" data-jump-price="${s.price}" title="클릭하여 차트에서 해당 타점 캔들로 이동">
                                 <td style="color: var(--cs-text-muted); font-family: monospace; white-space: nowrap;">${escCsHtml(s.timeText)} <span style="opacity:.55;font-size:10px;">↗</span></td>
                                 <td><span class="cs-ql-sig-badge ${badgeCls}">${escCsHtml(s.engineIcon)} ${escCsHtml(s.badgeText)}</span>${confBadge}</td>
                                 <td style="font-weight: 700; white-space: nowrap;">${escCsHtml(s.priceText)}</td>
                                 <td style="font-size: 11.5px; color: var(--cs-text-muted);">${escCsHtml(s.logic)}</td>
-                                <td style="text-align:center; white-space:nowrap;"><button type="button" class="cs-ql-replay-btn" data-replay-time="${escCsHtml(String(s.time))}" title="이 시그널 직전 봉부터 바 리플레이 시작">▶ 리플레이</button></td>
+                                <td style="text-align:center; white-space:nowrap;"><button type="button" class="cs-ql-replay-btn" data-replay-time="${escCsHtml(String(s.time))}" title="이 시그널 직전 봉부터 바 리플레이 시작">▶ 리플레이</button><button type="button" class="cs-ql-calc-btn" data-cs-calc-sig="${escCsHtml(String(s.time))}" data-cs-calc-price="${Number(s.price) || 0}" data-cs-calc-dir="${calcDir}" data-cs-calc-idx="${calcIdx}" title="시그널 가격 + ATR(14) 기반 손절(1.5×ATR)·목표(3.0×ATR)로 리스크 계산기 바로 열기">🧮 계산기</button></td>
                             </tr>
                         `;
                     }).join('')}
@@ -11872,6 +12253,77 @@
                 if (rt && window.ChartScanner && typeof window.ChartScanner.startBarReplayAtTime === 'function') {
                     window.ChartScanner.startBarReplayAtTime(rt);
                 }
+            });
+        });
+        slot.querySelectorAll('[data-cs-calc-sig]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const st = state.currentStock;
+                if (!st || !st.code) return;
+                if (!window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') {
+                    showScannerToast('트레이더 룸 리스크 계산기를 불러올 수 없습니다.');
+                    return;
+                }
+                const candles = state.currentCandles || [];
+                const sigTime = btn.getAttribute('data-cs-calc-sig');
+                const attrIdx = Number(btn.getAttribute('data-cs-calc-idx'));
+                let barIdx = (Number.isInteger(attrIdx) && attrIdx >= 0 && attrIdx < candles.length)
+                    ? attrIdx
+                    : findCandleIndexByTime(candles, sigTime);
+                if (barIdx < 0 && candles.length > 0) barIdx = candles.length - 1;
+
+                const sigPxAttr = Number(btn.getAttribute('data-cs-calc-price'));
+                const entry = (Number.isFinite(sigPxAttr) && sigPxAttr > 0)
+                    ? sigPxAttr
+                    : (barIdx >= 0 && candles[barIdx] && Number(candles[barIdx].close) > 0
+                        ? Number(candles[barIdx].close)
+                        : Number(st.price) || 0);
+                if (!(entry > 0)) {
+                    showScannerToast('유효한 시그널 가격이 없어 계산기를 열 수 없습니다.');
+                    return;
+                }
+
+                // ATR(14) at signal bar
+                let atr14 = 0;
+                if (candles.length >= 2 && barIdx >= 1) {
+                    const startI = Math.max(1, barIdx - 13);
+                    let sumTr = 0, cnt = 0;
+                    for (let k = startI; k <= barIdx; k++) {
+                        const hi = Number(candles[k].high) || Number(candles[k].close) || 0;
+                        const lo = Number(candles[k].low) || Number(candles[k].close) || 0;
+                        const prevC = Number(candles[k - 1].close) || Number(candles[k].open) || hi;
+                        const tr = Math.max(hi - lo, Math.abs(hi - prevC), Math.abs(lo - prevC));
+                        if (Number.isFinite(tr) && tr > 0) { sumTr += tr; cnt++; }
+                    }
+                    if (cnt > 0) atr14 = sumTr / cnt;
+                }
+                if (!(atr14 > 0)) atr14 = entry * 0.025;
+
+                const isOv = isUsStockSafe(st);
+                const dir = btn.getAttribute('data-cs-calc-dir') === 'Short' ? 'Short' : 'Long';
+                const isShort = dir === 'Short';
+                const rawStop = isShort ? (entry + 1.5 * atr14) : Math.max(entry * 0.05, entry - 1.5 * atr14);
+                const rawTarget = isShort ? Math.max(entry * 0.05, entry - 3.0 * atr14) : (entry + 3.0 * atr14);
+                const roundP = (v) => isOv ? Number(v.toFixed(2)) : Math.round(v);
+                const dsMetaForCalc = state.currentDatasetMeta || {};
+
+                if (typeof window._dajavataUpdateUrlState === 'function') {
+                    window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', code: st.code, id: null, name: null, action: null });
+                }
+                window.TraderRoom.navigate('trader-calc', {
+                    assetType: isOv ? 'us' : 'krx',
+                    stockName: st.name,
+                    symbol: st.code,
+                    code: st.code,
+                    market: st.market || (isOv ? 'NASDAQ' : 'KOSPI'),
+                    currency: isOv ? 'USD' : 'KRW',
+                    timeframe: dsMetaForCalc.actualTf || state.activeTimeframe || '1D',
+                    source: 'AI 차트 스캐너 (시그널 ATR)',
+                    direction: dir,
+                    entryPrice: roundP(entry),
+                    stopPrice: roundP(rawStop),
+                    targetPrice: roundP(rawTarget)
+                });
             });
         });
     }
@@ -12604,6 +13056,8 @@
                 if (snap.showInvestorAccum) anyActive = true;
                 snap.showVrvp = !!state.showVrvp;
                 if (snap.showVrvp) anyActive = true;
+                snap.showMyPositionOverlay = !!state.showMyPositionOverlay;
+                if (snap.showMyPositionOverlay) anyActive = true;
 
                 let qlSnap = null;
                 if (qlApi && typeof qlApi.exportPresetSnapshot === 'function') {
@@ -12635,6 +13089,13 @@
                     const lblV = document.getElementById('cs-lbl-vrvp');
                     if (chkV) chkV.checked = false;
                     if (lblV) lblV.classList.remove('active');
+                }
+                if (state.showMyPositionOverlay) {
+                    state.showMyPositionOverlay = false;
+                    const chkMp = document.getElementById('cs-chk-my-pos');
+                    const lblMp = document.getElementById('cs-lbl-my-pos');
+                    if (chkMp) chkMp.checked = false;
+                    if (lblMp) lblMp.classList.remove('active');
                 }
                 if (qlApi && typeof qlApi.applyPresetSnapshot === 'function' && qlSnap) {
                     const allOff = { ...qlSnap };
@@ -12669,6 +13130,13 @@
                     const lblV = document.getElementById('cs-lbl-vrvp');
                     if (chkV) chkV.checked = state.showVrvp;
                     if (lblV) lblV.classList.toggle('active', state.showVrvp);
+                }
+                if (typeof snap.showMyPositionOverlay === 'boolean') {
+                    state.showMyPositionOverlay = snap.showMyPositionOverlay;
+                    const chkMp = document.getElementById('cs-chk-my-pos');
+                    const lblMp = document.getElementById('cs-lbl-my-pos');
+                    if (chkMp) chkMp.checked = state.showMyPositionOverlay;
+                    if (lblMp) lblMp.classList.toggle('active', state.showMyPositionOverlay);
                 }
                 if (qlApi && typeof qlApi.applyPresetSnapshot === 'function' && snap.qlSnap) {
                     qlApi.applyPresetSnapshot(snap.qlSnap);
@@ -13062,6 +13530,8 @@
                 </div>
                 <div style="display:grid; grid-template-columns:110px 1fr; gap:8px 12px; font-size:12.5px; margin-top:10px;">
                     <b>J / K</b><span>좌측 종목 목록 다음 / 이전 종목 고속 스캔</span>
+                    <b>S</b><span>현재 종목 관심종목(⭐) 즉시 등록 / 해제</span>
+                    <b>[ / ]</b><span>핵심 타임프레임(5m·15m·1h·1D·1W·1M) 축소 / 확대</span>
                     <b>L</b><span>로그 스케일 (Log Scale) ON / OFF</span>
                     <b>Alt + 1~5</b><span>5분 / 15분 / 1시간 / 일봉 / 주봉 즉시 전환</span>
                     <b>/</b><span>전 종목 검색창 바로 포커스</span>
@@ -13235,12 +13705,17 @@
     function openReplaySessionReport(pp, stock) {
         if (!pp || !(pp.trades > 0)) return;
         const old = document.getElementById('cs-replay-report-modal');
-        if (old) old.remove();
+        if (old) {
+            if (typeof old._csModalClose === 'function') old._csModalClose();
+            else old.remove();
+        }
         const isOv = stock ? isOverseasStock(stock.code, stock.market) : false;
         const winRate = pp.trades > 0 ? ((pp.wins / pp.trades) * 100) : 0;
         const ov = document.createElement('div');
         ov.id = 'cs-replay-report-modal';
         ov.className = 'cql-modal-overlay';
+        ov.setAttribute('role', 'dialog');
+        ov.setAttribute('aria-modal', 'true');
         ov.innerHTML = `
             <div class="cql-modal cs-rp-report-modal" style="width:min(94vw, 560px); max-width:100%; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
@@ -13272,10 +13747,21 @@
                 </div>
             </div>
         `;
-        ov.querySelector('#cs-rprep-close').addEventListener('click', () => ov.remove());
-        ov.querySelector('#cs-rprep-ok').addEventListener('click', () => ov.remove());
-        ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+        let cleanupGuard = null;
+        const closeReportModal = () => {
+            ov.remove();
+            if (typeof cleanupGuard === 'function') {
+                const fn = cleanupGuard;
+                cleanupGuard = null;
+                fn();
+            }
+        };
+        ov._csModalClose = closeReportModal;
+        ov.querySelector('#cs-rprep-close').addEventListener('click', closeReportModal);
+        ov.querySelector('#cs-rprep-ok').addEventListener('click', closeReportModal);
+        ov.addEventListener('click', (e) => { if (e.target === ov) closeReportModal(); });
         document.body.appendChild(ov);
+        cleanupGuard = attachCsModalA11yGuard(ov, closeReportModal);
     }
 
     function startBarReplay(customStartIdx) {
@@ -13340,7 +13826,7 @@
                 }
             }
             if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
-                window.ChartQuantLab.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
+                window.ChartQuantLab.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
             }
             if (state.splitMtfEnabled) {
                 renderSplitMtfChart();
@@ -13423,7 +13909,7 @@
             } catch (e) {}
         }
         if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
-            window.ChartQuantLab.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
+            window.ChartQuantLab.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
         }
         refreshMarkersAndSeries();
         redrawDrawings();
@@ -13692,9 +14178,9 @@
             const tw = ctx.measureText(pocLbl).width + 12;
             const bx = Math.max(48, rightEdge - tw - 4);
             const by = Math.max(6, Math.min(H - 22, yPoc - 9));
-            ctx.fillStyle = isLight ? '#d97706' : '#eab308';
+            ctx.fillStyle = isLight ? '#b45309' : '#eab308';
             ctx.fillRect(bx, by, tw, 18);
-            ctx.fillStyle = '#0f172a';
+            ctx.fillStyle = isLight ? '#ffffff' : '#0f172a';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.fillText(pocLbl, bx + 6, by + 9);
@@ -14174,6 +14660,9 @@
                 window.open(url, '_blank');
             }
         };
+        try {
+            window.dispatchEvent(new CustomEvent('dajavata:scanner-loaded'));
+        } catch (e) {}
     }
     installOpenInDajavataScanner();
 

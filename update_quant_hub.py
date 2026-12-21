@@ -6,6 +6,7 @@ import time
 import shutil
 import calendar as pycal
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 import requests
 
 HEADERS = {
@@ -755,8 +756,6 @@ def overlay_live_naver_krx_prices(all_stocks, theme_cache, theme_details):
     quant_hub_cache.json 생성 직전에 네이버 KOSPI/KOSDAQ 전 종목 실시간 시세·등락률·시총과
     네이버 실시간 테마 등락률을 병렬 조회해 최신 가격을 100% 선반영
     """
-    from concurrent.futures import ThreadPoolExecutor
-
     def _pnum(v, default=0.0):
         if v is None:
             return default
@@ -1004,7 +1003,6 @@ def main():
         return out
 
     try:
-        from concurrent.futures import ThreadPoolExecutor
         top_us_syms = []
         seen_us = set()
         for it in us_etfs_top[:150]:
@@ -1107,7 +1105,7 @@ def main():
 
     # 5. Calendar (Multi-month: prev, current, next, +2 month) & Money Flow (IPOs, Fed Rates, M2, MMF, COT)
     print("[5/5] Fetching Multi-Month Calendar (M-1 to M+2) & Macro Money Flow data...")
-    now_dt = datetime.datetime.now()
+    now_dt = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
     calendar_months = {}
     for offset in [-1, 0, 1, 2]:
         y = now_dt.year
@@ -1376,7 +1374,6 @@ def main():
         ym_queries.append(f"{y_q:04d}-{m_q:02d}")
 
     try:
-        from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=6) as ex_nq:
             nq_results = list(ex_nq.map(fetch_nasdaq_month_ipos, ym_queries))
         for rows_m in nq_results:
@@ -1572,7 +1569,7 @@ def main():
         sym_set = {s for s, _ in watchlist}
         name_map = dict(watchlist)
         cand_dates = []
-        d_cur = datetime.date.today()
+        d_cur = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date()
         for off in range(0, 22):
             dt = d_cur - datetime.timedelta(days=off)
             if dt.weekday() < 5:

@@ -1073,7 +1073,7 @@ body.light-theme .nw-hl { background: #fef08a; color: #854d0e; }
     .news-wire-container {
         overflow-y: visible;
         flex: none;
-        padding: 12px 12px 44px;
+        padding: 12px 12px 88px;
     }
     .nw-watch-top {
         flex-direction: column;
@@ -1111,7 +1111,7 @@ body.light-theme .nw-hl { background: #fef08a; color: #854d0e; }
 @media (max-width: 640px) {
     #news-wire-container,
     .news-wire-container {
-        padding: 12px 10px 44px;
+        padding: 12px 10px 88px;
     }
     .nw-header {
         padding: 14px;

@@ -154,7 +154,8 @@
     }
 
     function calcOffHigh52(stock) {
-        const h52 = Number(stock?.high52);
+        if (stock?.high52 === null || stock?.high52 === undefined || stock?.high52 === '') return null;
+        const h52 = Number(stock.high52);
         if (isNaN(h52)) return null;
         if (h52 >= 0) return -100 * h52 / (100 + h52);
         if (h52 > -99) return h52;
@@ -506,6 +507,9 @@
     let cmdkFlatItems = [];
 
     const SLASH_COMMANDS = [
+        { cmd: '/heat', needsTicker: false, label: '/heat', desc: '실시간 Portfolio Heat % · 잔여 리스크 한도 · 연패 현황 즉시 조회' },
+        { cmd: '/note', needsTicker: true, label: '/note <종목> <메모>', desc: '종목별 개인 메모(dajavata_stock_notes_v1) 즉시 저장' },
+        { cmd: '/wl', needsTicker: false, label: '/wl', desc: '실시간 워치리스트 & 목표가/손절가 알림으로 즉시 이동' },
         { cmd: '/calc', needsTicker: true, label: '/calc <종목>', desc: '리스크 & 포지션 사이징 계산기로 바로 열기' },
         { cmd: '/avwap', needsTicker: true, label: '/avwap <종목>', desc: 'AI 차트 스캐너 + 섀넌 AVWAP 지표 즉시 활성화' },
         { cmd: '/scanner', needsTicker: true, label: '/scanner <종목>', desc: 'AI 차트 스캐너에서 종목 차트 즉시 열기' },
@@ -514,6 +518,76 @@
         { cmd: '/backup', needsTicker: false, label: '/backup', desc: '전체 워크스페이스 통합 백업 (Vault v3 JSON) 즉시 저장' },
         { cmd: '/theme', needsTicker: false, label: '/theme', desc: '다크 / 라이트 테마 즉시 전환' }
     ];
+
+    function computeCmdkLiveHeat() {
+        const fx = getLiveUsdKrw();
+        let capKrw = 0, maxHeatPct = 5.0, openPlans = 0, curLossStreak = 0;
+        try {
+            const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+            const prof = (tdb && tdb.profile) || {};
+            capKrw = (Number(prof.accountBalance) || 0) + (Number(prof.usdAccountBalance) || 0) * fx;
+            maxHeatPct = Number(prof.maxHeatPct) || 5.0;
+            const plans = Array.isArray(tdb.plans) ? tdb.plans : [];
+            openPlans = plans.filter(p => p && (p.status === '진행중' || p.status === '초안')).length;
+            const journal = (Array.isArray(tdb.journal) ? tdb.journal : [])
+                .filter(j => j && !j.isSample && j.id !== 'journal-sample-1' && j.status !== 'snapshot' && Number(j.shares || 0) > 0 && String(j.exitDate || '').trim() !== '')
+                .slice()
+                .reverse()
+                .sort((a, b) => String(a.exitDate || a.entryDate || '').localeCompare(String(b.exitDate || b.entryDate || '')));
+            for (let i = journal.length - 1; i >= 0; i--) {
+                const r = parseFloat(journal[i].realizedR) || 0;
+                if (r < 0) curLossStreak++;
+                else break;
+            }
+        } catch (e) {}
+
+        let openRiskKrw = 0, heldCount = 0, noStopCount = 0;
+        try {
+            const wl = loadWatchlist();
+            wl.forEach(it => {
+                const qty = Number(it.qty || 0);
+                const avg = Number(it.avgPrice || 0);
+                const sl = Number(it.stopPrice || 0);
+                if (qty > 0 && avg > 0) {
+                    heldCount++;
+                    const isUs = isUsStockCode(it.code);
+                    const isShort = it.direction === 'Short';
+                    if (isShort) {
+                        if (sl > avg) openRiskKrw += (sl - avg) * qty * (isUs ? fx : 1);
+                        else if (!(sl > 0)) noStopCount++;
+                    } else {
+                        if (sl > 0 && sl < avg) openRiskKrw += (avg - sl) * qty * (isUs ? fx : 1);
+                        else if (!(sl > 0)) noStopCount++;
+                    }
+                }
+            });
+        } catch (e) {}
+
+        const budgetKrw = capKrw > 0 ? capKrw * (maxHeatPct / 100) : 0;
+        const heatPct = capKrw > 0 ? (openRiskKrw / capKrw) * 100 : 0;
+        const remainKrw = Math.max(0, budgetKrw - openRiskKrw);
+        return { capKrw, maxHeatPct, budgetKrw, openRiskKrw, remainKrw, heatPct, openPlans, curLossStreak, heldCount, noStopCount };
+    }
+
+    function saveQuickStockNote(code, name, memoText) {
+        const key = String(code || '').trim().toUpperCase();
+        const cleanMemo = String(memoText || '').trim().slice(0, 140);
+        if (!key || !cleanMemo) return false;
+        try {
+            const raw = localStorage.getItem('dajavata_stock_notes_v1');
+            const parsed = raw ? JSON.parse(raw) : {};
+            const all = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+            const prev = (all[key] && typeof all[key] === 'object') ? all[key] : {};
+            const tags = Array.isArray(prev.tags) ? prev.tags.slice(0, 8) : [];
+            all[key] = { memo: cleanMemo, tags, updatedAt: Date.now() };
+            localStorage.setItem('dajavata_stock_notes_v1', JSON.stringify(all));
+            showProToast(`📝 [${name || key}(${key})] 개인 메모 저장 완료: "${cleanMemo}"`);
+            return true;
+        } catch (e) {
+            showProToast('메모 저장 중 오류가 발생했습니다.', true);
+            return false;
+        }
+    }
 
     function getWatchlistStatusBadgesHtml(code, fallbackPx = 0) {
         try {
@@ -602,7 +676,23 @@
         return results.slice(0, limit);
     }
 
-    function executeSlashCommand(cmd, stockObj = null) {
+    function executeSlashCommand(cmd, stockObj = null, extraText = '') {
+        if (cmd === '/wl') {
+            navigateProView('pro-watchlist');
+            return;
+        }
+        if (cmd === '/heat') {
+            if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                window.TraderRoom.navigate('trader-calc');
+            }
+            return;
+        }
+        if (cmd === '/note') {
+            if (stockObj && stockObj.code && extraText) {
+                saveQuickStockNote(stockObj.code, stockObj.name || stockObj.code, extraText);
+            }
+            return;
+        }
         if (cmd === '/xray') {
             if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                 window.TraderRoom.navigate('trader-analytics');
@@ -659,12 +749,12 @@
             <div class="pro-cmdk-dialog" role="dialog" aria-label="다자바타 통합 커맨드 팔레트">
                 <div class="pro-cmdk-input-wrap">
                     <i class="ph-bold ph-magnifying-glass"></i>
-                    <input type="text" id="pro-cmdk-input" class="pro-cmdk-input" placeholder="종목·티커·테마 또는 /명령어 (/calc NVDA, /avwap 삼성전자, /xray, /backup)..." autocomplete="off">
+                    <input type="text" id="pro-cmdk-input" class="pro-cmdk-input" placeholder="종목·티커·테마 또는 /명령어 (/heat, /note NVDA 메모, /wl, /calc, /avwap)..." autocomplete="off">
                     <button type="button" class="pro-btn sm" id="pro-cmdk-close">ESC</button>
                 </div>
                 <div class="pro-cmdk-results" id="pro-cmdk-results"></div>
                 <div class="pro-cmdk-footer">
-                    <span>↑↓ 이동 · Enter 실행 · / 슬래시 명령어 · ESC 닫기</span>
+                    <span>↑↓ 이동 · Enter 실행 · /heat · /note · /wl · /calc · ESC 닫기</span>
                     <span>국내 4,300+ · 미국 6,000+ · 테마 265+</span>
                 </div>
             </div>
@@ -721,7 +811,7 @@
         if (item.kind === 'slash-fill') {
             const inp = document.getElementById('pro-cmdk-input');
             if (inp) {
-                inp.value = `${item.cmd} `;
+                inp.value = item.fillValue || `${item.cmd} `;
                 inp.focus();
                 renderCmdkResults(inp.value);
             }
@@ -729,7 +819,7 @@
         }
         closeCommandPalette();
         if (item.kind === 'slash-exec') {
-            executeSlashCommand(item.cmd, item.raw || null);
+            executeSlashCommand(item.cmd, item.raw || null, item.extraText || '');
             return;
         }
         if (item.kind === 'nav') {
@@ -782,7 +872,106 @@
             const argPart = parts.slice(1).join(' ').trim();
             const exactCmd = SLASH_COMMANDS.find(c => c.cmd === cmdPart);
 
-            if (exactCmd && !exactCmd.needsTicker) {
+            if (exactCmd && exactCmd.cmd === '/heat') {
+                const ht = computeCmdkLiveHeat();
+                const isOver = ht.capKrw > 0 && ht.heatPct >= ht.maxHeatPct;
+                html += `<div class="pro-cmdk-group-title">🔥 실시간 Portfolio Heat & 리스크 가드레일 (로컬 즉시 연산)</div>`;
+                html += `
+                    <div class="pro-cmdk-heat-card">
+                        <div class="pro-cmdk-heat-head">
+                            <span>계좌 오픈 리스크 현황 (${ht.heldCount}종목 보유)</span>
+                            <span class="${isOver ? 'pro-sec-warn' : 'pro-sec-ok'}">${ht.capKrw > 0 ? `${ht.heatPct.toFixed(2)}% / 한도 ${ht.maxHeatPct}%${isOver ? ' ⚠️ 초과' : ' ✓ 안전'}` : '자본금 미설정'}</span>
+                        </div>
+                        <div class="pro-cmdk-heat-grid">
+                            <div class="pro-cmdk-heat-stat">
+                                <span class="hlbl">사용 중인 리스크 (KRW)</span>
+                                <strong class="hval">${fmtNum(Math.round(ht.openRiskKrw))}원</strong>
+                                <span class="hsub">${ht.noStopCount > 0 ? `손절 미설정 ${ht.noStopCount}종목` : '전 종목 손절가 확인'}</span>
+                            </div>
+                            <div class="pro-cmdk-heat-stat">
+                                <span class="hlbl">잔여 리스크 한도</span>
+                                <strong class="hval">${fmtNum(Math.round(ht.remainKrw))}원</strong>
+                                <span class="hsub">총 한도 ${fmtNum(Math.round(ht.budgetKrw))}원</span>
+                            </div>
+                            <div class="pro-cmdk-heat-stat">
+                                <span class="hlbl">진행 중 시나리오</span>
+                                <strong class="hval">${ht.openPlans}건</strong>
+                                <span class="hsub">진행중·초안 기준</span>
+                            </div>
+                            <div class="pro-cmdk-heat-stat">
+                                <span class="hlbl">현재 연속 손실 스트릭</span>
+                                <strong class="hval ${ht.curLossStreak >= 2 ? 'pro-pos' : ''}">${ht.curLossStreak}연패</strong>
+                                <span class="hsub">${ht.curLossStreak >= 2 ? '🛡️ 1R 비중 축소 권장' : '정상 심리 구간'}</span>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                const idxCalc = cmdkFlatItems.length;
+                cmdkFlatItems.push({ kind: 'slash-exec', cmd: '/heat' });
+                html += `
+                    <div class="pro-cmdk-item active" data-cmdk-idx="${idxCalc}">
+                        <div class="pro-cmdk-item-main">
+                            <span class="pro-cmdk-badge cmd">/heat</span>
+                            <span class="pro-cmdk-name">포지션 & 리스크 사이징 계산기 열기</span>
+                            <span class="pro-cmdk-meta">계좌 1R · 최대 Heat 설정 수정</span>
+                        </div>
+                        <div class="pro-cmdk-actions"><span class="pro-cmdk-act-btn">Enter</span></div>
+                    </div>
+                `;
+                const idxWl = cmdkFlatItems.length;
+                cmdkFlatItems.push({ kind: 'slash-exec', cmd: '/wl' });
+                html += `
+                    <div class="pro-cmdk-item" data-cmdk-idx="${idxWl}">
+                        <div class="pro-cmdk-item-main">
+                            <span class="pro-cmdk-badge cmd">/wl</span>
+                            <span class="pro-cmdk-name">실시간 워치리스트에서 손절가(SL) 점검</span>
+                            <span class="pro-cmdk-meta">보유 ${ht.heldCount}종목 관리</span>
+                        </div>
+                        <div class="pro-cmdk-actions"><span class="pro-cmdk-act-btn">이동</span></div>
+                    </div>
+                `;
+            } else if (exactCmd && exactCmd.cmd === '/note' && (argPart.length > 0 || rawQuery.endsWith(' '))) {
+                const noteMatch = argPart.match(/^(\S+)(?:\s+([\s\S]+))?$/);
+                const tickerQuery = noteMatch ? noteMatch[1] : '';
+                const memoBody = noteMatch && noteMatch[2] ? noteMatch[2].trim() : '';
+                const matches = findCombinedTickerMatches(tickerQuery, 5);
+                html += `<div class="pro-cmdk-group-title">📝 /note 종목 개인 메모 즉시 저장 (Enter 저장)</div>`;
+                if (matches.length > 0 && memoBody) {
+                    matches.forEach(m => {
+                        const idx = cmdkFlatItems.length;
+                        cmdkFlatItems.push({ kind: 'slash-exec', cmd: '/note', raw: m.raw, extraText: memoBody });
+                        html += `
+                            <div class="pro-cmdk-item ${idx === 0 ? 'active' : ''}" data-cmdk-idx="${idx}">
+                                <div class="pro-cmdk-item-main">
+                                    <span class="pro-cmdk-badge cmd">/note</span>
+                                    <span class="pro-cmdk-badge ${m.kind === 'us' ? 'us' : 'kr'}">${m.kind === 'us' ? 'US' : 'KRX'}</span>
+                                    <span class="pro-cmdk-name">${esc(m.name)} (${esc(m.code)})</span>
+                                    <span class="pro-cmdk-meta">"${esc(memoBody.slice(0, 60))}${memoBody.length > 60 ? '…' : ''}"</span>
+                                </div>
+                                <div class="pro-cmdk-actions"><span class="pro-cmdk-act-btn">Enter 저장</span></div>
+                            </div>
+                        `;
+                    });
+                } else if (matches.length > 0) {
+                    matches.forEach(m => {
+                        const idx = cmdkFlatItems.length;
+                        cmdkFlatItems.push({ kind: 'slash-fill', cmd: '/note', fillValue: `/note ${m.code} ` });
+                        html += `
+                            <div class="pro-cmdk-item ${idx === 0 ? 'active' : ''}" data-cmdk-idx="${idx}">
+                                <div class="pro-cmdk-item-main">
+                                    <span class="pro-cmdk-badge cmd">/note</span>
+                                    <span class="pro-cmdk-badge ${m.kind === 'us' ? 'us' : 'kr'}">${m.kind === 'us' ? 'US' : 'KRX'}</span>
+                                    <span class="pro-cmdk-name">${esc(m.name)}</span>
+                                    <span class="pro-cmdk-meta">${esc(m.code)} · 뒤에 메모 내용을 입력하세요</span>
+                                </div>
+                                <div class="pro-cmdk-actions"><span class="pro-cmdk-act-btn">선택</span></div>
+                            </div>
+                        `;
+                    });
+                } else {
+                    html += `<div style="padding:18px; text-align:center; font-size:12.5px;" class="pro-muted">사용법: <code>/note NVDA 20일선 지지 확인</code> 또는 <code>/note 삼성전자 실적발표 대기</code></div>`;
+                }
+            } else if (exactCmd && !exactCmd.needsTicker) {
                 const idx = cmdkFlatItems.length;
                 cmdkFlatItems.push({ kind: 'slash-exec', cmd: exactCmd.cmd });
                 html += `<div class="pro-cmdk-group-title">⚡ 즉시 실행 명령</div>`;
@@ -1216,7 +1405,7 @@
             if (minOff !== null && (off52 === null || off52 < minOff)) continue;
             if (maxOff !== null && (off52 === null || off52 > maxOff)) continue;
 
-            const neg52 = Number(s.neglect52);
+            const neg52 = (s.neglect52 === null || s.neglect52 === undefined || s.neglect52 === '') ? NaN : Number(s.neglect52);
             if (minNeg !== null && (isNaN(neg52) || neg52 < minNeg)) continue;
             if (maxNeg !== null && (isNaN(neg52) || neg52 > maxNeg)) continue;
 
@@ -1352,7 +1541,7 @@
 
             <div class="pro-card" style="display:flex; flex-direction:column; gap:14px;">
                 <div class="pro-preset-bar">
-                    <span style="font-size:12px; font-weight:800; color:#94a3b8; margin-right:4px;">⚡ 원클릭 전략 프리셋:</span>
+                    <span class="pro-muted" style="font-size:12px; font-weight:800; margin-right:4px;">⚡ 원클릭 전략 프리셋:</span>
                     ${BUILTIN_PRESETS.map((p, i) => {
                         const presetLabel = (isUsMkt && p.usName) ? p.usName : p.name;
                         const isActive = proState.activePresetName === p.name || (p.usName && proState.activePresetName === p.usName);
@@ -1367,7 +1556,7 @@
                 </div>
 
                 <div class="pro-preset-bar" style="padding-top:2px;">
-                    <span style="font-size:12px; font-weight:800; color:#94a3b8; margin-right:4px;">🔍 개인화 빠른 필터:</span>
+                    <span class="pro-muted" style="font-size:12px; font-weight:800; margin-right:4px;">🔍 개인화 빠른 필터:</span>
                     <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerOnlyDrawn ? 'active' : ''}" id="pro-scr-toggle-drawn">✏️ 작도 종목만</button>
                     <button type="button" class="pro-preset-chip pro-quick-toggle ${proState.screenerOnlyWatch ? 'active' : ''}" id="pro-scr-toggle-watch">⭐ 워치리스트만</button>
                     ${proState.activeAutoIndicators.length ? `<span class="pro-inline-tag draw" style="font-size:11px; padding:4px 9px;">⚡ 차트 자동 지표 연동: <b>${esc(proState.activeAutoIndicators.map(x => x.toUpperCase()).join(' · '))}</b></span>` : ''}
@@ -1442,7 +1631,7 @@
                     검색 결과: <strong style="color:#38bdf8;">${fmtNum(filtered.length)}종목</strong> ${filtered.length > 150 ? '<span style="color:#64748b; font-weight:500;">(상위 150종목 표시 · CSV는 최대 500종목)</span>' : ''}
                 </span>
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;" id="pro-scr-batch-bar">
-                    <span id="pro-scr-sel-cnt" style="font-size:11.5px; color:#94a3b8;">체크박스로 종목 선택(최대 8종) →</span>
+                    <span id="pro-scr-sel-cnt" class="pro-muted" style="font-size:11.5px;">체크박스로 종목 선택(최대 8종) →</span>
                     <button type="button" class="pro-btn sm" id="pro-scr-batch-watch" disabled>⭐ 워치리스트 일괄 추가</button>
                     <button type="button" class="pro-btn sm primary" id="pro-scr-batch-xray" disabled>🧬 선택 종목 X-Ray 즉시 백테스트</button>
                 </div>
@@ -2375,7 +2564,7 @@
                         <strong class="pro-strong-title" style="font-size:12.5px;"><i class="ph-fill ph-fire" style="color:#f59e0b;"></i> 총 계좌 오픈 리스크 (Portfolio Heat)</strong>
                         <span class="${heatPct >= maxHeatPct ? 'pro-sec-warn' : 'pro-sec-ok'}">${heatPct >= maxHeatPct ? `⚠️ ${heatPct.toFixed(1)}% / 한도 ${maxHeatPct}% 초과` : (capKrw > 0 ? `✓ ${heatPct.toFixed(1)}% / 한도 ${maxHeatPct}%` : '자본금 미설정')}</span>
                     </div>
-                    <div style="font-size:12px; color:#94a3b8; line-height:1.5;">
+                    <div class="pro-muted" style="font-size:12px; line-height:1.5;">
                         보유 전 종목 동시 손절 시 예상 손실: <strong class="pro-strong-title">${fmtNum(Math.round(openRiskKrw))}원</strong>
                         ${noStopCnt > 0 ? `<div class="pro-sec-warn" style="display:inline-block; margin-top:4px;">⚠️ 손절가 미설정 보유 ${noStopCnt}종목</div>` : ''}
                     </div>
@@ -2390,7 +2579,7 @@
                     </div>
                     <div style="display:flex; flex-wrap:wrap; gap:6px;">
                         ${secList.slice(0, 5).map((s, i) => `
-                            <span style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:#94a3b8; background:rgba(148,163,184,0.1); padding:2px 8px; border-radius:5px;">
+                            <span class="pro-muted" style="display:inline-flex; align-items:center; gap:5px; font-size:11px; background:rgba(148,163,184,0.1); padding:2px 8px; border-radius:5px;">
                                 <span style="width:7px; height:7px; border-radius:50%; background:${barColors[i % barColors.length]};"></span>
                                 <span>${esc(s.sector)} <b>${s.pct.toFixed(0)}%</b></span>
                             </span>

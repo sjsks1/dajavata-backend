@@ -1174,6 +1174,53 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             f"has_nw_sync={has_nw_sync} errs={p_err[:2]}",
         )
 
+        # 9-9. v103: View-aware CSS promotion, Scanner U-1 Position Quick-Editor, U-2 3-TF Trend Strip & C-01 Marcap Sort
+        page.goto(f"{base_url}/?view=scanner&code=005930&tf=1D", wait_until="domcontentloaded")
+        page.wait_for_selector("#cs-btn-edit-my-pos", state="visible", timeout=timeout_ms)
+        page.wait_for_function(
+            "() => (document.getElementById('cs-stock-header')?.innerText || '').includes('마지막 봉')",
+            timeout=timeout_ms,
+        )
+        v103_sc = page.evaluate("""() => {
+            const cssPromoted = document.querySelector('link[data-view-css="scanner"]')?.media === 'all';
+            const editBtn = document.getElementById('cs-btn-edit-my-pos');
+            let popOpened = false;
+            if (editBtn) {
+                editBtn.click();
+                const pop = document.getElementById('cs-my-pos-pop');
+                popOpened = !!(pop && getComputedStyle(pop).display !== 'none');
+                if (pop) pop.style.display = 'none';
+            }
+            const trendTxt = document.getElementById('cs-mtf-trend-strip')?.innerText || '';
+            const hasTrendStrip = trendTxt.includes('일') && trendTxt.includes('주') && trendTxt.includes('월');
+            return { cssPromoted, popOpened, hasTrendStrip, trendTxt };
+        }""")
+        record(
+            "v103 Scanner deep-link CSS promotion, U-1 Position Quick-Editor & U-2 3-TF Trend Strip",
+            v103_sc["cssPromoted"] and v103_sc["popOpened"] and v103_sc["hasTrendStrip"] and len(p_err) == 0,
+            str(v103_sc),
+        )
+
+        # 9-10. v103: News Wire ?tab=disc URL sync + Global Ctrl+K /heat command
+        page.goto(f"{base_url}/?view=news-wire&tab=disc", wait_until="domcontentloaded")
+        page.wait_for_selector("#nw-btn-auto-sync", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(400)
+        nw_tab_ok = page.evaluate("""() => ({
+            urlTab: new URLSearchParams(location.search).get('tab'),
+            activeTab: document.querySelector('.nw-tab-btn.active')?.getAttribute('data-tab') || ''
+        })""")
+        page.keyboard.press("Control+k")
+        page.wait_for_selector("#pro-cmdk-input", state="visible", timeout=6000)
+        page.fill("#pro-cmdk-input", "/heat")
+        page.wait_for_timeout(300)
+        cmdk_heat = page.evaluate("() => !!(document.querySelector('#pro-cmdk-results .pro-cmdk-heat-card') || (document.getElementById('pro-cmdk-results')?.innerText || '').includes('Portfolio Heat'))")
+        page.keyboard.press("Escape")
+        record(
+            "v103 U-8 News Wire ?tab=disc URL sync & U-6 Ctrl+K /heat command",
+            nw_tab_ok["urlTab"] == "disc" and cmdk_heat and len(p_err) == 0,
+            f"nw={nw_tab_ok} cmdk_heat={cmdk_heat}",
+        )
+
         record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()

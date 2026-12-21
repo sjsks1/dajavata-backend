@@ -769,7 +769,7 @@
     inset: 0;
     background: rgba(0, 0, 0, 0.75);
     backdrop-filter: blur(4px);
-    z-index: 500;
+    z-index: 11000;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1585,6 +1585,10 @@ body.light-theme .tw-cal-select {
     border-color: #cbd5e1;
     color: #0f172a;
 }
+body.light-theme .tw-input-wrapper select,
+body.light-theme input[type="date"] {
+    color-scheme: light;
+}
 body.light-theme .tw-input-wrapper select option {
     background-color: #ffffff;
     color: #0f172a;
@@ -1952,7 +1956,7 @@ body.light-theme .tw-day-trade-note {
 .tw-rp-fx b { color: #38bdf8; }
 .tw-rp-fields {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr)) auto;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) auto auto;
     gap: 8px;
     align-items: end;
 }
@@ -1984,7 +1988,8 @@ body.light-theme .tw-day-trade-note {
     outline: none;
     border-color: #38bdf8;
 }
-.tw-rp-save-btn {
+.tw-rp-save-btn,
+.tw-rp-sync-btn {
     height: 33px;
     white-space: nowrap;
 }
@@ -2215,17 +2220,34 @@ body.light-theme .tw-coach-pos { color: #047857 !important; }
 body.light-theme .tw-coach-neg { color: #b91c1c !important; }
 
 /* Mobile 375px Calendar & Profile Responsive Fixes */
+@media (max-width: 1180px) {
+    .tw-rp-fields {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .tw-rp-sync-btn {
+        grid-column: 1 / -1;
+        width: 100%;
+    }
+}
+
 @media (max-width: 900px) {
     .tw-rp-fields {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .tw-rp-save-btn {
+    .tw-rp-save-btn,
+    .tw-rp-sync-btn {
         grid-column: 1 / -1;
         width: 100%;
     }
 }
 
 @media (max-width: 640px) {
+    .tw-modal-overlay {
+        padding: 10px;
+    }
+    .tw-modal {
+        padding: 16px;
+    }
     .tw-calendar-header {
         flex-direction: column;
         align-items: stretch;
@@ -2511,5 +2533,195 @@ body.light-theme .tw-tranche-meta strong.neg { color: #b91c1c; }
         align-items: flex-start;
     }
 }
+
+/* ==========================================================================
+   v103 NEW COMPONENTS: Snapshot Badge, Journal Filter Pills, Dual-R Preview,
+   Collapsible Scale-Out 1R Calculator (Dark + Light WCAG AA)
+   ========================================================================== */
+.tw-badge-snapshot {
+    background: rgba(168, 85, 247, 0.16);
+    color: #c4b5fd;
+    border: 1px solid rgba(168, 85, 247, 0.42);
+    font-size: 10.5px;
+    font-weight: 700;
+}
+body.light-theme .tw-badge-snapshot {
+    background: #f3e8ff;
+    color: #6d28d9;
+    border-color: #c4b5fd;
+}
+
+.tw-journal-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+.tw-jf-pill {
+    padding: 4px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(255, 255, 255, 0.04);
+    color: #cbd5e1;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.15s ease;
+}
+.tw-jf-pill:hover {
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+.tw-jf-pill.active {
+    background: rgba(56, 189, 248, 0.2);
+    border-color: #38bdf8;
+    color: #e0f2fe;
+}
+body.light-theme .tw-jf-pill {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .tw-jf-pill:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+    border-color: #94a3b8;
+}
+body.light-theme .tw-jf-pill.active {
+    background: #2563eb;
+    border-color: #1d4ed8;
+    color: #ffffff;
+}
+
+.tw-dual-r-preview {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 14px 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+}
+.tw-dual-r-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+.tw-dual-r-item .dr-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+}
+.tw-dual-r-item .dr-val {
+    font-size: 16px;
+    font-weight: 800;
+    color: #f8fafc;
+    font-variant-numeric: tabular-nums;
+}
+.tw-dual-r-item .dr-sub {
+    font-size: 10.5px;
+    color: #94a3b8;
+}
+body.light-theme .tw-dual-r-preview {
+    background: #f0f9ff;
+    border-color: #7dd3fc;
+}
+body.light-theme .tw-dual-r-item .dr-lbl,
+body.light-theme .tw-dual-r-item .dr-sub {
+    color: #475569;
+}
+body.light-theme .tw-dual-r-item .dr-val {
+    color: #0f172a;
+}
+
+.tw-scaleout-box {
+    margin: 12px 0 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    background: rgba(15, 23, 42, 0.55);
+    overflow: hidden;
+}
+.tw-scaleout-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 14px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #e0f2fe;
+    list-style: none;
+    user-select: none;
+}
+.tw-scaleout-summary::-webkit-details-marker { display: none; }
+.tw-scaleout-body {
+    padding: 12px 14px 14px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+.tw-scaleout-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.tw-scaleout-row {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+}
+.tw-scaleout-tag {
+    font-size: 11px;
+    font-weight: 700;
+    color: #7dd3fc;
+    white-space: nowrap;
+}
+.tw-scaleout-result {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.65);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    font-size: 12px;
+    color: #e2e8f0;
+}
+body.light-theme .tw-scaleout-box {
+    background: #f8fafc;
+    border-color: #93c5fd;
+}
+body.light-theme .tw-scaleout-summary {
+    color: #0f172a;
+}
+body.light-theme .tw-scaleout-tag {
+    color: #0369a1;
+}
+body.light-theme .tw-scaleout-result {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+@media (max-width: 640px) {
+    .tw-dual-r-preview {
+        grid-template-columns: 1fr;
+    }
+    .tw-scaleout-row {
+        grid-template-columns: 1fr 1fr;
+    }
+    .tw-scaleout-tag {
+        grid-column: 1 / -1;
+    }
+}
+
 
 

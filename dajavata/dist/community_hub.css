@@ -1173,14 +1173,21 @@ body.light-theme .al-modal-box [style*="#a7f3d0"],
 body.light-theme .al-modal-box [style*="#a7f3d0"] b {
     color: #047857 !important;
 }
+.al-modal-title {
+    font-size: 16px;
+    color: #f8fafc;
+}
 body.light-theme .al-modal-header {
     background: #f8fafc;
     border-bottom-color: #e2e8f0;
     color: #0f172a;
 }
+body.light-theme .al-modal-title,
+body.light-theme .al-modal-header strong {
+    color: #0f172a !important;
+}
 body.light-theme .al-modal-header h2,
 body.light-theme .al-modal-header h3,
-body.light-theme .al-modal-header strong,
 body.light-theme .al-modal-body h3,
 body.light-theme .al-modal-body h4,
 body.light-theme .al-modal-body label,
@@ -1190,7 +1197,9 @@ body.light-theme .al-modal-body strong {
 body.light-theme .al-modal-body p,
 body.light-theme .al-modal-body small,
 body.light-theme .al-modal-body span[style*="#94a3b8"],
-body.light-theme .al-modal-body span[style*="#cbd5e1"] {
+body.light-theme .al-modal-body span[style*="#cbd5e1"],
+body.light-theme .al-modal-body div[style*="#cbd5e1"],
+body.light-theme .al-modal-body label[style*="#94a3b8"] {
     color: #475569 !important;
 }
 body.light-theme .al-modal-body input,
