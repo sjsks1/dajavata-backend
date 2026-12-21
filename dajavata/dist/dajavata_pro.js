@@ -569,7 +569,22 @@
         return { capKrw, maxHeatPct, budgetKrw, openRiskKrw, remainKrw, heatPct, openPlans, curLossStreak, heldCount, noStopCount };
     }
 
-    function saveQuickStockNote(code, name, memoText) {
+    function getExistingStockNote(code) {
+        const key = String(code || '').trim().toUpperCase();
+        if (!key) return '';
+        try {
+            const raw = localStorage.getItem('dajavata_stock_notes_v1');
+            if (!raw) return '';
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
+            const rec = parsed[key];
+            return (rec && typeof rec.memo === 'string') ? rec.memo.trim() : '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function saveQuickStockNote(code, name, memoText, mode = 'overwrite') {
         const key = String(code || '').trim().toUpperCase();
         const cleanMemo = String(memoText || '').trim().slice(0, 140);
         if (!key || !cleanMemo) return false;
@@ -578,15 +593,94 @@
             const parsed = raw ? JSON.parse(raw) : {};
             const all = (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
             const prev = (all[key] && typeof all[key] === 'object') ? all[key] : {};
+            const prevMemo = typeof prev.memo === 'string' ? prev.memo.trim() : '';
+            let finalMemo = cleanMemo;
+            if (mode === 'append' && prevMemo) {
+                finalMemo = `${prevMemo} | ${cleanMemo}`;
+                if (finalMemo.length > 140) finalMemo = finalMemo.slice(finalMemo.length - 140);
+            }
             const tags = Array.isArray(prev.tags) ? prev.tags.slice(0, 8) : [];
-            all[key] = { memo: cleanMemo, tags, updatedAt: Date.now() };
+            all[key] = { memo: finalMemo, tags, updatedAt: Date.now() };
             localStorage.setItem('dajavata_stock_notes_v1', JSON.stringify(all));
-            showProToast(`📝 [${name || key}(${key})] 개인 메모 저장 완료: "${cleanMemo}"`);
+            try {
+                window.dispatchEvent(new CustomEvent('dajavata:stock-notes-updated', { detail: { code: key } }));
+            } catch (e) {}
+            const modeLabel = (mode === 'append' && prevMemo) ? '덧붙이기' : '저장';
+            showProToast(`📝 [${name || key}(${key})] 개인 메모 ${modeLabel} 완료: "${finalMemo}"`);
             return true;
         } catch (e) {
             showProToast('메모 저장 중 오류가 발생했습니다.', true);
             return false;
         }
+    }
+
+    function parseNoteCommandArg(argPart) {
+        const trimmed = String(argPart || '').trim();
+        if (!trimmed) return { matches: [], memoBody: '' };
+        const low = trimmed.toLowerCase();
+
+        // 1. 유니버스(KRX + US)에서 공백 포함 종목명/티커 최장 prefix 우선 매칭 (예: "KODEX 200 지지 확인")
+        let bestPrefixMatch = null;
+        let bestPrefixLen = 0;
+        let bestPrefixScore = -1;
+
+        const considerPrefix = (candidateStr, kind, code, name, rawObj, marcapNum) => {
+            const cand = String(candidateStr || '').trim();
+            if (!cand) return;
+            const cLow = cand.toLowerCase();
+            if (low === cLow || low.startsWith(cLow + ' ')) {
+                const len = cLow.length;
+                const score = Number(marcapNum || 0);
+                if (len > bestPrefixLen || (len === bestPrefixLen && score > bestPrefixScore)) {
+                    bestPrefixLen = len;
+                    bestPrefixScore = score;
+                    const live = resolveLivePriceChg(code, rawObj.current_price ?? rawObj.price ?? 0, rawObj.day1 ?? rawObj.chg ?? 0);
+                    bestPrefixMatch = {
+                        kind,
+                        code,
+                        name,
+                        price: live.price,
+                        chg: live.chg,
+                        raw: { ...rawObj, code, name, current_price: live.price, day1: live.chg, isOverseas: kind === 'us' }
+                    };
+                }
+            }
+        };
+
+        const krStocks = Array.isArray(window.allStocks) ? window.allStocks : [];
+        for (let i = 0; i < krStocks.length; i++) {
+            const s = krStocks[i];
+            if (!s) continue;
+            const mc = Number(s.marcap || 0);
+            if (s.name) considerPrefix(s.name, 'kr', s.code, s.name, s, mc);
+            if (s.code) considerPrefix(s.code, 'kr', s.code, s.name || s.code, s, mc + 1);
+        }
+        const usPool = Array.isArray(proState.usPool) ? proState.usPool : [];
+        for (let i = 0; i < usPool.length; i++) {
+            const u = usPool[i];
+            if (!u) continue;
+            if (u.code) considerPrefix(u.code, 'us', u.code, u.name || u.code, u, 2);
+            if (u.name) considerPrefix(u.name, 'us', u.code, u.name, u, 1);
+        }
+
+        if (bestPrefixMatch) {
+            const memoBody = trimmed.slice(bestPrefixLen).trim();
+            return { matches: [bestPrefixMatch], memoBody };
+        }
+
+        // 2. 공백 포함 종목명을 아직 입력 중인 경우(예: "KODEX 20") 전체 문자열 매칭 우선
+        if (/\s/.test(trimmed)) {
+            const wholeMatches = findCombinedTickerMatches(trimmed, 5);
+            if (wholeMatches.length > 0) {
+                return { matches: wholeMatches, memoBody: '' };
+            }
+        }
+
+        // 3. 기본 첫 토큰 분리 폴백
+        const noteMatch = trimmed.match(/^(\S+)(?:\s+([\s\S]+))?$/);
+        const tickerQuery = noteMatch ? noteMatch[1] : '';
+        const memoBody = noteMatch && noteMatch[2] ? noteMatch[2].trim() : '';
+        return { matches: findCombinedTickerMatches(tickerQuery, 5), memoBody };
     }
 
     function getWatchlistStatusBadgesHtml(code, fallbackPx = 0) {
@@ -676,7 +770,7 @@
         return results.slice(0, limit);
     }
 
-    function executeSlashCommand(cmd, stockObj = null, extraText = '') {
+    function executeSlashCommand(cmd, stockObj = null, extraText = '', noteMode = 'overwrite') {
         if (cmd === '/wl') {
             navigateProView('pro-watchlist');
             return;
@@ -689,7 +783,7 @@
         }
         if (cmd === '/note') {
             if (stockObj && stockObj.code && extraText) {
-                saveQuickStockNote(stockObj.code, stockObj.name || stockObj.code, extraText);
+                saveQuickStockNote(stockObj.code, stockObj.name || stockObj.code, extraText, noteMode || 'overwrite');
             }
             return;
         }
@@ -819,7 +913,8 @@
         }
         closeCommandPalette();
         if (item.kind === 'slash-exec') {
-            executeSlashCommand(item.cmd, item.raw || null, item.extraText || '');
+            const effMode = (subAction === 'append' || subAction === 'overwrite') ? subAction : (item.noteMode || 'overwrite');
+            executeSlashCommand(item.cmd, item.raw || null, item.extraText || '', effMode);
             return;
         }
         if (item.kind === 'nav') {
@@ -931,29 +1026,63 @@
                     </div>
                 `;
             } else if (exactCmd && exactCmd.cmd === '/note' && (argPart.length > 0 || rawQuery.endsWith(' '))) {
-                const noteMatch = argPart.match(/^(\S+)(?:\s+([\s\S]+))?$/);
-                const tickerQuery = noteMatch ? noteMatch[1] : '';
-                const memoBody = noteMatch && noteMatch[2] ? noteMatch[2].trim() : '';
-                const matches = findCombinedTickerMatches(tickerQuery, 5);
+                const { matches, memoBody } = parseNoteCommandArg(argPart);
                 html += `<div class="pro-cmdk-group-title">📝 /note 종목 개인 메모 즉시 저장 (Enter 저장)</div>`;
                 if (matches.length > 0 && memoBody) {
                     matches.forEach(m => {
-                        const idx = cmdkFlatItems.length;
-                        cmdkFlatItems.push({ kind: 'slash-exec', cmd: '/note', raw: m.raw, extraText: memoBody });
-                        html += `
-                            <div class="pro-cmdk-item ${idx === 0 ? 'active' : ''}" data-cmdk-idx="${idx}">
-                                <div class="pro-cmdk-item-main">
-                                    <span class="pro-cmdk-badge cmd">/note</span>
-                                    <span class="pro-cmdk-badge ${m.kind === 'us' ? 'us' : 'kr'}">${m.kind === 'us' ? 'US' : 'KRX'}</span>
-                                    <span class="pro-cmdk-name">${esc(m.name)} (${esc(m.code)})</span>
-                                    <span class="pro-cmdk-meta">"${esc(memoBody.slice(0, 60))}${memoBody.length > 60 ? '…' : ''}"</span>
+                        const existingMemo = getExistingStockNote(m.code);
+                        const shortNew = `${memoBody.slice(0, 56)}${memoBody.length > 56 ? '…' : ''}`;
+                        if (existingMemo) {
+                            const shortPrev = `${existingMemo.slice(0, 42)}${existingMemo.length > 42 ? '…' : ''}`;
+                            const idxApp = cmdkFlatItems.length;
+                            cmdkFlatItems.push({ kind: 'slash-exec', cmd: '/note', raw: m.raw, extraText: memoBody, noteMode: 'append' });
+                            html += `
+                                <div class="pro-cmdk-item ${idxApp === 0 ? 'active' : ''}" data-cmdk-idx="${idxApp}">
+                                    <div class="pro-cmdk-item-main" style="flex-wrap:wrap; row-gap:3px;">
+                                        <span class="pro-cmdk-badge cmd">/note</span>
+                                        <span class="pro-cmdk-badge ${m.kind === 'us' ? 'us' : 'kr'}">${m.kind === 'us' ? 'US' : 'KRX'}</span>
+                                        <span class="pro-cmdk-name">${esc(m.name)} (${esc(m.code)})</span>
+                                        <span class="pro-cmdk-meta">➕ 기존 메모에 덧붙이기: "${esc(shortNew)}"</span>
+                                        <span class="pro-cmdk-note-prev">기존 메모: "${esc(shortPrev)}"</span>
+                                    </div>
+                                    <div class="pro-cmdk-actions">
+                                        <button type="button" class="pro-cmdk-act-btn" data-sub="append">➕ 덧붙이기 (Enter)</button>
+                                        <button type="button" class="pro-cmdk-act-btn" data-sub="overwrite">✏️ 덮어쓰기</button>
+                                    </div>
                                 </div>
-                                <div class="pro-cmdk-actions"><span class="pro-cmdk-act-btn">Enter 저장</span></div>
-                            </div>
-                        `;
+                            `;
+                            const idxOv = cmdkFlatItems.length;
+                            cmdkFlatItems.push({ kind: 'slash-exec', cmd: '/note', raw: m.raw, extraText: memoBody, noteMode: 'overwrite' });
+                            html += `
+                                <div class="pro-cmdk-item" data-cmdk-idx="${idxOv}">
+                                    <div class="pro-cmdk-item-main">
+                                        <span class="pro-cmdk-badge cmd">/note</span>
+                                        <span class="pro-cmdk-badge ${m.kind === 'us' ? 'us' : 'kr'}">${m.kind === 'us' ? 'US' : 'KRX'}</span>
+                                        <span class="pro-cmdk-name">${esc(m.name)} (${esc(m.code)})</span>
+                                        <span class="pro-cmdk-meta">✏️ 새 메모로 덮어쓰기: "${esc(shortNew)}"</span>
+                                    </div>
+                                    <div class="pro-cmdk-actions"><button type="button" class="pro-cmdk-act-btn" data-sub="overwrite">덮어쓰기</button></div>
+                                </div>
+                            `;
+                        } else {
+                            const idx = cmdkFlatItems.length;
+                            cmdkFlatItems.push({ kind: 'slash-exec', cmd: '/note', raw: m.raw, extraText: memoBody, noteMode: 'overwrite' });
+                            html += `
+                                <div class="pro-cmdk-item ${idx === 0 ? 'active' : ''}" data-cmdk-idx="${idx}">
+                                    <div class="pro-cmdk-item-main">
+                                        <span class="pro-cmdk-badge cmd">/note</span>
+                                        <span class="pro-cmdk-badge ${m.kind === 'us' ? 'us' : 'kr'}">${m.kind === 'us' ? 'US' : 'KRX'}</span>
+                                        <span class="pro-cmdk-name">${esc(m.name)} (${esc(m.code)})</span>
+                                        <span class="pro-cmdk-meta">"${esc(shortNew)}"</span>
+                                    </div>
+                                    <div class="pro-cmdk-actions"><span class="pro-cmdk-act-btn">Enter 저장</span></div>
+                                </div>
+                            `;
+                        }
                     });
                 } else if (matches.length > 0) {
                     matches.forEach(m => {
+                        const existingMemo = getExistingStockNote(m.code);
                         const idx = cmdkFlatItems.length;
                         cmdkFlatItems.push({ kind: 'slash-fill', cmd: '/note', fillValue: `/note ${m.code} ` });
                         html += `
@@ -962,14 +1091,14 @@
                                     <span class="pro-cmdk-badge cmd">/note</span>
                                     <span class="pro-cmdk-badge ${m.kind === 'us' ? 'us' : 'kr'}">${m.kind === 'us' ? 'US' : 'KRX'}</span>
                                     <span class="pro-cmdk-name">${esc(m.name)}</span>
-                                    <span class="pro-cmdk-meta">${esc(m.code)} · 뒤에 메모 내용을 입력하세요</span>
+                                    <span class="pro-cmdk-meta">${esc(m.code)} · ${existingMemo ? `기존: "${esc(existingMemo.slice(0, 32))}${existingMemo.length > 32 ? '…' : ''}"` : '뒤에 메모 내용을 입력하세요'}</span>
                                 </div>
                                 <div class="pro-cmdk-actions"><span class="pro-cmdk-act-btn">선택</span></div>
                             </div>
                         `;
                     });
                 } else {
-                    html += `<div style="padding:18px; text-align:center; font-size:12.5px;" class="pro-muted">사용법: <code>/note NVDA 20일선 지지 확인</code> 또는 <code>/note 삼성전자 실적발표 대기</code></div>`;
+                    html += `<div style="padding:18px; text-align:center; font-size:12.5px;" class="pro-muted">사용법: <code>/note NVDA 20일선 지지 확인</code> 또는 <code>/note KODEX 200 지지 확인</code></div>`;
                 }
             } else if (exactCmd && !exactCmd.needsTicker) {
                 const idx = cmdkFlatItems.length;
@@ -2018,6 +2147,11 @@
             }
             await Promise.all(reqs);
 
+            if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function' && Object.keys(rmap).length > 0) {
+                const mktTag = (krCodes.length > 0 && usCodes.length > 0) ? 'MIXED' : (usCodes.length > 0 ? 'US' : 'KR');
+                window.DajavataLiveQuotes.upsertQuotes(rmap, { source: 'watchlist', market: mktTag });
+            }
+
             // await 완료 후 최신 localStorage 상태를 다시 읽어 동시 인라인 수정/추가/삭제 유실 차단
             const latest = loadWatchlist();
             if (latest.length === 0) return;
@@ -2235,8 +2369,25 @@
                 }
                 const mn = window._dajavataMarketNoteCache;
                 if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
-                    const lk = mn.lockup_schedule.items.find(x => String(x.code || '').toUpperCase() === upC && Number(x.dDay) >= 0 && Number(x.dDay) <= 14);
-                    if (lk) evBadges.push(`<span class="pro-inline-tag warn">⚠️ 의무보유 D-${lk.dDay}</span>`);
+                    const nmLow = String(it.name || '').trim().toLowerCase();
+                    let bestLkDiff = null;
+                    for (const x of mn.lockup_schedule.items) {
+                        if (!x) continue;
+                        const xCode = String(x.code || '').trim().toUpperCase();
+                        const xName = String(x.name || x.stockName || '').trim().toLowerCase();
+                        const isMatch = (xCode && xCode === upC) || (nmLow.length >= 2 && /[가-힣]/.test(nmLow) && xName === nmLow);
+                        if (!isMatch) continue;
+                        const lkDate = String(x.date || '').slice(0, 10);
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(lkDate)) continue;
+                        const lkMs = new Date(`${lkDate}T00:00:00+09:00`).getTime();
+                        const dDiff = Math.round((lkMs - kstTodayMs) / 86400000);
+                        if (dDiff >= 0 && dDiff <= 14 && (bestLkDiff === null || dDiff < bestLkDiff)) {
+                            bestLkDiff = dDiff;
+                        }
+                    }
+                    if (bestLkDiff !== null) {
+                        evBadges.push(`<span class="pro-inline-tag warn">⚠️ 의무보유 ${bestLkDiff === 0 ? 'D-DAY' : `D-${bestLkDiff}`}</span>`);
+                    }
                 }
             } catch (e) {}
 
@@ -2606,12 +2757,137 @@
         `;
     }
 
+    function buildWatchlist14DayEventBannerHtml(list) {
+        if (!Array.isArray(list) || list.length === 0) return '';
+        const kstTodayMs = new Date(`${getProKstTodayIso()}T00:00:00+09:00`).getTime();
+        const watchCodeSet = new Set();
+        const watchNameSet = new Set();
+        const nameByCode = new Map();
+        list.forEach(it => {
+            if (!it) return;
+            const c = String(it.code || '').trim().toUpperCase();
+            const n = String(it.name || it.code || '').trim();
+            if (c) {
+                watchCodeSet.add(c);
+                nameByCode.set(c, n);
+            }
+            const nLow = n.toLowerCase();
+            if (nLow.length >= 2 && /[가-힣]/.test(nLow)) watchNameSet.add(nLow);
+        });
+
+        const earnHits = [];
+        const lockupHits = [];
+        const seenEarn = new Set();
+        const seenLock = new Set();
+
+        const qCal = proState.quantCache && proState.quantCache.calendar;
+        if (qCal) {
+            const earnPool = [];
+            const pushEarnArr = (arr, fallbackDt = '') => {
+                if (!Array.isArray(arr)) return;
+                arr.forEach(e => {
+                    if (e && typeof e === 'object') earnPool.push(fallbackDt && !e.date ? { ...e, date: fallbackDt } : e);
+                });
+            };
+            pushEarnArr(qCal.us_earnings);
+            if (qCal.months && typeof qCal.months === 'object') {
+                Object.values(qCal.months).forEach(mo => {
+                    if (!mo || typeof mo !== 'object') return;
+                    if (Array.isArray(mo.earnings)) pushEarnArr(mo.earnings);
+                    else if (mo.earnings && typeof mo.earnings === 'object') {
+                        Object.entries(mo.earnings).forEach(([dt, arr]) => pushEarnArr(arr, dt));
+                    }
+                    pushEarnArr(mo.us_earnings);
+                });
+            }
+            ['us', 'kr'].forEach(mk => {
+                const sub = qCal[mk];
+                if (!sub || typeof sub !== 'object') return;
+                if (Array.isArray(sub.earnings)) pushEarnArr(sub.earnings);
+            });
+
+            earnPool.forEach(e => {
+                const sym = String(e.symbol || e.ticker || e.code || e.s || '').trim().toUpperCase();
+                if (!sym || !watchCodeSet.has(sym)) return;
+                const dtStr = String(e.date || e.d || '').slice(0, 10);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) return;
+                const dDiff = Math.round((new Date(`${dtStr}T00:00:00+09:00`).getTime() - kstTodayMs) / 86400000);
+                if (dDiff < 0 || dDiff > 14) return;
+                const k = `${sym}|${dtStr}`;
+                if (seenEarn.has(k)) return;
+                seenEarn.add(k);
+                earnHits.push({ type: 'earn', code: sym, name: nameByCode.get(sym) || e.name || sym, date: dtStr, dDiff });
+            });
+        }
+
+        const mn = window._dajavataMarketNoteCache;
+        if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+            mn.lockup_schedule.items.forEach(x => {
+                if (!x) return;
+                const xCode = String(x.code || '').trim().toUpperCase();
+                const xName = String(x.name || x.stockName || '').trim();
+                const xNameLow = xName.toLowerCase();
+                const matched = (xCode && watchCodeSet.has(xCode)) || (xNameLow.length >= 2 && watchNameSet.has(xNameLow));
+                if (!matched) return;
+                const dtStr = String(x.date || '').slice(0, 10);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) return;
+                const dDiff = Math.round((new Date(`${dtStr}T00:00:00+09:00`).getTime() - kstTodayMs) / 86400000);
+                if (dDiff < 0 || dDiff > 14) return;
+                const k = `${xCode || xNameLow}|${dtStr}`;
+                if (seenLock.has(k)) return;
+                seenLock.add(k);
+                lockupHits.push({ type: 'lockup', code: xCode, name: (xCode && nameByCode.get(xCode)) || xName || xCode, date: dtStr, dDiff });
+            });
+        }
+
+        if (earnHits.length === 0 && lockupHits.length === 0) return '';
+
+        const summaryParts = [];
+        if (earnHits.length > 0) summaryParts.push(`실적 ${earnHits.length}건`);
+        if (lockupHits.length > 0) summaryParts.push(`SEIBro 의무보유 해제 ${lockupHits.length}건`);
+        const allChips = [...earnHits, ...lockupHits].sort((a, b) => a.dDiff - b.dDiff).slice(0, 6);
+
+        return `
+            <div class="pro-wl-event-risk-banner" id="pro-wl-event-risk-banner" role="status">
+                <div class="pro-ev-risk-lead">
+                    <span>⚠️ 향후 14일 보유·관심 이벤트:</span>
+                    <strong>${esc(summaryParts.join(' · '))}</strong>
+                </div>
+                <div class="pro-ev-risk-chips">
+                    ${allChips.map(ev => `
+                        <button type="button" class="pro-ev-risk-chip ${ev.type === 'lockup' ? 'lockup' : 'earn'}" data-pro-ev-jump="${ev.type === 'lockup' ? 'lockup' : 'calendar'}" title="${esc(ev.date)}">
+                            ${ev.type === 'lockup' ? '🔓' : '📅'} ${esc(ev.name)} ${ev.type === 'lockup' ? '의무보유' : '실적'} ${ev.dDiff === 0 ? 'D-DAY' : `D-${ev.dDiff}`}
+                        </button>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    function bindWatchlistEventRiskBanner(container) {
+        if (!container) return;
+        container.querySelectorAll('#pro-wl-event-risk-banner [data-pro-ev-jump]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const target = btn.getAttribute('data-pro-ev-jump');
+                if (target === 'lockup' && window.MarketNote && typeof window.MarketNote.open === 'function') {
+                    window.MarketNote.open('lockup');
+                } else if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
+                    window.QuantHub.navigate('quant-calendar');
+                }
+            });
+        });
+    }
+
     function updateWatchlistPartial(container, list) {
         if (proState.editingWatchCode) return true; // 인라인 편집 중 60초 폴링 덮어쓰기 방지
         const kpiEl = container.querySelector('#pro-wl-kpi-grid');
         const tbodyEl = container.querySelector('#pro-wl-tbody');
         if (!kpiEl || !tbodyEl) return false;
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);
+        const evBannerSlot = container.querySelector('#pro-wl-event-risk-slot');
+        if (evBannerSlot) {
+            evBannerSlot.innerHTML = buildWatchlist14DayEventBannerHtml(list);
+        }
         kpiEl.innerHTML = kpiHtml;
         tbodyEl.innerHTML = rowsHtml;
         const insEl = container.querySelector('#pro-wl-insights-slot');
@@ -2620,30 +2896,40 @@
         if (syncEl && proState.watchlistLastUpdated) {
             syncEl.textContent = `· 최근 동기화 ${proState.watchlistLastUpdated}`;
         }
+        bindWatchlistEventRiskBanner(container);
         bindWatchlistRowActions(container, list);
         return true;
     }
 
-    async function ensureMarketNoteLoaded() {
+    function lazyFetchMarketNoteForWatchlist() {
         if (window._dajavataMarketNoteCache || proState._marketNoteFetched) return;
         proState._marketNoteFetched = true;
-        try {
-            const cb = Math.floor(Date.now() / 120000);
-            const res = await fetch(`data/market_note_cache.json?t=${cb}`, { cache: 'no-cache' });
-            if (res && res.ok) {
-                const data = await res.json();
-                if (data && typeof data === 'object') {
-                    window._dajavataMarketNoteCache = data;
+        const cb = Math.floor(Date.now() / 120000);
+        fetch(`data/market_note_cache.json?t=${cb}`, { cache: 'no-cache' })
+            .then(res => (res && res.ok ? res.json() : null))
+            .then(data => {
+                if (!data || typeof data !== 'object') return;
+                window._dajavataMarketNoteCache = data;
+                const box = document.getElementById('pro-workspace-container');
+                if (proState.activeView === 'pro-watchlist' && box && box.style.display !== 'none') {
+                    const latest = loadWatchlist();
+                    if (!updateWatchlistPartial(box, latest)) {
+                        renderWatchlistView(box, false);
+                    }
                 }
-            }
-        } catch (e) {}
+            })
+            .catch(() => {});
     }
 
     async function renderWatchlistView(container, doLiveFetch = true) {
         document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
-        await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded(), ensureMarketNoteLoaded()]);
+        await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
+        if (!window._dajavataMarketNoteCache) {
+            lazyFetchMarketNoteForWatchlist();
+        }
         const list = loadWatchlist();
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);
+        const eventRiskBannerHtml = buildWatchlist14DayEventBannerHtml(list);
         const notifPerm = (window.Notification && Notification.permission) || 'unsupported';
 
         container.innerHTML = `
@@ -2666,6 +2952,8 @@
                     ` : ''}
                 </div>
             </div>
+
+            <div id="pro-wl-event-risk-slot">${eventRiskBannerHtml}</div>
 
             <div class="pro-kpi-grid" id="pro-wl-kpi-grid">${kpiHtml}</div>
 
@@ -2843,6 +3131,7 @@
             });
         }
 
+        bindWatchlistEventRiskBanner(container);
         bindWatchlistRowActions(container, list);
 
         if (doLiveFetch && list.length > 0) {

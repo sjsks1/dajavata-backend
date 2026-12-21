@@ -8346,7 +8346,7 @@
             bar.style.maxHeight = '';
         }
 
-        // 하단 자유 드래그 높이 조절 핸들 생성/상태 동기화
+        // 하단 자유 드래그 높이 조절 핸들 생성/상태 동기화 (Pointer Events · 모바일/태블릿 터치 호환)
         if (!barResizer && bar.parentNode) {
             barResizer = document.createElement('div');
             barResizer.id = 'cql-bar-resizer';
@@ -8354,32 +8354,41 @@
             barResizer.title = '드래그하여 보조지표 조정창 높이 자유 조절 · 더블클릭 시 기본 높이 복원';
             barResizer.innerHTML = '<span class="cql-bar-resizer-grip"></span><span class="cql-bar-resizer-lbl">↕ 드래그로 보조지표 조정창 높이 조절 (더블클릭 초기화)</span>';
             bar.parentNode.insertBefore(barResizer, bar.nextSibling);
-            barResizer.addEventListener('mousedown', (ev) => {
-                if (ev.button !== 0) return;
+            barResizer.addEventListener('pointerdown', (ev) => {
+                if (ev.pointerType === 'mouse' && ev.button !== 0) return;
                 ev.preventDefault();
+                const activePid = ev.pointerId;
                 const startY = ev.clientY;
                 const startH = bar.getBoundingClientRect().height || 260;
+                try { barResizer.setPointerCapture(activePid); } catch (e) {}
                 barResizer.classList.add('is-dragging');
+                bar.classList.add('is-resizing');
                 document.body.style.cursor = 'ns-resize';
                 document.body.style.userSelect = 'none';
                 const onMove = (mv) => {
+                    if (mv.pointerId !== activePid) return;
                     const nextH = Math.max(160, Math.min(900, Math.round(startH + (mv.clientY - startY))));
                     state.barCustomHeight = nextH;
                     state.barSizeMode = 'default';
                     bar.classList.remove('cql-bar-size-wide', 'cql-bar-size-full');
                     bar.style.maxHeight = `${nextH}px`;
                 };
-                const onUp = () => {
+                const onUp = (upEv) => {
+                    if (upEv && upEv.pointerId !== activePid) return;
+                    try { barResizer.releasePointerCapture(activePid); } catch (e) {}
                     barResizer.classList.remove('is-dragging');
+                    bar.classList.remove('is-resizing');
                     document.body.style.cursor = '';
                     document.body.style.userSelect = '';
-                    window.removeEventListener('mousemove', onMove);
-                    window.removeEventListener('mouseup', onUp);
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onUp);
                     savePrefs();
                     renderSummaryBar();
                 };
-                window.addEventListener('mousemove', onMove);
-                window.addEventListener('mouseup', onUp);
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
             });
             barResizer.addEventListener('dblclick', () => {
                 state.barCustomHeight = 0;
@@ -9050,6 +9059,14 @@
             xBtn.addEventListener('click', (ev) => {
                 ev.stopPropagation();
                 state[key] = false;
+                if (key === 'showMtf' && mtfAbortCtrl) {
+                    try { mtfAbortCtrl.abort(); } catch (e) {}
+                    mtfAbortCtrl = null;
+                }
+                if (key === 'showVolSr' && mtfWickAbortCtrl) {
+                    try { mtfWickAbortCtrl.abort(); } catch (e) {}
+                    mtfWickAbortCtrl = null;
+                }
                 savePrefs();
                 syncAllToolbarCheckboxes();
                 renderSummaryBar();
@@ -9059,6 +9076,7 @@
                 renderTvOscPanel();
                 if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
             });
+            chipEl.classList.add('cql-chip-closable');
             chipEl.appendChild(xBtn);
         });
 
@@ -9715,16 +9733,24 @@
             const macdVal = m.vals && m.vals.macd ? m.vals.macd.closed : null;
             const bias = (macdVal != null && macdVal > 0) ? 'bull' : ((macdVal != null && macdVal < 0) ? 'bear' : 'neutral');
             addLvl('mtf', '🧩', `MTF (${m.effectiveTf || '상위'})`, bias, `상위 RSI ${rsiVal != null ? Number(rsiVal).toFixed(1) : '-'}`, `MACD ${macdVal != null ? Number(macdVal).toFixed(2) : '-'}`, '상위 시간대 6분할 추세·모멘텀 동조화');
-            // [v105] MTF 상위 시간대 MACD 골든/데드 교차 + RSI 다이버전스 타점 추출
+            // [v105 / v106 B-01] MTF 상위 시간대 MACD 골든/데드 교차 + RSI 다이버전스 타점 추출 (epoch 초 기준 정렬)
             const htfCs = Array.isArray(m.candles) ? m.candles : [];
             const mapHtfToMain = (hIdx) => {
                 const hc = htfCs[hIdx];
                 if (!hc) return null;
                 const exact = idxByTime.get(String(hc.time));
                 if (Number.isFinite(exact)) return { idx: exact, time: candles[exact].time, price: candles[exact].close };
+                const hEpoch = toEpochSec(hc.time);
                 const hTimeStr = String(hc.time);
                 let bestIdx = candles.length - 1;
                 for (let k = candles.length - 1; k >= 0; k--) {
+                    if (Number.isFinite(hEpoch)) {
+                        const cEpoch = toEpochSec(candles[k].time);
+                        if (Number.isFinite(cEpoch)) {
+                            if (cEpoch <= hEpoch) { bestIdx = k; break; }
+                            continue;
+                        }
+                    }
                     if (String(candles[k].time) <= hTimeStr) { bestIdx = k; break; }
                 }
                 return { idx: bestIdx, time: candles[bestIdx].time, price: Number(hc.close) || candles[bestIdx].close };
@@ -9900,10 +9926,182 @@
         };
     }
 
-    function getBacktestEntrySets(mode = 'active') {
+    function toEpochSec(t) {
+        if (t == null) return NaN;
+        if (typeof t === 'number') {
+            return Number.isFinite(t) ? (t > 1e12 ? Math.floor(t / 1000) : t) : NaN;
+        }
+        const s = String(t).trim();
+        if (!s) return NaN;
+        if (/^-?\d+(\.\d+)?$/.test(s)) {
+            const n = Number(s);
+            return Number.isFinite(n) ? (n > 1e12 ? Math.floor(n / 1000) : n) : NaN;
+        }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+            const ms = Date.parse(s + 'T00:00:00Z');
+            return Number.isFinite(ms) ? Math.floor(ms / 1000) : NaN;
+        }
+        const ms = Date.parse(s);
+        return Number.isFinite(ms) ? Math.floor(ms / 1000) : NaN;
+    }
+
+    function mapHtfCandleToMainIdx(candles, idxByTime, htfCs, hIdx) {
+        const hc = htfCs && htfCs[hIdx];
+        if (!hc || !Array.isArray(candles) || !candles.length) return -1;
+        const exact = idxByTime.get(String(hc.time));
+        if (Number.isFinite(exact)) return exact;
+        const hEpoch = toEpochSec(hc.time);
+        const hTimeStr = String(hc.time);
+        for (let k = candles.length - 1; k >= 0; k--) {
+            if (Number.isFinite(hEpoch)) {
+                const cEpoch = toEpochSec(candles[k].time);
+                if (Number.isFinite(cEpoch)) {
+                    if (cEpoch <= hEpoch) return k;
+                    continue;
+                }
+            }
+            if (String(candles[k].time) <= hTimeStr) return k;
+        }
+        return -1;
+    }
+
+    function collectCausalVcpBreakouts(candles) {
+        const out = [];
+        if (!Array.isArray(candles) || candles.length < 28) return out;
+        for (let i = 22; i < candles.length - 1; i++) {
+            let hi20 = -Infinity, lo20 = Infinity, hi5 = -Infinity, lo5 = Infinity;
+            for (let k = i - 20; k < i; k++) {
+                const h = Number(candles[k].high) || Number(candles[k].close) || 0;
+                const l = Number(candles[k].low) || Number(candles[k].close) || 0;
+                if (h > hi20) hi20 = h;
+                if (l > 0 && l < lo20) lo20 = l;
+                if (k >= i - 5) {
+                    if (h > hi5) hi5 = h;
+                    if (l > 0 && l < lo5) lo5 = l;
+                }
+            }
+            if (!(lo20 > 0) || !(lo5 > 0) || !(hi20 > lo20)) continue;
+            const range20Pct = (hi20 - lo20) / lo20;
+            const range5Pct = (hi5 - lo5) / lo5;
+            const isTight = range5Pct <= 0.085 || (range20Pct > 0 && range5Pct <= range20Pct * 0.55);
+            if (!isTight) continue;
+            const cl = Number(candles[i].close) || 0;
+            const prevCl = Number(candles[i - 1].close) || 0;
+            if (cl > hi20 && prevCl <= hi20) {
+                out.push({ idx: i, time: candles[i].time, dir: 1, price: cl, label: '📐 VCP 수축·피벗 돌파' });
+            } else if (cl < lo20 && prevCl >= lo20) {
+                out.push({ idx: i, time: candles[i].time, dir: -1, price: cl, label: '📐 VCP 수축·하단 이탈' });
+            }
+        }
+        return out;
+    }
+
+    function collectCausalScoreCrosses(candles) {
+        const out = [];
+        if (!Array.isArray(candles) || candles.length < 52) return out;
+        for (let i = 51; i < candles.length - 1; i++) {
+            const p20 = smaAt(candles, i - 1, 20);
+            const p50 = smaAt(candles, i - 1, 50);
+            const c20 = smaAt(candles, i, 20);
+            const c50 = smaAt(candles, i, 50);
+            if (p20 == null || p50 == null || c20 == null || c50 == null) continue;
+            const cl = Number(candles[i].close) || 0;
+            if (p20 <= p50 && c20 > c50) {
+                out.push({ idx: i, time: candles[i].time, dir: 1, price: cl, label: '📊 4축 MA20/50 골든 전환' });
+            } else if (p20 >= p50 && c20 < c50) {
+                out.push({ idx: i, time: candles[i].time, dir: -1, price: cl, label: '📊 4축 MA20/50 데드 전환' });
+            }
+        }
+        return out;
+    }
+
+    function collectCausalMtfSignals(candles, idxByTime, tfMeta) {
+        const out = [];
+        if (!Array.isArray(candles) || candles.length < 30) return out;
+        let m = (state.mtf && !state.mtf.insufficient && Array.isArray(state.mtf.candles) && state.mtf.candles.length)
+            ? state.mtf
+            : null;
+        if (!m) {
+            const effTf = resolveEffectiveMtf(tfMeta.code, state.mtfTf);
+            const htfCandles = aggregateCandlesToTf(candles, effTf);
+            if (Array.isArray(htfCandles) && htfCandles.length >= 20) {
+                m = computeMtfIndicators(htfCandles, candles, effTf);
+            }
+        }
+        if (!m || m.insufficient || !Array.isArray(m.candles)) return out;
+        const htfCs = m.candles;
+        (m.macdCrosses || []).forEach((cr) => {
+            const mi = mapHtfCandleToMainIdx(candles, idxByTime, htfCs, cr.idx);
+            if (mi >= 0 && mi < candles.length - 1) {
+                const isBull = cr.type === 'gold';
+                out.push({
+                    idx: mi,
+                    time: candles[mi].time,
+                    dir: isBull ? 1 : -1,
+                    price: Number(candles[mi].close) || 0,
+                    label: isBull ? `🧩 MTF MACD 골든 (${m.effectiveTf || '상위'})` : `🧩 MTF MACD 데드 (${m.effectiveTf || '상위'})`
+                });
+            }
+        });
+        return out;
+    }
+
+    function collectCausalAcpBreakouts(candles) {
+        const out = [];
+        if (!Array.isArray(candles) || candles.length < 30) return out;
+        const a = state.acp || computeAutoPatterns(candles);
+        if (!a || !Array.isArray(a.patterns)) return out;
+        a.patterns.forEach((pt) => {
+            const projEnd = Math.min(candles.length - 2, pt.x1 + Math.max(28, pt.dx || 20));
+            for (let k = pt.x1 + 1; k <= projEnd; k++) {
+                const uAt = pt.upLine && typeof pt.upLine.at === 'function' ? pt.upLine.at(k) : null;
+                const lAt = pt.loLine && typeof pt.loLine.at === 'function' ? pt.loLine.at(k) : null;
+                const cl = Number(candles[k].close) || 0;
+                if (uAt != null && cl > uAt) {
+                    out.push({ idx: k, time: candles[k].time, dir: 1, price: cl, label: `🔺 ${pt.name} 상단 돌파` });
+                    break;
+                }
+                if (lAt != null && cl < lAt) {
+                    out.push({ idx: k, time: candles[k].time, dir: -1, price: cl, label: `🔺 ${pt.name} 하단 이탈` });
+                    break;
+                }
+            }
+        });
+        return out;
+    }
+
+    function getCompactQuantSummary() {
+        const candles = state.candles || [];
+        if (!candles.length || !state.stock || !state.stock.code) return null;
+        let score = null;
+        if (state.scorecard && Number.isFinite(Number(state.scorecard.total))) {
+            score = Math.round(Number(state.scorecard.total));
+        }
+        let mtfDir = null;
+        if (state.mtf && !state.mtf.insufficient && state.mtf.vals && state.mtf.vals.macd && state.mtf.vals.macd.closed != null) {
+            const mv = Number(state.mtf.vals.macd.closed);
+            mtfDir = mv > 0 ? 'up' : (mv < 0 ? 'down' : 'flat');
+        }
+        let bullCount = 0;
+        try {
+            const bData = getBottomAnalysisData();
+            if (bData && Array.isArray(bData.levels)) {
+                bullCount = bData.levels.filter(lv => lv && lv.bias === 'bull').length;
+            }
+        } catch (e) {}
+        return {
+            code: String(state.stock.code).trim().toUpperCase(),
+            score,
+            mtfDir,
+            bullCount
+        };
+    }
+
+    function getBacktestEntrySets(mode = 'active', dir = 'long') {
         const candles = state.candles || [];
         if (candles.length < 30) return [];
         const isAll = (mode === 'all');
+        const isShort = (dir === 'short');
         const idxByTime = new Map();
         candles.forEach((c, i) => idxByTime.set(String(c.time), i));
         const toIdx = (s) => (s && Number.isFinite(s.idx) ? s.idx : idxByTime.get(String(s && s.time)));
@@ -9923,74 +10121,101 @@
         const tfMeta = getTfMeta(state.timeframe);
         const tvl = window.ChartTvLegends;
 
-        pushSet('oneil', '🛡️ 오닐 FTD 바닥확인', state.showOneil, () => {
+        pushSet('vcp', isShort ? '📐 VCP 수축·하단 이탈' : '📐 VCP 수축·피벗 돌파', state.showVcp, () => {
+            return collectCausalVcpBreakouts(candles).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(s => s.idx);
+        });
+        pushSet('oneil', isShort ? '🛡️ 오닐 분배일(D)' : '🛡️ 오닐 FTD 바닥확인', state.showOneil, () => {
             const o = state.oneil || computeOneil(candles, tfMeta.isDaily);
-            return ((o && o.ftdDays) || []).map(toIdx);
+            return ((o && (isShort ? o.distDays : o.ftdDays)) || []).map(toIdx);
         });
-        pushSet('stockbee', '🚀 Stockbee MB·EP', state.showStockbee, () => {
+        pushSet('stockbee', isShort ? '🚀 Stockbee 하락돌파(4%↓)' : '🚀 Stockbee MB·EP', state.showStockbee, () => {
             const sb = state.stockbee || computeStockbee(candles);
-            return ((sb && sb.events) || []).filter(e => e.dir !== 'down' && e.type !== '4down').map(toIdx);
+            return ((sb && sb.events) || []).filter(e => isShort ? (e.dir === 'down' || e.type === '4down') : (e.dir !== 'down' && e.type !== '4down')).map(toIdx);
         });
-        pushSet('fib', '🌀 자동 피보나치 반등', state.showAutoFib, () => {
+        pushSet('score', isShort ? '📊 4축 스코어 약세 전환' : '📊 4축 스코어 강세 전환', state.showScorecard, () => {
+            return collectCausalScoreCrosses(candles).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(s => s.idx);
+        });
+        pushSet('fib', isShort ? '🌀 자동 피보나치 저항' : '🌀 자동 피보나치 반등', state.showAutoFib, () => {
             const f = state.autoFib || computeAutoFibZones(candles);
-            return ((f && (f.allSignals || f.signals)) || []).filter(s => s.dir !== 'short' && s.dir !== 'bear' && s.type !== 'sell').map(toIdx);
+            return ((f && (f.allSignals || f.signals)) || []).filter(s => {
+                const sh = s.dir === 'short' || s.dir === 'bear' || s.type === 'sell';
+                return isShort ? sh : !sh;
+            }).map(toIdx);
         });
-        pushSet('vsr', '🧱 볼륨 지지 리테스트', state.showVolSr, () => {
+        pushSet('vsr', isShort ? '🧱 볼륨 저항 리테스트' : '🧱 볼륨 지지 리테스트', state.showVolSr, () => {
             const v = state.volSr || computeVolumeSr(candles);
-            return ((v && v.diamonds) || []).filter(d => d.kind === 'sup').map(toIdx);
+            return ((v && v.diamonds) || []).filter(d => isShort ? d.kind === 'res' : d.kind === 'sup').map(toIdx);
         });
-        pushSet('smc', '🏛️ SMC 유동성 스윕', state.showSmc, () => {
+        pushSet('smc', isShort ? '🏛️ SMC 고점 스윕(BSL)' : '🏛️ SMC 유동성 스윕', state.showSmc, () => {
             const sw = computeSmcSweepReversal(candles, { fullHistory: true });
             const list = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
-            return list.filter(s => s.dir !== 'short' && s.dir !== 'bear').map(toIdx);
+            return list.filter(s => {
+                const sh = s.dir === 'short' || s.dir === 'bear';
+                return isShort ? sh : !sh;
+            }).map(toIdx);
         });
-        pushSet('klc', '🎯 키레벨 합류존 지지', state.showKlc, () => {
+        pushSet('klc', isShort ? '🎯 키레벨 합류존 저항' : '🎯 키레벨 합류존 지지', state.showKlc, () => {
             const kl = state.klc || computeKeyLevelConfluence(candles, tfMeta, state.isOverseas);
             const list = (kl && kl.selected && (kl.selected.allSignals || kl.selected.signals)) || [];
-            return list.filter(s => s.dir !== 'short' && s.dir !== 'bear' && s.side !== 'short').map(toIdx);
+            return list.filter(s => {
+                const sh = s.dir === 'short' || s.dir === 'bear' || s.side === 'short';
+                return isShort ? sh : !sh;
+            }).map(toIdx);
         });
-        pushSet('top5', '⚡ 슈퍼트렌드 매수전환', state.showTop5, () => {
+        pushSet('mtf', '🧩 MTF MACD 모멘텀 전환', state.showMtf, () => {
+            return collectCausalMtfSignals(candles, idxByTime, tfMeta).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(s => s.idx);
+        });
+        pushSet('acp', '🔺 오토 패턴 경계 돌파', state.showAcp, () => {
+            return collectCausalAcpBreakouts(candles).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(s => s.idx);
+        });
+        pushSet('top5', isShort ? '⚡ 슈퍼트렌드 매도전환' : '⚡ 슈퍼트렌드 매수전환', state.showTop5, () => {
             const t5 = state.top5 || computeTop5Pack(candles, state.top5StPreset, state.top5WvfPreset);
             const dirs = t5 && t5.st && t5.st.dir;
             if (!Array.isArray(dirs)) return [];
             const out = [];
-            for (let i = 1; i < dirs.length; i++) if (dirs[i] > 0 && dirs[i - 1] < 0) out.push(i);
+            for (let i = 1; i < dirs.length; i++) {
+                if (isShort ? (dirs[i] < 0 && dirs[i - 1] > 0) : (dirs[i] > 0 && dirs[i - 1] < 0)) out.push(i);
+            }
             return out;
         });
-        pushSet('classic', '📚 클래식 스토캐스틱 골든', state.showClassic, () => {
+        pushSet('classic', isShort ? '📚 클래식 스토캐스틱 데드' : '📚 클래식 스토캐스틱 골든', state.showClassic, () => {
             const cl = state.classic || computeClassicPack(candles);
             if (!cl || !cl.stoch || !Array.isArray(cl.stoch.k)) return [];
             const out = [];
             for (let i = 2; i < cl.stoch.k.length; i++) {
                 const pk = cl.stoch.k[i - 1], pd = cl.stoch.d[i - 1], ck = cl.stoch.k[i], cd = cl.stoch.d[i];
-                if (pk != null && pd != null && ck != null && cd != null && pk <= pd && ck > cd && ck <= 35) out.push(i);
+                if (pk == null || pd == null || ck == null || cd == null) continue;
+                if (isShort ? (pk >= pd && ck < cd && ck >= 65) : (pk <= pd && ck > cd && ck <= 35)) out.push(i);
             }
             return out;
         });
-        pushSet('avwap', '⚓ 섀넌 앵커드 VWAP', state.showAvwap, () => {
+        pushSet('avwap', isShort ? '⚓ 앵커드 VWAP 이탈' : '⚓ 섀넌 앵커드 VWAP', state.showAvwap, () => {
             const av = state.avwap || computeAnchoredVwap(candles);
+            if (isShort) {
+                return ((av && (av.markers || av.allEntrySignals)) || []).filter(s => s.kind === 'stop' || s.kind === 'exit' || s.dir === -1).map(toIdx);
+            }
             return ((av && av.allEntrySignals) || []).map(toIdx);
         });
         if (tvl) {
-            pushSet('ml', '🤖 로렌츠 ML 매수', state.showMl, () => {
+            pushSet('ml', isShort ? '🤖 로렌츠 ML 매도' : '🤖 로렌츠 ML 매수', state.showMl, () => {
                 const ml = state.ml || tvl.computeLorentzianML(candles, { k: state.mlK, useKernel: state.mlUseKernel });
-                return ((ml && ml.allEntrySignals) || []).filter(s => s.dir > 0).map(toIdx);
+                return ((ml && ml.allEntrySignals) || []).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(toIdx);
             });
-            pushSet('cipher', '🌊 웨이브·사이퍼B 바닥', state.showCipher, () => {
+            pushSet('cipher', isShort ? '🌊 웨이브·사이퍼B 고점' : '🌊 웨이브·사이퍼B 바닥', state.showCipher, () => {
                 const cp = state.cipher || tvl.computeWaveCipherQqe(candles);
-                return ((cp && cp.allEntrySignals) || []).filter(s => s.dir > 0).map(toIdx);
+                return ((cp && cp.allEntrySignals) || []).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(toIdx);
             });
-            pushSet('mdiv', '🔀 10종 다이버전스 상승', state.showMdiv, () => {
+            pushSet('mdiv', isShort ? '🔀 10종 다이버전스 하락' : '🔀 10종 다이버전스 상승', state.showMdiv, () => {
                 const md = state.mdiv || tvl.computeMultiDivergence(candles, { minDiv: state.mdivMin, showHidden: state.mdivHidden });
-                return ((md && md.allEntrySignals) || []).filter(d => d.dir > 0).map(toIdx);
+                return ((md && md.allEntrySignals) || []).filter(d => (isShort ? d.dir < 0 : d.dir > 0)).map(toIdx);
             });
-            pushSet('atrend', '🎯 알파트렌드 매수', state.showAtrend, () => {
+            pushSet('atrend', isShort ? '🎯 알파트렌드 매도' : '🎯 알파트렌드 매수', state.showAtrend, () => {
                 const ap = state.atrend || tvl.computeAlphaTrendPack(candles);
-                return ((ap && ap.allEntrySignals) || []).filter(s => s.dir > 0).map(toIdx);
+                return ((ap && ap.allEntrySignals) || []).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(toIdx);
             });
             pushSet('nw', `📈 커널 회귀 (${state.nwMult}×) 반전`, state.showNw, () => {
                 const nw = state.nw || tvl.computeKernelBands(candles, { mult: state.nwMult });
-                return ((nw && nw.allEntrySignals) || []).filter(s => s.dir > 0).map(toIdx);
+                return ((nw && nw.allEntrySignals) || []).filter(s => (isShort ? s.dir < 0 : s.dir > 0)).map(toIdx);
             });
         }
         return sets;
@@ -11377,6 +11602,7 @@
         openMiniZoom: openMiniChartZoomModal,
         getBottomAnalysisData,
         getBacktestEntrySets,
+        getCompactQuantSummary,
         createModalA11yGuard,
         closeModals: closeAllModals,
     };
@@ -11514,23 +11740,45 @@
         });
         safeCollect('avwap', '섀넌 앵커드 VWAP', '⚓', () => {
             const av = state.avwap || computeAnchoredVwap(candles);
-            return ((av && av.allEntrySignals) || []).map(s => ({
+            const longs = ((av && av.allEntrySignals) || []).map(s => ({
                 idx: s.idx,
                 time: s.time,
                 dir: 1,
                 price: s.price,
                 label: s.label
             }));
+            const shorts = ((av && av.markers) || [])
+                .filter(s => s.kind === 'stop' || s.kind === 'exit' || s.dir === -1)
+                .map(s => ({
+                    idx: s.idx != null ? s.idx : idxByTime.get(String(s.time)),
+                    time: s.time,
+                    dir: -1,
+                    price: s.price || (candles[s.idx] ? candles[s.idx].close : 0),
+                    label: s.label || 'AVWAP 이탈'
+                }));
+            return [...longs, ...shorts];
         });
+        safeCollect('vcp', 'VCP 수축·피벗 돌파', '📐', () => collectCausalVcpBreakouts(candles));
+        safeCollect('score', '4축 스코어 강세 전환', '📊', () => collectCausalScoreCrosses(candles));
+        safeCollect('mtf', 'MTF MACD 모멘텀 전환', '🧩', () => collectCausalMtfSignals(candles, idxByTime, tfMeta));
+        safeCollect('acp', '오토 패턴 경계 돌파', '🔺', () => collectCausalAcpBreakouts(candles));
         safeCollect('oneil', '오닐 FTD 바닥확인', '🛡️', () => {
             const on = state.oneil || computeOneil(candles, tfMeta.isDaily);
-            return ((on && on.ftdDays) || []).map(d => ({
+            const ftd = ((on && on.ftdDays) || []).map(d => ({
                 idx: d.idx != null ? d.idx : idxByTime.get(String(d.time)),
                 time: d.time,
                 dir: 1,
                 price: d.price || (candles[d.idx] ? candles[d.idx].close : 0),
                 label: '★ FTD'
             }));
+            const dist = ((on && on.distDays) || []).map(d => ({
+                idx: d.idx != null ? d.idx : idxByTime.get(String(d.time)),
+                time: d.time,
+                dir: -1,
+                price: d.price || (candles[d.idx] ? candles[d.idx].close : 0),
+                label: 'D 분배일'
+            }));
+            return [...ftd, ...dist];
         });
         if (window.ChartTvLegends) {
             safeCollect('ml', '로렌츠 ML 분류', '🤖', () => {
@@ -11562,10 +11810,12 @@
         }
 
         let nonOverlap = true;
+        let btDir = 'long';
 
-        const evalEngine = (eng, useNonOverlap) => {
+        const evalEngine = (eng, useNonOverlap, dirMode) => {
+            const wantDir = dirMode === 'short' ? -1 : 1;
             const valid = eng.signals
-                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < candles.length)
+                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < candles.length && (s.dir === wantDir))
                 .sort((a, b) => a.idx - b.idx);
             const trades = [];
             let eq = 100;
@@ -11623,7 +11873,7 @@
         };
 
         const computeAllResults = () => engines
-            .map(eng => evalEngine(eng, nonOverlap))
+            .map(eng => evalEngine(eng, nonOverlap, btDir))
             .sort((a, b) => (b.count > 0 ? b.pf : -1) - (a.count > 0 ? a.pf : -1));
 
         let results = computeAllResults();
@@ -11686,13 +11936,26 @@
         const renderBody = () => {
             const isLight = !!(document.body && document.body.classList.contains('light-theme'));
             const cur = results.find(r => r.id === selectedId) || results[0];
+            const dirBtnStyle = (d) => {
+                const on = btDir === d;
+                const clr = d === 'short' ? (isLight ? '#dc2626' : '#f87171') : (isLight ? '#059669' : '#34d399');
+                const bg = on
+                    ? (d === 'short' ? (isLight ? '#fef2f2' : 'rgba(248,113,113,0.18)') : (isLight ? '#ecfdf5' : 'rgba(52,211,153,0.18)'))
+                    : (isLight ? '#f8fafc' : 'rgba(15,23,42,0.5)');
+                const bd = on ? clr : (isLight ? '#cbd5e1' : 'rgba(148,163,184,0.28)');
+                return `padding:3px 9px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer; border:1px solid ${bd}; background:${bg}; color:${on ? clr : (isLight ? '#475569' : '#94a3b8')};`;
+            };
             overlay.innerHTML = `
                 <div class="cql-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:16px 18px; box-sizing:border-box;">
                     <div class="cql-modal-head">
                         <div>
-                            <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 14대 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
+                            <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 18대 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
                             <div style="font-size:11.5px; color:${isLight ? '#475569' : '#94a3b8'}; margin-top:3px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px;">
                                 <span>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · 완전 10봉 윈도우 진입 → 5/10/20봉 보유 시뮬레이션 (수수료 미포함 참고 통계)</span>
+                                <span style="display:inline-flex; align-items:center; gap:4px;">
+                                    <button type="button" data-bt-dir="long" style="${dirBtnStyle('long')}">롱(매수)</button>
+                                    <button type="button" data-bt-dir="short" style="${dirBtnStyle('short')}">숏(매도)</button>
+                                </span>
                                 <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#0369a1' : '#7dd3fc'}; cursor:pointer; user-select:none;">
                                     <input type="checkbox" id="cql-bt-nonoverlap" ${nonOverlap ? 'checked' : ''}>
                                     <span>비중첩 10봉 포지션</span>
@@ -11782,6 +12045,18 @@
             `;
 
             overlay.querySelector('#cql-bt-close').addEventListener('click', closeAllModals);
+            overlay.querySelectorAll('[data-bt-dir]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const nextDir = btn.getAttribute('data-bt-dir') === 'short' ? 'short' : 'long';
+                    if (nextDir === btDir) return;
+                    btDir = nextDir;
+                    results = computeAllResults();
+                    if (!results.some(r => r.id === selectedId && r.count > 0)) {
+                        selectedId = (results.find(r => r.count > 0) || results[0]).id;
+                    }
+                    renderBody();
+                });
+            });
             const nonOvChk = overlay.querySelector('#cql-bt-nonoverlap');
             if (nonOvChk) {
                 nonOvChk.addEventListener('change', () => {

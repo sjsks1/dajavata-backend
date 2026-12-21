@@ -3264,11 +3264,12 @@
         homeState.liveSyncInFlight = true;
 
         // 3. 백엔드 일괄 실시간 히트맵 & 28대 글로벌 지수 API (/api/market/heatmap-live) 호출
-        //    [U-1] 통합 시세 버스(window.DajavataLiveQuotes) 우선 재사용 + Render 콜드 부팅 여유 타임아웃(35초) 및 자동 재시도
+        //    [U-1] 통합 시세 버스(window.DajavataLiveQuotes) 우선 재사용 + forceFetch도 버스 경유로 BroadcastChannel·스토어 자동 전파
         let ctrlLive = null;
         let tidLive = null;
-        const liveFetchPromise = (!forceFetch && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function')
-            ? window.DajavataLiveQuotes.fetchOrReuse(false, 60000)
+        const usedQuoteBus = !!(window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.fetchOrReuse === 'function');
+        const liveFetchPromise = usedQuoteBus
+            ? window.DajavataLiveQuotes.fetchOrReuse(!!forceFetch, 60000)
             : (() => {
                 ctrlLive = new AbortController();
                 tidLive = setTimeout(() => ctrlLive.abort(), 35000);
@@ -3287,15 +3288,17 @@
                 }
                 homeState.liveSyncStarted = true;
                 homeState.liveRetryCount = 0;
-                window._dajavataHeatmapLiveCache = { ts: Date.now(), data };
-                if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.applyToGlobalPools === 'function') {
-                    window.DajavataLiveQuotes.applyToGlobalPools(data);
-                }
-                if (forceFetch) {
-                    const cnt = (data.stocks && typeof data.stocks === 'object') ? Object.keys(data.stocks).length : 0;
-                    try {
-                        window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: Date.now(), count: cnt } }));
-                    } catch (e) {}
+                if (!usedQuoteBus) {
+                    window._dajavataHeatmapLiveCache = { ts: Date.now(), data };
+                    if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.applyToGlobalPools === 'function') {
+                        window.DajavataLiveQuotes.applyToGlobalPools(data);
+                    }
+                    if (forceFetch) {
+                        const cnt = (data.stocks && typeof data.stocks === 'object') ? Object.keys(data.stocks).length : 0;
+                        try {
+                            window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: Date.now(), count: cnt, quotes: data.stocks || {} } }));
+                        } catch (e) {}
+                    }
                 }
                 const updated = applySnapshotPayload(data, true);
                 const box = document.getElementById('main-home-dashboard');

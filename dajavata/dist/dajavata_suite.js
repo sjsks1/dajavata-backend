@@ -81,7 +81,12 @@
         const cb = Math.floor(Date.now() / 120000);
         const jobs = [];
         if (!memCache.marketNote) {
-            jobs.push(fetchJsonSafe(`data/market_note_cache.json?t=${cb}`, 5000).then(d => { if (d) memCache.marketNote = d; }));
+            jobs.push(fetchJsonSafe(`data/market_note_cache.json?t=${cb}`, 5000).then(d => {
+                if (d) {
+                    memCache.marketNote = d;
+                    if (!window._dajavataMarketNoteCache) window._dajavataMarketNoteCache = d;
+                }
+            }));
         }
         if (!memCache.newsWire) {
             jobs.push(fetchJsonSafe(`data/news_wire_cache.json?t=${cb}`, 5000).then(d => { if (d) memCache.newsWire = d; }));
@@ -129,7 +134,7 @@
             });
             const plans = (tdb && Array.isArray(tdb.plans)) ? tdb.plans : [];
             plans.forEach(pl => {
-                if (!pl || (pl.status && pl.status !== '진행중' && pl.status !== '대기' && pl.status !== '관찰중')) return;
+                if (!pl || (pl.status && pl.status !== '진행중' && pl.status !== '초안' && pl.status !== '대기' && pl.status !== '관찰중')) return;
                 const code = String(pl.stockCode || pl.code || '').trim();
                 const name = String(pl.stockName || pl.name || code).trim();
                 const key = (code || name).toUpperCase();
@@ -754,6 +759,94 @@
                 close: { label: '🌆 장마감 복기', desc: '당일 수급·공시·매매일지 점검 및 내일 관심종목 정리' },
             };
 
+            // U-4: 향후 14일 내 보유·관심종목 실적/의무보유 이벤트 리스크 배너 수집
+            const pfCodeSet = new Set();
+            const pfNameSet = new Set();
+            const pfNameByCode = new Map();
+            const registerPfItem = (cRaw, nRaw) => {
+                const c = String(cRaw || '').trim().toUpperCase();
+                const n = String(nRaw || c).trim();
+                if (c) {
+                    pfCodeSet.add(c);
+                    if (!pfNameByCode.has(c) || (n && n !== c)) pfNameByCode.set(c, n || c);
+                }
+                const nLow = n.toLowerCase();
+                if (nLow.length >= 2 && /[가-힣]/.test(nLow)) pfNameSet.add(nLow);
+            };
+            readUserWatchlist().forEach(w => registerPfItem(w.code, w.name));
+            watchTerms.forEach(w => registerPfItem(w.code, w.name));
+            try {
+                const xrRaw = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
+                if (xrRaw && Array.isArray(xrRaw.holdings)) {
+                    xrRaw.holdings.forEach(h => { if (h) registerPfItem(h.code || h.symbol, h.name); });
+                }
+            } catch (e) {}
+
+            const pfEarn14 = [];
+            const pfLock14 = [];
+            const seenPfEarn = new Set();
+            const seenPfLock = new Set();
+            const allMonthVals = (cal.months && typeof cal.months === 'object') ? Object.values(cal.months) : [];
+            const allEarnPool = [];
+            if (Array.isArray(cal.us_earnings)) allEarnPool.push(...cal.us_earnings);
+            allMonthVals.forEach(mo => {
+                if (!mo || typeof mo !== 'object') return;
+                if (Array.isArray(mo.us_earnings)) allEarnPool.push(...mo.us_earnings);
+                if (Array.isArray(mo.earnings)) allEarnPool.push(...mo.earnings);
+                else if (mo.earnings && typeof mo.earnings === 'object') {
+                    Object.entries(mo.earnings).forEach(([dt, arr]) => {
+                        if (Array.isArray(arr)) arr.forEach(x => allEarnPool.push({ ...x, date: x.date || dt }));
+                    });
+                }
+            });
+            allEarnPool.forEach(er => {
+                if (!er) return;
+                const sym = String(er.symbol || er.ticker || er.code || er.s || '').trim().toUpperCase();
+                if (!sym || !pfCodeSet.has(sym)) return;
+                const rawDt = String(er.date || er.d || '').slice(0, 10);
+                const d14 = addDaysDiff(rawDt);
+                if (d14 < 0 || d14 > 14) return;
+                const k = `${sym}|${rawDt}`;
+                if (seenPfEarn.has(k)) return;
+                seenPfEarn.add(k);
+                pfEarn14.push({ type: 'earn', code: sym, name: pfNameByCode.get(sym) || er.name || sym, date: rawDt, diff: d14 });
+            });
+            lockItems.forEach(lk => {
+                if (!lk) return;
+                const lkCode = String(lk.code || '').trim().toUpperCase();
+                const lkName = String(lk.name || lk.stockName || '').trim();
+                const lkNameLow = lkName.toLowerCase();
+                const isMine = (lkCode && pfCodeSet.has(lkCode)) || (lkNameLow.length >= 2 && pfNameSet.has(lkNameLow));
+                if (!isMine) return;
+                const rawDt = String(lk.date || '').slice(0, 10);
+                const d14 = addDaysDiff(rawDt);
+                if (d14 < 0 || d14 > 14) return;
+                const k = `${lkCode || lkNameLow}|${rawDt}`;
+                if (seenPfLock.has(k)) return;
+                seenPfLock.add(k);
+                pfLock14.push({ type: 'lockup', code: lkCode, name: (lkCode && pfNameByCode.get(lkCode)) || lkName || lkCode, date: rawDt, diff: d14 });
+            });
+
+            const pfSummaryParts = [];
+            if (pfEarn14.length > 0) pfSummaryParts.push(`실적 ${pfEarn14.length}건`);
+            if (pfLock14.length > 0) pfSummaryParts.push(`SEIBro 의무보유 해제 ${pfLock14.length}건`);
+            const pfBannerChips = [...pfEarn14, ...pfLock14].sort((a, b) => a.diff - b.diff).slice(0, 6);
+            const routineEventRiskBannerHtml = pfSummaryParts.length > 0 ? `
+                <div class="dj-event-risk-banner" id="dj-routine-event-risk-banner" role="status">
+                    <div class="dj-ev-risk-lead">
+                        <span>⚠️ 향후 14일 보유·관심 이벤트:</span>
+                        <strong>${esc(pfSummaryParts.join(' · '))}</strong>
+                    </div>
+                    <div class="dj-ev-risk-chips">
+                        ${pfBannerChips.map(ev => `
+                            <button type="button" class="dj-ev-risk-chip ${ev.type === 'lockup' ? 'lockup' : 'earn'}" data-dj-go="${ev.type === 'lockup' ? 'market-note-lockup' : 'quant-calendar'}" title="${esc(ev.date)}">
+                                ${ev.type === 'lockup' ? '🔓' : '📅'} ${esc(ev.name)} ${ev.type === 'lockup' ? '의무보유' : '실적'} ${ev.diff === 0 ? 'D-DAY' : `D-${ev.diff}`}
+                            </button>
+                        `).join('')}
+                    </div>
+                </div>
+            ` : '';
+
             mount.innerHTML = `
                 <section class="dj-routine-card">
                     <div class="dj-routine-head" ${prefs.collapsed ? 'style="margin-bottom:0; padding-bottom:0; border-bottom:none;"' : ''}>
@@ -773,7 +866,7 @@
                         </div>
                     </div>
 
-                    ${prefs.collapsed ? '' : `
+                    ${prefs.collapsed ? '' : `${routineEventRiskBannerHtml}
                     <div class="dj-routine-grid">
                         <!-- 1. 글로벌·시장 심리 (한·미 통합 / 국장 / 미장 자율 전환) -->
                         <div class="dj-rbox">
@@ -1069,7 +1162,8 @@
             mount.querySelectorAll('[data-dj-go]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const target = btn.getAttribute('data-dj-go');
-                    if (target === 'market-note' && window.MarketNote) window.MarketNote.open('pulse');
+                    if (target === 'market-note-lockup' && window.MarketNote) window.MarketNote.open('lockup');
+                    else if (target === 'market-note' && window.MarketNote) window.MarketNote.open('pulse');
                     else if (target === 'news-wire' && window.NewsWire) window.NewsWire.open();
                     else if (target === 'quant-calendar' && window.QuantHub) window.QuantHub.navigate('quant-calendar');
                     else if (target === 'pro-watchlist') {
@@ -1352,6 +1446,10 @@
         });
 
         const benchPx = (effBenchRows && effBenchRows.length > 15) ? alignPrices(effBenchRows) : null;
+        const benchRealDateMap = {};
+        if (effBenchRows && effBenchRows.length > 15) {
+            effBenchRows.forEach(r => { benchRealDateMap[r.time] = r.close; });
+        }
 
         // 포트폴리오 시뮬레이션 (거치식 + 월 적립식 DCA + 실제 리밸런싱 반영 TWR)
         const initCap = Math.max(10, Number(opts.initialMan) || 1000) * 10000;
@@ -1404,9 +1502,11 @@
 
         // 실제 경과 달력 일수(한·미 합집합 268일 왜곡 차단) 기반 CAGR / MDD / 연환산 변동성 / Sharpe 산출
         let nav = 1.0, peak = 1.0, maxDD = 0;
+        const portNavSeries = [1.0];
         const ddSeries = [0];
         for (const r of portDailyRets) {
             nav *= (1 + r);
+            portNavSeries.push(nav);
             if (nav > peak) peak = nav;
             const dd = ((nav - peak) / peak) * 100;
             ddSeries.push(dd);
@@ -1436,33 +1536,88 @@
         const downDevAnn = downDevDaily * Math.sqrt(effPeriodsPerYear) * 100;
         const sortino = downDevAnn > 0.01 ? ((cagr - 3.25) / downDevAnn) : null;
 
+        // B-09: Beta & Jensen's Alpha — 포트폴리오(최소 1종목 실제 바 존재)와 벤치마크가 모두 실제 거래된 공통 거래일만 사용
         let beta = null;
         let jensenAlpha = null;
+        let betaCommonDays = 0;
         if (benchPx && benchPx.length === dates.length && portDailyRets.length >= 6) {
-            const benchDailyRets = [];
-            let benchNav = 1.0;
-            for (let i = 1; i < benchPx.length; i++) {
-                const br = benchPx[i - 1] > 0 ? ((benchPx[i] / benchPx[i - 1]) - 1) : 0;
-                const cleanBr = Number.isFinite(br) ? br : 0;
-                benchDailyRets.push(cleanBr);
-                benchNav *= (1 + cleanBr);
+            const commonActiveIdx = [];
+            for (let i = 0; i < dates.length; i++) {
+                const dt = dates[i];
+                const portTraded = normH.some(h => realDatePriceByCode[h.code][dt] != null);
+                const benchTraded = benchRealDateMap[dt] != null;
+                if (portTraded && benchTraded) commonActiveIdx.push(i);
             }
-            const nB = benchDailyRets.length;
-            const meanB = benchDailyRets.reduce((a, b) => a + b, 0) / nB;
-            let covPB = 0;
-            let varB = 0;
-            for (let i = 0; i < nB; i++) {
-                const dP = portDailyRets[i] - meanR;
-                const dB = benchDailyRets[i] - meanB;
-                covPB += dP * dB;
-                varB += dB * dB;
-            }
-            if (varB > 1e-12) {
-                beta = covPB / varB;
-                const benchAnn = (Math.pow(Math.max(1e-6, benchNav), 1 / calendarYears) - 1) * 100;
-                jensenAlpha = (cagr - 3.25) - beta * (benchAnn - 3.25);
+            betaCommonDays = commonActiveIdx.length;
+            if (commonActiveIdx.length >= 7) {
+                const cPortRets = [];
+                const cBenchRets = [];
+                let benchNav = 1.0;
+                for (let k = 1; k < commonActiveIdx.length; k++) {
+                    const prevI = commonActiveIdx[k - 1];
+                    const curI = commonActiveIdx[k];
+                    const pr = portNavSeries[prevI] > 0 ? ((portNavSeries[curI] / portNavSeries[prevI]) - 1) : 0;
+                    const bPrev = benchRealDateMap[dates[prevI]];
+                    const bCur = benchRealDateMap[dates[curI]];
+                    const br = bPrev > 0 ? ((bCur / bPrev) - 1) : 0;
+                    const cleanPr = Number.isFinite(pr) ? pr : 0;
+                    const cleanBr = Number.isFinite(br) ? br : 0;
+                    cPortRets.push(cleanPr);
+                    cBenchRets.push(cleanBr);
+                    benchNav *= (1 + cleanBr);
+                }
+                const nB = cBenchRets.length;
+                const meanP = cPortRets.reduce((a, b) => a + b, 0) / nB;
+                const meanB = cBenchRets.reduce((a, b) => a + b, 0) / nB;
+                let covPB = 0;
+                let varB = 0;
+                for (let i = 0; i < nB; i++) {
+                    const dP = cPortRets[i] - meanP;
+                    const dB = cBenchRets[i] - meanB;
+                    covPB += dP * dB;
+                    varB += dB * dB;
+                }
+                if (varB > 1e-12) {
+                    beta = covPB / varB;
+                    const cStartMs = new Date(`${dates[commonActiveIdx[0]]}T00:00:00Z`).getTime();
+                    const cEndMs = new Date(`${dates[commonActiveIdx[commonActiveIdx.length - 1]]}T00:00:00Z`).getTime();
+                    const cYears = Math.max(0.1, (cEndMs - cStartMs) / (365.25 * 86400000));
+                    const benchAnn = (Math.pow(Math.max(1e-6, benchNav), 1 / cYears) - 1) * 100;
+                    jensenAlpha = (cagr - 3.25) - beta * (benchAnn - 3.25);
+                }
             }
         }
+
+        // U-3: 월별 수익률 히트맵 매트릭스 (Year × 1~12월 + 연간 합계, TWR NAV 기반 100% 로컬 계산)
+        const monthEndNavMap = new Map();
+        const ymOrder = [];
+        for (let i = 0; i < dates.length; i++) {
+            const ym = String(dates[i] || '').slice(0, 7);
+            if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+            if (!monthEndNavMap.has(ym)) ymOrder.push(ym);
+            monthEndNavMap.set(ym, portNavSeries[i]);
+        }
+        const monthlyByYear = {};
+        let prevMonthEndNav = portNavSeries[0] || 1.0;
+        ymOrder.forEach(ym => {
+            const yr = ym.slice(0, 4);
+            const mo = parseInt(ym.slice(5, 7), 10);
+            const endNav = monthEndNavMap.get(ym);
+            const mRetPct = (prevMonthEndNav > 0 && Number.isFinite(endNav))
+                ? ((endNav / prevMonthEndNav) - 1) * 100
+                : 0;
+            prevMonthEndNav = endNav;
+            if (!monthlyByYear[yr]) monthlyByYear[yr] = { year: yr, months: {}, compound: 1.0 };
+            monthlyByYear[yr].months[mo] = mRetPct;
+            monthlyByYear[yr].compound *= (1 + mRetPct / 100);
+        });
+        const monthlyReturns = Object.keys(monthlyByYear)
+            .sort()
+            .map(yr => ({
+                year: yr,
+                months: monthlyByYear[yr].months,
+                ytd: (monthlyByYear[yr].compound - 1) * 100
+            }));
 
         let curUnderwater = 0;
         let maxUnderwaterDays = 0;
@@ -1581,8 +1736,10 @@
             sortino,
             downDevAnn,
             beta,
+            betaCommonDays,
             jensenAlpha,
             maxUnderwaterDays,
+            monthlyReturns,
             corrMatrix,
             avgCorr,
             validPairCount: pairCnt,
@@ -1829,10 +1986,10 @@
                         <span class="k-val ${res.sortino != null && Number.isFinite(res.sortino) ? (res.sortino >= 1.5 ? 'dj-em' : (res.sortino >= 0.8 ? 'dj-amb' : 'dj-neg')) : ''}">${res.sortino != null && Number.isFinite(res.sortino) ? res.sortino.toFixed(2) : '—'}</span>
                         <span class="k-sub">${res.sortino != null && Number.isFinite(res.sortino) ? `하방변동성 ${(res.downDevAnn || 0).toFixed(1)}% · ${res.sortino >= 1.5 ? '하방 방어 우수' : (res.sortino >= 0.8 ? '보통' : '하방 변동성 주의')}` : '하방 변동성 0 또는 표본 부족'}</span>
                     </div>
-                    <div class="dj-kpi-card" title="벤치마크 일간 수익률 대비 포트폴리오 민감도 = Cov(포트폴리오, 벤치마크) / Var(벤치마크). 1.0 초과 시 시장 대비 고변동, 미만 시 방어적입니다.">
+                    <div class="dj-kpi-card" title="포트폴리오와 벤치마크가 모두 실제 거래된 공통 거래일 기준 민감도 = Cov(포트폴리오, 벤치마크) / Var(벤치마크). 공휴일 보간 왜곡을 제거했습니다.">
                         <span class="k-lbl">벤치마크 베타 (Beta) ⓘ</span>
                         <span class="k-val">${res.beta != null && Number.isFinite(res.beta) ? res.beta.toFixed(2) : '—'}</span>
-                        <span class="k-sub">${res.beta != null && Number.isFinite(res.beta) ? `${esc(benchNames[xrayState.benchmark] || xrayState.benchmark)} 대비 · ${res.beta > 1.15 ? '공격적 민감도' : (res.beta < 0.85 ? '저베타 방어형' : '시장 중립 민감도')}` : '벤치마크 데이터 없음'}</span>
+                        <span class="k-sub">${res.beta != null && Number.isFinite(res.beta) ? `${esc(benchNames[xrayState.benchmark] || xrayState.benchmark)} 대비${res.betaCommonDays ? ` · 공통 ${res.betaCommonDays}일` : ''} · ${res.beta > 1.15 ? '공격적 민감도' : (res.beta < 0.85 ? '저베타 방어형' : '시장 중립 민감도')}` : '벤치마크 공통 거래일 부족'}</span>
                     </div>
                     <div class="dj-kpi-card" title="연환산 젠센 알파 = (포트폴리오 CAGR - 3.25%) - Beta × (벤치마크 연환산 - 3.25%). 시장 위험(Beta)을 조정하고도 창출한 순 초과수익률입니다.">
                         <span class="k-lbl">연환산 젠센 알파 (Alpha) ⓘ</span>
@@ -1851,6 +2008,50 @@
                     ${buildXRayEquitySvg(res, benchNames[xrayState.benchmark] || xrayState.benchmark)}
                     <div style="margin-top:8px;">${buildXRayDrawdownSvg(res)}</div>
                 </div>
+
+                ${Array.isArray(res.monthlyReturns) && res.monthlyReturns.length > 0 ? (() => {
+                    const mCellCls = (v) => {
+                        if (v === null || v === undefined || !Number.isFinite(v)) return 'dj-mret-empty';
+                        if (Math.abs(v) < 0.05) return 'dj-mret-flat';
+                        if (v >= 8) return 'dj-mret-pos-3';
+                        if (v >= 3) return 'dj-mret-pos-2';
+                        if (v > 0) return 'dj-mret-pos-1';
+                        if (v <= -8) return 'dj-mret-neg-3';
+                        if (v <= -3) return 'dj-mret-neg-2';
+                        return 'dj-mret-neg-1';
+                    };
+                    return `
+                        <div class="dj-panel">
+                            <div class="dj-panel-title">
+                                <span>📅 월별 수익률 히트맵 (Monthly Return Tearsheet)</span>
+                                <span class="dj-suite-badge">시간가중 TWR · 월간 복리</span>
+                            </div>
+                            <div class="dj-table-wrap">
+                                <table class="dj-table dj-monthly-table" id="dj-xray-monthly-grid">
+                                    <thead>
+                                        <tr>
+                                            <th class="dj-mret-yr-col">연도</th>
+                                            ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => `<th style="text-align:center;">${m}월</th>`).join('')}
+                                            <th class="dj-mret-ytd-col" style="text-align:center;">연간 합계</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${res.monthlyReturns.map(row => `
+                                            <tr>
+                                                <td class="dj-mret-yr-col">${esc(row.year)}</td>
+                                                ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => {
+                                                    const val = Object.prototype.hasOwnProperty.call(row.months, m) ? row.months[m] : null;
+                                                    return `<td class="dj-mret-cell ${mCellCls(val)}">${val === null ? '—' : fmtPct(val, 1)}</td>`;
+                                                }).join('')}
+                                                <td class="dj-mret-cell dj-mret-ytd ${mCellCls(row.ytd)}">${fmtPct(row.ytd, 1)}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    `;
+                })() : ''}
 
                 <div class="dj-panel">
                     <div class="dj-panel-title">

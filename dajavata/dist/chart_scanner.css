@@ -1949,6 +1949,9 @@ body.light-theme .cs-accum-brief-box {
 .cql-summary-bar.cql-bar-size-wide {
     max-height: 480px;
 }
+.cql-summary-bar.is-resizing {
+    transition: none !important;
+}
 .cql-summary-bar.cql-bar-size-full {
     max-height: none !important;
     overflow-y: visible;
@@ -2032,6 +2035,7 @@ body.light-theme .cs-accum-brief-box {
     border-radius: 6px;
     cursor: ns-resize;
     user-select: none;
+    touch-action: none;
     background: rgba(30, 41, 59, 0.42);
     border: 1px dashed rgba(56, 189, 248, 0.25);
     transition: background 0.14s, border-color 0.14s;
@@ -2176,6 +2180,9 @@ body.light-theme .cql-guide-preset-lbl { color: #0369a1; }
     background: rgba(30, 41, 59, 0.78);
     border: 1px solid rgba(148, 163, 184, 0.24);
     color: #e2e8f0;
+}
+.cql-chip:not(.cql-chip-closable) {
+    padding-right: 12px;
 }
 .cql-chip strong { color: #38bdf8; font-weight: 800; }
 .cql-chip.cql-vcp strong { color: #34d399; }
@@ -2393,6 +2400,14 @@ body.light-theme .cql-fib-calc-btn {
 body.light-theme .cql-fib-calc-btn:hover {
     background: #10b981;
     color: #ffffff;
+}
+
+@media (max-width: 768px) {
+    .cql-summary-bar .cql-fib-sel {
+        font-size: 12px !important;
+        padding: 3px 6px !important;
+        max-width: 100%;
+    }
 }
 
 @media (max-width: 640px) {
@@ -4829,6 +4844,62 @@ body.light-theme .cs-cmp-pop-badge {
 .cs-my-pos-pop.align-right {
     right: 0;
     left: auto;
+}
+
+@media (max-width: 640px) {
+    .cs-my-pos-pop,
+    .cs-my-pos-pop.align-right {
+        position: fixed;
+        left: 50%;
+        right: auto;
+        top: auto;
+        bottom: 72px;
+        transform: translateX(-50%);
+        width: min(92vw, 320px);
+        max-width: min(92vw, 320px);
+        z-index: 12000;
+    }
+}
+
+/* [U-6] 좌측 종목 카드 세션 퀀트 마이크로 배지 */
+.cs-qcache-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 9.5px;
+    font-weight: 800;
+    line-height: 1.25;
+    white-space: nowrap;
+    letter-spacing: -0.02em;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(30, 41, 59, 0.72);
+    color: #cbd5e1;
+}
+.cs-qcache-pill.is-bull {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(16, 185, 129, 0.42);
+    color: #6ee7b7;
+}
+.cs-qcache-pill.is-bear {
+    background: rgba(244, 63, 94, 0.16);
+    border-color: rgba(244, 63, 94, 0.42);
+    color: #fda4af;
+}
+body.light-theme .cs-qcache-pill {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+body.light-theme .cs-qcache-pill.is-bull {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+body.light-theme .cs-qcache-pill.is-bear {
+    background: #fff1f2;
+    border-color: #fda4af;
+    color: #be123c;
 }
 
 .cs-mp-head {

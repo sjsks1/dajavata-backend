@@ -150,7 +150,7 @@ function dajavataIsValidHigh52Candidate(s) {
                         const count = (msg.data.stocks && typeof msg.data.stocks === 'object') ? Object.keys(msg.data.stocks).length : 0;
                         window.dispatchEvent(new CustomEvent('dajavata:live-quotes-updated', { detail: { ts: msgTs || Date.now(), count, fromTab: true, source: 'broadcast', quotes: msg.data.stocks || {} } }));
                     } else if (msg.type === 'upsert' && msg.quotes && typeof msg.quotes === 'object') {
-                        upsertQuotes(msg.quotes, { source: msg.source || 'broadcast', market: msg.market || 'MIXED', fromTab: true, ts: Number(msg.ts || Date.now()) });
+                        upsertQuotes(msg.quotes, { source: msg.source || 'broadcast', market: msg.market || 'MIXED', updatedAt: msg.updatedAt || null, fromTab: true, ts: Number(msg.ts || Date.now()) });
                     }
                 } catch (e) {}
             };
@@ -255,6 +255,7 @@ function dajavataIsValidHigh52Candidate(s) {
                     ts: nowTs,
                     source: opts.source || 'upsert',
                     market: opts.market || 'MIXED',
+                    updatedAt: opts.updatedAt || null,
                     quotes: normalized
                 });
             } catch (e) {}
@@ -730,8 +731,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (best && best.list && best.list.length > 50) {
             window.allStocks = best.list;
-            if (window._dajavataHeatmapLiveCache && window._dajavataHeatmapLiveCache.data && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.applyToGlobalPools === 'function') {
-                window.DajavataLiveQuotes.applyToGlobalPools(window._dajavataHeatmapLiveCache.data);
+            if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.applyToGlobalPools === 'function') {
+                const allLiveQuotes = typeof window.DajavataLiveQuotes.getAllQuotes === 'function'
+                    ? window.DajavataLiveQuotes.getAllQuotes()
+                    : (window._dajavataHeatmapLiveCache && window._dajavataHeatmapLiveCache.data && window._dajavataHeatmapLiveCache.data.stocks);
+                if (allLiveQuotes && Object.keys(allLiveQuotes).length > 0) {
+                    window.DajavataLiveQuotes.applyToGlobalPools({ stocks: allLiveQuotes });
+                }
             }
             window._stockUpdatedAt = getKstDate(best.updated || new Date());
             updateHeaderBadge();
@@ -3930,6 +3936,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!res.ok) return;
             const data = await res.json();
             const realtimeMap = data.realtime || {};
+            if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function' && Object.keys(realtimeMap).length > 0) {
+                window.DajavataLiveQuotes.upsertQuotes(realtimeMap, { source: 'table-realtime', market: 'KR' });
+            }
 
             Object.keys(realtimeMap).forEach(code => {
                 const info = realtimeMap[code];

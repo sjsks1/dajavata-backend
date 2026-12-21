@@ -158,11 +158,11 @@
     <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint, deep-link promoted immediately) -->
     <link rel="stylesheet" href="style.css?v=22">
     <link rel="stylesheet" href="community_hub.css?v=17">
-    <link rel="stylesheet" href="dajavata_pro.css?v=8">
+    <link rel="stylesheet" href="dajavata_pro.css?v=9">
     <link rel="stylesheet" href="mobile.css?v=9">
-    <link rel="stylesheet" href="dajavata_suite.css?v=6">
+    <link rel="stylesheet" href="dajavata_suite.css?v=7">
     <link rel="stylesheet" href="trader_room.css?v=18" media="print" onload="this.media='all'" data-view-css="trader">
-    <link rel="stylesheet" href="chart_scanner.css?v=43" media="print" onload="this.media='all'" data-view-css="scanner">
+    <link rel="stylesheet" href="chart_scanner.css?v=44" media="print" onload="this.media='all'" data-view-css="scanner">
     <link rel="stylesheet" href="quant_hub.css?v=9" media="print" onload="this.media='all'" data-view-css="quant">
     <link rel="stylesheet" href="market_note.css?v=9" media="print" onload="this.media='all'" data-view-css="market-note">
     <link rel="stylesheet" href="news_wire.css?v=8" media="print" onload="this.media='all'" data-view-css="news-wire">
@@ -186,7 +186,7 @@
     </script>
     <noscript>
         <link rel="stylesheet" href="trader_room.css?v=18">
-        <link rel="stylesheet" href="chart_scanner.css?v=43">
+        <link rel="stylesheet" href="chart_scanner.css?v=44">
         <link rel="stylesheet" href="quant_hub.css?v=9">
         <link rel="stylesheet" href="market_note.css?v=9">
         <link rel="stylesheet" href="news_wire.css?v=8">
@@ -234,7 +234,7 @@
         <noscript>
             <section style="max-width:960px;margin:24px auto;padding:20px;background:#111827;color:#f8fafc;border-radius:12px;line-height:1.7;">
                 <h1>DAJAVATA(다자바타) — 국내·미국 증시 수급 · 무료 AI 차트 스캐너 · 글로벌 퀀트 허브</h1>
-                <p>국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 실시간 테마 수급, 업종·섹터 시가총액 히트맵, 15개 타임프레임·13대 차트 퀀트 랩 엔진(ICT·SMC·VCP·자동 피보나치·볼륨 S/R·MTF 매트릭스·오토 패턴·슈퍼트렌드·일목구름 등), 글로벌 퀀트 8대 모듈, 로컬 퍼스트 트레이더 룸을 로그인·유료 결제 없이 무료로 제공합니다. 대화형 차트와 대시보드를 이용하려면 JavaScript를 활성화해 주세요.</p>
+                <p>국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 실시간 테마 수급, 업종·섹터 시가총액 히트맵, 15개 타임프레임·19대 차트 퀀트 랩 엔진(ICT·SMC·VCP·자동 피보나치·볼륨 S/R·MTF 매트릭스·오토 패턴·슈퍼트렌드·일목구름·로렌츠 ML·웨이브 사이퍼B·커널 회귀 밴드 등), 글로벌 퀀트 8대 모듈, 로컬 퍼스트 트레이더 룸을 로그인·유료 결제 없이 무료로 제공합니다. 대화형 차트와 대시보드를 이용하려면 JavaScript를 활성화해 주세요.</p>
             </section>
         </noscript>
         <!-- Sidebar -->
@@ -749,8 +749,8 @@
                     'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js'
                 ])
                     .then(function () { return loadScriptSeq(['chart_tv_legends.js?v=4']); })
-                    .then(function () { return loadScriptSeq(['chart_quant_lab.js?v=40']); })
-                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=87']); })
+                    .then(function () { return loadScriptSeq(['chart_quant_lab.js?v=41']); })
+                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=88']); })
                     .then(function () {
                         if (window.ChartScanner) window.ChartScanner.__loaded = true;
                         return window.ChartScanner;
@@ -814,15 +814,15 @@
             } catch (e) {}
         })();
     </script>
-    <script src="trader_room.js?v=27"></script>
+    <script src="trader_room.js?v=28"></script>
     <script src="quant_hub.js?v=35"></script>
-    <script src="community_hub.js?v=49"></script>
-    <script src="app.js?v=83"></script>
-    <script src="dajavata_pro.js?v=24"></script>
+    <script src="community_hub.js?v=50"></script>
+    <script src="app.js?v=84"></script>
+    <script src="dajavata_pro.js?v=25"></script>
     <script src="mobile_ux.js?v=7"></script>
-    <script src="market_note.js?v=19"></script>
-    <script src="news_wire.js?v=14"></script>
-    <script src="dajavata_suite.js?v=16"></script>
+    <script src="market_note.js?v=20"></script>
+    <script src="news_wire.js?v=15"></script>
+    <script src="dajavata_suite.js?v=17"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->
     <script>

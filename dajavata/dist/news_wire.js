@@ -424,7 +424,7 @@
             if (tdb && Array.isArray(tdb.plans)) {
                 tdb.plans.forEach((pl) => {
                     if (!pl || typeof pl !== 'object') return;
-                    if (!pl.status || pl.status === '진행중') {
+                    if (!pl.status || pl.status === '진행중' || pl.status === '초안') {
                         addPair(pl.code || pl.symbol || pl.stockCode, pl.stockName || pl.name);
                     }
                 });
@@ -1362,11 +1362,13 @@
             const tabBtn = e.target.closest('[data-nw-tab]');
             if (tabBtn) {
                 const nextTab = tabBtn.getAttribute('data-nw-tab') || 'all';
+                if (nextTab === state.activeTab) return;
                 state.activeTab = nextTab;
                 state.visibleLimit = INITIAL_VISIBLE;
                 try {
                     const url = new URL(window.location.href);
-                    if (url.searchParams.get('view') === 'news-wire') {
+                    const curView = url.searchParams.get('view');
+                    if (curView === 'news-wire' || curView === 'news') {
                         url.searchParams.set('tab', state.activeTab);
                         window.history.pushState({ view: 'news-wire', tab: state.activeTab }, '', url.pathname + url.search);
                     }
@@ -1556,8 +1558,14 @@
         async open(tab, pushUrl = true) {
             const validTab = (tab && ['all', 'kr', 'us', 'disc', 'watch', 'saved'].includes(tab)) ? tab : null;
             // Prevent duplicate initial dispatchRouteFromUrl() from resetting user's selected tab,
-            // while still allowing popstate Back/Forward to switch to a different tab cleanly.
-            if (!pushUrl && isContainerVisible() && state.hasInitializedFeed && (!validTab || validTab === state.activeTab)) {
+            // and on popstate Back/Forward switch tab immediately from cached items without network flicker.
+            if (!pushUrl && isContainerVisible() && state.hasInitializedFeed) {
+                if (!validTab || validTab === state.activeTab) {
+                    return;
+                }
+                state.activeTab = validTab;
+                state.visibleLimit = INITIAL_VISIBLE;
+                render();
                 return;
             }
             loadSavedPrefs();
@@ -1596,7 +1604,9 @@
             }
 
             render();
-            await loadData({ forceRefresh: false, isPoll: false });
+            if (!(!pushUrl && state.hasInitializedFeed && Array.isArray(state.items) && state.items.length > 0)) {
+                await loadData({ forceRefresh: false, isPoll: false });
+            }
             startPolling();
         },
         hide() {

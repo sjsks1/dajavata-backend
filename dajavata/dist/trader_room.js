@@ -5430,13 +5430,33 @@
                 if (applyBtn) applyBtn.disabled = false;
             };
 
+            const autoDetectUsMarketForCode = () => {
+                const codeInp = container.querySelector('#j-stock-code');
+                const mktSel = container.querySelector('#j-market');
+                if (!codeInp || !mktSel) return;
+                const codeVal = String(codeInp.value || '').trim().toUpperCase();
+                if (!codeVal) return;
+                const isUs = typeof window.dajavataIsUsStock === 'function'
+                    ? !!window.dajavataIsUsStock(codeVal)
+                    : (/^[A-Z][A-Z0-9.\-]{0,9}$/.test(codeVal) && !/^\d{6}$/.test(codeVal) && !/^[0-9][0-9A-Z]{5}$/.test(codeVal));
+                if (isUs && (mktSel.value === 'KOSPI' || mktSel.value === 'KOSDAQ')) {
+                    mktSel.value = 'US Equity';
+                }
+            };
+
             ['#j-entry-price', '#j-stop-loss', '#j-exit-price', '#j-shares', '#j-multiplier', '#j-stock-code', '#j-market'].forEach(sel => {
                 const inp = container.querySelector(sel);
                 if (inp) {
-                    inp.addEventListener('input', () => { updateDualRPreview(); updateScaleOutCalc(); });
-                    inp.addEventListener('change', () => { updateDualRPreview(); updateScaleOutCalc(); });
+                    const onChangeFn = () => {
+                        if (sel === '#j-stock-code') autoDetectUsMarketForCode();
+                        updateDualRPreview();
+                        updateScaleOutCalc();
+                    };
+                    inp.addEventListener('input', onChangeFn);
+                    inp.addEventListener('change', onChangeFn);
                 }
             });
+            autoDetectUsMarketForCode();
             ['#j-so-p1', '#j-so-q1', '#j-so-p2', '#j-so-q2', '#j-so-p3', '#j-so-q3'].forEach(sel => {
                 const inp = container.querySelector(sel);
                 if (inp) inp.addEventListener('input', updateScaleOutCalc);
@@ -5482,7 +5502,12 @@
                 const gainPerShare = isShort ? (entryPrice - exitPrice) : (exitPrice - entryPrice);
                 const pnlAmount = shares * gainPerShare * pointMultiplier;
                 const realizedR = riskPerShare > 0 ? Number((gainPerShare / riskPerShare).toFixed(2)) : 0;
-                const exitDateInputVal = String(container.querySelector('#j-exit-date').value || '').trim();
+                let exitDateInputVal = String(container.querySelector('#j-exit-date').value || '').trim();
+                if (!exitDateInputVal && shares > 0) {
+                    exitDateInputVal = (typeof getKstIsoDate === 'function')
+                        ? getKstIsoDate(0)
+                        : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                }
 
                 const db = Storage.load();
                 db.journal = db.journal || [];

@@ -923,3 +923,132 @@ body.light-theme .mh-daily-ai-banner {
 body.light-theme .mh-daily-ai-banner strong {
     color: #0f172a !important;
 }
+
+/* 7. U-4 Unified 14-Day Portfolio Event Risk Banner & /note Existing Preview */
+.pro-wl-event-risk-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.38);
+    color: #fde68a;
+    font-size: 12.5px;
+    line-height: 1.4;
+}
+
+.pro-ev-risk-lead {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-weight: 700;
+}
+
+.pro-ev-risk-lead strong {
+    color: #fbbf24;
+    font-weight: 800;
+}
+
+.pro-ev-risk-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pro-ev-risk-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    background: rgba(15, 23, 42, 0.72);
+    color: #7dd3fc;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    max-width: 100%;
+    white-space: nowrap;
+}
+
+.pro-ev-risk-chip:hover {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+.pro-ev-risk-chip.lockup {
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #fcd34d;
+}
+
+.pro-ev-risk-chip.lockup:hover {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: #f59e0b;
+    color: #ffffff;
+}
+
+.pro-cmdk-note-prev {
+    width: 100%;
+    font-size: 11px;
+    color: #fbbf24;
+    padding-left: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body.light-theme .pro-wl-event-risk-banner {
+    background: #fffbeb;
+    border-color: #f59e0b;
+    color: #92400e;
+}
+
+body.light-theme .pro-ev-risk-lead strong {
+    color: #b45309;
+}
+
+body.light-theme .pro-ev-risk-chip {
+    background: #ffffff;
+    border-color: #93c5fd;
+    color: #0369a1;
+}
+
+body.light-theme .pro-ev-risk-chip:hover {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0c4a6e;
+}
+
+body.light-theme .pro-ev-risk-chip.lockup {
+    background: #ffffff;
+    border-color: #f59e0b;
+    color: #b45309;
+}
+
+body.light-theme .pro-ev-risk-chip.lockup:hover {
+    background: #fef3c7;
+    color: #78350f;
+}
+
+body.light-theme .pro-cmdk-note-prev {
+    color: #b45309;
+}
+
+@media (max-width: 640px) {
+    .pro-wl-event-risk-banner {
+        padding: 9px 11px;
+        font-size: 12px;
+    }
+    .pro-ev-risk-chip {
+        font-size: 11px;
+        padding: 3px 8px;
+    }
+}

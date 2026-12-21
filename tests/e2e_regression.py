@@ -1312,6 +1312,99 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             str(v105_res),
         )
 
+        # 9-13. v106: 18-Engine Long/Short Backtester, Popover Auto-Close on Stock Switch, Quant Micro-Cache, /note Append/Overwrite, Watchlist Lockup/Risk & X-Ray Monthly Grid
+        page.goto(f"{base_url}/?view=scanner&code=000660&tf=1D", wait_until="domcontentloaded")
+        page.wait_for_function(
+            "() => (document.getElementById('cs-stock-header')?.innerText || '').includes('마지막 봉')",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(450)
+        v106_sc = page.evaluate("""async () => {
+            const wait = (ms) => new Promise(r => setTimeout(r, ms));
+            // 1) All 18 engines in getBacktestEntrySets (long + short)
+            const setsLong = window.ChartQuantLab.getBacktestEntrySets('all', 'long');
+            const setsShort = window.ChartQuantLab.getBacktestEntrySets('all', 'short');
+            const hasLongShortBtns = !!document.querySelector('[data-bt-dir="long"]') && !!document.querySelector('[data-bt-dir="short"]');
+            const shortBtn = document.querySelector('[data-bt-dir="short"]');
+            const allBtn = document.querySelector('#cs-backtest-panel [data-bt-qlmode="all"]');
+            if (allBtn) allBtn.click();
+            if (shortBtn) shortBtn.click();
+            await wait(250);
+            const shortCards = document.querySelectorAll('#cs-bt-ql-cards-grid .cs-bt-stat-card').length;
+            const longBtn = document.querySelector('[data-bt-dir="long"]');
+            if (longBtn) longBtn.click();
+            const actBtn = document.querySelector('#cs-backtest-panel [data-bt-qlmode="active"]');
+            if (actBtn) actBtn.click();
+            await wait(150);
+
+            // 2) Position popover auto-closes on selectStock()
+            const editBtn = document.getElementById('cs-btn-edit-my-pos');
+            let popOpenBefore = false, popClosedAfter = false;
+            if (editBtn) {
+                editBtn.click();
+                const pop = document.getElementById('cs-my-pos-pop');
+                popOpenBefore = !!(pop && getComputedStyle(pop).display !== 'none');
+                window.ChartScanner.selectStock('005930', '삼성전자');
+                await wait(250);
+                popClosedAfter = !!(pop && getComputedStyle(pop).display === 'none');
+            }
+            // 3) Compact quant summary exported & cached in sessionStorage
+            const qSum = typeof window.ChartQuantLab.getCompactQuantSummary === 'function'
+                ? window.ChartQuantLab.getCompactQuantSummary()
+                : null;
+            return {
+                longCnt: setsLong.length,
+                shortCnt: setsShort.length,
+                hasLongShortBtns,
+                shortCards,
+                popOpenBefore,
+                popClosedAfter,
+                hasCompactSummary: !!qSum
+            };
+        }""")
+
+        # 4) Watchlist view loads cleanly & checks lazy lockup / event-risk hook; Ctrl+K /note Append/Overwrite preview
+        page.goto(f"{base_url}/?view=watchlist", wait_until="domcontentloaded")
+        page.wait_for_selector("#pro-workspace-container", state="visible", timeout=timeout_ms)
+        page.wait_for_timeout(400)
+        page.keyboard.press("Control+k")
+        page.wait_for_selector("#pro-cmdk-input", state="visible", timeout=6000)
+        page.fill("#pro-cmdk-input", "/note 삼성전자 지지 테스트")
+        page.wait_for_timeout(300)
+        note_cmd_ok = page.evaluate("""() => {
+            const txt = document.getElementById('pro-cmdk-results')?.innerText || '';
+            return txt.includes('삼성전자') && (txt.includes('저장') || txt.includes('덧붙이기') || txt.includes('메모'));
+        }""")
+        page.keyboard.press("Escape")
+
+        # 5) Trader Room US ticker auto-market detection
+        page.goto(f"{base_url}/?view=trader&tab=trader-journal", wait_until="domcontentloaded")
+        page.wait_for_selector("#btn-create-journal", state="visible", timeout=timeout_ms)
+        page.locator("#btn-create-journal").click()
+        page.wait_for_selector("#j-stock-code", state="visible", timeout=timeout_ms)
+        page.fill("#j-stock-code", "NVDA")
+        page.dispatch_event("#j-stock-code", "input")
+        page.wait_for_timeout(200)
+        us_mkt_val = page.locator("#j-market").input_value()
+
+        v106_ok = (
+            v106_sc["longCnt"] >= 18
+            and v106_sc["shortCnt"] >= 18
+            and v106_sc["hasLongShortBtns"]
+            and v106_sc["shortCards"] >= 18
+            and v106_sc["popOpenBefore"]
+            and v106_sc["popClosedAfter"]
+            and v106_sc["hasCompactSummary"]
+            and note_cmd_ok
+            and us_mkt_val == "US Equity"
+            and len(p_err) == 0
+        )
+        record(
+            "v106 18-Engine Long/Short Backtester, Popover Auto-Close, /note Preview & US Market Auto-Detect",
+            v106_ok,
+            f"sc={v106_sc} note={note_cmd_ok} us_mkt={us_mkt_val}",
+        )
+
         record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()

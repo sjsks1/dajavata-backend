@@ -1225,7 +1225,7 @@
             if (tdb && Array.isArray(tdb.plans)) {
                 tdb.plans.forEach(pl => {
                     if (!pl || typeof pl !== 'object') return;
-                    if (!pl.status || pl.status === '진행중') {
+                    if (!pl.status || pl.status === '진행중' || pl.status === '초안') {
                         addItem(pl.code || pl.symbol || pl.stockCode, pl.stockName || pl.name);
                     }
                 });

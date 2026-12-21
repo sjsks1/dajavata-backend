@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v105" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v106" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -429,6 +429,23 @@ def main():
         and "cs-ql-fchip-cnt" in cs_js
         and ".cql-bar-size-full" in cs_css
         and "position: sticky;" in cs_css,
+    )
+    check(
+        "v106 Master Finale (B-01..B-14 + U-1..U-6: epoch MTF, 18-engine Long/Short BT, TP/SL drag, Lockup D-day, X-Ray Monthly, Quote Bus)",
+        "function toEpochSec(" in cql_js
+        and "data-bt-dir" in cs_js
+        and "data-bt-dir" in cql_js
+        and "_myPosLineCoords" in cs_js
+        and "dajavata_scanner_qcache_v1" in cs_js
+        and "getCompactQuantSummary" in cql_js
+        and "pointerdown" in cql_js
+        and "pro-wl-event-risk-banner" in pro_js
+        and "dj-xray-monthly-grid" in suite_js
+        and "dajavata:stock-notes-updated" in pro_js
+        and "autoDetectUsMarketForCode" in tr_js
+        and "fetchOrReuse(!!forceFetch" in ch_js
+        and "pretendardvariable-dynamic-subset.min.css" in read_text(DIST / "privacy.html")
+        and "19대 차트 퀀트 랩 엔진" in idx_html,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
