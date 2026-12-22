@@ -5153,3 +5153,368 @@ body.light-theme .cs-ql-calc-btn:hover {
     border-color: #059669;
     color: #ffffff;
 }
+
+/* =========================================================================
+   v107 Track 1: AI Prompt Button, Devil's Advocate Radar, Backtester Cost/OOS
+   ========================================================================= */
+.cs-ai-prompt-btn {
+    border-color: rgba(167, 139, 250, 0.45);
+    color: #ddd6fe;
+    background: rgba(124, 58, 237, 0.16);
+}
+.cs-ai-prompt-btn:hover {
+    border-color: #a78bfa;
+    color: #f5f3ff;
+    background: rgba(124, 58, 237, 0.28);
+}
+body.light-theme .cs-ai-prompt-btn {
+    background: #f5f3ff;
+    color: #6d28d9;
+    border-color: #c4b5fd;
+}
+body.light-theme .cs-ai-prompt-btn:hover {
+    background: #ede9fe;
+    color: #5b21b6;
+    border-color: #8b5cf6;
+}
+
+/* Devil's Advocate Risk Radar Card */
+.cs-da-card {
+    margin-top: 14px;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    border-radius: 11px;
+    overflow: hidden;
+    box-sizing: border-box;
+    max-width: 100%;
+}
+.cs-da-card.is-high {
+    border-color: rgba(248, 113, 113, 0.45);
+}
+.cs-da-card.is-warn {
+    border-color: rgba(251, 191, 36, 0.42);
+}
+.cs-da-card.is-clear {
+    border-color: rgba(52, 211, 153, 0.35);
+}
+.cs-da-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.cs-da-title-wrap {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+}
+.cs-da-sub {
+    font-size: 11px;
+    font-weight: 500;
+    color: #94a3b8;
+    margin-left: 3px;
+}
+.cs-da-status-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.cs-da-status-badge.is-clear {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.42);
+}
+.cs-da-status-badge.is-warn {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.42);
+}
+.cs-da-status-badge.is-high {
+    background: rgba(239, 68, 68, 0.18);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.48);
+}
+.cs-da-toggle-btn {
+    flex-shrink: 0;
+}
+.cs-da-body {
+    padding: 10px 12px 12px;
+}
+.cs-da-clear-banner {
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.28);
+    color: #6ee7b7;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.45;
+}
+.cs-da-flag-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.cs-da-flag-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    min-width: 0;
+}
+.cs-da-flag-item.is-high {
+    border-left: 3px solid #f87171;
+    background: rgba(127, 29, 29, 0.18);
+}
+.cs-da-flag-item.is-warn {
+    border-left: 3px solid #fbbf24;
+    background: rgba(120, 53, 15, 0.18);
+}
+.cs-da-flag-item.is-info {
+    border-left: 3px solid #38bdf8;
+    background: rgba(12, 74, 110, 0.18);
+}
+.cs-da-lvl-pill {
+    flex-shrink: 0;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1.35;
+    margin-top: 1px;
+}
+.cs-da-lvl-pill.is-high {
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+}
+.cs-da-lvl-pill.is-warn {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fde68a;
+}
+.cs-da-lvl-pill.is-info {
+    background: rgba(56, 189, 248, 0.2);
+    color: #7dd3fc;
+}
+.cs-da-flag-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+}
+.cs-da-flag-copy strong {
+    font-size: 12.2px;
+    color: #f1f5f9;
+    line-height: 1.35;
+}
+.cs-da-flag-copy span {
+    font-size: 11.4px;
+    color: #cbd5e1;
+    line-height: 1.45;
+}
+.cs-da-footnote {
+    margin-top: 8px;
+    font-size: 10.8px;
+    color: #64748b;
+    line-height: 1.4;
+}
+
+/* Backtester Cost & 70/30 OOS Controls */
+.cs-bt-opt-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(15, 23, 42, 0.55);
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+.cs-bt-opt-chk input {
+    margin: 0;
+    cursor: pointer;
+}
+.cs-bt-oos-strip {
+    margin-top: 7px;
+    padding-top: 6px;
+    border-top: 1px dashed rgba(148, 163, 184, 0.24);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    font-size: 10.6px;
+    color: #94a3b8;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+}
+.cs-bt-oos-tag,
+.cql-bt-oos-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.cql-bt-oos-pill {
+    margin-top: 3px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    width: fit-content;
+}
+.cs-bt-oos-tag.is-ok,
+.cql-bt-oos-pill.is-ok {
+    background: rgba(16, 185, 129, 0.16);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.42);
+}
+.cs-bt-oos-tag.is-warn,
+.cql-bt-oos-pill.is-warn {
+    background: rgba(245, 158, 11, 0.18);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+}
+.cs-bt-oos-tag.is-low,
+.cql-bt-oos-pill.is-low {
+    background: rgba(148, 163, 184, 0.14);
+    color: #94a3b8;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+/* Light Theme Overrides for v107 Track 1 */
+body.light-theme .cs-da-card {
+    background: #ffffff;
+    border-color: #cbd5e1;
+}
+body.light-theme .cs-da-card.is-high {
+    border-color: #fca5a5;
+}
+body.light-theme .cs-da-card.is-warn {
+    border-color: #fcd34d;
+}
+body.light-theme .cs-da-card.is-clear {
+    border-color: #6ee7b7;
+}
+body.light-theme .cs-da-sub {
+    color: #64748b;
+}
+body.light-theme .cs-da-status-badge.is-clear {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #6ee7b7;
+}
+body.light-theme .cs-da-status-badge.is-warn {
+    background: #fffbeb;
+    color: #b45309;
+    border-color: #fcd34d;
+}
+body.light-theme .cs-da-status-badge.is-high {
+    background: #fef2f2;
+    color: #b91c1c;
+    border-color: #fca5a5;
+}
+body.light-theme .cs-da-clear-banner {
+    background: #ecfdf5;
+    border-color: #a7f3d0;
+    color: #047857;
+}
+body.light-theme .cs-da-flag-item {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+body.light-theme .cs-da-flag-item.is-high {
+    background: #fef2f2;
+    border-left-color: #dc2626;
+}
+body.light-theme .cs-da-flag-item.is-warn {
+    background: #fffbeb;
+    border-left-color: #d97706;
+}
+body.light-theme .cs-da-flag-item.is-info {
+    background: #f0f9ff;
+    border-left-color: #0284c7;
+}
+body.light-theme .cs-da-lvl-pill.is-high {
+    background: #fee2e2;
+    color: #b91c1c;
+}
+body.light-theme .cs-da-lvl-pill.is-warn {
+    background: #fef3c7;
+    color: #92400e;
+}
+body.light-theme .cs-da-lvl-pill.is-info {
+    background: #e0f2fe;
+    color: #0369a1;
+}
+body.light-theme .cs-da-flag-copy strong {
+    color: #0f172a;
+}
+body.light-theme .cs-da-flag-copy span {
+    color: #334155;
+}
+body.light-theme .cs-da-footnote {
+    color: #475569;
+}
+body.light-theme .cs-bt-opt-chk {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cs-bt-oos-strip {
+    color: #475569;
+    border-top-color: #cbd5e1;
+}
+body.light-theme .cs-bt-oos-tag.is-ok,
+body.light-theme .cql-bt-oos-pill.is-ok {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #6ee7b7;
+}
+body.light-theme .cs-bt-oos-tag.is-warn,
+body.light-theme .cql-bt-oos-pill.is-warn {
+    background: #fffbeb;
+    color: #b45309;
+    border-color: #fcd34d;
+}
+body.light-theme .cs-bt-oos-tag.is-low,
+body.light-theme .cql-bt-oos-pill.is-low {
+    background: #f1f5f9;
+    color: #475569;
+    border-color: #cbd5e1;
+}
+
+@media (max-width: 480px) {
+    .cs-da-body {
+        padding: 8px 10px 10px;
+    }
+    .cs-da-flag-item {
+        padding: 8px 9px;
+        gap: 7px;
+    }
+    .cs-bt-opt-chk {
+        font-size: 10.5px;
+        padding: 2.5px 6px;
+    }
+    .cs-bt-oos-strip {
+        font-size: 10px;
+    }
+}

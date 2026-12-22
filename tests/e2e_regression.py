@@ -1405,6 +1405,75 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             f"sc={v106_sc} note={note_cmd_ok} us_mkt={us_mkt_val}",
         )
 
+        # 9-14. v107: Loupist 6-Feature Full Package (AI Prompt Copy, Devil's Advocate, Cost/OOS Backtest, 0-LLM Thesis/Kill-Switch, Theme Overlap X-Ray, [[Wikilinks]] & Obsidian .md)
+        page.goto(f"{base_url}/?view=scanner&code=000660&tf=1D", wait_until="domcontentloaded")
+        page.wait_for_function(
+            "() => (document.getElementById('cs-stock-header')?.innerText || '').includes('마지막 봉')",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(450)
+        v107_sc = page.evaluate("""async () => {
+            const wait = (ms) => new Promise(r => setTimeout(r, ms));
+            const hasAiBtn = !!document.getElementById('cs-btn-copy-ai-prompt');
+            const aiPrompt = typeof window.ChartScanner.buildAiAnalysisPrompt === 'function'
+                ? window.ChartScanner.buildAiAnalysisPrompt() : '';
+            const hasDaCard = !!document.getElementById('cs-devils-advocate-card');
+            // Test default-OFF cost & OOS toggles on inline panel
+            const costChk = document.getElementById('cs-chk-bt-cost');
+            const oosChk = document.getElementById('cs-chk-bt-oos');
+            const defOff = !!(costChk && !costChk.checked && oosChk && !oosChk.checked);
+            if (costChk) { costChk.checked = true; costChk.dispatchEvent(new Event('change', { bubbles: true })); }
+            if (oosChk) { oosChk.checked = true; oosChk.dispatchEvent(new Event('change', { bubbles: true })); }
+            await wait(250);
+            const oosStrips = document.querySelectorAll('#cs-backtest-panel .cs-bt-oos-strip').length;
+            // Restore OFF
+            if (costChk) { costChk.checked = false; costChk.dispatchEvent(new Event('change', { bubbles: true })); }
+            if (oosChk) { oosChk.checked = false; oosChk.dispatchEvent(new Event('change', { bubbles: true })); }
+            // Check 0-LLM Thesis API & XSS-safe Wikilink Renderer
+            const hasThesisApi = !!(window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function');
+            const wikiHtml = typeof window.dajavataRenderWikiNoteHtml === 'function'
+                ? window.dajavataRenderWikiNoteHtml('체크 [[삼성전자]] <img src=x onerror=alert(1)>') : '';
+            const wikiSafe = wikiHtml.includes('pro-wikilink-chip') && wikiHtml.includes('&lt;img') && !wikiHtml.includes('<img');
+            const hasMdExport = typeof window.dajavataExportNotesMarkdown === 'function';
+            return {
+                hasAiBtn,
+                promptLen: aiPrompt.length,
+                promptHasStock: aiPrompt.includes('000660'),
+                hasDaCard,
+                defOff,
+                oosStrips,
+                hasThesisApi,
+                wikiSafe,
+                hasMdExport
+            };
+        }""")
+        page.goto(f"{base_url}/?view=watchlist", wait_until="domcontentloaded")
+        page.wait_for_selector("#pro-btn-export-notes-md", state="visible", timeout=timeout_ms)
+        has_wl_md = page.locator("#pro-btn-export-notes-md").is_visible()
+        page.goto(f"{base_url}/?view=trader&tab=trader-vault", wait_until="domcontentloaded")
+        page.wait_for_selector("#btn-export-notes-md", state="visible", timeout=timeout_ms)
+        has_vault_md = page.locator("#btn-export-notes-md").is_visible()
+
+        v107_ok = (
+            v107_sc["hasAiBtn"]
+            and v107_sc["promptLen"] > 200
+            and v107_sc["promptHasStock"]
+            and v107_sc["hasDaCard"]
+            and v107_sc["defOff"]
+            and v107_sc["oosStrips"] >= 4
+            and v107_sc["hasThesisApi"]
+            and v107_sc["wikiSafe"]
+            and v107_sc["hasMdExport"]
+            and has_wl_md
+            and has_vault_md
+            and len(p_err) == 0
+        )
+        record(
+            "v107 Loupist 6-Feature Pack (AI Prompt, Devil's Advocate, Cost/OOS BT, 0-LLM Thesis, [[Wikilinks]] & Obsidian .md)",
+            v107_ok,
+            f"sc={v107_sc} wlMd={has_wl_md} vaultMd={has_vault_md}",
+        )
+
         record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()

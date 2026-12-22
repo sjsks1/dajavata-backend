@@ -1269,3 +1269,183 @@ body.light-theme .dj-mret-neg-3 { background: #0284c7; color: #ffffff; }
         min-width: 46px;
     }
 }
+
+/* =========================================================================
+   v107: Routine Desk Kill-Switch Pill & X-Ray Theme Overlap Exposure Box
+   ========================================================================= */
+.dj-thesis-trig-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+    font-family: inherit;
+    cursor: pointer;
+    background: rgba(239, 68, 68, 0.18);
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    color: #fca5a5;
+    white-space: nowrap;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.dj-thesis-trig-pill:hover {
+    background: rgba(239, 68, 68, 0.32);
+    color: #ffffff;
+}
+
+.dj-xray-ov-warn-badge {
+    background: rgba(245, 158, 11, 0.18) !important;
+    border-color: rgba(245, 158, 11, 0.55) !important;
+    color: #fcd34d !important;
+}
+
+.dj-xray-ov-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+    gap: 10px;
+}
+
+.dj-xray-ov-card {
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+}
+
+.dj-xray-ov-card.over {
+    background: rgba(245, 158, 11, 0.09);
+    border-color: rgba(245, 158, 11, 0.55);
+}
+
+.dj-xray-ov-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12.5px;
+}
+
+.dj-xray-ov-name {
+    font-weight: 800;
+    color: #f1f5f9;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dj-xray-ov-pct {
+    font-weight: 800;
+    color: #38bdf8;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    font-size: 12px;
+}
+
+.dj-xray-ov-pct.over {
+    color: #fbbf24;
+}
+
+.dj-xray-ov-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.18);
+    overflow: hidden;
+}
+
+.dj-xray-ov-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38bdf8, #818cf8);
+}
+
+.dj-xray-ov-fill.over {
+    background: linear-gradient(90deg, #f59e0b, #ef4444);
+}
+
+.dj-xray-ov-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.dj-xray-ov-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    background: rgba(30, 41, 59, 0.78);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #cbd5e1;
+}
+
+.dj-xray-ov-chip b {
+    color: #7dd3fc;
+    font-weight: 700;
+}
+
+body.light-theme .dj-thesis-trig-pill {
+    background: #fee2e2;
+    border-color: #f87171;
+    color: #b91c1c;
+}
+
+body.light-theme .dj-thesis-trig-pill:hover {
+    background: #fecaca;
+    color: #991b1b;
+}
+
+body.light-theme .dj-xray-ov-warn-badge {
+    background: #fef3c7 !important;
+    border-color: #f59e0b !important;
+    color: #b45309 !important;
+}
+
+body.light-theme .dj-xray-ov-card {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+
+body.light-theme .dj-xray-ov-card.over {
+    background: #fffbeb;
+    border-color: #f59e0b;
+}
+
+body.light-theme .dj-xray-ov-name {
+    color: #0f172a;
+}
+
+body.light-theme .dj-xray-ov-pct {
+    color: #0284c7;
+}
+
+body.light-theme .dj-xray-ov-pct.over {
+    color: #b45309;
+}
+
+body.light-theme .dj-xray-ov-chip {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+body.light-theme .dj-xray-ov-chip b {
+    color: #0369a1;
+}
+
+@media (max-width: 640px) {
+    .dj-thesis-trig-pill {
+        font-size: 11px;
+        padding: 2px 8px;
+    }
+    .dj-xray-ov-card {
+        padding: 9px 10px;
+    }
+}

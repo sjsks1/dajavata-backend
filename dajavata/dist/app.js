@@ -1114,6 +1114,7 @@ document.addEventListener('DOMContentLoaded', () => {
         })();
         return themeDetailsStorePromise;
     }
+    window.dajavataGetThemeDetailsStore = getThemeDetailsStore;
     // 초기 메인 홈 대역폭 보호: 4.5초 유휴 시 백그라운드 프리페치 (테마/브리핑 클릭 시에는 즉시 로드)
     setTimeout(() => {
         if (!window.globalThemeDetailsStore) {
@@ -4919,6 +4920,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         <button type="button" class="sb-action-btn star" id="sb-btn-add-focus" title="트레이더 룸 [오늘의 매매] 관심종목 체크리스트에 즉시 추가">
                             <i class="ph ph-star"></i> 오늘의 관심종목 등록
                         </button>
+                        <button type="button" class="sb-action-btn" id="sb-btn-thesis-check" title="0-LLM 종목별 투자 논리(Thesis) 및 자동 킬스위치 규칙 설정">
+                            <i class="ph ph-shield-check"></i> 🛡️ 논리·킬스위치
+                        </button>
                         <button type="button" class="sb-action-btn" id="sb-btn-add-watchlist" title="AI 자동 산출 1차 목표가(TP1)와 시나리오 무효화 기준가(SL)를 실시간 워치리스트 알림에 1클릭 등록" style="border-color:rgba(245,158,11,0.45); color:#fbbf24;">
                             <i class="ph ph-bell-ringing"></i> TP/SL 알림 등록
                         </button>
@@ -4957,6 +4961,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                     </div>
 
+                    <!-- [v107 #3] 반박 리스크 레이더 (Devil's Advocate · 0-LLM 객관 점검) -->
+                    <div id="sb-devils-advocate-box" class="sb-da-box" style="display:none;"></div>
+
                     <!-- [Package H-1] 교차 시그널 · 리스크 레이더 리본 (매칭 시그널이 있을 때만 자동 노출) -->
                     <div id="sb-catalyst-ribbon" class="sb-catalyst-ribbon" style="display:none; margin:0 0 12px; padding:9px 12px; border-radius:9px; background:rgba(30,41,59,0.58); border:1px solid rgba(56,189,248,0.28); align-items:center; flex-wrap:wrap; gap:6px; font-size:11.5px;"></div>
 
@@ -4977,6 +4984,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <button type="button" class="sb-tag-pill" data-sb-tag="#분할매수">#분할매수</button>
                             <button type="button" class="sb-tag-pill" data-sb-tag="#주의">#주의</button>
                         </div>
+                        <div id="sb-note-wikilinks" class="sb-note-wikilinks" style="display:none;"></div>
                     </div>
 
                     <!-- 2. 인터랙티브 멀티 타임프레임 캔들 차트 + 타점 가이드라인 -->
@@ -5066,6 +5074,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let activeTimeframe = 'dayCandle';
         let activeCandles = [];
         let activeTargets = { entry: 0, support: 0, stop: 0, tp1: 0, tp2: 0, market: 'KOSDAQ' };
+        let activeDaCtx = { isFlatOrHalted: false, frnNet: null, orgNet: null, matchedThemes: null, candles52High: null, recent5GainPct: null };
         let hoverIndex = -1;
         let briefingSessionId = 0;
         let chartAbortCtrl = null;
@@ -5240,6 +5249,216 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
+        // [v107 #2] 0-LLM 종목별 투자 논리 & 킬스위치 버튼 연동
+        function refreshBriefingThesisBtn(stock) {
+            const btn = document.getElementById('sb-btn-thesis-check');
+            if (!btn || !stock || !stock.code) return;
+            btn.classList.remove('sb-th-trig', 'sb-th-clear');
+            if (!window.DajavataThesisChecks || typeof window.DajavataThesisChecks.evaluateForCode !== 'function') {
+                btn.innerHTML = '<i class="ph ph-shield-check"></i> 🛡️ 논리·킬스위치';
+                return;
+            }
+            const ev = window.DajavataThesisChecks.evaluateForCode(stock.code, stock);
+            if (ev.triggeredCount > 0) {
+                btn.classList.add('sb-th-trig');
+                btn.innerHTML = `🚨 킬스위치 ${ev.triggeredCount}건`;
+            } else if (ev.results.length > 0) {
+                btn.classList.add('sb-th-clear');
+                btn.innerHTML = `🛡️ 논리 Clear ${ev.clearCount}/${ev.results.length}`;
+            } else if (ev.thesis) {
+                btn.classList.add('sb-th-clear');
+                btn.innerHTML = `🛡️ 논리 기록됨`;
+            } else {
+                btn.innerHTML = '<i class="ph ph-shield-check"></i> 🛡️ 논리·킬스위치';
+            }
+        }
+
+        const btnThesisCheck = document.getElementById('sb-btn-thesis-check');
+        if (btnThesisCheck) {
+            btnThesisCheck.addEventListener('click', () => {
+                if (!activeStock || !activeStock.code) return;
+                if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.openEditorModal === 'function') {
+                    window.DajavataThesisChecks.openEditorModal(
+                        activeStock.code,
+                        activeStock.name || activeStock.code,
+                        () => {
+                            refreshBriefingThesisBtn(activeStock);
+                            renderBriefingDevilsAdvocate(activeStock, briefingSessionId);
+                        },
+                        activeStock
+                    );
+                } else {
+                    showToast('논리·킬스위치 모듈을 불러오는 중입니다.');
+                }
+            });
+        }
+
+        window.addEventListener('dajavata:thesis-checks-updated', () => {
+            if (overlay.classList.contains('active') && activeStock) {
+                refreshBriefingThesisBtn(activeStock);
+                renderBriefingDevilsAdvocate(activeStock, briefingSessionId);
+            }
+        });
+
+        // [v107 #3] 반박 리스크 레이더 (Devil's Advocate · 0-LLM 객관 점검)
+        function renderBriefingDevilsAdvocate(stock, sessionId) {
+            if (sessionId !== briefingSessionId) return;
+            const box = document.getElementById('sb-devils-advocate-box');
+            if (!box || !stock || !stock.code) return;
+            const upCode = String(stock.code).trim().toUpperCase();
+            const flags = [];
+
+            // (a) Triggered 0-LLM Thesis Checks
+            try {
+                if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function') {
+                    const ev = window.DajavataThesisChecks.evaluateForCode(upCode, stock);
+                    (ev.results || []).filter(r => r.status === 'triggered').forEach(r => {
+                        flags.push({
+                            tone: 'high',
+                            text: `🚨 킬스위치 발동: ${r.label}${r.actualText ? ` (${r.actualText})` : ''}`
+                        });
+                    });
+                }
+            } catch (e) {}
+
+            // (b) 52W overextension / Deep drawdown / Flat or zero-volume
+            try {
+                let off52 = null;
+                if (stock.high52 !== undefined && stock.high52 !== null && stock.high52 !== '') {
+                    const h52 = Number(stock.high52);
+                    if (Number.isFinite(h52)) {
+                        if (h52 >= 0) off52 = -100 * h52 / (100 + h52);
+                        else if (h52 > -99) off52 = h52;
+                    }
+                }
+                if (off52 === null && activeDaCtx.candles52High > 0 && Number(stock.current_price) > 0) {
+                    off52 = ((Number(stock.current_price) - activeDaCtx.candles52High) / activeDaCtx.candles52High) * 100;
+                }
+                const d1 = Number(stock.day1 || 0);
+                const d3 = Number(stock.day3 || 0);
+                const g5 = Number(activeDaCtx.recent5GainPct || 0);
+                if (activeDaCtx.isFlatOrHalted) {
+                    flags.push({
+                        tone: 'warn',
+                        text: '⏸️ 거래 정지 또는 무거래 보합 구간 · 유동성 제약 관찰'
+                    });
+                } else if (off52 !== null && off52 >= -3 && (d1 >= 5 || d3 >= 12 || g5 >= 12)) {
+                    flags.push({
+                        tone: 'warn',
+                        text: `⚠️ 52주 고점 근접(${off52.toFixed(1)}%) · 단기 급등 후 변동성 경계`
+                    });
+                } else if (off52 !== null && off52 <= -35) {
+                    flags.push({
+                        tone: 'info',
+                        text: `📉 52주 고점 대비 낙폭 심화(${off52.toFixed(1)}%) · 상단 매물대 부담 관찰`
+                    });
+                }
+            } catch (e) {}
+
+            // (c) Foreign + Institutional recent net sell dominance
+            if (activeDaCtx.frnNet !== null && activeDaCtx.orgNet !== null && activeDaCtx.frnNet < 0 && activeDaCtx.orgNet < 0) {
+                flags.push({
+                    tone: 'warn',
+                    text: '🏛️ 최근 외인·기관 동반 순매도 우위 · 수급 이탈 여부 확인 필요'
+                });
+            }
+
+            // (d) Upcoming 14-day SEIBro lockup or earnings risk
+            try {
+                const mn = window._dajavataMarketNoteCache;
+                if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+                    let bestD = 999;
+                    mn.lockup_schedule.items.forEach(x => {
+                        if (!x) return;
+                        const xCode = String(x.code || '').trim().toUpperCase();
+                        if (xCode !== upCode) return;
+                        const d = calcBriefingKstDDay(x.date);
+                        if (d != null && d >= 0 && d <= 14 && d < bestD) bestD = d;
+                    });
+                    if (bestD <= 14) {
+                        flags.push({
+                            tone: 'high',
+                            text: `🔓 SEIBro 의무보유 해제 ${bestD === 0 ? '오늘(D-DAY)' : `D-${bestD}`} · 단기 물량 출회 가능성 관찰`
+                        });
+                    }
+                }
+                const qh = window._dajavataQuantHubCache;
+                if (qh && qh.calendar) {
+                    const earnPool = [];
+                    if (qh.calendar.months && typeof qh.calendar.months === 'object') {
+                        Object.values(qh.calendar.months).forEach(m => {
+                            if (!m) return;
+                            if (Array.isArray(m.earnings)) earnPool.push(...m.earnings);
+                            else if (m.earnings && typeof m.earnings === 'object') {
+                                Object.entries(m.earnings).forEach(([dt, arr]) => {
+                                    if (Array.isArray(arr)) arr.forEach(e => earnPool.push({ ...e, date: (e && e.date) || dt }));
+                                });
+                            }
+                        });
+                    }
+                    if (Array.isArray(qh.calendar.us_earnings)) earnPool.push(...qh.calendar.us_earnings);
+                    let bestEd = 999;
+                    earnPool.forEach(e => {
+                        if (!e) return;
+                        const sym = String(e.symbol || e.ticker || e.code || '').trim().toUpperCase();
+                        if (sym !== upCode || !e.date) return;
+                        const d = calcBriefingKstDDay(e.date);
+                        if (d != null && d >= 0 && d <= 14 && d < bestEd) bestEd = d;
+                    });
+                    if (bestEd <= 14) {
+                        flags.push({
+                            tone: 'warn',
+                            text: `📅 실적발표 ${bestEd === 0 ? '오늘(D-DAY)' : `D-${bestEd}`} 임박 · 이벤트 전후 변동성 확대 구간`
+                        });
+                    }
+                }
+            } catch (e) {}
+
+            // (e) Theme leader gap (NOT #1 leader and lags leader day1 by >= 3%p)
+            try {
+                if (Array.isArray(activeDaCtx.matchedThemes) && activeDaCtx.matchedThemes.length > 0) {
+                    const myDay1 = Number(stock.day1 || 0);
+                    let worstGap = null;
+                    activeDaCtx.matchedThemes.forEach(t => {
+                        if (!t || t.rank <= 1 || !t.leader) return;
+                        const lDay1 = Number(t.leader.day1 || 0);
+                        const gap = lDay1 - myDay1;
+                        if (gap >= 3 && (!worstGap || gap > worstGap.gap)) {
+                            worstGap = { themeName: t.themeName, leaderName: t.leader.name || t.leader.code, gap };
+                        }
+                    });
+                    if (worstGap) {
+                        flags.push({
+                            tone: 'info',
+                            text: `👑 소속 테마(#${worstGap.themeName}) 1위 대장주(${worstGap.leaderName}) 대비 일간 ${worstGap.gap.toFixed(1)}%p 후행 관찰`
+                        });
+                    }
+                }
+            } catch (e) {}
+
+            box.style.display = 'flex';
+            if (flags.length === 0) {
+                box.className = 'sb-da-box clear';
+                box.innerHTML = `
+                    <div class="sb-da-head">
+                        <span class="sb-da-title">😈 반박 리스크 레이더 (0-LLM)</span>
+                        <span class="sb-da-ok-pill">✅ 특이 반박 리스크 미감지</span>
+                    </div>
+                `;
+                return;
+            }
+            box.className = 'sb-da-box has-flags';
+            box.innerHTML = `
+                <div class="sb-da-head">
+                    <span class="sb-da-title">😈 반박 리스크 레이더 (0-LLM 객관 점검 · ${flags.length}건 관찰)</span>
+                    <span class="sb-da-sub">객관적 지표 기반 참고용</span>
+                </div>
+                <div class="sb-da-chips">
+                    ${flags.map(f => `<span class="sb-da-chip ${escapeHtml(f.tone)}">${escapeHtml(f.text)}</span>`).join('')}
+                </div>
+            `;
+        }
+
         // [Package H-1] 1클릭 워치리스트 TP/SL 알림 등록
         const btnAddWl = document.getElementById('sb-btn-add-watchlist');
         if (btnAddWl) {
@@ -5301,6 +5520,19 @@ document.addEventListener('DOMContentLoaded', () => {
             } catch (e) {}
         }
 
+        function renderBriefingMemoWikilinks(memoText) {
+            const box = document.getElementById('sb-note-wikilinks');
+            if (!box) return;
+            const raw = String(memoText || '');
+            if (/\[\[([^\]\n]{1,40})\]\]/.test(raw) && typeof window.dajavataRenderWikiNoteHtml === 'function') {
+                box.style.display = 'flex';
+                box.innerHTML = `<span class="sb-wikilink-lbl">🔗 종목 링크:</span><span class="sb-wikilink-body">${window.dajavataRenderWikiNoteHtml(raw)}</span>`;
+            } else {
+                box.style.display = 'none';
+                box.innerHTML = '';
+            }
+        }
+
         function hydrateBriefingLocalMemo(stock) {
             const inputEl = document.getElementById('sb-memo-input');
             const tagRow = document.getElementById('sb-tag-row');
@@ -5310,6 +5542,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const all = loadAllStockNotes();
             const rec = all[key] || { memo: '', tags: [] };
             inputEl.value = rec.memo || '';
+            renderBriefingMemoWikilinks(rec.memo || '');
             const activeTags = new Set(Array.isArray(rec.tags) ? rec.tags : []);
             tagRow.querySelectorAll('.sb-tag-pill').forEach((btn) => {
                 const t = btn.getAttribute('data-sb-tag');
@@ -5331,6 +5564,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? Array.from(sbTagRow.querySelectorAll('.sb-tag-pill.active')).map((b) => b.getAttribute('data-sb-tag'))
                     : [];
                 saveStockNote(activeStock.code, sbMemoInput.value, tags);
+                renderBriefingMemoWikilinks(sbMemoInput.value);
             });
         }
         if (sbTagRow) {
@@ -5609,7 +5843,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             } catch (e) {}
 
-            if (!badges.length) return;
+            if (!badges.length) {
+                renderBriefingDevilsAdvocate(stock, sessionId);
+                return;
+            }
+            renderBriefingDevilsAdvocate(stock, sessionId);
             box.style.display = 'flex';
             box.innerHTML = `<strong style="color:#38bdf8; margin-right:4px;">⚡ 교차 레이더:</strong>` + badges.map(b =>
                 `<button type="button" data-sb-cat-act="${b.act}" style="cursor:pointer; border:1px solid ${b.clr}66; background:${b.clr}1a; color:${b.clr}; font-weight:800; font-size:11px; padding:3px 9px; border-radius:999px;">${b.text} →</button>`
@@ -5844,6 +6082,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const recentCloses = recent20.map(c => c.close);
             const isFlatPrice = recentCloses.length >= 2 && (Math.max(...recentCloses) === Math.min(...recentCloses));
             const isFlatOrHalted = isZeroVol || isFlatPrice || rsi === null;
+            activeDaCtx.isFlatOrHalted = isFlatOrHalted;
+            if (candles.length >= 20) {
+                const maxHi = Math.max(...candles.map(c => Number(c.high || c.close || 0)));
+                if (maxHi > 0) activeDaCtx.candles52High = maxHi;
+            }
+            if (candles.length >= 6) {
+                const base5 = Number(candles[candles.length - 6].close || 0);
+                if (base5 > 0 && curPrice > 0) activeDaCtx.recent5GainPct = ((curPrice - base5) / base5) * 100;
+            }
+            renderBriefingDevilsAdvocate(stock, briefingSessionId);
 
             const isAligned = !isFlatOrHalted && curPrice > ma20 && ma5 > ma20;
             let alignText;
@@ -6159,6 +6407,8 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             matchedThemes.sort((a, b) => a.rank - b.rank || b.avgDay1 - a.avgDay1);
+            activeDaCtx.matchedThemes = matchedThemes;
+            renderBriefingDevilsAdvocate(stock, sessionId);
             if (badgeEl) {
                 badgeEl.textContent = matchedThemes.length > 0
                     ? `총 ${matchedThemes.length}개 핵심 테마 편입 (대장주 여부 즉시 판별)`
@@ -6503,6 +6753,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     `;
                 }).join('');
 
+                activeDaCtx.frnNet = frnSum;
+                activeDaCtx.orgNet = orgSum;
+                renderBriefingDevilsAdvocate(stock, sessionId);
+
                 if (flowBadge) {
                     if (frnSum === 0 && orgSum === 0) {
                         flowBadge.textContent = '⏸️ 수급 중립 (거래 없음)';
@@ -6621,6 +6875,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             activeStock = stock;
             activeCandles = [];
+            activeDaCtx = { isFlatOrHalted: false, frnNet: null, orgNet: null, matchedThemes: null, candles52High: null, recent5GainPct: null };
             hoverIndex = -1;
 
             // 이전 종목 차트/타점 잔상 즉시 초기화 (종목 섞임 원천 차단 — B-01 null crash 방지)
@@ -6666,6 +6921,8 @@ document.addEventListener('DOMContentLoaded', () => {
             updateModalHeroPrice(stock.current_price, day1, day3);
 
             const extLink = document.getElementById('sb-naver-External-link');
+            refreshBriefingThesisBtn(stock);
+            renderBriefingDevilsAdvocate(stock, mySessionId);
             hydrateBriefingCatalystRibbon(stock, mySessionId);
             hydrateBriefingLocalMemo(stock);
             renderBriefingPeerStrip(stock, mySessionId);

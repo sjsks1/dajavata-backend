@@ -1052,3 +1052,674 @@ body.light-theme .pro-cmdk-note-prev {
         padding: 3px 8px;
     }
 }
+
+/* =========================================================================
+   v107: 0-LLM Thesis & Kill-Switch Modal, Theme Overlap X-Ray, [[Wikilinks]]
+   ========================================================================= */
+.pro-wikilink-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    margin: 0 2px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    color: #7dd3fc;
+    vertical-align: baseline;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.pro-wikilink-chip:hover {
+    background: rgba(56, 189, 248, 0.28);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+.pro-th-row-btn.trig {
+    background: rgba(239, 68, 68, 0.18);
+    border-color: rgba(239, 68, 68, 0.55);
+    color: #fca5a5;
+    font-weight: 800;
+}
+
+.pro-th-row-btn.clear {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.45);
+    color: #6ee7b7;
+    font-weight: 700;
+}
+
+.pro-theme-overlap-box {
+    margin-top: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pro-ov-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.pro-ov-title-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.pro-ov-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pro-ov-cap-sel {
+    height: 28px;
+    padding: 2px 8px;
+    font-size: 11.5px;
+    width: auto;
+    min-width: 64px;
+}
+
+.pro-th-summary-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+    font-family: inherit;
+    cursor: pointer;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(30, 41, 59, 0.72);
+    color: #cbd5e1;
+    transition: background 0.14s ease, border-color 0.14s ease;
+    max-width: 100%;
+}
+
+.pro-th-summary-pill.clear {
+    border-color: rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.14);
+    color: #34d399;
+}
+
+.pro-th-summary-pill.trig {
+    border-color: rgba(239, 68, 68, 0.55);
+    background: rgba(239, 68, 68, 0.18);
+    color: #fca5a5;
+}
+
+.pro-th-summary-pill.filtering {
+    box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.45);
+}
+
+.pro-th-trig-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.pro-th-trig-lbl {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #fca5a5;
+}
+
+.pro-th-trig-chip {
+    border: 1px solid rgba(239, 68, 68, 0.48);
+    background: rgba(15, 23, 42, 0.75);
+    color: #fecaca;
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.pro-th-trig-chip:hover {
+    background: rgba(239, 68, 68, 0.28);
+    color: #ffffff;
+}
+
+.pro-ov-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: 9px;
+}
+
+.pro-ov-row {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.52);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.pro-ov-row.over {
+    border-color: rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.08);
+}
+
+.pro-ov-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+}
+
+.pro-ov-tname {
+    font-weight: 800;
+    color: #e2e8f0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pro-ov-pct-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    font-size: 12px;
+}
+
+.pro-ov-pct-warn {
+    color: #fbbf24;
+}
+
+.pro-ov-bar-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.16);
+    overflow: hidden;
+}
+
+.pro-ov-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38bdf8, #818cf8);
+}
+
+.pro-ov-bar-fill.over {
+    background: linear-gradient(90deg, #f59e0b, #ef4444);
+}
+
+.pro-ov-members {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.pro-ov-member-chip {
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(30, 41, 59, 0.72);
+    color: #cbd5e1;
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.pro-ov-member-chip:hover {
+    border-color: #38bdf8;
+    color: #7dd3fc;
+}
+
+/* Thesis & Kill-Switch Modal */
+.pro-thesis-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 12400;
+    background: rgba(2, 6, 23, 0.72);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    box-sizing: border-box;
+}
+
+.pro-thesis-overlay.open {
+    display: flex;
+}
+
+.pro-thesis-card {
+    width: 100%;
+    max-width: min(600px, calc(100vw - 24px));
+    max-height: calc(100vh - 28px);
+    display: flex;
+    flex-direction: column;
+    background: #0f172a;
+    color: #e2e8f0;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+}
+
+.pro-thesis-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 16px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    background: rgba(15, 23, 42, 0.92);
+}
+
+.pro-thesis-title-wrap h3 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 800;
+    color: #f8fafc;
+}
+
+.pro-thesis-sub {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    color: #cbd5e1;
+}
+
+.pro-thesis-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #94a3b8;
+    font-size: 11.5px;
+}
+
+.pro-thesis-px {
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+    font-weight: 700;
+    font-size: 11px;
+}
+
+.pro-thesis-close {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: transparent;
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 14px;
+    flex-shrink: 0;
+}
+
+.pro-thesis-close:hover {
+    color: #ffffff;
+    border-color: #38bdf8;
+}
+
+.pro-thesis-body {
+    padding: 14px 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.pro-thesis-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pro-thesis-field label {
+    font-size: 12px;
+    font-weight: 700;
+    color: #cbd5e1;
+}
+
+.pro-thesis-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    min-height: 68px;
+    padding: 8px 10px;
+    line-height: 1.5;
+    font-family: inherit;
+    font-size: 12.5px;
+}
+
+.pro-thesis-wiki-prev {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: rgba(30, 41, 59, 0.65);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.pro-thesis-quick-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pro-thesis-quick-lbl {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #94a3b8;
+}
+
+.pro-thesis-add-box {
+    padding: 10px;
+    border-radius: 9px;
+    background: rgba(30, 41, 59, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.pro-thesis-add-grid {
+    display: grid;
+    grid-template-columns: 1.4fr 0.8fr 0.9fr auto;
+    gap: 6px;
+    align-items: center;
+}
+
+.pro-thesis-list-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #cbd5e1;
+}
+
+.pro-thesis-check-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pro-thesis-empty {
+    font-size: 12px;
+    color: #94a3b8;
+    padding: 14px 10px;
+    text-align: center;
+    border: 1px dashed rgba(148, 163, 184, 0.25);
+    border-radius: 8px;
+}
+
+.pro-thesis-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.pro-thesis-row.trig {
+    border-color: rgba(239, 68, 68, 0.5);
+    background: rgba(239, 68, 68, 0.12);
+}
+
+.pro-thesis-row.clear {
+    border-color: rgba(16, 185, 129, 0.35);
+}
+
+.pro-thesis-row-main {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+}
+
+.pro-thesis-row-lbl {
+    font-size: 12px;
+    font-weight: 700;
+    color: #f1f5f9;
+    word-break: break-word;
+}
+
+.pro-thesis-row-act {
+    font-size: 11px;
+    color: #94a3b8;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.pro-th-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.pro-th-pill.trig {
+    background: rgba(239, 68, 68, 0.22);
+    color: #fca5a5;
+    border: 1px solid rgba(239, 68, 68, 0.5);
+}
+
+.pro-th-pill.clear {
+    background: rgba(16, 185, 129, 0.18);
+    color: #6ee7b7;
+    border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.pro-th-pill.pend,
+.pro-th-pill.idle {
+    background: rgba(148, 163, 184, 0.16);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.pro-thesis-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 16px;
+    border-top: 1px solid rgba(148, 163, 184, 0.18);
+    background: rgba(15, 23, 42, 0.92);
+}
+
+/* Light Theme Overrides */
+body.light-theme .pro-wikilink-chip {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+}
+
+body.light-theme .pro-wikilink-chip:hover {
+    background: #bae6fd;
+    border-color: #0284c7;
+    color: #0c4a6e;
+}
+
+body.light-theme .pro-th-row-btn.trig {
+    background: #fee2e2;
+    border-color: #f87171;
+    color: #b91c1c;
+}
+
+body.light-theme .pro-th-row-btn.clear {
+    background: #d1fae5;
+    border-color: #34d399;
+    color: #047857;
+}
+
+body.light-theme .pro-th-summary-pill {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+body.light-theme .pro-th-summary-pill.clear {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #047857;
+}
+
+body.light-theme .pro-th-summary-pill.trig {
+    background: #fef2f2;
+    border-color: #ef4444;
+    color: #b91c1c;
+}
+
+body.light-theme .pro-th-trig-strip {
+    background: #fef2f2;
+    border-color: #fca5a5;
+}
+
+body.light-theme .pro-th-trig-lbl {
+    color: #b91c1c;
+}
+
+body.light-theme .pro-th-trig-chip {
+    background: #ffffff;
+    border-color: #f87171;
+    color: #b91c1c;
+}
+
+body.light-theme .pro-ov-row {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+
+body.light-theme .pro-ov-row.over {
+    background: #fffbeb;
+    border-color: #f59e0b;
+}
+
+body.light-theme .pro-ov-tname {
+    color: #0f172a;
+}
+
+body.light-theme .pro-ov-pct-warn {
+    color: #b45309;
+}
+
+body.light-theme .pro-ov-member-chip {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+body.light-theme .pro-ov-member-chip:hover {
+    border-color: #0284c7;
+    color: #0369a1;
+}
+
+body.light-theme .pro-thesis-card {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: #cbd5e1;
+}
+
+body.light-theme .pro-thesis-head,
+body.light-theme .pro-thesis-foot {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+
+body.light-theme .pro-thesis-title-wrap h3,
+body.light-theme .pro-thesis-row-lbl {
+    color: #0f172a;
+}
+
+body.light-theme .pro-thesis-sub,
+body.light-theme .pro-thesis-field label,
+body.light-theme .pro-thesis-list-head {
+    color: #334155;
+}
+
+body.light-theme .pro-thesis-px {
+    background: #e0f2fe;
+    color: #0369a1;
+}
+
+body.light-theme .pro-thesis-add-box,
+body.light-theme .pro-thesis-wiki-prev {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+
+body.light-theme .pro-thesis-row {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+
+body.light-theme .pro-thesis-row.trig {
+    background: #fef2f2;
+    border-color: #f87171;
+}
+
+body.light-theme .pro-th-pill.trig {
+    background: #fee2e2;
+    color: #b91c1c;
+    border-color: #f87171;
+}
+
+body.light-theme .pro-th-pill.clear {
+    background: #d1fae5;
+    color: #047857;
+    border-color: #34d399;
+}
+
+body.light-theme .pro-th-pill.pend,
+body.light-theme .pro-th-pill.idle {
+    background: #e2e8f0;
+    color: #475569;
+    border-color: #cbd5e1;
+}
+
+@media (max-width: 640px) {
+    .pro-thesis-add-grid {
+        grid-template-columns: 1fr;
+    }
+    .pro-thesis-head,
+    .pro-thesis-body,
+    .pro-thesis-foot {
+        padding: 12px;
+    }
+    .pro-ov-head {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+    .pro-th-summary-pill {
+        font-size: 11px;
+        padding: 4px 8px;
+    }
+}

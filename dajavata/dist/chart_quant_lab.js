@@ -11603,6 +11603,24 @@
         getBottomAnalysisData,
         getBacktestEntrySets,
         getCompactQuantSummary,
+        getOneilMetrics() {
+            const candles = state.candles || [];
+            if (candles.length < 25) return null;
+            try {
+                const tfMeta = getTfMeta(state.timeframe);
+                const o = state.oneil || computeOneil(candles, tfMeta.isDaily);
+                if (!o) return null;
+                return {
+                    activeDist25: Number(o.activeDist25) || 0,
+                    status: o.status || '',
+                    tone: o.tone || 'ok',
+                    distCount: Array.isArray(o.distDays) ? o.distDays.length : 0,
+                    hasLatestFtd: !!o.latestFtd
+                };
+            } catch (e) {
+                return null;
+            }
+        },
         createModalA11yGuard,
         closeModals: closeAllModals,
     };
@@ -11811,9 +11829,14 @@
 
         let nonOverlap = true;
         let btDir = 'long';
+        let includeCost = false;
+        let showOos = false;
+        const roundTripCostPct = state.isOverseas ? 0.15 : 0.25;
+        const oosSplitIdx = Math.floor(candles.length * 0.7);
 
-        const evalEngine = (eng, useNonOverlap, dirMode) => {
+        const evalEngine = (eng, useNonOverlap, dirMode, applyCost) => {
             const wantDir = dirMode === 'short' ? -1 : 1;
+            const feePct = applyCost ? roundTripCostPct : 0;
             const valid = eng.signals
                 .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < candles.length && (s.dir === wantDir))
                 .sort((a, b) => a.idx - b.idx);
@@ -11833,9 +11856,9 @@
                 const c10 = candles[s.idx + 10];
                 const has20 = s.idx + 20 < candles.length;
                 const c20 = has20 ? candles[s.idx + 20] : null;
-                const r5 = ((c5.close - entry) / entry) * 100 * s.dir;
-                const r10 = ((c10.close - entry) / entry) * 100 * s.dir;
-                const r20 = c20 ? ((c20.close - entry) / entry) * 100 * s.dir : null;
+                const r5 = (((c5.close - entry) / entry) * 100 * s.dir) - feePct;
+                const r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                const r20 = c20 ? ((((c20.close - entry) / entry) * 100 * s.dir) - feePct) : null;
                 let maxF = 0, maxA = 0;
                 const endI = s.idx + 10;
                 for (let k = s.idx + 1; k <= endI; k++) {
@@ -11856,6 +11879,21 @@
                 trades.push({ ...s, dateStr: tStr, entry, r5, r10, r20, mfe: maxF, mae: maxA });
             }
             const n = trades.length;
+            const isTrades = trades.filter(t => t.idx < oosSplitIdx);
+            const oosTrades = trades.filter(t => t.idx >= oosSplitIdx);
+            const isWinRate = isTrades.length > 0 ? (isTrades.filter(t => t.r10 > 0).length / isTrades.length) * 100 : 0;
+            const oosWinRate = oosTrades.length > 0 ? (oosTrades.filter(t => t.r10 > 0).length / oosTrades.length) * 100 : 0;
+            let oosStatus = 'low';
+            let oosTag = '표본부족';
+            if (oosTrades.length >= 2 && isTrades.length >= 1) {
+                if (oosWinRate >= isWinRate - 10) {
+                    oosStatus = 'ok';
+                    oosTag = '✅ 유지';
+                } else {
+                    oosStatus = 'warn';
+                    oosTag = '⚠️ 괴리';
+                }
+            }
             return {
                 ...eng,
                 trades,
@@ -11868,12 +11906,20 @@
                 pf: grossLoss > 0 ? grossWin / grossLoss : (grossWin > 0 ? 9.99 : 0),
                 mfe: n > 0 ? sumMfe / n : 0,
                 mae: n > 0 ? sumMae / n : 0,
-                finalEq: eq - 100
+                finalEq: eq - 100,
+                oos: {
+                    isCount: isTrades.length,
+                    oosCount: oosTrades.length,
+                    isWinRate,
+                    oosWinRate,
+                    status: oosStatus,
+                    tag: oosTag
+                }
             };
         };
 
         const computeAllResults = () => engines
-            .map(eng => evalEngine(eng, nonOverlap, btDir))
+            .map(eng => evalEngine(eng, nonOverlap, btDir, includeCost))
             .sort((a, b) => (b.count > 0 ? b.pf : -1) - (a.count > 0 ? a.pf : -1));
 
         let results = computeAllResults();
@@ -11951,7 +11997,7 @@
                         <div>
                             <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 18대 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
                             <div style="font-size:11.5px; color:${isLight ? '#475569' : '#94a3b8'}; margin-top:3px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px;">
-                                <span>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · 완전 10봉 윈도우 진입 → 5/10/20봉 보유 시뮬레이션 (수수료 미포함 참고 통계)</span>
+                                <span>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · 완전 10봉 윈도우 진입 → 5/10/20봉 보유 시뮬레이션 (${includeCost ? `왕복 비용 ${roundTripCostPct}% 차감 반영` : '수수료 미포함 참고 통계'})</span>
                                 <span style="display:inline-flex; align-items:center; gap:4px;">
                                     <button type="button" data-bt-dir="long" style="${dirBtnStyle('long')}">롱(매수)</button>
                                     <button type="button" data-bt-dir="short" style="${dirBtnStyle('short')}">숏(매도)</button>
@@ -11959,6 +12005,14 @@
                                 <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#0369a1' : '#7dd3fc'}; cursor:pointer; user-select:none;">
                                     <input type="checkbox" id="cql-bt-nonoverlap" ${nonOverlap ? 'checked' : ''}>
                                     <span>비중첩 10봉 포지션</span>
+                                </label>
+                                <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#b45309' : '#fbbf24'}; cursor:pointer; user-select:none;" title="거래당 왕복 수수료·슬리피지(${roundTripCostPct}%)를 수익률에서 차감">
+                                    <input type="checkbox" id="cql-bt-cost-chk" ${includeCost ? 'checked' : ''}>
+                                    <span>💸 비용(${roundTripCostPct}%)</span>
+                                </label>
+                                <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#6d28d9' : '#c4b5fd'}; cursor:pointer; user-select:none;" title="전반 70%(IS)와 후반 30%(OOS) 구간의 승률 유지력 검증">
+                                    <input type="checkbox" id="cql-bt-oos-chk" ${showOos ? 'checked' : ''}>
+                                    <span>🧪 70/30 OOS</span>
                                 </label>
                             </div>
                         </div>
@@ -11983,9 +12037,14 @@
                                 ${results.map(r => {
                                     const active = r.id === cur.id;
                                     const bg = active ? (isLight ? '#eff6ff' : 'rgba(56,189,248,0.14)') : 'transparent';
+                                    const oosPillHtml = (showOos && r.oos) ? (() => {
+                                        const o = r.oos;
+                                        const cls = o.status === 'ok' ? 'is-ok' : (o.status === 'warn' ? 'is-warn' : 'is-low');
+                                        return `<div class="cql-bt-oos-pill ${cls}">IS ${o.isCount ? o.isWinRate.toFixed(0) + '%' : '-'}(${o.isCount})→OOS ${o.oosCount ? o.oosWinRate.toFixed(0) + '%' : '-'}(${o.oosCount}) ${o.tag}</div>`;
+                                    })() : '';
                                     return `
                                         <tr data-bt-eng="${r.id}" style="cursor:pointer; background:${bg}; border-bottom:1px solid rgba(148,163,184,0.12); text-align:right;">
-                                            <td style="text-align:left; padding:8px; font-weight:700;">${r.icon} ${esc(r.name)}</td>
+                                            <td style="text-align:left; padding:8px; font-weight:700;"><div>${r.icon} ${esc(r.name)}</div>${oosPillHtml}</td>
                                             <td style="padding:8px;">${r.count}건</td>
                                             <td style="padding:8px; font-weight:800; color:${r.winRate10 >= 55 ? '#10b981' : (r.winRate10 >= 45 ? '#f59e0b' : '#ef4444')};">${r.count ? r.winRate10.toFixed(1) + '%' : '-'}</td>
                                             <td style="padding:8px; color:${r.avg5 >= 0 ? '#10b981' : '#ef4444'};">${r.count ? (r.avg5 >= 0 ? '+' : '') + r.avg5.toFixed(2) + '%' : '-'}</td>
@@ -12065,6 +12124,24 @@
                     if (!results.some(r => r.id === selectedId)) {
                         selectedId = (results.find(r => r.count > 0) || results[0]).id;
                     }
+                    renderBody();
+                });
+            }
+            const costChk = overlay.querySelector('#cql-bt-cost-chk');
+            if (costChk) {
+                costChk.addEventListener('change', () => {
+                    includeCost = costChk.checked;
+                    results = computeAllResults();
+                    if (!results.some(r => r.id === selectedId)) {
+                        selectedId = (results.find(r => r.count > 0) || results[0]).id;
+                    }
+                    renderBody();
+                });
+            }
+            const oosChk = overlay.querySelector('#cql-bt-oos-chk');
+            if (oosChk) {
+                oosChk.addEventListener('change', () => {
+                    showOos = oosChk.checked;
                     renderBody();
                 });
             }

@@ -399,7 +399,9 @@
             { key: 'dajavata_recent_compares_v1', label: '차트 최근 비교 종목 기록', type: 'json' },
             { key: 'dajavata_unlocked_vault_ids_v1', label: '잠금 해제한 알파 볼트 기록', type: 'json' },
             { key: 'dajavata_liked_ids_v1', label: '알파 라운지 좋아요 기록', type: 'json' },
-            { key: 'dajavata_visit_streak_v1', label: '연속 방문 스트릭 기록', type: 'json' }
+            { key: 'dajavata_visit_streak_v1', label: '연속 방문 스트릭 기록', type: 'json' },
+            { key: 'dajavata_thesis_checks_v1', label: '종목별 투자 논리 · 킬스위치 규칙', type: 'json' },
+            { key: 'dajavata_theme_cap_v1', label: '테마 집중도 한도 설정', type: 'raw' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {
@@ -6636,6 +6638,10 @@
                             <i class="ph ph-file-csv"></i> 엑셀용 CSV 매매일지 내보내기
                         </button>
 
+                        <button type="button" class="tw-btn tw-btn-secondary" id="btn-export-notes-md">
+                            <i class="ph ph-file-md"></i> 📥 종목 노트 Obsidian(.md) 내보내기
+                        </button>
+
                         <label class="tw-btn tw-btn-secondary" style="margin:0; cursor:pointer;">
                             <i class="ph ph-upload-simple"></i> JSON 백업 파일 복원 (v1·v2·v3 호환)
                             <input type="file" id="input-import-json" accept=".json" style="display:none;">
@@ -6705,6 +6711,16 @@
             if (rbBtn) rbBtn.addEventListener('click', () => Storage.rollbackLatest(() => this.renderVault(container)));
             container.querySelector('#btn-export-json').addEventListener('click', () => Storage.exportJSON());
             container.querySelector('#btn-export-csv').addEventListener('click', () => Storage.exportCSV());
+            const exportMdBtn = container.querySelector('#btn-export-notes-md');
+            if (exportMdBtn) {
+                exportMdBtn.addEventListener('click', () => {
+                    if (typeof window.dajavataExportNotesMarkdown === 'function') {
+                        window.dajavataExportNotesMarkdown();
+                    } else {
+                        alert('종목 노트 내보내기 모듈을 불러오는 중입니다. 잠시 후 다시 시도해주세요.');
+                    }
+                });
+            }
 
             const fileInp = container.querySelector('#input-import-json');
             fileInp.addEventListener('change', (e) => {

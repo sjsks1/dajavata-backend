@@ -638,6 +638,11 @@
         lastCandleIsForming: false,
         _lastUrlCode: '',
         _lastUrlTf: '',
+        btIncludeCost: false,
+        btShowOos: false,
+        lastCompareAlpha: null,
+        lastCompareLabel: '',
+        devilsAdvocateCollapsed: false,
         _urlTfOverride: false,
 
         // 🏦 외국인·기관 매집 가격대 & 추정 평단가 On/Off 상태
@@ -2825,6 +2830,7 @@
                                     <button type="button" class="cs-ind-btn cs-split-mtf-btn" id="cs-btn-split-mtf" title="데스크톱 전용: 추가 API 없이 상위 타임프레임(일봉→주봉 / 분봉→일봉) 2분할 동기화 차트">◫ 2분할 MTF</button>
                                     <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 1200x630 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
                                     <button type="button" class="cs-share-link-btn" id="cs-btn-share-link" title="현재 종목·타임프레임·프리셋 상태로 바로 열리는 차트 딥링크 URL 복사">🔗 링크</button>
+                                    <button type="button" class="cs-share-link-btn cs-ai-prompt-btn" id="cs-btn-copy-ai-prompt" title="현재 차트·수동 작도·19대 퀀트 엔진 수치·반박 질문을 AI 분석용 마크다운 프롬프트로 복사">🤖 AI 프롬프트</button>
                                 </div>
                             </div>
                         </div>
@@ -8637,6 +8643,47 @@
             });
         }
 
+        // [v107] 1-Click AI 분석용 마크다운 프롬프트 복사 버튼 바인딩
+        const aiPromptBtn = container.querySelector('#cs-btn-copy-ai-prompt');
+        if (aiPromptBtn) {
+            aiPromptBtn.addEventListener('click', () => {
+                const promptText = buildAiAnalysisPrompt();
+                const markPromptCopied = () => {
+                    aiPromptBtn.classList.add('copied');
+                    aiPromptBtn.textContent = '✅ 복사됨';
+                    showScannerToast('🤖 AI 분석용 차트·작도·지표 프롬프트가 클립보드에 복사되었습니다.');
+                    setTimeout(() => {
+                        aiPromptBtn.classList.remove('copied');
+                        aiPromptBtn.textContent = '🤖 AI 프롬프트';
+                    }, 1800);
+                };
+                const fallbackCopy = () => {
+                    try {
+                        const ta = document.createElement('textarea');
+                        ta.value = promptText;
+                        ta.setAttribute('readonly', '');
+                        ta.style.position = 'fixed';
+                        ta.style.top = '-9999px';
+                        ta.style.left = '-9999px';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        const ok = document.execCommand('copy');
+                        document.body.removeChild(ta);
+                        if (ok) {
+                            markPromptCopied();
+                            return;
+                        }
+                    } catch (err) {}
+                    window.prompt('아래 AI 분석 프롬프트를 복사하세요:', promptText);
+                };
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    navigator.clipboard.writeText(promptText).then(markPromptCopied).catch(fallbackCopy);
+                } else {
+                    fallbackCopy();
+                }
+            });
+        }
+
         // 상대강도(RS) 종목별 스마트 비교 오버레이 바인딩 + [U-6] 인라인 자동완성 비교 팝오버
         const compareSelect = container.querySelector('#cs-compare-select');
         const compareWrap = container.querySelector('#cs-compare-select-wrap');
@@ -9630,9 +9677,12 @@
             try { state.chartInstance.removeSeries(state.compareSeries); } catch (e) { }
             state.compareSeries = null;
         }
+        state.lastCompareAlpha = null;
+        state.lastCompareLabel = '';
         if (!compareSym || !state.chartInstance || !state.currentCandles || state.currentCandles.length < 5) {
             if (badge) badge.style.display = 'none';
             if (duelBar) duelBar.style.display = 'none';
+            renderDevilsAdvocateCard(state.currentStock);
             return;
         }
         // 자기 자신과 비교 방지 (종목 전환 레이스 컨디션 차단)
@@ -9643,6 +9693,7 @@
             if (cmpSelEl) cmpSelEl.value = '';
             if (badge) badge.style.display = 'none';
             if (duelBar) duelBar.style.display = 'none';
+            renderDevilsAdvocateCard(state.currentStock);
             return;
         }
 
@@ -9812,15 +9863,21 @@
                 badge.title = `기간 수익률: 현재종목 ${stockRet >= 0 ? '+' : ''}${stockRet.toFixed(1)}% vs ${niceLabel} ${compRet >= 0 ? '+' : ''}${compRet.toFixed(1)}%${corrTip} · 공통 표본 ${matched.length}/${baseCandles.length}봉 · 최대시차 ${maxLagLabel}`;
                 badge.textContent = `RS Alpha ${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p${corrText}`;
             }
+            state.lastCompareAlpha = Number.isFinite(alpha) ? alpha : null;
+            state.lastCompareLabel = niceLabel;
             renderCompareDuelBar(compareSym, niceLabel, stockRet, compRet, alpha, corr, {
                 matchedCount: matched.length,
                 baseCount: baseCandles.length,
                 periodSpan,
                 maxLagLabel
             });
+            renderDevilsAdvocateCard(state.currentStock);
         } catch (e) {
+            state.lastCompareAlpha = null;
+            state.lastCompareLabel = '';
             if (badge) badge.style.display = 'none';
             if (duelBar) duelBar.style.display = 'none';
+            renderDevilsAdvocateCard(state.currentStock);
         }
     }
 
@@ -12216,6 +12273,9 @@
                 </div>
             </div>
 
+            <!-- [v107] 반박 리스크 레이더 (Devil's Advocate · 0-LLM 결정론적 점검) -->
+            <div id="cs-devils-advocate-slot"></div>
+
             <!-- 활성 퀀트 랩 보조지표 실시간 타점 & 핵심 수치 분석표 (활성 시에만 자동 표시 · 기존 ICT 표 무영향) -->
             <div id="cs-ql-bottom-tables-slot"></div>
 
@@ -12225,6 +12285,7 @@
             </div>
         `;
 
+        renderDevilsAdvocateCard(stock);
         renderQuantLabBottomTables();
 
         const btnBriefAccum = briefingEl.querySelector('#cs-btn-brief-enable-accum');
@@ -12253,11 +12314,463 @@
         captureCurrentStockQuantSummary();
     }
 
-    function runSignalBacktestOnCandles(candles, entryIndices, tpPct, slPct, maxHold, dir = 'long') {
+    // =========================================================================
+    // [v107 Feature #3] 😈 반박 리스크 레이더 (Devil's Advocate · 0-LLM)
+    // =========================================================================
+    function evaluateDevilsAdvocateFlags(stockArg) {
+        const stock = stockArg || state.currentStock;
+        const flags = [];
+        if (!stock) return flags;
+        const cleanCode = String(stock.code || state.selectedStockCode || '').trim().toUpperCase();
+        const stockNameLow = String(stock.name || '').trim().toLowerCase();
+        const isOv = isOverseasStock(cleanCode, stock.market);
+        const candles = Array.isArray(state.currentCandles) ? state.currentCandles : [];
+
+        // (a) Bearish Quant Lab engines count
+        try {
+            const bData = (window.ChartQuantLab && typeof window.ChartQuantLab.getBottomAnalysisData === 'function')
+                ? window.ChartQuantLab.getBottomAnalysisData()
+                : null;
+            const lvls = (bData && Array.isArray(bData.levels)) ? bData.levels : [];
+            if (lvls.length > 0) {
+                const bearLvls = lvls.filter(l => l && l.bias === 'bear');
+                const bullLvls = lvls.filter(l => l && l.bias === 'bull');
+                if (bearLvls.length >= 3 || (bearLvls.length > 0 && bearLvls.length > bullLvls.length)) {
+                    const names = bearLvls.slice(0, 4).map(l => l.name || l.engineId).join(', ');
+                    flags.push({
+                        level: bearLvls.length >= 3 ? 'high' : 'warn',
+                        title: `퀀트 엔진 약세 신호 우위 (약세 ${bearLvls.length} vs 강세 ${bullLvls.length})`,
+                        detail: `${names}${bearLvls.length > 4 ? ` 외 ${bearLvls.length - 4}종` : ''}에서 약세 편향이 관측됩니다. 상승 시나리오 전 추세 재확인이 필요합니다.`
+                    });
+                }
+            }
+        } catch (e) {}
+
+        // (b) O'Neil Distribution Days (>= 4 in recent 25 bars)
+        try {
+            let activeDist25 = 0;
+            if (window.ChartQuantLab && typeof window.ChartQuantLab.getOneilMetrics === 'function') {
+                const om = window.ChartQuantLab.getOneilMetrics();
+                if (om && Number.isFinite(om.activeDist25)) activeDist25 = om.activeDist25;
+            } else if (candles.length >= 26) {
+                const startI = Math.max(1, candles.length - 25);
+                for (let i = startI; i < candles.length; i++) {
+                    const prev = candles[i - 1];
+                    const cur = candles[i];
+                    if (prev && cur && prev.close > 0) {
+                        const chgPct = ((cur.close - prev.close) / prev.close) * 100;
+                        if (chgPct <= -0.2 && Number(cur.volume || 0) > Number(prev.volume || 0) && Number(cur.volume || 0) > 0) {
+                            activeDist25++;
+                        }
+                    }
+                }
+            }
+            if (activeDist25 >= 4) {
+                flags.push({
+                    level: activeDist25 >= 5 ? 'high' : 'warn',
+                    title: `오닐 기관 분배일 누적 (최근 25봉 내 ${activeDist25}회)`,
+                    detail: `거래량 증가를 동반한 하락봉이 최근 25봉 내 ${activeDist25}회 관측되어 고점 매물 출회 압력을 경계할 구간입니다.`
+                });
+            }
+        } catch (e) {}
+
+        // (c) Overextension (Close vs SMA20 >= +18%) & Flat/Zero-Volume check
+        try {
+            if (candles.length >= 20) {
+                const slice20 = candles.slice(-20);
+                let sumClose = 0;
+                let sumVol = 0;
+                for (let i = 0; i < slice20.length; i++) {
+                    sumClose += Number(slice20[i].close || 0);
+                    sumVol += Number(slice20[i].volume || 0);
+                }
+                const sma20 = sumClose / 20;
+                const avgVol20 = sumVol / 20;
+                const lastClose = Number(slice20[slice20.length - 1].close || 0);
+                if (sma20 > 0 && lastClose > 0) {
+                    const devPct = ((lastClose - sma20) / sma20) * 100;
+                    if (devPct >= 18) {
+                        flags.push({
+                            level: devPct >= 28 ? 'high' : 'warn',
+                            title: `20봉 이평선 대비 단기 과열 이격 (+${devPct.toFixed(1)}%)`,
+                            detail: `현재 종가(${formatPrice(lastClose, isOv)})가 20봉 평균(${formatPrice(sma20, isOv)})을 +${devPct.toFixed(1)}% 상회해 단기 되돌림 변동성에 유의할 구간입니다.`
+                        });
+                    }
+                }
+                if (avgVol20 === 0) {
+                    flags.push({
+                        level: 'warn',
+                        title: '최근 20봉 평균 거래량 0 (유동성·거래량 피드 공백)',
+                        detail: '최근 20봉 거래량이 0으로 집계되어 거래량 기반 지표 신뢰도 저하 또는 유동성 부족 가능성을 점검해야 합니다.'
+                    });
+                }
+            }
+        } catch (e) {}
+
+        // (d) Upcoming 14-day SEIBro lockup or 14-day earnings
+        try {
+            const nowKstStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
+            const kstTodayMs = new Date(`${nowKstStr}T00:00:00+09:00`).getTime();
+
+            const mn = window._dajavataMarketNoteCache;
+            if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+                const seenLk = new Set();
+                mn.lockup_schedule.items.forEach(x => {
+                    if (!x) return;
+                    const xCode = String(x.code || '').trim().toUpperCase();
+                    const xNameLow = String(x.name || x.stockName || '').trim().toLowerCase();
+                    const matched = (xCode && xCode === cleanCode)
+                        || (stockNameLow.length >= 2 && /[가-힣]/.test(stockNameLow) && xNameLow === stockNameLow);
+                    if (!matched) return;
+                    const dtStr = String(x.date || '').slice(0, 10);
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) return;
+                    const dDiff = Math.round((new Date(`${dtStr}T00:00:00+09:00`).getTime() - kstTodayMs) / 86400000);
+                    if (dDiff < 0 || dDiff > 14) return;
+                    const dedupK = `${xCode || xNameLow}|${dtStr}`;
+                    if (seenLk.has(dedupK)) return;
+                    seenLk.add(dedupK);
+                    const ratioVal = x.ratio != null ? Number(x.ratio) : (x.lockup_ratio != null ? Number(x.lockup_ratio) : null);
+                    const ratioTxt = (ratioVal != null && Number.isFinite(ratioVal) && ratioVal > 0) ? ` · 발행주식 대비 ${ratioVal.toFixed(1)}%` : '';
+                    flags.push({
+                        level: dDiff <= 3 ? 'high' : 'warn',
+                        title: `SEIBro 의무보유 해제 예정 (${dDiff === 0 ? 'D-Day' : `D-${dDiff}`} · ${dtStr})`,
+                        detail: `14일 이내 보호예수 물량 해제 일정(${dtStr}${ratioTxt})이 예정되어 있어 단기 오버행 수급 변화를 점검할 필요가 있습니다.`
+                    });
+                });
+            }
+
+            const qHub = window._dajavataQuantHubCache;
+            const qCal = qHub && qHub.calendar;
+            if (qCal && cleanCode) {
+                const earnPool = [];
+                const pushEarn = (arr, fallbackDt = '') => {
+                    if (!Array.isArray(arr)) return;
+                    arr.forEach(e => {
+                        if (e && typeof e === 'object') earnPool.push(fallbackDt && !e.date ? { ...e, date: fallbackDt } : e);
+                    });
+                };
+                pushEarn(qCal.us_earnings);
+                if (qCal.months && typeof qCal.months === 'object') {
+                    Object.values(qCal.months).forEach(mo => {
+                        if (!mo || typeof mo !== 'object') return;
+                        if (Array.isArray(mo.earnings)) pushEarn(mo.earnings);
+                        else if (mo.earnings && typeof mo.earnings === 'object') {
+                            Object.entries(mo.earnings).forEach(([dt, arr]) => pushEarn(arr, dt));
+                        }
+                        pushEarn(mo.us_earnings);
+                    });
+                }
+                ['us', 'kr'].forEach(mk => {
+                    const sub = qCal[mk];
+                    if (sub && typeof sub === 'object' && Array.isArray(sub.earnings)) pushEarn(sub.earnings);
+                });
+                const seenEarn = new Set();
+                earnPool.forEach(e => {
+                    const sym = String(e.symbol || e.ticker || e.code || e.s || '').trim().toUpperCase();
+                    if (!sym || sym !== cleanCode) return;
+                    const dtStr = String(e.date || e.d || '').slice(0, 10);
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) return;
+                    const dDiff = Math.round((new Date(`${dtStr}T00:00:00+09:00`).getTime() - kstTodayMs) / 86400000);
+                    if (dDiff < 0 || dDiff > 14) return;
+                    if (seenEarn.has(dtStr)) return;
+                    seenEarn.add(dtStr);
+                    flags.push({
+                        level: dDiff <= 3 ? 'high' : 'warn',
+                        title: `실적 발표 일정 임박 (${dDiff === 0 ? 'D-Day' : `D-${dDiff}`} · ${dtStr})`,
+                        detail: `14일 이내 실적 발표(${dtStr})가 예정되어 있어 발표 전후 갭 변동성 확대 가능성에 유의해야 합니다.`
+                    });
+                });
+            }
+        } catch (e) {}
+
+        // (e) Active compare overlay negative RS Alpha
+        try {
+            if (state.compareSymbol && Number.isFinite(state.lastCompareAlpha) && state.lastCompareAlpha < 0) {
+                const cmpLbl = state.lastCompareLabel || state.compareSymbol;
+                flags.push({
+                    level: state.lastCompareAlpha <= -5 ? 'high' : 'warn',
+                    title: `비교 기준(${cmpLbl}) 대비 상대강도 열위 (RS Alpha ${state.lastCompareAlpha.toFixed(1)}%p)`,
+                    detail: `활성 비교 오버레이 기준 ${cmpLbl} 대비 구간 수익률이 하회하고 있어 상대 주도력 약화 여부를 점검해야 합니다.`
+                });
+            }
+        } catch (e) {}
+
+        // (f) Triggered 0-LLM Thesis Checks (if DajavataThesisChecks module is present)
+        try {
+            if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function') {
+                const tcRaw = window.DajavataThesisChecks.evaluateForCode(cleanCode, { stock, candles });
+                const list = Array.isArray(tcRaw)
+                    ? tcRaw.filter(it => it && (it.triggered === true || it.status === 'triggered' || it.hit === true))
+                    : (tcRaw && Array.isArray(tcRaw.triggered)
+                        ? tcRaw.triggered
+                        : (tcRaw && Array.isArray(tcRaw.items)
+                            ? tcRaw.items.filter(it => it && (it.triggered === true || it.status === 'triggered'))
+                            : []));
+                list.forEach(it => {
+                    flags.push({
+                        level: 'high',
+                        title: `시나리오 반박(Kill-Switch) 조건 도달: ${String(it.title || it.label || it.name || '점검 항목')}`,
+                        detail: String(it.detail || it.reason || it.message || '사전 등록한 무효화 조건이 현재 시세·지표 기준으로 충족되었습니다.')
+                    });
+                });
+            }
+        } catch (e) {}
+
+        return flags;
+    }
+
+    function renderDevilsAdvocateCard(stockArg) {
+        const slot = document.getElementById('cs-devils-advocate-slot');
+        if (!slot) return;
+        const stock = stockArg || state.currentStock;
+        if (!stock) {
+            slot.innerHTML = '';
+            return;
+        }
+        const flags = evaluateDevilsAdvocateFlags(stock);
+        const highCnt = flags.filter(f => f.level === 'high').length;
+        const warnCnt = flags.filter(f => f.level === 'warn').length;
+        const collapsed = !!state.devilsAdvocateCollapsed;
+        const statusCls = highCnt > 0 ? 'is-high' : (warnCnt > 0 ? 'is-warn' : 'is-clear');
+        const statusText = flags.length === 0
+            ? '✅ 리스크 0건'
+            : (highCnt > 0 ? `🚨 주의 ${flags.length}건 (핵심 ${highCnt})` : `⚠️ 점검 ${flags.length}건`);
+
+        const bodyHtml = flags.length === 0
+            ? `<div class="cs-da-clear-banner">✅ 현재 감지된 주요 기술적·일정 반박 리스크 없음 (정기 점검 유지)</div>`
+            : `<ul class="cs-da-flag-list">${flags.map(f => {
+                const lvlCls = f.level === 'high' ? 'is-high' : (f.level === 'warn' ? 'is-warn' : 'is-info');
+                const lvlLbl = f.level === 'high' ? '핵심' : (f.level === 'warn' ? '주의' : '참고');
+                return `
+                    <li class="cs-da-flag-item ${lvlCls}">
+                        <span class="cs-da-lvl-pill ${lvlCls}">${lvlLbl}</span>
+                        <div class="cs-da-flag-copy">
+                            <strong>${escCsHtml(f.title)}</strong>
+                            <span>${escCsHtml(f.detail)}</span>
+                        </div>
+                    </li>
+                `;
+            }).join('')}</ul>`;
+
+        slot.innerHTML = `
+            <section id="cs-devils-advocate-card" class="cs-table-card cs-da-card ${statusCls}${collapsed ? ' is-collapsed' : ''}" aria-label="반박 리스크 레이더">
+                <div class="cs-table-header cs-da-head">
+                    <div class="cs-da-title-wrap">
+                        <span>😈 반박 리스크 레이더 <small class="cs-da-sub">(Devil's Advocate · 0-LLM 자동 점검)</small></span>
+                        <span class="cs-da-status-badge ${statusCls}">${escCsHtml(statusText)}</span>
+                    </div>
+                    <button type="button" class="cs-ql-fchip cs-da-toggle-btn" id="cs-da-toggle-btn" aria-expanded="${collapsed ? 'false' : 'true'}">${collapsed ? '펼치기 ▾' : '접기 ▲'}</button>
+                </div>
+                <div class="cs-da-body" style="${collapsed ? 'display:none;' : ''}">
+                    ${bodyHtml}
+                    <div class="cs-da-footnote">* 현재 차트·퀀트 엔진·공시/실적 일정 기반 기계적 반박 점검 참고 정보이며, 투자 권유가 아닙니다.</div>
+                </div>
+            </section>
+        `;
+
+        const toggleBtn = slot.querySelector('#cs-da-toggle-btn');
+        if (toggleBtn) {
+            toggleBtn.addEventListener('click', () => {
+                state.devilsAdvocateCollapsed = !state.devilsAdvocateCollapsed;
+                renderDevilsAdvocateCard(stock);
+            });
+        }
+    }
+
+    // =========================================================================
+    // [v107 Feature #1] 🤖 1-Click AI 분석용 마크다운 프롬프트 생성기 (0-API Read-Only)
+    // =========================================================================
+    function buildAiAnalysisPrompt() {
+        const stock = state.currentStock || {};
+        const cleanCode = String(stock.code || state.selectedStockCode || 'UNKNOWN').trim().toUpperCase();
+        const stockName = String(stock.name || cleanCode);
+        const isOv = isOverseasStock(cleanCode, stock.market);
+        const mktTag = isOv ? 'US' : 'KR';
+        const tf = state.activeTimeframe || '1D';
+        const candles = Array.isArray(state.currentCandles) ? state.currentCandles : [];
+        const lastBar = candles.length ? candles[candles.length - 1] : null;
+        const curPrice = Number(stock.price) > 0 ? Number(stock.price) : (lastBar ? Number(lastBar.close || 0) : 0);
+        const chgVal = Number(stock.changeRate);
+        const chgStr = Number.isFinite(chgVal) ? `${chgVal >= 0 ? '+' : ''}${chgVal.toFixed(2)}%` : 'N/A';
+
+        const mtfEl = document.getElementById('cs-mtf-trend-strip');
+        const mtfText = mtfEl ? String(mtfEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+
+        const fmtDt = (t) => {
+            if (t == null || t === '') return '-';
+            try { return formatTimeDisplay(t); } catch (e) { return String(t); }
+        };
+        const fmtP = (p) => {
+            const n = Number(p);
+            if (!Number.isFinite(n) || n <= 0) return '-';
+            return formatPrice(n, isOv);
+        };
+
+        const lines = [];
+        lines.push(`# [DAJAVATA 차트 정량 브리핑] ${stockName} (${cleanCode})`);
+        lines.push('');
+        lines.push('## 1. 종목 및 차트 요약');
+        lines.push(`- 종목명 / 코드: ${stockName} (${cleanCode})`);
+        lines.push(`- 시장 / 타임프레임: ${mktTag}${stock.market ? ` (${stock.market})` : ''} / ${tf}`);
+        lines.push(`- 현재가 / 등락률: ${fmtP(curPrice)} (${chgStr})`);
+        if (mtfText) lines.push(`- 3-TF 추세 정렬: ${mtfText}`);
+        if (state.compareSymbol && Number.isFinite(state.lastCompareAlpha)) {
+            lines.push(`- 비교 오버레이(${state.lastCompareLabel || state.compareSymbol}): RS Alpha ${state.lastCompareAlpha >= 0 ? '+' : ''}${state.lastCompareAlpha.toFixed(1)}%p`);
+        }
+
+        if (candles.length > 0) {
+            lines.push('');
+            lines.push('### 최근 5봉 OHLCV');
+            const recent5 = candles.slice(-5);
+            recent5.forEach(c => {
+                const volStr = Number.isFinite(Number(c.volume)) ? Math.round(Number(c.volume)).toLocaleString() : '-';
+                lines.push(`- ${fmtDt(c.time)} | 시 ${fmtP(c.open)} · 고 ${fmtP(c.high)} · 저 ${fmtP(c.low)} · 종 ${fmtP(c.close)} · 거래량 ${volStr}`);
+            });
+        }
+
+        // (b) User manual drawings
+        lines.push('');
+        lines.push('## 2. 사용자 수동 작도 (Manual Drawings)');
+        const drawings = Array.isArray(state.userDrawings) ? state.userDrawings : [];
+        const DRAW_NAMES = {
+            trendline: '추세선',
+            ray: '반직선',
+            extended: '연장 추세선',
+            horizontal: '수평선',
+            vertical: '수직선',
+            channel: '평행 채널',
+            fib: '피보나치 되돌림',
+            fib_ext: '피보나치 확장',
+            fib_fan: '피보나치 팬',
+            box: '매물대 박스',
+            ruler: '가격/기간 측정',
+            long_pos: '롱 포지션 박스',
+            short_pos: '숏 포지션 박스',
+            avwap_anchor: '수동 앵커드 VWAP',
+            text: '텍스트 메모',
+            brush: '자유 브러시'
+        };
+        if (drawings.length === 0) {
+            lines.push('- 등록된 수동 작도 없음');
+        } else {
+            drawings.forEach((d, idx) => {
+                if (!d) return;
+                const tName = DRAW_NAMES[d.type]
+                    || (MULTI_POINT_CONFIG && MULTI_POINT_CONFIG[d.type] && MULTI_POINT_CONFIG[d.type].name)
+                    || String(d.type || '작도');
+                const tfSuffix = d.tf ? ` [${d.tf}]` : '';
+                if (d.type === 'horizontal') {
+                    lines.push(`- #${idx + 1} ${tName}${tfSuffix}: 가격 ${fmtP(d.price)}`);
+                } else if (d.type === 'text') {
+                    const a = d.anchor || {};
+                    lines.push(`- #${idx + 1} ${tName}${tfSuffix}: "${String(d.text || '').trim()}" (위치 ${fmtDt(a.time)} · ${fmtP(a.price)})`);
+                } else if (d.type === 'avwap_anchor') {
+                    const a = d.anchor || {};
+                    lines.push(`- #${idx + 1} ${tName}${tfSuffix}: 기준 시점 ${fmtDt(a.time)} · 기준가 ${fmtP(a.price)}`);
+                } else if (d.type === 'long_pos' || d.type === 'short_pos') {
+                    const ePx = Number(d.p1 && d.p1.price);
+                    const tpPx = Number(d.p2 && d.p2.price);
+                    const slPx = Number(d.stopPrice);
+                    let rrTxt = '';
+                    if (ePx > 0 && tpPx > 0 && slPx > 0 && Math.abs(ePx - slPx) > 0) {
+                        const rr = Math.abs(tpPx - ePx) / Math.abs(ePx - slPx);
+                        rrTxt = ` · 손익비 1:${rr.toFixed(2)}`;
+                    }
+                    lines.push(`- #${idx + 1} ${tName}${tfSuffix}: 진입 ${fmtP(ePx)} / 목표(TP) ${fmtP(tpPx)} / 손절(SL) ${fmtP(slPx)}${rrTxt}`);
+                } else if (d.p1 && d.p2) {
+                    const p1Px = Number(d.p1.price);
+                    const p2Px = Number(d.p2.price);
+                    const diffPct = (p1Px > 0 && p2Px > 0) ? ` (${((p2Px - p1Px) / p1Px * 100) >= 0 ? '+' : ''}${(((p2Px - p1Px) / p1Px) * 100).toFixed(1)}%)` : '';
+                    lines.push(`- #${idx + 1} ${tName}${tfSuffix}: ${fmtDt(d.p1.time)} (${fmtP(p1Px)}) → ${fmtDt(d.p2.time)} (${fmtP(p2Px)})${diffPct}`);
+                } else if (Array.isArray(d.points) && d.points.length > 0) {
+                    const ptsSummary = d.points.slice(0, 4).map(pt => `${fmtDt(pt && pt.time)}(${fmtP(pt && pt.price)})`).join(' → ');
+                    lines.push(`- #${idx + 1} ${tName}${tfSuffix} (${d.points.length}점): ${ptsSummary}${d.points.length > 4 ? ' …' : ''}`);
+                } else {
+                    lines.push(`- #${idx + 1} ${tName}${tfSuffix}`);
+                }
+            });
+        }
+
+        // (c) Saved My Position
+        lines.push('');
+        lines.push('## 3. 저장된 내 포지션 / 매매계획');
+        const savedPos = getSavedPositionLevels(cleanCode);
+        if (!savedPos) {
+            lines.push('- 저장된 포지션·매매계획 없음');
+        } else {
+            const posParts = [];
+            posParts.push(`방향: ${savedPos.direction || 'Long'}`);
+            if (savedPos.entry > 0) posParts.push(`${savedPos.entryLabel || '진입'}: ${fmtP(savedPos.entry)}`);
+            if (savedPos.qty > 0) posParts.push(`수량: ${savedPos.qty.toLocaleString()}`);
+            if (savedPos.tp > 0) posParts.push(`목표가(TP): ${fmtP(savedPos.tp)}`);
+            if (savedPos.sl > 0) posParts.push(`손절가(SL): ${fmtP(savedPos.sl)}`);
+            if (savedPos.entry > 0 && savedPos.tp > 0 && savedPos.sl > 0 && Math.abs(savedPos.entry - savedPos.sl) > 0) {
+                const rr = Math.abs(savedPos.tp - savedPos.entry) / Math.abs(savedPos.entry - savedPos.sl);
+                posParts.push(`손익비(R:R): 1:${rr.toFixed(2)}`);
+            }
+            lines.push(`- ${posParts.join(' | ')}`);
+        }
+
+        // (d) Active 19 Quant Lab engines
+        lines.push('');
+        lines.push('## 4. 활성 19대 퀀트 랩 엔진 요약');
+        const compactQ = (window.ChartQuantLab && typeof window.ChartQuantLab.getCompactQuantSummary === 'function')
+            ? window.ChartQuantLab.getCompactQuantSummary()
+            : null;
+        const bData = (window.ChartQuantLab && typeof window.ChartQuantLab.getBottomAnalysisData === 'function')
+            ? window.ChartQuantLab.getBottomAnalysisData()
+            : null;
+        if (compactQ) {
+            const qMeta = [];
+            if (compactQ.score != null) qMeta.push(`4축 스코어 ${compactQ.score}/100`);
+            if (compactQ.mtfDir) qMeta.push(`상위 MTF 방향 ${compactQ.mtfDir}`);
+            qMeta.push(`강세 편향 엔진 ${compactQ.bullCount || 0}종`);
+            lines.push(`- 종합 요약: ${qMeta.join(' · ')}`);
+        }
+        const lvls = (bData && Array.isArray(bData.levels)) ? bData.levels : [];
+        if (lvls.length === 0) {
+            lines.push('- 활성화된 퀀트 랩 엔진 없음');
+        } else {
+            lvls.forEach(lv => {
+                const biasLbl = lv.bias === 'bull' ? '강세' : (lv.bias === 'bear' ? '약세' : '중립');
+                lines.push(`- ${lv.name || lv.engineId} [${biasLbl}]: ${lv.statusText || '-'} | 핵심 레벨: ${lv.keyLevelsText || '-'}`);
+            });
+        }
+        const recentSigs = (bData && Array.isArray(bData.signals)) ? bData.signals.slice(0, 8) : [];
+        if (recentSigs.length > 0) {
+            lines.push('');
+            lines.push('### 최근 퀀트 시그널 (최대 8건)');
+            recentSigs.forEach(s => {
+                const tStr = s.timeText || fmtDt(s.time);
+                const pStr = s.priceText || fmtP(s.price);
+                lines.push(`- [${tStr}] ${s.engineName || s.engineId} · ${s.badgeText || s.label || '-'} @ ${pStr}`);
+            });
+        }
+
+        // Auto-detected Devil's Advocate risk summary (if any)
+        const daFlags = evaluateDevilsAdvocateFlags(stock);
+        if (daFlags.length > 0) {
+            lines.push('');
+            lines.push('## 5. 자동 감지된 반박 리스크(Red Flags)');
+            daFlags.forEach(f => {
+                lines.push(`- [${f.level === 'high' ? '핵심' : '주의'}] ${f.title}: ${f.detail}`);
+            });
+        }
+
+        // (e) Devil's Advocate structured question
+        lines.push('');
+        lines.push("## 6. AI 분석 요청 (Devil's Advocate 반박 리스크 점검)");
+        lines.push('위 데이터를 근거로 ① 현재 시나리오의 핵심 근거, ② 이 시나리오가 틀릴 수 있는 반박 리스크 3가지(Kill-Switch 무효화 기준가 포함), ③ 주요 지지·저항 대응 시나리오를 객관적으로 분석해 줘.');
+
+        return lines.join('\n');
+    }
+
+    function runSignalBacktestOnCandles(candles, entryIndices, tpPct, slPct, maxHold, dir = 'long', opts = {}) {
         if (!candles || candles.length < 15 || !entryIndices || entryIndices.length === 0) {
-            return { trades: 0, winRate: 0, cumRet: 0, avgRR: 0, mdd: 0, eqSeries: [], tradeLog: [] };
+            return { trades: 0, winRate: 0, cumRet: 0, avgRR: 0, avgRet: 0, profitFactor: 0, mdd: 0, eqSeries: [], tradeLog: [] };
         }
         const isShort = (dir === 'short');
+        const costPct = (opts && Number(opts.costPct) > 0) ? Number(opts.costPct) : 0;
         const sortedIdx = Array.from(new Set(entryIndices)).sort((a, b) => a - b);
         let equity = 100;
         let peak = 100;
@@ -12265,6 +12778,7 @@
         let wins = 0;
         let totalGain = 0;
         let totalLoss = 0;
+        let sumRet = 0;
         let lossCnt = 0;
         let trades = 0;
         let nextAllowedIdx = 0;
@@ -12340,10 +12854,12 @@
                     }
                 }
             }
-            const ret = isShort
+            const rawRet = isShort
                 ? ((entryPx - exitPx) / entryPx) * 100
                 : ((exitPx - entryPx) / entryPx) * 100;
+            const ret = costPct > 0 ? (rawRet - costPct) : rawRet;
             trades += 1;
+            sumRet += ret;
             nextAllowedIdx = exitIdx + 1;
             if (ret > 0) {
                 wins += 1;
@@ -12371,11 +12887,15 @@
         const avgWin = wins > 0 ? totalGain / wins : 0;
         const avgLoss = lossCnt > 0 ? totalLoss / lossCnt : 0;
         const avgRR = avgLoss > 0 ? (avgWin / avgLoss) : null;
+        const avgRet = trades > 0 ? (sumRet / trades) : 0;
+        const profitFactor = totalLoss > 0 ? (totalGain / totalLoss) : (totalGain > 0 ? Infinity : 0);
         return {
             trades,
             winRate,
             cumRet: equity - 100,
             avgRR,
+            avgRet,
+            profitFactor,
             mdd: maxDd,
             eqSeries,
             tradeLog: tradeLog.slice(-40)
@@ -12498,12 +13018,15 @@
             }
         }
         const combinedEntries = [...ictEntries, ...htsEntries, ...rsiEntries];
+        const isOv = stock ? isOverseasStock(stock.code, stock.market) : false;
+        const costPct = state.btIncludeCost ? (isOv ? 0.15 : 0.25) : 0;
+        const btOpts = costPct > 0 ? { costPct } : {};
 
         const strategies = [
-            { name: isShortDir ? '🎯 ICT 매도 시그널' : '🎯 ICT 매수 시그널', res: runSignalBacktestOnCandles(candles, ictEntries, cfg.tp, cfg.sl, cfg.hold, btDir) },
-            { name: isShortDir ? '⚡ HTS 4대 급소 (매도)' : '⚡ HTS 4대 급소 (매수)', res: runSignalBacktestOnCandles(candles, htsEntries, cfg.tp, cfg.sl, cfg.hold, btDir) },
-            { name: isShortDir ? '📊 Wilder RSI 데드크로스' : '📊 Wilder RSI 골든크로스', res: runSignalBacktestOnCandles(candles, rsiEntries, cfg.tp, cfg.sl, cfg.hold, btDir) },
-            { name: isShortDir ? '🔥 3대 시그널 종합 매도' : '🔥 3대 시그널 종합 매매', res: runSignalBacktestOnCandles(candles, combinedEntries, cfg.tp, cfg.sl, cfg.hold, btDir), highlight: true }
+            { name: isShortDir ? '🎯 ICT 매도 시그널' : '🎯 ICT 매수 시그널', entries: ictEntries, res: runSignalBacktestOnCandles(candles, ictEntries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts) },
+            { name: isShortDir ? '⚡ HTS 4대 급소 (매도)' : '⚡ HTS 4대 급소 (매수)', entries: htsEntries, res: runSignalBacktestOnCandles(candles, htsEntries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts) },
+            { name: isShortDir ? '📊 Wilder RSI 데드크로스' : '📊 Wilder RSI 골든크로스', entries: rsiEntries, res: runSignalBacktestOnCandles(candles, rsiEntries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts) },
+            { name: isShortDir ? '🔥 3대 시그널 종합 매도' : '🔥 3대 시그널 종합 매매', entries: combinedEntries, res: runSignalBacktestOnCandles(candles, combinedEntries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts), highlight: true }
         ];
 
         const qlBtMode = state.backtestQlMode || 'active';
@@ -12513,14 +13036,16 @@
         const qlStrategies = qlEntrySets.map(set => ({
             name: set.name,
             active: set.active,
-            res: runSignalBacktestOnCandles(candles, set.entries, cfg.tp, cfg.sl, cfg.hold, btDir)
+            entries: set.entries || [],
+            res: runSignalBacktestOnCandles(candles, set.entries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts)
         }));
         if (qlBtMode === 'active' && qlEntrySets.length >= 2) {
             const mergedQl = qlEntrySets.reduce((acc, s) => acc.concat(s.entries || []), []);
             qlStrategies.push({
                 name: `⚡ 활성 퀀트 지표 종합 (${qlEntrySets.length}종)`,
                 highlight: true,
-                res: runSignalBacktestOnCandles(candles, mergedQl, cfg.tp, cfg.sl, cfg.hold, btDir)
+                entries: mergedQl,
+                res: runSignalBacktestOnCandles(candles, mergedQl, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts)
             });
         }
 
@@ -12530,7 +13055,7 @@
             state.btExpandedIdx = -1;
         }
         const expandedCard = state.btExpandedIdx >= 0 ? allCards[state.btExpandedIdx] : null;
-        const isOv = stock ? isOverseasStock(stock.code, stock.market) : false;
+        const splitIdx = Math.floor(candles.length * 0.7);
 
         const isLight = document.body && document.body.classList.contains('light-theme');
         const btnStyle = (k) => isLight
@@ -12565,6 +13090,31 @@
             const titleClr = isLight ? '#0f172a' : '#e2e8f0';
             const mutedClr = isLight ? '#475569' : '#64748b';
             const valClr = isLight ? '#1e293b' : '#cbd5e1';
+            let oosHtml = '';
+            if (state.btShowOos && r.trades > 0) {
+                const rawEntries = Array.isArray(st.entries) ? st.entries : [];
+                const isEntries = rawEntries.filter(ix => ix < splitIdx);
+                const oosEntries = rawEntries.filter(ix => ix >= splitIdx);
+                const isRes = runSignalBacktestOnCandles(candles, isEntries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts);
+                const oosRes = runSignalBacktestOnCandles(candles, oosEntries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts);
+                let tagCls = 'is-low';
+                let tagTxt = '표본부족';
+                if (oosRes.trades >= 2 && isRes.trades >= 1) {
+                    if (oosRes.winRate >= isRes.winRate - 10) {
+                        tagCls = 'is-ok';
+                        tagTxt = '✅ 유지';
+                    } else {
+                        tagCls = 'is-warn';
+                        tagTxt = '⚠️ 괴리';
+                    }
+                }
+                oosHtml = `
+                    <div class="cs-bt-oos-strip">
+                        <span>IS 승률 ${isRes.trades ? isRes.winRate.toFixed(0) + '%' : '-'} (${isRes.trades}회) → OOS 승률 ${oosRes.trades ? oosRes.winRate.toFixed(0) + '%' : '-'} (${oosRes.trades}회)</span>
+                        <span class="cs-bt-oos-tag ${tagCls}">${tagTxt}</span>
+                    </div>
+                `;
+            }
             return `
                 <div class="cs-bt-stat-card is-clickable${isSel ? ' is-selected' : ''}" data-bt-card-idx="${cardIdx}" role="button" tabindex="0" aria-expanded="${isSel ? 'true' : 'false'}" title="클릭하여 자산곡선 및 거래 로그 펼치기/접기" style="background:${cardBg}; border:1px solid ${cardBorder}; border-radius:9px; padding:11px 13px;">
                     <div style="font-size:12px; font-weight:800; color:${titleClr}; margin-bottom:6px; display:flex; justify-content:space-between; gap:6px;">
@@ -12578,6 +13128,7 @@
                             <div><span style="color:${mutedClr};">손익비</span> <strong style="color:${valClr}; font-family:monospace;">${r.avgRR !== null ? `1:${r.avgRR.toFixed(2)}` : (r.winRate === 100 ? '무손실(∞)' : '산출 불가')}</strong></div>
                             <div><span style="color:${mutedClr};">MDD</span> <strong style="color:${isLight ? '#dc2626' : '#f87171'}; font-family:monospace;">-${r.mdd.toFixed(1)}%</strong></div>
                         </div>
+                        ${oosHtml}
                     ` : `<div style="font-size:11.5px; color:${mutedClr}; padding:6px 0;">해당 기간 발생 시그널 없음</div>`}
                 </div>
             `;
@@ -12596,6 +13147,9 @@
                     <span style="opacity:0.35; margin:0 2px;">|</span>
                     <button type="button" data-bt-qlmode="active" style="${modeBtnStyle('active')}" title="현재 차트에서 켠(ON) 보조지표의 과거 조건별 모의 성과 카드만 연동 표시">활성 지표 연동</button>
                     <button type="button" data-bt-qlmode="all" style="${modeBtnStyle('all')}" title="체크 여부와 무관하게 18대 시그널형 보조지표 전체 과거 조건별 모의 성과를 비교">전체 18대 비교</button>
+                    <span style="opacity:0.35; margin:0 2px;">|</span>
+                    <label class="cs-bt-opt-chk" title="거래당 왕복 수수료·슬리피지(${isOv ? '0.15%' : '0.25%'}) 차감 반영"><input type="checkbox" id="cs-chk-bt-cost" ${state.btIncludeCost ? 'checked' : ''}><span>💸 비용(${isOv ? '0.15%' : '0.25%'})</span></label>
+                    <label class="cs-bt-opt-chk" title="전체 봉을 전반 70%(IS)와 후반 30%(OOS)로 분리해 승률 유지력을 검증"><input type="checkbox" id="cs-chk-bt-oos" ${state.btShowOos ? 'checked' : ''}><span>🧪 70/30 OOS</span></label>
                 </div>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; padding:12px;">
@@ -12613,7 +13167,7 @@
             ` : '')}
             <div id="cs-bt-inline-detail">${expandedCard ? renderBtInlineDetailHtml(expandedCard, isOv) : ''}</div>
             <div style="padding:0 12px 10px; font-size:11px; color:${isLight ? '#475569' : '#64748b'};">
-                * ${cfg.label} 기준 과거 차트 캔들 시뮬레이션 참고치(갭 시가 체결·동시 도달 시 손절 우선 적용)이며, 수수료·슬리피지 및 미래 수익을 보장하지 않습니다.
+                * ${cfg.label} 기준 과거 차트 캔들 시뮬레이션 참고치(갭 시가 체결·동시 도달 시 손절 우선 적용${state.btIncludeCost ? ` · 왕복 비용 ${isOv ? '0.15%' : '0.25%'} 차감 반영` : ''})이며, ${state.btIncludeCost ? '실제 체결 오차 및 ' : '수수료·슬리피지 및 '}미래 수익을 보장하지 않습니다.
             </div>
         `;
     }
@@ -12879,6 +13433,20 @@
                 rerender();
             });
         });
+        const costChk = panel.querySelector('#cs-chk-bt-cost');
+        if (costChk) {
+            costChk.addEventListener('change', () => {
+                state.btIncludeCost = !!costChk.checked;
+                rerender();
+            });
+        }
+        const oosChk = panel.querySelector('#cs-chk-bt-oos');
+        if (oosChk) {
+            oosChk.addEventListener('change', () => {
+                state.btShowOos = !!oosChk.checked;
+                rerender();
+            });
+        }
         panel.querySelectorAll('.cs-bt-stat-card[data-bt-card-idx]').forEach(card => {
             const toggleCard = () => {
                 const idx = Number(card.getAttribute('data-bt-card-idx'));
@@ -12918,6 +13486,7 @@
             _qlSyncRaf = requestAnimationFrame(() => {
                 _qlSyncRaf = 0;
                 if (!state.currentStock || !state.currentCandles || !state.currentCandles.length) return;
+                renderDevilsAdvocateCard(state.currentStock);
                 renderQuantLabBottomTables();
                 captureCurrentStockQuantSummary();
                 if (state.replayMode) return;
@@ -13760,6 +14329,8 @@
         stopBarReplay() { stopBarReplay(); },
         saveCurrentTradeToJournal(opts) { return saveCurrentTradeToJournal(opts); },
         toggleSplitMtf(force) { return toggleSplitMtfView(force); },
+        buildAiAnalysisPrompt() { return buildAiAnalysisPrompt(); },
+        evaluateDevilsAdvocateFlags(stockArg) { return evaluateDevilsAdvocateFlags(stockArg); },
         queueAutoIndicators(list) {
             state._pendingAutoIndicators = Array.isArray(list) ? list.slice() : null;
         }

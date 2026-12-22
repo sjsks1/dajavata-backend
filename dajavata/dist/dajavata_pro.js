@@ -14,6 +14,8 @@
     const WATCHLIST_KEY = 'dajavata_watchlist_v1';
     const SCREENER_PRESETS_KEY = 'dajavata_custom_screeners_v1';
     const RECENT_STOCKS_KEY = 'dajavata_recent_stocks_v1';
+    const THESIS_CHECKS_KEY = 'dajavata_thesis_checks_v1';
+    const THEME_CAP_KEY = 'dajavata_theme_cap_v1';
 
     function getLiveUsdKrw() {
         try {
@@ -226,8 +228,863 @@
         watchlistTimer: null,
         watchlistSound: true,
         watchlistLastUpdated: '',
+        watchlistOnlyTriggered: false,
         alertedStates: {} // { code: 'TP' | 'SL' }
     };
+
+    // =========================================================================
+    // 0-A. [[종목링크]] 렌더링 & Obsidian (.md) 일괄 내보내기 (Feature #6)
+    // =========================================================================
+    function renderWikiNoteHtml(rawText) {
+        const safe = esc(rawText == null ? '' : String(rawText));
+        if (!safe) return '';
+        return safe.replace(/\[\[([^\]\n]{1,40})\]\]/g, (m, inner) => {
+            const trimmed = inner.trim();
+            if (!trimmed) return m;
+            return `<button type="button" class="pro-wikilink-chip" data-wl-jump-term="${trimmed}" title="${trimmed} 차트/브리핑으로 이동">[[${trimmed}]]</button>`;
+        });
+    }
+
+    function resolveStockByWikiTerm(rawTerm) {
+        const term = String(rawTerm || '').trim();
+        if (!term) return null;
+        const up = term.toUpperCase();
+        const low = term.toLowerCase();
+
+        const krPool = Array.isArray(window.allStocks) ? window.allStocks : [];
+        const usPool = Array.isArray(proState.usPool) ? proState.usPool : [];
+        const scState = (window.ChartScanner && typeof window.ChartScanner.getState === 'function')
+            ? window.ChartScanner.getState()
+            : null;
+        const scStocks = (scState && Array.isArray(scState.stocks)) ? scState.stocks : [];
+        const scUs = (scState && Array.isArray(scState.overseasUniverse)) ? scState.overseasUniverse : [];
+        const wl = (() => {
+            try {
+                const a = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
+                return Array.isArray(a) ? a : [];
+            } catch (e) { return []; }
+        })();
+
+        const pools = [krPool, wl, usPool, scStocks, scUs];
+        // 1) Exact code match
+        for (const p of pools) {
+            const hit = p.find(s => s && String(s.code || s.symbol || '').trim().toUpperCase() === up);
+            if (hit) return { code: String(hit.code || hit.symbol).trim().toUpperCase(), name: String(hit.name || hit.code || up).trim() };
+        }
+        // 2) Exact name match (case-insensitive)
+        for (const p of pools) {
+            const hit = p.find(s => s && String(s.name || '').trim().toLowerCase() === low);
+            if (hit) return { code: String(hit.code || hit.symbol).trim().toUpperCase(), name: String(hit.name || hit.code).trim() };
+        }
+        // 3) Partial name match (only when term length >= 2)
+        if (low.length >= 2) {
+            for (const p of pools) {
+                const hit = p.find(s => s && String(s.name || '').trim().toLowerCase().includes(low));
+                if (hit) return { code: String(hit.code || hit.symbol).trim().toUpperCase(), name: String(hit.name || hit.code).trim() };
+            }
+        }
+        // 4) Direct valid code/ticker fallback
+        if (isKrStockCode(up) || /^[A-Z]{1,6}([.-][A-Z])?$/.test(up)) {
+            return { code: up, name: up };
+        }
+        return null;
+    }
+
+    if (!window._dajavataWikilinkBound) {
+        window._dajavataWikilinkBound = true;
+        document.addEventListener('click', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('.pro-wikilink-chip') : null;
+            if (!btn) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const term = btn.getAttribute('data-wl-jump-term') || '';
+            const resolved = resolveStockByWikiTerm(term);
+            if (!resolved || !resolved.code) {
+                showProToast(`'${term}' 종목을 찾지 못했습니다. (종목명 또는 코드 확인)`, true);
+                return;
+            }
+            const briefOv = document.getElementById('stock-briefing-modal-overlay');
+            if (briefOv) briefOv.classList.remove('active');
+            const thOv = document.getElementById('pro-thesis-modal');
+            if (thOv) thOv.classList.remove('open');
+            if (typeof window.openInDajavataScanner === 'function') {
+                window.openInDajavataScanner(resolved.code, resolved.name || resolved.code);
+            } else {
+                openStockInScanner(resolved.code, resolved.name || resolved.code);
+            }
+        });
+    }
+
+    function exportNotesMarkdown() {
+        let notesObj = {};
+        let thesisObj = {};
+        let wlArr = [];
+        try {
+            const r = JSON.parse(localStorage.getItem('dajavata_stock_notes_v1') || '{}');
+            if (r && typeof r === 'object' && !Array.isArray(r)) notesObj = r;
+        } catch (e) {}
+        try {
+            const r = JSON.parse(localStorage.getItem(THESIS_CHECKS_KEY) || '{}');
+            if (r && typeof r === 'object' && !Array.isArray(r)) thesisObj = r;
+        } catch (e) {}
+        try {
+            const r = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
+            if (Array.isArray(r)) wlArr = r;
+        } catch (e) {}
+
+        const wlMap = new Map();
+        wlArr.forEach(w => {
+            if (!w || !w.code) return;
+            wlMap.set(String(w.code).trim().toUpperCase(), w);
+        });
+
+        const codeSet = new Set();
+        Object.keys(notesObj).forEach(k => {
+            const rec = notesObj[k];
+            if (rec && (String(rec.memo || '').trim() || (Array.isArray(rec.tags) && rec.tags.length > 0))) {
+                codeSet.add(String(k).trim().toUpperCase());
+            }
+        });
+        Object.keys(thesisObj).forEach(k => {
+            const rec = thesisObj[k];
+            if (rec && (String(rec.thesis || '').trim() || (Array.isArray(rec.checks) && rec.checks.length > 0))) {
+                codeSet.add(String(k).trim().toUpperCase());
+            }
+        });
+        wlArr.forEach(w => {
+            if (w && w.code && String(w.memo || '').trim()) {
+                codeSet.add(String(w.code).trim().toUpperCase());
+            }
+        });
+
+        const codes = Array.from(codeSet).sort();
+        if (codes.length === 0) {
+            showProToast('내보낼 종목 메모·투자 논리가 없습니다.', true);
+            return false;
+        }
+
+        const nowIso = new Date().toISOString();
+        const kstYmd = getProKstTodayIso().replace(/-/g, '');
+        const lines = [
+            '---',
+            'title: "DAJAVATA 종목 리서치 노트"',
+            `exported_at: "${nowIso}"`,
+            'source: DAJAVATA',
+            `count: ${codes.length}`,
+            '---',
+            '',
+            '# DAJAVATA 종목 리서치 노트',
+            ''
+        ];
+
+        const resolveName = (cd) => {
+            const w = wlMap.get(cd);
+            if (w && w.name) return w.name;
+            const kr = (window.allStocks || []).find(s => String(s.code || '').toUpperCase() === cd);
+            if (kr && kr.name) return kr.name;
+            const us = (proState.usPool || []).find(u => String(u.code || '').toUpperCase() === cd);
+            if (us && us.name) return us.name;
+            return cd;
+        };
+
+        codes.forEach(cd => {
+            const nm = resolveName(cd);
+            const noteRec = notesObj[cd] || null;
+            const thRec = thesisObj[cd] || null;
+            const wlRec = wlMap.get(cd) || null;
+            const ev = DajavataThesisChecks.evaluateForCode(cd);
+
+            lines.push(`## [[${nm}]] (${cd})`);
+            if (noteRec && Array.isArray(noteRec.tags) && noteRec.tags.length > 0) {
+                lines.push(`- **태그:** ${noteRec.tags.join(' ')}`);
+            }
+            if (thRec && String(thRec.thesis || '').trim()) {
+                lines.push(`- **투자 논리 (Thesis):** ${String(thRec.thesis).trim()}`);
+            }
+            if (ev && Array.isArray(ev.results) && ev.results.length > 0) {
+                lines.push('- **0-LLM 킬스위치 규칙:**');
+                ev.results.forEach(chk => {
+                    const mark = chk.status === 'triggered' ? 'x' : ' ';
+                    const stLbl = chk.status === 'triggered' ? '🚨 발동' : (chk.status === 'clear' ? '✅ 정상' : '⏳ 대기');
+                    lines.push(`  - [${mark}] ${chk.label || chk.metric} (${stLbl}${chk.actualText ? ` · ${chk.actualText}` : ''})`);
+                });
+            }
+            if (noteRec && String(noteRec.memo || '').trim()) {
+                lines.push(`- **개인 메모:** ${String(noteRec.memo).trim()}`);
+            }
+            if (wlRec && String(wlRec.memo || '').trim()) {
+                lines.push(`- **워치리스트 메모:** ${String(wlRec.memo).trim()}`);
+            }
+            if (wlRec && (Number(wlRec.targetPrice) > 0 || Number(wlRec.stopPrice) > 0)) {
+                const isUs = isUsStockCode(cd);
+                const fp = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
+                const parts = [];
+                if (Number(wlRec.avgPrice) > 0) parts.push(`평단 ${fp(wlRec.avgPrice)}`);
+                if (Number(wlRec.targetPrice) > 0) parts.push(`목표가 ${fp(wlRec.targetPrice)}`);
+                if (Number(wlRec.stopPrice) > 0) parts.push(`손절가 ${fp(wlRec.stopPrice)}`);
+                if (parts.length) lines.push(`- **감시 기준선:** ${parts.join(' / ')}`);
+            }
+            lines.push('');
+        });
+
+        try {
+            const mdText = lines.join('\n');
+            const blob = new Blob([mdText], { type: 'text/markdown;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `dajavata_research_notes_${kstYmd}.md`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            showProToast(`📥 Obsidian(.md) 리서치 노트 ${codes.length}종목 내보내기 완료!`);
+            return true;
+        } catch (e) {
+            showProToast('Markdown 파일 생성 중 오류가 발생했습니다.', true);
+            return false;
+        }
+    }
+
+    window.dajavataRenderWikiNoteHtml = renderWikiNoteHtml;
+    window.dajavataExportNotesMarkdown = exportNotesMarkdown;
+
+    // =========================================================================
+    // 0-B. 0-LLM 종목별 투자 논리 & 킬스위치 자동 감시 (Feature #2)
+    // =========================================================================
+    const THESIS_METRICS = [
+        { key: 'price_lte', label: '현재가 ≤ 기준가 (무효화/지지 이탈)', needsValue: true, unit: '가격', placeholder: '예: 70000 또는 120.5' },
+        { key: 'price_gte', label: '현재가 ≥ 기준가 (목표/돌파 도달)', needsValue: true, unit: '가격', placeholder: '예: 90000 또는 165' },
+        { key: 'dd52_gte', label: '52주 고점 대비 낙폭 ≥ N%', needsValue: true, unit: '%', placeholder: '예: 25' },
+        { key: 'per_gte', label: 'PER ≥ N배 (밸류 상단)', needsValue: true, unit: '배', placeholder: '예: 30' },
+        { key: 'pbr_gte', label: 'PBR ≥ N배', needsValue: true, unit: '배', placeholder: '예: 3.5' },
+        { key: 'lockup_d14', label: 'SEIBro 의무보유 해제 14일 이내', needsValue: false, unit: '일', placeholder: '14' },
+        { key: 'earnings_d14', label: '실적발표 14일 이내', needsValue: false, unit: '일', placeholder: '14' }
+    ];
+
+    function formatThesisCheckDefaultLabel(metric, value, code) {
+        const isUs = isUsStockCode(code);
+        const vNum = Number(value);
+        const pxStr = Number.isFinite(vNum) ? (isUs ? `$${fmtNum(vNum, 2)}` : `${fmtNum(vNum)}원`) : String(value ?? '');
+        switch (metric) {
+            case 'price_lte': return `현재가 ≤ ${pxStr} (무효화/지지 이탈)`;
+            case 'price_gte': return `현재가 ≥ ${pxStr} (목표/돌파 도달)`;
+            case 'dd52_gte': return `52주 고점 대비 낙폭 ≥ ${value}%`;
+            case 'per_gte': return `PER ≥ ${value}배 (밸류 상단)`;
+            case 'pbr_gte': return `PBR ≥ ${value}배`;
+            case 'lockup_d14': return 'SEIBro 의무보유 해제 14일 이내';
+            case 'earnings_d14': return '실적발표 14일 이내';
+            default: return String(metric || '규칙');
+        }
+    }
+
+    function lookupSyncStockSnapshot(code, stockHint) {
+        const up = String(code || '').trim().toUpperCase();
+        if (!up) return {};
+        const isUs = isUsStockCode(up);
+        const krMatch = Array.isArray(window.allStocks) ? window.allStocks.find(s => s && String(s.code || '').toUpperCase() === up) : null;
+        const usMatch = Array.isArray(proState.usPool) ? proState.usPool.find(u => u && String(u.code || '').toUpperCase() === up) : null;
+        let wlMatch = null;
+        try {
+            const rawWl = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
+            if (Array.isArray(rawWl)) wlMatch = rawWl.find(w => w && String(w.code || '').toUpperCase() === up) || null;
+        } catch (e) {}
+
+        const liveQ = getLiveBusQuote(up);
+        const base = Object.assign({}, usMatch || {}, krMatch || {}, stockHint || {});
+        const fallbackPx = Number(
+            (stockHint && (stockHint.current_price || stockHint.price || stockHint.lastPrice))
+            || (wlMatch && wlMatch.lastPrice)
+            || (krMatch && krMatch.current_price)
+            || (usMatch && usMatch.price)
+            || 0
+        );
+        const price = (liveQ && liveQ.price !== null) ? liveQ.price : fallbackPx;
+        const name = String((stockHint && stockHint.name) || (wlMatch && wlMatch.name) || (krMatch && krMatch.name) || (usMatch && usMatch.name) || up).trim();
+
+        let offHigh52 = calcOffHigh52(base);
+        if (offHigh52 === null && krMatch) offHigh52 = calcOffHigh52(krMatch);
+        if (offHigh52 === null && base.high52Price > 0 && price > 0) {
+            offHigh52 = ((price - Number(base.high52Price)) / Number(base.high52Price)) * 100;
+        }
+
+        const perRaw = base.PER != null ? base.PER : (base.per != null ? base.per : (krMatch && krMatch.PER));
+        const pbrRaw = base.PBR != null ? base.PBR : (base.pbr != null ? base.pbr : (krMatch && krMatch.PBR));
+        const per = (perRaw !== undefined && perRaw !== null && perRaw !== '' && Number.isFinite(Number(perRaw))) ? Number(perRaw) : null;
+        const pbr = (pbrRaw !== undefined && pbrRaw !== null && pbrRaw !== '' && Number.isFinite(Number(pbrRaw))) ? Number(pbrRaw) : null;
+
+        return { code: up, name, isUs, price: Number.isFinite(price) ? price : 0, offHigh52, per, pbr };
+    }
+
+    function findNearestLockupWithinDays(code, name, maxDays = 14) {
+        const mn = window._dajavataMarketNoteCache;
+        if (!mn || !mn.lockup_schedule || !Array.isArray(mn.lockup_schedule.items)) {
+            return { loaded: false, hit: null };
+        }
+        const up = String(code || '').trim().toUpperCase();
+        const nmLow = String(name || '').trim().toLowerCase();
+        const kstTodayMs = new Date(`${getProKstTodayIso()}T00:00:00+09:00`).getTime();
+        let best = null;
+        for (const x of mn.lockup_schedule.items) {
+            if (!x) continue;
+            const xCode = String(x.code || '').trim().toUpperCase();
+            const xName = String(x.name || x.stockName || '').trim().toLowerCase();
+            const match = (xCode && xCode === up) || (nmLow.length >= 2 && /[가-힣]/.test(nmLow) && xName === nmLow);
+            if (!match) continue;
+            const dtStr = String(x.date || '').slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) continue;
+            const dDiff = Math.round((new Date(`${dtStr}T00:00:00+09:00`).getTime() - kstTodayMs) / 86400000);
+            if (dDiff >= 0 && dDiff <= maxDays && (!best || dDiff < best.dDiff)) {
+                best = { dDiff, date: dtStr, ratioPct: x.ratioPct != null ? x.ratioPct : x.ratio };
+            }
+        }
+        return { loaded: true, hit: best };
+    }
+
+    function findNearestEarningsWithinDays(code, maxDays = 14) {
+        const qh = window._dajavataQuantHubCache || proState.quantCache;
+        const qCal = qh && qh.calendar;
+        if (!qCal || typeof qCal !== 'object') {
+            return { loaded: false, hit: null };
+        }
+        const up = String(code || '').trim().toUpperCase();
+        const kstTodayMs = new Date(`${getProKstTodayIso()}T00:00:00+09:00`).getTime();
+        const earnPool = [];
+        if (Array.isArray(qCal.us_earnings)) earnPool.push(...qCal.us_earnings);
+        if (qCal.months && typeof qCal.months === 'object') {
+            Object.values(qCal.months).forEach(mo => {
+                if (!mo || typeof mo !== 'object') return;
+                if (Array.isArray(mo.earnings)) earnPool.push(...mo.earnings);
+                else if (mo.earnings && typeof mo.earnings === 'object') {
+                    Object.entries(mo.earnings).forEach(([dt, arr]) => {
+                        if (Array.isArray(arr)) arr.forEach(x => earnPool.push({ ...x, date: (x && x.date) || dt }));
+                    });
+                }
+                if (Array.isArray(mo.us_earnings)) earnPool.push(...mo.us_earnings);
+            });
+        }
+        ['us', 'kr'].forEach(mk => {
+            if (qCal[mk] && Array.isArray(qCal[mk].earnings)) earnPool.push(...qCal[mk].earnings);
+        });
+        let best = null;
+        for (const e of earnPool) {
+            if (!e) continue;
+            const sym = String(e.symbol || e.ticker || e.code || e.s || '').trim().toUpperCase();
+            if (sym !== up) continue;
+            const dtStr = String(e.date || e.d || '').slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) continue;
+            const dDiff = Math.round((new Date(`${dtStr}T00:00:00+09:00`).getTime() - kstTodayMs) / 86400000);
+            if (dDiff >= 0 && dDiff <= maxDays && (!best || dDiff < best.dDiff)) {
+                best = { dDiff, date: dtStr };
+            }
+        }
+        return { loaded: true, hit: best };
+    }
+
+    const DajavataThesisChecks = {
+        THESIS_CHECKS_KEY,
+        METRICS: THESIS_METRICS,
+
+        loadAll() {
+            try {
+                const raw = localStorage.getItem(THESIS_CHECKS_KEY);
+                const parsed = raw ? JSON.parse(raw) : {};
+                return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+            } catch (e) {
+                return {};
+            }
+        },
+
+        getForCode(code) {
+            const up = String(code || '').trim().toUpperCase();
+            if (!up) return { thesis: '', updatedAt: '', checks: [] };
+            const all = this.loadAll();
+            const rec = all[up];
+            if (!rec || typeof rec !== 'object') return { thesis: '', updatedAt: '', checks: [] };
+            return {
+                thesis: String(rec.thesis || ''),
+                updatedAt: String(rec.updatedAt || ''),
+                checks: Array.isArray(rec.checks) ? rec.checks.filter(c => c && typeof c === 'object') : []
+            };
+        },
+
+        saveForCode(code, entry) {
+            const up = String(code || '').trim().toUpperCase();
+            if (!up) return false;
+            try {
+                const all = this.loadAll();
+                const cleanThesis = String((entry && entry.thesis) || '').trim().slice(0, 600);
+                const cleanChecks = Array.isArray(entry && entry.checks)
+                    ? entry.checks
+                        .filter(c => c && c.metric)
+                        .slice(0, 15)
+                        .map((c, idx) => ({
+                            id: String(c.id || `tc_${Date.now().toString(36)}_${idx}`),
+                            metric: String(c.metric),
+                            value: c.value !== undefined && c.value !== null && c.value !== '' ? Number(c.value) : null,
+                            label: String(c.label || formatThesisCheckDefaultLabel(c.metric, c.value, up)).trim().slice(0, 80)
+                        }))
+                    : [];
+                if (!cleanThesis && cleanChecks.length === 0) {
+                    delete all[up];
+                } else {
+                    all[up] = {
+                        thesis: cleanThesis,
+                        updatedAt: new Date().toISOString(),
+                        checks: cleanChecks
+                    };
+                }
+                localStorage.setItem(THESIS_CHECKS_KEY, JSON.stringify(all));
+                try {
+                    window.dispatchEvent(new CustomEvent('dajavata:thesis-checks-updated', { detail: { code: up } }));
+                } catch (e) {}
+                return true;
+            } catch (e) {
+                return false;
+            }
+        },
+
+        evaluateSingleCheck(chk, snap) {
+            const metric = String((chk && chk.metric) || '');
+            const val = chk && chk.value !== null && chk.value !== undefined && chk.value !== '' ? Number(chk.value) : NaN;
+            const fmtPx = (v) => snap.isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
+            let status = 'pending';
+            let actualText = '데이터 대기';
+
+            if (metric === 'price_lte') {
+                if (snap.price > 0 && Number.isFinite(val)) {
+                    status = snap.price <= val ? 'triggered' : 'clear';
+                    actualText = `현재가 ${fmtPx(snap.price)}`;
+                }
+            } else if (metric === 'price_gte') {
+                if (snap.price > 0 && Number.isFinite(val)) {
+                    status = snap.price >= val ? 'triggered' : 'clear';
+                    actualText = `현재가 ${fmtPx(snap.price)}`;
+                }
+            } else if (metric === 'dd52_gte') {
+                if (snap.offHigh52 !== null && Number.isFinite(val)) {
+                    const ddPct = Math.max(0, -snap.offHigh52);
+                    status = ddPct >= val ? 'triggered' : 'clear';
+                    actualText = `52주 고점 대비 -${ddPct.toFixed(1)}%`;
+                }
+            } else if (metric === 'per_gte') {
+                if (snap.per !== null && snap.per > 0 && Number.isFinite(val)) {
+                    status = snap.per >= val ? 'triggered' : 'clear';
+                    actualText = `현재 PER ${snap.per.toFixed(1)}배`;
+                }
+            } else if (metric === 'pbr_gte') {
+                if (snap.pbr !== null && snap.pbr > 0 && Number.isFinite(val)) {
+                    status = snap.pbr >= val ? 'triggered' : 'clear';
+                    actualText = `현재 PBR ${snap.pbr.toFixed(2)}배`;
+                }
+            } else if (metric === 'lockup_d14') {
+                const maxD = Number.isFinite(val) && val > 0 ? val : 14;
+                const lk = findNearestLockupWithinDays(snap.code, snap.name, maxD);
+                if (!lk.loaded) {
+                    status = 'pending';
+                    actualText = 'SEIBro 캐시 대기';
+                } else if (lk.hit) {
+                    status = 'triggered';
+                    actualText = `${lk.hit.dDiff === 0 ? 'D-DAY' : `D-${lk.hit.dDiff}`} (${lk.hit.date})`;
+                } else {
+                    status = 'clear';
+                    actualText = `${maxD}일 내 해제 없음`;
+                }
+            } else if (metric === 'earnings_d14') {
+                const maxD = Number.isFinite(val) && val > 0 ? val : 14;
+                const er = findNearestEarningsWithinDays(snap.code, maxD);
+                if (!er.loaded) {
+                    status = 'pending';
+                    actualText = '캘린더 캐시 대기';
+                } else if (er.hit) {
+                    status = 'triggered';
+                    actualText = `${er.hit.dDiff === 0 ? 'D-DAY' : `D-${er.hit.dDiff}`} (${er.hit.date})`;
+                } else {
+                    status = 'clear';
+                    actualText = `${maxD}일 내 발표 없음`;
+                }
+            }
+            return {
+                ...chk,
+                label: chk.label || formatThesisCheckDefaultLabel(metric, val, snap.code),
+                status,
+                actualText
+            };
+        },
+
+        evaluateForCode(code, stockHint) {
+            const up = String(code || '').trim().toUpperCase();
+            const rec = this.getForCode(up);
+            const snap = lookupSyncStockSnapshot(up, stockHint);
+            const results = (rec.checks || []).map(chk => this.evaluateSingleCheck(chk, snap));
+            let triggeredCount = 0;
+            let clearCount = 0;
+            let pendingCount = 0;
+            results.forEach(r => {
+                if (r.status === 'triggered') triggeredCount++;
+                else if (r.status === 'clear') clearCount++;
+                else pendingCount++;
+            });
+            return {
+                code: up,
+                thesis: rec.thesis,
+                updatedAt: rec.updatedAt,
+                results,
+                triggeredCount,
+                clearCount,
+                pendingCount
+            };
+        },
+
+        evaluateAll(codes) {
+            const all = this.loadAll();
+            const targetCodes = Array.isArray(codes)
+                ? Array.from(new Set(codes.map(c => String(c || '').trim().toUpperCase()).filter(Boolean)))
+                : Object.keys(all);
+            const byCode = {};
+            let totalChecks = 0;
+            let triggeredCount = 0;
+            let clearCount = 0;
+            let pendingCount = 0;
+            const triggeredCodes = [];
+            const checkedCodes = [];
+
+            targetCodes.forEach(cd => {
+                const ev = this.evaluateForCode(cd);
+                byCode[cd] = ev;
+                if (ev.results.length > 0 || ev.thesis) checkedCodes.push(cd);
+                totalChecks += ev.results.length;
+                triggeredCount += ev.triggeredCount;
+                clearCount += ev.clearCount;
+                pendingCount += ev.pendingCount;
+                if (ev.triggeredCount > 0) triggeredCodes.push(cd);
+            });
+
+            return { byCode, totalChecks, triggeredCount, clearCount, pendingCount, triggeredCodes, checkedCodes };
+        },
+
+        openEditorModal(code, name, onSaved, stockHint) {
+            const up = String(code || '').trim().toUpperCase();
+            if (!up) return;
+            const snap = lookupSyncStockSnapshot(up, stockHint || { code: up, name });
+            const displayName = String(name || snap.name || up).trim();
+            const existing = this.getForCode(up);
+            let draftChecks = (existing.checks || []).map(c => ({ ...c }));
+
+            let modal = document.getElementById('pro-thesis-modal');
+            if (!modal) {
+                modal = document.createElement('div');
+                modal.id = 'pro-thesis-modal';
+                modal.className = 'pro-thesis-overlay';
+                modal.setAttribute('role', 'dialog');
+                modal.setAttribute('aria-modal', 'true');
+                document.body.appendChild(modal);
+
+                modal.addEventListener('click', (e) => {
+                    if (e.target === modal) modal.classList.remove('open');
+                });
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape' && modal.classList.contains('open')) {
+                        modal.classList.remove('open');
+                    }
+                });
+            }
+
+            const fmtPx = (v) => snap.isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
+            const pxBadge = snap.price > 0 ? `현재가 ${fmtPx(snap.price)}` : '현재가 조회 대기';
+
+            modal.innerHTML = `
+                <div class="pro-thesis-card">
+                    <div class="pro-thesis-head">
+                        <div class="pro-thesis-title-wrap">
+                            <h3>🛡️ 0-LLM 투자 논리 & 킬스위치</h3>
+                            <div class="pro-thesis-sub">
+                                <strong>${esc(displayName)}</strong>
+                                <span class="pro-thesis-code">${esc(up)}</span>
+                                <span class="pro-thesis-px">${esc(pxBadge)}</span>
+                            </div>
+                        </div>
+                        <button type="button" class="pro-thesis-close" id="pro-th-close" aria-label="닫기">✕</button>
+                    </div>
+                    <div class="pro-thesis-body">
+                        <div class="pro-thesis-field">
+                            <label for="pro-th-text">핵심 투자 논리 (Thesis) — <code>[[종목명]]</code> 링크 지원</label>
+                            <textarea id="pro-th-text" class="pro-input pro-thesis-textarea" rows="3" maxlength="600" placeholder="예: HBM 증설 수혜 관찰, [[SK하이닉스]]와 동조화 여부 체크. 영업이익률 꺾이면 가설 재검토...">${esc(existing.thesis || '')}</textarea>
+                            <div id="pro-th-wiki-prev" class="pro-thesis-wiki-prev" style="display:none;"></div>
+                        </div>
+
+                        <div class="pro-thesis-quick-row">
+                            <span class="pro-thesis-quick-lbl">빠른 규칙:</span>
+                            ${snap.price > 0 ? `
+                                <button type="button" class="pro-btn sm" data-th-quick="sl7">현재가 -7% 무효화</button>
+                                <button type="button" class="pro-btn sm" data-th-quick="tp15">현재가 +15% 목표</button>
+                            ` : ''}
+                            <button type="button" class="pro-btn sm" data-th-quick="lockup">🔓 의무보유 14일</button>
+                            <button type="button" class="pro-btn sm" data-th-quick="earn">📅 실적발표 14일</button>
+                        </div>
+
+                        <div class="pro-thesis-add-box">
+                            <div class="pro-thesis-add-grid">
+                                <select id="pro-th-metric" class="pro-select">
+                                    ${THESIS_METRICS.map(m => `<option value="${esc(m.key)}">${esc(m.label)}</option>`).join('')}
+                                </select>
+                                <input type="number" step="any" id="pro-th-val" class="pro-input" placeholder="기준값 입력">
+                                <input type="text" id="pro-th-lbl" class="pro-input" maxlength="80" placeholder="메모 라벨 (선택)">
+                                <button type="button" class="pro-btn primary" id="pro-th-add-btn">+ 규칙 추가</button>
+                            </div>
+                        </div>
+
+                        <div class="pro-thesis-list-head">
+                            <span>등록된 0-LLM 자동 감시 규칙 (실시간 평가 미리보기)</span>
+                            <span id="pro-th-eval-summary" class="pro-thesis-eval-sum"></span>
+                        </div>
+                        <div id="pro-th-check-list" class="pro-thesis-check-list"></div>
+                    </div>
+                    <div class="pro-thesis-foot">
+                        <button type="button" class="pro-btn danger" id="pro-th-clear">초기화</button>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="pro-btn" id="pro-th-cancel">취소</button>
+                            <button type="button" class="pro-btn primary" id="pro-th-save">💾 저장</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            const textEl = modal.querySelector('#pro-th-text');
+            const wikiPrevEl = modal.querySelector('#pro-th-wiki-prev');
+            const metricEl = modal.querySelector('#pro-th-metric');
+            const valEl = modal.querySelector('#pro-th-val');
+            const lblEl = modal.querySelector('#pro-th-lbl');
+            const listEl = modal.querySelector('#pro-th-check-list');
+            const sumEl = modal.querySelector('#pro-th-eval-summary');
+
+            const syncWikiPrev = () => {
+                const v = textEl.value || '';
+                if (/\[\[([^\]\n]{1,40})\]\]/.test(v)) {
+                    wikiPrevEl.style.display = 'flex';
+                    wikiPrevEl.innerHTML = `<span class="pro-muted" style="font-size:11px;">🔗 링크 미리보기:</span> <span>${renderWikiNoteHtml(v)}</span>`;
+                } else {
+                    wikiPrevEl.style.display = 'none';
+                    wikiPrevEl.innerHTML = '';
+                }
+            };
+            syncWikiPrev();
+            textEl.addEventListener('input', syncWikiPrev);
+
+            const syncMetricInput = () => {
+                const meta = THESIS_METRICS.find(m => m.key === metricEl.value) || THESIS_METRICS[0];
+                if (meta.needsValue) {
+                    valEl.disabled = false;
+                    valEl.style.opacity = '1';
+                    valEl.placeholder = meta.placeholder || '기준값';
+                } else {
+                    valEl.value = '';
+                    valEl.disabled = true;
+                    valEl.style.opacity = '0.45';
+                    valEl.placeholder = '자동 (14일 이내)';
+                }
+            };
+            syncMetricInput();
+            metricEl.addEventListener('change', syncMetricInput);
+
+            const renderDraftList = () => {
+                if (draftChecks.length === 0) {
+                    sumEl.textContent = '규칙 없음';
+                    listEl.innerHTML = '<div class="pro-thesis-empty">등록된 킬스위치 규칙이 없습니다. 위에서 가격·밸류·일정 조건을 추가하면 0-LLM으로 실시간 감시합니다.</div>';
+                    return;
+                }
+                const evaluated = draftChecks.map(c => this.evaluateSingleCheck(c, snap));
+                const trig = evaluated.filter(r => r.status === 'triggered').length;
+                const clr = evaluated.filter(r => r.status === 'clear').length;
+                sumEl.innerHTML = `<span class="pro-th-pill clear">Clear ${clr}</span> <span class="pro-th-pill ${trig > 0 ? 'trig' : 'idle'}">Triggered ${trig}</span>`;
+                listEl.innerHTML = evaluated.map((r, idx) => {
+                    const stCls = r.status === 'triggered' ? 'trig' : (r.status === 'clear' ? 'clear' : 'pend');
+                    const stTxt = r.status === 'triggered' ? '🚨 발동' : (r.status === 'clear' ? '✅ 정상' : '⏳ 대기');
+                    return `
+                        <div class="pro-thesis-row ${stCls}">
+                            <div class="pro-thesis-row-main">
+                                <span class="pro-th-pill ${stCls}">${stTxt}</span>
+                                <span class="pro-thesis-row-lbl">${esc(r.label)}</span>
+                                <span class="pro-thesis-row-act">${esc(r.actualText)}</span>
+                            </div>
+                            <button type="button" class="pro-btn sm danger" data-th-del="${idx}" title="규칙 삭제">삭제</button>
+                        </div>
+                    `;
+                }).join('');
+                listEl.querySelectorAll('[data-th-del]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const i = Number(btn.getAttribute('data-th-del'));
+                        draftChecks.splice(i, 1);
+                        renderDraftList();
+                    });
+                });
+            };
+            renderDraftList();
+
+            modal.querySelector('#pro-th-add-btn').addEventListener('click', () => {
+                const metric = metricEl.value;
+                const meta = THESIS_METRICS.find(m => m.key === metric);
+                let val = null;
+                if (meta && meta.needsValue) {
+                    const parsed = Number(valEl.value);
+                    if (!valEl.value.trim() || !Number.isFinite(parsed) || parsed <= 0) {
+                        showProToast('유효한 숫자 기준값을 입력하세요.', true);
+                        valEl.focus();
+                        return;
+                    }
+                    val = parsed;
+                } else {
+                    val = 14;
+                }
+                const customLbl = String(lblEl.value || '').trim();
+                draftChecks.push({
+                    id: `tc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                    metric,
+                    value: val,
+                    label: customLbl || formatThesisCheckDefaultLabel(metric, val, up)
+                });
+                valEl.value = '';
+                lblEl.value = '';
+                renderDraftList();
+            });
+
+            modal.querySelectorAll('[data-th-quick]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const q = btn.getAttribute('data-th-quick');
+                    if (q === 'sl7' && snap.price > 0) {
+                        const v = snap.isUs ? Number((snap.price * 0.93).toFixed(2)) : Math.round(snap.price * 0.93);
+                        draftChecks.push({ id: `tc_${Date.now().toString(36)}_sl`, metric: 'price_lte', value: v, label: formatThesisCheckDefaultLabel('price_lte', v, up) });
+                    } else if (q === 'tp15' && snap.price > 0) {
+                        const v = snap.isUs ? Number((snap.price * 1.15).toFixed(2)) : Math.round(snap.price * 1.15);
+                        draftChecks.push({ id: `tc_${Date.now().toString(36)}_tp`, metric: 'price_gte', value: v, label: formatThesisCheckDefaultLabel('price_gte', v, up) });
+                    } else if (q === 'lockup') {
+                        if (!draftChecks.some(c => c.metric === 'lockup_d14')) {
+                            draftChecks.push({ id: `tc_${Date.now().toString(36)}_lk`, metric: 'lockup_d14', value: 14, label: 'SEIBro 의무보유 해제 14일 이내' });
+                        }
+                    } else if (q === 'earn') {
+                        if (!draftChecks.some(c => c.metric === 'earnings_d14')) {
+                            draftChecks.push({ id: `tc_${Date.now().toString(36)}_er`, metric: 'earnings_d14', value: 14, label: '실적발표 14일 이내' });
+                        }
+                    }
+                    renderDraftList();
+                });
+            });
+
+            const closeModal = () => modal.classList.remove('open');
+            modal.querySelector('#pro-th-close').addEventListener('click', closeModal);
+            modal.querySelector('#pro-th-cancel').addEventListener('click', closeModal);
+            modal.querySelector('#pro-th-clear').addEventListener('click', () => {
+                if (!confirm(`[${displayName}]의 투자 논리와 킬스위치 규칙을 모두 초기화하시겠습니까?`)) return;
+                this.saveForCode(up, { thesis: '', checks: [] });
+                showProToast(`🗑️ [${displayName}] 논리·킬스위치 규칙이 초기화되었습니다.`);
+                closeModal();
+                if (typeof onSaved === 'function') onSaved(this.evaluateForCode(up, snap));
+            });
+            modal.querySelector('#pro-th-save').addEventListener('click', () => {
+                this.saveForCode(up, { thesis: textEl.value, checks: draftChecks });
+                const ev = this.evaluateForCode(up, snap);
+                showProToast(`🛡️ [${displayName}] 투자 논리·킬스위치 저장 완료 (규칙 ${ev.results.length}건${ev.triggeredCount > 0 ? ` · 🚨 발동 ${ev.triggeredCount}건` : ''})`);
+                closeModal();
+                if (typeof onSaved === 'function') onSaved(ev);
+            });
+
+            modal.classList.add('open');
+        }
+    };
+
+    window.DajavataThesisChecks = DajavataThesisChecks;
+
+    function getThemeCapPct() {
+        try {
+            const raw = Number(localStorage.getItem(THEME_CAP_KEY));
+            if ([30, 40, 50, 60].includes(raw)) return raw;
+        } catch (e) {}
+        return 40;
+    }
+
+    function computeWatchlistThemeOverlap(list) {
+        const store = window.globalThemeDetailsStore;
+        if (!store || typeof store !== 'object' || Object.keys(store).length === 0) {
+            return { loaded: false, items: [], hasPositions: false };
+        }
+        const liveFx = getLiveUsdKrw();
+        const hasPositions = list.some(it => Number(it.qty || 0) > 0 && Number(it.lastPrice || it.avgPrice || 0) > 0);
+        const itemEntries = [];
+        let totalW = 0;
+        list.forEach(it => {
+            const cd = String(it.code || '').trim().toUpperCase();
+            if (!cd) return;
+            const isUs = isUsStockCode(cd);
+            const w = hasPositions
+                ? (Number(it.qty || 0) > 0 ? Number(it.lastPrice || it.avgPrice || 1) * Number(it.qty) * (isUs ? liveFx : 1) : 0)
+                : 1;
+            if (w > 0) {
+                itemEntries.push({ code: cd, name: String(it.name || cd).trim(), weight: w });
+                totalW += w;
+            }
+        });
+        if (totalW <= 0 || itemEntries.length === 0) {
+            return { loaded: true, items: [], hasPositions };
+        }
+
+        const results = [];
+        Object.entries(store).forEach(([themeName, stockArr]) => {
+            if (!Array.isArray(stockArr) || stockArr.length === 0) return;
+            const themeCodes = new Set();
+            const themeNames = new Set();
+            stockArr.forEach(s => {
+                if (!s) return;
+                if (s.code) themeCodes.add(String(s.code).trim().toUpperCase());
+                if (s.name) themeNames.add(String(s.name).trim());
+            });
+            const members = itemEntries.filter(it => themeCodes.has(it.code) || themeNames.has(it.name));
+            if (members.length === 0) return;
+            const wSum = members.reduce((acc, m) => acc + m.weight, 0);
+            const pct = (wSum / totalW) * 100;
+            results.push({
+                themeName,
+                members,
+                count: members.length,
+                pct,
+                isOverlap: members.length >= 2
+            });
+        });
+
+        const overlaps = results.filter(r => r.isOverlap).sort((a, b) => b.pct - a.pct || b.count - a.count);
+        const finalItems = overlaps.length > 0
+            ? overlaps.slice(0, 5)
+            : results.sort((a, b) => b.pct - a.pct).slice(0, 5);
+
+        return { loaded: true, items: finalItems, hasOverlap: overlaps.length > 0, hasPositions };
+    }
+
+    function lazyFetchThemeStoreForWatchlist() {
+        if (window.globalThemeDetailsStore && Object.keys(window.globalThemeDetailsStore).length > 20) return;
+        if (proState._themeStoreFetched) return;
+        proState._themeStoreFetched = true;
+        const p = (typeof window.dajavataGetThemeDetailsStore === 'function')
+            ? window.dajavataGetThemeDetailsStore()
+            : fetch(`data/theme_details.json?t=${Math.floor(Date.now() / 180000)}`, { cache: 'no-cache' })
+                .then(r => (r && r.ok ? r.json() : null))
+                .then(d => {
+                    if (d && typeof d === 'object' && Object.keys(d).length > 20) {
+                        window.globalThemeDetailsStore = d;
+                        return d;
+                    }
+                    return null;
+                })
+                .catch(() => null);
+        Promise.resolve(p).then((store) => {
+            if (!store) return;
+            const box = document.getElementById('pro-workspace-container');
+            if (proState.activeView === 'pro-watchlist' && box && box.style.display !== 'none') {
+                const latest = loadWatchlist();
+                if (!updateWatchlistPartial(box, latest)) {
+                    renderWatchlistView(box, false);
+                }
+            }
+        });
+    }
 
     // =========================================================================
     // 0. Data Helpers (KR + US Stock Pool)
@@ -2293,9 +3150,13 @@
                     </div>
                 </div>`;
 
-        const rowsHtml = list.length === 0 ? `
-            <tr><td colspan="9" style="text-align:center; padding:36px; color:#64748b;">등록된 실시간 감시 종목이 없습니다. 위 입력창이나 <code>Ctrl+K</code> 통합검색에서 [+감시] 버튼으로 종목을 추가하세요.</td></tr>
-        ` : list.map(it => {
+        const displayList = proState.watchlistOnlyTriggered
+            ? list.filter(it => DajavataThesisChecks.evaluateForCode(it.code, it).triggeredCount > 0)
+            : list;
+
+        const rowsHtml = displayList.length === 0 ? `
+            <tr><td colspan="9" style="text-align:center; padding:36px; color:#64748b;">${proState.watchlistOnlyTriggered ? '현재 킬스위치 발동(Triggered) 종목이 없습니다. 상단 [🛡️ 논리 점검] 배지를 다시 클릭해 전체 목록으로 돌아가세요.' : '등록된 실시간 감시 종목이 없습니다. 위 입력창이나 <code>Ctrl+K</code> 통합검색에서 [+감시] 버튼으로 종목을 추가하세요.'}</td></tr>
+        ` : displayList.map(it => {
             const isUs = isUsStockCode(it.code);
             const isShort = it.direction === 'Short';
             const fmtWlPx = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
@@ -2414,6 +3275,23 @@
                 `;
             }
 
+            const thEval = DajavataThesisChecks.evaluateForCode(it.code, {
+                code: it.code,
+                name: it.name,
+                current_price: px,
+                lastPrice: px
+            });
+            const thBtnCls = thEval.triggeredCount > 0
+                ? 'pro-btn sm pro-th-row-btn trig'
+                : ((thEval.results.length > 0 || thEval.thesis) ? 'pro-btn sm pro-th-row-btn clear' : 'pro-btn sm pro-th-row-btn');
+            const thBtnLabel = thEval.triggeredCount > 0
+                ? `🚨 ${thEval.triggeredCount}`
+                : (thEval.results.length > 0 ? `🛡️ ${thEval.results.length}` : '🛡️ 논리');
+            const thBtnTitle = thEval.triggeredCount > 0
+                ? `킬스위치 ${thEval.triggeredCount}건 발동 — 클릭해 논리·규칙 확인`
+                : (thEval.results.length > 0 ? `0-LLM 논리 규칙 ${thEval.results.length}건 정상 감시 중` : '투자 논리 및 0-LLM 킬스위치 등록');
+            const memoHtml = it.memo ? renderWikiNoteHtml(it.memo) : '-';
+
             return `
                 <tr>
                     <td>
@@ -2438,8 +3316,9 @@
                     <td class="right pro-wl-tp">${it.targetPrice > 0 ? fmtWlPx(it.targetPrice) : '-'}</td>
                     <td class="right pro-wl-sl">${it.stopPrice > 0 ? fmtWlPx(it.stopPrice) : '-'}</td>
                     <td class="center">${statusHtml}${barHtml}</td>
-                    <td style="max-width:170px; overflow:hidden; text-overflow:ellipsis;" title="${esc(it.memo)}">${esc(it.memo || '-')}</td>
+                    <td style="max-width:190px; overflow:hidden; text-overflow:ellipsis;" title="${esc(it.memo || '')}">${memoHtml}</td>
                     <td class="center" style="white-space:nowrap;">
+                        <button type="button" class="${thBtnCls}" data-pro-thesis-code="${esc(it.code)}" data-pro-thesis-name="${esc(it.name)}" title="${esc(thBtnTitle)}">${thBtnLabel}</button>
                         <button type="button" class="pro-btn sm" data-wl-chart="${esc(it.code)}">차트</button>
                         <button type="button" class="pro-btn sm" data-wl-edit="${esc(it.code)}" title="평단·수량·TP/SL 인라인 수정">수정</button>
                         <button type="button" class="pro-btn sm" data-wl-avg="${esc(it.code)}" title="물타기 계산기로 평단·수량·현재가 자동 전송">물타기</button>
@@ -2571,12 +3450,85 @@
             });
         });
 
+        container.querySelectorAll('[data-pro-thesis-code]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const cd = btn.getAttribute('data-pro-thesis-code');
+                const nm = btn.getAttribute('data-pro-thesis-name') || cd;
+                const it = list.find(x => x.code === cd);
+                DajavataThesisChecks.openEditorModal(cd, nm, () => {
+                    const latest = loadWatchlist();
+                    if (!updateWatchlistPartial(container, latest)) {
+                        renderWatchlistView(container, false);
+                    }
+                }, it ? { code: cd, name: nm, current_price: it.lastPrice, lastPrice: it.lastPrice } : null);
+            });
+        });
+
         container.querySelectorAll('[data-wl-del]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const cd = btn.getAttribute('data-wl-del');
                 const next = loadWatchlist().filter(x => x.code !== cd);
                 saveWatchlist(next);
                 renderWatchlistView(container, false);
+            });
+        });
+    }
+
+    function bindWatchlistInsightsActions(container, list) {
+        if (!container) return;
+        const summaryPill = container.querySelector('#pro-wl-thesis-summary-pill');
+        if (summaryPill) {
+            summaryPill.addEventListener('click', () => {
+                const evalAll = DajavataThesisChecks.evaluateAll(list.map(x => x.code));
+                if (evalAll.triggeredCount > 0 || proState.watchlistOnlyTriggered) {
+                    proState.watchlistOnlyTriggered = !proState.watchlistOnlyTriggered;
+                    if (!updateWatchlistPartial(container, loadWatchlist())) {
+                        renderWatchlistView(container, false);
+                    }
+                } else if (list.length > 0) {
+                    const targetCode = evalAll.checkedCodes[0] || list[0].code;
+                    const found = list.find(x => String(x.code).toUpperCase() === String(targetCode).toUpperCase()) || list[0];
+                    DajavataThesisChecks.openEditorModal(found.code, found.name, () => {
+                        if (!updateWatchlistPartial(container, loadWatchlist())) {
+                            renderWatchlistView(container, false);
+                        }
+                    }, found);
+                }
+            });
+        }
+        container.querySelectorAll('[data-pro-th-open-trig]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const cd = btn.getAttribute('data-pro-th-open-trig');
+                const found = list.find(x => String(x.code).toUpperCase() === String(cd).toUpperCase());
+                DajavataThesisChecks.openEditorModal(cd, found ? found.name : cd, () => {
+                    if (!updateWatchlistPartial(container, loadWatchlist())) {
+                        renderWatchlistView(container, false);
+                    }
+                }, found || null);
+            });
+        });
+        const capSel = container.querySelector('#pro-wl-theme-cap-sel');
+        if (capSel) {
+            capSel.addEventListener('change', () => {
+                const v = Number(capSel.value);
+                if ([30, 40, 50, 60].includes(v)) {
+                    try { localStorage.setItem(THEME_CAP_KEY, String(v)); } catch (e) {}
+                    const insEl = container.querySelector('#pro-wl-insights-slot');
+                    if (insEl) {
+                        insEl.innerHTML = buildWatchlistInsightsHtml(loadWatchlist());
+                        bindWatchlistInsightsActions(container, loadWatchlist());
+                    }
+                }
+            });
+        }
+        container.querySelectorAll('[data-pro-ov-code]').forEach(chip => {
+            chip.addEventListener('click', () => {
+                const cd = chip.getAttribute('data-pro-ov-code');
+                const nm = chip.getAttribute('data-pro-ov-name') || cd;
+                const found = (window.allStocks || []).find(s => String(s.code).toUpperCase() === String(cd).toUpperCase())
+                    || list.find(x => String(x.code).toUpperCase() === String(cd).toUpperCase())
+                    || { code: cd, name: nm };
+                openStockBriefingOrScanner(found);
             });
         });
     }
@@ -2708,6 +3660,79 @@
         });
         const heatPct = capKrw > 0 ? (openRiskKrw / capKrw) * 100 : 0;
 
+        // 3. 0-LLM 투자 논리·킬스위치 요약 (Feature #2)
+        const thesisSummary = DajavataThesisChecks.evaluateAll(list.map(x => x.code));
+        const trigItems = thesisSummary.triggeredCodes.map(cd => {
+            const found = list.find(x => String(x.code).toUpperCase() === cd);
+            return { code: cd, name: (found && found.name) || cd, cnt: thesisSummary.byCode[cd]?.triggeredCount || 0 };
+        });
+
+        // 4. 숨은 테마 중복 노출 X-Ray & 집중 한도 경고 (Feature #5)
+        const capPct = getThemeCapPct();
+        const ovData = computeWatchlistThemeOverlap(list);
+        const overCapThemes = ovData.items.filter(t => t.pct > capPct);
+        const themeOverlapHtml = `
+            <div class="pro-card pro-theme-overlap-box" id="pro-wl-theme-overlap-box">
+                <div class="pro-ov-head">
+                    <div class="pro-ov-title-group">
+                        <strong class="pro-strong-title" style="font-size:12.5px;">🕸️ 숨은 테마 중복 노출 X-Ray (${ovData.hasPositions ? '평가금액 비중' : '동일비중'} · 265개 테마 교차)</strong>
+                        ${!ovData.loaded
+                            ? `<span class="pro-muted" style="font-size:11px;">테마 DB 동기화 중...</span>`
+                            : (overCapThemes.length > 0
+                                ? `<span class="pro-sec-warn">⚠️ 집중 한도(${capPct}%) 초과 ${overCapThemes.length}개 테마</span>`
+                                : `<span class="pro-sec-ok">✓ 집중 한도(${capPct}%) 이내</span>`)}
+                    </div>
+                    <div class="pro-ov-controls">
+                        <label for="pro-wl-theme-cap-sel" class="pro-muted" style="font-size:11px;">한도:</label>
+                        <select id="pro-wl-theme-cap-sel" class="pro-select pro-ov-cap-sel" title="단일 테마 최대 허용 집중 한도">
+                            ${[30, 40, 50, 60].map(v => `<option value="${v}" ${capPct === v ? 'selected' : ''}>${v}%</option>`).join('')}
+                        </select>
+                        <button type="button" id="pro-wl-thesis-summary-pill" class="pro-th-summary-pill ${thesisSummary.triggeredCount > 0 ? 'trig' : (thesisSummary.clearCount > 0 ? 'clear' : '')} ${proState.watchlistOnlyTriggered ? 'filtering' : ''}" title="클릭해 킬스위치 발동 종목 필터링 또는 논리 편집 열기">
+                            🛡️ 논리 점검: Clear ${thesisSummary.clearCount} · Triggered ${thesisSummary.triggeredCount}${proState.watchlistOnlyTriggered ? ' (필터 중)' : ''}
+                        </button>
+                    </div>
+                </div>
+                ${trigItems.length > 0 ? `
+                    <div class="pro-th-trig-strip">
+                        <span class="pro-th-trig-lbl">🚨 킬스위치 발동:</span>
+                        ${trigItems.slice(0, 6).map(t => `<button type="button" class="pro-th-trig-chip" data-pro-th-open-trig="${esc(t.code)}">${esc(t.name)} (${t.cnt}건)</button>`).join('')}
+                    </div>
+                ` : ''}
+                ${!ovData.loaded ? `
+                    <div class="pro-muted" style="font-size:12px; padding-top:4px;">네이버 265개 테마 구성종목 데이터를 불러오는 중입니다.</div>
+                ` : (ovData.items.length === 0 ? `
+                    <div class="pro-muted" style="font-size:12px; padding-top:4px;">국내 테마 분류에 매칭된 감시 종목이 아직 없습니다. (국장 종목 2개 이상 등록 시 중복 노출이 자동 탐지됩니다)</div>
+                ` : `
+                    <div class="pro-ov-list">
+                        ${ovData.items.map(t => {
+                            const over = t.pct > capPct;
+                            const pctClamp = Math.min(100, Math.max(0, t.pct));
+                            return `
+                                <div class="pro-ov-row ${over ? 'over' : ''}">
+                                    <div class="pro-ov-row-top">
+                                        <span class="pro-ov-tname">
+                                            #${esc(t.themeName)}
+                                            <small class="pro-muted">(${t.count}종목${t.isOverlap ? ' 중복' : ''})</small>
+                                        </span>
+                                        <span class="pro-ov-pct-wrap">
+                                            <strong class="${over ? 'pro-ov-pct-warn' : 'pro-strong-title'}">${t.pct.toFixed(1)}%</strong>
+                                            ${over ? `<span class="pro-sec-warn">⚠️ 한도 초과</span>` : ''}
+                                        </span>
+                                    </div>
+                                    <div class="pro-ov-bar-track">
+                                        <div class="pro-ov-bar-fill ${over ? 'over' : ''}" style="width:${pctClamp.toFixed(1)}%;"></div>
+                                    </div>
+                                    <div class="pro-ov-members">
+                                        ${t.members.map(m => `<button type="button" class="pro-ov-member-chip" data-pro-ov-code="${esc(m.code)}" data-pro-ov-name="${esc(m.name)}">${esc(m.name)}</button>`).join('')}
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                `)}
+            </div>
+        `;
+
         return `
             <div class="pro-card" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap:14px; padding:12px 14px;">
                 <div>
@@ -2754,6 +3779,7 @@
                     ` : `<div style="font-size:12px; color:#64748b; padding-top:4px;">향후 60일 이내 등록된 실적발표·배당락 일정이 없습니다.</div>`}
                 </div>
             </div>
+            ${themeOverlapHtml}
         `;
     }
 
@@ -2897,6 +3923,7 @@
             syncEl.textContent = `· 최근 동기화 ${proState.watchlistLastUpdated}`;
         }
         bindWatchlistEventRiskBanner(container);
+        bindWatchlistInsightsActions(container, list);
         bindWatchlistRowActions(container, list);
         return true;
     }
@@ -2927,6 +3954,9 @@
         if (!window._dajavataMarketNoteCache) {
             lazyFetchMarketNoteForWatchlist();
         }
+        if (!window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 20) {
+            lazyFetchThemeStoreForWatchlist();
+        }
         const list = loadWatchlist();
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);
         const eventRiskBannerHtml = buildWatchlist14DayEventBannerHtml(list);
@@ -2942,6 +3972,7 @@
                 </div>
                 <div class="pro-btn-row">
                     <button type="button" class="pro-btn primary" id="pro-wl-refresh"><i class="ph ph-arrows-clockwise"></i> 실시간 시세 즉시 갱신</button>
+                    <button type="button" class="pro-btn" id="pro-btn-export-notes-md" title="종목별 메모·투자 논리·킬스위치 규칙을 Obsidian 호환 Markdown(.md) 파일로 일괄 내보내기"><i class="ph ph-file-md"></i> 📥 Obsidian .md</button>
                     <button type="button" class="pro-btn ${proState.watchlistSound ? 'success' : ''}" id="pro-wl-sound">
                         <i class="ph ${proState.watchlistSound ? 'ph-speaker-high' : 'ph-speaker-slash'}"></i> 알림음 ${proState.watchlistSound ? 'ON' : 'OFF'}
                     </button>
@@ -3115,6 +4146,11 @@
             renderWatchlistView(container, false);
         });
 
+        const exportMdBtn = container.querySelector('#pro-btn-export-notes-md');
+        if (exportMdBtn) {
+            exportMdBtn.addEventListener('click', () => exportNotesMarkdown());
+        }
+
         container.querySelector('#pro-wl-sound').addEventListener('click', () => {
             proState.watchlistSound = !proState.watchlistSound;
             renderWatchlistView(container, false);
@@ -3132,6 +4168,7 @@
         }
 
         bindWatchlistEventRiskBanner(container);
+        bindWatchlistInsightsActions(container, list);
         bindWatchlistRowActions(container, list);
 
         if (doLiveFetch && list.length > 0) {
@@ -3307,6 +4344,16 @@
             if (box && box.style.display !== 'none') {
                 if (proState.activeView === 'pro-watchlist') renderWatchlistView(box, false);
                 else if (proState.activeView === 'custom-screener') renderCustomScreenerView(box);
+            }
+        });
+
+        window.addEventListener('dajavata:thesis-checks-updated', () => {
+            const box = document.getElementById('pro-workspace-container');
+            if (box && box.style.display !== 'none' && proState.activeView === 'pro-watchlist') {
+                const latest = loadWatchlist();
+                if (!updateWatchlistPartial(box, latest)) {
+                    renderWatchlistView(box, false);
+                }
             }
         });
 

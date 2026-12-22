@@ -847,6 +847,16 @@
                 </div>
             ` : '';
 
+            let routineThesisPillHtml = '';
+            try {
+                if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateAll === 'function') {
+                    const thEv = window.DajavataThesisChecks.evaluateAll();
+                    if (thEv && thEv.triggeredCount > 0) {
+                        routineThesisPillHtml = `<button type="button" class="dj-thesis-trig-pill" id="dj-routine-thesis-pill" data-dj-go="pro-watchlist" title="0-LLM 킬스위치 발동 종목을 워치리스트에서 바로 점검">🚨 킬스위치 발동 ${thEv.triggeredCount}건 →</button>`;
+                    }
+                }
+            } catch (e) {}
+
             mount.innerHTML = `
                 <section class="dj-routine-card">
                     <div class="dj-routine-head" ${prefs.collapsed ? 'style="margin-bottom:0; padding-bottom:0; border-bottom:none;"' : ''}>
@@ -855,6 +865,7 @@
                                 🧭 1분 원스크린 루틴 데스크
                                 <span class="dj-suite-badge">${esc(nowParts.ymd)} ${esc(nowParts.hm)} KST</span>
                                 <span class="dj-suite-badge dj-suite-badge-ok">체크 ${doneCnt}/${clItems.length}</span>
+                                ${routineThesisPillHtml}
                             </h2>
                             <p class="dj-routine-sub">${esc(modeMeta[activeMode].desc)}</p>
                         </div>
@@ -1169,6 +1180,7 @@
                     else if (target === 'pro-watchlist') {
                         const li = document.querySelector('#trader-menu-list li[data-action="pro-watchlist"]');
                         if (li) li.click();
+                        else if (window.DajavataPro && typeof window.DajavataPro.navigate === 'function') window.DajavataPro.navigate('pro-watchlist');
                     } else if (target === 'main-home') {
                         const li = document.querySelector('#home-menu-list li[data-action="main-home"]');
                         if (li) li.click();
@@ -1202,6 +1214,12 @@
         };
 
         renderDesk();
+        if (!mount._djThesisSyncBound) {
+            mount._djThesisSyncBound = true;
+            window.addEventListener('dajavata:thesis-checks-updated', () => {
+                if (document.body.contains(mount)) renderDesk();
+            });
+        }
     }
 
     // =========================================================================
@@ -2052,6 +2070,121 @@
                         </div>
                     `;
                 })() : ''}
+
+                ${(() => {
+                    const store = window.globalThemeDetailsStore;
+                    let capPct = 40;
+                    try {
+                        const savedCap = Number(localStorage.getItem('dajavata_theme_cap_v1'));
+                        if ([30, 40, 50, 60].includes(savedCap)) capPct = savedCap;
+                    } catch (e) {}
+
+                    if (!store || typeof store !== 'object' || Object.keys(store).length === 0) {
+                        if (!xrayState._themeStoreRequested) {
+                            xrayState._themeStoreRequested = true;
+                            const fetcher = (typeof window.dajavataGetThemeDetailsStore === 'function')
+                                ? window.dajavataGetThemeDetailsStore()
+                                : fetch(`data/theme_details.json?t=${Math.floor(Date.now() / 180000)}`, { cache: 'no-cache' })
+                                    .then(r => (r && r.ok ? r.json() : null))
+                                    .then(d => {
+                                        if (d && typeof d === 'object' && Object.keys(d).length > 20) {
+                                            window.globalThemeDetailsStore = d;
+                                            return d;
+                                        }
+                                        return null;
+                                    })
+                                    .catch(() => null);
+                            Promise.resolve(fetcher).then((loaded) => {
+                                if (loaded && document.body.contains(targetEl)) {
+                                    renderPortfolioXRay(targetEl);
+                                }
+                            });
+                        }
+                        return `
+                            <div class="dj-panel dj-xray-overlap-box" id="dj-xray-theme-overlap-box">
+                                <div class="dj-panel-title">
+                                    <span>🕸️ 숨은 테마 중복 노출 X-Ray (265개 테마 교차)</span>
+                                    <span class="dj-suite-badge">테마 DB 동기화 중...</span>
+                                </div>
+                                <div class="dj-muted" style="font-size:12px;">네이버 테마 구성종목 DB를 불러오는 중입니다. 완료 시 자동으로 중복 비중이 표시됩니다.</div>
+                            </div>
+                        `;
+                    }
+
+                    const activeHoldings = (Array.isArray(res.assetStats) && res.assetStats.length > 0)
+                        ? res.assetStats.map(a => ({
+                            code: String(a.code || '').trim().toUpperCase(),
+                            name: String(a.name || a.code || '').trim(),
+                            weightPct: Number(a.weightPct || 0)
+                        }))
+                        : (res.normH || []).map(h => ({
+                            code: String(h.code || '').trim().toUpperCase(),
+                            name: String(h.name || h.code || '').trim(),
+                            weightPct: Number(h.w != null ? h.w * 100 : (h.weight || 0))
+                        }));
+
+                    const matches = [];
+                    Object.entries(store).forEach(([themeName, stockArr]) => {
+                        if (!Array.isArray(stockArr) || stockArr.length === 0) return;
+                        const tCodes = new Set();
+                        const tNames = new Set();
+                        stockArr.forEach(s => {
+                            if (!s) return;
+                            if (s.code) tCodes.add(String(s.code).trim().toUpperCase());
+                            if (s.name) tNames.add(String(s.name).trim());
+                        });
+                        const members = activeHoldings.filter(h => tCodes.has(h.code) || tNames.has(h.name));
+                        if (members.length === 0) return;
+                        const exposurePct = members.reduce((acc, m) => acc + m.weightPct, 0);
+                        matches.push({
+                            themeName,
+                            members,
+                            count: members.length,
+                            exposurePct,
+                            isOverlap: members.length >= 2
+                        });
+                    });
+
+                    const multiOverlap = matches.filter(m => m.isOverlap).sort((a, b) => b.exposurePct - a.exposurePct || b.count - a.count);
+                    const topThemes = (multiOverlap.length > 0 ? multiOverlap : matches.sort((a, b) => b.exposurePct - a.exposurePct)).slice(0, 6);
+                    const overCapCount = topThemes.filter(t => t.exposurePct > capPct).length;
+
+                    return `
+                        <div class="dj-panel dj-xray-overlap-box" id="dj-xray-theme-overlap-box">
+                            <div class="dj-panel-title">
+                                <span>🕸️ 숨은 테마 중복 노출 X-Ray (${multiOverlap.length > 0 ? `중복 테마 ${multiOverlap.length}개 탐지` : '단일 종목 노출 기준'})</span>
+                                <span class="dj-suite-badge ${overCapCount > 0 ? 'dj-xray-ov-warn-badge' : 'dj-suite-badge-ok'}">${overCapCount > 0 ? `⚠️ ${capPct}% 한도 초과 ${overCapCount}건` : `✓ 집중 한도(${capPct}%) 이내`}</span>
+                            </div>
+                            ${topThemes.length === 0 ? `
+                                <div class="dj-muted" style="font-size:12px;">현재 포트폴리오 구성 종목 중 국내 테마 DB와 교차되는 중복 노출이 없습니다. (미국주식·ETF 단독 구성 시 해당)</div>
+                            ` : `
+                                <div class="dj-xray-ov-grid">
+                                    ${topThemes.map(t => {
+                                        const isOver = t.exposurePct > capPct;
+                                        const barW = Math.min(100, Math.max(0, t.exposurePct));
+                                        return `
+                                            <div class="dj-xray-ov-card ${isOver ? 'over' : ''}">
+                                                <div class="dj-xray-ov-top">
+                                                    <span class="dj-xray-ov-name">#${esc(t.themeName)} <small class="dj-muted">(${t.count}종목${t.isOverlap ? ' 중복' : ''})</small></span>
+                                                    <span class="dj-xray-ov-pct ${isOver ? 'over' : ''}">${t.exposurePct.toFixed(1)}%${isOver ? ' ⚠️ 한도 초과' : ''}</span>
+                                                </div>
+                                                <div class="dj-xray-ov-bar"><div class="dj-xray-ov-fill ${isOver ? 'over' : ''}" style="width:${barW.toFixed(1)}%;"></div></div>
+                                                <div class="dj-xray-ov-chips">
+                                                    ${t.members.map(m => `<span class="dj-xray-ov-chip">${esc(m.name)} <b>${m.weightPct.toFixed(1)}%</b></span>`).join('')}
+                                                </div>
+                                            </div>
+                                        `;
+                                    }).join('')}
+                                </div>
+                                ${overCapCount > 0 ? `
+                                    <div class="dj-warn-banner" style="margin-top:8px;">
+                                        ⚠️ <strong>숨은 테마 집중 주의:</strong> 서로 다른 종목처럼 보여도 동일 테마에 합산 비중 ${capPct}% 초과 노출된 구간이 관찰됩니다. 테마 동반 조정 시 낙폭이 확대될 수 있어 비중 분산을 점검해보세요.
+                                    </div>
+                                ` : ''}
+                            `}
+                        </div>
+                    `;
+                })()}
 
                 <div class="dj-panel">
                     <div class="dj-panel-title">

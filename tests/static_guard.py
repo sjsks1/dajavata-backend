@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v106" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v107" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -446,6 +446,24 @@ def main():
         and "fetchOrReuse(!!forceFetch" in ch_js
         and "pretendardvariable-dynamic-subset.min.css" in read_text(DIST / "privacy.html")
         and "19대 차트 퀀트 랩 엔진" in idx_html,
+    )
+    check(
+        "v107 Loupist 6-Feature Pack (AI Prompt Copy, 0-LLM Thesis/Kill-Switch, Devil's Advocate, Cost/OOS Backtest, Hidden Theme Overlap, [[Wikilinks]] & Obsidian .md)",
+        "cs-btn-copy-ai-prompt" in cs_js
+        and "buildAiAnalysisPrompt" in cs_js
+        and "cs-devils-advocate-card" in cs_js
+        and "cs-chk-bt-cost" in cs_js
+        and "cs-chk-bt-oos" in cs_js
+        and "cql-bt-cost-chk" in cql_js
+        and "cql-bt-oos-chk" in cql_js
+        and "window.DajavataThesisChecks" in pro_js
+        and "dajavata_thesis_checks_v1" in tr_js
+        and "sb-devils-advocate-box" in app_js
+        and "pro-wl-theme-overlap-box" in pro_js
+        and "dj-xray-theme-overlap-box" in suite_js
+        and "window.dajavataRenderWikiNoteHtml" in pro_js
+        and "window.dajavataExportNotesMarkdown" in pro_js
+        and "btn-export-notes-md" in tr_js,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
