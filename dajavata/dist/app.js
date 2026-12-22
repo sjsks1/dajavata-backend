@@ -1490,7 +1490,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (qlParam && typeof window.ChartScanner.applyQuantKeys === 'function') {
                         setTimeout(() => window.ChartScanner.applyQuantKeys(qlParam), 160);
                     }
-                    setPageSeo("AI 차트 스캐너", "다자바타 AI 실시간 차트 분석 및 시그널 랩");
+                    const activeCsSt = (window.ChartScanner && typeof window.ChartScanner.getState === 'function')
+                        ? window.ChartScanner.getState().currentStock
+                        : null;
+                    const csTitle = (activeCsSt && activeCsSt.code)
+                        ? `${activeCsSt.name || activeCsSt.code} (${activeCsSt.code}) AI 차트 스캐너`
+                        : (codeParam ? `${codeParam} AI 차트 스캐너` : 'AI 차트 스캐너');
+                    setPageSeo(csTitle, "다자바타 AI 실시간 차트 분석 및 시그널 랩");
                     return true;
                 }
             }
@@ -1507,11 +1513,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         restoredParams = window.TraderRoom.resolveCalcHandoff(window.history.state, params.get('code')) || {};
                     }
                     window.TraderRoom.navigate(resolvedTab, restoredParams, { skipUrlPush: true });
+                    // [v114 A-4] TraderRoom.navigate / DajavataSuite가 설정한 세부 탭/종목 제목을 덮어쓰지 않고 보존
                     const calcName = restoredParams && (restoredParams.stockName || restoredParams.symbol || restoredParams.code);
                     if (resolvedTab === 'trader-calc' && calcName) {
                         setPageSeo(`리스크 계산기 · ${calcName}`, "다자바타 트레이더 맞춤형 포지션 사이징 및 리스크 계산기");
-                    } else {
-                        setPageSeo("트레이더 룸", "다자바타 트레이더 맞춤형 매매 시나리오 및 리스크 관리 도구");
                     }
                     return true;
                 }
