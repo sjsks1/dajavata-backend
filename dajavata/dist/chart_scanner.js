@@ -5227,26 +5227,70 @@
             }
         }
 
-        // 3. ICT 표 행 클릭 점프 하이라이트 링
+        // 3. [v114 C-2] 타임라인·타점 표 행 클릭 시 발광 스포트라이트 + 펄스 링 + 가격/날짜 캡슐 하이라이트
         if (state.jumpHighlight && state.chartInstance && state.candlestickSeries) {
             const jh = state.jumpHighlight;
             const jx = state.chartInstance.timeScale().timeToCoordinate(jh.time);
             const jy = state.candlestickSeries.priceToCoordinate(jh.price);
             if (jx != null && jy != null && Number.isFinite(jx) && Number.isFinite(jy)) {
+                const elapsed = Math.max(0, performance.now() - (jh.startedAt || 0));
+                const dur = 2600;
+                const progress = Math.min(1, elapsed / dur);
+                const fade = progress > 0.72 ? Math.max(0, (1 - progress) / 0.28) : 1;
+                const pulse = (elapsed % 850) / 850;
                 ctx.save();
-                ctx.strokeStyle = '#fbbf24';
-                ctx.lineWidth = 2.4;
-                ctx.beginPath();
-                ctx.arc(jx, jy, 14, 0, Math.PI * 2);
-                ctx.stroke();
-                ctx.fillStyle = 'rgba(251, 191, 36, 0.18)';
-                ctx.fill();
-                ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+                // Soft vertical spotlight beam
+                const grad = ctx.createLinearGradient(jx - 22, 0, jx + 22, 0);
+                grad.addColorStop(0, 'rgba(251, 191, 36, 0)');
+                grad.addColorStop(0.5, `rgba(251, 191, 36, ${(0.20 * fade).toFixed(3)})`);
+                grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(jx - 22, 0, 44, overlay.height);
+                // Vertical dashed beam
+                ctx.strokeStyle = `rgba(251, 191, 36, ${(0.72 * fade).toFixed(3)})`;
+                ctx.lineWidth = 1.5;
                 ctx.setLineDash([4, 4]);
                 ctx.beginPath();
                 ctx.moveTo(jx, 0);
                 ctx.lineTo(jx, overlay.height);
                 ctx.stroke();
+                ctx.setLineDash([]);
+                // Expanding radar pulse ring
+                const pulseR = 11 + pulse * 24;
+                ctx.strokeStyle = `rgba(251, 191, 36, ${((1 - pulse) * 0.85 * fade).toFixed(3)})`;
+                ctx.lineWidth = 2.2;
+                ctx.beginPath();
+                ctx.arc(jx, jy, pulseR, 0, Math.PI * 2);
+                ctx.stroke();
+                // Core golden ring
+                ctx.strokeStyle = `rgba(251, 191, 36, ${(0.95 * fade).toFixed(3)})`;
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.arc(jx, jy, 11, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.fillStyle = `rgba(251, 191, 36, ${(0.24 * fade).toFixed(3)})`;
+                ctx.fill();
+                // Floating callout pill
+                const lbl = jh.label || '';
+                if (lbl) {
+                    ctx.font = '700 11px Pretendard, system-ui, sans-serif';
+                    const tw = ctx.measureText(lbl).width;
+                    const pw = tw + 16;
+                    const ph = 22;
+                    const px = Math.max(8, Math.min(overlay.width - pw - 8, jx - pw / 2));
+                    const py = Math.max(8, jy - 38);
+                    ctx.fillStyle = `rgba(15, 23, 42, ${(0.92 * fade).toFixed(3)})`;
+                    ctx.strokeStyle = `rgba(251, 191, 36, ${(0.88 * fade).toFixed(3)})`;
+                    ctx.lineWidth = 1.2;
+                    ctx.beginPath();
+                    if (ctx.roundRect) ctx.roundRect(px, py, pw, ph, 6);
+                    else ctx.rect(px, py, pw, ph);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.fillStyle = `rgba(254, 240, 138, ${fade.toFixed(3)})`;
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(lbl, px + 8, py + ph / 2);
+                }
                 ctx.restore();
             }
         }
@@ -5263,15 +5307,27 @@
             state.chartInstance.timeScale().setVisibleLogicalRange({ from: fromIdx, to: toIdx });
         } catch (e) {}
         const cObj = state.currentCandles[idx];
-        state.jumpHighlight = { time: cObj.time, price: Number(targetPrice) > 0 ? Number(targetPrice) : cObj.close };
+        const jPx = Number(targetPrice) > 0 ? Number(targetPrice) : cObj.close;
+        const isOvJ = state.currentStock ? anyAlphabet(state.currentStock.code) : false;
+        const jLbl = `🎯 ${formatTimeDisplay(cObj.time)} · ${formatPrice(jPx, isOvJ)}`;
+        state.jumpHighlight = { time: cObj.time, price: jPx, label: jLbl, startedAt: performance.now() };
         if (state._jumpHighlightTimer) clearTimeout(state._jumpHighlightTimer);
+        if (state._jumpHighlightRaf) cancelAnimationFrame(state._jumpHighlightRaf);
+        const tickPulse = () => {
+            if (!state.jumpHighlight) return;
+            redrawDrawings();
+            if (performance.now() - state.jumpHighlight.startedAt < 2600) {
+                state._jumpHighlightRaf = requestAnimationFrame(tickPulse);
+            }
+        };
         state._jumpHighlightTimer = setTimeout(() => {
             state.jumpHighlight = null;
+            if (state._jumpHighlightRaf) { cancelAnimationFrame(state._jumpHighlightRaf); state._jumpHighlightRaf = null; }
             redrawDrawings();
         }, 2600);
         const wrap = document.getElementById('cs-chart-wrapper');
         if (wrap) wrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        requestAnimationFrame(() => redrawDrawings());
+        state._jumpHighlightRaf = requestAnimationFrame(tickPulse);
     }
 
     // -------------------------------------------------------------
@@ -11358,6 +11414,15 @@
             clearTimeout(state._jumpHighlightTimer);
             state._jumpHighlightTimer = null;
         }
+        if (state._jumpHighlightRaf) {
+            cancelAnimationFrame(state._jumpHighlightRaf);
+            state._jumpHighlightRaf = null;
+        }
+        // [v114 B-3] 종목 또는 주기 변경 시 타임라인·보조지표 표 펼침 상태를 기본 10건으로 안전 초기화
+        if (isNewStock || (opts && opts.fromTfChange)) {
+            state.tlExpanded = false;
+            state.qlBottomExpanded = false;
+        }
         if (state.currentInvestorFlows && state.currentInvestorFlows.code !== cleanCode) {
             state.currentInvestorFlows = null;
         }
@@ -12005,6 +12070,8 @@
             <div class="cs-sh-actions" style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
                 <button type="button" class="cs-mobile-focus-btn" id="cs-btn-mobile-focus" title="모바일 차트 집중 보기 토글">${document.body.classList.contains('cs-mobile-focus-mode') ? '↩ 전체 보기' : '🎯 차트 집중'}</button>
                 <button type="button" class="cs-btn-calc-link" id="cs-btn-trust-panel" title="시세 vs 봉 종가 · 출처 · 시각 · 주기 · 확정 상태를 투명하게 확인" style="padding:5px 9px; font-size:11.5px;">🛡️ 신뢰도</button>
+                <button type="button" class="cs-btn-calc-link" id="cs-btn-export-png" title="현재 차트·핵심 수치·타임라인 승률 배지를 1장의 요약 카드 PNG로 저장 (로컬 생성)" style="padding:5px 9px; font-size:11.5px;">📸 요약 카드</button>
+                <button type="button" class="cs-btn-calc-link" id="cs-btn-shortcuts" title="차트 스캐너 단축키 및 퀵 팁 가이드 열기 (단축키: ?)" style="padding:5px 9px; font-size:11.5px;">⌨️ 단축키</button>
                 <button class="cs-btn-calc-link cs-btn-wl-toggle ${isWatched ? 'is-watched' : ''}" id="btn-scanner-watchlist-toggle" title="관심종목 워치리스트 추가/제거">
                     <span>${isWatched ? '★ 관심 등록됨' : '☆ 관심종목'}</span>
                 </button>
@@ -12037,6 +12104,21 @@
                 state.showTrustPanel = !state.showTrustPanel;
                 trustWrap.style.display = state.showTrustPanel ? 'block' : 'none';
             });
+        }
+        const pngBtn = headerEl.querySelector('#cs-btn-export-png');
+        if (pngBtn) {
+            pngBtn.addEventListener('click', () => exportScannerSummaryPng(stock));
+        }
+        const scBtn = headerEl.querySelector('#cs-btn-shortcuts');
+        if (scBtn) {
+            scBtn.addEventListener('click', () => openScannerShortcutsModal());
+        }
+        // [v114 A-4] 차트 스캐너 활성 시 종목명·코드 기반 document.title 정합 동기화
+        if (isScannerVisible() && stock && stock.code && typeof window.dajavataUpdateSeoMeta === 'function') {
+            window.dajavataUpdateSeoMeta(
+                `${stock.name || stock.code} (${stock.code}) AI 차트 스캐너`,
+                `${stock.name || stock.code} 실시간 캔들, ICT·SMC 구름대, 18개 퀀트 지표 및 사후 성과 타임라인`
+            );
         }
         const mobFocusHdrBtn = headerEl.querySelector('#cs-btn-mobile-focus');
         if (mobFocusHdrBtn) {
@@ -14909,7 +14991,288 @@
     // -------------------------------------------------------------
     // 15. 외부 노출 라우터
     // -------------------------------------------------------------
+    // =========================================================================
+    // [v114 C-1] 스캐너 단축키 & 퀵 팁 치트시트 모달 (? 키 또는 ⌨️ 단축키 버튼)
+    // =========================================================================
+    function closeScannerShortcutsModal() {
+        const ov = document.getElementById('cs-shortcuts-modal-overlay');
+        if (ov) ov.remove();
+        if (state._shortcutsPrevFocus && typeof state._shortcutsPrevFocus.focus === 'function') {
+            try { state._shortcutsPrevFocus.focus(); } catch (e) {}
+            state._shortcutsPrevFocus = null;
+        }
+    }
+
+    function openScannerShortcutsModal() {
+        if (document.getElementById('cs-shortcuts-modal-overlay')) {
+            closeScannerShortcutsModal();
+            return;
+        }
+        state._shortcutsPrevFocus = document.activeElement;
+        const ov = document.createElement('div');
+        ov.id = 'cs-shortcuts-modal-overlay';
+        ov.className = 'cs-shortcuts-modal-overlay';
+        ov.setAttribute('role', 'dialog');
+        ov.setAttribute('aria-modal', 'true');
+        ov.setAttribute('aria-labelledby', 'cs-shortcuts-title');
+        const rows = [
+            ['Ctrl + K / ⌘K', '전역 통합 검색 · 커맨드 팔레트 (종목 이동, /heat, /note 등)'],
+            ['?', '현재 단축키 & 퀵 팁 치트시트 열기 / 닫기'],
+            ['Esc', '열린 모달 · 브리핑 · 작도 선택 즉시 닫기'],
+            ['행 클릭 (↗)', '통합 타임라인 · 보조지표 타점 행 클릭 시 차트 해당 봉으로 점프 & 발광 포커스'],
+            ['하단 핸들 드래그 / 더블클릭', '차트 캔버스 높이 자유 조절 / 기본 높이 원클릭 복원'],
+            ['▶ 리플레이', '해당 신호 발생 직전 봉부터 바 리플레이(미래 봉 완전 차단) 즉시 시작'],
+            ['🧮 계산기', '시그널 가격 + ATR(14) 기반 손절(1.5×)·목표(3×)로 리스크 계산기 자동 연동'],
+            ['📸 요약 카드', '현재 차트 · 핵심 수치 · 타임라인 승률 배지를 1장의 PNG 이미지로 저장'],
+            ['🛡️ 신뢰도', '실시간 시세 vs 선택 봉 종가 · 출처 · 시각 · 확정 상태 투명 확인'],
+            ['📥 CSV', '필터링된 통합 신호 타임라인 또는 활성 보조지표 시그널 전체를 CSV로 저장']
+        ];
+        ov.innerHTML = `
+            <div class="cs-shortcuts-modal">
+                <div class="cs-shortcuts-hdr">
+                    <h3 id="cs-shortcuts-title">⌨️ DAJAVATA 차트 스캐너 단축키 &amp; 퀵 팁</h3>
+                    <button type="button" class="cs-shortcuts-close" id="cs-shortcuts-close-btn" aria-label="단축키 가이드 닫기">✕</button>
+                </div>
+                <div class="cs-shortcuts-grid">
+                    ${rows.map(([k, d]) => `<div class="cs-shortcut-row"><span class="cs-shortcut-desc">${d}</span><span class="cs-kbd">${k}</span></div>`).join('')}
+                </div>
+            </div>
+        `;
+        ov.addEventListener('click', (e) => {
+            if (e.target === ov) closeScannerShortcutsModal();
+        });
+        document.body.appendChild(ov);
+        const closeBtn = ov.querySelector('#cs-shortcuts-close-btn');
+        if (closeBtn) {
+            closeBtn.addEventListener('click', closeScannerShortcutsModal);
+            closeBtn.focus();
+        }
+    }
+
+    if (!window._csV114ShortcutsKeyBound) {
+        window._csV114ShortcutsKeyBound = true;
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && document.getElementById('cs-shortcuts-modal-overlay')) {
+                e.preventDefault();
+                closeScannerShortcutsModal();
+                return;
+            }
+            if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                const tag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) return;
+                if (!isScannerVisible()) return;
+                e.preventDefault();
+                openScannerShortcutsModal();
+            }
+        });
+    }
+
+    // =========================================================================
+    // [v114 C-3] 차트 스캐너 1클릭 분석 요약 카드(PNG) 생성 (다크/라이트 정합 · 로컬 Canvas)
+    // =========================================================================
+    function exportScannerSummaryPng(stockArg, opts = {}) {
+        const stock = stockArg || state.currentStock;
+        if (!stock) {
+            showScannerToast('저장할 종목이 선택되지 않았습니다.');
+            return null;
+        }
+        const isLight = document.body.classList.contains('light-theme');
+        const isOv = anyAlphabet(stock.code);
+        const tfLabel = getTimeframeLabel(state.activeTimeframe || '1D');
+        const W = 1280, H = 820;
+        const canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+
+        // Palette matching active Dark/Light theme
+        const pal = isLight ? {
+            bg: '#f8fafc', card: '#ffffff', border: '#cbd5e1',
+            text: '#0f172a', muted: '#475569', accent: '#0284c7',
+            up: '#dc2626', down: '#2563eb', pos: '#047857', neg: '#b91c1c',
+            chartBg: '#ffffff'
+        } : {
+            bg: '#0b1120', card: '#111827', border: 'rgba(148,163,184,0.24)',
+            text: '#f8fafc', muted: '#94a3b8', accent: '#38bdf8',
+            up: '#f87171', down: '#60a5fa', pos: '#34d399', neg: '#f87171',
+            chartBg: '#0f172a'
+        };
+
+        const rr = (x, y, w, h, r) => {
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+            else ctx.rect(x, y, w, h);
+        };
+
+        // Background
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Top Header Card
+        rr(28, 24, W - 56, 86, 14);
+        ctx.fillStyle = pal.card;
+        ctx.fill();
+        ctx.strokeStyle = pal.border;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Brand pill + Stock Title
+        ctx.fillStyle = pal.accent;
+        ctx.font = '800 13px Pretendard, system-ui, sans-serif';
+        ctx.fillText('DAJAVATA · AI CHART SCANNER SNAPSHOT', 48, 52);
+
+        ctx.fillStyle = pal.text;
+        ctx.font = '800 26px Pretendard, system-ui, sans-serif';
+        const titleStr = `${stock.name || stock.code} (${stock.code})  ·  ${tfLabel}`;
+        ctx.fillText(titleStr, 48, 88);
+
+        // Price & Change (Right aligned)
+        const pxStr = stock.price != null ? formatPrice(stock.price, isOv) : '-';
+        const chgVal = Number(stock.dailyChangeRate != null ? stock.dailyChangeRate : stock.changeRate);
+        const hasChg = Number.isFinite(chgVal);
+        const chgStr = hasChg ? `${chgVal >= 0 ? '+' : ''}${chgVal.toFixed(2)}%` : '';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = pal.text;
+        ctx.font = '800 26px ui-monospace, SFMono-Regular, monospace';
+        ctx.fillText(pxStr, W - 48, 66);
+        ctx.fillStyle = hasChg ? (chgVal >= 0 ? pal.up : pal.down) : pal.muted;
+        ctx.font = '700 15px ui-monospace, SFMono-Regular, monospace';
+        const dsMeta = state.currentDatasetMeta || {};
+        ctx.fillText(`${chgStr}  ·  ${dsMeta.lastBarKst || new Date().toLocaleDateString('ko-KR')}`, W - 48, 92);
+        ctx.textAlign = 'left';
+
+        // Main Chart Box
+        const cX = 28, cY = 126, cW = W - 56, cH = 470;
+        rr(cX, cY, cW, cH, 14);
+        ctx.fillStyle = pal.chartBg;
+        ctx.fill();
+        ctx.strokeStyle = pal.border;
+        ctx.stroke();
+
+        // Composite live Lightweight Charts canvases + drawing overlay canvas
+        ctx.save();
+        rr(cX + 2, cY + 2, cW - 4, cH - 4, 12);
+        ctx.clip();
+        let drewAny = false;
+        const chartHost = document.getElementById('cs-chart-container');
+        if (chartHost) {
+            const hostRect = chartHost.getBoundingClientRect();
+            const scaleX = hostRect.width > 0 ? (cW - 12) / hostRect.width : 1;
+            const scaleY = hostRect.height > 0 ? (cH - 12) / hostRect.height : 1;
+            const canvases = Array.from(chartHost.querySelectorAll('canvas'));
+            const drawOv = document.getElementById('cs-draw-overlay-canvas');
+            if (drawOv && !canvases.includes(drawOv)) canvases.push(drawOv);
+            for (const cv of canvases) {
+                try {
+                    if (!cv || cv.width === 0 || cv.height === 0) continue;
+                    const r = cv.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) continue;
+                    const dx = cX + 6 + (r.left - hostRect.left) * scaleX;
+                    const dy = cY + 6 + (r.top - hostRect.top) * scaleY;
+                    ctx.drawImage(cv, dx, dy, r.width * scaleX, r.height * scaleY);
+                    drewAny = true;
+                } catch (e) {}
+            }
+        }
+        if (!drewAny) {
+            ctx.fillStyle = pal.muted;
+            ctx.font = '600 16px Pretendard, system-ui, sans-serif';
+            ctx.fillText('차트 캔버스 로딩 중 — 캔들이 표시된 상태에서 다시 저장해 주세요.', cX + 36, cY + cH / 2);
+        }
+        ctx.restore();
+
+        // Bottom 4 KPI Cards
+        const kpiY = 614, kpiH = 140, gap = 14;
+        const cardW = (W - 56 - gap * 3) / 4;
+        const allZones = (state.currentICTZones || []).filter(z => z && z.active);
+        const bullZ = allZones.filter(z => String(z.type || '').includes('Bull') || String(z.type || '').includes('상승') || String(z.type || '').includes('지지')).length;
+        const bearZ = Math.max(0, allZones.length - bullZ);
+        const rsiVal = (state.currentRSIInfo && state.currentRSIInfo.latestRSI != null) ? state.currentRSIInfo.latestRSI : '-';
+        const tlRaw = Array.isArray(state._allTimelineSignals) ? state._allTimelineSignals : [];
+        const fullBars = state.currentCandles || [];
+        const maxIdx = Math.max(0, fullBars.length - 1);
+        const tMap = buildCandleTimeIndexMap(fullBars, maxIdx);
+        const tlEval = tlRaw.map(s => {
+            const si = tMap.get(String(s.time));
+            if (si === undefined) return null;
+            const isSell = String(s.type || '').includes('Sell') || String(s.type || '').includes('하락') || String(s.type || '').includes('BSL');
+            return { _fwd: computeCausalForwardStats(fullBars, maxIdx, si, Number(s.price || fullBars[si].close || 0), isSell) };
+        }).filter(Boolean);
+        const tlSum = summarizeForwardMetrics(tlEval);
+
+        const kpis = [
+            {
+                k: '시나리오 기준가 (손절 / 1차 목표)',
+                v: stock.stopPrice ? `${formatPrice(stock.stopPrice, isOv)}` : '-',
+                sub: `목표가 ${stock.targetPrice ? formatPrice(stock.targetPrice, isOv) : '-'} · RSI(14) ${rsiVal}`
+            },
+            {
+                k: 'ICT·SMC 활성 구름대',
+                v: `지지 ${bullZ} · 저항 ${bearZ}`,
+                sub: `전체 활성 ${allZones.length}개 · ${tfLabel} 기준`
+            },
+            {
+                k: '통합 신호 사후 성과 (+5봉 승률)',
+                v: tlSum.win5 !== null ? `${tlSum.win5.toFixed(1)}% (n=${tlSum.n5})` : '집계 대기',
+                sub: `+5봉 ${tlSum.avg5 !== null ? `${tlSum.avg5 >= 0 ? '+' : ''}${tlSum.avg5.toFixed(1)}%` : '-'} · +20봉 ${tlSum.avg20 !== null ? `${tlSum.avg20 >= 0 ? '+' : ''}${tlSum.avg20.toFixed(1)}%` : '-'}`
+            },
+            {
+                k: '데이터 출처 · 테마',
+                v: String(stock.theme || '대표 종목').split('/')[0].slice(0, 14),
+                sub: `${dsMeta.provider || (isOv ? 'US API' : 'KRX API')} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`
+            }
+        ];
+
+        kpis.forEach((item, idx) => {
+            const x = 28 + idx * (cardW + gap);
+            rr(x, kpiY, cardW, kpiH, 12);
+            ctx.fillStyle = pal.card;
+            ctx.fill();
+            ctx.strokeStyle = pal.border;
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+
+            ctx.fillStyle = pal.muted;
+            ctx.font = '700 12px Pretendard, system-ui, sans-serif';
+            ctx.fillText(item.k, x + 16, kpiY + 32);
+
+            ctx.fillStyle = pal.text;
+            ctx.font = '800 21px Pretendard, ui-monospace, sans-serif';
+            ctx.fillText(item.v, x + 16, kpiY + 76);
+
+            ctx.fillStyle = pal.accent;
+            ctx.font = '700 12px Pretendard, ui-monospace, sans-serif';
+            ctx.fillText(item.sub, x + 16, kpiY + 112);
+        });
+
+        // Watermark Footer
+        ctx.fillStyle = pal.muted;
+        ctx.font = '700 12px Pretendard, system-ui, sans-serif';
+        ctx.fillText('dajavata.com  ·  DAJAVATA AI 차트 스캐너 (정보 제공 및 학습 목적 · 투자 권유 아님)', 32, H - 24);
+        ctx.textAlign = 'right';
+        ctx.fillStyle = pal.accent;
+        ctx.font = '800 13px ui-monospace, SFMono-Regular, monospace';
+        ctx.fillText('https://dajavata.com', W - 32, H - 24);
+        ctx.textAlign = 'left';
+
+        const dataUrl = canvas.toDataURL('image/png');
+        if (!opts.dryRun) {
+            const a = document.createElement('a');
+            const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+            a.href = dataUrl;
+            a.download = `dajavata_chart_${stock.code}_${state.activeTimeframe || '1D'}_${ymd}.png`;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => a.remove(), 100);
+            showScannerToast(`📸 ${stock.name || stock.code} 분석 요약 카드 PNG 저장 완료!`);
+        }
+        return { width: W, height: H, dataUrlLen: dataUrl.length, isLight };
+    }
+
     window.ChartScanner = {
+        exportSummaryPng: (opts) => exportScannerSummaryPng(state.currentStock, opts),
+        openShortcutsModal: openScannerShortcutsModal,
         __loaded: true,
         _p0TestHooks: {
             calculateICTSignals,

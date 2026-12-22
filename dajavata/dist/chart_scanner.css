@@ -5896,3 +5896,126 @@ body.light-theme .cs-ql-fchip.active {
     border-color: #0284c7;
     color: #ffffff;
 }
+
+/* =========================================================================
+   v114 Scanner Shortcuts Modal & Summary PNG Export Action Styles
+   ========================================================================= */
+.cs-shortcuts-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 11800;
+    background: rgba(2, 6, 23, 0.72);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+.cs-shortcuts-modal {
+    width: 100%;
+    max-width: 560px;
+    max-height: 85vh;
+    overflow-y: auto;
+    border-radius: 14px;
+    background: #0f172a;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    color: #e2e8f0;
+    padding: 18px 20px;
+}
+.cs-shortcuts-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+.cs-shortcuts-hdr h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 800;
+    color: #f8fafc;
+}
+.cs-shortcuts-close {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.7);
+    color: #cbd5e1;
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.cs-shortcuts-close:hover {
+    border-color: #38bdf8;
+    color: #38bdf8;
+}
+.cs-shortcuts-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin-top: 12px;
+}
+.cs-shortcut-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    font-size: 12px;
+}
+.cs-shortcut-desc {
+    color: #cbd5e1;
+    line-height: 1.45;
+}
+.cs-kbd {
+    display: inline-flex;
+    align-items: center;
+    padding: 2.5px 8px;
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 11px;
+    font-weight: 800;
+    background: rgba(56, 189, 248, 0.16);
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    color: #7dd3fc;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+body.light-theme .cs-shortcuts-modal {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+}
+body.light-theme .cs-shortcuts-hdr {
+    border-bottom-color: #e2e8f0;
+}
+body.light-theme .cs-shortcuts-hdr h3 {
+    color: #0f172a;
+}
+body.light-theme .cs-shortcuts-close {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cs-shortcut-row {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+body.light-theme .cs-shortcut-desc {
+    color: #334155;
+}
+body.light-theme .cs-kbd {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+}

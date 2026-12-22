@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v113" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v114" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -632,6 +632,24 @@ def main():
         and "data-ql-dir-filter" in cs_js
         and ".cs-sig-summary-strip" in cs_css
         and ".cs-table-expand-btn" in cs_css,
+    )
+    headers_txt = (DIST / "_headers").read_text(encoding="utf-8")
+    llms_txt = (DIST / "llms.txt").read_text(encoding="utf-8")
+    check(
+        "v114 Final Polish (rrg_history seed, quant-* CSS promote, HSTS, llms/guide links, titles, shortcuts, pulse, PNG card)",
+        (DIST / "data" / "rrg_history.json").exists()
+        and "v.indexOf('quant-') === 0" in idx_html
+        and "/light/style.css" not in idx_html
+        and "/guide/chart-scanner.html" in idx_html
+        and "/guide/chart-scanner.html" in llms_txt
+        and "Strict-Transport-Security" in headers_txt
+        and "/guide/*.html" in headers_txt
+        and "openScannerShortcutsModal" in cs_js
+        and "exportScannerSummaryPng" in cs_js
+        and "cs-btn-export-png" in cs_js
+        and "cs-btn-shortcuts" in cs_js
+        and "state.tlExpanded = false" in cs_js
+        and "포트폴리오 X-Ray" in (DIST / "dajavata_suite.js").read_text(encoding="utf-8"),
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

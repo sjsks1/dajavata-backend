@@ -117,6 +117,39 @@ def run_p2_p3_suite(base_url: str):
             str(p3_sc),
         )
 
+        # v114: Scanner title, Shortcuts modal (? / Esc), PNG summary card, and rrg_history.json HTTP 200
+        v114_res = pg.evaluate("""async () => {
+            const titleOk = document.title.includes('005930') && document.title.includes('AI 차트 스캐너');
+            const scBtn = document.getElementById('cs-btn-shortcuts');
+            if (scBtn) scBtn.click();
+            const modalEl = document.getElementById('cs-shortcuts-modal-overlay');
+            const modalOpened = !!modalEl && modalEl.getAttribute('role') === 'dialog';
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            const modalClosed = !document.getElementById('cs-shortcuts-modal-overlay');
+            const png = window.ChartScanner && typeof window.ChartScanner.exportSummaryPng === 'function'
+                ? window.ChartScanner.exportSummaryPng({ dryRun: true })
+                : null;
+            let rrgStatus = 0, rrgDays = 0;
+            try {
+                const r = await fetch('data/rrg_history.json', { cache: 'no-store' });
+                rrgStatus = r.status;
+                if (r.ok) {
+                    const j = await r.json();
+                    rrgDays = Array.isArray(j.days) ? j.days.length : 0;
+                }
+            } catch (e) {}
+            return {
+                titleOk, title: document.title, modalOpened, modalClosed,
+                pngOk: !!(png && png.width === 1280 && png.height === 820 && png.dataUrlLen > 10000),
+                pngLen: png ? png.dataUrlLen : 0, rrgStatus, rrgDays
+            };
+        }""")
+        record(
+            "v114 Final Polish (Scanner stock title, Shortcuts dialog, 1280x820 PNG Summary Card, rrg_history 200)",
+            v114_res["titleOk"] and v114_res["modalOpened"] and v114_res["modalClosed"] and v114_res["pngOk"] and v114_res["rrgStatus"] == 200 and v114_res["rrgDays"] >= 1,
+            str(v114_res),
+        )
+
         # P3-06: Time Machine Seeded PRNG Mulberry32 deterministic reproduction
         p306 = pg.evaluate("""() => {
             const run = window.ChartQuantLab && window.ChartQuantLab._p0TestHooks && window.ChartQuantLab._p0TestHooks.runBootstrapSimulation;
@@ -193,6 +226,9 @@ def run_p2_p3_suite(base_url: str):
         pg.wait_for_timeout(1200)
         p203_sw = pg.evaluate("""() => {
             const codes = ['005930', '000660', '005380', '035420', 'NVDA', 'AAPL', 'MSFT', 'TSLA'];
+            // Warm up one KR + one US switch so lazy list mount isn't mistaken for leak
+            window.ChartScanner.selectStock('NVDA', '', { skipUrlSync: true });
+            window.ChartScanner.selectStock('005930', '', { skipUrlSync: true });
             const domStart = document.querySelectorAll('*').length;
             for (let i = 0; i < 100; i++) {
                 window.ChartScanner.selectStock(codes[i % codes.length], '', { skipUrlSync: true });

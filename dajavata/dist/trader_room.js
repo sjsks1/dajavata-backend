@@ -7606,9 +7606,22 @@
                         }
                     }
                 }
-                if (viewAction === 'trader-calc' && typeof window.dajavataUpdateSeoMeta === 'function') {
+                if (typeof window.dajavataUpdateSeoMeta === 'function') {
                     const cNm = params && (params.stockName || params.symbol || params.code);
-                    if (cNm) window.dajavataUpdateSeoMeta(`리스크 계산기 · ${cNm}`, '다자바타 트레이더 포지션 사이징 및 리스크 계산기');
+                    if (viewAction === 'trader-calc') {
+                        window.dajavataUpdateSeoMeta(
+                            cNm ? `리스크 계산기 · ${cNm}` : '리스크 · 포지션 사이징 계산기',
+                            '다자바타 트레이더 포지션 사이징 및 리스크 계산기'
+                        );
+                    } else if (viewAction === 'trader-plan') {
+                        window.dajavataUpdateSeoMeta('매매 시나리오 · 관심종목 플랜', '다자바타 트레이더 룸 매매 시나리오 및 관심종목 플랜');
+                    } else if (viewAction === 'trader-journal') {
+                        window.dajavataUpdateSeoMeta('트레이딩 매매일지 · 복기', '다자바타 트레이더 룸 매매일지 및 R-성과 복기');
+                    } else if (viewAction === 'trader-analytics') {
+                        window.dajavataUpdateSeoMeta('매매 성과 분석 · 포트폴리오 X-Ray', '다자바타 R-배수 성과 분석 및 포트폴리오 X-Ray');
+                    } else {
+                        window.dajavataUpdateSeoMeta('트레이더 룸', '다자바타 트레이더 맞춤형 매매 시나리오 및 리스크 관리 도구');
+                    }
                 }
             } catch (e) {}
 

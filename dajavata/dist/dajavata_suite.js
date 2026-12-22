@@ -2758,11 +2758,16 @@
                 } catch (e) {}
             }
             if (tab === 'xray') {
+                if (typeof window.dajavataUpdateSeoMeta === 'function') {
+                    window.dajavataUpdateSeoMeta('포트폴리오 X-Ray · 백테스트 & 상관계수', '다자바타 포트폴리오 X-Ray 상관관계·MDD·환헤지 시뮬레이션');
+                }
                 const changed = syncXRayFromStorage(false);
                 if (!xrayWrap.dataset.rendered || changed) {
                     xrayWrap.dataset.rendered = '1';
                     renderPortfolioXRay(xrayWrap);
                 }
+            } else if (pushUrl && typeof window.dajavataUpdateSeoMeta === 'function') {
+                window.dajavataUpdateSeoMeta('매매일지 성과 분석 · R-곡선', '다자바타 매매일지 R-배수 성과 및 전략 분석');
             }
         };
 
@@ -4101,14 +4106,23 @@
             if (tab === 'risk') {
                 origWrap.style.display = '';
                 subWrap.style.display = 'none';
+                if (pushUrl && typeof window.dajavataUpdateSeoMeta === 'function') {
+                    window.dajavataUpdateSeoMeta('리스크 · 포지션 사이징 계산기', '다자바타 1R 리스크·손익분기·1호가 민감도 계산기');
+                }
                 return;
             }
             syncCalcFromStorage(false);
             origWrap.style.display = 'none';
             subWrap.style.display = '';
             if (tab === 'avg') {
+                if (typeof window.dajavataUpdateSeoMeta === 'function') {
+                    window.dajavataUpdateSeoMeta('물타기 · 평단가 계산기', '다자바타 분할매수 물타기 및 목표 수익률 평단가 계산기');
+                }
                 renderAvgCalculator(subWrap);
             } else if (tab === 'tax') {
+                if (typeof window.dajavataUpdateSeoMeta === 'function') {
+                    window.dajavataUpdateSeoMeta('미국주식 양도세 계산기 (250만 공제)', '다자바타 미국주식 양도소득세 250만원 기본공제 시뮬레이터');
+                }
                 await ensureSuiteDatasets();
                 const fxMeta = getUsdKrwMeta();
                 if (!taxCalcState.fxCustom && fxMeta.source !== 'fallback' && fxMeta.rate > 900 && fxMeta.rate < 2500) {
@@ -4118,6 +4132,9 @@
                 }
                 renderUsTaxCalculator(subWrap);
             } else if (tab === 'div') {
+                if (typeof window.dajavataUpdateSeoMeta === 'function') {
+                    window.dajavataUpdateSeoMeta('월배당 · 복리 시뮬레이터', '다자바타 배당 재투자(DRIP) 장기 복리 시뮬레이터');
+                }
                 renderDividendCompoundCalculator(subWrap);
             }
         };
