@@ -89,10 +89,20 @@
             }));
         }
         if (!memCache.newsWire) {
-            jobs.push(fetchJsonSafe(`data/news_wire_cache.json?t=${cb}`, 5000).then(d => { if (d) memCache.newsWire = d; }));
+            jobs.push(fetchJsonSafe(`data/news_wire_cache.json?t=${cb}`, 5000).then(d => {
+                if (d) {
+                    memCache.newsWire = d;
+                    if (!window._dajavataNewsWireCache) window._dajavataNewsWireCache = d;
+                }
+            }));
         }
         if (!memCache.quantHub) {
-            jobs.push(fetchJsonSafe(`data/quant_hub_cache.json?t=${cb}`, 7000).then(d => { if (d) memCache.quantHub = d; }));
+            jobs.push(fetchJsonSafe(`data/quant_hub_cache.json?t=${cb}`, 7000).then(d => {
+                if (d) {
+                    memCache.quantHub = d;
+                    window._dajavataQuantHubCache = d;
+                }
+            }));
         }
         if (!memCache.dailyBriefing) {
             jobs.push(fetchJsonSafe(`data/daily_briefing.json?t=${cb}`, 5000).then(d => { if (d) memCache.dailyBriefing = d; }));
@@ -857,6 +867,41 @@
                 }
             } catch (e) {}
 
+            // U-6: Morning Action Triage Queue (#dj-routine-triage-bar)
+            const triageItems = (typeof window.dajavataBuildMorningTriageItems === 'function')
+                ? window.dajavataBuildMorningTriageItems()
+                : [];
+            const triageCollapsed = !!prefs.triageCollapsed;
+            const routineTriageHtml = triageItems.length > 0 ? `
+                <div class="dj-triage-bar" id="dj-routine-triage-bar">
+                    <div class="dj-triage-head">
+                        <div class="dj-triage-title">
+                            <span>🎯 오늘의 우선 점검 큐 (0-LLM Triage)</span>
+                            <span class="dj-triage-cnt">${triageItems.length}건 관찰</span>
+                        </div>
+                        <button type="button" class="dj-triage-toggle" id="dj-triage-toggle">${triageCollapsed ? '▼ 펼치기' : '▲ 접기'}</button>
+                    </div>
+                    ${triageCollapsed ? '' : `
+                        <div class="dj-triage-list">
+                            ${triageItems.slice(0, 6).map(ti => `
+                                <div class="dj-triage-row tone-${esc(ti.tone || 'info')}">
+                                    <div class="dj-triage-main">
+                                        <span class="dj-triage-badge tone-${esc(ti.tone || 'info')}">${esc(ti.badge)}</span>
+                                        <strong class="dj-triage-stock">${esc(ti.name)}</strong>
+                                        <span class="dj-triage-detail">${esc(ti.detail)}</span>
+                                    </div>
+                                    <div class="dj-triage-acts">
+                                        <button type="button" class="dj-triage-act" data-dj-tri-act="brief" data-dj-tri-code="${esc(ti.code)}" data-dj-tri-name="${esc(ti.name)}">브리핑</button>
+                                        <button type="button" class="dj-triage-act" data-dj-tri-act="chart" data-dj-tri-code="${esc(ti.code)}" data-dj-tri-name="${esc(ti.name)}">차트</button>
+                                        <button type="button" class="dj-triage-act" data-dj-tri-act="journal" data-dj-tri-code="${esc(ti.code)}" data-dj-tri-name="${esc(ti.name)}">일지</button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `}
+                </div>
+            ` : '';
+
             mount.innerHTML = `
                 <section class="dj-routine-card">
                     <div class="dj-routine-head" ${prefs.collapsed ? 'style="margin-bottom:0; padding-bottom:0; border-bottom:none;"' : ''}>
@@ -877,7 +922,7 @@
                         </div>
                     </div>
 
-                    ${prefs.collapsed ? '' : `${routineEventRiskBannerHtml}
+                    ${prefs.collapsed ? '' : `${routineTriageHtml}${routineEventRiskBannerHtml}
                     <div class="dj-routine-grid">
                         <!-- 1. 글로벌·시장 심리 (한·미 통합 / 국장 / 미장 자율 전환) -->
                         <div class="dj-rbox">
@@ -1196,6 +1241,43 @@
                     }
                 });
             });
+            const triageToggleBtn = mount.querySelector('#dj-triage-toggle');
+            if (triageToggleBtn) {
+                triageToggleBtn.addEventListener('click', () => {
+                    prefs.triageCollapsed = !prefs.triageCollapsed;
+                    saveRoutinePrefs(prefs);
+                    renderDesk();
+                });
+            }
+            mount.querySelectorAll('[data-dj-tri-act]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const act = btn.getAttribute('data-dj-tri-act');
+                    const cd = btn.getAttribute('data-dj-tri-code') || '';
+                    const nm = btn.getAttribute('data-dj-tri-name') || cd;
+                    if (!cd) return;
+                    if (act === 'brief') {
+                        const found = (Array.isArray(window.allStocks) && window.allStocks.find(s => s && String(s.code).toUpperCase() === cd.toUpperCase()))
+                            || { code: cd, name: nm, isOverseas: isUsStockSafe(cd) };
+                        if (typeof window.openStockBriefingModal === 'function') window.openStockBriefingModal(found);
+                        else if (typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(cd, nm);
+                    } else if (act === 'chart') {
+                        if (typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(cd, nm);
+                    } else if (act === 'journal') {
+                        if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                            window.TraderRoom.navigate('trader-journal', {
+                                action: 'newFromPlan',
+                                plan: {
+                                    stockCode: cd,
+                                    stockName: nm,
+                                    market: isUsStockSafe(cd) ? 'US Equity' : 'KOSPI',
+                                    setup: '모닝 트리아지 점검'
+                                }
+                            });
+                        }
+                    }
+                });
+            });
+
             mount.querySelectorAll('[data-dj-theme]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const name = btn.getAttribute('data-dj-theme');
@@ -1216,9 +1298,15 @@
         renderDesk();
         if (!mount._djThesisSyncBound) {
             mount._djThesisSyncBound = true;
-            window.addEventListener('dajavata:thesis-checks-updated', () => {
-                if (document.body.contains(mount)) renderDesk();
-            });
+            const refreshIfAlive = () => {
+                if (!document.body.contains(mount)) return;
+                prefs = loadRoutinePrefs();
+                renderDesk();
+            };
+            window.addEventListener('dajavata:thesis-checks-updated', refreshIfAlive);
+            window.addEventListener('dajavata:vault-restored', refreshIfAlive);
+            window.addEventListener('dajavata:watchlist-updated', refreshIfAlive);
+            window.addEventListener('dajavata:intel-caches-ready', refreshIfAlive);
         }
     }
 
@@ -1606,15 +1694,26 @@
             }
         }
 
-        // U-3: 월별 수익률 히트맵 매트릭스 (Year × 1~12월 + 연간 합계, TWR NAV 기반 100% 로컬 계산)
+        // U-3: 월별 수익률 히트맵 매트릭스 (Year × 1~12월 + 연간 합계, TWR NAV 기반 100% 로컬 계산 + 부분월 메타)
         const monthEndNavMap = new Map();
+        const monthMetaMap = new Map();
         const ymOrder = [];
         for (let i = 0; i < dates.length; i++) {
-            const ym = String(dates[i] || '').slice(0, 7);
+            const dtFull = String(dates[i] || '');
+            const ym = dtFull.slice(0, 7);
             if (!/^\d{4}-\d{2}$/.test(ym)) continue;
-            if (!monthEndNavMap.has(ym)) ymOrder.push(ym);
+            if (!monthEndNavMap.has(ym)) {
+                ymOrder.push(ym);
+                monthMetaMap.set(ym, { firstDate: dtFull, lastDate: dtFull, count: 1 });
+            } else {
+                const mm = monthMetaMap.get(ym);
+                mm.lastDate = dtFull;
+                mm.count += 1;
+            }
             monthEndNavMap.set(ym, portNavSeries[i]);
         }
+        const firstYm = ymOrder[0] || '';
+        const lastYm = ymOrder[ymOrder.length - 1] || '';
         const monthlyByYear = {};
         let prevMonthEndNav = portNavSeries[0] || 1.0;
         ymOrder.forEach(ym => {
@@ -1625,8 +1724,18 @@
                 ? ((endNav / prevMonthEndNav) - 1) * 100
                 : 0;
             prevMonthEndNav = endNav;
-            if (!monthlyByYear[yr]) monthlyByYear[yr] = { year: yr, months: {}, compound: 1.0 };
+            if (!monthlyByYear[yr]) monthlyByYear[yr] = { year: yr, months: {}, meta: {}, compound: 1.0 };
             monthlyByYear[yr].months[mo] = mRetPct;
+            const mm = monthMetaMap.get(ym);
+            const startDay = mm ? parseInt(mm.firstDate.slice(8, 10), 10) : 1;
+            const endDay = mm ? parseInt(mm.lastDate.slice(8, 10), 10) : 28;
+            const isPartial = (ym === firstYm && startDay > 3) || (ym === lastYm && endDay < 25);
+            monthlyByYear[yr].meta[mo] = {
+                firstDate: mm ? mm.firstDate : '',
+                lastDate: mm ? mm.lastDate : '',
+                days: mm ? mm.count : 0,
+                isPartial
+            };
             monthlyByYear[yr].compound *= (1 + mRetPct / 100);
         });
         const monthlyReturns = Object.keys(monthlyByYear)
@@ -1634,6 +1743,7 @@
             .map(yr => ({
                 year: yr,
                 months: monthlyByYear[yr].months,
+                meta: monthlyByYear[yr].meta,
                 ytd: (monthlyByYear[yr].compound - 1) * 100
             }));
 
@@ -2059,7 +2169,12 @@
                                                 <td class="dj-mret-yr-col">${esc(row.year)}</td>
                                                 ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => {
                                                     const val = Object.prototype.hasOwnProperty.call(row.months, m) ? row.months[m] : null;
-                                                    return `<td class="dj-mret-cell ${mCellCls(val)}">${val === null ? '—' : fmtPct(val, 1)}</td>`;
+                                                    const meta = row.meta && row.meta[m] ? row.meta[m] : null;
+                                                    const partialTitle = (meta && meta.isPartial)
+                                                        ? ` title="부분 월 데이터 (${esc(meta.firstDate)} ~ ${esc(meta.lastDate)} · ${meta.days}거래일 기준)"`
+                                                        : (meta ? ` title="${esc(meta.firstDate)} ~ ${esc(meta.lastDate)} (${meta.days}거래일)"` : '');
+                                                    const mark = (val !== null && meta && meta.isPartial) ? '<sup class="dj-mret-partial-mark">*</sup>' : '';
+                                                    return `<td class="dj-mret-cell ${mCellCls(val)}"${partialTitle}>${val === null ? '—' : `${fmtPct(val, 1)}${mark}`}</td>`;
                                                 }).join('')}
                                                 <td class="dj-mret-cell dj-mret-ytd ${mCellCls(row.ytd)}">${fmtPct(row.ytd, 1)}</td>
                                             </tr>
@@ -2079,7 +2194,67 @@
                         if ([30, 40, 50, 60].includes(savedCap)) capPct = savedCap;
                     } catch (e) {}
 
-                    if (!store || typeof store !== 'object' || Object.keys(store).length === 0) {
+                    const capSelectHtml = `
+                        <label class="dj-xray-cap-wrap" title="단일 테마·섹터 최대 허용 집중 한도 (워치리스트와 실시간 동기화)">
+                            <span>한도</span>
+                            <select id="dj-xray-theme-cap-sel" class="dj-select dj-xray-cap-sel">
+                                ${[30, 40, 50, 60].map(v => `<option value="${v}" ${capPct === v ? 'selected' : ''}>${v}%</option>`).join('')}
+                            </select>
+                        </label>
+                    `;
+
+                    const activeHoldings = (Array.isArray(res.assetStats) && res.assetStats.length > 0)
+                        ? res.assetStats.map(a => ({
+                            code: String(a.code || '').trim().toUpperCase(),
+                            name: String(a.name || a.code || '').trim(),
+                            weightPct: Number(a.weightPct || 0)
+                        }))
+                        : (res.normH || []).map(h => ({
+                            code: String(h.code || '').trim().toUpperCase(),
+                            name: String(h.name || h.code || '').trim(),
+                            weightPct: Number(h.w != null ? h.w * 100 : (h.weight || 0))
+                        }));
+
+                    // US Sector Concentration (H-09)
+                    const usHoldings = activeHoldings.filter(h => isUsStockSafe(h.code));
+                    const usSectorLookup = new Map();
+                    try {
+                        const trees = window.MainHome && typeof window.MainHome.getSectorTrees === 'function'
+                            ? window.MainHome.getSectorTrees()
+                            : null;
+                        if (trees && Array.isArray(trees.us)) {
+                            trees.us.forEach(sec => {
+                                (sec.stocks || []).forEach(st => {
+                                    if (st && st.code && sec.sector) usSectorLookup.set(String(st.code).trim().toUpperCase(), String(sec.sector).trim());
+                                });
+                            });
+                        }
+                    } catch (e) {}
+                    try {
+                        const qh = window._dajavataQuantHubCache || memCache.quantHub;
+                        const mvUs = (qh && qh.market_view && Array.isArray(qh.market_view.us)) ? qh.market_view.us : [];
+                        mvUs.forEach(it => {
+                            if (!it) return;
+                            const sym = String(it.ticker || it.s || '').trim().toUpperCase();
+                            const sec = String(it.sector || it.industry || '').trim();
+                            if (sym && sec && !usSectorLookup.has(sym)) usSectorLookup.set(sym, sec);
+                        });
+                    } catch (e) {}
+                    const usSecBuckets = new Map();
+                    usHoldings.forEach(h => {
+                        const sec = usSectorLookup.get(h.code) || 'US ETF / 기타 섹터';
+                        if (!usSecBuckets.has(sec)) usSecBuckets.set(sec, { sectorName: sec, members: [], exposurePct: 0 });
+                        const b = usSecBuckets.get(sec);
+                        b.members.push(h);
+                        b.exposurePct += h.weightPct;
+                    });
+                    const usSectorRows = Array.from(usSecBuckets.values())
+                        .map(b => ({ ...b, count: b.members.length, isOverlap: b.members.length >= 2 }))
+                        .sort((a, b) => b.exposurePct - a.exposurePct || b.count - a.count)
+                        .slice(0, 6);
+
+                    const krHoldings = activeHoldings.filter(h => !isUsStockSafe(h.code));
+                    if (krHoldings.length > 0 && (!store || typeof store !== 'object' || Object.keys(store).length === 0)) {
                         if (!xrayState._themeStoreRequested) {
                             xrayState._themeStoreRequested = true;
                             const fetcher = (typeof window.dajavataGetThemeDetailsStore === 'function')
@@ -2095,90 +2270,139 @@
                                     })
                                     .catch(() => null);
                             Promise.resolve(fetcher).then((loaded) => {
-                                if (loaded && document.body.contains(targetEl)) {
+                                if (!loaded) {
+                                    xrayState._themeStoreRequested = false;
+                                    return;
+                                }
+                                if (document.body.contains(targetEl)) {
                                     renderPortfolioXRay(targetEl);
                                 }
+                            }).catch(() => {
+                                xrayState._themeStoreRequested = false;
                             });
                         }
                         return `
                             <div class="dj-panel dj-xray-overlap-box" id="dj-xray-theme-overlap-box">
                                 <div class="dj-panel-title">
-                                    <span>🕸️ 숨은 테마 중복 노출 X-Ray (265개 테마 교차)</span>
-                                    <span class="dj-suite-badge">테마 DB 동기화 중...</span>
+                                    <span>🕸️ 숨은 테마·섹터 중복 노출 X-Ray (한·미 교차)</span>
+                                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                        ${capSelectHtml}
+                                        <span class="dj-suite-badge">테마 DB 동기화 중...</span>
+                                    </div>
                                 </div>
                                 <div class="dj-muted" style="font-size:12px;">네이버 테마 구성종목 DB를 불러오는 중입니다. 완료 시 자동으로 중복 비중이 표시됩니다.</div>
+                                ${usSectorRows.length > 0 ? `
+                                    <div class="dj-xray-ov-subhead">🇺🇸 미국 보유 종목 섹터 집중도 (${usHoldings.length}종목 · 포트폴리오 대비)</div>
+                                    <div class="dj-xray-ov-grid">
+                                        ${usSectorRows.map(s => {
+                                            const isOver = s.exposurePct > capPct;
+                                            const barW = Math.min(100, Math.max(0, s.exposurePct));
+                                            return `
+                                                <div class="dj-xray-ov-card ${isOver ? 'over' : ''}">
+                                                    <div class="dj-xray-ov-top">
+                                                        <span class="dj-xray-ov-name">${esc(s.sectorName)} <small class="dj-muted">(${s.count}종목${s.isOverlap ? ' 중복' : ''})</small></span>
+                                                        <span class="dj-xray-ov-pct ${isOver ? 'over' : ''}">${s.exposurePct.toFixed(1)}%${isOver ? ' ⚠️ 한도 초과' : ''}</span>
+                                                    </div>
+                                                    <div class="dj-xray-ov-bar"><div class="dj-xray-ov-fill ${isOver ? 'over' : ''}" style="width:${barW.toFixed(1)}%;"></div></div>
+                                                    <div class="dj-xray-ov-chips">
+                                                        ${s.members.map(m => `<span class="dj-xray-ov-chip">${esc(m.name)} <b>${m.weightPct.toFixed(1)}%</b></span>`).join('')}
+                                                    </div>
+                                                </div>
+                                            `;
+                                        }).join('')}
+                                    </div>
+                                ` : ''}
                             </div>
                         `;
                     }
 
-                    const activeHoldings = (Array.isArray(res.assetStats) && res.assetStats.length > 0)
-                        ? res.assetStats.map(a => ({
-                            code: String(a.code || '').trim().toUpperCase(),
-                            name: String(a.name || a.code || '').trim(),
-                            weightPct: Number(a.weightPct || 0)
-                        }))
-                        : (res.normH || []).map(h => ({
-                            code: String(h.code || '').trim().toUpperCase(),
-                            name: String(h.name || h.code || '').trim(),
-                            weightPct: Number(h.w != null ? h.w * 100 : (h.weight || 0))
-                        }));
-
                     const matches = [];
-                    Object.entries(store).forEach(([themeName, stockArr]) => {
-                        if (!Array.isArray(stockArr) || stockArr.length === 0) return;
-                        const tCodes = new Set();
-                        const tNames = new Set();
-                        stockArr.forEach(s => {
-                            if (!s) return;
-                            if (s.code) tCodes.add(String(s.code).trim().toUpperCase());
-                            if (s.name) tNames.add(String(s.name).trim());
+                    if (store && typeof store === 'object') {
+                        Object.entries(store).forEach(([themeName, stockArr]) => {
+                            if (!Array.isArray(stockArr) || stockArr.length === 0) return;
+                            const tCodes = new Set();
+                            const tNames = new Set();
+                            stockArr.forEach(s => {
+                                if (!s) return;
+                                if (s.code) tCodes.add(String(s.code).trim().toUpperCase());
+                                if (s.name) tNames.add(String(s.name).trim());
+                            });
+                            const members = krHoldings.filter(h => tCodes.has(h.code) || tNames.has(h.name));
+                            if (members.length === 0) return;
+                            const exposurePct = members.reduce((acc, m) => acc + m.weightPct, 0);
+                            matches.push({
+                                themeName,
+                                members,
+                                count: members.length,
+                                exposurePct,
+                                isOverlap: members.length >= 2
+                            });
                         });
-                        const members = activeHoldings.filter(h => tCodes.has(h.code) || tNames.has(h.name));
-                        if (members.length === 0) return;
-                        const exposurePct = members.reduce((acc, m) => acc + m.weightPct, 0);
-                        matches.push({
-                            themeName,
-                            members,
-                            count: members.length,
-                            exposurePct,
-                            isOverlap: members.length >= 2
-                        });
-                    });
+                    }
 
                     const multiOverlap = matches.filter(m => m.isOverlap).sort((a, b) => b.exposurePct - a.exposurePct || b.count - a.count);
                     const topThemes = (multiOverlap.length > 0 ? multiOverlap : matches.sort((a, b) => b.exposurePct - a.exposurePct)).slice(0, 6);
-                    const overCapCount = topThemes.filter(t => t.exposurePct > capPct).length;
+                    const overCapKrCount = topThemes.filter(t => t.exposurePct > capPct).length;
+                    const overCapUsCount = usSectorRows.filter(s => s.exposurePct > capPct).length;
+                    const overCapCount = overCapKrCount + overCapUsCount;
 
                     return `
                         <div class="dj-panel dj-xray-overlap-box" id="dj-xray-theme-overlap-box">
                             <div class="dj-panel-title">
-                                <span>🕸️ 숨은 테마 중복 노출 X-Ray (${multiOverlap.length > 0 ? `중복 테마 ${multiOverlap.length}개 탐지` : '단일 종목 노출 기준'})</span>
-                                <span class="dj-suite-badge ${overCapCount > 0 ? 'dj-xray-ov-warn-badge' : 'dj-suite-badge-ok'}">${overCapCount > 0 ? `⚠️ ${capPct}% 한도 초과 ${overCapCount}건` : `✓ 집중 한도(${capPct}%) 이내`}</span>
-                            </div>
-                            ${topThemes.length === 0 ? `
-                                <div class="dj-muted" style="font-size:12px;">현재 포트폴리오 구성 종목 중 국내 테마 DB와 교차되는 중복 노출이 없습니다. (미국주식·ETF 단독 구성 시 해당)</div>
-                            ` : `
-                                <div class="dj-xray-ov-grid">
-                                    ${topThemes.map(t => {
-                                        const isOver = t.exposurePct > capPct;
-                                        const barW = Math.min(100, Math.max(0, t.exposurePct));
-                                        return `
-                                            <div class="dj-xray-ov-card ${isOver ? 'over' : ''}">
-                                                <div class="dj-xray-ov-top">
-                                                    <span class="dj-xray-ov-name">#${esc(t.themeName)} <small class="dj-muted">(${t.count}종목${t.isOverlap ? ' 중복' : ''})</small></span>
-                                                    <span class="dj-xray-ov-pct ${isOver ? 'over' : ''}">${t.exposurePct.toFixed(1)}%${isOver ? ' ⚠️ 한도 초과' : ''}</span>
-                                                </div>
-                                                <div class="dj-xray-ov-bar"><div class="dj-xray-ov-fill ${isOver ? 'over' : ''}" style="width:${barW.toFixed(1)}%;"></div></div>
-                                                <div class="dj-xray-ov-chips">
-                                                    ${t.members.map(m => `<span class="dj-xray-ov-chip">${esc(m.name)} <b>${m.weightPct.toFixed(1)}%</b></span>`).join('')}
-                                                </div>
-                                            </div>
-                                        `;
-                                    }).join('')}
+                                <span>🕸️ 숨은 테마·섹터 중복 노출 X-Ray (${multiOverlap.length > 0 ? `국내 중복 ${multiOverlap.length}개` : '포트폴리오 집중도'})</span>
+                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                    ${capSelectHtml}
+                                    <span class="dj-suite-badge ${overCapCount > 0 ? 'dj-xray-ov-warn-badge' : 'dj-suite-badge-ok'}">${overCapCount > 0 ? `⚠️ ${capPct}% 한도 초과 ${overCapCount}건` : `✓ 집중 한도(${capPct}%) 이내`}</span>
                                 </div>
+                            </div>
+                            ${topThemes.length === 0 && usSectorRows.length === 0 ? `
+                                <div class="dj-muted" style="font-size:12px;">현재 포트폴리오 구성 종목 중 매칭된 테마·섹터 집중 항목이 없습니다.</div>
+                            ` : `
+                                ${topThemes.length > 0 ? `
+                                    <div class="dj-xray-ov-subhead">🇰🇷 국내 테마 노출 (${krHoldings.length}종목 · 265개 테마 교차)</div>
+                                    <div class="dj-xray-ov-grid">
+                                        ${topThemes.map(t => {
+                                            const isOver = t.exposurePct > capPct;
+                                            const barW = Math.min(100, Math.max(0, t.exposurePct));
+                                            return `
+                                                <div class="dj-xray-ov-card ${isOver ? 'over' : ''}">
+                                                    <div class="dj-xray-ov-top">
+                                                        <span class="dj-xray-ov-name">#${esc(t.themeName)} <small class="dj-muted">(${t.count}종목${t.isOverlap ? ' 중복' : ''})</small></span>
+                                                        <span class="dj-xray-ov-pct ${isOver ? 'over' : ''}">${t.exposurePct.toFixed(1)}%${isOver ? ' ⚠️ 한도 초과' : ''}</span>
+                                                    </div>
+                                                    <div class="dj-xray-ov-bar"><div class="dj-xray-ov-fill ${isOver ? 'over' : ''}" style="width:${barW.toFixed(1)}%;"></div></div>
+                                                    <div class="dj-xray-ov-chips">
+                                                        ${t.members.map(m => `<span class="dj-xray-ov-chip">${esc(m.name)} <b>${m.weightPct.toFixed(1)}%</b></span>`).join('')}
+                                                    </div>
+                                                </div>
+                                            `;
+                                        }).join('')}
+                                    </div>
+                                ` : ''}
+                                ${usSectorRows.length > 0 ? `
+                                    <div class="dj-xray-ov-subhead">🇺🇸 미국 보유 종목 섹터 집중도 (${usHoldings.length}종목 · 포트폴리오 비중 기준)</div>
+                                    <div class="dj-xray-ov-grid">
+                                        ${usSectorRows.map(s => {
+                                            const isOver = s.exposurePct > capPct;
+                                            const barW = Math.min(100, Math.max(0, s.exposurePct));
+                                            return `
+                                                <div class="dj-xray-ov-card ${isOver ? 'over' : ''}">
+                                                    <div class="dj-xray-ov-top">
+                                                        <span class="dj-xray-ov-name">${esc(s.sectorName)} <small class="dj-muted">(${s.count}종목${s.isOverlap ? ' 중복' : ''})</small></span>
+                                                        <span class="dj-xray-ov-pct ${isOver ? 'over' : ''}">${s.exposurePct.toFixed(1)}%${isOver ? ' ⚠️ 한도 초과' : ''}</span>
+                                                    </div>
+                                                    <div class="dj-xray-ov-bar"><div class="dj-xray-ov-fill ${isOver ? 'over' : ''}" style="width:${barW.toFixed(1)}%;"></div></div>
+                                                    <div class="dj-xray-ov-chips">
+                                                        ${s.members.map(m => `<span class="dj-xray-ov-chip">${esc(m.name)} <b>${m.weightPct.toFixed(1)}%</b></span>`).join('')}
+                                                    </div>
+                                                </div>
+                                            `;
+                                        }).join('')}
+                                    </div>
+                                ` : ''}
                                 ${overCapCount > 0 ? `
                                     <div class="dj-warn-banner" style="margin-top:8px;">
-                                        ⚠️ <strong>숨은 테마 집중 주의:</strong> 서로 다른 종목처럼 보여도 동일 테마에 합산 비중 ${capPct}% 초과 노출된 구간이 관찰됩니다. 테마 동반 조정 시 낙폭이 확대될 수 있어 비중 분산을 점검해보세요.
+                                        ⚠️ <strong>숨은 테마·섹터 집중 주의:</strong> 서로 다른 종목처럼 보여도 동일 테마 또는 미국 섹터에 합산 비중 ${capPct}% 초과 노출된 구간이 관찰됩니다. 동반 조정 시 낙폭이 확대될 수 있어 비중 분산을 점검해보세요.
                                     </div>
                                 ` : ''}
                             `}
@@ -2400,6 +2624,29 @@
                 }
             });
         });
+
+        const xrCapSel = targetEl.querySelector('#dj-xray-theme-cap-sel');
+        if (xrCapSel) {
+            xrCapSel.addEventListener('change', () => {
+                const v = Number(xrCapSel.value);
+                if ([30, 40, 50, 60].includes(v)) {
+                    try { localStorage.setItem('dajavata_theme_cap_v1', String(v)); } catch (e) {}
+                    try {
+                        window.dispatchEvent(new CustomEvent('dajavata:theme-cap-updated', { detail: { cap: v, source: 'xray' } }));
+                    } catch (e) {}
+                    renderPortfolioXRay(targetEl);
+                }
+            });
+        }
+        if (!targetEl._djThemeCapSyncBound) {
+            targetEl._djThemeCapSyncBound = true;
+            window.addEventListener('dajavata:theme-cap-updated', (ev) => {
+                if (ev && ev.detail && ev.detail.source === 'xray') return;
+                if (document.body.contains(targetEl) && xrayState.result) {
+                    renderPortfolioXRay(targetEl);
+                }
+            });
+        }
 
         const xrSnapBtn = targetEl.querySelector('#dj-xr-snapshot');
         if (xrSnapBtn && xrayState.result) {

@@ -5141,6 +5141,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (briefingAbortCtrl) { try { briefingAbortCtrl.abort(); } catch (e) {} briefingAbortCtrl = null; }
             overlay.classList.remove('active');
         }
+        window.closeStockBriefingModal = closeBriefingModal;
 
         document.getElementById('sb-btn-close').addEventListener('click', closeBriefingModal);
         overlay.addEventListener('click', (e) => {
@@ -5148,6 +5149,10 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && overlay.classList.contains('active')) {
+                const thModal = document.getElementById('pro-thesis-modal');
+                if (thModal && thModal.classList.contains('open')) return;
+                const wikiPop = document.getElementById('pro-wiki-ac-pop');
+                if (wikiPop && wikiPop.classList.contains('open')) return;
                 closeBriefingModal();
             }
         });
@@ -5363,15 +5368,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
 
-            // (d) Upcoming 14-day SEIBro lockup or earnings risk
+            // (d) Upcoming 14-day SEIBro lockup, earnings, or negative-catalyst disclosure risk
             try {
                 const mn = window._dajavataMarketNoteCache;
+                const nmLow = String(stock.name || '').trim().toLowerCase();
+                const hasKrNm = nmLow.length >= 2 && /[가-힣]/.test(nmLow);
                 if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
                     let bestD = 999;
                     mn.lockup_schedule.items.forEach(x => {
                         if (!x) return;
                         const xCode = String(x.code || '').trim().toUpperCase();
-                        if (xCode !== upCode) return;
+                        const xName = String(x.name || x.stockName || '').trim().toLowerCase();
+                        const matched = (xCode && xCode === upCode) || (hasKrNm && xName === nmLow);
+                        if (!matched) return;
                         const d = calcBriefingKstDDay(x.date);
                         if (d != null && d >= 0 && d <= 14 && d < bestD) bestD = d;
                     });
@@ -5412,26 +5421,45 @@ document.addEventListener('DOMContentLoaded', () => {
                         });
                     }
                 }
+                if (typeof window.dajavataFindNegativeCatalysts === 'function') {
+                    const negCats = window.dajavataFindNegativeCatalysts(upCode, stock.name);
+                    negCats.forEach(nc => {
+                        const shortTitle = String(nc.title || '').trim();
+                        const clipped = shortTitle.length > 44 ? `${shortTitle.slice(0, 44)}…` : shortTitle;
+                        flags.push({
+                            tone: 'high',
+                            text: `🚨 공시/속보 경고 (${nc.keyword}): ${clipped}`
+                        });
+                    });
+                }
             } catch (e) {}
 
-            // (e) Theme leader gap (NOT #1 leader and lags leader day1 by >= 3%p)
+            // (e) Primary theme leader gap (H-04: primary theme only, skip if #1 in any theme or < 3 stocks, same-source comparison)
             try {
                 if (Array.isArray(activeDaCtx.matchedThemes) && activeDaCtx.matchedThemes.length > 0) {
-                    const myDay1 = Number(stock.day1 || 0);
-                    let worstGap = null;
-                    activeDaCtx.matchedThemes.forEach(t => {
-                        if (!t || t.rank <= 1 || !t.leader) return;
-                        const lDay1 = Number(t.leader.day1 || 0);
+                    const isLeaderAnywhere = activeDaCtx.matchedThemes.some(t => t && t.rank === 1);
+                    const primary = activeDaCtx.matchedThemes[0];
+                    if (!isLeaderAnywhere && primary && primary.rank > 1 && (primary.total || 0) >= 3 && primary.leader) {
+                        const lCode = String(primary.leader.code || '').trim().toUpperCase();
+                        const qBus = window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function'
+                            ? window.DajavataLiveQuotes
+                            : null;
+                        const myLive = qBus ? qBus.getStockQuote(upCode) : null;
+                        const lLive = (qBus && lCode) ? qBus.getStockQuote(lCode) : null;
+                        const hasBothLive = myLive && lLive && Number.isFinite(Number(myLive.chg)) && Number.isFinite(Number(lLive.chg));
+                        const myDay1 = hasBothLive
+                            ? Number(myLive.chg)
+                            : (primary.selfDay1 != null && Number.isFinite(Number(primary.selfDay1)) ? Number(primary.selfDay1) : Number(stock.day1 || 0));
+                        const lDay1 = hasBothLive
+                            ? Number(lLive.chg)
+                            : Number(primary.leader.day1 || 0);
                         const gap = lDay1 - myDay1;
-                        if (gap >= 3 && (!worstGap || gap > worstGap.gap)) {
-                            worstGap = { themeName: t.themeName, leaderName: t.leader.name || t.leader.code, gap };
+                        if (Number.isFinite(gap) && gap >= 3) {
+                            flags.push({
+                                tone: 'info',
+                                text: `👑 대표 소속 테마(#${primary.themeName}) 1위 대장주(${primary.leader.name || primary.leader.code}) 대비 일간 ${gap.toFixed(1)}%p 후행 관찰`
+                            });
                         }
-                    });
-                    if (worstGap) {
-                        flags.push({
-                            tone: 'info',
-                            text: `👑 소속 테마(#${worstGap.themeName}) 1위 대장주(${worstGap.leaderName}) 대비 일간 ${worstGap.gap.toFixed(1)}%p 후행 관찰`
-                        });
                     }
                 }
             } catch (e) {}
@@ -5558,6 +5586,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const sbMemoInput = document.getElementById('sb-memo-input');
         const sbTagRow = document.getElementById('sb-tag-row');
         if (sbMemoInput) {
+            if (typeof window.dajavataAttachWikiAutocomplete === 'function') {
+                window.dajavataAttachWikiAutocomplete(sbMemoInput);
+            }
             sbMemoInput.addEventListener('input', () => {
                 if (!activeStock || !activeStock.code) return;
                 const tags = sbTagRow
@@ -5754,10 +5785,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 if (sessionId !== briefingSessionId) return;
                 if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+                    const nmLowCat = String(stock.name || '').trim().toLowerCase();
+                    const hasKrNmCat = nmLowCat.length >= 2 && /[가-힣]/.test(nmLowCat);
                     let bestLk = null;
                     let bestD = 999;
                     mn.lockup_schedule.items.forEach(x => {
-                        if (String(x.code || '').toUpperCase() !== upCode) return;
+                        if (!x) return;
+                        const xCode = String(x.code || '').trim().toUpperCase();
+                        const xName = String(x.name || x.stockName || '').trim().toLowerCase();
+                        if (!((xCode && xCode === upCode) || (hasKrNmCat && xName === nmLowCat))) return;
                         const d = calcBriefingKstDDay(x.date);
                         if (d != null && d >= 0 && d <= 30 && d < bestD) {
                             bestD = d;
@@ -6401,7 +6437,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         rank,
                         total: stockArr.length,
                         avgDay1,
-                        leader
+                        leader,
+                        selfDay1: stockArr[foundIdx] && stockArr[foundIdx].day1 != null ? Number(stockArr[foundIdx].day1) : null
                     });
                 }
             });
@@ -6696,8 +6733,38 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (mBadge) mBadge.textContent = briefingData.market;
             }
 
-            // 핵심 지표 바 업데이트
+            // 핵심 지표 바 업데이트 + US/KR 펀더멘털 activeStock 동기화 (H-09)
             const ti = briefingData.totalInfos || {};
+            const parseBriefNum = (entry) => {
+                if (!entry || entry.value == null) return null;
+                const cleaned = String(entry.value).replace(/[^0-9.\-]/g, '');
+                if (!cleaned) return null;
+                const n = Number(cleaned);
+                return Number.isFinite(n) ? n : null;
+            };
+            let fundUpdated = false;
+            const parsedPer = parseBriefNum(ti.per);
+            const parsedPbr = parseBriefNum(ti.pbr);
+            const parsedHigh52 = parseBriefNum(ti.highPriceOf52Weeks);
+            if (parsedPer !== null) {
+                stock.PER = parsedPer;
+                if (activeStock && activeStock.code === stock.code) activeStock.PER = parsedPer;
+                fundUpdated = true;
+            }
+            if (parsedPbr !== null) {
+                stock.PBR = parsedPbr;
+                if (activeStock && activeStock.code === stock.code) activeStock.PBR = parsedPbr;
+                fundUpdated = true;
+            }
+            if (parsedHigh52 !== null && parsedHigh52 > 0) {
+                stock.high52Price = parsedHigh52;
+                if (activeStock && activeStock.code === stock.code) activeStock.high52Price = parsedHigh52;
+                fundUpdated = true;
+            }
+            if (fundUpdated && sessionId === briefingSessionId) {
+                refreshBriefingThesisBtn(stock);
+                renderBriefingDevilsAdvocate(stock, sessionId);
+            }
             if (document.getElementById('sb-m-trval')) {
                 if (ti.accumulatedTradingValue && ti.accumulatedTradingValue.value) {
                     document.getElementById('sb-m-trval').textContent = ti.accumulatedTradingValue.value;
@@ -6921,8 +6988,19 @@ document.addEventListener('DOMContentLoaded', () => {
             updateModalHeroPrice(stock.current_price, day1, day3);
 
             const extLink = document.getElementById('sb-naver-External-link');
+            if (typeof window.dajavataAttachWikiAutocomplete === 'function') {
+                window.dajavataAttachWikiAutocomplete(document.getElementById('sb-memo-input'));
+            }
             refreshBriefingThesisBtn(stock);
             renderBriefingDevilsAdvocate(stock, mySessionId);
+            if (typeof window.dajavataEnsureIntelCaches === 'function') {
+                window.dajavataEnsureIntelCaches().then(() => {
+                    if (mySessionId === briefingSessionId && activeStock) {
+                        refreshBriefingThesisBtn(activeStock);
+                        renderBriefingDevilsAdvocate(activeStock, mySessionId);
+                    }
+                }).catch(() => {});
+            }
             hydrateBriefingCatalystRibbon(stock, mySessionId);
             hydrateBriefingLocalMemo(stock);
             renderBriefingPeerStrip(stock, mySessionId);

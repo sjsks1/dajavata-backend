@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v107" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v108" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -464,6 +464,23 @@ def main():
         and "window.dajavataRenderWikiNoteHtml" in pro_js
         and "window.dajavataExportNotesMarkdown" in pro_js
         and "btn-export-notes-md" in tr_js,
+    )
+    check(
+        "v108 Full Audit 18 Fixes & TOP 6 Upgrades (Zero-Lookahead MTF, Strict 70/30 OOS + Expectancy, Intel Cache, Negative Catalyst, Wiki Autocomplete/Backlinks, Morning Triage, Backend _try_float)",
+        "computeHtfPeriodEndEpoch" in cql_js
+        and "expectancyPct" in cs_js
+        and "btExpandedKey" in cs_js
+        and "computeAccountRiskPct" in cs_js
+        and "Math.max(-99" in cs_js
+        and "tvTimeKey" in tvl_js
+        and "window.dajavataEnsureIntelCaches" in pro_js
+        and "window.dajavataFindNegativeCatalysts" in pro_js
+        and "window.dajavataAttachWikiAutocomplete" in pro_js
+        and "window.dajavataBuildMorningTriageItems" in pro_js
+        and "dj-xray-theme-cap-sel" in suite_js
+        and "dj-routine-triage-bar" in suite_js
+        and "mh-morning-triage-slot" in ch_js
+        and "def _try_float(" in main_py,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

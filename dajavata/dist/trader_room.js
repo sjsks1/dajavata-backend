@@ -517,6 +517,10 @@
             }
             try {
                 window.dispatchEvent(new CustomEvent('dajavata:vault-restored', { detail: { keys: applied } }));
+                window.dispatchEvent(new CustomEvent('dajavata:thesis-checks-updated', { detail: { source: 'vault-restore' } }));
+                window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { source: 'vault-restore' } }));
+                const restoredCap = Number(localStorage.getItem('dajavata_theme_cap_v1'));
+                window.dispatchEvent(new CustomEvent('dajavata:theme-cap-updated', { detail: { cap: [30, 40, 50, 60].includes(restoredCap) ? restoredCap : 40, source: 'vault-restore' } }));
             } catch (e) {}
             return applied;
         },
@@ -5438,11 +5442,23 @@
                 if (!codeInp || !mktSel) return;
                 const codeVal = String(codeInp.value || '').trim().toUpperCase();
                 if (!codeVal) return;
-                const isUs = typeof window.dajavataIsUsStock === 'function'
+                const isKr6 = /^[0-9][0-9A-Z]{5}$/.test(codeVal);
+                const isUs = !isKr6 && (typeof window.dajavataIsUsStock === 'function'
                     ? !!window.dajavataIsUsStock(codeVal)
-                    : (/^[A-Z][A-Z0-9.\-]{0,9}$/.test(codeVal) && !/^\d{6}$/.test(codeVal) && !/^[0-9][0-9A-Z]{5}$/.test(codeVal));
+                    : (/^[A-Z][A-Z0-9.\-]{0,9}$/.test(codeVal)));
                 if (isUs && (mktSel.value === 'KOSPI' || mktSel.value === 'KOSDAQ')) {
                     mktSel.value = 'US Equity';
+                } else if (isKr6 && mktSel.value === 'US Equity') {
+                    let nextKrMkt = 'KOSPI';
+                    try {
+                        const hit = Array.isArray(window.allStocks)
+                            ? window.allStocks.find(s => s && String(s.code || '').trim().toUpperCase() === codeVal)
+                            : null;
+                        if (hit && /KOSDAQ/i.test(String(hit.market || hit.exchange || ''))) {
+                            nextKrMkt = 'KOSDAQ';
+                        }
+                    } catch (e) {}
+                    mktSel.value = nextKrMkt;
                 }
             };
 
@@ -6752,7 +6768,9 @@
                         }
                         try {
                             window.dispatchEvent(new CustomEvent('dajavata:vault-restored', { detail: { keys: [], reset: true } }));
+                            window.dispatchEvent(new CustomEvent('dajavata:thesis-checks-updated', { detail: { source: 'vault-reset' } }));
                             window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { source: 'vault-reset' } }));
+                            window.dispatchEvent(new CustomEvent('dajavata:theme-cap-updated', { detail: { cap: 40, source: 'vault-reset' } }));
                         } catch (e) {}
                         alert("전체 워크스페이스 데이터가 초기화되었습니다.");
                         this.renderVault(container);

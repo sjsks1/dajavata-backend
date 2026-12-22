@@ -538,6 +538,7 @@
                 const results = await Promise.allSettled(
                     chunks.map(ch => fetchWithTimeout(`${API_BASE}/api/stocks/realtime?codes=${ch.join(',')}`, { cache: 'no-cache' }, 14000).then(r => r.ok ? r.json() : null))
                 );
+                const krPatchForBus = {};
                 results.forEach(res => {
                     if (res.status !== 'fulfilled' || !res.value) return;
                     const rt = (res.value && res.value.realtime) || {};
@@ -549,9 +550,16 @@
                                 chg: it.day1 != null ? Number(it.day1) : null,
                                 marcap: 0
                             };
+                            krPatchForBus[code] = {
+                                current_price: Number(it.current_price),
+                                day1: it.day1 != null ? Number(it.day1) : null
+                            };
                         }
                     });
                 });
+                if (Object.keys(krPatchForBus).length > 0 && window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                    window.DajavataLiveQuotes.upsertQuotes(krPatchForBus, { source: 'quant-hub-kr', market: 'KR' });
+                }
             }
 
             if (Object.keys(pmap).length > 0) {
@@ -606,6 +614,9 @@
             });
             if (Object.keys(umap).length === 0) return;
             liveQuantUsSyncDone = true;
+            if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                window.DajavataLiveQuotes.upsertQuotes(umap, { source: 'quant-hub-us', market: 'US' });
+            }
 
             let updated = false;
             const patchUs = (obj, kSym, kPx, kChg) => {

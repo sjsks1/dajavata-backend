@@ -4194,6 +4194,9 @@
             <!-- [0-B단] 거시 국면 펄스 바 + 연속 마켓체크 스트릭 (유휴 시간 지연 로드 · 초기 로딩 0ms) -->
             <div id="mh-macro-pulse-slot" style="display:none;"></div>
 
+            <!-- [0-C단] 오늘의 우선 점검 큐 (U-6 · 관찰 항목 0건 시 완전 숨김) -->
+            <div id="mh-morning-triage-slot" style="display:none;"></div>
+
             <!-- [1단] 당일 실시간 국내·글로벌 주요 증시 상황판 (참고 이미지 2 스타일) -->
             <div class="mh-section-block">
                 <div class="mh-sec-header">
@@ -4467,6 +4470,7 @@
         });
 
         scheduleMainHomeMacroPulse();
+        scheduleMainHomeMorningTriage();
 
         box.querySelectorAll('.mh-tm-tile').forEach(tile => {
             tile.addEventListener('click', () => {
@@ -4932,6 +4936,113 @@
         };
         if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(doFetch, { timeout: 2200 });
         else setTimeout(doFetch, 900);
+    }
+
+    let mhTriageCollapsed = false;
+    let mhTriageScheduled = false;
+
+    function renderMainHomeMorningTriage() {
+        const slot = document.getElementById('mh-morning-triage-slot');
+        if (!slot) return;
+        const items = (typeof window.dajavataBuildMorningTriageItems === 'function')
+            ? window.dajavataBuildMorningTriageItems()
+            : [];
+        if (!Array.isArray(items) || items.length === 0) {
+            slot.style.display = 'none';
+            slot.innerHTML = '';
+            return;
+        }
+        slot.style.display = 'block';
+        slot.innerHTML = `
+            <div class="mh-triage-card">
+                <div class="mh-triage-head">
+                    <div class="mh-triage-title">
+                        <span>🎯 오늘의 우선 점검 큐 (0-LLM)</span>
+                        <span class="mh-triage-cnt">${items.length}건 관찰</span>
+                    </div>
+                    <button type="button" class="mh-triage-toggle" id="mh-triage-toggle-btn">${mhTriageCollapsed ? '▼ 펼치기' : '▲ 접기'}</button>
+                </div>
+                ${mhTriageCollapsed ? '' : `
+                    <div class="mh-triage-list">
+                        ${items.slice(0, 5).map(ti => `
+                            <div class="mh-triage-row tone-${esc(ti.tone || 'info')}">
+                                <div class="mh-triage-main">
+                                    <span class="mh-triage-badge tone-${esc(ti.tone || 'info')}">${esc(ti.badge)}</span>
+                                    <strong class="mh-triage-stock">${esc(ti.name)}</strong>
+                                    <span class="mh-triage-detail">${esc(ti.detail)}</span>
+                                </div>
+                                <div class="mh-triage-actions">
+                                    <button type="button" class="mh-triage-act" data-mh-tri-act="brief" data-mh-tri-code="${esc(ti.code)}" data-mh-tri-name="${esc(ti.name)}">브리핑</button>
+                                    <button type="button" class="mh-triage-act" data-mh-tri-act="chart" data-mh-tri-code="${esc(ti.code)}" data-mh-tri-name="${esc(ti.name)}">차트</button>
+                                    <button type="button" class="mh-triage-act" data-mh-tri-act="journal" data-mh-tri-code="${esc(ti.code)}" data-mh-tri-name="${esc(ti.name)}">일지</button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                `}
+            </div>
+        `;
+        const tglBtn = slot.querySelector('#mh-triage-toggle-btn');
+        if (tglBtn) {
+            tglBtn.addEventListener('click', () => {
+                mhTriageCollapsed = !mhTriageCollapsed;
+                renderMainHomeMorningTriage();
+            });
+        }
+        slot.querySelectorAll('[data-mh-tri-act]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const act = btn.getAttribute('data-mh-tri-act');
+                const cd = btn.getAttribute('data-mh-tri-code') || '';
+                const nm = btn.getAttribute('data-mh-tri-name') || cd;
+                if (!cd) return;
+                if (act === 'brief') {
+                    const found = (Array.isArray(window.allStocks) && window.allStocks.find(s => s && String(s.code).toUpperCase() === cd.toUpperCase()))
+                        || { code: cd, name: nm, isOverseas: isUsSafe(cd), market: isUsSafe(cd) ? 'US MARKET' : 'KRX' };
+                    if (typeof window.openStockBriefingModal === 'function') window.openStockBriefingModal(found);
+                    else if (typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(cd, nm);
+                } else if (act === 'chart') {
+                    if (typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(cd, nm);
+                } else if (act === 'journal') {
+                    if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-journal', {
+                            action: 'newFromPlan',
+                            plan: {
+                                stockCode: cd,
+                                stockName: nm,
+                                market: isUsSafe(cd) ? 'US Equity' : 'KOSPI',
+                                setup: '모닝 트리아지 점검'
+                            }
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    function scheduleMainHomeMorningTriage() {
+        renderMainHomeMorningTriage();
+        if (!window._mhTriageListenersBound) {
+            window._mhTriageListenersBound = true;
+            ['dajavata:intel-caches-ready', 'dajavata:thesis-checks-updated', 'dajavata:watchlist-updated', 'dajavata:vault-restored'].forEach(evName => {
+                window.addEventListener(evName, () => {
+                    const b = document.getElementById('main-home-dashboard');
+                    if (b && b.style.display !== 'none') renderMainHomeMorningTriage();
+                });
+            });
+        }
+        if (mhTriageScheduled) return;
+        mhTriageScheduled = true;
+        const doHydrate = () => {
+            if (typeof window.dajavataEnsureIntelCaches === 'function') {
+                window.dajavataEnsureIntelCaches({ need: ['marketNote', 'quantHub', 'newsWire'] })
+                    .then(() => renderMainHomeMorningTriage())
+                    .catch(() => { mhTriageScheduled = false; });
+            } else {
+                mhTriageScheduled = false;
+            }
+        };
+        if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(doHydrate, { timeout: 2400 });
+        else setTimeout(doHydrate, 1100);
     }
 
     let mhNewsTickerItems = null;

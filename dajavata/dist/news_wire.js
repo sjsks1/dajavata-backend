@@ -830,7 +830,7 @@
         render();
     }
 
-    function renderCardHtml(entry, syncedTerms) {
+    function renderCardHtml(entry, syncedTerms, preloadedNotesMap) {
         const item = entry && entry.item ? entry.item : entry;
         const dupes = (entry && Array.isArray(entry.dupes)) ? entry.dupes : [];
         const isManualWatchHit = matchesManualWatchlist(item);
@@ -846,7 +846,7 @@
         const mktLabel = item.market === 'US' ? '🇺🇸 US' : '🇰🇷 KR';
         const aiState = state.aiSummaries[item.id];
 
-        const notesMap = getStockNotesMap();
+        const notesMap = preloadedNotesMap || getStockNotesMap();
         const tickersHtml = (item.tickers || []).map((t) => {
             const isKr = t.market === 'KR';
             const chipLabel = isKr ? `${esc(t.name)} ${esc(t.code)}` : `$${esc(t.code)}`;
@@ -1046,7 +1046,8 @@
                 <button type="button" class="nw-ctrl-btn primary" id="nw-btn-export-saved-md">📋 마크다운 리서치 복사</button>
             </div>
         ` : '';
-        let htmlStr = savedExportBar + visible.map((en) => renderCardHtml(en, syncedForRender)).join('');
+        const notesMapForFeed = getStockNotesMap();
+        let htmlStr = savedExportBar + visible.map((en) => renderCardHtml(en, syncedForRender, notesMapForFeed)).join('');
         if (clustered.length > visible.length) {
             htmlStr += `
                 <div class="nw-load-more-wrap">

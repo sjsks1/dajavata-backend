@@ -589,6 +589,14 @@
         };
     }
 
+    function tvTimeKey(t) {
+        if (t == null) return '';
+        if (typeof t === 'object' && t.year != null && t.month != null && t.day != null) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return String(t);
+    }
+
     function renderCipherPanel(hostEl, candles, res, opts = {}) {
         if (!hostEl) return;
         if (!res || !candles.length) {
@@ -677,9 +685,14 @@
 
         const startIdx = candles.length - bars;
         const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const hoverKey = opts.hoverTime != null ? tvTimeKey(opts.hoverTime) : null;
 
         // Draw Canvas 1: Cipher B (WT1/WT2 + MFI Cloud + Dots)
         const wtCv = hostEl.querySelector('#cql-tv-wt-canvas');
+        if (wtCv && wtCv.clientWidth <= 0 && !opts._rafRetried) {
+            requestAnimationFrame(() => renderCipherPanel(hostEl, candles, res, { ...opts, _rafRetried: true }));
+            return;
+        }
         if (wtCv) {
             const cw = Math.max(240, wtCv.clientWidth || 440);
             const ch = 170;
@@ -754,8 +767,8 @@
             });
 
             // Crosshair sync line if provided
-            if (opts.hoverTime != null) {
-                const hi = candles.findIndex((c, i) => i >= startIdx && String(c.time) === String(opts.hoverTime));
+            if (hoverKey) {
+                const hi = candles.findIndex((c, i) => i >= startIdx && tvTimeKey(c.time) === hoverKey);
                 if (hi >= startIdx) {
                     const hx = sx(hi - startIdx);
                     ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
@@ -817,8 +830,8 @@
                 ctx.setLineDash([]);
             });
 
-            if (opts.hoverTime != null) {
-                const hi = candles.findIndex((c, i) => i >= startIdx && String(c.time) === String(opts.hoverTime));
+            if (hoverKey) {
+                const hi = candles.findIndex((c, i) => i >= startIdx && tvTimeKey(c.time) === hoverKey);
                 if (hi >= startIdx) {
                     const hx = sx(hi - startIdx);
                     ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';

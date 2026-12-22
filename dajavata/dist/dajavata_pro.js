@@ -156,13 +156,219 @@
     }
 
     function calcOffHigh52(stock) {
-        if (stock?.high52 === null || stock?.high52 === undefined || stock?.high52 === '') return null;
-        const h52 = Number(stock.high52);
-        if (isNaN(h52)) return null;
-        if (h52 >= 0) return -100 * h52 / (100 + h52);
-        if (h52 > -99) return h52;
+        if (stock && stock.high52 !== null && stock.high52 !== undefined && stock.high52 !== '') {
+            const h52 = Number(stock.high52);
+            if (!isNaN(h52)) {
+                if (h52 >= 0) return -100 * h52 / (100 + h52);
+                if (h52 > -99) return h52;
+            }
+        }
+        const directRaw = stock ? (stock.offHigh52Direct !== undefined && stock.offHigh52Direct !== null && stock.offHigh52Direct !== ''
+            ? stock.offHigh52Direct
+            : stock.fromHigh52) : null;
+        if (directRaw !== null && directRaw !== undefined && directRaw !== '') {
+            const dNum = Number(directRaw);
+            if (Number.isFinite(dNum) && dNum > -99.9 && dNum <= 10) return dNum;
+        }
         return null;
     }
+
+    // =========================================================================
+    // 0-0. Shared 0-LLM Intel Cache Loader (H-03) & Negative-Catalyst Bridge (U-2)
+    // =========================================================================
+    const _intelCacheInFlight = {};
+    const NEGATIVE_CATALYST_RE = /유상증자|전환사채|\bCB\b|신주인수권|\bBW\b|무상감자|감자 결정|횡령|배임|거래정지|상장폐지|불성실공시|Form\s*4.*(매도|Sell)|Secondary\s*Offering|Share\s*Dilution|SEC\s*Investigation/i;
+
+    async function _fetchIntelJson(url, timeoutMs = 5500) {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+            const res = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
+            if (!res || !res.ok) return null;
+            return await res.json();
+        } catch (e) {
+            return null;
+        } finally {
+            clearTimeout(tid);
+        }
+    }
+
+    function ensureIntelCaches(opts = {}) {
+        const needList = Array.isArray(opts && opts.need) && opts.need.length > 0
+            ? opts.need
+            : ['marketNote', 'quantHub', 'newsWire', 'themeDetails'];
+        const cb = Math.floor(Date.now() / 120000);
+        const loadedNow = [];
+        const jobs = [];
+
+        if (needList.includes('marketNote') && !window._dajavataMarketNoteCache) {
+            if (!_intelCacheInFlight.marketNote) {
+                _intelCacheInFlight.marketNote = _fetchIntelJson(`data/market_note_cache.json?t=${cb}`, 5500)
+                    .then(d => {
+                        if (d && typeof d === 'object') {
+                            window._dajavataMarketNoteCache = d;
+                            loadedNow.push('marketNote');
+                            return d;
+                        }
+                        return null;
+                    })
+                    .catch(() => null)
+                    .finally(() => { delete _intelCacheInFlight.marketNote; });
+            }
+            jobs.push(_intelCacheInFlight.marketNote);
+        }
+
+        if (needList.includes('quantHub') && !window._dajavataQuantHubCache) {
+            if (!_intelCacheInFlight.quantHub) {
+                _intelCacheInFlight.quantHub = (async () => {
+                    let qh = null;
+                    if (window._dajavataQuantHubPromise) {
+                        try { qh = await window._dajavataQuantHubPromise; } catch (e) {}
+                    }
+                    if (!qh && typeof window.dajavataLoadQuantHubCache === 'function') {
+                        try { qh = await window.dajavataLoadQuantHubCache(); } catch (e) {}
+                    }
+                    if (!qh) {
+                        qh = await _fetchIntelJson(`data/quant_hub_cache.json?t=${cb}`, 7000);
+                    }
+                    if (qh && typeof qh === 'object' && (qh.market_view || qh.rising || qh.calendar)) {
+                        window._dajavataQuantHubCache = qh;
+                        proState.quantCache = qh;
+                        if (!Array.isArray(proState.usScreenerPool) || proState.usScreenerPool.length === 0) {
+                            try { proState.usScreenerPool = buildUsScreenerPool(qh); } catch (e) {}
+                        }
+                        loadedNow.push('quantHub');
+                        return qh;
+                    }
+                    return null;
+                })().catch(() => null).finally(() => { delete _intelCacheInFlight.quantHub; });
+            }
+            jobs.push(_intelCacheInFlight.quantHub);
+        }
+
+        if (needList.includes('newsWire') && !window._dajavataNewsWireCache) {
+            if (!_intelCacheInFlight.newsWire) {
+                _intelCacheInFlight.newsWire = _fetchIntelJson(`data/news_wire_cache.json?t=${cb}`, 5500)
+                    .then(d => {
+                        if (d && typeof d === 'object' && Array.isArray(d.items)) {
+                            window._dajavataNewsWireCache = d;
+                            loadedNow.push('newsWire');
+                            return d;
+                        }
+                        return null;
+                    })
+                    .catch(() => null)
+                    .finally(() => { delete _intelCacheInFlight.newsWire; });
+            }
+            jobs.push(_intelCacheInFlight.newsWire);
+        }
+
+        if (needList.includes('themeDetails') && (!window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 20)) {
+            if (!_intelCacheInFlight.themeDetails) {
+                const fetcher = (typeof window.dajavataGetThemeDetailsStore === 'function')
+                    ? Promise.resolve(window.dajavataGetThemeDetailsStore()).catch(() => null)
+                    : _fetchIntelJson(`data/theme_details.json?t=${Math.floor(Date.now() / 180000)}`, 6000);
+                _intelCacheInFlight.themeDetails = fetcher
+                    .then(d => {
+                        if (d && typeof d === 'object' && Object.keys(d).length > 20) {
+                            window.globalThemeDetailsStore = d;
+                            loadedNow.push('themeDetails');
+                            return d;
+                        }
+                        return null;
+                    })
+                    .catch(() => null)
+                    .finally(() => { delete _intelCacheInFlight.themeDetails; });
+            }
+            jobs.push(_intelCacheInFlight.themeDetails);
+        }
+
+        if (jobs.length === 0) {
+            return Promise.resolve({
+                loaded: [],
+                marketNote: window._dajavataMarketNoteCache || null,
+                quantHub: window._dajavataQuantHubCache || null,
+                newsWire: window._dajavataNewsWireCache || null,
+                themeDetails: window.globalThemeDetailsStore || null
+            });
+        }
+
+        return Promise.allSettled(jobs).then(() => {
+            if (loadedNow.length > 0) {
+                try {
+                    window.dispatchEvent(new CustomEvent('dajavata:intel-caches-ready', { detail: { loaded: loadedNow } }));
+                } catch (e) {}
+            }
+            return {
+                loaded: loadedNow,
+                marketNote: window._dajavataMarketNoteCache || null,
+                quantHub: window._dajavataQuantHubCache || null,
+                newsWire: window._dajavataNewsWireCache || null,
+                themeDetails: window.globalThemeDetailsStore || null
+            };
+        });
+    }
+
+    function findNegativeCatalysts(code, name) {
+        const nw = window._dajavataNewsWireCache;
+        const items = (nw && Array.isArray(nw.items)) ? nw.items : [];
+        if (items.length === 0) return [];
+        const upCode = String(code || '').trim().toUpperCase();
+        const nmStr = String(name || '').trim();
+        const nmLow = nmStr.toLowerCase();
+        const hasKrName = nmLow.length >= 2 && /[가-힣]/.test(nmLow);
+        if (!upCode && !hasKrName) return [];
+
+        const codeWordRe = (upCode && /^[A-Z0-9.\-]{1,6}$/.test(upCode) && !isKrStockCode(upCode))
+            ? new RegExp(`(?:^|[^A-Z0-9])${upCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^A-Z0-9])`, 'i')
+            : null;
+
+        const out = [];
+        const seenTitle = new Set();
+        for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            if (!it) continue;
+            const title = String(it.title || '').trim();
+            const summary = String(it.summary || '').trim();
+            const hay = `${title} ${summary}`;
+            const kwMatch = hay.match(NEGATIVE_CATALYST_RE);
+            if (!kwMatch) continue;
+
+            let matched = false;
+            if (Array.isArray(it.tickers) && it.tickers.length > 0) {
+                matched = it.tickers.some(t => {
+                    if (!t) return false;
+                    const tc = String(t.code || t.symbol || '').trim().toUpperCase();
+                    const tn = String(t.name || '').trim().toLowerCase();
+                    return (upCode && tc === upCode) || (hasKrName && tn === nmLow);
+                });
+            }
+            if (!matched) {
+                if (upCode && isKrStockCode(upCode) && hay.includes(upCode)) matched = true;
+                else if (codeWordRe && codeWordRe.test(hay)) matched = true;
+                else if (hasKrName && hay.toLowerCase().includes(nmLow)) matched = true;
+            }
+            if (!matched) continue;
+
+            const normT = title.replace(/\s+/g, ' ').slice(0, 48).toLowerCase();
+            if (seenTitle.has(normT)) continue;
+            seenTitle.add(normT);
+
+            const dtRaw = String(it.publishedAt || it.published || it.timeStr || '').trim();
+            out.push({
+                title: title || '(제목 없음)',
+                source: String(it.source || it.badge || '속보/공시').trim(),
+                date: dtRaw.slice(0, 16),
+                url: String(it.url || '').trim(),
+                keyword: String(kwMatch[0] || '').trim()
+            });
+            if (out.length >= 2) break;
+        }
+        return out;
+    }
+
+    window.dajavataEnsureIntelCaches = ensureIntelCaches;
+    window.dajavataFindNegativeCatalysts = findNegativeCatalysts;
 
     function showProToast(msg, isAlert = false) {
         let el = document.getElementById('dajavata-pro-toast');
@@ -245,14 +451,42 @@
         });
     }
 
-    function resolveStockByWikiTerm(rawTerm) {
-        const term = String(rawTerm || '').trim();
-        if (!term) return null;
-        const up = term.toUpperCase();
-        const low = term.toLowerCase();
+    const WIKI_US_ALIAS_MAP = {
+        apple: { code: 'AAPL', name: 'Apple' },
+        '애플': { code: 'AAPL', name: '애플' },
+        nvidia: { code: 'NVDA', name: 'NVIDIA' },
+        '엔비디아': { code: 'NVDA', name: '엔비디아' },
+        tesla: { code: 'TSLA', name: 'Tesla' },
+        '테슬라': { code: 'TSLA', name: '테슬라' },
+        microsoft: { code: 'MSFT', name: 'Microsoft' },
+        '마이크로소프트': { code: 'MSFT', name: '마이크로소프트' },
+        google: { code: 'GOOGL', name: 'Alphabet' },
+        alphabet: { code: 'GOOGL', name: 'Alphabet' },
+        '구글': { code: 'GOOGL', name: '구글' },
+        '알파벳': { code: 'GOOGL', name: '알파벳' },
+        amazon: { code: 'AMZN', name: 'Amazon' },
+        '아마존': { code: 'AMZN', name: '아마존' },
+        meta: { code: 'META', name: 'Meta Platforms' },
+        '메타': { code: 'META', name: '메타' },
+        tsmc: { code: 'TSM', name: 'TSMC' },
+        '대만반도체': { code: 'TSM', name: 'TSMC' },
+        broadcom: { code: 'AVGO', name: 'Broadcom' },
+        '브로드컴': { code: 'AVGO', name: '브로드컴' },
+        amd: { code: 'AMD', name: 'AMD' },
+        netflix: { code: 'NFLX', name: 'Netflix' },
+        '넷플릭스': { code: 'NFLX', name: '넷플릭스' },
+        palantir: { code: 'PLTR', name: 'Palantir' },
+        '팔란티어': { code: 'PLTR', name: '팔란티어' },
+        'eli lilly': { code: 'LLY', name: 'Eli Lilly' },
+        '일라이릴리': { code: 'LLY', name: '일라이릴리' },
+        berkshire: { code: 'BRK-B', name: 'Berkshire Hathaway' },
+        '버크셔': { code: 'BRK-B', name: '버크셔 해서웨이' }
+    };
 
+    function collectWikiLookupPools() {
         const krPool = Array.isArray(window.allStocks) ? window.allStocks : [];
         const usPool = Array.isArray(proState.usPool) ? proState.usPool : [];
+        const usScr = Array.isArray(proState.usScreenerPool) ? proState.usScreenerPool : [];
         const scState = (window.ChartScanner && typeof window.ChartScanner.getState === 'function')
             ? window.ChartScanner.getState()
             : null;
@@ -265,7 +499,53 @@
             } catch (e) { return []; }
         })();
 
-        const pools = [krPool, wl, usPool, scStocks, scUs];
+        const mhUs = [];
+        try {
+            const trees = window.MainHome && typeof window.MainHome.getSectorTrees === 'function'
+                ? window.MainHome.getSectorTrees()
+                : null;
+            if (trees && Array.isArray(trees.us)) {
+                trees.us.forEach(sec => {
+                    (sec.stocks || []).forEach(st => {
+                        if (st && st.code) mhUs.push({ code: st.code, name: st.fullName || st.name || st.code });
+                    });
+                });
+            }
+        } catch (e) {}
+
+        const qhUs = [];
+        try {
+            const qh = window._dajavataQuantHubCache || proState.quantCache;
+            if (qh) {
+                (qh.market_view && Array.isArray(qh.market_view.us) ? qh.market_view.us : []).forEach(it => {
+                    if (it && (it.ticker || it.s)) qhUs.push({ code: it.ticker || it.s, name: it.name || it.ticker || it.s });
+                });
+                (qh.promising && Array.isArray(qh.promising.us) ? qh.promising.us : []).forEach(it => {
+                    if (it && it.s) qhUs.push({ code: it.s, name: it.n || it.s });
+                });
+                if (qh.rising && qh.rising.us && qh.rising.us.info && typeof qh.rising.us.info === 'object') {
+                    Object.entries(qh.rising.us.info).forEach(([sym, info]) => {
+                        if (sym && info) qhUs.push({ code: sym, name: info.n || sym });
+                    });
+                }
+            }
+        } catch (e) {}
+
+        return [krPool, wl, mhUs, usScr, usPool, qhUs, scStocks, scUs];
+    }
+
+    function resolveStockByWikiTerm(rawTerm) {
+        const term = String(rawTerm || '').trim();
+        if (!term) return null;
+        const up = term.toUpperCase();
+        const low = term.toLowerCase();
+
+        // 0) Built-in KR/EN US Mega-Cap alias map
+        if (Object.prototype.hasOwnProperty.call(WIKI_US_ALIAS_MAP, low)) {
+            return { ...WIKI_US_ALIAS_MAP[low] };
+        }
+
+        const pools = collectWikiLookupPools();
         // 1) Exact code match
         for (const p of pools) {
             const hit = p.find(s => s && String(s.code || s.symbol || '').trim().toUpperCase() === up);
@@ -283,12 +563,217 @@
                 if (hit) return { code: String(hit.code || hit.symbol).trim().toUpperCase(), name: String(hit.name || hit.code).trim() };
             }
         }
-        // 4) Direct valid code/ticker fallback
-        if (isKrStockCode(up) || /^[A-Z]{1,6}([.-][A-Z])?$/.test(up)) {
+        // 4) Strict ALL-CAPS US ticker or 6-char KRX code fallback (prevents [[Apple]] -> APPLE)
+        if (isKrStockCode(up) || /^[A-Z]{1,5}([.-][A-Z])?$/.test(term)) {
             return { code: up, name: up };
         }
         return null;
     }
+
+    // U-5: [[ Live Autocomplete Popover (#pro-wiki-ac-pop)
+    let _wikiAcPopEl = null;
+    let _wikiAcState = null;
+
+    function closeWikiAutocomplete() {
+        if (_wikiAcPopEl) {
+            _wikiAcPopEl.classList.remove('open');
+            _wikiAcPopEl.innerHTML = '';
+        }
+        _wikiAcState = null;
+    }
+
+    function queryWikiSuggestions(rawQ, limit = 6) {
+        const q = String(rawQ || '').trim().toLowerCase();
+        const qUp = q.toUpperCase();
+        const out = [];
+        const seen = new Set();
+        const pushItem = (code, name, kind) => {
+            const c = String(code || '').trim().toUpperCase();
+            if (!c || seen.has(c)) return;
+            seen.add(c);
+            out.push({ code: c, name: String(name || c).trim(), kind });
+        };
+
+        // 1) Alias exact/prefix matches
+        Object.entries(WIKI_US_ALIAS_MAP).forEach(([k, v]) => {
+            if (!q || k.includes(q) || v.code.toLowerCase().includes(q) || v.name.toLowerCase().includes(q)) {
+                if (q) pushItem(v.code, v.name, 'us');
+            }
+        });
+
+        // 2) Watchlist & Recent stocks first when query is empty or matches
+        const wl = loadWatchlist();
+        wl.forEach(w => {
+            if (!w || !w.code) return;
+            const c = String(w.code).toUpperCase();
+            const n = String(w.name || c);
+            if (!q || c.toLowerCase().includes(q) || n.toLowerCase().includes(q)) {
+                pushItem(c, n, isUsStockCode(c) ? 'us' : 'kr');
+            }
+        });
+
+        // 3) KR allStocks (sorted by exact/startsWith/marcap)
+        const krPool = Array.isArray(window.allStocks) ? window.allStocks : [];
+        if (q) {
+            krPool
+                .filter(s => s && (String(s.name || '').toLowerCase().includes(q) || String(s.code || '').toLowerCase().includes(q)))
+                .sort((a, b) => {
+                    const ae = String(a.name || '').toLowerCase().startsWith(q) || String(a.code || '').toLowerCase() === q;
+                    const be = String(b.name || '').toLowerCase().startsWith(q) || String(b.code || '').toLowerCase() === q;
+                    if (ae !== be) return ae ? -1 : 1;
+                    return (Number(b.marcap) || 0) - (Number(a.marcap) || 0);
+                })
+                .slice(0, 6)
+                .forEach(s => pushItem(s.code, s.name, 'kr'));
+        } else if (out.length < limit) {
+            krPool.slice(0, 4).forEach(s => pushItem(s.code, s.name, 'kr'));
+        }
+
+        // 4) US Sector Tree + US Pool + QuantHub
+        if (q && out.length < limit + 4) {
+            const pools = collectWikiLookupPools().slice(2);
+            for (const p of pools) {
+                for (let i = 0; i < p.length && out.length < limit + 6; i++) {
+                    const s = p[i];
+                    if (!s) continue;
+                    const c = String(s.code || s.symbol || '').trim().toUpperCase();
+                    const n = String(s.name || c).trim();
+                    if (!c || seen.has(c)) continue;
+                    if (c === qUp || c.toLowerCase().startsWith(q) || n.toLowerCase().includes(q)) {
+                        pushItem(c, n, isUsStockCode(c) ? 'us' : 'kr');
+                    }
+                }
+            }
+        }
+        return out.slice(0, limit);
+    }
+
+    function ensureWikiAcPopover() {
+        if (_wikiAcPopEl && document.body.contains(_wikiAcPopEl)) return _wikiAcPopEl;
+        const el = document.createElement('div');
+        el.id = 'pro-wiki-ac-pop';
+        el.className = 'pro-wiki-ac-pop';
+        el.setAttribute('role', 'listbox');
+        document.body.appendChild(el);
+        _wikiAcPopEl = el;
+        return el;
+    }
+
+    function applyWikiAcSelection(item) {
+        if (!_wikiAcState || !item) return;
+        const { inputEl, startIdx, cursorPos } = _wikiAcState;
+        const val = String(inputEl.value || '');
+        const label = isUsStockCode(item.code) ? item.code : (item.name || item.code);
+        const before = val.slice(0, startIdx);
+        let after = val.slice(cursorPos);
+        if (after.startsWith(']]')) after = after.slice(2);
+        const inserted = `[[${label}]]`;
+        inputEl.value = before + inserted + after;
+        const nextPos = before.length + inserted.length;
+        try {
+            inputEl.focus();
+            inputEl.setSelectionRange(nextPos, nextPos);
+        } catch (e) {}
+        closeWikiAutocomplete();
+        inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function renderWikiAcPopover() {
+        if (!_wikiAcState) return closeWikiAutocomplete();
+        const { inputEl, items, activeIdx } = _wikiAcState;
+        if (!items.length) return closeWikiAutocomplete();
+        const pop = ensureWikiAcPopover();
+        pop.innerHTML = items.map((it, idx) => `
+            <button type="button" class="pro-wiki-ac-item ${idx === activeIdx ? 'active' : ''}" data-wac-idx="${idx}" role="option">
+                <span class="pro-wiki-ac-left">
+                    <span class="pro-wiki-ac-badge ${it.kind === 'us' ? 'us' : 'kr'}">${it.kind === 'us' ? 'US' : 'KRX'}</span>
+                    <strong class="pro-wiki-ac-name">${esc(it.name)}</strong>
+                </span>
+                <span class="pro-wiki-ac-code">${esc(it.code)}</span>
+            </button>
+        `).join('');
+
+        const rect = inputEl.getBoundingClientRect();
+        const popW = Math.min(310, Math.max(220, window.innerWidth - 20));
+        const left = Math.max(10, Math.min(rect.left, window.innerWidth - popW - 10));
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const estH = Math.min(240, items.length * 36 + 12);
+        const top = spaceBelow >= estH + 8
+            ? rect.bottom + 4
+            : Math.max(10, rect.top - estH - 4);
+        pop.style.width = `${popW}px`;
+        pop.style.left = `${Math.round(left)}px`;
+        pop.style.top = `${Math.round(top)}px`;
+        pop.classList.add('open');
+
+        pop.querySelectorAll('.pro-wiki-ac-item').forEach(btn => {
+            btn.addEventListener('mousedown', (ev) => {
+                ev.preventDefault();
+                const i = Number(btn.getAttribute('data-wac-idx'));
+                if (_wikiAcState && _wikiAcState.items[i]) applyWikiAcSelection(_wikiAcState.items[i]);
+            });
+            btn.addEventListener('mouseenter', () => {
+                if (!_wikiAcState) return;
+                _wikiAcState.activeIdx = Number(btn.getAttribute('data-wac-idx'));
+                pop.querySelectorAll('.pro-wiki-ac-item').forEach((b, j) => b.classList.toggle('active', j === _wikiAcState.activeIdx));
+            });
+        });
+    }
+
+    function attachWikiAutocomplete(inputEl) {
+        if (!inputEl || inputEl._dajavataWikiAcBound) return;
+        inputEl._dajavataWikiAcBound = true;
+
+        const updateFromInput = () => {
+            const val = String(inputEl.value || '');
+            const cursorPos = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : val.length;
+            const before = val.slice(0, cursorPos);
+            const m = before.match(/\[\[([^\]\[\n]{0,30})$/);
+            if (!m) {
+                if (_wikiAcState && _wikiAcState.inputEl === inputEl) closeWikiAutocomplete();
+                return;
+            }
+            const query = m[1];
+            const startIdx = cursorPos - m[0].length;
+            const items = queryWikiSuggestions(query, 6);
+            if (!items.length) {
+                closeWikiAutocomplete();
+                return;
+            }
+            _wikiAcState = { inputEl, startIdx, cursorPos, items, activeIdx: 0 };
+            renderWikiAcPopover();
+        };
+
+        inputEl.addEventListener('input', updateFromInput);
+        inputEl.addEventListener('click', updateFromInput);
+        inputEl.addEventListener('blur', () => {
+            setTimeout(() => {
+                if (_wikiAcState && _wikiAcState.inputEl === inputEl) closeWikiAutocomplete();
+            }, 140);
+        });
+        inputEl.addEventListener('keydown', (e) => {
+            if (!_wikiAcState || _wikiAcState.inputEl !== inputEl || !_wikiAcPopEl || !_wikiAcPopEl.classList.contains('open')) return;
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                _wikiAcState.activeIdx = (_wikiAcState.activeIdx + 1) % _wikiAcState.items.length;
+                renderWikiAcPopover();
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                _wikiAcState.activeIdx = (_wikiAcState.activeIdx - 1 + _wikiAcState.items.length) % _wikiAcState.items.length;
+                renderWikiAcPopover();
+            } else if (e.key === 'Enter' || e.key === 'Tab') {
+                e.preventDefault();
+                e.stopPropagation();
+                applyWikiAcSelection(_wikiAcState.items[_wikiAcState.activeIdx]);
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeWikiAutocomplete();
+            }
+        });
+    }
+
+    window.dajavataAttachWikiAutocomplete = attachWikiAutocomplete;
 
     if (!window._dajavataWikilinkBound) {
         window._dajavataWikilinkBound = true;
@@ -303,10 +788,15 @@
                 showProToast(`'${term}' 종목을 찾지 못했습니다. (종목명 또는 코드 확인)`, true);
                 return;
             }
-            const briefOv = document.getElementById('stock-briefing-modal-overlay');
-            if (briefOv) briefOv.classList.remove('active');
+            if (typeof window.closeStockBriefingModal === 'function') {
+                window.closeStockBriefingModal();
+            } else {
+                const briefOv = document.getElementById('stock-briefing-modal-overlay');
+                if (briefOv) briefOv.classList.remove('active');
+            }
             const thOv = document.getElementById('pro-thesis-modal');
             if (thOv) thOv.classList.remove('open');
+            closeWikiAutocomplete();
             if (typeof window.openInDajavataScanner === 'function') {
                 window.openInDajavataScanner(resolved.code, resolved.name || resolved.code);
             } else {
@@ -387,8 +877,54 @@
             return cd;
         };
 
+        const indentMd = (str) => String(str || '').trim().replace(/\r?\n/g, '\n  ');
+
+        // U-5: Build Backlinks map across all notes / thesis / watchlist memos
+        const nameByCodeMap = new Map();
+        codes.forEach(cd => nameByCodeMap.set(cd, resolveName(cd)));
+        const backlinksMap = new Map(); // targetCode -> Array<{ fromCode, fromName }>
+        const backlinkSeen = new Set();
+        const addBacklink = (targetCode, fromCode) => {
+            const t = String(targetCode || '').trim().toUpperCase();
+            const f = String(fromCode || '').trim().toUpperCase();
+            if (!t || !f || t === f) return;
+            const k = `${t}<-${f}`;
+            if (backlinkSeen.has(k)) return;
+            backlinkSeen.add(k);
+            if (!backlinksMap.has(t)) backlinksMap.set(t, []);
+            backlinksMap.get(t).push({ fromCode: f, fromName: nameByCodeMap.get(f) || resolveName(f) });
+        };
+
+        codes.forEach(srcCode => {
+            const noteRec = notesObj[srcCode] || null;
+            const thRec = thesisObj[srcCode] || null;
+            const wlRec = wlMap.get(srcCode) || null;
+            const combinedText = [
+                thRec && thRec.thesis ? String(thRec.thesis) : '',
+                noteRec && noteRec.memo ? String(noteRec.memo) : '',
+                wlRec && wlRec.memo ? String(wlRec.memo) : ''
+            ].join('\n');
+            const matches = combinedText.matchAll(/\[\[([^\]\n]{1,40})\]\]/g);
+            for (const m of matches) {
+                const rawTerm = String(m[1] || '').trim();
+                if (!rawTerm) continue;
+                const res = resolveStockByWikiTerm(rawTerm);
+                if (res && res.code) {
+                    addBacklink(res.code, srcCode);
+                } else {
+                    const lowT = rawTerm.toLowerCase();
+                    for (const [candCode, candName] of nameByCodeMap.entries()) {
+                        if (candCode.toLowerCase() === lowT || String(candName || '').toLowerCase() === lowT) {
+                            addBacklink(candCode, srcCode);
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
         codes.forEach(cd => {
-            const nm = resolveName(cd);
+            const nm = nameByCodeMap.get(cd) || cd;
             const noteRec = notesObj[cd] || null;
             const thRec = thesisObj[cd] || null;
             const wlRec = wlMap.get(cd) || null;
@@ -399,7 +935,7 @@
                 lines.push(`- **태그:** ${noteRec.tags.join(' ')}`);
             }
             if (thRec && String(thRec.thesis || '').trim()) {
-                lines.push(`- **투자 논리 (Thesis):** ${String(thRec.thesis).trim()}`);
+                lines.push(`- **투자 논리 (Thesis):** ${indentMd(thRec.thesis)}`);
             }
             if (ev && Array.isArray(ev.results) && ev.results.length > 0) {
                 lines.push('- **0-LLM 킬스위치 규칙:**');
@@ -410,10 +946,10 @@
                 });
             }
             if (noteRec && String(noteRec.memo || '').trim()) {
-                lines.push(`- **개인 메모:** ${String(noteRec.memo).trim()}`);
+                lines.push(`- **개인 메모:** ${indentMd(noteRec.memo)}`);
             }
             if (wlRec && String(wlRec.memo || '').trim()) {
-                lines.push(`- **워치리스트 메모:** ${String(wlRec.memo).trim()}`);
+                lines.push(`- **워치리스트 메모:** ${indentMd(wlRec.memo)}`);
             }
             if (wlRec && (Number(wlRec.targetPrice) > 0 || Number(wlRec.stopPrice) > 0)) {
                 const isUs = isUsStockCode(cd);
@@ -423,6 +959,13 @@
                 if (Number(wlRec.targetPrice) > 0) parts.push(`목표가 ${fp(wlRec.targetPrice)}`);
                 if (Number(wlRec.stopPrice) > 0) parts.push(`손절가 ${fp(wlRec.stopPrice)}`);
                 if (parts.length) lines.push(`- **감시 기준선:** ${parts.join(' / ')}`);
+            }
+            const bl = backlinksMap.get(cd);
+            if (Array.isArray(bl) && bl.length > 0) {
+                lines.push('### 🔗 역링크 (Backlinks)');
+                bl.forEach(b => {
+                    lines.push(`- [[${b.fromName}]] (${b.fromCode})`);
+                });
             }
             lines.push('');
         });
@@ -483,7 +1026,34 @@
         if (!up) return {};
         const isUs = isUsStockCode(up);
         const krMatch = Array.isArray(window.allStocks) ? window.allStocks.find(s => s && String(s.code || '').toUpperCase() === up) : null;
-        const usMatch = Array.isArray(proState.usPool) ? proState.usPool.find(u => u && String(u.code || '').toUpperCase() === up) : null;
+        const usPoolMatch = Array.isArray(proState.usPool) ? proState.usPool.find(u => u && String(u.code || '').toUpperCase() === up) : null;
+        const usScrMatch = Array.isArray(proState.usScreenerPool) ? proState.usScreenerPool.find(u => u && String(u.code || '').toUpperCase() === up) : null;
+
+        // H-09: Synchronous US fundamentals fallback from window._dajavataQuantHubCache
+        let qhMatch = null;
+        if (isUs) {
+            const qh = window._dajavataQuantHubCache || proState.quantCache;
+            if (qh && typeof qh === 'object') {
+                const promHit = (qh.promising && Array.isArray(qh.promising.us))
+                    ? qh.promising.us.find(it => it && String(it.s || '').trim().toUpperCase() === up)
+                    : null;
+                const mvHit = (qh.market_view && Array.isArray(qh.market_view.us))
+                    ? qh.market_view.us.find(it => it && String(it.ticker || it.s || '').trim().toUpperCase() === up)
+                    : null;
+                const riseHit = (qh.rising && qh.rising.us && qh.rising.us.info && qh.rising.us.info[up]) || null;
+                if (promHit || mvHit || riseHit) {
+                    qhMatch = {
+                        code: up,
+                        name: (mvHit && mvHit.name) || (promHit && promHit.n) || (riseHit && riseHit.n) || up,
+                        price: Number((mvHit && mvHit.price) || (promHit && promHit.px) || (riseHit && riseHit.p) || 0),
+                        PER: (promHit && promHit.pe != null && promHit.pe !== '') ? Number(promHit.pe) : ((mvHit && mvHit.per != null) ? Number(mvHit.per) : undefined),
+                        PBR: (promHit && promHit.pb != null && promHit.pb !== '') ? Number(promHit.pb) : ((mvHit && mvHit.pbr != null) ? Number(mvHit.pbr) : undefined),
+                        offHigh52Direct: (promHit && promHit.fh != null && promHit.fh !== '' && Number.isFinite(Number(promHit.fh))) ? Number(promHit.fh) : undefined
+                    };
+                }
+            }
+        }
+
         let wlMatch = null;
         try {
             const rawWl = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
@@ -491,27 +1061,43 @@
         } catch (e) {}
 
         const liveQ = getLiveBusQuote(up);
-        const base = Object.assign({}, usMatch || {}, krMatch || {}, stockHint || {});
+        const base = Object.assign({}, usPoolMatch || {}, qhMatch || {}, usScrMatch || {}, krMatch || {}, stockHint || {});
         const fallbackPx = Number(
             (stockHint && (stockHint.current_price || stockHint.price || stockHint.lastPrice))
             || (wlMatch && wlMatch.lastPrice)
             || (krMatch && krMatch.current_price)
-            || (usMatch && usMatch.price)
+            || (usScrMatch && usScrMatch.current_price)
+            || (qhMatch && qhMatch.price)
+            || (usPoolMatch && usPoolMatch.price)
             || 0
         );
         const price = (liveQ && liveQ.price !== null) ? liveQ.price : fallbackPx;
-        const name = String((stockHint && stockHint.name) || (wlMatch && wlMatch.name) || (krMatch && krMatch.name) || (usMatch && usMatch.name) || up).trim();
+        const name = String(
+            (stockHint && stockHint.name)
+            || (wlMatch && wlMatch.name)
+            || (krMatch && krMatch.name)
+            || (usScrMatch && usScrMatch.name)
+            || (qhMatch && qhMatch.name)
+            || (usPoolMatch && usPoolMatch.name)
+            || up
+        ).trim();
 
         let offHigh52 = calcOffHigh52(base);
         if (offHigh52 === null && krMatch) offHigh52 = calcOffHigh52(krMatch);
-        if (offHigh52 === null && base.high52Price > 0 && price > 0) {
+        if (offHigh52 === null && usScrMatch) offHigh52 = calcOffHigh52(usScrMatch);
+        if (offHigh52 === null && qhMatch) offHigh52 = calcOffHigh52(qhMatch);
+        if (offHigh52 === null && Number(base.high52Price) > 0 && price > 0) {
             offHigh52 = ((price - Number(base.high52Price)) / Number(base.high52Price)) * 100;
         }
 
-        const perRaw = base.PER != null ? base.PER : (base.per != null ? base.per : (krMatch && krMatch.PER));
-        const pbrRaw = base.PBR != null ? base.PBR : (base.pbr != null ? base.pbr : (krMatch && krMatch.PBR));
-        const per = (perRaw !== undefined && perRaw !== null && perRaw !== '' && Number.isFinite(Number(perRaw))) ? Number(perRaw) : null;
-        const pbr = (pbrRaw !== undefined && pbrRaw !== null && pbrRaw !== '' && Number.isFinite(Number(pbrRaw))) ? Number(pbrRaw) : null;
+        const pickFinite = (...vals) => {
+            for (const v of vals) {
+                if (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v))) return Number(v);
+            }
+            return null;
+        };
+        const per = pickFinite(stockHint && stockHint.PER, stockHint && stockHint.per, base.PER, base.per, krMatch && krMatch.PER, usScrMatch && usScrMatch.PER, qhMatch && qhMatch.PER);
+        const pbr = pickFinite(stockHint && stockHint.PBR, stockHint && stockHint.pbr, base.PBR, base.pbr, krMatch && krMatch.PBR, usScrMatch && usScrMatch.PBR, qhMatch && qhMatch.PBR);
 
         return { code: up, name, isUs, price: Number.isFinite(price) ? price : 0, offHigh52, per, pbr };
     }
@@ -668,14 +1254,24 @@
                     actualText = `52주 고점 대비 -${ddPct.toFixed(1)}%`;
                 }
             } else if (metric === 'per_gte') {
-                if (snap.per !== null && snap.per > 0 && Number.isFinite(val)) {
-                    status = snap.per >= val ? 'triggered' : 'clear';
-                    actualText = `현재 PER ${snap.per.toFixed(1)}배`;
+                if (snap.per !== null && Number.isFinite(snap.per) && Number.isFinite(val)) {
+                    if (snap.per <= 0) {
+                        status = 'clear';
+                        actualText = '적자/산출불가';
+                    } else {
+                        status = snap.per >= val ? 'triggered' : 'clear';
+                        actualText = `현재 PER ${snap.per.toFixed(1)}배`;
+                    }
                 }
             } else if (metric === 'pbr_gte') {
-                if (snap.pbr !== null && snap.pbr > 0 && Number.isFinite(val)) {
-                    status = snap.pbr >= val ? 'triggered' : 'clear';
-                    actualText = `현재 PBR ${snap.pbr.toFixed(2)}배`;
+                if (snap.pbr !== null && Number.isFinite(snap.pbr) && Number.isFinite(val)) {
+                    if (snap.pbr <= 0) {
+                        status = 'clear';
+                        actualText = '적자/산출불가';
+                    } else {
+                        status = snap.pbr >= val ? 'triggered' : 'clear';
+                        actualText = `현재 PBR ${snap.pbr.toFixed(2)}배`;
+                    }
                 }
             } else if (metric === 'lockup_d14') {
                 const maxD = Number.isFinite(val) && val > 0 ? val : 14;
@@ -781,10 +1377,17 @@
                 document.body.appendChild(modal);
 
                 modal.addEventListener('click', (e) => {
-                    if (e.target === modal) modal.classList.remove('open');
+                    if (e.target === modal) {
+                        closeWikiAutocomplete();
+                        modal.classList.remove('open');
+                    }
                 });
                 document.addEventListener('keydown', (e) => {
                     if (e.key === 'Escape' && modal.classList.contains('open')) {
+                        if (_wikiAcPopEl && _wikiAcPopEl.classList.contains('open')) {
+                            closeWikiAutocomplete();
+                            return;
+                        }
                         modal.classList.remove('open');
                     }
                 });
@@ -870,6 +1473,7 @@
             };
             syncWikiPrev();
             textEl.addEventListener('input', syncWikiPrev);
+            attachWikiAutocomplete(textEl);
 
             const syncMetricInput = () => {
                 const meta = THESIS_METRICS.find(m => m.key === metricEl.value) || THESIS_METRICS[0];
@@ -1002,80 +1606,154 @@
         return 40;
     }
 
-    function computeWatchlistThemeOverlap(list) {
-        const store = window.globalThemeDetailsStore;
-        if (!store || typeof store !== 'object' || Object.keys(store).length === 0) {
-            return { loaded: false, items: [], hasPositions: false };
-        }
-        const liveFx = getLiveUsdKrw();
-        const hasPositions = list.some(it => Number(it.qty || 0) > 0 && Number(it.lastPrice || it.avgPrice || 0) > 0);
-        const itemEntries = [];
-        let totalW = 0;
-        list.forEach(it => {
-            const cd = String(it.code || '').trim().toUpperCase();
-            if (!cd) return;
-            const isUs = isUsStockCode(cd);
-            const w = hasPositions
-                ? (Number(it.qty || 0) > 0 ? Number(it.lastPrice || it.avgPrice || 1) * Number(it.qty) * (isUs ? liveFx : 1) : 0)
-                : 1;
-            if (w > 0) {
-                itemEntries.push({ code: cd, name: String(it.name || cd).trim(), weight: w });
-                totalW += w;
+    function buildUsSectorCodeMap() {
+        const map = new Map();
+        try {
+            const trees = window.MainHome && typeof window.MainHome.getSectorTrees === 'function'
+                ? window.MainHome.getSectorTrees()
+                : null;
+            if (trees && Array.isArray(trees.us)) {
+                trees.us.forEach(sec => {
+                    const sName = String(sec.sector || '').trim();
+                    if (!sName) return;
+                    (sec.stocks || []).forEach(st => {
+                        if (st && st.code) map.set(String(st.code).trim().toUpperCase(), sName);
+                    });
+                });
             }
+        } catch (e) {}
+        try {
+            const qh = window._dajavataQuantHubCache || proState.quantCache;
+            const mvUs = (qh && qh.market_view && Array.isArray(qh.market_view.us)) ? qh.market_view.us : [];
+            mvUs.forEach(it => {
+                if (!it) return;
+                const sym = String(it.ticker || it.s || '').trim().toUpperCase();
+                const sec = String(it.sector || it.industry || '').trim();
+                if (sym && sec && !map.has(sym)) map.set(sym, sec);
+            });
+        } catch (e) {}
+        return map;
+    }
+
+    function computeWatchlistThemeOverlap(list) {
+        const liveFx = getLiveUsdKrw();
+        const krList = [];
+        const usList = [];
+        (Array.isArray(list) ? list : []).forEach(it => {
+            const cd = String(it && it.code || '').trim().toUpperCase();
+            if (!cd) return;
+            if (isUsStockCode(cd)) usList.push(it);
+            else krList.push(it);
         });
-        if (totalW <= 0 || itemEntries.length === 0) {
-            return { loaded: true, items: [], hasPositions };
+
+        // 1) US Sector Overlap (independent of KR theme store)
+        const usHasPositions = usList.some(it => Number(it.qty || 0) > 0 && Number(it.lastPrice || it.avgPrice || 0) > 0);
+        const usSectorMap = buildUsSectorCodeMap();
+        const usBySec = new Map();
+        let usTotalW = 0;
+        usList.forEach(it => {
+            const cd = String(it.code || '').trim().toUpperCase();
+            const w = usHasPositions
+                ? (Number(it.qty || 0) > 0 ? Number(it.lastPrice || it.avgPrice || 1) * Number(it.qty) : 0)
+                : 1;
+            if (w <= 0) return;
+            const secName = usSectorMap.get(cd) || 'US 기타 섹터';
+            if (!usBySec.has(secName)) usBySec.set(secName, { sectorName: secName, members: [], wSum: 0 });
+            const bucket = usBySec.get(secName);
+            bucket.members.push({ code: cd, name: String(it.name || cd).trim(), weight: w });
+            bucket.wSum += w;
+            usTotalW += w;
+        });
+        const usAllSectors = Array.from(usBySec.values()).map(b => ({
+            sectorName: b.sectorName,
+            members: b.members,
+            count: b.members.length,
+            pct: usTotalW > 0 ? (b.wSum / usTotalW) * 100 : 0,
+            isOverlap: b.members.length >= 2
+        }));
+        const usOverlaps = usAllSectors.filter(s => s.isOverlap).sort((a, b) => b.pct - a.pct || b.count - a.count);
+        const usSectors = (usOverlaps.length > 0 ? usOverlaps : usAllSectors.sort((a, b) => b.pct - a.pct)).slice(0, 5);
+
+        // 2) KR Theme Overlap (uses KR-only position check so US qty>0 never zeroes out KR stocks!)
+        const store = window.globalThemeDetailsStore;
+        const krHasPositions = krList.some(it => Number(it.qty || 0) > 0 && Number(it.lastPrice || it.avgPrice || 0) > 0);
+        if (!store || typeof store !== 'object' || Object.keys(store).length === 0) {
+            return {
+                loaded: false,
+                items: [],
+                hasPositions: krHasPositions,
+                krCount: krList.length,
+                usCount: usList.length,
+                usSectors,
+                usHasPositions
+            };
         }
 
-        const results = [];
-        Object.entries(store).forEach(([themeName, stockArr]) => {
-            if (!Array.isArray(stockArr) || stockArr.length === 0) return;
-            const themeCodes = new Set();
-            const themeNames = new Set();
-            stockArr.forEach(s => {
-                if (!s) return;
-                if (s.code) themeCodes.add(String(s.code).trim().toUpperCase());
-                if (s.name) themeNames.add(String(s.name).trim());
-            });
-            const members = itemEntries.filter(it => themeCodes.has(it.code) || themeNames.has(it.name));
-            if (members.length === 0) return;
-            const wSum = members.reduce((acc, m) => acc + m.weight, 0);
-            const pct = (wSum / totalW) * 100;
-            results.push({
-                themeName,
-                members,
-                count: members.length,
-                pct,
-                isOverlap: members.length >= 2
-            });
+        const krEntries = [];
+        let krTotalW = 0;
+        krList.forEach(it => {
+            const cd = String(it.code || '').trim().toUpperCase();
+            const w = krHasPositions
+                ? (Number(it.qty || 0) > 0 ? Number(it.lastPrice || it.avgPrice || 1) * Number(it.qty) : 0)
+                : 1;
+            if (w > 0) {
+                krEntries.push({ code: cd, name: String(it.name || cd).trim(), weight: w });
+                krTotalW += w;
+            }
         });
+
+        const results = [];
+        if (krTotalW > 0 && krEntries.length > 0) {
+            Object.entries(store).forEach(([themeName, stockArr]) => {
+                if (!Array.isArray(stockArr) || stockArr.length === 0) return;
+                const themeCodes = new Set();
+                const themeNames = new Set();
+                stockArr.forEach(s => {
+                    if (!s) return;
+                    if (s.code) themeCodes.add(String(s.code).trim().toUpperCase());
+                    if (s.name) themeNames.add(String(s.name).trim());
+                });
+                const members = krEntries.filter(it => themeCodes.has(it.code) || themeNames.has(it.name));
+                if (members.length === 0) return;
+                const wSum = members.reduce((acc, m) => acc + m.weight, 0);
+                const pct = (wSum / krTotalW) * 100;
+                results.push({
+                    themeName,
+                    members,
+                    count: members.length,
+                    pct,
+                    isOverlap: members.length >= 2
+                });
+            });
+        }
 
         const overlaps = results.filter(r => r.isOverlap).sort((a, b) => b.pct - a.pct || b.count - a.count);
         const finalItems = overlaps.length > 0
             ? overlaps.slice(0, 5)
             : results.sort((a, b) => b.pct - a.pct).slice(0, 5);
 
-        return { loaded: true, items: finalItems, hasOverlap: overlaps.length > 0, hasPositions };
+        return {
+            loaded: true,
+            items: finalItems,
+            hasOverlap: overlaps.length > 0,
+            hasPositions: krHasPositions,
+            krCount: krList.length,
+            usCount: usList.length,
+            usSectors,
+            usHasPositions,
+            liveFx
+        };
     }
 
     function lazyFetchThemeStoreForWatchlist() {
         if (window.globalThemeDetailsStore && Object.keys(window.globalThemeDetailsStore).length > 20) return;
         if (proState._themeStoreFetched) return;
         proState._themeStoreFetched = true;
-        const p = (typeof window.dajavataGetThemeDetailsStore === 'function')
-            ? window.dajavataGetThemeDetailsStore()
-            : fetch(`data/theme_details.json?t=${Math.floor(Date.now() / 180000)}`, { cache: 'no-cache' })
-                .then(r => (r && r.ok ? r.json() : null))
-                .then(d => {
-                    if (d && typeof d === 'object' && Object.keys(d).length > 20) {
-                        window.globalThemeDetailsStore = d;
-                        return d;
-                    }
-                    return null;
-                })
-                .catch(() => null);
-        Promise.resolve(p).then((store) => {
-            if (!store) return;
+        ensureIntelCaches({ need: ['themeDetails'] }).then((res) => {
+            if (!res || !res.themeDetails) {
+                proState._themeStoreFetched = false;
+                return;
+            }
             const box = document.getElementById('pro-workspace-container');
             if (proState.activeView === 'pro-watchlist' && box && box.style.display !== 'none') {
                 const latest = loadWatchlist();
@@ -1083,8 +1761,149 @@
                     renderWatchlistView(box, false);
                 }
             }
+        }).catch(() => {
+            proState._themeStoreFetched = false;
         });
     }
+
+    // =========================================================================
+    // 0-C. Morning Action Triage Queue Builder (U-6)
+    // =========================================================================
+    function buildMorningTriageItems() {
+        const items = [];
+        const seen = new Set();
+        const pushUnique = (obj) => {
+            if (!obj || !obj.id || seen.has(obj.id)) return;
+            seen.add(obj.id);
+            items.push(obj);
+        };
+
+        // Gather user's active universe: Watchlist + Thesis Checks + TraderRoom Focus/Plans + X-Ray holdings
+        const stockMap = new Map(); // code -> { code, name, price }
+        const regStock = (codeRaw, nameRaw, pxRaw) => {
+            const c = String(codeRaw || '').trim().toUpperCase();
+            if (!c) return;
+            const prev = stockMap.get(c);
+            const n = String(nameRaw || (prev && prev.name) || c).trim();
+            const px = Number(pxRaw || (prev && prev.price) || 0);
+            stockMap.set(c, { code: c, name: (n && n !== c) ? n : ((prev && prev.name) || c), price: px });
+        };
+
+        loadWatchlist().forEach(w => { if (w && w.code) regStock(w.code, w.name, w.lastPrice || w.avgPrice); });
+        try {
+            const thAll = DajavataThesisChecks.loadAll();
+            Object.keys(thAll).forEach(cd => regStock(cd, cd, 0));
+        } catch (e) {}
+        try {
+            const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+            (Array.isArray(tdb.plans) ? tdb.plans : []).forEach(pl => {
+                if (!pl || (pl.status && pl.status !== '진행중' && pl.status !== '초안' && pl.status !== '대기' && pl.status !== '관찰중')) return;
+                if (pl.stockCode || pl.code) regStock(pl.stockCode || pl.code, pl.stockName || pl.name, pl.entryPrice);
+            });
+        } catch (e) {}
+        try {
+            const xr = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
+            (Array.isArray(xr.holdings) ? xr.holdings : []).forEach(h => {
+                if (h && (h.code || h.symbol)) regStock(h.code || h.symbol, h.name, 0);
+            });
+        } catch (e) {}
+
+        // Enrich names from global allStocks / usPool
+        stockMap.forEach((st, cd) => {
+            if (st.name === cd) {
+                const kr = Array.isArray(window.allStocks) ? window.allStocks.find(s => s && String(s.code || '').toUpperCase() === cd) : null;
+                if (kr && kr.name) st.name = kr.name;
+            }
+        });
+
+        const universe = Array.from(stockMap.values());
+        if (universe.length === 0) return [];
+
+        // (a) Triggered 0-LLM Kill-Switches
+        try {
+            const evAll = DajavataThesisChecks.evaluateAll(universe.map(u => u.code));
+            (evAll.triggeredCodes || []).forEach(cd => {
+                const ev = evAll.byCode[cd];
+                const st = stockMap.get(cd) || { code: cd, name: cd };
+                const firstTrig = ev && Array.isArray(ev.results) ? ev.results.find(r => r.status === 'triggered') : null;
+                pushUnique({
+                    id: `ks:${cd}`,
+                    kind: 'killswitch',
+                    priority: 1,
+                    tone: 'high',
+                    badge: `🚨 킬스위치 ${ev.triggeredCount}건`,
+                    code: cd,
+                    name: st.name || cd,
+                    detail: firstTrig ? `${firstTrig.label}${firstTrig.actualText ? ` (${firstTrig.actualText})` : ''}` : '등록된 킬스위치 규칙 발동 관찰',
+                    date: getProKstTodayIso()
+                });
+            });
+        } catch (e) {}
+
+        // (b) Negative-Catalyst alerts (U-2)
+        universe.forEach(st => {
+            const cats = findNegativeCatalysts(st.code, st.name);
+            if (cats.length > 0) {
+                const top = cats[0];
+                pushUnique({
+                    id: `cat:${st.code}:${top.keyword}`,
+                    kind: 'catalyst',
+                    priority: 2,
+                    tone: 'high',
+                    badge: `📰 공시·속보 (${top.keyword})`,
+                    code: st.code,
+                    name: st.name || st.code,
+                    detail: top.title,
+                    date: top.date || getProKstTodayIso(),
+                    url: top.url || ''
+                });
+            }
+        });
+
+        // (c) D-7 SEIBro lockup releases
+        universe.forEach(st => {
+            const lk = findNearestLockupWithinDays(st.code, st.name, 7);
+            if (lk && lk.hit) {
+                const dTxt = lk.hit.dDiff === 0 ? 'D-DAY' : `D-${lk.hit.dDiff}`;
+                const rTxt = lk.hit.ratioPct != null ? ` · 물량 ${Number(lk.hit.ratioPct).toFixed(1)}%` : '';
+                pushUnique({
+                    id: `lk:${st.code}:${lk.hit.date}`,
+                    kind: 'lockup',
+                    priority: 3,
+                    tone: 'warn',
+                    badge: `🔓 의무보유 ${dTxt}`,
+                    code: st.code,
+                    name: st.name || st.code,
+                    detail: `SEIBro 의무보유 해제 예정 (${lk.hit.date}${rTxt})`,
+                    date: lk.hit.date
+                });
+            }
+        });
+
+        // (d) D-7 Earnings for watched/held stocks
+        universe.forEach(st => {
+            const er = findNearestEarningsWithinDays(st.code, 7);
+            if (er && er.hit) {
+                const dTxt = er.hit.dDiff === 0 ? 'D-DAY' : `D-${er.hit.dDiff}`;
+                pushUnique({
+                    id: `er:${st.code}:${er.hit.date}`,
+                    kind: 'earnings',
+                    priority: 4,
+                    tone: 'info',
+                    badge: `📅 실적발표 ${dTxt}`,
+                    code: st.code,
+                    name: st.name || st.code,
+                    detail: `실적발표 예정 (${er.hit.date})`,
+                    date: er.hit.date
+                });
+            }
+        });
+
+        items.sort((a, b) => a.priority - b.priority || String(a.date || '').localeCompare(String(b.date || '')));
+        return items.slice(0, 12);
+    }
+
+    window.dajavataBuildMorningTriageItems = buildMorningTriageItems;
 
     // =========================================================================
     // 0. Data Helpers (KR + US Stock Pool)
@@ -3250,6 +4069,11 @@
                         evBadges.push(`<span class="pro-inline-tag warn">⚠️ 의무보유 ${bestLkDiff === 0 ? 'D-DAY' : `D-${bestLkDiff}`}</span>`);
                     }
                 }
+                const negCats = findNegativeCatalysts(upC, it.name);
+                if (negCats.length > 0) {
+                    const topCat = negCats[0];
+                    evBadges.push(`<span class="pro-inline-tag neg-cat" title="${esc(`[${topCat.source}] ${topCat.title}`)}">📰 ${esc(topCat.keyword)}</span>`);
+                }
             } catch (e) {}
 
             const isEditing = proState.editingWatchCode === it.code;
@@ -3513,6 +4337,9 @@
                 const v = Number(capSel.value);
                 if ([30, 40, 50, 60].includes(v)) {
                     try { localStorage.setItem(THEME_CAP_KEY, String(v)); } catch (e) {}
+                    try {
+                        window.dispatchEvent(new CustomEvent('dajavata:theme-cap-updated', { detail: { cap: v, source: 'watchlist' } }));
+                    } catch (e) {}
                     const insEl = container.querySelector('#pro-wl-insights-slot');
                     if (insEl) {
                         insEl.innerHTML = buildWatchlistInsightsHtml(loadWatchlist());
@@ -3667,24 +4494,27 @@
             return { code: cd, name: (found && found.name) || cd, cnt: thesisSummary.byCode[cd]?.triggeredCount || 0 };
         });
 
-        // 4. 숨은 테마 중복 노출 X-Ray & 집중 한도 경고 (Feature #5)
+        // 4. 숨은 테마 중복 노출 X-Ray & US 섹터 집중 한도 경고 (Feature #5 + H-09)
         const capPct = getThemeCapPct();
         const ovData = computeWatchlistThemeOverlap(list);
         const overCapThemes = ovData.items.filter(t => t.pct > capPct);
+        const usSectors = Array.isArray(ovData.usSectors) ? ovData.usSectors : [];
+        const overCapUsSectors = usSectors.filter(s => s.pct > capPct);
+        const totalOverCap = overCapThemes.length + overCapUsSectors.length;
         const themeOverlapHtml = `
             <div class="pro-card pro-theme-overlap-box" id="pro-wl-theme-overlap-box">
                 <div class="pro-ov-head">
                     <div class="pro-ov-title-group">
-                        <strong class="pro-strong-title" style="font-size:12.5px;">🕸️ 숨은 테마 중복 노출 X-Ray (${ovData.hasPositions ? '평가금액 비중' : '동일비중'} · 265개 테마 교차)</strong>
-                        ${!ovData.loaded
+                        <strong class="pro-strong-title" style="font-size:12.5px;">🕸️ 숨은 테마·섹터 중복 노출 X-Ray (${ovData.hasPositions ? '평가금액 비중' : '동일비중'} · 한·미 교차)</strong>
+                        ${!ovData.loaded && ovData.krCount > 0
                             ? `<span class="pro-muted" style="font-size:11px;">테마 DB 동기화 중...</span>`
-                            : (overCapThemes.length > 0
-                                ? `<span class="pro-sec-warn">⚠️ 집중 한도(${capPct}%) 초과 ${overCapThemes.length}개 테마</span>`
+                            : (totalOverCap > 0
+                                ? `<span class="pro-sec-warn">⚠️ 집중 한도(${capPct}%) 초과 ${totalOverCap}건</span>`
                                 : `<span class="pro-sec-ok">✓ 집중 한도(${capPct}%) 이내</span>`)}
                     </div>
                     <div class="pro-ov-controls">
                         <label for="pro-wl-theme-cap-sel" class="pro-muted" style="font-size:11px;">한도:</label>
-                        <select id="pro-wl-theme-cap-sel" class="pro-select pro-ov-cap-sel" title="단일 테마 최대 허용 집중 한도">
+                        <select id="pro-wl-theme-cap-sel" class="pro-select pro-ov-cap-sel" title="단일 테마·섹터 최대 허용 집중 한도">
                             ${[30, 40, 50, 60].map(v => `<option value="${v}" ${capPct === v ? 'selected' : ''}>${v}%</option>`).join('')}
                         </select>
                         <button type="button" id="pro-wl-thesis-summary-pill" class="pro-th-summary-pill ${thesisSummary.triggeredCount > 0 ? 'trig' : (thesisSummary.clearCount > 0 ? 'clear' : '')} ${proState.watchlistOnlyTriggered ? 'filtering' : ''}" title="클릭해 킬스위치 발동 종목 필터링 또는 논리 편집 열기">
@@ -3698,11 +4528,12 @@
                         ${trigItems.slice(0, 6).map(t => `<button type="button" class="pro-th-trig-chip" data-pro-th-open-trig="${esc(t.code)}">${esc(t.name)} (${t.cnt}건)</button>`).join('')}
                     </div>
                 ` : ''}
-                ${!ovData.loaded ? `
+                ${ovData.krCount > 0 ? (!ovData.loaded ? `
                     <div class="pro-muted" style="font-size:12px; padding-top:4px;">네이버 265개 테마 구성종목 데이터를 불러오는 중입니다.</div>
                 ` : (ovData.items.length === 0 ? `
                     <div class="pro-muted" style="font-size:12px; padding-top:4px;">국내 테마 분류에 매칭된 감시 종목이 아직 없습니다. (국장 종목 2개 이상 등록 시 중복 노출이 자동 탐지됩니다)</div>
                 ` : `
+                    <div class="pro-ov-subhead">🇰🇷 국내 테마 중복 노출 (${ovData.hasPositions ? 'KR 평가금액 비중' : 'KR 동일비중'})</div>
                     <div class="pro-ov-list">
                         ${ovData.items.map(t => {
                             const over = t.pct > capPct;
@@ -3729,7 +4560,36 @@
                             `;
                         }).join('')}
                     </div>
-                `)}
+                `)) : ''}
+                ${usSectors.length > 0 ? `
+                    <div class="pro-ov-subhead">🇺🇸 미국 섹터 집중도 (${ovData.usHasPositions ? 'US 평가금액 비중' : 'US 동일비중'} · ${ovData.usCount}종목)</div>
+                    <div class="pro-ov-list">
+                        ${usSectors.map(s => {
+                            const over = s.pct > capPct;
+                            const pctClamp = Math.min(100, Math.max(0, s.pct));
+                            return `
+                                <div class="pro-ov-row ${over ? 'over' : ''}">
+                                    <div class="pro-ov-row-top">
+                                        <span class="pro-ov-tname">
+                                            ${esc(s.sectorName)}
+                                            <small class="pro-muted">(${s.count}종목${s.isOverlap ? ' 중복' : ''})</small>
+                                        </span>
+                                        <span class="pro-ov-pct-wrap">
+                                            <strong class="${over ? 'pro-ov-pct-warn' : 'pro-strong-title'}">${s.pct.toFixed(1)}%</strong>
+                                            ${over ? `<span class="pro-sec-warn">⚠️ 한도 초과</span>` : ''}
+                                        </span>
+                                    </div>
+                                    <div class="pro-ov-bar-track">
+                                        <div class="pro-ov-bar-fill ${over ? 'over' : ''}" style="width:${pctClamp.toFixed(1)}%;"></div>
+                                    </div>
+                                    <div class="pro-ov-members">
+                                        ${s.members.map(m => `<button type="button" class="pro-ov-member-chip" data-pro-ov-code="${esc(m.code)}" data-pro-ov-name="${esc(m.name)}">${esc(m.name)}</button>`).join('')}
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                ` : ''}
             </div>
         `;
 
@@ -3951,11 +4811,8 @@
     async function renderWatchlistView(container, doLiveFetch = true) {
         document.title = '관심종목 워치리스트 | DAJAVATA(다자바타)';
         await Promise.all([ensureStocksLoaded(), ensureUsPoolLoaded()]);
-        if (!window._dajavataMarketNoteCache) {
-            lazyFetchMarketNoteForWatchlist();
-        }
-        if (!window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 20) {
-            lazyFetchThemeStoreForWatchlist();
+        if (!window._dajavataMarketNoteCache || !window._dajavataNewsWireCache || !window.globalThemeDetailsStore || Object.keys(window.globalThemeDetailsStore).length <= 20) {
+            ensureIntelCaches();
         }
         const list = loadWatchlist();
         const { kpiHtml, rowsHtml } = buildWatchlistKpiAndRows(list);
@@ -4348,6 +5205,29 @@
         });
 
         window.addEventListener('dajavata:thesis-checks-updated', () => {
+            const box = document.getElementById('pro-workspace-container');
+            if (box && box.style.display !== 'none' && proState.activeView === 'pro-watchlist') {
+                const latest = loadWatchlist();
+                if (!updateWatchlistPartial(box, latest)) {
+                    renderWatchlistView(box, false);
+                }
+            }
+        });
+
+        window.addEventListener('dajavata:theme-cap-updated', (ev) => {
+            if (ev && ev.detail && ev.detail.source === 'watchlist') return;
+            const box = document.getElementById('pro-workspace-container');
+            if (box && box.style.display !== 'none' && proState.activeView === 'pro-watchlist') {
+                const insEl = box.querySelector('#pro-wl-insights-slot');
+                if (insEl) {
+                    const latest = loadWatchlist();
+                    insEl.innerHTML = buildWatchlistInsightsHtml(latest);
+                    bindWatchlistInsightsActions(box, latest);
+                }
+            }
+        });
+
+        window.addEventListener('dajavata:intel-caches-ready', () => {
             const box = document.getElementById('pro-workspace-container');
             if (box && box.style.display !== 'none' && proState.activeView === 'pro-watchlist') {
                 const latest = loadWatchlist();

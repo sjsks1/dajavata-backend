@@ -1474,6 +1474,57 @@ def run_suite(base_url: str, timeout_ms: int = 25000):
             f"sc={v107_sc} wlMd={has_wl_md} vaultMd={has_vault_md}",
         )
 
+        # 9-15. v108: 18 Audit Fixes + TOP 6 Upgrades (2-Mode AI Prompt, Expectancy/Strict OOS, Intel Cache, Negative Catalysts, Wiki Autocomplete/Alias, Morning Triage, Bidirectional KR/US Market)
+        page.goto(f"{base_url}/?view=scanner&code=005930&tf=1D", wait_until="domcontentloaded")
+        page.wait_for_function(
+            "() => (document.getElementById('cs-stock-header')?.innerText || '').includes('마지막 봉')",
+            timeout=timeout_ms,
+        )
+        page.wait_for_timeout(450)
+        v108_sc = page.evaluate("""async () => {
+            const deepP = window.ChartScanner.buildAiAnalysisPrompt('deep');
+            const briefP = window.ChartScanner.buildAiAnalysisPrompt('brief');
+            const hasIntel = typeof window.dajavataEnsureIntelCaches === 'function';
+            const hasNegCat = typeof window.dajavataFindNegativeCatalysts === 'function';
+            const hasWikiAc = typeof window.dajavataAttachWikiAutocomplete === 'function';
+            const hasTriage = typeof window.dajavataBuildMorningTriageItems === 'function';
+            const btTxt = document.getElementById('cs-backtest-panel')?.innerText || '';
+            const hasExpectancy = btTxt.includes('기대값');
+            return {
+                deepGtBrief: deepP.length > briefP.length && briefP.length > 80,
+                hasIntel,
+                hasNegCat,
+                hasWikiAc,
+                hasTriage,
+                hasExpectancy
+            };
+        }""")
+        # Bidirectional KR <-> US auto-market detection in Trader Room Journal
+        page.goto(f"{base_url}/?view=trader&tab=trader-journal", wait_until="domcontentloaded")
+        page.wait_for_selector("#btn-create-journal", state="visible", timeout=timeout_ms)
+        page.locator("#btn-create-journal").click()
+        page.wait_for_selector("#j-stock-code", state="visible", timeout=timeout_ms)
+        page.fill("#j-stock-code", "NVDA")
+        page.dispatch_event("#j-stock-code", "input")
+        page.wait_for_timeout(150)
+        mkt_us = page.locator("#j-market").input_value()
+        page.fill("#j-stock-code", "005930")
+        page.dispatch_event("#j-stock-code", "input")
+        page.wait_for_timeout(150)
+        mkt_kr_back = page.locator("#j-market").input_value()
+
+        v108_ok = (
+            all(v108_sc.values())
+            and mkt_us == "US Equity"
+            and mkt_kr_back in ("KOSPI", "KOSDAQ")
+            and len(p_err) == 0
+        )
+        record(
+            "v108 18 Audit Fixes & TOP 6 Upgrades (2-Mode Prompt, Expectancy, Intel/NegCat/WikiAC/Triage APIs, Bidirectional Market)",
+            v108_ok,
+            f"sc={v108_sc} us={mkt_us} kr_back={mkt_kr_back}",
+        )
+
         record("v100 Master Audit Suite zero uncaught page errors", len(p_err) == 0, "; ".join(p_err[:3]))
         ctx.close()
         browser.close()

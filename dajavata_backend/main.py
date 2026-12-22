@@ -2434,31 +2434,46 @@ def get_stock_briefing(code: str):
             stats = f_stats.result()
             news_list = f_news.result()
 
+        def _try_float(val):
+            if val is None or isinstance(val, bool):
+                return None
+            try:
+                s = str(val).strip().replace(",", "")
+                if not s or s.upper() in ("N/A", "NA", "NONE", "NULL", "-", "--", "NAN", "INF", "-INF"):
+                    return None
+                f = float(s)
+                if math.isnan(f) or math.isinf(f):
+                    return None
+                return f
+            except Exception:
+                return None
+
         if meta:
-            px = meta.get("regularMarketPrice")
-            prev = meta.get("previousClose") or meta.get("chartPreviousClose") or px
+            px = _try_float(meta.get("regularMarketPrice"))
+            prev = _try_float(meta.get("previousClose")) or _try_float(meta.get("chartPreviousClose")) or px
             pct = round(((px - prev) / prev) * 100, 2) if (px and prev) else None
             result["name"] = meta.get("shortName") or meta.get("longName") or base_sym
             result["market"] = meta.get("exchangeName") or "NASDAQ/NYSE"
             result["closePrice"] = f"${px:,.2f}" if px else None
             result["fluctuationsRatio"] = f"{pct:+.2f}" if pct is not None else None
-            if meta.get("fiftyTwoWeekHigh"):
-                result["totalInfos"]["highPriceOf52Weeks"] = {"label": "52주 최고", "value": f"${float(meta['fiftyTwoWeekHigh']):,.2f}"}
-            if meta.get("fiftyTwoWeekLow"):
-                result["totalInfos"]["lowPriceOf52Weeks"] = {"label": "52주 최저", "value": f"${float(meta['fiftyTwoWeekLow']):,.2f}"}
+            hi52 = _try_float(meta.get("fiftyTwoWeekHigh"))
+            lo52 = _try_float(meta.get("fiftyTwoWeekLow"))
+            if hi52 is not None and hi52 > 0:
+                result["totalInfos"]["highPriceOf52Weeks"] = {"label": "52주 최고", "value": f"${hi52:,.2f}"}
+            if lo52 is not None and lo52 > 0:
+                result["totalInfos"]["lowPriceOf52Weeks"] = {"label": "52주 최저", "value": f"${lo52:,.2f}"}
 
         if isinstance(stats, dict) and stats:
-            mc_v = stats.get("marketCap") or stats.get("mc")
-            if mc_v:
-                mc_f = float(mc_v)
+            mc_f = _try_float(stats.get("marketCap") or stats.get("mc"))
+            if mc_f is not None and mc_f > 0:
                 mc_str = f"${mc_f/1e12:.2f}T" if mc_f >= 1e12 else (f"${mc_f/1e9:.1f}B" if mc_f >= 1e9 else f"${mc_f/1e6:.0f}M")
                 result["totalInfos"]["marketValue"] = {"label": "시가총액", "value": mc_str}
-            per_v = stats.get("pe") or stats.get("per") or stats.get("peRatio")
-            if per_v:
-                result["totalInfos"]["per"] = {"label": "PER", "value": f"{float(per_v):.1f}배"}
-            pbr_v = stats.get("pb") or stats.get("pbr")
-            if pbr_v:
-                result["totalInfos"]["pbr"] = {"label": "PBR", "value": f"{float(pbr_v):.2f}배"}
+            per_f = _try_float(stats.get("pe") or stats.get("per") or stats.get("peRatio"))
+            if per_f is not None:
+                result["totalInfos"]["per"] = {"label": "PER", "value": f"{per_f:.1f}배"}
+            pbr_f = _try_float(stats.get("pb") or stats.get("pbr"))
+            if pbr_f is not None:
+                result["totalInfos"]["pbr"] = {"label": "PBR", "value": f"{pbr_f:.2f}배"}
 
         result["news"] = news_list
         _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}

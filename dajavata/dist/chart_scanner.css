@@ -5366,6 +5366,9 @@ body.light-theme .cs-ai-prompt-btn:hover {
     color: #94a3b8;
     font-family: ui-monospace, SFMono-Regular, monospace;
 }
+.cs-bt-exp-cell {
+    white-space: nowrap;
+}
 .cs-bt-oos-tag,
 .cql-bt-oos-pill {
     display: inline-flex;

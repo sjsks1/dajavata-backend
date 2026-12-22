@@ -1,0 +1,5243 @@
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from typing import Any, Dict, Optional
+import weakref
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import hmac
+import math
+import secrets
+import threading
+import re
+import shutil
+import requests
+import xml.etree.ElementTree as ET
+import json
+import os
+import datetime
+import time
+import asyncio
+from dotenv import load_dotenv
+
+load_dotenv()
+
+NOTION_TOKEN = os.getenv("NOTION_TOKEN")
+NOTION_DATABASE_ID = os.getenv("NOTION_DATABASE_ID")
+
+app = FastAPI()
+
+background_task_ref = None
+
+# Cache for stock list
+stock_list = []
+
+def load_stocks_sync():
+    global stock_list
+    print("Loading KRX stock list...", flush=True)
+    # 1차: 로컬 all_stocks.json 캐시에서 0.01초 만에 초고속 로드 (Render 부팅 시 포트 바인딩 지연 원천 차단)
+    for cand in [
+        os.path.join(os.path.dirname(__file__), "data", "all_stocks.json"),
+        "data/all_stocks.json",
+        "dajavata_backend/data/all_stocks.json",
+        "../data/all_stocks.json"
+    ]:
+        if os.path.exists(cand) and os.path.getsize(cand) > 1000:
+            try:
+                with open(cand, "r", encoding="utf-8") as f:
+                    cached_stocks = json.load(f)
+                if isinstance(cached_stocks, list) and len(cached_stocks) > 100:
+                    stock_list = [
+                        {
+                            "code": str(s.get("code", "")),
+                            "name": str(s.get("name", "")),
+                            "market": str(s.get("market", "KRX"))
+                        }
+                        for s in cached_stocks if s.get("code")
+                    ]
+                    print(f"Loaded {len(stock_list)} stocks instantly from local cache ({cand}).", flush=True)
+                    return
+            except Exception as ce:
+                print(f"Local stock cache read warning ({cand}): {ce}", flush=True)
+
+    # 2차: 캐시 파일이 없을 때만 네트워크 API 폴백
+    try:
+        from fdr_fallback import StockListing
+        df = StockListing('KRX')
+        for _, row in df.iterrows():
+            stock_list.append({
+                "code": str(row['Code']),
+                "name": str(row['Name']),
+                "market": str(row['Market'])
+            })
+        print(f"Loaded {len(stock_list)} stocks from API.", flush=True)
+    except Exception as e:
+        print("Failed to load stocks:", e, flush=True)
+
+async def periodic_update():
+    print("!!! periodic_update 대기 시작 (Render 포트 스캔 통과를 위해 부팅 후 180초 대기) !!!", flush=True)
+    await asyncio.sleep(180)
+    # Render 무료 인스턴스(512MB RAM)에서는 무거운 전체 크롤링(update_themes.py)을 GitHub Actions에 위임하여 OOM 및 타임아웃 방지
+    if os.getenv("RENDER"):
+        print("[Render Mode] Heavy batch updates are delegated to GitHub Actions; keeping web worker lightweight.", flush=True)
+        return
+
+    last_run_hour_key = None
+    while True:
+        try:
+            kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+            # 평일(월=0 ~ 금=4) 08시 ~ 21시 사이 매시 15분 도달 시 또는 캐시가 55분 이상 경과 시 실행
+            is_weekday_active = (kst_now.weekday() < 5) and (8 <= kst_now.hour <= 21)
+            hour_key = kst_now.strftime("%Y%m%d_%H")
+            should_run = False
+
+            if is_weekday_active and kst_now.minute >= 15 and last_run_hour_key != hour_key:
+                should_run = True
+
+            # 캐시 파일 노후도 점검 (theme_cache.json 또는 quant_hub_cache.json 중 하나라도 55분 이상 경과 시 실행)
+            if is_weekday_active and not should_run:
+                for cand in ['data/theme_cache.json', 'dajavata_backend/data/theme_cache.json', '../data/theme_cache.json']:
+                    if os.path.exists(cand) and os.path.getsize(cand) > 100:
+                        age_sec = time.time() - os.path.getmtime(cand)
+                        if age_sec > 3500 and last_run_hour_key != hour_key:
+                            should_run = True
+                        break
+                if not should_run:
+                    for qcand in ['data/quant_hub_cache.json', 'dajavata_backend/data/quant_hub_cache.json', '../data/quant_hub_cache.json']:
+                        if os.path.exists(qcand) and os.path.getsize(qcand) > 500:
+                            q_age = time.time() - os.path.getmtime(qcand)
+                            if q_age > 7200 and last_run_hour_key != hour_key:
+                                should_run = True
+                            break
+
+            if should_run:
+                last_run_hour_key = hour_key
+                print(f"[{kst_now.strftime('%Y-%m-%d %H:%M:%S')} KST] Starting scheduled background update (themes, stocks & quant hub)...", flush=True)
+                from update_themes import main as update_themes_main
+                await update_themes_main()
+                try:
+                    from update_quant_hub import main as update_quant_hub_main
+                    loop = asyncio.get_running_loop()
+                    await loop.run_in_executor(None, update_quant_hub_main)
+                except Exception as qe:
+                    print(f"[QuantHub] Background update warning: {qe}", flush=True)
+                print("Periodic background update finished.", flush=True)
+        except Exception as e:
+            print(f"Error during periodic background update: {e}", flush=True)
+        
+        await asyncio.sleep(60)
+
+@app.on_event("startup")
+async def startup_event():
+    global background_task_ref
+    print(">>> DAJAVATA FastAPI Server Ready & Listening on Port! <<<", flush=True)
+    loop = asyncio.get_running_loop()
+    loop.call_later(2.0, lambda: loop.run_in_executor(None, load_stocks_sync))
+    background_task_ref = asyncio.create_task(periodic_update())
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://dajavata.com",
+        "https://www.dajavata.com",
+        "https://dajavata-backend.onrender.com",
+    ],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://sjsks1\.github\.io$",
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+_KST_TZ = datetime.timezone(datetime.timedelta(hours=9))
+_JSON_IO_LOCK = threading.RLock()
+_VALID_TICKER_RE = re.compile(r"^[A-Za-z0-9._^=-]{1,16}$")
+
+def _validate_ticker_code(code: str) -> str:
+    clean = str(code or "").strip().upper()
+    if not _VALID_TICKER_RE.match(clean) or ".." in clean or clean.startswith(".") or clean.endswith("."):
+        raise HTTPException(status_code=400, detail="유효하지 않은 종목 코드 형식입니다.")
+    return clean
+
+def _sanitize_ohlc_bar(o: float, h: float, l: float, c: float) -> tuple:
+    """거래정지(Open/High/Low=0) 등 이상 OHLC 봉 보정"""
+    if c <= 0:
+        return (o, h, l, c)
+    if o <= 0:
+        o = c
+    if h <= 0:
+        h = max(o, c)
+    if l <= 0:
+        l = min(o, c)
+    h = max(h, o, c)
+    l = min(l, o, c)
+    return (o, h, l, c)
+
+def now_kst() -> datetime.datetime:
+    return datetime.datetime.now(_KST_TZ)
+
+def _write_json_atomic(path: str, payload, indent: int = 2):
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    tmp_path = f"{path}.tmp.{threading.get_ident()}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=indent)
+    os.replace(tmp_path, path)
+
+def _prune_ttl_cache(cache_dict: dict, max_size: int, ttl_sec: float = 0.0):
+    now_ts = time.time()
+    snapshot = list(cache_dict.items())
+    if ttl_sec > 0:
+        for k, v in snapshot:
+            if isinstance(v, dict) and (now_ts - float(v.get("ts", 0)) > ttl_sec):
+                cache_dict.pop(k, None)
+    if len(cache_dict) > max_size:
+        snapshot = list(cache_dict.items())
+        ordered = sorted(
+            snapshot,
+            key=lambda kv: float(kv[1].get("ts", 0)) if isinstance(kv[1], dict) else 0.0
+        )
+        for k, _ in ordered[:max(0, len(snapshot) - max_size)]:
+            cache_dict.pop(k, None)
+
+def fetch_block_children(block_id: str) -> list:
+    """블록의 하위 블록(children)을 전부 가져온다 (페이지네이션 포함)."""
+    headers = {
+        "Authorization": f"Bearer {NOTION_TOKEN}",
+        "Notion-Version": "2022-06-28",
+    }
+    results = []
+    cursor = None
+    while True:
+        url = f"https://api.notion.com/v1/blocks/{block_id}/children?page_size=100"
+        if cursor:
+            url += f"&start_cursor={cursor}"
+        r = requests.get(url, headers=headers, timeout=8)
+        r.raise_for_status()
+        data = r.json()
+        results.extend(data.get("results", []))
+        if not data.get("has_more"):
+            break
+        cursor = data.get("next_cursor")
+    return results
+
+def rich_text_to_str(rich_text: list) -> str:
+    return "".join([t.get("plain_text", "") for t in rich_text])
+
+def render_block(block) -> dict:
+    """블록 하나를 프론트에서 그리기 쉬운 딕셔너리로 변환."""
+    block_type = block.get("type")
+    block_data = block.get(block_type, {})
+    
+    if block_type == "image":
+        image_obj = block_data.get("file") or block_data.get("external") or {}
+        url = image_obj.get("url", "")
+        caption = rich_text_to_str(block_data.get("caption", []))
+        if not url:
+            return None
+        return {"type": "image", "url": url, "caption": caption}
+        
+    if block_type == "table":
+        rows = fetch_block_children(block.get("id"))
+        table_rows = []
+        for row in rows:
+            cells = row.get("table_row", {}).get("cells", [])
+            table_rows.append([rich_text_to_str(cell) for cell in cells])
+        if not table_rows:
+            return None
+        has_header = block_data.get("has_column_header", False)
+        return {"type": "table", "rows": table_rows, "has_header": has_header}
+        
+    if block_type in ("heading_1", "heading_2", "heading_3"):
+        text = rich_text_to_str(block_data.get("rich_text", []))
+        if not text:
+            return None
+        return {"type": "heading", "level": int(block_type[-1]), "text": text}
+        
+    if block_type == "bulleted_list_item":
+        text = rich_text_to_str(block_data.get("rich_text", []))
+        if not text:
+            return None
+        return {"type": "bulleted_list_item", "text": text}
+        
+    if block_type == "numbered_list_item":
+        text = rich_text_to_str(block_data.get("rich_text", []))
+        if not text:
+            return None
+        return {"type": "numbered_list_item", "text": text}
+        
+    if block_type == "divider":
+        return {"type": "divider"}
+        
+    # paragraph 등 나머지는 일반 텍스트로 처리
+    text = rich_text_to_str(block_data.get("rich_text", []))
+    if not text:
+        return None
+    return {"type": "paragraph", "text": text}
+
+def get_page_blocks(page_id: str) -> list:
+    """페이지 본문을 블록(문단/제목/표/이미지) 리스트로 가져온다."""
+    try:
+        blocks = fetch_block_children(page_id)
+        rendered = [render_block(b) for b in blocks]
+        return [b for b in rendered if b]
+    except Exception as e:
+        print(f"Error fetching page blocks for {page_id}: {e}")
+        return []
+
+INSIGHTS_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "insights_db.json")
+
+# 관리자 PIN SHA-256 단방향 해시 (기본 PIN 해시값, 소스코드 평문 노출 방지)
+DEFAULT_ADMIN_PIN_HASH = "131927c002782b5d68ee2f9519ff55a72f9b969b9afaf37cc39127486d01af2e"
+env_pin = os.getenv("ADMIN_PIN")
+if env_pin:
+    TARGET_ADMIN_PIN_HASH = hashlib.sha256(env_pin.encode("utf-8")).hexdigest()
+else:
+    TARGET_ADMIN_PIN_HASH = os.getenv("ADMIN_PIN_HASH", DEFAULT_ADMIN_PIN_HASH)
+
+# 서버 측 무차별 대입(Brute-force) 방어 상태 저장소 (IP별 5회 실패 시 5분 차단)
+ADMIN_AUTH_ATTEMPTS = {}
+
+# 인증 완료된 1회용 세션 토큰 저장소 (유효시간 4시간)
+ACTIVE_ADMIN_TOKENS = {}
+
+def get_client_ip(request: Request) -> str:
+    """프록시(Cloudflare / Render) 환경을 고려한 스푸핑 불가 클라이언트 실제 IP 추출"""
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        # Render 등 리버스 프록시가 우측 끝에 실제 연결 IP를 추가하므로 좌측 위조 헤더를 무시하고 마지막 IP 사용
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
+    return request.client.host if request.client else "unknown"
+
+def verify_pin_secure(input_pin: str) -> bool:
+    if not input_pin:
+        return False
+    input_hash = hashlib.sha256(input_pin.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(input_hash, TARGET_ADMIN_PIN_HASH)
+
+# 관리자 세션 토큰 서명용 독립 시크릿 (환경변수 우선, 미설정 시 부팅 시점 256비트 무작위 생성 — PIN 해시와 분리)
+ADMIN_SESSION_SECRET = os.getenv("ADMIN_SESSION_SECRET") or secrets.token_hex(32)
+
+
+def _sign_admin_token(exp_ts: int, nonce: str) -> str:
+    msg = f"{exp_ts}.{nonce}".encode("utf-8")
+    key = hashlib.sha256(f"dajavata_tok_v2:{ADMIN_SESSION_SECRET}".encode("utf-8")).digest()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()[:32]
+
+def issue_admin_token(ttl_seconds: int = 4 * 3600) -> str:
+    now_ts = int(time.time())
+    exp_ts = now_ts + ttl_seconds
+    nonce = secrets.token_hex(12)
+    sig = _sign_admin_token(exp_ts, nonce)
+    token = f"{exp_ts}.{nonce}.{sig}"
+    # 만료 토큰 정리 후 메모리에도 기록
+    for k, exp in list(ACTIVE_ADMIN_TOKENS.items()):
+        if now_ts >= exp:
+            ACTIVE_ADMIN_TOKENS.pop(k, None)
+    if len(ACTIVE_ADMIN_TOKENS) > 100:
+        ACTIVE_ADMIN_TOKENS.clear()
+    ACTIVE_ADMIN_TOKENS[token] = float(exp_ts)
+    return token
+
+def is_authorized_admin(token: Optional[str] = None, pin: Optional[str] = None) -> bool:
+    """세션 토큰(메모리 + 서버 재시작 내성 HMAC 무상태 토큰) 기반 관리자 인가 확인 (비로그인 라우트 PIN 직접 대입 차단)"""
+    now = time.time()
+    if token:
+        if token in ACTIVE_ADMIN_TOKENS:
+            if now < ACTIVE_ADMIN_TOKENS[token]:
+                return True
+            else:
+                ACTIVE_ADMIN_TOKENS.pop(token, None)
+        # Stateless HMAC-SHA256 토큰 검증 (Render 슬립/재시작 후에도 4시간 유효)
+        parts = str(token).split(".")
+        if len(parts) == 3:
+            try:
+                exp_ts = int(parts[0])
+                nonce, sig = parts[1], parts[2]
+                if now < exp_ts and len(nonce) >= 16:
+                    expected_sig = _sign_admin_token(exp_ts, nonce)
+                    if hmac.compare_digest(expected_sig, sig):
+                        return True
+            except Exception:
+                pass
+    return False
+
+def sanitize_html_content(raw_html: str) -> str:
+    """Stored XSS 방어를 위한 위험 태그·프로토콜·이벤트 핸들러 강도 강화 살균"""
+    if not raw_html:
+        return ""
+    cleaned = str(raw_html)
+    # 1. 위험 블록 태그(내용 포함) 제거
+    cleaned = re.sub(
+        r'<\s*(script|iframe|object|embed|applet|svg|math|form|style|textarea|title|noscript)[^>]*>.*?<\s*/\s*\1\s*>',
+        '',
+        cleaned,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    # 2. 닫히지 않은 위험/메타 단일 태그 제거
+    cleaned = re.sub(
+        r'<\s*/?\s*(script|iframe|object|embed|applet|svg|math|form|style|meta|base|link|input|button|textarea)[^>]*>',
+        '',
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    # 3. 인라인 이벤트 핸들러 제거 (큰따옴표/작은따옴표/무따옴표/개행 및 HTML5 '/' 구분자 우회 포함)
+    cleaned = re.sub(r'[\s/]+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+    # 4. 위험 URI 스킴(javascript:, vbscript:, data:text/html 등) 무력화
+    cleaned = re.sub(
+        r'(href|src|action|formaction|xlink:href)\s*=\s*(["\']?)\s*(?:javascript|vbscript|data\s*:\s*text/html)[^"\'\s>]*\2',
+        r'\1="#"',
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return cleaned
+
+def sanitize_insight_post(post: dict) -> dict:
+    """칼럼 데이터 내 텍스트/HTML 및 블록 XSS 살균"""
+    if not isinstance(post, dict):
+        return post
+    post["title"] = sanitize_html_content(str(post.get("title", ""))).strip()
+    blocks = post.get("blocks", [])
+    if isinstance(blocks, list):
+        sanitized_blocks = []
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            b_copy = dict(b)
+            if "text" in b_copy:
+                raw_text = b_copy.get("text")
+                if raw_text is not None and str(raw_text).strip() not in ("None", "null"):
+                    b_copy["text"] = sanitize_html_content(str(raw_text))
+                elif raw_text is None:
+                    b_copy["text"] = ""
+            if "html" in b_copy:
+                raw_html = b_copy.get("html")
+                if raw_html is not None and str(raw_html).strip() not in ("None", "null", ""):
+                    b_copy["html"] = sanitize_html_content(str(raw_html))
+                else:
+                    b_copy.pop("html", None)
+            if "url" in b_copy:
+                url_str = str(b_copy["url"]).strip()
+                is_safe_rel = (
+                    url_str.startswith(("data/", "/data/", "./data/", "images/", "/images/", "assets/", "/assets/"))
+                    and ".." not in url_str
+                    and ":" not in url_str
+                )
+                if not (url_str.startswith("http://") or url_str.startswith("https://") or url_str.startswith("data:image/") or is_safe_rel):
+                    b_copy["url"] = ""
+                else:
+                    b_copy["url"] = url_str
+            sanitized_blocks.append(b_copy)
+        post["blocks"] = sanitized_blocks
+    return post
+
+def load_local_insights_db():
+    """로컬 insights_db.json에서 칼럼 목록을 즉각 로드 (0ms 초고속 캐시)"""
+    if os.path.exists(INSIGHTS_DB_PATH):
+        try:
+            with open(INSIGHTS_DB_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if data and isinstance(data.get("posts"), list):
+                    return data
+        except Exception as e:
+            print(f"Error loading insights_db.json: {e}")
+    return None
+
+def save_local_insights_db(data):
+    """insights_db.json에 칼럼 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
+    with _JSON_IO_LOCK:
+        _write_json_atomic(INSIGHTS_DB_PATH, data, indent=2)
+        try:
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "insights_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "insights_db.json"))
+            for target_p in [root_data_path, dist_data_path]:
+                if os.path.exists(os.path.dirname(target_p)):
+                    _write_json_atomic(target_p, data, indent=2)
+        except Exception as sync_e:
+            print(f"Error syncing insights_db: {sync_e}")
+
+@app.get("/api/insights")
+def get_insights():
+    # 1. 자체 관리자 DB(insights_db.json)가 존재하면 0ms 즉시 반환!
+    cached = load_local_insights_db()
+    if cached:
+        return cached
+
+    # 2. 로컬 DB가 아직 없을 경우 노션 API Fallback
+    if not NOTION_TOKEN or not NOTION_DATABASE_ID:
+        return {"posts": []}
+    
+    try:
+        url = f"https://api.notion.com/v1/databases/{NOTION_DATABASE_ID}/query"
+        headers = {
+            "Authorization": f"Bearer {NOTION_TOKEN}",
+            "Notion-Version": "2022-06-28",
+            "Content-Type": "application/json"
+        }
+        data = {
+            "sorts": [
+                {
+                    "timestamp": "created_time",
+                    "direction": "descending"
+                }
+            ]
+        }
+        r = requests.post(url, headers=headers, json=data, timeout=8)
+        r.raise_for_status()
+        response = r.json()
+        
+        posts = []
+        for page in response.get("results", []):
+            props = page.get("properties", {})
+            title = "Untitled"
+            for k, v in props.items():
+                if v.get("type") == "title":
+                    title_arr = v.get("title", [])
+                    if title_arr:
+                        title = title_arr[0].get("plain_text", "Untitled")
+                    break
+            
+            blocks = get_page_blocks(page.get("id"))
+            
+            created_at = page.get("created_time", "").split("T")[0]
+            for k, v in props.items():
+                if v.get("type") == "date":
+                    date_obj = v.get("date")
+                    if date_obj and date_obj.get("start"):
+                        created_at = date_obj.get("start")
+                    break
+
+            posts.append({
+                "id": page.get("id"),
+                "title": title,
+                "blocks": blocks,
+                "date": created_at
+            })
+            
+        result = {"posts": posts}
+        save_local_insights_db(result)
+        return result
+    except Exception as e:
+        print(f"Notion API Error: {e}")
+        return {"posts": []}
+
+class AdminVerifyRequest(BaseModel):
+    pin: str
+
+class AdminSavePostRequest(BaseModel):
+    pin: Optional[str] = None
+    token: Optional[str] = None
+    post: dict
+
+class AdminDeletePostRequest(BaseModel):
+    pin: Optional[str] = None
+    token: Optional[str] = None
+    id: str
+
+@app.post("/api/insights/verify-admin")
+def verify_admin(req: AdminVerifyRequest, request: Request):
+    ip = get_client_ip(request)
+    now = time.time()
+    
+    # 1. IP 기반 무차별 대입(Brute-force) 락아웃 검사
+    attempt = ADMIN_AUTH_ATTEMPTS.get(ip, {"fails": 0, "lockout_until": 0.0})
+    if now < attempt["lockout_until"]:
+        remain = int(attempt["lockout_until"] - now)
+        raise HTTPException(
+            status_code=429, 
+            detail=f"비밀번호 연속 5회 오류로 차단되었습니다. {remain}초 후 다시 시도해주세요."
+        )
+        
+    # 오래된 시도 기록 정리 (메모리 무한 증가 방지 — 1~4회 실패 잔류 항목도 1시간 경과 시 정리)
+    if len(ADMIN_AUTH_ATTEMPTS) > 300:
+        for k, v in list(ADMIN_AUTH_ATTEMPTS.items()):
+            last_ts = float(v.get("last_ts", 0.0))
+            if now >= v.get("lockout_until", 0.0) and (v.get("fails", 0) == 0 or (now - last_ts > 3600.0)):
+                ADMIN_AUTH_ATTEMPTS.pop(k, None)
+
+    # 2. PIN 해시 비교
+    if verify_pin_secure(req.pin):
+        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": 0.0, "last_ts": now}
+        token = issue_admin_token(4 * 3600)
+        return {"success": True, "token": token, "message": "Admin authenticated"}
+        
+    # 3. 실패 시 카운트 증가
+    fails = attempt["fails"] + 1
+    if fails >= 5:
+        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": now + 300.0, "last_ts": now}
+        raise HTTPException(
+            status_code=429, 
+            detail="비밀번호를 5회 연속 잘못 입력하여 5분간 입력이 제한됩니다."
+        )
+    else:
+        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": fails, "lockout_until": 0.0, "last_ts": now}
+        raise HTTPException(
+            status_code=401, 
+            detail=f"PIN 번호가 일치하지 않습니다. (실패 {fails}/5회)"
+        )
+
+@app.post("/api/insights/save")
+def save_insight_post(req: AdminSavePostRequest):
+    if not is_authorized_admin(token=req.token):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    
+    post = req.post
+    if not post or not post.get("title"):
+        raise HTTPException(status_code=400, detail="Title is required")
+
+    post = sanitize_insight_post(post)
+
+    with _JSON_IO_LOCK:
+        db = load_local_insights_db() or {"posts": []}
+        posts = db.get("posts", [])
+
+        post_id = post.get("id")
+        if not post_id:
+            post_id = f"post_{int(time.time())}"
+            post["id"] = post_id
+
+        existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+        if existing_idx >= 0:
+            posts[existing_idx] = post
+        else:
+            posts.insert(0, post)
+
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_insights_db(db)
+
+    return {"success": True, "post": post, "total": len(posts)}
+
+@app.post("/api/insights/delete")
+def delete_insight_post(req: AdminDeletePostRequest):
+    if not is_authorized_admin(token=req.token):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
+    with _JSON_IO_LOCK:
+        db = load_local_insights_db() or {"posts": []}
+        posts = db.get("posts", [])
+        posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_insights_db(db)
+
+    return {"success": True, "deleted_id": req.id, "total": len(posts)}
+
+# ==============================================================================
+# 기업 개요 및 차트 분석 전용 독립 DB & API (자체 CMS & 3-디렉터리 동기화)
+# ==============================================================================
+COMPANY_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "company_db.json")
+
+def load_local_company_db():
+    """로컬 company_db.json에서 기업개요/차트분석 목록을 즉각 로드 (0ms 초고속 캐시)"""
+    if os.path.exists(COMPANY_DB_PATH):
+        try:
+            with open(COMPANY_DB_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if data and isinstance(data.get("posts"), list):
+                    return data
+        except Exception as e:
+            print(f"Error loading company_db.json: {e}")
+    return {"posts": []}
+
+def save_local_company_db(data):
+    """company_db.json에 기업개요 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
+    with _JSON_IO_LOCK:
+        _write_json_atomic(COMPANY_DB_PATH, data, indent=2)
+        try:
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "company_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "company_db.json"))
+            for target_p in [root_data_path, dist_data_path]:
+                if os.path.exists(os.path.dirname(target_p)):
+                    _write_json_atomic(target_p, data, indent=2)
+        except Exception as sync_e:
+            print(f"Error syncing company_db: {sync_e}")
+
+@app.get("/api/company")
+def get_company():
+    return load_local_company_db()
+
+@app.post("/api/company/save")
+def save_company_post(req: AdminSavePostRequest):
+    if not is_authorized_admin(token=req.token):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    
+    post = req.post
+    if not post or not post.get("title"):
+        raise HTTPException(status_code=400, detail="Title is required")
+
+    post = sanitize_insight_post(post)
+
+    with _JSON_IO_LOCK:
+        db = load_local_company_db()
+        posts = db.get("posts", [])
+
+        post_id = post.get("id")
+        if not post_id:
+            post_id = f"comp_{int(time.time())}"
+            post["id"] = post_id
+
+        existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+        if existing_idx >= 0:
+            posts[existing_idx] = post
+        else:
+            posts.insert(0, post)
+
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_company_db(db)
+
+    return {"success": True, "post": post, "total": len(posts)}
+
+@app.post("/api/company/delete")
+def delete_company_post(req: AdminDeletePostRequest):
+    if not is_authorized_admin(token=req.token):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
+    with _JSON_IO_LOCK:
+        db = load_local_company_db()
+        posts = db.get("posts", [])
+        posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_company_db(db)
+
+    return {"success": True, "deleted_id": req.id, "total": len(posts)}
+
+# ==============================================================================
+# 학습 자료 (Learning Hub) 전용 독립 DB & API (노션 완전 분리)
+# ==============================================================================
+LEARNING_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "learning_db.json")
+
+def load_local_learning_db():
+    """로컬 learning_db.json에서 학습 자료 목록을 즉각 로드 (0ms 초고속 캐시)"""
+    if os.path.exists(LEARNING_DB_PATH):
+        try:
+            with open(LEARNING_DB_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if data and isinstance(data.get("posts"), list):
+                    return data
+        except Exception as e:
+            print(f"Error loading learning_db.json: {e}")
+    return {"posts": []}
+
+def save_local_learning_db(data):
+    """learning_db.json에 학습 자료 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
+    with _JSON_IO_LOCK:
+        _write_json_atomic(LEARNING_DB_PATH, data, indent=2)
+        try:
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "learning_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "learning_db.json"))
+            for target_p in [root_data_path, dist_data_path]:
+                if os.path.exists(os.path.dirname(target_p)):
+                    _write_json_atomic(target_p, data, indent=2)
+        except Exception as sync_e:
+            print(f"Error syncing learning_db: {sync_e}")
+
+@app.get("/api/learning")
+def get_learning():
+    return load_local_learning_db()
+
+@app.post("/api/learning/save")
+def save_learning_post(req: AdminSavePostRequest):
+    if not is_authorized_admin(token=req.token):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+    
+    post = req.post
+    if not post or not post.get("title"):
+        raise HTTPException(status_code=400, detail="Title is required")
+
+    post = sanitize_insight_post(post)
+
+    with _JSON_IO_LOCK:
+        db = load_local_learning_db()
+        posts = db.get("posts", [])
+
+        post_id = post.get("id")
+        if not post_id:
+            post_id = f"learn_{int(time.time())}"
+            post["id"] = post_id
+
+        existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+        if existing_idx >= 0:
+            posts[existing_idx] = post
+        else:
+            posts.insert(0, post)
+
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_learning_db(db)
+
+    return {"success": True, "post": post, "total": len(posts)}
+
+@app.post("/api/learning/delete")
+def delete_learning_post(req: AdminDeletePostRequest):
+    if not is_authorized_admin(token=req.token):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
+    with _JSON_IO_LOCK:
+        db = load_local_learning_db()
+        posts = db.get("posts", [])
+        posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_learning_db(db)
+
+    return {"success": True, "deleted_id": req.id, "total": len(posts)}
+
+# ==============================================================================
+# 수학 아카이브 (수학 자료실) 전용 독립 DB & API
+# ==============================================================================
+MATH_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "math_db.json")
+
+def load_local_math_db():
+    """로컬 math_db.json에서 수학 자료 목록을 즉각 로드"""
+    if os.path.exists(MATH_DB_PATH):
+        try:
+            with open(MATH_DB_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if data and isinstance(data.get("posts"), list):
+                    return data
+        except Exception as e:
+            print(f"Error loading math_db.json: {e}")
+    return {"posts": []}
+
+def save_local_math_db(data):
+    """math_db.json에 수학 자료 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
+    with _JSON_IO_LOCK:
+        _write_json_atomic(MATH_DB_PATH, data, indent=2)
+        try:
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "math_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "math_db.json"))
+            for target_p in [root_data_path, dist_data_path]:
+                if os.path.exists(os.path.dirname(target_p)):
+                    _write_json_atomic(target_p, data, indent=2)
+        except Exception as sync_e:
+            print(f"Error syncing math_db: {sync_e}")
+
+@app.get("/api/math")
+def get_math_posts():
+    return load_local_math_db()
+
+@app.post("/api/math/save")
+def save_math_post(req: AdminSavePostRequest):
+    if not is_authorized_admin(token=req.token):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
+    post = req.post
+    if not post or not post.get("title"):
+        raise HTTPException(status_code=400, detail="Title is required")
+
+    post = sanitize_insight_post(post)
+
+    with _JSON_IO_LOCK:
+        db = load_local_math_db()
+        posts = db.get("posts", [])
+
+        post_id = post.get("id")
+        if not post_id:
+            post_id = f"math_{int(time.time())}"
+            post["id"] = post_id
+
+        existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
+        if existing_idx >= 0:
+            posts[existing_idx] = post
+        else:
+            posts.insert(0, post)
+
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_math_db(db)
+
+    return {"success": True, "post": post, "total": len(posts)}
+
+@app.post("/api/math/delete")
+def delete_math_post(req: AdminDeletePostRequest):
+    if not is_authorized_admin(token=req.token):
+        raise HTTPException(status_code=403, detail="Unauthorized")
+
+    with _JSON_IO_LOCK:
+        db = load_local_math_db()
+        posts = db.get("posts", [])
+        posts = [p for p in posts if str(p.get("id")) != str(req.id)]
+
+        db["posts"] = posts
+        db["updated_at"] = now_kst().isoformat()
+        save_local_math_db(db)
+
+    return {"success": True, "deleted_id": req.id, "total": len(posts)}
+
+def is_valid_num(val):
+    if val is None:
+        return False
+    try:
+        f = float(val)
+        return not (math.isnan(f) or math.isinf(f))
+    except Exception:
+        return False
+
+def setup_korean_font():
+    import matplotlib.pyplot as plt
+    import matplotlib.font_manager as fm
+    font_names = ['Malgun Gothic', '맑은 고딕', 'NanumGothic', '나눔고딕', 'AppleGothic', 'DejaVu Sans']
+    system_fonts = [f.name for f in fm.fontManager.ttflist]
+    selected_font = None
+    for name in font_names:
+        if name in system_fonts:
+            selected_font = name
+            break
+    if selected_font:
+        plt.rc('font', family=selected_font)
+    else:
+        plt.rc('font', family='sans-serif')
+    plt.rc('axes', unicode_minus=False)
+    return selected_font
+
+def fetch_stock_data(symbol: str, count: int = 300):
+    import pandas as pd
+    url = f"https://fchart.stock.naver.com/sise.nhn?symbol={symbol}&timeframe=day&count={count}&requestType=0"
+    res = requests.get(url, timeout=5)
+    res.raise_for_status()
+
+    root = ET.fromstring(res.text)
+    items = root.findall('.//item')
+
+    if not items:
+        return None
+
+    data = []
+    for item in items:
+        val = item.attrib['data'].split('|')
+        data.append({
+            'Date': pd.to_datetime(val[0]),
+            'Open': float(val[1]),
+            'High': float(val[2]),
+            'Low': float(val[3]),
+            'Close': float(val[4]),
+            'Volume': float(val[5])
+        })
+
+    df = pd.DataFrame(data)
+    df.sort_values('Date', inplace=True)
+    df.reset_index(drop=True, inplace=True)
+    return df
+
+def compute_hts_rsi(series, period=14):
+    delta = series.diff()
+    u = delta.clip(lower=0)
+    d = (-delta).clip(lower=0)
+    avg_u = u.ewm(alpha=1/period, min_periods=period, adjust=False).mean()
+    avg_d = d.ewm(alpha=1/period, min_periods=period, adjust=False).mean()
+    rs = avg_u / avg_d
+    rsi = 100 - (100 / (1 + rs))
+    return rsi
+
+@app.get("/api/chart/smc")
+def get_smc_data(symbol: str):
+    symbol = _validate_ticker_code(symbol)
+    import numpy as np
+    df = fetch_stock_data(symbol, count=300)
+    if df is None:
+        raise HTTPException(status_code=404, detail="Stock not found")
+
+    df['MA20'] = df['Close'].rolling(window=20).mean()
+    df['MA60'] = df['Close'].rolling(window=60).mean()
+    df['MA120'] = df['Close'].rolling(window=120).mean()
+
+    # Bollinger Bands (20, 2)
+    std20 = df['Close'].rolling(window=20).std()
+    df['BB_Upper'] = df['MA20'] + (std20 * 2)
+    df['BB_Lower'] = df['MA20'] - (std20 * 2)
+
+    df['RSI'] = compute_hts_rsi(df['Close'], period=14)
+    df['RSI_MA9'] = df['RSI'].rolling(window=9).mean()
+
+    df['Vol_MA20'] = df['Volume'].rolling(window=20).mean()
+
+    # Find Buy/Sell signals
+    rsi_crossup = (df['RSI'] > df['RSI_MA9']) & (df['RSI'].shift(1) <= df['RSI_MA9'].shift(1))
+    df['Buy_Signal'] = (df['RSI'] < 60) & rsi_crossup
+
+    rsi_crossdown = (df['RSI'] < df['RSI_MA9']) & (df['RSI'].shift(1) >= df['RSI_MA9'].shift(1))
+    df['Sell_Signal'] = (df['RSI'] > 60) & rsi_crossdown
+
+    # Replace NaNs with None for JSON serialization
+    df = df.replace({np.nan: None})
+    
+    # We will format this to a structure ECharts can consume easily
+    dates = df['Date'].dt.strftime('%Y-%m-%d').tolist()
+    # ECharts candlestick data format: [open, close, lowest, highest]
+    ohlc = df[['Open', 'Close', 'Low', 'High']].values.tolist()
+    volumes = df['Volume'].tolist()
+    ma20 = df['MA20'].tolist()
+    ma60 = df['MA60'].tolist()
+    bb_up = df['BB_Upper'].tolist()
+    bb_low = df['BB_Lower'].tolist()
+    rsi = df['RSI'].tolist()
+    rsi_ma = df['RSI_MA9'].tolist()
+    
+    # Buy/Sell markers
+    buy_signals = []
+    sell_signals = []
+    for idx, row in df.iterrows():
+        if row['Buy_Signal']:
+            buy_signals.append({'coord': [dates[idx], row['Low']], 'value': 'Buy', 'rsi': row['RSI']})
+        if row['Sell_Signal']:
+            sell_signals.append({'coord': [dates[idx], row['High']], 'value': 'Sell', 'rsi': row['RSI']})
+            
+    return {
+        "dates": dates,
+        "ohlc": ohlc,
+        "volumes": volumes,
+        "ma20": ma20,
+        "ma60": ma60,
+        "bb_up": bb_up,
+        "bb_low": bb_low,
+        "rsi": rsi,
+        "rsi_ma": rsi_ma,
+        "buy_signals": buy_signals,
+        "sell_signals": sell_signals,
+        "symbol": symbol
+    }
+
+def get_zigzags(df, pct_change=0.15):
+    zigzags = []
+    last_high = df['High'].iloc[0]
+    last_low = df['Low'].iloc[0]
+    last_high_idx = 0
+    last_low_idx = 0
+    mode = 1 
+    
+    for i in range(1, len(df)):
+        if mode == 1:
+            if df['High'].iloc[i] > last_high:
+                last_high = df['High'].iloc[i]
+                last_high_idx = i
+            elif df['Close'].iloc[i] < last_high * (1 - pct_change):
+                zigzags.append({'index': last_high_idx, 'type': 'high', 'val': last_high})
+                mode = -1
+                last_low = df['Low'].iloc[i]
+                last_low_idx = i
+        else:
+            if df['Low'].iloc[i] < last_low:
+                last_low = df['Low'].iloc[i]
+                last_low_idx = i
+            elif df['Close'].iloc[i] > last_low * (1 + pct_change):
+                zigzags.append({'index': last_low_idx, 'type': 'low', 'val': last_low})
+                mode = 1
+                last_high = df['High'].iloc[i]
+                last_high_idx = i
+                
+    if mode == 1:
+        zigzags.append({'index': last_high_idx, 'type': 'high', 'val': last_high})
+    else:
+        zigzags.append({'index': last_low_idx, 'type': 'low', 'val': last_low})
+        
+    return zigzags
+
+@app.get("/api/chart/auto")
+def get_auto_chart(symbol: str):
+    symbol = _validate_ticker_code(symbol)
+    import io
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    df = fetch_stock_data(symbol, count=400)
+    if df is None:
+        raise HTTPException(status_code=404, detail="Stock not found")
+
+    setup_korean_font()
+    
+    fig = plt.figure(figsize=(14, 8), facecolor='#0B0F19')
+    ax1 = fig.add_subplot(111)
+    
+    ax1.set_facecolor('#111827')
+    ax1.grid(True, color='#1F2937', linestyle='--', linewidth=0.7, alpha=0.7)
+    ax1.tick_params(colors='#9CA3AF', labelsize=10)
+    for spine in ax1.spines.values():
+        spine.set_color('#374151')
+
+    ax1.plot(df['Date'], df['Close'], color='#38BDF8', linewidth=1.8, label='종가 (Close)')
+    
+    zigzags = get_zigzags(df, pct_change=0.15)
+    zz_dates = [df['Date'].iloc[z['index']] for z in zigzags]
+    zz_vals = [z['val'] for z in zigzags]
+    
+    ax1.plot(zz_dates, zz_vals, color='#F59E0B', linestyle='-', linewidth=2.0, marker='o', markersize=6, label='Elliott Waves (ZigZag)')
+    
+    wave_labels = ['1', '2', '3', '4', '5', 'A', 'B', 'C']
+    
+    if len(zigzags) >= 8:
+        recent_zz = zigzags[-8:]
+        for i, z in enumerate(recent_zz):
+            date = df['Date'].iloc[z['index']]
+            val = z['val']
+            offset = 1.04 if z['type'] == 'high' else 0.94
+            color = '#10B981' if i < 5 else '#EF4444'
+            ax1.text(date, val * offset, wave_labels[i], color=color, 
+                     fontsize=15, fontweight='bold', ha='center', va='center',
+                     bbox=dict(boxstyle='circle,pad=0.3', facecolor='#1F2937', edgecolor=color, alpha=0.8))
+    else:
+        for i, z in enumerate(zigzags):
+            date = df['Date'].iloc[z['index']]
+            val = z['val']
+            offset = 1.04 if z['type'] == 'high' else 0.94
+            ax1.text(date, val * offset, str(i), color='#10B981', fontsize=12, fontweight='bold', ha='center', va='center',
+                     bbox=dict(boxstyle='circle,pad=0.3', facecolor='#1F2937', edgecolor='#10B981', alpha=0.8))
+
+    ax1.set_title(f"{symbol} 일봉 차트 자동 작도 분석", fontsize=18, fontweight='bold', color='#F9FAFB', pad=20, loc='left')
+    ax1.set_ylabel("주가 (KRW)", fontsize=11, color='#D1D5DB', labelpad=10)
+    ax1.legend(loc='upper left', facecolor='#1F2937', edgecolor='#374151', labelcolor='#E5E7EB', fontsize=11)
+    ax1.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, p: f"{int(x):,}"))
+
+    latest = df.iloc[-1]
+    info_text = f"현재가: {latest['Close']:,.0f} KRW | 기준일자: {latest['Date'].strftime('%Y-%m-%d')}"
+    ax1.text(0.98, 0.95, info_text, transform=ax1.transAxes, fontsize=11,
+             color='#E5E7EB', horizontalalignment='right', verticalalignment='top',
+             bbox=dict(boxstyle='round,pad=0.6', facecolor='#1F2937', edgecolor='#374151', alpha=0.9))
+
+    fig.autofmt_xdate(bottom=0.08, rotation=15, ha='right')
+    plt.tight_layout()
+
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=200, bbox_inches='tight', facecolor=fig.get_facecolor())
+    buf.seek(0)
+    plt.close(fig)
+
+    return StreamingResponse(buf, media_type="image/png")
+
+# --- Theme calculation logic ---
+THEME_ETF_MAP = {
+    "2차전지": "305540",      # TIGER 2차전지테마
+    "반도체 장비": "091160",   # KODEX 반도체
+    "의료AI": "447770",       # KODEX K-로봇액티브
+    "로봇": "447770",        # KODEX K-로봇액티브
+    "우주항공": "439250",     # ARIRANG 우주항공&UAM iSelect
+    "바이오/제약": "143860",   # TIGER 헬스케어
+    "IT": "139260",         # TIGER IT
+    "자동차": "091180",       # KODEX 자동차
+    "건설": "117700",       # TIGER 건설건자재
+    "엔터테인먼트": "157500",  # TIGER 미디어컨텐츠
+}
+
+def calculate_rsi_for_theme(df, period=14):
+    if df is None or len(df) < 2:
+        return None
+    period = min(period, len(df) - 1)
+    delta = df['Close'].diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=period, min_periods=1).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=period, min_periods=1).mean()
+    rs = gain / loss
+    rsi = 100 - (100 / (1 + rs))
+    rsi = rsi.fillna(50)
+    return rsi.iloc[-1]
+
+def calculate_theme_metrics():
+    """
+    Fetches data using FinanceDataReader (No API Key Required) and calculates metrics for the frontend table.
+    """
+    import pandas as pd
+    import FinanceDataReader as fdr
+    results = []
+    
+    # Fetch 3 years of data
+    start_date = (datetime.datetime.today() - datetime.timedelta(days=1095)).strftime("%Y-%m-%d")
+    
+    for s_name, ticker in THEME_ETF_MAP.items():
+        try:
+            # Fetch data from Naver Finance / KRX
+            df = fdr.DataReader(ticker, start=start_date)
+            if df is None or df.empty:
+                continue
+                
+            # Reset index to make 'Date' a column if it's the index
+            if df.index.name == 'Date':
+                df = df.reset_index()
+                
+            # Ensure required columns exist
+            if 'Close' not in df.columns:
+                continue
+                
+            # Get latest close
+            latest = df.iloc[-1]
+            latest_price = latest['Close']
+            
+            # Calculate metrics
+            day1_price = df.iloc[-2]['Close'] if len(df) >= 2 else latest_price
+            day3_price = df.iloc[-4]['Close'] if len(df) >= 4 else day1_price
+            
+            day1_change = (latest_price - day1_price) / day1_price * 100
+            day3_change = (latest_price - day3_price) / day3_price * 100
+            
+            # 52 weeks (approx 252 trading days)
+            df_52w = df.tail(252)
+            high_52w = df_52w['Close'].max()
+            low_52w = df_52w['Close'].min()
+            
+            high_52w_pct = (latest_price - low_52w) / low_52w * 100 if low_52w > 0 else 0
+            low_52w_pct = (latest_price - high_52w) / high_52w * 100 if high_52w > 0 else 0
+            neglect_52w = int(100 - ((latest_price - low_52w) / (high_52w - low_52w) * 100)) if high_52w != low_52w else 50
+            
+            # 3 years (approx 756 trading days)
+            high_3y = df['Close'].max()
+            low_3y = df['Close'].min()
+            
+            high_3y_pct = (latest_price - low_3y) / low_3y * 100 if low_3y > 0 else 0
+            low_3y_pct = (latest_price - high_3y) / high_3y * 100 if high_3y > 0 else 0
+            neglect_3y = int(100 - ((latest_price - low_3y) / (high_3y - low_3y) * 100)) if high_3y != low_3y else 50
+            
+            # RSI
+            rsi_d = calculate_rsi_for_theme(df, period=14)
+            
+            # Resample needs datetime index
+            if 'Date' in df.columns:
+                df_time = df.set_index('Date')
+            else:
+                df_time = df
+                
+            df_w = df_time.resample('W').last()
+            rsi_w = calculate_rsi_for_theme(df_w, period=14)
+            
+            df_m = df_time.resample('ME').last()
+            rsi_m = calculate_rsi_for_theme(df_m, period=14)
+            
+            # Expected Return (Mock logic based on neglect index or RSI)
+            exp_return = max(0, neglect_52w * 1.5 - (rsi_d if rsi_d else 50) * 0.5)
+            
+            results.append({
+                "name": s_name,
+                "desc": f"{s_name} 관련 펀드(ETF: {ticker}) 성과입니다.",
+                "day1": f"{day1_change:+.2f}%",
+                "day1Pos": bool(day1_change >= 0),
+                "day3": f"{day3_change:+.2f}%",
+                "day3Pos": bool(day3_change >= 0),
+                "high52": f"{high_52w_pct:+.1f}%",
+                "high52Pos": bool(high_52w_pct >= 0),
+                "low52": f"{low_52w_pct:+.1f}%",
+                "low52Pos": bool(low_52w_pct >= 0),
+                "neglect52": str(neglect_52w),
+                "high3y": f"{high_3y_pct:+.1f}%",
+                "high3yPos": bool(high_3y_pct >= 0),
+                "low3y": f"{low_3y_pct:+.1f}%",
+                "low3yPos": bool(low_3y_pct >= 0),
+                "neglect3y": str(neglect_3y),
+                "expReturn": f"{exp_return:.0f}%",
+                "rsi_d": f"{rsi_d:.1f}" if is_valid_num(rsi_d) else "-",
+                "rsi_w": f"{rsi_w:.1f}" if is_valid_num(rsi_w) else "-",
+                "rsi_m": f"{rsi_m:.1f}" if is_valid_num(rsi_m) else "-",
+                "update": now_kst().strftime("%m.%d")
+            })
+        except Exception as e:
+            print(f"Error processing {s_name}: {e}")
+            continue
+            
+    return results
+
+def sanitize(obj):
+    if isinstance(obj, dict):
+        return {k: sanitize(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [sanitize(v) for v in obj]
+    elif isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
+        return None
+    return obj
+
+_live_naver_theme_cache = {"time": 0, "map": {}}
+
+def fetch_live_naver_theme_rankings():
+    """네이버 금융 실시간 테마 등락률을 0.4초 내에 조회 (3분 메모리 캐시)"""
+    now_ts = time.time()
+    if _live_naver_theme_cache["map"] and (now_ts - _live_naver_theme_cache["time"] < 180):
+        return _live_naver_theme_cache["map"]
+
+    theme_map = {}
+    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+    cursor = None
+    try:
+        for _ in range(4):
+            url = "https://stock.naver.com/api/stockSecurity/rankings/v2/domestic/themes?sortType=changeRate&size=100&period=daily"
+            if cursor:
+                url += f"&cursor={cursor}"
+            res = requests.get(url, headers=headers, timeout=3)
+            if res.status_code != 200:
+                break
+            data = res.json()
+            items = data.get("items", [])
+            if not items:
+                break
+            for idx, item in enumerate(items):
+                t_name = item.get("name")
+                t_code = str(item.get("code", ""))
+                try:
+                    chg = float(item.get("changeRate", 0))
+                except Exception:
+                    chg = 0.0
+                if t_name:
+                    theme_map[t_name] = {"code": t_code, "day1Pos": chg}
+            cursor = data.get("cursor")
+            if not cursor:
+                break
+        if theme_map:
+            _live_naver_theme_cache["map"] = theme_map
+            _live_naver_theme_cache["time"] = now_ts
+    except Exception as e:
+        print(f"[Live Theme Overlay] Error: {e}")
+    return theme_map
+
+def get_effective_kst_slot(file_kst_dt):
+    """
+    평일 08:15 ~ 20:15 매시 15분 정기 업데이트 슬롯과 파일 수정 시각 중 더 최신 시각을 산출
+    """
+    kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+    now_kst = datetime.datetime.now(kst_tz)
+    slot_dt = file_kst_dt
+
+    # 평일(월~금) 기준 가장 최근의 08:15 ~ 20:15 매시 15분 슬롯 계산
+    if now_kst.weekday() < 5:
+        if now_kst.hour > 20 or (now_kst.hour == 20 and now_kst.minute >= 15):
+            candidate_slot = now_kst.replace(hour=20, minute=15, second=0, microsecond=0)
+        elif now_kst.hour > 8 or (now_kst.hour == 8 and now_kst.minute >= 15):
+            target_hr = now_kst.hour if now_kst.minute >= 15 else (now_kst.hour - 1)
+            candidate_slot = now_kst.replace(hour=target_hr, minute=15, second=0, microsecond=0)
+        else:
+            # 평일 00:00 ~ 08:14 사이: 전 영업일 20:15 최종 마감 정산 슬롯 반영
+            days_back = 3 if now_kst.weekday() == 0 else 1
+            prev_date = now_kst - datetime.timedelta(days=days_back)
+            candidate_slot = prev_date.replace(hour=20, minute=15, second=0, microsecond=0)
+
+        if candidate_slot > slot_dt:
+            slot_dt = candidate_slot
+    else:
+        # 주말(토, 일): 직전 금요일 20:15 마감 슬롯 적용
+        days_back = 2 if now_kst.weekday() == 6 else 1
+        prev_date = now_kst - datetime.timedelta(days=days_back)
+        candidate_slot = prev_date.replace(hour=20, minute=15, second=0, microsecond=0)
+        if candidate_slot > slot_dt:
+            slot_dt = candidate_slot
+
+    return slot_dt
+
+@app.get("/api/themes")
+def get_themes(response: Response):
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    cache_candidates = [
+        'data/theme_cache.json',
+        '../data/theme_cache.json',
+        'dajavata_backend/data/theme_cache.json',
+        os.path.join(os.path.dirname(__file__), 'data', 'theme_cache.json'),
+        os.path.join(os.path.dirname(__file__), '..', 'data', 'theme_cache.json'),
+    ]
+    
+    # 1. theme_cache.json 파일 후보군 중 가장 최신 파일 우선 검증
+    existing_caches = [f for f in cache_candidates if os.path.exists(f) and os.path.getsize(f) > 10]
+    existing_caches.sort(key=lambda x: os.path.getmtime(x), reverse=True)
+    for cache_file in existing_caches:
+            try:
+                mtime = os.path.getmtime(cache_file)
+                kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+                kst_dt = datetime.datetime.fromtimestamp(mtime, tz=kst_tz)
+
+                with open(cache_file, 'r', encoding='utf-8') as f:
+                    raw_themes = json.load(f)
+                    
+                if raw_themes and len(raw_themes) > 0:
+                    effective_dt = get_effective_kst_slot(kst_dt)
+                    # 파일이 최근 정기 슬롯보다 오래된 경우 네이버 실시간 테마 등락률 즉시 동기화
+                    if effective_dt > kst_dt or (time.time() - mtime > 1200):
+                        live_map = fetch_live_naver_theme_rankings()
+                        if live_map:
+                            for t in raw_themes:
+                                t_name = t.get("name", "")
+                                if t_name in live_map:
+                                    t["day1Pos"] = live_map[t_name]["day1Pos"]
+                                    if not t.get("theme_id") and live_map[t_name]["code"]:
+                                        t["theme_id"] = live_map[t_name]["code"]
+                            raw_themes.sort(key=lambda x: x.get("day1Pos") if x.get("day1Pos") is not None else -999, reverse=True)
+
+                    update_str = effective_dt.strftime("%m.%d %H:%M")
+                    updated_iso = effective_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+                    formatted_themes = []
+                    for t in raw_themes:
+                        d1 = t.get('day1Pos')
+                        d3 = t.get('day3Pos')
+                        h52 = t.get('high52')
+                        l52 = t.get('low52')
+                        n52 = t.get('neglect52')
+                        h3y = t.get('high3y')
+                        l3y = t.get('low3y')
+                        n3y = t.get('neglect3y')
+                        exp = t.get('expReturn')
+                        formatted_themes.append({
+                            "name": t.get("name", ""),
+                            "theme_id": t.get("theme_id", ""),
+                            "desc": f"{t.get('name', '')} 테마 구성종목 평균 데이터입니다.",
+                            "day1": f"{d1:+.2f}%" if is_valid_num(d1) else "-",
+                            "day1Pos": bool(d1 >= 0) if is_valid_num(d1) else True,
+                            "day3": f"{d3:+.2f}%" if is_valid_num(d3) else "-",
+                            "day3Pos": bool(d3 >= 0) if is_valid_num(d3) else True,
+                            "high52": f"{h52:+.1f}%" if is_valid_num(h52) else "-",
+                            "high52Pos": bool(h52 >= 0) if is_valid_num(h52) else True,
+                            "low52": f"{l52:+.1f}%" if is_valid_num(l52) else "-",
+                            "low52Pos": bool(l52 >= 0) if is_valid_num(l52) else True,
+                            "neglect52": f"{n52:.0f}" if is_valid_num(n52) else "-",
+                            "high3y": f"{h3y:+.1f}%" if is_valid_num(h3y) else "-",
+                            "high3yPos": bool(h3y >= 0) if is_valid_num(h3y) else True,
+                            "low3y": f"{l3y:+.1f}%" if is_valid_num(l3y) else "-",
+                            "low3yPos": bool(l3y >= 0) if is_valid_num(l3y) else True,
+                            "neglect3y": f"{n3y:.0f}" if is_valid_num(n3y) else "-",
+                            "expReturn": f"{exp:.0f}%" if is_valid_num(exp) else "-",
+                            "rsi_d": "-",
+                            "rsi_w": "-",
+                            "rsi_m": "-",
+                            "update": update_str,
+                            "score": t.get("score", 100)
+                        })
+                    return {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
+            except Exception as e:
+                print(f"[Themes] Error reading {cache_file}:", e)
+                
+    # 2. theme_details.json 기반 실시간 복구 Fallback
+    detail_candidates = [
+        'data/theme_details.json',
+        '../data/theme_details.json',
+        'dajavata_backend/data/theme_details.json',
+        os.path.join(os.path.dirname(__file__), 'data', 'theme_details.json'),
+        os.path.join(os.path.dirname(__file__), '..', 'data', 'theme_details.json'),
+    ]
+    existing_details = [f for f in detail_candidates if os.path.exists(f) and os.path.getsize(f) > 10]
+    existing_details.sort(key=lambda x: os.path.getmtime(x), reverse=True)
+    for detail_file in existing_details:
+            try:
+                mtime = os.path.getmtime(detail_file)
+                kst_dt = datetime.datetime.fromtimestamp(mtime, tz=datetime.timezone(datetime.timedelta(hours=9)))
+                update_str = kst_dt.strftime("%m.%d %H:%M")
+                updated_iso = kst_dt.strftime("%Y-%m-%d %H:%M:%S")
+                with open(detail_file, 'r', encoding='utf-8') as f:
+                    theme_details_map = json.load(f)
+                if theme_details_map and len(theme_details_map) > 0:
+                    formatted_themes = []
+                    import pandas as pd
+                    for t_name, stocks in theme_details_map.items():
+                        if not stocks:
+                            continue
+                        df_s = pd.DataFrame(stocks)
+                        d1 = df_s['day1'].mean() if 'day1' in df_s else 0
+                        d3 = df_s['day3'].mean() if 'day3' in df_s else 0
+                        h52 = df_s['high52'].mean() if 'high52' in df_s else 0
+                        l52 = df_s['low52'].mean() if 'low52' in df_s else 0
+                        n52 = df_s['neglect52'].mean() if 'neglect52' in df_s else 0
+                        h3y = df_s['high3y'].mean() if 'high3y' in df_s else 0
+                        l3y = df_s['low3y'].mean() if 'low3y' in df_s else 0
+                        n3y = df_s['neglect3y'].mean() if 'neglect3y' in df_s else 0
+                        exp = df_s['expReturn'].mean() if 'expReturn' in df_s else 0
+                        formatted_themes.append({
+                            "name": t_name,
+                            "theme_id": "",
+                            "desc": f"{t_name} 테마 구성종목 평균 데이터입니다.",
+                            "day1": f"{d1:+.2f}%" if is_valid_num(d1) else "-",
+                            "day1Pos": bool(d1 >= 0) if is_valid_num(d1) else True,
+                            "day3": f"{d3:+.2f}%" if is_valid_num(d3) else "-",
+                            "day3Pos": bool(d3 >= 0) if is_valid_num(d3) else True,
+                            "high52": f"{h52:+.1f}%" if is_valid_num(h52) else "-",
+                            "high52Pos": bool(h52 >= 0) if is_valid_num(h52) else True,
+                            "low52": f"{l52:+.1f}%" if is_valid_num(l52) else "-",
+                            "low52Pos": bool(l52 >= 0) if is_valid_num(l52) else True,
+                            "neglect52": f"{n52:.0f}" if is_valid_num(n52) else "-",
+                            "high3y": f"{h3y:+.1f}%" if is_valid_num(h3y) else "-",
+                            "high3yPos": bool(h3y >= 0) if is_valid_num(h3y) else True,
+                            "low3y": f"{l3y:+.1f}%" if is_valid_num(l3y) else "-",
+                            "low3yPos": bool(l3y >= 0) if is_valid_num(l3y) else True,
+                            "neglect3y": f"{n3y:.0f}" if is_valid_num(n3y) else "-",
+                            "expReturn": f"{exp:.0f}%" if is_valid_num(exp) else "-",
+                            "rsi_d": "-",
+                            "rsi_w": "-",
+                            "rsi_m": "-",
+                            "update": update_str,
+                            "score": 100
+                        })
+                    if formatted_themes:
+                        return {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
+            except Exception as e:
+                print(f"[Themes Fallback] Error reading {detail_file}:", e)
+                
+    # 3. 최후 수단: calculate_theme_metrics()
+    themes = calculate_theme_metrics()
+    now_kst = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+    return {"themes": sanitize(themes), "updated_at": now_kst.strftime("%Y-%m-%d %H:%M:%S")}
+
+_live_krx_market_cache = {"ts": 0.0, "map": {}}
+_live_krx_market_lock = threading.Lock()
+
+def get_live_krx_market_map(max_age_sec: int = 120):
+    """
+    네이버 증권 KOSPI/KOSDAQ 전 종목 실시간 시세(현재가·등락률·시가총액) 병렬 스냅샷 (2분 메모리 캐시)
+    -> /api/stocks/fundamentals, /api/themes/detail, /api/quant/hub 전 카테고리에 실시간 가격 자동 오버레이
+    """
+    now_ts = time.time()
+    if _live_krx_market_cache["map"] and (now_ts - _live_krx_market_cache["ts"] < max_age_sec):
+        return _live_krx_market_cache["map"]
+
+    with _live_krx_market_lock:
+        now_ts = time.time()
+        if _live_krx_market_cache["map"] and (now_ts - _live_krx_market_cache["ts"] < max_age_sec):
+            return _live_krx_market_cache["map"]
+
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Referer": "https://m.stock.naver.com/"
+        }
+
+        def _pnum(v, default=0.0):
+            if v is None:
+                return default
+            try:
+                return float(str(v).replace(",", "").replace("%", "").strip())
+            except Exception:
+                return default
+
+        def _parse_stocks_page(items):
+            out = {}
+            for it in (items or []):
+                c = it.get("itemCode")
+                if not c:
+                    continue
+                px = _pnum(it.get("closePriceRaw") or it.get("closePrice"))
+                pct = _pnum(it.get("fluctuationsRatioRaw") or it.get("fluctuationsRatio"))
+                cdir = str((it.get("compareToPreviousPrice") or {}).get("code") or "")
+                if cdir in ("4", "5") and pct > 0:
+                    pct = -pct
+                mc_eok = _pnum(it.get("marketValue"))
+                if px > 0:
+                    out[str(c)] = {
+                        "price": px,
+                        "day1": round(pct, 2),
+                        "marcap": mc_eok * 1e8 if mc_eok > 0 else 0.0
+                    }
+            return out
+
+        def _fetch_page(pair):
+            mkt, page = pair
+            try:
+                r = requests.get(
+                    f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
+                    headers=headers,
+                    timeout=4
+                )
+                if r.status_code == 200:
+                    return r.json()
+            except Exception:
+                pass
+            return {}
+
+        merged = {}
+        try:
+            # 1페이지 먼저 병렬 조회해 전체 페이지 수(totalCount) 파악
+            with ThreadPoolExecutor(max_workers=2) as ex1:
+                first_kospi, first_kosdaq = list(ex1.map(_fetch_page, [("KOSPI", 1), ("KOSDAQ", 1)]))
+
+            more_tasks = []
+            for mkt, first_json in [("KOSPI", first_kospi), ("KOSDAQ", first_kosdaq)]:
+                merged.update(_parse_stocks_page(first_json.get("stocks")))
+                total_cnt = int(first_json.get("totalCount") or 0)
+                total_pages = min(20, (total_cnt + 99) // 100) if total_cnt > 0 else 10
+                for p in range(2, total_pages + 1):
+                    more_tasks.append((mkt, p))
+
+            if more_tasks:
+                with ThreadPoolExecutor(max_workers=10) as ex2:
+                    for pj in ex2.map(_fetch_page, more_tasks):
+                        merged.update(_parse_stocks_page(pj.get("stocks")))
+        except Exception as e:
+            print(f"[Live KRX Snapshot] Warning: {e}")
+
+        if len(merged) > 200:
+            _live_krx_market_cache["map"] = merged
+            _live_krx_market_cache["ts"] = time.time()
+            return merged
+        return _live_krx_market_cache["map"]
+
+
+def _overlay_live_krx_on_stock_list(stock_items, live_map, update_str=None):
+    if not live_map or not stock_items:
+        return stock_items
+    for s in stock_items:
+        if not isinstance(s, dict):
+            continue
+        c = str(s.get("code") or "")
+        live = live_map.get(c)
+        if live:
+            s["current_price"] = live["price"]
+            s["day1"] = live["day1"]
+            if live.get("marcap", 0) > 0:
+                s["marcap"] = live["marcap"]
+        if update_str:
+            s["update"] = update_str
+    return stock_items
+
+
+def resolve_theme_details(theme_name: str):
+    import urllib.parse
+    cleaned_names = [
+        theme_name,
+        urllib.parse.unquote(theme_name),
+        theme_name.strip(),
+        urllib.parse.unquote(theme_name).strip()
+    ]
+    
+    file_candidates = [
+        os.path.join(os.path.dirname(__file__), 'data', 'theme_details.json'),
+        'data/theme_details.json',
+        '../data/theme_details.json',
+        'dajavata_backend/data/theme_details.json'
+    ]
+    
+    for file_path in file_candidates:
+        if os.path.exists(file_path):
+            try:
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                if not data or len(data) == 0:
+                    continue
+                
+                live_map = get_live_krx_market_map()
+                upd_s = now_kst().strftime("%m.%d %H:%M") if live_map else None
+
+                # 1. Exact match
+                for name in cleaned_names:
+                    if name in data:
+                        rows = _overlay_live_krx_on_stock_list([dict(x) for x in data[name]], live_map, upd_s)
+                        return {"theme": name, "stocks": sanitize(rows)}
+                
+                # 2. Case-insensitive / whitespace-stripped match
+                for name in cleaned_names:
+                    norm_target = name.replace(' ', '').lower()
+                    for k in data.keys():
+                        if k.replace(' ', '').lower() == norm_target:
+                            rows = _overlay_live_krx_on_stock_list([dict(x) for x in data[k]], live_map, upd_s)
+                            return {"theme": k, "stocks": sanitize(rows)}
+            except Exception as e:
+                print(f"[Theme Detail] Error reading {file_path}:", e)
+                
+    raise HTTPException(status_code=404, detail=f"Theme '{theme_name}' not found")
+
+@app.get("/api/themes/detail")
+def get_theme_detail_query(name: str):
+    return resolve_theme_details(name)
+
+@app.get("/api/themes/{theme_name:path}")
+def get_theme_details(theme_name: str):
+    return resolve_theme_details(theme_name)
+
+@app.get("/api/stocks")
+def get_stocks():
+    return stock_list
+
+_live_fundamentals_cache = None
+_live_fundamentals_time = 0
+
+@app.get("/api/stocks/fundamentals")
+def get_stocks_fundamentals(response: Response):
+    global _live_fundamentals_cache, _live_fundamentals_time
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    now = time.time()
+    if _live_fundamentals_cache and (now - _live_fundamentals_time < 60):
+        return _live_fundamentals_cache
+
+    candidate_paths = [
+        'data/all_stocks.json',
+        'dajavata_backend/data/all_stocks.json',
+        '../data/all_stocks.json',
+        os.path.join(os.path.dirname(__file__), 'data', 'all_stocks.json'),
+        os.path.join(os.path.dirname(__file__), '..', 'data', 'all_stocks.json')
+    ]
+    existing_stock_files = [p for p in candidate_paths if os.path.exists(p) and os.path.getsize(p) > 1000]
+    existing_stock_files.sort(key=lambda x: os.path.getmtime(x), reverse=True)
+    file_path = existing_stock_files[0] if existing_stock_files else None
+
+    if file_path:
+        try:
+            mtime = os.path.getmtime(file_path)
+            kst_dt = datetime.datetime.fromtimestamp(mtime, tz=datetime.timezone(datetime.timedelta(hours=9)))
+            effective_dt = get_effective_kst_slot(kst_dt)
+            update_str = effective_dt.strftime("%m.%d %H:%M")
+            updated_iso = effective_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+            with open(file_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+
+            # 국내 전 종목 실시간 시세·등락률·시가총액 자동 오버레이
+            live_map = get_live_krx_market_map()
+            if live_map:
+                now_k = now_kst()
+                update_str = now_k.strftime("%m.%d %H:%M")
+                updated_iso = now_k.strftime("%Y-%m-%d %H:%M:%S")
+                _overlay_live_krx_on_stock_list(data, live_map, update_str)
+            else:
+                for s in data:
+                    s["update"] = update_str
+            
+            result = {"stocks": sanitize(data), "updated_at": updated_iso}
+            _live_fundamentals_cache = result
+            _live_fundamentals_time = now
+            return result
+        except Exception as e:
+            print(f"[Fundamentals] Error reading {file_path}:", e)
+
+    # Fallback: extract unique stocks from theme_details.json
+    detail_candidates = [
+        'data/theme_details.json',
+        'dajavata_backend/data/theme_details.json',
+        '../data/theme_details.json',
+        os.path.join(os.path.dirname(__file__), 'data', 'theme_details.json')
+    ]
+    for d_path in detail_candidates:
+        if os.path.exists(d_path) and os.path.getsize(d_path) > 1000:
+            try:
+                mtime = os.path.getmtime(d_path)
+                kst_dt = datetime.datetime.fromtimestamp(mtime, tz=datetime.timezone(datetime.timedelta(hours=9)))
+                update_str = kst_dt.strftime("%m.%d %H:%M")
+                updated_iso = kst_dt.strftime("%Y-%m-%d %H:%M:%S")
+                with open(d_path, 'r', encoding='utf-8') as f:
+                    theme_map = json.load(f)
+                seen_codes = set()
+                stocks_extracted = []
+                for t_name, st_list in theme_map.items():
+                    for s in st_list:
+                        c = s.get('code')
+                        if c and c not in seen_codes:
+                            seen_codes.add(c)
+                            s_copy = dict(s)
+                            if not s_copy.get('update'):
+                                s_copy['update'] = update_str
+                            stocks_extracted.append(s_copy)
+                if stocks_extracted:
+                    result = {"stocks": sanitize(stocks_extracted), "updated_at": updated_iso}
+                    _live_fundamentals_cache = result
+                    _live_fundamentals_time = now
+                    return result
+            except Exception as e:
+                print(f"[Fundamentals Fallback] Error reading {d_path}:", e)
+
+    now_kst_fb = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+    fallback_stocks = [{"code": s.get("code"), "name": s.get("name"), "current_price": 0, "day1": 0, "day3": 0, "marcap": 0, "update": now_kst_fb.strftime("%m.%d %H:%M")} for s in stock_list]
+    return {"stocks": sanitize(fallback_stocks), "updated_at": now_kst_fb.strftime("%Y-%m-%d %H:%M:%S")}
+
+_kr_realtime_cache = {}
+_KR_REALTIME_TTL_SEC = 20.0
+
+@app.get("/api/stocks/realtime")
+def get_stocks_realtime(codes: str):
+    """
+    네이버 실시간 폴링 API 프록시: 종목코드 목록(쉼표 구분)을 받아 현재가 및 당일 등락률을 실시간 반환
+    (20초 종목별 메모리 캐시 + 20개 단위 청크 ThreadPoolExecutor 병렬 처리)
+    """
+    seen = set()
+    code_list = []
+    for raw_c in str(codes or "").split(","):
+        c_clean = raw_c.strip().upper()
+        if c_clean and c_clean not in seen and _VALID_TICKER_RE.match(c_clean) and ".." not in c_clean and not c_clean.startswith(".") and not c_clean.endswith("."):
+            seen.add(c_clean)
+            code_list.append(c_clean)
+            if len(code_list) >= 120:
+                break
+    if not code_list:
+        return {"realtime": {}}
+
+    now_ts = time.time()
+    realtime_map = {}
+    to_fetch = []
+    for c in code_list:
+        hit = _kr_realtime_cache.get(c)
+        if hit and (now_ts - hit["ts"] < _KR_REALTIME_TTL_SEC):
+            realtime_map[c] = hit["data"]
+        else:
+            to_fetch.append(c)
+
+    if not to_fetch:
+        return {"realtime": realtime_map}
+
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Referer': 'https://finance.naver.com'
+    }
+
+    def _fetch_kr_chunk(chunk_codes):
+        chunk = ",".join(chunk_codes)
+        url = f"https://polling.finance.naver.com/api/realtime/domestic/stock/{chunk}"
+        chunk_out = {}
+        try:
+            r = requests.get(url, headers=headers, timeout=4)
+            if r.status_code == 200:
+                data = r.json()
+                for item in data.get("datas", []):
+                    code = item.get("itemCode")
+                    if code:
+                        close_raw = item.get("closePriceRaw") or item.get("closePrice")
+                        try:
+                            price = float(str(close_raw).replace(",", ""))
+                        except Exception:
+                            price = None
+                        ratio_raw = item.get("fluctuationsRatioRaw") or item.get("fluctuationsRatio")
+                        try:
+                            ratio = float(str(ratio_raw).replace("%", "").replace(",", ""))
+                            cmp_code = str((item.get("compareToPreviousPrice") or {}).get("code") or item.get("rf") or "")
+                            if cmp_code in ("4", "5") and ratio > 0:
+                                ratio = -ratio
+                        except Exception:
+                            ratio = None
+                        chunk_out[code] = {
+                            "code": code,
+                            "name": item.get("stockName"),
+                            "current_price": price,
+                            "day1": ratio,
+                            "market_status": item.get("marketStatus"),
+                            "traded_at": item.get("localTradedAt")
+                        }
+        except Exception as e:
+            print(f"[Realtime API Error]: {e}")
+        return chunk_out
+
+    chunks = [to_fetch[i:i + 20] for i in range(0, len(to_fetch), 20)]
+    if len(chunks) == 1:
+        fetched = _fetch_kr_chunk(chunks[0])
+        for k, v in fetched.items():
+            realtime_map[k] = v
+            _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex:
+            for chunk_res in ex.map(_fetch_kr_chunk, chunks):
+                for k, v in chunk_res.items():
+                    realtime_map[k] = v
+                    _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
+
+    if len(_kr_realtime_cache) > 2500:
+        cutoff = now_ts - _KR_REALTIME_TTL_SEC * 3
+        for old_k in [k for k, v in list(_kr_realtime_cache.items()) if v["ts"] < cutoff]:
+            _kr_realtime_cache.pop(old_k, None)
+
+    return {"realtime": realtime_map}
+
+
+_us_realtime_cache = {}
+
+@app.get("/api/stocks/realtime-us")
+def get_us_stocks_realtime(codes: str):
+    """
+    미국 주식·ETF 실시간 시세 배치 프록시 (Yahoo Finance v8 병렬 조회 + 60초 메모리 캐시)
+    -> 메인 홈 미장 히트맵 198종목, 퀀트 허브 US, 차트 스캐너 US 피드, 워치리스트 US 알림에서 공용 사용
+    """
+    import urllib.parse
+    raw_list = [c.strip().upper() for c in str(codes or "").split(",") if c.strip()]
+    # 티커 유효성 검증 + 중복 제거 & 요청당 최대 65종목 제한
+    seen = set()
+    code_list = []
+    for raw_c in raw_list:
+        try:
+            c = _validate_ticker_code(raw_c)
+        except HTTPException:
+            continue
+        if c not in seen and len(code_list) < 65:
+            seen.add(c)
+            code_list.append(c)
+    if not code_list:
+        return {"realtime": {}}
+
+    now_ts = time.time()
+    out_map = {}
+    to_fetch = []
+    for c in code_list:
+        hit = _us_realtime_cache.get(c)
+        if hit and (now_ts - hit["ts"] < 60):
+            out_map[c] = hit["data"]
+        else:
+            to_fetch.append(c)
+
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+    def _fetch_spark_batch(sym_batch):
+        """Yahoo Finance v8 Spark 배치 조회 (20종목을 HTTP 1회·약 1초 만에 일괄 조회)"""
+        yf_to_orig = {}
+        yf_syms = []
+        for orig in sym_batch:
+            yfs = orig.replace(".", "-")
+            yf_to_orig[yfs] = orig
+            yf_syms.append(yfs)
+        q_syms = urllib.parse.quote(",".join(yf_syms), safe=",")
+        batch_out = {}
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/spark?symbols={q_syms}&range=1d&interval=1d"
+            try:
+                r = requests.get(url, headers=headers, timeout=5)
+                if r.status_code == 200:
+                    payload = r.json() or {}
+                    if isinstance(payload, dict) and payload:
+                        for yfs, orig in yf_to_orig.items():
+                            item = payload.get(yfs)
+                            if not isinstance(item, dict):
+                                continue
+                            closes = [float(x) for x in (item.get("close") or []) if x is not None]
+                            px = item.get("fulldayPrice")
+                            if not px or float(px) <= 0:
+                                px = closes[-1] if closes else None
+                            if not px or float(px) <= 0:
+                                continue
+                            px_f = round(float(px), 2)
+                            pct_raw = item.get("fulldayChangePercent")
+                            if pct_raw is not None:
+                                chg_f = round(float(pct_raw), 2)
+                            else:
+                                prev = item.get("previousClose") or item.get("chartPreviousClose") or px_f
+                                chg_f = round(((px_f - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
+                            batch_out[orig] = {
+                                "code": orig,
+                                "name": orig,
+                                "current_price": px_f,
+                                "price": px_f,
+                                "day1": chg_f,
+                                "chg": chg_f,
+                                "market": "US"
+                            }
+                        if batch_out:
+                            return batch_out
+            except Exception:
+                continue
+        return batch_out
+
+    def _fetch_one_us(sym):
+        yf_sym = sym.replace(".", "-")
+        enc_sym = urllib.parse.quote(yf_sym)
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d"
+            try:
+                r = requests.get(url, headers=headers, timeout=4)
+                if r.status_code == 200:
+                    res_arr = (r.json().get("chart") or {}).get("result") or []
+                    if res_arr:
+                        m = res_arr[0].get("meta") or {}
+                        px = m.get("regularMarketPrice")
+                        prev = m.get("previousClose") or m.get("chartPreviousClose") or px
+                        if px and float(px) > 0:
+                            px_f = round(float(px), 2)
+                            chg_f = round(((float(px) - float(prev)) / float(prev)) * 100, 2) if (prev and float(prev) > 0) else 0.0
+                            return sym, {
+                                "code": sym,
+                                "name": m.get("shortName") or m.get("longName") or sym,
+                                "current_price": px_f,
+                                "price": px_f,
+                                "day1": chg_f,
+                                "chg": chg_f,
+                                "market": m.get("exchangeName") or "US"
+                            }
+            except Exception:
+                continue
+        return sym, None
+
+    if to_fetch:
+        try:
+            # 1차: 20종목씩 묶어 Spark 배치 병렬 조회 (60종목 = 단 3회 HTTP 호출, ~1초 완료)
+            spark_chunks = [to_fetch[i:i + 20] for i in range(0, len(to_fetch), 20)]
+            with ThreadPoolExecutor(max_workers=min(4, len(spark_chunks))) as ex_spark:
+                for batch_res in ex_spark.map(_fetch_spark_batch, spark_chunks):
+                    for sym, info in batch_res.items():
+                        _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
+                        out_map[sym] = info
+
+            # 2차: Spark에서 누락된 소수 종목(최대 12개)만 개별 chart API로 보강
+            missing = [c for c in to_fetch if c not in out_map][:12]
+            if missing:
+                with ThreadPoolExecutor(max_workers=min(6, len(missing))) as ex_us:
+                    for sym, info in ex_us.map(_fetch_one_us, missing):
+                        if info:
+                            _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
+                            out_map[sym] = info
+            _prune_ttl_cache(_us_realtime_cache, max_size=1500, ttl_sec=300)
+        except Exception as e:
+            print(f"[US Realtime API Error]: {e}")
+
+    return {"realtime": out_map}
+
+
+_heatmap_live_cache = {"ts": 0, "data": None}
+
+GLOBAL_INDEX_YAHOO_SYMBOLS = {
+    "KOSPI": "^KS11",
+    "KOSDAQ": "^KQ11",
+    "NASDAQ": "^IXIC",
+    "SP500": "^GSPC",
+    "SOX": "^SOX",
+    "DOW": "^DJI",
+    "RUT": "^RUT",
+    "N225": "^N225",
+    "TWII": "^TWII",
+    "STOXX50": "^STOXX50E",
+    "DAX": "^GDAXI",
+    "FTSE100": "^FTSE",
+    "CAC40": "^FCHI",
+    "FTSEMIB": "FTSEMIB.MI",
+    "AEX": "^AEX",
+    "BEL20": "^BFX",
+    "IBEX35": "^IBEX",
+    "PSI20": "PSI20.LS",
+    "ISEQ": "^ISEQ",
+    "OMXC": "^OMXC25",
+    "OMXS": "^OMX",
+    "OMXH": "^OMXH25",
+    "ATG": "GD.AT",
+    "BUX": "^BUX.BD",
+    "USDKRW": "KRW=X",
+    "US10Y": "^TNX",
+    "GOLD": "GC=F",
+    "WTI": "CL=F",
+}
+
+_heatmap_refresh_lock = threading.Lock()
+
+
+@app.get("/api/market/heatmap-live")
+def get_market_heatmap_live(response: Response, refresh: bool = False):
+    """
+    메인 홈 히트맵 및 지수 상황판용 실시간 동기화 API:
+    1) 한국·미국·유럽·아시아·환율·원자재 28대 글로벌 지수 실시간 시세·고가/저가·52주 최고/최저·당일 스파크라인(Yahoo Finance v8 + 네이버)
+    2) 네이버 증권 KOSPI/KOSDAQ 시가총액 상위 600개 종목의 당일 실시간 종가·등락률·시총 일괄 반환
+    """
+    import urllib.parse
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    now_ts = time.time()
+    min_ttl = 20.0 if refresh else 45.0
+    if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
+        return _heatmap_live_cache["data"]
+
+    # 동시 만료 시 중복 외부 갱신 방지 (이미 다른 요청이 갱신 중이고 기존 캐시가 있으면 즉시 제공)
+    if not _heatmap_refresh_lock.acquire(blocking=False):
+        if not refresh and _heatmap_live_cache["data"]:
+            return _heatmap_live_cache["data"]
+        _heatmap_refresh_lock.acquire()
+
+    try:
+        now_ts = time.time()
+        if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
+            return _heatmap_live_cache["data"]
+        return _fetch_heatmap_live_locked(urllib.parse, now_ts)
+    finally:
+        _heatmap_refresh_lock.release()
+
+
+def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
+    urllib = type("_U", (), {"parse": urllib_parse})()
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://m.stock.naver.com/"
+    }
+    stocks_out = {}
+    indices_out = {}
+
+    def _pnum(v, default=0.0):
+        if v is None:
+            return default
+        try:
+            return float(str(v).replace(",", "").replace("%", "").strip())
+        except Exception:
+            return default
+
+    def _fetch_yahoo_idx(item_pair):
+        k, sym = item_pair
+        enc = urllib.parse.quote(sym)
+        for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+            url = f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=1d"
+            try:
+                r = requests.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=2.6)
+                if r.status_code == 200:
+                    res = (r.json().get("chart") or {}).get("result")
+                    if res:
+                        m = res[0].get("meta") or {}
+                        q = ((res[0].get("indicators") or {}).get("quote") or [{}])[0]
+                        closes = [round(float(x), 2) for x in (q.get("close") or []) if x is not None]
+                        highs = [float(x) for x in (q.get("high") or []) if x is not None]
+                        lows = [float(x) for x in (q.get("low") or []) if x is not None]
+                        price = float(m.get("regularMarketPrice") or (closes[-1] if closes else 0))
+                        if price <= 0:
+                            continue
+                        prev = float(m.get("chartPreviousClose") or m.get("previousClose") or (closes[0] if closes else price))
+                        chg = round(price - prev, 2)
+                        chg_pct = round((chg / prev) * 100, 2) if prev else 0.0
+                        day_high = float(m.get("regularMarketDayHigh") or (max(highs) if highs else price))
+                        day_low = float(m.get("regularMarketDayLow") or (min(lows) if lows else price))
+                        if day_high > 0 and day_low > 0 and day_low > day_high:
+                            day_high, day_low = day_low, day_high
+                        if day_high > 0 and price > day_high:
+                            day_high = price
+                        if day_low > 0 and price < day_low:
+                            day_low = price
+                        h52 = float(m.get("fiftyTwoWeekHigh") or max(price, day_high))
+                        l52 = float(m.get("fiftyTwoWeekLow") or min(price, day_low))
+                        if len(closes) > 12:
+                            step = max(1, len(closes) // 12)
+                            series = closes[::step][:11] + [round(price, 2)]
+                        elif len(closes) >= 2:
+                            series = closes
+                        else:
+                            series = [round(prev, 2), round(price, 2)]
+                        return k, {
+                            "price": round(price, 2),
+                            "prev": round(prev, 2),
+                            "chg": chg,
+                            "chgPct": chg_pct,
+                            "high": round(day_high, 2),
+                            "low": round(day_low, 2),
+                            "high52": round(h52, 2),
+                            "low52": round(l52, 2),
+                            "series": series
+                        }
+            except Exception:
+                continue
+        return k, None
+
+    # 0. 정적 market_indices_cache.json 시드 로드 (일부 Yahoo 심볼 지연/차단 시에도 최신 스냅샷 보장)
+    for m_cand in (
+        os.path.join(os.path.dirname(__file__), "data", "market_indices_cache.json"),
+        "data/market_indices_cache.json",
+        "../data/market_indices_cache.json",
+    ):
+        if os.path.exists(m_cand) and os.path.getsize(m_cand) > 200:
+            try:
+                with open(m_cand, "r", encoding="utf-8") as mf:
+                    seed_snap = json.load(mf)
+                if isinstance(seed_snap.get("indices"), dict):
+                    indices_out.update(seed_snap["indices"])
+                break
+            except Exception:
+                pass
+
+    def _fetch_kr_index(idx_code):
+        # Worker thread MUST NOT read shared indices_out (prevents race & stale sparkline seed overwrite)
+        cur_obj = {}
+        try:
+            ri = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/basic", headers=headers, timeout=2.8)
+            if ri.status_code == 200:
+                d = ri.json()
+                price = _pnum(d.get("closePrice"))
+                chg = _pnum(d.get("compareToPreviousClosePrice"))
+                pct = _pnum(d.get("fluctuationsRatio"))
+                cdir = str((d.get("compareToPreviousPrice") or {}).get("code") or "")
+                if cdir in ("4", "5"):
+                    chg = -abs(chg)
+                    pct = -abs(pct)
+                if price > 0:
+                    cur_obj.update({
+                        "price": round(price, 2),
+                        "prev": round(price - chg, 2),
+                        "chg": round(chg, 2),
+                        "chgPct": round(pct, 2),
+                        "marketStatus": d.get("marketStatus") or ""
+                    })
+        except Exception:
+            pass
+        try:
+            rint = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/integration", headers=headers, timeout=2.8)
+            if rint.status_code == 200:
+                info_map = {it.get("code"): it.get("value") for it in (rint.json().get("totalInfos") or []) if isinstance(it, dict)}
+                if info_map.get("lastClosePrice"):
+                    cur_obj["prev"] = round(_pnum(info_map["lastClosePrice"]), 2)
+                if info_map.get("highPrice"):
+                    cur_obj["high"] = round(_pnum(info_map["highPrice"]), 2)
+                if info_map.get("lowPrice"):
+                    cur_obj["low"] = round(_pnum(info_map["lowPrice"]), 2)
+                if info_map.get("highPriceOf52Weeks"):
+                    cur_obj["high52"] = round(_pnum(info_map["highPriceOf52Weeks"]), 2)
+                if info_map.get("lowPriceOf52Weeks"):
+                    cur_obj["low52"] = round(_pnum(info_map["lowPriceOf52Weeks"]), 2)
+        except Exception:
+            pass
+        try:
+            _p = float(cur_obj.get("price") or 0)
+            _h = float(cur_obj.get("high") or 0)
+            _l = float(cur_obj.get("low") or 0)
+            if _h > 0 and _l > 0 and _l > _h:
+                _h, _l = _l, _h
+            if _p > 0:
+                if _h > 0 and _p > _h:
+                    _h = _p
+                if _l > 0 and _p < _l:
+                    _l = _p
+            if _h > 0:
+                cur_obj["high"] = round(_h, 2)
+            if _l > 0:
+                cur_obj["low"] = round(_l, 2)
+        except Exception:
+            pass
+        return idx_code, cur_obj
+
+    def _fetch_usdkrw_naver():
+        try:
+            rfx = requests.get(
+                "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
+                headers=headers,
+                timeout=2.8,
+            )
+            if rfx.status_code == 200:
+                fres = rfx.json().get("result") or {}
+                fpx = _pnum(fres.get("closePrice"))
+                fchg = _pnum(fres.get("fluctuations"))
+                fpct = _pnum(fres.get("fluctuationsRatio"))
+                ftc = str((fres.get("fluctuationsType") or {}).get("code") or "")
+                if ftc in ("4", "5"):
+                    fchg = -abs(fchg)
+                    fpct = -abs(fpct)
+                if fpx > 0:
+                    return {
+                        "price": round(fpx, 2),
+                        "prev": round(fpx - fchg, 2),
+                        "chg": round(fchg, 2),
+                        "chgPct": round(fpct, 2),
+                    }
+        except Exception:
+            pass
+        return None
+
+    def _fetch_mkt_page(pair):
+        mkt, page = pair
+        page_out = {}
+        try:
+            rs = requests.get(
+                f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
+                headers=headers,
+                timeout=3.5
+            )
+            if rs.status_code == 200:
+                for it in rs.json().get("stocks", []):
+                    code = it.get("itemCode")
+                    if not code:
+                        continue
+                    px = _pnum(it.get("closePrice"))
+                    pct = _pnum(it.get("fluctuationsRatio"))
+                    cdir = str((it.get("compareToPreviousPrice") or {}).get("code") or "")
+                    if cdir in ("4", "5") and pct > 0:
+                        pct = -pct
+                    mc_eok = _pnum(it.get("marketValue"))
+                    page_out[code] = {
+                        "price": px,
+                        "chg": round(pct, 2),
+                        "marcap_eok": mc_eok
+                    }
+        except Exception:
+            pass
+        return page_out
+
+    # 1~2단계 전체 통합 병렬 실행 (28대 글로벌 지수 + KOSPI/KOSDAQ + 하나은행 환율 + 시총 600종목 6페이지 + 네이버 실시간 주도 테마 TOP 4 동시 수집)
+    top_themes_live = []
+    try:
+        mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
+        with ThreadPoolExecutor(max_workers=19) as ex_all:
+            f_yahoo = [ex_all.submit(_fetch_yahoo_idx, pair) for pair in GLOBAL_INDEX_YAHOO_SYMBOLS.items()]
+            f_kr = [ex_all.submit(_fetch_kr_index, c) for c in ("KOSPI", "KOSDAQ")]
+            f_fx = ex_all.submit(_fetch_usdkrw_naver)
+            f_mkt = [ex_all.submit(_fetch_mkt_page, p) for p in mkt_tasks]
+            f_themes = ex_all.submit(fetch_live_naver_theme_rankings)
+
+            yahoo_live_keys = set()
+            for fut in f_yahoo:
+                try:
+                    k, val = fut.result()
+                    if val:
+                        indices_out[k] = val
+                        if val.get("series") and len(val.get("series") or []) >= 2:
+                            yahoo_live_keys.add(k)
+                except Exception:
+                    pass
+            for fut in f_kr:
+                try:
+                    c, obj = fut.result()
+                    if obj and obj.get("price", 0) > 0:
+                        # Yahoo 최신 스파크라인을 보존하면서 네이버 실시간 시세 필드만 오버레이
+                        merged_kr = dict(indices_out.get(c) or {})
+                        merged_kr.update({k: v for k, v in obj.items() if k != "series"})
+                        if (c not in yahoo_live_keys) or (not merged_kr.get("series")) or (len(merged_kr.get("series") or []) < 2):
+                            try:
+                                rc = requests.get(f"https://api.stock.naver.com/chart/domestic/index/{c}?periodType=day", headers=headers, timeout=2.8)
+                                if rc.status_code == 200:
+                                    pts = rc.json().get("priceInfos") or []
+                                    vals = [round(_pnum(p.get("currentPrice") or p.get("closePrice")), 2) for p in pts if p.get("currentPrice") or p.get("closePrice")]
+                                    if len(vals) > 12:
+                                        step = max(1, len(vals) // 12)
+                                        merged_kr["series"] = vals[::step][:11] + [vals[-1]]
+                                    elif len(vals) >= 2:
+                                        merged_kr["series"] = vals
+                            except Exception:
+                                pass
+                        indices_out[c] = merged_kr
+                except Exception:
+                    pass
+            try:
+                fx_live = f_fx.result()
+                if fx_live:
+                    fx_obj = dict(indices_out.get("USDKRW") or {})
+                    fx_obj.update(fx_live)
+                    if isinstance(fx_obj.get("series"), list) and fx_obj["series"]:
+                        fx_obj["series"][-1] = fx_live["price"]
+                    indices_out["USDKRW"] = fx_obj
+            except Exception:
+                pass
+            for fut in f_mkt:
+                try:
+                    stocks_out.update(fut.result() or {})
+                except Exception:
+                    pass
+            try:
+                live_th_map = f_themes.result() or {}
+                if live_th_map:
+                    ranked_th = sorted(
+                        live_th_map.items(),
+                        key=lambda kv: float((kv[1] or {}).get("day1Pos") or -999),
+                        reverse=True,
+                    )
+                    top_themes_live = [
+                        {"name": nm, "day1": round(float((info or {}).get("day1Pos") or 0), 2)}
+                        for nm, info in ranked_th[:4]
+                        if nm
+                    ]
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    # [H-12] 28대 글로벌 지수 low <= price <= high 일중 일관성 최종 보정
+    for _idx_k, _idx_v in list(indices_out.items()):
+        if not isinstance(_idx_v, dict):
+            continue
+        try:
+            _p = float(_idx_v.get("price") or 0)
+            _h = float(_idx_v.get("high") or 0)
+            _l = float(_idx_v.get("low") or 0)
+            if _h > 0 and _l > 0 and _l > _h:
+                _h, _l = _l, _h
+            if _p > 0:
+                if _h > 0 and _p > _h:
+                    _h = _p
+                if _l > 0 and _p < _l:
+                    _l = _p
+            if _h > 0:
+                _idx_v["high"] = round(_h, 2)
+            if _l > 0:
+                _idx_v["low"] = round(_l, 2)
+        except Exception:
+            pass
+
+    res_payload = {
+        "ok": True,
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+        "indices": indices_out,
+        "stocks": stocks_out,
+        "topThemes": top_themes_live
+    }
+    if len(stocks_out) > 20 or len(indices_out) > 5:
+        _heatmap_live_cache["ts"] = now_ts
+        _heatmap_live_cache["data"] = res_payload
+    return res_payload
+
+_stock_briefing_cache = {}
+
+@app.get("/api/stocks/briefing/{code}")
+def get_stock_briefing(code: str):
+    """
+    개별 종목 클릭 시 매수/매도 판단에 필요한 종합 브리핑(국내: 외인·기관 수급/지표/리포트/뉴스, 미국: Yahoo+GoodStock 지표/뉴스)을 병렬 수집하여 반환
+    """
+    import urllib.parse
+    clean_code = _validate_ticker_code(code)
+    now_ts = time.time()
+    cached = _stock_briefing_cache.get(clean_code)
+    if cached and (now_ts - cached["ts"] < 120):
+        return cached["data"]
+
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Referer': 'https://m.stock.naver.com/'
+    }
+    is_korean = (len(clean_code) == 6 and any(ch.isdigit() for ch in clean_code[:3])) or clean_code.isdigit()
+
+    result = {
+        "code": clean_code,
+        "name": clean_code,
+        "market": "KRX" if is_korean else "US",
+        "isOverseas": not is_korean,
+        "closePrice": None,
+        "fluctuationsRatio": None,
+        "totalInfos": {},
+        "dealTrends": [],
+        "consensus": {},
+        "researches": [],
+        "news": []
+    }
+
+    if not is_korean:
+        base_sym = clean_code.split(".")[0] if clean_code.endswith((".O", ".N", ".K", ".A")) else clean_code
+        yf_sym = base_sym.replace(".", "-")
+        us_headers = {'User-Agent': headers['User-Agent']}
+
+        def _us_chart_meta():
+            enc_sym = urllib.parse.quote(yf_sym)
+            for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+                try:
+                    r = requests.get(f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d", headers=us_headers, timeout=4)
+                    if r.status_code == 200:
+                        res0 = ((r.json().get("chart") or {}).get("result") or [None])[0]
+                        if res0 and res0.get("meta"):
+                            return res0.get("meta") or {}
+                except Exception:
+                    continue
+            return {}
+
+        def _us_stats():
+            try:
+                r = requests.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={urllib.parse.quote(base_sym)}", headers=us_headers, timeout=4)
+                if r.status_code == 200:
+                    return r.json() or {}
+            except Exception:
+                pass
+            return {}
+
+        def _us_news():
+            items = []
+            try:
+                r = requests.get(f"https://query1.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(base_sym)}&quotesCount=0&newsCount=6", headers=us_headers, timeout=4)
+                if r.status_code == 200:
+                    for it in (r.json().get("news") or [])[:6]:
+                        ts_p = it.get("providerPublishTime")
+                        dt_s = datetime.datetime.fromtimestamp(ts_p, tz=_KST_TZ).strftime("%m.%d %H:%M") if ts_p else ""
+                        items.append({
+                            "title": it.get("title") or "",
+                            "office": it.get("publisher") or "Yahoo Finance",
+                            "datetime": dt_s,
+                            "body": "",
+                            "url": it.get("link") or f"https://finance.yahoo.com/quote/{yf_sym}"
+                        })
+            except Exception:
+                pass
+            return items
+
+        with ThreadPoolExecutor(max_workers=3) as ex_us:
+            f_meta = ex_us.submit(_us_chart_meta)
+            f_stats = ex_us.submit(_us_stats)
+            f_news = ex_us.submit(_us_news)
+            meta = f_meta.result()
+            stats = f_stats.result()
+            news_list = f_news.result()
+
+        def _try_float(val):
+            if val is None or isinstance(val, bool):
+                return None
+            try:
+                s = str(val).strip().replace(",", "")
+                if not s or s.upper() in ("N/A", "NA", "NONE", "NULL", "-", "--", "NAN", "INF", "-INF"):
+                    return None
+                f = float(s)
+                if math.isnan(f) or math.isinf(f):
+                    return None
+                return f
+            except Exception:
+                return None
+
+        if meta:
+            px = _try_float(meta.get("regularMarketPrice"))
+            prev = _try_float(meta.get("previousClose")) or _try_float(meta.get("chartPreviousClose")) or px
+            pct = round(((px - prev) / prev) * 100, 2) if (px and prev) else None
+            result["name"] = meta.get("shortName") or meta.get("longName") or base_sym
+            result["market"] = meta.get("exchangeName") or "NASDAQ/NYSE"
+            result["closePrice"] = f"${px:,.2f}" if px else None
+            result["fluctuationsRatio"] = f"{pct:+.2f}" if pct is not None else None
+            hi52 = _try_float(meta.get("fiftyTwoWeekHigh"))
+            lo52 = _try_float(meta.get("fiftyTwoWeekLow"))
+            if hi52 is not None and hi52 > 0:
+                result["totalInfos"]["highPriceOf52Weeks"] = {"label": "52주 최고", "value": f"${hi52:,.2f}"}
+            if lo52 is not None and lo52 > 0:
+                result["totalInfos"]["lowPriceOf52Weeks"] = {"label": "52주 최저", "value": f"${lo52:,.2f}"}
+
+        if isinstance(stats, dict) and stats:
+            mc_f = _try_float(stats.get("marketCap") or stats.get("mc"))
+            if mc_f is not None and mc_f > 0:
+                mc_str = f"${mc_f/1e12:.2f}T" if mc_f >= 1e12 else (f"${mc_f/1e9:.1f}B" if mc_f >= 1e9 else f"${mc_f/1e6:.0f}M")
+                result["totalInfos"]["marketValue"] = {"label": "시가총액", "value": mc_str}
+            per_f = _try_float(stats.get("pe") or stats.get("per") or stats.get("peRatio"))
+            if per_f is not None:
+                result["totalInfos"]["per"] = {"label": "PER", "value": f"{per_f:.1f}배"}
+            pbr_f = _try_float(stats.get("pb") or stats.get("pbr"))
+            if pbr_f is not None:
+                result["totalInfos"]["pbr"] = {"label": "PBR", "value": f"{pbr_f:.2f}배"}
+
+        result["news"] = news_list
+        _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
+        _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=600)
+        return result
+
+    def _kr_basic():
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/stock/{clean_code}/basic", headers=headers, timeout=4)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            print(f"[Briefing Basic Error] {clean_code}: {e}")
+        return None
+
+    def _kr_integ():
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/stock/{clean_code}/integration", headers=headers, timeout=4)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            print(f"[Briefing Integration Error] {clean_code}: {e}")
+        return None
+
+    def _kr_news():
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/news/stock/{clean_code}?pageSize=6&page=1", headers=headers, timeout=4)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            print(f"[Briefing News Error] {clean_code}: {e}")
+        return None
+
+    with ThreadPoolExecutor(max_workers=3) as ex_kr:
+        fb = ex_kr.submit(_kr_basic)
+        fi = ex_kr.submit(_kr_integ)
+        fn = ex_kr.submit(_kr_news)
+        b_data = fb.result()
+        i_data = fi.result()
+        n_data = fn.result()
+
+    if b_data:
+        result["name"] = b_data.get("stockName") or clean_code
+        result["market"] = b_data.get("stockExchangeName") or b_data.get("sosok") or "KRX"
+        result["closePrice"] = b_data.get("closePrice")
+        raw_ratio = b_data.get("fluctuationsRatio")
+        cmp_code = str((b_data.get("compareToPreviousPrice") or {}).get("code") or "")
+        if raw_ratio is not None and cmp_code in ("4", "5"):
+            rs = str(raw_ratio).strip()
+            if rs and not rs.startswith("-") and rs != "0" and rs != "0.00":
+                raw_ratio = f"-{rs.lstrip('+')}"
+        result["fluctuationsRatio"] = raw_ratio
+
+    if i_data:
+        if i_data.get("stockName"):
+            result["name"] = i_data.get("stockName")
+        info_map = {}
+        for item in i_data.get("totalInfos", []):
+            k = item.get("code") or item.get("key")
+            if k:
+                info_map[k] = {
+                    "label": item.get("key") or k,
+                    "value": item.get("value")
+                }
+        result["totalInfos"] = info_map
+        result["dealTrends"] = i_data.get("dealTrendInfos", [])[:10]
+        result["consensus"] = i_data.get("consensusInfo") or {}
+        result["researches"] = i_data.get("researches", [])[:5]
+
+    if n_data:
+        news_items = []
+        for group in (n_data if isinstance(n_data, list) else []):
+            for it in group.get("items", []):
+                dt_raw = str(it.get("datetime", ""))
+                dt_fmt = f"{dt_raw[4:6]}.{dt_raw[6:8]} {dt_raw[8:10]}:{dt_raw[10:12]}" if len(dt_raw) >= 12 else dt_raw
+                oid = it.get("officeId", "")
+                aid = it.get("articleId", "")
+                url = it.get("mobileNewsUrl") or (f"https://n.news.naver.com/mnews/article/{oid}/{aid}" if oid and aid else "#")
+                news_items.append({
+                    "title": it.get("titleFull") or it.get("title") or "",
+                    "office": it.get("officeName") or "",
+                    "datetime": dt_fmt,
+                    "body": (it.get("body") or "")[:140],
+                    "url": url
+                })
+                if len(news_items) >= 6:
+                    break
+            if len(news_items) >= 6:
+                break
+        result["news"] = news_items
+
+    _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
+    _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=600)
+    return result
+
+
+_investor_flow_cache = {}  # key: clean_code -> {"ts": float, "data": dict}
+
+
+def _parse_int_safe(val) -> int:
+    if val is None:
+        return 0
+    s = str(val).replace(",", "").replace("+", "").strip()
+    if not s or s == "-":
+        return 0
+    try:
+        return int(float(s))
+    except Exception:
+        return 0
+
+
+def _parse_float_safe(val) -> float:
+    if val is None:
+        return 0.0
+    s = str(val).replace(",", "").replace("%", "").replace("+", "").strip()
+    if not s or s == "-":
+        return 0.0
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+
+@app.get("/api/stocks/investor-flow/{code}")
+def get_stock_investor_flow(code: str, days: int = 240):
+    """KRX 일별 외국인·기관·개인 순매수 수량 (최대 240거래일, 매집 가격대 추정용)"""
+    clean_code = _validate_ticker_code(code)
+    is_kr_code = bool(re.match(r"^[0-9A-Z]{6}$", clean_code) and any(ch.isdigit() for ch in clean_code[:3]))
+    if not is_kr_code:
+        return {
+            "code": clean_code,
+            "market": "US",
+            "supported": False,
+            "flows": [],
+            "note": "미국 증시는 일별 투자자 주체별 순매수를 공시하지 않아 거래량 매물대(VPVR) 모드를 사용합니다."
+        }
+
+    target_days = max(60, min(int(days or 240), 240))
+    now_ts = time.time()
+    cached = _investor_flow_cache.get(clean_code)
+    if cached and (now_ts - cached["ts"] < 900):
+        c_data = cached["data"]
+        flows_all = c_data.get("flows", [])
+        if len(flows_all) >= target_days or c_data.get("complete"):
+            return {**c_data, "flows": flows_all[-target_days:]}
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36",
+        "Referer": f"https://m.stock.naver.com/domestic/stock/{clean_code}/investor"
+    }
+
+    by_date = {}
+    cursor_bizdate = None
+    max_pages = max(1, (target_days + 59) // 60)
+    complete = False
+
+    for _ in range(max_pages):
+        url = f"https://m.stock.naver.com/api/stock/{clean_code}/trend?pageSize=60"
+        if cursor_bizdate:
+            url += f"&bizdate={cursor_bizdate}"
+        try:
+            r = requests.get(url, headers=headers, timeout=6)
+            if r.status_code != 200:
+                break
+            rows = r.json()
+            if not isinstance(rows, list) or len(rows) == 0:
+                complete = True
+                break
+            oldest_raw = None
+            added = 0
+            for row in rows:
+                bdate = str(row.get("bizdate") or "").strip()
+                if len(bdate) != 8 or not bdate.isdigit():
+                    continue
+                oldest_raw = bdate
+                iso_date = f"{bdate[:4]}-{bdate[4:6]}-{bdate[6:8]}"
+                if iso_date not in by_date:
+                    by_date[iso_date] = {
+                        "date": iso_date,
+                        "foreign": _parse_int_safe(row.get("foreignerPureBuyQuant")),
+                        "inst": _parse_int_safe(row.get("organPureBuyQuant")),
+                        "retail": _parse_int_safe(row.get("individualPureBuyQuant")),
+                        "close": _parse_int_safe(row.get("closePrice")),
+                        "volume": _parse_int_safe(row.get("accumulatedTradingVolume")),
+                        "foreignRatio": _parse_float_safe(row.get("foreignerHoldRatio")),
+                    }
+                    added += 1
+            if not oldest_raw or added == 0 or len(rows) < 60:
+                complete = True
+                break
+            cursor_bizdate = oldest_raw
+        except Exception:
+            break
+
+    flows_sorted = [by_date[k] for k in sorted(by_date.keys())]
+    payload = {
+        "code": clean_code,
+        "market": "KR",
+        "supported": True,
+        "count": len(flows_sorted),
+        "complete": complete or len(flows_sorted) >= 240,
+        "flows": flows_sorted,
+    }
+    if flows_sorted:
+        _investor_flow_cache[clean_code] = {"ts": now_ts, "data": payload}
+        _prune_ttl_cache(_investor_flow_cache, max_size=300, ttl_sec=900)
+    return {**payload, "flows": flows_sorted[-target_days:]}
+
+_stock_chart_cache = {}  # key: f"{clean_code}:{periodType}" -> {"ts": float, "data": dict}
+class _WeakLock:
+    __slots__ = ("lock", "__weakref__")
+    def __init__(self):
+        self.lock = threading.Lock()
+    def __enter__(self):
+        return self.lock.__enter__()
+    def __exit__(self, *args):
+        return self.lock.__exit__(*args)
+
+
+_chart_inflight_locks: "weakref.WeakValueDictionary[str, _WeakLock]" = weakref.WeakValueDictionary()
+_chart_locks_guard = threading.Lock()
+
+
+def _get_chart_key_lock(key: str) -> _WeakLock:
+    with _chart_locks_guard:
+        lk = _chart_inflight_locks.get(key)
+        if lk is None:
+            lk = _WeakLock()
+            _chart_inflight_locks[key] = lk
+        return lk
+
+
+@app.get("/api/chart/{code}")
+def get_stock_chart(code: str, periodType: str = "dayCandle"):
+    clean_code = _validate_ticker_code(code)
+    clean_key = f"{clean_code}:{periodType}"
+    now_ts = time.time()
+    cached = _stock_chart_cache.get(clean_key)
+    cache_ttl = 60 if (_parse_intraday_spec(periodType) is not None or periodType == "day") else 240
+    if cached and (now_ts - cached["ts"] < cache_ttl):
+        return cached["data"]
+    key_lock = _get_chart_key_lock(clean_key)
+    with key_lock:
+        now_ts = time.time()
+        cached = _stock_chart_cache.get(clean_key)
+        if cached and (now_ts - cached["ts"] < cache_ttl):
+            return cached["data"]
+        result = _fetch_stock_chart_uncached(clean_code, periodType)
+        if isinstance(result, dict) and result.get("priceInfos"):
+            _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
+            _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=300)
+        return result
+
+def _parse_intraday_spec(periodType: str):
+    """분/시봉 요청(1m~8h, minute1~minute60 등)을 (목표 분단위, Yahoo native interval, Yahoo range, 리샘플 여부)로 정규화"""
+    pt = str(periodType or "").strip().lower()
+    spec_map = {
+        "1m": (1, "1m", "5d", False),
+        "minute1": (1, "1m", "5d", False),
+        "2m": (2, "2m", "5d", False),
+        "minute2": (2, "2m", "5d", False),
+        "3m": (3, "1m", "5d", True),
+        "minute3": (3, "1m", "5d", True),
+        "5m": (5, "5m", "1mo", False),
+        "minute5": (5, "5m", "1mo", False),
+        "10m": (10, "5m", "1mo", True),
+        "minute10": (10, "5m", "1mo", True),
+        "15m": (15, "15m", "1mo", False),
+        "minute15": (15, "15m", "1mo", False),
+        "30m": (30, "30m", "1mo", False),
+        "minute30": (30, "30m", "1mo", False),
+        "45m": (45, "15m", "60d", True),
+        "minute45": (45, "15m", "60d", True),
+        "60m": (60, "60m", "3mo", False),
+        "1h": (60, "60m", "3mo", False),
+        "minute60": (60, "60m", "3mo", False),
+        "90m": (90, "90m", "60d", False),
+        "2h": (120, "60m", "6mo", True),
+        "120m": (120, "60m", "6mo", True),
+        "4h": (240, "60m", "1y", True),
+        "240m": (240, "60m", "1y", True),
+        "8h": (480, "60m", "1y", True),
+        "480m": (480, "60m", "1y", True),
+    }
+    return spec_map.get(pt)
+
+
+def _us_eastern_tz_for_ts(ts: float) -> datetime.timezone:
+    """Windows 등 tzdata 미설치 환경에서도 미국 동부 서머타임(EDT UTC-4 / EST UTC-5)을 정확히 계산"""
+    dt_utc = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+    yr = dt_utc.year
+    # 3월 둘째 일요일 07:00 UTC (02:00 EST -> 03:00 EDT)
+    mar1 = datetime.datetime(yr, 3, 1, tzinfo=datetime.timezone.utc)
+    mar_sun2_day = 1 + ((6 - mar1.weekday()) % 7) + 7
+    dst_start = datetime.datetime(yr, 3, mar_sun2_day, 7, 0, tzinfo=datetime.timezone.utc)
+    # 11월 첫째 일요일 06:00 UTC (02:00 EDT -> 01:00 EST)
+    nov1 = datetime.datetime(yr, 11, 1, tzinfo=datetime.timezone.utc)
+    nov_sun1_day = 1 + ((6 - nov1.weekday()) % 7)
+    dst_end = datetime.datetime(yr, 11, nov_sun1_day, 6, 0, tzinfo=datetime.timezone.utc)
+    return datetime.timezone(datetime.timedelta(hours=-4 if (dst_start <= dt_utc < dst_end) else -5))
+
+
+def _resample_daily_period(bars: list, periodType: str, vol_key: str = "volume", price_digits: int = 4) -> list:
+    """일봉 리스트를 weekCandle / monthCandle / yearCandle로 정확히 집계"""
+    if not bars or periodType not in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
+        return bars
+    if periodType in ("yearCandle", "year"):
+        return _aggregate_annual_candles(bars, vol_key=vol_key, price_digits=price_digits)
+    buckets = {}
+    order_keys = []
+    for it in bars:
+        dt_s = str(it.get("localDate") or "")
+        if len(dt_s) < 8:
+            continue
+        c = float(it.get("closePrice") or 0)
+        if c <= 0:
+            continue
+        o, h, l, c = _sanitize_ohlc_bar(
+            float(it.get("openPrice") or c),
+            float(it.get("highPrice") or c),
+            float(it.get("lowPrice") or c),
+            c,
+        )
+        v = int(it.get(vol_key) or it.get("volume") or it.get("accumulatedTradingVolume") or 0)
+        if periodType in ("monthCandle", "month"):
+            bk = dt_s[:6]
+            out_dt = f"{dt_s[:6]}01"
+        else:
+            d_obj = datetime.date(int(dt_s[:4]), int(dt_s[4:6]), int(dt_s[6:8]))
+            iso_y, iso_w, _ = d_obj.isocalendar()
+            bk = f"{iso_y}-W{iso_w:02d}"
+            mon = d_obj - datetime.timedelta(days=d_obj.weekday())
+            out_dt = mon.strftime("%Y%m%d")
+        if bk not in buckets:
+            buckets[bk] = {"localDate": out_dt, "openPrice": o, "highPrice": h, "lowPrice": l, "closePrice": c, vol_key: v}
+            order_keys.append(bk)
+        else:
+            b = buckets[bk]
+            if h > b["highPrice"]:
+                b["highPrice"] = h
+            if l < b["lowPrice"]:
+                b["lowPrice"] = l
+            b["closePrice"] = c
+            b[vol_key] += v
+    return [
+        {
+            "localDate": buckets[k]["localDate"],
+            "openPrice": round(buckets[k]["openPrice"], price_digits),
+            "highPrice": round(buckets[k]["highPrice"], price_digits),
+            "lowPrice": round(buckets[k]["lowPrice"], price_digits),
+            "closePrice": round(buckets[k]["closePrice"], price_digits),
+            vol_key: int(buckets[k][vol_key]),
+        }
+        for k in order_keys
+    ]
+
+
+def _normalize_yahoo_intraday_tail(bars: list, interval_min: int, vol_key: str = "volume", price_digits: int = 4) -> list:
+    """[M-01] Yahoo 분/시봉 말미의 중복 타임스탬프는 직전 봉에 안전 병합하고,
+    인터벌 미만 간격으로 붙는 0거래량 동일 종가 스텁 봉은 isForming=True로 표시한다."""
+    if not bars or len(bars) < 2:
+        return bars
+    out = [dict(b) for b in bars]
+    # 1) 연속 중복 타임스탬프 병합
+    deduped = [out[0]]
+    for cur in out[1:]:
+        prev = deduped[-1]
+        if cur.get("localDateTime") and cur.get("localDateTime") == prev.get("localDateTime"):
+            prev["highPrice"] = round(max(float(prev.get("highPrice") or 0), float(cur.get("highPrice") or 0)), price_digits)
+            prev_low = float(prev.get("lowPrice") or 0)
+            cur_low = float(cur.get("lowPrice") or 0)
+            if prev_low > 0 and cur_low > 0:
+                prev["lowPrice"] = round(min(prev_low, cur_low), price_digits)
+            prev["closePrice"] = round(float(cur.get("closePrice") or prev.get("closePrice") or 0), price_digits)
+            prev[vol_key] = int(prev.get(vol_key) or 0) + int(cur.get(vol_key) or 0)
+        else:
+            deduped.append(cur)
+    if len(deduped) < 2 or not interval_min or interval_min <= 0:
+        return deduped
+    # 2) 말미 오프-인터벌 0거래량 스텁 봉 판별 -> isForming=True
+    prev_bar = deduped[-2]
+    last_bar = deduped[-1]
+    dt_p = str(prev_bar.get("localDateTime") or "")
+    dt_l = str(last_bar.get("localDateTime") or "")
+    if len(dt_p) >= 12 and len(dt_l) >= 12:
+        try:
+            t_p = datetime.datetime.strptime(dt_p[:12], "%Y%m%d%H%M")
+            t_l = datetime.datetime.strptime(dt_l[:12], "%Y%m%d%H%M")
+            gap_min = (t_l - t_p).total_seconds() / 60.0
+            last_vol = int(last_bar.get(vol_key) or 0)
+            prev_c = float(prev_bar.get("closePrice") or 0)
+            last_c = float(last_bar.get("closePrice") or 0)
+            last_o = float(last_bar.get("openPrice") or last_c)
+            last_h = float(last_bar.get("highPrice") or last_c)
+            last_l = float(last_bar.get("lowPrice") or last_c)
+            tol = max(1e-6, abs(prev_c) * 1e-6)
+            is_same_close = abs(last_c - prev_c) <= tol
+            is_flat_stub = abs(last_o - last_c) <= tol and abs(last_h - last_c) <= tol and abs(last_l - last_c) <= tol
+            if 0 < gap_min < interval_min and last_vol == 0 and (is_same_close or is_flat_stub):
+                last_bar["isForming"] = True
+        except Exception:
+            pass
+    return deduped
+
+
+def _resample_yahoo_intraday(raw_bars: list, bucket_min: int, tz_mode: str = "KR", vol_key: str = "accumulatedTradingVolume", price_digits: int = 2) -> list:
+    """Yahoo 원시 분/시봉 리스트[(ts_unix, o, h, l, c, v)]를 장 개장 기준 세션 정렬(KR 09:00 KST / US 09:30 ET)으로 리샘플링"""
+    if not raw_bars:
+        return []
+    kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+    ny_tz = None
+    if tz_mode == "US":
+        try:
+            from zoneinfo import ZoneInfo
+            ny_tz = ZoneInfo("America/New_York")
+        except Exception:
+            ny_tz = None
+
+    buckets = {}
+    order_keys = []
+    for ts, o_val, h_val, l_val, c_val, v_val in raw_bars:
+        o_val, h_val, l_val, c_val = _sanitize_ohlc_bar(o_val, h_val, l_val, c_val)
+        if tz_mode == "KR":
+            dt_loc = datetime.datetime.fromtimestamp(ts, tz=kst_tz)
+            total_min = dt_loc.hour * 60 + dt_loc.minute
+            anchor = 540  # 09:00 KST
+            if total_min >= anchor:
+                aligned = anchor + ((total_min - anchor) // bucket_min) * bucket_min
+            else:
+                aligned = (total_min // bucket_min) * bucket_min
+            bh, bm = divmod(aligned, 60)
+            b_key = f"{dt_loc.strftime('%Y%m%d')}{bh:02d}{bm:02d}"
+        else:
+            eff_ny_tz = ny_tz if ny_tz is not None else _us_eastern_tz_for_ts(ts)
+            dt_ny = datetime.datetime.fromtimestamp(ts, tz=eff_ny_tz)
+            total_min = dt_ny.hour * 60 + dt_ny.minute
+            anchor = 570  # 09:30 ET
+            if total_min >= anchor:
+                aligned = anchor + ((total_min - anchor) // bucket_min) * bucket_min
+            else:
+                aligned = (total_min // bucket_min) * bucket_min
+            bh, bm = divmod(aligned, 60)
+            b_dt_ny = dt_ny.replace(hour=bh, minute=bm, second=0, microsecond=0)
+            b_dt_utc = b_dt_ny.astimezone(datetime.timezone.utc)
+            b_key = b_dt_utc.strftime("%Y%m%d%H%M")
+
+        if b_key not in buckets:
+            buckets[b_key] = {
+                "localDateTime": b_key,
+                "openPrice": round(o_val, price_digits),
+                "highPrice": round(h_val, price_digits),
+                "lowPrice": round(l_val, price_digits),
+                "closePrice": round(c_val, price_digits),
+                vol_key: v_val,
+            }
+            order_keys.append(b_key)
+        else:
+            b = buckets[b_key]
+            if h_val > b["highPrice"]:
+                b["highPrice"] = round(h_val, price_digits)
+            if l_val < b["lowPrice"]:
+                b["lowPrice"] = round(l_val, price_digits)
+            b["closePrice"] = round(c_val, price_digits)
+            b[vol_key] = int(b[vol_key]) + int(v_val)
+
+    return [buckets[k] for k in order_keys]
+
+
+def _aggregate_annual_candles(bars, vol_key="volume", price_digits=4):
+    """월봉 리스트를 연도별(YYYY0101) 진짜 1년 1봉 OHLCV로 집계 (국내·미국 yearCandle 공통)."""
+    buckets = {}
+    for it in (bars or []):
+        dt = str(it.get("localDate") or "")
+        if len(dt) < 4:
+            continue
+        yr = dt[:4]
+        o = float(it.get("openPrice") or 0)
+        h = float(it.get("highPrice") or o)
+        l = float(it.get("lowPrice") or o)
+        c = float(it.get("closePrice") or o)
+        v = int(it.get(vol_key) or it.get("volume") or it.get("accumulatedTradingVolume") or 0)
+        if c <= 0:
+            continue
+        o, h, l, c = _sanitize_ohlc_bar(o, h, l, c)
+        b = buckets.get(yr)
+        if b is None:
+            buckets[yr] = {"localDate": f"{yr}0101", "openPrice": o, "highPrice": h, "lowPrice": l, "closePrice": c, vol_key: v}
+        else:
+            if h > b["highPrice"]:
+                b["highPrice"] = h
+            if l < b["lowPrice"]:
+                b["lowPrice"] = l
+            b["closePrice"] = c
+            b[vol_key] += v
+    out = []
+    for yr in sorted(buckets.keys()):
+        b = buckets[yr]
+        out.append({
+            "localDate": b["localDate"],
+            "openPrice": round(b["openPrice"], price_digits),
+            "highPrice": round(b["highPrice"], price_digits),
+            "lowPrice": round(b["lowPrice"], price_digits),
+            "closePrice": round(b["closePrice"], price_digits),
+            vol_key: int(b[vol_key]),
+        })
+    return out
+
+
+def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
+    try:
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        }
+        # 해외 주식 판별 (한국 6자리 종목코드 예: 005930, 0233A0는 국내 주식)
+        clean_code = code.strip().upper()
+        is_korean = (len(clean_code) == 6 and any(ch.isdigit() for ch in clean_code[:3])) or clean_code.isdigit()
+        is_overseas = not is_korean
+        if is_overseas:
+            import urllib.parse
+            ticker = clean_code
+            idx_alias = {
+                "KOSPI": "^KS11",
+                "KOSDAQ": "^KQ11",
+                "NASDAQ": "^IXIC",
+                "SP500": "^GSPC",
+                "SOX": "^SOX",
+                "DOW": "^DJI",
+                "NBI": "^NBI",
+                "RUT": "^RUT",
+                "WTI": "CL=F",
+                "GOLD": "GC=F",
+                "USDKRW": "KRW=X",
+                "BTC": "BTC-USD",
+            }
+            if ticker in idx_alias:
+                base_ticker = ticker
+                yf_ticker = urllib.parse.quote(idx_alias[ticker])
+            elif ticker.startswith("^"):
+                base_ticker = ticker
+                yf_ticker = urllib.parse.quote(ticker)
+            else:
+                base_ticker = ticker.split('.')[0] if ticker.endswith(('.O', '.N', '.K', '.A')) else ticker
+                yf_ticker = base_ticker.replace('.', '-')
+
+            # 1차: Yahoo Finance v8 Chart API (전 세계 모든 미국 주식·ETF 6,000+ 실시간 지원 — 일봉 3년치 + 전 분/시봉 1m~8h)
+            yf_interval = "1d"
+            yf_range = "3y"
+            us_intra_spec = _parse_intraday_spec(periodType)
+            us_bucket_min = None
+            us_needs_resample = False
+            if periodType in ("weekCandle", "week"):
+                yf_interval = "1wk"
+                yf_range = "5y"
+            elif periodType in ("monthCandle", "month"):
+                yf_interval = "1mo"
+                yf_range = "10y"
+            elif periodType in ("yearCandle", "year"):
+                yf_interval = "1mo"
+                yf_range = "max"
+            elif us_intra_spec is not None:
+                us_bucket_min, yf_interval, yf_range, us_needs_resample = us_intra_spec
+            elif periodType == "day":
+                yf_interval = "5m"
+                yf_range = "5d"
+
+            for yf_host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+                yf_url = f"https://{yf_host}/v8/finance/chart/{yf_ticker}?interval={yf_interval}&range={yf_range}"
+                try:
+                    yr = requests.get(yf_url, headers=headers, timeout=5)
+                    if yr.status_code == 200:
+                        ydata = yr.json()
+                        result_list = (ydata.get("chart") or {}).get("result") or []
+                        if result_list:
+                            res0 = result_list[0]
+                            timestamps = res0.get("timestamp") or []
+                            quote_list = ((res0.get("indicators") or {}).get("quote")) or []
+                            if timestamps and quote_list:
+                                q = quote_list[0]
+                                opens = q.get("open") or []
+                                highs = q.get("high") or []
+                                lows = q.get("low") or []
+                                closes = q.get("close") or []
+                                vols = q.get("volume") or []
+                                is_intra = yf_interval.endswith("m") or yf_interval.endswith("h")
+                                priceInfos = []
+                                raw_intra_bars = []
+                                seen_dates = set()
+                                for idx_t, ts in enumerate(timestamps):
+                                    if idx_t >= len(closes) or closes[idx_t] is None:
+                                        continue
+                                    c_val = float(closes[idx_t])
+                                    if c_val <= 0:
+                                        continue
+                                    o_val = float(opens[idx_t]) if (idx_t < len(opens) and opens[idx_t] is not None) else c_val
+                                    h_val = float(highs[idx_t]) if (idx_t < len(highs) and highs[idx_t] is not None) else max(o_val, c_val)
+                                    l_val = float(lows[idx_t]) if (idx_t < len(lows) and lows[idx_t] is not None) else min(o_val, c_val)
+                                    o_val, h_val, l_val, c_val = _sanitize_ohlc_bar(o_val, h_val, l_val, c_val)
+                                    v_val = int(vols[idx_t]) if (idx_t < len(vols) and vols[idx_t] is not None) else 0
+                                    if is_intra and us_needs_resample and us_bucket_min:
+                                        raw_intra_bars.append((ts, o_val, h_val, l_val, c_val, v_val))
+                                    elif is_intra:
+                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+                                        priceInfos.append({
+                                            "localDateTime": dt_obj.strftime("%Y%m%d%H%M"),
+                                            "openPrice": round(o_val, 4),
+                                            "highPrice": round(h_val, 4),
+                                            "lowPrice": round(l_val, 4),
+                                            "closePrice": round(c_val, 4),
+                                            "volume": v_val
+                                        })
+                                    else:
+                                        dt_obj = datetime.datetime.fromtimestamp(ts, tz=_us_eastern_tz_for_ts(ts))
+                                        d_str = dt_obj.strftime("%Y%m%d")
+                                        bar_obj = {
+                                            "localDate": d_str,
+                                            "openPrice": round(o_val, 4),
+                                            "highPrice": round(h_val, 4),
+                                            "lowPrice": round(l_val, 4),
+                                            "closePrice": round(c_val, 4),
+                                            "volume": v_val
+                                        }
+                                        if priceInfos and priceInfos[-1]["localDate"] == d_str:
+                                            priceInfos[-1] = bar_obj
+                                            continue
+                                        if d_str in seen_dates:
+                                            continue
+                                        seen_dates.add(d_str)
+                                        priceInfos.append(bar_obj)
+                                if is_intra and us_needs_resample and us_bucket_min and raw_intra_bars:
+                                    priceInfos = _resample_yahoo_intraday(raw_intra_bars, us_bucket_min, tz_mode="US", vol_key="volume", price_digits=4)
+                                elif periodType in ("yearCandle", "year") and priceInfos:
+                                    priceInfos = _aggregate_annual_candles(priceInfos, vol_key="volume", price_digits=4)
+                                if is_intra and priceInfos:
+                                    eff_us_min = us_bucket_min or (5 if yf_interval == "5m" else (60 if yf_interval == "60m" else (int(yf_interval[:-1]) if yf_interval.endswith("m") and yf_interval[:-1].isdigit() else 5)))
+                                    priceInfos = _normalize_yahoo_intraday_tail(priceInfos, eff_us_min, vol_key="volume", price_digits=4)
+                                min_bars = 2 if periodType in ("yearCandle", "year") else 5
+                                if len(priceInfos) >= min_bars:
+                                    meta = res0.get("meta") or {}
+                                    return {
+                                        "symbol": base_ticker,
+                                        "shortName": meta.get("shortName") or meta.get("longName") or base_ticker,
+                                        "exchangeName": meta.get("exchangeName") or "US",
+                                        "regularMarketPrice": meta.get("regularMarketPrice"),
+                                        "priceInfos": priceInfos[-250:] if is_intra else priceInfos[-800:]
+                                    }
+                except Exception as ye:
+                    pass
+
+            # 2차: 네이버 해외 증권 포맷 후보 (.O = 나스닥, .N = 뉴욕, .A = 아멕스, .K = 아르카)
+            naver_pt = periodType if periodType in ("dayCandle", "weekCandle", "monthCandle", "yearCandle", "day") else "dayCandle"
+            candidates = [f"{base_ticker}.O", f"{base_ticker}.N", f"{base_ticker}.A", f"{base_ticker}.K", ticker]
+            for cand in candidates:
+                url = f"https://api.stock.naver.com/chart/foreign/item/{cand}?periodType={naver_pt}"
+                try:
+                    r = requests.get(url, headers=headers, timeout=4)
+                    if r.status_code == 200:
+                        data = r.json()
+                        if data.get('priceInfos') and len(data['priceInfos']) > 0:
+                            return data
+                except Exception:
+                    pass
+
+            # 3차: GoodStock123 Price History API 폴백 (가짜 꼬리 *1.008 합성 금지 + 주/월/년봉 집계 지원)
+            try:
+                gs_range = "5Y" if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year") else "3Y"
+                gs_url = f"https://goodstock123.com/api/fundamentals/price-history?symbol={base_ticker}&range={gs_range}"
+                gr = requests.get(gs_url, headers=headers, timeout=5)
+                if gr.status_code == 200:
+                    gdata = gr.json()
+                    pts = gdata.get("points") or gdata.get("rows") or gdata.get("prices") or []
+                    if pts:
+                        priceInfos = []
+                        has_real_hl = False
+                        for idx_p, pt in enumerate(pts):
+                            d_raw = str(pt.get("date") or pt.get("d") or "").replace("-", "")
+                            c_p = pt.get("close") or pt.get("c") or pt.get("price")
+                            if len(d_raw) == 8 and c_p is not None:
+                                c_f = float(c_p)
+                                if c_f <= 0:
+                                    continue
+                                raw_h = pt.get("high") or pt.get("h")
+                                raw_l = pt.get("low") or pt.get("l")
+                                if raw_h is not None and raw_l is not None:
+                                    has_real_hl = True
+                                o_f = float(pt.get("open") or pt.get("o") or c_f)
+                                h_f = float(raw_h) if raw_h is not None else max(o_f, c_f)
+                                l_f = float(raw_l) if raw_l is not None else min(o_f, c_f)
+                                o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(o_f, h_f, l_f, c_f)
+                                priceInfos.append({
+                                    "localDate": d_raw,
+                                    "openPrice": round(o_f, 4),
+                                    "highPrice": round(h_f, 4),
+                                    "lowPrice": round(l_f, 4),
+                                    "closePrice": round(c_f, 4),
+                                    "volume": int(pt.get("volume") or pt.get("v") or 0)
+                                })
+                        if priceInfos:
+                            if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
+                                priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
+                            return {"priceInfos": priceInfos[-800:], "isCloseOnly": not has_real_hl, "actualPeriod": periodType}
+            except Exception:
+                pass
+            
+            # 4차: FinanceDataReader 폴백 (주/월/년봉 집계 지원 + 거래정지 0값 보정)
+            try:
+                import FinanceDataReader as fdr
+                clean_ticker = base_ticker
+                df = fdr.DataReader(clean_ticker)
+                if not df.empty:
+                    df = df.tail(1800 if periodType in ("monthCandle", "month", "yearCandle", "year") else 750)
+                    priceInfos = []
+                    for dt, row in df.iterrows():
+                        c_f = float(row['Close'])
+                        if c_f <= 0:
+                            continue
+                        o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(row['Open']), float(row['High']), float(row['Low']), c_f)
+                        priceInfos.append({
+                            "localDate": dt.strftime('%Y%m%d'),
+                            "openPrice": round(o_f, 4),
+                            "highPrice": round(h_f, 4),
+                            "lowPrice": round(l_f, 4),
+                            "closePrice": round(c_f, 4),
+                            "volume": int(row['Volume']) if 'Volume' in row else 0
+                        })
+                    if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
+                        priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
+                    return {"priceInfos": priceInfos[-800:], "actualPeriod": periodType}
+            except Exception as fe:
+                print(f"[Chart API] FDR 해외 주식 조회 실패 ({ticker}):", fe)
+        else:
+            # 국내 주식 (코스피 / 코스닥) — 전 분/시봉(1m, 3m, 5m, 10m, 15m, 30m, 45m, 1h, 2h, 4h, 8h) 완벽 지원
+            kr_intra_spec = _parse_intraday_spec(periodType)
+            if kr_intra_spec is not None:
+                bucket_min, y_int, y_rng, kr_needs_resample = kr_intra_spec
+                # 1차: Yahoo Finance KRX 분/시봉 (.KS / .KQ) — 최근 5일~1년 분/시봉 OHLCV 확보 후 필요 시 KRX 09:00 기준 정밀 리샘플링
+                kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+                for sfx in (".KS", ".KQ"):
+                    fetched_kr_intra = False
+                    for yf_host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+                        try:
+                            y_url = f"https://{yf_host}/v8/finance/chart/{code}{sfx}?interval={y_int}&range={y_rng}"
+                            yr = requests.get(y_url, headers={'User-Agent': headers['User-Agent']}, timeout=5)
+                            if yr.status_code == 200:
+                                y_res = (yr.json().get("chart") or {}).get("result")
+                                if y_res:
+                                    res0 = y_res[0]
+                                    ts_list = res0.get("timestamp") or []
+                                    q0 = ((res0.get("indicators") or {}).get("quote") or [{}])[0]
+                                    opens = q0.get("open") or []
+                                    highs = q0.get("high") or []
+                                    lows = q0.get("low") or []
+                                    closes = q0.get("close") or []
+                                    vols = q0.get("volume") or []
+                                    raw_bars = []
+                                    priceInfos = []
+                                    for idx_t, ts in enumerate(ts_list):
+                                        if idx_t >= len(closes) or closes[idx_t] is None:
+                                            continue
+                                        c_val = float(closes[idx_t])
+                                        if c_val <= 0:
+                                            continue
+                                        o_val = float(opens[idx_t]) if (idx_t < len(opens) and opens[idx_t] is not None) else c_val
+                                        h_val = float(highs[idx_t]) if (idx_t < len(highs) and highs[idx_t] is not None) else max(o_val, c_val)
+                                        l_val = float(lows[idx_t]) if (idx_t < len(lows) and lows[idx_t] is not None) else min(o_val, c_val)
+                                        o_val, h_val, l_val, c_val = _sanitize_ohlc_bar(o_val, h_val, l_val, c_val)
+                                        v_val = int(vols[idx_t]) if (idx_t < len(vols) and vols[idx_t] is not None) else 0
+                                        if kr_needs_resample:
+                                            raw_bars.append((ts, o_val, h_val, l_val, c_val, v_val))
+                                        else:
+                                            dt_kst = datetime.datetime.fromtimestamp(ts, tz=kst_tz)
+                                            priceInfos.append({
+                                                "localDateTime": dt_kst.strftime("%Y%m%d%H%M"),
+                                                "openPrice": round(o_val, 2),
+                                                "highPrice": round(h_val, 2),
+                                                "lowPrice": round(l_val, 2),
+                                                "closePrice": round(c_val, 2),
+                                                "accumulatedTradingVolume": v_val
+                                            })
+                                    if kr_needs_resample and raw_bars:
+                                        priceInfos = _resample_yahoo_intraday(raw_bars, bucket_min, tz_mode="KR", vol_key="accumulatedTradingVolume", price_digits=2)
+                                    if priceInfos:
+                                        priceInfos = _normalize_yahoo_intraday_tail(priceInfos, bucket_min, vol_key="accumulatedTradingVolume", price_digits=2)
+                                    if len(priceInfos) >= 5:
+                                        return {"priceInfos": priceInfos[-250:], "periodType": periodType}
+                                    fetched_kr_intra = True
+                                    break
+                        except Exception:
+                            pass
+                    if fetched_kr_intra:
+                        continue
+
+                # 2차: 네이버 국내 장중 1분봉(periodType=day)을 KRX 09:00 기준으로 정확히 리샘플링 (45m/2h/4h/8h 포함)
+                try:
+                    nr = requests.get(f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType=day", headers=headers, timeout=5)
+                    if nr.status_code == 200:
+                        raw_pts = nr.json().get("priceInfos") or []
+                        if raw_pts:
+                            buckets = {}
+                            order_keys = []
+                            for pt in raw_pts:
+                                dt_s = str(pt.get("localDateTime") or "")
+                                if len(dt_s) < 12:
+                                    continue
+                                hh = int(dt_s[8:10])
+                                mm = int(dt_s[10:12])
+                                total_min = hh * 60 + mm
+                                anchor = 540  # 09:00 KST
+                                if total_min >= anchor:
+                                    aligned = anchor + ((total_min - anchor) // bucket_min) * bucket_min
+                                else:
+                                    aligned = (total_min // bucket_min) * bucket_min
+                                b_hh, b_mm = divmod(aligned, 60)
+                                b_key = f"{dt_s[:8]}{b_hh:02d}{b_mm:02d}"
+                                c_p = float(pt.get("currentPrice") or pt.get("closePrice") or 0)
+                                if c_p <= 0:
+                                    continue
+                                o_p = float(pt.get("openPrice") or c_p)
+                                h_p = float(pt.get("highPrice") or max(o_p, c_p))
+                                l_p = float(pt.get("lowPrice") or min(o_p, c_p))
+                                vol = int(pt.get("accumulatedTradingVolume") or 0)
+                                if b_key not in buckets:
+                                    buckets[b_key] = {
+                                        "localDateTime": b_key,
+                                        "openPrice": o_p,
+                                        "highPrice": h_p,
+                                        "lowPrice": l_p,
+                                        "closePrice": c_p,
+                                        "accumulatedTradingVolume": vol
+                                    }
+                                    order_keys.append(b_key)
+                                else:
+                                    b = buckets[b_key]
+                                    b["highPrice"] = max(b["highPrice"], h_p)
+                                    b["lowPrice"] = min(b["lowPrice"], l_p)
+                                    b["closePrice"] = c_p
+                                    b["accumulatedTradingVolume"] = max(b["accumulatedTradingVolume"], vol)
+                            resampled = []
+                            prev_day = None
+                            prev_cum_vol = 0
+                            for k in order_keys:
+                                b = buckets[k]
+                                day_s = k[:8]
+                                cur_cum = int(b.get("accumulatedTradingVolume") or 0)
+                                if prev_day == day_s:
+                                    bar_vol = max(0, cur_cum - prev_cum_vol)
+                                    prev_cum_vol = max(prev_cum_vol, cur_cum)
+                                else:
+                                    bar_vol = cur_cum
+                                    prev_cum_vol = cur_cum
+                                prev_day = day_s
+                                o_s, h_s, l_s, c_s = _sanitize_ohlc_bar(b["openPrice"], b["highPrice"], b["lowPrice"], b["closePrice"])
+                                resampled.append({
+                                    "localDateTime": b["localDateTime"],
+                                    "openPrice": o_s,
+                                    "highPrice": h_s,
+                                    "lowPrice": l_s,
+                                    "closePrice": c_s,
+                                    "accumulatedTradingVolume": bar_vol,
+                                })
+                            if len(resampled) >= 2:
+                                return {"priceInfos": resampled[-250:], "periodType": periodType}
+                except Exception:
+                    pass
+
+            # 국내 일봉(dayCandle): 1차로 만 3년(약 750거래일) 기간 지정 API 호출 (약 0.2초, 외인보유율 포함)
+            if periodType == "dayCandle":
+                try:
+                    kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+                    end_dt_s = kst_now.strftime("%Y%m%d") + "0000"
+                    start_dt_s = (kst_now - datetime.timedelta(days=1120)).strftime("%Y%m%d") + "0000"
+                    range_url = f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={start_dt_s}&endDateTime={end_dt_s}"
+                    rr = requests.get(range_url, headers=headers, timeout=5)
+                    if rr.status_code == 200:
+                        rdata = rr.json()
+                        raw_items = rdata if isinstance(rdata, list) else (rdata.get("priceInfos") or [])
+                        if raw_items and len(raw_items) >= 5:
+                            sanitized_day = []
+                            for it in raw_items:
+                                c_f = float(it.get("closePrice") or it.get("currentPrice") or 0)
+                                if c_f <= 0:
+                                    continue
+                                o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(
+                                    float(it.get("openPrice") or c_f),
+                                    float(it.get("highPrice") or c_f),
+                                    float(it.get("lowPrice") or c_f),
+                                    c_f,
+                                )
+                                r_d = dict(it)
+                                r_d["openPrice"] = o_f
+                                r_d["highPrice"] = h_f
+                                r_d["lowPrice"] = l_f
+                                r_d["closePrice"] = c_f
+                                sanitized_day.append(r_d)
+                            if len(sanitized_day) >= 5:
+                                return {"priceInfos": sanitized_day}
+                except Exception:
+                    pass
+
+                # 국내 일봉 2차 고속 폴백: 네이버 fchart XML 750봉 (~0.07초)
+                try:
+                    fchart_day_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count=750&requestType=0"
+                    fr_day = requests.get(fchart_day_url, timeout=5)
+                    if fr_day.status_code == 200:
+                        root_day = ET.fromstring(fr_day.text)
+                        items_day = root_day.findall('.//item')
+                        if items_day:
+                            priceInfos = []
+                            for item in items_day:
+                                parts = item.attrib['data'].split('|')
+                                c_f = float(parts[4])
+                                if c_f <= 0:
+                                    continue
+                                o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(parts[1]), float(parts[2]), float(parts[3]), c_f)
+                                priceInfos.append({
+                                    "localDate": parts[0],
+                                    "openPrice": o_f,
+                                    "highPrice": h_f,
+                                    "lowPrice": l_f,
+                                    "closePrice": c_f,
+                                    "accumulatedTradingVolume": int(parts[5])
+                                })
+                            return {"priceInfos": priceInfos}
+                except Exception as fe_day:
+                    print(f"[Chart API] 일봉 fchart 폴백 실패 ({code}):", fe_day)
+
+            url = f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType={periodType}"
+            try:
+                r = requests.get(url, headers=headers, timeout=6)
+                if r.status_code == 200:
+                    data = r.json()
+                    if data.get('priceInfos') and len(data['priceInfos']) > 0:
+                        cleaned_infos = []
+                        for it in data['priceInfos']:
+                            c_f = float(it.get("closePrice") or it.get("currentPrice") or 0)
+                            if c_f <= 0:
+                                continue
+                            o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(
+                                float(it.get("openPrice") or c_f),
+                                float(it.get("highPrice") or c_f),
+                                float(it.get("lowPrice") or c_f),
+                                c_f,
+                            )
+                            row_c = dict(it)
+                            row_c["openPrice"] = o_f
+                            row_c["highPrice"] = h_f
+                            row_c["lowPrice"] = l_f
+                            row_c["closePrice"] = c_f
+                            cleaned_infos.append(row_c)
+                        if cleaned_infos:
+                            if periodType in ("yearCandle", "year"):
+                                years_seen = {str(x.get("localDate") or "")[:4] for x in cleaned_infos if x.get("localDate")}
+                                if len(cleaned_infos) > len(years_seen):
+                                    cleaned_infos = _aggregate_annual_candles(cleaned_infos, vol_key="accumulatedTradingVolume", price_digits=2)
+                            data["priceInfos"] = cleaned_infos
+                            return data
+            except Exception:
+                pass
+
+            # 2차 네이버 fchart XML 폴백 (장애 방지)
+            tf_map = {
+                'dayCandle': 'day',
+                'day': 'day',
+                'weekCandle': 'week',
+                'monthCandle': 'month',
+                'yearCandle': 'month'
+            }
+            tf = tf_map.get(periodType, 'day')
+            count = 120 if tf == 'month' else (250 if tf == 'week' else 750)
+            fchart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe={tf}&count={count}&requestType=0"
+            try:
+                fr = requests.get(fchart_url, timeout=5)
+                if fr.status_code == 200:
+                    root = ET.fromstring(fr.text)
+                    items = root.findall('.//item')
+                    if items:
+                        priceInfos = []
+                        for item in items:
+                            parts = item.attrib['data'].split('|')
+                            c_f = float(parts[4])
+                            if c_f <= 0:
+                                continue
+                            o_f, h_f, l_f, c_f = _sanitize_ohlc_bar(float(parts[1]), float(parts[2]), float(parts[3]), c_f)
+                            priceInfos.append({
+                                "localDate": parts[0],
+                                "openPrice": o_f,
+                                "highPrice": h_f,
+                                "lowPrice": l_f,
+                                "closePrice": c_f,
+                                "accumulatedTradingVolume": int(parts[5])
+                            })
+                        if periodType in ("yearCandle", "year"):
+                            priceInfos = _aggregate_annual_candles(priceInfos, vol_key="accumulatedTradingVolume", price_digits=2)
+                        return {"priceInfos": priceInfos}
+            except Exception as fe:
+                print(f"[Chart API] fchart 폴백 실패 ({code}):", fe)
+
+        raise HTTPException(status_code=404, detail="Chart data not found")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+_quant_hub_live_cache = {"ts": 0.0, "data": None}
+
+@app.get("/api/quant/hub")
+def get_quant_hub(response: Response):
+    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 + 국내 전 종목 실시간 시세 자동 오버레이 반환"""
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    now_ts = time.time()
+    if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
+        return _quant_hub_live_cache["data"]
+
+    candidates = [
+        "data/quant_hub_cache.json",
+        "dajavata_backend/data/quant_hub_cache.json",
+        "../data/quant_hub_cache.json",
+        os.path.join(os.path.dirname(__file__), "data", "quant_hub_cache.json"),
+        os.path.join(os.path.dirname(__file__), "..", "data", "quant_hub_cache.json"),
+    ]
+    payload = None
+    for p in candidates:
+        if os.path.exists(p) and os.path.getsize(p) > 500:
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    payload = json.load(f)
+                break
+            except Exception as e:
+                print(f"[QuantHub API] Error reading {p}: {e}")
+
+    if not payload:
+        return {"error": "Quant Hub cache not found"}
+
+    # 국내 전 종목 실시간 현재가·등락률·시가총액 & 네이버 실시간 테마 등락률 자동 오버레이
+    live_map = get_live_krx_market_map()
+    live_themes = fetch_live_naver_theme_rankings()
+    if live_map:
+        try:
+            # 1) Rising KR
+            kr_rising = (payload.get("rising") or {}).get("kr") or {}
+            for item in (kr_rising.get("top") or []):
+                lv = live_map.get(str(item.get("s") or ""))
+                if lv:
+                    item["price"] = lv["price"]
+                    item["day1"] = lv["day1"]
+                    if lv["marcap"] > 0:
+                        item["marcap"] = lv["marcap"]
+            for lst in (kr_rising.get("lists") or {}).values():
+                for item in (lst or []):
+                    lv = live_map.get(str(item.get("s") or ""))
+                    if lv:
+                        item["price"] = lv["price"]
+                        item["day1"] = lv["day1"]
+                        if lv["marcap"] > 0:
+                            item["marcap"] = lv["marcap"]
+
+            # 2) Promising KR
+            for item in ((payload.get("promising") or {}).get("kr") or []):
+                lv = live_map.get(str(item.get("s") or ""))
+                if lv:
+                    item["px"] = lv["price"]
+                    item["chg"] = lv["day1"]
+                    if lv["marcap"] > 0:
+                        item["mc"] = lv["marcap"]
+
+            # 3) Market View KR
+            mv_kr = (payload.get("market_view") or {}).get("kr") or []
+            for item in mv_kr:
+                lv = live_map.get(str(item.get("ticker") or ""))
+                if lv:
+                    item["price"] = lv["price"]
+                    item["chg"] = lv["day1"]
+                    if lv["marcap"] > 0:
+                        item["marketCap"] = lv["marcap"]
+            mv_kr.sort(key=lambda x: float(x.get("marketCap") or 0), reverse=True)
+
+            # 4) Peer Groups KR
+            for grp in ((payload.get("peer") or {}).get("kr") or []):
+                t_nm = grp.get("name", "")
+                if live_themes and t_nm in live_themes:
+                    grp["chg"] = round(float(live_themes[t_nm].get("day1Pos") or 0), 2)
+                peers = grp.get("peers") or []
+                for pr in peers:
+                    lv = live_map.get(str(pr.get("code") or ""))
+                    if lv:
+                        pr["price"] = lv["price"]
+                        pr["chg"] = lv["day1"]
+                        if lv["marcap"] > 0:
+                            pr["marcap"] = lv["marcap"]
+                peers.sort(key=lambda x: float(x.get("marcap") or 0), reverse=True)
+
+            # 5) Guru KR
+            for g in ((payload.get("guru") or {}).get("kr") or []):
+                for h in (g.get("holdings") or []):
+                    lv = live_map.get(str(h.get("symbol") or ""))
+                    if lv:
+                        h["price"] = lv["price"]
+                        h["chg"] = lv["day1"]
+                        if lv["marcap"] > 0:
+                            h["value"] = lv["marcap"]
+
+            payload["updated_at"] = now_kst().strftime("%Y-%m-%d %H:%M:%S")
+            payload["live_synced"] = True
+        except Exception as oe:
+            print(f"[QuantHub Live Overlay Warning]: {oe}")
+
+    _quant_hub_live_cache["ts"] = now_ts
+    _quant_hub_live_cache["data"] = payload
+    return payload
+
+
+@app.get("/api/quant/guru-holdings")
+def get_us_guru_holdings(cik: str):
+    """특정 미국 구루(CIK)의 SEC 13F 포트폴리오 상세 보유종목 실시간 프록시"""
+    clean_cik = "".join(ch for ch in str(cik) if ch.isdigit()).zfill(10)
+    url = f"https://goodstock123.com/api/fundamentals/guru-holdings?cik={clean_cik}"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    try:
+        r = requests.get(url, headers=headers, timeout=8)
+        if r.status_code == 200:
+            return r.json()
+    except Exception as e:
+        print(f"[QuantHub Guru API Error] {clean_cik}: {e}")
+    return {"cik": clean_cik, "rows": []}
+
+
+@app.get("/api/quant/peer-summary")
+def get_us_peer_summary(symbol: str):
+    """미국 특정 티커(symbol)의 동종업계 Peer 비교 및 기업 통계 프록시"""
+    import urllib.parse
+    sym = _validate_ticker_code(symbol)
+    q_sym = urllib.parse.quote(sym, safe="")
+    headers = {"User-Agent": "Mozilla/5.0"}
+    res_data = {"symbol": sym, "peer": {}, "stats": {}}
+    try:
+        r1 = requests.get(f"https://goodstock123.com/api/fundamentals/peer-summary?symbol={q_sym}", headers=headers, timeout=6)
+        if r1.status_code == 200:
+            res_data["peer"] = r1.json()
+        r2 = requests.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={q_sym}", headers=headers, timeout=6)
+        if r2.status_code == 200:
+            res_data["stats"] = r2.json()
+    except Exception as e:
+        print(f"[QuantHub Peer API Error] {sym}: {e}")
+    return res_data
+
+
+_calendar_month_cache = {}
+
+
+@app.get("/api/quant/calendar")
+def get_quant_calendar_month(year: int = None, month: int = None):
+    """임의의 연·월(YYYY, MM)에 대한 5대 증시 캘린더(실적·IPO·분할·배당·거시경제) 실시간 조회"""
+    import calendar as pycal
+    now_dt = now_kst()
+    y = int(year or now_dt.year)
+    m = int(month or now_dt.month)
+    if m < 1:
+        m = 1
+    if m > 12:
+        m = 12
+    ym_key = f"{y:04d}-{m:02d}"
+
+    cached = _calendar_month_cache.get(ym_key)
+    is_current_month = (y == now_dt.year and m == now_dt.month)
+    cache_ttl = 900 if is_current_month else 1800
+    if cached and (time.time() - cached["ts"] < cache_ttl):
+        return cached["data"]
+
+    last_day = pycal.monthrange(y, m)[1]
+    m_start = f"{y:04d}-{m:02d}-01"
+    m_end = f"{y:04d}-{m:02d}-{last_day:02d}"
+    headers = {"User-Agent": "Mozilla/5.0"}
+
+    def _get(u):
+        try:
+            r = requests.get(u, headers=headers, timeout=8)
+            if r.status_code == 200:
+                return r.json()
+        except Exception:
+            pass
+        return {}
+
+    def _get_tv_economic():
+        try:
+            tv_url = (
+                f"https://economic-calendar.tradingview.com/events"
+                f"?from={m_start}T00:00:00.000Z&to={m_end}T23:59:59.000Z&countries=US"
+            )
+            tv_headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Origin": "https://www.tradingview.com",
+                "Referer": "https://www.tradingview.com/",
+            }
+            r = requests.get(tv_url, headers=tv_headers, timeout=8)
+            if r.status_code == 200:
+                return r.json().get("result") or []
+        except Exception:
+            pass
+        return []
+
+    def _get_fx_economic():
+        try:
+            fx_url = (
+                f"https://calendar-api.fxstreet.com/en/api/v1/eventDates/"
+                f"{m_start}T00:00:00Z/{m_end}T23:59:59Z"
+                f"?&volatilities=NONE&volatilities=LOW&volatilities=MEDIUM&volatilities=HIGH&countries=US"
+            )
+            fx_headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Origin": "https://www.fxstreet.com",
+                "Referer": "https://www.fxstreet.com/",
+            }
+            r = requests.get(fx_url, headers=fx_headers, timeout=8)
+            if r.status_code == 200:
+                data_fx = r.json()
+                return data_fx if isinstance(data_fx, list) else []
+        except Exception:
+            pass
+        return []
+
+    cal_urls = [
+        f"https://goodstock123.com/api/fundamentals/calendar-earnings?from={m_start}&to={m_end}&v=2",
+        f"https://goodstock123.com/api/fundamentals/calendar-ipos?from={m_start}&to={m_end}&v=1",
+        f"https://goodstock123.com/api/fundamentals/calendar-splits?board=1&from={m_start}&to={m_end}&v=1",
+        f"https://goodstock123.com/api/fundamentals/calendar-dividends?board=1&from={m_start}&to={m_end}&v=2",
+        f"https://goodstock123.com/api/fundamentals/calendar-economic?from={m_start}&to={m_end}&v=1",
+    ]
+    with ThreadPoolExecutor(max_workers=7) as ex_cal:
+        tv_fut = ex_cal.submit(_get_tv_economic)
+        fx_fut = ex_cal.submit(_get_fx_economic)
+        earn_raw, ipo_raw, split_raw, div_raw, econ_raw = list(ex_cal.map(_get, cal_urls))
+        tv_econ_rows = tv_fut.result()
+        fx_econ_rows = fx_fut.result()
+
+    earn_by_date = {}
+    earn_counts = {}
+    for r in (earn_raw.get("rows") or []):
+        dt = r.get("date")
+        if dt:
+            earn_by_date.setdefault(dt, []).append(r)
+
+    compact_earnings = []
+    for dt in sorted(earn_by_date.keys()):
+        day_rows = earn_by_date[dt]
+        key_rows = [x for x in day_rows if x.get("key")]
+        other_rows = [x for x in day_rows if not x.get("key")][:30]
+        earn_counts[dt] = {"all": len(day_rows), "key": len(key_rows)}
+        compact_earnings.extend(key_rows + other_rows)
+
+    div_by_date = {}
+    div_counts = {}
+    for r in (div_raw.get("rows") or []):
+        dt = r.get("date")
+        if dt:
+            div_by_date.setdefault(dt, []).append(r)
+
+    compact_dividends = []
+    for dt in sorted(div_by_date.keys()):
+        day_rows = div_by_date[dt]
+        key_rows = [x for x in day_rows if x.get("key")]
+        other_rows = [x for x in day_rows if not x.get("key")][:20]
+        div_counts[dt] = {"all": len(day_rows), "key": len(key_rows)}
+        compact_dividends.extend(key_rows + other_rows)
+
+    econ_dedup_map = {}
+    econ_order = []
+    for r in (econ_raw.get("rows") or []):
+        t_str = str(r.get("t") or "")
+        dt_part = t_str[:10]
+        ev_name = str(r.get("event") or "").strip()
+        if not dt_part or not ev_name:
+            continue
+        dedup_key = (dt_part, ev_name)
+        if dedup_key not in econ_dedup_map:
+            econ_dedup_map[dedup_key] = dict(r)
+            econ_order.append(dedup_key)
+        else:
+            existing = econ_dedup_map[dedup_key]
+            if r.get("actual") is not None and existing.get("actual") is None:
+                merged = dict(r)
+                if merged.get("previous") is None:
+                    merged["previous"] = existing.get("previous")
+                if merged.get("estimate") is None:
+                    merged["estimate"] = existing.get("estimate")
+                if not merged.get("unit"):
+                    merged["unit"] = existing.get("unit")
+                econ_dedup_map[dedup_key] = merged
+            else:
+                if existing.get("previous") is None and r.get("previous") is not None:
+                    existing["previous"] = r.get("previous")
+                if existing.get("estimate") is None and r.get("estimate") is not None:
+                    existing["estimate"] = r.get("estimate")
+                if not existing.get("unit") and r.get("unit"):
+                    existing["unit"] = r.get("unit")
+
+    deduped_economic_raw = [econ_dedup_map[k] for k in econ_order]
+
+    # 2차 TradingView + 3차 FXStreet 공식 경제 캘린더 실제 발표치(actual) 3중 교차 보강
+    import re
+    def _norm_econ_title(s):
+        txt = str(s or "").lower()
+        txt = re.sub(r"\((mom|yoy|qoq)\)", r" \1 ", txt)
+        txt = re.sub(r"\s*\([^)]*\)", "", txt)
+        txt = (txt.replace("producer price index", "ppi")
+                  .replace("consumer price index", "cpi")
+                  .replace("gross domestic product", "gdp")
+                  .replace("nonfarm payrolls", "non farm payrolls"))
+        txt = re.sub(r"\b(flash|preliminary|prelim|final|est|estimate)\b", "", txt)
+        return re.sub(r"[^a-z0-9]+", " ", txt).strip()
+
+    def _apply_overlay(src_rows, dt_key, title_key, est_key):
+        exact_map = {}
+        nomom_map = {}
+        for item in src_rows:
+            dt_v = str(item.get(dt_key) or "")[:10]
+            nt = _norm_econ_title(item.get(title_key))
+            if len(dt_v) != 10 or not nt:
+                continue
+            if (dt_v, nt) not in exact_map or item.get("actual") is not None:
+                exact_map[(dt_v, nt)] = item
+            nt_nm = re.sub(r"\s+", " ", re.sub(r"\bmom\b", "", nt)).strip()
+            if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
+                if (dt_v, nt_nm) not in nomom_map or item.get("actual") is not None:
+                    nomom_map[(dt_v, nt_nm)] = item
+
+        for row in deduped_economic_raw:
+            if row.get("actual") is not None:
+                continue
+            dt_s = str(row.get("t") or "")[:10]
+            nt = _norm_econ_title(row.get("event"))
+            if len(dt_s) != 10 or not nt:
+                continue
+            hit = exact_map.get((dt_s, nt))
+            if not hit:
+                nt_nm = re.sub(r"\s+", " ", re.sub(r"\bmom\b", "", nt)).strip()
+                if nt_nm and "yoy" not in nt_nm and "qoq" not in nt_nm:
+                    hit = nomom_map.get((dt_s, nt_nm))
+            if hit and hit.get("actual") is not None:
+                row["actual"] = hit.get("actual")
+                if row.get("previous") is None and hit.get("previous") is not None:
+                    row["previous"] = hit.get("previous")
+                if row.get("estimate") is None and hit.get(est_key) is not None:
+                    row["estimate"] = hit.get(est_key)
+                if not row.get("unit") and hit.get("unit"):
+                    row["unit"] = hit.get("unit")
+
+    _apply_overlay(tv_econ_rows, "date", "title", "forecast")
+    _apply_overlay(fx_econ_rows, "dateUtc", "name", "consensus")
+
+    # 1) 후행 유령 필터: 직전 1~4일 내 동일 이벤트명 + 동일 previous 값으로 이미 actual 발표 완료된 중복 제거
+    # 2) 선행/인접 유령 필터: ±3일 내 동일 이벤트명의 정상 행(actual 또는 previous 보유)이 존재하는데
+    #    actual=None & previous=None인 불완전 임시 행(예: 12/15 S&P Global PMI 52Points) 자동 제거
+    released_ev_prev = {}
+    solid_ev_days = {}
+    for row in deduped_economic_raw:
+        dt_s = str(row.get("t") or "")[:10]
+        ev_l = str(row.get("event") or "").strip().lower()
+        if len(dt_s) != 10 or not ev_l:
+            continue
+        try:
+            d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+        except Exception:
+            continue
+        if row.get("actual") is not None and row.get("previous") is not None:
+            released_ev_prev.setdefault((ev_l, str(row.get("previous"))), []).append(d_ord)
+        if row.get("actual") is not None or row.get("previous") is not None:
+            solid_ev_days.setdefault(ev_l, []).append(d_ord)
+
+    deduped_economic = []
+    for row in deduped_economic_raw:
+        dt_s = str(row.get("t") or "")[:10]
+        ev_l = str(row.get("event") or "").strip().lower()
+        if len(dt_s) == 10 and ev_l:
+            try:
+                d_ord = datetime.date.fromisoformat(dt_s).toordinal()
+                if row.get("actual") is None and row.get("previous") is not None:
+                    prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
+                    if prev_ords and any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
+                        continue
+                if row.get("actual") is None and row.get("previous") is None:
+                    s_ords = solid_ev_days.get(ev_l)
+                    if s_ords and any(0 < abs(s_ord - d_ord) <= 3 for s_ord in s_ords):
+                        continue
+            except Exception:
+                pass
+        deduped_economic.append(row)
+
+    data = {
+        "ym": ym_key,
+        "from": m_start,
+        "to": m_end,
+        "earnings_counts": earn_counts,
+        "earnings": compact_earnings,
+        "ipos": ipo_raw.get("rows") or [],
+        "splits": split_raw.get("rows") or [],
+        "dividends_counts": div_counts,
+        "dividends": compact_dividends,
+        "economic": deduped_economic
+    }
+    _calendar_month_cache[ym_key] = {"ts": time.time(), "data": data}
+    _prune_ttl_cache(_calendar_month_cache, max_size=36, ttl_sec=7200)
+    return data
+
+
+_daily_briefing_cache = {"ts": 0.0, "data": None}
+_DAILY_BRIEFING_RAW_URL = "https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/daily_briefing.json"
+
+
+@app.get("/api/market/daily-briefing")
+def get_daily_market_briefing():
+    """텔레그램 마감 브리핑 봇·GitHub Actions가 생성한 최신 AI 데일리 시황 요약 반환 (로컬 vs GitHub Raw 최신 시각 비교)"""
+    now = time.time()
+    cached = _daily_briefing_cache.get("data")
+    if cached and (now - _daily_briefing_cache.get("ts", 0.0) < 180):
+        return cached
+
+    def _stamp(obj):
+        if not isinstance(obj, dict):
+            return ""
+        ds = str(obj.get("date") or "")
+        us = str(obj.get("updated_at") or "")
+        dm = re.search(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", ds) or re.search(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", us)
+        tm = re.search(r"(\d{1,2}):(\d{2})", us)
+        ymd = f"{dm.group(1)}{int(dm.group(2)):02d}{int(dm.group(3)):02d}" if dm else "00000000"
+        hm = f"{int(tm.group(1)):02d}{tm.group(2)}" if tm else "0000"
+        return f"{ymd}{hm}"
+
+    best = None
+    candidates = [
+        os.path.join(os.path.dirname(__file__), "data", "daily_briefing.json"),
+        "data/daily_briefing.json",
+        "../data/daily_briefing.json",
+        os.path.join(os.path.dirname(__file__), "..", "data", "daily_briefing.json"),
+    ]
+    for p in candidates:
+        if os.path.exists(p) and os.path.getsize(p) > 20:
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                if isinstance(d, dict) and (d.get("summary") or d.get("headline")):
+                    if best is None or _stamp(d) > _stamp(best):
+                        best = d
+            except Exception:
+                pass
+
+    try:
+        r = requests.get(_DAILY_BRIEFING_RAW_URL, timeout=4, headers={"Cache-Control": "no-cache"})
+        if r.status_code == 200:
+            raw_d = r.json()
+            if isinstance(raw_d, dict) and (raw_d.get("summary") or raw_d.get("headline")):
+                if best is None or _stamp(raw_d) > _stamp(best):
+                    best = raw_d
+    except Exception:
+        pass
+
+    if best:
+        result = {"available": True, **best}
+        _daily_briefing_cache["ts"] = now
+        _daily_briefing_cache["data"] = result
+        return result
+    return {"available": False}
+
+
+@app.get("/")
+def read_root():
+    return {"message": "DAJAVATA API Server is running!"}
+
+
+# ==============================================================================
+# [신규] DAJAVATA 알파 라운지(커뮤니티·작도공유·등급/패스·클라우드 동기화) & 관리자 전용 방문자 분석 엔진
+# ==============================================================================
+COMMUNITY_DB_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "community_db.json"),
+    "data/community_db.json",
+    "../data/community_db.json",
+    "../dajavata/dist/data/community_db.json",
+]
+
+ANALYTICS_DB_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "analytics_db.json"),
+    "data/analytics_db.json",
+    "../data/analytics_db.json",
+]
+
+TRADER_CLOUD_DB_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "trader_cloud_db.json"),
+    "data/trader_cloud_db.json",
+]
+
+
+def _load_json_first(paths, default_factory):
+    for p in paths:
+        if os.path.exists(p) and os.path.getsize(p) > 10:
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+    return default_factory()
+
+
+def _save_json_all(paths, payload) -> bool:
+    saved_any = False
+    with _JSON_IO_LOCK:
+        for p in paths:
+            try:
+                _write_json_atomic(p, payload, indent=2)
+                saved_any = True
+            except Exception as exc:
+                print(f"[JSON SAVE WARN] {p}: {exc}")
+    return saved_any
+
+
+def _hash_owner_secret(secret_val: str) -> str:
+    s = str(secret_val or "").strip()
+    if len(s) < 16:
+        return ""
+    return hashlib.sha256(f"dajavata_owner_v1:{s}".encode("utf-8")).hexdigest()
+
+
+def _verify_owner_secret(provided_secret: str, stored_hash: str) -> bool:
+    if not provided_secret or not stored_hash:
+        return False
+    cand = _hash_owner_secret(provided_secret)
+    if not cand:
+        return False
+    return hmac.compare_digest(cand, stored_hash)
+
+
+_COMMUNITY_DB_MEM_CACHE = None
+_ANALYTICS_MEM_CACHE = None
+_ANALYTICS_LAST_FLUSH_TS = 0.0
+_ANALYTICS_FLUSH_INTERVAL_SEC = 30.0
+
+
+def _default_community_db():
+    return {
+        "updated_at": now_kst().strftime("%Y-%m-%d %H:%M"),
+        "profiles": {},
+        "vaultItems": [],
+        "loungePosts": [],
+        "researchRequests": [],
+        "supportTickets": [],
+    }
+
+
+def _load_community_db_cached():
+    global _COMMUNITY_DB_MEM_CACHE
+    with _JSON_IO_LOCK:
+        if _COMMUNITY_DB_MEM_CACHE is None:
+            _COMMUNITY_DB_MEM_CACHE = _load_json_first(COMMUNITY_DB_PATHS, _default_community_db)
+        return _COMMUNITY_DB_MEM_CACHE
+
+
+def _save_community_db(payload):
+    """커뮤니티 DB 저장 시 공개 정적 디렉토리(dist/data)에는 비밀글 본문·비밀번호 해시·소유권 해시를 마스킹하여 유출 방지"""
+    global _COMMUNITY_DB_MEM_CACHE
+    public_payload = dict(payload)
+    public_profiles = {}
+    for uid, prof in (payload.get("profiles") or {}).items():
+        if isinstance(prof, dict):
+            pc = dict(prof)
+            pc.pop("ownerSecretHash", None)
+            public_profiles[uid] = pc
+    public_payload["profiles"] = public_profiles
+    public_tickets = []
+    for t in (payload.get("supportTickets") or []):
+        tc = dict(t)
+        tc.pop("password", None)
+        tc.pop("passwordHash", None)
+        tc.pop("ownerSecretHash", None)
+        if tc.get("isSecret"):
+            tc["body"] = "🔒 작성자와 다자바타 운영 데스크만 열람할 수 있는 비밀 문의글입니다."
+            tc["contact"] = ""
+            tc["locked"] = True
+        public_tickets.append(tc)
+    public_payload["supportTickets"] = public_tickets
+
+    with _JSON_IO_LOCK:
+        _COMMUNITY_DB_MEM_CACHE = None
+        for p in COMMUNITY_DB_PATHS:
+            try:
+                norm_p = p.replace("\\", "/")
+                to_write = public_payload if "/dist/data/" in norm_p else payload
+                _write_json_atomic(p, to_write, indent=2)
+            except Exception:
+                pass
+        _COMMUNITY_DB_MEM_CACHE = payload
+
+
+def _recompute_user_tiers(profiles_map: dict):
+    """기여 포인트(AP) 기반 5단계 알파 티어 자동 산정 (Lv5 알파 마스터는 40 AP 이상 중 상위 10%)"""
+    eligible_top = []
+    for uid, prof in profiles_map.items():
+        if uid == "official_desk" or int(prof.get("tier") or 1) == 9:
+            prof["tier"] = 9
+            continue
+        ap = int(prof.get("ap") or 0)
+        if ap >= 40:
+            prof["tier"] = 4
+            eligible_top.append((ap, uid))
+        elif ap >= 15:
+            prof["tier"] = 3
+        elif ap >= 5:
+            prof["tier"] = 2
+        else:
+            prof["tier"] = 1
+    if eligible_top:
+        eligible_top.sort(reverse=True)
+        total_users = max(len([u for u in profiles_map.values() if int(u.get("tier") or 1) != 9]), 1)
+        top_n = max(1, int(round(total_users * 0.10)))
+        for _, uid in eligible_top[:top_n]:
+            profiles_map[uid]["tier"] = 5
+
+
+@app.get("/api/community/data")
+def get_community_data(request: Request, user_id: Optional[str] = None, is_admin: Optional[bool] = False, admin_token: Optional[str] = None):
+    with _JSON_IO_LOCK:
+        db = _load_community_db_cached()
+        profiles = dict(db.get("profiles") or {})
+        _recompute_user_tiers(profiles)
+        vault_items = list(db.get("vaultItems") or [])
+        lounge_posts = list(db.get("loungePosts") or [])
+        research_requests = list(db.get("researchRequests") or [])
+        raw_tickets = list(db.get("supportTickets") or [])
+        updated_at = db.get("updated_at")
+
+    # 관리자 열람 권한은 단순 쿼리(?is_admin=true)가 아닌 실제 서명 토큰 검증으로만 허용
+    hdr_token = request.headers.get("x-admin-token") or admin_token
+    verified_admin = is_authorized_admin(token=hdr_token)
+    owner_secret = request.headers.get("x-owner-secret") or ""
+
+    # 비밀 문의글 마스킹 보호 (토큰 검증된 관리자 또는 작성자 본인의 소유권 시크릿 일치 시에만 열람 가능)
+    safe_tickets = []
+    for t in raw_tickets:
+        t_copy = dict(t)
+        stored_owner_hash = str(t_copy.pop("ownerSecretHash", "") or "")
+        t_copy.pop("password", None)
+        t_copy.pop("passwordHash", None)
+        is_verified_author = bool(
+            user_id
+            and t_copy.get("authorId") == user_id
+            and _verify_owner_secret(owner_secret, stored_owner_hash)
+        )
+        if t_copy.get("isSecret") and not verified_admin and not is_verified_author:
+            t_copy["body"] = "🔒 작성자와 다자바타 운영 데스크만 열람할 수 있는 비밀 문의글입니다."
+            t_copy["contact"] = ""
+            t_copy["locked"] = True
+        else:
+            t_copy["locked"] = False
+        safe_tickets.append(t_copy)
+
+    safe_profiles = {
+        uid: _strip_profile_secrets(prof)
+        for uid, prof in profiles.items()
+        if isinstance(prof, dict)
+    }
+
+    return {
+        "updated_at": updated_at,
+        "profiles": safe_profiles,
+        "vaultItems": vault_items,
+        "loungePosts": lounge_posts,
+        "researchRequests": research_requests,
+        "supportTickets": safe_tickets,
+    }
+
+
+def _safe_float(val, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else default
+    except Exception:
+        return default
+
+
+def _safe_int(val, default: int = 0) -> int:
+    try:
+        return int(float(val))
+    except Exception:
+        return default
+
+
+_RESERVED_PROFILE_IDS = frozenset({"official_desk", "admin", "system"})
+_PRIVATE_PROFILE_KEYS = frozenset({"ownerSecretHash", "ownerSecret", "password", "passwordHash", "secret", "token"})
+
+
+def _strip_profile_secrets(prof: Optional[dict]) -> Optional[dict]:
+    """프로필 응답에서 ownerSecretHash 등 민감 키를 일괄 제거한 안전 복사본 반환"""
+    if not isinstance(prof, dict):
+        return None
+    return {k: v for k, v in prof.items() if k not in _PRIVATE_PROFILE_KEYS}
+
+
+def _enforce_profile_mutation_auth(
+    uid: str,
+    profiles: dict,
+    body: dict,
+    header_owner_secret: str,
+    is_admin: bool,
+) -> str:
+    """예약 ID 사칭 차단 및 기존 프로필 ownerSecretHash 소유권 검증"""
+    uid_clean = str(uid or "").strip()
+    if uid_clean.lower() in _RESERVED_PROFILE_IDS and not is_admin:
+        raise HTTPException(status_code=403, detail="예약된 프로필 ID는 사용할 수 없습니다.")
+    owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
+    existing_prof = profiles.get(uid_clean)
+    if isinstance(existing_prof, dict):
+        stored_owner_hash = str(existing_prof.get("ownerSecretHash") or "")
+        if stored_owner_hash and not is_admin:
+            if not _verify_owner_secret(owner_secret_raw, stored_owner_hash):
+                raise HTTPException(status_code=403, detail="프로필 소유권 인증에 실패했습니다.")
+    return owner_secret_raw
+
+
+def _handle_community_action_sync(body: dict, header_owner_secret: str, header_admin_token: str = "") -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="유효하지 않은 요청 본문입니다.")
+    action = str(body.get("action") or "").strip()
+    is_admin = is_authorized_admin(token=body.get("token") or header_admin_token)
+    with _JSON_IO_LOCK:
+        db = _load_community_db_cached()
+        profiles = db.setdefault("profiles", {})
+        now_str = now_kst().strftime("%Y-%m-%d %H:%M")
+        today_str = now_str[:10]
+
+        if action == "register_profile":
+            uid = str(body.get("userId") or "").strip()[:64]
+            nick = sanitize_html_content(str(body.get("nickname") or "트레이더").strip())[:24]
+            if not uid:
+                raise HTTPException(status_code=400, detail="Missing userId")
+            owner_secret_raw = _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+            owner_secret_hash = _hash_owner_secret(owner_secret_raw)
+            prof = profiles.get(uid)
+            if not prof:
+                prof = {
+                    "id": uid,
+                    "nickname": nick or "트레이더",
+                    "provider": str(body.get("provider") or "kakao")[:20],
+                    "avatar": sanitize_html_content(str(body.get("avatar") or ""))[:200],
+                    "ap": 1,
+                    "passes": 3,
+                    "tier": 1,
+                    "lastRefillDate": today_str,
+                    "joined_at": today_str,
+                }
+                if owner_secret_hash:
+                    prof["ownerSecretHash"] = owner_secret_hash
+                profiles[uid] = prof
+            else:
+                if nick:
+                    prof["nickname"] = nick
+                if body.get("avatar"):
+                    prof["avatar"] = sanitize_html_content(str(body.get("avatar")))[:200]
+                if prof.get("lastRefillDate") != today_str:
+                    prof["lastRefillDate"] = today_str
+                    if _safe_int(prof.get("passes"), 0) < 3:
+                        prof["passes"] = 3
+            _recompute_user_tiers(profiles)
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            return {"ok": True, "profile": _strip_profile_secrets(profiles[uid])}
+
+        elif action == "share_vault":
+            uid = str(body.get("authorId") or "guest").strip()[:64]
+            owner_secret_raw = _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+            owner_secret_hash = _hash_owner_secret(owner_secret_raw)
+            prof = profiles.get(uid)
+            if not prof:
+                prof = {
+                    "id": uid,
+                    "nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                    "provider": "kakao",
+                    "ap": 1,
+                    "passes": 3,
+                    "tier": 1,
+                    "joined_at": today_str,
+                }
+                if owner_secret_hash:
+                    prof["ownerSecretHash"] = owner_secret_hash
+                profiles[uid] = prof
+            prof["ap"] = _safe_int(prof.get("ap"), 0) + 1
+            prof["passes"] = _safe_int(prof.get("passes"), 0) + 1
+            _recompute_user_tiers(profiles)
+
+            new_item = {
+                "id": f"vault-{int(time.time() * 1000)}",
+                "kind": str(body.get("kind") or "chart")[:20],
+                "ticker": sanitize_html_content(str(body.get("ticker") or "005930").upper())[:12],
+                "stockName": sanitize_html_content(str(body.get("stockName") or "종목"))[:40],
+                "market": sanitize_html_content(str(body.get("market") or "KRX"))[:12],
+                "timeframe": sanitize_html_content(str(body.get("timeframe") or "일봉 (1D)"))[:20],
+                "stance": str(body.get("stance") or "BULL")[:12],
+                "title": sanitize_html_content(str(body.get("title") or ""))[:100],
+                "summary": sanitize_html_content(str(body.get("summary") or ""))[:600],
+                "entryPrice": _safe_float(body.get("entryPrice"), 0.0),
+                "stopPrice": _safe_float(body.get("stopPrice"), 0.0),
+                "targetPrice": _safe_float(body.get("targetPrice"), 0.0),
+                "rrRatio": sanitize_html_content(str(body.get("rrRatio") or "1 : 2.5"))[:16],
+                "authorId": uid,
+                "authorNick": prof["nickname"],
+                "authorTier": prof["tier"],
+                "imports": 0,
+                "likes": 0,
+                "tags": [sanitize_html_content(str(t))[:16] for t in (body.get("tags") or [])[:6]],
+                "created_at": now_str,
+                "chartPreview": body.get("chartPreview") or {"candles": [100, 102, 101, 105, 108, 106, 111], "fibLevels": [0.382, 0.618]},
+                "drawings": (body.get("drawings") or [])[:60] if isinstance(body.get("drawings"), list) else [],
+            }
+            vaults = db.setdefault("vaultItems", [])
+            vaults.insert(0, new_item)
+            if len(vaults) > 500:
+                del vaults[500:]
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            return {"ok": True, "item": new_item, "profile": _strip_profile_secrets(prof)}
+
+        elif action == "import_vault":
+            item_id = str(body.get("itemId") or "")
+            uid = str(body.get("userId") or "").strip()[:64]
+            if uid:
+                _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+            for it in db.get("vaultItems") or []:
+                if it.get("id") == item_id:
+                    it["imports"] = _safe_int(it.get("imports"), 0) + 1
+                    author_id = it.get("authorId")
+                    if author_id and author_id in profiles and author_id != uid:
+                        profiles[author_id]["ap"] = _safe_int(profiles[author_id].get("ap"), 0) + 1
+                    if uid and uid in profiles and author_id != uid:
+                        profiles[uid]["passes"] = max(0, _safe_int(profiles[uid].get("passes"), 0) - 1)
+                    _recompute_user_tiers(profiles)
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    return {"ok": True, "item": it, "profile": _strip_profile_secrets(profiles.get(uid))}
+            raise HTTPException(status_code=404, detail="Vault item not found")
+
+        elif action == "create_post":
+            uid = str(body.get("authorId") or "guest").strip()[:64]
+            _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+            prof = profiles.get(uid) or {"nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24], "tier": 1}
+            new_post = {
+                "id": f"post-{int(time.time() * 1000)}",
+                "channel": str(body.get("channel") or "kr-theme")[:24],
+                "ticker": sanitize_html_content(str(body.get("ticker") or "").upper())[:12],
+                "stockName": sanitize_html_content(str(body.get("stockName") or ""))[:40],
+                "stance": str(body.get("stance") or "BULL")[:12],
+                "title": sanitize_html_content(str(body.get("title") or ""))[:120],
+                "body": sanitize_html_content(str(body.get("body") or ""))[:3000],
+                "authorId": uid,
+                "authorNick": prof.get("nickname", "트레이더"),
+                "authorTier": prof.get("tier", 1),
+                "likes": 0,
+                "views": 1,
+                "created_at": now_str,
+                "comments": [],
+            }
+            posts = db.setdefault("loungePosts", [])
+            posts.insert(0, new_post)
+            if len(posts) > 500:
+                del posts[500:]
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            return {"ok": True, "post": new_post}
+
+        elif action == "like_item":
+            t_type = str(body.get("targetType") or "lounge")
+            t_id = str(body.get("targetId") or "")
+            delta = -1 if body.get("unlike") else 1
+            arr = db.get("vaultItems") if t_type == "vault" else db.get("loungePosts")
+            for it in (arr or []):
+                if it.get("id") == t_id:
+                    it["likes"] = max(0, _safe_int(it.get("likes"), 0) + delta)
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    return {"ok": True, "likes": it["likes"]}
+            return {"ok": False}
+
+        elif action == "add_comment":
+            t_id = str(body.get("targetId") or "")
+            c_body = sanitize_html_content(str(body.get("body") or "")).strip()[:1000]
+            if not c_body:
+                raise HTTPException(status_code=400, detail="Empty comment")
+            c_uid = str(body.get("authorId") or body.get("userId") or "").strip()[:64]
+            resolved_c_tier = (
+                (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
+                if is_admin
+                else max(1, min(5, _safe_int((profiles.get(c_uid) or {}).get("tier"), 1)))
+            )
+            for p in (db.get("loungePosts") or []):
+                if p.get("id") == t_id:
+                    new_c = {
+                        "id": f"c-{int(time.time() * 1000)}",
+                        "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                        "authorTier": resolved_c_tier,
+                        "body": c_body,
+                        "created_at": now_str,
+                    }
+                    p.setdefault("comments", []).append(new_c)
+                    if len(p["comments"]) > 200:
+                        p["comments"] = p["comments"][-200:]
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    return {"ok": True, "comment": new_c}
+            raise HTTPException(status_code=404, detail="Post not found")
+
+        elif action == "create_request":
+            uid = str(body.get("authorId") or "guest").strip()[:64]
+            _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+            reward = max(0, min(5, _safe_int(body.get("rewardPass"), 1)))
+            prof = profiles.get(uid)
+            if prof and reward > 0:
+                if _safe_int(prof.get("passes"), 0) < reward:
+                    raise HTTPException(status_code=400, detail=f"보유 알파 패스({_safe_int(prof.get('passes'), 0)}개)가 부족합니다.")
+                prof["passes"] = max(0, _safe_int(prof.get("passes"), 0) - reward)
+            new_req = {
+                "id": f"req-{int(time.time() * 1000)}",
+                "status": "open",
+                "ticker": sanitize_html_content(str(body.get("ticker") or "").upper())[:12],
+                "stockName": sanitize_html_content(str(body.get("stockName") or ""))[:40],
+                "title": sanitize_html_content(str(body.get("title") or ""))[:120],
+                "body": sanitize_html_content(str(body.get("body") or ""))[:1500],
+                "tags": [sanitize_html_content(str(t))[:16] for t in (body.get("tags") or [])[:6]],
+                "rewardPass": reward,
+                "authorId": uid,
+                "authorNick": (prof and prof.get("nickname")) or sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                "authorTier": (prof and prof.get("tier")) or 1,
+                "created_at": now_str,
+                "acceptedAnswerId": None,
+                "answers": [],
+            }
+            reqs = db.setdefault("researchRequests", [])
+            reqs.insert(0, new_req)
+            if len(reqs) > 300:
+                del reqs[300:]
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            return {"ok": True, "request": new_req, "profile": _strip_profile_secrets(prof)}
+
+        elif action == "submit_research_answer":
+            req_id = str(body.get("requestId") or "")
+            ans_uid = str(body.get("authorId") or "").strip()[:64]
+            resolved_ans_tier = (
+                (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
+                if is_admin
+                else max(1, min(5, _safe_int((profiles.get(ans_uid) or {}).get("tier"), 1)))
+            )
+            for rq in (db.get("researchRequests") or []):
+                if rq.get("id") == req_id:
+                    ans = {
+                        "id": f"ans-{int(time.time() * 1000)}",
+                        "vaultItemId": str(body.get("vaultItemId") or "")[:64],
+                        "vaultTitle": sanitize_html_content(str(body.get("vaultTitle") or "리서치 분석 답변"))[:100],
+                        "comment": sanitize_html_content(str(body.get("comment") or ""))[:800],
+                        "authorId": ans_uid,
+                        "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                        "authorTier": resolved_ans_tier,
+                        "created_at": now_str,
+                        "isAccepted": False,
+                    }
+                    rq.setdefault("answers", []).append(ans)
+                    if len(rq["answers"]) > 50:
+                        rq["answers"] = rq["answers"][-50:]
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    return {"ok": True, "answer": ans}
+            raise HTTPException(status_code=404, detail="Request not found")
+
+        elif action == "accept_research_answer":
+            req_id = str(body.get("requestId") or "")
+            ans_id = str(body.get("answerId") or "")
+            requester_id = str(body.get("requesterId") or body.get("userId") or "").strip()
+            owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
+            for rq in (db.get("researchRequests") or []):
+                if rq.get("id") == req_id and rq.get("status") == "open":
+                    if not requester_id or (rq.get("authorId") and rq.get("authorId") != requester_id):
+                        raise HTTPException(status_code=403, detail="요청 작성자 본인만 답변을 채택할 수 있습니다.")
+                    req_prof = profiles.get(requester_id) or {}
+                    stored_req_hash = str(req_prof.get("ownerSecretHash") or "")
+                    if stored_req_hash and not is_admin:
+                        if not _verify_owner_secret(owner_secret_raw, stored_req_hash):
+                            raise HTTPException(status_code=403, detail="요청 작성자 소유권 인증에 실패했습니다.")
+                    for ans in (rq.get("answers") or []):
+                        if ans.get("id") == ans_id:
+                            ans["isAccepted"] = True
+                            rq["status"] = "fulfilled"
+                            rq["acceptedAnswerId"] = ans_id
+                            ans_uid = ans.get("authorId")
+                            if ans_uid and ans_uid in profiles:
+                                profiles[ans_uid]["ap"] = _safe_int(profiles[ans_uid].get("ap"), 0) + 3
+                                profiles[ans_uid]["passes"] = _safe_int(profiles[ans_uid].get("passes"), 0) + _safe_int(rq.get("rewardPass"), 1)
+                                _recompute_user_tiers(profiles)
+                            db["updated_at"] = now_str
+                            _save_community_db(db)
+                            return {"ok": True, "request": rq}
+            raise HTTPException(status_code=400, detail="Cannot accept answer")
+
+        elif action == "create_ticket":
+            raw_pw = str(body.get("password") or "")[:32]
+            pw_hash = hashlib.sha256(raw_pw.encode("utf-8")).hexdigest() if raw_pw else ""
+            owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
+            owner_secret_hash = _hash_owner_secret(owner_secret_raw)
+            tkt_uid = str(body.get("authorId") or "guest").strip()[:64]
+            resolved_tkt_tier = (
+                (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
+                if is_admin
+                else max(1, min(5, _safe_int((profiles.get(tkt_uid) or {}).get("tier"), 1)))
+            )
+            new_tkt = {
+                "id": f"tkt-{int(time.time() * 1000)}",
+                "category": str(body.get("category") or "feature")[:24],
+                "title": sanitize_html_content(str(body.get("title") or ""))[:120],
+                "body": sanitize_html_content(str(body.get("body") or ""))[:2500],
+                "contact": sanitize_html_content(str(body.get("contact") or ""))[:80],
+                "authorId": tkt_uid,
+                "authorNick": sanitize_html_content(str(body.get("authorNick") or "방문자"))[:24],
+                "authorTier": resolved_tkt_tier,
+                "isSecret": bool(body.get("isSecret")),
+                "passwordHash": pw_hash,
+                "ownerSecretHash": owner_secret_hash,
+                "status": "open",
+                "created_at": now_str,
+                "staffReply": None,
+                "staffReplyAt": None,
+            }
+            tkts = db.setdefault("supportTickets", [])
+            tkts.insert(0, new_tkt)
+            if len(tkts) > 300:
+                del tkts[300:]
+            db["updated_at"] = now_str
+            _save_community_db(db)
+            safe_tkt = {k: v for k, v in new_tkt.items() if k not in ("password", "passwordHash", "ownerSecretHash")}
+            return {"ok": True, "ticket": safe_tkt}
+
+        elif action == "admin_reply_ticket":
+            if not is_admin:
+                raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다.")
+            tkt_id = str(body.get("ticketId") or "")
+            reply_txt = sanitize_html_content(str(body.get("reply") or "")).strip()
+            for t in (db.get("supportTickets") or []):
+                if t.get("id") == tkt_id:
+                    t["staffReply"] = reply_txt
+                    t["staffReplyAt"] = now_str
+                    t["status"] = "answered"
+                    db["updated_at"] = now_str
+                    _save_community_db(db)
+                    safe_t = {k: v for k, v in t.items() if k not in ("password", "passwordHash", "ownerSecretHash")}
+                    return {"ok": True, "ticket": safe_t}
+            raise HTTPException(status_code=404, detail="Ticket not found")
+
+        return {"ok": False, "detail": "Unknown action"}
+
+
+@app.post("/api/community/action")
+async def post_community_action(req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="유효하지 않은 JSON 본문입니다.")
+    hdr_secret = req.headers.get("x-owner-secret") or ""
+    hdr_admin_tok = req.headers.get("x-admin-token") or ""
+    if not hdr_admin_tok:
+        auth_hdr = req.headers.get("authorization") or ""
+        if auth_hdr.lower().startswith("bearer "):
+            hdr_admin_tok = auth_hdr[7:].strip()
+    return await asyncio.to_thread(_handle_community_action_sync, body, hdr_secret, hdr_admin_tok)
+
+
+# --- 트레이더 룸 & 차트 작도 클라우드 백업/복원 API (기기 소유권 시크릿 검증 필수) ---
+def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid body")
+    uid = str(body.get("userId") or "").strip()[:64]
+    mode = str(body.get("mode") or "pull").strip()
+    owner_secret = str(body.get("ownerSecret") or header_owner_secret or "").strip()
+    if not uid:
+        raise HTTPException(status_code=400, detail="Missing userId")
+    owner_hash = _hash_owner_secret(owner_secret)
+    if not owner_hash:
+        raise HTTPException(status_code=401, detail="소유권 인증 토큰이 필요합니다.")
+
+    with _JSON_IO_LOCK:
+        cloud_db = _load_json_first(TRADER_CLOUD_DB_PATHS, lambda: {"users": {}})
+        users_map = cloud_db.setdefault("users", {})
+        existing = users_map.get(uid)
+        now_str = now_kst().strftime("%Y-%m-%d %H:%M:%S")
+
+        if mode == "push":
+            if existing:
+                stored_hash = str(existing.get("ownerSecretHash") or "")
+                if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
+                    raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
+            users_map[uid] = {
+                "updated_at": now_str,
+                "nickname": sanitize_html_content(str(body.get("nickname") or ""))[:32],
+                "ownerSecretHash": owner_hash,
+                "traderDb": body.get("traderDb") or {},
+                "scannerDrawings": body.get("scannerDrawings") or {},
+            }
+            if not _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db):
+                raise HTTPException(status_code=500, detail="서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.")
+            return {"ok": True, "updated_at": now_str}
+        else:
+            if not existing:
+                return {"ok": True, "hasBackup": False, "record": None}
+            stored_hash = str(existing.get("ownerSecretHash") or "")
+            if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
+                raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
+            safe_rec = {k: v for k, v in existing.items() if k != "ownerSecretHash"}
+            return {"ok": True, "hasBackup": True, "record": safe_rec}
+
+
+@app.post("/api/trader/cloud-sync")
+async def post_trader_cloud_sync(req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    hdr_secret = req.headers.get("x-owner-secret") or ""
+    return await asyncio.to_thread(_handle_trader_cloud_sync, body, hdr_secret)
+
+
+# --- 관리자 전용 방문자 수 & 유입 경로(Referrer/UTM) 트래킹 엔진 (일반 방문자에게는 100% 비공개) ---
+def _classify_referrer(ref_url: str, utm_source: str = "") -> str:
+    combined = f"{ref_url} {utm_source}".lower()
+    if not ref_url.strip() and not utm_source.strip():
+        return "직접 접속 / 북마크 (Direct)"
+    if "cafe.naver" in combined or "blog.naver" in combined:
+        return "네이버 카페 · 블로그"
+    if "naver.com" in combined:
+        return "네이버 검색 (Naver)"
+    if "google." in combined:
+        return "구글 검색 (Google)"
+    if "kakao" in combined or "daum.net" in combined:
+        return "카카오톡 · 다음 (Kakao)"
+    if "youtube.com" in combined or "youtu.be" in combined:
+        return "유튜브 (YouTube)"
+    if "instagram" in combined or "threads" in combined or "t.co" in combined or "twitter" in combined or "facebook" in combined:
+        return "SNS (인스타·X·쓰레드)"
+    if "dcinside" in combined or "fmkorea" in combined or "clien" in combined or "tradingview" in combined:
+        return "주식·투자 커뮤니티"
+    if "dajavata.com" in combined or "localhost" in combined or "127.0.0.1" in combined:
+        return "내부 메뉴 이동"
+    return "기타 외부 링크 (Referral)"
+
+
+def _default_analytics_db():
+    return {
+        "daily": {},
+        "hourly": {f"{h:02d}": 0 for h in range(24)},
+        "sources": {},
+        "views": {},
+        "devices": {"PC Desktop": 0, "Mobile / Tablet": 0},
+        "recentVisits": [],
+    }
+
+
+def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
+    global _ANALYTICS_MEM_CACHE, _ANALYTICS_LAST_FLUSH_TS
+    kst_now = now_kst()
+    date_str = kst_now.strftime("%Y-%m-%d")
+    hour_str = kst_now.strftime("%H")
+    time_str = kst_now.strftime("%Y-%m-%d %H:%M:%S")
+
+    vid = str(body.get("visitorId") or hashlib.sha256(f"{client_ip}_{ua[:40]}_{date_str}".encode()).hexdigest()[:14])
+    ref_raw = str(body.get("referrer") or "").strip()[:300]
+    utm_raw = str(body.get("utmSource") or "").strip()[:80]
+    view_name = str(body.get("view") or "전체 테마").strip()[:50]
+    device_type = "Mobile / Tablet" if re.search(r"Mobile|Android|iPhone|iPad", ua, re.I) else "PC Desktop"
+    source_cat = _classify_referrer(ref_raw, utm_raw)
+
+    with _JSON_IO_LOCK:
+        if _ANALYTICS_MEM_CACHE is None:
+            _ANALYTICS_MEM_CACHE = _load_json_first(ANALYTICS_DB_PATHS, _default_analytics_db)
+        adb = _ANALYTICS_MEM_CACHE
+
+        # 1. 일별 PV & UV(고유 방문자) 집계 + 180일 초과 일별 기록 정리 + 일별 UV 상한(20,000)
+        daily_map = adb.setdefault("daily", {})
+        cutoff_date_str = (kst_now - datetime.timedelta(days=180)).strftime("%Y-%m-%d")
+        for old_k in [k for k in list(daily_map.keys()) if str(k) < cutoff_date_str]:
+            daily_map.pop(old_k, None)
+        day_obj = daily_map.setdefault(date_str, {"pv": 0, "uv_list": []})
+        day_obj["pv"] = int(day_obj.get("pv") or 0) + 1
+        is_new_uv = False
+        uv_list = day_obj.setdefault("uv_list", [])
+        if vid not in uv_list:
+            if len(uv_list) < 20000:
+                uv_list.append(vid)
+                is_new_uv = True
+
+        # 2. 시간대별 집계
+        hr_map = adb.setdefault("hourly", {})
+        hr_map[hour_str] = int(hr_map.get(hour_str) or 0) + 1
+
+        # 3. 유입 경로(Source) 집계 (세션 최초 유입이거나 신규 UV이고 내부 이동이 아닐 때만 1회 집계)
+        is_entry = bool(body.get("isEntry", is_new_uv))
+        if (is_entry or is_new_uv) and source_cat != "내부 메뉴 이동":
+            src_map = adb.setdefault("sources", {})
+            src_map[source_cat] = int(src_map.get(source_cat) or 0) + 1
+
+        # 4. 인기 메뉴/뷰 집계 (최대 60개 키 상한, 초과 시 "other"로 합산)
+        vw_map = adb.setdefault("views", {})
+        if view_name in vw_map or len(vw_map) < 60:
+            vw_map[view_name] = int(vw_map.get(view_name) or 0) + 1
+        else:
+            vw_map["other"] = int(vw_map.get("other") or 0) + 1
+
+        # 5. 기기별 집계 (방문자 세션 진입 기준으로 집계)
+        if is_entry or is_new_uv:
+            dv_map = adb.setdefault("devices", {"PC Desktop": 0, "Mobile / Tablet": 0})
+            dv_map[device_type] = int(dv_map.get(device_type) or 0) + 1
+
+        # 6. 최근 실시간 방문 로그 (최신 80건 유지)
+        recent = adb.setdefault("recentVisits", [])
+        recent.insert(0, {
+            "time": time_str,
+            "visitorId": vid[:8],
+            "source": source_cat,
+            "referrer": ref_raw or "(직접 주소 입력 / 북마크)",
+            "view": view_name,
+            "device": device_type,
+        })
+        adb["recentVisits"] = recent[:80]
+
+        now_mono = time.time()
+        if (now_mono - _ANALYTICS_LAST_FLUSH_TS) >= _ANALYTICS_FLUSH_INTERVAL_SEC:
+            _save_json_all(ANALYTICS_DB_PATHS, adb)
+            _ANALYTICS_LAST_FLUSH_TS = now_mono
+    return {"ok": True}
+
+
+@app.post("/api/analytics/track")
+async def track_visitor_hit(req: Request):
+    try:
+        body = await req.json()
+        if not isinstance(body, dict):
+            body = {}
+    except Exception:
+        body = {}
+    client_ip = get_client_ip(req)
+    ua = req.headers.get("user-agent", "")
+    return await asyncio.to_thread(_track_visitor_hit_sync, body, client_ip, ua)
+
+
+def _admin_analytics_summary_sync(body: dict) -> dict:
+    global _ANALYTICS_MEM_CACHE, _ANALYTICS_LAST_FLUSH_TS
+    if not isinstance(body, dict) or not is_authorized_admin(token=body.get("token")):
+        raise HTTPException(status_code=403, detail="관리자 전용 통계입니다. (권한 없음)")
+
+    with _JSON_IO_LOCK:
+        if body.get("reset") is True:
+            empty_adb = _default_analytics_db()
+            _ANALYTICS_MEM_CACHE = empty_adb
+            _save_json_all(ANALYTICS_DB_PATHS, empty_adb)
+            _ANALYTICS_LAST_FLUSH_TS = time.time()
+            adb = empty_adb
+        else:
+            if _ANALYTICS_MEM_CACHE is None:
+                _ANALYTICS_MEM_CACHE = _load_json_first(ANALYTICS_DB_PATHS, _default_analytics_db)
+            adb = _ANALYTICS_MEM_CACHE
+        daily_snapshot = {
+            str(k): {
+                "pv": int(v.get("pv") or 0),
+                "uv": len(v.get("uv_list") or []),
+            }
+            for k, v in (adb.get("daily") or {}).items()
+            if isinstance(v, dict)
+        }
+        hourly_snap = dict(adb.get("hourly") or {})
+        sources_snap = dict(adb.get("sources") or {})
+        views_snap = dict(adb.get("views") or {})
+        devices_snap = dict(adb.get("devices") or {})
+        recent_snap = list((adb.get("recentVisits") or [])[:50])
+
+    kst_now = now_kst()
+    today_str = kst_now.strftime("%Y-%m-%d")
+    yest_str = (kst_now - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+
+    daily_series = []
+    uv_7d = 0
+    pv_7d = 0
+    uv_30d = 0
+    pv_30d = 0
+
+    for d_off in range(13, -1, -1):
+        d_key = (kst_now - datetime.timedelta(days=d_off)).strftime("%Y-%m-%d")
+        d_info = daily_snapshot.get(d_key) or {"pv": 0, "uv": 0}
+        daily_series.append({"date": d_key, "uv": d_info["uv"], "pv": d_info["pv"]})
+
+    for d_off in range(30):
+        d_key = (kst_now - datetime.timedelta(days=d_off)).strftime("%Y-%m-%d")
+        d_info = daily_snapshot.get(d_key)
+        if d_info:
+            uv_30d += d_info["uv"]
+            pv_30d += d_info["pv"]
+            if d_off < 7:
+                uv_7d += d_info["uv"]
+                pv_7d += d_info["pv"]
+
+    today_info = daily_snapshot.get(today_str) or {"pv": 0, "uv": 0}
+    yest_info = daily_snapshot.get(yest_str) or {"pv": 0, "uv": 0}
+
+    return {
+        "ok": True,
+        "today": {"date": today_str, "uv": today_info["uv"], "pv": today_info["pv"]},
+        "yesterday": {"date": yest_str, "uv": yest_info["uv"], "pv": yest_info["pv"]},
+        "sum7d": {"uv": uv_7d, "pv": pv_7d},
+        "sum30d": {"uv": uv_30d, "pv": pv_30d},
+        "dailySeries": daily_series,
+        "hourly": hourly_snap,
+        "sources": sources_snap,
+        "views": views_snap,
+        "devices": devices_snap,
+        "recentVisits": recent_snap,
+    }
+
+
+@app.post("/api/analytics/admin-summary")
+async def get_admin_analytics_summary(req: Request):
+    """오직 관리자(세션 토큰 인증 완료자)만 조회할 수 있는 방문자 수 & 유입 경로 대시보드 API"""
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    return await asyncio.to_thread(_admin_analytics_summary_sync, body)
+
+
+# =============================================================================
+# [전업 트레이더 증시노트 API] 야간선물·ADR·공포탐욕·보호예수·공모주·밸류·관세청 & 익일 롱/숏 투표
+# =============================================================================
+MARKET_NOTE_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "market_note_cache.json"),
+    os.path.join(os.path.dirname(__file__), "..", "data", "market_note_cache.json"),
+    os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "market_note_cache.json"),
+]
+LONG_SHORT_DB_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "long_short_votes_db.json"),
+    os.path.join(os.path.dirname(__file__), "..", "data", "long_short_votes_db.json"),
+    os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "long_short_votes_db.json"),
+]
+_market_note_mem_cache = {"ts": 0.0, "data": None}
+
+
+@app.get("/api/market/note")
+def get_market_note():
+    """증시노트 통합 캐시 (야간선물·반도체, ADR·공포탐욕, SEIBro 보호예수, 공모주 청약, 시장 밸류에이션, 관세청 수출입)"""
+    now_ts = time.time()
+    if _market_note_mem_cache["data"] and (now_ts - _market_note_mem_cache["ts"] < 120):
+        return _market_note_mem_cache["data"]
+
+    payload = _load_json_first(MARKET_NOTE_PATHS, lambda: {})
+    if not payload:
+        return {"error": "market_note_cache.json not found"}
+    _market_note_mem_cache["data"] = payload
+    _market_note_mem_cache["ts"] = now_ts
+    return payload
+
+
+def _get_next_krx_target_date(kst_now: datetime.datetime) -> tuple[str, bool]:
+    """Return (target_trading_date_YYYY_MM_DD, is_open_for_voting). Voting closes 23:30 KST before trading day."""
+    d = kst_now.date()
+    hm = kst_now.hour * 60 + kst_now.minute
+    # Before 23:30 KST on Sun..Thu -> target is next weekday; after 23:30 -> voting rolls to following weekday
+    cand = d + datetime.timedelta(days=1)
+    if hm >= 23 * 60 + 30:
+        cand = cand + datetime.timedelta(days=1)
+    while cand.weekday() >= 5:  # skip Sat(5)/Sun(6)
+        cand = cand + datetime.timedelta(days=1)
+    return cand.strftime("%Y-%m-%d"), True
+
+
+def _fetch_kospi_settlement_price_map() -> dict:
+    """외부 HTTP(네이버 KOSPI 일별 등락률) 조회 — 반드시 전역 파일 락 바깥에서 호출."""
+    price_map = {}
+    try:
+        r = requests.get("https://m.stock.naver.com/api/index/KOSPI/price?pageSize=30&page=1", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        if r.status_code == 200:
+            for row in r.json() or []:
+                dt = str(row.get("localTradedAt") or "").strip()
+                ratio = str(row.get("fluctuationsRatio") or "0").replace(",", "")
+                try:
+                    price_map[dt] = float(ratio)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return price_map
+
+
+def _get_unsettled_long_short_dates(db: dict) -> list:
+    sessions = db.get("sessions") or {}
+    kst_now = now_kst()
+    kst_today = kst_now.strftime("%Y-%m-%d")
+    can_settle_today = (kst_now.hour > 15) or (kst_now.hour == 15 and kst_now.minute >= 40)
+    return [
+        dt for dt, s in sessions.items()
+        if (dt < kst_today or (dt == kst_today and can_settle_today))
+        and not s.get("settled")
+        and (s.get("longCount", 0) + s.get("shortCount", 0)) > 0
+    ]
+
+
+def _settle_past_long_short_sessions(db: dict, price_map: dict = None) -> bool:
+    """Auto-settle past sessions against real Naver KOSPI daily close ratio (15:40 KST 마감 후 정산, 장중 조기 정산 방지)."""
+    sessions = db.get("sessions") or {}
+    unsettled_dates = _get_unsettled_long_short_dates(db)
+    if not unsettled_dates:
+        return False
+    if price_map is None:
+        price_map = _fetch_kospi_settlement_price_map()
+    if not price_map:
+        return False
+    changed = False
+    for dt in unsettled_dates:
+        if dt in price_map:
+            chg = price_map[dt]
+            sess = sessions[dt]
+            actual = "long" if chg > 0 else ("short" if chg < 0 else "flat")
+            lc = int(sess.get("longCount", 0))
+            sc = int(sess.get("shortCount", 0))
+            majority = "long" if lc > sc else ("short" if sc > lc else "tie")
+            sess["actual"] = actual
+            sess["kospiChangePct"] = round(chg, 2)
+            sess["majority"] = majority
+            sess["hit"] = (majority == actual) if (majority in ("long", "short") and actual in ("long", "short")) else None
+            sess["settled"] = True
+            changed = True
+    return changed
+
+
+def _save_long_short_db_safe(db: dict) -> bool:
+    """공개 dist/data 경로에는 voter 해시를 제거한 집계본만 저장."""
+    ok_any = False
+    public_db = {"sessions": {}}
+    for dt, sess in (db.get("sessions") or {}).items():
+        if isinstance(sess, dict):
+            pub_s = dict(sess)
+            pub_s.pop("voters", None)
+            public_db["sessions"][dt] = pub_s
+    for p in LONG_SHORT_DB_PATHS:
+        try:
+            is_dist = ("dist" in p.replace("\\", "/").split("/"))
+            _write_json_atomic(p, public_db if is_dist else db, indent=2)
+            ok_any = True
+        except Exception:
+            pass
+    return ok_any
+
+
+def _format_long_short_response(db: dict, target_date: str, owner_hash: str) -> dict:
+    sessions = db.get("sessions") or {}
+    cur = sessions.get(target_date) or {"longCount": 0, "shortCount": 0, "voters": {}}
+    lc = int(cur.get("longCount", 0))
+    sc = int(cur.get("shortCount", 0))
+    tot = lc + sc
+    my_vote = (cur.get("voters") or {}).get(owner_hash) if owner_hash else None
+
+    history = []
+    hits = 0
+    decided = 0
+    for dt in sorted(sessions.keys(), reverse=True):
+        s = sessions[dt]
+        if not s.get("settled"):
+            continue
+        if s.get("hit") is True:
+            hits += 1
+            decided += 1
+        elif s.get("hit") is False:
+            decided += 1
+        history.append({
+            "date": dt,
+            "longCount": int(s.get("longCount", 0)),
+            "shortCount": int(s.get("shortCount", 0)),
+            "majority": s.get("majority"),
+            "actual": s.get("actual"),
+            "kospiChangePct": s.get("kospiChangePct"),
+            "hit": s.get("hit"),
+        })
+
+    return {
+        "ok": True,
+        "targetDate": target_date,
+        "cutoffNote": "매일 23:30 KST 마감 (익일 KOSPI 종가 기준 자동 정산)",
+        "longCount": lc,
+        "shortCount": sc,
+        "totalVotes": tot,
+        "longPct": round(lc / tot * 100.0, 1) if tot > 0 else 50.0,
+        "shortPct": round(sc / tot * 100.0, 1) if tot > 0 else 50.0,
+        "myVote": my_vote,
+        "accuracyPct": round(hits / decided * 100.0, 1) if decided > 0 else None,
+        "settledCount": decided,
+        "history": history[:20],
+    }
+
+
+@app.get("/api/market/long-short")
+def get_long_short_status(req: Request):
+    """익일 국내 증시(KOSPI) 롱/숏 심리 투표 현황 및 다수의견 누적 적중률 조회 (Zero-PII)"""
+    kst_now = now_kst()
+    target_date, _ = _get_next_krx_target_date(kst_now)
+    with _JSON_IO_LOCK:
+        db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+        need_settle = bool(_get_unsettled_long_short_dates(db))
+    if need_settle:
+        price_map = _fetch_kospi_settlement_price_map()
+        if price_map:
+            with _JSON_IO_LOCK:
+                db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+                if _settle_past_long_short_sessions(db, price_map):
+                    _save_long_short_db_safe(db)
+    secret = (req.headers.get("X-Owner-Secret") or "").strip()
+    owner_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24] if secret else ""
+    return _format_long_short_response(db, target_date, owner_hash)
+
+
+def _cast_long_short_vote_sync(body: dict, header_secret: str, client_ip: str) -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    side = str(body.get("side") or "").strip().lower()
+    if side not in ("long", "short"):
+        raise HTTPException(status_code=400, detail="side는 'long' 또는 'short'여야 합니다.")
+
+    secret = (header_secret or str(body.get("ownerSecret") or "")).strip()
+    if len(secret) < 8:
+        secret = f"ip-fallback-{client_ip}"
+    owner_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:24]
+
+    kst_now = now_kst()
+    target_date, _ = _get_next_krx_target_date(kst_now)
+    with _JSON_IO_LOCK:
+        pre_db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+        need_settle = bool(_get_unsettled_long_short_dates(pre_db))
+    price_map = _fetch_kospi_settlement_price_map() if need_settle else None
+
+    with _JSON_IO_LOCK:
+        db = _load_json_first(LONG_SHORT_DB_PATHS, lambda: {"sessions": {}})
+        settled_changed = _settle_past_long_short_sessions(db, price_map) if price_map else False
+
+        sessions = db.setdefault("sessions", {})
+        sess = sessions.setdefault(target_date, {"longCount": 0, "shortCount": 0, "voters": {}, "settled": False})
+        voters = sess.setdefault("voters", {})
+        prev_vote = voters.get(owner_hash)
+        if prev_vote != side or settled_changed:
+            if prev_vote != side:
+                if prev_vote == "long":
+                    sess["longCount"] = max(0, int(sess.get("longCount", 0)) - 1)
+                elif prev_vote == "short":
+                    sess["shortCount"] = max(0, int(sess.get("shortCount", 0)) - 1)
+                voters[owner_hash] = side
+                if side == "long":
+                    sess["longCount"] = int(sess.get("longCount", 0)) + 1
+                else:
+                    sess["shortCount"] = int(sess.get("shortCount", 0)) + 1
+            if not _save_long_short_db_safe(db):
+                raise HTTPException(status_code=500, detail="투표 저장에 실패했습니다.")
+
+        return _format_long_short_response(db, target_date, owner_hash)
+
+
+@app.post("/api/market/long-short/vote")
+async def cast_long_short_vote(req: Request):
+    """익일 국내 증시(KOSPI) 롱/숏 1일 1표 익명 투표 (Zero-PII 기기 해시 중복 방지)"""
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    hdr_secret = (req.headers.get("X-Owner-Secret") or "").strip()
+    client_ip = get_client_ip(req)
+    return await asyncio.to_thread(_cast_long_short_vote_sync, body, hdr_secret, client_ip)
+
+
+# ==============================================================================
+# DAJAVATA 실시간 속보 · 공시 와이어 (News & Disclosure Wire) API
+# ==============================================================================
+NEWS_WIRE_CACHE_PATHS = [
+    os.path.join(os.path.dirname(__file__), "data", "news_wire_cache.json"),
+    os.path.join(os.path.dirname(__file__), "..", "data", "news_wire_cache.json"),
+    os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "news_wire_cache.json"),
+]
+_NEWS_WIRE_MEM: Dict[str, Any] = {"ts": 0.0, "payload": None}
+_NEWS_SUMMARY_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+_NEWS_WIRE_REFRESH_LOCK = threading.Lock()
+
+
+@app.get("/api/news/wire")
+def get_news_wire(refresh: bool = False):
+    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 (2.5분 메모리 캐시 + 단일실행 잠금 + 정적 캐시 폴백)"""
+    now = time.time()
+    ttl = 150.0
+    min_ttl = 15.0 if refresh else ttl
+    if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < min_ttl:
+        return _NEWS_WIRE_MEM["payload"]
+
+    if not _NEWS_WIRE_REFRESH_LOCK.acquire(blocking=False):
+        if not refresh and _NEWS_WIRE_MEM.get("payload"):
+            return _NEWS_WIRE_MEM["payload"]
+        _NEWS_WIRE_REFRESH_LOCK.acquire()
+
+    try:
+        now = time.time()
+        # 방금 다른 요청이 15초 이내에 새로 수집을 끝냈다면 중복 수집 대신 최신 메모리 결과 즉시 공유
+        if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < (15.0 if refresh else ttl):
+            return _NEWS_WIRE_MEM["payload"]
+
+        import update_news_wire  # lazy import for fast Render boot
+        payload = update_news_wire.collect_news_wire()
+        if payload and payload.get("items"):
+            # Merge static DART items if live Render env lacks DART_API_KEY
+            live_dart_cnt = sum(1 for x in payload["items"] if x.get("kind") == "dart")
+            if live_dart_cnt < 5:
+                static_fb = _load_json_first(NEWS_WIRE_CACHE_PATHS, lambda: {"items": []})
+                seen_ids = {x.get("id") for x in payload["items"]}
+                extra_dart = [x for x in (static_fb.get("items") or []) if x.get("kind") == "dart" and x.get("id") not in seen_ids]
+                if extra_dart:
+                    merged = payload["items"] + extra_dart[:30]
+                    merged.sort(key=lambda x: int(x.get("publishedTs") or 0), reverse=True)
+                    payload["items"] = merged[:220]
+                    payload["counts"] = {
+                        "all": len(payload["items"]),
+                        "krNews": sum(1 for x in payload["items"] if x.get("market") == "KR" and x.get("kind") == "news"),
+                        "usNews": sum(1 for x in payload["items"] if x.get("market") == "US" and x.get("kind") == "news"),
+                        "dart": sum(1 for x in payload["items"] if x.get("kind") == "dart"),
+                        "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
+                        "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
+                    }
+            _NEWS_WIRE_MEM["ts"] = time.time()
+            _NEWS_WIRE_MEM["payload"] = payload
+            return payload
+    except Exception as e:
+        print(f"[NewsWire API] live collect fallback: {e}")
+    finally:
+        _NEWS_WIRE_REFRESH_LOCK.release()
+
+    # Fallback to pre-built static cache
+    cached = _load_json_first(NEWS_WIRE_CACHE_PATHS, lambda: {"updatedAt": "", "counts": {}, "items": []})
+    if cached and cached.get("items"):
+        _NEWS_WIRE_MEM["ts"] = now - 60.0
+        _NEWS_WIRE_MEM["payload"] = cached
+    return cached
+
+
+def _build_extractive_summary(title: str, title_orig: str, summary: str, source: str, market: str, kind: str) -> Dict[str, Any]:
+    """API 키 미설정/한도 초과 시에도 즉시 동작하는 중립적 핵심 요약 폴백"""
+    kind_desc = {
+        "dart": "금융감독원 DART 전자공시 및 국내 공시 채널을 통해 접수된 공식 공시 항목입니다.",
+        "sec_8k": "미국 SEC EDGAR Form 8-K 수시 주요공시(실적·계약·경영변동 등 중대 이벤트)입니다.",
+        "sec_form4": "미국 SEC EDGAR Form 4 내부자(임원·이사·주요주주) 지분 변동 신고 내역입니다.",
+        "news": f"{'미국·글로벌' if market == 'US' else '국내'} 주요 금융 매체({source or '속보'})의 실시간 보도입니다.",
+    }.get(kind, "실시간 금융 시장 속보입니다.")
+
+    bullets = [f"핵심 이슈: {title}"]
+    if summary and summary.strip() and summary.strip() != title.strip():
+        clean_s = re.sub(r"\s+", " ", summary).strip()
+        bullets.append(f"세부 내용: {clean_s[:150]}{'…' if len(clean_s) > 150 else ''}")
+    elif title_orig and title_orig.strip():
+        bullets.append(f"원문 헤드라인: {title_orig[:140]}")
+    else:
+        bullets.append(f"출처 및 분류: {kind_desc}")
+
+    bullets.append("확인 포인트: 상단 원문 링크에서 전체 본문·수치 및 공시 첨부 서류를 직접 교차 확인하시기 바랍니다.")
+
+    impact = (
+        "공시·속보 발표 직후 단기 변동성이 확대될 수 있으므로, 차트 수급·거래량 및 관련 섹터 동향을 함께 점검하는 것이 좋습니다."
+        if kind in ("dart", "sec_8k", "sec_form4")
+        else "시장 심리 및 관련 업종 수급에 참고되는 속보이며, 투자 판단은 본인의 리스크 관리 기준에 따라 결정하시기 바랍니다."
+    )
+    return {
+        "ok": True,
+        "mode": "extractive",
+        "bullets": bullets[:3],
+        "impact": impact,
+        "disclaimer": "정보 제공 목적의 자동 요약이며 특정 종목의 매수·매도 권유가 아닙니다.",
+    }
+
+
+def _summarize_news_item_sync(body: dict) -> dict:
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    title = str(body.get("title") or "").strip()[:300]
+    title_orig = str(body.get("titleOrig") or "").strip()[:300]
+    summary = str(body.get("summary") or "").strip()[:600]
+    source = str(body.get("source") or "").strip()[:80]
+    market = str(body.get("market") or "KR").strip().upper()
+    kind = str(body.get("kind") or "news").strip().lower()
+    item_id = str(body.get("id") or "").strip()[:100]
+
+    if not title:
+        raise HTTPException(status_code=400, detail="요약할 기사 제목이 필요합니다.")
+
+    cache_key = hashlib.sha256(f"{item_id}|{title}|{source}".encode("utf-8")).hexdigest()[:24]
+    if cache_key in _NEWS_SUMMARY_CACHE:
+        return _NEWS_SUMMARY_CACHE[cache_key]
+
+    gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    result = None
+
+    if gemini_key:
+        prompt = (
+            "당신은 객관적이고 중립적인 금융 시장 리서치 요약기입니다. "
+            "아래 뉴스/공시 메타데이터를 바탕으로 투자 권유(매수/매도 지시) 없이 사실 중심으로 한국어 3줄 요약을 JSON으로 작성하세요.\n"
+            f"- 시장/구분: {market} / {kind}\n"
+            f"- 출처: {source}\n"
+            f"- 제목: {title}\n"
+            + (f"- 영문 원제: {title_orig}\n" if title_orig else "")
+            + (f"- 본문 발췌: {summary}\n" if summary else "")
+            + '\n반드시 아래 JSON 스키마만 출력하세요:\n'
+            '{"bullets": ["핵심 사실 1 (45자 내외)", "핵심 사실 2 (45자 내외)", "체크 포인트 3 (45자 내외)"], "impact": "관련 업종/시장 관점의 중립적 참고 코멘트 1문장"}'
+        )
+        for model_name in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"):
+            try:
+                api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
+                resp = requests.post(
+                    api_url,
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {
+                            "temperature": 0.2,
+                            "maxOutputTokens": 420,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                    timeout=11,
+                )
+                if not resp.ok:
+                    continue
+                j = resp.json()
+                txt = (
+                    ((j.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}]
+                )[0].get("text", "")
+                if not txt:
+                    continue
+                txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt.strip())
+                parsed = json.loads(txt)
+                bullets = [str(b).strip() for b in (parsed.get("bullets") or []) if str(b).strip()][:3]
+                impact = str(parsed.get("impact") or "").strip()
+                if len(bullets) >= 2:
+                    result = {
+                        "ok": True,
+                        "mode": "ai",
+                        "bullets": bullets,
+                        "impact": impact or "시장 수급 및 관련 섹터 동향을 함께 참고하시기 바랍니다.",
+                        "disclaimer": "AI 자동 요약(정보 제공 목적)이며 특정 종목의 매수·매도 권유가 아닙니다.",
+                    }
+                    break
+            except Exception:
+                continue
+
+    if result is None:
+        result = _build_extractive_summary(title, title_orig, summary, source, market, kind)
+
+    if len(_NEWS_SUMMARY_CACHE) > 400:
+        _NEWS_SUMMARY_CACHE.clear()
+    _NEWS_SUMMARY_CACHE[cache_key] = result
+    return result
+
+
+@app.post("/api/news/summarize")
+async def summarize_news_item(req: Request):
+    """온디맨드 AI 3줄 요약 (URL/제목 해시 기반 서버 캐싱으로 중복 토큰 소모 0원, 스레드 오프로딩)"""
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    return await asyncio.to_thread(_summarize_news_item_sync, body)
+
+
+

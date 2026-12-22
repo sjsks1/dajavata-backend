@@ -2396,7 +2396,7 @@
             }
             const cur = buckets.get(key);
             if (!cur) {
-                const item = { time: barTime, open: o || cl, high: h || cl, low: l || cl, close: cl, volume: v };
+                const item = { time: barTime, endTime: c.time, open: o || cl, high: h || cl, low: l || cl, close: cl, volume: v };
                 buckets.set(key, item);
                 order.push(item);
             } else {
@@ -2404,6 +2404,7 @@
                 if (l > 0 && l < cur.low) cur.low = l;
                 cur.close = cl;
                 cur.volume += v;
+                cur.endTime = c.time;
             }
         }
         return order;
@@ -8360,6 +8361,9 @@
                 const activePid = ev.pointerId;
                 const startY = ev.clientY;
                 const startH = bar.getBoundingClientRect().height || 260;
+                const origCustomHeight = state.barCustomHeight;
+                const origSizeMode = state.barSizeMode;
+                const maxH = Math.min(900, Math.max(260, Math.round(window.innerHeight * 0.65)));
                 try { barResizer.setPointerCapture(activePid); } catch (e) {}
                 barResizer.classList.add('is-dragging');
                 bar.classList.add('is-resizing');
@@ -8367,7 +8371,7 @@
                 document.body.style.userSelect = 'none';
                 const onMove = (mv) => {
                     if (mv.pointerId !== activePid) return;
-                    const nextH = Math.max(160, Math.min(900, Math.round(startH + (mv.clientY - startY))));
+                    const nextH = Math.max(160, Math.min(maxH, Math.round(startH + (mv.clientY - startY))));
                     state.barCustomHeight = nextH;
                     state.barSizeMode = 'default';
                     bar.classList.remove('cql-bar-size-wide', 'cql-bar-size-full');
@@ -8383,6 +8387,13 @@
                     window.removeEventListener('pointermove', onMove);
                     window.removeEventListener('pointerup', onUp);
                     window.removeEventListener('pointercancel', onUp);
+                    if (upEv && upEv.type === 'pointercancel') {
+                        state.barCustomHeight = origCustomHeight;
+                        state.barSizeMode = origSizeMode;
+                        bar.style.maxHeight = origCustomHeight >= 160 ? `${origCustomHeight}px` : `${Math.round(startH)}px`;
+                        renderSummaryBar();
+                        return;
+                    }
                     savePrefs();
                     renderSummaryBar();
                 };
@@ -9733,27 +9744,14 @@
             const macdVal = m.vals && m.vals.macd ? m.vals.macd.closed : null;
             const bias = (macdVal != null && macdVal > 0) ? 'bull' : ((macdVal != null && macdVal < 0) ? 'bear' : 'neutral');
             addLvl('mtf', '🧩', `MTF (${m.effectiveTf || '상위'})`, bias, `상위 RSI ${rsiVal != null ? Number(rsiVal).toFixed(1) : '-'}`, `MACD ${macdVal != null ? Number(macdVal).toFixed(2) : '-'}`, '상위 시간대 6분할 추세·모멘텀 동조화');
-            // [v105 / v106 B-01] MTF 상위 시간대 MACD 골든/데드 교차 + RSI 다이버전스 타점 추출 (epoch 초 기준 정렬)
+            // [v105 / v106 B-01 / v108 H-01] MTF 상위 시간대 MACD 골든/데드 교차 + RSI 다이버전스 타점 추출 (주/월봉 말일 매핑·lookahead 차단)
             const htfCs = Array.isArray(m.candles) ? m.candles : [];
             const mapHtfToMain = (hIdx) => {
                 const hc = htfCs[hIdx];
                 if (!hc) return null;
-                const exact = idxByTime.get(String(hc.time));
-                if (Number.isFinite(exact)) return { idx: exact, time: candles[exact].time, price: candles[exact].close };
-                const hEpoch = toEpochSec(hc.time);
-                const hTimeStr = String(hc.time);
-                let bestIdx = candles.length - 1;
-                for (let k = candles.length - 1; k >= 0; k--) {
-                    if (Number.isFinite(hEpoch)) {
-                        const cEpoch = toEpochSec(candles[k].time);
-                        if (Number.isFinite(cEpoch)) {
-                            if (cEpoch <= hEpoch) { bestIdx = k; break; }
-                            continue;
-                        }
-                    }
-                    if (String(candles[k].time) <= hTimeStr) { bestIdx = k; break; }
-                }
-                return { idx: bestIdx, time: candles[bestIdx].time, price: Number(hc.close) || candles[bestIdx].close };
+                const mappedIdx = mapHtfCandleToMainIdx(candles, idxByTime, htfCs, hIdx, m.effectiveTf);
+                if (mappedIdx < 0 || !candles[mappedIdx]) return null;
+                return { idx: mappedIdx, time: candles[mappedIdx].time, price: Number(hc.close) || candles[mappedIdx].close };
             };
             (m.macdCrosses || []).slice(-5).forEach((cr) => {
                 const mapped = mapHtfToMain(cr.idx);
@@ -9931,6 +9929,10 @@
         if (typeof t === 'number') {
             return Number.isFinite(t) ? (t > 1e12 ? Math.floor(t / 1000) : t) : NaN;
         }
+        if (typeof t === 'object' && t.year != null && t.month != null && t.day != null) {
+            const ms = Date.UTC(Number(t.year), Number(t.month) - 1, Number(t.day));
+            return Number.isFinite(ms) ? Math.floor(ms / 1000) : NaN;
+        }
         const s = String(t).trim();
         if (!s) return NaN;
         if (/^-?\d+(\.\d+)?$/.test(s)) {
@@ -9945,22 +9947,66 @@
         return Number.isFinite(ms) ? Math.floor(ms / 1000) : NaN;
     }
 
-    function mapHtfCandleToMainIdx(candles, idxByTime, htfCs, hIdx) {
+    function computeHtfPeriodEndEpoch(hc, htfTf) {
+        if (!hc) return NaN;
+        if (hc.endTime != null) {
+            const endEp = toEpochSec(hc.endTime);
+            if (Number.isFinite(endEp)) return endEp;
+        }
+        const startEp = toEpochSec(hc.time);
+        if (!Number.isFinite(startEp)) return NaN;
+        const tf = String(htfTf || '').trim().toUpperCase();
+        if (tf === '1W' || tf === 'WEEK' || tf === 'WEEKCANDLE') {
+            return startEp + 6 * 86400 + 86399;
+        }
+        if (tf === '1M' || tf === 'MONTH' || tf === 'MONTHCANDLE') {
+            const dt = new Date(startEp * 1000);
+            const monthEndMs = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0, 23, 59, 59);
+            return Number.isFinite(monthEndMs) ? Math.floor(monthEndMs / 1000) : startEp;
+        }
+        if (tf === '1Y' || tf === 'YEAR' || tf === 'YEARCANDLE') {
+            const dt = new Date(startEp * 1000);
+            const yearEndMs = Date.UTC(dt.getUTCFullYear(), 11, 31, 23, 59, 59);
+            return Number.isFinite(yearEndMs) ? Math.floor(yearEndMs / 1000) : startEp;
+        }
+        if (tf === '1D' || tf === 'DAY' || tf === 'DAYCANDLE') {
+            return startEp + 86399;
+        }
+        if (tf === '60M' || tf === '1H') {
+            return startEp + 3599;
+        }
+        return startEp;
+    }
+
+    function mapHtfCandleToMainIdx(candles, idxByTime, htfCs, hIdx, htfTf) {
         const hc = htfCs && htfCs[hIdx];
         if (!hc || !Array.isArray(candles) || !candles.length) return -1;
-        const exact = idxByTime.get(String(hc.time));
-        if (Number.isFinite(exact)) return exact;
-        const hEpoch = toEpochSec(hc.time);
-        const hTimeStr = String(hc.time);
-        for (let k = candles.length - 1; k >= 0; k--) {
-            if (Number.isFinite(hEpoch)) {
+        const tfNorm = String(htfTf || '').trim().toUpperCase();
+        const isSameTf = tfNorm === 'CUR';
+        if (isSameTf && idxByTime) {
+            const exact = idxByTime.get(String(hc.time));
+            if (Number.isFinite(exact)) return exact;
+        }
+        const periodEndEpoch = computeHtfPeriodEndEpoch(hc, htfTf);
+        if (Number.isFinite(periodEndEpoch)) {
+            const firstEpoch = toEpochSec(candles[0].time);
+            if (Number.isFinite(firstEpoch) && periodEndEpoch < firstEpoch) return -1;
+            for (let k = candles.length - 1; k >= 0; k--) {
                 const cEpoch = toEpochSec(candles[k].time);
                 if (Number.isFinite(cEpoch)) {
-                    if (cEpoch <= hEpoch) return k;
-                    continue;
+                    if (cEpoch <= periodEndEpoch) return k;
                 }
             }
-            if (String(candles[k].time) <= hTimeStr) return k;
+            return -1;
+        }
+        const refKey = String(hc.endTime != null ? hc.endTime : hc.time);
+        if (idxByTime) {
+            const exactFallback = idxByTime.get(refKey);
+            if (Number.isFinite(exactFallback)) return exactFallback;
+        }
+        if (refKey < String(candles[0].time)) return -1;
+        for (let k = candles.length - 1; k >= 0; k--) {
+            if (String(candles[k].time) <= refKey) return k;
         }
         return -1;
     }
@@ -10031,7 +10077,7 @@
         if (!m || m.insufficient || !Array.isArray(m.candles)) return out;
         const htfCs = m.candles;
         (m.macdCrosses || []).forEach((cr) => {
-            const mi = mapHtfCandleToMainIdx(candles, idxByTime, htfCs, cr.idx);
+            const mi = mapHtfCandleToMainIdx(candles, idxByTime, htfCs, cr.idx, m.effectiveTf);
             if (mi >= 0 && mi < candles.length - 1) {
                 const isBull = cr.type === 'gold';
                 out.push({
@@ -10083,17 +10129,20 @@
             mtfDir = mv > 0 ? 'up' : (mv < 0 ? 'down' : 'flat');
         }
         let bullCount = 0;
+        let bearCount = 0;
         try {
             const bData = getBottomAnalysisData();
             if (bData && Array.isArray(bData.levels)) {
                 bullCount = bData.levels.filter(lv => lv && lv.bias === 'bull').length;
+                bearCount = bData.levels.filter(lv => lv && lv.bias === 'bear').length;
             }
         } catch (e) {}
         return {
             code: String(state.stock.code).trim().toUpperCase(),
             score,
             mtfDir,
-            bullCount
+            bullCount,
+            bearCount
         };
     }
 
@@ -11879,13 +11928,52 @@
                 trades.push({ ...s, dateStr: tStr, entry, r5, r10, r20, mfe: maxF, mae: maxA });
             }
             const n = trades.length;
-            const isTrades = trades.filter(t => t.idx < oosSplitIdx);
-            const oosTrades = trades.filter(t => t.idx >= oosSplitIdx);
-            const isWinRate = isTrades.length > 0 ? (isTrades.filter(t => t.r10 > 0).length / isTrades.length) * 100 : 0;
-            const oosWinRate = oosTrades.length > 0 ? (oosTrades.filter(t => t.r10 > 0).length / oosTrades.length) * 100 : 0;
+            // Strict Walk-Forward 70/30 OOS Isolation:
+            // IS runs strictly within 0 .. oosSplitIdx - 1 (exitIdx = s.idx + 10 < oosSplitIdx),
+            // OOS runs strictly within oosSplitIdx .. candles.length - 1 with independent oosNextAllowedIdx = 0.
+            const isValid = eng.signals
+                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < oosSplitIdx && (s.dir === wantDir))
+                .sort((a, b) => a.idx - b.idx);
+            let isNextAllowedIdx = -1;
+            let isCount = 0, isWins = 0, isEq = 100;
+            const isEqPts = [{ label: '시작', val: 100 }];
+            for (let vi = 0; vi < isValid.length; vi++) {
+                const s = isValid[vi];
+                if (useNonOverlap && s.idx < isNextAllowedIdx) continue;
+                const entry = candles[s.idx].close;
+                if (!(entry > 0)) continue;
+                if (useNonOverlap) isNextAllowedIdx = s.idx + 10;
+                const c10 = candles[s.idx + 10];
+                const r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                isCount++;
+                if (r10 > 0) isWins++;
+                isEq *= (1 + Math.max(-45, Math.min(80, r10)) / 100);
+                isEqPts.push({ label: formatCandleTime(s.time), val: isEq });
+            }
+            const oosValid = eng.signals
+                .filter(s => Number.isFinite(s.idx) && s.idx >= oosSplitIdx && s.idx + 10 < candles.length && (s.dir === wantDir))
+                .sort((a, b) => a.idx - b.idx);
+            let oosNextAllowedIdx = 0;
+            let oosCount = 0, oosWins = 0, oosEq = isEq;
+            const oosEqPts = [{ label: 'OOS 시작', val: isEq }];
+            for (let vi = 0; vi < oosValid.length; vi++) {
+                const s = oosValid[vi];
+                if (useNonOverlap && s.idx < oosNextAllowedIdx) continue;
+                const entry = candles[s.idx].close;
+                if (!(entry > 0)) continue;
+                if (useNonOverlap) oosNextAllowedIdx = s.idx + 10;
+                const c10 = candles[s.idx + 10];
+                const r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                oosCount++;
+                if (r10 > 0) oosWins++;
+                oosEq *= (1 + Math.max(-45, Math.min(80, r10)) / 100);
+                oosEqPts.push({ label: formatCandleTime(s.time), val: oosEq });
+            }
+            const isWinRate = isCount > 0 ? (isWins / isCount) * 100 : 0;
+            const oosWinRate = oosCount > 0 ? (oosWins / oosCount) * 100 : 0;
             let oosStatus = 'low';
             let oosTag = '표본부족';
-            if (oosTrades.length >= 2 && isTrades.length >= 1) {
+            if (oosCount >= 2 && isCount >= 1) {
                 if (oosWinRate >= isWinRate - 10) {
                     oosStatus = 'ok';
                     oosTag = '✅ 유지';
@@ -11894,6 +11982,7 @@
                     oosTag = '⚠️ 괴리';
                 }
             }
+            const expectancyPct = n > 0 ? sum10 / n : 0;
             return {
                 ...eng,
                 trades,
@@ -11901,26 +11990,34 @@
                 count: n,
                 winRate10: n > 0 ? (win10 / n) * 100 : 0,
                 avg5: n > 0 ? sum5 / n : 0,
-                avg10: n > 0 ? sum10 / n : 0,
+                avg10: expectancyPct,
+                expectancyPct,
                 avg20: cnt20 > 0 ? sum20 / cnt20 : null,
-                pf: grossLoss > 0 ? grossWin / grossLoss : (grossWin > 0 ? 9.99 : 0),
+                pf: grossLoss > 0 ? grossWin / grossLoss : (grossWin > 0 ? Infinity : 0),
                 mfe: n > 0 ? sumMfe / n : 0,
                 mae: n > 0 ? sumMae / n : 0,
                 finalEq: eq - 100,
                 oos: {
-                    isCount: isTrades.length,
-                    oosCount: oosTrades.length,
+                    isCount,
+                    oosCount,
                     isWinRate,
                     oosWinRate,
                     status: oosStatus,
-                    tag: oosTag
+                    tag: oosTag,
+                    isEqPts,
+                    oosEqPts,
+                    finalOosEq: oosEq - 100
                 }
             };
         };
 
         const computeAllResults = () => engines
             .map(eng => evalEngine(eng, nonOverlap, btDir, includeCost))
-            .sort((a, b) => (b.count > 0 ? b.pf : -1) - (a.count > 0 ? a.pf : -1));
+            .sort((a, b) => {
+                const pa = a.count > 0 ? (Number.isFinite(a.pf) ? a.pf : 1e9) : -1;
+                const pb = b.count > 0 ? (Number.isFinite(b.pf) ? b.pf : 1e9) : -1;
+                return pb - pa;
+            });
 
         let results = computeAllResults();
         let selectedId = (results.find(r => r.count > 0) || results[0]).id;
@@ -11942,7 +12039,12 @@
             const ctx = cv.getContext('2d');
             ctx.scale(dpr, dpr);
             ctx.clearRect(0, 0, w, h);
-            const pts = res.eqPts || [{ val: 100 }];
+
+            const useOosTwoTone = !!(showOos && res.oos && Array.isArray(res.oos.isEqPts) && Array.isArray(res.oos.oosEqPts) && (res.oos.isEqPts.length + res.oos.oosEqPts.length > 2));
+            const isPts = useOosTwoTone ? res.oos.isEqPts : [];
+            const oosTail = useOosTwoTone ? res.oos.oosEqPts.slice(1) : [];
+            const pts = useOosTwoTone ? [...isPts, ...oosTail] : (res.eqPts || [{ val: 100 }]);
+            const splitPtIdx = useOosTwoTone ? (isPts.length - 1) : -1;
             const vals = pts.map(p => p.val);
             const minV = Math.min(95, ...vals);
             const maxV = Math.max(105, ...vals);
@@ -11954,24 +12056,69 @@
             ctx.setLineDash([4, 3]);
             ctx.beginPath(); ctx.moveTo(padL, y100); ctx.lineTo(w - padR, y100); ctx.stroke();
             ctx.setLineDash([]);
-            const isPos = res.finalEq >= 0;
+
+            const dispFinalEq = useOosTwoTone ? res.oos.finalOosEq : res.finalEq;
+            const isPos = dispFinalEq >= 0;
             const lineClr = isPos ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
-            ctx.beginPath();
-            pts.forEach((p, i) => {
-                const x = xOf(i), y = yOf(p.val);
-                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            });
-            ctx.strokeStyle = lineClr;
-            ctx.lineWidth = 2.2;
-            ctx.stroke();
+
+            if (useOosTwoTone) {
+                const splitX = xOf(splitPtIdx);
+                ctx.save();
+                ctx.strokeStyle = isLight ? 'rgba(100,116,139,0.55)' : 'rgba(148,163,184,0.48)';
+                ctx.lineWidth = 1;
+                ctx.setLineDash([3, 3]);
+                ctx.beginPath(); ctx.moveTo(splitX, padT + 6); ctx.lineTo(splitX, h - padB); ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                ctx.font = '700 9.5px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillText('IS | OOS', Math.max(padL + 26, Math.min(w - padR - 26, splitX)), h - 6);
+                ctx.restore();
+
+                // IS segment (#3b82f6)
+                if (isPts.length >= 2) {
+                    ctx.beginPath();
+                    for (let i = 0; i <= splitPtIdx; i++) {
+                        const x = xOf(i), y = yOf(pts[i].val);
+                        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                    }
+                    ctx.strokeStyle = '#3b82f6';
+                    ctx.lineWidth = 2.2;
+                    ctx.stroke();
+                }
+                // OOS segment (#10b981 or #f59e0b if degraded)
+                if (oosTail.length >= 1) {
+                    const oosClr = res.oos.status === 'warn' ? (isLight ? '#b45309' : '#f59e0b') : (isLight ? '#059669' : '#10b981');
+                    ctx.beginPath();
+                    for (let i = splitPtIdx; i < pts.length; i++) {
+                        const x = xOf(i), y = yOf(pts[i].val);
+                        if (i === splitPtIdx) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                    }
+                    ctx.strokeStyle = oosClr;
+                    ctx.lineWidth = 2.4;
+                    ctx.stroke();
+                }
+            } else {
+                ctx.beginPath();
+                pts.forEach((p, i) => {
+                    const x = xOf(i), y = yOf(p.val);
+                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                });
+                ctx.strokeStyle = lineClr;
+                ctx.lineWidth = 2.2;
+                ctx.stroke();
+            }
+
             ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
             ctx.font = '10px monospace';
+            ctx.textAlign = 'left';
             ctx.fillText(`${(maxV - 100).toFixed(0)}%`, 4, padT + 6);
             ctx.fillText('0%', 16, y100 + 3);
             ctx.fillText(`${(minV - 100).toFixed(0)}%`, 4, h - padB);
-            ctx.fillStyle = lineClr;
+            ctx.fillStyle = useOosTwoTone ? (isLight ? '#1d4ed8' : '#93c5fd') : lineClr;
             ctx.font = 'bold 11px Pretendard, sans-serif';
-            let titleTxt = `${res.icon} ${res.name} · 10봉 누적 ${res.finalEq >= 0 ? '+' : ''}${res.finalEq.toFixed(1)}% (${res.count}회)`;
+            const expTxt = res.count ? ` · 기대값 ${res.expectancyPct >= 0 ? '+' : ''}${res.expectancyPct.toFixed(2)}%` : '';
+            let titleTxt = `${res.icon} ${res.name} · 10봉 누적 ${dispFinalEq >= 0 ? '+' : ''}${dispFinalEq.toFixed(1)}%${expTxt} (${res.count}회)`;
             const maxTxtW = Math.max(120, w - padL - padR - 8);
             while (titleTxt.length > 10 && ctx.measureText(titleTxt).width > maxTxtW) {
                 titleTxt = titleTxt.slice(0, -2) + '…';
@@ -12046,13 +12193,13 @@
                                         <tr data-bt-eng="${r.id}" style="cursor:pointer; background:${bg}; border-bottom:1px solid rgba(148,163,184,0.12); text-align:right;">
                                             <td style="text-align:left; padding:8px; font-weight:700;"><div>${r.icon} ${esc(r.name)}</div>${oosPillHtml}</td>
                                             <td style="padding:8px;">${r.count}건</td>
-                                            <td style="padding:8px; font-weight:800; color:${r.winRate10 >= 55 ? '#10b981' : (r.winRate10 >= 45 ? '#f59e0b' : '#ef4444')};">${r.count ? r.winRate10.toFixed(1) + '%' : '-'}</td>
-                                            <td style="padding:8px; color:${r.avg5 >= 0 ? '#10b981' : '#ef4444'};">${r.count ? (r.avg5 >= 0 ? '+' : '') + r.avg5.toFixed(2) + '%' : '-'}</td>
-                                            <td style="padding:8px; font-weight:700; color:${r.avg10 >= 0 ? '#10b981' : '#ef4444'};">${r.count ? (r.avg10 >= 0 ? '+' : '') + r.avg10.toFixed(2) + '%' : '-'}</td>
-                                            <td style="padding:8px; color:${r.avg20 != null && r.avg20 >= 0 ? '#10b981' : '#ef4444'};">${r.avg20 != null ? (r.avg20 >= 0 ? '+' : '') + r.avg20.toFixed(2) + '%' : '-'}</td>
-                                            <td style="padding:8px; font-weight:800;">${r.count ? (r.pf >= 9.9 ? '∞' : r.pf.toFixed(2)) : '-'}</td>
+                                            <td style="padding:8px; font-weight:800; color:${r.winRate10 >= 55 ? (isLight ? '#059669' : '#10b981') : (r.winRate10 >= 45 ? (isLight ? '#b45309' : '#f59e0b') : (isLight ? '#dc2626' : '#ef4444'))};">${r.count ? r.winRate10.toFixed(1) + '%' : '-'}</td>
+                                            <td style="padding:8px; color:${r.avg5 >= 0 ? (isLight ? '#059669' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${r.count ? (r.avg5 >= 0 ? '+' : '') + r.avg5.toFixed(2) + '%' : '-'}</td>
+                                            <td style="padding:8px; font-weight:700; color:${r.avg10 >= 0 ? (isLight ? '#059669' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${r.count ? (r.avg10 >= 0 ? '+' : '') + r.avg10.toFixed(2) + '%' : '-'}</td>
+                                            <td style="padding:8px; color:${r.avg20 != null && r.avg20 >= 0 ? (isLight ? '#059669' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${r.avg20 != null ? (r.avg20 >= 0 ? '+' : '') + r.avg20.toFixed(2) + '%' : '-'}</td>
+                                            <td style="padding:8px; font-weight:800;">${r.count ? (!Number.isFinite(r.pf) ? '∞' : r.pf.toFixed(2)) : '-'}</td>
                                             <td style="padding:8px; font-family:monospace; font-size:11px;">
-                                                ${r.count ? `<span style="color:#10b981;">+${r.mfe.toFixed(1)}%</span> / <span style="color:#ef4444;">${r.mae.toFixed(1)}%</span>` : '-'}
+                                                ${r.count ? `<span style="color:${isLight ? '#059669' : '#10b981'};">+${r.mfe.toFixed(1)}%</span> / <span style="color:${isLight ? '#dc2626' : '#ef4444'};">${r.mae.toFixed(1)}%</span>` : '-'}
                                             </td>
                                         </tr>
                                     `;
@@ -12066,7 +12213,7 @@
                     </div>
 
                     <div style="font-size:12px; font-weight:700; margin-bottom:6px;">
-                        🎯 ${cur.icon} ${esc(cur.name)} 과거 시그널 내역 (${cur.trades.length}건 · 행 클릭 시 차트 해당 봉으로 즉시 점프)
+                        🎯 ${cur.icon} ${esc(cur.name)} 과거 시그널 내역 (${cur.trades.length}건${cur.count ? ` · 기대값 ${cur.expectancyPct >= 0 ? '+' : ''}${cur.expectancyPct.toFixed(2)}%` : ''} · 행 클릭 시 차트 해당 봉으로 즉시 점프)
                     </div>
                     <div style="max-height:220px; overflow-y:auto; overflow-x:auto; border:1px solid rgba(148,163,184,0.18); border-radius:8px;">
                         ${cur.trades.length ? `
