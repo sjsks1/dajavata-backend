@@ -150,6 +150,54 @@ def run_p2_p3_suite(base_url: str):
             str(v114_res),
         )
 
+        # v115: Split MTF Phase 1-3 Indicators (Popover, Overlay pixels, Mini RSI, Manual TF, Log, Prefs, Close cleanup)
+        pg.locator("#cs-btn-split-mtf").click()
+        pg.wait_for_timeout(700)
+        pg.locator("#cs-split-mtf-ind-btn").click()
+        pg.wait_for_timeout(300)
+        v115_res = pg.evaluate("""() => {
+            const pop = document.getElementById('cs-split-mtf-ind-pop');
+            const popOpen = !!(pop && pop.style.display !== 'none');
+            const keysToEnable = ['ictZones', 'ictSignals', 'bb', 'supertrend', 'vrvp', 'autofib', 'volume', 'rsi', 'avwap', 'nwKernel', 'alphaTrend', 'vcp'];
+            keysToEnable.forEach(k => {
+                const cb = pop && pop.querySelector(`input[data-split-ind="${k}"]`);
+                if (cb && !cb.checked) cb.click();
+            });
+            const indTxt = document.getElementById('cs-split-mtf-ind-btn')?.innerText || '';
+            const rsiVis = getComputedStyle(document.getElementById('cs-split-mtf-rsi-wrap')).display === 'flex';
+            const rsiHdr = document.getElementById('cs-split-mtf-rsi-hdr')?.innerText || '';
+            const logBtn = document.getElementById('cs-split-mtf-log-btn');
+            if (logBtn) logBtn.click();
+            const logActive = !!(logBtn && logBtn.classList.contains('active'));
+            const tfSel = document.getElementById('cs-split-mtf-tf-sel');
+            if (tfSel) { tfSel.value = '1M'; tfSel.dispatchEvent(new Event('change', { bubbles: true })); }
+            const title1M = document.getElementById('cs-split-mtf-title')?.innerText || '';
+            const prefsSaved = !!localStorage.getItem('dajavata_split_mtf_prefs_v1');
+            return { popOpen, indTxt, rsiVis, rsiHdr, logActive, title1M, prefsSaved };
+        }""")
+        pg.wait_for_timeout(450)
+        v115_px = pg.evaluate("""() => {
+            const ov = document.getElementById('cs-split-mtf-overlay');
+            let nonZeroPx = 0;
+            if (ov && ov.width > 0 && ov.height > 0) {
+                const d = ov.getContext('2d').getImageData(0, 0, ov.width, ov.height).data;
+                for (let i = 3; i < d.length; i += 16) if (d[i] > 0) nonZeroPx++;
+            }
+            const pngSplit = window.ChartScanner && window.ChartScanner.exportSummaryPng ? window.ChartScanner.exportSummaryPng({ dryRun: true }) : null;
+            // Reset split prefs & close cleanly so subsequent tests start clean
+            localStorage.removeItem('dajavata_split_mtf_prefs_v1');
+            const closeBtn = document.getElementById('cs-split-mtf-close');
+            if (closeBtn) closeBtn.click();
+            return { nonZeroPx, splitPngOk: !!(pngSplit && pngSplit.dataUrlLen > 10000) };
+        }""")
+        v115_all = {**v115_res, **v115_px}
+        record(
+            "v115 Split MTF Phase 1-3 Indicators (ICT/BB/SuperTrend/VRVP/AutoFib/QuantLab 4, Mini RSI, Manual 1M, Log, Overlay px & PNG)",
+            v115_all["popOpen"] and v115_all["rsiVis"] and ("RSI" in v115_all["rsiHdr"]) and v115_all["logActive"]
+            and ("월봉" in v115_all["title1M"]) and v115_all["prefsSaved"] and v115_all["nonZeroPx"] > 50 and v115_all["splitPngOk"],
+            str(v115_all),
+        )
+
         # P3-06: Time Machine Seeded PRNG Mulberry32 deterministic reproduction
         p306 = pg.evaluate("""() => {
             const run = window.ChartQuantLab && window.ChartQuantLab._p0TestHooks && window.ChartQuantLab._p0TestHooks.runBootstrapSimulation;

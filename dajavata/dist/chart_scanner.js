@@ -3092,14 +3092,38 @@
                                 <div id="cs-draw-sel-bar" class="cs-draw-sel-bar" style="display:none;"></div>
                             </div>
 
-                            <!-- 우측 2분할 MTF 상위봉 동기화 차트 패널 (데스크톱 옵트인 ON 시 표시) -->
+                            <!-- 좌·우 2분할 비율 드래그 조절 리사이저 (데스크톱 2분할 ON 시 표시) -->
+                            <div class="cs-split-mtf-resizer" id="cs-split-mtf-resizer" title="드래그하여 좌·우 분할 비율 조절 (더블클릭 시 62:38 기본 복원)"></div>
+
+                            <!-- 우측 2분할 MTF 상위봉 동기화 차트 패널 (v115 Phase 1~3 독립 지표 풀 탑재) -->
                             <div class="cs-split-mtf-pane" id="cs-split-mtf-pane" style="display:none;">
                                 <div class="cs-split-mtf-head">
-                                    <span class="cs-split-mtf-title" id="cs-split-mtf-title">◫ 상위봉 주봉(1W)</span>
-                                    <span class="cs-split-mtf-legend">SMA20 · SMA60</span>
-                                    <button type="button" class="cs-split-mtf-close" id="cs-split-mtf-close" aria-label="2분할 MTF 닫기">✕ 닫기</button>
+                                    <span class="cs-split-mtf-head-left">
+                                        <select class="cs-split-mtf-tf-sel" id="cs-split-mtf-tf-sel" aria-label="2분할 상위봉 주기 선택" title="상위봉 주기 선택 (자동 또는 수동 지정)">
+                                            <option value="auto">자동 상위봉</option>
+                                            <option value="1D">일봉 (1D)</option>
+                                            <option value="1W">주봉 (1W)</option>
+                                            <option value="1M">월봉 (1M)</option>
+                                            <option value="1Y">년봉 (1Y)</option>
+                                        </select>
+                                        <span class="cs-split-mtf-title" id="cs-split-mtf-title">◫ 주봉(1W)</span>
+                                    </span>
+                                    <span class="cs-split-mtf-head-right">
+                                        <button type="button" class="cs-split-mtf-mini-btn" id="cs-split-mtf-ind-btn" aria-expanded="false" title="2분할 차트 전용 지표 선택 (ICT·BB·슈퍼트렌드·VRVP·피보나치·퀀트랩 4종·RSI)">📊 지표</button>
+                                        <button type="button" class="cs-split-mtf-mini-btn" id="cs-split-mtf-log-btn" title="2분할 차트 로그 스케일 전환">L</button>
+                                        <button type="button" class="cs-split-mtf-close" id="cs-split-mtf-close" aria-label="2분할 MTF 닫기">✕</button>
+                                    </span>
                                 </div>
-                                <div class="cs-split-mtf-chart" id="cs-split-mtf-chart"></div>
+                                <div class="cs-split-mtf-ind-pop" id="cs-split-mtf-ind-pop" style="display:none;" role="dialog" aria-label="2분할 MTF 지표 설정"></div>
+                                <div class="cs-split-mtf-chart-wrap" id="cs-split-mtf-chart-wrap">
+                                    <div class="cs-split-mtf-legend" id="cs-split-mtf-legend"></div>
+                                    <div class="cs-split-mtf-chart" id="cs-split-mtf-chart"></div>
+                                    <canvas class="cs-split-mtf-overlay" id="cs-split-mtf-overlay"></canvas>
+                                </div>
+                                <div class="cs-split-mtf-rsi-wrap" id="cs-split-mtf-rsi-wrap">
+                                    <span class="cs-split-mtf-rsi-hdr" id="cs-split-mtf-rsi-hdr">Wilder RSI(14)</span>
+                                    <div class="cs-split-mtf-rsi-chart" id="cs-split-mtf-rsi-chart"></div>
+                                </div>
                             </div>
                         </div>
 
@@ -5774,6 +5798,7 @@
         state.currentInvestorAccum = buildInvestorAccumResult(stock, state.currentCandles, flowData);
         updateAccumSummaryBar();
         redrawDrawings();
+        if (state.splitMtfEnabled) { state._splitMtfHorizSig = ''; syncSplitMtfHorizontalLines(); }
         renderBriefingAndTables(stock);
     }
 
@@ -8190,6 +8215,7 @@
         if (splitMtfClose) {
             splitMtfClose.addEventListener('click', () => toggleSplitMtfView(false));
         }
+        bindSplitMtfControls(container);
 
         // ▶ 제로-미래참조 바 리플레이 버튼
         const replayBtn = container.querySelector('#cs-btn-bar-replay');
@@ -14513,6 +14539,17 @@
                             timeScale: tOpts.timeScale
                         });
                     }
+                    if (state.splitMtfRsiChart) {
+                        state.splitMtfRsiChart.applyOptions({
+                            layout: tOpts.layout,
+                            grid: tOpts.grid,
+                            rightPriceScale: { borderColor: tOpts.rightPriceScale.borderColor },
+                            timeScale: tOpts.timeScale
+                        });
+                    }
+                    if (state.splitMtfEnabled && typeof scheduleSplitMtfOverlayRedraw === 'function') {
+                        scheduleSplitMtfOverlayRedraw();
+                    }
                     if (state.currentStock) {
                         const btPanel = document.getElementById('cs-backtest-panel');
                         if (btPanel) {
@@ -15155,13 +15192,13 @@
         rr(cX + 2, cY + 2, cW - 4, cH - 4, 12);
         ctx.clip();
         let drewAny = false;
-        const chartHost = document.getElementById('cs-chart-container');
+        const chartHost = document.getElementById(state.splitMtfEnabled ? 'cs-chart-wrapper' : 'cs-chart-canvas-box') || document.getElementById('cs-chart-container');
         if (chartHost) {
             const hostRect = chartHost.getBoundingClientRect();
             const scaleX = hostRect.width > 0 ? (cW - 12) / hostRect.width : 1;
             const scaleY = hostRect.height > 0 ? (cH - 12) / hostRect.height : 1;
             const canvases = Array.from(chartHost.querySelectorAll('canvas'));
-            const drawOv = document.getElementById('cs-draw-overlay-canvas');
+            const drawOv = document.getElementById('cs-drawing-overlay');
             if (drawOv && !canvases.includes(drawOv)) canvases.push(drawOv);
             for (const cv of canvases) {
                 try {
@@ -16029,51 +16066,15 @@
 
     function syncSplitMtfForReplaySlice(slice) {
         if (!state.splitMtfEnabled || !state.splitMtfSeries || !Array.isArray(slice) || slice.length < 2) return;
-        const tf = state.activeTimeframe || '1D';
-        const isIntraday = tf.endsWith('m') || tf.endsWith('h');
-        const lastC = slice[slice.length - 1];
-        const lastDay = lastC ? timeToDayStr(lastC.time) : '';
-        const code = (state.currentStock && state.currentStock.code) ? String(state.currentStock.code).toUpperCase() : '';
-        let higherCandles = [];
-        let titleBase = '◫ 상위봉 주봉(1W)';
-
-        if (isIntraday) {
-            titleBase = '◫ 상위봉 일봉(1D)';
-            const cached1D = liveChartMemCache.get(`${code}:1D`);
-            if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 5 && lastDay) {
-                const pastDays = cached1D.dataset.candles.filter(c => timeToDayStr(c.time) < lastDay);
-                const curDayBars = slice.filter(c => timeToDayStr(c.time) === lastDay);
-                if (curDayBars.length) {
-                    const partialDay = {
-                        time: lastDay,
-                        open: curDayBars[0].open,
-                        high: Math.max(...curDayBars.map(b => Number(b.high) || 0)),
-                        low: Math.min(...curDayBars.map(b => Number(b.low) || Infinity)),
-                        close: curDayBars[curDayBars.length - 1].close,
-                        volume: curDayBars.reduce((acc, b) => acc + (Number(b.volume) || 0), 0)
-                    };
-                    higherCandles = [...pastDays, partialDay];
-                } else {
-                    higherCandles = pastDays;
-                }
-            } else {
-                higherCandles = aggregateToHigherTfCandles(slice, '1D');
-            }
-        } else if (tf === '1W') {
-            titleBase = '◫ 상위봉 월봉(1M)';
-            higherCandles = aggregateToHigherTfCandles(slice, '1M');
-        } else {
-            titleBase = '◫ 상위봉 주봉(1W)';
-            higherCandles = aggregateToHigherTfCandles(slice, '1W');
-        }
-
+        const resolved = resolveSplitMtfCandles(slice, true);
+        const higherCandles = resolved.candles;
+        if (!higherCandles || higherCandles.length < 2) return;
         state.splitMtfCandles = higherCandles;
         try {
             state.splitMtfSeries.setData(higherCandles);
-            if (state.splitMtfSma20Series) state.splitMtfSma20Series.setData(computeSimpleSmaData(higherCandles, 20));
-            if (state.splitMtfSma60Series) state.splitMtfSma60Series.setData(computeSimpleSmaData(higherCandles, 60));
+            applySplitMtfIndicatorsOnCandles(higherCandles, true);
             const titleEl = document.getElementById('cs-split-mtf-title');
-            if (titleEl) titleEl.textContent = `${titleBase} (${higherCandles.length}봉 · 리플레이)`;
+            if (titleEl) titleEl.textContent = `${resolved.titleBase} (${higherCandles.length}봉 · 리플레이)`;
         } catch (e) {}
     }
 
@@ -16686,19 +16687,588 @@
         return out;
     }
 
+    // =========================================================================
+    // [v115] 2분할 MTF 차트 독립 지표 풀 엔진 (Phase 1 핵심 8종 + Phase 2 조작/RSI/리플레이 + Phase 3 퀀트랩 4종)
+    // 메인 차트 & ChartQuantLab 싱글톤과 100% 격리 — Zero-API · Zero-Collision
+    // =========================================================================
+    const SPLIT_MTF_PREFS_KEY = 'dajavata_split_mtf_prefs_v1';
+    const DEFAULT_SPLIT_MTF_PREFS = Object.freeze({
+        tfMode: 'auto',      // auto | 1D | 1W | 1M | 1Y
+        logScale: false,
+        mainPct: 62,         // 48 ~ 74 (%)
+        // Phase 1 Core 8
+        sma5: false,
+        sma20: true,
+        sma60: true,
+        sma120: false,
+        ema20: false,
+        ema50: false,
+        ema200: false,
+        ictZones: false,
+        ictSignals: false,
+        bb: false,
+        supertrend: false,
+        vrvp: false,
+        autofib: false,
+        refLines: true,
+        // Phase 2 Sub-pane
+        volume: false,
+        rsi: false,
+        // Phase 3 Quant Lab Advanced 4
+        avwap: false,
+        nwKernel: false,
+        alphaTrend: false,
+        vcp: false
+    });
+
+    function loadSplitMtfPrefs() {
+        try {
+            const raw = localStorage.getItem(SPLIT_MTF_PREFS_KEY);
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (parsed && typeof parsed === 'object') {
+                return { ...DEFAULT_SPLIT_MTF_PREFS, ...parsed };
+            }
+        } catch (e) {}
+        return { ...DEFAULT_SPLIT_MTF_PREFS };
+    }
+
+    function saveSplitMtfPrefs(prefs) {
+        try {
+            localStorage.setItem(SPLIT_MTF_PREFS_KEY, JSON.stringify(prefs));
+        } catch (e) {}
+    }
+
+    function getSplitMtfPrefs() {
+        if (!state.splitMtfPrefs) state.splitMtfPrefs = loadSplitMtfPrefs();
+        return state.splitMtfPrefs;
+    }
+
+    function countActiveSplitIndicators(p) {
+        const keys = ['sma5', 'sma20', 'sma60', 'sma120', 'ema20', 'ema50', 'ema200', 'ictZones', 'ictSignals', 'bb', 'supertrend', 'vrvp', 'autofib', 'refLines', 'volume', 'rsi', 'avwap', 'nwKernel', 'alphaTrend', 'vcp'];
+        return keys.reduce((acc, k) => acc + (p[k] ? 1 : 0), 0);
+    }
+
+    function applySplitWidthPct(mainPctRaw) {
+        const clamped = Math.max(48, Math.min(74, Math.round(Number(mainPctRaw) || 62)));
+        const prefs = getSplitMtfPrefs();
+        prefs.mainPct = clamped;
+        const wrap = document.getElementById('cs-chart-wrapper');
+        if (wrap) wrap.style.setProperty('--split-mtf-main-pct', `${clamped}%`);
+        return clamped;
+    }
+
+    // --- Pure Split MTF Math Engines (zero global side effects, zero lookahead) ---
+    function computeSplitEmaData(candles, period) {
+        const out = [];
+        if (!Array.isArray(candles) || candles.length < period) return out;
+        const k = 2 / (period + 1);
+        let ema = 0;
+        for (let i = 0; i < period; i++) ema += Number(candles[i].close) || 0;
+        ema /= period;
+        out.push({ time: candles[period - 1].time, value: Number(ema.toFixed(4)) });
+        for (let i = period; i < candles.length; i++) {
+            const c = Number(candles[i].close) || ema;
+            ema = c * k + ema * (1 - k);
+            out.push({ time: candles[i].time, value: Number(ema.toFixed(4)) });
+        }
+        return out;
+    }
+
+    function computeSplitBollinger(candles, period = 20, mult = 2) {
+        const upper = [], mid = [], lower = [];
+        if (!Array.isArray(candles) || candles.length < period) return { upper, mid, lower };
+        for (let i = period - 1; i < candles.length; i++) {
+            let sum = 0;
+            for (let j = i - period + 1; j <= i; j++) sum += Number(candles[j].close) || 0;
+            const m = sum / period;
+            let sq = 0;
+            for (let j = i - period + 1; j <= i; j++) {
+                const d = (Number(candles[j].close) || 0) - m;
+                sq += d * d;
+            }
+            const sd = Math.sqrt(sq / period);
+            const t = candles[i].time;
+            upper.push({ time: t, value: Number((m + mult * sd).toFixed(4)) });
+            mid.push({ time: t, value: Number(m.toFixed(4)) });
+            lower.push({ time: t, value: Number((m - mult * sd).toFixed(4)) });
+        }
+        return { upper, mid, lower };
+    }
+
+    function computeSplitSuperTrend(candles, period = 10, mult = 3.0) {
+        const upPts = [], dnPts = [];
+        if (!Array.isArray(candles) || candles.length < period + 2) return { upPts, dnPts };
+        const tr = [0];
+        for (let i = 1; i < candles.length; i++) {
+            const hi = Number(candles[i].high) || Number(candles[i].close) || 0;
+            const lo = Number(candles[i].low) || Number(candles[i].close) || 0;
+            const pc = Number(candles[i - 1].close) || hi;
+            tr.push(Math.max(hi - lo, Math.abs(hi - pc), Math.abs(lo - pc)));
+        }
+        let atr = 0;
+        for (let i = 1; i <= period; i++) atr += tr[i];
+        atr /= period;
+
+        let prevUpper = 0, prevLower = 0, dir = 1;
+        for (let i = period; i < candles.length; i++) {
+            if (i > period) atr = (atr * (period - 1) + tr[i]) / period;
+            const hi = Number(candles[i].high) || Number(candles[i].close) || 0;
+            const lo = Number(candles[i].low) || Number(candles[i].close) || 0;
+            const cl = Number(candles[i].close) || 0;
+            const prevCl = Number(candles[i - 1].close) || cl;
+            const hl2 = (hi + lo) / 2;
+            let basicUpper = hl2 + mult * atr;
+            let basicLower = hl2 - mult * atr;
+            let finalUpper = (i === period || basicUpper < prevUpper || prevCl > prevUpper) ? basicUpper : prevUpper;
+            let finalLower = (i === period || basicLower > prevLower || prevCl < prevLower) ? basicLower : prevLower;
+            if (i === period) {
+                dir = cl >= hl2 ? 1 : -1;
+            } else if (dir === -1 && cl > prevUpper) {
+                dir = 1;
+            } else if (dir === 1 && cl < prevLower) {
+                dir = -1;
+            }
+            const t = candles[i].time;
+            if (dir === 1) {
+                upPts.push({ time: t, value: Number(finalLower.toFixed(4)) });
+                dnPts.push({ time: t });
+            } else {
+                dnPts.push({ time: t, value: Number(finalUpper.toFixed(4)) });
+                upPts.push({ time: t });
+            }
+            prevUpper = finalUpper;
+            prevLower = finalLower;
+        }
+        return { upPts, dnPts };
+    }
+
+    function computeSplitAnchoredVwap(candles) {
+        const lowPts = [], highPts = [];
+        if (!Array.isArray(candles) || candles.length < 10) return { lowPts, highPts };
+        const lookStart = Math.max(0, candles.length - 120);
+        let minIdx = lookStart, maxIdx = lookStart;
+        let minVal = Infinity, maxVal = -Infinity;
+        for (let i = lookStart; i < candles.length; i++) {
+            const lo = Number(candles[i].low) || Number(candles[i].close) || Infinity;
+            const hi = Number(candles[i].high) || Number(candles[i].close) || -Infinity;
+            if (lo < minVal) { minVal = lo; minIdx = i; }
+            if (hi > maxVal) { maxVal = hi; maxIdx = i; }
+        }
+        const buildFrom = (startIdx) => {
+            const arr = [];
+            let cumPv = 0, cumV = 0;
+            for (let i = startIdx; i < candles.length; i++) {
+                const c = candles[i];
+                const tp = ((Number(c.high) || Number(c.close) || 0) + (Number(c.low) || Number(c.close) || 0) + (Number(c.close) || 0)) / 3;
+                const vol = Math.max(1, Number(c.volume) || 1);
+                cumPv += tp * vol;
+                cumV += vol;
+                arr.push({ time: c.time, value: Number((cumPv / cumV).toFixed(4)) });
+            }
+            return arr;
+        };
+        return { lowPts: buildFrom(minIdx), highPts: buildFrom(maxIdx) };
+    }
+
+    // Causal Nadaraya-Watson Rational Quadratic Kernel Envelope (strictly backward j <= i, zero lookahead)
+    function computeSplitNwKernel(candles, h = 8, r = 8, mult = 2.5) {
+        const mid = [], upper = [], lower = [];
+        const n = Array.isArray(candles) ? candles.length : 0;
+        if (n < 12) return { mid, upper, lower };
+        const win = Math.min(48, n);
+        const est = new Array(n);
+        for (let i = 0; i < n; i++) {
+            let num = 0, den = 0;
+            const start = Math.max(0, i - win);
+            for (let j = start; j <= i; j++) {
+                const dist = i - j;
+                const w = Math.pow(1 + (dist * dist) / (2 * r * h * h), -r);
+                num += w * (Number(candles[j].close) || 0);
+                den += w;
+            }
+            est[i] = den > 0 ? (num / den) : (Number(candles[i].close) || 0);
+        }
+        for (let i = 10; i < n; i++) {
+            let maeSum = 0, cnt = 0;
+            const st = Math.max(0, i - 29);
+            for (let k = st; k <= i; k++) {
+                maeSum += Math.abs((Number(candles[k].close) || 0) - est[k]);
+                cnt++;
+            }
+            const band = (cnt > 0 ? (maeSum / cnt) : 0) * mult;
+            const t = candles[i].time;
+            mid.push({ time: t, value: Number(est[i].toFixed(4)) });
+            upper.push({ time: t, value: Number((est[i] + band).toFixed(4)) });
+            lower.push({ time: t, value: Number((est[i] - band).toFixed(4)) });
+        }
+        return { mid, upper, lower };
+    }
+
+    function computeSplitAlphaTrend(candles, coeff = 1.0, period = 14) {
+        const upPts = [], dnPts = [];
+        const n = Array.isArray(candles) ? candles.length : 0;
+        if (n < period + 2) return { upPts, dnPts };
+        const rsiRes = computeHTSRSI(candles, period);
+        const rsiArr = (rsiRes && Array.isArray(rsiRes.rsiList)) ? rsiRes.rsiList : [];
+        const tr = [0];
+        for (let i = 1; i < n; i++) {
+            const hi = Number(candles[i].high) || Number(candles[i].close) || 0;
+            const lo = Number(candles[i].low) || Number(candles[i].close) || 0;
+            const pc = Number(candles[i - 1].close) || hi;
+            tr.push(Math.max(hi - lo, Math.abs(hi - pc), Math.abs(lo - pc)));
+        }
+        let atr = 0;
+        for (let i = 1; i <= period; i++) atr += tr[i];
+        atr /= period;
+        let prevAt = Number(candles[period].close) || 0;
+        for (let i = period; i < n; i++) {
+            if (i > period) atr = (atr * (period - 1) + tr[i]) / period;
+            const hi = Number(candles[i].high) || Number(candles[i].close) || 0;
+            const lo = Number(candles[i].low) || Number(candles[i].close) || 0;
+            const upT = lo - atr * coeff;
+            const dnT = hi + atr * coeff;
+            const rsiVal = (rsiArr[i] != null && Number.isFinite(Number(rsiArr[i]))) ? Number(rsiArr[i]) : 50;
+            const curAt = rsiVal >= 50 ? Math.max(prevAt, upT) : Math.min(prevAt, dnT);
+            const isUp = curAt >= prevAt;
+            const t = candles[i].time;
+            if (isUp) {
+                upPts.push({ time: t, value: Number(curAt.toFixed(4)) });
+                dnPts.push({ time: t });
+            } else {
+                dnPts.push({ time: t, value: Number(curAt.toFixed(4)) });
+                upPts.push({ time: t });
+            }
+            prevAt = curAt;
+        }
+        return { upPts, dnPts };
+    }
+
+    function detectSplitVcpBase(candles) {
+        const n = Array.isArray(candles) ? candles.length : 0;
+        if (n < 18) return null;
+        const win = Math.min(40, n);
+        const startIdx = n - win;
+        const sub = candles.slice(startIdx);
+        let pivotHigh = -Infinity, baseLow = Infinity;
+        sub.forEach(c => {
+            const h = Number(c.high) || Number(c.close) || 0;
+            const l = Number(c.low) || Number(c.close) || Infinity;
+            if (h > pivotHigh) pivotHigh = h;
+            if (l < baseLow) baseLow = l;
+        });
+        if (!(pivotHigh > baseLow && baseLow > 0)) return null;
+        const half = Math.floor(sub.length / 2);
+        const range1 = (Math.max(...sub.slice(0, half).map(c => Number(c.high) || 0)) - Math.min(...sub.slice(0, half).map(c => Number(c.low) || Infinity))) / pivotHigh * 100;
+        const range2 = (Math.max(...sub.slice(half).map(c => Number(c.high) || 0)) - Math.min(...sub.slice(half).map(c => Number(c.low) || Infinity))) / pivotHigh * 100;
+        const contracted = range2 < range1 * 0.92;
+        return {
+            startTime: sub[0].time,
+            endTime: sub[sub.length - 1].time,
+            pivotHigh,
+            baseLow,
+            depthPct: ((pivotHigh - baseLow) / pivotHigh) * 100,
+            range1,
+            range2,
+            contracted
+        };
+    }
+
+    function resolveSplitMtfCandles(sourceCandles, isReplay = false) {
+        const prefs = getSplitMtfPrefs();
+        const tf = state.activeTimeframe || '1D';
+        const isIntraday = tf.endsWith('m') || tf.endsWith('h');
+        const code = (state.currentStock && state.currentStock.code) ? String(state.currentStock.code).toUpperCase() : '';
+        const mode = prefs.tfMode || 'auto';
+        let targetTf = mode;
+        if (mode === 'auto') {
+            targetTf = isIntraday ? '1D' : (tf === '1W' ? '1M' : (tf === '1M' ? '1Y' : '1W'));
+        }
+        const labelMap = { '1D': '◫ 일봉(1D)', '1W': '◫ 주봉(1W)', '1M': '◫ 월봉(1M)', '1Y': '◫ 년봉(1Y)' };
+        const titleBase = labelMap[targetTf] || `◫ ${targetTf}`;
+
+        const lastC = sourceCandles && sourceCandles.length ? sourceCandles[sourceCandles.length - 1] : null;
+        const lastDay = lastC ? timeToDayStr(lastC.time) : '';
+
+        let higherCandles = [];
+        if (targetTf === '1D') {
+            if (!isIntraday && tf === '1D') {
+                higherCandles = sourceCandles.slice();
+            } else {
+                const cached1D = liveChartMemCache.get(`${code}:1D`);
+                if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 5) {
+                    if (isReplay && lastDay) {
+                        const pastDays = cached1D.dataset.candles.filter(c => timeToDayStr(c.time) < lastDay);
+                        const curDayBars = sourceCandles.filter(c => timeToDayStr(c.time) === lastDay);
+                        if (curDayBars.length) {
+                            higherCandles = [...pastDays, {
+                                time: lastDay,
+                                open: curDayBars[0].open,
+                                high: Math.max(...curDayBars.map(b => Number(b.high) || 0)),
+                                low: Math.min(...curDayBars.map(b => Number(b.low) || Infinity)),
+                                close: curDayBars[curDayBars.length - 1].close,
+                                volume: curDayBars.reduce((acc, b) => acc + (Number(b.volume) || 0), 0)
+                            }];
+                        } else higherCandles = pastDays;
+                    } else {
+                        higherCandles = cached1D.dataset.candles.slice();
+                    }
+                } else {
+                    higherCandles = aggregateToHigherTfCandles(sourceCandles, '1D');
+                }
+            }
+        } else {
+            // For 1W / 1M / 1Y, prefer cached 1D candles when main chart is intraday so weekly/monthly has full history
+            let baseForAgg = sourceCandles;
+            if (isIntraday) {
+                const cached1D = liveChartMemCache.get(`${code}:1D`);
+                if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 10) {
+                    baseForAgg = isReplay && lastDay
+                        ? cached1D.dataset.candles.filter(c => timeToDayStr(c.time) <= lastDay)
+                        : cached1D.dataset.candles;
+                }
+            }
+            higherCandles = aggregateToHigherTfCandles(baseForAgg, targetTf);
+        }
+        return { candles: higherCandles, targetTf, titleBase };
+    }
+
+    function scheduleSplitMtfOverlayRedraw() {
+        if (!state.splitMtfEnabled || !state.splitMtfChart) return;
+        if (state._splitOverlayRaf) cancelAnimationFrame(state._splitOverlayRaf);
+        state._splitOverlayRaf = requestAnimationFrame(() => {
+            state._splitOverlayRaf = null;
+            drawSplitMtfOverlay();
+        });
+    }
+
+    function drawSplitMtfOverlay() {
+        const ov = document.getElementById('cs-split-mtf-overlay');
+        const wrap = document.getElementById('cs-split-mtf-chart-wrap');
+        if (!ov || !wrap) return;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = wrap.clientWidth || 0;
+        const h = wrap.clientHeight || 0;
+        if (w < 20 || h < 20) return;
+        if (ov.width !== Math.round(w * dpr) || ov.height !== Math.round(h * dpr)) {
+            ov.width = Math.round(w * dpr);
+            ov.height = Math.round(h * dpr);
+        }
+        const ctx = ov.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        if (!state.splitMtfEnabled || !state.splitMtfChart || !state.splitMtfSeries) return;
+        const candles = state.splitMtfCandles || [];
+        if (candles.length < 3) return;
+        const prefs = getSplitMtfPrefs();
+        const isLight = document.body && document.body.classList.contains('light-theme');
+        const ts = state.splitMtfChart.timeScale();
+        const cs = state.splitMtfSeries;
+        const isOv = state.currentStock ? anyAlphabet(state.currentStock.code) : false;
+        const rightEdge = Math.max(40, w - 62);
+
+        // 1. [Phase 1 #2] Higher-TF ICT·SMC Zones (OB / FVG / IFVG / BPR)
+        if (prefs.ictZones && Array.isArray(state.splitMtfIctZones) && state.splitMtfIctZones.length) {
+            const activeZ = state.splitMtfIctZones.filter(z => z && z.active).slice(-14);
+            activeZ.forEach(z => {
+                const yTop = cs.priceToCoordinate(Number(z.top));
+                const yBot = cs.priceToCoordinate(Number(z.bottom));
+                if (yTop == null || yBot == null || !Number.isFinite(yTop) || !Number.isFinite(yBot)) return;
+                const xRaw = ts.timeToCoordinate(z.time);
+                const x1 = (xRaw != null && Number.isFinite(xRaw)) ? Math.max(0, xRaw) : 0;
+                const y1 = Math.min(yTop, yBot);
+                const bh = Math.max(3, Math.abs(yBot - yTop));
+                if (y1 + bh < 0 || y1 > h) return;
+                const isBull = String(z.type || '').includes('Bull') || String(z.type || '').includes('상승');
+                const isBpr = String(z.type || '').includes('BPR');
+                const fillClr = isBpr
+                    ? (isLight ? 'rgba(139, 92, 246, 0.16)' : 'rgba(167, 139, 250, 0.18)')
+                    : (isBull ? (isLight ? 'rgba(16, 185, 129, 0.16)' : 'rgba(16, 185, 129, 0.18)')
+                              : (isLight ? 'rgba(239, 68, 68, 0.14)' : 'rgba(239, 68, 68, 0.17)'));
+                const strokeClr = isBpr ? '#a78bfa' : (isBull ? '#10b981' : '#ef4444');
+                ctx.save();
+                ctx.fillStyle = fillClr;
+                ctx.fillRect(x1, y1, Math.max(8, rightEdge - x1), bh);
+                ctx.strokeStyle = strokeClr;
+                ctx.lineWidth = 1;
+                ctx.setLineDash([3, 3]);
+                ctx.strokeRect(x1, y1, Math.max(8, rightEdge - x1), bh);
+                ctx.setLineDash([]);
+                ctx.font = '700 9.5px Pretendard, system-ui, sans-serif';
+                ctx.fillStyle = isLight ? (isBull ? '#047857' : '#b91c1c') : strokeClr;
+                ctx.fillText(String(z.type || ''), Math.min(rightEdge - 66, x1 + 4), Math.max(11, y1 + 11));
+                ctx.restore();
+            });
+        }
+
+        // 2. [Phase 1 #6] Higher-TF VRVP Volume Profile (Right-edge histogram + POC)
+        if (prefs.vrvp && state.splitMtfVrvp && Array.isArray(state.splitMtfVrvp.bins) && state.splitMtfVrvp.bins.length) {
+            const vp = state.splitMtfVrvp;
+            const maxBarW = Math.min(72, Math.max(36, w * 0.2));
+            const maxVol = Math.max(...vp.bins.map(b => Number(b.vol || b.volume || 0)), 1);
+            ctx.save();
+            vp.bins.forEach(b => {
+                const pLow = Number(b.low ?? b.priceLow ?? b.price ?? 0);
+                const pHigh = Number(b.high ?? b.priceHigh ?? pLow);
+                const y1 = cs.priceToCoordinate(pHigh);
+                const y2 = cs.priceToCoordinate(pLow);
+                if (y1 == null || y2 == null) return;
+                const bw = (Number(b.vol || b.volume || 0) / maxVol) * maxBarW;
+                const topY = Math.min(y1, y2);
+                const bh = Math.max(2, Math.abs(y2 - y1) - 1);
+                const isInVa = vp.vaLow && vp.vaHigh && pLow >= vp.vaLow && pHigh <= vp.vaHigh;
+                ctx.fillStyle = isInVa
+                    ? (isLight ? 'rgba(2, 132, 199, 0.28)' : 'rgba(56, 189, 248, 0.30)')
+                    : (isLight ? 'rgba(100, 116, 139, 0.16)' : 'rgba(148, 163, 184, 0.18)');
+                ctx.fillRect(rightEdge - bw, topY, bw, bh);
+            });
+            if (vp.pocPrice || vp.avgPrice) {
+                const poc = Number(vp.pocPrice || vp.avgPrice);
+                const yPoc = cs.priceToCoordinate(poc);
+                if (yPoc != null && yPoc >= 6 && yPoc <= h - 6) {
+                    ctx.strokeStyle = '#f59e0b';
+                    ctx.lineWidth = 1.4;
+                    ctx.setLineDash([5, 3]);
+                    ctx.beginPath();
+                    ctx.moveTo(0, yPoc);
+                    ctx.lineTo(rightEdge, yPoc);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.font = '800 10px ui-monospace, monospace';
+                    ctx.fillStyle = isLight ? '#b45309' : '#fbbf24';
+                    ctx.fillText(`POC ${formatPrice(poc, isOv)}`, 6, Math.max(12, yPoc - 4));
+                }
+            }
+            ctx.restore();
+        }
+
+        // 3. [Phase 1 #7] Higher-TF Auto Fibonacci (visible range high/low)
+        if (prefs.autofib) {
+            let visStart = 0, visEnd = candles.length - 1;
+            try {
+                const lr = ts.getVisibleLogicalRange();
+                if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+                    visStart = Math.max(0, Math.floor(lr.from));
+                    visEnd = Math.min(candles.length - 1, Math.ceil(lr.to));
+                }
+            } catch (e) {}
+            let swHi = -Infinity, swLo = Infinity;
+            for (let i = visStart; i <= visEnd; i++) {
+                const ch = Number(candles[i].high) || Number(candles[i].close) || 0;
+                const cl = Number(candles[i].low) || Number(candles[i].close) || Infinity;
+                if (ch > swHi) swHi = ch;
+                if (cl < swLo) swLo = cl;
+            }
+            if (swHi > swLo && Number.isFinite(swHi) && Number.isFinite(swLo)) {
+                const fibs = [
+                    { r: 0, clr: '#94a3b8' },
+                    { r: 0.236, clr: '#38bdf8' },
+                    { r: 0.382, clr: '#22d3ee' },
+                    { r: 0.5, clr: '#f59e0b' },
+                    { r: 0.618, clr: '#10b981' },
+                    { r: 0.786, clr: '#a78bfa' },
+                    { r: 1, clr: '#94a3b8' }
+                ];
+                ctx.save();
+                ctx.font = '700 9.5px ui-monospace, monospace';
+                fibs.forEach(f => {
+                    const px = swHi - (swHi - swLo) * f.r;
+                    const y = cs.priceToCoordinate(px);
+                    if (y == null || y < 4 || y > h - 4) return;
+                    ctx.strokeStyle = f.clr;
+                    ctx.globalAlpha = f.r === 0.618 || f.r === 0.5 ? 0.78 : 0.45;
+                    ctx.lineWidth = f.r === 0.618 ? 1.3 : 1;
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(0, y);
+                    ctx.lineTo(rightEdge, y);
+                    ctx.stroke();
+                    ctx.globalAlpha = 0.95;
+                    ctx.fillStyle = isLight ? '#0f172a' : f.clr;
+                    ctx.fillText(`Fib ${(f.r * 100).toFixed(1)}% · ${formatPrice(px, isOv)}`, 6, Math.max(11, y - 3));
+                });
+                ctx.restore();
+            }
+        }
+
+        // 4. [Phase 3 #4] Higher-TF VCP Base Box & Pivot
+        if (prefs.vcp && state.splitMtfVcp) {
+            const vcp = state.splitMtfVcp;
+            const x1Raw = ts.timeToCoordinate(vcp.startTime);
+            const x2Raw = ts.timeToCoordinate(vcp.endTime);
+            const yTop = cs.priceToCoordinate(vcp.pivotHigh);
+            const yBot = cs.priceToCoordinate(vcp.baseLow);
+            if (yTop != null && yBot != null) {
+                const x1 = (x1Raw != null && Number.isFinite(x1Raw)) ? Math.max(0, x1Raw) : 0;
+                const x2 = (x2Raw != null && Number.isFinite(x2Raw)) ? Math.min(rightEdge, x2Raw) : rightEdge;
+                const y1 = Math.min(yTop, yBot);
+                const bh = Math.max(4, Math.abs(yBot - yTop));
+                ctx.save();
+                ctx.fillStyle = vcp.contracted ? 'rgba(34, 211, 238, 0.11)' : 'rgba(148, 163, 184, 0.08)';
+                ctx.fillRect(x1, y1, Math.max(12, x2 - x1), bh);
+                ctx.strokeStyle = vcp.contracted ? '#22d3ee' : '#94a3b8';
+                ctx.lineWidth = 1.4;
+                ctx.setLineDash([5, 3]);
+                ctx.beginPath();
+                ctx.moveTo(x1, yTop);
+                ctx.lineTo(rightEdge, yTop);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.font = '800 10px Pretendard, system-ui, sans-serif';
+                ctx.fillStyle = isLight ? '#0369a1' : '#67e8f9';
+                ctx.fillText(`VCP ${vcp.contracted ? '수축' : '베이스'} (-${vcp.depthPct.toFixed(1)}%) · Pivot ${formatPrice(vcp.pivotHigh, isOv)}`, x1 + 5, Math.max(12, yTop - 5));
+                ctx.restore();
+            }
+        }
+    }
+
+    function destroySplitMtfIndicatorsOnly() {
+        if (state.splitMtfChart && Array.isArray(state.splitMtfExtraSeries)) {
+            state.splitMtfExtraSeries.forEach(ser => {
+                try { state.splitMtfChart.removeSeries(ser); } catch (e) {}
+            });
+        }
+        state.splitMtfExtraSeries = [];
+        state.splitMtfSma20Series = null;
+        state.splitMtfSma60Series = null;
+        state.splitMtfIctZones = [];
+        state.splitMtfVrvp = null;
+        state.splitMtfVcp = null;
+        if (state.splitMtfSeries) {
+            try { state.splitMtfSeries.setMarkers([]); } catch (e) {}
+        }
+        if (state.splitMtfRsiChart) {
+            try { state.splitMtfRsiChart.remove(); } catch (e) {}
+            state.splitMtfRsiChart = null;
+        }
+        const rsiEl = document.getElementById('cs-split-mtf-rsi-chart');
+        if (rsiEl) rsiEl.innerHTML = '';
+        const rsiWrap = document.getElementById('cs-split-mtf-rsi-wrap');
+        if (rsiWrap) rsiWrap.style.display = 'none';
+    }
+
     function destroySplitMtfChart() {
+        if (state._splitOverlayRaf) {
+            cancelAnimationFrame(state._splitOverlayRaf);
+            state._splitOverlayRaf = null;
+        }
+        destroySplitMtfIndicatorsOnly();
         if (state.splitMtfChart) {
             try { state.splitMtfChart.remove(); } catch (e) {}
             state.splitMtfChart = null;
         }
         state.splitMtfSeries = null;
-        state.splitMtfSma20Series = null;
-        state.splitMtfSma60Series = null;
         state.splitMtfCandles = [];
         state.splitMtfPriceLines = [];
         state._splitMtfHorizSig = '';
         const box = document.getElementById('cs-split-mtf-chart');
         if (box) box.innerHTML = '';
+        const ov = document.getElementById('cs-split-mtf-overlay');
+        if (ov) {
+            const ctx = ov.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, ov.width, ov.height);
+        }
     }
 
     function resizeSplitMtfChart() {
@@ -16712,31 +17282,495 @@
                 });
             } catch (e) {}
         }
+        const rsiEl = document.getElementById('cs-split-mtf-rsi-chart');
+        if (state.splitMtfRsiChart && rsiEl && rsiEl.clientWidth >= 40 && rsiEl.clientHeight >= 30) {
+            try {
+                state.splitMtfRsiChart.applyOptions({
+                    width: rsiEl.clientWidth,
+                    height: rsiEl.clientHeight
+                });
+            } catch (e) {}
+        }
+        scheduleSplitMtfOverlayRedraw();
     }
 
     function syncSplitMtfHorizontalLines() {
         if (!state.splitMtfSeries) return;
+        const prefs = getSplitMtfPrefs();
         const horiz = (state.userDrawings || []).filter(d => d && d.type === 'horizontal' && Number(d.price) > 0);
-        const sig = horiz.map(h => `${Number(h.price).toFixed(4)}:${h.color || ''}:${h.dashed ? 1 : 0}`).join('|');
+        const refItems = [];
+        if (prefs.refLines) {
+            const acc = state.currentInvestorAccum || null;
+            if (acc && acc.foreign && Number(acc.foreign.avgPrice) > 0) {
+                refItems.push({ price: Number(acc.foreign.avgPrice), color: '#22d3ee', title: '외인평단' });
+            }
+            if (acc && acc.inst && Number(acc.inst.avgPrice) > 0) {
+                refItems.push({ price: Number(acc.inst.avgPrice), color: '#c084fc', title: '기관평단' });
+            }
+            if (acc && acc.major && Number(acc.major.avgPrice) > 0) {
+                refItems.push({ price: Number(acc.major.avgPrice), color: '#f59e0b', title: '메이저평단' });
+            }
+            const st = state.currentStock;
+            if (st && st.code && typeof readMyPositionForCode === 'function') {
+                const pos = readMyPositionForCode(st.code);
+                if (pos && Number(pos.avgPrice) > 0) {
+                    refItems.push({ price: Number(pos.avgPrice), color: '#10b981', title: '내 평단' });
+                }
+            }
+            if (st && Number(st.stopPrice) > 0) {
+                refItems.push({ price: Number(st.stopPrice), color: '#ef4444', title: '손절기준' });
+            }
+            if (st && Number(st.targetPrice) > 0) {
+                refItems.push({ price: Number(st.targetPrice), color: '#34d399', title: '1차목표' });
+            }
+        }
+
+        const sig = horiz.map(h => `H:${Number(h.price).toFixed(4)}:${h.color || ''}`).join('|')
+            + '||' + refItems.map(r => `R:${r.title}:${r.price.toFixed(4)}`).join('|');
         if (sig === state._splitMtfHorizSig) return;
         state._splitMtfHorizSig = sig;
         (state.splitMtfPriceLines || []).forEach(pl => {
             try { state.splitMtfSeries.removePriceLine(pl); } catch (e) {}
         });
         state.splitMtfPriceLines = [];
+
         horiz.forEach(h => {
             try {
-                const pl = state.splitMtfSeries.createPriceLine({
+                state.splitMtfPriceLines.push(state.splitMtfSeries.createPriceLine({
                     price: Number(h.price),
                     color: h.color || '#38bdf8',
                     lineWidth: 1,
                     lineStyle: h.dashed === false ? LightweightCharts.LineStyle.Solid : LightweightCharts.LineStyle.Dashed,
                     axisLabelVisible: true,
                     title: '수평선'
-                });
-                state.splitMtfPriceLines.push(pl);
+                }));
             } catch (e) {}
         });
+        refItems.forEach(r => {
+            try {
+                state.splitMtfPriceLines.push(state.splitMtfSeries.createPriceLine({
+                    price: r.price,
+                    color: r.color,
+                    lineWidth: 1,
+                    lineStyle: LightweightCharts.LineStyle.Dotted,
+                    axisLabelVisible: true,
+                    title: r.title
+                }));
+            } catch (e) {}
+        });
+    }
+
+    function updateSplitMtfHeaderBadges() {
+        const prefs = getSplitMtfPrefs();
+        const cnt = countActiveSplitIndicators(prefs);
+        const indBtn = document.getElementById('cs-split-mtf-ind-btn');
+        if (indBtn) {
+            indBtn.textContent = `📊 지표 (${cnt})`;
+            indBtn.classList.toggle('active', cnt > 0);
+        }
+        const logBtn = document.getElementById('cs-split-mtf-log-btn');
+        if (logBtn) logBtn.classList.toggle('active', !!prefs.logScale);
+        const tfSel = document.getElementById('cs-split-mtf-tf-sel');
+        if (tfSel && tfSel.value !== (prefs.tfMode || 'auto')) tfSel.value = prefs.tfMode || 'auto';
+
+        const legEl = document.getElementById('cs-split-mtf-legend');
+        if (legEl) {
+            const pills = [];
+            if (prefs.sma5) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#ec4899;">SMA5</span>');
+            if (prefs.sma20) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#f59e0b;">SMA20</span>');
+            if (prefs.sma60) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#10b981;">SMA60</span>');
+            if (prefs.sma120) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#60a5fa;">SMA120</span>');
+            if (prefs.ema20) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#38bdf8;">EMA20</span>');
+            if (prefs.ema50) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#a78bfa;">EMA50</span>');
+            if (prefs.ema200) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#f43f5e;">EMA200</span>');
+            if (prefs.ictZones) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#34d399;">ICT구름대</span>');
+            if (prefs.ictSignals) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#fbbf24;">ICT타점</span>');
+            if (prefs.bb) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#60a5fa;">BB(20)</span>');
+            if (prefs.supertrend) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#34d399;">SuperTrend</span>');
+            if (prefs.vrvp) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#fbbf24;">VRVP</span>');
+            if (prefs.autofib) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#22d3ee;">AutoFib</span>');
+            if (prefs.avwap) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#f97316;">AVWAP</span>');
+            if (prefs.nwKernel) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#c084fc;">NW커널</span>');
+            if (prefs.alphaTrend) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#2dd4bf;">AlphaTrend</span>');
+            if (prefs.vcp) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#67e8f9;">VCP</span>');
+            legEl.innerHTML = pills.join('');
+        }
+    }
+
+    function applySplitMtfIndicatorsOnCandles(higherCandles, isReplayUpdate = false) {
+        if (!state.splitMtfChart || !state.splitMtfSeries) return;
+        const ch = state.splitMtfChart;
+        const cs = state.splitMtfSeries;
+        const prefs = getSplitMtfPrefs();
+
+        destroySplitMtfIndicatorsOnly();
+        state.splitMtfExtraSeries = [];
+
+        const addLine = (data, color, width = 1.4, lineStyle = LightweightCharts.LineStyle.Solid) => {
+            if (!Array.isArray(data) || data.length < 2) return null;
+            const s = ch.addLineSeries({ color, lineWidth: width, lineStyle, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+            s.setData(data);
+            state.splitMtfExtraSeries.push(s);
+            return s;
+        };
+
+        // Phase 1 #1: SMA / EMA sets
+        if (prefs.sma5) addLine(computeSimpleSmaData(higherCandles, 5), '#ec4899', 1.2);
+        if (prefs.sma20) state.splitMtfSma20Series = addLine(computeSimpleSmaData(higherCandles, 20), '#f59e0b', 1.5);
+        if (prefs.sma60) state.splitMtfSma60Series = addLine(computeSimpleSmaData(higherCandles, 60), '#10b981', 1.5);
+        if (prefs.sma120) addLine(computeSimpleSmaData(higherCandles, 120), '#60a5fa', 1.3);
+        if (prefs.ema20) addLine(computeSplitEmaData(higherCandles, 20), '#38bdf8', 1.3, LightweightCharts.LineStyle.Dashed);
+        if (prefs.ema50) addLine(computeSplitEmaData(higherCandles, 50), '#a78bfa', 1.3, LightweightCharts.LineStyle.Dashed);
+        if (prefs.ema200) addLine(computeSplitEmaData(higherCandles, 200), '#f43f5e', 1.4, LightweightCharts.LineStyle.Dashed);
+
+        // Phase 1 #2: Higher-TF ICT Zones
+        if (prefs.ictZones && typeof calculateICTConcepts === 'function') {
+            try {
+                state.splitMtfIctZones = calculateICTConcepts(higherCandles, !!state.strictMode) || [];
+            } catch (e) { state.splitMtfIctZones = []; }
+        }
+
+        // Phase 1 #3: Higher-TF ICT Signal Markers
+        if (prefs.ictSignals && typeof calculateICTSignals === 'function') {
+            try {
+                const sigs = calculateICTSignals(higherCandles) || [];
+                const markers = sigs.slice(-24).map(s => ({
+                    time: s.time,
+                    position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
+                    color: s.type === 'Buy' ? '#10b981' : '#ef4444',
+                    shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
+                    text: s.type === 'Buy' ? 'Buy' : 'Sell'
+                }));
+                cs.setMarkers(markers);
+            } catch (e) {}
+        }
+
+        // Phase 1 #4: Bollinger Bands (20, 2σ)
+        if (prefs.bb) {
+            const bb = computeSplitBollinger(higherCandles, 20, 2);
+            addLine(bb.upper, 'rgba(96, 165, 250, 0.8)', 1.2);
+            addLine(bb.mid, 'rgba(148, 163, 184, 0.7)', 1.0, LightweightCharts.LineStyle.Dashed);
+            addLine(bb.lower, 'rgba(96, 165, 250, 0.8)', 1.2);
+        }
+
+        // Phase 1 #5: SuperTrend (10, 3.0)
+        if (prefs.supertrend) {
+            const st = computeSplitSuperTrend(higherCandles, 10, 3.0);
+            addLine(st.upPts, '#10b981', 1.8);
+            addLine(st.dnPts, '#ef4444', 1.8);
+        }
+
+        // Phase 1 #6: Higher-TF VRVP
+        if (prefs.vrvp && typeof calculateUsVolumeProfile === 'function') {
+            try {
+                const lastClose = Number(higherCandles[higherCandles.length - 1].close || 0);
+                state.splitMtfVrvp = calculateUsVolumeProfile(higherCandles, lastClose);
+            } catch (e) { state.splitMtfVrvp = null; }
+        }
+
+        // Phase 2: Volume Histogram Overlay (bottom 16%)
+        if (prefs.volume) {
+            try {
+                const vSer = ch.addHistogramSeries({
+                    priceFormat: { type: 'volume' },
+                    priceScaleId: 'split_vol',
+                    lastValueVisible: false,
+                    priceLineVisible: false
+                });
+                ch.priceScale('split_vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+                vSer.setData(higherCandles.map(c => ({
+                    time: c.time,
+                    value: Number(c.volume) || 0,
+                    color: (Number(c.close) >= Number(c.open)) ? 'rgba(239, 68, 68, 0.35)' : 'rgba(59, 130, 246, 0.35)'
+                })));
+                state.splitMtfExtraSeries.push(vSer);
+            } catch (e) {}
+        }
+
+        // Phase 3 #1: Higher-TF Anchored VWAP (Swing Low & Swing High)
+        if (prefs.avwap) {
+            const av = computeSplitAnchoredVwap(higherCandles);
+            addLine(av.lowPts, '#f97316', 1.6);
+            addLine(av.highPts, '#fb7185', 1.3, LightweightCharts.LineStyle.Dashed);
+        }
+
+        // Phase 3 #2: Higher-TF Causal Nadaraya-Watson Kernel Envelope
+        if (prefs.nwKernel) {
+            const nw = computeSplitNwKernel(higherCandles, 8, 8, 2.5);
+            addLine(nw.upper, 'rgba(192, 132, 252, 0.85)', 1.2, LightweightCharts.LineStyle.Dashed);
+            addLine(nw.mid, '#c084fc', 1.5);
+            addLine(nw.lower, 'rgba(192, 132, 252, 0.85)', 1.2, LightweightCharts.LineStyle.Dashed);
+        }
+
+        // Phase 3 #3: Higher-TF AlphaTrend
+        if (prefs.alphaTrend) {
+            const at = computeSplitAlphaTrend(higherCandles, 1.0, 14);
+            addLine(at.upPts, '#2dd4bf', 1.8);
+            addLine(at.dnPts, '#f43f5e', 1.8);
+        }
+
+        // Phase 3 #4: Higher-TF VCP Base
+        if (prefs.vcp) {
+            state.splitMtfVcp = detectSplitVcpBase(higherCandles);
+        }
+
+        // Phase 2: Collapsible Mini Wilder RSI(14) Sub-Chart
+        const rsiWrap = document.getElementById('cs-split-mtf-rsi-wrap');
+        const rsiEl = document.getElementById('cs-split-mtf-rsi-chart');
+        const rsiHdr = document.getElementById('cs-split-mtf-rsi-hdr');
+        if (prefs.rsi && rsiWrap && rsiEl && typeof computeHTSRSI === 'function') {
+            const rsiRes = computeHTSRSI(higherCandles, 14);
+            const rsiPts = [];
+            const ma9Pts = [];
+            if (rsiRes && Array.isArray(rsiRes.rsiList)) {
+                for (let ri = 0; ri < higherCandles.length; ri++) {
+                    const rv = rsiRes.rsiList[ri];
+                    if (rv != null && Number.isFinite(Number(rv))) {
+                        rsiPts.push({ time: higherCandles[ri].time, value: Number(Number(rv).toFixed(2)) });
+                    }
+                    const mv = rsiRes.maList && rsiRes.maList[ri];
+                    if (mv != null && Number.isFinite(Number(mv))) {
+                        ma9Pts.push({ time: higherCandles[ri].time, value: Number(Number(mv).toFixed(2)) });
+                    }
+                }
+            }
+            if (rsiPts.length >= 2) {
+                rsiWrap.style.display = 'flex';
+                if (rsiHdr) rsiHdr.textContent = `Wilder RSI(14): ${rsiRes.latestRSI != null ? Number(rsiRes.latestRSI).toFixed(1) : '-'}${rsiRes.latestMA9 != null ? ` · Sig(9): ${Number(rsiRes.latestMA9).toFixed(1)}` : ''}`;
+                const tOpts = getLightweightChartThemeOpts();
+                const rCh = LightweightCharts.createChart(rsiEl, {
+                    width: Math.max(180, rsiEl.clientWidth || 300),
+                    height: 92,
+                    layout: tOpts.layout,
+                    grid: tOpts.grid,
+                    rightPriceScale: { borderColor: tOpts.rightPriceScale.borderColor, autoScale: false, scaleMargins: { top: 0.1, bottom: 0.1 } },
+                    timeScale: { visible: false, borderColor: tOpts.timeScale.borderColor },
+                    crosshair: { mode: LightweightCharts.CrosshairMode.Normal }
+                });
+                const rSer = rCh.addLineSeries({
+                    color: '#a78bfa',
+                    lineWidth: 1.6,
+                    priceLineVisible: false,
+                    lastValueVisible: true,
+                    autoscaleInfoProvider: () => ({ priceRange: { minValue: 10, maxValue: 90 } })
+                });
+                rSer.setData(rsiPts);
+                if (ma9Pts.length >= 2) {
+                    const mSer = rCh.addLineSeries({ color: '#f59e0b', lineWidth: 1.1, priceLineVisible: false, lastValueVisible: false });
+                    mSer.setData(ma9Pts);
+                }
+                rSer.createPriceLine({ price: 70, color: 'rgba(239, 68, 68, 0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: false, title: '' });
+                rSer.createPriceLine({ price: 30, color: 'rgba(16, 185, 129, 0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: false, title: '' });
+                try {
+                    const lr = ch.timeScale().getVisibleLogicalRange();
+                    if (lr) rCh.timeScale().setVisibleLogicalRange(lr);
+                    else rCh.timeScale().fitContent();
+                } catch (e) {}
+                state.splitMtfRsiChart = rCh;
+            }
+        }
+
+        // Log scale option
+        try {
+            ch.priceScale('right').applyOptions({
+                mode: prefs.logScale ? LightweightCharts.PriceScaleMode.Logarithmic : LightweightCharts.PriceScaleMode.Normal
+            });
+        } catch (e) {}
+
+        // Price lines (drawings + foreign/inst/position refs)
+        state._splitMtfHorizSig = '';
+        syncSplitMtfHorizontalLines();
+        updateSplitMtfHeaderBadges();
+        if (!isReplayUpdate) resizeSplitMtfChart();
+        scheduleSplitMtfOverlayRedraw();
+    }
+
+    function renderSplitMtfIndicatorPopover() {
+        const pop = document.getElementById('cs-split-mtf-ind-pop');
+        if (!pop) return;
+        const p = getSplitMtfPrefs();
+        const chk = (key, label) => `<label class="cs-split-pop-chk"><input type="checkbox" data-split-ind="${key}" ${p[key] ? 'checked' : ''}><span>${label}</span></label>`;
+        pop.innerHTML = `
+            <div class="cs-split-pop-sec">
+                <div class="cs-split-pop-title">📈 Phase 1 · 핵심 상위봉 지표 (8종)</div>
+                <div class="cs-split-pop-grid">
+                    ${chk('sma5', 'SMA 5')}
+                    ${chk('sma20', 'SMA 20')}
+                    ${chk('sma60', 'SMA 60')}
+                    ${chk('sma120', 'SMA 120')}
+                    ${chk('ema20', 'EMA 20')}
+                    ${chk('ema50', 'EMA 50')}
+                    ${chk('ema200', 'EMA 200')}
+                    ${chk('ictZones', 'ICT·SMC 구름대')}
+                    ${chk('ictSignals', 'ICT 타점 마커')}
+                    ${chk('bb', '볼린저밴드(20)')}
+                    ${chk('supertrend', '슈퍼트렌드')}
+                    ${chk('vrvp', 'VRVP 매물대')}
+                    ${chk('autofib', '자동 피보나치')}
+                    ${chk('refLines', '평단·포지션선')}
+                </div>
+            </div>
+            <div class="cs-split-pop-sec">
+                <div class="cs-split-pop-title">📊 Phase 2 · 서브 지표 &amp; 보조창</div>
+                <div class="cs-split-pop-grid">
+                    ${chk('volume', '거래량 히스토그램')}
+                    ${chk('rsi', 'Wilder RSI(14) 창')}
+                </div>
+            </div>
+            <div class="cs-split-pop-sec">
+                <div class="cs-split-pop-title">⚡ Phase 3 · 퀀트 랩 고급 엔진 (4종)</div>
+                <div class="cs-split-pop-grid">
+                    ${chk('avwap', '앵커드 VWAP')}
+                    ${chk('nwKernel', 'NW 커널 밴드')}
+                    ${chk('alphaTrend', 'AlphaTrend')}
+                    ${chk('vcp', 'VCP 수축 베이스')}
+                </div>
+            </div>
+            <div class="cs-split-pop-actions">
+                <button type="button" class="cs-split-pop-act-btn" id="cs-split-sync-main-btn" title="좌측 메인 차트에서 켠 주요 지표를 2분할 차트에 동기화">🔗 메인 주요지표 따라가기</button>
+                <button type="button" class="cs-split-pop-act-btn is-reset" id="cs-split-reset-ind-btn">초기화</button>
+            </div>
+        `;
+        pop.querySelectorAll('input[data-split-ind]').forEach(el => {
+            el.addEventListener('change', () => {
+                const k = el.getAttribute('data-split-ind');
+                const prefs = getSplitMtfPrefs();
+                prefs[k] = !!el.checked;
+                saveSplitMtfPrefs(prefs);
+                if (state.splitMtfCandles && state.splitMtfCandles.length >= 3) {
+                    applySplitMtfIndicatorsOnCandles(state.splitMtfCandles, false);
+                }
+            });
+        });
+        const syncBtn = pop.querySelector('#cs-split-sync-main-btn');
+        if (syncBtn) {
+            syncBtn.addEventListener('click', () => {
+                const prefs = getSplitMtfPrefs();
+                const qlSt = (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function')
+                    ? window.ChartQuantLab.getState()
+                    : {};
+                prefs.ictZones = !!state.showICTZones;
+                prefs.ictSignals = !!state.showICTSignals;
+                prefs.rsi = !!state.showRSI;
+                prefs.vrvp = !!state.showVrvp;
+                prefs.logScale = !!state.logScale;
+                prefs.vcp = !!qlSt.showVcp;
+                prefs.avwap = !!qlSt.showAvwap;
+                prefs.nwKernel = !!qlSt.showNw;
+                prefs.alphaTrend = !!qlSt.showAtrend;
+                prefs.supertrend = !!qlSt.showTop5;
+                prefs.bb = !!qlSt.showClassic;
+                prefs.autofib = !!qlSt.showAutoFib;
+                saveSplitMtfPrefs(prefs);
+                renderSplitMtfIndicatorPopover();
+                if (state.splitMtfCandles && state.splitMtfCandles.length >= 3) {
+                    applySplitMtfIndicatorsOnCandles(state.splitMtfCandles, false);
+                }
+                showScannerToast('🔗 좌측 메인 차트의 활성 지표를 2분할 상위봉 차트에 동기화했습니다.');
+            });
+        }
+        const resetBtn = pop.querySelector('#cs-split-reset-ind-btn');
+        if (resetBtn) {
+            resetBtn.addEventListener('click', () => {
+                const keepTf = getSplitMtfPrefs().tfMode || 'auto';
+                const keepPct = getSplitMtfPrefs().mainPct || 62;
+                state.splitMtfPrefs = { ...DEFAULT_SPLIT_MTF_PREFS, tfMode: keepTf, mainPct: keepPct };
+                saveSplitMtfPrefs(state.splitMtfPrefs);
+                renderSplitMtfIndicatorPopover();
+                if (state.splitMtfCandles && state.splitMtfCandles.length >= 3) {
+                    applySplitMtfIndicatorsOnCandles(state.splitMtfCandles, false);
+                }
+            });
+        }
+    }
+
+    function bindSplitMtfControls(container) {
+        const tfSel = container.querySelector('#cs-split-mtf-tf-sel');
+        if (tfSel) {
+            tfSel.value = getSplitMtfPrefs().tfMode || 'auto';
+            tfSel.addEventListener('change', () => {
+                const prefs = getSplitMtfPrefs();
+                prefs.tfMode = tfSel.value || 'auto';
+                saveSplitMtfPrefs(prefs);
+                if (state.splitMtfEnabled) renderSplitMtfChart();
+            });
+        }
+        const indBtn = container.querySelector('#cs-split-mtf-ind-btn');
+        const indPop = container.querySelector('#cs-split-mtf-ind-pop');
+        if (indBtn && indPop) {
+            indBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const isOpen = indPop.style.display !== 'none';
+                if (isOpen) {
+                    indPop.style.display = 'none';
+                    indBtn.setAttribute('aria-expanded', 'false');
+                } else {
+                    renderSplitMtfIndicatorPopover();
+                    indPop.style.display = 'block';
+                    indBtn.setAttribute('aria-expanded', 'true');
+                }
+            });
+            indPop.addEventListener('click', (e) => e.stopPropagation());
+            if (!window._csSplitPopDocCloseBound) {
+                window._csSplitPopDocCloseBound = true;
+                document.addEventListener('click', () => {
+                    const pEl = document.getElementById('cs-split-mtf-ind-pop');
+                    const bEl = document.getElementById('cs-split-mtf-ind-btn');
+                    if (pEl && pEl.style.display !== 'none') {
+                        pEl.style.display = 'none';
+                        if (bEl) bEl.setAttribute('aria-expanded', 'false');
+                    }
+                });
+            }
+        }
+        const logBtn = container.querySelector('#cs-split-mtf-log-btn');
+        if (logBtn) {
+            logBtn.addEventListener('click', () => {
+                const prefs = getSplitMtfPrefs();
+                prefs.logScale = !prefs.logScale;
+                saveSplitMtfPrefs(prefs);
+                if (state.splitMtfChart) {
+                    try {
+                        state.splitMtfChart.priceScale('right').applyOptions({
+                            mode: prefs.logScale ? LightweightCharts.PriceScaleMode.Logarithmic : LightweightCharts.PriceScaleMode.Normal
+                        });
+                    } catch (e) {}
+                }
+                updateSplitMtfHeaderBadges();
+                scheduleSplitMtfOverlayRedraw();
+            });
+        }
+        const resizer = container.querySelector('#cs-split-mtf-resizer');
+        if (resizer) {
+            resizer.addEventListener('dblclick', () => {
+                applySplitWidthPct(62);
+                saveSplitMtfPrefs(getSplitMtfPrefs());
+                if (typeof window._csChartResizeHandler === 'function') window._csChartResizeHandler();
+                resizeSplitMtfChart();
+            });
+            resizer.addEventListener('mousedown', (e) => {
+                const wrap = document.getElementById('cs-chart-wrapper');
+                if (!wrap || !state.splitMtfEnabled) return;
+                e.preventDefault();
+                resizer.classList.add('is-dragging');
+                const onMove = (mv) => {
+                    const rect = wrap.getBoundingClientRect();
+                    if (rect.width < 300) return;
+                    const pct = ((mv.clientX - rect.left) / rect.width) * 100;
+                    applySplitWidthPct(pct);
+                    if (typeof window._csChartResizeHandler === 'function') window._csChartResizeHandler();
+                    resizeSplitMtfChart();
+                };
+                const onUp = () => {
+                    resizer.classList.remove('is-dragging');
+                    document.removeEventListener('mousemove', onMove);
+                    document.removeEventListener('mouseup', onUp);
+                    saveSplitMtfPrefs(getSplitMtfPrefs());
+                };
+                document.addEventListener('mousemove', onMove);
+                document.addEventListener('mouseup', onUp);
+            });
+        }
     }
 
     function timeToDayStr(t, isOv) {
@@ -16759,7 +17793,7 @@
         return String(t || '').slice(0, 10);
     }
 
-    function syncCrosshairToSplitMtf(mainTime) {
+    function syncCrosshairToSplit(mainTime) {
         if (!state.splitMtfChart || !state.splitMtfSeries || !state.splitMtfCandles.length) return;
         state._syncingSplitXhair = true;
         try {
@@ -16815,31 +17849,15 @@
         const titleEl = document.getElementById('cs-split-mtf-title');
         if (!pane || !chartEl || !state.currentCandles || state.currentCandles.length < 5) return;
 
-        const tf = state.activeTimeframe || '1D';
-        const isIntraday = tf.endsWith('m') || tf.endsWith('h');
-        const code = (state.currentStock && state.currentStock.code) ? String(state.currentStock.code).toUpperCase() : '';
-        let higherCandles = [];
-        let titleText = '◫ 상위봉 주봉(1W)';
+        const prefs = getSplitMtfPrefs();
+        applySplitWidthPct(prefs.mainPct);
+        const resolved = resolveSplitMtfCandles(state.currentCandles, false);
+        const higherCandles = resolved.candles;
 
-        if (isIntraday) {
-            titleText = '◫ 상위봉 일봉(1D)';
-            const cached1D = liveChartMemCache.get(`${code}:1D`);
-            if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 5) {
-                higherCandles = cached1D.dataset.candles.slice();
-            } else {
-                higherCandles = aggregateToHigherTfCandles(state.currentCandles, '1D');
-            }
-        } else if (tf === '1W') {
-            titleText = '◫ 상위봉 월봉(1M)';
-            higherCandles = aggregateToHigherTfCandles(state.currentCandles, '1M');
-        } else {
-            titleText = '◫ 상위봉 주봉(1W)';
-            higherCandles = aggregateToHigherTfCandles(state.currentCandles, '1W');
-        }
-
-        if (titleEl) titleEl.textContent = `${titleText} (${higherCandles.length}봉)`;
+        if (titleEl) titleEl.textContent = `${resolved.titleBase} (${higherCandles.length}봉)`;
         if (higherCandles.length < 3) {
             chartEl.innerHTML = '<div style="padding:24px; text-align:center; color:#94a3b8; font-size:12px;">상위봉 집계에 필요한 캔들이 부족합니다.</div>';
+            updateSplitMtfHeaderBadges();
             return;
         }
 
@@ -16847,11 +17865,14 @@
         const themeOpts = getLightweightChartThemeOpts();
         const ch = LightweightCharts.createChart(chartEl, {
             width: Math.max(200, chartEl.clientWidth || 340),
-            height: Math.max(200, chartEl.clientHeight || 540),
+            height: Math.max(180, chartEl.clientHeight || 480),
             layout: themeOpts.layout,
             grid: themeOpts.grid,
             crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-            rightPriceScale: { borderColor: themeOpts.rightPriceScale.borderColor },
+            rightPriceScale: {
+                borderColor: themeOpts.rightPriceScale.borderColor,
+                mode: prefs.logScale ? LightweightCharts.PriceScaleMode.Logarithmic : LightweightCharts.PriceScaleMode.Normal
+            },
             timeScale: { borderColor: themeOpts.timeScale.borderColor, timeVisible: false }
         });
         const cs = ch.addCandlestickSeries({
@@ -16863,22 +17884,22 @@
         });
         cs.setData(higherCandles);
 
-        const sma20 = computeSimpleSmaData(higherCandles, 20);
-        const s20 = ch.addLineSeries({ color: '#f59e0b', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
-        if (sma20.length >= 2) s20.setData(sma20);
-        const sma60 = computeSimpleSmaData(higherCandles, 60);
-        const s60 = ch.addLineSeries({ color: '#10b981', lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
-        if (sma60.length >= 2) s60.setData(sma60);
-
         ch.timeScale().fitContent();
         state.splitMtfChart = ch;
         state.splitMtfSeries = cs;
-        state.splitMtfSma20Series = s20;
-        state.splitMtfSma60Series = s60;
-        syncSplitMtfHorizontalLines();
+
+        applySplitMtfIndicatorsOnCandles(higherCandles, false);
+
         if (state.replayMode && Array.isArray(state.currentCandles) && state.currentCandles.length >= 2) {
             syncSplitMtfForReplaySlice(state.currentCandles);
         }
+
+        ch.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
+            scheduleSplitMtfOverlayRedraw();
+            if (state.splitMtfRsiChart && lr) {
+                try { state.splitMtfRsiChart.timeScale().setVisibleLogicalRange(lr); } catch (e) {}
+            }
+        });
 
         ch.subscribeCrosshairMove((param) => {
             if (!state._syncingSplitXhair) {
@@ -16897,7 +17918,10 @@
         const wrap = document.getElementById('cs-chart-wrapper');
         const pane = document.getElementById('cs-split-mtf-pane');
         const btn = document.getElementById('cs-btn-split-mtf');
-        if (wrap) wrap.classList.toggle('cs-split-active', next);
+        if (wrap) {
+            wrap.classList.toggle('cs-split-active', next);
+            if (next) applySplitWidthPct(getSplitMtfPrefs().mainPct);
+        }
         if (pane) pane.style.display = next ? 'flex' : 'none';
         if (btn) btn.classList.toggle('active', next);
 
@@ -16907,6 +17931,8 @@
                 renderSplitMtfChart();
             });
         } else {
+            const pop = document.getElementById('cs-split-mtf-ind-pop');
+            if (pop) pop.style.display = 'none';
             destroySplitMtfChart();
             requestAnimationFrame(() => {
                 if (typeof window._csChartResizeHandler === 'function') window._csChartResizeHandler();

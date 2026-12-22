@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v114" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v115" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -650,6 +650,20 @@ def main():
         and "cs-btn-shortcuts" in cs_js
         and "state.tlExpanded = false" in cs_js
         and "포트폴리오 X-Ray" in (DIST / "dajavata_suite.js").read_text(encoding="utf-8"),
+    )
+    check(
+        "v115 Split MTF Phase 1-3 Indicators (ICT/BB/SuperTrend/VRVP/AutoFib/RefLines, TF/Log/Resizer/RSI/Volume, AVWAP/NW/AlphaTrend/VCP)",
+        "SPLIT_MTF_PREFS_KEY" in cs_js
+        and "cs-split-mtf-ind-pop" in cs_js
+        and "cs-split-mtf-overlay" in cs_js
+        and "cs-split-mtf-rsi-wrap" in cs_js
+        and "cs-split-mtf-tf-sel" in cs_js
+        and "cs-split-mtf-resizer" in cs_js
+        and "computeSplitSuperTrend" in cs_js
+        and "computeSplitNwKernel" in cs_js
+        and "computeSplitAlphaTrend" in cs_js
+        and "detectSplitVcpBase" in cs_js
+        and ".cs-split-mtf-ind-pop" in cs_css,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
