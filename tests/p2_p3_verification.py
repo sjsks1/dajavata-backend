@@ -45,7 +45,8 @@ def run_p2_p3_suite(base_url: str):
     static_checked = 0
     for path in ["/privacy.html"] + [f"/guide/{s}.html" for s in guide_slugs]:
         try:
-            body = urllib.request.urlopen(f"{base_url}{path}", timeout=10).read().decode("utf-8", "ignore")
+            req = urllib.request.Request(f"{base_url}{path}", headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"})
+            body = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
             if "DAJAVATA" not in body or "canonical" not in body:
                 static_ok = False
             static_checked += 1
