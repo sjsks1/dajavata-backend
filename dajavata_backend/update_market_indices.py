@@ -401,8 +401,73 @@ def build_daily_briefing(payload, base_dir):
     }
 
 
+def _sanitize_market_indices_payload(payload, prev_payload=None):
+    """[추가 06] indices/stocks 독립 품질 가드: 섹션별 급감(-30%), 가격 이상치, 미래 날짜 차단."""
+    if not isinstance(payload, dict):
+        return None
+    now_kst = datetime.datetime.now(KST)
+    max_allowed_dt = (now_kst + datetime.timedelta(days=2)).strftime("%Y-%m-%d")
+    upd = str(payload.get("updated_at") or "")
+    if len(upd) >= 10 and upd[:10] > max_allowed_dt:
+        payload["updated_at"] = now_kst.strftime("%Y-%m-%d %H:%M:%S")
+
+    raw_indices = payload.get("indices") if isinstance(payload.get("indices"), dict) else {}
+    clean_indices = {}
+    for k, v in raw_indices.items():
+        if not isinstance(v, dict):
+            continue
+        try:
+            px = float(v.get("price") or 0)
+        except Exception:
+            px = 0.0
+        hi = v.get("high")
+        lo = v.get("low")
+        if px <= 0:
+            continue
+        if hi is not None and lo is not None:
+            try:
+                if float(hi) < float(lo):
+                    continue
+            except Exception:
+                pass
+        clean_indices[str(k).strip().upper()] = v
+
+    raw_stocks = payload.get("stocks") if isinstance(payload.get("stocks"), dict) else {}
+    clean_stocks = {}
+    for k, v in raw_stocks.items():
+        if not isinstance(v, dict):
+            continue
+        try:
+            px = float(v.get("price") or 0)
+        except Exception:
+            px = 0.0
+        if px <= 0:
+            continue
+        clean_stocks[str(k).strip().upper()] = v
+
+    prev_indices = (prev_payload.get("indices") if isinstance(prev_payload, dict) and isinstance(prev_payload.get("indices"), dict) else {})
+    prev_stocks = (prev_payload.get("stocks") if isinstance(prev_payload, dict) and isinstance(prev_payload.get("stocks"), dict) else {})
+
+    # 독립 섹션별 급감(-30%) 또는 최소 하한 미달 시 직전 정상 섹션 원자적 보존
+    if len(clean_indices) < 5 or (len(prev_indices) >= 10 and len(clean_indices) < int(len(prev_indices) * 0.7)):
+        if prev_indices:
+            print(f"[MarketIndices][QualityGuard] indices 급감({len(prev_indices)}->{len(clean_indices)}), 직전 정상 indices 보존")
+            clean_indices = prev_indices
+    if len(clean_stocks) < 20 or (len(prev_stocks) >= 100 and len(clean_stocks) < int(len(prev_stocks) * 0.7)):
+        if prev_stocks:
+            print(f"[MarketIndices][QualityGuard] stocks 급감({len(prev_stocks)}->{len(clean_stocks)}), 직전 정상 stocks 보존")
+            clean_stocks = prev_stocks
+
+    if len(clean_indices) < 5 and len(clean_stocks) < 20:
+        return None
+    out = dict(payload)
+    out["indices"] = clean_indices
+    out["stocks"] = clean_stocks
+    return out
+
+
 def save_snapshot(payload):
-    if not payload or (len(payload.get("indices") or {}) < 5 and len(payload.get("stocks") or {}) < 20):
+    if not payload:
         print("[MarketIndices] Empty payload, skipping overwrite.")
         return False
 
@@ -413,11 +478,27 @@ def save_snapshot(payload):
         os.path.join(base_dir, "dajavata_backend", "data"),
         os.path.join(base_dir, "dajavata", "dist", "data"),
     ]
-    briefing_payload = build_daily_briefing(payload, base_dir)
+    prev_payload = None
+    for t_dir in target_dirs:
+        p = os.path.join(t_dir, "market_indices_cache.json")
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    prev_payload = json.load(f)
+                break
+            except Exception:
+                continue
+
+    safe_payload = _sanitize_market_indices_payload(payload, prev_payload)
+    if not safe_payload:
+        print("[MarketIndices] Payload failed quality guard, skipping overwrite.")
+        return False
+
+    briefing_payload = build_daily_briefing(safe_payload, base_dir)
     for t_dir in target_dirs:
         os.makedirs(t_dir, exist_ok=True)
         for fname, obj in (
-            ("market_indices_cache.json", payload),
+            ("market_indices_cache.json", safe_payload),
             ("daily_briefing.json", briefing_payload),
         ):
             target_path = os.path.join(t_dir, fname)
@@ -426,8 +507,8 @@ def save_snapshot(payload):
                 json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
             os.replace(tmp_path, target_path)
     print(
-        f"[MarketIndices] Saved {len(payload['indices'])} indices, {len(payload['stocks'])} KR stocks & daily_briefing.json "
-        f"(updated_at={payload['updated_at']}) to 3 data dirs."
+        f"[MarketIndices] Saved {len(safe_payload['indices'])} indices, {len(safe_payload['stocks'])} KR stocks & daily_briefing.json "
+        f"(updated_at={safe_payload['updated_at']}) to 3 data dirs."
     )
     return True
 

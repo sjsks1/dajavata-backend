@@ -529,19 +529,64 @@ document.addEventListener('DOMContentLoaded', () => {
     let isHandlingPopState = false;
     window._dajavataUserNavigated = false;
 
+    const VIEW_ALLOWED_URL_PARAMS = {
+        home: ['view'],
+        scanner: ['view', 'code', 'symbol', 'tf', 'preset', 'ql', 'cmp', 'compare', 'market'],
+        trader: ['view', 'tab', 'sub', 'code', 'action'],
+        quant: ['view', 'tab', 'market', 'sub', 'cat', 'month', 'code'],
+        'news-wire': ['view', 'tab', 'q', 'code'],
+        news: ['view', 'tab', 'q', 'code'],
+        'market-note': ['view', 'tab'],
+        'market-intel': ['view', 'tab'],
+        community: ['view', 'tab'],
+        screener: ['view', 'tab'],
+        watchlist: ['view', 'tab'],
+        themes: ['view', 'action', 'page', 'name'],
+        'theme-detail': ['view', 'name', 'page'],
+        stocks: ['view', 'page', 'name', 'filter', 'q'],
+        'all-stocks': ['view', 'page', 'name', 'filter', 'q'],
+        insights: ['view', 'page'],
+        insight: ['view', 'id', 'name'],
+        'insights-detail': ['view', 'id', 'name'],
+        company: ['view', 'page'],
+        'company-detail': ['view', 'id', 'name'],
+        learning: ['view', 'page'],
+        'learning-detail': ['view', 'id', 'name'],
+        math: ['view', 'page'],
+        'math-detail': ['view', 'id', 'name']
+    };
+
+    function getAllowedParamsForView(viewName) {
+        const v = String(viewName || '').trim();
+        if (!v) return null;
+        if (VIEW_ALLOWED_URL_PARAMS[v]) return VIEW_ALLOWED_URL_PARAMS[v];
+        if (v.startsWith('trader')) return VIEW_ALLOWED_URL_PARAMS.trader;
+        if (v.startsWith('quant')) return VIEW_ALLOWED_URL_PARAMS.quant;
+        return ['view', 'tab', 'page', 'id', 'name', 'action'];
+    }
+
     function updateUrlState(params, replace = false) {
         if (isHandlingPopState) return;
         if (!replace) window._dajavataUserNavigated = true;
         try {
             const url = new URL(window.location.href);
-            // 퀀트 허브가 아닌 화면으로 이동 시 잔여 market 파라미터 자동 정리
-            if (params.view !== 'quant' && !('market' in params)) {
+            // [P1-14] 뷰 전환 시 이전 뷰의 잔여 쿼리 파라미터(sub, code, market, preset 등) 화이트리스트 기반 자동 정리
+            if ('view' in params) {
+                const targetView = params.view;
+                const allowed = targetView ? new Set(getAllowedParamsForView(targetView)) : new Set();
+                Array.from(url.searchParams.keys()).forEach((k) => {
+                    if (!(k in params) && !allowed.has(k)) {
+                        url.searchParams.delete(k);
+                    }
+                });
+            }
+            if (params.view !== 'quant' && !('market' in params) && params.view !== 'scanner') {
                 url.searchParams.delete('market');
             }
             if (!('page' in params) && params.view !== undefined) {
                 url.searchParams.delete('page');
             }
-            if (!('code' in params) && params.view !== 'scanner') {
+            if (!('code' in params) && params.view !== 'scanner' && params.view !== 'trader') {
                 url.searchParams.delete('code');
             }
             Object.keys(params).forEach(k => {
@@ -1414,7 +1459,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     const cmpParam = params.get('cmp') || params.get('compare');
                     const curState = typeof window.ChartScanner.getState === 'function' ? window.ChartScanner.getState() : null;
                     const alreadySelected = curState && codeParam && String(curState.selectedStockCode || '').toUpperCase() === String(codeParam).trim().toUpperCase();
-                    const tfChanged = !!(tfParam && curState && String(curState.activeTimeframe || '').toLowerCase() !== String(tfParam).trim().toLowerCase());
+                    // [P1-13] 1m(1분봉) vs 1M(월봉) 대소문자 보존 비교 (기존 .toLowerCase() 충돌 수정)
+                    const normTfExact = (v) => {
+                        const s = String(v || '').trim();
+                        if (!s) return '';
+                        if (s === '1M' || s === '1m') return s;
+                        if (/^\d+m$/i.test(s) && !s.endsWith('M')) return s.toLowerCase();
+                        if (/^\d+h$/i.test(s)) return s.toLowerCase();
+                        return s.toUpperCase();
+                    };
+                    const tfChanged = !!(tfParam && curState && normTfExact(curState.activeTimeframe) !== normTfExact(tfParam));
                     if (codeParam && (!alreadySelected || tfChanged) && typeof window.ChartScanner.selectStock === 'function') {
                         window.ChartScanner.selectStock(codeParam, '', {
                             skipUrlSync: isPopState,
@@ -1424,7 +1478,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         window.ChartScanner.setTimeframe(tfParam, true);
                     }
                     if (presetParam && typeof window.ChartScanner.applyQuantPreset === 'function') {
-                        setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam), 120);
+                        setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam, { preview: true }), 120);
                     }
                     if (cmpParam && typeof window.ChartScanner.applyCompare === 'function') {
                         const curCmp = curState ? String(curState.compareSymbol || '').toUpperCase() : '';
@@ -1447,8 +1501,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (window.TraderRoom) {
                     currentMode = 'trader';
                     const resolvedTab = ['trader-today', 'trader-calc', 'trader-journal', 'trader-analytics'].includes(view) ? view : (tab || 'trader-today');
-                    window.TraderRoom.navigate(resolvedTab, {}, { skipUrlPush: true });
-                    setPageSeo("트레이더 룸", "다자바타 트레이더 맞춤형 매매 시나리오 및 리스크 관리 도구");
+                    // [P1-03] 뒤로가기/앞으로가기(popstate) 시 차트→계산기 전송 핸드오프 토큰 복원
+                    let restoredParams = {};
+                    if (resolvedTab === 'trader-calc' && typeof window.TraderRoom.resolveCalcHandoff === 'function') {
+                        restoredParams = window.TraderRoom.resolveCalcHandoff(window.history.state, params.get('code')) || {};
+                    }
+                    window.TraderRoom.navigate(resolvedTab, restoredParams, { skipUrlPush: true });
+                    const calcName = restoredParams && (restoredParams.stockName || restoredParams.symbol || restoredParams.code);
+                    if (resolvedTab === 'trader-calc' && calcName) {
+                        setPageSeo(`리스크 계산기 · ${calcName}`, "다자바타 트레이더 맞춤형 포지션 사이징 및 리스크 계산기");
+                    } else {
+                        setPageSeo("트레이더 룸", "다자바타 트레이더 맞춤형 매매 시나리오 및 리스크 관리 도구");
+                    }
                     return true;
                 }
             }
@@ -5203,6 +5267,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     symbol: activeStock.code,
                     code: activeStock.code,
                     market: isUs ? (activeStock.market || 'US') : (activeStock.market || activeTargets.market || 'KOSDAQ'),
+                    atrEstimated: !!activeTargets.atrEstimated,
+                    source: activeTargets.atrEstimated ? '종목 브리핑 (ATR 결측 · 3.5% 가정 기준)' : '종목 브리핑',
                     entryPrice: price,
                     stopPrice: stopP,
                     targetPrice: targetP
@@ -6071,7 +6137,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const last = candles[candles.length - 1];
             const prev = candles.length >= 2 ? candles[candles.length - 2] : last;
             const curPrice = last ? last.close : (stock.current_price || 0);
-            const atr = calcATR(candles, 14) || (curPrice * 0.035);
+            // [P1-12] ATR 결측 시 3.5% 가정 사용 여부를 명시적으로 기록·표시
+            const rawAtr = calcATR(candles, 14);
+            const atrEstimated = !(Number.isFinite(rawAtr) && rawAtr > 0);
+            const atr = atrEstimated ? (curPrice * 0.035) : rawAtr;
             const rsi = calcWilderRSI(candles, 14);
 
             // 이동평균선 계산
@@ -6102,6 +6171,7 @@ document.addEventListener('DOMContentLoaded', () => {
             activeTargets.stop = stopLoss;
             activeTargets.tp1 = tp1;
             activeTargets.tp2 = tp2;
+            activeTargets.atrEstimated = atrEstimated;
 
             const stopPct = curPrice > 0 ? (((stopLoss - curPrice) / curPrice) * 100).toFixed(2) : '0.00';
             const tp1Pct = curPrice > 0 ? (((tp1 - curPrice) / curPrice) * 100).toFixed(2) : '0.00';
@@ -6150,10 +6220,10 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('sb-sub-entry').textContent = `1차 핵심 지지선: ${fmt(support)} (20일선 ${fmt(ma20)})`;
 
             document.getElementById('sb-val-stop').textContent = `${fmt(stopLoss)} (${stopPct}%)`;
-            document.getElementById('sb-sub-stop').textContent = `이탈 시 추세 무효화 · 1주 손실폭 ${fmt(curPrice - stopLoss)}`;
+            document.getElementById('sb-sub-stop').textContent = `이탈 시 추세 무효화 · 1주 손실폭 ${fmt(curPrice - stopLoss)}${atrEstimated ? ' · (ATR 결측 · 3.5% 가정 기준)' : ''}`;
 
             document.getElementById('sb-val-target').textContent = `1차 ${fmt(tp1)} (+${tp1Pct}%)`;
-            document.getElementById('sb-sub-target').textContent = `2차 목표가: ${fmt(tp2)} (+${tp2Pct}%) · 손익비 1 : 2.0`;
+            document.getElementById('sb-sub-target').textContent = `2차 목표가: ${fmt(tp2)} (+${tp2Pct}%) · 손익비 1 : 2.0${atrEstimated ? ' (3.5% 가정)' : ''}`;
 
             const neglect52 = stock.neglect52 !== undefined ? Math.round(stock.neglect52) : '-';
             const rsiHtml = (rsi === null)

@@ -787,7 +787,8 @@
             watchTerms.forEach(w => registerPfItem(w.code, w.name));
             try {
                 const xrRaw = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
-                if (xrRaw && Array.isArray(xrRaw.holdings)) {
+                // [P1-11] 사용자가 직접 편집·저장한 X-Ray 포트폴리오만 모닝 브리핑/일정 알림에 연동
+                if (xrRaw && xrRaw.userEdited === true && Array.isArray(xrRaw.holdings)) {
                     xrRaw.holdings.forEach(h => { if (h) registerPfItem(h.code || h.symbol, h.name); });
                 }
             } catch (e) {}
@@ -1345,6 +1346,7 @@
             rebalance: 'none',
             benchmark: 'SPY',
             fxMode: 'exposed',
+            userEdited: false,
         };
     }
     function loadXRayState() {
@@ -1355,7 +1357,8 @@
             const raw = JSON.parse(rawStr || 'null');
             if (raw && Array.isArray(raw.holdings) && raw.holdings.length >= 1) {
                 const fxMode = raw.fxMode === 'hedged' ? 'hedged' : 'exposed';
-                return { ...def, ...raw, fxMode, loading: false, result: null, error: '' };
+                const userEdited = raw.userEdited === true;
+                return { ...def, ...raw, fxMode, userEdited, loading: false, result: null, error: '' };
             }
         } catch (e) {}
         return { ...def, loading: false, result: null, error: '' };
@@ -1375,6 +1378,7 @@
             xrayState.rebalance = next.rebalance || 'none';
             xrayState.benchmark = next.benchmark || 'SPY';
             xrayState.fxMode = next.fxMode === 'hedged' ? 'hedged' : 'exposed';
+            xrayState.userEdited = !!(raw && raw.userEdited === true);
             xrayState.result = null;
             xrayState.error = '';
             return true;
@@ -1382,7 +1386,10 @@
             return false;
         }
     }
-    function saveXRayState() {
+    function saveXRayState(markEdited = false) {
+        if (markEdited) xrayState.userEdited = true;
+        // [P1-11] 미편집 기본 예시 프리셋은 localStorage에 자동 기록하지 않아 뉴스·알림 오염 차단
+        if (!xrayState.userEdited) return;
         try {
             const serialized = JSON.stringify({
                 holdings: xrayState.holdings,
@@ -1392,6 +1399,7 @@
                 rebalance: xrayState.rebalance,
                 benchmark: xrayState.benchmark,
                 fxMode: xrayState.fxMode === 'hedged' ? 'hedged' : 'exposed',
+                userEdited: true,
             });
             localStorage.setItem(XRAY_STATE_KEY, serialized);
             _lastSavedXrayRaw = serialized;
@@ -1946,7 +1954,6 @@
 
     function renderPortfolioXRay(targetEl) {
         syncXRayFromStorage(false);
-        saveXRayState();
         const totalWeight = xrayState.holdings.reduce((s, h) => s + (Number(h.weight) || 0), 0);
         const benchNames = { SPY: 'S&P 500 (SPY)', QQQ: 'NASDAQ 100 (QQQ)', '069500': 'KOSPI 200 (KODEX)' };
 
@@ -2559,7 +2566,7 @@
                 const field = inp.getAttribute('data-xr-field');
                 if (xrayState.holdings[idx]) {
                     xrayState.holdings[idx][field] = field === 'weight' ? Number(inp.value) : inp.value.trim();
-                    saveXRayState();
+                    saveXRayState(true);
                     if (field === 'weight') {
                         const sum = xrayState.holdings.reduce((s, h) => s + (Number(h.weight) || 0), 0);
                         const sumEl = targetEl.querySelector('#dj-xr-weight-sum');
@@ -2576,6 +2583,7 @@
             btn.addEventListener('click', () => {
                 if (xrayState.holdings.length <= 1) return;
                 xrayState.holdings.splice(Number(btn.getAttribute('data-xr-del')), 1);
+                saveXRayState(true);
                 renderPortfolioXRay(targetEl);
             });
         });
@@ -2585,6 +2593,7 @@
             addBtn.addEventListener('click', () => {
                 if (xrayState.holdings.length < 8) {
                     xrayState.holdings.push({ code: '', name: '', weight: 10 });
+                    saveXRayState(true);
                     renderPortfolioXRay(targetEl);
                 }
             });
@@ -2596,13 +2605,14 @@
                 const n = xrayState.holdings.length;
                 const eq = Math.floor(100 / n);
                 xrayState.holdings.forEach((h, i) => { h.weight = i === 0 ? (100 - eq * (n - 1)) : eq; });
+                saveXRayState(true);
                 renderPortfolioXRay(targetEl);
             });
         }
 
         const bindSel = (id, key, isNum) => {
             const el = targetEl.querySelector(id);
-            if (el) el.addEventListener('change', () => { xrayState[key] = isNum ? Number(el.value) : el.value; saveXRayState(); });
+            if (el) el.addEventListener('change', () => { xrayState[key] = isNum ? Number(el.value) : el.value; saveXRayState(true); });
         };
         bindSel('#dj-xr-days', 'days', true);
         bindSel('#dj-xr-init', 'initialMan', true);
@@ -2615,7 +2625,7 @@
                 const mode = btn.getAttribute('data-xr-fxmode') === 'hedged' ? 'hedged' : 'exposed';
                 if (xrayState.fxMode === mode) return;
                 xrayState.fxMode = mode;
-                saveXRayState();
+                saveXRayState(false);
                 const hadResult = !!xrayState.result;
                 renderPortfolioXRay(targetEl);
                 if (hadResult && !xrayState.loading) {
@@ -2682,7 +2692,7 @@
                 if (mergedDupCount > 0 && clean.length > 0) {
                     xrayState.holdings = clean.map(h => ({ ...h }));
                 }
-                saveXRayState();
+                saveXRayState(false);
                 if (clean.length < 1) {
                     xrayState.error = '최소 1개 이상의 유효한 종목코드와 비중을 입력하세요.';
                     renderPortfolioXRay(targetEl);

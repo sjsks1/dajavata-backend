@@ -1757,34 +1757,82 @@ def main():
         "money_flow": money_flow_data
     }
 
-    # Safeguard: 외부 API 장애로 US/캘린더/머니플로우 주요 섹션이 빈 경우 기존 정상 캐시에서 해당 섹션 보존
+    # [추가 06] Safeguard: 빈 섹션 + 직전 대비 -30% 이상 급감 + 중복 코드 가드 적용 (직전 정상 캐시 원자적 보존)
     prev_cache = load_local_json("data/quant_hub_cache.json", default={}) or {}
-    if not payload["rising"]["us"].get("top") and (prev_cache.get("rising") or {}).get("us", {}).get("top"):
+
+    def _dedupe_by_code(arr):
+        if not isinstance(arr, list):
+            return arr
+        seen = set()
+        out = []
+        for item in arr:
+            if isinstance(item, dict):
+                k = str(item.get("code") or item.get("symbol") or item.get("s") or "").strip().upper()
+                if k:
+                    if k in seen:
+                        continue
+                    seen.add(k)
+            out.append(item)
+        return out
+
+    def _dropped_too_much(cur_len, prev_len, min_base=10):
+        return prev_len >= min_base and cur_len < int(prev_len * 0.7)
+
+    if isinstance(payload["rising"]["us"].get("top"), list):
+        payload["rising"]["us"]["top"] = _dedupe_by_code(payload["rising"]["us"]["top"])
+    prev_rising_us_top = ((prev_cache.get("rising") or {}).get("us") or {}).get("top") or []
+    cur_rising_us_top = payload["rising"]["us"].get("top") or []
+    if (not cur_rising_us_top or _dropped_too_much(len(cur_rising_us_top), len(prev_rising_us_top), 10)) and prev_rising_us_top:
         payload["rising"]["us"] = prev_cache["rising"]["us"]
-    if not payload["promising"]["us"] and (prev_cache.get("promising") or {}).get("us"):
-        payload["promising"]["us"] = prev_cache["promising"]["us"]
-    if not payload["market_view"]["us"] and (prev_cache.get("market_view") or {}).get("us"):
-        payload["market_view"]["us"] = prev_cache["market_view"]["us"]
-    if not payload["peer"]["us"] and (prev_cache.get("peer") or {}).get("us"):
-        payload["peer"]["us"] = prev_cache["peer"]["us"]
-    if not payload["etf_finder"]["us"] and (prev_cache.get("etf_finder") or {}).get("us"):
-        payload["etf_finder"]["us"] = prev_cache["etf_finder"]["us"]
-    if not payload["guru"]["us"].get("items") and (prev_cache.get("guru") or {}).get("us", {}).get("items"):
+
+    prev_prom_us = (prev_cache.get("promising") or {}).get("us") or []
+    if (not payload["promising"]["us"] or _dropped_too_much(len(payload["promising"]["us"]), len(prev_prom_us), 10)) and prev_prom_us:
+        payload["promising"]["us"] = prev_prom_us
+
+    prev_mv_us = (prev_cache.get("market_view") or {}).get("us") or []
+    if (not payload["market_view"]["us"] or _dropped_too_much(len(payload["market_view"]["us"]), len(prev_mv_us), 10)) and prev_mv_us:
+        payload["market_view"]["us"] = prev_mv_us
+
+    prev_peer_us = (prev_cache.get("peer") or {}).get("us") or {}
+    if (not payload["peer"]["us"] or (isinstance(prev_peer_us, dict) and _dropped_too_much(len(payload["peer"]["us"]), len(prev_peer_us), 5))) and prev_peer_us:
+        payload["peer"]["us"] = prev_peer_us
+
+    prev_etf_us = (prev_cache.get("etf_finder") or {}).get("us") or []
+    if (not payload["etf_finder"]["us"] or _dropped_too_much(len(payload["etf_finder"]["us"]), len(prev_etf_us), 10)) and prev_etf_us:
+        payload["etf_finder"]["us"] = prev_etf_us
+
+    prev_guru_us = ((prev_cache.get("guru") or {}).get("us") or {}).get("items") or []
+    cur_guru_us = payload["guru"]["us"].get("items") or []
+    if (not cur_guru_us or _dropped_too_much(len(cur_guru_us), len(prev_guru_us), 5)) and prev_guru_us:
         payload["guru"]["us"] = prev_cache["guru"]["us"]
+
     prev_cal = prev_cache.get("calendar") or {}
-    if not payload["calendar"].get("us_earnings") and prev_cal.get("us_earnings"):
-        payload["calendar"]["us_earnings"] = prev_cal["us_earnings"]
+    prev_cal_earn = prev_cal.get("us_earnings") or []
+    cur_cal_earn = payload["calendar"].get("us_earnings") or []
+    if (not cur_cal_earn or _dropped_too_much(len(cur_cal_earn), len(prev_cal_earn), 10)) and prev_cal_earn:
+        payload["calendar"]["us_earnings"] = prev_cal_earn
+
     cur_months = payload["calendar"].get("months") or {}
+    prev_months = prev_cal.get("months") or {}
     total_cal_events = sum(
         sum(len(v) for v in m.values() if isinstance(v, list))
         for m in cur_months.values() if isinstance(m, dict)
     )
-    if total_cal_events == 0 and prev_cal.get("months"):
-        payload["calendar"]["months"] = prev_cal["months"]
+    prev_total_cal_events = sum(
+        sum(len(v) for v in m.values() if isinstance(v, list))
+        for m in prev_months.values() if isinstance(m, dict)
+    )
+    if (total_cal_events == 0 or _dropped_too_much(total_cal_events, prev_total_cal_events, 30)) and prev_months:
+        payload["calendar"]["months"] = prev_months
+
     prev_mf = prev_cache.get("money_flow") or {}
     for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "cot", "fedRate", "treasuryYields"):
-        if not payload["money_flow"].get(mf_key) and prev_mf.get(mf_key):
-            payload["money_flow"][mf_key] = prev_mf[mf_key]
+        cur_v = payload["money_flow"].get(mf_key)
+        prev_v = prev_mf.get(mf_key)
+        cur_n = len(cur_v) if isinstance(cur_v, (list, dict)) else (1 if cur_v else 0)
+        prev_n = len(prev_v) if isinstance(prev_v, (list, dict)) else (1 if prev_v else 0)
+        if (not cur_v or _dropped_too_much(cur_n, prev_n, 10)) and prev_v:
+            payload["money_flow"][mf_key] = prev_v
 
     # Save and sync to all 3 data directories atomically (Rule #1.4 in AGENTS.md)
     target_dirs = [

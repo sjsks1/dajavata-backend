@@ -8510,6 +8510,15 @@
                 </div>
             `);
         }
+        if (state._urlPresetPreview) {
+            parts.push(`
+                <div class="cql-chip cql-oneil cql-tone-warn" id="cql-preset-preview-banner">
+                    <strong>👁️ 공유 프리셋 미리보기 (${esc(state._urlPresetPreview)})</strong>
+                    <span>내 기존 저장 설정을 덮어쓰지 않고 임시 미리보기 중입니다.</span>
+                    <button type="button" class="cql-fib-sel" id="cql-btn-save-preview-preset" style="margin-left:6px;">💾 내 설정으로 저장</button>
+                </div>
+            `);
+        }
         if (state.datasetMeta && state.datasetMeta.isFallbackDaily) {
             parts.push(`
                 <div class="cql-chip cql-oneil cql-tone-warn">
@@ -9146,6 +9155,12 @@
         if (barToggleBtn) barToggleBtn.addEventListener('click', () => { state.barCollapsed = !state.barCollapsed; savePrefs(); renderSummaryBar(); });
         const barResetBtn = bar.querySelector('#cql-bar-reset-all');
         if (barResetBtn) barResetBtn.addEventListener('click', () => applyQuantPreset('reset'));
+        const savePreviewBtn = bar.querySelector('#cql-btn-save-preview-preset');
+        if (savePreviewBtn) savePreviewBtn.addEventListener('click', () => {
+            state._urlPresetPreview = '';
+            savePrefs();
+            renderSummaryBar();
+        });
 
         // Bind Auto Fib inline control events
         if (state.showAutoFib) {
@@ -11047,10 +11062,12 @@
         return true;
     }
 
-    function applyQuantPreset(name) {
+    function applyQuantPreset(name, opts = {}) {
+        const isPreview = !!(opts && opts.preview);
         const allKeys = ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap', 'showMl', 'showCipher', 'showMdiv', 'showAtrend', 'showNw'];
         allKeys.forEach((k) => { state[k] = false; });
         state.barCollapsed = false;
+        state._urlPresetPreview = isPreview ? String(name || '') : '';
         if (name === 'avwap') {
             state.showAvwap = true;
             state.avwapShowHigh = true;
@@ -11089,7 +11106,10 @@
             state.mtfRsiDiv = true;
             state.mtfMacdColor = true;
         }
-        savePrefs();
+        // [P1-13] URL ?preset= 공유 링크 미리보기 시 개인 localStorage 설정 덮어쓰기 차단
+        if (!isPreview) {
+            savePrefs();
+        }
         syncAllToolbarCheckboxes();
         allKeys.forEach((k) => { if (state[k]) ensureComputed(k); });
         if (!state.showMtf) state.mtf = null;
@@ -11695,6 +11715,7 @@
             if (typeof state.redrawCallback === 'function') requestAnimationFrame(() => state.redrawCallback());
         },
         openBacktest: openBacktestModal,
+        applyPreset: applyQuantPreset,
         openConsensus: openConsensusModal,
         openTimeMachine: openTimeMachineModal,
         openGuide: openGuideModal,

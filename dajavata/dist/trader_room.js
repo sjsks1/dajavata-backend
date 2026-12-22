@@ -831,6 +831,7 @@
         plans: [
             {
                 id: "plan-sample-1",
+                isSample: true,
                 createdAt: new Date().toISOString(),
                 market: "KOSDAQ",
                 stockName: "원익IPS",
@@ -1831,33 +1832,37 @@
                     const stopSellFee = (qty * stopLoss) * 0.00195;
                     feeCost = buyFee + targetSellFee;
                     stopFeeCost = buyFee + stopSellFee;
-                    netProfit = Math.max(0, targetProfit - feeCost);
+                    // [P1-04] 비용 차감 후 음수 순손익을 0으로 클램프하지 않고 정직하게 보존
+                    netProfit = targetProfit - feeCost;
                     netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'futures') {
                     // 선물 계약당 왕복 수수료 (약 $4.5)
                     feeCost = qty * 4.5;
                     stopFeeCost = feeCost;
-                    netProfit = Math.max(0, targetProfit - feeCost);
+                    netProfit = targetProfit - feeCost;
                     netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'us') {
                     feeCost = Math.max(1, notionalValue * 0.0005);
                     stopFeeCost = feeCost;
-                    netProfit = Math.max(0, targetProfit - feeCost);
+                    netProfit = targetProfit - feeCost;
                     netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'crypto') {
                     // 코인 선물 거래 수수료 (왕복 0.08%)
                     feeCost = notionalValue * 0.0008;
                     stopFeeCost = feeCost;
-                    netProfit = Math.max(0, targetProfit - feeCost);
+                    netProfit = targetProfit - feeCost;
                     netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'custom') {
                     // 사용자 정의 왕복 수수료 (기본 0.10%)
                     feeCost = notionalValue * customFeeRate;
                     stopFeeCost = feeCost;
-                    netProfit = Math.max(0, targetProfit - feeCost);
+                    netProfit = targetProfit - feeCost;
                     netLoss = (qty * lossPerUnit) + stopFeeCost;
                 }
             }
+            const netRrRatio = (includeFees && feeCost > 0 && netLoss > 0 && targetPrice > 0 && rrRatio > 0)
+                ? (netProfit / netLoss)
+                : rrRatio;
 
             // 안전 경고 체크
             const warnings = [];
@@ -1880,7 +1885,9 @@
             if (notionalValue > capital && (assetType === 'krx' || assetType === 'us')) {
                 warnings.push("⚠️ 계좌 총 예수금을 초과하는 포지션 규모입니다! (미수/신용 위험 주의)");
             }
-            if (targetPrice > 0 && rrRatio > 0 && rrRatio < 1.5) {
+            if (targetPrice > 0 && rrRatio > 0 && includeFees && feeCost > 0 && netProfit < 0) {
+                warnings.push("⚠️ 목표가가 왕복 수수료·거래세 손익분기 미만입니다. 목표가 도달 시에도 실질 순손실이 발생하므로 목표가를 높이거나 진입 구조를 재검토하세요.");
+            } else if (targetPrice > 0 && rrRatio > 0 && netRrRatio < 1.5) {
                 warnings.push("⚠️ 목표 손익비가 1:1.5 미만입니다. 최소 1:2 이상의 유리한 자리를 기다리는 것을 권장합니다.");
             }
             if (lossPercent > 10 && (assetType === 'krx' || assetType === 'us')) {
@@ -4061,17 +4068,21 @@
 
                     ${res.rrRatio > 0 ? (() => {
                         const effRr = (res.feeCost > 0 && res.netLoss > 0) ? (res.netProfit / res.netLoss) : res.rrRatio;
+                        const dispNet = res.feeCost > 0 ? res.netProfit : res.targetProfit;
+                        const isNegNet = dispNet < 0;
+                        const netSign = isNegNet ? '-' : '+';
+                        const rSign = effRr < 0 ? '-' : '+';
                         return `
                         <div class="tw-calc-result-row">
                             <span class="k">${res.feeCost > 0 ? '실질 손익비 (수수료 차감)' : '목표 손익비 (Risk/Reward)'}</span>
                             <span class="v ${effRr >= 2 ? 'pos' : (effRr >= 1.5 ? '' : 'neg')}">
                                 <strong>1 : ${formatNumber(effRr, 2)}</strong>
-                                ${effRr >= 2 ? '<span style="font-size:11px; margin-left:4px;" class="tw-badge tw-badge-status-active">우수</span>' : ''}
+                                ${effRr >= 2 ? '<span style="font-size:11px; margin-left:4px;" class="tw-badge tw-badge-status-active">우수</span>' : (isNegNet ? '<span style="font-size:11px; margin-left:4px;" class="tw-badge tw-badge-status-cancel">손익분기 미달</span>' : '')}
                             </span>
                         </div>
                         <div class="tw-calc-result-row">
-                            <span class="k">${res.feeCost > 0 ? '목표 익절 시 실질 순수익 (세후)' : '목표 익절 시 기대 수익'}</span>
-                            <span class="v pos">+${formatAssetVal(res.feeCost > 0 ? res.netProfit : res.targetProfit, currentAsset)} (+${formatNumber(effRr, 2)}R)</span>
+                            <span class="k">${res.feeCost > 0 ? '목표 익절 시 실질 순손익 (세후)' : '목표 익절 시 기대 수익'}</span>
+                            <span class="v ${isNegNet ? 'neg' : 'pos'}">${netSign}${formatAssetVal(Math.abs(dispNet), currentAsset)} (${rSign}${formatNumber(Math.abs(effRr), 2)}R)</span>
                         </div>
                         `;
                     })() : ''}
@@ -7456,8 +7467,64 @@
         getUsdKrwMeta() { return getUsdKrwMeta(); },
         hydrateFxRateAsync(cb) { return hydrateFxRateAsync(cb); },
 
+        // [P1-03] 차트/브리핑→리스크 계산기 전송 핸드오프 세션 저장/복원 (민감 수치 URL 미노출)
+        _saveCalcHandoff(params) {
+            if (!params || typeof params !== 'object') return null;
+            const hasPayload = Number(params.entryPrice) > 0 || Number(params.stopPrice || params.stopLoss) > 0 || Number(params.targetPrice) > 0 || !!(params.stockName || params.symbol || params.code);
+            if (!hasPayload) return null;
+            const token = 'ho_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+            const safePayload = {
+                assetType: params.assetType || '',
+                currency: params.currency || '',
+                stockName: params.stockName || params.name || '',
+                symbol: params.symbol || params.code || '',
+                code: params.code || params.symbol || '',
+                market: params.market || '',
+                direction: params.direction || 'Long',
+                timeframe: params.timeframe || '',
+                source: params.source || '',
+                atrEstimated: !!params.atrEstimated,
+                entryPrice: Number(params.entryPrice) || 0,
+                stopPrice: Number(params.stopPrice != null ? params.stopPrice : params.stopLoss) || 0,
+                targetPrice: Number(params.targetPrice) || 0,
+                savedAt: Date.now()
+            };
+            try {
+                const raw = sessionStorage.getItem('dajavata_calc_handoff_v1');
+                const map = (raw ? JSON.parse(raw) : {}) || {};
+                map[token] = safePayload;
+                const keys = Object.keys(map);
+                if (keys.length > 12) {
+                    keys.sort((a, b) => (Number(map[a] && map[a].savedAt) || 0) - (Number(map[b] && map[b].savedAt) || 0));
+                    for (let i = 0; i < keys.length - 12; i++) delete map[keys[i]];
+                }
+                sessionStorage.setItem('dajavata_calc_handoff_v1', JSON.stringify(map));
+            } catch (e) {}
+            return { token, payload: safePayload };
+        },
+        resolveCalcHandoff(histState, codeFallback) {
+            try {
+                const token = histState && histState.calcHandoffToken;
+                const raw = sessionStorage.getItem('dajavata_calc_handoff_v1');
+                const map = (raw ? JSON.parse(raw) : {}) || {};
+                if (token && map[token]) return { ...map[token] };
+                if (histState && histState.calcParams && typeof histState.calcParams === 'object') {
+                    return { ...histState.calcParams };
+                }
+                if (codeFallback) {
+                    const norm = String(codeFallback).trim().toUpperCase();
+                    const candidates = Object.values(map)
+                        .filter(p => p && String(p.code || p.symbol || '').trim().toUpperCase() === norm)
+                        .sort((a, b) => (Number(b.savedAt) || 0) - (Number(a.savedAt) || 0));
+                    if (candidates.length) return { ...candidates[0] };
+                }
+            } catch (e) {}
+            return {};
+        },
+
         navigate(viewAction, params = {}, navOptions = {}) {
             this.currentView = viewAction;
+            const handoffInfo = (viewAction === 'trader-calc') ? this._saveCalcHandoff(params) : null;
 
             // 주소창 URL & 뒤로가기 히스토리 동기화 (차트 스캐너/타임머신 → 계산기 전환 포함)
             try {
@@ -7465,18 +7532,33 @@
                     const curParams = new URLSearchParams(window.location.search);
                     const curView = curParams.get('view') || '';
                     const curTab = curParams.get('tab') || '';
+                    const curCode = (curParams.get('code') || '').trim().toUpperCase();
+                    const normCode = params && (params.code || params.symbol) ? String(params.code || params.symbol).trim() : '';
                     const alreadySame = (curView === 'trader' && curTab === viewAction) || (curView === viewAction);
-                    if (!alreadySame && window.history && typeof window.history.pushState === 'function') {
+                    const sameCode = !normCode || curCode === normCode.toUpperCase();
+                    if (window.history && typeof window.history.pushState === 'function') {
                         const nextUrl = new URL(window.location.href);
                         nextUrl.search = '';
                         nextUrl.searchParams.set('view', 'trader');
                         nextUrl.searchParams.set('tab', viewAction);
-                        const normCode = params && (params.code || params.symbol);
                         if (viewAction === 'trader-calc' && normCode) {
-                            nextUrl.searchParams.set('code', String(normCode).trim());
+                            nextUrl.searchParams.set('code', normCode);
                         }
-                        window.history.pushState({ view: 'trader', tab: viewAction }, '', nextUrl.pathname + nextUrl.search);
+                        const histObj = { view: 'trader', tab: viewAction };
+                        if (handoffInfo) {
+                            histObj.calcHandoffToken = handoffInfo.token;
+                            histObj.calcParams = handoffInfo.payload;
+                        }
+                        if (!alreadySame || !sameCode) {
+                            window.history.pushState(histObj, '', nextUrl.pathname + nextUrl.search);
+                        } else if (handoffInfo && typeof window.history.replaceState === 'function') {
+                            window.history.replaceState(histObj, '', nextUrl.pathname + nextUrl.search);
+                        }
                     }
+                }
+                if (viewAction === 'trader-calc' && typeof window.dajavataUpdateSeoMeta === 'function') {
+                    const cNm = params && (params.stockName || params.symbol || params.code);
+                    if (cNm) window.dajavataUpdateSeoMeta(`리스크 계산기 · ${cNm}`, '다자바타 트레이더 포지션 사이징 및 리스크 계산기');
                 }
             } catch (e) {}
 

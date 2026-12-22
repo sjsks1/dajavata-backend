@@ -460,20 +460,58 @@ async def main():
         # Save details
         theme_details[theme['name']] = theme_stock_data
 
-    # 7. Save to JSON (안전장치: 빈 데이터 덮어쓰기 방지)
-    all_stocks_list = list(stock_metrics_dict.values())
+    # 7. Save to JSON ([추가 06] 빈 데이터·급감률(-30%)·중복 코드·이상치 가드 적용)
+    # 중복 종목코드 제거 및 가격/등락률 sanity 검증
+    dedup_stocks = {}
+    for st in stock_metrics_dict.values():
+        if not isinstance(st, dict):
+            continue
+        code = str(st.get('code') or '').strip().upper()
+        px = st.get('current_price')
+        try:
+            px_num = float(px) if px is not None else 0.0
+        except Exception:
+            px_num = 0.0
+        if not code or not (px_num > 0):
+            continue
+        dedup_stocks[code] = st
+    all_stocks_list = list(dedup_stocks.values())
+
+    _script_dir = os.path.dirname(os.path.abspath(__file__))
+    _base_dir = os.path.dirname(_script_dir) if os.path.basename(_script_dir) == 'dajavata_backend' else _script_dir
+    target_dirs = [
+        os.path.join(_base_dir, 'data'),
+        os.path.join(_base_dir, 'dajavata_backend', 'data'),
+        os.path.join(_base_dir, 'dajavata', 'dist', 'data'),
+    ]
+
+    def _load_prev_len(fname):
+        for td in target_dirs:
+            p = os.path.join(td, fname)
+            if os.path.exists(p):
+                try:
+                    with open(p, 'r', encoding='utf-8') as f:
+                        prev = json.load(f)
+                    if isinstance(prev, (list, dict)):
+                        return len(prev)
+                except Exception:
+                    continue
+        return 0
+
+    prev_themes_cnt = _load_prev_len('theme_cache.json')
+    prev_stocks_cnt = _load_prev_len('all_stocks.json')
+    themes_dropped = prev_themes_cnt >= 20 and len(final_themes) < int(prev_themes_cnt * 0.7)
+    stocks_dropped = prev_stocks_cnt >= 100 and len(all_stocks_list) < int(prev_stocks_cnt * 0.7)
+
     if not final_themes or len(theme_details) == 0 or len(all_stocks_list) == 0:
         print("⚠️ 테마 또는 종목 상세 데이터가 비어있어(0건) 파일 덮어쓰기를 건너뜁니다 (기존 데이터 100% 보존).")
+    elif themes_dropped or stocks_dropped:
+        print(
+            f"⚠️ [QualityGuard] 비정상 급감 감지 — 테마 {prev_themes_cnt}->{len(final_themes)}, "
+            f"종목 {prev_stocks_cnt}->{len(all_stocks_list)} (-30% 초과). 기존 정상 캐시 보존!"
+        )
     else:
         print("Saving to JSON files...")
-        _script_dir = os.path.dirname(os.path.abspath(__file__))
-        _base_dir = os.path.dirname(_script_dir) if os.path.basename(_script_dir) == 'dajavata_backend' else _script_dir
-        target_dirs = [
-            os.path.join(_base_dir, 'data'),
-            os.path.join(_base_dir, 'dajavata_backend', 'data'),
-            os.path.join(_base_dir, 'dajavata', 'dist', 'data'),
-        ]
-        
         for t_dir in target_dirs:
             os.makedirs(t_dir, exist_ok=True)
             for fname, payload in [

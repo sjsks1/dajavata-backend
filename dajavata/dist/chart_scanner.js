@@ -999,10 +999,13 @@
             signalText = `단기 변동폭 수축 (일간 ${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%)`;
             signalBasis = `일간 ${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%${d3 !== null ? ` · 3일 ${d3 >= 0 ? '+' : ''}${d3.toFixed(2)}%` : ''}`;
         } else if (d1 >= 2.5 && (d3 === null || d3 >= 3.5)) {
+            // [P1-02] 가격 모멘텀만으로 '실측 외인·기관 쌍끌이' 단정 금지 — 후보와 실측 명확 분리
             strategy = 'dual-buying';
-            strategyName = '외인·기관 쌍끌이';
+            strategyName = isOverseas ? '강세 모멘텀 후보' : '수급 강세 후보';
             signalText = `강세 모멘텀 +${d1.toFixed(2)}%${d3 !== null ? ` (3일 +${d3.toFixed(1)}%)` : ''}`;
-            signalBasis = `일간 +${d1.toFixed(2)}%${d3 !== null ? ` · 3일 +${d3.toFixed(1)}%` : ''} (실측 수급은 차트 내 매집대 확인)`;
+            signalBasis = isOverseas
+                ? `일간 +${d1.toFixed(2)}%${d3 !== null ? ` · 3일 +${d3.toFixed(1)}%` : ''} (미국주 가격·거래량 모멘텀 기준)`
+                : `일간 +${d1.toFixed(2)}%${d3 !== null ? ` · 3일 +${d3.toFixed(1)}%` : ''} (후보 · 실측 외인·기관 순매수는 차트 매집대 조회 시 확인)`;
         } else if (neg52 !== null && neg52 <= 30 && d1 > 0) {
             strategy = 'rsi-gold';
             strategyName = 'Wilder RSI 골든크로스';
@@ -1684,7 +1687,7 @@
             const isRecentLive = !!(stock._liveQuoteTs && (Date.now() - stock._liveQuoteTs < 120000));
             const lastDayStr = timeToDayStr(lastCandleTime, false);
             const todayStr = getTodayMarketDateStr(false);
-            if (isRecentLive && hasNaverLive && lastDayStr && todayStr && lastDayStr === todayStr) {
+            if (isRecentLive && hasNaverLive && Math.abs(Number(stock._liveNaverDay1) - Number(liveDayChangePct)) < 15) {
                 const naverDay1 = Number(stock._liveNaverDay1);
                 stock.dailyChangeRate = naverDay1;
                 stock.changeRate = naverDay1;
@@ -2542,7 +2545,7 @@
                             🎯 볼린저 밴드 스퀴즈 <span class="cs-strategy-count" id="count-bb-squeeze">0</span>
                         </button>
                         <button class="cs-strategy-chip" data-strategy="dual-buying">
-                            💎 외인·기관 쌍끌이 <span class="cs-strategy-count" id="count-dual-buying">0</span>
+                            💎 수급 강세·쌍끌이 <span class="cs-strategy-count" id="count-dual-buying">0</span>
                         </button>
                     </div>
                 </header>
@@ -8452,7 +8455,8 @@
                 const url = new URL(window.location.origin + '/');
                 url.searchParams.set('view', 'scanner');
                 url.searchParams.set('code', code);
-                if (tf && tf !== '1D') url.searchParams.set('tf', tf);
+                // [P1-13] 1D 포함 타임프레임 항상 명시하여 공유 링크 주기 모호성 제거
+                url.searchParams.set('tf', tf || '1D');
                 if (state.lastAppliedPreset) {
                     url.searchParams.set('preset', state.lastAppliedPreset);
                 } else if (window.ChartQuantLab && typeof window.ChartQuantLab.getActiveKeys === 'function') {
@@ -9683,6 +9687,9 @@
                 value: Number((firstStock * (m.compClose / firstComp)).toFixed(2))
             }));
 
+            // [P1-08] 지연 응답 시 최신 시퀀스 및 차트 인스턴스 재검증
+            if (myCompareSeq !== compareReqSeq || !state.chartInstance || !state.currentCandles || state.currentCandles.length < 5) return;
+
             state.compareSeries = state.chartInstance.addLineSeries({
                 color: '#fbbf24',
                 lineWidth: 2,
@@ -9720,6 +9727,8 @@
             });
             renderDevilsAdvocateCard(state.currentStock);
         } catch (e) {
+            // [P1-08] 구요청 취소/오류가 신규 비교 오버레이 배지를 덮어쓰지 않도록 시퀀스 가드
+            if (myCompareSeq !== compareReqSeq) return;
             state.lastCompareAlpha = null;
             state.lastCompareLabel = '';
             if (badge) badge.style.display = 'none';
@@ -10075,6 +10084,8 @@
     function setTimeframe(tf, shouldReload = true) {
         const norm = normalizeTfParam(tf) || '1D';
         const prevTf = state.activeTimeframe;
+        // [P1-08] 주기 전환 시 진행 중인 비교 오버레이 요청 즉시 무효화
+        if (norm !== prevTf) compareReqSeq++;
         state.activeTimeframe = norm;
         state._urlTfOverride = false;
         syncTimeframeUi(norm);
@@ -10168,6 +10179,7 @@
             map[code] = {
                 score: (summary.score !== null && summary.score !== undefined && Number.isFinite(Number(summary.score))) ? Math.round(Number(summary.score)) : null,
                 mtfDir: summary.mtfDir || null,
+                mtfSource: summary.mtfSource || 'EMA',
                 bullCount: (summary.bullCount !== null && summary.bullCount !== undefined && Number.isFinite(Number(summary.bullCount))) ? Math.max(0, Math.round(Number(summary.bullCount))) : 0,
                 bearCount: (summary.bearCount !== null && summary.bearCount !== undefined && Number.isFinite(Number(summary.bearCount))) ? Math.max(0, Math.round(Number(summary.bearCount))) : 0,
                 tf: String(summary.tf || state.activeTimeframe || '1D').trim() || '1D',
@@ -10198,7 +10210,9 @@
             const isUp = qc.mtfDir === 'up';
             const tfRaw = String(qc.tf || '1D').trim();
             const tfPref = tfRaw === '1D' ? '일' : (tfRaw === '1W' ? '주' : (tfRaw === '1M' ? '월' : (tfRaw === '1Y' ? '년' : tfRaw)));
-            return `<span class="cs-qcache-pill ${isUp ? 'is-bull' : 'is-bear'}" title="세션 캐시 ${escCsHtml(tfPref)} 추세">${escCsHtml(tfPref)}${isUp ? '▲' : '▼'}</span>`;
+            // [P1-09] 좌측 마이크로 배지의 지표 출처(EMA/MACD) 명시
+            const srcTag = String(qc.mtfSource || 'EMA');
+            return `<span class="cs-qcache-pill ${isUp ? 'is-bull' : 'is-bear'}" title="세션 캐시 ${escCsHtml(tfPref)} ${escCsHtml(srcTag)} 추세">${escCsHtml(tfPref)}${escCsHtml(srcTag)}${isUp ? '▲' : '▼'}</span>`;
         }
         return '';
     }
@@ -10206,14 +10220,19 @@
         const st = state.currentStock;
         if (!st || !st.code) return;
         const cleanCode = String(st.code).trim().toUpperCase();
+        // [P1-08] currentStock과 실제 로드 완료된 캔들 종목이 다르면 세션 캐시(qcache) 오염 차단
+        if (state.loadedStockCode && String(state.loadedStockCode).trim().toUpperCase() !== cleanCode) return;
+        if (state.isLoadingChart) return;
         const qlSum = (window.ChartQuantLab && typeof window.ChartQuantLab.getCompactQuantSummary === 'function')
             ? window.ChartQuantLab.getCompactQuantSummary()
             : null;
         let score = (qlSum && qlSum.code === cleanCode) ? qlSum.score : null;
         let mtfDir = (qlSum && qlSum.code === cleanCode) ? qlSum.mtfDir : null;
+        let mtfSource = (qlSum && qlSum.code === cleanCode && qlSum.mtfDir) ? 'MACD' : 'EMA';
         const bullCount = (qlSum && qlSum.code === cleanCode) ? (qlSum.bullCount || 0) : 0;
         const bearCount = (qlSum && qlSum.code === cleanCode) ? (qlSum.bearCount || 0) : 0;
         if (!mtfDir && Array.isArray(state.currentCandles) && state.currentCandles.length >= 5) {
+            mtfSource = 'EMA';
             const bars = state.currentCandles;
             const period = Math.min(20, bars.length);
             const k = 2 / (period + 1);
@@ -10234,7 +10253,7 @@
             }
         }
         if (score === null && !mtfDir && !bullCount && !bearCount) return;
-        const entry = { score, mtfDir, bullCount, bearCount, tf: state.activeTimeframe || '1D' };
+        const entry = { score, mtfDir, mtfSource, bullCount, bearCount, tf: state.activeTimeframe || '1D' };
         writeScannerQuantCacheEntry(cleanCode, entry);
         // 활성 종목 카드의 마이크로 배지 즉시 갱신 (리스트 전체 리렌더 없음)
         const card = document.querySelector(`.cs-stock-item[data-code="${cleanCode}"] .cs-stock-item-bottom-meta`);
@@ -10519,6 +10538,21 @@
                     entry.signalStatus = (hasChg && chg < 0) ? 'warn' : 'good';
                 }
                 promotedPending = true;
+            } else if (hasChg && entry.verificationLevel !== 'verified' && (!Number.isFinite(prevChg) || Math.abs(prevChg - chg) > 1e-4)) {
+                // [P1-01] 실시간 시세 갱신 시 후보(미실측) 종목의 파생 signalText/signalBasis도 최신 등락률과 동시 갱신
+                const isOv = isUsStockSafe(entry);
+                const det = classifyDeterministicStrategy({
+                    current_price: px,
+                    day1: chg,
+                    day3: entry.day3,
+                    high52: entry.high52,
+                    neglect52: entry.neglect52,
+                    update: formatKstHmsNow()
+                }, isOv);
+                entry.signalText = det.signalText;
+                entry.signalBasis = det.signalBasis;
+                entry.signalUpdatedAt = det.signalUpdatedAt;
+                entry.signalStatus = chg < 0 ? 'warn' : 'good';
             }
             updated = true;
         };
@@ -10901,9 +10935,18 @@
             const krOpen = isMarketCurrentlyOpen(false);
             const usOpen = isMarketCurrentlyOpen(true);
             const anyOpen = (state.marketFilter === 'overseas') ? usOpen : (krOpen || usOpen);
+            state.liveListLastAttemptTs = Date.now();
+            const fmtTsKst = (ms) => {
+                try {
+                    return new Intl.DateTimeFormat('ko-KR', {
+                        timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+                    }).format(new Date(ms));
+                } catch (e) { return formatKstHmsNow(); }
+            };
             if (anySuccess) {
                 state.liveListLastSyncTs = Date.now();
-                const tStr = formatKstHmsNow();
+                state.liveListLastSuccessTs = state.liveListLastSyncTs;
+                const tStr = fmtTsKst(state.liveListLastSuccessTs);
                 if (anyOpen) {
                     setLiveSyncStatusUi('is-live', `실시간 ${tStr}`);
                 } else {
@@ -10912,12 +10955,15 @@
                 if (manual) {
                     showScannerToast(`최신 시세 동기화 완료 (${changedCodes.size}종목 반영 · 화면 ${patchedDom}건 갱신)`);
                 }
-            } else if (!state.liveListLastSyncTs) {
+            } else if (!state.liveListLastSuccessTs && !state.liveListLastSyncTs) {
                 setLiveSyncStatusUi('is-fallback', '스냅샷 기준');
                 if (manual) showScannerToast('실시간 시세 서버 응답이 지연되어 스냅샷을 유지합니다.');
             } else {
-                const tStr = formatKstHmsNow();
-                setLiveSyncStatusUi(anyOpen ? 'is-live' : 'is-closed', anyOpen ? `실시간 ${tStr}` : `종가 ${tStr.slice(0, 5)} 기준`);
+                // [P1-07] 갱신 실패 시 현재 시각으로 덮어쓰지 않고 직전 성공 시각(lastSuccessTs) 정직 보존
+                const lastOkMs = state.liveListLastSuccessTs || state.liveListLastSyncTs;
+                const okStr = fmtTsKst(lastOkMs);
+                setLiveSyncStatusUi('is-fallback', anyOpen ? `직전 성공 ${okStr} (갱신 지연)` : `종가 ${okStr.slice(0, 5)} (지연)`);
+                if (manual) showScannerToast(`실시간 시세 갱신 실패 · 직전 성공 시세(${okStr})를 유지합니다.`);
             }
             return changedCodes.size;
         } finally {
@@ -11231,6 +11277,8 @@
         closeMyPosPopover();
         if (state.replayMode) stopBarReplay();
         const mySeq = ++selectStockSeq;
+        // [P1-08] 종목 전환 시 진행 중인 비교 오버레이 비동기 응답 즉시 무효화
+        compareReqSeq++;
         const cleanCode = String(code).trim().toUpperCase();
         const prevSelectedCode = state.selectedStockCode || '';
         const isNewStock = cleanCode !== prevSelectedCode;
@@ -11445,9 +11493,10 @@
         // 캔들 데이터셋 로드 (빠른 연속 클릭 시 이전 종목 응답 무시)
         const dataset = await fetchLiveChartDataset(stock, state.activeTimeframe);
         clearTimeout(loadTimer);
+        // [P1-08] 최신 요청만 로딩 배너 해제 (구요청이 신규 종목 로딩 스피너를 끄는 현상 차단)
+        if (mySeq !== selectStockSeq) return;
         const existingPill = document.getElementById('cs-chart-loading-pill');
         if (existingPill) existingPill.style.display = 'none';
-        if (mySeq !== selectStockSeq) return;
 
         // 모든 실시간 API 응답 지연 시 가짜 사인파 차트 대신 정직한 재시도 안내 표시
         if (dataset.isUnavailable || !dataset.candles || dataset.candles.length === 0) {
@@ -12116,7 +12165,17 @@
             });
         });
 
-        const sortedSignals = allSignals.slice(-6).reverse();
+        // [P1-05] ICT + HTS 합본 시 동일 epoch 기준 내림차순 정렬 후 최신 6건 추출 (동시 봉 복수 신호 보존)
+        const toSigEpoch = (t) => {
+            if (typeof t === 'number' && Number.isFinite(t)) return t > 1e12 ? t : t * 1000;
+            const ms = Date.parse(String(t || ''));
+            return Number.isFinite(ms) ? ms : 0;
+        };
+        const sortedSignals = allSignals
+            .map((sig, idx) => ({ sig, epoch: toSigEpoch(sig.time), idx }))
+            .sort((a, b) => (b.epoch - a.epoch) || (b.idx - a.idx))
+            .slice(0, 6)
+            .map((x) => x.sig);
 
         const signalsTableHtml = sortedSignals.length > 0 ? `
             <table class="cs-data-table">
@@ -12142,6 +12201,11 @@
         ` : `<div style="padding: 24px; text-align: center; color: var(--cs-text-muted); font-size: 12px;">현재 차트 주기에서 최근 발생한 타점 신호가 없습니다.</div>`;
 
         // 2. 활성화된 ICT 구름대(Zone) 가격 정보 표 (차트와 동일한 종류별 공정 쿼터 동기화)
+        // [P1-06] 전체 활성 / 필터 통과 / 차트·표 표시 3단계 수량 정직 분리
+        const allActiveZones = (state.currentICTZones || []).filter(z => z && z.active);
+        const filteredActiveZones = state.showICTZones
+            ? allActiveZones.filter(z => state.cloudZoneTypes[z.type] !== false)
+            : [];
         const activeZones = state.showICTZones
             ? selectDisplayICTZones(state.currentICTZones, 'table')
             : [];
@@ -12200,11 +12264,16 @@
             : `기준: ${actualTfBrLabel} 차트 시세`;
         const bullZonesCnt = activeZones.filter(isBullishZone).length;
         const bearZonesCnt = activeZones.filter(isBearishZone).length;
+        const totalBullActiveCnt = allActiveZones.filter(isBullishZone).length;
+        const totalBearActiveCnt = allActiveZones.filter(isBearishZone).length;
         const rsiNow = state.currentRSIInfo && state.currentRSIInfo.latestRSI !== null ? `Wilder RSI(14) ${state.currentRSIInfo.latestRSI}` : null;
         const dynamicReasonHtml = (() => {
             const parts = [];
             if (stock.signalBasis) parts.push(`분류 근거: <strong>${escCsHtml(stock.signalBasis)}</strong> (스냅샷 ${escCsHtml(stock.signalUpdatedAt || '최신')})`);
-            parts.push(`현재 ${escCsHtml(actualTfBrLabel)} 종가 ${formatPrice(stock.price, isOverseas)} 기준 활성 지지/구름대 ${bullZonesCnt}개 · 저항 ${bearZonesCnt}개${rsiNow ? ` · ${escCsHtml(rsiNow)}` : ''}가 관측됩니다.`);
+            const zoneSummaryTxt = (allActiveZones.length !== activeZones.length)
+                ? `전체 활성 ${allActiveZones.length}개(지지 ${totalBullActiveCnt}·저항 ${totalBearActiveCnt}) 중 필터 통과 ${filteredActiveZones.length}개 · 표 표시 ${activeZones.length}개(지지 ${bullZonesCnt}·저항 ${bearZonesCnt})`
+                : `활성 지지/구름대 ${bullZonesCnt}개 · 저항 ${bearZonesCnt}개`;
+            parts.push(`현재 ${escCsHtml(actualTfBrLabel)} 종가 ${formatPrice(stock.price, isOverseas)} 기준 ${zoneSummaryTxt}${rsiNow ? ` · ${escCsHtml(rsiNow)}` : ''}가 관측됩니다.`);
             if (dsMetaBr.isFallbackDaily) {
                 parts.push(`<span style="color:#f59e0b;">※ 요청 주기(${escCsHtml(tfLabel)}) 공급자 지연으로 실제 일봉 데이터로 대체 표시 중입니다.</span>`);
             }
@@ -12313,7 +12382,7 @@
                         <span><i class="ph-fill ph-stack" style="color: #38bdf8;"></i> 활성화된 ICT 구간(Zone) 가격 정보표</span>
                         <span style="font-size: 11px; color: var(--cs-text-muted);">
                             ${state.strictMode ? '<span style="color:#fbbf24; font-weight:700; margin-right:6px;"><i class="ph-fill ph-lightning"></i> 고확률 스윕</span>' : ''}
-                            유효 구름대 ${activeZones.length}개
+                            전체 활성 ${allActiveZones.length} · 필터 ${filteredActiveZones.length} · 표시 ${activeZones.length}개
                         </span>
                     </div>
                     ${zonesTableHtml}
@@ -12956,28 +13025,36 @@
         const eqSeries = [{ time: candles[0] ? candles[0].time : '', eq: 100 }];
         const tradeLog = [];
 
+        // [추가 04] 체결 가정 선택: 기본 'signal_close'(신호 봉 종가) vs 'next_open'(다음 봉 시가 체결 검증)
+        const fillMode = (opts && opts.fillMode === 'next_open') ? 'next_open' : 'signal_close';
         for (const idx of sortedIdx) {
             if (idx < nextAllowedIdx || idx >= candles.length - 2) continue;
-            const entryPx = Number(candles[idx].close || 0);
+            const entryBarIdx = fillMode === 'next_open' ? (idx + 1) : idx;
+            if (entryBarIdx >= candles.length - 1) continue;
+            const entryPx = fillMode === 'next_open'
+                ? Number(candles[entryBarIdx].open || candles[entryBarIdx].close || 0)
+                : Number(candles[idx].close || 0);
             if (entryPx <= 0) continue;
             const tpPx = isShort ? entryPx * (1 - tpPct / 100) : entryPx * (1 + tpPct / 100);
             const slPx = isShort ? entryPx * (1 + slPct / 100) : entryPx * (1 - slPct / 100);
-            let exitIdx = Math.min(candles.length - 1, idx + maxHold);
+            let exitIdx = Math.min(candles.length - 1, entryBarIdx + maxHold);
             let exitPx = Number(candles[exitIdx].close || entryPx);
             let reason = '만기';
 
-            for (let j = idx + 1; j <= exitIdx; j++) {
+            const firstCheckIdx = fillMode === 'next_open' ? entryBarIdx : (idx + 1);
+            for (let j = firstCheckIdx; j <= exitIdx; j++) {
                 const c = candles[j];
                 const cOpen = Number(c.open || c.close || entryPx);
+                const skipOpenGap = (fillMode === 'next_open' && j === entryBarIdx);
                 if (isShort) {
                     // 숏: 갭상승 손절 우선 -> 갭하락 익절 -> 장중 고가 손절 우선 -> 장중 저가 익절
-                    if (cOpen >= slPx) {
+                    if (!skipOpenGap && cOpen >= slPx) {
                         exitPx = cOpen;
                         exitIdx = j;
                         reason = 'SL';
                         break;
                     }
-                    if (cOpen <= tpPx) {
+                    if (!skipOpenGap && cOpen <= tpPx) {
                         exitPx = cOpen;
                         exitIdx = j;
                         reason = 'TP';
@@ -12997,14 +13074,14 @@
                     }
                 } else {
                     // 갭하락 시가 체결 (손절가 아래로 시가 출발 시 실제 시가로 손실 정직 반영)
-                    if (cOpen <= slPx) {
+                    if (!skipOpenGap && cOpen <= slPx) {
                         exitPx = cOpen;
                         exitIdx = j;
                         reason = 'SL';
                         break;
                     }
                     // 갭상승 시가 체결
-                    if (cOpen >= tpPx) {
+                    if (!skipOpenGap && cOpen >= tpPx) {
                         exitPx = cOpen;
                         exitIdx = j;
                         reason = 'TP';
@@ -13046,12 +13123,13 @@
             if (dd > maxDd) maxDd = dd;
             eqSeries.push({ time: candles[exitIdx].time, eq: Number(equity.toFixed(2)) });
             tradeLog.push({
-                entryTime: candles[idx].time,
+                entryTime: candles[entryBarIdx].time,
                 exitTime: candles[exitIdx].time,
                 entryPx,
                 exitPx,
                 ret: Number(ret.toFixed(2)),
-                reason
+                reason,
+                fillMode
             });
         }
 
@@ -13240,7 +13318,9 @@
         const combinedEntries = [...ictEntries, ...htsEntries, ...rsiEntries];
         const isOv = stock ? isOverseasStock(stock.code, stock.market) : false;
         const costPct = state.btIncludeCost ? (isOv ? 0.15 : 0.25) : 0;
-        const btOpts = costPct > 0 ? { costPct } : {};
+        const btFillMode = state.btNextOpenFill ? 'next_open' : 'signal_close';
+        const btOpts = { fillMode: btFillMode };
+        if (costPct > 0) btOpts.costPct = costPct;
 
         const strategies = [
             { key: 'core:ict', name: isShortDir ? '🎯 ICT 매도 시그널' : '🎯 ICT 매수 시그널', entries: ictEntries, res: runSignalBacktestOnCandles(candles, ictEntries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts) },
@@ -13386,6 +13466,7 @@
                     <button type="button" data-bt-qlmode="all" style="${modeBtnStyle('all')}" title="체크 여부와 무관하게 18대 시그널형 보조지표 전체 과거 조건별 모의 성과를 비교">전체 18대 비교</button>
                     <span style="opacity:0.35; margin:0 2px;">|</span>
                     <label class="cs-bt-opt-chk" title="거래당 왕복 수수료·슬리피지(${isOv ? '0.15%' : '0.25%'}) 차감 반영"><input type="checkbox" id="cs-chk-bt-cost" ${state.btIncludeCost ? 'checked' : ''}><span>💸 비용(${isOv ? '0.15%' : '0.25%'})</span></label>
+                    <label class="cs-bt-opt-chk" title="신호 봉 종가 체결(기본) 대신 다음 봉 시가 체결로 보수적 비교 검증"><input type="checkbox" id="cs-chk-bt-nextopen" ${state.btNextOpenFill ? 'checked' : ''}><span>⏭️ 다음봉 시가 체결</span></label>
                     <label class="cs-bt-opt-chk" title="전체 봉을 전반 70%(IS)와 후반 30%(OOS)로 분리해 승률 유지력을 검증 (SMC/KLC Auto 학습 구간 격리)"><input type="checkbox" id="cs-chk-bt-oos" ${state.btShowOos ? 'checked' : ''}><span>🧪 70/30 OOS</span></label>
                     ${isShortDir ? `<label class="cs-bt-opt-chk" title="기본 RSI 데드크로스(>60) 대신 완화 기준(RSI>40)으로 비교 시뮬레이션"><input type="checkbox" id="cs-chk-bt-rsi40" ${state.btRsiRelaxed40 ? 'checked' : ''}><span>RSI&gt;40 비교</span></label>` : ''}
                 </div>
@@ -13405,7 +13486,7 @@
             ` : '')}
             <div id="cs-bt-inline-detail">${expandedCard ? renderBtInlineDetailHtml(expandedCard, isOv) : ''}</div>
             <div style="padding:0 12px 10px; font-size:11px; color:${isLight ? '#475569' : '#64748b'};">
-                * ${cfg.label} 기준 과거 차트 캔들 시뮬레이션 참고치(갭 시가 체결·동시 도달 시 손절 우선 적용${state.btIncludeCost ? ` · 왕복 비용 ${isOv ? '0.15%' : '0.25%'} 차감 반영` : ''})이며, ${state.btIncludeCost ? '실제 체결 오차 및 ' : '수수료·슬리피지 및 '}미래 수익을 보장하지 않습니다.
+                * ${cfg.label} 기준 · <b>체결 가정: ${state.btNextOpenFill ? '다음 봉 시가 체결' : '신호 봉 종가 체결'}</b> (갭 시가 체결·동시 도달 시 손절 우선 적용${state.btIncludeCost ? ` · 왕복 비용 ${isOv ? '0.15%' : '0.25%'} 차감 반영` : ''})이며, ${state.btIncludeCost ? '실제 체결 오차 및 ' : '수수료·슬리피지 및 '}미래 수익을 보장하지 않습니다.
             </div>
         `;
     }
@@ -13675,6 +13756,13 @@
         if (costChk) {
             costChk.addEventListener('change', () => {
                 state.btIncludeCost = !!costChk.checked;
+                rerender();
+            });
+        }
+        const nextOpenChk = panel.querySelector('#cs-chk-bt-nextopen');
+        if (nextOpenChk) {
+            nextOpenChk.addEventListener('change', () => {
+                state.btNextOpenFill = !!nextOpenChk.checked;
                 rerender();
             });
         }
@@ -14552,12 +14640,18 @@
             }
         },
 
-        applyQuantPreset(preset) {
+        applyQuantPreset(preset, opts = {}) {
             const p = String(preset || '').trim().toLowerCase();
             if (!['swing', 'confluence', 'mtf', 'top5', 'classic', 'avwap', 'tvtop', 'reset'].includes(p)) return false;
             const sel = document.getElementById('cs-sel-ql-preset');
+            if (sel) sel.value = p;
+            // [P1-13] 공유 링크(?preset=) 미리보기 시 개인 localStorage 덮어쓰기 차단
+            if (opts && opts.preview && window.ChartQuantLab && typeof window.ChartQuantLab.applyPreset === 'function') {
+                window.ChartQuantLab.applyPreset(p, { preview: true });
+                state.lastAppliedPreset = p === 'reset' ? '' : p;
+                return true;
+            }
             if (!sel) return false;
-            sel.value = p;
             sel.dispatchEvent(new Event('change'));
             state.lastAppliedPreset = p === 'reset' ? '' : p;
             return true;
@@ -16049,7 +16143,10 @@
                     if (normTf) syncTimeframeUi(normTf);
                 }
                 if (typeof window.ChartScanner.selectStock === 'function') {
-                    setTimeout(() => {
+                    // [P1-08] 연속 호출 시 이전 지연 타이머 취소하여 구종목 뒤늦은 덮어쓰기 차단
+                    if (state._openScannerTimer) clearTimeout(state._openScannerTimer);
+                    state._openScannerTimer = setTimeout(() => {
+                        state._openScannerTimer = null;
                         window.ChartScanner.selectStock(code, name || '');
                     }, 80);
                 }
@@ -16198,7 +16295,7 @@
                     window.ChartScanner.setMarketFilter('overseas');
                 }
                 if (presetParam) {
-                    setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam), 80);
+                    setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam, { preview: true }), 80);
                 } else if (params.get('ql')) {
                     const qlParam = params.get('ql');
                     setTimeout(() => window.ChartScanner.applyQuantKeys(qlParam), 100);

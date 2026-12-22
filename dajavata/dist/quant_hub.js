@@ -1970,13 +1970,19 @@
                 exactDayCounts = usMonthObj.earnings_counts || {};
                 rawList = (usMonthObj.earnings || []).map(e => {
                     const isPast = Boolean(e.date && e.date < todayStr);
-                    const estStr = e.epsEst != null ? '$' + e.epsEst : '-';
+                    // [P1-10] EPS 0/음수와 결측(null/undefined/'') 엄격 구분 + 과거 미수신 시 '집계완료' 오표기 제거
+                    const hasEst = e.epsEst !== null && e.epsEst !== undefined && e.epsEst !== '' && Number.isFinite(Number(e.epsEst));
+                    const hasAct = e.epsAct !== null && e.epsAct !== undefined && e.epsAct !== '' && Number.isFinite(Number(e.epsAct));
+                    const estNum = hasEst ? Number(e.epsEst) : null;
+                    const actNum = hasAct ? Number(e.epsAct) : null;
+                    const fmtEps = (v) => (v < 0 ? `-$${Math.abs(v).toFixed(2)}` : `$${v.toFixed(2)}`);
+                    const estStr = hasEst ? fmtEps(estNum) : '-';
                     let actStr = '발표예정';
-                    if (e.epsAct != null) {
-                        const beat = (e.epsEst != null && Number(e.epsAct) >= Number(e.epsEst));
-                        actStr = `$${e.epsAct}${e.epsEst != null ? (beat ? ' (Beat 🔥)' : ' (Miss ❄️)') : ''}`;
+                    if (hasAct) {
+                        const beat = (hasEst && actNum >= estNum);
+                        actStr = `${fmtEps(actNum)}${hasEst ? (beat ? ' (Beat 🔥)' : ' (Miss ❄️)') : ''}`;
                     } else if (isPast) {
-                        actStr = '집계완료 (공시참조)';
+                        actStr = '예정일 경과 (실적 미수신)';
                     }
                     const revPart = e.revAct
                         ? `매출 확정: ${fmtUSD(e.revAct)} (예상 ${e.revEst ? fmtUSD(e.revEst) : '-'})`
@@ -1995,9 +2001,9 @@
                         isKey: Boolean(e.key),
                         title: `${e.name || e.symbol} (${e.symbol})`,
                         sub: `EPS 예상: ${estStr} / 실제: ${actStr} · ${revPart}`,
-                        badge: e.epsAct != null
+                        badge: hasAct
                             ? (e.when === 'pre' ? '장전 (발표완료)' : (e.when === 'post' ? '장후 (발표완료)' : '발표완료'))
-                            : (e.when === 'pre' ? 'Pre Market (장전)' : (e.when === 'post' ? 'Post Market (장후)' : 'Earnings'))
+                            : (isPast ? '실적 미수신' : (e.when === 'pre' ? 'Pre Market (장전)' : (e.when === 'post' ? 'Post Market (장후)' : 'Earnings')))
                     };
                 });
             } else if (state.calCategory === 'ipo') {

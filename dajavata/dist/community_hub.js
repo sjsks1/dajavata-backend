@@ -3807,16 +3807,16 @@
                         <text x="${padL + 12}" y="${H - padB - 10}" fill="#94a3b8" font-size="12.5" font-weight="800">❄️ 침체 (Lagging · 과매도 소외 구간)</text>
                         <text x="${W - padR - 12}" y="${H - padB - 10}" fill="#f59e0b" font-size="12.5" font-weight="800" text-anchor="end">⚠️ 약화 (Weakening · 고점 숨고르기)</text>
 
-                        <!-- 축 라벨 -->
+                        <!-- 축 라벨 ([P1-15] 실제 산식 정직 표기: 당일 60% + 3일 40% 중앙값 기준) -->
                         <text x="${midX}" y="${H - 14}" fill="#94a3b8" font-size="11.5" font-weight="700" text-anchor="middle">중기 상대강도 (시장 중앙값 대비 52주 위치 · RSI) →</text>
-                        <text x="18" y="${midY}" fill="#94a3b8" font-size="11.5" font-weight="700" text-anchor="middle" transform="rotate(-90, 18, ${midY})">단기 상대 모멘텀 (시장 평균 대비 초과 수급) →</text>
+                        <text x="18" y="${midY}" fill="#94a3b8" font-size="11.5" font-weight="700" text-anchor="middle" transform="rotate(-90, 18, ${midY})">단기 상대 모멘텀 (당일 60% + 3일 40% · 중앙값 기준) →</text>
 
                         ${trailsOnly.join('')}
                         ${dotsOnly.join('')}
                         ${labelsOnly.join('')}
                     </svg>
                     <div style="margin-top:6px; font-size:11px; color:#64748b; text-align:right;">
-                        * 점 위에 마우스를 올리면 전체 테마 상세 수치가 표시되며, 클릭하면 해당 테마 구성종목으로 즉시 이동합니다 (시장 중앙값 기준 상대 분포)
+                        * 점선 화살표는 <b>모멘텀 기반 추정 궤적</b>(실측 과거 일별 궤적 아님)이며, Y축은 당일 등락 60% + 3일 등락 40%의 시장 중앙값 대비 상대 Z-Score입니다 · 클릭 시 테마 구성종목으로 이동
                     </div>
                 </div>
 

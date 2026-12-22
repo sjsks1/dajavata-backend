@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v109" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v110" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -529,6 +529,54 @@ def main():
         and "qh-cal-load-more" in qh_js
         and "fnv1aHex" in qh_js
         and "calEvents.slice(0, 120)" not in qh_js,
+    )
+    up_themes_py = (ROOT / "dajavata_backend" / "update_themes.py").read_text(encoding="utf-8")
+    up_idx_py = (ROOT / "dajavata_backend" / "update_market_indices.py").read_text(encoding="utf-8")
+    up_qh_py = (ROOT / "update_quant_hub.py").read_text(encoding="utf-8")
+    check(
+        "v110 P1-A Routing & State Parity (1m vs 1M case-sensitive tfChanged, ?preset= preview isolation, URL whitelist, calc handoff)",
+        "normTfExact" in app_js
+        and "VIEW_ALLOWED_URL_PARAMS" in app_js
+        and "resolveCalcHandoff" in tr_js
+        and "dajavata_calc_handoff_v1" in tr_js
+        and "cql-preset-preview-banner" in cql_js
+        and "applyPreset: applyQuantPreset" in cql_js,
+    )
+    check(
+        "v110 P1-B Honest Negative Net Profit (no Math.max(0) clamp), ATR 3.5% Estimate Badge & Next-Bar Open Backtest",
+        "netProfit = Math.max(0, targetProfit - feeCost)" not in tr_js
+        and "손익분기 미달" in tr_js
+        and "ATR 결측 · 3.5% 가정 기준" in app_js
+        and "cs-chk-bt-nextopen" in cs_js
+        and "fillMode === 'next_open'" in cs_js,
+    )
+    check(
+        "v110 P1-C Async Race Guards (compareReqSeq on selectStock/setTimeframe/catch, spinner seq, qcache loadedCode, timer cancel)",
+        "if (myCompareSeq !== compareReqSeq) return;" in cs_js
+        and "state._openScannerTimer" in cs_js
+        and "liveListLastSuccessTs" in cs_js
+        and "toSigEpoch" in cs_js
+        and "filteredActiveZones" in cs_js,
+    )
+    check(
+        "v110 P1-D Signal/Personalization Honesty (US candidate separation, EPS missing label, RRG formula/estimate, X-Ray/sample isolation)",
+        "수급 강세 후보" in cs_js
+        and "강세 모멘텀 후보" in cs_js
+        and "예정일 경과 (실적 미수신)" in qh_js
+        and "집계완료 (공시참조)" not in qh_js
+        and "모멘텀 기반 추정 궤적" in ch_js
+        and "당일 60% + 3일 40%" in ch_js
+        and "xray.userEdited === true" in nw_js
+        and "pl.id === 'plan-sample-1'" in nw_js
+        and "xrRaw.userEdited === true" in suite_js,
+    )
+    check(
+        "v110 Extra-06 Backend JSON Cache Quality Guards (-30% drop rate, independent indices/stocks, dedupe, bounds)",
+        "themes_dropped" in up_themes_py
+        and "stocks_dropped" in up_themes_py
+        and "def _sanitize_market_indices_payload" in up_idx_py
+        and "def _dropped_too_much" in up_qh_py
+        and "def _dedupe_by_code" in up_qh_py,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

@@ -397,10 +397,10 @@
             }
         } catch (e) {}
 
-        // 2) 포트폴리오 X-Ray 보유 종목 (dajavata_xray_state_v1.holdings)
+        // 2) 포트폴리오 X-Ray 보유 종목 (dajavata_xray_state_v1.holdings — [P1-11] 사용자가 직접 편집·저장한 경우에만 연동)
         try {
             const xray = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
-            if (xray && Array.isArray(xray.holdings)) {
+            if (xray && xray.userEdited === true && Array.isArray(xray.holdings)) {
                 xray.holdings.forEach((h) => {
                     if (h && typeof h === 'object') addPair(h.code || h.symbol, h.name || h.stockName);
                 });
@@ -408,7 +408,7 @@
         } catch (e) {}
 
         // 3) 트레이더 룸 오늘의 매매 관심종목 (dajavata_trader_db_v1.focusList)
-        // 4) 트레이더 룸 진행 중 매매 시나리오 (dajavata_trader_db_v1.plans)
+        // 4) 트레이더 룸 진행 중 매매 시나리오 (dajavata_trader_db_v1.plans — [P1-11] plan-sample-1 기본 예시 제외)
         try {
             const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
             if (tdb && Array.isArray(tdb.focusList)) {
@@ -424,6 +424,7 @@
             if (tdb && Array.isArray(tdb.plans)) {
                 tdb.plans.forEach((pl) => {
                     if (!pl || typeof pl !== 'object') return;
+                    if (pl.id === 'plan-sample-1' || pl.isSample === true) return;
                     if (!pl.status || pl.status === '진행중' || pl.status === '초안') {
                         addPair(pl.code || pl.symbol || pl.stockCode, pl.stockName || pl.name);
                     }
