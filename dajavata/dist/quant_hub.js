@@ -2173,6 +2173,16 @@
             : { key: dateEventsKey.length, all: dateEventsAll.length };
 
         const displayEvents = isKeyOnly ? dateEventsKey : dateEventsAll;
+        // [P0-11] 원본 필터 결과 전수 보관 (표 페이지네이션 및 .ics 100% 무절단 내보내기 공용)
+        const calFilterSig = `${mkt}|${ym}|${state.calCategory}|${activeDate || 'ALL'}|${isKeyOnly ? 'key' : 'all'}|${state.calSearch || ''}|${state.calMyOnly ? '1' : '0'}`;
+        if (state._lastCalFilterSig !== calFilterSig) {
+            state._lastCalFilterSig = calFilterSig;
+            state.calVisibleLimit = 200;
+        }
+        state._lastCalDisplayEvents = displayEvents;
+        const calLimit = Number.isFinite(state.calVisibleLimit) ? state.calVisibleLimit : displayEvents.length;
+        const visibleTableEvents = displayEvents.slice(0, calLimit);
+        const remainingCalCount = Math.max(0, displayEvents.length - visibleTableEvents.length);
 
         // Earnings 탭일 때 Pre Market(장전) / Post Market(장마감 후) 분리 보드 (GoodStock123 스타일)
         const preMarketEvents = displayEvents.filter(e => e.when === 'pre');
@@ -2323,10 +2333,16 @@
                 </div>
             ` : ''}
 
-            <!-- 6. 전체 상세 테이블 -->
+            <!-- 6. 전체 상세 테이블 (P0-11 전수 페이지네이션 지원) -->
             <div class="qh-table-card" style="flex-shrink:0;">
-                <div style="padding:12px 16px; border-bottom:1px solid var(--border); font-weight:700;">
-                    일정 상세 리스트 (${displayEvents.length}건 표시 중)
+                <div style="padding:12px 16px; border-bottom:1px solid var(--border); font-weight:700; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <span>일정 상세 리스트 (${remainingCalCount > 0 ? `전체 ${displayEvents.length.toLocaleString()}건 중 ${visibleTableEvents.length.toLocaleString()}건 표시` : `전체 ${displayEvents.length.toLocaleString()}건 표시 중`})</span>
+                    ${remainingCalCount > 0 ? `
+                        <div style="display:flex; gap:6px;">
+                            <button type="button" id="qh-cal-load-more-top" class="qh-pill" style="padding:4px 10px; font-size:11.5px; font-weight:700;">+ 200건 더 보기 (${remainingCalCount.toLocaleString()}건 남음)</button>
+                            <button type="button" id="qh-cal-show-all-rows-top" class="qh-pill active" style="padding:4px 10px; font-size:11.5px; font-weight:700;">전체 ${displayEvents.length.toLocaleString()}건 펼치기</button>
+                        </div>
+                    ` : ''}
                 </div>
                 <div class="qh-table-scroll" id="qh-cal-detail-scroll" style="max-height:680px; overflow-y:auto;">
                     <table class="qh-table">
@@ -2341,7 +2357,7 @@
                             </tr>
                         </thead>
                         <tbody>
-                            ${displayEvents.slice(0, 200).map(ev => `
+                            ${visibleTableEvents.map(ev => `
                                 <tr data-is-estimated="${ev.isEstimated ? '1' : '0'}">
                                     <td style="font-family:monospace; font-weight:700;">${esc(ev.date)}</td>
                                     <td><span class="qh-sig-badge ${ev.isEstimated ? 'qh-sig-news' : 'qh-sig-turnover'}">${esc(ev.badge)}</span></td>
@@ -2357,6 +2373,12 @@
                             `).join('') || `<tr><td colspan="${mkt === 'KR' ? 6 : 5}" class="center" style="padding:30px;">해당 날짜에 등록된 일정이 없습니다. 다른 날짜나 [이 달 전체 날짜 보기]를 클릭해보세요.</td></tr>`}
                         </tbody>
                     </table>
+                    ${remainingCalCount > 0 ? `
+                        <div style="padding:12px 16px; display:flex; justify-content:center; align-items:center; gap:10px; border-top:1px solid var(--border); background:var(--bg-card);">
+                            <button type="button" id="qh-cal-load-more" class="qh-pill" style="padding:7px 16px; font-weight:800;">+ 200건 더 보기 (남은 ${remainingCalCount.toLocaleString()}건)</button>
+                            <button type="button" id="qh-cal-show-all-rows" class="qh-pill active" style="padding:7px 16px; font-weight:800;">전체 ${displayEvents.length.toLocaleString()}건 모두 표시</button>
+                        </div>
+                    ` : ''}
                 </div>
             </div>
         `;
@@ -3619,40 +3641,75 @@
         }
         bindImeSafeSearch('#qh-guru-search', 'guruSearch');
 
-        // 캘린더 .ics 내보내기 (구글·애플·삼성 캘린더 1-클릭 등록 · RFC 5545 준수 · Upgrade ⑥)
+        // [P0-11] 캘린더 200건+ 페이지네이션 (더 보기 / 전체 펼치기)
+        const bindCalPaging = (sel, handler) => {
+            const btn = container.querySelector(sel);
+            if (btn) btn.addEventListener('click', handler);
+        };
+        bindCalPaging('#qh-cal-load-more', () => {
+            state.calVisibleLimit = (Number.isFinite(state.calVisibleLimit) ? state.calVisibleLimit : 200) + 200;
+            render();
+        });
+        bindCalPaging('#qh-cal-load-more-top', () => {
+            state.calVisibleLimit = (Number.isFinite(state.calVisibleLimit) ? state.calVisibleLimit : 200) + 200;
+            render();
+        });
+        bindCalPaging('#qh-cal-show-all-rows', () => {
+            state.calVisibleLimit = Infinity;
+            render();
+        });
+        bindCalPaging('#qh-cal-show-all-rows-top', () => {
+            state.calVisibleLimit = Infinity;
+            render();
+        });
+
+        // [P0-11] 캘린더 .ics 내보내기 (원본 필터 전체 무절단 + 결정적 안정 UID · RFC 5545 준수)
         const icsBtn = container.querySelector('#qh-cal-export-ics');
         if (icsBtn && !icsBtn._qhIcsBound) {
             icsBtn._qhIcsBound = true;
             icsBtn.addEventListener('click', () => {
                 const yr = state.calYear, mo = state.calMonth;
                 const ymStr = `${yr}-${String(mo).padStart(2, '0')}`;
-                const rows = Array.from(container.querySelectorAll('#qh-cal-detail-scroll tbody tr, .qh-cal-event-row'));
                 const nextIsoDay = (isoYmd) => {
                     const m = String(isoYmd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
                     if (!m) return '';
                     const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
                     return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
                 };
+                const fnv1aHex = (str) => {
+                    let h = 0x811c9dc5;
+                    const s = String(str || '');
+                    for (let i = 0; i < s.length; i++) {
+                        h ^= s.charCodeAt(i);
+                        h = Math.imul(h, 0x01000193);
+                    }
+                    return (h >>> 0).toString(16).padStart(8, '0');
+                };
+                const rawEvents = Array.isArray(state._lastCalDisplayEvents) ? state._lastCalDisplayEvents : [];
                 const calEvents = [];
-                rows.forEach((tr, idx) => {
-                    const tdEls = Array.from(tr.querySelectorAll('td'));
-                    // 빈 날짜/빈 월 안내 placeholder 행(colspan>=3)은 내보내기 제외
-                    if (tdEls.length < 3 || tdEls.some(td => Number(td.getAttribute('colspan') || 0) >= 3)) return;
-                    const tds = tdEls.map(td => (td.textContent || '').replace(/\s+/g, ' ').trim());
-                    const txt = tds.join(' ');
-                    const dtMatch = txt.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+                const uidSeen = Object.create(null);
+                rawEvents.forEach((ev) => {
+                    if (!ev) return;
+                    const dtMatch = String(ev.date || '').match(/\b(20\d{2}-\d{2}-\d{2})\b/);
                     const dtStr = dtMatch ? dtMatch[1] : (state.calSelectedDate && state.calSelectedDate !== 'ALL' ? state.calSelectedDate : `${ymStr}-01`);
-                    // 컬럼 구조: [0: 일자, 1: 구분 배지, 2: 종목/일정명, 3: 세부/컨센서스, (KR: 4: 최근 주가), 마지막: AI 차트 버튼]
-                    const isEstimated = tr.getAttribute('data-is-estimated') === '1';
-                    const badgeTxt = tds[1] || '';
-                    const titleTxt = tds[2] || tds[1] || tds[0] || '';
-                    if (!titleTxt || titleTxt.includes('등록된 일정이 없습니다')) return;
+                    const dtCompact = dtStr.replace(/-/g, '');
+                    const isEstimated = !!ev.isEstimated;
+                    const badgeTxt = String(ev.badge || '').trim();
+                    const titleTxt = String(ev.title || ev.name || ev.code || '').trim();
+                    if (!titleTxt) return;
                     const baseSummary = (badgeTxt && badgeTxt !== titleTxt ? `[${badgeTxt}] ${titleTxt}` : titleTxt);
-                    const summary = (isEstimated ? `[예상 일정] ${baseSummary}` : baseSummary).slice(0, 120);
-                    const descParts = tds.slice(0, 4).filter(Boolean);
-                    const desc = descParts.join(' | ').slice(0, 240);
+                    const summary = (isEstimated ? `[예상 일정] ${baseSummary}` : baseSummary).slice(0, 140);
+                    const descParts = [dtStr, badgeTxt, titleTxt, String(ev.sub || '').trim()].filter(Boolean);
+                    const desc = descParts.join(' | ').slice(0, 280);
                     const dtEnd = nextIsoDay(dtStr);
-                    calEvents.push({ dt: dtStr.replace(/-/g, ''), dtEnd, summary, desc, idx, isEstimated });
+                    const mktSlug = String(state.market || 'KR').toLowerCase();
+                    const typeSlug = String(ev.type || state.calCategory || 'cal').toLowerCase().replace(/[^a-z0-9]/g, '');
+                    const codeSlug = String(ev.code || 'macro').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) || 'item';
+                    const sigHash = fnv1aHex(`${dtCompact}|${mktSlug}|${typeSlug}|${codeSlug}|${titleTxt}|${ev.sub || ''}`);
+                    const baseUid = `dajavata-${dtCompact}-${mktSlug}-${typeSlug}-${codeSlug}-${sigHash}`;
+                    uidSeen[baseUid] = (uidSeen[baseUid] || 0) + 1;
+                    const stableUid = uidSeen[baseUid] > 1 ? `${baseUid}-${uidSeen[baseUid]}@dajavata.com` : `${baseUid}@dajavata.com`;
+                    calEvents.push({ dt: dtCompact, dtEnd, summary, desc, uid: stableUid, isEstimated });
                 });
                 if (calEvents.length === 0) {
                     alert('내보낼 증시 일정이 없습니다. 다른 날짜나 카테고리를 선택해 주세요.');
@@ -3667,10 +3724,10 @@
                     'CALSCALE:GREGORIAN',
                     'X-WR-CALNAME:DAJAVATA 증시 캘린더'
                 ];
-                calEvents.slice(0, 120).forEach(ev => {
+                calEvents.forEach(ev => {
                     lines.push(
                         'BEGIN:VEVENT',
-                        `UID:dajavata-${ev.dt}-${ev.idx}-${Date.now()}@dajavata.com`,
+                        `UID:${ev.uid}`,
                         `DTSTAMP:${stamp}`,
                         `DTSTART;VALUE=DATE:${ev.dt}`,
                         ...(ev.dtEnd ? [`DTEND;VALUE=DATE:${ev.dtEnd}`] : []),

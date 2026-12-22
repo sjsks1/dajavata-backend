@@ -1627,6 +1627,7 @@
                         const slR = activeTr.beArmed ? 0 : -1.0;
                         activeTr.realizedR += rem * slR;
                         activeTr.status = activeTr.beArmed ? 'be_stop' : 'stop';
+                        activeTr.exitIdx = i;
                         activeTr.exitTime = c.time;
                         closedTrades.push(activeTr);
                         activeTr = null;
@@ -1650,6 +1651,7 @@
                         activeTr.t3Hit = true;
                         activeTr.realizedR += 0.2 * activeTr.r3;
                         activeTr.status = 'tp3';
+                        activeTr.exitIdx = i;
                         activeTr.exitTime = c.time;
                         closedTrades.push(activeTr);
                         activeTr = null;
@@ -1732,6 +1734,7 @@
                             tp1, tp2, tp3, r1: 1.0, r2: 2.0, r3, tp3Magnet,
                             t1Hit: false, t2Hit: false, t3Hit: false, beArmed: false,
                             realizedR: 0, status: 'active',
+                            entryIdx: i, exitIdx: null,
                             entryTime: c.time, exitTime: null,
                         };
                         return;
@@ -1748,6 +1751,19 @@
             const avgR = total > 0 ? Number((closedTrades.reduce((s, t) => s + t.realizedR, 0) / total).toFixed(2)) : 0;
             const winRate = total > 0 ? Math.round((wins / total) * 100) : 0;
 
+            // [P0-04] Strict OOS isolation: when autoTrainEndIdx is set, evaluate Auto mode
+            // strictly on trades BOTH entered AND closed inside [0, autoTrainEndIdx - 1]
+            const trainEnd = (opts && Number.isFinite(Number(opts.autoTrainEndIdx)) && Number(opts.autoTrainEndIdx) > 0)
+                ? Math.floor(Number(opts.autoTrainEndIdx))
+                : null;
+            const trainClosed = trainEnd !== null
+                ? closedTrades.filter((t) => Number.isFinite(t.entryIdx) && Number.isFinite(t.exitIdx) && t.entryIdx < trainEnd && t.exitIdx < trainEnd)
+                : closedTrades;
+            const trainTotal = trainClosed.length;
+            const trainWins = trainClosed.filter((t) => t.t1Hit).length;
+            const trainAvgR = trainTotal > 0 ? Number((trainClosed.reduce((s, t) => s + t.realizedR, 0) / trainTotal).toFixed(2)) : 0;
+            const trainWinRate = trainTotal > 0 ? Math.round((trainWins / trainTotal) * 100) : 0;
+
             return {
                 modeKey: modeCfg.key,
                 modeLabel: modeCfg.label,
@@ -1758,6 +1774,7 @@
                 skips: skips.slice(-10),
                 activeTrade: activeTr,
                 total, wins, winRate, avgR,
+                trainTotal, trainWins, trainWinRate, trainAvgR,
                 latestSignal: signals.length ? signals[signals.length - 1] : null,
             };
         };
@@ -1766,11 +1783,14 @@
         const byMode = {};
         for (const k of modeKeys) byMode[k] = runMode(SMC_SWEEP_MODES[k]);
 
+        const isOosStrictAuto = !!(opts && Number.isFinite(Number(opts.autoTrainEndIdx)) && Number(opts.autoTrainEndIdx) > 0);
         let chosenKey = state.smcSweepMode;
         if (chosenKey === 'auto' || !byMode[chosenKey]) {
-            const elig = modeKeys.map((k) => byMode[k]).filter((r) => r.total >= 2);
+            const elig = modeKeys.map((k) => byMode[k]).filter((r) => (isOosStrictAuto ? r.trainTotal : r.total) >= 2);
             if (elig.length) {
-                elig.sort((a, b) => b.avgR - a.avgR || b.winRate - a.winRate);
+                elig.sort((a, b) => isOosStrictAuto
+                    ? (b.trainAvgR - a.trainAvgR || b.trainWinRate - a.trainWinRate)
+                    : (b.avgR - a.avgR || b.winRate - a.winRate));
                 chosenKey = elig[0].modeKey;
             } else {
                 chosenKey = 'balanced';
@@ -1780,6 +1800,7 @@
         return {
             selectedKey: chosenKey,
             isAuto: state.smcSweepMode === 'auto',
+            autoSelectionScope: isOosStrictAuto ? 'IS_CLOSED_ONLY' : 'FULL_HISTORY',
             selected: byMode[chosenKey],
             byMode,
             orderflowDelta,
@@ -1956,7 +1977,7 @@
         return zones.slice(0, 6);
     }
 
-    function computeKeyLevelConfluence(candles, tfMeta, isOverseas) {
+    function computeKeyLevelConfluence(candles, tfMeta, isOverseas, opts = {}) {
         if (!Array.isArray(candles) || candles.length < 35) return null;
         const n = candles.length;
         const atrArr = computeAtrSeries(candles, 14);
@@ -2088,6 +2109,7 @@
                         activeTr.outcomeLabel = activeTr.t1Hit
                             ? `${activeTr.realizedR >= 0 ? '+' : ''}${activeTr.realizedR.toFixed(1)}R BE`
                             : `-1.0R Stop`;
+                        activeTr.exitIdx = i;
                         activeTr.exitTime = c.time;
                         activeTr.exitPrice = activeTr.curSL;
                         closedTrades.push(activeTr);
@@ -2110,6 +2132,7 @@
                         activeTr.realizedR += 0.2 * activeTr.r3;
                         activeTr.status = 'tp3';
                         activeTr.outcomeLabel = `+${activeTr.realizedR.toFixed(1)}R TP3`;
+                        activeTr.exitIdx = i;
                         activeTr.exitTime = c.time;
                         activeTr.exitPrice = activeTr.tp3;
                         closedTrades.push(activeTr);
@@ -2124,6 +2147,7 @@
                         activeTr.realizedR += rem * curR;
                         activeTr.status = 'time_exit';
                         activeTr.outcomeLabel = `${activeTr.realizedR >= 0 ? '+' : ''}${activeTr.realizedR.toFixed(1)}R Time`;
+                        activeTr.exitIdx = i;
                         activeTr.exitTime = c.time;
                         activeTr.exitPrice = c.close;
                         closedTrades.push(activeTr);
@@ -2256,6 +2280,20 @@
             const winRate = total > 0 ? Math.round((wins / total) * 100) : 0;
             const avgR = total > 0 ? Number((sumR / total).toFixed(2)) : 0;
 
+            // [P0-04] Strict OOS isolation for KLC Auto profile selection:
+            // use ONLY trades entered AND closed strictly inside [0, autoTrainEndIdx - 1]
+            const trainEnd = (opts && Number.isFinite(Number(opts.autoTrainEndIdx)) && Number(opts.autoTrainEndIdx) > 0)
+                ? Math.floor(Number(opts.autoTrainEndIdx))
+                : null;
+            const trainClosed = trainEnd !== null
+                ? closedTrades.filter((t) => Number.isFinite(t.entryIdx) && Number.isFinite(t.exitIdx) && t.entryIdx < trainEnd && t.exitIdx < trainEnd)
+                : closedTrades;
+            const trainTradesCount = trainClosed.length;
+            const trainWins = trainClosed.filter((t) => t.realizedR > 0).length;
+            const trainSumR = trainClosed.reduce((acc, t) => acc + t.realizedR, 0);
+            const trainWinRate = trainTradesCount > 0 ? Math.round((trainWins / trainTradesCount) * 100) : 0;
+            const trainAvgR = trainTradesCount > 0 ? Number((trainSumR / trainTradesCount).toFixed(2)) : 0;
+
             return {
                 profileKey: prof.key,
                 profileLabel: prof.label,
@@ -2263,6 +2301,10 @@
                 wins,
                 winRate,
                 avgR,
+                trainTradesCount,
+                trainWins,
+                trainWinRate,
+                trainAvgR,
                 activeTrade: activeTr,
                 closedTrades: closedTrades.slice(-3),
                 signals: signals.slice(-14),
@@ -2277,13 +2319,16 @@
             resultsByProfile[k] = runProfile(KLC_PROFILES[k]);
         }
 
+        const isOosStrictAuto = !!(opts && Number.isFinite(Number(opts.autoTrainEndIdx)) && Number(opts.autoTrainEndIdx) > 0);
         let selectedKey = state.klcProfile;
         if (selectedKey === 'auto' || !resultsByProfile[selectedKey]) {
             const eligible = profileKeys
                 .map((k) => resultsByProfile[k])
-                .filter((r) => r.tradesCount >= 3);
+                .filter((r) => (isOosStrictAuto ? r.trainTradesCount : r.tradesCount) >= 3);
             if (eligible.length) {
-                eligible.sort((a, b) => b.avgR - a.avgR || b.winRate - a.winRate);
+                eligible.sort((a, b) => isOosStrictAuto
+                    ? (b.trainAvgR - a.trainAvgR || b.trainWinRate - a.trainWinRate)
+                    : (b.avgR - a.avgR || b.winRate - a.winRate));
                 selectedKey = eligible[0].profileKey;
             } else {
                 selectedKey = 'balanced';
@@ -10146,7 +10191,7 @@
         };
     }
 
-    function getBacktestEntrySets(mode = 'active', dir = 'long') {
+    function getBacktestEntrySets(mode = 'active', dir = 'long', btCtx = {}) {
         const candles = state.candles || [];
         if (candles.length < 30) return [];
         const isAll = (mode === 'all');
@@ -10195,8 +10240,11 @@
             const v = state.volSr || computeVolumeSr(candles);
             return ((v && v.diamonds) || []).filter(d => isShort ? d.kind === 'res' : d.kind === 'sup').map(toIdx);
         });
+        const oosSplitIdx = (btCtx && Number.isFinite(Number(btCtx.oosSplitIdx)) && Number(btCtx.oosSplitIdx) > 0)
+            ? Math.floor(Number(btCtx.oosSplitIdx))
+            : null;
         pushSet('smc', isShort ? '🏛️ SMC 고점 스윕(BSL)' : '🏛️ SMC 유동성 스윕', state.showSmc, () => {
-            const sw = computeSmcSweepReversal(candles, { fullHistory: true });
+            const sw = computeSmcSweepReversal(candles, { fullHistory: true, autoTrainEndIdx: oosSplitIdx });
             const list = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
             return list.filter(s => {
                 const sh = s.dir === 'short' || s.dir === 'bear';
@@ -10204,7 +10252,9 @@
             }).map(toIdx);
         });
         pushSet('klc', isShort ? '🎯 키레벨 합류존 저항' : '🎯 키레벨 합류존 지지', state.showKlc, () => {
-            const kl = state.klc || computeKeyLevelConfluence(candles, tfMeta, state.isOverseas);
+            const kl = oosSplitIdx
+                ? computeKeyLevelConfluence(candles, tfMeta, state.isOverseas, { autoTrainEndIdx: oosSplitIdx })
+                : (state.klc || computeKeyLevelConfluence(candles, tfMeta, state.isOverseas));
             const list = (kl && kl.selected && (kl.selected.allSignals || kl.selected.signals)) || [];
             return list.filter(s => {
                 const sh = s.dir === 'short' || s.dir === 'bear' || s.side === 'short';
@@ -11672,6 +11722,18 @@
         },
         createModalA11yGuard,
         closeModals: closeAllModals,
+        _p0TestHooks: {
+            computeSmcSweepReversal,
+            computeKeyLevelConfluence,
+            computeAutoFibZones,
+            computeVcp,
+            computeVolumeSr,
+            computeAnchoredVwap,
+            computeTop5Pack,
+            computeClassicPack,
+            computeAutoPatterns,
+            getState: () => state
+        },
     };
 
     // =========================================================================

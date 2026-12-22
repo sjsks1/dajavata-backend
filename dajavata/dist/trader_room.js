@@ -8,6 +8,575 @@
 
     const DB_KEY = 'dajavata_trader_db_v1';
 
+    // =========================================================================
+    // [P0-12 / Extra 03 / Extra 07] DajavataDrawingsVault
+    // - IndexedDB(dajavata_drawings_idb_v1) 종목별 독립 레코드 대용량 보관함
+    // - 30개 절단 및 40종목 자동 삭제 전면 제거
+    // - 10단계 안전 이전 (localStorage 원본 보존 -> 복사 -> 전수 검증 -> 경로 전환 -> 실패 시 자동 복귀)
+    // - 다중 탭 종목별 비충돌 저장 & 동일 종목 동시 수정 충돌 감지
+    // - v108/v109 Vault v3 백업/복원 100% 하위 호환 (손상 백업 시 원본 보호)
+    // =========================================================================
+    const DrawingsVault = (function createDrawingsVault() {
+        const LEGACY_KEY = 'dajavata_user_drawings_v1';
+        const SYNC_PING_KEY = 'dajavata_drawings_sync_ping_v1';
+        const IDB_NAME = 'dajavata_drawings_idb_v1';
+        const IDB_VERSION = 1;
+        const STORE_DRAWINGS = 'drawings';
+        const STORE_META = 'meta';
+        const TAB_ID = 'tab_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+
+        const memItems = Object.create(null); // code -> Array<shape>
+        const memRevs = Object.create(null);  // code -> { rev, updatedAt, tabId }
+        let memOrder = [];
+        let dbPromise = null;
+        let dbInstance = null;
+        let idbVerified = false;
+        let storageMode = 'localStorage-init';
+        let lastError = null;
+        let migrationPromise = null;
+        let bc = null;
+
+        function normCode(code) {
+            return String(code || '').trim().toUpperCase();
+        }
+
+        function cloneShapes(list) {
+            if (!Array.isArray(list)) return [];
+            try {
+                return JSON.parse(JSON.stringify(list));
+            } catch (e) {
+                return list.slice();
+            }
+        }
+
+        function normalizeRawPayload(rawObj) {
+            if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return null;
+            const itemsOut = Object.create(null);
+            let orderOut = [];
+            if (rawObj.items && typeof rawObj.items === 'object' && !Array.isArray(rawObj.items)) {
+                const rawOrder = Array.isArray(rawObj.order) ? rawObj.order : Object.keys(rawObj.items);
+                const seen = new Set();
+                const pushKey = (k) => {
+                    const nk = normCode(k);
+                    if (!nk || seen.has(nk)) return;
+                    const arr = rawObj.items[k];
+                    if (Array.isArray(arr)) {
+                        seen.add(nk);
+                        if (arr.length > 0) {
+                            itemsOut[nk] = cloneShapes(arr);
+                            orderOut.push(nk);
+                        }
+                    }
+                };
+                rawOrder.forEach(pushKey);
+                Object.keys(rawObj.items).forEach(pushKey);
+                return { order: orderOut, items: itemsOut };
+            }
+            // Legacy flat map { "005930": [...] }
+            let validCount = 0;
+            Object.keys(rawObj).forEach((k) => {
+                if (k === '_schema' || k === 'order' || k === 'items' || k === 'meta') return;
+                const arr = rawObj[k];
+                if (Array.isArray(arr)) {
+                    validCount++;
+                    const nk = normCode(k);
+                    if (nk && arr.length > 0) {
+                        itemsOut[nk] = cloneShapes(arr);
+                        orderOut.push(nk);
+                    }
+                }
+            });
+            if (validCount === 0 && Object.keys(rawObj).length > 0) return null;
+            return { order: orderOut, items: itemsOut };
+        }
+
+        function readLegacyLocalStorage() {
+            try {
+                const raw = localStorage.getItem(LEGACY_KEY);
+                if (!raw) return { order: [], items: {} };
+                const parsed = JSON.parse(raw);
+                return normalizeRawPayload(parsed) || { order: [], items: {} };
+            } catch (e) {
+                return { order: [], items: {} };
+            }
+        }
+
+        // Step 1~2: 동기 초기화 (localStorage 원본 삭제 없이 메모리 수화)
+        (function hydrateSyncFromLegacy() {
+            const legacy = readLegacyLocalStorage();
+            memOrder = legacy.order.slice();
+            Object.keys(legacy.items).forEach((k) => {
+                memItems[k] = legacy.items[k];
+                memRevs[k] = { rev: 1, updatedAt: 0, tabId: 'legacy' };
+            });
+        })();
+
+        function writeLegacyMirrorBestEffort() {
+            // 비권위적 하위 호환 미러 (IndexedDB를 절대 덮어쓰지 않으며 실패해도 IDB 저장에 영향 없음)
+            try {
+                const outItems = {};
+                const outOrder = [];
+                for (let i = 0; i < memOrder.length; i++) {
+                    const k = memOrder[i];
+                    if (Array.isArray(memItems[k]) && memItems[k].length > 0) {
+                        outOrder.push(k);
+                        outItems[k] = memItems[k];
+                    }
+                }
+                localStorage.setItem(LEGACY_KEY, JSON.stringify({ order: outOrder, items: outItems }));
+                return true;
+            } catch (e) {
+                // 용량 초과 시 기존 localStorage 원본을 파괴하지 않고 중단
+                return false;
+            }
+        }
+
+        function openIdb() {
+            if (dbPromise) return dbPromise;
+            dbPromise = new Promise((resolve, reject) => {
+                if (typeof indexedDB === 'undefined') {
+                    return reject(new Error('IndexedDB unavailable'));
+                }
+                try {
+                    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+                    req.onupgradeneeded = (ev) => {
+                        const db = ev.target.result;
+                        if (!db.objectStoreNames.contains(STORE_DRAWINGS)) {
+                            db.createObjectStore(STORE_DRAWINGS, { keyPath: 'code' });
+                        }
+                        if (!db.objectStoreNames.contains(STORE_META)) {
+                            db.createObjectStore(STORE_META, { keyPath: 'key' });
+                        }
+                    };
+                    req.onsuccess = (ev) => {
+                        dbInstance = ev.target.result;
+                        dbInstance.onversionchange = () => {
+                            try { dbInstance.close(); } catch (e) {}
+                            dbInstance = null;
+                            dbPromise = null;
+                        };
+                        resolve(dbInstance);
+                    };
+                    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+                    req.onblocked = () => reject(new Error('IndexedDB open blocked'));
+                } catch (e) {
+                    reject(e);
+                }
+            });
+            return dbPromise;
+        }
+
+        function idbGetAll(db, storeName) {
+            return new Promise((resolve, reject) => {
+                try {
+                    const tx = db.transaction(storeName, 'readonly');
+                    const req = tx.objectStore(storeName).getAll();
+                    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+                    req.onerror = () => reject(req.error || new Error('idbGetAll failed'));
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        }
+
+        function idbGetOne(db, storeName, key) {
+            return new Promise((resolve, reject) => {
+                try {
+                    const tx = db.transaction(storeName, 'readonly');
+                    const req = tx.objectStore(storeName).get(key);
+                    req.onsuccess = () => resolve(req.result || null);
+                    req.onerror = () => reject(req.error || new Error('idbGetOne failed'));
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        }
+
+        function idbPutRecord(db, storeName, record) {
+            return new Promise((resolve, reject) => {
+                try {
+                    const tx = db.transaction(storeName, 'readwrite');
+                    tx.objectStore(storeName).put(record);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => reject(tx.error || new Error('idbPutRecord failed'));
+                    tx.onabort = () => reject(tx.error || new Error('idbPutRecord aborted'));
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        }
+
+        function idbDeleteRecord(db, storeName, key) {
+            return new Promise((resolve, reject) => {
+                try {
+                    const tx = db.transaction(storeName, 'readwrite');
+                    tx.objectStore(storeName).delete(key);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => reject(tx.error || new Error('idbDeleteRecord failed'));
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        }
+
+        function notifyTabs(payload) {
+            const msg = Object.assign({ tabId: TAB_ID, ts: Date.now() }, payload);
+            try {
+                if (bc) bc.postMessage(msg);
+            } catch (e) {}
+            try {
+                localStorage.setItem(SYNC_PING_KEY, JSON.stringify(msg));
+            } catch (e) {}
+        }
+
+        function handleRemoteSyncMessage(msg) {
+            if (!msg || typeof msg !== 'object' || msg.tabId === TAB_ID) return;
+            if (msg.type === 'stock-update' && msg.code) {
+                const k = normCode(msg.code);
+                if (!k) return;
+                const localMeta = memRevs[k] || { rev: 0, updatedAt: 0, tabId: '' };
+                const incomingRev = Number(msg.rev || 0);
+                const incomingTs = Number(msg.updatedAt || msg.ts || 0);
+                const hadLocalEdit = localMeta.tabId === TAB_ID && localMeta.updatedAt > 0 && Math.abs(incomingTs - localMeta.updatedAt) < 15000;
+                const applyRemote = (drawingsArr) => {
+                    const clean = cloneShapes(drawingsArr);
+                    if (clean.length === 0) {
+                        delete memItems[k];
+                        memOrder = memOrder.filter((x) => x !== k);
+                    } else {
+                        memItems[k] = clean;
+                        memOrder = [k, ...memOrder.filter((x) => x !== k)];
+                    }
+                    memRevs[k] = { rev: Math.max(localMeta.rev, incomingRev), updatedAt: incomingTs, tabId: msg.tabId };
+                    try {
+                        window.dispatchEvent(new CustomEvent('dajavata:drawings-remote-update', {
+                            detail: { code: k, count: clean.length, conflict: hadLocalEdit, fromTab: msg.tabId }
+                        }));
+                    } catch (e) {}
+                };
+                if (idbVerified && dbInstance) {
+                    idbGetOne(dbInstance, STORE_DRAWINGS, k).then((rec) => {
+                        applyRemote(rec && Array.isArray(rec.drawings) ? rec.drawings : []);
+                    }).catch(() => {});
+                } else {
+                    const leg = readLegacyLocalStorage();
+                    applyRemote(leg.items[k] || []);
+                }
+            } else if (msg.type === 'bulk-import') {
+                hydrateFromIdb().catch(() => {});
+            }
+        }
+
+        try {
+            if (typeof BroadcastChannel !== 'undefined') {
+                bc = new BroadcastChannel('dajavata_drawings_sync_v1');
+                bc.onmessage = (ev) => handleRemoteSyncMessage(ev.data);
+            }
+        } catch (e) {}
+        try {
+            window.addEventListener('storage', (ev) => {
+                if (ev.key === SYNC_PING_KEY && ev.newValue) {
+                    try { handleRemoteSyncMessage(JSON.parse(ev.newValue)); } catch (e) {}
+                }
+            });
+        } catch (e) {}
+
+        async function hydrateFromIdb() {
+            const db = await openIdb();
+            const records = await idbGetAll(db, STORE_DRAWINGS);
+            records.sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+            Object.keys(memItems).forEach((k) => { delete memItems[k]; });
+            memOrder = [];
+            records.forEach((rec) => {
+                const k = normCode(rec && rec.code);
+                if (!k || !Array.isArray(rec.drawings) || rec.drawings.length === 0) return;
+                memItems[k] = cloneShapes(rec.drawings);
+                memRevs[k] = { rev: Number(rec.rev || 1), updatedAt: Number(rec.updatedAt || 0), tabId: rec.tabId || 'idb' };
+                memOrder.push(k);
+            });
+            try {
+                window.dispatchEvent(new CustomEvent('dajavata:drawings-hydrated', {
+                    detail: { mode: storageMode, stockCount: memOrder.length }
+                }));
+            } catch (e) {}
+            return memOrder.length;
+        }
+
+        // Step 3~8: 안전한 IndexedDB 초기화 + 10단계 무손실 검증 이전
+        function init() {
+            if (migrationPromise) return migrationPromise;
+            migrationPromise = (async () => {
+                try {
+                    const db = await openIdb();
+                    const legacy = readLegacyLocalStorage();
+                    const existingRecs = await idbGetAll(db, STORE_DRAWINGS);
+                    const existingMap = Object.create(null);
+                    existingRecs.forEach((r) => {
+                        if (r && r.code) existingMap[normCode(r.code)] = r;
+                    });
+                    const migMeta = await idbGetOne(db, STORE_META, 'migration_v1');
+
+                    // Step 4~5: localStorage 원본 중 IDB에 없는 종목 복사 + 종목별 개수·좌표·속성 일치 검증
+                    const legacyKeys = Object.keys(legacy.items);
+                    let copiedCount = 0;
+                    for (let i = 0; i < legacyKeys.length; i++) {
+                        const k = legacyKeys[i];
+                        if (!existingMap[k] && Array.isArray(legacy.items[k]) && legacy.items[k].length > 0) {
+                            const expected = cloneShapes(legacy.items[k]);
+                            const rec = {
+                                code: k,
+                                drawings: expected,
+                                updatedAt: Date.now() - i,
+                                rev: 1,
+                                tabId: 'migrated_v1'
+                            };
+                            await idbPutRecord(db, STORE_DRAWINGS, rec);
+                            // 복사 직후 역조회하여 코드·개수·좌표·속성 전수 일치 검증
+                            const verifyRec = await idbGetOne(db, STORE_DRAWINGS, k);
+                            if (!verifyRec || verifyRec.code !== k || !Array.isArray(verifyRec.drawings)
+                                || verifyRec.drawings.length !== expected.length
+                                || JSON.stringify(verifyRec.drawings) !== JSON.stringify(expected)) {
+                                throw new Error(`IDB verification mismatch for ${k}`);
+                            }
+                            existingMap[k] = verifyRec;
+                            copiedCount++;
+                        }
+                    }
+
+                    // Step 6: 검증 통과 후에만 IDB 읽기 경로 활성화
+                    const allVerified = await idbGetAll(db, STORE_DRAWINGS);
+                    if (!migMeta || migMeta.status !== 'verified' || copiedCount > 0) {
+                        const totalDrawings = allVerified.reduce((sum, r) => sum + (Array.isArray(r.drawings) ? r.drawings.length : 0), 0);
+                        await idbPutRecord(db, STORE_META, {
+                            key: 'migration_v1',
+                            status: 'verified',
+                            migratedAt: new Date().toISOString(),
+                            stockCount: allVerified.length,
+                            totalDrawings,
+                            legacyPreserved: true
+                        });
+                    }
+
+                    idbVerified = true;
+                    storageMode = 'indexeddb';
+                    lastError = null;
+                    await hydrateFromIdb();
+                    return { ok: true, mode: storageMode, stockCount: memOrder.length };
+                } catch (err) {
+                    // Step 8: 실패 시 localStorage 원본을 건드리지 않고 안전 폴백
+                    idbVerified = false;
+                    storageMode = 'localStorage-fallback';
+                    lastError = err ? String(err.message || err) : 'IDB error';
+                    return { ok: false, mode: storageMode, error: lastError };
+                }
+            })();
+            return migrationPromise;
+        }
+
+        function getForStock(code) {
+            const k = normCode(code);
+            if (!k) return [];
+            const arr = memItems[k];
+            return Array.isArray(arr) ? cloneShapes(arr) : [];
+        }
+
+        function saveForStock(code, list, opts = {}) {
+            const k = normCode(code);
+            if (!k) return Promise.resolve({ ok: false, reason: 'empty-code' });
+            const clean = cloneShapes(Array.isArray(list) ? list : []);
+            const prevMeta = memRevs[k] || { rev: 0, updatedAt: 0, tabId: '' };
+            const nextRev = prevMeta.rev + 1;
+            const nowTs = Date.now();
+
+            // 메모리 즉시 반영 (30개 절단·40종목 삭제 없음)
+            if (clean.length === 0) {
+                delete memItems[k];
+                memOrder = memOrder.filter((x) => x !== k);
+            } else {
+                memItems[k] = clean;
+                memOrder = [k, ...memOrder.filter((x) => x !== k)];
+            }
+            memRevs[k] = { rev: nextRev, updatedAt: nowTs, tabId: TAB_ID };
+
+            const onError = (err) => {
+                lastError = err ? String(err.message || err) : 'save-failed';
+                if (typeof opts.onError === 'function') opts.onError(lastError);
+                return { ok: false, error: lastError, mode: storageMode };
+            };
+
+            return init().then(async () => {
+                if (idbVerified && dbInstance) {
+                    try {
+                        // 다중 탭 동일 종목 충돌 감지: 저장 직전 IDB 최신 리비전 확인
+                        let conflictDetected = false;
+                        const remoteRec = await idbGetOne(dbInstance, STORE_DRAWINGS, k);
+                        if (remoteRec && remoteRec.tabId && remoteRec.tabId !== TAB_ID && Number(remoteRec.rev || 0) > prevMeta.rev) {
+                            conflictDetected = true;
+                        }
+                        const finalRev = Math.max(nextRev, Number(remoteRec && remoteRec.rev ? remoteRec.rev : 0) + 1);
+                        memRevs[k].rev = finalRev;
+                        if (clean.length === 0) {
+                            await idbDeleteRecord(dbInstance, STORE_DRAWINGS, k);
+                        } else {
+                            await idbPutRecord(dbInstance, STORE_DRAWINGS, {
+                                code: k,
+                                drawings: clean,
+                                updatedAt: nowTs,
+                                rev: finalRev,
+                                tabId: TAB_ID
+                            });
+                        }
+                        writeLegacyMirrorBestEffort();
+                        notifyTabs({ type: 'stock-update', code: k, rev: finalRev, updatedAt: nowTs });
+                        return { ok: true, mode: 'indexeddb', count: clean.length, stockCount: memOrder.length, conflict: conflictDetected };
+                    } catch (err) {
+                        const mirOk = writeLegacyMirrorBestEffort();
+                        if (mirOk) {
+                            notifyTabs({ type: 'stock-update', code: k, rev: nextRev, updatedAt: nowTs });
+                            return { ok: true, mode: 'localStorage-fallback', count: clean.length, warning: String(err && err.message || err) };
+                        }
+                        return onError(err);
+                    }
+                } else {
+                    const ok = writeLegacyMirrorBestEffort();
+                    if (!ok) {
+                        return onError(new Error('브라우저 저장 공간이 부족합니다. 데이터 보관함에서 JSON 백업을 권장합니다.'));
+                    }
+                    notifyTabs({ type: 'stock-update', code: k, rev: nextRev, updatedAt: nowTs });
+                    return { ok: true, mode: 'localStorage-fallback', count: clean.length, stockCount: memOrder.length };
+                }
+            }).catch(onError);
+        }
+
+        function exportAllSync() {
+            const items = {};
+            const order = [];
+            memOrder.forEach((k) => {
+                if (Array.isArray(memItems[k]) && memItems[k].length > 0) {
+                    order.push(k);
+                    items[k] = cloneShapes(memItems[k]);
+                }
+            });
+            Object.keys(memItems).forEach((k) => {
+                if (!items[k] && Array.isArray(memItems[k]) && memItems[k].length > 0) {
+                    order.push(k);
+                    items[k] = cloneShapes(memItems[k]);
+                }
+            });
+            return { _schema: 'dajavata_drawings_v2', order, items };
+        }
+
+        function getDrawnCodes() {
+            const set = new Set();
+            Object.keys(memItems).forEach((k) => {
+                if (Array.isArray(memItems[k]) && memItems[k].length > 0) set.add(k);
+            });
+            return set;
+        }
+
+        async function importAll(rawData, opts = {}) {
+            let parsed = rawData;
+            if (typeof parsed === 'string') {
+                try { parsed = JSON.parse(parsed); } catch (e) {
+                    return { ok: false, error: '손상된 작도 JSON 형식입니다 (기존 데이터 보존됨).' };
+                }
+            }
+            const normalized = normalizeRawPayload(parsed);
+            if (!normalized) {
+                return { ok: false, error: '유효하지 않은 작도 백업 구조입니다 (기존 데이터 보존됨).' };
+            }
+            const merge = !!opts.merge;
+            const prevSnapshot = exportAllSync();
+            try {
+                const nextItems = merge ? Object.assign(Object.create(null), prevSnapshot.items) : Object.create(null);
+                const nextOrder = merge ? prevSnapshot.order.slice() : [];
+                const nextSeen = new Set(nextOrder);
+                normalized.order.forEach((k) => {
+                    const arr = normalized.items[k];
+                    if (Array.isArray(arr) && arr.length > 0) {
+                        nextItems[k] = cloneShapes(arr);
+                        if (!nextSeen.has(k)) {
+                            nextSeen.add(k);
+                            nextOrder.push(k);
+                        }
+                    }
+                });
+
+                await init();
+                if (idbVerified && dbInstance) {
+                    // 기존 IDB 중 제거 대상 삭제(비병합 시) + 전체 쓰기
+                    if (!merge) {
+                        const oldRecs = await idbGetAll(dbInstance, STORE_DRAWINGS);
+                        for (const r of oldRecs) {
+                            const rk = normCode(r && r.code);
+                            if (rk && !nextItems[rk]) {
+                                await idbDeleteRecord(dbInstance, STORE_DRAWINGS, rk);
+                            }
+                        }
+                    }
+                    const nowTs = Date.now();
+                    for (let i = 0; i < nextOrder.length; i++) {
+                        const k = nextOrder[i];
+                        await idbPutRecord(dbInstance, STORE_DRAWINGS, {
+                            code: k,
+                            drawings: nextItems[k],
+                            updatedAt: nowTs - i,
+                            rev: ((memRevs[k] && memRevs[k].rev) || 0) + 1,
+                            tabId: TAB_ID
+                        });
+                    }
+                }
+
+                Object.keys(memItems).forEach((k) => { delete memItems[k]; });
+                nextOrder.forEach((k) => {
+                    memItems[k] = cloneShapes(nextItems[k]);
+                    memRevs[k] = { rev: ((memRevs[k] && memRevs[k].rev) || 0) + 1, updatedAt: Date.now(), tabId: TAB_ID };
+                });
+                memOrder = nextOrder;
+                writeLegacyMirrorBestEffort();
+                notifyTabs({ type: 'bulk-import', stockCount: memOrder.length });
+                return { ok: true, stockCount: memOrder.length, totalDrawings: memOrder.reduce((s, k) => s + memItems[k].length, 0) };
+            } catch (err) {
+                // 복원 중 오류 시 기존 메모리/저장소 원본 보호
+                Object.keys(memItems).forEach((k) => { delete memItems[k]; });
+                prevSnapshot.order.forEach((k) => { memItems[k] = cloneShapes(prevSnapshot.items[k]); });
+                memOrder = prevSnapshot.order.slice();
+                return { ok: false, error: err ? String(err.message || err) : 'import-failed' };
+            }
+        }
+
+        function getStatus() {
+            let totalDrawings = 0;
+            memOrder.forEach((k) => {
+                if (Array.isArray(memItems[k])) totalDrawings += memItems[k].length;
+            });
+            return {
+                mode: storageMode,
+                idbVerified,
+                stockCount: memOrder.length,
+                totalDrawings,
+                tabId: TAB_ID,
+                lastError
+            };
+        }
+
+        // 백그라운드 자동 안전 이전 시작
+        init();
+
+        return {
+            init,
+            ready: () => init(),
+            getForStock,
+            saveForStock,
+            exportAllSync,
+            importAll,
+            getDrawnCodes,
+            getStatus,
+            normalizeRawPayload
+        };
+    })();
+    window.DajavataDrawingsVault = DrawingsVault;
+
     function escHtml(str) {
         return String(str ?? '')
             .replace(/&/g, '&amp;')
@@ -420,6 +989,13 @@
             const stores = {};
             this.WORKSPACE_VAULT_KEYS.forEach(({ key, type }) => {
                 try {
+                    if (key === 'dajavata_user_drawings_v1' && window.DajavataDrawingsVault) {
+                        const exported = window.DajavataDrawingsVault.exportAllSync();
+                        if (exported && exported.order && exported.order.length > 0) {
+                            stores[key] = exported;
+                            return;
+                        }
+                    }
                     const raw = localStorage.getItem(key);
                     if (raw === null) return;
                     if (type === 'raw') {
@@ -437,6 +1013,14 @@
                 const pCnt = Array.isArray(val.plans) ? val.plans.length : 0;
                 const jCnt = Array.isArray(val.journal) ? val.journal.filter(j => !isUntouchedSampleJournal(j)).length : 0;
                 return `시나리오 ${pCnt} · 일지 ${jCnt}`;
+            }
+            if (spec && spec.key === 'dajavata_user_drawings_v1' && window.DajavataDrawingsVault) {
+                const norm = window.DajavataDrawingsVault.normalizeRawPayload(typeof val === 'string' ? (() => { try { return JSON.parse(val); } catch (e) { return null; } })() : val);
+                if (norm) {
+                    const sCnt = norm.order.length;
+                    const dCnt = norm.order.reduce((acc, k) => acc + (Array.isArray(norm.items[k]) ? norm.items[k].length : 0), 0);
+                    return sCnt > 0 ? `${sCnt}종목 · ${dCnt}작도` : '비어있음';
+                }
             }
             if (spec && spec.type === 'raw') {
                 const s = String(val);
@@ -487,6 +1071,11 @@
                     if (k === DB_KEY) {
                         const sanitized = this.sanitizeTraderDb(typeof val === 'string' ? JSON.parse(val) : val);
                         localStorage.setItem(k, JSON.stringify(sanitized));
+                    } else if (k === 'dajavata_user_drawings_v1' && window.DajavataDrawingsVault) {
+                        const parsedDraw = typeof val === 'string' ? JSON.parse(val) : val;
+                        const normDraw = window.DajavataDrawingsVault.normalizeRawPayload(parsedDraw);
+                        if (!normDraw) throw new Error('손상된 작도 데이터 형식');
+                        window.DajavataDrawingsVault.importAll(normDraw, { merge: false });
                     } else if (spec.type === 'raw') {
                         let rawStr = typeof val === 'string' ? val : String(val);
                         // v2 호환: raw 값이 JSON 문자열로 이중 따옴표 저장된 경우 안전 언래핑
@@ -1103,27 +1692,95 @@
                 unitName = params.customUnit || "단위";
             }
 
-            // 단위당(1주/1계약/1코인당) 손실액
+            // 단위당(1주/1계약/1코인당) 가격 손실액
             const lossPerUnit = priceDiff * multiplier;
             if (lossPerUnit <= 0) return null;
 
-            // 적정 매수/매도 수량
+            // [P0-05] 비용 포함 시 단위당 예상 손실 + 역검산 기반 최대 수량 내림(Floor) 산정
+            const customFeePctRaw = parseFloat(params.customFeePct);
+            const customFeeRate = (Number.isFinite(customFeePctRaw) && customFeePctRaw >= 0) ? (customFeePctRaw / 100) : 0.001;
+
+            const calcStopLossForQty = (q) => {
+                if (!(q > 0)) return 0;
+                const baseLoss = q * lossPerUnit;
+                if (!includeFees) return baseLoss;
+                const qNotional = q * entryPrice * multiplier;
+                if (assetType === 'krx') {
+                    return baseLoss + (qNotional * 0.00015) + (q * stopLoss * multiplier * 0.00195);
+                }
+                if (assetType === 'futures') {
+                    return baseLoss + (q * 4.5);
+                }
+                if (assetType === 'us') {
+                    return baseLoss + Math.max(1, qNotional * 0.0005);
+                }
+                if (assetType === 'crypto') {
+                    return baseLoss + (qNotional * 0.0008);
+                }
+                if (assetType === 'custom') {
+                    return baseLoss + (qNotional * customFeeRate);
+                }
+                return baseLoss;
+            };
+
+            let effectiveRiskPerUnit = lossPerUnit;
+            let rawMaxQty = allowedRisk / lossPerUnit;
+            if (includeFees) {
+                if (assetType === 'krx') {
+                    effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * 0.00015) + (stopLoss * multiplier * 0.00195);
+                    rawMaxQty = allowedRisk / effectiveRiskPerUnit;
+                } else if (assetType === 'futures') {
+                    effectiveRiskPerUnit = lossPerUnit + 4.5;
+                    rawMaxQty = allowedRisk / effectiveRiskPerUnit;
+                } else if (assetType === 'us') {
+                    const propUnit = lossPerUnit + (entryPrice * multiplier * 0.0005);
+                    const qProp = allowedRisk / propUnit;
+                    const qMinFee = allowedRisk > 1 ? ((allowedRisk - 1) / lossPerUnit) : 0;
+                    rawMaxQty = Math.max(0, Math.min(qProp, qMinFee));
+                    effectiveRiskPerUnit = propUnit;
+                } else if (assetType === 'crypto') {
+                    effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * 0.0008);
+                    rawMaxQty = allowedRisk / effectiveRiskPerUnit;
+                } else if (assetType === 'custom') {
+                    effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * customFeeRate);
+                    rawMaxQty = allowedRisk / effectiveRiskPerUnit;
+                }
+            }
+            if (!Number.isFinite(rawMaxQty) || rawMaxQty < 0) rawMaxQty = 0;
+
+            // 적정 매수/매도 수량 (반올림 상승 금지 -> 항상 내림 + 역검산 보정)
             let qty = 0;
+            let qtyStep = 1;
+            let qtyDecimals = 0;
             let isFractional = false;
             if (assetType === 'krx' || assetType === 'futures' || assetType === 'custom') {
-                qty = Math.floor(allowedRisk / lossPerUnit);
-                if (qty < 1) qty = 0;
+                qty = Math.floor(rawMaxQty + 1e-12);
+                qtyStep = 1;
+                qtyDecimals = 0;
             } else if (assetType === 'us') {
                 if (params.allowFractional) {
-                    qty = parseFloat((allowedRisk / lossPerUnit).toFixed(3));
+                    qtyStep = 0.001;
+                    qtyDecimals = 3;
+                    qty = Math.floor((rawMaxQty + 1e-12) * 1000) / 1000;
                     isFractional = true;
                 } else {
-                    qty = Math.floor(allowedRisk / lossPerUnit);
+                    qty = Math.floor(rawMaxQty + 1e-12);
+                    qtyStep = 1;
+                    qtyDecimals = 0;
                 }
             } else if (assetType === 'crypto') {
-                qty = parseFloat((allowedRisk / lossPerUnit).toFixed(4));
+                qtyStep = 0.0001;
+                qtyDecimals = 4;
+                qty = Math.floor((rawMaxQty + 1e-12) * 10000) / 10000;
                 isFractional = true;
             }
+            // 역검산 가드: 비용 포함 실제 예상 손실이 allowedRisk(1R)를 단 1원/센트도 초과하지 않도록 보정
+            let guardIter = 0;
+            while (qty > 0 && calcStopLossForQty(qty) > allowedRisk + 1e-9 && guardIter < 10) {
+                qty = Number(Math.max(0, qty - qtyStep).toFixed(qtyDecimals));
+                guardIter++;
+            }
+            if (!isFractional && qty < 1) qty = 0;
 
             // 총 포지션 가치 (Notional Value)
             const notionalValue = qty * entryPrice * multiplier;
@@ -1162,6 +1819,7 @@
 
             // 수수료 및 거래세 계산
             let feeCost = 0;
+            let stopFeeCost = 0;
             let netProfit = targetProfit;
             let netLoss = qty * lossPerUnit;
 
@@ -1172,37 +1830,42 @@
                     const targetSellFee = (qty * (targetPrice || entryPrice)) * 0.00195;
                     const stopSellFee = (qty * stopLoss) * 0.00195;
                     feeCost = buyFee + targetSellFee;
-                    netProfit = Math.max(0, targetProfit - (buyFee + targetSellFee));
-                    netLoss = (qty * lossPerUnit) + (buyFee + stopSellFee);
+                    stopFeeCost = buyFee + stopSellFee;
+                    netProfit = Math.max(0, targetProfit - feeCost);
+                    netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'futures') {
                     // 선물 계약당 왕복 수수료 (약 $4.5)
                     feeCost = qty * 4.5;
+                    stopFeeCost = feeCost;
                     netProfit = Math.max(0, targetProfit - feeCost);
-                    netLoss = (qty * lossPerUnit) + feeCost;
+                    netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'us') {
                     feeCost = Math.max(1, notionalValue * 0.0005);
+                    stopFeeCost = feeCost;
                     netProfit = Math.max(0, targetProfit - feeCost);
-                    netLoss = (qty * lossPerUnit) + feeCost;
+                    netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'crypto') {
                     // 코인 선물 거래 수수료 (왕복 0.08%)
                     feeCost = notionalValue * 0.0008;
+                    stopFeeCost = feeCost;
                     netProfit = Math.max(0, targetProfit - feeCost);
-                    netLoss = (qty * lossPerUnit) + feeCost;
+                    netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'custom') {
                     // 사용자 정의 왕복 수수료 (기본 0.10%)
-                    const cFeePct = parseFloat(params.customFeePct);
-                    const cRate = (Number.isFinite(cFeePct) && cFeePct >= 0) ? (cFeePct / 100) : 0.001;
-                    feeCost = notionalValue * cRate;
+                    feeCost = notionalValue * customFeeRate;
+                    stopFeeCost = feeCost;
                     netProfit = Math.max(0, targetProfit - feeCost);
-                    netLoss = (qty * lossPerUnit) + feeCost;
+                    netLoss = (qty * lossPerUnit) + stopFeeCost;
                 }
             }
 
             // 안전 경고 체크
             const warnings = [];
             if (qty === 0) {
+                const oneUnitStopLoss = calcStopLossForQty(isFractional ? qtyStep : 1);
+                const feeNote = includeFees ? ' (수수료·거래세 포함)' : '';
                 if (assetType === 'futures') {
-                    warnings.push(`⚠️ 최소 1계약 손절액($${Math.round(lossPerUnit).toLocaleString()})이 1회 허용 리스크($${Math.round(allowedRisk).toLocaleString()})를 초과합니다.`);
+                    warnings.push(`⚠️ 최소 1계약 예상 손절액${feeNote}($${Math.round(oneUnitStopLoss).toLocaleString()})이 1회 허용 리스크($${Math.round(allowedRisk).toLocaleString()})를 초과합니다.`);
                     const curSym = params.futuresSymbol || 'NQ';
                     if (!curSym.startsWith('M')) {
                         warnings.push(`💡 조치 권장: 1/10 크기인 마이크로(Micro) 상품(예: MNQ, MES, MGC, MCL)으로 변경하시면 안전하게 진입하실 수 있습니다.`);
@@ -1210,7 +1873,7 @@
                         warnings.push(`💡 조치 권장: 손절 가격폭을 좁히거나, 계좌 허용 리스크(%)를 현실적으로 조정하세요.`);
                     }
                 } else {
-                    warnings.push("⚠️ 1주당 손절폭이 1회 허용 리스크를 초과하여 최소 1주도 진입할 수 없습니다. 손절가를 좁히거나 허용 리스크를 조정하세요.");
+                    warnings.push(`⚠️ 최소 거래 단위 예상 손절액${feeNote}이 1회 허용 리스크를 초과하여 0${unitName}으로 산출되었습니다. 손절폭을 좁히거나 허용 리스크를 조정하세요.`);
                 }
             }
 
@@ -1248,6 +1911,8 @@
                 netLoss,
                 rrRatio,
                 feeCost,
+                stopFeeCost,
+                effectiveRiskPerUnit,
                 warnings
             };
         }
@@ -6923,7 +7588,8 @@
                     }
                 } catch (e) {}
             }
-        }
+        },
+        _RiskEngine: Calculator
     };
 
     document.addEventListener('DOMContentLoaded', () => {

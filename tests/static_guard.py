@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v108" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v109" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -481,6 +481,54 @@ def main():
         and "dj-routine-triage-bar" in suite_js
         and "mh-morning-triage-slot" in ch_js
         and "def _try_float(" in main_py,
+    )
+    check(
+        "v109 P0-A Drawings IndexedDB Vault, Multi-Tab Sync & Legacy Vault v3 Compat (no 30/40 truncation)",
+        "window.DajavataDrawingsVault" in tr_js
+        and "dajavata_drawings_idb_v1" in tr_js
+        and "dajavata_drawings_sync_v1" in tr_js
+        and "exportAllSync" in tr_js
+        and "window.DajavataDrawingsVault.saveForStock" in cs_js
+        and "list.slice(-30)" not in cs_js
+        and "store.order.length > 40" not in cs_js
+        and "DajavataDrawingsVault.getDrawnCodes" in pro_js,
+    )
+    check(
+        "v109 P0-B Multi-Active FVG Queue, Strict Bull/Bear BPR, RSI>60 Unification & Strict IS-Closed OOS Auto",
+        "activeBullFvgs" in cs_js
+        and "activeBearFvgs" in cs_js
+        and "i <= fvg.createdIdx" in cs_js
+        and "function isBullishZone(" in cs_js
+        and "z.type.includes('BPR')" not in cs_js.replace("else if (z.type.includes('BPR')) tagClass = 'bpr';", "")
+        and "cs-chk-bt-rsi40" in cs_js
+        and "autoTrainEndIdx" in cql_js
+        and "IS_CLOSED_ONLY" in cql_js,
+    )
+    check(
+        "v109 P0-C Risk Calculator Fee-Inclusive Floor & Reverse-Verification Guard",
+        "calcStopLossForQty" in tr_js
+        and "effectiveRiskPerUnit" in tr_js
+        and "stopFeeCost" in tr_js
+        and "_RiskEngine: Calculator" in tr_js,
+    )
+    check(
+        "v109 P0-D Live Quote vs Period Close, Holiday-Aware Finality, EU Spot Proxy & Zero Hardcoded Featured Prices",
+        "tfClosePrices" in cs_js
+        and "evaluateLastCandleFinality" in cs_js
+        and "pending_verify" in cs_js
+        and "makeFeaturedMeta" in cs_js
+        and "price: 1304000" not in cs_js
+        and "price: 217.09" not in cs_js
+        and "현물 지수 참조(선물 미수신)" in ch_js,
+    )
+    check(
+        "v109 P0-E 3-Tier Search Exact-Match Priority, IME Guard, Calendar Pagination & Full Deterministic .ics",
+        "getSearchTier" in cs_js
+        and "isComposingSearch" in cs_js
+        and "_lastCalDisplayEvents" in qh_js
+        and "qh-cal-load-more" in qh_js
+        and "fnv1aHex" in qh_js
+        and "calEvents.slice(0, 120)" not in qh_js,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

@@ -3120,10 +3120,14 @@
     ];
 
     function getDrawnCodeSet() {
+        if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.getDrawnCodes === 'function') {
+            return window.DajavataDrawingsVault.getDrawnCodes();
+        }
         const set = new Set();
         try {
             const rawD = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}');
-            Object.keys(rawD).forEach(k => { if (Array.isArray(rawD[k]) && rawD[k].length > 0) set.add(k.toUpperCase()); });
+            const src = (rawD && rawD.items && typeof rawD.items === 'object') ? rawD.items : rawD;
+            Object.keys(src || {}).forEach(k => { if (Array.isArray(src[k]) && src[k].length > 0) set.add(k.toUpperCase()); });
         } catch (e) {}
         return set;
     }
