@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v110" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v112" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -577,6 +577,48 @@ def main():
         and "def _sanitize_market_indices_payload" in up_idx_py
         and "def _dropped_too_much" in up_qh_py
         and "def _dedupe_by_code" in up_qh_py,
+    )
+    sw_txt = (DIST / "sw.js").read_text(encoding="utf-8")
+    priv_txt = (DIST / "privacy.html").read_text(encoding="utf-8")
+    check(
+        "v111 P2-A Performance, Mobile Focus, RRG Fit & Touch Target (>=28px/32px)",
+        "_inflightChartFetchMap" in cs_js
+        and "_savedListScrollTop" in cs_js
+        and "cs-btn-mobile-focus" in cs_js
+        and "mh-rrg-fit-toggle" in ch_js
+        and "min-width: 28px" in cs_css
+        and "min-width: 32px" in cs_css,
+    )
+    check(
+        "v111 P2-B Modal A11y (dialog/aria-modal/inert/focus-trap), Light-Theme Contrast & Safe SW Scope",
+        "overlay.setAttribute('role', 'dialog')" in app_js
+        and "overlay.setAttribute('aria-modal', 'true')" in app_js
+        and "getBriefingFocusables" in app_js
+        and "body.light-theme .cs-compare-alpha-badge.is-up" in cs_css
+        and "k.startsWith('dajavata-static-')" in sw_txt
+        and "isRootSpaNav" in sw_txt
+        and "비식별 합산 통계" in priv_txt
+        and 'name="mobile-web-app-capable"' in idx_html,
+    )
+    guide_slugs = ["chart-scanner", "accumulation", "risk-calculator", "us-calendar", "etf-compare", "portfolio-xray"]
+    check(
+        "v112 P3-A Scanner Upgrades (Trust Panel, Signal Timeline, Walk-Forward/Forming-Excl, Mobile TF Dock, Compare Basis)",
+        "cs-trust-panel-wrap" in cs_js
+        and "cs-signal-timeline-card" in cs_js
+        and "cs-chk-bt-excl-forming" in cs_js
+        and "cs-chk-bt-wf" in cs_js
+        and "cs-mobile-tf-dock" in cs_js
+        and "cs-compare-basis-sel" in cs_js,
+    )
+    check(
+        "v112 P3-B Seeded Time Machine (MC-v2), Calc Break-even/1-Tick, Real RRG History & 6 Static SEO Guides",
+        "cql-tm-seed-input" in cql_js
+        and "0x6D2B79F5" in cql_js
+        and "calc-breakeven-box" in tr_js
+        and "oneTickPnl" in tr_js
+        and "rrg_history.json" in up_themes_py
+        and "rrg_history.json" in ch_js
+        and all((DIST / "guide" / f"{sl}.html").exists() for sl in guide_slugs),
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

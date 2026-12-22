@@ -5199,11 +5199,30 @@ document.addEventListener('DOMContentLoaded', () => {
             metaEl.textContent = `${dPart} · ${sPart} · ${stPart}`;
         }
 
+        // [P2-07] 종목 브리핑 모달 완전한 다이얼로그 접근성 (role="dialog", aria-modal, inert, 포커스 트랩 & 복귀)
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-labelledby', 'sb-stock-name');
+        overlay.setAttribute('aria-hidden', 'true');
+        try { overlay.inert = true; } catch (e) {}
+        let briefingPrevFocus = null;
+
+        function getBriefingFocusables() {
+            return Array.from(overlay.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+                .filter(el => el.offsetParent !== null && !el.closest('[style*="display: none"]'));
+        }
+
         function closeBriefingModal() {
             briefingSessionId++;
             if (chartAbortCtrl) { try { chartAbortCtrl.abort(); } catch (e) {} chartAbortCtrl = null; }
             if (briefingAbortCtrl) { try { briefingAbortCtrl.abort(); } catch (e) {} briefingAbortCtrl = null; }
             overlay.classList.remove('active');
+            overlay.setAttribute('aria-hidden', 'true');
+            try { overlay.inert = true; } catch (e) {}
+            if (briefingPrevFocus && typeof briefingPrevFocus.focus === 'function' && document.contains(briefingPrevFocus)) {
+                try { briefingPrevFocus.focus({ preventScroll: true }); } catch (e) {}
+            }
+            briefingPrevFocus = null;
         }
         window.closeStockBriefingModal = closeBriefingModal;
 
@@ -5212,7 +5231,27 @@ document.addEventListener('DOMContentLoaded', () => {
             if (e.target === overlay) closeBriefingModal();
         });
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && overlay.classList.contains('active')) {
+            if (!overlay.classList.contains('active')) return;
+            if (e.key === 'Tab') {
+                const fList = getBriefingFocusables();
+                if (fList.length > 0) {
+                    const first = fList[0];
+                    const last = fList[fList.length - 1];
+                    if (e.shiftKey) {
+                        if (document.activeElement === first || !overlay.contains(document.activeElement)) {
+                            e.preventDefault();
+                            last.focus();
+                        }
+                    } else {
+                        if (document.activeElement === last || !overlay.contains(document.activeElement)) {
+                            e.preventDefault();
+                            first.focus();
+                        }
+                    }
+                }
+                return;
+            }
+            if (e.key === 'Escape') {
                 const thModal = document.getElementById('pro-thesis-modal');
                 if (thModal && thModal.classList.contains('open')) return;
                 const wikiPop = document.getElementById('pro-wiki-ac-pop');
@@ -7103,7 +7142,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 b.classList.toggle('active', b.getAttribute('data-tf') === 'dayCandle');
             });
 
+            briefingPrevFocus = document.activeElement;
+            overlay.removeAttribute('inert');
+            try { overlay.inert = false; } catch (e) {}
+            overlay.setAttribute('aria-hidden', 'false');
             overlay.classList.add('active');
+            requestAnimationFrame(() => {
+                const closeBtn = document.getElementById('sb-btn-close');
+                if (closeBtn && typeof closeBtn.focus === 'function') {
+                    try { closeBtn.focus({ preventScroll: true }); } catch (e) {}
+                }
+            });
 
             // 1) 차트 및 타점 계산 로드
             loadAndDrawChart(stock, 'dayCandle', mySessionId);

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트 | DAJAVATA(다자바타)</title>
+  <meta name="description" content="보유 종목의 실제 일봉 수익률 기반 상관관계 히트맵, 최대낙폭(MDD), 원/달러 환노출 vs 환헤지 비교, 숨은 테마 중복도 점검을 무료·무로그인으로 실행합니다.">
+  <link rel="canonical" href="https://dajavata.com/guide/portfolio-xray.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAJAVATA">
+  <meta property="og:title" content="포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트 | DAJAVATA(다자바타)">
+  <meta property="og:description" content="보유 종목의 실제 일봉 수익률 기반 상관관계 히트맵, 최대낙폭(MDD), 원/달러 환노출 vs 환헤지 비교, 숨은 테마 중복도 점검을 무료·무로그인으로 실행합니다.">
+  <meta property="og:url" content="https://dajavata.com/guide/portfolio-xray.html">
+  <meta property="og:image" content="https://dajavata.com/og-image.png">
+  <meta name="theme-color" content="#0a0b10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트 | DAJAVATA(다자바타)","description":"보유 종목의 실제 일봉 수익률 기반 상관관계 히트맵, 최대낙폭(MDD), 원/달러 환노출 vs 환헤지 비교, 숨은 테마 중복도 점검을 무료·무로그인으로 실행합니다.","url":"https://dajavata.com/guide/portfolio-xray.html","inLanguage":"ko-KR"}</script>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <style>
+    :root { --bg:#0a0b10; --surface:#111622; --border:rgba(148,163,184,0.18); --text:#e2e8f0; --strong:#ffffff; --muted:#94a3b8; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:'Pretendard Variable','Pretendard','Malgun Gothic',sans-serif; line-height:1.75; }
+    a { color:#60a5fa; text-decoration:none; } a:hover { text-decoration:underline; }
+    .topbar { position:sticky; top:0; z-index:40; background:rgba(10,11,16,0.92); backdrop-filter:blur(10px); border-bottom:1px solid var(--border); }
+    .topbar-inner { max-width:1020px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .brand { font-weight:900; font-size:16px; color:var(--strong); letter-spacing:0.8px; }
+    .nav { display:flex; gap:10px; flex-wrap:wrap; font-size:13px; font-weight:600; }
+    .nav a { color:#cbd5e1; padding:4px 9px; border-radius:6px; }
+    .nav a:hover { background:rgba(59,130,246,0.16); color:#93c5fd; text-decoration:none; }
+    .container { max-width:920px; margin:0 auto; padding:30px 20px 64px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:32px; }
+    .badge { display:inline-block; padding:3px 10px; border-radius:999px; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.3); color:#60a5fa; font-size:12px; font-weight:700; }
+    h1 { margin:12px 0 10px; font-size:clamp(22px,3vw,29px); color:var(--strong); line-height:1.35; }
+    .lead { color:var(--muted); font-size:15px; margin:0 0 22px; padding-bottom:18px; border-bottom:1px solid var(--border); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin:20px 0; }
+    .mini { background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:10px; padding:16px; }
+    .mini strong { display:block; color:#93c5fd; font-size:14.5px; margin-bottom:6px; }
+    .mini p { margin:0; font-size:13.8px; color:#cbd5e1; }
+    .cta-row { display:flex; gap:10px; flex-wrap:wrap; margin-top:26px; }
+    .btn { display:inline-block; padding:11px 20px; border-radius:9px; font-weight:800; font-size:14px; background:linear-gradient(135deg,#2563eb,#1d4ed8); color:#fff; }
+    .btn.sec { background:rgba(255,255,255,0.06); border:1px solid var(--border); color:#e2e8f0; }
+    .btn:hover { text-decoration:none; opacity:0.92; }
+    footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
+    .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    @media (max-width:640px) { .card { padding:20px 16px; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">DAJAVATA</a>
+      <nav class="nav" aria-label="가이드 메뉴">
+        <a href="/">메인 홈</a>
+        <a href="/guide/chart-scanner.html">차트 스캐너</a>
+        <a href="/guide/accumulation.html">매집대·VPVR</a>
+        <a href="/guide/risk-calculator.html">리스크 계산기</a>
+        <a href="/guide/us-calendar.html">증시 캘린더</a>
+        <a href="/guide/etf-compare.html">ETF·RRG</a>
+        <a href="/guide/portfolio-xray.html">포트폴리오 X-Ray</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    <article class="card">
+      <span class="badge">FEATURE GUIDE · PORTFOLIO X-RAY</span>
+      <h1>포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트</h1>
+      <p class="lead">보유 종목의 실제 일봉 수익률 기반 상관관계 히트맵, 최대낙폭(MDD), 원/달러 환노출 vs 환헤지 비교, 숨은 테마 중복도 점검을 무료·무로그인으로 실행합니다.</p>
+      <div class="grid">
+        <div class="mini"><strong>한·미 혼합 포트폴리오 환율 비교</strong><p>원화 기준 환노출(FX Exposed)과 환헤지(FX Hedged) 성과를 한 번의 토글로 비교하고 변동성 기여도를 분석합니다.</p></div>
+        <div class="mini"><strong>상관관계 매트릭스 & 테마 중복 경보</strong><p>종목 간 상관계수와 숨은 테마 집중도를 계산해 분산 효과를 직관적으로 점검합니다.</p></div>
+        <div class="mini"><strong>Zero-PII 로컬 우선 저장</strong><p>편집 전 기본 예시는 개인 저장소·알림에 섞이지 않으며, 직접 편집한 포트폴리오만 브라우저에 안전하게 보관됩니다.</p></div>
+      </div>
+      <div class="cta-row">
+        <a class="btn" href="/?view=trader&tab=trader-analytics&sub=xray">포트폴리오 X-Ray 실행하기 →</a>
+        <a class="btn sec" href="/">실시간 마켓 브리핑 보기</a>
+      </div>
+    </article>
+  </main>
+  <footer>
+    <div class="footer-inner">
+      <div>© 2026 DAJAVATA(다자바타) · 무료 · 무로그인 · Zero-PII 로컬 우선 금융 데이터 분석</div>
+      <div class="footer-links">
+        <a href="/about">사이트 소개</a>
+        <a href="/privacy">개인정보처리방침</a>
+        <a href="/terms">이용약관·면책</a>
+        <a href="/contact">문의하기</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -329,7 +329,7 @@ async def main():
             url = f"https://polling.finance.naver.com/api/realtime/domestic/stock/{','.join(batch)}"
             headers = {'User-Agent': 'Mozilla/5.0', 'Referer': 'https://finance.naver.com'}
             try:
-                async with poll_session.get(url, headers=headers, timeout=10) as p_res:
+                async with poll_session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as p_res:
                     if p_res.status == 200:
                         p_data = await p_res.json()
                         for item in p_data.get('datas', []):
@@ -512,12 +512,53 @@ async def main():
         )
     else:
         print("Saving to JSON files...")
+        # [P3-08] RRG 실제 과거 거래일 좌표 5거래일 롤링 누적 (rrg_history.json)
+        rrg_date = kst_update_str[:10]
+        rrg_snap_themes = {}
+        for th in final_themes:
+            try:
+                nm = th.get('name')
+                if not nm:
+                    continue
+                d1 = float(th.get('day1', 0) or 0)
+                d3 = float(th.get('day3', 0) or 0)
+                neg52 = float(th.get('neglect52', 50) or 50)
+                rsi_d = float(th.get('rsi_d', 0) or 0)
+                base_pos = 100.0 - neg52
+                raw_x = round(base_pos * 0.65 + rsi_d * 0.35, 2) if rsi_d > 10 else round(base_pos, 2)
+                raw_y = round(d1 * 0.6 + d3 * 0.4, 2)
+                rrg_snap_themes[nm] = {'rawX': raw_x, 'rawY': raw_y, 'd1': round(d1, 2), 'd3': round(d3, 2)}
+            except Exception:
+                continue
+        prev_rrg_hist = []
+        for td in target_dirs:
+            hp = os.path.join(td, 'rrg_history.json')
+            if os.path.exists(hp):
+                try:
+                    with open(hp, 'r', encoding='utf-8') as f:
+                        loaded = json.load(f)
+                    if isinstance(loaded, list):
+                        prev_rrg_hist = loaded
+                    elif isinstance(loaded, dict) and isinstance(loaded.get('days'), list):
+                        prev_rrg_hist = loaded['days']
+                    break
+                except Exception:
+                    continue
+        hist_by_date = {str(d.get('date') or ''): d for d in prev_rrg_hist if isinstance(d, dict) and d.get('date')}
+        hist_by_date[rrg_date] = {'date': rrg_date, 'themes': rrg_snap_themes}
+        sorted_dates = sorted(hist_by_date.keys())[-5:]
+        rrg_history_payload = {
+            'updated_at': kst_update_str,
+            'days': [hist_by_date[dt] for dt in sorted_dates]
+        }
+
         for t_dir in target_dirs:
             os.makedirs(t_dir, exist_ok=True)
             for fname, payload in [
                 ('theme_cache.json', clean_nan(final_themes)),
                 ('theme_details.json', clean_nan(theme_details)),
-                ('all_stocks.json', clean_nan(all_stocks_list))
+                ('all_stocks.json', clean_nan(all_stocks_list)),
+                ('rrg_history.json', clean_nan(rrg_history_payload))
             ]:
                 target_path = os.path.join(t_dir, fname)
                 tmp_path = target_path + '.tmp'

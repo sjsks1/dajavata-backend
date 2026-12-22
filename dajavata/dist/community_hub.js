@@ -2726,6 +2726,9 @@
         rrgSearchQuery: '',
         rrgExpandedQuads: {},
         rrgExpandAll: false,
+        rrgMobileFit: true,
+        rrgHistoryDays: null,
+        rrgHistoryFetched: false,
         treemapComposing: false,
         rrgComposing: false,
         pendingMainHomeRefresh: false
@@ -3663,7 +3666,22 @@
         const trailsOnly = [];
         const labelsOnly = [];
 
-        // 먼저 대표 라벨 후보(중요도 높은 순)에 충돌 없는 좌표 배정 + 3일 이동 화살표 궤적(Upgrade ⑥)
+        // 먼저 대표 라벨 후보(중요도 높은 순)에 충돌 없는 좌표 배정 + 3일 이동 화살표 궤적 ([P3-08] 실측 과거 거래일 우선, 미축적 시 추정 궤적)
+        if (!homeState.rrgHistoryFetched) {
+            homeState.rrgHistoryFetched = true;
+            fetch('data/rrg_history.json', { cache: 'no-store' })
+                .then(r => (r.ok ? r.json() : null))
+                .then(j => {
+                    const days = (j && Array.isArray(j.days)) ? j.days : (Array.isArray(j) ? j : []);
+                    if (days.length >= 2) {
+                        homeState.rrgHistoryDays = days;
+                        if (homeState.heatmapTab === 'RRG') renderMainHome();
+                    }
+                }).catch(() => {});
+        }
+        const realHistDays = Array.isArray(homeState.rrgHistoryDays) && homeState.rrgHistoryDays.length >= 2 ? homeState.rrgHistoryDays : null;
+        let usedRealTrailCount = 0;
+
         plotPts.forEach(p => {
             const cx = xOf(p.xNorm);
             const cy = yOf(p.yNorm);
@@ -3672,15 +3690,37 @@
             const r = isMajor ? 6 : 4.2;
 
             if (isMajor) {
-                // 시장 중앙값 기준 3일전(d-2) -> 전일(d-1) -> 당일(today) 상대 강도·모멘텀 방향 궤적 (화살촉은 점 외곽에서 종료해 가림 차단)
-                const relD1 = Number(p.zY || 0);
-                const relD3 = Number(p.zX || 0);
-                const momStepX = clamp((relD1 - relD3 * 0.45) * 6.5, -14, 14);
-                const momStepY = clamp(relD1 * 7.5, -16, 16);
-                const xPrev2 = xOf(clamp(p.xNorm - momStepX, 5, 95));
-                const yPrev2 = yOf(clamp(p.yNorm - momStepY, 7, 93));
-                const xPrev1 = xOf(clamp(p.xNorm - momStepX * 0.48, 5, 95));
-                const yPrev1 = yOf(clamp(p.yNorm - momStepY * 0.48, 7, 93));
+                let xPrev2, yPrev2, xPrev1, yPrev1;
+                let isRealTrail = false;
+                if (realHistDays) {
+                    const hPts = [];
+                    for (let di = Math.max(0, realHistDays.length - 3); di < realHistDays.length; di++) {
+                        const thObj = realHistDays[di] && realHistDays[di].themes && realHistDays[di].themes[p.name];
+                        if (thObj && Number.isFinite(Number(thObj.rawX)) && Number.isFinite(Number(thObj.rawY))) {
+                            const hzX = clamp((Number(thObj.rawX) - xStats.med) / xStats.std, -2.2, 2.2);
+                            const hzY = clamp((Number(thObj.rawY) - yStats.med) / yStats.std, -2.2, 2.2);
+                            hPts.push({ x: xOf(50 + (hzX / 2.2) * 44), y: yOf(50 + (hzY / 2.2) * 42) });
+                        }
+                    }
+                    if (hPts.length >= 2) {
+                        xPrev2 = hPts[0].x;
+                        yPrev2 = hPts[0].y;
+                        xPrev1 = hPts.length >= 3 ? hPts[1].x : (hPts[0].x + cx) / 2;
+                        yPrev1 = hPts.length >= 3 ? hPts[1].y : (hPts[0].y + cy) / 2;
+                        isRealTrail = true;
+                        usedRealTrailCount++;
+                    }
+                }
+                if (!isRealTrail) {
+                    const relD1 = Number(p.zY || 0);
+                    const relD3 = Number(p.zX || 0);
+                    const momStepX = clamp((relD1 - relD3 * 0.45) * 6.5, -14, 14);
+                    const momStepY = clamp(relD1 * 7.5, -16, 16);
+                    xPrev2 = xOf(clamp(p.xNorm - momStepX, 5, 95));
+                    yPrev2 = yOf(clamp(p.yNorm - momStepY, 7, 93));
+                    xPrev1 = xOf(clamp(p.xNorm - momStepX * 0.48, 5, 95));
+                    yPrev1 = yOf(clamp(p.yNorm - momStepY * 0.48, 7, 93));
+                }
                 const vdx = cx - xPrev1, vdy = cy - yPrev1;
                 const vLen = Math.hypot(vdx, vdy);
                 const totalLen = Math.hypot(cx - xPrev2, cy - yPrev2);
@@ -3689,10 +3729,10 @@
                     const xEnd = cx - (vdx / vLen) * endGap;
                     const yEnd = cy - (vdy / vLen) * endGap;
                     trailsOnly.push(`
-                        <polyline class="mh-rrg-trail"
+                        <polyline class="mh-rrg-trail" data-trail-mode="${isRealTrail ? 'real' : 'estimated'}"
                             points="${xPrev2.toFixed(1)},${yPrev2.toFixed(1)} ${xPrev1.toFixed(1)},${yPrev1.toFixed(1)} ${xEnd.toFixed(1)},${yEnd.toFixed(1)}"
-                            fill="none" stroke="${c}" stroke-width="1.6" stroke-opacity="0.78"
-                            stroke-dasharray="3 2" marker-end="url(#rrg-arrow-${p.quad})"/>
+                            fill="none" stroke="${c}" stroke-width="${isRealTrail ? '2.0' : '1.6'}" stroke-opacity="0.78"
+                            ${isRealTrail ? '' : 'stroke-dasharray="3 2"'} marker-end="url(#rrg-arrow-${p.quad})"/>
                         <circle cx="${xPrev2.toFixed(1)}" cy="${yPrev2.toFixed(1)}" r="2.2" fill="${c}" fill-opacity="0.45"/>
                         <circle cx="${xPrev1.toFixed(1)}" cy="${yPrev1.toFixed(1)}" r="2.8" fill="${c}" fill-opacity="0.65"/>
                     `);
@@ -3778,11 +3818,16 @@
         `;
         };
 
+        const rrgFitMode = homeState.rrgMobileFit !== false;
         return `
             <div style="padding:14px; display:flex; flex-direction:column; gap:14px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:11.5px; color:#94a3b8;">4사분면 상대 로테이션 레이더</span>
+                    <button type="button" id="mh-rrg-fit-toggle" data-fit="${rrgFitMode ? '1' : '0'}" style="font-size:11.5px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.35); border-radius:7px; padding:4px 10px; cursor:pointer;">${rrgFitMode ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기'}</button>
+                </div>
                 <div style="position:relative; background:rgba(11,15,25,0.88); border:1px solid rgba(148,163,184,0.16); border-radius:12px; padding:12px; overflow-x:auto;">
                     <div id="mh-rrg-hover-tip" style="display:none; position:absolute; pointer-events:none; z-index:20; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.5); border-radius:8px; padding:8px 11px; font-size:11.5px; color:#f8fafc; box-shadow:0 8px 24px rgba(0,0,0,0.45); white-space:nowrap;"></div>
-                    <svg viewBox="0 0 ${W} ${H}" style="width:100%; min-width:680px; height:auto; display:block;">
+                    <svg id="mh-rrg-svg" viewBox="0 0 ${W} ${H}" style="width:100%; min-width:${rrgFitMode ? '0px' : '680px'}; height:auto; display:block;">
                         <defs>
                             ${Object.entries(qColor).map(([qk, col]) => `
                                 <marker id="rrg-arrow-${qk}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
@@ -3816,7 +3861,7 @@
                         ${labelsOnly.join('')}
                     </svg>
                     <div style="margin-top:6px; font-size:11px; color:#64748b; text-align:right;">
-                        * 점선 화살표는 <b>모멘텀 기반 추정 궤적</b>(실측 과거 일별 궤적 아님)이며, Y축은 당일 등락 60% + 3일 등락 40%의 시장 중앙값 대비 상대 Z-Score입니다 · 클릭 시 테마 구성종목으로 이동
+                        * ${usedRealTrailCount > 0 ? `실선 화살표는 <b>실측 과거 거래일 궤적 (${realHistDays.length}일 누적)</b> · 점선은 <b>모멘텀 기반 추정 궤적</b>` : `점선 화살표는 <b>모멘텀 기반 추정 궤적</b>(실측 과거 일별 궤적 아님)`}이며, Y축은 당일 등락 60% + 3일 등락 40%의 시장 중앙값 대비 상대 Z-Score입니다 · 클릭 시 테마 구성종목으로 이동
                     </div>
                 </div>
 
@@ -4635,6 +4680,18 @@
                 btn.textContent = nextState ? '접기' : '펼치기';
             });
         });
+
+        const rrgFitBtn = box.querySelector('#mh-rrg-fit-toggle');
+        if (rrgFitBtn) {
+            rrgFitBtn.addEventListener('click', () => {
+                const nextFit = rrgFitBtn.dataset.fit !== '1';
+                homeState.rrgMobileFit = nextFit;
+                rrgFitBtn.dataset.fit = nextFit ? '1' : '0';
+                rrgFitBtn.textContent = nextFit ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기';
+                const svgEl = box.querySelector('#mh-rrg-svg');
+                if (svgEl) svgEl.style.minWidth = nextFit ? '0px' : '680px';
+            });
+        }
 
         const expandAllBtn = box.querySelector('#mh-rrg-expand-all');
         if (expandAllBtn) {

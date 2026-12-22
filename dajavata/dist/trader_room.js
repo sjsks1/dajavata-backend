@@ -1894,6 +1894,43 @@
                 warnings.push("ℹ️ 1회 손절폭이 -10% 이상으로 큽니다. 진입 타점 및 변동성 대응을 점검해보세요.");
             }
 
+            // [P3-09] 비용 포함 손익분기 가격 & 1호가(1틱) 민감도 공용 산식
+            const getKrxTickUnit = (px) => {
+                if (px < 2000) return 1;
+                if (px < 5000) return 5;
+                if (px < 20000) return 10;
+                if (px < 50000) return 50;
+                if (px < 200000) return 100;
+                if (px < 500000) return 500;
+                return 1000;
+            };
+            const effectiveTick = assetType === 'krx'
+                ? getKrxTickUnit(entryPrice)
+                : (tickSize > 0 ? tickSize : (assetType === 'us' ? 0.01 : (entryPrice >= 100 ? 1 : 0.01)));
+            const oneTickPnl = qty > 0 ? (qty * effectiveTick * multiplier) : 0;
+            let breakevenPrice = entryPrice;
+            if (includeFees && qty > 0 && entryPrice > 0) {
+                const dirSign = direction === 'Long' ? 1 : -1;
+                let beOffsetPerUnit = 0;
+                if (assetType === 'krx') {
+                    // (be - entry) * qty = entry*qty*0.00015 + be*qty*0.00195
+                    breakevenPrice = direction === 'Long'
+                        ? (entryPrice * (1 + 0.00015) / (1 - 0.00195))
+                        : (entryPrice * (1 - 0.00015) / (1 + 0.00195));
+                } else {
+                    beOffsetPerUnit = (feeCost / (qty * multiplier));
+                    breakevenPrice = entryPrice + dirSign * beOffsetPerUnit;
+                }
+                if (assetType === 'krx' && effectiveTick >= 1) {
+                    breakevenPrice = direction === 'Long'
+                        ? Math.ceil(breakevenPrice / effectiveTick) * effectiveTick
+                        : Math.floor(breakevenPrice / effectiveTick) * effectiveTick;
+                } else {
+                    breakevenPrice = Number(breakevenPrice.toFixed(assetType === 'crypto' ? 4 : 2));
+                }
+            }
+            const breakevenPct = entryPrice > 0 ? (Math.abs(breakevenPrice - entryPrice) / entryPrice) * 100 : 0;
+
             return {
                 assetType,
                 direction,
@@ -1904,6 +1941,10 @@
                 multiplier,
                 tickSize,
                 tickValue,
+                effectiveTick,
+                oneTickPnl,
+                breakevenPrice,
+                breakevenPct,
                 stopTicks,
                 targetTicks,
                 qty,
@@ -4091,6 +4132,15 @@
                         <div class="tw-calc-result-row">
                             <span class="k">예상 수수료 / 거래세</span>
                             <span class="v" style="color:var(--text-muted); font-size:12px;">약 ${formatAssetVal(res.feeCost, currentAsset)}</span>
+                        </div>
+                    ` : ''}
+                    ${res.qty > 0 && res.breakevenPrice > 0 ? `
+                        <div class="tw-calc-result-row" id="calc-breakeven-box">
+                            <span class="k">⚖️ 비용 손익분기 가격 · 1호가 민감도</span>
+                            <span class="v" style="font-size:12px; text-align:right;">
+                                <strong>${formatAssetVal(res.breakevenPrice, currentAsset)}</strong> (${res.breakevenPct > 0 ? `${res.direction === 'Long' ? '+' : '-'}${res.breakevenPct.toFixed(2)}%` : '0.00%'})
+                                · 1호가(${res.effectiveTick})당 <b>±${formatAssetVal(res.oneTickPnl, currentAsset)}</b>
+                            </span>
                         </div>
                     ` : ''}
 

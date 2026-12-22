@@ -47,7 +47,7 @@ jobs:
       - name: Sync public data caches to all directories (whitelist only — never expose private DBs)
         run: |
           mkdir -p data dajavata/dist/data dajavata_backend/data
-          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json market_indices_cache.json daily_briefing.json quant_hub_cache.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json insights_db.json company_db.json learning_db.json math_db.json"
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json insights_db.json company_db.json learning_db.json math_db.json"
           for f in $PUBLIC_FILES; do
             if [ -f "dajavata_backend/data/$f" ]; then
               cp "dajavata_backend/data/$f" "data/$f"
@@ -60,7 +60,7 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json market_indices_cache.json daily_briefing.json quant_hub_cache.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json insights_db.json company_db.json learning_db.json math_db.json"
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json insights_db.json company_db.json learning_db.json math_db.json"
           for f in $PUBLIC_FILES; do
             [ -f "data/$f" ] && git add "data/$f" || true
             [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true

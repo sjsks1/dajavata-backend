@@ -10375,6 +10375,23 @@
         const terminalRets = [];
         const samplePaths = [];
         const retLen = dailyRets.length;
+        // [P3-06] 선택형 재현 시드(Mulberry32 PRNG) 지원 — 빈 값이면 기존 Math.random 유지
+        const rawSeed = opts && opts.seed !== undefined && opts.seed !== null ? String(opts.seed).trim() : '';
+        let rngFn = Math.random;
+        if (rawSeed) {
+            let h = 2166136261 >>> 0;
+            for (let si = 0; si < rawSeed.length; si++) {
+                h ^= rawSeed.charCodeAt(si);
+                h = Math.imul(h, 16777619);
+            }
+            let a = (h >>> 0) || 123456789;
+            rngFn = () => {
+                a = (a + 0x6D2B79F5) >>> 0;
+                let t = Math.imul(a ^ (a >>> 15), 1 | a);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+        }
 
         for (let p = 0; p < paths; p++) {
             let px = entry;
@@ -10382,7 +10399,7 @@
             let exitPx = entry;
             const recPath = p < 30 ? [entry] : null;
             for (let d = 0; d < horizonDays; d++) {
-                const sample = dailyRets[Math.floor(Math.random() * retLen)];
+                const sample = dailyRets[Math.floor(rngFn() * retLen)];
                 const barOpen = Math.max(0.0001, px * (1 + sample.oRet));
                 const barLow = Math.max(0.0001, px * (1 + sample.lRet));
                 const barHigh = Math.max(0.0001, px * (1 + sample.hRet));
@@ -10723,10 +10740,16 @@
                         <button type="button" class="cql-mini-btn primary" id="cql-tm-dir-long" data-tm-dir="long">🟢 롱 (매수 상승)</button>
                         <button type="button" class="cql-mini-btn" id="cql-tm-dir-short" data-tm-dir="short">🔴 숏 (매도 하락)</button>
                     </div>
-                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8; cursor:pointer;">
-                        <input type="checkbox" id="cql-tm-gap-slip" checked>
-                        <span>시가 갭 슬리피지 반영</span>
-                    </label>
+                    <div style="display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:#94a3b8;" title="시드를 입력하면 동일 조건에서 100% 동일한 3,000경로 결과를 재현합니다 (MC-v2 Mulberry32)">
+                            <span>🎲 시드</span>
+                            <input type="text" id="cql-tm-seed-input" placeholder="랜덤(선택)" maxlength="24" style="width:92px; padding:3px 6px; border-radius:6px; border:1px solid rgba(148,163,184,0.3); background:rgba(15,23,42,0.7); color:#e2e8f0; font-size:11.5px;">
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8; cursor:pointer;">
+                            <input type="checkbox" id="cql-tm-gap-slip" checked>
+                            <span>시가 갭 슬리피지 반영</span>
+                        </label>
+                    </div>
                 </div>
                 <div class="cql-tm-form">
                     <label><span>진입 기준가</span><input type="number" step="any" id="cql-in-entry" value="${defEntry}"></label>
@@ -10763,6 +10786,7 @@
             const target = Number(document.getElementById('cql-in-target').value);
             const days = Number(document.getElementById('cql-in-days').value) || 40;
             const useGapSlippage = !!(document.getElementById('cql-tm-gap-slip') && document.getElementById('cql-tm-gap-slip').checked);
+            const seedVal = (document.getElementById('cql-tm-seed-input') && document.getElementById('cql-tm-seed-input').value || '').trim();
             const resEl = document.getElementById('cql-tm-result');
             if (!resEl) return;
 
@@ -10773,7 +10797,7 @@
                 resEl.innerHTML = `<div class="cql-tm-err">${tmDir === 'short' ? '숏 모드에서는 목표가 &lt; 진입가 &lt; 손절가 순서로 양수 가격을 입력해 주세요.' : '손절가 &lt; 진입가 &lt; 목표가 순서로 양수 가격을 입력해 주세요.'}</div>`;
                 return;
             }
-            const res = runBootstrapSimulation(state.candles, entry, stop, target, days, 3000, { direction: tmDir, useGapSlippage });
+            const res = runBootstrapSimulation(state.candles, entry, stop, target, days, 3000, { direction: tmDir, useGapSlippage, seed: seedVal });
             if (!res) {
                 resEl.innerHTML = `<div class="cql-tm-err">캔들 표본이 부족해 시뮬레이션을 실행할 수 없습니다.</div>`;
                 return;
@@ -10796,7 +10820,7 @@
                     <canvas id="cql-tm-fan-canvas" style="width:100%; height:148px; display:block;" aria-label="몬테카를로 30경로 팬 차트"></canvas>
                 </div>
                 <div class="cql-tm-meta">
-                    표본: 최근 <b>${res.sampleDays}${esc(tfBarUnit)}</b> 실제 ${esc(tfVolText)} 변동성 × <b>${res.paths.toLocaleString()}회</b> 반복 ·
+                    엔진: <b>MC-v2</b>${seedVal ? ` (재현 시드: <b>${esc(seedVal)}</b>)` : ' (무작위)'} · 표본: 최근 <b>${res.sampleDays}${esc(tfBarUnit)}</b> 실제 ${esc(tfVolText)} 변동성 × <b>${res.paths.toLocaleString()}회</b> 반복 ·
                     종료 시점 수익률 사분위: 하위 25% <b>${res.p25 > 0 ? '+' : ''}${res.p25}%</b> | 중앙값 <b>${res.p50 > 0 ? '+' : ''}${res.p50}%</b> | 상위 25% <b>${res.p75 > 0 ? '+' : ''}${res.p75}%</b>
                 </div>
             `;
@@ -11753,6 +11777,7 @@
             computeTop5Pack,
             computeClassicPack,
             computeAutoPatterns,
+            runBootstrapSimulation,
             getState: () => state
         },
     };
