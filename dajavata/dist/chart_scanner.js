@@ -12272,11 +12272,13 @@
             const ms = Date.parse(String(t || ''));
             return Number.isFinite(ms) ? ms : 0;
         };
-        const sortedSignals = allSignals
+        const allSortedSignals = allSignals
             .map((sig, idx) => ({ sig, epoch: toSigEpoch(sig.time), idx }))
             .sort((a, b) => (b.epoch - a.epoch) || (b.idx - a.idx))
-            .slice(0, 6)
             .map((x) => x.sig);
+        state._allTimelineSignals = allSortedSignals;
+        state._timelineStock = stock;
+        const sortedSignals = allSortedSignals.slice(0, 6);
 
         const signalsTableHtml = sortedSignals.length > 0 ? `
             <table class="cs-data-table">
@@ -12490,53 +12492,8 @@
                 </div>
             </div>
 
-            <!-- [P3-02] 통합 신호 근거 · 사후 성과 타임라인 (스윕→FVG→재접촉→+5/+10/+20봉 · 리플레이 미래 차단) -->
-            ${(() => {
-                const fullBars = state.currentCandles || [];
-                const maxEvalIdx = (state.replayMode && Number.isFinite(Number(state.replayCursor)))
-                    ? Math.min(fullBars.length - 1, Math.max(0, Number(state.replayCursor)))
-                    : (fullBars.length - 1);
-                if (!sortedSignals.length || fullBars.length < 10) return '';
-                const tIdxMap = new Map();
-                for (let ci = 0; ci <= maxEvalIdx; ci++) tIdxMap.set(String(fullBars[ci].time), ci);
-                const tlRows = sortedSignals.slice(0, 5).map(sig => {
-                    const si = tIdxMap.get(String(sig.time));
-                    if (si === undefined || si > maxEvalIdx) return '';
-                    const basePx = Number(sig.price || fullBars[si].close || 0);
-                    const isSellSig = String(sig.type || '').includes('Sell') || String(sig.type || '').includes('하락') || String(sig.type || '').includes('BSL');
-                    const calcFwd = (h) => {
-                        if (si + h > maxEvalIdx || !(basePx > 0)) return '<span style="color:var(--cs-text-muted);">-</span>';
-                        const fp = Number(fullBars[si + h].close || 0);
-                        if (!(fp > 0)) return '-';
-                        const raw = isSellSig ? ((basePx - fp) / basePx) * 100 : ((fp - basePx) / basePx) * 100;
-                        const clr = raw >= 0 ? '#10b981' : '#ef4444';
-                        return `<strong style="color:${clr}; font-family:monospace;">${raw >= 0 ? '+' : ''}${raw.toFixed(1)}%</strong>`;
-                    };
-                    return `
-                        <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(sig.time))}" data-jump-price="${basePx}">
-                            <td style="font-size:11px; color:var(--cs-text-muted);">${formatTimeDisplay(sig.time)} ↗</td>
-                            <td><span class="cs-zone-tag ${sig.badgeClass}">${sig.type}</span></td>
-                            <td style="font-size:11px;">${escCsHtml(sig.reason || '')}</td>
-                            <td>${calcFwd(5)}</td>
-                            <td>${calcFwd(10)}</td>
-                            <td>${calcFwd(20)}</td>
-                        </tr>
-                    `;
-                }).filter(Boolean).join('');
-                if (!tlRows) return '';
-                return `
-                    <div class="cs-table-card" id="cs-signal-timeline-card" style="margin-top:12px;">
-                        <div class="cs-table-header">
-                            <span>🧭 통합 신호 근거 · 사후 성과 타임라인 (+5 / +10 / +20봉)</span>
-                            <span style="font-size:11px; color:var(--cs-text-muted);">${state.replayMode ? '리플레이 커서 기준 (미래 봉 차단)' : '실측 캔들 기준'}</span>
-                        </div>
-                        <table class="cs-data-table">
-                            <thead><tr><th>발생 봉</th><th>신호</th><th>근거 단계</th><th>+5봉</th><th>+10봉</th><th>+20봉</th></tr></thead>
-                            <tbody>${tlRows}</tbody>
-                        </table>
-                    </div>
-                `;
-            })()}
+            <!-- [P3-02 · v113] 통합 신호 근거 · 사후 성과 타임라인 (분류 필터 · 승률/평균수익 배지 · 기본 10건 + 전체 펼치기/접기 · CSV · 리플레이/계산기 연동) -->
+            <div id="cs-signal-timeline-slot"></div>
 
             <!-- [v107] 반박 리스크 레이더 (Devil's Advocate · 0-LLM 결정론적 점검) -->
             <div id="cs-devils-advocate-slot"></div>
@@ -12550,6 +12507,7 @@
             </div>
         `;
 
+        renderSignalTimelineCard(stock);
         renderDevilsAdvocateCard(stock);
         renderQuantLabBottomTables();
 
@@ -13671,6 +13629,368 @@
         `;
     }
 
+    // =========================================================================
+    // [v113] Shared Signal Forward-Outcome, CSV Export & ATR Calc Handoff Helpers
+    // =========================================================================
+    function buildCandleTimeIndexMap(bars, maxEvalIdx) {
+        const map = new Map();
+        for (let ci = 0; ci <= maxEvalIdx; ci++) {
+            const t = bars[ci] && bars[ci].time;
+            if (t !== undefined && t !== null) map.set(String(t), ci);
+        }
+        return map;
+    }
+
+    function computeCausalForwardStats(fullBars, maxEvalIdx, barIdx, basePx, isSellSig) {
+        const out = { r5: null, r10: null, r20: null, mfe20: null };
+        if (!(barIdx >= 0) || barIdx > maxEvalIdx || !(basePx > 0)) return out;
+        const evalH = (h) => {
+            if (barIdx + h > maxEvalIdx) return null;
+            const fp = Number(fullBars[barIdx + h] && fullBars[barIdx + h].close || 0);
+            if (!(fp > 0)) return null;
+            return isSellSig ? ((basePx - fp) / basePx) * 100 : ((fp - basePx) / basePx) * 100;
+        };
+        out.r5 = evalH(5);
+        out.r10 = evalH(10);
+        out.r20 = evalH(20);
+        // Causal MFE over available bars in [barIdx+1 .. min(maxEvalIdx, barIdx+20)]
+        const mfeEnd = Math.min(maxEvalIdx, barIdx + 20);
+        if (mfeEnd > barIdx) {
+            let best = null;
+            for (let k = barIdx + 1; k <= mfeEnd; k++) {
+                const c = fullBars[k];
+                if (!c) continue;
+                const favPx = isSellSig ? Number(c.low || c.close || 0) : Number(c.high || c.close || 0);
+                if (!(favPx > 0)) continue;
+                const favRet = isSellSig ? ((basePx - favPx) / basePx) * 100 : ((favPx - basePx) / basePx) * 100;
+                if (best === null || favRet > best) best = favRet;
+            }
+            out.mfe20 = best;
+        }
+        return out;
+    }
+
+    function summarizeForwardMetrics(items) {
+        const agg = {
+            n5: 0, w5: 0, s5: 0,
+            n10: 0, w10: 0, s10: 0,
+            n20: 0, w20: 0, s20: 0,
+            nMfe: 0, sMfe: 0
+        };
+        for (let i = 0; i < items.length; i++) {
+            const m = items[i] && items[i]._fwd;
+            if (!m) continue;
+            if (m.r5 !== null && Number.isFinite(m.r5)) { agg.n5++; agg.s5 += m.r5; if (m.r5 > 0) agg.w5++; }
+            if (m.r10 !== null && Number.isFinite(m.r10)) { agg.n10++; agg.s10 += m.r10; if (m.r10 > 0) agg.w10++; }
+            if (m.r20 !== null && Number.isFinite(m.r20)) { agg.n20++; agg.s20 += m.r20; if (m.r20 > 0) agg.w20++; }
+            if (m.mfe20 !== null && Number.isFinite(m.mfe20)) { agg.nMfe++; agg.sMfe += m.mfe20; }
+        }
+        return {
+            n5: agg.n5, win5: agg.n5 > 0 ? (agg.w5 / agg.n5) * 100 : null, avg5: agg.n5 > 0 ? (agg.s5 / agg.n5) : null,
+            n10: agg.n10, win10: agg.n10 > 0 ? (agg.w10 / agg.n10) * 100 : null, avg10: agg.n10 > 0 ? (agg.s10 / agg.n10) : null,
+            n20: agg.n20, win20: agg.n20 > 0 ? (agg.w20 / agg.n20) * 100 : null, avg20: agg.n20 > 0 ? (agg.s20 / agg.n20) : null,
+            nMfe: agg.nMfe, avgMfe: agg.nMfe > 0 ? (agg.sMfe / agg.nMfe) : null
+        };
+    }
+
+    function renderSummaryBadgesHtml(sum) {
+        const fmtPct = (v) => v === null ? '-' : `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+        const clsPct = (v) => v === null ? 'is-neut' : (v >= 0 ? 'is-pos' : 'is-neg');
+        const winCls = sum.win5 === null ? 'is-neut' : (sum.win5 >= 50 ? 'is-win' : 'is-neg');
+        return `
+            <span class="cs-sig-stat-pill ${winCls}" title="사후 +5봉 확정 신호 기준 승률 (진행중·미도달 제외)">🏆 평균 승률(+5봉) ${sum.win5 !== null ? `${sum.win5.toFixed(1)}% (n=${sum.n5})` : '집계대기'}</span>
+            <span class="cs-sig-stat-pill ${clsPct(sum.avg5)}" title="+5봉 확정 ${sum.n5}건 단순 평균 수익률">+5봉 평균 ${fmtPct(sum.avg5)}${sum.n5 > 0 ? ` (${sum.n5})` : ''}</span>
+            <span class="cs-sig-stat-pill ${clsPct(sum.avg10)}" title="+10봉 확정 ${sum.n10}건 단순 평균 수익률">+10봉 평균 ${fmtPct(sum.avg10)}${sum.n10 > 0 ? ` (${sum.n10})` : ''}</span>
+            <span class="cs-sig-stat-pill ${clsPct(sum.avg20)}" title="+20봉 확정 ${sum.n20}건 단순 평균 수익률">+20봉 평균 ${fmtPct(sum.avg20)}${sum.n20 > 0 ? ` (${sum.n20})` : ''}</span>
+            ${sum.avgMfe !== null ? `<span class="cs-sig-stat-pill is-pos" title="신호 발생 후 20봉 내 평균 최대 유리 변동폭(MFE)">⚡ 평균 MFE ${fmtPct(sum.avgMfe)}</span>` : ''}
+        `;
+    }
+
+    function fmtFwdCellHtml(val) {
+        if (val === null || !Number.isFinite(val)) return '<span class="cs-fwd-mini is-pend">-</span>';
+        const cls = val >= 0 ? 'is-pos' : 'is-neg';
+        return `<span class="cs-fwd-mini ${cls}">${val >= 0 ? '+' : ''}${val.toFixed(1)}%</span>`;
+    }
+
+    function downloadTableCsvFile(filename, headers, rows) {
+        const escCsv = (v) => {
+            const s = String(v == null ? '' : v).replace(/"/g, '""');
+            return /[",\r\n]/.test(s) ? `"${s}"` : s;
+        };
+        const lines = [headers.map(escCsv).join(',')].concat(rows.map(r => r.map(escCsv).join(',')));
+        const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 100);
+    }
+
+    function openRiskCalcFromSignalBtn(btn) {
+        const st = state.currentStock;
+        if (!st || !st.code) return;
+        if (!window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') {
+            showScannerToast('트레이더 룸 리스크 계산기를 불러올 수 없습니다.');
+            return;
+        }
+        const candles = state.currentCandles || [];
+        const sigTime = btn.getAttribute('data-cs-calc-sig');
+        const attrIdx = Number(btn.getAttribute('data-cs-calc-idx'));
+        let barIdx = (Number.isInteger(attrIdx) && attrIdx >= 0 && attrIdx < candles.length)
+            ? attrIdx
+            : findCandleIndexByTime(candles, sigTime);
+        if (barIdx < 0 && candles.length > 0) barIdx = candles.length - 1;
+
+        const sigPxAttr = Number(btn.getAttribute('data-cs-calc-price'));
+        const entry = (Number.isFinite(sigPxAttr) && sigPxAttr > 0)
+            ? sigPxAttr
+            : (barIdx >= 0 && candles[barIdx] && Number(candles[barIdx].close) > 0
+                ? Number(candles[barIdx].close)
+                : Number(st.price) || 0);
+        if (!(entry > 0)) {
+            showScannerToast('유효한 시그널 가격이 없어 계산기를 열 수 없습니다.');
+            return;
+        }
+
+        let atr14 = 0;
+        if (candles.length >= 2 && barIdx >= 1) {
+            const startI = Math.max(1, barIdx - 13);
+            let sumTr = 0, cnt = 0;
+            for (let k = startI; k <= barIdx; k++) {
+                const hi = Number(candles[k].high) || Number(candles[k].close) || 0;
+                const lo = Number(candles[k].low) || Number(candles[k].close) || 0;
+                const prevC = Number(candles[k - 1].close) || Number(candles[k].open) || hi;
+                const tr = Math.max(hi - lo, Math.abs(hi - prevC), Math.abs(lo - prevC));
+                if (Number.isFinite(tr) && tr > 0) { sumTr += tr; cnt++; }
+            }
+            if (cnt > 0) atr14 = sumTr / cnt;
+        }
+        if (!(atr14 > 0)) atr14 = entry * 0.025;
+
+        const isOv = isUsStockSafe(st);
+        const dir = btn.getAttribute('data-cs-calc-dir') === 'Short' ? 'Short' : 'Long';
+        const isShort = dir === 'Short';
+        const rawStop = isShort ? (entry + 1.5 * atr14) : Math.max(entry * 0.05, entry - 1.5 * atr14);
+        const rawTarget = isShort ? Math.max(entry * 0.05, entry - 3.0 * atr14) : (entry + 3.0 * atr14);
+        const roundP = (v) => isOv ? Number(v.toFixed(2)) : Math.round(v);
+        const dsMetaForCalc = state.currentDatasetMeta || {};
+
+        if (state.replayMode) stopBarReplay();
+        if (typeof window._dajavataUpdateUrlState === 'function') {
+            window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', code: st.code, id: null, name: null, action: null });
+        }
+        window.TraderRoom.navigate('trader-calc', {
+            assetType: isOv ? 'us' : (isShort ? 'custom' : 'krx'),
+            stockName: st.name,
+            symbol: st.code,
+            code: st.code,
+            market: st.market || (isOv ? 'NASDAQ' : 'KOSPI'),
+            currency: isOv ? 'USD' : 'KRW',
+            timeframe: dsMetaForCalc.actualTf || state.activeTimeframe || '1D',
+            source: 'AI 차트 스캐너 (시그널 ATR)',
+            direction: dir,
+            entryPrice: roundP(entry),
+            stopPrice: roundP(rawStop),
+            targetPrice: roundP(rawTarget)
+        });
+    }
+
+    function renderSignalTimelineCard(stockArg) {
+        const slot = document.getElementById('cs-signal-timeline-slot');
+        if (!slot) return;
+        const stock = stockArg || state._timelineStock || state.currentStock;
+        const fullBars = state.currentCandles || [];
+        const rawAll = Array.isArray(state._allTimelineSignals) ? state._allTimelineSignals : [];
+        if (!stock || !rawAll.length || fullBars.length < 10) {
+            slot.innerHTML = '';
+            return;
+        }
+        const isOverseas = anyAlphabet(stock.code);
+        const maxEvalIdx = (state.replayMode && Number.isFinite(Number(state.replayCursor)))
+            ? Math.min(fullBars.length - 1, Math.max(0, Number(state.replayCursor)))
+            : (fullBars.length - 1);
+        const tIdxMap = buildCandleTimeIndexMap(fullBars, maxEvalIdx);
+
+        // Enrich every signal with category + causal forward metrics
+        const enriched = [];
+        const catCounts = { all: 0, settled: 0, buy: 0, sell: 0, ict_buy: 0, ict_sell: 0, hts_buy: 0, hts_sell: 0 };
+        for (let i = 0; i < rawAll.length; i++) {
+            const sig = rawAll[i];
+            const si = tIdxMap.get(String(sig.time));
+            if (si === undefined || si > maxEvalIdx) continue;
+            const basePx = Number(sig.price || fullBars[si].close || 0);
+            const tStr = String(sig.type || '');
+            const isSell = tStr.includes('Sell') || tStr.includes('하락') || tStr.includes('BSL');
+            const isIct = tStr.includes('ICT');
+            const catId = isIct ? (isSell ? 'ict_sell' : 'ict_buy') : (isSell ? 'hts_sell' : 'hts_buy');
+            const fwd = computeCausalForwardStats(fullBars, maxEvalIdx, si, basePx, isSell);
+            const item = { ...sig, _barIdx: si, _basePx: basePx, _isSell: isSell, _catId: catId, _fwd: fwd };
+            enriched.push(item);
+            catCounts.all++;
+            if (fwd.r5 !== null) catCounts.settled++;
+            if (isSell) catCounts.sell++; else catCounts.buy++;
+            catCounts[catId]++;
+        }
+        if (!enriched.length) {
+            slot.innerHTML = '';
+            return;
+        }
+
+        const activeFilter = state.tlFilter || 'all';
+        const validFilter = Object.prototype.hasOwnProperty.call(catCounts, activeFilter) ? activeFilter : 'all';
+        state.tlFilter = validFilter;
+        const activeSort = state.tlSort || 'time';
+        const expanded = !!state.tlExpanded;
+        const DEFAULT_LIMIT = 10;
+
+        let filtered = enriched.filter(it => {
+            if (validFilter === 'all') return true;
+            if (validFilter === 'settled') return it._fwd.r5 !== null;
+            if (validFilter === 'buy') return !it._isSell;
+            if (validFilter === 'sell') return it._isSell;
+            return it._catId === validFilter;
+        });
+
+        if (activeSort === 'r5') {
+            filtered = [...filtered].sort((a, b) => (b._fwd.r5 ?? -9999) - (a._fwd.r5 ?? -9999));
+        } else if (activeSort === 'r20') {
+            filtered = [...filtered].sort((a, b) => (b._fwd.r20 ?? -9999) - (a._fwd.r20 ?? -9999));
+        } else if (activeSort === 'mfe') {
+            filtered = [...filtered].sort((a, b) => (b._fwd.mfe20 ?? -9999) - (a._fwd.mfe20 ?? -9999));
+        }
+
+        const summary = summarizeForwardMetrics(filtered);
+        const visibleRows = expanded ? filtered : filtered.slice(0, DEFAULT_LIMIT);
+        const hasMore = filtered.length > DEFAULT_LIMIT;
+        const remainCnt = Math.max(0, filtered.length - DEFAULT_LIMIT);
+
+        const chipsDef = [
+            { id: 'all', label: '전체', cnt: catCounts.all },
+            { id: 'settled', label: '✅ 성과확정(+5봉↑)', cnt: catCounts.settled, extraCls: 'cs-ql-fchip-conf' },
+            { id: 'buy', label: '🟢 매수·롱', cnt: catCounts.buy },
+            { id: 'sell', label: '🔴 매도·숏', cnt: catCounts.sell },
+            { id: 'ict_buy', label: '🟢 ICT 매수', cnt: catCounts.ict_buy },
+            { id: 'ict_sell', label: '🔴 ICT 매도', cnt: catCounts.ict_sell },
+            { id: 'hts_buy', label: '⚡ HTS 상승', cnt: catCounts.hts_buy },
+            { id: 'hts_sell', label: '⚡ HTS 하락', cnt: catCounts.hts_sell }
+        ].filter(c => c.id === 'all' || c.id === 'settled' || c.cnt > 0);
+
+        const rowsHtml = visibleRows.length > 0 ? visibleRows.map(it => {
+            const calcDir = it._isSell ? 'Short' : 'Long';
+            return `
+                <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(it.time))}" data-jump-price="${it._basePx}" title="클릭하여 차트에서 해당 신호 캔들로 즉시 이동">
+                    <td style="font-size:11px; color:var(--cs-text-muted); font-family:monospace; white-space:nowrap;">${formatTimeDisplay(it.time)} <span style="opacity:.55;font-size:10px;">↗</span></td>
+                    <td><span class="cs-zone-tag ${it.badgeClass}">${it.type}</span></td>
+                    <td style="font-weight:700; white-space:nowrap;">${formatPrice(it._basePx, isOverseas)}</td>
+                    <td style="font-size:11px; color:var(--cs-text-secondary);">${escCsHtml(it.reason || '')}</td>
+                    <td>${fmtFwdCellHtml(it._fwd.r5)}</td>
+                    <td>${fmtFwdCellHtml(it._fwd.r10)}</td>
+                    <td>${fmtFwdCellHtml(it._fwd.r20)}</td>
+                    <td>${fmtFwdCellHtml(it._fwd.mfe20)}</td>
+                    <td style="text-align:center; white-space:nowrap;"><button type="button" class="cs-ql-replay-btn" data-replay-time="${escCsHtml(String(it.time))}" title="이 신호 직전 봉부터 바 리플레이 시작">▶ 리플레이</button><button type="button" class="cs-ql-calc-btn" data-cs-calc-sig="${escCsHtml(String(it.time))}" data-cs-calc-price="${it._basePx}" data-cs-calc-dir="${calcDir}" data-cs-calc-idx="${it._barIdx}" title="신호 가격 + ATR(14) 기반 손절·목표로 리스크 계산기 열기">🧮 계산기</button></td>
+                </tr>
+            `;
+        }).join('') : `<tr><td colspan="9" style="padding:20px; text-align:center; color:var(--cs-text-muted); font-size:12px;">선택한 분류에 해당하는 신호가 없습니다.</td></tr>`;
+
+        slot.innerHTML = `
+            <div class="cs-table-card" id="cs-signal-timeline-card" style="margin-top:12px;">
+                <div class="cs-table-header cs-sig-header-top">
+                    <span>🧭 통합 신호 근거 · 사후 성과 타임라인 (+5 / +10 / +20봉)</span>
+                    <span class="cs-sig-tools-right">
+                        <span style="font-size:11px; color:var(--cs-text-muted);">표시 ${visibleRows.length} / 전체 ${filtered.length}건 · ${state.replayMode ? '리플레이 커서 기준 (미래 봉 차단)' : '실측 캔들 기준'}</span>
+                        <button type="button" class="cs-sig-mini-btn ${activeSort === 'time' ? 'active' : ''}" data-tl-sort="time">최신순</button>
+                        <button type="button" class="cs-sig-mini-btn ${activeSort === 'r5' ? 'active' : ''}" data-tl-sort="r5">+5봉↑</button>
+                        <button type="button" class="cs-sig-mini-btn ${activeSort === 'r20' ? 'active' : ''}" data-tl-sort="r20">+20봉↑</button>
+                        <button type="button" class="cs-sig-mini-btn ${activeSort === 'mfe' ? 'active' : ''}" data-tl-sort="mfe">MFE↑</button>
+                        <button type="button" class="cs-sig-mini-btn" id="cs-tl-csv-btn" title="현재 필터링된 전체 신호 타임라인을 CSV로 저장">📥 CSV</button>
+                    </span>
+                </div>
+                <div class="cs-sig-summary-strip" id="cs-tl-summary-strip">
+                    ${renderSummaryBadgesHtml(summary)}
+                </div>
+                <div class="cs-ql-filter-chips" id="cs-tl-filter-chips">
+                    ${chipsDef.map(c => `<button type="button" class="cs-ql-fchip ${c.extraCls || ''} ${validFilter === c.id ? 'active' : ''}" data-tl-filter="${c.id}">${c.label} <span class="cs-ql-fchip-cnt">(${c.cnt})</span></button>`).join('')}
+                </div>
+                <div class="cs-table-scroll-wrap ${expanded ? 'is-expanded' : ''}">
+                    <table class="cs-data-table">
+                        <thead><tr><th>발생 봉</th><th>신호</th><th>발생가</th><th>근거 단계</th><th>+5봉</th><th>+10봉</th><th>+20봉</th><th title="신호 발생 후 20봉 내 최대 유리 변동폭(Maximum Favorable Excursion)">20봉 MFE</th><th style="text-align:center;">리플레이 · 계산</th></tr></thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+                ${hasMore ? `
+                    <div class="cs-table-expand-footer">
+                        <button type="button" class="cs-table-expand-btn" id="cs-tl-expand-btn" aria-expanded="${expanded ? 'true' : 'false'}">
+                            ${expanded ? `🔼 기본 ${DEFAULT_LIMIT}건으로 접기` : `📂 전체 ${filtered.length}건 펼치기 (+${remainCnt}건 더 보기)`}
+                        </button>
+                    </div>
+                ` : ''}
+            </div>
+        `;
+
+        slot.querySelectorAll('[data-tl-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.tlFilter = btn.getAttribute('data-tl-filter') || 'all';
+                renderSignalTimelineCard(stock);
+            });
+        });
+        slot.querySelectorAll('[data-tl-sort]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.tlSort = btn.getAttribute('data-tl-sort') || 'time';
+                renderSignalTimelineCard(stock);
+            });
+        });
+        const expBtn = slot.querySelector('#cs-tl-expand-btn');
+        if (expBtn) {
+            expBtn.addEventListener('click', () => {
+                state.tlExpanded = !state.tlExpanded;
+                renderSignalTimelineCard(stock);
+            });
+        }
+        const csvBtn = slot.querySelector('#cs-tl-csv-btn');
+        if (csvBtn) {
+            csvBtn.addEventListener('click', () => {
+                const headers = ['발생봉', '신호', '방향', '발생가', '근거단계', '+5봉(%)', '+10봉(%)', '+20봉(%)', '20봉MFE(%)'];
+                const rows = filtered.map(it => [
+                    formatTimeDisplay(it.time),
+                    String(it.type || '').replace(/[^\w가-힣\s·/-]/g, '').trim(),
+                    it._isSell ? 'Short' : 'Long',
+                    it._basePx,
+                    it.reason || '',
+                    it._fwd.r5 !== null ? it._fwd.r5.toFixed(2) : '',
+                    it._fwd.r10 !== null ? it._fwd.r10.toFixed(2) : '',
+                    it._fwd.r20 !== null ? it._fwd.r20.toFixed(2) : '',
+                    it._fwd.mfe20 !== null ? it._fwd.mfe20.toFixed(2) : ''
+                ]);
+                downloadTableCsvFile(`dajavata_timeline_${stock.code}_${state.activeTimeframe || '1D'}.csv`, headers, rows);
+                showScannerToast(`통합 신호 타임라인 ${filtered.length}건 CSV 저장 완료`);
+            });
+        }
+        slot.querySelectorAll('tr.cs-jumpable-row[data-jump-time]').forEach(tr => {
+            tr.addEventListener('click', () => {
+                const jt = tr.getAttribute('data-jump-time');
+                const jp = Number(tr.getAttribute('data-jump-price') || 0);
+                if (jt) jumpChartToTime(jt, jp);
+            });
+        });
+        slot.querySelectorAll('[data-replay-time]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const rt = btn.getAttribute('data-replay-time');
+                if (rt && window.ChartScanner && typeof window.ChartScanner.startBarReplayAtTime === 'function') {
+                    window.ChartScanner.startBarReplayAtTime(rt);
+                }
+            });
+        });
+        slot.querySelectorAll('[data-cs-calc-sig]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                openRiskCalcFromSignalBtn(btn);
+            });
+        });
+    }
+
     function renderQuantLabBottomTables() {
         const slot = document.getElementById('cs-ql-bottom-tables-slot');
         if (!slot) return;
@@ -13682,10 +14002,26 @@
             return;
         }
 
+        const fullBars = state.currentCandles || [];
+        const maxEvalIdx = (state.replayMode && Number.isFinite(Number(state.replayCursor)))
+            ? Math.min(fullBars.length - 1, Math.max(0, Number(state.replayCursor)))
+            : (fullBars.length - 1);
+        const tIdxMap = buildCandleTimeIndexMap(fullBars, maxEvalIdx);
+
         // Compute multi-engine confluence (±2 bars, same direction, >=2 distinct active engines)
         // [v105] data.allSignals 전체 풀 사용 -> 18개 동시 활성 시에도 개별 엔진 타점이 32건 절단으로 증발하지 않음
         const rawPool = Array.isArray(data.allSignals) && data.allSignals.length ? data.allSignals : (data.signals || []);
-        const enrichedSignals = rawPool.map(s => ({ ...s, confluenceCount: 1 }));
+        const enrichedSignals = rawPool.map(s => {
+            const si = (Number.isInteger(Number(s.idx)) && Number(s.idx) >= 0 && Number(s.idx) < fullBars.length)
+                ? Number(s.idx)
+                : (tIdxMap.has(String(s.time)) ? tIdxMap.get(String(s.time)) : -1);
+            const basePx = Number(s.price) || (si >= 0 && fullBars[si] ? Number(fullBars[si].close || 0) : 0);
+            const isSell = Number(s.dir) < 0;
+            const fwd = (si >= 0 && si <= maxEvalIdx)
+                ? computeCausalForwardStats(fullBars, maxEvalIdx, si, basePx, isSell)
+                : { r5: null, r10: null, r20: null, mfe20: null };
+            return { ...s, confluenceCount: 1, _barIdx: si, _fwd: fwd };
+        });
         const countByEng = Object.create(null);
         for (let i = 0; i < enrichedSignals.length; i++) {
             const eid = enrichedSignals[i].engineId;
@@ -13715,88 +14051,148 @@
             : 'all';
         state.qlBottomSigFilter = validFilter;
 
-        const filteredSigs = validFilter === 'all'
+        const dirFilter = state.qlBottomDirFilter || 'all'; // all | buy | sell | settled
+        const qlSort = state.qlBottomSort || 'time'; // time | r5 | r20
+        const qlExpanded = !!state.qlBottomExpanded;
+        const QL_DEFAULT_LIMIT = 10;
+
+        let basePool = validFilter === 'all'
             ? enrichedSignals
             : (validFilter === 'confluence'
                 ? confluenceSignals
                 : enrichedSignals.filter(s => s.engineId === validFilter));
 
-        const sigRowsHtml = filteredSigs.length > 0 ? `
-            <table class="cs-data-table">
-                <thead>
-                    <tr>
-                        <th>발생 일시/봉</th>
-                        <th>지표 · 신호 구분</th>
-                        <th>발생 가격</th>
-                        <th>포착 알고리즘 근거</th>
-                        <th style="text-align:center;">리플레이 · 계산</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${filteredSigs.slice(0, 16).map(s => {
-                        const badgeCls = s.dir > 0 ? 'cs-ql-sig-buy' : (s.dir < 0 ? 'cs-ql-sig-sell' : 'cs-ql-sig-neut');
-                        const confBadge = s.confluenceCount >= 2
-                            ? ` <span class="cs-ql-conf-badge" title="±2봉 내 ${s.confluenceCount}개 활성 엔진이 같은 방향으로 합의">★ ${s.confluenceCount}중합의</span>`
-                            : '';
-                        const calcDir = s.dir < 0 ? 'Short' : 'Long';
-                        const calcIdx = Number.isFinite(Number(s.idx)) ? Number(s.idx) : -1;
-                        return `
-                            <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(s.time))}" data-jump-price="${s.price}" title="클릭하여 차트에서 해당 타점 캔들로 이동">
-                                <td style="color: var(--cs-text-muted); font-family: monospace; white-space: nowrap;">${escCsHtml(s.timeText)} <span style="opacity:.55;font-size:10px;">↗</span></td>
-                                <td><span class="cs-ql-sig-badge ${badgeCls}">${escCsHtml(s.engineIcon)} ${escCsHtml(s.badgeText)}</span>${confBadge}</td>
-                                <td style="font-weight: 700; white-space: nowrap;">${escCsHtml(s.priceText)}</td>
-                                <td style="font-size: 11.5px; color: var(--cs-text-muted);">${escCsHtml(s.logic)}</td>
-                                <td style="text-align:center; white-space:nowrap;"><button type="button" class="cs-ql-replay-btn" data-replay-time="${escCsHtml(String(s.time))}" title="이 시그널 직전 봉부터 바 리플레이 시작">▶ 리플레이</button><button type="button" class="cs-ql-calc-btn" data-cs-calc-sig="${escCsHtml(String(s.time))}" data-cs-calc-price="${Number(s.price) || 0}" data-cs-calc-dir="${calcDir}" data-cs-calc-idx="${calcIdx}" title="시그널 가격 + ATR(14) 기반 손절(1.5×ATR)·목표(3.0×ATR)로 리스크 계산기 바로 열기">🧮 계산기</button></td>
-                            </tr>
-                        `;
-                    }).join('')}
-                </tbody>
-            </table>
-        ` : `<div style="padding: 22px; text-align: center; color: var(--cs-text-muted); font-size: 12px;">${validFilter === 'confluence' ? '±2봉 내 2개 이상 활성 엔진이 같은 방향으로 합의한 타점이 아직 없습니다.' : '선택한 활성 지표에서 최근 발생한 이산 타점 신호가 없습니다 (우측 핵심 수치·구간 표를 참고하세요).'}</div>`;
+        const dirCounts = {
+            buy: basePool.filter(s => Number(s.dir) > 0).length,
+            sell: basePool.filter(s => Number(s.dir) < 0).length,
+            settled: basePool.filter(s => s._fwd && s._fwd.r5 !== null).length
+        };
+
+        let filteredSigs = basePool.filter(s => {
+            if (dirFilter === 'buy') return Number(s.dir) > 0;
+            if (dirFilter === 'sell') return Number(s.dir) < 0;
+            if (dirFilter === 'settled') return !!(s._fwd && s._fwd.r5 !== null);
+            return true;
+        });
+
+        if (qlSort === 'r5') {
+            filteredSigs = [...filteredSigs].sort((a, b) => (b._fwd.r5 ?? -9999) - (a._fwd.r5 ?? -9999));
+        } else if (qlSort === 'r20') {
+            filteredSigs = [...filteredSigs].sort((a, b) => (b._fwd.r20 ?? -9999) - (a._fwd.r20 ?? -9999));
+        }
+
+        const qlSummary = summarizeForwardMetrics(filteredSigs);
+        const visibleQlSigs = qlExpanded ? filteredSigs : filteredSigs.slice(0, QL_DEFAULT_LIMIT);
+        const qlHasMore = filteredSigs.length > QL_DEFAULT_LIMIT;
+        const qlRemain = Math.max(0, filteredSigs.length - QL_DEFAULT_LIMIT);
+
+        const sigRowsHtml = visibleQlSigs.length > 0 ? `
+            <div class="cs-table-scroll-wrap ${qlExpanded ? 'is-expanded' : ''}">
+                <table class="cs-data-table">
+                    <thead>
+                        <tr>
+                            <th>발생 일시/봉</th>
+                            <th>지표 · 신호 구분</th>
+                            <th>발생 가격</th>
+                            <th>포착 알고리즘 근거</th>
+                            <th>+5봉</th>
+                            <th>+10봉</th>
+                            <th>+20봉</th>
+                            <th style="text-align:center;">리플레이 · 계산</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${visibleQlSigs.map(s => {
+                            const badgeCls = s.dir > 0 ? 'cs-ql-sig-buy' : (s.dir < 0 ? 'cs-ql-sig-sell' : 'cs-ql-sig-neut');
+                            const confBadge = s.confluenceCount >= 2
+                                ? ` <span class="cs-ql-conf-badge" title="±2봉 내 ${s.confluenceCount}개 활성 엔진이 같은 방향으로 합의">★ ${s.confluenceCount}중합의</span>`
+                                : '';
+                            const calcDir = s.dir < 0 ? 'Short' : 'Long';
+                            const calcIdx = Number.isFinite(Number(s.idx)) ? Number(s.idx) : -1;
+                            return `
+                                <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(s.time))}" data-jump-price="${s.price}" title="클릭하여 차트에서 해당 타점 캔들로 이동">
+                                    <td style="color: var(--cs-text-muted); font-family: monospace; white-space: nowrap;">${escCsHtml(s.timeText)} <span style="opacity:.55;font-size:10px;">↗</span></td>
+                                    <td><span class="cs-ql-sig-badge ${badgeCls}">${escCsHtml(s.engineIcon)} ${escCsHtml(s.badgeText)}</span>${confBadge}</td>
+                                    <td style="font-weight: 700; white-space: nowrap;">${escCsHtml(s.priceText)}</td>
+                                    <td style="font-size: 11.5px; color: var(--cs-text-muted);">${escCsHtml(s.logic)}</td>
+                                    <td>${fmtFwdCellHtml(s._fwd.r5)}</td>
+                                    <td>${fmtFwdCellHtml(s._fwd.r10)}</td>
+                                    <td>${fmtFwdCellHtml(s._fwd.r20)}</td>
+                                    <td style="text-align:center; white-space:nowrap;"><button type="button" class="cs-ql-replay-btn" data-replay-time="${escCsHtml(String(s.time))}" title="이 시그널 직전 봉부터 바 리플레이 시작">▶ 리플레이</button><button type="button" class="cs-ql-calc-btn" data-cs-calc-sig="${escCsHtml(String(s.time))}" data-cs-calc-price="${Number(s.price) || 0}" data-cs-calc-dir="${calcDir}" data-cs-calc-idx="${calcIdx}" title="시그널 가격 + ATR(14) 기반 손절(1.5×ATR)·목표(3.0×ATR)로 리스크 계산기 바로 열기">🧮 계산기</button></td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
+            ${qlHasMore ? `
+                <div class="cs-table-expand-footer">
+                    <button type="button" class="cs-table-expand-btn" id="cs-ql-sig-expand-btn" aria-expanded="${qlExpanded ? 'true' : 'false'}">
+                        ${qlExpanded ? `🔼 기본 ${QL_DEFAULT_LIMIT}건으로 접기` : `📂 전체 ${filteredSigs.length}건 펼치기 (+${qlRemain}건 더 보기)`}
+                    </button>
+                </div>
+            ` : ''}
+        ` : `<div style="padding: 22px; text-align: center; color: var(--cs-text-muted); font-size: 12px;">${validFilter === 'confluence' ? '±2봉 내 2개 이상 활성 엔진이 같은 방향으로 합의한 타점이 아직 없습니다.' : '선택한 조건에 해당하는 활성 지표 타점 신호가 없습니다 (우측 핵심 수치·구간 표를 참고하세요).'}</div>`;
 
         const lvlRowsHtml = data.levels.length > 0 ? `
-            <table class="cs-data-table">
-                <thead>
-                    <tr>
-                        <th>활성 보조지표</th>
-                        <th>현재 상태</th>
-                        <th>핵심 가격대 / 수치</th>
-                        <th>해석 요약</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${data.levels.map(lv => {
-                        const bCls = lv.bias === 'bull' ? 'is-bull' : (lv.bias === 'bear' ? 'is-bear' : 'is-neut');
-                        return `
-                            <tr>
-                                <td style="font-weight: 700; white-space: nowrap;">${escCsHtml(lv.icon)} ${escCsHtml(lv.name)}</td>
-                                <td><span class="cs-ql-bias-pill ${bCls}">${escCsHtml(lv.statusText)}</span></td>
-                                <td style="font-family: monospace; font-weight: 700; font-size: 11.5px;">${escCsHtml(lv.keyLevelsText)}</td>
-                                <td style="font-size: 11.5px; color: var(--cs-text-muted);">${escCsHtml(lv.detailText)}</td>
-                            </tr>
-                        `;
-                    }).join('')}
-                </tbody>
-            </table>
+            <div class="cs-table-scroll-wrap">
+                <table class="cs-data-table">
+                    <thead>
+                        <tr>
+                            <th>활성 보조지표</th>
+                            <th>현재 상태</th>
+                            <th>핵심 가격대 / 수치</th>
+                            <th>해석 요약</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${data.levels.map(lv => {
+                            const bCls = lv.bias === 'bull' ? 'is-bull' : (lv.bias === 'bear' ? 'is-bear' : 'is-neut');
+                            return `
+                                <tr>
+                                    <td style="font-weight: 700; white-space: nowrap;">${escCsHtml(lv.icon)} ${escCsHtml(lv.name)}</td>
+                                    <td><span class="cs-ql-bias-pill ${bCls}">${escCsHtml(lv.statusText)}</span></td>
+                                    <td style="font-family: monospace; font-weight: 700; font-size: 11.5px;">${escCsHtml(lv.keyLevelsText)}</td>
+                                    <td style="font-size: 11.5px; color: var(--cs-text-muted);">${escCsHtml(lv.detailText)}</td>
+                                </tr>
+                            `;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
         ` : '';
 
         slot.innerHTML = `
             <div class="cs-ict-tables-wrap" style="margin-top: 14px;" id="cs-ql-bottom-tables">
                 <div class="cs-table-card">
-                    <div class="cs-table-header" style="flex-wrap:wrap; gap:6px;">
+                    <div class="cs-table-header cs-sig-header-top">
                         <span><i class="ph-fill ph-sparkle" style="color: #38bdf8;"></i> 활성 보조지표 최근 타점·시그널 (실시간 연동)</span>
-                        <span style="font-size: 11px; color: var(--cs-text-muted);">최근 ${filteredSigs.length}건</span>
+                        <span class="cs-sig-tools-right">
+                            <span style="font-size: 11px; color: var(--cs-text-muted);">표시 ${visibleQlSigs.length} / 전체 ${filteredSigs.length}건</span>
+                            <button type="button" class="cs-sig-mini-btn ${qlSort === 'time' ? 'active' : ''}" data-ql-sig-sort="time">최신순</button>
+                            <button type="button" class="cs-sig-mini-btn ${qlSort === 'r5' ? 'active' : ''}" data-ql-sig-sort="r5">+5봉↑</button>
+                            <button type="button" class="cs-sig-mini-btn ${qlSort === 'r20' ? 'active' : ''}" data-ql-sig-sort="r20">+20봉↑</button>
+                            <button type="button" class="cs-sig-mini-btn" id="cs-ql-csv-btn" title="현재 필터링된 활성 보조지표 시그널 전체를 CSV로 저장">📥 CSV</button>
+                        </span>
                     </div>
-                    ${data.engines.length > 1 ? `
-                        <div class="cs-ql-filter-chips">
+                    <div class="cs-sig-summary-strip" id="cs-ql-summary-strip">
+                        ${renderSummaryBadgesHtml(qlSummary)}
+                    </div>
+                    <div class="cs-ql-filter-chips">
+                        ${data.engines.length > 1 ? `
                             <button type="button" class="cs-ql-fchip ${validFilter === 'all' ? 'active' : ''}" data-ql-sig-filter="all">전체 (${enrichedSignals.length})</button>
                             <button type="button" class="cs-ql-fchip cs-ql-fchip-conf ${validFilter === 'confluence' ? 'active' : ''}" data-ql-sig-filter="confluence" title="±2봉 이내에 2개 이상 활성 엔진이 같은 방향으로 합의한 시그널만 필터">🎯 2+엔진 합의 (${confluenceSignals.length})</button>
                             ${data.engines.map(e => {
                                 const c = countByEng[e.id] || 0;
                                 return `<button type="button" class="cs-ql-fchip ${validFilter === e.id ? 'active' : ''}" data-ql-sig-filter="${escCsHtml(e.id)}">${escCsHtml(e.icon)} ${escCsHtml(e.name)} <span class="cs-ql-fchip-cnt">(${c})</span></button>`;
                             }).join('')}
-                        </div>
-                    ` : ''}
+                            <span class="cs-sig-chip-sep" aria-hidden="true"></span>
+                        ` : ''}
+                        <button type="button" class="cs-ql-fchip ${dirFilter === 'all' ? 'active' : ''}" data-ql-dir-filter="all">전체방향 (${basePool.length})</button>
+                        <button type="button" class="cs-ql-fchip ${dirFilter === 'buy' ? 'active' : ''}" data-ql-dir-filter="buy">🟢 매수 (${dirCounts.buy})</button>
+                        <button type="button" class="cs-ql-fchip ${dirFilter === 'sell' ? 'active' : ''}" data-ql-dir-filter="sell">🔴 매도 (${dirCounts.sell})</button>
+                        <button type="button" class="cs-ql-fchip ${dirFilter === 'settled' ? 'active' : ''}" data-ql-dir-filter="settled">✅ 성과확정 (${dirCounts.settled})</button>
+                    </div>
                     ${sigRowsHtml}
                 </div>
                 <div class="cs-table-card">
@@ -13815,6 +14211,46 @@
                 renderQuantLabBottomTables();
             });
         });
+        slot.querySelectorAll('[data-ql-dir-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.qlBottomDirFilter = btn.getAttribute('data-ql-dir-filter') || 'all';
+                renderQuantLabBottomTables();
+            });
+        });
+        slot.querySelectorAll('[data-ql-sig-sort]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.qlBottomSort = btn.getAttribute('data-ql-sig-sort') || 'time';
+                renderQuantLabBottomTables();
+            });
+        });
+        const qlExpBtn = slot.querySelector('#cs-ql-sig-expand-btn');
+        if (qlExpBtn) {
+            qlExpBtn.addEventListener('click', () => {
+                state.qlBottomExpanded = !state.qlBottomExpanded;
+                renderQuantLabBottomTables();
+            });
+        }
+        const qlCsvBtn = slot.querySelector('#cs-ql-csv-btn');
+        if (qlCsvBtn) {
+            qlCsvBtn.addEventListener('click', () => {
+                const st = state.currentStock || {};
+                const headers = ['발생봉', '엔진', '신호', '방향', '합의수', '발생가격', '근거', '+5봉(%)', '+10봉(%)', '+20봉(%)'];
+                const rows = filteredSigs.map(s => [
+                    s.timeText,
+                    s.engineId,
+                    s.badgeText,
+                    s.dir < 0 ? 'Short' : (s.dir > 0 ? 'Long' : 'Neutral'),
+                    s.confluenceCount || 1,
+                    s.priceText,
+                    s.logic || '',
+                    s._fwd.r5 !== null ? s._fwd.r5.toFixed(2) : '',
+                    s._fwd.r10 !== null ? s._fwd.r10.toFixed(2) : '',
+                    s._fwd.r20 !== null ? s._fwd.r20.toFixed(2) : ''
+                ]);
+                downloadTableCsvFile(`dajavata_quant_signals_${st.code || 'stock'}_${state.activeTimeframe || '1D'}.csv`, headers, rows);
+                showScannerToast(`활성 보조지표 시그널 ${filteredSigs.length}건 CSV 저장 완료`);
+            });
+        }
         slot.querySelectorAll('tr.cs-jumpable-row[data-jump-time]').forEach(tr => {
             tr.addEventListener('click', () => {
                 const jt = tr.getAttribute('data-jump-time');
@@ -13834,73 +14270,7 @@
         slot.querySelectorAll('[data-cs-calc-sig]').forEach(btn => {
             btn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const st = state.currentStock;
-                if (!st || !st.code) return;
-                if (!window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') {
-                    showScannerToast('트레이더 룸 리스크 계산기를 불러올 수 없습니다.');
-                    return;
-                }
-                const candles = state.currentCandles || [];
-                const sigTime = btn.getAttribute('data-cs-calc-sig');
-                const attrIdx = Number(btn.getAttribute('data-cs-calc-idx'));
-                let barIdx = (Number.isInteger(attrIdx) && attrIdx >= 0 && attrIdx < candles.length)
-                    ? attrIdx
-                    : findCandleIndexByTime(candles, sigTime);
-                if (barIdx < 0 && candles.length > 0) barIdx = candles.length - 1;
-
-                const sigPxAttr = Number(btn.getAttribute('data-cs-calc-price'));
-                const entry = (Number.isFinite(sigPxAttr) && sigPxAttr > 0)
-                    ? sigPxAttr
-                    : (barIdx >= 0 && candles[barIdx] && Number(candles[barIdx].close) > 0
-                        ? Number(candles[barIdx].close)
-                        : Number(st.price) || 0);
-                if (!(entry > 0)) {
-                    showScannerToast('유효한 시그널 가격이 없어 계산기를 열 수 없습니다.');
-                    return;
-                }
-
-                // ATR(14) at signal bar
-                let atr14 = 0;
-                if (candles.length >= 2 && barIdx >= 1) {
-                    const startI = Math.max(1, barIdx - 13);
-                    let sumTr = 0, cnt = 0;
-                    for (let k = startI; k <= barIdx; k++) {
-                        const hi = Number(candles[k].high) || Number(candles[k].close) || 0;
-                        const lo = Number(candles[k].low) || Number(candles[k].close) || 0;
-                        const prevC = Number(candles[k - 1].close) || Number(candles[k].open) || hi;
-                        const tr = Math.max(hi - lo, Math.abs(hi - prevC), Math.abs(lo - prevC));
-                        if (Number.isFinite(tr) && tr > 0) { sumTr += tr; cnt++; }
-                    }
-                    if (cnt > 0) atr14 = sumTr / cnt;
-                }
-                if (!(atr14 > 0)) atr14 = entry * 0.025;
-
-                const isOv = isUsStockSafe(st);
-                const dir = btn.getAttribute('data-cs-calc-dir') === 'Short' ? 'Short' : 'Long';
-                const isShort = dir === 'Short';
-                const rawStop = isShort ? (entry + 1.5 * atr14) : Math.max(entry * 0.05, entry - 1.5 * atr14);
-                const rawTarget = isShort ? Math.max(entry * 0.05, entry - 3.0 * atr14) : (entry + 3.0 * atr14);
-                const roundP = (v) => isOv ? Number(v.toFixed(2)) : Math.round(v);
-                const dsMetaForCalc = state.currentDatasetMeta || {};
-
-                if (state.replayMode) stopBarReplay();
-                if (typeof window._dajavataUpdateUrlState === 'function') {
-                    window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', code: st.code, id: null, name: null, action: null });
-                }
-                window.TraderRoom.navigate('trader-calc', {
-                    assetType: isOv ? 'us' : (isShort ? 'custom' : 'krx'),
-                    stockName: st.name,
-                    symbol: st.code,
-                    code: st.code,
-                    market: st.market || (isOv ? 'NASDAQ' : 'KOSPI'),
-                    currency: isOv ? 'USD' : 'KRW',
-                    timeframe: dsMetaForCalc.actualTf || state.activeTimeframe || '1D',
-                    source: 'AI 차트 스캐너 (시그널 ATR)',
-                    direction: dir,
-                    entryPrice: roundP(entry),
-                    stopPrice: roundP(rawStop),
-                    targetPrice: roundP(rawTarget)
-                });
+                openRiskCalcFromSignalBtn(btn);
             });
         });
     }

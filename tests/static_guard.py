@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v112" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v113" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -619,6 +619,19 @@ def main():
         and "rrg_history.json" in up_themes_py
         and "rrg_history.json" in ch_js
         and all((DIST / "guide" / f"{sl}.html").exists() for sl in guide_slugs),
+    )
+    check(
+        "v113 Signal Timeline & Quant Lab Tables (Category Filter, Win-Rate/+5/+10/+20 Summary, Default 10 + Expand/Collapse, CSV)",
+        "renderSignalTimelineCard" in cs_js
+        and "cs-tl-summary-strip" in cs_js
+        and "cs-tl-filter-chips" in cs_js
+        and "cs-tl-expand-btn" in cs_js
+        and "cs-tl-csv-btn" in cs_js
+        and "cs-ql-sig-expand-btn" in cs_js
+        and "cs-ql-summary-strip" in cs_js
+        and "data-ql-dir-filter" in cs_js
+        and ".cs-sig-summary-strip" in cs_css
+        and ".cs-table-expand-btn" in cs_css,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

@@ -19,6 +19,8 @@ def run_extra06_backend_cache_tests(record):
         "update_market_indices_mod",
         str(ROOT / "dajavata_backend" / "update_market_indices.py"),
     )
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Failed to load update_market_indices.py module spec")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
@@ -308,11 +310,10 @@ def run_p1_suite(base_url: str):
 
         # P1-15: Main Home RRG labels explicitly mention estimated trail & 60%/40% median formula
         pg2.goto(f"{base_url}/", wait_until="domcontentloaded")
-        pg2.wait_for_timeout(1400)
         rrg_btn = pg2.locator('[data-mh-tab="RRG"], button:has-text("RRG")').first
-        if rrg_btn.count() > 0:
-            rrg_btn.click()
-            pg2.wait_for_timeout(700)
+        rrg_btn.wait_for(state="visible", timeout=15000)
+        rrg_btn.click()
+        pg2.locator("#mh-rrg-svg").wait_for(state="visible", timeout=15000)
         rrg_txt = pg2.locator("#main-home-dashboard").inner_text()
         record(
             "P1-15 RRG radar explicitly labels estimated momentum trails & 60%+40% median Y-axis formula",

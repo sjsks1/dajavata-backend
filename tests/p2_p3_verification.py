@@ -90,11 +90,30 @@ def run_p2_p3_suite(base_url: str):
             const cmpSel = document.getElementById('cs-compare-basis-sel');
             const cmpOpts = cmpSel ? Array.from(cmpSel.options).map(o => o.value) : [];
             const hasTimeline = !!document.getElementById('cs-signal-timeline-card');
-            return { hasWf, hasCostSens: wfTxt.includes('비용 민감도'), hasExclForming, cmpOpts, hasTimeline };
+            const tlChips = document.querySelectorAll('#cs-tl-filter-chips [data-tl-filter]').length;
+            const tlSummaryTxt = document.getElementById('cs-tl-summary-strip')?.innerText || '';
+            const tlRowsInit = document.querySelectorAll('#cs-signal-timeline-card tbody tr.cs-jumpable-row').length;
+            const hasTlCsv = !!document.getElementById('cs-tl-csv-btn');
+            const expBtn = document.getElementById('cs-tl-expand-btn');
+            let tlRowsExp = tlRowsInit;
+            if (expBtn) {
+                expBtn.click();
+                tlRowsExp = document.querySelectorAll('#cs-signal-timeline-card tbody tr.cs-jumpable-row').length;
+                const expBtn2 = document.getElementById('cs-tl-expand-btn');
+                if (expBtn2) expBtn2.click();
+            }
+            const tlRowsCol = document.querySelectorAll('#cs-signal-timeline-card tbody tr.cs-jumpable-row').length;
+            return {
+                hasWf, hasCostSens: wfTxt.includes('비용 민감도'), hasExclForming, cmpOpts, hasTimeline,
+                tlChips, hasWinSummary: tlSummaryTxt.includes('평균 승률(+5봉)') && tlSummaryTxt.includes('+5봉 평균') && tlSummaryTxt.includes('+20봉 평균'),
+                tlRowsInit, tlRowsExp, tlRowsCol, hasTlCsv, hasExpBtn: !!expBtn
+            };
         }""")
         record(
-            "P3-02/P3-03/P3-07 Signal timeline, Walk-Forward + Cost Sensitivity, Exclude-Forming & Compare Basis",
-            p3_sc["hasWf"] and p3_sc["hasCostSens"] and p3_sc["hasExclForming"] and ("prev_close" in p3_sc["cmpOpts"]) and ("daily_norm" in p3_sc["cmpOpts"]),
+            "P3-02/P3-03/P3-07/v113 Signal timeline (filters, summary badges, default 10 + expand/collapse, CSV), Walk-Forward & Compare Basis",
+            p3_sc["hasWf"] and p3_sc["hasCostSens"] and p3_sc["hasExclForming"] and ("prev_close" in p3_sc["cmpOpts"]) and ("daily_norm" in p3_sc["cmpOpts"])
+            and p3_sc["hasTimeline"] and p3_sc["tlChips"] >= 3 and p3_sc["hasWinSummary"] and p3_sc["hasTlCsv"]
+            and p3_sc["tlRowsInit"] <= 10 and (not p3_sc["hasExpBtn"] or (p3_sc["tlRowsExp"] > 10 and p3_sc["tlRowsCol"] <= 10)),
             str(p3_sc),
         )
 
@@ -171,6 +190,7 @@ def run_p2_p3_suite(base_url: str):
         # P2-03 Part 2: 100 rapid stock switches in scanner (DOM stability & zero uncaught error)
         pg.goto(f"{base_url}/?view=scanner&code=005930&tf=1D", wait_until="domcontentloaded")
         pg.wait_for_function("() => window.ChartScanner && window.ChartScanner.__loaded", timeout=20000)
+        pg.wait_for_timeout(1200)
         p203_sw = pg.evaluate("""() => {
             const codes = ['005930', '000660', '005380', '035420', 'NVDA', 'AAPL', 'MSFT', 'TSLA'];
             const domStart = document.querySelectorAll('*').length;
@@ -224,11 +244,11 @@ def run_p2_p3_suite(base_url: str):
         })""")
         pm.locator("#cs-btn-mobile-focus").click()
         pm.goto(f"{base_url}/", wait_until="domcontentloaded")
-        pm.wait_for_timeout(1200)
         rrg_b = pm.locator('[data-mh-tab="RRG"], button:has-text("RRG")').first
-        if rrg_b.count() > 0:
-            rrg_b.click()
-            pm.wait_for_timeout(600)
+        rrg_b.wait_for(state="visible", timeout=15000)
+        rrg_b.click()
+        pm.locator("#mh-rrg-svg").wait_for(state="visible", timeout=15000)
+        pm.wait_for_timeout(200)
         m_rrg = pm.evaluate("""() => {
             const btn = document.getElementById('mh-rrg-fit-toggle');
             const svg = document.getElementById('mh-rrg-svg');

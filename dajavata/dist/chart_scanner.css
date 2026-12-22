@@ -5681,3 +5681,218 @@ body.light-theme .cql-bt-oos-pill.is-low {
         font-size: 10px;
     }
 }
+
+/* =========================================================================
+   v113 Signal Timeline & Quant Lab Bottom Table Filter / Summary / Expand UI
+   ========================================================================= */
+.cs-sig-header-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.cs-sig-summary-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 7px 12px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    background: rgba(15, 23, 42, 0.35);
+}
+.cs-sig-stat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2.5px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(30, 41, 59, 0.7);
+    color: #cbd5e1;
+    white-space: nowrap;
+}
+.cs-sig-stat-pill.is-win {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.45);
+    color: #7dd3fc;
+}
+.cs-sig-stat-pill.is-pos {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(16, 185, 129, 0.45);
+    color: #34d399;
+}
+.cs-sig-stat-pill.is-neg {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.45);
+    color: #f87171;
+}
+.cs-sig-stat-pill.is-neut {
+    background: rgba(148, 163, 184, 0.14);
+    border-color: rgba(148, 163, 184, 0.32);
+    color: #94a3b8;
+}
+.cs-sig-tools-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    flex-wrap: wrap;
+}
+.cs-sig-mini-btn {
+    padding: 2.5px 8px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(15, 23, 42, 0.65);
+    color: #cbd5e1;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+.cs-sig-mini-btn:hover,
+.cs-sig-mini-btn.active {
+    border-color: #38bdf8;
+    background: rgba(56, 189, 248, 0.2);
+    color: #38bdf8;
+}
+.cs-sig-chip-sep {
+    display: inline-block;
+    width: 1px;
+    height: 16px;
+    background: rgba(148, 163, 184, 0.25);
+    margin: 0 3px;
+    align-self: center;
+}
+.cs-table-scroll-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+.cs-table-scroll-wrap.is-expanded {
+    max-height: 540px;
+    overflow-y: auto;
+}
+.cs-table-scroll-wrap.is-expanded thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #111827;
+    box-shadow: inset 0 -1px 0 rgba(148, 163, 184, 0.22);
+}
+.cs-table-expand-footer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 12px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+    background: rgba(15, 23, 42, 0.3);
+}
+.cs-table-expand-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 5px 16px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+    transition: all 0.15s ease;
+}
+.cs-table-expand-btn:hover {
+    background: rgba(56, 189, 248, 0.24);
+    border-color: #38bdf8;
+    color: #e0f2fe;
+}
+.cs-fwd-mini {
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 11px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.cs-fwd-mini.is-pos { color: #34d399; }
+.cs-fwd-mini.is-neg { color: #f87171; }
+.cs-fwd-mini.is-pend { color: var(--cs-text-muted); font-weight: 600; }
+
+/* Light Theme WCAG-AA Overrides for v113 Signal Timeline & Expand UI */
+body.light-theme .cs-sig-summary-strip {
+    background: #f8fafc;
+    border-bottom-color: #e2e8f0;
+}
+body.light-theme .cs-sig-stat-pill {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cs-sig-stat-pill.is-win {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+}
+body.light-theme .cs-sig-stat-pill.is-pos {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+body.light-theme .cs-sig-stat-pill.is-neg {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+body.light-theme .cs-sig-stat-pill.is-neut {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+body.light-theme .cs-sig-mini-btn {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cs-sig-mini-btn:hover,
+body.light-theme .cs-sig-mini-btn.active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+body.light-theme .cs-table-scroll-wrap.is-expanded thead th {
+    background: #f1f5f9;
+    color: #0f172a;
+    box-shadow: inset 0 -1px 0 #cbd5e1;
+}
+body.light-theme .cs-table-expand-footer {
+    background: #f8fafc;
+    border-top-color: #e2e8f0;
+}
+body.light-theme .cs-table-expand-btn {
+    background: #e0f2fe;
+    border-color: #38bdf8;
+    color: #0369a1;
+}
+body.light-theme .cs-table-expand-btn:hover {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+body.light-theme .cs-fwd-mini.is-pos { color: #047857; }
+body.light-theme .cs-fwd-mini.is-neg { color: #b91c1c; }
+body.light-theme .cs-ql-fchip {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cs-ql-fchip.active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
