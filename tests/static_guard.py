@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v115" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v116" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -664,6 +664,26 @@ def main():
         and "computeSplitAlphaTrend" in cs_js
         and "detectSplitVcpBase" in cs_js
         and ".cs-split-mtf-ind-pop" in cs_css,
+    )
+    import xml.etree.ElementTree as _ET
+    idx_h1s = re.findall(r"<h1\b[^>]*>[\s\S]*?</h1>", idx_html, re.I)
+    rss_file = DIST / "rss.xml"
+    rss_items_cnt = 0
+    if rss_file.is_file():
+        try:
+            rss_items_cnt = len(_ET.fromstring(rss_file.read_bytes()).findall("./channel/item"))
+        except Exception:
+            rss_items_cnt = -1
+    idxnow_file = DIST / "dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e.txt"
+    check(
+        "v116 Naver SEO Indexing (single H1 in index.html, valid RSS 2.0, IndexNow key, SPA nofollow & publisher.py hook)",
+        len(idx_h1s) == 1
+        and "application/rss+xml" in idx_html
+        and 'rel="nofollow"' in idx_html
+        and rss_items_cnt >= 15
+        and idxnow_file.is_file()
+        and idxnow_file.read_text(encoding="utf-8").strip() == "dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e"
+        and "rebuild_rss_xml" in (ROOT / "article_studio" / "publisher.py").read_text(encoding="utf-8"),
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
