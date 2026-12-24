@@ -1876,7 +1876,8 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         };
 
-        const draw = () => {
+        const draw = (resetScroll = false) => {
+            const prevScroll = resetScroll ? 0 : (container.scrollTop || 0);
             const all = V.getAll();
             const lib = V.getLibrary();
             const actCnt = V.getActiveCounts();
@@ -2015,11 +2016,12 @@
                 if (window.ChartScanner && typeof window.ChartScanner.show === 'function') window.ChartScanner.show();
             });
             container.querySelectorAll('[data-vp-kind]').forEach(b => {
-                b.addEventListener('click', () => { filterKind = b.getAttribute('data-vp-kind'); draw(); });
+                b.addEventListener('click', () => { filterKind = b.getAttribute('data-vp-kind'); draw(true); });
             });
             container.querySelectorAll('[data-vp-lib-sub]').forEach(b => {
-                b.addEventListener('click', () => { vpLibSubCat = b.getAttribute('data-vp-lib-sub') || 'all'; draw(); });
+                b.addEventListener('click', () => { vpLibSubCat = b.getAttribute('data-vp-lib-sub') || 'all'; draw(true); });
             });
+            if (prevScroll > 0) container.scrollTop = prevScroll;
             const sInp = container.querySelector('#cfs-vp-search');
             if (sInp) {
                 sInp.addEventListener('input', (e) => {
