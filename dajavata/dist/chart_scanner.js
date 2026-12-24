@@ -14800,6 +14800,9 @@
                 if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') {
                     window.ChartQuantLab.syncCrosshairTime(param && param.time != null ? param.time : null);
                 }
+                if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') {
+                    window.ChartQuantLabV2.syncCrosshairTime(param && param.time != null ? param.time : null);
+                }
                 if (state.splitMtfEnabled && state.splitMtfChart && state.splitMtfSeries && !state._syncingSplitXhair) {
                     syncCrosshairToSplitMtf(param && param.time != null ? param.time : null);
                 }

@@ -6470,9 +6470,42 @@ body.light-theme .cs-kbd {
 }
 .cql-v2-osc-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-auto-flow: dense;
     gap: 8px;
+}
+.cql-v2-osc-grid.is-single {
+    grid-template-columns: 1fr;
+}
+@media (max-width: 860px) {
+    .cql-v2-osc-grid {
+        grid-template-columns: 1fr;
+    }
+}
+.cql-range-pill {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    color: #94a3b8;
+    background: rgba(30, 41, 59, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    padding: 1px 6px;
+    border-radius: 999px;
+}
+.cql-xhair-tip {
+    display: none;
+    position: absolute;
+    pointer-events: none;
+    z-index: 6;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+    background: rgba(15, 23, 42, 0.92);
+    color: #e0f2fe;
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
 .cql-v2-osc-card {
     background: rgba(11, 18, 32, 0.92);
@@ -6642,8 +6675,14 @@ body.light-theme .cql-v2-osc-card {
 }
 body.light-theme .cql-v2-osc-card-hdr { color: #0f172a; }
 body.light-theme .cql-v2-osc-stat { color: #334155; }
-body.light-theme .cql-v2-osc-tip {
+body.light-theme .cql-v2-osc-tip,
+body.light-theme .cql-xhair-tip {
     background: rgba(255, 255, 255, 0.96);
     color: #0f172a;
     border-color: #0284c7;
+}
+body.light-theme .cql-range-pill {
+    background: #e2e8f0;
+    color: #334155;
+    border-color: #cbd5e1;
 }

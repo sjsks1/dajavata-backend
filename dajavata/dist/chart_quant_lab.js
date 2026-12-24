@@ -4964,11 +4964,12 @@
         const mdi = cls.adx.curMdi != null ? cls.adx.curMdi.toFixed(1) : '-';
         const adxBadgeCls = (cls.adx.curAdx != null && cls.adx.curAdx >= 25) ? 'ok' : ((cls.adx.curAdx != null && cls.adx.curAdx < 20) ? 'warn' : 'muted');
 
+        const clsRangeTxt = fmtMiniRangeSpan(state.candles, state.clsOscBars || 90);
         host.innerHTML = `
             <div class="cql-mtf-head">
                 <div class="cql-mtf-title-wrap">
                     <strong class="cql-mtf-title">📚 클래식 오실레이터 (스토캐스틱 &amp; ADX·±DI)</strong>
-                    <span class="cql-mtf-meta">${esc(stockName)} · <b>${esc(curTf.label)}</b> (${cls.bars}봉)</span>
+                    <span class="cql-mtf-meta">${esc(stockName)} · <b>${esc(curTf.label)}</b> (${cls.bars}봉)${clsRangeTxt ? ` · <span class="cql-range-pill">${esc(clsRangeTxt)}</span>` : ''}</span>
                 </div>
                 <div class="cql-mtf-tools">
                     <select id="cql-cls-bars-sel" class="cql-fib-sel" title="하단 오실레이터 표시 봉 수">
@@ -5024,6 +5025,109 @@
         if (!state.clsDrawerCollapsed) requestAnimationFrame(() => paintClassicOscCanvases(cls));
     }
 
+    function fmtMiniAxisDate(t, compact = true) {
+        const isIntraday = typeof state.timeframe === 'string' && state.timeframe.toLowerCase().includes('minute');
+        if (typeof t === 'number' && Number.isFinite(t)) {
+            const ms = t > 1e12 ? t : t * 1000;
+            const d = new Date(ms);
+            const yy = String(d.getFullYear()).slice(-2);
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            if (isIntraday) {
+                const hh = String(d.getHours()).padStart(2, '0');
+                const mi = String(d.getMinutes()).padStart(2, '0');
+                return compact ? `${mm}.${dd} ${hh}:${mi}` : `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`;
+            }
+            return compact ? `${yy}.${mm}.${dd}` : `${d.getFullYear()}-${mm}-${dd}`;
+        }
+        if (t && typeof t === 'object' && t.year && t.month && t.day) {
+            const mm = String(t.month).padStart(2, '0');
+            const dd = String(t.day).padStart(2, '0');
+            return compact ? `${String(t.year).slice(-2)}.${mm}.${dd}` : `${t.year}-${mm}-${dd}`;
+        }
+        const s = String(t || '').slice(0, 10);
+        if (compact && s.length === 10) return `${s.slice(2, 4)}.${s.slice(5, 7)}.${s.slice(8, 10)}`;
+        return s;
+    }
+
+    function fmtMiniCompactNum(v, signed = false) {
+        if (v == null || !Number.isFinite(v)) return '-';
+        const sign = v < 0 ? '-' : (signed && v > 0 ? '+' : '');
+        const av = Math.abs(v);
+        if (av >= 1e9) return `${sign}${(av / 1e9).toFixed(1)}B`;
+        if (av >= 1e6) return `${sign}${(av / 1e6).toFixed(1)}M`;
+        if (av >= 1e4) return `${sign}${(av / 1e3).toFixed(1)}K`;
+        if (av >= 1000) return `${sign}${(av / 1e3).toFixed(1)}K`;
+        if (av >= 100) return `${sign}${Math.round(av)}`;
+        return `${sign}${av.toFixed(1)}`;
+    }
+
+    function fmtMiniRangeSpan(candles, winBars) {
+        if (!Array.isArray(candles) || candles.length < 2) return '';
+        const total = candles.length;
+        const win = Math.min(total, Math.max(20, Number(winBars) || 90));
+        const start = total - win;
+        const t0 = fmtMiniAxisDate(candles[start].time, false);
+        const t1 = fmtMiniAxisDate(candles[total - 1].time, false);
+        return (t0 && t1) ? `${t0} ~ ${t1} · ${win}봉` : `${win}봉`;
+    }
+
+    function drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, candles, start, total, isLight, pillOpts) {
+        const plotW = Math.max(20, w - padL - padR);
+        const plotH = Math.max(20, h - padT - padB);
+        const win = Math.max(1, total - start);
+
+        // Right Y-axis & bottom X-axis borders
+        ctx.save();
+        ctx.strokeStyle = isLight ? 'rgba(148,163,184,0.42)' : 'rgba(148,163,184,0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(w - padR, padT); ctx.lineTo(w - padR, h - padB);
+        ctx.moveTo(padL, h - padB); ctx.lineTo(w - padR, h - padB);
+        ctx.stroke();
+
+        // X-axis evenly spaced date ticks + subtle vertical grid
+        if (Array.isArray(candles) && candles.length >= total) {
+            const xTicks = Math.max(3, Math.min(6, Math.floor(plotW / 86)));
+            ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            for (let k = 0; k < xTicks; k++) {
+                const rel = xTicks > 1 ? Math.round((k / (xTicks - 1)) * (win - 1)) : 0;
+                const idx = start + rel;
+                const bar = candles[idx];
+                if (!bar) continue;
+                const x = padL + ((rel + 0.5) / win) * plotW;
+                ctx.strokeStyle = isLight ? 'rgba(148,163,184,0.18)' : 'rgba(148,163,184,0.10)';
+                ctx.lineWidth = 0.8;
+                ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
+
+                const lbl = fmtMiniAxisDate(bar.time, true);
+                const cx = Math.max(padL + 24, Math.min(w - padR - 24, x));
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                ctx.fillText(lbl, cx, h - padB + 4);
+            }
+        }
+
+        // Optional right-axis TradingView-style current-value pill
+        if (pillOpts && pillOpts.text && Number.isFinite(pillOpts.y)) {
+            const py = Math.max(padT + 8, Math.min(h - padB - 8, pillOpts.y));
+            const rx = w - padR + 2;
+            const rw = Math.max(36, padR - 4);
+            ctx.fillStyle = pillOpts.bg || '#38bdf8';
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(rx, py - 7.5, rw, 15, 3.5);
+            else ctx.rect(rx, py - 7.5, rw, 15);
+            ctx.fill();
+            ctx.fillStyle = pillOpts.fg || '#0b1220';
+            ctx.font = 'bold 9px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(pillOpts.text, rx + rw * 0.5, py + 0.5);
+        }
+        ctx.restore();
+    }
+
     function paintClassicOscCanvases(cls) {
         if (!cls) return;
         const isLight = document.body.classList.contains('light-theme');
@@ -5031,13 +5135,13 @@
         const win = Math.min(total, Math.max(25, state.clsOscBars || 90));
         const start = total - win;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const padL = 8, padR = 40, padT = 10, padB = 12;
+        const padL = 8, padR = 54, padT = 10, padB = 22;
 
         const prepCanvas = (id) => {
             const cv = document.getElementById(id);
             if (!cv) return null;
             const w = Math.max(180, Math.round(cv.clientWidth || 320));
-            const h = Math.max(115, Math.round(cv.clientHeight || 142));
+            const h = Math.max(125, Math.round(cv.clientHeight || 152));
             cv.width = Math.round(w * dpr);
             cv.height = Math.round(h * dpr);
             const ctx = cv.getContext('2d');
@@ -5072,14 +5176,16 @@
                 ctx.fillRect(padL, toY(20), plotW, toY(0) - toY(20));
 
                 ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
-                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-                [{ v: 80, c: 'rgba(239,68,68,0.55)' }, { v: 50, c: 'rgba(148,163,184,0.35)' }, { v: 20, c: 'rgba(16,185,129,0.55)' }].forEach((r) => {
+                ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+                [{ v: 100, c: null }, { v: 80, c: 'rgba(239,68,68,0.55)' }, { v: 50, c: 'rgba(148,163,184,0.35)' }, { v: 20, c: 'rgba(16,185,129,0.55)' }, { v: 0, c: null }].forEach((r) => {
                     const y = toY(r.v);
-                    ctx.save(); ctx.strokeStyle = r.c; ctx.setLineDash([4, 3]);
-                    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
-                    ctx.restore();
+                    if (r.c) {
+                        ctx.save(); ctx.strokeStyle = r.c; ctx.setLineDash([4, 3]);
+                        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+                        ctx.restore();
+                    }
                     ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
-                    ctx.fillText(String(r.v), w - 4, y);
+                    ctx.fillText(String(r.v), w - padR + 5, y);
                 });
 
                 drawLine(ctx, cls.stoch.d, toX, toY, '#f59e0b', 1.25);
@@ -5093,6 +5199,10 @@
                     ctx.fill();
                     ctx.lineWidth = 1.1; ctx.strokeStyle = isLight ? '#ffffff' : '#0f172a'; ctx.stroke();
                 });
+
+                const lk = cls.stoch.k[total - 1];
+                drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, state.candles, start, total, isLight,
+                    lk != null ? { y: toY(lk), text: lk.toFixed(1), bg: '#38bdf8', fg: '#0b1220' } : null);
             }
         }
 
@@ -5105,26 +5215,32 @@
                 for (let i = start; i < total; i++) {
                     [cls.adx.adx[i], cls.adx.pdi[i], cls.adx.mdi[i]].forEach((v) => { if (v != null && v > maxV) maxV = v; });
                 }
-                const hi = Math.min(100, maxV * 1.1);
+                const hi = Math.min(100, Math.ceil(maxV * 1.1));
                 const plotW = w - padL - padR, plotH = h - padT - padB;
                 const toX = (idx) => padL + ((idx - start + 0.5) / win) * plotW;
                 const toY = (v) => padT + (1 - v / hi) * plotH;
 
                 ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
-                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-                [{ v: 40, c: 'rgba(239,68,68,0.5)' }, { v: 20, c: 'rgba(245,158,11,0.55)' }].forEach((r) => {
+                ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+                [{ v: hi, c: null }, { v: 40, c: 'rgba(239,68,68,0.5)' }, { v: 20, c: 'rgba(245,158,11,0.55)' }, { v: 0, c: null }].forEach((r) => {
                     if (r.v > hi) return;
                     const y = toY(r.v);
-                    ctx.save(); ctx.strokeStyle = r.c; ctx.setLineDash([4, 3]);
-                    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
-                    ctx.restore();
+                    if (r.c) {
+                        ctx.save(); ctx.strokeStyle = r.c; ctx.setLineDash([4, 3]);
+                        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+                        ctx.restore();
+                    }
                     ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
-                    ctx.fillText(String(r.v), w - 4, y);
+                    ctx.fillText(String(Math.round(r.v)), w - padR + 5, y);
                 });
 
                 drawLine(ctx, cls.adx.pdi, toX, toY, isLight ? '#059669' : '#22c55e', 1.3);
                 drawLine(ctx, cls.adx.mdi, toX, toY, isLight ? '#dc2626' : '#ef4444', 1.3);
                 drawLine(ctx, cls.adx.adx, toX, toY, isLight ? '#0f172a' : '#f8fafc', 1.85);
+
+                const la = cls.adx.adx[total - 1];
+                drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, state.candles, start, total, isLight,
+                    la != null ? { y: toY(la), text: la.toFixed(1), bg: isLight ? '#0f172a' : '#e2e8f0', fg: isLight ? '#ffffff' : '#0b1220' } : null);
             }
         }
     }
@@ -5528,11 +5644,12 @@
         const wvfBadgeCls = t5.wvf.nowExtreme ? 'ok' : (t5.wvf.recentExtremeIdx >= 0 ? 'warn' : 'muted');
         const checksHtml = t5.wvf.checks.map((c) => `<span class="cql-wvf-chk ${c.ok ? 'pass' : ''}">${c.ok ? '✓' : '·'} ${esc(c.label)}</span>`).join('');
 
+        const top5RangeTxt = fmtMiniRangeSpan(state.candles, state.top5OscBars || 90);
         host.innerHTML = `
             <div class="cql-mtf-head">
                 <div class="cql-mtf-title-wrap">
                     <strong class="cql-mtf-title">⚡ 스퀴즈 모멘텀 &amp; 윌리엄스 Vix Fix</strong>
-                    <span class="cql-mtf-meta">${esc(stockName)} · <b>${esc(curTf.label)}</b> (${t5.bars}봉)</span>
+                    <span class="cql-mtf-meta">${esc(stockName)} · <b>${esc(curTf.label)}</b> (${t5.bars}봉)${top5RangeTxt ? ` · <span class="cql-range-pill">${esc(top5RangeTxt)}</span>` : ''}</span>
                 </div>
                 <div class="cql-mtf-tools">
                     <select id="cql-top5-bars-sel" class="cql-fib-sel" title="하단 오실레이터 표시 봉 수">
@@ -5599,13 +5716,13 @@
         const win = Math.min(total, Math.max(25, state.top5OscBars || 90));
         const start = total - win;
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const padL = 8, padR = 46, padT = 10, padB = 12;
+        const padL = 8, padR = 54, padT = 10, padB = 22;
 
         const prepCanvas = (id) => {
             const cv = document.getElementById(id);
             if (!cv) return null;
             const w = Math.max(180, Math.round(cv.clientWidth || 320));
-            const h = Math.max(115, Math.round(cv.clientHeight || 138));
+            const h = Math.max(125, Math.round(cv.clientHeight || 148));
             cv.width = Math.round(w * dpr);
             cv.height = Math.round(h * dpr);
             const ctx = cv.getContext('2d');
@@ -5633,8 +5750,21 @@
                 const toY = (v) => padT + (1 - (v - lo) / (hi - lo)) * plotH;
                 const y0 = toY(0);
 
-                ctx.strokeStyle = isLight ? 'rgba(100,116,139,0.35)' : 'rgba(148,163,184,0.28)';
-                ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(w - padR, y0); ctx.stroke();
+                // Horizontal grid & Y-axis ticks (+max / 0 / -max)
+                ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+                ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+                [maxAbs, 0, -maxAbs].forEach((tv) => {
+                    const ty = toY(tv);
+                    ctx.save();
+                    ctx.strokeStyle = tv === 0
+                        ? (isLight ? 'rgba(100,116,139,0.45)' : 'rgba(148,163,184,0.35)')
+                        : (isLight ? 'rgba(148,163,184,0.2)' : 'rgba(148,163,184,0.12)');
+                    if (tv !== 0) ctx.setLineDash([3, 3]);
+                    ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(w - padR, ty); ctx.stroke();
+                    ctx.restore();
+                    ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+                    ctx.fillText(tv === 0 ? '0' : fmtMiniCompactNum(tv, true), w - padR + 5, ty);
+                });
 
                 const bw = Math.max(2, Math.min(8, (plotW / win) * 0.68));
                 for (let i = start; i < total; i++) {
@@ -5648,30 +5778,24 @@
                         ctx.fillStyle = col;
                         ctx.fillRect(x - bw / 2, Math.min(y0, y), bw, Math.max(1.2, Math.abs(y - y0)));
                     }
-                    // Center compression dot (Black/Red = Squeeze ON, Gray = Squeeze OFF, Blue = Neutral)
                     const stCode = states[i];
                     const dx = toX(i);
                     ctx.beginPath();
                     ctx.arc(dx, y0, Math.max(2.0, Math.min(3.0, bw * 0.42)), 0, Math.PI * 2);
-                    if (stCode === 1) {
-                        ctx.fillStyle = isLight ? '#0f172a' : '#f43f5e';
-                    } else if (stCode === -1) {
-                        ctx.fillStyle = isLight ? '#94a3b8' : '#cbd5e1';
-                    } else {
-                        ctx.fillStyle = '#38bdf8';
-                    }
+                    if (stCode === 1) ctx.fillStyle = isLight ? '#0f172a' : '#f43f5e';
+                    else if (stCode === -1) ctx.fillStyle = isLight ? '#94a3b8' : '#cbd5e1';
+                    else ctx.fillStyle = '#38bdf8';
                     ctx.fill();
                 }
 
-                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
-                ctx.font = '600 9.5px ui-monospace, Pretendard, sans-serif';
-                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-                ctx.fillText('0', w - 6, y0);
                 const lastV = vals[total - 1];
-                if (lastV != null) {
-                    ctx.fillStyle = lastV >= 0 ? (isLight ? '#059669' : '#4ade80') : (isLight ? '#dc2626' : '#f87171');
-                    ctx.fillText(Math.abs(lastV) >= 100 ? Math.round(lastV).toString() : lastV.toFixed(1), w - 4, Math.max(padT + 8, Math.min(h - padB - 8, toY(lastV))));
-                }
+                drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, state.candles, start, total, isLight,
+                    lastV != null ? {
+                        y: toY(lastV),
+                        text: fmtMiniCompactNum(lastV, true),
+                        bg: lastV >= 0 ? '#22c55e' : '#ef4444',
+                        fg: '#ffffff'
+                    } : null);
             }
         }
 
@@ -5697,6 +5821,20 @@
                 const toY = (v) => padT + (1 - v / hi) * plotH;
                 const y0 = toY(0);
 
+                // Horizontal grid & Y ticks (max / mid / 0)
+                ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
+                ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+                [hi, hi * 0.5, 0].forEach((tv) => {
+                    const ty = toY(tv);
+                    ctx.save();
+                    ctx.strokeStyle = isLight ? 'rgba(148,163,184,0.2)' : 'rgba(148,163,184,0.12)';
+                    ctx.setLineDash([3, 3]);
+                    ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(w - padR, ty); ctx.stroke();
+                    ctx.restore();
+                    ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+                    ctx.fillText(tv === 0 ? '0' : tv.toFixed(1), w - padR + 5, ty);
+                });
+
                 const bw = Math.max(2, Math.min(8, (plotW / win) * 0.68));
                 for (let i = start; i < total; i++) {
                     const v = arr[i];
@@ -5706,7 +5844,6 @@
                     ctx.fillRect(x - bw / 2, y, bw, Math.max(1, y0 - y));
                 }
 
-                // Upper BB(20, 2.0) dashed amber line & 50-bar 85% percentile dashed cyan line
                 const drawDash = (seriesArr, col) => {
                     ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = 1.25; ctx.setLineDash([4, 3]);
                     ctx.beginPath();
@@ -5720,16 +5857,14 @@
                 drawDash(uBB, isLight ? '#d97706' : '#fbbf24');
                 drawDash(rHi, isLight ? '#0284c7' : '#38bdf8');
 
-                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
-                ctx.font = '600 9.5px ui-monospace, Pretendard, sans-serif';
-                ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-                ctx.fillText(hi.toFixed(1), w - 4, padT + 6);
-                ctx.fillText('0', w - 6, y0);
                 const lv = arr[total - 1];
-                if (lv != null) {
-                    ctx.fillStyle = ext[total - 1] ? (isLight ? '#059669' : '#4ade80') : (isLight ? '#334155' : '#cbd5e1');
-                    ctx.fillText(lv.toFixed(1), w - 4, Math.max(padT + 16, Math.min(y0 - 8, toY(lv))));
-                }
+                drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, state.candles, start, total, isLight,
+                    lv != null ? {
+                        y: toY(lv),
+                        text: lv.toFixed(1),
+                        bg: ext[total - 1] ? '#22c55e' : '#64748b',
+                        fg: '#ffffff'
+                    } : null);
             }
         }
     }
@@ -6124,11 +6259,12 @@
 
         const tfSelectHtml = allowedOpts.map((o) => `<option value="${esc(o.value)}" ${effTf === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
 
+        const mtfRangeTxt = (m && Array.isArray(m.candles)) ? fmtMiniRangeSpan(m.candles, state.mtfBars || 90) : '';
         host.innerHTML = `
             <div class="cql-mtf-head">
                 <div class="cql-mtf-title-wrap">
                     <strong class="cql-mtf-title">🧩 마켓 매트릭스 (MTF 6분할)</strong>
-                    <span class="cql-mtf-meta">${esc(stockName)} · 메인 <b>${esc(curTf.label)}</b> → 패널 <b>${esc(effLbl)}</b> (${m ? m.bars : 0}봉)</span>
+                    <span class="cql-mtf-meta">${esc(stockName)} · 메인 <b>${esc(curTf.label)}</b> → 패널 <b>${esc(effLbl)}</b> (${m ? m.bars : 0}봉)${mtfRangeTxt ? ` · <span class="cql-range-pill">${esc(mtfRangeTxt)}</span>` : ''}</span>
                 </div>
                 <div class="cql-mtf-tools">
                     <select id="cql-mtf-tf-sel" class="cql-fib-sel" title="6개 패널이 공유할 상위 시간대 (현재 차트 이상만 허용)">
@@ -7022,7 +7158,7 @@
             return { ctx, w, h };
         };
 
-        const padL = 8, padR = 40, padT = 10, padB = 12;
+        const padL = 8, padR = 54, padT = 10, padB = 22;
 
         // 1) Panel 1: HTF Candles + SMA(20/50/200) + Swing Anchored VWAP + HH/HL/LH/LL
         const p1 = prepCanvas('cql-mtf-cv-candle');
@@ -7050,15 +7186,15 @@
             // Grid lines + right axis labels
             ctx.strokeStyle = isLight ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.14)';
             ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
-            ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
-            ctx.textAlign = 'right';
+            ctx.font = '600 8.5px ui-monospace, Pretendard, sans-serif';
+            ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            [0.15, 0.5, 0.85].forEach((f) => {
+            [0.12, 0.5, 0.88].forEach((f) => {
                 const pv = hi - f * (hi - lo);
                 const py = toY(pv);
                 ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(w - padR, py); ctx.stroke();
-                const shortPx = state.isOverseas ? pv.toFixed(1) : Math.round(pv).toLocaleString();
-                ctx.fillText(shortPx, w - 3, py);
+                const shortPx = state.isOverseas ? pv.toFixed(1) : fmtMiniCompactNum(pv, false);
+                ctx.fillText(shortPx, w - padR + 4, py);
             });
 
             // Candlesticks
@@ -7113,8 +7249,17 @@
                 const isBull = s.tag === 'HH' || s.tag === 'HL';
                 ctx.fillStyle = isBull ? (isLight ? '#047857' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
                 ctx.textBaseline = s.kind === 'high' ? 'bottom' : 'top';
-                ctx.fillText(s.tag, x, s.kind === 'high' ? Math.max(10, y - 2) : Math.min(h - 4, y + 2));
+                ctx.fillText(s.tag, x, s.kind === 'high' ? Math.max(10, y - 2) : Math.min(h - padB - 4, y + 2));
             });
+
+            const lastBar = m.candles[total - 1];
+            drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, m.candles, start, total, isLight,
+                lastBar ? {
+                    y: toY(lastBar.close),
+                    text: state.isOverseas ? lastBar.close.toFixed(1) : fmtMiniCompactNum(lastBar.close, false),
+                    bg: lastBar.close >= lastBar.open ? '#10b981' : '#ef4444',
+                    fg: '#ffffff'
+                } : null);
         }
 
         // Generic line + signal oscillator painter (RSI, RTI, ASI)
@@ -7144,7 +7289,7 @@
             }
             // Reference lines
             ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
-            ctx.textAlign = 'right';
+            ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             (cfg.refs || []).forEach((rv) => {
                 const y = toY(rv.v);
@@ -7155,7 +7300,7 @@
                 ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
                 ctx.restore();
                 ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
-                ctx.fillText(String(rv.v), w - 4, y);
+                ctx.fillText(String(rv.v), w - padR + 5, y);
             });
 
             // Signal line
@@ -7187,6 +7332,15 @@
             }
             ctx.stroke();
             ctx.restore();
+
+            const lv = mainArr[total - 1];
+            drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, m.candles, start, total, isLight,
+                lv != null && Number.isFinite(lv) ? {
+                    y: toY(lv),
+                    text: Math.abs(lv) >= 100 ? Math.round(lv).toString() : lv.toFixed(1),
+                    bg: cfg.mainCol,
+                    fg: '#0b1220'
+                } : null);
         };
 
         paintOsc('cql-mtf-cv-rsi', m.rsi, m.rsiSig, {
@@ -7252,12 +7406,20 @@
             const toY = (val) => padT + (1 - (val - lo) / (hi - lo)) * plotH;
             const y0 = toY(0);
 
-            ctx.strokeStyle = isLight ? 'rgba(100,116,139,0.45)' : 'rgba(148,163,184,0.35)';
-            ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(w - padR, y0); ctx.stroke();
-            ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
             ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
-            ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-            ctx.fillText('0', w - 4, y0);
+            ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+            [maxAbs, 0, -maxAbs].forEach((tv) => {
+                const ty = toY(tv);
+                ctx.save();
+                ctx.strokeStyle = tv === 0
+                    ? (isLight ? 'rgba(100,116,139,0.45)' : 'rgba(148,163,184,0.35)')
+                    : (isLight ? 'rgba(148,163,184,0.2)' : 'rgba(148,163,184,0.12)');
+                if (tv !== 0) ctx.setLineDash([3, 3]);
+                ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(w - padR, ty); ctx.stroke();
+                ctx.restore();
+                ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
+                ctx.fillText(tv === 0 ? '0' : fmtMiniCompactNum(tv, true), w - padR + 5, ty);
+            });
 
             const bw = Math.max(1.5, Math.min(6, (plotW / win) * 0.65));
             for (let i = start; i < total; i++) {
@@ -7316,6 +7478,14 @@
                 drawLine(m.macdLine, '#38bdf8', 1.4);
                 drawLine(m.macdSig, '#f97316', 1.2);
             }
+            const lm = m.macdLine[total - 1];
+            drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, m.candles, start, total, isLight,
+                lm != null && Number.isFinite(lm) ? {
+                    y: toY(lm),
+                    text: fmtMiniCompactNum(lm, true),
+                    bg: lm >= 0 ? '#10b981' : '#ef4444',
+                    fg: '#ffffff'
+                } : null);
         }
 
         // 6) Panel 6: Range Oscillator (+100 / 0 / -100 with regime color coding)
@@ -7334,14 +7504,14 @@
             const toY = (val) => padT + (1 - (val - lo) / (hi - lo)) * plotH;
 
             ctx.font = '600 9px ui-monospace, Pretendard, sans-serif';
-            ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+            ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
             [{ v: 100, c: 'rgba(239,68,68,0.55)' }, { v: 0, c: 'rgba(148,163,184,0.45)' }, { v: -100, c: 'rgba(16,185,129,0.55)' }].forEach((r) => {
                 const y = toY(r.v);
                 ctx.save(); ctx.strokeStyle = r.c; ctx.setLineDash([4, 3]);
                 ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
                 ctx.restore();
                 ctx.fillStyle = isLight ? '#64748b' : '#94a3b8';
-                ctx.fillText(String(r.v), w - 4, y);
+                ctx.fillText(String(r.v), w - padR + 5, y);
             });
 
             ctx.lineWidth = 1.75;
@@ -7357,6 +7527,15 @@
                 ctx.lineTo(toX(i), toY(v1));
                 ctx.stroke();
             }
+
+            const lro = m.rangeOsc[total - 1];
+            drawMiniAxesAndPill(ctx, w, h, padL, padR, padT, padB, m.candles, start, total, isLight,
+                lro != null && Number.isFinite(lro) ? {
+                    y: toY(lro),
+                    text: lro.toFixed(1),
+                    bg: lro >= 0 ? '#10b981' : '#ef4444',
+                    fg: '#ffffff'
+                } : null);
         }
     }
 
@@ -11525,7 +11704,7 @@
         },
         syncCrosshairTime(timeVal) {
             const removeAll = () => {
-                document.querySelectorAll('.cql-xhair-line').forEach(el => { el.style.display = 'none'; });
+                document.querySelectorAll('.cql-xhair-line, .cql-xhair-tip').forEach(el => { el.style.display = 'none'; });
             };
             if (timeVal == null || !state.candles || !state.candles.length) {
                 removeAll();
@@ -11598,6 +11777,45 @@
                 }
                 return -1;
             };
+            const getCardReadout = (cvId, idx, bar) => {
+                const dStr = bar ? fmtMiniAxisDate(bar.time, true) : '';
+                if (!dStr) return '';
+                if (cvId === 'cql-top5-cv-sqz' && state.top5 && state.top5.sqz) {
+                    const v = state.top5.sqz.val[idx];
+                    return v != null ? `${dStr} · SQZ ${fmtMiniCompactNum(v, true)}` : dStr;
+                }
+                if (cvId === 'cql-top5-cv-wvf' && state.top5 && state.top5.wvf) {
+                    const v = state.top5.wvf.arr[idx];
+                    return v != null ? `${dStr} · WVF ${v.toFixed(1)}` : dStr;
+                }
+                if (cvId === 'cql-cls-cv-stoch' && state.classic && state.classic.stoch) {
+                    const k = state.classic.stoch.k[idx], d = state.classic.stoch.d[idx];
+                    return k != null ? `${dStr} · %K ${k.toFixed(1)} / %D ${d != null ? d.toFixed(1) : '-'}` : dStr;
+                }
+                if (cvId === 'cql-cls-cv-adx' && state.classic && state.classic.adx) {
+                    const a = state.classic.adx.adx[idx], p = state.classic.adx.pdi[idx], m2 = state.classic.adx.mdi[idx];
+                    return a != null ? `${dStr} · ADX ${a.toFixed(1)} (+${p != null ? p.toFixed(0) : '-'}/-${m2 != null ? m2.toFixed(0) : '-'})` : dStr;
+                }
+                if (cvId === 'cql-tv-wt-canvas' && state.cipher) {
+                    const w1 = state.cipher.wt1 && state.cipher.wt1[idx];
+                    const mf = state.cipher.mfCloud && state.cipher.mfCloud[idx];
+                    return w1 != null ? `${dStr} · WT ${w1.toFixed(1)} · MF ${mf != null ? (mf >= 0 ? '+' : '') + mf.toFixed(1) : '-'}` : dStr;
+                }
+                if (cvId === 'cql-tv-qqe-canvas' && state.cipher) {
+                    const q = state.cipher.qqeZero && state.cipher.qqeZero[idx];
+                    return q != null ? `${dStr} · QQE ${q >= 0 ? '+' : ''}${q.toFixed(1)}` : dStr;
+                }
+                if (state.mtf && state.mtf.candles && state.mtf.candles[idx]) {
+                    const m = state.mtf;
+                    if (cvId === 'cql-mtf-cv-candle') return `${dStr} · ${fmtPx(m.candles[idx].close, state.isOverseas)}`;
+                    if (cvId === 'cql-mtf-cv-rsi') return m.rsi[idx] != null ? `${dStr} · RSI ${m.rsi[idx].toFixed(1)}` : dStr;
+                    if (cvId === 'cql-mtf-cv-macd') return m.macdLine[idx] != null ? `${dStr} · MACD ${fmtMiniCompactNum(m.macdLine[idx], true)}` : dStr;
+                    if (cvId === 'cql-mtf-cv-rti') return m.rti[idx] != null ? `${dStr} · RTI ${m.rti[idx].toFixed(1)}` : dStr;
+                    if (cvId === 'cql-mtf-cv-asi') return m.asi[idx] != null ? `${dStr} · ASI ${m.asi[idx].toFixed(2)}` : dStr;
+                    if (cvId === 'cql-mtf-cv-ro') return m.rangeOsc[idx] != null ? `${dStr} · RO ${m.rangeOsc[idx].toFixed(1)}` : dStr;
+                }
+                return dStr;
+            };
             const placeOnPanel = (panelId, arr, winBars, padR, effectiveTf) => {
                 const host = document.getElementById(panelId);
                 if (!host || host.style.display === 'none' || !arr || !arr.length) return;
@@ -11609,8 +11827,10 @@
                     const cv = card.querySelector('canvas.cql-mtf-canvas, canvas.cql-tv-osc-canvas');
                     if (!cv) return;
                     let line = card.querySelector('.cql-xhair-line');
+                    let tip = card.querySelector('.cql-xhair-tip');
                     if (cv.clientWidth <= 0 || cv.clientHeight <= 0) {
                         if (line) line.style.display = 'none';
+                        if (tip) tip.style.display = 'none';
                         return;
                     }
                     if (!line) {
@@ -11619,24 +11839,45 @@
                         line.className = 'cql-xhair-line';
                         card.appendChild(line);
                     }
+                    if (!tip) {
+                        tip = document.createElement('div');
+                        tip.className = 'cql-xhair-tip';
+                        card.appendChild(tip);
+                    }
                     if (idx < start || idx >= total) {
                         line.style.display = 'none';
+                        tip.style.display = 'none';
                         return;
                     }
                     const padL = 8;
                     const plotW = Math.max(20, cv.clientWidth - padL - padR);
-                    const xInCv = padL + ((idx - start) / Math.max(1, win - 1)) * plotW;
+                    const xInCv = padL + ((idx - start + 0.5) / Math.max(1, win)) * plotW;
                     line.style.display = 'block';
                     line.style.left = `${(cv.offsetLeft + xInCv).toFixed(1)}px`;
-                    line.style.top = `${cv.offsetTop}px`;
-                    line.style.height = `${cv.clientHeight}px`;
+                    line.style.top = `${cv.offsetTop + 10}px`;
+                    line.style.height = `${Math.max(24, cv.clientHeight - 32)}px`;
+
+                    const txt = getCardReadout(cv.id, idx, arr[idx]);
+                    if (txt) {
+                        tip.textContent = txt;
+                        tip.style.display = 'block';
+                        tip.style.top = `${cv.offsetTop + 4}px`;
+                        const tipW = tip.offsetWidth || 130;
+                        const maxL = Math.max(cv.offsetLeft + 6, cv.offsetLeft + cv.clientWidth - padR - tipW - 4);
+                        const wantL = (xInCv > cv.clientWidth * 0.55)
+                            ? Math.max(cv.offsetLeft + 6, cv.offsetLeft + xInCv - tipW - 8)
+                            : Math.min(maxL, cv.offsetLeft + xInCv + 8);
+                        tip.style.left = `${wantL.toFixed(1)}px`;
+                    } else {
+                        tip.style.display = 'none';
+                    }
                 });
             };
-            placeOnPanel('cs-top5-osc-panel', state.candles, state.top5OscBars || 90, 46, 'cur');
-            placeOnPanel('cs-classic-osc-panel', state.candles, state.clsOscBars || 90, 40, 'cur');
-            placeOnPanel('cs-tv-legend-osc-panel', state.candles, Math.min(state.candles.length, 150), 34, 'cur');
+            placeOnPanel('cs-top5-osc-panel', state.candles, state.top5OscBars || 90, 54, 'cur');
+            placeOnPanel('cs-classic-osc-panel', state.candles, state.clsOscBars || 90, 54, 'cur');
+            placeOnPanel('cs-tv-legend-osc-panel', state.candles, Math.min(state.candles.length, 150), 54, 'cur');
             if (state.mtf && Array.isArray(state.mtf.candles) && state.mtf.candles.length) {
-                placeOnPanel('cs-mtf-matrix-panel', state.mtf.candles, state.mtfBars || 90, 46, state.mtf.effectiveTf || 'cur');
+                placeOnPanel('cs-mtf-matrix-panel', state.mtf.candles, state.mtfBars || 90, 54, state.mtf.effectiveTf || 'cur');
             }
         },
         exportPresetSnapshot() {

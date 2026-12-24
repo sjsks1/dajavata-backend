@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v119" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v120" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -715,6 +715,17 @@ def main():
         and ".cql-v2-osc-resizer" in cs_css
         and "chart_quant_lab_v2.js?v=" in idx_html
         and "if (!ind) return;" in cs_js,
+    )
+    tvl_js = (DIST / "chart_tv_legends.js").read_text(encoding="utf-8")
+    check(
+        "v120 All Oscillators (V1/MTF/TV/V2) X-Date/Y-Value Axes, Current Pills, V2 Crosshair Sync & 2x2 Grid",
+        "drawMiniAxesAndPill" in cql_js
+        and "cql-xhair-tip" in cql_js
+        and "drawTvAxesAndPill" in tvl_js
+        and "syncCrosshairTime" in cql2_js
+        and "ChartQuantLabV2.syncCrosshairTime" in cs_js
+        and "repeat(2, minmax(0, 1fr))" in cs_css
+        and ".cql-xhair-tip" in cs_css,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

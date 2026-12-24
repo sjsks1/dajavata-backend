@@ -2152,20 +2152,23 @@
             ctx.fillText(pillTxt, padL + plotW + padR * 0.5, cy + 0.5);
         }
 
-        // 7) Interactive hover crosshair
+        // 7) Interactive hover or main-chart synced crosshair
         if (hoverRelIdx >= 0 && hoverRelIdx < slice.length) {
             const hv = slice[hoverRelIdx];
             const hx = toX(hoverRelIdx);
+            const isMainSync = state._v2SyncDrawing === true;
             ctx.save();
-            ctx.strokeStyle = light ? 'rgba(15,23,42,0.45)' : 'rgba(226,232,240,0.55)';
-            ctx.setLineDash([3, 3]);
-            ctx.lineWidth = 1;
+            ctx.strokeStyle = isMainSync
+                ? (light ? 'rgba(2,132,199,0.78)' : 'rgba(56,189,248,0.85)')
+                : (light ? 'rgba(15,23,42,0.45)' : 'rgba(226,232,240,0.55)');
+            ctx.setLineDash(isMainSync ? [4, 2] : [3, 3]);
+            ctx.lineWidth = isMainSync ? 1.25 : 1;
             ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + plotH); ctx.stroke();
             if (hv !== null && Number.isFinite(hv)) {
                 const hy = toY(hv);
                 ctx.beginPath(); ctx.moveTo(padL, hy); ctx.lineTo(padL + plotW, hy); ctx.stroke();
                 ctx.setLineDash([]);
-                ctx.fillStyle = o.col;
+                ctx.fillStyle = isMainSync ? '#38bdf8' : o.col;
                 ctx.beginPath(); ctx.arc(hx, hy, 4, 0, Math.PI * 2); ctx.fill();
                 ctx.strokeStyle = light ? '#ffffff' : '#0f172a';
                 ctx.lineWidth = 1.5;
@@ -2174,9 +2177,89 @@
             ctx.restore();
         }
 
-        // Store bounds on canvas dataset for pointer hit-testing
-        state.oscMetaMap[o.id] = { o, startIdx, endIdx, slice, cSlice, padL, plotW };
+        // Store bounds on canvas dataset for pointer hit-testing & crosshair sync
+        state.oscMetaMap[o.id] = { o, startIdx, endIdx, slice, cSlice, padL, plotW, cssW };
         ctx.restore();
+    }
+
+    function normalizeTimeMatchKey(t) {
+        if (typeof t === 'number' && Number.isFinite(t)) return t > 1e12 ? Math.floor(t / 1000) : Math.floor(t);
+        if (t && typeof t === 'object' && t.year && t.month && t.day) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return String(t || '').slice(0, 10);
+    }
+
+    function findRelIdxInSlice(cSlice, timeVal) {
+        if (!Array.isArray(cSlice) || !cSlice.length || timeVal == null) return -1;
+        const target = normalizeTimeMatchKey(timeVal);
+        for (let i = cSlice.length - 1; i >= 0; i--) {
+            if (normalizeTimeMatchKey(cSlice[i].time) === target) return i;
+        }
+        // Fallback: closest prior bar by date or epoch
+        if (typeof target === 'number') {
+            for (let i = cSlice.length - 1; i >= 0; i--) {
+                const k = normalizeTimeMatchKey(cSlice[i].time);
+                if (typeof k === 'number' && k <= target) return i;
+            }
+        } else if (typeof target === 'string' && target.length >= 10) {
+            for (let i = cSlice.length - 1; i >= 0; i--) {
+                const k = dateKey(cSlice[i].time);
+                if (k && k <= target) return i;
+            }
+        }
+        return -1;
+    }
+
+    let _xhairSyncRaf = 0;
+    function applySyncedCrosshairToOscs() {
+        const wrap = document.getElementById('cql-v2-osc-wrap');
+        if (!wrap || wrap.style.display === 'none') return;
+        const tVal = state.crosshairTime;
+        const activeOsc = buildActiveOscList();
+        state._v2SyncDrawing = (tVal != null);
+        activeOsc.forEach(o => {
+            const cv = wrap.querySelector(`canvas[data-osc-id="${o.id}"]`);
+            const tip = wrap.querySelector(`[data-osc-tip="${o.id}"]`);
+            const meta = state.oscMetaMap[o.id];
+            if (!cv || !meta) return;
+            if (tVal == null) {
+                drawOscCanvas(cv, meta.o, -1);
+                if (tip) tip.style.display = 'none';
+                return;
+            }
+            const relIdx = findRelIdxInSlice(meta.cSlice, tVal);
+            drawOscCanvas(cv, meta.o, relIdx);
+            if (tip) {
+                if (relIdx >= 0 && relIdx < meta.slice.length) {
+                    const bar = meta.cSlice[relIdx];
+                    const val = meta.slice[relIdx];
+                    const tStr = bar ? formatCandleTime(bar.time, false) : '';
+                    const pxStr = bar ? fmtPx(num(bar.close)) : '';
+                    tip.textContent = `${tStr} · ${fmtOscVal(o.id, val)}${pxStr ? ` · 종가 ${pxStr}` : ''}`;
+                    tip.style.display = 'block';
+                    const hx = meta.padL + (meta.slice.length > 1 ? (relIdx / (meta.slice.length - 1)) * meta.plotW : meta.plotW * 0.5);
+                    const tipW = tip.offsetWidth || 180;
+                    const maxLeft = Math.max(6, (meta.cssW || cv.clientWidth || 360) - tipW - 68);
+                    const wantLeft = (hx > (meta.cssW || 360) * 0.55)
+                        ? Math.max(6, hx - tipW - 10)
+                        : Math.min(maxLeft, hx + 10);
+                    tip.style.left = `${wantLeft.toFixed(1)}px`;
+                } else {
+                    tip.style.display = 'none';
+                }
+            }
+        });
+        state._v2SyncDrawing = false;
+    }
+
+    function syncCrosshairTime(timeVal) {
+        state.crosshairTime = (timeVal != null) ? timeVal : null;
+        if (_xhairSyncRaf) return;
+        _xhairSyncRaf = requestAnimationFrame(() => {
+            _xhairSyncRaf = 0;
+            applySyncedCrosshairToOscs();
+        });
     }
 
     function redrawOscCanvasesOnly() {
@@ -2254,7 +2337,7 @@
                     <button type="button" class="cql-v2-osc-close" id="cql-v2-osc-hide" title="하단 V2 오실레이터 숨기기">×</button>
                 </div>
             </div>
-            <div class="cql-v2-osc-grid">
+            <div class="cql-v2-osc-grid ${activeOsc.length === 1 ? 'is-single' : ''}">
                 ${activeOsc.map(o => {
                     const isExp = state.expandedOscId === o.id;
                     return `
@@ -2695,12 +2778,13 @@
     });
 
     window.ChartQuantLabV2 = {
-        VERSION: '2.1.0',
+        VERSION: '2.2.0',
         PACKS,
         ALL_ITEMS,
         bindToolbar,
         onCandlesLoaded,
         drawOnCanvas,
+        syncCrosshairTime,
         getBacktestEntrySets,
         getBottomAnalysisData,
         getCompactQuantSummary,
