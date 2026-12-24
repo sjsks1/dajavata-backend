@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v129" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v130" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -825,9 +825,8 @@ def main():
     lib_data = json.loads(lib_path.read_text(encoding="utf-8")) if lib_path.is_file() else {}
     cfs_css = cfs_css_path.read_text(encoding="utf-8") if cfs_css_path.is_file() else ""
     check(
-        "v127/v128 Kiwoom 95%+ Engine Spec, 45-Formula Official Library, Subcat Filters & Scrollable Vault Container",
-        "VERSION: '2.1.0'" in cfe_js
-        and "env.whiteline" in cfe_js
+        "v127/v128 Kiwoom 95%+ Engine Spec, 45+ Formula Official Library, Subcat Filters & Scrollable Vault Container",
+        "env.whiteline" in cfe_js
         and "env.amount" in cfe_js
         and "env.date" in cfe_js
         and "'만일'" in cfe_js
@@ -838,22 +837,34 @@ def main():
         and len(lib_data.get("items", [])) >= 45
         and "cfs-lib-subcats" in cfs_js
         and "cfs-vp-lib-subcats" in cfs_js
-        and "formula_library.json?v=2" in cfv_js
         and ".formula-vault-container" in cfs_css
         and "overflow-y: auto;" in cfs_css,
     )
     check(
         "v129 Signal Y-Scale Auto-Sync, Pattern Pill Badges, 2D Collision Guard, Chip Hover Highlight & Crosshair Detail Card",
-        "dajavata-static-v129" in sw_txt
-        and "scheduleYScaleSettleCheck" in cfs_js
+        "scheduleYScaleSettleCheck" in cfs_js
         and "ensureChartYScaleSyncListeners" in cfs_js
         and "drawSignalPill" in cfs_js
         and "getShortSignalLabel" in cfs_js
         and "renderSignalHoverTip" in cfs_js
         and "cfs-bar-toggle-labels" in cfs_js
-        and "cfs-sig-hover-tip" in cfs_css
-        and "chart_formula_studio.js?v=7" in idx_html
-        and "chart_formula_studio.css?v=6" in idx_html,
+        and "cfs-sig-hover-tip" in cfs_css,
+    )
+    check(
+        "v130 Smart Hollow Candles Toggle + Custom BarColor 5th Kind (1..10 Rules) + 3 Official Presets (48 Library Items)",
+        "dajavata-static-v130" in sw_txt
+        and "VERSION: '2.2.0'" in cfe_js
+        and "formula.kind === 'barcolor'" in cfe_js
+        and "barcolor: 6" in cfv_js
+        and "hollowCandles: false" in cfv_js
+        and "formula_library.json?v=3" in cfv_js
+        and "applyHollowCandleMode" in cfs_js
+        and "cfs-btn-hollow-candles" in cfs_js
+        and "cfs-add-rule" in cfs_js
+        and len(lib_data.get("items", [])) >= 48
+        and "lib_bc_macd_osc_4color" in lib_path.read_text(encoding="utf-8")
+        and "chart_formula_studio.js?v=8" in idx_html
+        and "chart_formula_studio.css?v=7" in idx_html,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

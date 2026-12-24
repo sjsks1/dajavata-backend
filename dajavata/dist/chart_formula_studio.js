@@ -27,7 +27,9 @@
         highlightFormulaId: null,
         _lastYProbe: null,
         _ySettleRaf1: 0,
-        _ySettleRaf2: 0
+        _ySettleRaf2: 0,
+        _hollowAppliedSeries: null,
+        _hollowAppliedState: null
     };
 
     // Catalog of existing built-in indicators (maps cleanly to existing DOM controls)
@@ -181,10 +183,53 @@
             const res = E.evaluateFormula(f, state.candles, ufs, state.datasetKey);
             state.results.set(f.id, res);
         });
+        applyHollowCandleMode(state.seriesRef);
         renderActiveChipBar();
         renderOscDrawer();
         triggerMainRedraw();
         try { window.dispatchEvent(new CustomEvent('dajavata:formula-recomputed')); } catch (e) {}
+    }
+
+    function applyHollowCandleMode(series) {
+        const V = window.ChartFormulaVault;
+        if (!V) return;
+        const manualHollow = !!(V.getUiPrefs().hollowCandles);
+        const hasBarcolor = V.getActiveFormulas().some(f => !V.isHidden(f.id) && f.kind === 'barcolor');
+        const shouldHollow = manualHollow || hasBarcolor;
+        const btn = document.getElementById('cfs-btn-hollow-candles');
+        if (btn) {
+            btn.classList.toggle('active', shouldHollow);
+            btn.textContent = (hasBarcolor && !manualHollow) ? '🕯️ 속빈(자동)' : '🕯️ 속빈 캔들';
+            btn.title = hasBarcolor && !manualHollow
+                ? '캔들 색칠 수식이 활성화되어 자동으로 속빈 캔들(몸통 투명) 모드가 켜졌습니다. 클릭하면 수동 고정됩니다.'
+                : (manualHollow ? '속빈 캔들(몸통 투명 · 테두리/꼬리 색 유지) ON — 클릭 시 일반 채움 캔들로 전환' : '속빈 캔들(몸통 투명 · 테두리/꼬리 색 유지) 전환');
+        }
+        const ser = series || state.seriesRef;
+        if (!ser || typeof ser.applyOptions !== 'function') return;
+        if (state._hollowAppliedSeries === ser && state._hollowAppliedState === shouldHollow) return;
+        try {
+            if (shouldHollow) {
+                ser.applyOptions({
+                    upColor: 'rgba(0, 0, 0, 0)',
+                    downColor: 'rgba(0, 0, 0, 0)',
+                    borderVisible: true,
+                    borderUpColor: '#ef4444',
+                    borderDownColor: '#3b82f6',
+                    wickUpColor: '#ef4444',
+                    wickDownColor: '#3b82f6'
+                });
+            } else {
+                ser.applyOptions({
+                    upColor: '#ef4444',
+                    downColor: '#3b82f6',
+                    borderVisible: false,
+                    wickUpColor: '#ef4444',
+                    wickDownColor: '#3b82f6'
+                });
+            }
+            state._hollowAppliedSeries = ser;
+            state._hollowAppliedState = shouldHollow;
+        } catch (e) {}
     }
 
     function triggerMainRedraw() {
@@ -297,8 +342,12 @@
                     const isErr = !hidden && res && !res.ok;
                     const dotCol = f.kind === 'signal'
                         ? (f.color || '#3b82f6')
-                        : (f.kind === 'shading' ? (f.bullColor || '#38bdf8') : ((f.plots && f.plots[0] && f.plots[0].color) || '#38bdf8'));
-                    const typeTag = f.kind === 'signal' ? '신호' : (f.kind === 'shading' ? '음영' : (f.scale === 'osc' ? '하단' : '차트'));
+                        : (f.kind === 'shading'
+                            ? (f.bullColor || '#38bdf8')
+                            : (f.kind === 'barcolor'
+                                ? ((f.rules && f.rules[0] && f.rules[0].color) || '#10b981')
+                                : ((f.plots && f.plots[0] && f.plots[0].color) || '#38bdf8')));
+                    const typeTag = f.kind === 'signal' ? '신호' : (f.kind === 'shading' ? '음영' : (f.kind === 'barcolor' ? '캔들색칠' : (f.scale === 'osc' ? '하단' : '차트')));
                     const hitCnt = (!hidden && f.kind === 'signal' && res && res.ok && Array.isArray(res.indices)) ? res.indices.length : null;
                     const laBadge = (!hidden && res && res.ok && res.hasLookahead) ? '<span class="cfs-warn-pill" title="음수 shift(미래 이동)가 포함된 수식입니다">⚠미래이동</span>' : '';
                     return `
@@ -584,10 +633,14 @@
     }
 
     function drawBackground(ctx, chart, series) {
+        state.chartRef = chart;
+        state.seriesRef = series;
+        applyHollowCandleMode(series);
         const V = window.ChartFormulaVault;
         if (!V || !ctx || !chart || !series || !state.candles.length) return;
-        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'shading');
-        if (!actives.length) return;
+        const shadingActives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'shading');
+        const barcolorActives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'barcolor');
+        if (!shadingActives.length && !barcolorActives.length) return;
 
         const ts = chart.timeScale();
         const lr = ts.getVisibleLogicalRange();
@@ -595,37 +648,87 @@
         const fromIdx = lr ? Math.max(0, Math.floor(lr.from) - 2) : 0;
         const toIdx = lr ? Math.min(N - 1, Math.ceil(lr.to) + 2) : N - 1;
         const hPx = ctx.canvas.height || 600;
-        const normDiv = Math.sqrt(Math.max(1, actives.length));
+        const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, ctx.canvas.width - 72);
 
-        actives.forEach(f => {
-            const res = state.results.get(f.id);
-            if (!res || !res.ok || res.kind !== 'shading') return;
-            const effAlpha = Math.max(0.03, Math.min(0.35, (res.alpha || 0.14) / normDiv));
+        let barSpan = 6;
+        if (toIdx > fromIdx) {
+            const xA = ts.timeToCoordinate(state.candles[fromIdx].time);
+            const xB = ts.timeToCoordinate(state.candles[Math.min(toIdx, fromIdx + 1)].time);
+            if (xA != null && xB != null) barSpan = Math.max(2, Math.abs(xB - xA));
+        }
+        const halfW = barSpan * 0.52;
 
-            let barSpan = 6;
-            if (toIdx > fromIdx) {
-                const xA = ts.timeToCoordinate(state.candles[fromIdx].time);
-                const xB = ts.timeToCoordinate(state.candles[Math.min(toIdx, fromIdx + 1)].time);
-                if (xA != null && xB != null) barSpan = Math.max(2, Math.abs(xB - xA));
-            }
-            const halfW = barSpan * 0.52;
+        // 1) Shading vertical bands (lowest layer)
+        if (shadingActives.length) {
+            const normDiv = Math.sqrt(Math.max(1, shadingActives.length));
+            shadingActives.forEach(f => {
+                const res = state.results.get(f.id);
+                if (!res || !res.ok || res.kind !== 'shading') return;
+                const effAlpha = Math.max(0.03, Math.min(0.35, (res.alpha || 0.14) / normDiv));
+                const paintBand = (arr, color) => {
+                    if (!arr) return;
+                    ctx.save();
+                    ctx.fillStyle = color;
+                    ctx.globalAlpha = effAlpha;
+                    for (let i = fromIdx; i <= toIdx; i++) {
+                        if (arr[i] === 0 || !Number.isFinite(arr[i])) continue;
+                        const x = ts.timeToCoordinate(state.candles[i].time);
+                        if (x == null || x < 0 || x > plotW) continue;
+                        ctx.fillRect(x - halfW, 0, halfW * 2, hPx);
+                    }
+                    ctx.restore();
+                };
+                paintBand(res.bull, res.bullColor || '#38bdf8');
+                paintBand(res.bear, res.bearColor || '#f472b6');
+            });
+        }
 
-            const paintBand = (arr, color) => {
-                if (!arr) return;
+        // 2) Custom BarColor candle body fills (preserves crisp up/down border & wicks)
+        if (barcolorActives.length) {
+            const bodyW = Math.max(2, Math.min(28, Math.round(barSpan * 0.68)));
+            const halfBody = bodyW / 2;
+            const hlId = state.highlightFormulaId;
+            barcolorActives.forEach(f => {
+                const res = state.results.get(f.id);
+                if (!res || !res.ok || res.kind !== 'barcolor' || !Array.isArray(res.rules) || !res.rules.length) return;
+                const isDim = !!(hlId && hlId !== f.id);
+                const effAlpha = isDim ? Math.min(0.25, res.alpha || 0.9) : (res.alpha || 0.9);
                 ctx.save();
-                ctx.fillStyle = color;
-                ctx.globalAlpha = effAlpha;
                 for (let i = fromIdx; i <= toIdx; i++) {
-                    if (arr[i] === 0 || !Number.isFinite(arr[i])) continue;
-                    const x = ts.timeToCoordinate(state.candles[i].time);
-                    if (x == null) continue;
-                    ctx.fillRect(x - halfW, 0, halfW * 2, hPx);
+                    let matchedColor = null;
+                    for (let r = 0; r < res.rules.length; r++) {
+                        const vals = res.rules[r].values;
+                        if (vals && vals[i] !== 0 && Number.isFinite(vals[i])) {
+                            matchedColor = res.rules[r].color;
+                            break;
+                        }
+                    }
+                    if (!matchedColor) continue;
+                    const bar = state.candles[i];
+                    const x = ts.timeToCoordinate(bar.time);
+                    const yO = series.priceToCoordinate(bar.open);
+                    const yC = series.priceToCoordinate(bar.close);
+                    if (x == null || yO == null || yC == null || x < 0 || x > plotW) continue;
+                    const yTop = Math.min(yO, yC);
+                    const yBot = Math.max(yO, yC);
+                    const bh = Math.max(1.5, yBot - yTop);
+                    const bx = x - halfBody;
+
+                    ctx.globalAlpha = effAlpha;
+                    ctx.fillStyle = matchedColor;
+                    ctx.fillRect(bx, yTop, bodyW, bh);
+
+                    // Keep crisp up/down border outline so 양봉/음봉 direction stays clear
+                    if (bodyW >= 4) {
+                        ctx.globalAlpha = isDim ? 0.35 : 0.95;
+                        ctx.strokeStyle = bar.close >= bar.open ? '#ef4444' : '#3b82f6';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(Math.round(bx) + 0.5, Math.round(yTop) + 0.5, Math.max(1, Math.round(bodyW) - 1), Math.max(1, Math.round(bh) - 1));
+                    }
                 }
                 ctx.restore();
-            };
-            paintBand(res.bull, res.bullColor || '#38bdf8');
-            paintBand(res.bear, res.bearColor || '#f472b6');
-        });
+            });
+        }
     }
 
     function drawBetweenPlotsFill(ctx, arrA, arrB, fromIdx, toIdx, xOf, yOf, upColor, downColor) {
@@ -652,6 +755,7 @@
     function drawOnCanvas(ctx, chart, series) {
         state.chartRef = chart;
         state.seriesRef = series;
+        applyHollowCandleMode(series);
         ensureChartYScaleSyncListeners();
         const V = window.ChartFormulaVault;
         if (!V || !ctx || !chart || !series || !state.candles.length) return;
@@ -1280,6 +1384,7 @@
         const LIB_SUBCATS = [
             { id: 'all', label: '전체' },
             { id: 'indicator', label: '📊 기술적지표' },
+            { id: 'barcolor', label: '🕯️ 캔들색칠' },
             { id: 'strategy', label: '⚔️ 전략신호' },
             { id: 'candle', label: '🕯️ 캔들패턴' },
             { id: 'signal', label: '🎯 지표신호' },
@@ -1289,6 +1394,7 @@
         const getLibSubCat = (f) => {
             if (!f) return 'indicator';
             if (f.kind === 'indicator') return 'indicator';
+            if (f.kind === 'barcolor') return 'barcolor';
             if (f.kind === 'shading') return 'shading';
             if (f.kind === 'function') return 'function';
             const tags = Array.isArray(f.tags) ? f.tags : [];
@@ -1374,8 +1480,8 @@
                     if (!matchQ(f.name, f.desc, f.tags)) return;
                     const act = V.isActive(f.id);
                     const fav = V.isFavorite(f.id);
-                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : '')));
-                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '커스텀 하단' : '커스텀 오버레이')));
+                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'barcolor' ? 'is-bc' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : ''))));
+                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'barcolor' ? '캔들색칠' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '커스텀 하단' : '커스텀 오버레이'))));
                     rows.push(`
                         <div class="cfs-item-row ${act ? 'is-active' : ''}">
                             <div class="cfs-item-left">
@@ -1418,8 +1524,8 @@
                     const installed = !!V.getById(f.id);
                     const act = V.isActive(f.id);
                     const subCat = getLibSubCat(f);
-                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : '')));
-                    const kindLbl = subCat === 'strategy' ? '전략신호' : (subCat === 'candle' ? '캔들패턴' : (f.kind === 'signal' ? '지표신호' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '하단 오실레이터' : '차트 오버레이')))));
+                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'barcolor' ? 'is-bc' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : ''))));
+                    const kindLbl = subCat === 'strategy' ? '전략신호' : (subCat === 'candle' ? '캔들패턴' : (f.kind === 'barcolor' ? '캔들색칠' : (f.kind === 'signal' ? '지표신호' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '하단 오실레이터' : '차트 오버레이'))))));
                     rows.push(`
                         <div class="cfs-item-row ${act ? 'is-active' : ''}">
                             <div class="cfs-item-left">
@@ -1560,7 +1666,9 @@
     // Kiwoom HTS-Style Formula Manager Editor Modal
     // ------------------------------------------------------------------------
     const MAX_PLOTS = 20;
+    const MAX_BARCOLOR_RULES = 10;
     const PLOT_PALETTE = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e', '#22d3ee', '#fb923c', '#e879f9', '#4ade80', '#fb7185', '#60a5fa', '#facc15'];
+    const BARCOLOR_PALETTE = ['#10b981', '#86efac', '#e11d48', '#fbbf24', '#38bdf8', '#a78bfa', '#fb923c', '#22d3ee', '#e879f9', '#94a3b8'];
 
     function createEmptyDraft(kind = 'indicator') {
         const defCols = PLOT_PALETTE.slice(0, 5);
@@ -1581,6 +1689,12 @@
                 width: 1.6,
                 enabled: true
             })),
+            rules: [
+                { name: '조건 1 (상승 가속)', code: 'O1 = macd(12, 26) - signal(12, 26, 9);\nO1 > 0 and O1 >= O1(1)', color: '#10b981', enabled: true },
+                { name: '조건 2 (상승 둔화)', code: 'O1 = macd(12, 26) - signal(12, 26, 9);\nO1 > 0 and O1 < O1(1)', color: '#86efac', enabled: true },
+                { name: '조건 3 (하락 가속)', code: 'O1 = macd(12, 26) - signal(12, 26, 9);\nO1 <= 0 and O1 <= O1(1)', color: '#e11d48', enabled: true },
+                { name: '조건 4 (하락 둔화)', code: 'O1 = macd(12, 26) - signal(12, 26, 9);\nO1 <= 0 and O1 > O1(1)', color: '#fbbf24', enabled: true }
+            ],
             code: 'crossup(C, ma(C, Period))',
             side: 'buy',
             shape: 'arrow',
@@ -1589,7 +1703,7 @@
             bearCode: 'eavg(C, 10) < eavg(C, 30)',
             bullColor: '#38bdf8',
             bearColor: '#f472b6',
-            alpha: 0.14,
+            alpha: kind === 'barcolor' ? 0.9 : 0.14,
             argNames: ['Period'],
             fill: { enabled: false, plotA: 0, plotB: 1, upColor: 'rgba(16,185,129,0.16)', downColor: 'rgba(244,63,94,0.16)' },
             history: []
@@ -1608,6 +1722,7 @@
             ? JSON.parse(JSON.stringify(existingFormula))
             : createEmptyDraft('indicator');
         let activePlotIdx = 0;
+        let activeRuleIdx = 0;
         const ensureIndicatorPlots = () => {
             if (!Array.isArray(draft.plots) || !draft.plots.length) {
                 draft.plots = [{ name: '수식 1', code: '', style: 'line', color: PLOT_PALETTE[0], width: 1.6, enabled: true }];
@@ -1615,9 +1730,16 @@
             if (draft.plots.length > MAX_PLOTS) draft.plots = draft.plots.slice(0, MAX_PLOTS);
             activePlotIdx = Math.max(0, Math.min(activePlotIdx, draft.plots.length - 1));
         };
-        if (draft.kind === 'indicator') {
-            ensureIndicatorPlots();
-        }
+        const ensureBarcolorRules = () => {
+            if (!Array.isArray(draft.rules) || !draft.rules.length) {
+                draft.rules = createEmptyDraft('barcolor').rules;
+            }
+            if (draft.rules.length > MAX_BARCOLOR_RULES) draft.rules = draft.rules.slice(0, MAX_BARCOLOR_RULES);
+            activeRuleIdx = Math.max(0, Math.min(activeRuleIdx, draft.rules.length - 1));
+            if (!Number.isFinite(Number(draft.alpha)) || Number(draft.alpha) < 0.2) draft.alpha = 0.9;
+        };
+        if (draft.kind === 'indicator') ensureIndicatorPlots();
+        if (draft.kind === 'barcolor') ensureBarcolorRules();
 
         const overlay = document.createElement('div');
         overlay.className = 'cfs-modal-overlay';
@@ -1740,6 +1862,20 @@
                 if (bcol) draft.bullColor = bcol.value;
                 if (rcol) draft.bearColor = rcol.value;
                 if (alp) draft.alpha = Number(alp.value) || 0.14;
+            } else if (draft.kind === 'barcolor') {
+                const rl = draft.rules && draft.rules[activeRuleIdx];
+                if (rl) {
+                    const rn = mainBox.querySelector('#cfs-bc-name');
+                    const rc = mainBox.querySelector('#cfs-bc-code');
+                    const rcol = mainBox.querySelector('#cfs-bc-color');
+                    const ren = mainBox.querySelector('#cfs-bc-enabled');
+                    if (rn) rl.name = rn.value.trim() || `조건 ${activeRuleIdx + 1}`;
+                    if (rc) rl.code = rc.value;
+                    if (rcol) rl.color = rcol.value;
+                    if (ren) rl.enabled = ren.checked;
+                }
+                const alp = mainBox.querySelector('#cfs-bc-alpha');
+                if (alp) draft.alpha = Math.max(0.2, Math.min(1.0, Number(alp.value) || 0.9));
             } else if (draft.kind === 'function') {
                 const argsInp = mainBox.querySelector('#cfs-fn-args');
                 const fnCode = mainBox.querySelector('#cfs-fn-code');
@@ -1750,21 +1886,25 @@
 
         const renderMain = () => {
             if (draft.kind === 'indicator') ensureIndicatorPlots();
+            if (draft.kind === 'barcolor') ensureBarcolorRules();
             const pEntries = Object.entries(draft.params || {});
             const curPlot = draft.plots && draft.plots[activePlotIdx];
+            const curRule = draft.rules && draft.rules[activeRuleIdx];
             const blText = (draft.baselines || []).map(b => b.value).join(', ');
             const plotCount = Array.isArray(draft.plots) ? draft.plots.length : 0;
+            const ruleCount = Array.isArray(draft.rules) ? draft.rules.length : 0;
 
             mainBox.innerHTML = `
                 <div class="cfs-form-row">
                     <div class="cfs-field" style="grid-column: span 2;">
                         <label>지표 / 신호명 *</label>
-                        <input type="text" id="cfs-f-name" value="${esc(draft.name)}" placeholder="예: RSI-MACD 커스텀1, 모멘텀 돌파 매수">
+                        <input type="text" id="cfs-f-name" value="${esc(draft.name)}" placeholder="예: RSI-MACD 커스텀1, MACD 오실레이터 캔들">
                     </div>
                     <div class="cfs-field">
                         <label>수식 종류</label>
                         <select id="cfs-f-kind">
                             <option value="indicator" ${draft.kind === 'indicator' ? 'selected' : ''}>📊 기술적지표 (수식 1~20)</option>
+                            <option value="barcolor" ${draft.kind === 'barcolor' ? 'selected' : ''}>🕯️ 캔들 색칠 (조건별 몸통 색상)</option>
                             <option value="signal" ${draft.kind === 'signal' ? 'selected' : ''}>🎯 신호검색 (화살표·마커)</option>
                             <option value="shading" ${draft.kind === 'shading' ? 'selected' : ''}>🎨 강세약세 (배경 세로 음영)</option>
                             <option value="function" ${draft.kind === 'function' ? 'selected' : ''}>⚙️ 일반함수 (재사용 사용자 함수)</option>
@@ -1873,6 +2013,32 @@
                         <label style="display:block; font-size:11.5px; font-weight:700; color:#f9a8d4; margin-bottom:4px;">약세 패턴 수식 (참인 봉에 약세 세로 음영)</label>
                         <textarea class="cfs-code-area" id="cfs-sh-bear" style="min-height:95px;" spellcheck="false" placeholder="예: eavg(C, 10) < eavg(C, 30) and C < eavg(C, 10)">${esc(draft.bearCode || '')}</textarea>
                     </div>
+                ` : draft.kind === 'barcolor' ? `
+                    <div>
+                        <div style="font-size:11.5px; color:#7dd3fc; margin-bottom:6px;">💡 조건 1부터 순서대로 평가해 먼저 참이 된 색상으로 캔들 몸통을 채웁니다 (활성화 시 기본 캔들은 자동으로 속빈 모드로 전환되며 양봉/음봉 테두리·꼬리는 유지됩니다).</div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                            <div class="cfs-plot-tabs">
+                                ${draft.rules.map((rl, idx) => `
+                                    <button type="button" class="cfs-plot-tab ${idx === activeRuleIdx ? 'active' : ''} ${String(rl.code || '').trim() ? 'has-code' : ''}" data-rule-tab="${idx}">
+                                        <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${esc(rl.color || '#10b981')};margin-right:4px;vertical-align:middle;"></span>조건 ${idx + 1}
+                                    </button>
+                                `).join('')}
+                                <button type="button" class="cfs-plot-tab cfs-plot-add-btn" id="cfs-add-rule" ${ruleCount >= MAX_BARCOLOR_RULES ? 'disabled' : ''}>+ 조건 추가 (${ruleCount}/${MAX_BARCOLOR_RULES})</button>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                                <label style="font-size:11.5px; display:flex; align-items:center; gap:5px; cursor:pointer;">
+                                    <input type="checkbox" id="cfs-bc-enabled" ${curRule.enabled !== false ? 'checked' : ''}> 이 조건 사용
+                                </label>
+                                ${ruleCount > 1 ? `<button type="button" class="cfs-mini-btn cfs-plot-del-btn" id="cfs-del-rule">🗑 삭제</button>` : ''}
+                            </div>
+                        </div>
+                        <div class="cfs-form-row" style="margin-bottom:8px;">
+                            <div class="cfs-field" style="grid-column: span 2;"><label>조건 이름</label><input type="text" id="cfs-bc-name" value="${esc(curRule.name)}"></div>
+                            <div class="cfs-field"><label>몸통 채우기 색상</label><input type="color" id="cfs-bc-color" value="${esc(curRule.color || '#10b981')}" style="height:33px; width:100%; border-radius:6px; cursor:pointer;"></div>
+                            <div class="cfs-field"><label>투명도 (0.2 ~ 1.0)</label><input type="number" id="cfs-bc-alpha" min="0.2" max="1.0" step="0.05" value="${esc(draft.alpha || 0.9)}"></div>
+                        </div>
+                        <textarea class="cfs-code-area" id="cfs-bc-code" spellcheck="false" placeholder="예:&#10;O1 = macd(12, 26) - signal(12, 26, 9);&#10;O1 > 0 and O1 >= O1(1)">${esc(curRule.code || '')}</textarea>
+                    </div>
                 ` : `
                     <div class="cfs-field">
                         <label>매개변수 목록 (쉼표 구분 · 예: RSI_Period, Short_Period, Long_Period)</label>
@@ -1932,6 +2098,42 @@
                     renderMain();
                 });
             });
+            mainBox.querySelectorAll('[data-rule-tab]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    syncDraftFromDom();
+                    activeRuleIdx = Number(btn.getAttribute('data-rule-tab')) || 0;
+                    renderMain();
+                });
+            });
+            const addRuleBtn = mainBox.querySelector('#cfs-add-rule');
+            if (addRuleBtn) {
+                addRuleBtn.addEventListener('click', () => {
+                    syncDraftFromDom();
+                    if (!Array.isArray(draft.rules)) draft.rules = [];
+                    if (draft.rules.length >= MAX_BARCOLOR_RULES) return;
+                    const nextIdx = draft.rules.length;
+                    draft.rules.push({
+                        name: `조건 ${nextIdx + 1}`,
+                        code: '',
+                        color: BARCOLOR_PALETTE[nextIdx % BARCOLOR_PALETTE.length],
+                        enabled: true
+                    });
+                    activeRuleIdx = nextIdx;
+                    renderMain();
+                    const codeTa = mainBox.querySelector('#cfs-bc-code');
+                    if (codeTa) codeTa.focus();
+                });
+            }
+            const delRuleBtn = mainBox.querySelector('#cfs-del-rule');
+            if (delRuleBtn) {
+                delRuleBtn.addEventListener('click', () => {
+                    syncDraftFromDom();
+                    if (!Array.isArray(draft.rules) || draft.rules.length <= 1) return;
+                    draft.rules.splice(activeRuleIdx, 1);
+                    activeRuleIdx = Math.max(0, Math.min(activeRuleIdx, draft.rules.length - 1));
+                    renderMain();
+                });
+            }
             const addPlotBtn = mainBox.querySelector('#cfs-add-plot');
             if (addPlotBtn) {
                 addPlotBtn.addEventListener('click', () => {
@@ -2034,7 +2236,7 @@
             const res = runValidationUi();
             if (!res.ok) return;
             if (!draft.name) {
-                draft.name = draft.kind === 'signal' ? '내 커스텀 신호' : (draft.kind === 'shading' ? '내 강세약세 패턴' : (draft.kind === 'function' ? 'f_custom_fn' : '내 커스텀 지표'));
+                draft.name = draft.kind === 'signal' ? '내 커스텀 신호' : (draft.kind === 'shading' ? '내 강세약세 패턴' : (draft.kind === 'barcolor' ? '내 캔들 색칠 지표' : (draft.kind === 'function' ? 'f_custom_fn' : '내 커스텀 지표')));
             }
             const saved = V.saveFormula(draft);
             if (applyToChart && saved && saved.kind !== 'function') {
@@ -2110,6 +2312,23 @@
             btn.dataset.cfsBound = '1';
             btn.addEventListener('click', () => openSearchModal('all'));
         }
+        if (btn && btn.parentNode && !container.querySelector('#cfs-btn-hollow-candles')) {
+            const hBtn = document.createElement('button');
+            hBtn.type = 'button';
+            hBtn.id = 'cfs-btn-hollow-candles';
+            hBtn.className = 'cs-ind-btn cfs-hollow-btn';
+            hBtn.textContent = '🕯️ 속빈 캔들';
+            hBtn.addEventListener('click', () => {
+                const V = window.ChartFormulaVault;
+                if (!V) return;
+                const cur = !!(V.getUiPrefs().hollowCandles);
+                V.updateUiPrefs({ hollowCandles: !cur });
+                applyHollowCandleMode(state.seriesRef);
+                triggerMainRedraw();
+            });
+            btn.parentNode.insertBefore(hBtn, btn.nextSibling);
+            applyHollowCandleMode(state.seriesRef);
+        }
         if (!window._cfsGlobalEventsBound) {
             window._cfsGlobalEventsBound = true;
             document.addEventListener('keydown', (e) => {
@@ -2159,6 +2378,7 @@
         const VP_LIB_SUBCATS = [
             { id: 'all', label: '전체' },
             { id: 'indicator', label: '📊 기술적지표' },
+            { id: 'barcolor', label: '🕯️ 캔들색칠' },
             { id: 'strategy', label: '⚔️ 전략신호' },
             { id: 'candle', label: '🕯️ 캔들패턴' },
             { id: 'signal', label: '🎯 지표신호' },
@@ -2168,6 +2388,7 @@
         const getVpLibSubCat = (f) => {
             if (!f) return 'indicator';
             if (f.kind === 'indicator') return 'indicator';
+            if (f.kind === 'barcolor') return 'barcolor';
             if (f.kind === 'shading') return 'shading';
             if (f.kind === 'function') return 'function';
             const tags = Array.isArray(f.tags) ? f.tags : [];
@@ -2192,6 +2413,7 @@
             const lib = V.getLibrary();
             const actCnt = V.getActiveCounts();
             const indCnt = all.filter(x => x.kind === 'indicator').length;
+            const bcCnt = all.filter(x => x.kind === 'barcolor').length;
             const sigCnt = all.filter(x => x.kind === 'signal').length;
             const shdCnt = all.filter(x => x.kind === 'shading').length;
             const fnCnt = all.filter(x => x.kind === 'function').length;
@@ -2233,6 +2455,7 @@
                         <div class="cfs-vault-pills">
                             <button type="button" class="cfs-btn ${filterKind === 'all' ? 'primary' : ''}" data-vp-kind="all">전체 (${all.length})</button>
                             <button type="button" class="cfs-btn ${filterKind === 'indicator' ? 'primary' : ''}" data-vp-kind="indicator">📊 기술적지표 (${indCnt})</button>
+                            <button type="button" class="cfs-btn ${filterKind === 'barcolor' ? 'primary' : ''}" data-vp-kind="barcolor">🕯️ 캔들색칠 (${bcCnt})</button>
                             <button type="button" class="cfs-btn ${filterKind === 'signal' ? 'primary' : ''}" data-vp-kind="signal">🎯 신호검색 (${sigCnt})</button>
                             <button type="button" class="cfs-btn ${filterKind === 'shading' ? 'primary' : ''}" data-vp-kind="shading">🎨 강세약세 (${shdCnt})</button>
                             <button type="button" class="cfs-btn ${filterKind === 'function' ? 'primary' : ''}" data-vp-kind="function">⚙️ 일반함수 (${fnCnt})</button>
@@ -2254,11 +2477,13 @@
                             ${items.map(f => {
                                 const isLib = filterKind === 'library';
                                 const act = V.isActive(f.id);
-                                const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : '')));
-                                const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? `일반함수(${(f.argNames || []).join(',')})` : (f.scale === 'osc' ? '하단 오실레이터' : '본차트 오버레이')));
+                                const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'barcolor' ? 'is-bc' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : ''))));
+                                const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'barcolor' ? `캔들색칠 (${(f.rules || []).length}조건)` : (f.kind === 'function' ? `일반함수(${(f.argNames || []).join(',')})` : (f.scale === 'osc' ? '하단 오실레이터' : '본차트 오버레이'))));
                                 const previewCode = f.kind === 'indicator'
                                     ? ((f.plots || []).find(p => p && p.code)?.code || '')
-                                    : (f.kind === 'shading' ? `강세: ${f.bullCode || '-'}\n약세: ${f.bearCode || '-'}` : (f.code || ''));
+                                    : (f.kind === 'barcolor'
+                                        ? (f.rules || []).slice(0, 3).map(r => `[${r.name}] ${r.code}`).join('\n')
+                                        : (f.kind === 'shading' ? `강세: ${f.bullCode || '-'}\n약세: ${f.bearCode || '-'}` : (f.code || '')));
                                 const refs = E.extractReferencedFunctions(previewCode).filter(r => all.concat(lib).some(u => u.kind === 'function' && u.name.toLowerCase() === r));
                                 return `
                                     <div class="cfs-vault-card ${act ? 'is-active' : ''}">
@@ -2477,6 +2702,15 @@
             if (f.kind === 'shading') {
                 return `${f.name} [강세/약세 배경음영]`;
             }
+            if (f.kind === 'barcolor') {
+                const lastIdx = state.candles.length - 1;
+                let curRule = '-';
+                if (res && res.ok && Array.isArray(res.rules) && lastIdx >= 0) {
+                    const hit = res.rules.find(r => r.values && r.values[lastIdx] !== 0 && Number.isFinite(r.values[lastIdx]));
+                    if (hit) curRule = hit.name;
+                }
+                return `${f.name} [캔들색칠]: 현재=${curRule}`;
+            }
             const vals = (res && res.ok && res.plots) ? res.plots.slice(0, 3).map(pl => {
                 const v = pl.values[pl.values.length - 1];
                 return `${pl.name}=${fmtNum(v)}`;
@@ -2492,9 +2726,10 @@
     }
 
     window.ChartFormulaStudio = {
-        VERSION: '3.3.0',
+        VERSION: '3.4.0',
         bindToolbar,
         onCandlesLoaded,
+        applyHollowCandleMode,
         drawBackground,
         drawOnCanvas,
         syncCrosshairTime,

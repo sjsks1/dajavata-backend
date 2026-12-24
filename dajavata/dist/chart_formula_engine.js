@@ -1999,6 +1999,26 @@
             }
             return { ok: true, hasLookahead };
         }
+        if (formula.kind === 'barcolor') {
+            const rules = Array.isArray(formula.rules) ? formula.rules : [];
+            const nonEmpty = rules.filter(r => r && String(r.code || '').trim());
+            if (!nonEmpty.length) {
+                return { ok: false, error: '최소 1개 이상의 캔들 색칠 조건식을 입력해 주세요.' };
+            }
+            let hasLookahead = false;
+            const warnings = [];
+            for (let i = 0; i < rules.length; i++) {
+                const rl = rules[i];
+                if (!rl || !String(rl.code || '').trim()) continue;
+                const rv = validateExpression(rl.code, params, userFuncsList, 'osc');
+                if (!rv.ok) {
+                    return { ok: false, error: `[조건 ${i + 1}${rl.name ? ` · ${rl.name}` : ''}] ${rv.error}`, ruleIndex: i, line: rv.line };
+                }
+                if (rv.hasLookahead) hasLookahead = true;
+                if (rv.warnings && rv.warnings.length) rv.warnings.forEach(w => { if (!warnings.includes(w)) warnings.push(w); });
+            }
+            return { ok: true, hasLookahead, warnings, ruleCount: nonEmpty.length };
+        }
         if (formula.kind === 'function') {
             const nm = String(formula.name || '').trim();
             if (!nm || !/^[A-Za-z_\uAC00-\uD7A3][A-Za-z0-9_\uAC00-\uD7A3]*$/.test(nm)) {
@@ -2023,7 +2043,9 @@
         const pStr = JSON.stringify(formula.params || {});
         const codeStr = formula.kind === 'indicator'
             ? (formula.plots || []).map(p => (p && p.enabled !== false ? (p.code || '') : '')).join('|')
-            : (formula.kind === 'shading' ? `${formula.bullCode || ''}|${formula.bearCode || ''}` : (formula.code || ''));
+            : (formula.kind === 'barcolor'
+                ? (formula.rules || []).map(r => (r && r.enabled !== false ? `${r.color || ''}:${r.code || ''}` : '')).join('|')
+                : (formula.kind === 'shading' ? `${formula.bullCode || ''}|${formula.bearCode || ''}` : (formula.code || '')));
         return `${datasetKey || ''}|${n}|${first ? first.time : ''}|${last ? `${last.time}:${last.close}:${last.high}:${last.low}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}`;
     }
 
@@ -2107,6 +2129,29 @@
                     bullColor: formula.bullColor || '#38bdf8',
                     bearColor: formula.bearColor || '#f472b6',
                     alpha: Number.isFinite(Number(formula.alpha)) ? Number(formula.alpha) : 0.14,
+                    hasLookahead: !!ctx.hasLookahead
+                };
+            } else if (formula.kind === 'barcolor') {
+                const rulesOut = [];
+                const rules = Array.isArray(formula.rules) ? formula.rules : [];
+                const bcPal = ['#10b981', '#86efac', '#e11d48', '#fbbf24', '#38bdf8', '#a78bfa', '#fb923c', '#22d3ee', '#e879f9', '#94a3b8'];
+                for (let i = 0; i < rules.length; i++) {
+                    const rl = rules[i];
+                    if (!rl || rl.enabled === false || !String(rl.code || '').trim()) continue;
+                    const astR = parse(tokenize(rl.code));
+                    const vals = toSeries(evalAst(astR, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
+                    rulesOut.push({
+                        index: i,
+                        name: rl.name || `조건 ${i + 1}`,
+                        color: rl.color || bcPal[i % bcPal.length],
+                        values: vals
+                    });
+                }
+                out = {
+                    ok: true,
+                    kind: 'barcolor',
+                    rules: rulesOut,
+                    alpha: Number.isFinite(Number(formula.alpha)) ? Math.max(0.2, Math.min(1.0, Number(formula.alpha))) : 0.9,
                     hasLookahead: !!ctx.hasLookahead
                 };
             } else {
@@ -2233,7 +2278,7 @@
     }
 
     window.ChartFormulaEngine = {
-        VERSION: '2.1.0',
+        VERSION: '2.2.0',
         FUNCTION_DOCS,
         tokenize,
         parse,

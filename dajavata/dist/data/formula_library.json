@@ -626,6 +626,51 @@
       "tags": ["지표신호", "TRIX", "SAR", "추세전환"],
       "params": { "TrixP": 12, "SigP": 9 },
       "code": "T = trix(C, TrixP);\nS = eavg(T, SigP);\ncrossup(T, S) and C > sar(0.02, 0.2)"
+    },
+    {
+      "id": "lib_bc_macd_osc_4color",
+      "name": "[캔들색칠] MACD 오실레이터 4색 캔들",
+      "kind": "barcolor",
+      "alpha": 0.9,
+      "desc": "MACD 오실레이터의 0선 위치와 직전 봉 대비 증감에 따라 캔들 몸통을 4색(상승가속·상승둔화·하락가속·하락둔화)으로 칠해 모멘텀 전환을 한눈에 보여줍니다.",
+      "tags": ["캔들색칠", "영웅문", "MACD", "오실레이터"],
+      "params": { "Fast": 12, "Slow": 26, "Sig": 9 },
+      "rules": [
+        { "name": "상승 가속 (양수 확대)", "color": "#10b981", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 > 0 and O1 >= O1(1)" },
+        { "name": "상승 둔화 (양수 축소)", "color": "#86efac", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 > 0 and O1 < O1(1)" },
+        { "name": "하락 가속 (음수 확대)", "color": "#e11d48", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 <= 0 and O1 <= O1(1)" },
+        { "name": "하락 둔화 (음수 반발)", "color": "#fbbf24", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 <= 0 and O1 > O1(1)" }
+      ]
+    },
+    {
+      "id": "lib_bc_vw_macd_candle",
+      "name": "[캔들색칠] VW-MACD 거래량 모멘텀 캔들",
+      "kind": "barcolor",
+      "alpha": 0.9,
+      "desc": "단순 종가 대신 거래량 가중 이동평균(VWMA) 기반 MACD 오실레이터로 캔들 몸통을 4색 구분해 자금이 실린 진짜 추세를 판별합니다.",
+      "tags": ["캔들색칠", "영웅문", "VWMACD", "거래량"],
+      "params": { "Fast": 12, "Slow": 26, "Sig": 9 },
+      "rules": [
+        { "name": "거래량 강세 가속", "color": "#22c55e", "enabled": true, "code": "VM = vwma(C, Fast) - vwma(C, Slow);\nVO = VM - eavg(VM, Sig);\nVO > 0 and VO >= VO(1)" },
+        { "name": "거래량 강세 숨고르기", "color": "#38bdf8", "enabled": true, "code": "VM = vwma(C, Fast) - vwma(C, Slow);\nVO = VM - eavg(VM, Sig);\nVO > 0 and VO < VO(1)" },
+        { "name": "거래량 약세 가속", "color": "#ef4444", "enabled": true, "code": "VM = vwma(C, Fast) - vwma(C, Slow);\nVO = VM - eavg(VM, Sig);\nVO <= 0 and VO <= VO(1)" },
+        { "name": "거래량 약세 둔화", "color": "#f59e0b", "enabled": true, "code": "VM = vwma(C, Fast) - vwma(C, Slow);\nVO = VM - eavg(VM, Sig);\nVO <= 0 and VO > VO(1)" }
+      ]
+    },
+    {
+      "id": "lib_bc_bw_mfi_4color",
+      "name": "[캔들색칠] Bill Williams MFI 4색 캔들",
+      "kind": "barcolor",
+      "alpha": 0.9,
+      "desc": "빌 윌리엄스 Market Facilitation Index(고가-저가/거래량) 4국면을 캔들 몸통에 직접 채웁니다: 초록(추세가속)·회색(관심저하)·하늘(속임수)·주황(스쿼트·변곡 임박).",
+      "tags": ["캔들색칠", "영웅문", "BWMFI", "거래량"],
+      "params": {},
+      "rules": [
+        { "name": "Green (추세 가속)", "color": "#10b981", "enabled": true, "code": "B = if(V > 0, (H - L) / V, 0);\nB > B(1) and V > V(1)" },
+        { "name": "Fade (관심 저하)", "color": "#64748b", "enabled": true, "code": "B = if(V > 0, (H - L) / V, 0);\nB < B(1) and V < V(1)" },
+        { "name": "Fake (속임수 움직임)", "color": "#38bdf8", "enabled": true, "code": "B = if(V > 0, (H - L) / V, 0);\nB > B(1) and V < V(1)" },
+        { "name": "Squat (변곡·에너지 응축)", "color": "#f59e0b", "enabled": true, "code": "B = if(V > 0, (H - L) / V, 0);\nB < B(1) and V > V(1)" }
+      ]
     }
   ]
 }

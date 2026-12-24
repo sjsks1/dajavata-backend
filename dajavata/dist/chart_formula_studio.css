@@ -441,6 +441,12 @@
 .cfs-kind-badge.is-osc { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; }
 .cfs-kind-badge.is-sig { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
 .cfs-kind-badge.is-shade { background: rgba(236, 72, 153, 0.2); color: #f9a8d4; }
+.cfs-kind-badge.is-bc { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+.cs-ind-btn.cfs-hollow-btn.active {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: #10b981;
+    color: #a7f3d0;
+}
 .cfs-kind-badge.is-fn { background: rgba(34, 211, 238, 0.18); color: #67e8f9; }
 .cfs-kind-badge.is-v2 { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
 
@@ -996,6 +1002,11 @@ body.light-theme .cfs-sht-head { color: #0369a1; border-color: #e2e8f0; }
 body.light-theme .cfs-sht-name { color: #0f172a; }
 body.light-theme .cfs-sht-desc,
 body.light-theme .cfs-sht-meta { color: #475569; }
+body.light-theme .cs-ind-btn.cfs-hollow-btn.active {
+    background: #d1fae5;
+    border-color: #059669;
+    color: #065f46;
+}
 body.light-theme .cfs-btn {
     background: #f1f5f9;
     border-color: #cbd5e1;

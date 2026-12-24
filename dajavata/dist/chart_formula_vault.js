@@ -19,6 +19,7 @@
         osc: 12,
         signal: 15,
         shading: 6,
+        barcolor: 6,
         softWarn: 15
     };
 
@@ -35,7 +36,9 @@
             syncMainRange: true,
             expandedOscId: '',
             oscHidden: false,
-            chipBarExpanded: false
+            chipBarExpanded: false,
+            hollowCandles: false,
+            showSignalLabels: true
         }
     };
 
@@ -51,7 +54,7 @@
 
     function normalizeFormula(raw) {
         if (!raw || typeof raw !== 'object') return null;
-        const kind = ['indicator', 'signal', 'shading', 'function'].includes(raw.kind) ? raw.kind : 'indicator';
+        const kind = ['indicator', 'signal', 'shading', 'barcolor', 'function'].includes(raw.kind) ? raw.kind : 'indicator';
         const now = new Date().toISOString();
         const base = {
             id: String(raw.id || genId('cf')).trim(),
@@ -112,6 +115,22 @@
             base.bullColor = String(raw.bullColor || '#38bdf8');
             base.bearColor = String(raw.bearColor || '#f472b6');
             base.alpha = Math.max(0.04, Math.min(0.45, Number(raw.alpha) || 0.14));
+        } else if (kind === 'barcolor') {
+            const MAX_RULES = 10;
+            const bcPal = ['#10b981', '#86efac', '#e11d48', '#fbbf24', '#38bdf8', '#a78bfa', '#fb923c', '#22d3ee', '#e879f9', '#94a3b8'];
+            const srcRules = Array.isArray(raw.rules) ? raw.rules : [];
+            const rCount = Math.max(1, Math.min(MAX_RULES, srcRules.length || 4));
+            base.rules = [];
+            for (let i = 0; i < rCount; i++) {
+                const r = srcRules[i] || {};
+                base.rules.push({
+                    name: String(r.name || `조건 ${i + 1}`).slice(0, 40),
+                    code: String(r.code || ''),
+                    color: String(r.color || bcPal[i % bcPal.length]),
+                    enabled: r.enabled !== false
+                });
+            }
+            base.alpha = Math.max(0.2, Math.min(1.0, Number(raw.alpha) || 0.9));
         } else if (kind === 'function') {
             base.argNames = Array.isArray(raw.argNames) ? raw.argNames.map(a => String(a).trim()).filter(Boolean) : [];
             base.code = String(raw.code || '');
@@ -269,7 +288,7 @@
     async function loadOfficialLibrary() {
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=2', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=3', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
@@ -323,15 +342,16 @@
 
     function getActiveCounts() {
         const actives = getActiveFormulas();
-        let overlay = 0, osc = 0, signal = 0, shading = 0;
+        let overlay = 0, osc = 0, signal = 0, shading = 0, barcolor = 0;
         actives.forEach(f => {
             if (f.kind === 'indicator') {
                 if (f.scale === 'osc') osc++;
                 else overlay++;
             } else if (f.kind === 'signal') signal++;
             else if (f.kind === 'shading') shading++;
+            else if (f.kind === 'barcolor') barcolor++;
         });
-        return { total: actives.length, overlay, osc, signal, shading };
+        return { total: actives.length, overlay, osc, signal, shading, barcolor };
     }
 
     function setActive(id, enable) {
@@ -356,6 +376,9 @@
             }
             if (f.kind === 'shading' && cnt.shading >= ACTIVE_LIMITS.shading) {
                 return { ok: false, error: `강세/약세 배경음영은 최대 ${ACTIVE_LIMITS.shading}개까지 동시 활성 가능합니다.` };
+            }
+            if (f.kind === 'barcolor' && cnt.barcolor >= ACTIVE_LIMITS.barcolor) {
+                return { ok: false, error: `캔들 색칠 수식은 최대 ${ACTIVE_LIMITS.barcolor}개까지 동시 활성 가능합니다.` };
             }
             mem.activeIds.push(id);
             mem.hiddenIds = mem.hiddenIds.filter(x => x !== id);
@@ -444,7 +467,9 @@
                 const cur = queue.shift();
                 const codeBlob = cur.kind === 'indicator'
                     ? (cur.plots || []).map(p => p.code || '').join('\n')
-                    : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || ''));
+                    : (cur.kind === 'barcolor'
+                        ? (cur.rules || []).map(r => r.code || '').join('\n')
+                        : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));
                 const refs = window.ChartFormulaEngine.extractReferencedFunctions(codeBlob);
                 refs.forEach(fnLow => {
                     const libFn = mem.library.find(x => x.kind === 'function' && String(x.name || '').toLowerCase() === fnLow);
