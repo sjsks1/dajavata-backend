@@ -4988,6 +4988,11 @@
         const ctx = overlay.getContext('2d');
         ctx.clearRect(0, 0, overlay.width, overlay.height);
 
+        // -1. 커스텀 수식 강세/약세 패턴 배경 수직 음영 (최하단 레이어 · 다중 투명도 자동 보정)
+        if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.drawBackground === 'function' && state.chartInstance && state.candlestickSeries) {
+            window.ChartFormulaStudio.drawBackground(ctx, state.chartInstance, state.candlestickSeries);
+        }
+
         // 0. 외국인·기관 매집 가격대 & 추정 평단가 오버레이 (ON 상태일 때만 캔들/구름대 뒤 레이어에 렌더링)
         if (state.showInvestorAccum && state.chartInstance && state.candlestickSeries && state.currentInvestorAccum) {
             renderInvestorAccumOnCanvas(ctx, state.chartInstance, state.candlestickSeries, state.currentInvestorAccum);

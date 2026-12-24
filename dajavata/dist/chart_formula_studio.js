@@ -128,6 +128,18 @@
         el.click();
     }
 
+    const externalRegistry = [];
+    window.DajavataIndicatorRegistry = {
+        register(items) {
+            if (!Array.isArray(items)) return;
+            items.forEach(it => {
+                if (!it || !it.key || externalRegistry.some(x => x.key === it.key)) return;
+                externalRegistry.push(it);
+            });
+        },
+        getAll() { return externalRegistry.slice(); }
+    };
+
     function getAllBuiltins() {
         const list = BUILTIN_CATALOG.slice();
         if (window.ChartQuantLabV2 && Array.isArray(window.ChartQuantLabV2.ALL_ITEMS)) {
@@ -142,6 +154,7 @@
                 });
             });
         }
+        externalRegistry.forEach(it => list.push(it));
         return list;
     }
 
@@ -379,6 +392,72 @@
         ctx.restore();
     }
 
+    function drawBackground(ctx, chart, series) {
+        const V = window.ChartFormulaVault;
+        if (!V || !ctx || !chart || !series || !state.candles.length) return;
+        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'shading');
+        if (!actives.length) return;
+
+        const ts = chart.timeScale();
+        const lr = ts.getVisibleLogicalRange();
+        const N = state.candles.length;
+        const fromIdx = lr ? Math.max(0, Math.floor(lr.from) - 2) : 0;
+        const toIdx = lr ? Math.min(N - 1, Math.ceil(lr.to) + 2) : N - 1;
+        const hPx = ctx.canvas.height || 600;
+        const normDiv = Math.sqrt(Math.max(1, actives.length));
+
+        actives.forEach(f => {
+            const res = state.results.get(f.id);
+            if (!res || !res.ok || res.kind !== 'shading') return;
+            const effAlpha = Math.max(0.03, Math.min(0.35, (res.alpha || 0.14) / normDiv));
+
+            let barSpan = 6;
+            if (toIdx > fromIdx) {
+                const xA = ts.timeToCoordinate(state.candles[fromIdx].time);
+                const xB = ts.timeToCoordinate(state.candles[Math.min(toIdx, fromIdx + 1)].time);
+                if (xA != null && xB != null) barSpan = Math.max(2, Math.abs(xB - xA));
+            }
+            const halfW = barSpan * 0.52;
+
+            const paintBand = (arr, color) => {
+                if (!arr) return;
+                ctx.save();
+                ctx.fillStyle = color;
+                ctx.globalAlpha = effAlpha;
+                for (let i = fromIdx; i <= toIdx; i++) {
+                    if (arr[i] === 0 || !Number.isFinite(arr[i])) continue;
+                    const x = ts.timeToCoordinate(state.candles[i].time);
+                    if (x == null) continue;
+                    ctx.fillRect(x - halfW, 0, halfW * 2, hPx);
+                }
+                ctx.restore();
+            };
+            paintBand(res.bull, res.bullColor || '#38bdf8');
+            paintBand(res.bear, res.bearColor || '#f472b6');
+        });
+    }
+
+    function drawBetweenPlotsFill(ctx, arrA, arrB, fromIdx, toIdx, xOf, yOf, upColor, downColor) {
+        if (!arrA || !arrB) return;
+        ctx.save();
+        for (let i = fromIdx; i < toIdx; i++) {
+            const a1 = arrA[i], b1 = arrB[i], a2 = arrA[i + 1], b2 = arrB[i + 1];
+            if (!Number.isFinite(a1) || !Number.isFinite(b1) || !Number.isFinite(a2) || !Number.isFinite(b2)) continue;
+            const x1 = xOf(i), x2 = xOf(i + 1);
+            const ya1 = yOf(a1), yb1 = yOf(b1), ya2 = yOf(a2), yb2 = yOf(b2);
+            if (x1 == null || x2 == null || ya1 == null || yb1 == null || ya2 == null || yb2 == null) continue;
+            ctx.fillStyle = (a1 + a2 >= b1 + b2) ? (upColor || 'rgba(16,185,129,0.16)') : (downColor || 'rgba(244,63,94,0.16)');
+            ctx.beginPath();
+            ctx.moveTo(x1, ya1);
+            ctx.lineTo(x2, ya2);
+            ctx.lineTo(x2, yb2);
+            ctx.lineTo(x1, yb1);
+            ctx.closePath();
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+
     function drawOnCanvas(ctx, chart, series) {
         state.chartRef = chart;
         state.seriesRef = series;
@@ -410,6 +489,18 @@
 
             // 1) Price-scale Overlays
             if (res.kind === 'indicator' && res.scale === 'price') {
+                if (f.fill && f.fill.enabled) {
+                    const pA = res.plots.find(p => p.index === Number(f.fill.plotA));
+                    const pB = res.plots.find(p => p.index === Number(f.fill.plotB));
+                    if (pA && pB) {
+                        drawBetweenPlotsFill(
+                            ctx, pA.values, pB.values, fromIdx, toIdx,
+                            (idx) => ts.timeToCoordinate(state.candles[idx].time),
+                            (val) => series.priceToCoordinate(val),
+                            f.fill.upColor, f.fill.downColor
+                        );
+                    }
+                }
                 res.plots.forEach(pl => {
                     const arr = pl.values;
                     ctx.save();
@@ -582,7 +673,14 @@
             ctx.restore();
         });
 
-        // Plots
+        // Plots (plus optional between-plot cloud fill)
+        if (item.formula.fill && item.formula.fill.enabled) {
+            const pA = item.res.plots.find(p => p.index === Number(item.formula.fill.plotA));
+            const pB = item.res.plots.find(p => p.index === Number(item.formula.fill.plotB));
+            if (pA && pB) {
+                drawBetweenPlotsFill(ctx, pA.values, pB.values, start, end, xOf, yOf, item.formula.fill.upColor, item.formula.fill.downColor);
+            }
+        }
         const barW = Math.max(1.5, Math.min(8, (plotW / count) * 0.65));
         item.res.plots.forEach(pl => {
             const arr = pl.values;
@@ -943,8 +1041,8 @@
                     if (!matchQ(f.name, f.desc, f.tags)) return;
                     const act = V.isActive(f.id);
                     const fav = V.isFavorite(f.id);
-                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.scale === 'osc' ? 'is-osc' : '');
-                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '커스텀 하단' : '커스텀 오버레이'));
+                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : '')));
+                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '커스텀 하단' : '커스텀 오버레이')));
                     rows.push(`
                         <div class="cfs-item-row ${act ? 'is-active' : ''}">
                             <div class="cfs-item-left">
@@ -973,8 +1071,8 @@
                     if (!matchQ(f.name, f.desc, f.tags)) return;
                     const installed = !!V.getById(f.id);
                     const act = V.isActive(f.id);
-                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.scale === 'osc' ? 'is-osc' : '');
-                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.scale === 'osc' ? '하단 오실레이터' : '차트 오버레이');
+                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : '')));
+                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '하단 오실레이터' : '차트 오버레이')));
                     rows.push(`
                         <div class="cfs-item-row ${act ? 'is-active' : ''}">
                             <div class="cfs-item-left">
@@ -988,8 +1086,8 @@
                                 </div>
                             </div>
                             <div class="cfs-item-actions">
-                                <button type="button" class="cfs-btn ${act ? 'active' : 'primary'}" data-install-apply="${esc(f.id)}">${act ? '✓ 적용됨' : '⚡ 저장 & 적용'}</button>
-                                ${!installed ? `<button type="button" class="cfs-btn" data-install-only="${esc(f.id)}">📥 담기</button>` : ''}
+                                ${f.kind !== 'function' ? `<button type="button" class="cfs-btn ${act ? 'active' : 'primary'}" data-install-apply="${esc(f.id)}">${act ? '✓ 적용됨' : '⚡ 저장 & 적용'}</button>` : ''}
+                                ${!installed ? `<button type="button" class="cfs-btn ${f.kind === 'function' ? 'primary' : ''}" data-install-only="${esc(f.id)}">📥 담기</button>` : (f.kind === 'function' ? '<span class="cfs-kind-badge is-fn">✓ 설치됨</span>' : '')}
                             </div>
                         </div>
                     `);
@@ -1131,11 +1229,18 @@
             side: 'buy',
             shape: 'arrow',
             color: '#10b981',
+            bullCode: 'eavg(C, 10) > eavg(C, 30)',
+            bearCode: 'eavg(C, 10) < eavg(C, 30)',
+            bullColor: '#38bdf8',
+            bearColor: '#f472b6',
+            alpha: 0.14,
+            argNames: ['Period'],
+            fill: { enabled: false, plotA: 0, plotB: 1, upColor: 'rgba(16,185,129,0.16)', downColor: 'rgba(244,63,94,0.16)' },
             history: []
         };
     }
 
-    function openEditorModal(existingFormula) {
+    function openEditorModal(existingFormula, onSavedCb) {
         closeActiveModal();
         closeParamPop();
         const V = window.ChartFormulaVault;
@@ -1168,6 +1273,7 @@
                         <span class="cfs-modal-sub">${isEdit ? '기존 수식 편집 (저장 시 이전 버전 자동 스냅샷)' : '새 커스텀 지표 · 신호검색 작성 (키움 영웅문 + Pine 핵심 함수 호환)'}</span>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center;">
+                        <button type="button" class="cfs-btn" id="cfs-ed-pine-conv" title="간단한 트레이딩뷰 Pine Script v5 코드를 다자바타 수식·변수로 자동 변환">🔄 Pine 코드 변환</button>
                         <button type="button" class="cfs-btn" id="cfs-ed-back">← 검색 목록</button>
                         <button type="button" class="cfs-modal-close" id="cfs-ed-close" aria-label="닫기">✕</button>
                     </div>
@@ -1246,7 +1352,17 @@
                         .filter(v => Number.isFinite(v))
                         .map(v => ({ value: v, color: '#64748b', dashed: true }));
                 }
-            } else {
+                const fillEn = mainBox.querySelector('#cfs-fill-enabled');
+                if (fillEn) {
+                    draft.fill = {
+                        enabled: !!fillEn.checked,
+                        plotA: Number(mainBox.querySelector('#cfs-fill-a')?.value || 0),
+                        plotB: Number(mainBox.querySelector('#cfs-fill-b')?.value || 1),
+                        upColor: mainBox.querySelector('#cfs-fill-up')?.value || 'rgba(16,185,129,0.16)',
+                        downColor: mainBox.querySelector('#cfs-fill-down')?.value || 'rgba(244,63,94,0.16)'
+                    };
+                }
+            } else if (draft.kind === 'signal') {
                 const scode = mainBox.querySelector('#cfs-s-code');
                 const sside = mainBox.querySelector('#cfs-s-side');
                 const sshape = mainBox.querySelector('#cfs-s-shape');
@@ -1255,6 +1371,22 @@
                 if (sside) draft.side = sside.value;
                 if (sshape) draft.shape = sshape.value;
                 if (scol) draft.color = scol.value;
+            } else if (draft.kind === 'shading') {
+                const bc = mainBox.querySelector('#cfs-sh-bull');
+                const rc = mainBox.querySelector('#cfs-sh-bear');
+                const bcol = mainBox.querySelector('#cfs-sh-bcol');
+                const rcol = mainBox.querySelector('#cfs-sh-rcol');
+                const alp = mainBox.querySelector('#cfs-sh-alpha');
+                if (bc) draft.bullCode = bc.value;
+                if (rc) draft.bearCode = rc.value;
+                if (bcol) draft.bullColor = bcol.value;
+                if (rcol) draft.bearColor = rcol.value;
+                if (alp) draft.alpha = Number(alp.value) || 0.14;
+            } else if (draft.kind === 'function') {
+                const argsInp = mainBox.querySelector('#cfs-fn-args');
+                const fnCode = mainBox.querySelector('#cfs-fn-code');
+                if (argsInp) draft.argNames = argsInp.value.split(',').map(x => x.trim()).filter(Boolean);
+                if (fnCode) draft.code = fnCode.value;
             }
         };
 
@@ -1274,6 +1406,8 @@
                         <select id="cfs-f-kind">
                             <option value="indicator" ${draft.kind === 'indicator' ? 'selected' : ''}>📊 기술적지표 (수식 1~5)</option>
                             <option value="signal" ${draft.kind === 'signal' ? 'selected' : ''}>🎯 신호검색 (화살표·마커)</option>
+                            <option value="shading" ${draft.kind === 'shading' ? 'selected' : ''}>🎨 강세약세 (배경 세로 음영)</option>
+                            <option value="function" ${draft.kind === 'function' ? 'selected' : ''}>⚙️ 일반함수 (재사용 사용자 함수)</option>
                         </select>
                     </div>
                     ${draft.kind === 'indicator' ? `
@@ -1320,7 +1454,24 @@
                             <input type="text" id="cfs-f-baselines" value="${esc(blText)}" placeholder="0, 30, 70">
                         </div>
                     ` : ''}
-                ` : `
+                    <div class="cfs-fill-box">
+                        <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700; cursor:pointer; margin-bottom:${(draft.fill && draft.fill.enabled) ? '8px' : '0'};">
+                            <input type="checkbox" id="cfs-fill-enabled" ${(draft.fill && draft.fill.enabled) ? 'checked' : ''}> ☁️ 수식 간 구름대 채우기 (두 수식 사이 2색 영역)
+                        </label>
+                        <div class="cfs-form-row" style="${(draft.fill && draft.fill.enabled) ? '' : 'display:none;'}">
+                            <div class="cfs-field">
+                                <label>수식 A</label>
+                                <select id="cfs-fill-a">${[0, 1, 2, 3, 4].map(i => `<option value="${i}" ${Number(draft.fill?.plotA || 0) === i ? 'selected' : ''}>수식 ${i + 1}</option>`).join('')}</select>
+                            </div>
+                            <div class="cfs-field">
+                                <label>수식 B</label>
+                                <select id="cfs-fill-b">${[0, 1, 2, 3, 4].map(i => `<option value="${i}" ${Number(draft.fill?.plotB ?? 1) === i ? 'selected' : ''}>수식 ${i + 1}</option>`).join('')}</select>
+                            </div>
+                            <div class="cfs-field"><label>A≥B 상승 구름색 (CSS)</label><input type="text" id="cfs-fill-up" value="${esc(draft.fill?.upColor || 'rgba(16,185,129,0.16)')}"></div>
+                            <div class="cfs-field"><label>A&lt;B 하락 구름색 (CSS)</label><input type="text" id="cfs-fill-down" value="${esc(draft.fill?.downColor || 'rgba(244,63,94,0.16)')}"></div>
+                        </div>
+                    </div>
+                ` : draft.kind === 'signal' ? `
                     <div class="cfs-form-row">
                         <div class="cfs-field">
                             <label>표시 위치</label>
@@ -1344,6 +1495,38 @@
                         <label style="display:block; font-size:11.5px; font-weight:700; color:#94a3b8; margin-bottom:4px;">신호 조건 수식 (참일 때 마커 표시)</label>
                         <textarea class="cfs-code-area" id="cfs-s-code" spellcheck="false" placeholder="예:&#10;R = rsi(RSI_Period);&#10;crossup(R, 50) and C > ma(C, 20)">${esc(draft.code || '')}</textarea>
                     </div>
+                ` : draft.kind === 'shading' ? `
+                    <div class="cfs-form-row">
+                        <div class="cfs-field"><label>강세 배경색</label><input type="color" id="cfs-sh-bcol" value="${esc(draft.bullColor || '#38bdf8')}" style="height:33px; width:100%; border-radius:6px; cursor:pointer;"></div>
+                        <div class="cfs-field"><label>약세 배경색</label><input type="color" id="cfs-sh-rcol" value="${esc(draft.bearColor || '#f472b6')}" style="height:33px; width:100%; border-radius:6px; cursor:pointer;"></div>
+                        <div class="cfs-field"><label>투명도 (0.04 ~ 0.40)</label><input type="number" id="cfs-sh-alpha" min="0.04" max="0.40" step="0.02" value="${esc(draft.alpha || 0.14)}"></div>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#7dd3fc; margin-bottom:4px;">강세 패턴 수식 (참인 봉에 강세 세로 음영)</label>
+                        <textarea class="cfs-code-area" id="cfs-sh-bull" style="min-height:95px;" spellcheck="false" placeholder="예: eavg(C, 10) > eavg(C, 30) and C > eavg(C, 10)">${esc(draft.bullCode || '')}</textarea>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#f9a8d4; margin-bottom:4px;">약세 패턴 수식 (참인 봉에 약세 세로 음영)</label>
+                        <textarea class="cfs-code-area" id="cfs-sh-bear" style="min-height:95px;" spellcheck="false" placeholder="예: eavg(C, 10) < eavg(C, 30) and C < eavg(C, 10)">${esc(draft.bearCode || '')}</textarea>
+                    </div>
+                ` : `
+                    <div class="cfs-field">
+                        <label>매개변수 목록 (쉼표 구분 · 예: RSI_Period, Short_Period, Long_Period)</label>
+                        <input type="text" id="cfs-fn-args" value="${esc((draft.argNames || []).join(', '))}" placeholder="RSI_Period, Short_Period, Long_Period">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#67e8f9; margin-bottom:4px;">일반함수 본문 (다른 지표·신호에서 ${esc(draft.name || '함수명')}(인자...)로 호출)</label>
+                        <textarea class="cfs-code-area" id="cfs-fn-code" spellcheck="false" placeholder="예:&#10;R = rsi(RSI_Period);&#10;eavg(R, Short_Period) - eavg(R, Long_Period)">${esc(draft.code || '')}</textarea>
+                    </div>
+                    ${(() => {
+                        const myLow = String(draft.name || '').trim().toLowerCase();
+                        if (!myLow) return '';
+                        const callers = V.getAll().filter(x => x.id !== draft.id).filter(x => {
+                            const blob = x.kind === 'indicator' ? (x.plots || []).map(p => p.code || '').join('\n') : (x.kind === 'shading' ? `${x.bullCode || ''}\n${x.bearCode || ''}` : (x.code || ''));
+                            return E.extractReferencedFunctions(blob).includes(myLow);
+                        });
+                        return callers.length ? `<div style="font-size:11.5px; color:#67e8f9;">🔗 이 함수를 호출 중인 수식 (${callers.length}): ${callers.map(c => esc(c.name)).join(', ')}</div>` : '';
+                    })()}
                 `}
 
                 <div class="cfs-validate-box" id="cfs-validate-box"></div>
@@ -1376,6 +1559,8 @@
             mainBox.querySelector('#cfs-f-kind').addEventListener('change', () => { syncDraftFromDom(); renderMain(); });
             const scaleEl = mainBox.querySelector('#cfs-f-scale');
             if (scaleEl) scaleEl.addEventListener('change', () => { syncDraftFromDom(); renderMain(); });
+            const fillChk = mainBox.querySelector('#cfs-fill-enabled');
+            if (fillChk) fillChk.addEventListener('change', () => { syncDraftFromDom(); renderMain(); });
             mainBox.querySelectorAll('[data-plot-tab]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     syncDraftFromDom();
@@ -1439,15 +1624,37 @@
         const doSave = (applyToChart) => {
             const res = runValidationUi();
             if (!res.ok) return;
-            if (!draft.name) draft.name = draft.kind === 'signal' ? '내 커스텀 신호' : '내 커스텀 지표';
+            if (!draft.name) {
+                draft.name = draft.kind === 'signal' ? '내 커스텀 신호' : (draft.kind === 'shading' ? '내 강세약세 패턴' : (draft.kind === 'function' ? 'f_custom_fn' : '내 커스텀 지표'));
+            }
             const saved = V.saveFormula(draft);
-            if (applyToChart && saved) {
+            if (applyToChart && saved && saved.kind !== 'function') {
                 const actRes = V.setActive(saved.id, true);
                 if (!actRes.ok) alert(actRes.error);
             }
             recomputeAllActive();
             closeActiveModal();
+            if (typeof onSavedCb === 'function') onSavedCb(saved);
         };
+
+        overlay.querySelector('#cfs-ed-pine-conv').addEventListener('click', () => {
+            const sample = prompt('변환할 트레이딩뷰 Pine Script v5 코드를 붙여넣어 주세요 (input.int, ta.*, plot 지원):', 'len = input.int(20)\ne = ta.ema(close, len)\nplot(e, title="EMA")');
+            if (!sample) return;
+            const conv = E.convertPineCoreToFormula(sample);
+            if (!conv.ok) { alert(conv.error); return; }
+            draft.name = conv.name || draft.name;
+            draft.kind = 'indicator';
+            draft.scale = conv.scale || 'price';
+            draft.params = { ...draft.params, ...conv.params };
+            conv.plots.forEach((pl, i) => { if (i < 5) draft.plots[i] = pl; });
+            activePlotIdx = 0;
+            renderMain();
+            const box = mainBox.querySelector('#cfs-validate-box');
+            if (box) {
+                box.className = 'cfs-validate-box ok';
+                box.textContent = `🔄 Pine 코드 변환 완료! ${conv.warnings.length ? `(${conv.warnings.join(' ')})` : '[✓ 수식검증]으로 바로 확인해 보세요.'}`;
+            }
+        });
 
         docFilter.addEventListener('input', renderDocs);
         overlay.querySelector('#cfs-ed-validate').addEventListener('click', runValidationUi);
@@ -1518,15 +1725,234 @@
         renderOscDrawer();
     }
 
+    // ------------------------------------------------------------------------
+    // Dedicated Sidebar Formula Vault Workspace (?view=formula-vault)
+    // ------------------------------------------------------------------------
+    async function renderVaultPage(container) {
+        if (!container) return;
+        const V = window.ChartFormulaVault;
+        const E = window.ChartFormulaEngine;
+        if (!V || !E) return;
+        await V.init();
+        await V.loadOfficialLibrary();
+
+        let filterKind = 'all';
+        let searchQ = '';
+
+        const downloadJson = (obj, filename) => {
+            const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        };
+
+        const draw = () => {
+            const all = V.getAll();
+            const lib = V.getLibrary();
+            const actCnt = V.getActiveCounts();
+            const indCnt = all.filter(x => x.kind === 'indicator').length;
+            const sigCnt = all.filter(x => x.kind === 'signal').length;
+            const shdCnt = all.filter(x => x.kind === 'shading').length;
+            const fnCnt = all.filter(x => x.kind === 'function').length;
+
+            const q = searchQ.trim().toLowerCase();
+            const matchQ = (f) => !q || `${f.name} ${f.desc || ''} ${(f.tags || []).join(' ')}`.toLowerCase().includes(q);
+            const items = filterKind === 'library'
+                ? lib.filter(matchQ)
+                : all.filter(f => (filterKind === 'all' || f.kind === filterKind) && matchQ(f));
+
+            container.innerHTML = `
+                <div class="cfs-vault-page">
+                    <div class="cfs-vault-header">
+                        <div>
+                            <h2>📐 커스텀 수식 저장고 (Formula Vault)</h2>
+                            <p class="cfs-vault-sub">영웅문 수식관리자(사용자지표 · 신호검색 · 강세약세 · 일반함수) & Pine 핵심 수식을 브라우저 IndexedDB에 무제한 보관하고 1클릭으로 차트에 적용합니다.</p>
+                        </div>
+                        <div class="cfs-vault-actions">
+                            <button type="button" class="cfs-btn primary" id="cfs-vp-new">+ 새 수식 만들기</button>
+                            <button type="button" class="cfs-btn" id="cfs-vp-export">📤 전체 JSON 백업</button>
+                            <button type="button" class="cfs-btn" id="cfs-vp-import">📥 JSON 번들 가져오기</button>
+                            <input type="file" id="cfs-vp-file" accept=".json" style="display:none;">
+                            <button type="button" class="cfs-btn" id="cfs-vp-go-scanner">📈 차트 스캐너로 이동</button>
+                        </div>
+                    </div>
+
+                    <div class="cfs-vault-kpis">
+                        <div class="cfs-vault-kpi"><div class="cfs-vault-kpi-label">전체 보관 수식</div><div class="cfs-vault-kpi-val">${all.length}개</div></div>
+                        <div class="cfs-vault-kpi"><div class="cfs-vault-kpi-label">차트 동시 활성</div><div class="cfs-vault-kpi-val" style="color:#10b981;">${actCnt.total} / ${V.ACTIVE_LIMITS.total}</div></div>
+                        <div class="cfs-vault-kpi"><div class="cfs-vault-kpi-label">기술적지표</div><div class="cfs-vault-kpi-val">${indCnt}</div></div>
+                        <div class="cfs-vault-kpi"><div class="cfs-vault-kpi-label">신호검색 · 강세약세</div><div class="cfs-vault-kpi-val">${sigCnt} · ${shdCnt}</div></div>
+                        <div class="cfs-vault-kpi"><div class="cfs-vault-kpi-label">일반함수 (재사용)</div><div class="cfs-vault-kpi-val">${fnCnt}</div></div>
+                        <div class="cfs-vault-kpi"><div class="cfs-vault-kpi-label">공식 수식 도서관</div><div class="cfs-vault-kpi-val">${lib.length}종</div></div>
+                    </div>
+
+                    <div class="cfs-vault-toolbar">
+                        <div class="cfs-vault-pills">
+                            <button type="button" class="cfs-btn ${filterKind === 'all' ? 'primary' : ''}" data-vp-kind="all">전체 (${all.length})</button>
+                            <button type="button" class="cfs-btn ${filterKind === 'indicator' ? 'primary' : ''}" data-vp-kind="indicator">📊 기술적지표 (${indCnt})</button>
+                            <button type="button" class="cfs-btn ${filterKind === 'signal' ? 'primary' : ''}" data-vp-kind="signal">🎯 신호검색 (${sigCnt})</button>
+                            <button type="button" class="cfs-btn ${filterKind === 'shading' ? 'primary' : ''}" data-vp-kind="shading">🎨 강세약세 (${shdCnt})</button>
+                            <button type="button" class="cfs-btn ${filterKind === 'function' ? 'primary' : ''}" data-vp-kind="function">⚙️ 일반함수 (${fnCnt})</button>
+                            <button type="button" class="cfs-btn ${filterKind === 'library' ? 'primary' : ''}" data-vp-kind="library">📚 공식 도서관 (${lib.length})</button>
+                        </div>
+                        <input type="text" class="cfs-search-input" id="cfs-vp-search" value="${esc(searchQ)}" placeholder="수식명·태그·설명 검색..." style="max-width:300px; padding:7px 11px; font-size:12.5px;">
+                    </div>
+
+                    ${items.length ? `
+                        <div class="cfs-vault-grid">
+                            ${items.map(f => {
+                                const isLib = filterKind === 'library';
+                                const act = V.isActive(f.id);
+                                const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : '')));
+                                const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? `일반함수(${(f.argNames || []).join(',')})` : (f.scale === 'osc' ? '하단 오실레이터' : '본차트 오버레이')));
+                                const previewCode = f.kind === 'indicator'
+                                    ? ((f.plots || []).find(p => p && p.code)?.code || '')
+                                    : (f.kind === 'shading' ? `강세: ${f.bullCode || '-'}\n약세: ${f.bearCode || '-'}` : (f.code || ''));
+                                const refs = E.extractReferencedFunctions(previewCode).filter(r => all.concat(lib).some(u => u.kind === 'function' && u.name.toLowerCase() === r));
+                                return `
+                                    <div class="cfs-vault-card ${act ? 'is-active' : ''}">
+                                        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                                            <div class="cfs-item-name">
+                                                <span>${esc(f.name)}</span>
+                                                <span class="cfs-kind-badge ${kindCls}">${esc(kindLbl)}</span>
+                                                ${f.fill && f.fill.enabled ? '<span class="cfs-kind-badge">☁️ 구름대</span>' : ''}
+                                            </div>
+                                            ${act ? '<span class="cfs-kind-badge is-v2">✓ 차트 활성</span>' : ''}
+                                        </div>
+                                        <div class="cfs-item-desc">${esc(f.desc || '설명 없음')}</div>
+                                        <pre class="cfs-vault-code-preview">${esc(previewCode.slice(0, 260))}</pre>
+                                        ${refs.length ? `<div style="font-size:11px; color:#67e8f9;">🔗 의존 일반함수: ${refs.map(esc).join(', ')} (내보내기 시 자동 포함)</div>` : ''}
+                                        <div class="cfs-vault-card-foot">
+                                            ${isLib ? `
+                                                ${f.kind !== 'function' ? `<button type="button" class="cfs-btn primary" data-vp-lib-apply="${esc(f.id)}">⚡ 저장 & 차트 바로 열기</button>` : ''}
+                                                <button type="button" class="cfs-btn" data-vp-lib-copy="${esc(f.id)}">📥 내 저장고에 담기</button>
+                                            ` : `
+                                                <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                                                    ${f.kind !== 'function' ? `<button type="button" class="cfs-btn ${act ? 'active' : 'primary'}" data-vp-apply="${esc(f.id)}">${act ? '✓ 활성 해제' : '📈 차트에 적용'}</button>` : ''}
+                                                    <button type="button" class="cfs-btn" data-vp-edit="${esc(f.id)}">✏️ 편집</button>
+                                                    <button type="button" class="cfs-btn" data-vp-dup="${esc(f.id)}" title="복제">📋</button>
+                                                    <button type="button" class="cfs-btn" data-vp-one-exp="${esc(f.id)}" title="의존함수 포함 번들 내보내기">📤</button>
+                                                    <button type="button" class="cfs-btn danger" data-vp-del="${esc(f.id)}" title="삭제">🗑️</button>
+                                                </div>
+                                            `}
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    ` : `
+                        <div style="text-align:center; padding:56px 20px; color:#94a3b8; border:1px dashed rgba(148,163,184,0.25); border-radius:12px;">
+                            저장된 수식이 없습니다. 상단 <strong>[+ 새 수식 만들기]</strong> 또는 <strong>[📚 공식 도서관]</strong>에서 대표 키움·트레이딩뷰 수식을 바로 담아보세요!
+                        </div>
+                    `}
+                </div>
+            `;
+
+            container.querySelector('#cfs-vp-new').addEventListener('click', () => openEditorModal(null, draw));
+            container.querySelector('#cfs-vp-export').addEventListener('click', () => {
+                downloadJson(V.exportBundle(), `dajavata_formulas_${new Date().toISOString().slice(0, 10)}.json`);
+            });
+            const fileInp = container.querySelector('#cfs-vp-file');
+            container.querySelector('#cfs-vp-import').addEventListener('click', () => fileInp.click());
+            fileInp.addEventListener('change', (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                    try {
+                        const parsed = JSON.parse(String(reader.result || ''));
+                        const res = V.importBundle(parsed, { merge: true });
+                        alert(`수식 ${res.imported}건(의존 일반함수 포함)을 저장고에 가져왔습니다.`);
+                        draw();
+                    } catch (err) {
+                        alert('올바른 다자바타 수식 JSON 파일이 아닙니다.');
+                    }
+                };
+                reader.readAsText(file, 'utf-8');
+            });
+            container.querySelector('#cfs-vp-go-scanner').addEventListener('click', () => {
+                if (window.ChartScanner && typeof window.ChartScanner.show === 'function') window.ChartScanner.show();
+            });
+            container.querySelectorAll('[data-vp-kind]').forEach(b => {
+                b.addEventListener('click', () => { filterKind = b.getAttribute('data-vp-kind'); draw(); });
+            });
+            const sInp = container.querySelector('#cfs-vp-search');
+            if (sInp) {
+                sInp.addEventListener('input', (e) => {
+                    searchQ = e.target.value || '';
+                    const caret = sInp.selectionStart;
+                    draw();
+                    const again = container.querySelector('#cfs-vp-search');
+                    if (again) { again.focus(); try { again.setSelectionRange(caret, caret); } catch (er) {} }
+                });
+            }
+            container.querySelectorAll('[data-vp-apply]').forEach(b => {
+                b.addEventListener('click', () => {
+                    const id = b.getAttribute('data-vp-apply');
+                    const wasAct = V.isActive(id);
+                    const res = V.setActive(id, !wasAct);
+                    if (!res.ok) { alert(res.error); return; }
+                    if (!wasAct && window.ChartScanner && typeof window.ChartScanner.show === 'function') {
+                        window.ChartScanner.show();
+                    } else {
+                        draw();
+                    }
+                });
+            });
+            container.querySelectorAll('[data-vp-edit]').forEach(b => {
+                b.addEventListener('click', () => {
+                    const f = V.getById(b.getAttribute('data-vp-edit'));
+                    if (f) openEditorModal(f, draw);
+                });
+            });
+            container.querySelectorAll('[data-vp-dup]').forEach(b => {
+                b.addEventListener('click', () => { V.duplicateFormula(b.getAttribute('data-vp-dup')); draw(); });
+            });
+            container.querySelectorAll('[data-vp-one-exp]').forEach(b => {
+                b.addEventListener('click', () => {
+                    const id = b.getAttribute('data-vp-one-exp');
+                    const f = V.getById(id);
+                    downloadJson(V.exportBundle([id]), `formula_${(f?.name || id).replace(/[^\w가-힣-]+/g, '_')}.json`);
+                });
+            });
+            container.querySelectorAll('[data-vp-del]').forEach(b => {
+                b.addEventListener('click', () => {
+                    const f = V.getById(b.getAttribute('data-vp-del'));
+                    if (f && confirm(`'${f.name}' 수식을 삭제하시겠습니까?`)) { V.deleteFormula(f.id); draw(); }
+                });
+            });
+            container.querySelectorAll('[data-vp-lib-apply]').forEach(b => {
+                b.addEventListener('click', () => {
+                    V.installFromLibrary(b.getAttribute('data-vp-lib-apply'), true);
+                    if (window.ChartScanner && typeof window.ChartScanner.show === 'function') window.ChartScanner.show();
+                });
+            });
+            container.querySelectorAll('[data-vp-lib-copy]').forEach(b => {
+                b.addEventListener('click', () => {
+                    V.installFromLibrary(b.getAttribute('data-vp-lib-copy'), false);
+                    filterKind = 'all';
+                    draw();
+                });
+            });
+        };
+
+        draw();
+    }
+
     window.ChartFormulaStudio = {
-        VERSION: '1.0.0',
+        VERSION: '2.0.0',
         bindToolbar,
         onCandlesLoaded,
+        drawBackground,
         drawOnCanvas,
         syncCrosshairTime,
         refreshTheme,
         openSearchModal,
         openEditorModal,
+        renderVaultPage,
         recomputeAllActive,
         _debugState: state
     };

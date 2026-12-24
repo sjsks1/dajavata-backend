@@ -1606,6 +1606,10 @@
             if (!nm || !/^[A-Za-z_\uAC00-\uD7A3][A-Za-z0-9_\uAC00-\uD7A3]*$/.test(nm)) {
                 return { ok: false, error: '함수명은 영문/한글/밑줄로 시작해야 하며 공백이 없어야 합니다.' };
             }
+            const cyc = detectFunctionCycles(nm, formula.code || '', (userFuncsList || []).filter(u => u.id !== formula.id));
+            if (cyc) {
+                return { ok: false, error: `순환 호출이 감지되었습니다: ${cyc}` };
+            }
             const mockParams = { ...(params || {}) };
             (formula.argNames || []).forEach(a => { if (!(a in mockParams)) mockParams[a] = 14; });
             return validateExpression(formula.code, mockParams, (userFuncsList || []).filter(u => u.id !== formula.id));
@@ -1729,12 +1733,109 @@
         }
     }
 
+    function detectFunctionCycles(rootName, rootCode, userFuncsList) {
+        const rootLow = String(rootName || '').trim().toLowerCase();
+        if (!rootLow) return null;
+        const graph = new Map();
+        graph.set(rootLow, extractReferencedFunctions(rootCode));
+        (userFuncsList || []).forEach(uf => {
+            if (!uf || !uf.name) return;
+            graph.set(String(uf.name).trim().toLowerCase(), extractReferencedFunctions(uf.code || ''));
+        });
+        const visited = new Set();
+        const stack = [rootLow];
+        const dfs = (node, path) => {
+            const nexts = graph.get(node) || [];
+            for (let i = 0; i < nexts.length; i++) {
+                const nx = nexts[i];
+                if (nx === rootLow) return [...path, nx].join(' → ');
+                if (!graph.has(nx) || visited.has(nx)) continue;
+                visited.add(nx);
+                const hit = dfs(nx, [...path, nx]);
+                if (hit) return hit;
+            }
+            return null;
+        };
+        return dfs(rootLow, stack);
+    }
+
+    function convertPineCoreToFormula(pineSrc) {
+        const raw = String(pineSrc || '').trim();
+        if (!raw) return { ok: false, error: '변환할 Pine Script 코드를 붙여넣어 주세요.' };
+        const lines = raw.split(/\r?\n/);
+        const params = {};
+        const bodyLines = [];
+        const plotExprs = [];
+        const warnings = [];
+        let title = 'Pine 변환 커스텀 지표';
+        let scale = 'price';
+
+        for (let i = 0; i < lines.length; i++) {
+            const ln = lines[i].trim();
+            if (!ln || ln.startsWith('//')) continue;
+            if (/^\/\/@version/i.test(ln)) continue;
+            const indM = ln.match(/^(?:indicator|study)\s*\((.*)\)/i);
+            if (indM) {
+                const nmM = indM[1].match(/["']([^"']+)["']/);
+                if (nmM) title = nmM[1].slice(0, 60);
+                if (/overlay\s*=\s*false/i.test(indM[1])) scale = 'osc';
+                else if (/overlay\s*=\s*true/i.test(indM[1])) scale = 'price';
+                continue;
+            }
+            if (/\b(?:request\.security|box\.new|line\.new|table\.new|matrix\.|map\.|type\s+)\b/.test(ln)) {
+                warnings.push(`${i + 1}줄 고급 Pine 문법은 단순화 또는 생략되었습니다.`);
+                continue;
+            }
+            const inpM = ln.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*input(?:\.(?:int|float))?\s*\(\s*([-+]?\d+(?:\.\d+)?)/i);
+            if (inpM) {
+                params[inpM[1]] = Number(inpM[2]);
+                continue;
+            }
+            const plotM = ln.match(/^plot\s*\(([^,)]+)(?:[^)]*title\s*=\s*["']([^"']+)["'])?/i);
+            if (plotM) {
+                plotExprs.push({ name: plotM[2] || `수식 ${plotExprs.length + 1}`, expr: plotM[1].trim() });
+                continue;
+            }
+            const cleanLn = ln.replace(/\b(?:var|varip)\s+/g, '').replace(/:=/g, '=').replace(/;$/, '');
+            bodyLines.push(`${cleanLn};`);
+        }
+
+        const prefix = bodyLines.join('\n');
+        const plots = [];
+        const cols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'];
+        if (plotExprs.length) {
+            plotExprs.slice(0, 5).forEach((pe, idx) => {
+                plots.push({
+                    name: pe.name,
+                    code: prefix ? `${prefix}\n${pe.expr}` : pe.expr,
+                    style: 'line',
+                    color: cols[idx % 5],
+                    width: 1.6,
+                    enabled: true
+                });
+            });
+        } else if (bodyLines.length) {
+            const last = bodyLines.pop().replace(/;$/, '');
+            plots.push({
+                name: '수식 1',
+                code: bodyLines.length ? `${bodyLines.join('\n')}\n${last}` : last,
+                style: 'line',
+                color: cols[0],
+                width: 1.6,
+                enabled: true
+            });
+        } else {
+            return { ok: false, error: '변환 가능한 수식 줄을 찾지 못했습니다.' };
+        }
+        return { ok: true, name: title, kind: 'indicator', scale, params, plots, warnings };
+    }
+
     function clearCache() {
         evalCache.clear();
     }
 
     window.ChartFormulaEngine = {
-        VERSION: '1.0.0',
+        VERSION: '2.0.0',
         FUNCTION_DOCS,
         tokenize,
         parse,
@@ -1742,6 +1843,8 @@
         validateFormula,
         evaluateFormula,
         extractReferencedFunctions,
+        detectFunctionCycles,
+        convertPineCoreToFormula,
         clearCache
     };
 })();

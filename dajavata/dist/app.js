@@ -532,6 +532,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const VIEW_ALLOWED_URL_PARAMS = {
         home: ['view'],
         scanner: ['view', 'code', 'symbol', 'tf', 'preset', 'ql', 'cmp', 'compare', 'market'],
+        'formula-vault': ['view'],
         trader: ['view', 'tab', 'sub', 'code', 'action'],
         quant: ['view', 'tab', 'market', 'sub', 'cat', 'month', 'code'],
         'news-wire': ['view', 'tab', 'q', 'code'],
@@ -1441,6 +1442,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     setPageSeo("관심종목 워치리스트", "다자바타 PRO 실시간 관심종목 워치리스트 및 목표가·손절가 알림");
                 }
                 window.DajavataPro.navigate(view === 'screener' ? 'custom-screener' : 'pro-watchlist', false);
+                return true;
+            }
+
+            // 4-B. 커스텀 수식 저장고 (?view=formula-vault)
+            if (view === 'formula-vault') {
+                await showFormulaVaultView(false);
                 return true;
             }
 
@@ -4135,6 +4142,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const proBox = document.getElementById('pro-workspace-container');
         const marketNoteBox = document.getElementById('market-note-container');
         const newsWireBox = document.getElementById('news-wire-container');
+        const formulaVaultBox = document.getElementById('formula-vault-container');
+        if (formulaVaultBox) formulaVaultBox.style.display = 'none';
         if (defaultView) defaultView.style.display = 'flex';
         if (isHome && typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
         if (mainHomeBox) mainHomeBox.style.display = isHome ? 'flex' : 'none';
@@ -4519,11 +4528,73 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // AI 차트 스캐너 메뉴 클릭 이벤트
+    // [v124] 커스텀 수식 저장고(?view=formula-vault) 전용 뷰 전환 및 타 뷰 진입 시 자동 숨김 가드
+    (function bindFormulaVaultAutoHide() {
+        const peerIds = [
+            'default-view-container', 'trader-workspace-container', 'chart-scanner-container',
+            'quant-hub-container', 'community-hub-container', 'pro-workspace-container',
+            'market-note-container', 'news-wire-container'
+        ];
+        const obs = new MutationObserver(() => {
+            const fv = document.getElementById('formula-vault-container');
+            if (!fv || fv.style.display === 'none') return;
+            for (let i = 0; i < peerIds.length; i++) {
+                const el = document.getElementById(peerIds[i]);
+                if (el && el.style.display && el.style.display !== 'none') {
+                    fv.style.display = 'none';
+                    break;
+                }
+            }
+        });
+        peerIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) obs.observe(el, { attributes: true, attributeFilter: ['style'] });
+        });
+    })();
+
+    async function showFormulaVaultView(pushHistory = true) {
+        window._dajavataUserNavigated = true;
+        currentMode = 'formula-vault';
+        if (typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
+        if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+        if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
+        [
+            'default-view-container', 'trader-workspace-container', 'chart-scanner-container',
+            'quant-hub-container', 'community-hub-container', 'pro-workspace-container',
+            'market-note-container', 'news-wire-container'
+        ].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.style.display = 'none';
+        });
+        const fvBox = document.getElementById('formula-vault-container');
+        if (fvBox) fvBox.style.display = 'block';
+        document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
+        const fvLi = document.querySelector('#scanner-menu-list li[data-action="formula-vault"]');
+        if (fvLi) fvLi.classList.add('active');
+        if (pushHistory) {
+            updateUrlState({ view: 'formula-vault', id: null, name: null, tab: null, action: null });
+        }
+        setPageSeo('커스텀 수식 저장고', '영웅문 수식관리자 및 Pine 핵심 호환 커스텀 보조지표 · 신호검색 · 강세약세 · 일반함수 저장고');
+        if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
+            await window.ensureChartScannerLoaded();
+        }
+        if (fvBox && window.ChartFormulaStudio && typeof window.ChartFormulaStudio.renderVaultPage === 'function') {
+            window.ChartFormulaStudio.renderVaultPage(fvBox);
+        }
+        const sidebar = document.querySelector('.sidebar');
+        if (sidebar && sidebar.classList.contains('mobile-open')) sidebar.classList.remove('mobile-open');
+    }
+
+    // AI 차트 스캐너 & 수식 저장고 메뉴 클릭 이벤트
     const scannerMenus = document.querySelectorAll('#scanner-menu-list li');
     scannerMenus.forEach(menu => {
         menu.addEventListener('click', async (e) => {
             e.preventDefault();
+            const act = menu.getAttribute('data-action');
+            if (act === 'formula-vault') {
+                await showFormulaVaultView(true);
+                return;
+            }
             currentMode = 'scanner';
             if (window.updateAdminUI) window.updateAdminUI();
             updateUrlState({ view: 'scanner', id: null, name: null, tab: null, action: null });

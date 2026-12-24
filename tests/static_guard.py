@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v123" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v124" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -774,8 +774,7 @@ def main():
     cfs_js = cfs_path.read_text(encoding="utf-8") if cfs_path.is_file() else ""
     check(
         "v123 Formula Studio Phase 1 (Safe AST Engine 0-eval, IndexedDB Vault 30-Active, Unified Search, Kiwoom Editor, Active Chip Bar, Lower Osc Drawer)",
-        "dajavata-static-v123" in sw_txt
-        and cfe_path.is_file() and cfv_path.is_file() and cfs_path.is_file() and cfs_css_path.is_file() and lib_path.is_file()
+        cfe_path.is_file() and cfv_path.is_file() and cfs_path.is_file() and cfs_css_path.is_file() and lib_path.is_file()
         and "eval(" not in cfe_js
         and "new Function(" not in cfe_js
         and "window.ChartFormulaEngine" in cfe_js
@@ -788,6 +787,19 @@ def main():
         and "dajavata_formula_vault_v1" in tr_js
         and "chart_formula_engine.js?v=" in idx_html
         and "/chart_formula_studio.js" in headers_txt,
+    )
+    check(
+        "v124 Formula Studio Phase 2 (Shading Background, User Functions & Cycle Guard, Cloud Fill, Pine Converter, Extensible Registry, Sidebar Vault Page)",
+        "dajavata-static-v124" in sw_txt
+        and "detectFunctionCycles" in cfe_js
+        and "convertPineCoreToFormula" in cfe_js
+        and "DajavataIndicatorRegistry" in cfs_js
+        and "drawBackground" in cfs_js
+        and "drawBetweenPlotsFill" in cfs_js
+        and "renderVaultPage" in cfs_js
+        and "ChartFormulaStudio.drawBackground" in cs_js
+        and "formula-vault-container" in idx_html
+        and "showFormulaVaultView" in app_js,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

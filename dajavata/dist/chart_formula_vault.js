@@ -431,7 +431,30 @@
     function installFromLibrary(libId, activate = false) {
         const src = mem.library.find(x => x.id === libId);
         if (!src) return null;
-        // Check if already installed by libraryId tag or exact same id
+        // Transitive auto-install of any library 일반함수 referenced by this formula
+        if (window.ChartFormulaEngine) {
+            const queue = [src];
+            const seen = new Set([src.id]);
+            while (queue.length) {
+                const cur = queue.shift();
+                const codeBlob = cur.kind === 'indicator'
+                    ? (cur.plots || []).map(p => p.code || '').join('\n')
+                    : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || ''));
+                const refs = window.ChartFormulaEngine.extractReferencedFunctions(codeBlob);
+                refs.forEach(fnLow => {
+                    const libFn = mem.library.find(x => x.kind === 'function' && String(x.name || '').toLowerCase() === fnLow);
+                    if (libFn && !seen.has(libFn.id)) {
+                        seen.add(libFn.id);
+                        queue.push(libFn);
+                        if (!mem.formulas.some(f => f.kind === 'function' && String(f.name || '').toLowerCase() === fnLow)) {
+                            const fnCopy = cloneDeep(libFn);
+                            fnCopy.history = [];
+                            saveFormula(fnCopy);
+                        }
+                    }
+                });
+            }
+        }
         let target = mem.formulas.find(f => f.id === src.id);
         if (!target) {
             const copy = cloneDeep(src);
