@@ -13,6 +13,7 @@
     'use strict';
 
     const STORAGE_KEY = 'dajavata_chart_quant_lab_v2';
+    const OSC_UI_KEY = 'dajavata_chart_quant_lab_v2_ui';
     const API_BASE = (typeof window.API_BASE === 'string' && window.API_BASE)
         ? window.API_BASE
         : 'https://dajavata-backend.onrender.com';
@@ -113,8 +114,38 @@
         redrawCb: null,
         openPopoverPack: null,
         oscHidden: false,
+        oscHeight: 165,
+        syncMainRange: true,
+        expandedOscId: null,
+        visibleRange: null,
+        oscMetaMap: Object.create(null),
+        oscRedrawRaf: 0,
         crosshairTime: null
     };
+
+    function loadOscUiPrefs() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(OSC_UI_KEY) || 'null');
+            if (raw && typeof raw === 'object') {
+                const h = Number(raw.oscHeight);
+                if (Number.isFinite(h) && h >= 95 && h <= 340) state.oscHeight = Math.round(h);
+                if (typeof raw.syncMainRange === 'boolean') state.syncMainRange = raw.syncMainRange;
+                if (typeof raw.expandedOscId === 'string' || raw.expandedOscId === null) {
+                    state.expandedOscId = raw.expandedOscId;
+                }
+            }
+        } catch (e) {}
+    }
+
+    function saveOscUiPrefs() {
+        try {
+            localStorage.setItem(OSC_UI_KEY, JSON.stringify({
+                oscHeight: state.oscHeight,
+                syncMainRange: state.syncMainRange,
+                expandedOscId: state.expandedOscId
+            }));
+        } catch (e) {}
+    }
 
     function loadPrefs() {
         try {
@@ -125,6 +156,7 @@
                 });
             }
         } catch (e) {}
+        loadOscUiPrefs();
     }
 
     function savePrefs() {
@@ -189,11 +221,44 @@
 
     function dateKey(t) {
         if (typeof t === 'string') return t.slice(0, 10);
+        if (t && typeof t === 'object' && t.year && t.month && t.day) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
         if (typeof t === 'number' && Number.isFinite(t)) {
             const d = new Date(t * 1000);
             return d.toISOString().slice(0, 10);
         }
         return '';
+    }
+
+    function formatCandleTime(t, compact = false) {
+        const isIntraday = typeof state.tf === 'string' && state.tf.toLowerCase().includes('minute');
+        if (typeof t === 'number' && Number.isFinite(t)) {
+            const d = new Date(t * 1000);
+            const yy = String(d.getFullYear()).slice(-2);
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            if (isIntraday) {
+                const hh = String(d.getHours()).padStart(2, '0');
+                const mi = String(d.getMinutes()).padStart(2, '0');
+                return compact ? `${mm}.${dd} ${hh}:${mi}` : `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`;
+            }
+            return compact ? `${yy}.${mm}.${dd}` : `${d.getFullYear()}-${mm}-${dd}`;
+        }
+        const dk = dateKey(t);
+        if (!dk) return '';
+        if (compact && dk.length >= 10) return `${dk.slice(2, 4)}.${dk.slice(5, 7)}.${dk.slice(8, 10)}`;
+        return dk;
+    }
+
+    function fmtCompactNum(v) {
+        if (!Number.isFinite(v)) return '-';
+        const sign = v > 0 ? '+' : (v < 0 ? '-' : '');
+        const av = Math.abs(v);
+        if (av >= 1e9) return `${sign}${(av / 1e9).toFixed(2)}B`;
+        if (av >= 1e6) return `${sign}${(av / 1e6).toFixed(2)}M`;
+        if (av >= 1e3) return `${sign}${(av / 1e3).toFixed(1)}K`;
+        return `${sign}${av.toFixed(0)}`;
     }
 
     function isLightTheme() {
@@ -640,11 +705,31 @@
 
         const curStage = stages[n - 1] || 1;
         const curMrs = mrs[n - 1];
-        const stgNames = { 1: 'Stage 1 바닥', 2: 'Stage 2 상승주도', 3: 'Stage 3 고점분산', 4: 'Stage 4 하락' };
+        let stageStreak = 1;
+        for (let i = n - 2; i >= 0; i--) {
+            if (stages[i] === curStage) stageStreak++;
+            else break;
+        }
+        const curClose = closes[n - 1];
+        const curMa150 = ma150[n - 1];
+        const curMa50 = ma50[n - 1];
+        const ma150DiffPct = (curMa150 && curMa150 > 0) ? ((curClose - curMa150) / curMa150) * 100 : null;
+        const ma50DiffPct = (curMa50 && curMa50 > 0) ? ((curClose - curMa50) / curMa50) * 100 : null;
+        const stageMeta = {
+            1: { short: 'S1 바닥', name: 'Stage 1 바닥(매집)', guide: '장기선 횡보·에너지 응축 · 거래량 동반 S2 돌파 관찰', color: '#94a3b8' },
+            2: { short: 'S2 상승', name: 'Stage 2 상승(주도)', guide: '150일선 우상향·강세 추세 · 눌림목/돌파 추종 유리', color: '#34d399' },
+            3: { short: 'S3 고점', name: 'Stage 3 고점(분산)', guide: '상승 탄력 둔화·변동성 확대 · 지지 이탈 분할 경계', color: '#fbbf24' },
+            4: { short: 'S4 하락', name: 'Stage 4 하락(약세)', guide: '150일선 하향·약세 추세 · 바닥(S1) 전환 전 추격 주의', color: '#f87171' }
+        };
+        const stgInfo = stageMeta[curStage] || stageMeta[1];
+        const maTxt = ma150DiffPct !== null ? ` · 150MA ${ma150DiffPct >= 0 ? '+' : ''}${ma150DiffPct.toFixed(1)}%` : '';
+        const rsTxt = curMrs !== null ? ` · RS ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%` : '';
+        const detailText = `${stgInfo.name} (${stageStreak}봉째${maTxt}${rsTxt}) — ${stgInfo.guide}`;
         return {
             ma150, ma50, mrs, stages, signals, hasBench, curStage, curMrs,
+            stageStreak, ma150DiffPct, ma50DiffPct, stageMeta, detailText,
             benchLabel: isOverseas ? 'SPY' : 'KOSPI(200)',
-            summary: `${stgNames[curStage]}${curMrs !== null ? ` · RS ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}` : ''}`,
+            summary: `${stgInfo.name} (${stageStreak}봉${maTxt}${rsTxt})`,
             bias: curStage === 2 ? 1 : (curStage === 4 ? -1 : 0)
         };
     }
@@ -1301,26 +1386,89 @@
         const light = isLightTheme();
         const R = state.results;
 
+        // Sync visible bar range with bottom V2 oscillators (debounced via rAF, 0 extra DOM rebuild)
+        if (state.syncMainRange && ts && typeof ts.getVisibleLogicalRange === 'function') {
+            try {
+                const lr = ts.getVisibleLogicalRange();
+                if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+                    const sIdx = Math.max(0, Math.min(candles.length - 2, Math.floor(lr.from)));
+                    const eIdx = Math.max(sIdx + 1, Math.min(candles.length - 1, Math.ceil(lr.to)));
+                    if (!state.visibleRange || state.visibleRange.startIdx !== sIdx || state.visibleRange.endIdx !== eIdx) {
+                        state.visibleRange = { startIdx: sIdx, endIdx: eIdx };
+                        scheduleOscRedraw();
+                    }
+                }
+            } catch (e) {}
+        }
+
         ctx.save();
 
-        // 1) #3 Weinstein Stage 1~4 top subtle ribbon & 150-day(30W) / 50-day(10W) MA
+        // 1) #3 Weinstein Stage 1~4 top labeled ribbon (17px) & 150-day(30W) / 50-day(10W) MA
         if (R.weinstein) {
             const w = R.weinstein;
-            const stgColor = {
-                1: 'rgba(148,163,184,0.16)',
-                2: 'rgba(16,185,129,0.22)',
-                3: 'rgba(245,158,11,0.22)',
-                4: 'rgba(239,68,68,0.20)'
-            };
+            const stgFill = light
+                ? { 1: 'rgba(100,116,139,0.22)', 2: 'rgba(16,185,129,0.24)', 3: 'rgba(245,158,11,0.26)', 4: 'rgba(239,68,68,0.22)' }
+                : { 1: 'rgba(148,163,184,0.26)', 2: 'rgba(16,185,129,0.32)', 3: 'rgba(245,158,11,0.32)', 4: 'rgba(239,68,68,0.30)' };
+            const stgAccent = { 1: '#94a3b8', 2: '#10b981', 3: '#f59e0b', 4: '#ef4444' };
+            const stgLabelFull = { 1: 'S1 바닥', 2: 'S2 상승', 3: 'S3 고점', 4: 'S4 하락' };
+            const stgLabelShort = { 1: 'S1', 2: 'S2', 3: 'S3', 4: 'S4' };
+            const rightClip = Math.max(80, W - 74);
+            const ribH = 17;
+
+            // Group consecutive identical stages into clean visual segments
+            const segs = [];
+            let curSeg = null;
             for (let i = 15; i < candles.length; i++) {
                 const stg = w.stages[i];
-                if (!stg) continue;
-                const x1 = ts.timeToCoordinate(candles[i].time);
-                const x0 = ts.timeToCoordinate(candles[i - 1].time);
-                if (x1 == null || x0 == null) continue;
-                ctx.fillStyle = stgColor[stg];
-                ctx.fillRect(Math.min(x0, x1), 0, Math.max(1.5, Math.abs(x1 - x0)), 7);
+                if (!stg) { curSeg = null; continue; }
+                if (!curSeg || curSeg.stg !== stg) {
+                    curSeg = { stg, startIdx: i, endIdx: i };
+                    segs.push(curSeg);
+                } else {
+                    curSeg.endIdx = i;
+                }
             }
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, rightClip, ribH + 2);
+            ctx.clip();
+            ctx.font = 'bold 10px Pretendard, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            segs.forEach(seg => {
+                const xStart = ts.timeToCoordinate(candles[Math.max(0, seg.startIdx - 1)].time);
+                const xEnd = ts.timeToCoordinate(candles[seg.endIdx].time);
+                if (xStart == null && xEnd == null) return;
+                const rawL = xStart != null ? xStart : 0;
+                const rawR = xEnd != null ? xEnd : rightClip;
+                const rx0 = Math.max(0, Math.min(rawL, rawR));
+                const rx1 = Math.min(rightClip, Math.max(rawL, rawR));
+                const rw = rx1 - rx0;
+                if (rw < 1) return;
+
+                ctx.fillStyle = stgFill[seg.stg];
+                ctx.fillRect(rx0, 0, rw, ribH);
+                // Bottom accent underline & stage transition divider
+                ctx.fillStyle = stgAccent[seg.stg];
+                ctx.fillRect(rx0, ribH - 2, rw, 2);
+                if (rx0 > 1) {
+                    ctx.fillStyle = light ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.25)';
+                    ctx.fillRect(rx0, 0, 1, ribH);
+                }
+
+                // Centered segment label (no overlap guaranteed)
+                if (rw >= 52) {
+                    ctx.fillStyle = light ? '#0f172a' : '#f8fafc';
+                    ctx.fillText(stgLabelFull[seg.stg], rx0 + rw * 0.5, ribH * 0.5 - 0.5);
+                } else if (rw >= 24) {
+                    ctx.fillStyle = light ? '#0f172a' : '#f8fafc';
+                    ctx.fillText(stgLabelShort[seg.stg], rx0 + rw * 0.5, ribH * 0.5 - 0.5);
+                }
+            });
+            ctx.restore();
+
             drawLineSeries(ctx, ts, candleSeries, candles, w.ma150, '#fbbf24', 2.0, []);
             drawLineSeries(ctx, ts, candleSeries, candles, w.ma50, 'rgba(56,189,248,0.75)', 1.3, [4, 3]);
         }
@@ -1600,8 +1748,9 @@
         if (R.zscore) hudPills.push({ t: `📐 ${R.zscore.summary}`, c: '#c084fc' });
         if (R.tpo) hudPills.push({ t: `🏛️ ${R.tpo.summary}`, c: '#fbbf24' });
 
+        let nextHudY = R.weinstein ? 23 : 16;
         if (hudPills.length) {
-            let hx = 14, hy = 18;
+            let hx = 14, hy = nextHudY;
             ctx.font = 'bold 11px Pretendard, sans-serif';
             hudPills.slice(0, 6).forEach(pill => {
                 const tw = ctx.measureText(pill.t).width + 14;
@@ -1616,6 +1765,72 @@
                 ctx.fillText(pill.t, hx + 7, hy + 13);
                 hx += tw + 6;
             });
+            nextHudY = hy + 23;
+        }
+
+        // 13.5) Weinstein Stage 1~4 Detailed Guide & 4-Color Legend Strip
+        if (R.weinstein) {
+            const w = R.weinstein;
+            const curMeta = (w.stageMeta && w.stageMeta[w.curStage]) || { name: 'Stage', guide: '', color: '#fbbf24' };
+            const maxStripW = Math.max(220, W - 96);
+            const legendItems = [
+                { stg: 1, lbl: 'S1 바닥(매집)', col: '#94a3b8' },
+                { stg: 2, lbl: 'S2 상승(주도)', col: '#10b981' },
+                { stg: 3, lbl: 'S3 고점(분산)', col: '#f59e0b' },
+                { stg: 4, lbl: 'S4 하락(약세)', col: '#ef4444' }
+            ];
+            const guideTxt = w.detailText || `${curMeta.name} — ${curMeta.guide}`;
+            ctx.save();
+            ctx.font = '600 10.5px Pretendard, sans-serif';
+            const guideW = ctx.measureText(guideTxt).width + 20;
+            const legBlockW = 330;
+            const twoLines = (guideW + legBlockW + 16) > maxStripW;
+            const boxW = Math.min(maxStripW, twoLines ? Math.max(guideW, Math.min(maxStripW, legBlockW + 16)) : (guideW + legBlockW + 14));
+            const boxH = twoLines ? 39 : 21;
+            const bx = 14, by = nextHudY;
+
+            ctx.fillStyle = light ? 'rgba(248,250,252,0.92)' : 'rgba(15,23,42,0.86)';
+            ctx.strokeStyle = light ? 'rgba(148,163,184,0.45)' : 'rgba(148,163,184,0.32)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect ? ctx.roundRect(bx, by, boxW, boxH, 6) : ctx.rect(bx, by, boxW, boxH);
+            ctx.fill(); ctx.stroke();
+
+            // Left accent bar in current stage color
+            ctx.fillStyle = curMeta.color;
+            ctx.fillRect(bx + 1, by + 2, 3, boxH - 4);
+
+            // Current stage explanation (clipped neatly inside box)
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(bx + 6, by, boxW - 12, twoLines ? 20 : boxH);
+            ctx.clip();
+            ctx.fillStyle = light ? '#0f172a' : '#e2e8f0';
+            ctx.font = '600 10.5px Pretendard, sans-serif';
+            ctx.fillText(guideTxt, bx + 10, by + 14);
+            ctx.restore();
+
+            // 4-Stage Color Legend
+            let lx = twoLines ? (bx + 10) : (bx + guideW + 4);
+            const ly = twoLines ? (by + 31) : (by + 14);
+            ctx.font = 'bold 10px Pretendard, sans-serif';
+            legendItems.forEach(item => {
+                const isCur = item.stg === w.curStage;
+                const tw = ctx.measureText(item.lbl).width;
+                if (lx + tw + 16 > bx + boxW - 4) return;
+                if (isCur) {
+                    ctx.fillStyle = light ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.12)';
+                    ctx.beginPath();
+                    ctx.roundRect ? ctx.roundRect(lx - 3, ly - 10, tw + 17, 14, 3) : ctx.rect(lx - 3, ly - 10, tw + 17, 14);
+                    ctx.fill();
+                }
+                ctx.fillStyle = item.col;
+                ctx.fillRect(lx, ly - 7, 7, 7);
+                ctx.fillStyle = isCur ? (light ? '#0f172a' : '#ffffff') : (light ? '#475569' : '#94a3b8');
+                ctx.fillText(item.lbl, lx + 10, ly);
+                lx += tw + 18;
+            });
+            ctx.restore();
         }
 
         ctx.restore();
@@ -1623,21 +1838,386 @@
 
     // =========================================================================
     // MINI OSCILLATOR DRAWER (CVD / CHOP-Hurst / Mansfield RS / Laguerre / Z-Score)
+    // v118: Y-axis ticks & current pill + X-axis date ticks + Main-chart range sync
+    //       + Interactive hover crosshair & tooltip + Size presets/drag + Expand
     // =========================================================================
+    function getOscSliceBounds(totalLen) {
+        if (totalLen <= 0) return { startIdx: 0, endIdx: 0 };
+        if (state.syncMainRange && state.visibleRange) {
+            const s = Math.max(0, Math.min(totalLen - 2, state.visibleRange.startIdx));
+            const e = Math.max(s + 1, Math.min(totalLen - 1, state.visibleRange.endIdx));
+            return { startIdx: s, endIdx: e };
+        }
+        const e = totalLen - 1;
+        const s = Math.max(0, totalLen - 160);
+        return { startIdx: s, endIdx: e };
+    }
+
+    function fmtOscVal(id, v) {
+        if (v === null || !Number.isFinite(v)) return '-';
+        if (id === 'cvd') return fmtCompactNum(v);
+        if (id === 'regime') return v.toFixed(1);
+        if (id === 'weinstein') return `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+        if (id === 'ehlers') return v.toFixed(2);
+        if (id === 'zscore') return `${v >= 0 ? '+' : ''}${v.toFixed(2)}σ`;
+        return v.toFixed(2);
+    }
+
+    function fmtOscTick(id, v) {
+        if (!Number.isFinite(v)) return '';
+        if (id === 'cvd') return fmtCompactNum(v);
+        if (id === 'regime') return Number.isInteger(v) ? String(v) : v.toFixed(1);
+        if (id === 'weinstein') return `${v >= 0 ? '+' : ''}${v.toFixed(0)}%`;
+        if (id === 'ehlers') return v.toFixed(1);
+        if (id === 'zscore') return `${v > 0 ? '+' : ''}${v.toFixed(1)}σ`;
+        return v.toFixed(1);
+    }
+
+    function buildActiveOscList() {
+        const R = state.results;
+        const activeOsc = [];
+        if (state.enabled.cvd && R.cvd) {
+            const arr = Array.from(R.cvd.cvd);
+            const cur = arr[arr.length - 1];
+            const prev20 = arr[Math.max(0, arr.length - 21)];
+            const d20 = (Number.isFinite(cur) && Number.isFinite(prev20)) ? (cur - prev20) : null;
+            const subTxt = `${R.cvd.summary} · 현재 ${fmtCompactNum(cur)}${d20 !== null ? ` (20봉 ${fmtCompactNum(d20)})` : ''}`;
+            activeOsc.push({
+                id: 'cvd',
+                title: '💧 CVD (OHLCV 추정 누적 델타)',
+                data: arr,
+                ref: [0],
+                col: '#38bdf8',
+                sub: subTxt,
+                areaFill: true
+            });
+        }
+        if (state.enabled.regime && R.regime) {
+            activeOsc.push({
+                id: 'regime',
+                title: '🧭 CHOP(14) 국면 (61.8 횡보 / 38.2 추세)',
+                data: R.regime.chop,
+                ref: [38.2, 61.8],
+                yTicks: [0, 38.2, 50, 61.8, 100],
+                min: 0,
+                max: 100,
+                col: '#f59e0b',
+                sub: R.regime.summary,
+                zones: [
+                    { from: 61.8, to: 100, color: 'rgba(245,158,11,0.10)', label: '횡보' },
+                    { from: 0, to: 38.2, color: 'rgba(16,185,129,0.10)', label: '추세' }
+                ]
+            });
+        }
+        if (state.enabled.weinstein && R.weinstein && R.weinstein.hasBench) {
+            activeOsc.push({
+                id: 'weinstein',
+                title: `📊 Mansfield RS vs ${R.weinstein.benchLabel} (0% 돌파 주도)`,
+                data: R.weinstein.mrs,
+                ref: [0],
+                col: '#10b981',
+                sub: R.weinstein.summary,
+                zeroFill: true
+            });
+        }
+        if (state.enabled.ehlers && R.ehlers) {
+            activeOsc.push({
+                id: 'ehlers',
+                title: '🛰️ Laguerre RSI (0.2 과매도 / 0.8 과매수)',
+                data: Array.from(R.ehlers.lagRsi),
+                ref: [0.2, 0.8],
+                yTicks: [0, 0.2, 0.5, 0.8, 1.0],
+                min: 0,
+                max: 1,
+                col: '#e879f9',
+                sub: R.ehlers.summary,
+                zones: [
+                    { from: 0.8, to: 1.0, color: 'rgba(244,63,94,0.10)' },
+                    { from: 0, to: 0.2, color: 'rgba(16,185,129,0.10)' }
+                ]
+            });
+        }
+        if (state.enabled.zscore && R.zscore) {
+            activeOsc.push({
+                id: 'zscore',
+                title: '📐 VW Z-Score (±2σ 통계 극단)',
+                data: R.zscore.zArr,
+                ref: [-2, 0, 2],
+                col: '#a78bfa',
+                sub: R.zscore.summary,
+                zones: [
+                    { from: 2, to: 99, color: 'rgba(244,63,94,0.11)' },
+                    { from: -99, to: -2, color: 'rgba(16,185,129,0.11)' }
+                ]
+            });
+        }
+        return activeOsc;
+    }
+
+    function drawOscCanvas(cv, o, hoverRelIdx = -1) {
+        if (!cv || !o || !state.candles.length) return;
+        const candles = state.candles;
+        const { startIdx, endIdx } = getOscSliceBounds(candles.length);
+        const slice = o.data.slice(startIdx, endIdx + 1);
+        const cSlice = candles.slice(startIdx, endIdx + 1);
+        const valid = slice.filter(v => v !== null && Number.isFinite(v));
+
+        const cssW = Math.max(240, Math.round(cv.clientWidth || 520));
+        const cssH = Math.max(95, Math.round(state.oscHeight || 165));
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+            cv.width = Math.round(cssW * dpr);
+            cv.height = Math.round(cssH * dpr);
+        }
+
+        const ctx = cv.getContext('2d');
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cssW, cssH);
+
+        const light = isLightTheme();
+        const padL = 8, padR = 64, padT = 10, padB = 22;
+        const plotW = Math.max(80, cssW - padL - padR);
+        const plotH = Math.max(40, cssH - padT - padB);
+
+        if (valid.length < 2) {
+            ctx.fillStyle = light ? '#64748b' : '#94a3b8';
+            ctx.font = '11px Pretendard, sans-serif';
+            ctx.fillText('표시 구간 내 계산 데이터가 부족합니다.', padL + 8, padT + plotH * 0.5);
+            ctx.restore();
+            return;
+        }
+
+        let mn = o.min !== undefined ? o.min : Math.min(...valid);
+        let mx = o.max !== undefined ? o.max : Math.max(...valid);
+        if (o.id === 'zscore') {
+            mn = Math.min(mn, -2.5);
+            mx = Math.max(mx, 2.5);
+        }
+        if (mx - mn < 1e-9) { mx += 1; mn -= 1; }
+        if (o.min === undefined && o.max === undefined) {
+            const padV = (mx - mn) * 0.08;
+            mn -= padV; mx += padV;
+        }
+        const toX = rel => padL + (slice.length > 1 ? (rel / (slice.length - 1)) * plotW : plotW * 0.5);
+        const toY = v => padT + (1 - (v - mn) / (mx - mn)) * plotH;
+
+        // 1) Zone shading (CHOP / Z-Score / Laguerre)
+        if (Array.isArray(o.zones)) {
+            o.zones.forEach(z => {
+                const zHi = Math.min(mx, z.to);
+                const zLo = Math.max(mn, z.from);
+                if (zHi <= zLo) return;
+                const yTop = toY(zHi);
+                const yBot = toY(zLo);
+                ctx.fillStyle = z.color;
+                ctx.fillRect(padL, yTop, plotW, Math.max(1, yBot - yTop));
+            });
+        }
+
+        // 2) Horizontal grid & Y-axis ticks (right axis)
+        let yTicks = [];
+        if (Array.isArray(o.yTicks)) {
+            yTicks = o.yTicks.slice();
+        } else if (o.id === 'zscore') {
+            yTicks = [mx, 2, 0, -2, mn];
+        } else {
+            const mid = (mn + mx) * 0.5;
+            yTicks = [mx, mid, mn];
+            if (mn < 0 && mx > 0 && Math.abs(mid) > (mx - mn) * 0.14) yTicks.push(0);
+        }
+        const refSet = new Set(Array.isArray(o.ref) ? o.ref : []);
+        ctx.font = '10px Pretendard, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+
+        const drawnYs = [];
+        yTicks.sort((a, b) => b - a).forEach(tv => {
+            if (tv < mn - 1e-6 || tv > mx + 1e-6) return;
+            const y = toY(tv);
+            const isRef = refSet.has(tv);
+            // Horizontal line
+            ctx.save();
+            ctx.strokeStyle = isRef
+                ? (light ? 'rgba(71,85,105,0.48)' : 'rgba(148,163,184,0.45)')
+                : (light ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.13)');
+            ctx.setLineDash(isRef ? [4, 3] : [2, 3]);
+            ctx.lineWidth = isRef ? 1.1 : 0.8;
+            ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+            ctx.restore();
+
+            // Skip overlapping Y labels
+            if (drawnYs.some(py => Math.abs(py - y) < 12)) return;
+            drawnYs.push(y);
+            ctx.fillStyle = isRef
+                ? (light ? '#334155' : '#cbd5e1')
+                : (light ? '#64748b' : '#7f93ad');
+            ctx.fillText(fmtOscTick(o.id, tv), padL + plotW + 5, y);
+        });
+
+        // Right Y-axis border & bottom X-axis border
+        ctx.strokeStyle = light ? 'rgba(148,163,184,0.4)' : 'rgba(148,163,184,0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padL + plotW, padT); ctx.lineTo(padL + plotW, padT + plotH);
+        ctx.moveTo(padL, padT + plotH); ctx.lineTo(padL + plotW, padT + plotH);
+        ctx.stroke();
+
+        // 3) Vertical grid & X-axis date ticks
+        const xTickCount = Math.max(3, Math.min(7, Math.floor(plotW / 86)));
+        ctx.font = '10px Pretendard, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        for (let k = 0; k < xTickCount; k++) {
+            const rel = xTickCount > 1 ? Math.round((k / (xTickCount - 1)) * (slice.length - 1)) : 0;
+            const x = toX(rel);
+            const cBar = cSlice[rel];
+            if (!cBar) continue;
+            // Subtle vertical grid line
+            ctx.save();
+            ctx.strokeStyle = light ? 'rgba(148,163,184,0.18)' : 'rgba(148,163,184,0.10)';
+            ctx.lineWidth = 0.8;
+            ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+            ctx.restore();
+
+            const lbl = formatCandleTime(cBar.time, true);
+            const clampedX = Math.max(padL + 26, Math.min(padL + plotW - 26, x));
+            ctx.fillStyle = light ? '#475569' : '#94a3b8';
+            ctx.fillText(lbl, clampedX, padT + plotH + 5);
+        }
+
+        // 4) Optional area fill (CVD subtle gradient or Mansfield RS zero-split fill)
+        if (o.zeroFill && mn < 0 && mx > 0) {
+            const y0 = toY(0);
+            for (let i = 1; i < slice.length; i++) {
+                const v0 = slice[i - 1], v1 = slice[i];
+                if (v0 === null || v1 === null || !Number.isFinite(v0) || !Number.isFinite(v1)) continue;
+                const x0 = toX(i - 1), x1 = toX(i);
+                const py0 = toY(v0), py1 = toY(v1);
+                ctx.fillStyle = (v0 + v1) >= 0 ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.18)';
+                ctx.beginPath();
+                ctx.moveTo(x0, y0); ctx.lineTo(x0, py0); ctx.lineTo(x1, py1); ctx.lineTo(x1, y0);
+                ctx.closePath(); ctx.fill();
+            }
+        } else if (o.areaFill) {
+            const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+            grad.addColorStop(0, 'rgba(56,189,248,0.22)');
+            grad.addColorStop(1, 'rgba(56,189,248,0.01)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            let firstX = null, lastX = null;
+            for (let i = 0; i < slice.length; i++) {
+                const v = slice[i];
+                if (v === null || !Number.isFinite(v)) continue;
+                const x = toX(i), y = toY(v);
+                if (firstX === null) { firstX = x; ctx.moveTo(x, padT + plotH); ctx.lineTo(x, y); }
+                else ctx.lineTo(x, y);
+                lastX = x;
+            }
+            if (firstX !== null && lastX !== null) {
+                ctx.lineTo(lastX, padT + plotH);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        // 5) Main oscillator curve
+        ctx.strokeStyle = o.col;
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        let started = false;
+        let lastVal = null, lastIdx = -1;
+        for (let i = 0; i < slice.length; i++) {
+            const v = slice[i];
+            if (v === null || !Number.isFinite(v)) { started = false; continue; }
+            const x = toX(i), y = toY(v);
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+            lastVal = v; lastIdx = i;
+        }
+        ctx.stroke();
+
+        // 6) Right-axis Current Value Pill (TradingView style)
+        if (lastVal !== null && lastIdx >= 0) {
+            const cy = Math.max(padT + 7, Math.min(padT + plotH - 7, toY(lastVal)));
+            const pillTxt = fmtOscVal(o.id, lastVal);
+            ctx.fillStyle = o.col;
+            ctx.beginPath();
+            ctx.roundRect ? ctx.roundRect(padL + plotW + 2, cy - 8, padR - 4, 16, 4) : ctx.rect(padL + plotW + 2, cy - 8, padR - 4, 16);
+            ctx.fill();
+            ctx.fillStyle = '#0b1220';
+            ctx.font = 'bold 9.5px Pretendard, monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(pillTxt, padL + plotW + padR * 0.5, cy + 0.5);
+        }
+
+        // 7) Interactive hover crosshair
+        if (hoverRelIdx >= 0 && hoverRelIdx < slice.length) {
+            const hv = slice[hoverRelIdx];
+            const hx = toX(hoverRelIdx);
+            ctx.save();
+            ctx.strokeStyle = light ? 'rgba(15,23,42,0.45)' : 'rgba(226,232,240,0.55)';
+            ctx.setLineDash([3, 3]);
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + plotH); ctx.stroke();
+            if (hv !== null && Number.isFinite(hv)) {
+                const hy = toY(hv);
+                ctx.beginPath(); ctx.moveTo(padL, hy); ctx.lineTo(padL + plotW, hy); ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = o.col;
+                ctx.beginPath(); ctx.arc(hx, hy, 4, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = light ? '#ffffff' : '#0f172a';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        // Store bounds on canvas dataset for pointer hit-testing
+        state.oscMetaMap[o.id] = { o, startIdx, endIdx, slice, cSlice, padL, plotW };
+        ctx.restore();
+    }
+
+    function redrawOscCanvasesOnly() {
+        const wrap = document.getElementById('cql-v2-osc-wrap');
+        if (!wrap || wrap.style.display === 'none') return;
+        const activeOsc = buildActiveOscList();
+        const { startIdx, endIdx } = getOscSliceBounds(state.candles.length);
+        const startTxt = state.candles[startIdx] ? formatCandleTime(state.candles[startIdx].time, false) : '';
+        const endTxt = state.candles[endIdx] ? formatCandleTime(state.candles[endIdx].time, false) : '';
+        const barCnt = Math.max(0, endIdx - startIdx + 1);
+        const rangeLabel = startTxt && endTxt ? `${startTxt} ~ ${endTxt} · ${barCnt}봉` : `${barCnt}봉`;
+
+        const hdrRange = wrap.querySelector('#cql-v2-osc-global-range');
+        if (hdrRange) hdrRange.textContent = rangeLabel;
+
+        activeOsc.forEach(o => {
+            const cv = wrap.querySelector(`canvas[data-osc-id="${o.id}"]`);
+            if (!cv) return;
+            cv.style.height = `${state.oscHeight}px`;
+            const pill = wrap.querySelector(`[data-osc-range="${o.id}"]`);
+            if (pill) pill.textContent = rangeLabel;
+            drawOscCanvas(cv, o, -1);
+        });
+    }
+
+    function scheduleOscRedraw() {
+        if (state.oscRedrawRaf) return;
+        state.oscRedrawRaf = requestAnimationFrame(() => {
+            state.oscRedrawRaf = 0;
+            redrawOscCanvasesOnly();
+        });
+    }
+
+    let _oscResizeBound = false;
     function renderOscDrawer() {
         const host = document.getElementById('cs-chart-canvas-host')
             || document.getElementById('cs-chart-wrapper')
             || document.querySelector('.cs-chart-main-wrap');
         if (!host) return;
 
-        const R = state.results;
-        const activeOsc = [];
-        if (state.enabled.cvd && R.cvd) activeOsc.push({ id: 'cvd', title: '💧 CVD (OHLCV 추정 누적 델타)', data: Array.from(R.cvd.cvd), ref: null, col: '#38bdf8', sub: R.cvd.summary });
-        if (state.enabled.regime && R.regime) activeOsc.push({ id: 'regime', title: '🧭 CHOP(14) 국면 (61.8 횡보 / 38.2 추세)', data: R.regime.chop, ref: [38.2, 61.8], min: 0, max: 100, col: '#f59e0b', sub: R.regime.summary });
-        if (state.enabled.weinstein && R.weinstein && R.weinstein.hasBench) activeOsc.push({ id: 'weinstein', title: `📊 Mansfield RS vs ${R.weinstein.benchLabel} (0선 돌파 주도)`, data: R.weinstein.mrs, ref: [0], col: '#10b981', sub: R.weinstein.summary });
-        if (state.enabled.ehlers && R.ehlers) activeOsc.push({ id: 'ehlers', title: '🛰️ Laguerre RSI (0.2 과매도 / 0.8 과매수)', data: Array.from(R.ehlers.lagRsi), ref: [0.2, 0.8], min: 0, max: 1, col: '#e879f9', sub: R.ehlers.summary });
-        if (state.enabled.zscore && R.zscore) activeOsc.push({ id: 'zscore', title: '📐 VW Z-Score (±2σ 통계 극단)', data: R.zscore.zArr, ref: [-2, 0, 2], col: '#a78bfa', sub: R.zscore.summary });
-
+        const activeOsc = buildActiveOscList();
         let wrap = document.getElementById('cql-v2-osc-wrap');
         if (!activeOsc.length || state.oscHidden) {
             if (wrap) wrap.style.display = 'none';
@@ -1650,69 +2230,159 @@
             host.insertAdjacentElement('afterend', wrap);
         }
         wrap.style.display = 'block';
+
+        const { startIdx, endIdx } = getOscSliceBounds(state.candles.length);
+        const startTxt = state.candles[startIdx] ? formatCandleTime(state.candles[startIdx].time, false) : '';
+        const endTxt = state.candles[endIdx] ? formatCandleTime(state.candles[endIdx].time, false) : '';
+        const barCnt = Math.max(0, endIdx - startIdx + 1);
+        const rangeLabel = startTxt && endTxt ? `${startTxt} ~ ${endTxt} · ${barCnt}봉` : `${barCnt}봉`;
+        const hCur = state.oscHeight;
+
         wrap.innerHTML = `
             <div class="cql-v2-osc-hdr">
-                <span>📡 Quant Lab V2 하단 오실레이터 (${activeOsc.length}종 활성)</span>
-                <button type="button" class="cql-v2-osc-close" id="cql-v2-osc-hide" title="하단 V2 오실레이터 숨기기">×</button>
+                <div class="cql-v2-osc-hdr-left">
+                    <span>📡 Quant Lab V2 하단 오실레이터 (${activeOsc.length}종 활성)</span>
+                    <span class="cql-v2-osc-range-badge" id="cql-v2-osc-global-range">${rangeLabel}</span>
+                </div>
+                <div class="cql-v2-osc-tools">
+                    <button type="button" class="cql-v2-osc-tool-btn ${state.syncMainRange ? 'active' : ''}" id="cql-v2-osc-sync" title="메인 차트 줌/스크롤 구간과 자동 동기화">🔗 차트기간 동기화</button>
+                    <div class="cql-v2-osc-size-group" role="group" aria-label="오실레이터 높이 조절">
+                        <button type="button" class="cql-v2-osc-size-btn ${hCur <= 125 ? 'active' : ''}" data-osc-size="110">소</button>
+                        <button type="button" class="cql-v2-osc-size-btn ${hCur > 125 && hCur <= 195 ? 'active' : ''}" data-osc-size="165">중</button>
+                        <button type="button" class="cql-v2-osc-size-btn ${hCur > 195 ? 'active' : ''}" data-osc-size="230">대</button>
+                    </div>
+                    <button type="button" class="cql-v2-osc-close" id="cql-v2-osc-hide" title="하단 V2 오실레이터 숨기기">×</button>
+                </div>
             </div>
             <div class="cql-v2-osc-grid">
-                ${activeOsc.map(o => `
-                    <div class="cql-v2-osc-card">
+                ${activeOsc.map(o => {
+                    const isExp = state.expandedOscId === o.id;
+                    return `
+                    <div class="cql-v2-osc-card ${isExp ? 'is-expanded' : ''}" data-osc-card="${o.id}">
                         <div class="cql-v2-osc-card-hdr">
-                            <strong>${o.title}</strong>
-                            <span>${o.sub}</span>
+                            <div class="cql-v2-osc-card-title">
+                                <strong>${o.title}</strong>
+                                <span class="cql-v2-osc-card-range" data-osc-range="${o.id}">${rangeLabel}</span>
+                            </div>
+                            <div class="cql-v2-osc-card-right">
+                                <span class="cql-v2-osc-stat">${o.sub}</span>
+                                <button type="button" class="cql-v2-osc-expand" data-osc-expand="${o.id}" title="${isExp ? '기본 크기로 축소' : '전체 너비로 크게 보기'}">${isExp ? '⤡' : '⤢'}</button>
+                            </div>
                         </div>
-                        <canvas class="cql-v2-osc-cv" data-osc-id="${o.id}" width="520" height="84"></canvas>
+                        <div class="cql-v2-osc-cv-wrap">
+                            <canvas class="cql-v2-osc-cv" data-osc-id="${o.id}" style="height:${hCur}px"></canvas>
+                            <div class="cql-v2-osc-tip" data-osc-tip="${o.id}"></div>
+                        </div>
                     </div>
-                `).join('')}
+                `;
+                }).join('')}
+            </div>
+            <div class="cql-v2-osc-resizer" id="cql-v2-osc-resizer" title="위아래로 드래그하여 하단 오실레이터 높이 자유 조절">
+                <span></span>
             </div>
         `;
+
+        // Bind header controls
         const closeBtn = wrap.querySelector('#cql-v2-osc-hide');
         if (closeBtn) closeBtn.addEventListener('click', () => { state.oscHidden = true; wrap.style.display = 'none'; });
 
-        // Draw sparkline charts for each active oscillator (recent 160 bars)
-        const light = isLightTheme();
+        const syncBtn = wrap.querySelector('#cql-v2-osc-sync');
+        if (syncBtn) {
+            syncBtn.addEventListener('click', () => {
+                state.syncMainRange = !state.syncMainRange;
+                saveOscUiPrefs();
+                syncBtn.classList.toggle('active', state.syncMainRange);
+                redrawOscCanvasesOnly();
+            });
+        }
+
+        wrap.querySelectorAll('[data-osc-size]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const nextH = Number(btn.getAttribute('data-osc-size'));
+                if (!Number.isFinite(nextH)) return;
+                state.oscHeight = nextH;
+                saveOscUiPrefs();
+                wrap.querySelectorAll('[data-osc-size]').forEach(b => b.classList.toggle('active', b === btn));
+                redrawOscCanvasesOnly();
+            });
+        });
+
+        wrap.querySelectorAll('[data-osc-expand]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.getAttribute('data-osc-expand');
+                state.expandedOscId = (state.expandedOscId === id) ? null : id;
+                saveOscUiPrefs();
+                renderOscDrawer();
+            });
+        });
+
+        // Bind bottom drag resizer (95px ~ 340px)
+        const resizer = wrap.querySelector('#cql-v2-osc-resizer');
+        if (resizer) {
+            resizer.addEventListener('pointerdown', (ev) => {
+                ev.preventDefault();
+                const startY = ev.clientY;
+                const startH = state.oscHeight;
+                resizer.classList.add('dragging');
+                const onMove = (me) => {
+                    const nextH = Math.max(95, Math.min(340, Math.round(startH + (me.clientY - startY))));
+                    if (nextH === state.oscHeight) return;
+                    state.oscHeight = nextH;
+                    wrap.querySelectorAll('[data-osc-size]').forEach(b => {
+                        const sz = Number(b.getAttribute('data-osc-size'));
+                        b.classList.toggle('active', (sz === 110 && nextH <= 125) || (sz === 165 && nextH > 125 && nextH <= 195) || (sz === 230 && nextH > 195));
+                    });
+                    scheduleOscRedraw();
+                };
+                const onUp = () => {
+                    resizer.classList.remove('dragging');
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    saveOscUiPrefs();
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+            });
+        }
+
+        // Draw each oscillator canvas & bind interactive hover crosshair + tooltip
         activeOsc.forEach(o => {
             const cv = wrap.querySelector(`canvas[data-osc-id="${o.id}"]`);
+            const tip = wrap.querySelector(`[data-osc-tip="${o.id}"]`);
             if (!cv) return;
-            const ctx = cv.getContext('2d');
-            const w = cv.width, h = cv.height;
-            ctx.clearRect(0, 0, w, h);
-            const slice = o.data.slice(-160);
-            const valid = slice.filter(v => v !== null && Number.isFinite(v));
-            if (valid.length < 2) return;
-            let mn = o.min !== undefined ? o.min : Math.min(...valid);
-            let mx = o.max !== undefined ? o.max : Math.max(...valid);
-            if (mx - mn < 1e-9) { mx += 1; mn -= 1; }
-            const toY = v => 8 + (1 - (v - mn) / (mx - mn)) * (h - 16);
+            drawOscCanvas(cv, o, -1);
 
-            // Reference lines
-            if (Array.isArray(o.ref)) {
-                ctx.save();
-                ctx.strokeStyle = light ? 'rgba(100,116,139,0.45)' : 'rgba(148,163,184,0.35)';
-                ctx.setLineDash([4, 3]);
-                ctx.lineWidth = 1;
-                o.ref.forEach(rv => {
-                    const y = toY(rv);
-                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-                });
-                ctx.restore();
-            }
-            // Main curve
-            ctx.strokeStyle = o.col;
-            ctx.lineWidth = 1.8;
-            ctx.beginPath();
-            let started = false;
-            for (let i = 0; i < slice.length; i++) {
-                const v = slice[i];
-                if (v === null || !Number.isFinite(v)) { started = false; continue; }
-                const x = (i / (slice.length - 1)) * w;
-                const y = toY(v);
-                if (!started) { ctx.moveTo(x, y); started = true; }
-                else ctx.lineTo(x, y);
-            }
-            ctx.stroke();
+            cv.addEventListener('mousemove', (ev) => {
+                const meta = state.oscMetaMap[o.id];
+                if (!meta || !meta.slice.length) return;
+                const rect = cv.getBoundingClientRect();
+                const mx = ev.clientX - rect.left;
+                const frac = Math.max(0, Math.min(1, (mx - meta.padL) / Math.max(1, meta.plotW)));
+                const relIdx = Math.round(frac * (meta.slice.length - 1));
+                drawOscCanvas(cv, meta.o, relIdx);
+                if (tip) {
+                    const bar = meta.cSlice[relIdx];
+                    const val = meta.slice[relIdx];
+                    const tStr = bar ? formatCandleTime(bar.time, false) : '';
+                    const pxStr = bar ? fmtPx(num(bar.close)) : '';
+                    tip.textContent = `${tStr} · ${fmtOscVal(o.id, val)}${pxStr ? ` · 종가 ${pxStr}` : ''}`;
+                    tip.style.display = 'block';
+                    const tipW = tip.offsetWidth || 180;
+                    const leftPos = Math.max(6, Math.min(rect.width - tipW - 64, mx + 12));
+                    tip.style.left = `${leftPos}px`;
+                }
+            });
+            cv.addEventListener('mouseleave', () => {
+                const meta = state.oscMetaMap[o.id];
+                if (meta) drawOscCanvas(cv, meta.o, -1);
+                if (tip) tip.style.display = 'none';
+            });
         });
+
+        if (!_oscResizeBound) {
+            _oscResizeBound = true;
+            window.addEventListener('resize', () => scheduleOscRedraw());
+        }
     }
 
     // =========================================================================
@@ -1912,7 +2582,7 @@
                 bias: biasStr,
                 statusText,
                 keyLevelsText: res.summary || '-',
-                detailText: it.desc || ''
+                detailText: res.detailText || it.desc || ''
             });
             if (Array.isArray(res.signals)) {
                 res.signals.forEach(s => {
@@ -2010,6 +2680,7 @@
         state.tf = tf || 'dayCandle';
         state.meta = meta || null;
         state.oscHidden = false;
+        state.visibleRange = null;
         recomputeAll();
         updatePackButtons();
     }
@@ -2022,7 +2693,7 @@
     });
 
     window.ChartQuantLabV2 = {
-        VERSION: '2.0.0',
+        VERSION: '2.1.0',
         PACKS,
         ALL_ITEMS,
         bindToolbar,

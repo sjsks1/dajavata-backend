@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v117" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v118" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -702,6 +702,18 @@ def main():
         and "computeTPO" in cql2_js
         and "computePolyRegVP" in cql2_js
         and ".cs-ql2-popover" in cs_css,
+    )
+    check(
+        "v118 Quant Lab V2 Oscillator Axes/Sync/Resize/Crosshair & Weinstein 4-Stage Ribbon/Legend/Guide",
+        "OSC_UI_KEY" in cql2_js
+        and "cql-v2-osc-resizer" in cql2_js
+        and "cql-v2-osc-sync" in cql2_js
+        and "data-osc-size" in cql2_js
+        and "data-osc-expand" in cql2_js
+        and "stageMeta" in cql2_js
+        and "S1 바닥(매집)" in cql2_js
+        and ".cql-v2-osc-resizer" in cs_css
+        and "chart_quant_lab_v2.js?v=3" in idx_html,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
