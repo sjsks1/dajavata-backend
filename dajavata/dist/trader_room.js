@@ -7581,6 +7581,10 @@
                         Storage.WORKSPACE_VAULT_KEYS.forEach(({ key }) => {
                             try { localStorage.removeItem(key); } catch (e) {}
                         });
+                        try { localStorage.removeItem('dajavata_formula_meta_v1'); } catch (e) {}
+                        if (window.ChartFormulaVault && typeof window.ChartFormulaVault.resetAll === 'function') {
+                            try { window.ChartFormulaVault.resetAll(); } catch (e) {}
+                        }
                         if (window.DajavataSuite && typeof window.DajavataSuite.reloadFromStorage === 'function') {
                             window.DajavataSuite.reloadFromStorage();
                         }

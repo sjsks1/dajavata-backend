@@ -322,7 +322,7 @@ def main():
         "v100 Security C-1/C-2 (Alpha Lounge secret stripping & 5-entity escapeHtml + slash XSS)",
         "_strip_profile_secrets" in main_py
         and "_RESERVED_PROFILE_IDS" in main_py
-        and "[\\s/]+on" in main_py
+        and ("(?<=[\\s/\"\\'])on" in main_py or "[\\s/]+on" in main_py)
         and "&quot;" in app_js
         and "&#39;" in app_js,
     )
@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v131" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v132" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -852,7 +852,7 @@ def main():
     )
     check(
         "v130 Smart Hollow Candles Toggle + Custom BarColor 5th Kind (1..10 Rules) + 3 Official Presets (48 Library Items)",
-        "VERSION: '2.2.0'" in cfe_js
+        "VERSION: '2.3.0'" in cfe_js
         and "formula.kind === 'barcolor'" in cfe_js
         and "barcolor: 6" in cfv_js
         and "hollowCandles: false" in cfv_js
@@ -864,19 +864,40 @@ def main():
     )
     check(
         "v131 BarColor Intuitive Legend Ribbon, Rule Hover Highlight, 1-Click Switcher, Live Readout, Guide Modal & Upgraded EVWMA/MFI Formulas",
-        "dajavata-static-v131" in sw_txt
-        and "hasLibraryUpdate" in cfv_js
+        "hasLibraryUpdate" in cfv_js
         and "updateFromLibrary" in cfv_js
-        and "formula_library.json?v=4" in cfv_js
         and "renderLegendRibbon" in cfs_js
         and "openBarcolorGuideModal" in cfs_js
         and "updateLegendLiveReadout" in cfs_js
         and "highlightBarcolorRule" in cfs_js
         and "cfs-bc-tip" in cfs_js
         and "cfs-legend-ribbon" in cfs_css
-        and "eavg(C * V, Fast)" in lib_path.read_text(encoding="utf-8")
-        and "chart_formula_studio.js?v=9" in idx_html
-        and "chart_formula_studio.css?v=8" in idx_html,
+        and "eavg(C * V, Fast)" in lib_path.read_text(encoding="utf-8"),
+    )
+    check(
+        "v132 Full-Site Master Stabilization & Option C Upgrades (P0/P1/P2 Fixes + Real-Stock Preview + Split MTF Custom Sync + Backend Security/SWR/RateLimit)",
+        "dajavata-static-v132" in sw_txt
+        and "resetAll" in cfv_js
+        and "preserveParams" in cfv_js
+        and "formula_library.json?v=5" in cfv_js
+        and "parsePinePlotCall" in cfe_js
+        and "cfs-pine-drawer" in cfs_js
+        and "cfs-leg-fold-btn" in cfs_js
+        and "cfs-vp-body-host" in cfs_js
+        and "cfs-btn-upd" in cfs_css
+        and "customFormulas: false" in cs_js
+        and "if (!combinedRaw.length)" in cs_js
+        and "_djActiveThesisSyncHandler" in suite_js
+        and "import_vault" in ch_js
+        and "if (currentMode !== 'scanner') return;" in app_js
+        and "'formula-vault', 'scanner', 'screener', 'watchlist'" in app_js
+        and "formula-vault-container" in (DIST / "mobile_ux.js").read_text(encoding="utf-8")
+        and "_check_rate_limit" in main_py
+        and "_fetch_stock_briefing_uncached" in main_py
+        and '@app.get("/api/chart/auto")' not in main_py
+        and "concurrency:" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
+        and "chart_formula_studio.js?v=10" in idx_html
+        and "chart_scanner.js?v=107" in idx_html,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

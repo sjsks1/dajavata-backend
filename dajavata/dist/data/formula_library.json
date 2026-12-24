@@ -151,7 +151,7 @@
       "desc": "종가가 직전 20일 최고가를 돌파하면서 거래량이 20일 평균 거래량의 2배 이상 터진 돌파 양봉을 포착합니다.",
       "tags": ["지표신호", "신호검색", "거래량", "신고가"],
       "params": { "Period": 20, "VolMult": 2.0 },
-      "code": "PrevHigh = highest(H, Period);\nVolAvg = ma(V, Period);\nC > PrevHigh(1) and V >= VolAvg * VolMult and C > O"
+      "code": "PrevHigh = highest(H, Period);\nVolAvg = ma(V, Period);\nC > PrevHigh(1) and V > 0 and V >= VolAvg * VolMult and C > O"
     },
     {
       "id": "lib_sig_rsi_oversold_rebound",
@@ -541,7 +541,7 @@
       "desc": "장대양봉 이후 3개의 소형 조정 음봉이 첫 양봉 저점을 지지하고, 5번째 양봉이 첫 양봉 종가를 돌파하는 교과서적 추세 지속 패턴입니다.",
       "tags": ["캔들패턴", "상승지속", "상승삼법"],
       "params": {},
-      "code": "WhiteLine(4) and LongCandle(4) and BlackLine(3) and BlackLine(2) and BlackLine(1) and L(1) > L(4) and WhiteLine and C > C(4)"
+      "code": "WhiteLine(4) and LongCandle(4) and BlackLine(3) and BlackLine(2) and BlackLine(1) and L(1) > L(4) and L(2) > L(4) and L(3) > L(4) and WhiteLine and C > C(4)"
     },
     {
       "id": "lib_candle_bear_engulfing",
@@ -601,7 +601,7 @@
       "desc": "장대음봉 후 3개의 소형 기술적 반등 양봉이 첫 음봉 고점을 넘지 못하고, 5번째 음봉이 저점을 이탈하는 하락 지속 패턴입니다.",
       "tags": ["캔들패턴", "하락지속", "하락삼법"],
       "params": {},
-      "code": "BlackLine(4) and LongCandle(4) and WhiteLine(3) and WhiteLine(2) and WhiteLine(1) and H(1) < H(4) and BlackLine and C < C(4)"
+      "code": "BlackLine(4) and LongCandle(4) and WhiteLine(3) and WhiteLine(2) and WhiteLine(1) and H(1) < H(4) and H(2) < H(4) and H(3) < H(4) and BlackLine and C < C(4)"
     },
     {
       "id": "lib_sig_disparity_psycho_buy",
@@ -651,12 +651,12 @@
       "tags": ["캔들색칠", "영웅문", "VWMACD", "거래량"],
       "params": { "Fast": 12, "Slow": 26, "Sig": 9, "VolMult": 1.5 },
       "rules": [
-        { "name": "🔥 세력 매수 폭발 (거래량 1.5×↑)", "color": "#00e676", "tip": "평균 1.5배 이상 대량 거래가 실린 강한 상승 가속 · 진짜 돌파 핵심 봉!", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO > 0 and VO >= VO(1) and V >= avg(V, 20) * VolMult" },
-        { "name": "강세 가속 (일반)", "color": "#10b981", "tip": "자금 유입과 함께 거래량 가중 상승 모멘텀이 유지되는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO > 0 and VO >= VO(1)" },
-        { "name": "강세 숨고르기 (둔화)", "color": "#38bdf8", "tip": "상승권이나 거래량·모멘텀 탄력이 일시적으로 숨을 고르는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO > 0 and VO < VO(1)" },
-        { "name": "⚠️ 투매 경계 (거래량 1.5×↑ 하락)", "color": "#dc2626", "tip": "평균 1.5배 이상 대량 거래가 동반된 강한 하락 가속 · 리스크 관리 최우선 경고!", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO <= 0 and VO <= VO(1) and V >= avg(V, 20) * VolMult" },
-        { "name": "일반 약세 가속", "color": "#f43f5e", "tip": "거래량 가중 매도 우위가 이어지는 하락 국면.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO <= 0 and VO <= VO(1)" },
-        { "name": "약세 둔화 (반발 탐색)", "color": "#f59e0b", "tip": "하락 탄력이 줄어들며 저점 매수세 유입 여부를 탐색하는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO <= 0 and VO > VO(1)" }
+        { "name": "🔥 세력 매수 폭발 (거래량 1.5×↑)", "color": "#00e676", "tip": "평균 1.5배 이상 대량 거래가 실린 강한 상승 가속 · 진짜 돌파 핵심 봉!", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO > 0 and VO >= VO(1) and V >= avg(V, 20) * VolMult" },
+        { "name": "강세 가속 (일반)", "color": "#10b981", "tip": "자금 유입과 함께 거래량 가중 상승 모멘텀이 유지되는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO > 0 and VO >= VO(1)" },
+        { "name": "강세 숨고르기 (둔화)", "color": "#38bdf8", "tip": "상승권이나 거래량·모멘텀 탄력이 일시적으로 숨을 고르는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO > 0 and VO < VO(1)" },
+        { "name": "⚠️ 투매 경계 (거래량 1.5×↑ 하락)", "color": "#dc2626", "tip": "평균 1.5배 이상 대량 거래가 동반된 강한 하락 가속 · 리스크 관리 최우선 경고!", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO <= 0 and VO <= VO(1) and V >= avg(V, 20) * VolMult" },
+        { "name": "일반 약세 가속", "color": "#f43f5e", "tip": "거래량 가중 매도 우위가 이어지는 하락 국면.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO <= 0 and VO <= VO(1)" },
+        { "name": "약세 둔화 (반발 탐색)", "color": "#f59e0b", "tip": "하락 탄력이 줄어들며 저점 매수세 유입 여부를 탐색하는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO <= 0 and VO > VO(1)" }
       ]
     },
     {

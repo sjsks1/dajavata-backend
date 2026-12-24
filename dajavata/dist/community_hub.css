@@ -1259,6 +1259,28 @@ body.light-theme .mh-rrg-quad-card span,
 body.light-theme .mh-rrg-list-row {
     color: #1e293b !important;
 }
+.al-vault-author { color: #e2e8f0; }
+body.light-theme .al-vault-author { color: #0f172a !important; }
+.al-scanner-imported-banner {
+    margin: 8px 14px 0;
+    padding: 10px 16px;
+    background: linear-gradient(90deg, rgba(37, 99, 235, 0.22), rgba(16, 185, 129, 0.16));
+    border: 1px solid #3b82f6;
+    border-radius: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: #f8fafc;
+    z-index: 50;
+}
+body.light-theme .al-scanner-imported-banner {
+    background: linear-gradient(90deg, #eff6ff, #ecfdf5);
+    border-color: #2563eb;
+    color: #0f172a;
+}
 
 @media (max-width: 640px) {
     .mh-treemap-viewport,

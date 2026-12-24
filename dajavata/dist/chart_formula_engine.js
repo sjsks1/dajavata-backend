@@ -981,7 +981,8 @@
             const out = new Float64Array(N).fill(NaN);
             for (let i = 0; i < N; i++) {
                 if (!Number.isFinite(sp[i]) || !Number.isFinite(sn[i])) continue;
-                out[i] = sn[i] === 0 ? 100 : 100 - 100 / (1 + sp[i] / sn[i]);
+                if (sp[i] === 0 && sn[i] === 0) out[i] = 50;
+                else out[i] = sn[i] === 0 ? 100 : 100 - 100 / (1 + sp[i] / sn[i]);
             }
             return out;
         });
@@ -1002,13 +1003,17 @@
             return out;
         });
         reg(['stochasticsfast', 'stochk', 'ta.stoch'], (args) => {
-            const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 500);
-            const hh = calcHighest(H, p);
-            const ll = calcLowest(L, p);
+            const isPine4 = args.length >= 4;
+            const src = isPine4 ? toSeries(args[0], N) : C;
+            const hiS = isPine4 ? toSeries(args[1], N) : H;
+            const loS = isPine4 ? toSeries(args[2], N) : L;
+            const p = clampPeriod(isPine4 ? args[3] : (args[0] !== undefined ? args[0] : 14), 2, 500);
+            const hh = calcHighest(hiS, p);
+            const ll = calcLowest(loS, p);
             const out = new Float64Array(N).fill(NaN);
             for (let i = 0; i < N; i++) {
                 const rng = hh[i] - ll[i];
-                out[i] = rng > 0 ? ((C[i] - ll[i]) / rng) * 100 : 50;
+                out[i] = rng > 0 ? ((src[i] - ll[i]) / rng) * 100 : 50;
             }
             return out;
         });
@@ -1233,7 +1238,7 @@
             for (let i = 0; i < N; i++) {
                 const den = (sd[i] || 0) + (se[i] || 0) * 0.5;
                 if (!Number.isFinite(su[i]) || !Number.isFinite(sd[i])) continue;
-                out[i] = den > 0 ? ((su[i] + (se[i] || 0) * 0.5) / den) * 100 : 100;
+                out[i] = den > 0 ? ((su[i] + (se[i] || 0) * 0.5) / den) * 100 : (su[i] > 0 ? 1000 : 100);
             }
             return out;
         });
@@ -1671,7 +1676,7 @@
                 case '<': return left < right ? 1 : 0;
                 case '<=': return left <= right ? 1 : 0;
                 case '==': return left === right ? 1 : 0;
-                case '!=': return left !== right ? 1 : 0;
+                case '!=': return (Number.isFinite(left) && Number.isFinite(right) && left !== right) ? 1 : 0;
                 case 'and': return (left !== 0 && Number.isFinite(left) && right !== 0 && Number.isFinite(right)) ? 1 : 0;
                 case 'or': return ((left !== 0 && Number.isFinite(left)) || (right !== 0 && Number.isFinite(right))) ? 1 : 0;
                 default: return NaN;
@@ -1697,7 +1702,7 @@
                 case '<': out[i] = a < b ? 1 : 0; break;
                 case '<=': out[i] = a <= b ? 1 : 0; break;
                 case '==': out[i] = a === b ? 1 : 0; break;
-                case '!=': out[i] = a !== b ? 1 : 0; break;
+                case '!=': out[i] = (Number.isFinite(a) && Number.isFinite(b) && a !== b) ? 1 : 0; break;
                 case 'and': out[i] = (a !== 0 && Number.isFinite(a) && b !== 0 && Number.isFinite(b)) ? 1 : 0; break;
                 case 'or': out[i] = ((a !== 0 && Number.isFinite(a)) || (b !== 0 && Number.isFinite(b))) ? 1 : 0; break;
                 default: out[i] = NaN;
@@ -2030,30 +2035,43 @@
             }
             const mockParams = { ...(params || {}) };
             (formula.argNames || []).forEach(a => { if (!(a in mockParams)) mockParams[a] = 14; });
-            return validateExpression(formula.code, mockParams, (userFuncsList || []).filter(u => u.id !== formula.id));
+            const vRes = validateExpression(formula.code, mockParams, (userFuncsList || []).filter(u => u.id !== formula.id));
+            if (vRes.ok) {
+                const testBuiltins = createBuiltins(buildCandleContext(makeDummyCandles(5)));
+                if (Object.prototype.hasOwnProperty.call(testBuiltins, nm.toLowerCase())) {
+                    vRes.warnings = Array.isArray(vRes.warnings) ? vRes.warnings.slice() : [];
+                    vRes.warnings.push(`'${nm}'은(는) 내장 함수와 이름이 같아 내장 함수가 우선 호출됩니다. 'f_${nm}'처럼 고유한 이름을 권장합니다.`);
+                }
+            }
+            return vRes;
         }
         return { ok: false, error: `지원하지 않는 수식 종류(${formula.kind})입니다.` };
     }
 
-    function computeCacheSignature(formula, candles, datasetKey) {
+    function computeCacheSignature(formula, candles, datasetKey, userFuncsList) {
         const n = candles ? candles.length : 0;
         const last = n > 0 ? candles[n - 1] : null;
         const first = n > 0 ? candles[0] : null;
         const fVer = formula.updatedAt || formula.id || '';
         const pStr = JSON.stringify(formula.params || {});
         const codeStr = formula.kind === 'indicator'
-            ? (formula.plots || []).map(p => (p && p.enabled !== false ? (p.code || '') : '')).join('|')
+            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.width || ''}:${p.code || ''}` : '')).join('|')
             : (formula.kind === 'barcolor'
-                ? (formula.rules || []).map(r => (r && r.enabled !== false ? `${r.color || ''}:${r.code || ''}` : '')).join('|')
-                : (formula.kind === 'shading' ? `${formula.bullCode || ''}|${formula.bearCode || ''}` : (formula.code || '')));
-        return `${datasetKey || ''}|${n}|${first ? first.time : ''}|${last ? `${last.time}:${last.close}:${last.high}:${last.low}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}`;
+                ? `${formula.alpha || 0.9}|` + (formula.rules || []).map(r => (r && r.enabled !== false ? `${r.name || ''}:${r.color || ''}:${r.tip || ''}:${r.code || ''}` : '')).join('|')
+                : (formula.kind === 'shading'
+                    ? `${formula.bullColor || ''}:${formula.bearColor || ''}:${formula.alpha || ''}|${formula.bullCode || ''}|${formula.bearCode || ''}`
+                    : `${formula.side || ''}:${formula.shape || ''}:${formula.color || ''}|${formula.code || ''}`));
+        const ufSig = Array.isArray(userFuncsList) && userFuncsList.length
+            ? userFuncsList.map(u => `${u.name || ''}:${(u.argNames || []).join(',')}:${u.updatedAt || ''}:${(u.code || '').length}:${u.code || ''}`).join(';')
+            : '';
+        return `${datasetKey || ''}|${n}|${first ? first.time : ''}|${last ? `${last.time}:${last.open}:${last.close}:${last.high}:${last.low}:${last.volume}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}|UF:${ufSig.length}:${ufSig}`;
     }
 
     function evaluateFormula(formula, candles, userFuncsList, datasetKey) {
         if (!formula || !Array.isArray(candles) || !candles.length) {
             return { ok: false, error: '캔들 데이터 없음' };
         }
-        const sig = computeCacheSignature(formula, candles, datasetKey);
+        const sig = computeCacheSignature(formula, candles, datasetKey, userFuncsList);
         if (evalCache.has(sig)) {
             return evalCache.get(sig);
         }
@@ -2186,21 +2204,68 @@
             if (!uf || !uf.name) return;
             graph.set(String(uf.name).trim().toLowerCase(), extractReferencedFunctions(uf.code || ''));
         });
-        const visited = new Set();
-        const stack = [rootLow];
+        // 3-color DFS: 0=unvisited, 1=in-stack, 2=done (catches both root cycles A->B->A and sub-cycles A->B->C->B)
+        const color = new Map();
         const dfs = (node, path) => {
+            color.set(node, 1);
             const nexts = graph.get(node) || [];
             for (let i = 0; i < nexts.length; i++) {
                 const nx = nexts[i];
-                if (nx === rootLow) return [...path, nx].join(' → ');
-                if (!graph.has(nx) || visited.has(nx)) continue;
-                visited.add(nx);
-                const hit = dfs(nx, [...path, nx]);
-                if (hit) return hit;
+                if (!graph.has(nx)) continue;
+                const st = color.get(nx) || 0;
+                if (st === 1) {
+                    const idx = path.indexOf(nx);
+                    return [...path.slice(idx >= 0 ? idx : 0), nx].join(' → ');
+                }
+                if (st === 0) {
+                    const hit = dfs(nx, [...path, nx]);
+                    if (hit) return hit;
+                }
             }
+            color.set(node, 2);
             return null;
         };
-        return dfs(rootLow, stack);
+        return dfs(rootLow, [rootLow]);
+    }
+
+    function splitTopLevelArgs(str) {
+        const parts = [];
+        let cur = '';
+        let depth = 0;
+        let quote = '';
+        for (let i = 0; i < str.length; i++) {
+            const ch = str[i];
+            if (quote) {
+                cur += ch;
+                if (ch === quote && str[i - 1] !== '\\') quote = '';
+                continue;
+            }
+            if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+            if (ch === '(' || ch === '[' || ch === '{') { depth++; cur += ch; continue; }
+            if (ch === ')' || ch === ']' || ch === '}') { depth = Math.max(0, depth - 1); cur += ch; continue; }
+            if (ch === ',' && depth === 0) {
+                parts.push(cur.trim());
+                cur = '';
+                continue;
+            }
+            cur += ch;
+        }
+        if (cur.trim()) parts.push(cur.trim());
+        return parts;
+    }
+
+    function parsePinePlotCall(ln) {
+        const m = ln.match(/^plot\s*\(([\s\S]+)\)\s*;?$/i);
+        if (!m) return null;
+        const args = splitTopLevelArgs(m[1]);
+        if (!args.length) return null;
+        const expr = args[0].replace(/^series\s*=\s*/i, '').trim();
+        let name = '';
+        for (let i = 1; i < args.length; i++) {
+            const tm = args[i].match(/^(?:title\s*=\s*)?["']([^"']+)["']$/i);
+            if (tm) { name = tm[1].trim(); break; }
+        }
+        return expr ? { expr, name } : null;
     }
 
     function convertPineCoreToFormula(pineSrc) {
@@ -2235,9 +2300,9 @@
                 params[inpM[1]] = Number(inpM[2]);
                 continue;
             }
-            const plotM = ln.match(/^plot\s*\(([^,)]+)(?:[^)]*title\s*=\s*["']([^"']+)["'])?/i);
-            if (plotM) {
-                plotExprs.push({ name: plotM[2] || `수식 ${plotExprs.length + 1}`, expr: plotM[1].trim() });
+            const plotParsed = parsePinePlotCall(ln);
+            if (plotParsed) {
+                plotExprs.push({ name: plotParsed.name || `수식 ${plotExprs.length + 1}`, expr: plotParsed.expr });
                 continue;
             }
             const cleanLn = ln.replace(/\b(?:var|varip)\s+/g, '').replace(/:=/g, '=').replace(/;$/, '');
@@ -2279,7 +2344,7 @@
     }
 
     window.ChartFormulaEngine = {
-        VERSION: '2.2.0',
+        VERSION: '2.3.0',
         FUNCTION_DOCS,
         tokenize,
         parse,

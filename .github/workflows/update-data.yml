@@ -15,9 +15,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: update-theme-data
+  cancel-in-progress: false
+
 jobs:
   update-data:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -38,11 +43,16 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           SKIP_SUB_HOOKS: "1"
         run: |
-          python update_market_indices.py || true
+          WARNS=""
+          python update_market_indices.py || WARNS="${WARNS}\n- ⚠️ update_market_indices.py failed"
           python update_themes.py
-          python update_quant_hub.py || true
-          python update_market_note.py || true
-          python update_news_wire.py || true
+          python update_quant_hub.py || WARNS="${WARNS}\n- ⚠️ update_quant_hub.py failed"
+          python update_market_note.py || WARNS="${WARNS}\n- ⚠️ update_market_note.py failed"
+          python update_news_wire.py || WARNS="${WARNS}\n- ⚠️ update_news_wire.py failed"
+          if [ -n "$WARNS" ]; then
+            printf "### Update Data Warnings\n%b\n" "$WARNS" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::Some sub-updaters failed:$WARNS"
+          fi
 
       - name: Sync public data caches to all directories (whitelist only — never expose private DBs)
         run: |
@@ -66,5 +76,8 @@ jobs:
             [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true
             [ -f "dajavata/dist/data/$f" ] && git add "dajavata/dist/data/$f" || true
           done
-          git diff --staged --quiet || git commit -m "Auto-update theme data [skip ci]"
-          git push
+          if ! git diff --staged --quiet; then
+            git commit -m "Auto-update theme data [skip ci]"
+            git pull --rebase --autostash origin main || true
+            git push
+          fi

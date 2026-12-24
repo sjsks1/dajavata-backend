@@ -387,6 +387,33 @@ def is_authorized_admin(token: Optional[str] = None, pin: Optional[str] = None) 
                 pass
     return False
 
+import html as _html_lib
+
+_PUBLIC_RATE_BUCKETS: Dict[str, Dict[str, List[float]]] = {}
+_PUBLIC_RATE_LOCK = threading.Lock()
+_LIKE_DEDUP_SET: Dict[str, float] = {}
+
+
+def _check_rate_limit(bucket: str, client_ip: str, max_req: int, window_sec: float) -> None:
+    """IP별 슬라이딩 윈도우 레이트 리밋 (공개 쓰기/AI 엔드포인트 남용 방어)"""
+    ip_key = str(client_ip or "unknown")[:64]
+    now = time.time()
+    cutoff = now - window_sec
+    with _PUBLIC_RATE_LOCK:
+        bmap = _PUBLIC_RATE_BUCKETS.setdefault(bucket, {})
+        if len(bmap) > 2000:
+            # 오래된 IP 버킷 정리
+            stale_ips = [k for k, ts_list in bmap.items() if not ts_list or ts_list[-1] < cutoff]
+            for k in stale_ips:
+                bmap.pop(k, None)
+        arr = [t for t in bmap.get(ip_key, []) if t >= cutoff]
+        if len(arr) >= max_req:
+            bmap[ip_key] = arr
+            raise HTTPException(status_code=429, detail="요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.")
+        arr.append(now)
+        bmap[ip_key] = arr
+
+
 def sanitize_html_content(raw_html: str) -> str:
     """Stored XSS 방어를 위한 위험 태그·프로토콜·이벤트 핸들러 강도 강화 살균"""
     if not raw_html:
@@ -406,12 +433,20 @@ def sanitize_html_content(raw_html: str) -> str:
         cleaned,
         flags=re.IGNORECASE,
     )
-    # 3. 인라인 이벤트 핸들러 제거 (큰따옴표/작은따옴표/무따옴표/개행 및 HTML5 '/' 구분자 우회 포함)
-    cleaned = re.sub(r'[\s/]+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
-    # 4. 위험 URI 스킴(javascript:, vbscript:, data:text/html 등) 무력화
+    # 3. 인라인 이벤트 핸들러 제거 (공백·슬래시·직전 속성 닫는 따옴표 뒤 밀착 우회 포함)
+    cleaned = re.sub(r'(?<=[\s/"\'])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+    # 4. 위험 URI 스킴(javascript:, vbscript:, data:text/html, data:image/svg+xml 및 엔티티 난독화) 무력화
+    def _scrub_uri_attr(m):
+        attr = m.group(1)
+        val = m.group(3) or ""
+        decoded = re.sub(r'[\x00-\x20]+', '', _html_lib.unescape(val)).lower()
+        if decoded.startswith(("javascript:", "vbscript:", "data:text/html", "data:image/svg+xml")):
+            return f'{attr}="#"'
+        return m.group(0)
+
     cleaned = re.sub(
-        r'(href|src|action|formaction|xlink:href)\s*=\s*(["\']?)\s*(?:javascript|vbscript|data\s*:\s*text/html)[^"\'\s>]*\2',
-        r'\1="#"',
+        r'(href|src|action|formaction|xlink:href)\s*=\s*(["\']?)([^"\'>\s]*)\2',
+        _scrub_uri_attr,
         cleaned,
         flags=re.IGNORECASE,
     )
@@ -1062,77 +1097,6 @@ def get_zigzags(df, pct_change=0.15):
         
     return zigzags
 
-@app.get("/api/chart/auto")
-def get_auto_chart(symbol: str):
-    symbol = _validate_ticker_code(symbol)
-    import io
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-    df = fetch_stock_data(symbol, count=400)
-    if df is None:
-        raise HTTPException(status_code=404, detail="Stock not found")
-
-    setup_korean_font()
-    
-    fig = plt.figure(figsize=(14, 8), facecolor='#0B0F19')
-    ax1 = fig.add_subplot(111)
-    
-    ax1.set_facecolor('#111827')
-    ax1.grid(True, color='#1F2937', linestyle='--', linewidth=0.7, alpha=0.7)
-    ax1.tick_params(colors='#9CA3AF', labelsize=10)
-    for spine in ax1.spines.values():
-        spine.set_color('#374151')
-
-    ax1.plot(df['Date'], df['Close'], color='#38BDF8', linewidth=1.8, label='종가 (Close)')
-    
-    zigzags = get_zigzags(df, pct_change=0.15)
-    zz_dates = [df['Date'].iloc[z['index']] for z in zigzags]
-    zz_vals = [z['val'] for z in zigzags]
-    
-    ax1.plot(zz_dates, zz_vals, color='#F59E0B', linestyle='-', linewidth=2.0, marker='o', markersize=6, label='Elliott Waves (ZigZag)')
-    
-    wave_labels = ['1', '2', '3', '4', '5', 'A', 'B', 'C']
-    
-    if len(zigzags) >= 8:
-        recent_zz = zigzags[-8:]
-        for i, z in enumerate(recent_zz):
-            date = df['Date'].iloc[z['index']]
-            val = z['val']
-            offset = 1.04 if z['type'] == 'high' else 0.94
-            color = '#10B981' if i < 5 else '#EF4444'
-            ax1.text(date, val * offset, wave_labels[i], color=color, 
-                     fontsize=15, fontweight='bold', ha='center', va='center',
-                     bbox=dict(boxstyle='circle,pad=0.3', facecolor='#1F2937', edgecolor=color, alpha=0.8))
-    else:
-        for i, z in enumerate(zigzags):
-            date = df['Date'].iloc[z['index']]
-            val = z['val']
-            offset = 1.04 if z['type'] == 'high' else 0.94
-            ax1.text(date, val * offset, str(i), color='#10B981', fontsize=12, fontweight='bold', ha='center', va='center',
-                     bbox=dict(boxstyle='circle,pad=0.3', facecolor='#1F2937', edgecolor='#10B981', alpha=0.8))
-
-    ax1.set_title(f"{symbol} 일봉 차트 자동 작도 분석", fontsize=18, fontweight='bold', color='#F9FAFB', pad=20, loc='left')
-    ax1.set_ylabel("주가 (KRW)", fontsize=11, color='#D1D5DB', labelpad=10)
-    ax1.legend(loc='upper left', facecolor='#1F2937', edgecolor='#374151', labelcolor='#E5E7EB', fontsize=11)
-    ax1.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, p: f"{int(x):,}"))
-
-    latest = df.iloc[-1]
-    info_text = f"현재가: {latest['Close']:,.0f} KRW | 기준일자: {latest['Date'].strftime('%Y-%m-%d')}"
-    ax1.text(0.98, 0.95, info_text, transform=ax1.transAxes, fontsize=11,
-             color='#E5E7EB', horizontalalignment='right', verticalalignment='top',
-             bbox=dict(boxstyle='round,pad=0.6', facecolor='#1F2937', edgecolor='#374151', alpha=0.9))
-
-    fig.autofmt_xdate(bottom=0.08, rotation=15, ha='right')
-    plt.tight_layout()
-
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=200, bbox_inches='tight', facecolor=fig.get_facecolor())
-    buf.seek(0)
-    plt.close(fig)
-
-    return StreamingResponse(buf, media_type="image/png")
-
 # --- Theme calculation logic ---
 THEME_ETF_MAP = {
     "2차전지": "305540",      # TIGER 2차전지테마
@@ -1344,9 +1308,15 @@ def get_effective_kst_slot(file_kst_dt):
 
     return slot_dt
 
+_themes_response_cache = {"ts": 0.0, "data": None}
+
+
 @app.get("/api/themes")
 def get_themes(response: Response):
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    now_t = time.time()
+    if _themes_response_cache["data"] is not None and (now_t - _themes_response_cache["ts"] < 30.0):
+        return _themes_response_cache["data"]
     cache_candidates = [
         'data/theme_cache.json',
         '../data/theme_cache.json',
@@ -1420,7 +1390,10 @@ def get_themes(response: Response):
                             "update": update_str,
                             "score": t.get("score", 100)
                         })
-                    return {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
+                    payload_out = {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
+                    _themes_response_cache["ts"] = time.time()
+                    _themes_response_cache["data"] = payload_out
+                    return payload_out
             except Exception as e:
                 print(f"[Themes] Error reading {cache_file}:", e)
                 
@@ -1484,7 +1457,10 @@ def get_themes(response: Response):
                             "score": 100
                         })
                     if formatted_themes:
-                        return {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
+                        payload_out = {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
+                    _themes_response_cache["ts"] = time.time()
+                    _themes_response_cache["data"] = payload_out
+                    return payload_out
             except Exception as e:
                 print(f"[Themes Fallback] Error reading {detail_file}:", e)
                 
@@ -2380,7 +2356,7 @@ def get_stock_briefing(code: str):
         if age < brief_ttl:
             return cached["data"]
         if age < 1800:
-            # Stale-While-Revalidate: return cached briefing in <5ms and refresh asynchronously
+            # Stale-While-Revalidate: return cached briefing in <5ms and refresh asynchronously without evicting live cache
             with _swr_lock:
                 should_spawn = clean_code not in _briefing_swr_inflight
                 if should_spawn:
@@ -2388,8 +2364,7 @@ def get_stock_briefing(code: str):
             if should_spawn:
                 def _bg_brief():
                     try:
-                        _stock_briefing_cache.pop(clean_code, None)
-                        get_stock_briefing(clean_code)
+                        _fetch_stock_briefing_uncached(clean_code, time.time())
                     except Exception:
                         pass
                     finally:
@@ -2398,6 +2373,11 @@ def get_stock_briefing(code: str):
                 threading.Thread(target=_bg_brief, daemon=True).start()
             return cached["data"]
 
+    return _fetch_stock_briefing_uncached(clean_code, now_ts)
+
+
+def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
+    import urllib.parse
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         'Referer': 'https://m.stock.naver.com/'
@@ -2515,7 +2495,7 @@ def get_stock_briefing(code: str):
 
         result["news"] = news_list
         _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
-        _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=600)
+        _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=1800)
         return result
 
     def _kr_basic():
@@ -2604,7 +2584,7 @@ def get_stock_briefing(code: str):
         result["news"] = news_items
 
     _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
-    _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=600)
+    _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=1800)
     return result
 
 
@@ -3533,7 +3513,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        print(f"[Chart API] unexpected error ({code}): {e}")
+        raise HTTPException(status_code=500, detail="차트 데이터를 불러오는 중 일시적 오류가 발생했습니다.")
 
 _quant_hub_live_cache = {"ts": 0.0, "data": None}
 
@@ -3686,12 +3667,8 @@ def get_quant_calendar_month(year: int = None, month: int = None):
     """임의의 연·월(YYYY, MM)에 대한 5대 증시 캘린더(실적·IPO·분할·배당·거시경제) 실시간 조회"""
     import calendar as pycal
     now_dt = now_kst()
-    y = int(year or now_dt.year)
-    m = int(month or now_dt.month)
-    if m < 1:
-        m = 1
-    if m > 12:
-        m = 12
+    y = max(2015, min(2035, int(year or now_dt.year)))
+    m = max(1, min(12, int(month or now_dt.month)))
     ym_key = f"{y:04d}-{m:02d}"
 
     cached = _calendar_month_cache.get(ym_key)
@@ -4247,7 +4224,7 @@ def _enforce_profile_mutation_auth(
     return owner_secret_raw
 
 
-def _handle_community_action_sync(body: dict, header_owner_secret: str, header_admin_token: str = "") -> dict:
+def _handle_community_action_sync(body: dict, header_owner_secret: str, header_admin_token: str = "", client_ip: str = "") -> dict:
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="유효하지 않은 요청 본문입니다.")
     action = str(body.get("action") or "").strip()
@@ -4320,7 +4297,21 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             raw_fb = body.get("formulaBundle")
             safe_fb = None
             if isinstance(raw_fb, dict) and isinstance(raw_fb.get("formulas"), list):
-                trimmed_formulas = raw_fb.get("formulas")[:15]
+                trimmed_formulas = []
+                for f_item in raw_fb.get("formulas")[:15]:
+                    if not isinstance(f_item, dict):
+                        continue
+                    fc = dict(f_item)
+                    if "name" in fc:
+                        fc["name"] = sanitize_html_content(str(fc["name"]))[:80]
+                    if "desc" in fc:
+                        fc["desc"] = sanitize_html_content(str(fc["desc"]))[:400]
+                    if isinstance(fc.get("rules"), list):
+                        fc["rules"] = [
+                            {**r, "name": sanitize_html_content(str(r.get("name") or ""))[:48], "tip": sanitize_html_content(str(r.get("tip") or ""))[:180]}
+                            for r in fc["rules"][:10] if isinstance(r, dict)
+                        ]
+                    trimmed_formulas.append(fc)
                 try:
                     fb_json = json.dumps(trimmed_formulas, ensure_ascii=False)
                     if len(fb_json) <= 48000:
@@ -4331,6 +4322,19 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                         }
                 except Exception:
                     safe_fb = None
+
+            raw_preview = body.get("chartPreview") or {"candles": [100, 102, 101, 105, 108, 106, 111], "fibLevels": [0.382, 0.618]}
+            try:
+                if len(json.dumps(raw_preview, ensure_ascii=False)) > 48000:
+                    raw_preview = {"candles": [100, 102, 101, 105, 108, 106, 111], "fibLevels": [0.382, 0.618]}
+            except Exception:
+                raw_preview = {"candles": [100, 102, 101, 105, 108, 106, 111], "fibLevels": [0.382, 0.618]}
+            raw_drawings = (body.get("drawings") or [])[:60] if isinstance(body.get("drawings"), list) else []
+            try:
+                if len(json.dumps(raw_drawings, ensure_ascii=False)) > 48000:
+                    raw_drawings = raw_drawings[:20]
+            except Exception:
+                raw_drawings = []
 
             new_item = {
                 "id": f"vault-{int(time.time() * 1000)}",
@@ -4353,8 +4357,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                 "likes": 0,
                 "tags": [sanitize_html_content(str(t))[:16] for t in (body.get("tags") or [])[:6]],
                 "created_at": now_str,
-                "chartPreview": body.get("chartPreview") or {"candles": [100, 102, 101, 105, 108, 106, 111], "fibLevels": [0.382, 0.618]},
-                "drawings": (body.get("drawings") or [])[:60] if isinstance(body.get("drawings"), list) else [],
+                "chartPreview": raw_preview,
+                "drawings": raw_drawings,
                 "formulaBundle": safe_fb,
             }
             vaults = db.setdefault("vaultItems", [])
@@ -4366,8 +4370,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             return {"ok": True, "item": new_item, "profile": _strip_profile_secrets(prof)}
 
         elif action == "import_vault":
-            item_id = str(body.get("itemId") or "")
-            uid = str(body.get("userId") or "").strip()[:64]
+            item_id = str(body.get("itemId") or body.get("id") or "")
+            uid = str(body.get("userId") or body.get("importerId") or "").strip()[:64]
             if uid:
                 _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             for it in db.get("vaultItems") or []:
@@ -4415,10 +4419,21 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
         elif action == "like_item":
             t_type = str(body.get("targetType") or "lounge")
             t_id = str(body.get("targetId") or "")
-            delta = -1 if body.get("unlike") else 1
+            is_unlike = bool(body.get("unlike"))
+            delta = -1 if is_unlike else 1
+            actor_key = hashlib.sha256(f"{t_type}|{t_id}|{header_owner_secret or client_ip}".encode("utf-8")).hexdigest()[:24]
             arr = db.get("vaultItems") if t_type == "vault" else db.get("loungePosts")
             for it in (arr or []):
                 if it.get("id") == t_id:
+                    if len(_LIKE_DEDUP_SET) > 5000:
+                        _LIKE_DEDUP_SET.clear()
+                    already_liked = actor_key in _LIKE_DEDUP_SET
+                    if (not is_unlike and already_liked) or (is_unlike and not already_liked):
+                        return {"ok": True, "likes": _safe_int(it.get("likes"), 0)}
+                    if is_unlike:
+                        _LIKE_DEDUP_SET.pop(actor_key, None)
+                    else:
+                        _LIKE_DEDUP_SET[actor_key] = time.time()
                     it["likes"] = max(0, _safe_int(it.get("likes"), 0) + delta)
                     db["updated_at"] = now_str
                     _save_community_db(db)
@@ -4431,16 +4446,20 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             if not c_body:
                 raise HTTPException(status_code=400, detail="Empty comment")
             c_uid = str(body.get("authorId") or body.get("userId") or "").strip()[:64]
+            if c_uid:
+                _enforce_profile_mutation_auth(c_uid, profiles, body, header_owner_secret, is_admin)
+            c_prof = profiles.get(c_uid) if c_uid else None
             resolved_c_tier = (
                 (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
                 if is_admin
-                else max(1, min(5, _safe_int((profiles.get(c_uid) or {}).get("tier"), 1)))
+                else max(1, min(5, _safe_int((c_prof or {}).get("tier"), 1)))
             )
+            resolved_c_nick = (c_prof and c_prof.get("nickname")) or sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24]
             for p in (db.get("loungePosts") or []):
                 if p.get("id") == t_id:
                     new_c = {
                         "id": f"c-{int(time.time() * 1000)}",
-                        "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                        "authorNick": resolved_c_nick,
                         "authorTier": resolved_c_tier,
                         "body": c_body,
                         "created_at": now_str,
@@ -4489,11 +4508,15 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
         elif action == "submit_research_answer":
             req_id = str(body.get("requestId") or "")
             ans_uid = str(body.get("authorId") or "").strip()[:64]
+            if ans_uid:
+                _enforce_profile_mutation_auth(ans_uid, profiles, body, header_owner_secret, is_admin)
+            ans_prof = profiles.get(ans_uid) if ans_uid else None
             resolved_ans_tier = (
                 (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
                 if is_admin
-                else max(1, min(5, _safe_int((profiles.get(ans_uid) or {}).get("tier"), 1)))
+                else max(1, min(5, _safe_int((ans_prof or {}).get("tier"), 1)))
             )
+            resolved_ans_nick = (ans_prof and ans_prof.get("nickname")) or sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24]
             for rq in (db.get("researchRequests") or []):
                 if rq.get("id") == req_id:
                     ans = {
@@ -4502,7 +4525,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                         "vaultTitle": sanitize_html_content(str(body.get("vaultTitle") or "리서치 분석 답변"))[:100],
                         "comment": sanitize_html_content(str(body.get("comment") or ""))[:800],
                         "authorId": ans_uid,
-                        "authorNick": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
+                        "authorNick": resolved_ans_nick,
                         "authorTier": resolved_ans_tier,
                         "created_at": now_str,
                         "isAccepted": False,
@@ -4550,11 +4573,15 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             owner_secret_raw = str(body.get("ownerSecret") or header_owner_secret or "").strip()
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
             tkt_uid = str(body.get("authorId") or "guest").strip()[:64]
+            if tkt_uid and tkt_uid != "guest":
+                _enforce_profile_mutation_auth(tkt_uid, profiles, body, header_owner_secret, is_admin)
+            tkt_prof = profiles.get(tkt_uid) if tkt_uid else None
             resolved_tkt_tier = (
                 (9 if _safe_int(body.get("authorTier"), 9) >= 9 else max(1, min(5, _safe_int(body.get("authorTier"), 1))))
                 if is_admin
-                else max(1, min(5, _safe_int((profiles.get(tkt_uid) or {}).get("tier"), 1)))
+                else max(1, min(5, _safe_int((tkt_prof or {}).get("tier"), 1)))
             )
+            resolved_tkt_nick = (tkt_prof and tkt_prof.get("nickname")) or sanitize_html_content(str(body.get("authorNick") or "방문자"))[:24]
             new_tkt = {
                 "id": f"tkt-{int(time.time() * 1000)}",
                 "category": str(body.get("category") or "feature")[:24],
@@ -4562,7 +4589,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                 "body": sanitize_html_content(str(body.get("body") or ""))[:2500],
                 "contact": sanitize_html_content(str(body.get("contact") or ""))[:80],
                 "authorId": tkt_uid,
-                "authorNick": sanitize_html_content(str(body.get("authorNick") or "방문자"))[:24],
+                "authorNick": resolved_tkt_nick,
                 "authorTier": resolved_tkt_tier,
                 "isSecret": bool(body.get("isSecret")),
                 "passwordHash": pw_hash,
@@ -4602,6 +4629,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
 
 @app.post("/api/community/action")
 async def post_community_action(req: Request):
+    client_ip = get_client_ip(req)
+    _check_rate_limit("community_action", client_ip, max_req=30, window_sec=60.0)
     try:
         body = await req.json()
     except Exception:
@@ -4612,7 +4641,7 @@ async def post_community_action(req: Request):
         auth_hdr = req.headers.get("authorization") or ""
         if auth_hdr.lower().startswith("bearer "):
             hdr_admin_tok = auth_hdr[7:].strip()
-    return await asyncio.to_thread(_handle_community_action_sync, body, hdr_secret, hdr_admin_tok)
+    return await asyncio.to_thread(_handle_community_action_sync, body, hdr_secret, hdr_admin_tok, client_ip)
 
 
 # --- 트레이더 룸 & 차트 작도 클라우드 백업/복원 API (기기 소유권 시크릿 검증 필수) ---
@@ -4639,12 +4668,24 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
                 stored_hash = str(existing.get("ownerSecretHash") or "")
                 if not stored_hash or not _verify_owner_secret(owner_secret, stored_hash):
                     raise HTTPException(status_code=403, detail="해당 백업의 소유권 검증에 실패했습니다.")
+            t_db = body.get("traderDb") or {}
+            s_dr = body.get("scannerDrawings") or {}
+            try:
+                if len(json.dumps(t_db, ensure_ascii=False)) > 260000 or len(json.dumps(s_dr, ensure_ascii=False)) > 260000:
+                    raise HTTPException(status_code=413, detail="백업 데이터 용량 한도(250KB)를 초과했습니다.")
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(status_code=400, detail="유효하지 않은 백업 형식입니다.")
+            if uid not in users_map and len(users_map) >= 5000:
+                oldest_k = min(users_map.keys(), key=lambda k: str((users_map.get(k) or {}).get("updated_at") or ""))
+                users_map.pop(oldest_k, None)
             users_map[uid] = {
                 "updated_at": now_str,
                 "nickname": sanitize_html_content(str(body.get("nickname") or ""))[:32],
                 "ownerSecretHash": owner_hash,
-                "traderDb": body.get("traderDb") or {},
-                "scannerDrawings": body.get("scannerDrawings") or {},
+                "traderDb": t_db,
+                "scannerDrawings": s_dr,
             }
             if not _save_json_all(TRADER_CLOUD_DB_PATHS, cloud_db):
                 raise HTTPException(status_code=500, detail="서버 저장에 실패했습니다. 잠시 후 다시 시도해 주세요.")
@@ -4661,6 +4702,7 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
 
 @app.post("/api/trader/cloud-sync")
 async def post_trader_cloud_sync(req: Request):
+    _check_rate_limit("trader_cloud_sync", get_client_ip(req), max_req=20, window_sec=60.0)
     try:
         body = await req.json()
     except Exception:
@@ -5109,12 +5151,13 @@ def _cast_long_short_vote_sync(body: dict, header_secret: str, client_ip: str) -
 @app.post("/api/market/long-short/vote")
 async def cast_long_short_vote(req: Request):
     """익일 국내 증시(KOSPI) 롱/숏 1일 1표 익명 투표 (Zero-PII 기기 해시 중복 방지)"""
+    client_ip = get_client_ip(req)
+    _check_rate_limit("long_short_vote", client_ip, max_req=15, window_sec=60.0)
     try:
         body = await req.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON")
     hdr_secret = (req.headers.get("X-Owner-Secret") or "").strip()
-    client_ip = get_client_ip(req)
     return await asyncio.to_thread(_cast_long_short_vote_sync, body, hdr_secret, client_ip)
 
 
@@ -5308,6 +5351,7 @@ def _summarize_news_item_sync(body: dict) -> dict:
 @app.post("/api/news/summarize")
 async def summarize_news_item(req: Request):
     """온디맨드 AI 3줄 요약 (URL/제목 해시 기반 서버 캐싱으로 중복 토큰 소모 0원, 스레드 오프로딩)"""
+    _check_rate_limit("news_summarize", get_client_ip(req), max_req=12, window_sec=60.0)
     try:
         body = await req.json()
     except Exception:

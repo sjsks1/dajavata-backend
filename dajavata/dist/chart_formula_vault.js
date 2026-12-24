@@ -38,7 +38,8 @@
             oscHidden: false,
             chipBarExpanded: false,
             hollowCandles: false,
-            showSignalLabels: true
+            showSignalLabels: true,
+            legendCollapsed: false
         }
     };
 
@@ -247,9 +248,16 @@
         try {
             const shadow = localStorage.getItem(LS_BACKUP_KEY);
             if (shadow) {
-                const arr = JSON.parse(shadow);
-                if (Array.isArray(arr)) {
-                    mem.formulas = arr.map(normalizeFormula).filter(Boolean);
+                const parsed = JSON.parse(shadow);
+                if (Array.isArray(parsed)) {
+                    mem.formulas = parsed.map(normalizeFormula).filter(Boolean);
+                } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.formulas)) {
+                    // Vault v3 pre-load restore object support (when TraderRoom restored before ChartFormulaVault loaded)
+                    mem.formulas = parsed.formulas.map(normalizeFormula).filter(Boolean);
+                    if (Array.isArray(parsed.activeIds)) mem.activeIds = parsed.activeIds.filter(Boolean);
+                    if (Array.isArray(parsed.hiddenIds)) mem.hiddenIds = parsed.hiddenIds.filter(Boolean);
+                    if (Array.isArray(parsed.favorites)) mem.favorites = parsed.favorites.filter(Boolean);
+                    if (parsed.ui && typeof parsed.ui === 'object') mem.ui = { ...mem.ui, ...parsed.ui };
                 }
             }
         } catch (e) {}
@@ -289,7 +297,7 @@
     async function loadOfficialLibrary() {
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=4', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=5', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
@@ -520,20 +528,56 @@
         if (!src || !cur) return false;
         const sig = (f) => JSON.stringify({
             kind: f.kind,
+            scale: f.scale || '',
             desc: f.desc || '',
-            params: f.params || {},
             code: f.code || '',
-            plots: (f.plots || []).map(p => ({ n: p.name, c: p.code, col: p.color })),
+            bullCode: f.bullCode || '',
+            bearCode: f.bearCode || '',
+            bullColor: f.bullColor || '',
+            bearColor: f.bearColor || '',
+            fill: f.fill || null,
+            baselines: f.baselines || [],
+            argNames: f.argNames || [],
+            paramKeys: Object.keys(f.params || {}).sort(),
+            plots: (f.plots || []).map(p => ({ n: p.name, c: p.code, col: p.color, st: p.style })),
             rules: (f.rules || []).map(r => ({ n: r.name, c: r.code, col: r.color, t: r.tip || '' }))
         });
         return sig(src) !== sig(cur);
     }
 
-    function updateFromLibrary(libId) {
+    function updateFromLibrary(libId, opts = { preserveParams: true }) {
         const src = mem.library.find(x => x.id === libId);
         if (!src) return null;
+        // Transitively install or update any library 일반함수 referenced by src
+        if (window.ChartFormulaEngine) {
+            const queue = [src];
+            const seen = new Set([src.id]);
+            while (queue.length) {
+                const cur = queue.shift();
+                const codeBlob = cur.kind === 'indicator'
+                    ? (cur.plots || []).map(p => p.code || '').join('\n')
+                    : (cur.kind === 'barcolor'
+                        ? (cur.rules || []).map(r => r.code || '').join('\n')
+                        : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));
+                const refs = window.ChartFormulaEngine.extractReferencedFunctions(codeBlob);
+                refs.forEach(fnLow => {
+                    const libFn = mem.library.find(x => x.kind === 'function' && String(x.name || '').toLowerCase() === fnLow);
+                    if (libFn && !seen.has(libFn.id)) {
+                        seen.add(libFn.id);
+                        queue.push(libFn);
+                        const fnCopy = cloneDeep(libFn);
+                        fnCopy.history = [];
+                        saveFormula(fnCopy);
+                    }
+                });
+            }
+        }
+        const curItem = mem.formulas.find(f => f.id === libId);
         const copy = cloneDeep(src);
         copy.history = [];
+        if (opts && opts.preserveParams !== false && curItem && curItem.params && typeof curItem.params === 'object') {
+            copy.params = { ...(src.params || {}), ...curItem.params };
+        }
         return saveFormula(copy);
     }
 
@@ -549,7 +593,9 @@
             const cur = queue.shift();
             const codeBlob = cur.kind === 'indicator'
                 ? (cur.plots || []).map(p => p.code || '').join('\n')
-                : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || ''));
+                : (cur.kind === 'barcolor'
+                    ? (cur.rules || []).map(r => r.code || '').join('\n')
+                    : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));
             const refs = window.ChartFormulaEngine.extractReferencedFunctions(codeBlob);
             refs.forEach(fnName => {
                 const uf = ufByName.get(fnName);
@@ -575,7 +621,30 @@
         const normList = arr.map(normalizeFormula).filter(Boolean);
         if (!opts.merge) {
             mem.formulas = normList;
-            if (Array.isArray(payload.activeIds)) mem.activeIds = payload.activeIds.filter(id => normList.some(f => f.id === id));
+            const byId = new Map(normList.map(f => [f.id, f]));
+            const rawAct = Array.isArray(payload.activeIds) ? payload.activeIds : [];
+            const validAct = [];
+            const cnt = { overlay: 0, osc: 0, signal: 0, shading: 0, barcolor: 0 };
+            for (let i = 0; i < rawAct.length; i++) {
+                const id = rawAct[i];
+                const f = byId.get(id);
+                if (!f || f.kind === 'function' || validAct.includes(id)) continue;
+                if (validAct.length >= ACTIVE_LIMITS.total) break;
+                if (f.kind === 'indicator' && f.scale !== 'osc' && cnt.overlay >= ACTIVE_LIMITS.overlay) continue;
+                if (f.kind === 'indicator' && f.scale === 'osc' && cnt.osc >= ACTIVE_LIMITS.osc) continue;
+                if (f.kind === 'signal' && cnt.signal >= ACTIVE_LIMITS.signal) continue;
+                if (f.kind === 'shading' && cnt.shading >= ACTIVE_LIMITS.shading) continue;
+                if (f.kind === 'barcolor' && cnt.barcolor >= ACTIVE_LIMITS.barcolor) continue;
+                validAct.push(id);
+                if (f.kind === 'indicator' && f.scale !== 'osc') cnt.overlay++;
+                else if (f.kind === 'indicator' && f.scale === 'osc') cnt.osc++;
+                else if (f.kind === 'signal') cnt.signal++;
+                else if (f.kind === 'shading') cnt.shading++;
+                else if (f.kind === 'barcolor') cnt.barcolor++;
+            }
+            mem.activeIds = validAct;
+            const actSet = new Set(validAct);
+            mem.hiddenIds = Array.isArray(payload.hiddenIds) ? payload.hiddenIds.filter(id => actSet.has(id)) : [];
             if (Array.isArray(payload.favorites)) mem.favorites = payload.favorites.slice();
             if (payload.ui && typeof payload.ui === 'object') mem.ui = { ...mem.ui, ...payload.ui };
         } else {
@@ -589,6 +658,29 @@
         replaceAllInIdb(mem.formulas);
         emitVaultChange('import');
         return { ok: true, imported: normList.length };
+    }
+
+    async function resetAll() {
+        mem.formulas = [];
+        mem.activeIds = [];
+        mem.hiddenIds = [];
+        mem.favorites = [];
+        mem.ui = {
+            oscHeight: 165,
+            syncMainRange: true,
+            expandedOscId: '',
+            oscHidden: false,
+            chipBarExpanded: false,
+            hollowCandles: false,
+            showSignalLabels: true,
+            legendCollapsed: false
+        };
+        try { localStorage.removeItem(LS_META_KEY); } catch (e) {}
+        try { localStorage.removeItem(LS_BACKUP_KEY); } catch (e) {}
+        if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
+        await replaceAllInIdb([]);
+        emitVaultChange('reset');
+        return true;
     }
 
     // Synchronous Vault v3 compatibility (mirrors DajavataDrawingsVault)
@@ -653,6 +745,7 @@
         importBundle,
         exportAllSync,
         importAllSync,
+        resetAll,
         updateUiPrefs,
         getUiPrefs,
         genId

@@ -693,7 +693,7 @@
             const localSnap = localStorage.getItem('dajavata_cloud_backup_' + state.user.id);
             if (localSnap) {
                 const parsed = JSON.parse(localSnap);
-                localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(parsed.traderDb));
+                try { localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(parsed.traderDb)); } catch (e) {}
                 statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">✓ 이 기기 임시 스냅샷 복원 완료! (${esc(parsed.updated_at)})</span>`;
                 notify('이 기기에 임시 저장된 스냅샷이 복원되었습니다!');
             } else {
@@ -1226,7 +1226,7 @@
                                 <div class="al-vault-footer">
                                     <div style="display:flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8;">
                                         ${renderTierEmblem(it.authorTier || 1, 16)}
-                                        <strong style="color:#e2e8f0;">${esc(it.authorNick)}</strong>
+                                        <strong class="al-vault-author">${esc(it.authorNick)}</strong>
                                         <span>· 가져감 <b style="color:#38bdf8;">${Number(it.imports) || 0}</b></span>
                                         <button type="button" class="al-ghost-btn" data-vault-like="${esc(it.id)}" style="padding:2px 7px; font-size:11.5px;">♥ ${Number(it.likes) || 0}</button>
                                     </div>
@@ -1577,7 +1577,7 @@
             if (!banner) {
                 banner = document.createElement('div');
                 banner.id = 'al-scanner-imported-banner';
-                banner.style.cssText = 'margin:8px 14px 0; padding:10px 16px; background:linear-gradient(90deg, rgba(37,99,235,0.22), rgba(16,185,129,0.16)); border:1px solid #3b82f6; border-radius:10px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; font-size:12.5px; color:#f8fafc; z-index:50;';
+                banner.className = 'al-scanner-imported-banner';
                 scannerContainer.insertBefore(banner, scannerContainer.firstChild);
             }
             banner.innerHTML = `
@@ -2783,9 +2783,18 @@
             notify('커스텀 수식 스튜디오를 불러오지 못했습니다.');
             return;
         }
+        if (typeof window.ChartFormulaVault.init === 'function') {
+            await window.ChartFormulaVault.init();
+        }
         const res = window.ChartFormulaVault.importBundle(it.formulaBundle, { merge: true });
         it.imports = (Number(it.imports) || 0) + 1;
         saveLocalCommunityDb();
+        postCommunityApi({
+            action: 'import_vault',
+            id: itemId,
+            authorId: it.authorId || '',
+            importerId: state.user ? state.user.id : ''
+        }).catch(() => {});
         if (applyToChart) {
             it.formulaBundle.formulas.forEach(f => {
                 if (f && f.id && f.kind !== 'function') window.ChartFormulaVault.setActive(f.id, true);

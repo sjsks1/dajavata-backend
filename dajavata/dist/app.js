@@ -1387,7 +1387,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (view === 'theme' && name) {
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
-                const activeThemeLi = document.querySelector(`#theme-menu-list li[data-action="${previousState.themeAction || 'all'}"]`);
+                const safeThemeAct = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(previousState.themeAction || 'all') : String(previousState.themeAction || 'all').replace(/["\\]/g, '');
+                const activeThemeLi = document.querySelector(`#theme-menu-list li[data-action="${safeThemeAct}"]`);
                 if (activeThemeLi) activeThemeLi.classList.add('active');
                 await loadThemeDetails(name);
                 return true;
@@ -1398,7 +1399,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const stockAction = action || 'stock-rising';
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
-                const stockLi = document.querySelector(`#stock-menu-list li[data-action="${stockAction}"]`);
+                const safeStockAct = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(stockAction) : String(stockAction).replace(/["\\]/g, '');
+                const stockLi = document.querySelector(`#stock-menu-list li[data-action="${safeStockAct}"]`);
                 if (stockLi) stockLi.classList.add('active');
                 const titleText = stockLi ? stockLi.textContent.trim() : '조건별 종목';
                 headerTitle.textContent = titleText;
@@ -1564,7 +1566,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const themeAction = action || 'all';
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
-                const targetLi = document.querySelector(`#theme-menu-list li[data-action="${themeAction}"]`);
+                const safeThAct2 = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(themeAction) : String(themeAction).replace(/["\\]/g, '');
+                const targetLi = document.querySelector(`#theme-menu-list li[data-action="${safeThAct2}"]`);
                 if (targetLi) targetLi.classList.add('active');
                 const titleText = targetLi ? targetLi.textContent.trim() : '전체 테마';
                 headerTitle.textContent = titleText;
@@ -1815,11 +1818,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 'quant-etf-finder', 'quant-calendar', 'quant-guru', 'quant-money-flow',
                 'market-note', 'market-intel',
                 'news-wire', 'news',
-                'community'
+                'community',
+                'formula-vault', 'scanner', 'screener', 'watchlist'
             ]);
             if (v && fastViews.has(v)) {
                 initialDeepLinkDispatched = true;
-                dispatchRouteFromUrl(true);
+                queueMicrotask(() => { dispatchRouteFromUrl(true); });
             }
         } catch (e) {}
     })();
@@ -4198,7 +4202,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 setPageSeo('마켓 인텔리전스 (PULSE)', '장전 반도체 상관, 한·미 공포탐욕·20일 ADR, 관세청 10대 수출 모멘텀, SEIBro 의무보유 해제, 공모주 청약, 5년 시장 밸류에이션');
                 if (window.MarketNote) window.MarketNote.open(undefined, true);
                 const sidebar = document.querySelector('.sidebar');
-                if (sidebar && sidebar.classList.contains('mobile-open')) sidebar.classList.remove('mobile-open');
+                if (sidebar) sidebar.classList.remove('open', 'mobile-open');
+                const sbOv = document.getElementById('sidebar-overlay');
+                if (sbOv) sbOv.classList.remove('visible');
                 return;
             }
             if (act === 'news-wire') {
@@ -4208,7 +4214,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 setPageSeo('실시간 속보 · 공시 와이어 (LIVE)', '국내 실시간 주식 속보·특징주·DART 전자공시와 미국 외신 한글번역·SEC EDGAR(8-K/Form 4) 공시 통합 피드');
                 if (window.NewsWire) window.NewsWire.open(undefined, true);
                 const sidebar = document.querySelector('.sidebar');
-                if (sidebar && sidebar.classList.contains('mobile-open')) sidebar.classList.remove('mobile-open');
+                if (sidebar) sidebar.classList.remove('open', 'mobile-open');
+                const sbOv = document.getElementById('sidebar-overlay');
+                if (sbOv) sbOv.classList.remove('visible');
                 return;
             }
             showMainHomeView(true);
@@ -4582,7 +4590,9 @@ document.addEventListener('DOMContentLoaded', () => {
             window.ChartFormulaStudio.renderVaultPage(fvBox);
         }
         const sidebar = document.querySelector('.sidebar');
-        if (sidebar && sidebar.classList.contains('mobile-open')) sidebar.classList.remove('mobile-open');
+        if (sidebar) sidebar.classList.remove('open', 'mobile-open');
+        const sbOv = document.getElementById('sidebar-overlay');
+        if (sbOv) sbOv.classList.remove('visible');
     }
 
     // AI 차트 스캐너 & 수식 저장고 메뉴 클릭 이벤트
@@ -4602,6 +4612,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
                 await window.ensureChartScannerLoaded();
             }
+            if (currentMode !== 'scanner') return;
             if (window.ChartScanner) {
                 window.ChartScanner.show();
             }
@@ -4787,7 +4798,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         footerThemeToggle.addEventListener('click', () => {
             const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-            localStorage.setItem('dajavata_theme', isLight ? 'dark' : 'light');
+            try { localStorage.setItem('dajavata_theme', isLight ? 'dark' : 'light'); } catch (e) {}
             applySavedThemePreference();
         });
     }
@@ -6846,10 +6857,15 @@ document.addEventListener('DOMContentLoaded', () => {
                         `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`
                     ];
                     for (const pUrl of proxies) {
+                        const pCtrl = new AbortController();
+                        const pTimer = setTimeout(() => pCtrl.abort(), 6000);
                         try {
-                            const r = await fetch(pUrl);
+                            const r = await fetch(pUrl, { signal: pCtrl.signal });
                             if (r.ok) return await r.json();
-                        } catch (err) {}
+                        } catch (err) {
+                        } finally {
+                            clearTimeout(pTimer);
+                        }
                     }
                     return null;
                 };
@@ -7002,7 +7018,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const v = parseQty(rawStr);
                     const cls = v > 0 ? 'pos' : (v < 0 ? 'neg' : '');
                     const sign = v > 0 && !String(rawStr).startsWith('+') ? '+' : '';
-                    return `<span class="${cls}" style="font-weight:700;">${sign}${rawStr || '0'}</span>`;
+                    return `<span class="${cls}" style="font-weight:700;">${sign}${escapeHtml(rawStr || '0')}</span>`;
                 };
 
                 tbodyEl.innerHTML = trends.slice(0, 6).map(d => {
@@ -7010,15 +7026,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     const dtStr = bz.length === 8 ? `${bz.slice(4, 6)}.${bz.slice(6, 8)}` : bz;
                     frnSum += parseQty(d.foreignerPureBuyQuant);
                     orgSum += parseQty(d.organPureBuyQuant);
+                    const closeDisplay = d.closePrice
+                        ? (String(d.closePrice).startsWith('$') || String(d.closePrice).endsWith('원') ? String(d.closePrice) : `${d.closePrice}원`)
+                        : '-';
                     return `
                         <tr>
-                            <td>${dtStr}</td>
-                            <td style="color:#fff; font-weight:700;">${d.closePrice ? (String(d.closePrice).startsWith('$') || String(d.closePrice).endsWith('원') ? d.closePrice : `${d.closePrice}원`) : '-'}</td>
+                            <td>${escapeHtml(dtStr)}</td>
+                            <td style="color:#fff; font-weight:700;">${escapeHtml(closeDisplay)}</td>
                             <td>${fmtSigned(d.foreignerPureBuyQuant)}</td>
                             <td>${fmtSigned(d.organPureBuyQuant)}</td>
                             <td>${fmtSigned(d.individualPureBuyQuant)}</td>
-                            <td>${d.foreignerHoldRatio || '-'}</td>
-                            <td style="color:#cbd5e1;">${d.accumulatedTradingVolume || '-'}</td>
+                            <td>${escapeHtml(d.foreignerHoldRatio || '-')}</td>
+                            <td style="color:#cbd5e1;">${escapeHtml(d.accumulatedTradingVolume || '-')}</td>
                         </tr>
                     `;
                 }).join('');
@@ -7069,15 +7088,19 @@ document.addEventListener('DOMContentLoaded', () => {
             const news = briefingData.news || [];
             if (newsListEl) {
                 if (news.length > 0) {
-                    newsListEl.innerHTML = news.map(n => `
-                        <a href="${escapeHtml(n.url)}" target="_blank" rel="noopener" class="sb-news-item">
+                    newsListEl.innerHTML = news.map(n => {
+                        const rawU = String(n.url || '').trim();
+                        const safeU = /^https?:\/\//i.test(rawU) ? rawU : '#';
+                        return `
+                        <a href="${escapeHtml(safeU)}" target="_blank" rel="noopener noreferrer" class="sb-news-item">
                             <div style="font-size:12.5px; font-weight:700; color:#f8fafc; line-height:1.4; margin-bottom:3px;">${escapeHtml(n.title)}</div>
                             <div style="font-size:11px; color:#94a3b8; display:flex; justify-content:space-between;">
                                 <span>${escapeHtml(n.office)}</span>
                                 <span>${escapeHtml(n.datetime)}</span>
                             </div>
                         </a>
-                    `).join('');
+                    `;
+                    }).join('');
                 } else {
                     const isUsNews = !!(activeStock && window.dajavataIsUsStock(activeStock));
                     const extSourceLabel = isUsNews ? 'Yahoo Finance 원문 ↗' : '네이버 금융 원문 ↗';
@@ -7323,7 +7346,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         document.cookie = `googtrans=/ko/ko; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=${p};${d ? ' domain=' + d + ';' : ''}`;
                     });
                 });
-                localStorage.setItem('dajavata_user_lang', 'ko');
+                try { localStorage.setItem('dajavata_user_lang', 'ko'); } catch (e) {}
                 showToast('한국어 모드로 전환되었습니다.');
 
                 const combo = document.querySelector('.goog-te-combo');
@@ -7341,7 +7364,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (rootDomain !== host) {
                     document.cookie = `googtrans=/ko/en; domain=${rootDomain}; path=/;`;
                 }
-                localStorage.setItem('dajavata_user_lang', 'en');
+                try { localStorage.setItem('dajavata_user_lang', 'en'); } catch (e) {}
                 showToast('영어로 전환 중입니다. (English Mode Activated)');
 
                 const applyEn = () => {

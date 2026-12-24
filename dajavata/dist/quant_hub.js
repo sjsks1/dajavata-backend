@@ -291,7 +291,7 @@
             const url = isKR
                 ? `https://finance.naver.com/item/main.naver?code=${code}`
                 : `https://finance.yahoo.com/quote/${code}`;
-            window.open(url, '_blank');
+            window.open(url, '_blank', 'noopener,noreferrer');
         }
     };
     window.openInDajavataScanner = _preLoadOpenInDajavataScanner;

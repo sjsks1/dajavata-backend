@@ -143,6 +143,7 @@
             'community-hub-container',
             'market-note-container',
             'news-wire-container',
+            'formula-vault-container',
             'sidebar'
         ];
         const observer = new MutationObserver(() => {

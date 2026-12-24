@@ -1297,18 +1297,28 @@
         };
 
         renderDesk();
-        if (!mount._djThesisSyncBound) {
-            mount._djThesisSyncBound = true;
-            const refreshIfAlive = () => {
-                if (!document.body.contains(mount)) return;
-                prefs = loadRoutinePrefs();
-                renderDesk();
-            };
-            window.addEventListener('dajavata:thesis-checks-updated', refreshIfAlive);
-            window.addEventListener('dajavata:vault-restored', refreshIfAlive);
-            window.addEventListener('dajavata:watchlist-updated', refreshIfAlive);
-            window.addEventListener('dajavata:intel-caches-ready', refreshIfAlive);
+        if (window._djActiveThesisSyncHandler) {
+            window.removeEventListener('dajavata:thesis-checks-updated', window._djActiveThesisSyncHandler);
+            window.removeEventListener('dajavata:vault-restored', window._djActiveThesisSyncHandler);
+            window.removeEventListener('dajavata:watchlist-updated', window._djActiveThesisSyncHandler);
+            window.removeEventListener('dajavata:intel-caches-ready', window._djActiveThesisSyncHandler);
         }
+        const refreshIfAlive = () => {
+            if (!document.body.contains(mount)) {
+                window.removeEventListener('dajavata:thesis-checks-updated', refreshIfAlive);
+                window.removeEventListener('dajavata:vault-restored', refreshIfAlive);
+                window.removeEventListener('dajavata:watchlist-updated', refreshIfAlive);
+                window.removeEventListener('dajavata:intel-caches-ready', refreshIfAlive);
+                return;
+            }
+            prefs = loadRoutinePrefs();
+            renderDesk();
+        };
+        window._djActiveThesisSyncHandler = refreshIfAlive;
+        window.addEventListener('dajavata:thesis-checks-updated', refreshIfAlive);
+        window.addEventListener('dajavata:vault-restored', refreshIfAlive);
+        window.addEventListener('dajavata:watchlist-updated', refreshIfAlive);
+        window.addEventListener('dajavata:intel-caches-ready', refreshIfAlive);
     }
 
     // =========================================================================
@@ -2648,15 +2658,21 @@
                 }
             });
         }
-        if (!targetEl._djThemeCapSyncBound) {
-            targetEl._djThemeCapSyncBound = true;
-            window.addEventListener('dajavata:theme-cap-updated', (ev) => {
-                if (ev && ev.detail && ev.detail.source === 'xray') return;
-                if (document.body.contains(targetEl) && xrayState.result) {
-                    renderPortfolioXRay(targetEl);
-                }
-            });
+        if (window._djActiveThemeCapSyncHandler) {
+            window.removeEventListener('dajavata:theme-cap-updated', window._djActiveThemeCapSyncHandler);
         }
+        const onThemeCapSync = (ev) => {
+            if (ev && ev.detail && ev.detail.source === 'xray') return;
+            if (!document.body.contains(targetEl)) {
+                window.removeEventListener('dajavata:theme-cap-updated', onThemeCapSync);
+                return;
+            }
+            if (xrayState.result) {
+                renderPortfolioXRay(targetEl);
+            }
+        };
+        window._djActiveThemeCapSyncHandler = onThemeCapSync;
+        window.addEventListener('dajavata:theme-cap-updated', onThemeCapSync);
 
         const xrSnapBtn = targetEl.querySelector('#dj-xr-snapshot');
         if (xrSnapBtn && xrayState.result) {

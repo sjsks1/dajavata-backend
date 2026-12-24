@@ -14062,7 +14062,7 @@
         const stock = stockArg || state._timelineStock || state.currentStock;
         const fullBars = state.currentCandles || [];
         const rawAll = Array.isArray(state._allTimelineSignals) ? state._allTimelineSignals : [];
-        if (!stock || !rawAll.length || fullBars.length < 10) {
+        if (!stock || fullBars.length < 10) {
             slot.innerHTML = '';
             return;
         }
@@ -14072,7 +14072,7 @@
             : (fullBars.length - 1);
         const tIdxMap = buildCandleTimeIndexMap(fullBars, maxEvalIdx);
 
-        // Enrich every signal with category + causal forward metrics (ICT/HTS + active Quant Lab V2 causal signals)
+        // Enrich every signal with category + causal forward metrics (ICT/HTS + active Quant Lab V2 + active Custom Formulas)
         const v2RawSigs = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
             ? ((window.ChartQuantLabV2.getBottomAnalysisData().allSignals) || []).map(s => ({
                 time: s.time,
@@ -14086,6 +14086,10 @@
             ? window.ChartFormulaStudio.getTimelineSignals()
             : [];
         const combinedRaw = rawAll.concat(v2RawSigs, cfRawSigs);
+        if (!combinedRaw.length) {
+            slot.innerHTML = '';
+            return;
+        }
         const enriched = [];
         const catCounts = { all: 0, settled: 0, buy: 0, sell: 0, ict_buy: 0, ict_sell: 0, hts_buy: 0, hts_sell: 0, v2_buy: 0, v2_sell: 0, cf_buy: 0, cf_sell: 0 };
         for (let i = 0; i < combinedRaw.length; i++) {
@@ -15448,15 +15452,29 @@
         }).filter(Boolean);
         const tlSum = summarizeForwardMetrics(tlEval);
 
-        const v2CompactPng = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getCompactQuantSummary === 'function')
+        const v2OnlyPng = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getCompactQuantSummary === 'function')
             ? window.ChartQuantLabV2.getCompactQuantSummary()
             : [];
         const cfsCompactPng = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getCompactSummary === 'function')
             ? window.ChartFormulaStudio.getCompactSummary()
             : null;
-        if (cfsCompactPng && cfsCompactPng.activeCount > 0) {
-            v2CompactPng.push(cfsCompactPng.summaryLine);
-        }
+        const hasV2Png = v2OnlyPng.length > 0;
+        const hasCfsPng = !!(cfsCompactPng && cfsCompactPng.activeCount > 0);
+        const kpi4Title = hasV2Png && hasCfsPng
+            ? `Quant Lab V2 (${v2OnlyPng.length}) · 커스텀 (${cfsCompactPng.activeCount})`
+            : (hasV2Png
+                ? `Quant Lab V2 활성 (${v2OnlyPng.length}종)`
+                : (hasCfsPng ? `커스텀 수식 활성 (${cfsCompactPng.activeCount}종)` : '데이터 출처 · 테마'));
+        const kpi4Val = hasV2Png
+            ? String(v2OnlyPng[0]).slice(0, 22)
+            : (hasCfsPng ? String(cfsCompactPng.names[0] || cfsCompactPng.summaryLine).slice(0, 22) : String(stock.theme || '대표 종목').split('/')[0].slice(0, 14));
+        const kpi4Sub = hasV2Png && hasCfsPng
+            ? String(cfsCompactPng.summaryLine).slice(0, 34)
+            : (v2OnlyPng.length > 1
+                ? String(v2OnlyPng[1]).slice(0, 34)
+                : (hasCfsPng && cfsCompactPng.lines && cfsCompactPng.lines.length
+                    ? String(cfsCompactPng.lines[0]).slice(0, 34)
+                    : `${dsMeta.provider || (isOv ? 'US API' : 'KRX API')} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`));
         const kpis = [
             {
                 k: '시나리오 기준가 (손절 / 1차 목표)',
@@ -15474,11 +15492,9 @@
                 sub: `+5봉 ${tlSum.avg5 !== null ? `${tlSum.avg5 >= 0 ? '+' : ''}${tlSum.avg5.toFixed(1)}%` : '-'} · +20봉 ${tlSum.avg20 !== null ? `${tlSum.avg20 >= 0 ? '+' : ''}${tlSum.avg20.toFixed(1)}%` : '-'}`
             },
             {
-                k: v2CompactPng.length ? `Quant Lab V2 활성 (${v2CompactPng.length}종)` : '데이터 출처 · 테마',
-                v: v2CompactPng.length ? String(v2CompactPng[0]).slice(0, 22) : String(stock.theme || '대표 종목').split('/')[0].slice(0, 14),
-                sub: v2CompactPng.length > 1
-                    ? String(v2CompactPng[1]).slice(0, 34)
-                    : `${dsMeta.provider || (isOv ? 'US API' : 'KRX API')} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`
+                k: kpi4Title,
+                v: kpi4Val,
+                sub: kpi4Sub
             }
         ];
 
@@ -15607,6 +15623,9 @@
                         });
                     }
                     if (typeof resizeDrawingOverlay === 'function') resizeDrawingOverlay();
+                    if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.recomputeAllActive === 'function') {
+                        window.ChartFormulaStudio.recomputeAllActive();
+                    }
                     if (typeof redrawDrawings === 'function') redrawDrawings();
                 });
             }
@@ -15717,6 +15736,9 @@
                 { stateKey: 'showSupportLine', ind: 'support-line' }
             ];
             const qlApi = window.ChartQuantLab;
+            const ql2Api = window.ChartQuantLabV2;
+            const cfvApi = window.ChartFormulaVault;
+            const cfsApi = window.ChartFormulaStudio;
             if (!state._cleanViewSaved) {
                 const snap = {};
                 let anyActive = false;
@@ -15737,8 +15759,20 @@
                     const qlActive = typeof qlApi.getActiveKeys === 'function' ? qlApi.getActiveKeys() : [];
                     if (qlActive.length > 0) anyActive = true;
                 }
+                let ql2Keys = [];
+                if (ql2Api && typeof ql2Api.getActiveKeys === 'function') {
+                    ql2Keys = ql2Api.getActiveKeys().slice();
+                    if (ql2Keys.length > 0) anyActive = true;
+                }
+                let cfVisibleIds = [];
+                if (cfvApi && typeof cfvApi.getActiveFormulas === 'function') {
+                    cfVisibleIds = cfvApi.getActiveFormulas().filter(f => !cfvApi.isHidden(f.id)).map(f => f.id);
+                    if (cfVisibleIds.length > 0) anyActive = true;
+                }
                 if (!anyActive) return false;
                 snap.qlSnap = qlSnap;
+                snap.ql2Keys = ql2Keys;
+                snap.cfVisibleIds = cfVisibleIds;
                 state._cleanViewSaved = snap;
 
                 keys.forEach(({ stateKey, ind }) => {
@@ -15776,6 +15810,13 @@
                     });
                     qlApi.applyPresetSnapshot(allOff);
                 }
+                if (ql2Api && typeof ql2Api.applyCustomKeys === 'function' && ql2Keys.length > 0) {
+                    ql2Api.applyCustomKeys([]);
+                }
+                if (cfvApi && typeof cfvApi.setHidden === 'function' && cfVisibleIds.length > 0) {
+                    cfVisibleIds.forEach(id => cfvApi.setHidden(id, true));
+                    if (cfsApi && typeof cfsApi.recomputeAllActive === 'function') cfsApi.recomputeAllActive();
+                }
                 refreshMarkersAndSeries();
                 redrawDrawings();
                 return true;
@@ -15812,6 +15853,13 @@
                 }
                 if (qlApi && typeof qlApi.applyPresetSnapshot === 'function' && snap.qlSnap) {
                     qlApi.applyPresetSnapshot(snap.qlSnap);
+                }
+                if (ql2Api && typeof ql2Api.applyCustomKeys === 'function' && Array.isArray(snap.ql2Keys) && snap.ql2Keys.length > 0) {
+                    ql2Api.applyCustomKeys(snap.ql2Keys);
+                }
+                if (cfvApi && typeof cfvApi.setHidden === 'function' && Array.isArray(snap.cfVisibleIds) && snap.cfVisibleIds.length > 0) {
+                    snap.cfVisibleIds.forEach(id => cfvApi.setHidden(id, false));
+                    if (cfsApi && typeof cfsApi.recomputeAllActive === 'function') cfsApi.recomputeAllActive();
                 }
                 refreshMarkersAndSeries();
                 redrawDrawings();
@@ -16963,7 +17011,9 @@
         kalman: false,
         gaussian: false,
         donchian: false,
-        td9: false
+        td9: false,
+        // [v132] Opt-in Custom Formula Mirroring (default OFF)
+        customFormulas: false
     });
 
     function loadSplitMtfPrefs() {
@@ -17465,6 +17515,83 @@
                 ctx.fillText(`VCP ${vcp.contracted ? '수축' : '베이스'} (-${vcp.depthPct.toFixed(1)}%) · Pivot ${formatPrice(vcp.pivotHigh, isOv)}`, x1 + 5, Math.max(12, yTop - 5));
                 ctx.restore();
             }
+        }
+
+        // 5. [v132 Opt-in] Custom Formula Price Overlays & BarColor Mirroring on Split MTF
+        if (prefs.customFormulas && window.ChartFormulaVault && window.ChartFormulaEngine && candles.length >= 5) {
+            const cfV = window.ChartFormulaVault;
+            const cfE = window.ChartFormulaEngine;
+            const ufs = cfV.getUserFunctions();
+            const actives = cfV.getActiveFormulas().filter(f => !cfV.isHidden(f.id));
+            const lrCf = ts.getVisibleLogicalRange();
+            const fromCf = lrCf ? Math.max(0, Math.floor(lrCf.from) - 2) : 0;
+            const toCf = lrCf ? Math.min(candles.length - 1, Math.ceil(lrCf.to) + 2) : candles.length - 1;
+            const hasSplitBC = actives.some(f => f.kind === 'barcolor');
+            try {
+                cs.applyOptions({
+                    upColor: hasSplitBC ? 'rgba(0,0,0,0)' : '#ef4444',
+                    downColor: hasSplitBC ? 'rgba(0,0,0,0)' : '#3b82f6',
+                    borderVisible: hasSplitBC,
+                    borderUpColor: '#ef4444',
+                    borderDownColor: '#3b82f6'
+                });
+            } catch (e) {}
+            const dsKey = `split_${state.currentStock ? state.currentStock.code : ''}_${prefs.tfMode || 'auto'}`;
+            let barSpan = 6;
+            if (toCf > fromCf) {
+                const xA = ts.timeToCoordinate(candles[fromCf].time);
+                const xB = ts.timeToCoordinate(candles[Math.min(toCf, fromCf + 1)].time);
+                if (xA != null && xB != null) barSpan = Math.max(2, Math.abs(xB - xA));
+            }
+            const bodyW = Math.max(2, Math.min(24, Math.round(barSpan * 0.66)));
+            actives.forEach(f => {
+                if (f.kind === 'barcolor') {
+                    const res = cfE.evaluateFormula(f, candles, ufs, dsKey);
+                    if (!res || !res.ok || !Array.isArray(res.rules)) return;
+                    ctx.save();
+                    for (let i = fromCf; i <= toCf; i++) {
+                        let col = null;
+                        for (let r = 0; r < res.rules.length; r++) {
+                            const vals = res.rules[r].values;
+                            if (vals && vals[i] !== 0 && Number.isFinite(vals[i])) { col = res.rules[r].color; break; }
+                        }
+                        if (!col) continue;
+                        const x = ts.timeToCoordinate(candles[i].time);
+                        const yO = cs.priceToCoordinate(candles[i].open);
+                        const yC = cs.priceToCoordinate(candles[i].close);
+                        if (x == null || yO == null || yC == null || x < 0 || x > rightEdge) continue;
+                        ctx.globalAlpha = res.alpha || 0.88;
+                        ctx.fillStyle = col;
+                        ctx.fillRect(x - bodyW / 2, Math.min(yO, yC), bodyW, Math.max(1.5, Math.abs(yC - yO)));
+                    }
+                    ctx.restore();
+                } else if (f.kind === 'indicator' && f.scale === 'price') {
+                    const res = cfE.evaluateFormula(f, candles, ufs, dsKey);
+                    if (!res || !res.ok || !Array.isArray(res.plots)) return;
+                    res.plots.forEach(pl => {
+                        ctx.save();
+                        ctx.strokeStyle = pl.color || '#38bdf8';
+                        ctx.lineWidth = pl.width || 1.5;
+                        if (pl.style === 'dashed') ctx.setLineDash([4, 3]);
+                        ctx.beginPath();
+                        let started = false;
+                        for (let i = fromCf; i <= toCf; i++) {
+                            const v = pl.values[i];
+                            if (!Number.isFinite(v)) { started = false; continue; }
+                            const x = ts.timeToCoordinate(candles[i].time);
+                            const y = cs.priceToCoordinate(v);
+                            if (x == null || y == null || x < 0 || x > rightEdge) { started = false; continue; }
+                            if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+                        }
+                        ctx.stroke();
+                        ctx.restore();
+                    });
+                }
+            });
+        } else if (state.splitMtfSeries) {
+            try {
+                cs.applyOptions({ upColor: '#ef4444', downColor: '#3b82f6', borderVisible: false });
+            } catch (e) {}
         }
     }
 
@@ -18016,6 +18143,12 @@
                     ${chk('gaussian', '가우시안 4극')}
                     ${chk('donchian', '돈치안 20')}
                     ${chk('td9', 'TD 시퀀셜 9')}
+                </div>
+            </div>
+            <div class="cs-split-pop-sec">
+                <div class="cs-split-pop-title">🧩 커스텀 수식 스튜디오 (선택 동기화)</div>
+                <div class="cs-split-pop-grid">
+                    ${chk('customFormulas', '커스텀 오버레이·캔들색칠 동기화')}
                 </div>
             </div>
             <div class="cs-split-pop-actions">

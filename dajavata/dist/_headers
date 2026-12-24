@@ -5,6 +5,12 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), microphone=(), camera=()
 
+/
+  Cache-Control: public, max-age=0, must-revalidate
+
+/index.html
+  Cache-Control: public, max-age=0, must-revalidate
+
 /sw.js
   Cache-Control: public, max-age=0, must-revalidate
 
@@ -109,6 +115,9 @@
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
 /dajavata_pro.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/dajavata_suite.css
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
 /favicon.svg
