@@ -4,6 +4,7 @@ DAJAVATA Permanent Static Regression Guard (tests/static_guard.py)
 Runs in ~3 seconds before every deploy to catch syntax errors, import crashes,
 security regressions, and previously-fixed P0/P1/P2 bugs.
 """
+import json
 import os
 import py_compile
 import re
@@ -408,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v126" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v127" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -815,13 +816,30 @@ def main():
     )
     check(
         "v126 Formula Studio Dynamic Plots (+ 수식 추가 up to 20, 삭제, Dynamic Cloud Fill A/B, 20-Plot Pine Converter)",
-        "dajavata-static-v126" in sw_txt
-        and "const MAX_PLOTS = 20;" in cfv_js
+        "const MAX_PLOTS = 20;" in cfv_js
         and "const MAX_PLOTS = 20;" in cfs_js
         and "cfs-add-plot" in cfs_js
         and "cfs-del-plot" in cfs_js
-        and "plotExprs.slice(0, 20)" in cfe_js
-        and "chart_formula_studio.js?v=4" in idx_html,
+        and "plotExprs.slice(0, 20)" in cfe_js,
+    )
+    lib_data = json.loads(lib_path.read_text(encoding="utf-8")) if lib_path.is_file() else {}
+    check(
+        "v127 Kiwoom 95%+ Engine Spec (date/time/amount, M-param, Korean aliases, 11 candle fns, 14 indicators), 45-Formula Official Library & Subcat Filters",
+        "dajavata-static-v127" in sw_txt
+        and "VERSION: '2.1.0'" in cfe_js
+        and "env.whiteline" in cfe_js
+        and "env.amount" in cfe_js
+        and "env.date" in cfe_js
+        and "'만일'" in cfe_js
+        and "reg(['lrl'" in cfe_js
+        and "reg(['rvi'" in cfe_js
+        and "reg(['vr'" in cfe_js
+        and "collectSmartWarnings" in cfe_js
+        and len(lib_data.get("items", [])) >= 45
+        and "cfs-lib-subcats" in cfs_js
+        and "cfs-vp-lib-subcats" in cfs_js
+        and "formula_library.json?v=2" in cfv_js
+        and "chart_formula_studio.js?v=5" in idx_html,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

@@ -16,37 +16,46 @@
     // 1. Function Documentation Catalog (for in-editor 함수설명 panel)
     // ------------------------------------------------------------------------
     const FUNCTION_DOCS = [
-        { cat: '기본 시계열', sig: 'O, H, L, C, V', desc: '시가·고가·저가·종가·거래량 (Open/High/Low/Close/Volume 소문자 가능)' },
+        { cat: '기본 시계열', sig: 'O, H, L, C, V, amount', desc: '시가·고가·저가·종가·거래량·거래대금(백만원) (소문자 및 Open/Close 등 지원)' },
         { cat: '기본 시계열', sig: 'C(n) 또는 close[n]', desc: 'n봉 전 과거값 참조 (예: C(1) = 직전 봉 종가)' },
-        { cat: '기본 시계열', sig: 'M, TP, PreDayClose', desc: '중심가 (H+L)/2, 대표가 (H+L+C)/3, 전일 종가' },
-        { cat: '이동평균', sig: 'ma(src, n) / avg(src, n)', desc: '단순이동평균 (별칭: sma, ta.sma)' },
-        { cat: '이동평균', sig: 'eavg(src, n) / ema(src, n)', desc: '지수이동평균 (별칭: ta.ema)' },
-        { cat: '이동평균', sig: 'wavg(src, n) / wma(src, n)', desc: '가중이동평균 (별칭: ta.wma)' },
+        { cat: '기본 시계열', sig: 'date, time, Today', desc: '봉 일자(YYYYMMDD), 봉 시각(HHMMSS), 오늘 날짜 (예: date != date(1))' },
+        { cat: '기본 시계열', sig: 'M, TP, PreDayOpen/High/Low/Close', desc: '중심가 (H+L)/2, 대표가 (H+L+C)/3, 전일 시·고·저·종가' },
+        { cat: '이동평균', sig: 'ma(src, n, m) / avg(src, n, m) / 평균', desc: '단순이동평균 (3번째 인자 m=m봉 전 값, 별칭: sma, ta.sma)' },
+        { cat: '이동평균', sig: 'eavg(src, n, m) / ema / 지수평균', desc: '지수이동평균 (3번째 인자 m 지원, 별칭: ta.ema)' },
+        { cat: '이동평균', sig: 'wavg(src, n, m) / wma / 가중평균', desc: '가중이동평균 (3번째 인자 m 지원, 별칭: ta.wma)' },
         { cat: '이동평균', sig: 'rma(src, n) / wilder(src, n)', desc: 'Wilder 평활 이동평균 (별칭: ta.rma)' },
         { cat: '이동평균', sig: 'dema(src, n), tema(src, n), hma(src, n)', desc: '이중/삼중 지수이동평균 및 Hull 이동평균' },
+        { cat: '이동평균', sig: 't3(src, n, v), vidya(src, n)', desc: 'Tillson T3 저지연 이평 / CMO 변동성 적응형 VIDYA' },
         { cat: '이동평균', sig: 'vwma(src, n), kama(src, n)', desc: '거래량 가중 이동평균 / Kaufman 적응형 이동평균' },
         { cat: '모멘텀', sig: 'rsi(n) 또는 rsi(src, n)', desc: 'Wilder RSI (키움 1인자·파인 2인자 모두 지원, 별칭: ta.rsi)' },
-        { cat: '모멘텀', sig: 'macd(short, long)', desc: 'EMA(short) - EMA(long) (3인자 macd(src, s, l) 지원)' },
+        { cat: '모멘텀', sig: 'macd(s, l), signal(s, l, sig)', desc: 'MACD선 및 MACD 시그널선 (eavg(MACD, sig))' },
         { cat: '모멘텀', sig: 'cci(n), mfi(n), roc(src, n), mom(src, n)', desc: 'CCI · 자금흐름지수 MFI · 변화율 ROC · 모멘텀' },
-        { cat: '모멘텀', sig: 'stochasticsFast(n), stochasticsSlow(n, m)', desc: '스토캐스틱 Fast %K / Slow %K (별칭: stochK, stochD)' },
+        { cat: '모멘텀', sig: 'stochasticsFast(n), stochasticsSlow(n, m), stochRsi(r, s)', desc: '스토캐스틱 Fast/Slow %K·%D 및 StochRSI' },
         { cat: '모멘텀', sig: 'williamsR(n), cmo(src, n), dpo(src, n), trix(src, n)', desc: 'Williams %R · Chande Momentum · DPO · TRIX' },
-        { cat: '변동성·추세', sig: 'atr(n), tr()', desc: '평균진폭 ATR(Wilder) 및 True Range' },
-        { cat: '변동성·추세', sig: 'stdev(src, n)', desc: '표준편차 (별칭: std, ta.stdev)' },
+        { cat: '모멘텀', sig: 'disparity(n), psycho(n), rmi(n, m)', desc: '이격도(%) · 투자심리도(0~100) · 상대모멘텀지수 RMI' },
+        { cat: '변동성·추세', sig: 'atr(n), tr(), rvi(n)', desc: '평균진폭 ATR(Wilder) · True Range · 상대변동성지수 RVI' },
+        { cat: '변동성·추세', sig: 'stdev(src, n, m) / 표준편차', desc: '표준편차 (3번째 인자 m 지원, 별칭: std, ta.stdev)' },
+        { cat: '변동성·추세', sig: 'lrl(n), lrs(n), stdError(src, n)', desc: '선형회귀선 LRL · 회귀 기울기 LRS · 표준오차(표준오차밴드용)' },
         { cat: '변동성·추세', sig: 'bbandsUp(n, k) / bbandsDown(n, k) / bbandsC(n)', desc: '볼린저밴드 상단·하단·중심선 (src 지정 3인자 지원)' },
+        { cat: '변동성·추세', sig: 'envelopeUp(n, pct) / envelopeDown(n, pct)', desc: '엔벨로프 상·하단 채널 (MA ± pct%)' },
         { cat: '변동성·추세', sig: 'keltnerUp(n, k) / keltnerDown(n, k)', desc: '켈트너 채널 상단·하단 (EMA ± k*ATR)' },
         { cat: '변동성·추세', sig: 'adx(n), diplus(n), diminus(n)', desc: '방향성 지표 ADX · +DI · -DI' },
         { cat: '변동성·추세', sig: 'supertrend(n, mult), sar(step, max)', desc: '슈퍼트렌드 추세선 · Parabolic SAR' },
-        { cat: '변동성·추세', sig: 'obv(), vwap()', desc: '누적 거래량 OBV · 세션/누적 VWAP' },
-        { cat: '시계열·이벤트', sig: 'highest(src, n), lowest(src, n)', desc: '최근 n봉 최고가·최저가 (1인자 highest(n)는 H/L 기본)' },
-        { cat: '시계열·이벤트', sig: 'sum(src, n), cum(src)', desc: '최근 n봉 합계 / 전체 누적합' },
+        { cat: '거래량·자금', sig: 'OBV / obv(), vwap(), AD / ad()', desc: '누적 거래량 OBV(무괄호 가능) · VWAP · 누적분산선 A/D' },
+        { cat: '거래량·자금', sig: 'vr(n), cmf(n), cho(s, l), forceIndex(n), eom(n)', desc: '거래량비율 VR · 차이킨 CMF/CHO · 엘더 ForceIndex · EOM' },
+        { cat: '캔들 패턴', sig: 'WhiteLine, BlackLine, Doji, LongCandle, Marubozu', desc: '양봉·음봉·도지·장대봉·마루보즈 (과거 참조 BlackLine(1) 지원)' },
+        { cat: '캔들 패턴', sig: 'Body, UpShadow, DownShadow, Height', desc: '몸통·윗꼬리·아랫꼬리·전체 길이 (예: DownShadow > Body * 2)' },
+        { cat: '캔들 패턴', sig: 'Engulfing, Harami', desc: '장악형 · 잉태형 패턴 (예: BlackLine(1) and WhiteLine and Engulfing)' },
+        { cat: '시계열·이벤트', sig: 'highest(src, n, m) / 최고값, lowest(src, n, m) / 최저값', desc: '최근 n봉 최고·최저값 (3번째 인자 m봉 전 지원)' },
+        { cat: '시계열·이벤트', sig: 'sum(src, n, m) / 합계, cum(src)', desc: '최근 n봉 합계(m봉 전 지원) / 전체 누적합' },
         { cat: '시계열·이벤트', sig: 'crossup(a, b) / crossdown(a, b)', desc: '상향 돌파 / 하향 돌파 (별칭: ta.crossover, ta.crossunder)' },
         { cat: '시계열·이벤트', sig: 'valueWhen(nth, cond, src)', desc: 'cond가 참이었던 최근 nth번째(1=가장 최근) 시점의 src 값' },
         { cat: '시계열·이벤트', sig: 'barsSince(cond)', desc: '마지막으로 cond가 참이었던 이후 경과 봉 수' },
         { cat: '시계열·이벤트', sig: 'highestSince(nth, cond, src) / lowestSince(...)', desc: '최근 nth번째 cond 발생 이후의 최고값 / 최저값' },
         { cat: '시계열·이벤트', sig: 'shift(src, n) / ref(src, n)', desc: '과거(+n) 또는 미래(-n, 경고표시) 봉 이동' },
         { cat: '시계열·이벤트', sig: 'rising(src, n), falling(src, n), countIf(cond, n)', desc: 'n봉 연속 상승/하락, 최근 n봉 중 조건 참 횟수' },
-        { cat: '조건·수학', sig: 'if(cond, a, b) 또는 cond ? a : b', desc: '조건이 참이면 a, 거짓이면 b 반환 (별칭: iff)' },
-        { cat: '조건·수학', sig: 'abs, max, min, sqrt, pow, log, exp, round, nz, clamp', desc: '표준 수학 함수 및 NaN 대체 nz(x, 0)' }
+        { cat: '조건·수학', sig: 'if(cond, a, b) / 만일(cond, a, b) 또는 cond ? a : b', desc: '조건이 참이면 a, 거짓이면 b 반환 (별칭: iff, 만일)' },
+        { cat: '조건·수학', sig: 'abs, max, min, sqrt, pow, log, exp, round, nz, na, clamp', desc: '표준 수학 함수 · NaN 대체 nz(x, 0) · 빈 값 na()' }
     ];
 
     // ------------------------------------------------------------------------
@@ -160,11 +169,17 @@
 
             // Two-character operators
             const two = s.slice(i, i + 2);
+            if (two === '=>' || two === '=<') {
+                throw makeSyntaxError(`비교 연산자 순서 오류('${two}'): '${two === '=>' ? '>=' : '<='}' 형태로 입력해 주세요.`, line, startCol);
+            }
             if (two === ':=' || two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '&&' || two === '||' || two === '<>') {
                 const normOp = two === '&&' ? 'and' : (two === '||' ? 'or' : (two === '<>' ? '!=' : two));
                 tokens.push({ type: 'OP', value: normOp, line, col: startCol });
                 i += 2; col += 2;
                 continue;
+            }
+            if (ch === '&' || ch === '|') {
+                throw makeSyntaxError(`논리 연산자 '${ch}'는 두 글자('${ch}${ch}' 또는 '${ch === '&' ? 'and' : 'or'}')로 입력해 주세요.`, line, startCol);
             }
 
             // Single-character operators & punctuation
@@ -760,18 +775,25 @@
             names.forEach(nm => { map[nm.toLowerCase()] = fn; });
         };
 
-        // Moving Averages
-        reg(['ma', 'avg', 'sma', 'ta.sma'], (args) => calcSma(toSeries(args[0], N), args[1]));
-        reg(['eavg', 'ema', 'ta.ema'], (args) => calcEma(toSeries(args[0], N), args[1]));
-        reg(['wavg', 'wma', 'ta.wma'], (args) => calcWma(toSeries(args[0], N), args[1]));
-        reg(['rma', 'wilder', 'ta.rma'], (args) => calcRma(toSeries(args[0], N), args[1]));
+        const withOffset = (series, mArg) => {
+            if (mArg === undefined) return series;
+            const m = Math.round(toScalar(mArg, 0));
+            if (m < 0) ctx.hasLookahead = true;
+            return m !== 0 ? calcShift(series, m) : series;
+        };
+
+        // Moving Averages (support Kiwoom 3rd arg M = previous-bar offset + Korean aliases)
+        reg(['ma', 'avg', 'sma', 'ta.sma', '평균'], (args) => withOffset(calcSma(toSeries(args[0], N), args[1]), args[2]));
+        reg(['eavg', 'ema', 'ta.ema', '지수평균'], (args) => withOffset(calcEma(toSeries(args[0], N), args[1]), args[2]));
+        reg(['wavg', 'wma', 'ta.wma', '가중평균'], (args) => withOffset(calcWma(toSeries(args[0], N), args[1]), args[2]));
+        reg(['rma', 'wilder', 'ta.rma'], (args) => withOffset(calcRma(toSeries(args[0], N), args[1]), args[2]));
         reg(['dema'], (args) => {
             const s = toSeries(args[0], N);
             const e1 = calcEma(s, args[1]);
             const e2 = calcEma(e1, args[1]);
             const out = new Float64Array(N);
             for (let i = 0; i < N; i++) out[i] = 2 * e1[i] - e2[i];
-            return out;
+            return withOffset(out, args[2]);
         });
         reg(['tema'], (args) => {
             const s = toSeries(args[0], N);
@@ -780,6 +802,46 @@
             const e3 = calcEma(e2, args[1]);
             const out = new Float64Array(N);
             for (let i = 0; i < N; i++) out[i] = 3 * e1[i] - 3 * e2[i] + e3[i];
+            return withOffset(out, args[2]);
+        });
+        reg(['t3'], (args) => {
+            const s = toSeries(args[0], N);
+            const p = clampPeriod(args[1] !== undefined ? args[1] : 8, 2, 300);
+            const vf = toScalar(args[2], 0.7);
+            const e1 = calcEma(s, p);
+            const e2 = calcEma(e1, p);
+            const e3 = calcEma(e2, p);
+            const e4 = calcEma(e3, p);
+            const e5 = calcEma(e4, p);
+            const e6 = calcEma(e5, p);
+            const c1 = -(vf * vf * vf);
+            const c2 = 3 * vf * vf + 3 * vf * vf * vf;
+            const c3 = -6 * vf * vf - 3 * vf - 3 * vf * vf * vf;
+            const c4 = 1 + 3 * vf + vf * vf * vf + 3 * vf * vf;
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = c1 * e6[i] + c2 * e5[i] + c3 * e4[i] + c4 * e3[i];
+            return out;
+        });
+        reg(['vidya'], (args) => {
+            const s = toSeries(args[0], N);
+            const p = clampPeriod(args[1] !== undefined ? args[1] : 14, 2, 300);
+            const cmoP = clampPeriod(args[2] !== undefined ? args[2] : 9, 2, 200);
+            const alpha = 2 / (p + 1);
+            const up = new Float64Array(N), dn = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                const d = s[i] - s[i - 1];
+                if (d > 0) up[i] = d; else dn[i] = -d;
+            }
+            const su = calcSum(up, cmoP), sd = calcSum(dn, cmoP);
+            const out = new Float64Array(N).fill(NaN);
+            let prev = NaN;
+            for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(s[i])) continue;
+                const tot = (su[i] || 0) + (sd[i] || 0);
+                const k = tot > 0 ? Math.abs((su[i] - sd[i]) / tot) : 0;
+                prev = Number.isFinite(prev) ? (alpha * k * s[i] + (1 - alpha * k) * prev) : s[i];
+                out[i] = prev;
+            }
             return out;
         });
         reg(['hma', 'ta.hma'], (args) => {
@@ -834,6 +896,63 @@
             const e2 = calcEma(src, lP);
             const out = new Float64Array(N);
             for (let i = 0; i < N; i++) out[i] = e1[i] - e2[i];
+            return out;
+        });
+        reg(['signal', 'macdsignal'], (args) => {
+            let src = C, sP = 12, lP = 26, sigP = 9;
+            if (args.length >= 4) { src = toSeries(args[0], N); sP = args[1]; lP = args[2]; sigP = args[3]; }
+            else if (args.length === 3) { sP = args[0]; lP = args[1]; sigP = args[2]; }
+            else if (args.length === 2) { src = toSeries(args[0], N); sigP = args[1]; return calcEma(src, sigP); }
+            const e1 = calcEma(src, sP);
+            const e2 = calcEma(src, lP);
+            const macdLine = new Float64Array(N);
+            for (let i = 0; i < N; i++) macdLine[i] = e1[i] - e2[i];
+            return calcEma(macdLine, sigP);
+        });
+        reg(['disparity', '이격도'], (args) => {
+            const src = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = clampPeriod(args.length >= 2 ? args[1] : args[0], 1, 500);
+            const sm = calcSma(src, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) out[i] = (Number.isFinite(sm[i]) && sm[i] !== 0) ? (src[i] / sm[i]) * 100 : NaN;
+            return out;
+        });
+        reg(['psycho', 'psychology', '투자심리도'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 12, 1, 300);
+            const up = new Float64Array(N);
+            for (let i = 1; i < N; i++) up[i] = C[i] > C[i - 1] ? 1 : 0;
+            const su = calcSum(up, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) out[i] = Number.isFinite(su[i]) ? (su[i] / p) * 100 : NaN;
+            return out;
+        });
+        reg(['rmi'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 300);
+            const momP = clampPeriod(args[1] !== undefined ? args[1] : 5, 1, 100);
+            const gains = new Float64Array(N), losses = new Float64Array(N);
+            for (let i = momP; i < N; i++) {
+                const d = C[i] - C[i - momP];
+                if (d > 0) gains[i] = d; else losses[i] = -d;
+            }
+            const ag = calcRma(gains, p), al = calcRma(losses, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(ag[i]) || !Number.isFinite(al[i])) continue;
+                out[i] = al[i] === 0 ? (ag[i] === 0 ? 50 : 100) : 100 - 100 / (1 + ag[i] / al[i]);
+            }
+            return out;
+        });
+        reg(['stochrsi'], (args) => {
+            const rP = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 300);
+            const sP = clampPeriod(args[1] !== undefined ? args[1] : 14, 2, 300);
+            const r = calcRsi(C, rP);
+            const hh = calcHighest(r, sP), ll = calcLowest(r, sP);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                const rng = hh[i] - ll[i];
+                if (!Number.isFinite(r[i]) || !Number.isFinite(rng)) continue;
+                out[i] = rng > 0 ? ((r[i] - ll[i]) / rng) * 100 : 50;
+            }
             return out;
         });
         reg(['cci', 'ta.cci'], (args) => {
@@ -951,7 +1070,89 @@
         // Volatility / Bands / Trend / Volume
         reg(['tr', 'ta.tr'], () => calcTrueRange(H, L, C));
         reg(['atr', 'ta.atr'], (args) => calcRma(calcTrueRange(H, L, C), args[0] !== undefined ? args[0] : 14));
-        reg(['stdev', 'std', 'ta.stdev'], (args) => calcStdev(toSeries(args[0], N), args[1]));
+        reg(['stdev', 'std', 'ta.stdev', '표준편차'], (args) => withOffset(calcStdev(toSeries(args[0], N), args[1]), args[2]));
+        reg(['rvi'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 300);
+            const sdP = clampPeriod(args[1] !== undefined ? args[1] : 10, 2, 100);
+            const sd = calcStdev(C, sdP);
+            const up = new Float64Array(N), dn = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                const sv = Number.isFinite(sd[i]) ? sd[i] : 0;
+                if (C[i] > C[i - 1]) up[i] = sv;
+                else if (C[i] < C[i - 1]) dn[i] = sv;
+            }
+            const au = calcRma(up, p), ad = calcRma(dn, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                const tot = (au[i] || 0) + (ad[i] || 0);
+                if (!Number.isFinite(au[i]) || !Number.isFinite(ad[i])) continue;
+                out[i] = tot > 0 ? (au[i] / tot) * 100 : 50;
+            }
+            return out;
+        });
+        const calcLinReg = (src, pArg) => {
+            const p = clampPeriod(pArg !== undefined ? pArg : 14, 2, 500);
+            const lrl = new Float64Array(N).fill(NaN);
+            const lrs = new Float64Array(N).fill(NaN);
+            const se = new Float64Array(N).fill(NaN);
+            const sumX = (p - 1) * p / 2;
+            const sumX2 = (p - 1) * p * (2 * p - 1) / 6;
+            const denom = p * sumX2 - sumX * sumX;
+            for (let i = p - 1; i < N; i++) {
+                let sumY = 0, sumXY = 0, valid = true;
+                for (let j = 0; j < p; j++) {
+                    const y = src[i - p + 1 + j];
+                    if (!Number.isFinite(y)) { valid = false; break; }
+                    sumY += y;
+                    sumXY += j * y;
+                }
+                if (!valid || denom === 0) continue;
+                const slope = (p * sumXY - sumX * sumY) / denom;
+                const intercept = (sumY - slope * sumX) / p;
+                lrs[i] = slope;
+                lrl[i] = intercept + slope * (p - 1);
+                let sse = 0;
+                for (let j = 0; j < p; j++) {
+                    const err = src[i - p + 1 + j] - (intercept + slope * j);
+                    sse += err * err;
+                }
+                se[i] = p > 2 ? Math.sqrt(sse / (p - 2)) : 0;
+            }
+            return { lrl, lrs, se };
+        };
+        reg(['lrl', 'ta.linreg'], (args) => {
+            const src = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = args.length >= 2 ? args[1] : args[0];
+            return calcLinReg(src, p).lrl;
+        });
+        reg(['lrs', 'linregslope'], (args) => {
+            const src = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = args.length >= 2 ? args[1] : args[0];
+            return calcLinReg(src, p).lrs;
+        });
+        reg(['stderror', 'stderr'], (args) => {
+            const src = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = args.length >= 2 ? args[1] : args[0];
+            return calcLinReg(src, p).se;
+        });
+        reg(['envelopeup', 'envup'], (args) => {
+            const src = args.length >= 3 ? toSeries(args[0], N) : C;
+            const p = args.length >= 3 ? args[1] : args[0];
+            const pct = toScalar(args.length >= 3 ? args[2] : args[1], 5);
+            const sm = calcSma(src, p);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = sm[i] * (1 + pct / 100);
+            return out;
+        });
+        reg(['envelopedown', 'envdown'], (args) => {
+            const src = args.length >= 3 ? toSeries(args[0], N) : C;
+            const p = args.length >= 3 ? args[1] : args[0];
+            const pct = toScalar(args.length >= 3 ? args[2] : args[1], 5);
+            const sm = calcSma(src, p);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = sm[i] * (1 - pct / 100);
+            return out;
+        });
         reg(['bbandsup', 'bbup'], (args) => {
             const src = args.length >= 3 ? toSeries(args[0], N) : C;
             const p = args.length >= 3 ? args[1] : args[0];
@@ -996,14 +1197,62 @@
         reg(['diminus', 'mdi'], (args) => calcAdxBundle(H, L, C, args[0] !== undefined ? args[0] : 14).mdi);
         reg(['supertrend'], (args) => calcSupertrend(H, L, C, args[0], args[1]));
         reg(['sar', 'ta.sar'], (args) => calcSar(H, L, args[0], args[1]));
-        reg(['obv', 'ta.obv'], () => {
+        reg(['obv', 'ta.obv'], () => ctx.ObvSeries);
+        reg(['ad', 'ta.accdist'], () => ctx.AdSeries);
+        reg(['cho', 'chaikinosc'], (args) => {
+            const sP = clampPeriod(args[0] !== undefined ? args[0] : 3, 1, 200);
+            const lP = clampPeriod(args[1] !== undefined ? args[1] : 10, 2, 300);
+            const e1 = calcEma(ctx.AdSeries, sP), e2 = calcEma(ctx.AdSeries, lP);
             const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = e1[i] - e2[i];
+            return out;
+        });
+        reg(['cmf'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 20, 2, 300);
+            const mfv = new Float64Array(N);
+            for (let i = 0; i < N; i++) {
+                const rng = H[i] - L[i];
+                const mfm = rng > 0 ? ((C[i] - L[i]) - (H[i] - C[i])) / rng : 0;
+                mfv[i] = mfm * V[i];
+            }
+            const smfv = calcSum(mfv, p), sv = calcSum(V, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) out[i] = sv[i] > 0 ? smfv[i] / sv[i] : 0;
+            return out;
+        });
+        reg(['vr'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 20, 2, 300);
+            const upV = new Float64Array(N), dnV = new Float64Array(N), eqV = new Float64Array(N);
             for (let i = 1; i < N; i++) {
-                if (C[i] > C[i - 1]) out[i] = out[i - 1] + V[i];
-                else if (C[i] < C[i - 1]) out[i] = out[i - 1] - V[i];
-                else out[i] = out[i - 1];
+                if (C[i] > C[i - 1]) upV[i] = V[i];
+                else if (C[i] < C[i - 1]) dnV[i] = V[i];
+                else eqV[i] = V[i];
+            }
+            const su = calcSum(upV, p), sd = calcSum(dnV, p), se = calcSum(eqV, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                const den = (sd[i] || 0) + (se[i] || 0) * 0.5;
+                if (!Number.isFinite(su[i]) || !Number.isFinite(sd[i])) continue;
+                out[i] = den > 0 ? ((su[i] + (se[i] || 0) * 0.5) / den) * 100 : 100;
             }
             return out;
+        });
+        reg(['forceindex', 'fi'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 13, 1, 300);
+            const raw = new Float64Array(N);
+            for (let i = 1; i < N; i++) raw[i] = (C[i] - C[i - 1]) * V[i];
+            return p === 1 ? raw : calcEma(raw, p);
+        });
+        reg(['eom'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 1, 300);
+            const raw = new Float64Array(N).fill(NaN);
+            for (let i = 1; i < N; i++) {
+                const dist = (H[i] + L[i]) * 0.5 - (H[i - 1] + L[i - 1]) * 0.5;
+                const rng = H[i] - L[i];
+                const boxRatio = (rng > 0 && V[i] > 0) ? ((V[i] / 1e6) / rng) : NaN;
+                raw[i] = Number.isFinite(boxRatio) && boxRatio !== 0 ? dist / boxRatio : 0;
+            }
+            return calcSma(raw, p);
         });
         reg(['vwap', 'ta.vwap'], () => {
             const out = new Float64Array(N).fill(NaN);
@@ -1017,16 +1266,16 @@
             return out;
         });
 
-        // Lookback / Events / State
-        reg(['highest', 'ta.highest'], (args) => {
+        // Lookback / Events / State (support Kiwoom 3rd arg M + Korean aliases)
+        reg(['highest', 'ta.highest', '최고값'], (args) => {
             if (args.length === 1) return calcHighest(H, args[0]);
-            return calcHighest(toSeries(args[0], N), args[1]);
+            return withOffset(calcHighest(toSeries(args[0], N), args[1]), args[2]);
         });
-        reg(['lowest', 'ta.lowest'], (args) => {
+        reg(['lowest', 'ta.lowest', '최저값'], (args) => {
             if (args.length === 1) return calcLowest(L, args[0]);
-            return calcLowest(toSeries(args[0], N), args[1]);
+            return withOffset(calcLowest(toSeries(args[0], N), args[1]), args[2]);
         });
-        reg(['sum', 'math.sum'], (args) => calcSum(toSeries(args[0], N), args[1]));
+        reg(['sum', 'math.sum', '합계'], (args) => withOffset(calcSum(toSeries(args[0], N), args[1]), args[2]));
         reg(['cum', 'ta.cum'], (args) => {
             const s = toSeries(args[0], N);
             const out = new Float64Array(N);
@@ -1183,7 +1432,7 @@
         });
 
         // Conditional & Math
-        reg(['if', 'iff'], (args) => {
+        reg(['if', 'iff', '만일'], (args) => {
             const cond = args[0], a = args[1], b = args[2];
             if (!isSeries(cond) && !isSeries(a) && !isSeries(b)) {
                 return (cond !== 0 && Number.isFinite(cond)) ? a : b;
@@ -1282,6 +1531,24 @@
     // ------------------------------------------------------------------------
     // 6. AST Evaluator (Zero-eval, Vectorized, Budget-Guarded)
     // ------------------------------------------------------------------------
+    function parseBarDateTime(t) {
+        if (t && typeof t === 'object' && t.year) {
+            return { ymd: t.year * 10000 + (t.month || 1) * 100 + (t.day || 1), hms: 0 };
+        }
+        if (typeof t === 'string') {
+            const m = t.match(/(\d{4})-(\d{2})-(\d{2})/);
+            if (m) return { ymd: Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]), hms: 0 };
+        }
+        if (typeof t === 'number' && Number.isFinite(t)) {
+            // Convert epoch seconds to KST (UTC+9)
+            const d = new Date((t + 9 * 3600) * 1000);
+            const ymd = d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+            const hms = d.getUTCHours() * 10000 + d.getUTCMinutes() * 100 + d.getUTCSeconds();
+            return { ymd, hms };
+        }
+        return { ymd: 0, hms: 0 };
+    }
+
     function buildCandleContext(candles) {
         const N = candles.length;
         const O = new Float64Array(N);
@@ -1289,24 +1556,105 @@
         const L = new Float64Array(N);
         const C = new Float64Array(N);
         const V = new Float64Array(N);
+        const Amount = new Float64Array(N);
+        const DateArr = new Float64Array(N);
+        const TimeArr = new Float64Array(N);
         const M = new Float64Array(N);
         const TP = new Float64Array(N);
         const OHLC4 = new Float64Array(N);
         const BarIdx = new Float64Array(N);
+        const PreO = new Float64Array(N);
+        const PreH = new Float64Array(N);
+        const PreL = new Float64Array(N);
         const PreC = new Float64Array(N);
+        const ObvSeries = new Float64Array(N);
+        const AdSeries = new Float64Array(N);
+        const Body = new Float64Array(N);
+        const UpShadow = new Float64Array(N);
+        const DownShadow = new Float64Array(N);
+        const Height = new Float64Array(N);
+        const WhiteLine = new Float64Array(N);
+        const BlackLine = new Float64Array(N);
+        const Doji = new Float64Array(N);
+        const Marubozu = new Float64Array(N);
+        const Engulfing = new Float64Array(N);
+        const Harami = new Float64Array(N);
+
+        let curDay = -1, dO = NaN, dH = -Infinity, dL = Infinity, dC = NaN;
+        let pO = NaN, pH = NaN, pL = NaN, pC = NaN;
 
         for (let i = 0; i < N; i++) {
             const bar = candles[i] || {};
             const o = Number(bar.open), h = Number(bar.high), l = Number(bar.low), c = Number(bar.close);
             const v = Number(bar.volume || 0);
-            O[i] = o; H[i] = h; L[i] = l; C[i] = c; V[i] = Number.isFinite(v) ? v : 0;
+            const fv = Number.isFinite(v) ? v : 0;
+            O[i] = o; H[i] = h; L[i] = l; C[i] = c; V[i] = fv;
+            Amount[i] = (Number.isFinite(c) ? c : 0) * fv / 1e6; // 백만원 단위 (키움 표준)
+            const dt = parseBarDateTime(bar.time);
+            DateArr[i] = dt.ymd;
+            TimeArr[i] = dt.hms;
             M[i] = (h + l) * 0.5;
             TP[i] = (h + l + c) / 3;
             OHLC4[i] = (o + h + l + c) * 0.25;
             BarIdx[i] = i;
-            PreC[i] = i > 0 ? C[i - 1] : o;
+
+            if (dt.ymd !== curDay) {
+                if (curDay !== -1) { pO = dO; pH = dH; pL = dL; pC = dC; }
+                else { pO = o; pH = h; pL = l; pC = o; }
+                curDay = dt.ymd;
+                dO = o; dH = h; dL = l; dC = c;
+            } else {
+                if (h > dH) dH = h;
+                if (l < dL) dL = l;
+                dC = c;
+            }
+            PreO[i] = pO; PreH[i] = pH; PreL[i] = pL; PreC[i] = pC;
+
+            // OBV & A/D
+            if (i > 0) {
+                if (c > C[i - 1]) ObvSeries[i] = ObvSeries[i - 1] + fv;
+                else if (c < C[i - 1]) ObvSeries[i] = ObvSeries[i - 1] - fv;
+                else ObvSeries[i] = ObvSeries[i - 1];
+            }
+            const rng = h - l;
+            const mfm = rng > 0 ? ((c - l) - (h - c)) / rng : 0;
+            AdSeries[i] = (i > 0 ? AdSeries[i - 1] : 0) + mfm * fv;
+
+            // Candlestick primitives
+            const bd = Math.abs(c - o);
+            const mx = Math.max(c, o), mn = Math.min(c, o);
+            Body[i] = bd;
+            UpShadow[i] = Math.max(0, h - mx);
+            DownShadow[i] = Math.max(0, mn - l);
+            Height[i] = Math.max(0, rng);
+            WhiteLine[i] = c > o ? 1 : 0;
+            BlackLine[i] = c < o ? 1 : 0;
+            Doji[i] = rng > 0 ? (bd <= rng * 0.05 ? 1 : 0) : (c === o ? 1 : 0);
+            Marubozu[i] = (rng > 0 && bd >= rng * 0.85) ? 1 : 0;
+            if (i > 0) {
+                const bullEng = WhiteLine[i] && BlackLine[i - 1] && c >= O[i - 1] && o <= C[i - 1];
+                const bearEng = BlackLine[i] && WhiteLine[i - 1] && o >= C[i - 1] && c <= O[i - 1];
+                Engulfing[i] = (bullEng || bearEng) ? 1 : 0;
+                const bullHar = WhiteLine[i] && BlackLine[i - 1] && c <= O[i - 1] && o >= C[i - 1];
+                const bearHar = BlackLine[i] && WhiteLine[i - 1] && o <= C[i - 1] && c >= O[i - 1];
+                Harami[i] = (bullHar || bearHar) ? 1 : 0;
+            }
         }
-        return { O, H, L, C, V, M, TP, OHLC4, BarIdx, PreC, N, hasLookahead: false, steps: 0 };
+        const avgBody10 = calcSma(Body, 10);
+        const LongCandle = new Float64Array(N);
+        for (let i = 0; i < N; i++) {
+            LongCandle[i] = (Number.isFinite(avgBody10[i]) && Body[i] > avgBody10[i] * 1.5) ? 1 : 0;
+        }
+        const nowKst = new Date(Date.now() + 9 * 3600 * 1000);
+        const TodayVal = nowKst.getUTCFullYear() * 10000 + (nowKst.getUTCMonth() + 1) * 100 + nowKst.getUTCDate();
+
+        return {
+            O, H, L, C, V, Amount, DateArr, TimeArr, TodayVal,
+            M, TP, OHLC4, BarIdx, PreO, PreH, PreL, PreC,
+            ObvSeries, AdSeries,
+            Body, UpShadow, DownShadow, Height, WhiteLine, BlackLine, Doji, LongCandle, Marubozu, Engulfing, Harami,
+            N, hasLookahead: false, steps: 0
+        };
     }
 
     function applyBinary(op, left, right, N) {
@@ -1383,11 +1731,31 @@
         env.l = env.low = env.daylow = ctx.L;
         env.c = env.close = env.dayclose = ctx.C;
         env.v = env.volume = ctx.V;
+        env.amount = ctx.Amount;
+        env.date = ctx.DateArr;
+        env.time = ctx.TimeArr;
+        env.today = ctx.TodayVal;
         env.m = env.hl2 = ctx.M;
         env.tp = env.hlc3 = ctx.TP;
         env.ohlc4 = ctx.OHLC4;
         env.barindex = env.bar_index = ctx.BarIdx;
+        env.predayopen = ctx.PreO;
+        env.predayhigh = ctx.PreH;
+        env.predaylow = ctx.PreL;
         env.predayclose = ctx.PreC;
+        env.obv = ctx.ObvSeries;
+        env.ad = ctx.AdSeries;
+        env.body = ctx.Body;
+        env.upshadow = ctx.UpShadow;
+        env.downshadow = ctx.DownShadow;
+        env.height = ctx.Height;
+        env.whiteline = ctx.WhiteLine;
+        env.blackline = ctx.BlackLine;
+        env.doji = ctx.Doji;
+        env.longcandle = ctx.LongCandle;
+        env.marubozu = ctx.Marubozu;
+        env.engulfing = ctx.Engulfing;
+        env.harami = ctx.Harami;
         if (params && typeof params === 'object') {
             Object.keys(params).forEach(k => {
                 const v = Number(params[k]);
@@ -1466,7 +1834,10 @@
                         const ufAst = uf._ast || parse(tokenize(uf.code || ''));
                         return evalAst(ufAst, ctx, builtins, childEnv, userFuncMap, depth + 1);
                     }
-                    // 3) Kiwoom past-bar reference on variable/series: C(1), H(2), R(1)
+                    // 3) Kiwoom past-bar reference on variable/series: C(1), H(2), BlackLine(1), or 0-arg DayClose()
+                    if (low in env && evalArgs.length === 0) {
+                        return env[low];
+                    }
                     if (low in env && evalArgs.length === 1) {
                         const off = Math.round(toScalar(evalArgs[0], 0));
                         if (off < 0) ctx.hasLookahead = true;
@@ -1528,7 +1899,31 @@
         return arr;
     }
 
-    function validateExpression(code, params, userFuncsList) {
+    function collectSmartWarnings(ast, scale) {
+        const warnings = [];
+        const RESERVED_OHLCV = new Set(['o', 'h', 'l', 'c', 'v', 'open', 'high', 'low', 'close', 'volume']);
+        const body = (ast && ast.type === 'Program' && Array.isArray(ast.body)) ? ast.body : [];
+        let warnedRes = false;
+        body.forEach(stmt => {
+            if (!warnedRes && stmt && stmt.type === 'Assign' && RESERVED_OHLCV.has(String(stmt.name || '').toLowerCase())) {
+                warnedRes = true;
+                warnings.push(`예약어 '${stmt.name}'에 값을 대입하면 기본 캔들 값이 덮어써집니다. 다른 변수명을 권장합니다.`);
+            }
+        });
+        if (scale === 'price' && body.length) {
+            const last = body[body.length - 1];
+            const expr = (last && last.type === 'Assign') ? last.value : last;
+            if (expr && expr.type === 'Call' && ['if', 'iff', '만일'].includes(String(expr.name || '').toLowerCase()) && expr.args && expr.args.length === 3) {
+                const falseArg = expr.args[2];
+                if (falseArg && falseArg.type === 'Number' && falseArg.value === 0) {
+                    warnings.push(`가격 스케일에서 if(조건, 값, 0)은 거짓 구간이 0에 그려져 차트가 눌릴 수 있습니다. 0 대신 na() 사용을 권장합니다.`);
+                }
+            }
+        }
+        return warnings;
+    }
+
+    function validateExpression(code, params, userFuncsList, scale) {
         const trimmed = String(code || '').trim();
         if (!trimmed) return { ok: false, error: '수식이 비어 있습니다.', line: 1 };
         try {
@@ -1546,6 +1941,7 @@
             return {
                 ok: true,
                 hasLookahead: !!ctx.hasLookahead,
+                warnings: collectSmartWarnings(ast, scale),
                 finiteCount: finiteCnt,
                 sampleLast: series[series.length - 1]
             };
@@ -1570,16 +1966,18 @@
                 return { ok: false, error: '최소 1개 이상의 수식을 입력해 주세요.' };
             }
             let hasLookahead = false;
+            const warnings = [];
             for (let i = 0; i < plots.length; i++) {
                 const p = plots[i];
                 if (!p || !String(p.code || '').trim()) continue;
-                const r = validateExpression(p.code, params, userFuncsList);
+                const r = validateExpression(p.code, params, userFuncsList, formula.scale === 'osc' ? 'osc' : 'price');
                 if (!r.ok) {
                     return { ok: false, error: `[수식 ${i + 1}${p.name ? ` · ${p.name}` : ''}] ${r.error}`, plotIndex: i, line: r.line };
                 }
                 if (r.hasLookahead) hasLookahead = true;
+                if (r.warnings && r.warnings.length) r.warnings.forEach(w => { if (!warnings.includes(w)) warnings.push(w); });
             }
-            return { ok: true, hasLookahead, plotCount: nonEmpty.length };
+            return { ok: true, hasLookahead, warnings, plotCount: nonEmpty.length };
         }
         if (formula.kind === 'signal') {
             return validateExpression(formula.code, params, userFuncsList);
@@ -1835,7 +2233,7 @@
     }
 
     window.ChartFormulaEngine = {
-        VERSION: '2.0.0',
+        VERSION: '2.1.0',
         FUNCTION_DOCS,
         tokenize,
         parse,

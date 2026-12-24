@@ -967,7 +967,27 @@
         await V.init();
         await V.loadOfficialLibrary();
 
+        const LIB_SUBCATS = [
+            { id: 'all', label: '전체' },
+            { id: 'indicator', label: '📊 기술적지표' },
+            { id: 'strategy', label: '⚔️ 전략신호' },
+            { id: 'candle', label: '🕯️ 캔들패턴' },
+            { id: 'signal', label: '🎯 지표신호' },
+            { id: 'shading', label: '🎨 강세약세' },
+            { id: 'function', label: '⚙️ 일반함수' }
+        ];
+        const getLibSubCat = (f) => {
+            if (!f) return 'indicator';
+            if (f.kind === 'indicator') return 'indicator';
+            if (f.kind === 'shading') return 'shading';
+            if (f.kind === 'function') return 'function';
+            const tags = Array.isArray(f.tags) ? f.tags : [];
+            if (tags.includes('전략신호')) return 'strategy';
+            if (tags.includes('캔들패턴')) return 'candle';
+            return 'signal';
+        };
         let activeTab = initialTab;
+        let libSubCat = 'all';
         let query = '';
 
         const overlay = document.createElement('div');
@@ -1070,12 +1090,26 @@
             }
 
             if (showLib) {
+                const subCounts = { all: lib.length };
                 lib.forEach(f => {
+                    const sc = getLibSubCat(f);
+                    subCounts[sc] = (subCounts[sc] || 0) + 1;
+                });
+                rows.push(`
+                    <div class="cfs-lib-subbar" id="cfs-lib-subcats">
+                        ${LIB_SUBCATS.map(sc => `
+                            <button type="button" class="cfs-lib-pill ${libSubCat === sc.id ? 'active' : ''}" data-lib-sub="${sc.id}">${sc.label} (${subCounts[sc.id] || 0})</button>
+                        `).join('')}
+                    </div>
+                `);
+                lib.forEach(f => {
+                    if (libSubCat !== 'all' && getLibSubCat(f) !== libSubCat) return;
                     if (!matchQ(f.name, f.desc, f.tags)) return;
                     const installed = !!V.getById(f.id);
                     const act = V.isActive(f.id);
+                    const subCat = getLibSubCat(f);
                     const kindCls = f.kind === 'signal' ? 'is-sig' : (f.kind === 'shading' ? 'is-shade' : (f.kind === 'function' ? 'is-fn' : (f.scale === 'osc' ? 'is-osc' : '')));
-                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '하단 오실레이터' : '차트 오버레이')));
+                    const kindLbl = subCat === 'strategy' ? '전략신호' : (subCat === 'candle' ? '캔들패턴' : (f.kind === 'signal' ? '지표신호' : (f.kind === 'shading' ? '강세약세' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '하단 오실레이터' : '차트 오버레이')))));
                     rows.push(`
                         <div class="cfs-item-row ${act ? 'is-active' : ''}">
                             <div class="cfs-item-left">
@@ -1132,6 +1166,12 @@
             `;
 
             // Bind list actions
+            listBox.querySelectorAll('[data-lib-sub]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    libSubCat = btn.getAttribute('data-lib-sub') || 'all';
+                    renderTabsAndList();
+                });
+            });
             listBox.querySelectorAll('[data-fav-key]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     V.toggleFavorite(btn.getAttribute('data-fav-key'));
@@ -1667,8 +1707,12 @@
             if (!box) return res;
             if (res.ok) {
                 box.className = 'cfs-validate-box ok';
-                const warn = res.hasLookahead ? ' · ⚠️ 음수 shift(미래 이동)가 포함되어 있습니다.' : '';
-                box.textContent = `✓ 수식검증 통과! 정상적으로 계산됩니다.${warn}`;
+                const warns = [];
+                if (res.hasLookahead) warns.push('⚠️ 음수 shift(미래 이동)가 포함되어 있습니다.');
+                if (Array.isArray(res.warnings) && res.warnings.length) {
+                    res.warnings.forEach(w => warns.push(`💡 ${w}`));
+                }
+                box.textContent = `✓ 수식검증 통과! 정상적으로 계산됩니다.${warns.length ? ` · ${warns.join(' · ')}` : ''}`;
             } else {
                 box.className = 'cfs-validate-box err';
                 box.textContent = `✕ 수식 오류: ${res.error}`;
@@ -1800,7 +1844,27 @@
         await V.loadOfficialLibrary();
 
         let filterKind = 'all';
+        let vpLibSubCat = 'all';
         let searchQ = '';
+        const VP_LIB_SUBCATS = [
+            { id: 'all', label: '전체' },
+            { id: 'indicator', label: '📊 기술적지표' },
+            { id: 'strategy', label: '⚔️ 전략신호' },
+            { id: 'candle', label: '🕯️ 캔들패턴' },
+            { id: 'signal', label: '🎯 지표신호' },
+            { id: 'shading', label: '🎨 강세약세' },
+            { id: 'function', label: '⚙️ 일반함수' }
+        ];
+        const getVpLibSubCat = (f) => {
+            if (!f) return 'indicator';
+            if (f.kind === 'indicator') return 'indicator';
+            if (f.kind === 'shading') return 'shading';
+            if (f.kind === 'function') return 'function';
+            const tags = Array.isArray(f.tags) ? f.tags : [];
+            if (tags.includes('전략신호')) return 'strategy';
+            if (tags.includes('캔들패턴')) return 'candle';
+            return 'signal';
+        };
 
         const downloadJson = (obj, filename) => {
             const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -1823,8 +1887,10 @@
 
             const q = searchQ.trim().toLowerCase();
             const matchQ = (f) => !q || `${f.name} ${f.desc || ''} ${(f.tags || []).join(' ')}`.toLowerCase().includes(q);
+            const vpLibCounts = { all: lib.length };
+            lib.forEach(f => { const sc = getVpLibSubCat(f); vpLibCounts[sc] = (vpLibCounts[sc] || 0) + 1; });
             const items = filterKind === 'library'
-                ? lib.filter(matchQ)
+                ? lib.filter(f => (vpLibSubCat === 'all' || getVpLibSubCat(f) === vpLibSubCat) && matchQ(f))
                 : all.filter(f => (filterKind === 'all' || f.kind === filterKind) && matchQ(f));
 
             container.innerHTML = `
@@ -1863,6 +1929,14 @@
                         </div>
                         <input type="text" class="cfs-search-input" id="cfs-vp-search" value="${esc(searchQ)}" placeholder="수식명·태그·설명 검색..." style="max-width:300px; padding:7px 11px; font-size:12.5px;">
                     </div>
+
+                    ${filterKind === 'library' ? `
+                        <div class="cfs-lib-subbar" id="cfs-vp-lib-subcats" style="margin-bottom:14px;">
+                            ${VP_LIB_SUBCATS.map(sc => `
+                                <button type="button" class="cfs-lib-pill ${vpLibSubCat === sc.id ? 'active' : ''}" data-vp-lib-sub="${sc.id}">${sc.label} (${vpLibCounts[sc.id] || 0})</button>
+                            `).join('')}
+                        </div>
+                    ` : ''}
 
                     ${items.length ? `
                         <div class="cfs-vault-grid">
@@ -1942,6 +2016,9 @@
             });
             container.querySelectorAll('[data-vp-kind]').forEach(b => {
                 b.addEventListener('click', () => { filterKind = b.getAttribute('data-vp-kind'); draw(); });
+            });
+            container.querySelectorAll('[data-vp-lib-sub]').forEach(b => {
+                b.addEventListener('click', () => { vpLibSubCat = b.getAttribute('data-vp-lib-sub') || 'all'; draw(); });
             });
             const sInp = container.querySelector('#cfs-vp-search');
             if (sInp) {
@@ -2103,7 +2180,7 @@
     }
 
     window.ChartFormulaStudio = {
-        VERSION: '3.1.0',
+        VERSION: '3.2.0',
         bindToolbar,
         onCandlesLoaded,
         drawBackground,
