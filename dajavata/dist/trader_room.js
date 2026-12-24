@@ -974,7 +974,8 @@
             { key: 'dajavata_liked_ids_v1', label: '알파 라운지 좋아요 기록', type: 'json' },
             { key: 'dajavata_visit_streak_v1', label: '연속 방문 스트릭 기록', type: 'json' },
             { key: 'dajavata_thesis_checks_v1', label: '종목별 투자 논리 · 킬스위치 규칙', type: 'json' },
-            { key: 'dajavata_theme_cap_v1', label: '테마 집중도 한도 설정', type: 'raw' }
+            { key: 'dajavata_theme_cap_v1', label: '테마 집중도 한도 설정', type: 'raw' },
+            { key: 'dajavata_formula_vault_v1', label: '커스텀 수식 스튜디오 저장고 (IndexedDB)', type: 'json' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {
@@ -997,6 +998,13 @@
                         const exported = window.DajavataDrawingsVault.exportAllSync();
                         if (exported && exported.order && exported.order.length > 0) {
                             stores[key] = exported;
+                            return;
+                        }
+                    }
+                    if (key === 'dajavata_formula_vault_v1' && window.ChartFormulaVault) {
+                        const exportedF = window.ChartFormulaVault.exportAllSync();
+                        if (exportedF && ((exportedF.formulas && exportedF.formulas.length > 0) || (exportedF.favorites && exportedF.favorites.length > 0))) {
+                            stores[key] = exportedF;
                             return;
                         }
                     }
@@ -1025,6 +1033,11 @@
                     const dCnt = norm.order.reduce((acc, k) => acc + (Array.isArray(norm.items[k]) ? norm.items[k].length : 0), 0);
                     return sCnt > 0 ? `${sCnt}종목 · ${dCnt}작도` : '비어있음';
                 }
+            }
+            if (spec && spec.key === 'dajavata_formula_vault_v1') {
+                const obj = typeof val === 'string' ? (() => { try { return JSON.parse(val); } catch (e) { return null; } })() : val;
+                const fCnt = obj && Array.isArray(obj.formulas) ? obj.formulas.length : (Array.isArray(obj) ? obj.length : 0);
+                return fCnt > 0 ? `커스텀 수식 ${fCnt}개` : '비어있음';
             }
             if (spec && spec.type === 'raw') {
                 const s = String(val);
@@ -1080,6 +1093,8 @@
                         const normDraw = window.DajavataDrawingsVault.normalizeRawPayload(parsedDraw);
                         if (!normDraw) throw new Error('손상된 작도 데이터 형식');
                         window.DajavataDrawingsVault.importAll(normDraw, { merge: false });
+                    } else if (k === 'dajavata_formula_vault_v1' && window.ChartFormulaVault) {
+                        window.ChartFormulaVault.importAllSync(val, { merge: false });
                     } else if (spec.type === 'raw') {
                         let rawStr = typeof val === 'string' ? val : String(val);
                         // v2 호환: raw 값이 JSON 문자열로 이중 따옴표 저장된 경우 안전 언래핑

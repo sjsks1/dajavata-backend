@@ -2800,6 +2800,9 @@
                                     <button type="button" class="cs-ind-btn" id="cs-btn-local-alerts" title="내 로컬 가격 알림 목록 확인 및 관리">
                                         <span>🔔 알림 <b id="cs-alert-cnt-badge">0</b></span>
                                     </button>
+                                    <button type="button" class="cs-ind-btn cfs-search-launch-btn" id="cs-btn-indicator-search" title="기존 33대 지표 + 내 커스텀 수식 + 공식 수식 도서관 통합 검색 & 수식관리자 (단축키 /)">
+                                        <span>🔍 지표·수식 검색 <kbd class="cfs-search-kbd">/</kbd></span>
+                                    </button>
                                 </div>
 
                                 <div style="font-size: 11px; color: var(--cs-text-muted); display: flex; align-items: center; gap: 8px;">
@@ -2870,6 +2873,9 @@
                                 </div>
                             </div>
                         </div>
+
+                        <!-- 🧩 활성 커스텀 수식 1줄 슬림 칩 바 (활성 수식 0개일 때 display:none · 기존 레이아웃 영향 0px) -->
+                        <div class="cfs-active-bar" id="cs-custom-formula-active-bar"></div>
 
                         <!-- 세로 780px 시원한 차트 + 좌측 전문 드로잉 툴바 -->
                         <div class="cs-chart-wrapper" id="cs-chart-wrapper">
@@ -5004,6 +5010,10 @@
         // 1.6. 차트 퀀트 랩 V2 오버레이 (TV TOP 15 5대 통합 팩 — ON인 항목만 렌더링)
         if (window.ChartQuantLabV2 && state.chartInstance && state.candlestickSeries) {
             window.ChartQuantLabV2.drawOnCanvas(ctx, state.chartInstance, state.candlestickSeries);
+        }
+        // 1.7. 커스텀 수식 스튜디오 오버레이 & 자동 스태킹 신호 마커 (ON인 커스텀 수식만 렌더링)
+        if (window.ChartFormulaStudio && state.chartInstance && state.candlestickSeries) {
+            window.ChartFormulaStudio.drawOnCanvas(ctx, state.chartInstance, state.candlestickSeries);
         }
 
         // 2. 사용자 인터랙티브 드로잉 렌더링
@@ -8319,6 +8329,10 @@
         // 🛰️ 차트 퀀트 랩 V2 (TV TOP 15 5대 팩) 이벤트 바인딩
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.bindToolbar === 'function') {
             window.ChartQuantLabV2.bindToolbar(container, redrawDrawings);
+        }
+        // 🧩 커스텀 수식 스튜디오 & 통합 지표 검색 바인딩
+        if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.bindToolbar === 'function') {
+            window.ChartFormulaStudio.bindToolbar(container, redrawDrawings);
         }
         if (!window._csQl2ChangeListenerBound) {
             window._csQl2ChangeListenerBound = true;
@@ -11817,6 +11831,14 @@
                 state.currentDatasetMeta
             );
         }
+        if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function') {
+            window.ChartFormulaStudio.onCandlesLoaded(
+                dataset.candles,
+                stock,
+                dataset.isOverseas,
+                actualTfLoaded
+            );
+        }
 
         // [C-01, H-04, U-02] 실제 캔들 분석 완료 후 후보/대기 상태를 '✓ 실측 검증'으로 업그레이드 & 고정 대표 문구 제거
         if (dataset.candles && dataset.candles.length >= 5) {
@@ -14693,6 +14715,9 @@
                     if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.refreshTheme === 'function') {
                         try { window.ChartQuantLabV2.refreshTheme(); } catch (e) {}
                     }
+                    if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.refreshTheme === 'function') {
+                        try { window.ChartFormulaStudio.refreshTheme(); } catch (e) {}
+                    }
                     if (state.currentStock) {
                         const btPanel = document.getElementById('cs-backtest-panel');
                         if (btPanel) {
@@ -14872,6 +14897,9 @@
                 }
                 if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') {
                     window.ChartQuantLabV2.syncCrosshairTime(param && param.time != null ? param.time : null);
+                }
+                if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.syncCrosshairTime === 'function') {
+                    window.ChartFormulaStudio.syncCrosshairTime(param && param.time != null ? param.time : null);
                 }
                 if (state.splitMtfEnabled && state.splitMtfChart && state.splitMtfSeries && !state._syncingSplitXhair) {
                     syncCrosshairToSplitMtf(param && param.time != null ? param.time : null);

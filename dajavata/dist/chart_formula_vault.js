@@ -1,0 +1,564 @@
+/* ============================================================================
+ * DAJAVATA Custom Formula Vault (chart_formula_vault.js) — v1.0.0
+ * Local-First IndexedDB unlimited custom formula storage + 5-revision history
+ * + Dependency auto-bundler + Power-user 30-active state + Vault v3 sync
+ * + Curated Official Library loader (data/formula_library.json).
+ * ============================================================================ */
+(function () {
+    'use strict';
+
+    const IDB_NAME = 'dajavata_formula_vault_idb_v1';
+    const IDB_STORE = 'formulas';
+    const LS_META_KEY = 'dajavata_formula_meta_v1';
+    const LS_BACKUP_KEY = 'dajavata_formula_vault_v1';
+    const MAX_HISTORY_PER_ITEM = 5;
+
+    const ACTIVE_LIMITS = {
+        total: 30,
+        overlay: 20,
+        osc: 12,
+        signal: 15,
+        shading: 6,
+        softWarn: 15
+    };
+
+    const mem = {
+        ready: false,
+        formulas: [],        // Array<FormulaRecord>
+        activeIds: [],       // Array<string> (ordered)
+        hiddenIds: [],       // Array<string> (temporarily eye-hidden)
+        favorites: [],       // Array<string> (builtin:xxx or custom formula id)
+        library: [],         // Official curated library items
+        libraryLoaded: false,
+        ui: {
+            oscHeight: 165,
+            syncMainRange: true,
+            expandedOscId: '',
+            oscHidden: false,
+            chipBarExpanded: false
+        }
+    };
+
+    let idbPromise = null;
+
+    function genId(prefix = 'cf') {
+        return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    function cloneDeep(obj) {
+        try { return JSON.parse(JSON.stringify(obj)); } catch (e) { return obj; }
+    }
+
+    function normalizeFormula(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const kind = ['indicator', 'signal', 'shading', 'function'].includes(raw.kind) ? raw.kind : 'indicator';
+        const now = new Date().toISOString();
+        const base = {
+            id: String(raw.id || genId('cf')).trim(),
+            name: String(raw.name || '새 커스텀 수식').trim().slice(0, 80),
+            kind,
+            desc: String(raw.desc || '').slice(0, 400),
+            tags: Array.isArray(raw.tags) ? raw.tags.map(t => String(t).trim()).filter(Boolean).slice(0, 8) : [],
+            params: (raw.params && typeof raw.params === 'object') ? { ...raw.params } : {},
+            createdAt: raw.createdAt || now,
+            updatedAt: raw.updatedAt || now,
+            history: Array.isArray(raw.history) ? raw.history.slice(0, MAX_HISTORY_PER_ITEM) : []
+        };
+        if (kind === 'indicator') {
+            base.scale = raw.scale === 'osc' ? 'osc' : 'price';
+            base.baselines = Array.isArray(raw.baselines) ? raw.baselines.slice(0, 8).map(b => ({
+                value: Number(b.value),
+                color: String(b.color || '#64748b'),
+                dashed: b.dashed !== false
+            })).filter(b => Number.isFinite(b.value)) : [];
+            const defCols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'];
+            const srcPlots = Array.isArray(raw.plots) ? raw.plots : [];
+            base.plots = [];
+            for (let i = 0; i < 5; i++) {
+                const p = srcPlots[i] || {};
+                base.plots.push({
+                    name: String(p.name || (i === 0 ? '수식 1' : `수식 ${i + 1}`)).slice(0, 40),
+                    code: String(p.code || ''),
+                    style: ['line', 'dashed', 'histogram'].includes(p.style) ? p.style : 'line',
+                    color: String(p.color || defCols[i]),
+                    width: Math.max(1, Math.min(4, Number(p.width) || 1.6)),
+                    enabled: p.enabled !== false
+                });
+            }
+            if (raw.fill && typeof raw.fill === 'object') {
+                base.fill = {
+                    enabled: !!raw.fill.enabled,
+                    plotA: Math.max(0, Math.min(4, Number(raw.fill.plotA) || 0)),
+                    plotB: Math.max(0, Math.min(4, Number(raw.fill.plotB) || 1)),
+                    upColor: String(raw.fill.upColor || 'rgba(16,185,129,0.16)'),
+                    downColor: String(raw.fill.downColor || 'rgba(244,63,94,0.16)')
+                };
+            } else {
+                base.fill = { enabled: false, plotA: 0, plotB: 1, upColor: 'rgba(16,185,129,0.16)', downColor: 'rgba(244,63,94,0.16)' };
+            }
+        } else if (kind === 'signal') {
+            base.code = String(raw.code || '');
+            base.side = raw.side === 'sell' ? 'sell' : 'buy';
+            base.shape = ['arrow', 'diamond', 'circle', 'triangle'].includes(raw.shape) ? raw.shape : 'arrow';
+            base.color = String(raw.color || (base.side === 'sell' ? '#ef4444' : '#3b82f6'));
+        } else if (kind === 'shading') {
+            base.bullCode = String(raw.bullCode || '');
+            base.bearCode = String(raw.bearCode || '');
+            base.bullColor = String(raw.bullColor || '#38bdf8');
+            base.bearColor = String(raw.bearColor || '#f472b6');
+            base.alpha = Math.max(0.04, Math.min(0.45, Number(raw.alpha) || 0.14));
+        } else if (kind === 'function') {
+            base.argNames = Array.isArray(raw.argNames) ? raw.argNames.map(a => String(a).trim()).filter(Boolean) : [];
+            base.code = String(raw.code || '');
+        }
+        return base;
+    }
+
+    // ------------------------------------------------------------------------
+    // IndexedDB persistence + lightweight localStorage meta sync
+    // ------------------------------------------------------------------------
+    function openIdb() {
+        if (idbPromise) return idbPromise;
+        idbPromise = new Promise((resolve) => {
+            if (typeof indexedDB === 'undefined') { resolve(null); return; }
+            try {
+                const req = indexedDB.open(IDB_NAME, 1);
+                req.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains(IDB_STORE)) {
+                        db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => resolve(null);
+            } catch (e) {
+                resolve(null);
+            }
+        });
+        return idbPromise;
+    }
+
+    function saveMetaToLs() {
+        try {
+            localStorage.setItem(LS_META_KEY, JSON.stringify({
+                activeIds: mem.activeIds,
+                hiddenIds: mem.hiddenIds,
+                favorites: mem.favorites,
+                ui: mem.ui
+            }));
+        } catch (e) {}
+    }
+
+    function saveBackupShadowLs() {
+        // Keep a compact shadow copy in localStorage if under 450KB for instant synchronous boot
+        try {
+            const str = JSON.stringify(mem.formulas);
+            if (str.length < 450000) {
+                localStorage.setItem(LS_BACKUP_KEY, str);
+            }
+        } catch (e) {}
+    }
+
+    async function writeFormulaToIdb(rec) {
+        const db = await openIdb();
+        if (!db) return;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                tx.objectStore(IDB_STORE).put(rec);
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => resolve(false);
+            } catch (e) { resolve(false); }
+        });
+    }
+
+    async function deleteFormulaFromIdb(id) {
+        const db = await openIdb();
+        if (!db) return;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                tx.objectStore(IDB_STORE).delete(id);
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => resolve(false);
+            } catch (e) { resolve(false); }
+        });
+    }
+
+    async function replaceAllInIdb(list) {
+        const db = await openIdb();
+        if (!db) return;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                const store = tx.objectStore(IDB_STORE);
+                store.clear();
+                list.forEach(item => store.put(item));
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => resolve(false);
+            } catch (e) { resolve(false); }
+        });
+    }
+
+    function emitVaultChange(reason) {
+        try {
+            window.dispatchEvent(new CustomEvent('dajavata:formula-vault-changed', {
+                detail: { reason: reason || 'update', count: mem.formulas.length, activeCount: mem.activeIds.length }
+            }));
+        } catch (e) {}
+    }
+
+    function loadMetaSync() {
+        try {
+            const raw = localStorage.getItem(LS_META_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed.activeIds)) mem.activeIds = parsed.activeIds.filter(Boolean);
+                if (Array.isArray(parsed.hiddenIds)) mem.hiddenIds = parsed.hiddenIds.filter(Boolean);
+                if (Array.isArray(parsed.favorites)) mem.favorites = parsed.favorites.filter(Boolean);
+                if (parsed.ui && typeof parsed.ui === 'object') mem.ui = { ...mem.ui, ...parsed.ui };
+            }
+        } catch (e) {}
+        try {
+            const shadow = localStorage.getItem(LS_BACKUP_KEY);
+            if (shadow) {
+                const arr = JSON.parse(shadow);
+                if (Array.isArray(arr)) {
+                    mem.formulas = arr.map(normalizeFormula).filter(Boolean);
+                }
+            }
+        } catch (e) {}
+    }
+
+    async function init() {
+        if (mem.ready) return mem.formulas;
+        loadMetaSync();
+        const db = await openIdb();
+        if (db) {
+            const rows = await new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(IDB_STORE, 'readonly');
+                    const req = tx.objectStore(IDB_STORE).getAll();
+                    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+                    req.onerror = () => resolve([]);
+                } catch (e) { resolve([]); }
+            });
+            if (rows.length > 0) {
+                mem.formulas = rows.map(normalizeFormula).filter(Boolean)
+                    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+            } else if (mem.formulas.length > 0) {
+                // Migrate shadow LS entries into IndexedDB
+                await replaceAllInIdb(mem.formulas);
+            }
+        }
+        // Clean dangling activeIds
+        const validSet = new Set(mem.formulas.map(f => f.id));
+        mem.activeIds = mem.activeIds.filter(id => validSet.has(id));
+        mem.hiddenIds = mem.hiddenIds.filter(id => validSet.has(id));
+        mem.ready = true;
+        saveMetaToLs();
+        emitVaultChange('init');
+        return mem.formulas;
+    }
+
+    async function loadOfficialLibrary() {
+        if (mem.libraryLoaded && mem.library.length) return mem.library;
+        try {
+            const res = await fetch('data/formula_library.json?v=1', { cache: 'default' });
+            if (res.ok) {
+                const data = await res.json();
+                const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
+                mem.library = items.map(normalizeFormula).filter(Boolean);
+                mem.libraryLoaded = true;
+            }
+        } catch (e) {}
+        return mem.library;
+    }
+
+    // ------------------------------------------------------------------------
+    // CRUD & Active State Management (Power-User 30-Active Limits)
+    // ------------------------------------------------------------------------
+    function getAll() {
+        return mem.formulas.slice();
+    }
+
+    function getById(id) {
+        return mem.formulas.find(f => f.id === id) || null;
+    }
+
+    function getUserFunctions() {
+        return mem.formulas.filter(f => f.kind === 'function');
+    }
+
+    function getActiveFormulas() {
+        const byId = new Map(mem.formulas.map(f => [f.id, f]));
+        return mem.activeIds.map(id => byId.get(id)).filter(Boolean);
+    }
+
+    function isActive(id) {
+        return mem.activeIds.includes(id);
+    }
+
+    function isHidden(id) {
+        return mem.hiddenIds.includes(id);
+    }
+
+    function isFavorite(key) {
+        return mem.favorites.includes(key);
+    }
+
+    function toggleFavorite(key) {
+        const idx = mem.favorites.indexOf(key);
+        if (idx >= 0) mem.favorites.splice(idx, 1);
+        else mem.favorites.push(key);
+        saveMetaToLs();
+        emitVaultChange('favorite');
+        return idx < 0;
+    }
+
+    function getActiveCounts() {
+        const actives = getActiveFormulas();
+        let overlay = 0, osc = 0, signal = 0, shading = 0;
+        actives.forEach(f => {
+            if (f.kind === 'indicator') {
+                if (f.scale === 'osc') osc++;
+                else overlay++;
+            } else if (f.kind === 'signal') signal++;
+            else if (f.kind === 'shading') shading++;
+        });
+        return { total: actives.length, overlay, osc, signal, shading };
+    }
+
+    function setActive(id, enable) {
+        const f = getById(id);
+        if (!f) return { ok: false, error: '수식을 찾을 수 없습니다.' };
+        if (f.kind === 'function') return { ok: false, error: '일반함수는 다른 수식에서 호출해 사용합니다.' };
+
+        const already = mem.activeIds.includes(id);
+        if (enable && !already) {
+            const cnt = getActiveCounts();
+            if (cnt.total >= ACTIVE_LIMITS.total) {
+                return { ok: false, error: `동시 활성 커스텀 수식은 최대 ${ACTIVE_LIMITS.total}개까지 가능합니다.` };
+            }
+            if (f.kind === 'indicator' && f.scale !== 'osc' && cnt.overlay >= ACTIVE_LIMITS.overlay) {
+                return { ok: false, error: `본차트 오버레이 수식은 최대 ${ACTIVE_LIMITS.overlay}개까지 동시 활성 가능합니다.` };
+            }
+            if (f.kind === 'indicator' && f.scale === 'osc' && cnt.osc >= ACTIVE_LIMITS.osc) {
+                return { ok: false, error: `하단 오실레이터 수식은 최대 ${ACTIVE_LIMITS.osc}개까지 동시 활성 가능합니다.` };
+            }
+            if (f.kind === 'signal' && cnt.signal >= ACTIVE_LIMITS.signal) {
+                return { ok: false, error: `신호검색 수식은 최대 ${ACTIVE_LIMITS.signal}개까지 동시 활성 가능합니다.` };
+            }
+            if (f.kind === 'shading' && cnt.shading >= ACTIVE_LIMITS.shading) {
+                return { ok: false, error: `강세/약세 배경음영은 최대 ${ACTIVE_LIMITS.shading}개까지 동시 활성 가능합니다.` };
+            }
+            mem.activeIds.push(id);
+            mem.hiddenIds = mem.hiddenIds.filter(x => x !== id);
+        } else if (!enable && already) {
+            mem.activeIds = mem.activeIds.filter(x => x !== id);
+            mem.hiddenIds = mem.hiddenIds.filter(x => x !== id);
+        }
+        saveMetaToLs();
+        emitVaultChange('active');
+        return { ok: true, active: mem.activeIds.includes(id), counts: getActiveCounts() };
+    }
+
+    function toggleHidden(id) {
+        if (!mem.activeIds.includes(id)) return false;
+        const idx = mem.hiddenIds.indexOf(id);
+        if (idx >= 0) mem.hiddenIds.splice(idx, 1);
+        else mem.hiddenIds.push(id);
+        saveMetaToLs();
+        emitVaultChange('hidden');
+        return idx < 0;
+    }
+
+    function clearAllActive() {
+        mem.activeIds = [];
+        mem.hiddenIds = [];
+        saveMetaToLs();
+        emitVaultChange('clear-active');
+    }
+
+    function saveFormula(raw) {
+        const norm = normalizeFormula(raw);
+        if (!norm) return null;
+        const existingIdx = mem.formulas.findIndex(f => f.id === norm.id);
+        norm.updatedAt = new Date().toISOString();
+        if (existingIdx >= 0) {
+            const prev = mem.formulas[existingIdx];
+            const snap = cloneDeep(prev);
+            delete snap.history;
+            const prevHist = Array.isArray(prev.history) ? prev.history : [];
+            norm.createdAt = prev.createdAt || norm.createdAt;
+            norm.history = [{ savedAt: prev.updatedAt || norm.updatedAt, snapshot: snap }, ...prevHist].slice(0, MAX_HISTORY_PER_ITEM);
+            mem.formulas[existingIdx] = norm;
+        } else {
+            mem.formulas.unshift(norm);
+        }
+        if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
+        saveBackupShadowLs();
+        writeFormulaToIdb(norm);
+        emitVaultChange('save');
+        return norm;
+    }
+
+    function deleteFormula(id) {
+        mem.formulas = mem.formulas.filter(f => f.id !== id);
+        mem.activeIds = mem.activeIds.filter(x => x !== id);
+        mem.hiddenIds = mem.hiddenIds.filter(x => x !== id);
+        mem.favorites = mem.favorites.filter(x => x !== id);
+        if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
+        saveMetaToLs();
+        saveBackupShadowLs();
+        deleteFormulaFromIdb(id);
+        emitVaultChange('delete');
+        return true;
+    }
+
+    function duplicateFormula(id) {
+        const src = getById(id);
+        if (!src) return null;
+        const copy = cloneDeep(src);
+        copy.id = genId('cf');
+        copy.name = `${src.name} (복사본)`.slice(0, 80);
+        copy.history = [];
+        copy.createdAt = new Date().toISOString();
+        copy.updatedAt = copy.createdAt;
+        return saveFormula(copy);
+    }
+
+    function installFromLibrary(libId, activate = false) {
+        const src = mem.library.find(x => x.id === libId);
+        if (!src) return null;
+        // Check if already installed by libraryId tag or exact same id
+        let target = mem.formulas.find(f => f.id === src.id);
+        if (!target) {
+            const copy = cloneDeep(src);
+            copy.history = [];
+            target = saveFormula(copy);
+        }
+        if (activate && target && target.kind !== 'function') {
+            setActive(target.id, true);
+        }
+        return target;
+    }
+
+    // Dependency Auto-Bundler (for exporting/importing formulas referencing 일반함수)
+    function exportBundle(ids) {
+        const idSet = new Set(Array.isArray(ids) && ids.length ? ids : mem.formulas.map(f => f.id));
+        const picked = mem.formulas.filter(f => idSet.has(f.id));
+        const ufByName = new Map(getUserFunctions().map(u => [u.name.toLowerCase(), u]));
+        const includedIds = new Set(picked.map(f => f.id));
+        const queue = picked.slice();
+
+        while (queue.length && window.ChartFormulaEngine) {
+            const cur = queue.shift();
+            const codeBlob = cur.kind === 'indicator'
+                ? (cur.plots || []).map(p => p.code || '').join('\n')
+                : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || ''));
+            const refs = window.ChartFormulaEngine.extractReferencedFunctions(codeBlob);
+            refs.forEach(fnName => {
+                const uf = ufByName.get(fnName);
+                if (uf && !includedIds.has(uf.id)) {
+                    includedIds.add(uf.id);
+                    picked.push(uf);
+                    queue.push(uf);
+                }
+            });
+        }
+
+        return {
+            schema: 'dajavata_formula_bundle_v1',
+            exportedAt: new Date().toISOString(),
+            count: picked.length,
+            formulas: cloneDeep(picked)
+        };
+    }
+
+    function importBundle(payload, opts = { merge: true }) {
+        if (!payload || typeof payload !== 'object') return { ok: false, imported: 0 };
+        const arr = Array.isArray(payload.formulas) ? payload.formulas : (Array.isArray(payload) ? payload : []);
+        const normList = arr.map(normalizeFormula).filter(Boolean);
+        if (!opts.merge) {
+            mem.formulas = normList;
+            if (Array.isArray(payload.activeIds)) mem.activeIds = payload.activeIds.filter(id => normList.some(f => f.id === id));
+            if (Array.isArray(payload.favorites)) mem.favorites = payload.favorites.slice();
+            if (payload.ui && typeof payload.ui === 'object') mem.ui = { ...mem.ui, ...payload.ui };
+        } else {
+            const byId = new Map(mem.formulas.map(f => [f.id, f]));
+            normList.forEach(item => { byId.set(item.id, item); });
+            mem.formulas = Array.from(byId.values());
+        }
+        if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
+        saveMetaToLs();
+        saveBackupShadowLs();
+        replaceAllInIdb(mem.formulas);
+        emitVaultChange('import');
+        return { ok: true, imported: normList.length };
+    }
+
+    // Synchronous Vault v3 compatibility (mirrors DajavataDrawingsVault)
+    function exportAllSync() {
+        return {
+            schema: 'dajavata_formula_vault_v1',
+            formulas: cloneDeep(mem.formulas),
+            activeIds: mem.activeIds.slice(),
+            hiddenIds: mem.hiddenIds.slice(),
+            favorites: mem.favorites.slice(),
+            ui: { ...mem.ui }
+        };
+    }
+
+    function importAllSync(raw, opts = { merge: false }) {
+        if (!raw) return { ok: false, imported: 0 };
+        const obj = typeof raw === 'string' ? (() => { try { return JSON.parse(raw); } catch (e) { return null; } })() : raw;
+        if (!obj) return { ok: false, imported: 0 };
+        return importBundle(obj, opts);
+    }
+
+    function updateUiPrefs(patch) {
+        if (!patch || typeof patch !== 'object') return;
+        mem.ui = { ...mem.ui, ...patch };
+        saveMetaToLs();
+    }
+
+    function getUiPrefs() {
+        return { ...mem.ui };
+    }
+
+    // Auto-hydrate immediately on load
+    loadMetaSync();
+    init();
+
+    window.ChartFormulaVault = {
+        VERSION: '1.0.0',
+        ACTIVE_LIMITS,
+        init,
+        loadOfficialLibrary,
+        getAll,
+        getById,
+        getUserFunctions,
+        getActiveFormulas,
+        getActiveCounts,
+        getLibrary: () => mem.library.slice(),
+        isActive,
+        isHidden,
+        isFavorite,
+        toggleFavorite,
+        setActive,
+        toggleHidden,
+        clearAllActive,
+        saveFormula,
+        deleteFormula,
+        duplicateFormula,
+        installFromLibrary,
+        exportBundle,
+        importBundle,
+        exportAllSync,
+        importAllSync,
+        updateUiPrefs,
+        getUiPrefs,
+        genId
+    };
+})();

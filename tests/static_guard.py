@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v122" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v123" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -740,8 +740,7 @@ def main():
     guide_cs_txt = (DIST / "guide" / "chart-scanner.html").read_text(encoding="utf-8")
     check(
         "v122 Option C Full Master Package (7 Bug Fixes + 8 Upgrades: Replay V2, Intraday X-Axis, Light Theme, Vault 41, Backend SWR, V2 Presets/AI/Timeline/Guide, Ind-Bar Collapse, Direct Hover, SEO 33, Cross-Links)",
-        "dajavata-static-v122" in sw_txt
-        and "ChartQuantLabV2.onCandlesLoaded(slice" in cs_js
+        "ChartQuantLabV2.onCandlesLoaded(slice" in cs_js
         and "/^(?:\\d+[mh]|minute)/" in cql2_js
         and "/^(?:\\d+[mh]|minute)/" in cql_js
         and "refreshTheme()" in cql2_js
@@ -764,6 +763,31 @@ def main():
         and "/chart_quant_lab_v2.js" in headers_txt
         and "btn-calc-open-chart" in tr_js
         and "btn-open-journal-chart" in tr_js,
+    )
+    cfe_path = DIST / "chart_formula_engine.js"
+    cfv_path = DIST / "chart_formula_vault.js"
+    cfs_path = DIST / "chart_formula_studio.js"
+    cfs_css_path = DIST / "chart_formula_studio.css"
+    lib_path = DIST / "data" / "formula_library.json"
+    cfe_js = cfe_path.read_text(encoding="utf-8") if cfe_path.is_file() else ""
+    cfv_js = cfv_path.read_text(encoding="utf-8") if cfv_path.is_file() else ""
+    cfs_js = cfs_path.read_text(encoding="utf-8") if cfs_path.is_file() else ""
+    check(
+        "v123 Formula Studio Phase 1 (Safe AST Engine 0-eval, IndexedDB Vault 30-Active, Unified Search, Kiwoom Editor, Active Chip Bar, Lower Osc Drawer)",
+        "dajavata-static-v123" in sw_txt
+        and cfe_path.is_file() and cfv_path.is_file() and cfs_path.is_file() and cfs_css_path.is_file() and lib_path.is_file()
+        and "eval(" not in cfe_js
+        and "new Function(" not in cfe_js
+        and "window.ChartFormulaEngine" in cfe_js
+        and "window.ChartFormulaVault" in cfv_js
+        and "total: 30" in cfv_js
+        and "window.ChartFormulaStudio" in cfs_js
+        and "cs-btn-indicator-search" in cs_js
+        and "cs-custom-formula-active-bar" in cs_js
+        and "ChartFormulaStudio.drawOnCanvas" in cs_js
+        and "dajavata_formula_vault_v1" in tr_js
+        and "chart_formula_engine.js?v=" in idx_html
+        and "/chart_formula_studio.js" in headers_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

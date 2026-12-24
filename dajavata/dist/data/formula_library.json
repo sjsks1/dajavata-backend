@@ -1,0 +1,168 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-12-25",
+  "items": [
+    {
+      "id": "lib_rsi_macd_custom",
+      "name": "RSI-MACD 커스텀1",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "영웅문 대표 커스텀 오실레이터: RSI(14) 위에 단기/장기 EMA와 시그널선 차이를 히스토그램·라인으로 시각화합니다.",
+      "tags": ["영웅문", "오실레이터", "RSI", "MACD"],
+      "params": { "RSI_Period": 14, "Short_Period": 12, "Long_Period": 26, "Signal_Period": 9 },
+      "baselines": [
+        { "value": 0, "color": "#94a3b8", "dashed": true }
+      ],
+      "plots": [
+        {
+          "name": "Oscillator",
+          "code": "R = rsi(RSI_Period);\nM = eavg(R, Short_Period) - eavg(R, Long_Period);\nS = eavg(M, Signal_Period);\nM - S",
+          "style": "histogram",
+          "color": "#38bdf8",
+          "width": 1.6,
+          "enabled": true
+        },
+        {
+          "name": "MACD Line",
+          "code": "R = rsi(RSI_Period);\neavg(R, Short_Period) - eavg(R, Long_Period)",
+          "style": "line",
+          "color": "#f59e0b",
+          "width": 1.6,
+          "enabled": true
+        },
+        {
+          "name": "Signal",
+          "code": "R = rsi(RSI_Period);\nM = eavg(R, Short_Period) - eavg(R, Long_Period);\neavg(M, Signal_Period)",
+          "style": "line",
+          "color": "#f43f5e",
+          "width": 1.4,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "lib_pivot_50_lines",
+      "name": "50% 기준선 (20·60·120일)",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "20일·60일·120일 최고가와 최저가의 정확히 절반(50% 평형선)을 본차트에 표시합니다.",
+      "tags": ["영웅문", "기준선", "지지저항", "ICT"],
+      "params": { "P1": 20, "P2": 60, "P3": 120 },
+      "baselines": [],
+      "plots": [
+        { "name": "50% 기준선(20일)", "code": "(highest(H, P1) + lowest(L, P1)) / 2", "style": "line", "color": "#f43f5e", "width": 1.5, "enabled": true },
+        { "name": "50% 기준선(60일)", "code": "(highest(H, P2) + lowest(L, P2)) / 2", "style": "line", "color": "#f59e0b", "width": 1.5, "enabled": true },
+        { "name": "50% 기준선(120일)", "code": "(highest(H, P3) + lowest(L, P3)) / 2", "style": "dashed", "color": "#10b981", "width": 1.6, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_dynamic_atr_stop",
+      "name": "다이나믹 ATR 손절·추적선",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "최근 고점 대비 N배수 ATR만큼 하단에 동적 트레일링 스탑 라인을 자동 계산합니다.",
+      "tags": ["손절선", "ATR", "트레일링", "리스크"],
+      "params": { "Period": 14, "Mult": 2.5, "Lookback": 10 },
+      "baselines": [],
+      "plots": [
+        { "name": "ATR 롱 손절선", "code": "highest(H, Lookback) - atr(Period) * Mult", "style": "line", "color": "#ef4444", "width": 1.8, "enabled": true },
+        { "name": "EMA 중심선", "code": "eavg(C, 20)", "style": "dashed", "color": "#38bdf8", "width": 1.3, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ema_ribbon_3",
+      "name": "스윙 3단 EMA 정배열 (8·21·55)",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "피보나치 주기 8·21·55 지수이동평균선으로 추세 가속과 눌림목 지지를 확인합니다.",
+      "tags": ["이동평균", "EMA", "스윙"],
+      "params": { "Fast": 8, "Mid": 21, "Slow": 55 },
+      "baselines": [],
+      "plots": [
+        { "name": "EMA 8", "code": "eavg(C, Fast)", "style": "line", "color": "#38bdf8", "width": 1.4, "enabled": true },
+        { "name": "EMA 21", "code": "eavg(C, Mid)", "style": "line", "color": "#fbbf24", "width": 1.6, "enabled": true },
+        { "name": "EMA 55", "code": "eavg(C, Slow)", "style": "line", "color": "#a78bfa", "width": 1.8, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_keltner_bb_channel",
+      "name": "켈트너·볼린저 압축 채널",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "볼린저밴드(20,2)와 켈트너채널(20,1.5)을 본차트에 겹쳐 변동성 스퀴즈 구간을 시각적으로 포착합니다.",
+      "tags": ["변동성", "스퀴즈", "채널"],
+      "params": { "Period": 20, "BB_Mult": 2, "KC_Mult": 1.5 },
+      "baselines": [],
+      "plots": [
+        { "name": "BB 상단", "code": "bbandsUp(Period, BB_Mult)", "style": "line", "color": "#38bdf8", "width": 1.3, "enabled": true },
+        { "name": "BB 하단", "code": "bbandsDown(Period, BB_Mult)", "style": "line", "color": "#38bdf8", "width": 1.3, "enabled": true },
+        { "name": "KC 상단", "code": "keltnerUp(Period, KC_Mult)", "style": "dashed", "color": "#f59e0b", "width": 1.3, "enabled": true },
+        { "name": "KC 하단", "code": "keltnerDown(Period, KC_Mult)", "style": "dashed", "color": "#f59e0b", "width": 1.3, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_dema_cho_osc",
+      "name": "제로-지연 DEMA 모멘텀 오실레이터",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "단기·장기 DEMA 이격률(%)을 오실레이터로 표현해 일반 MACD보다 빠른 추세 전환을 포착합니다.",
+      "tags": ["DEMA", "오실레이터", "모멘텀"],
+      "params": { "Fast": 10, "Slow": 26, "Sig": 9 },
+      "baselines": [
+        { "value": 0, "color": "#64748b", "dashed": true }
+      ],
+      "plots": [
+        { "name": "DEMA Osc %", "code": "D1 = dema(C, Fast);\nD2 = dema(C, Slow);\n(D1 - D2) / D2 * 100", "style": "histogram", "color": "#10b981", "width": 1.6, "enabled": true },
+        { "name": "Signal", "code": "D1 = dema(C, Fast);\nD2 = dema(C, Slow);\nO1 = (D1 - D2) / D2 * 100;\neavg(O1, Sig)", "style": "line", "color": "#f59e0b", "width": 1.5, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_sig_rsi50_break",
+      "name": "RSI 50 상향돌파 + 20일선 상승 신호",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "arrow",
+      "color": "#10b981",
+      "desc": "Wilder RSI(14)가 50 기준선을 상향 돌파하면서 종가가 20일 이동평균선 위에 있을 때 매수 화살표를 표시합니다.",
+      "tags": ["신호검색", "RSI", "돌파"],
+      "params": { "RSI_Period": 14, "MA_Period": 20 },
+      "code": "R = rsi(RSI_Period);\ncrossup(R, 50) and C > ma(C, MA_Period)"
+    },
+    {
+      "id": "lib_sig_mom_channel_bear",
+      "name": "모멘텀 채널 약세 돌파 (매도 경고)",
+      "kind": "signal",
+      "side": "sell",
+      "shape": "diamond",
+      "color": "#ef4444",
+      "desc": "RSI-MACD 모멘텀이 최근 20봉 하단 채널을 이탈하고 종가가 추세선 아래로 내려갈 때 약세 신호를 표시합니다.",
+      "tags": ["영웅문", "신호검색", "약세", "이탈"],
+      "params": { "RSI_Period": 14, "Short_Period": 12, "Long_Period": 26, "Trend_Period": 20 },
+      "code": "R = rsi(RSI_Period);\nM = eavg(R, Short_Period) - eavg(R, Long_Period);\nCB = lowest(M, 20);\nTrendFilter = C < ma(C, Trend_Period);\ncrossdown(M, CB(1)) and TrendFilter"
+    },
+    {
+      "id": "lib_sig_vol_breakout",
+      "name": "거래량 2배 동반 20일 신고가 돌파",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "triangle",
+      "color": "#3b82f6",
+      "desc": "종가가 직전 20일 최고가를 돌파하면서 거래량이 20일 평균 거래량의 2배 이상 터진 돌파 양봉을 포착합니다.",
+      "tags": ["신호검색", "거래량", "신고가", "돌파"],
+      "params": { "Period": 20, "VolMult": 2.0 },
+      "code": "PrevHigh = highest(H, Period);\nVolAvg = ma(V, Period);\nC > PrevHigh(1) and V >= VolAvg * VolMult and C > O"
+    },
+    {
+      "id": "lib_sig_rsi_oversold_rebound",
+      "name": "RSI 과매도(30) 탈출 반등 타점",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "circle",
+      "color": "#a78bfa",
+      "desc": "RSI(14)가 과매도 기준선(30) 아래에서 위로 재돌파하며 양봉으로 마감할 때 반등 타점을 표시합니다.",
+      "tags": ["신호검색", "과매도", "반등"],
+      "params": { "RSI_Period": 14, "Level": 30 },
+      "code": "R = rsi(RSI_Period);\ncrossup(R, Level) and C > O"
+    }
+  ]
+}

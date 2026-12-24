@@ -1,0 +1,1747 @@
+/* ============================================================================
+ * DAJAVATA Custom Formula Engine (chart_formula_engine.js) — v1.0.0
+ * Zero-eval safe Tokenizer + Recursive-Descent AST Parser + Vectorized Series
+ * Executor supporting Kiwoom HTS (영웅문 수식관리자) syntax + TradingView Pine
+ * Core aliases, User Functions, Execution Budget Guard & Memoization Cache.
+ * ============================================================================ */
+(function () {
+    'use strict';
+
+    const MAX_AST_NODES = 2200;
+    const MAX_CALL_DEPTH = 8;
+    const MAX_EVAL_STEPS = 450000;
+    const MAX_CACHE_ENTRIES = 160;
+
+    // ------------------------------------------------------------------------
+    // 1. Function Documentation Catalog (for in-editor 함수설명 panel)
+    // ------------------------------------------------------------------------
+    const FUNCTION_DOCS = [
+        { cat: '기본 시계열', sig: 'O, H, L, C, V', desc: '시가·고가·저가·종가·거래량 (Open/High/Low/Close/Volume 소문자 가능)' },
+        { cat: '기본 시계열', sig: 'C(n) 또는 close[n]', desc: 'n봉 전 과거값 참조 (예: C(1) = 직전 봉 종가)' },
+        { cat: '기본 시계열', sig: 'M, TP, PreDayClose', desc: '중심가 (H+L)/2, 대표가 (H+L+C)/3, 전일 종가' },
+        { cat: '이동평균', sig: 'ma(src, n) / avg(src, n)', desc: '단순이동평균 (별칭: sma, ta.sma)' },
+        { cat: '이동평균', sig: 'eavg(src, n) / ema(src, n)', desc: '지수이동평균 (별칭: ta.ema)' },
+        { cat: '이동평균', sig: 'wavg(src, n) / wma(src, n)', desc: '가중이동평균 (별칭: ta.wma)' },
+        { cat: '이동평균', sig: 'rma(src, n) / wilder(src, n)', desc: 'Wilder 평활 이동평균 (별칭: ta.rma)' },
+        { cat: '이동평균', sig: 'dema(src, n), tema(src, n), hma(src, n)', desc: '이중/삼중 지수이동평균 및 Hull 이동평균' },
+        { cat: '이동평균', sig: 'vwma(src, n), kama(src, n)', desc: '거래량 가중 이동평균 / Kaufman 적응형 이동평균' },
+        { cat: '모멘텀', sig: 'rsi(n) 또는 rsi(src, n)', desc: 'Wilder RSI (키움 1인자·파인 2인자 모두 지원, 별칭: ta.rsi)' },
+        { cat: '모멘텀', sig: 'macd(short, long)', desc: 'EMA(short) - EMA(long) (3인자 macd(src, s, l) 지원)' },
+        { cat: '모멘텀', sig: 'cci(n), mfi(n), roc(src, n), mom(src, n)', desc: 'CCI · 자금흐름지수 MFI · 변화율 ROC · 모멘텀' },
+        { cat: '모멘텀', sig: 'stochasticsFast(n), stochasticsSlow(n, m)', desc: '스토캐스틱 Fast %K / Slow %K (별칭: stochK, stochD)' },
+        { cat: '모멘텀', sig: 'williamsR(n), cmo(src, n), dpo(src, n), trix(src, n)', desc: 'Williams %R · Chande Momentum · DPO · TRIX' },
+        { cat: '변동성·추세', sig: 'atr(n), tr()', desc: '평균진폭 ATR(Wilder) 및 True Range' },
+        { cat: '변동성·추세', sig: 'stdev(src, n)', desc: '표준편차 (별칭: std, ta.stdev)' },
+        { cat: '변동성·추세', sig: 'bbandsUp(n, k) / bbandsDown(n, k) / bbandsC(n)', desc: '볼린저밴드 상단·하단·중심선 (src 지정 3인자 지원)' },
+        { cat: '변동성·추세', sig: 'keltnerUp(n, k) / keltnerDown(n, k)', desc: '켈트너 채널 상단·하단 (EMA ± k*ATR)' },
+        { cat: '변동성·추세', sig: 'adx(n), diplus(n), diminus(n)', desc: '방향성 지표 ADX · +DI · -DI' },
+        { cat: '변동성·추세', sig: 'supertrend(n, mult), sar(step, max)', desc: '슈퍼트렌드 추세선 · Parabolic SAR' },
+        { cat: '변동성·추세', sig: 'obv(), vwap()', desc: '누적 거래량 OBV · 세션/누적 VWAP' },
+        { cat: '시계열·이벤트', sig: 'highest(src, n), lowest(src, n)', desc: '최근 n봉 최고가·최저가 (1인자 highest(n)는 H/L 기본)' },
+        { cat: '시계열·이벤트', sig: 'sum(src, n), cum(src)', desc: '최근 n봉 합계 / 전체 누적합' },
+        { cat: '시계열·이벤트', sig: 'crossup(a, b) / crossdown(a, b)', desc: '상향 돌파 / 하향 돌파 (별칭: ta.crossover, ta.crossunder)' },
+        { cat: '시계열·이벤트', sig: 'valueWhen(nth, cond, src)', desc: 'cond가 참이었던 최근 nth번째(1=가장 최근) 시점의 src 값' },
+        { cat: '시계열·이벤트', sig: 'barsSince(cond)', desc: '마지막으로 cond가 참이었던 이후 경과 봉 수' },
+        { cat: '시계열·이벤트', sig: 'highestSince(nth, cond, src) / lowestSince(...)', desc: '최근 nth번째 cond 발생 이후의 최고값 / 최저값' },
+        { cat: '시계열·이벤트', sig: 'shift(src, n) / ref(src, n)', desc: '과거(+n) 또는 미래(-n, 경고표시) 봉 이동' },
+        { cat: '시계열·이벤트', sig: 'rising(src, n), falling(src, n), countIf(cond, n)', desc: 'n봉 연속 상승/하락, 최근 n봉 중 조건 참 횟수' },
+        { cat: '조건·수학', sig: 'if(cond, a, b) 또는 cond ? a : b', desc: '조건이 참이면 a, 거짓이면 b 반환 (별칭: iff)' },
+        { cat: '조건·수학', sig: 'abs, max, min, sqrt, pow, log, exp, round, nz, clamp', desc: '표준 수학 함수 및 NaN 대체 nz(x, 0)' }
+    ];
+
+    // ------------------------------------------------------------------------
+    // 2. Tokenizer (Lexer) — tracks line & column for precise error feedback
+    // ------------------------------------------------------------------------
+    const KEYWORDS = new Set(['and', 'or', 'not', 'true', 'false']);
+
+    function isIdentStart(ch) {
+        if (!ch) return false;
+        const code = ch.charCodeAt(0);
+        return (
+            (code >= 65 && code <= 90) ||
+            (code >= 97 && code <= 122) ||
+            ch === '_' ||
+            (code >= 0xAC00 && code <= 0xD7A3) ||
+            (code >= 0x3131 && code <= 0x318E)
+        );
+    }
+
+    function isIdentPart(ch) {
+        if (!ch) return false;
+        const code = ch.charCodeAt(0);
+        return isIdentStart(ch) || (code >= 48 && code <= 57) || ch === '.';
+    }
+
+    function tokenize(src) {
+        const s = String(src || '');
+        const tokens = [];
+        let i = 0;
+        let line = 1;
+        let col = 1;
+        const n = s.length;
+
+        while (i < n) {
+            const ch = s[i];
+
+            // Whitespace
+            if (ch === ' ' || ch === '\t' || ch === '\r') {
+                i++;
+                col++;
+                continue;
+            }
+            if (ch === '\n') {
+                i++;
+                line++;
+                col = 1;
+                continue;
+            }
+
+            // Line comment //
+            if (ch === '/' && s[i + 1] === '/') {
+                while (i < n && s[i] !== '\n') { i++; col++; }
+                continue;
+            }
+            // Block comment /* ... */
+            if (ch === '/' && s[i + 1] === '*') {
+                const startLine = line;
+                i += 2; col += 2;
+                let closed = false;
+                while (i < n) {
+                    if (s[i] === '*' && s[i + 1] === '/') {
+                        i += 2; col += 2; closed = true; break;
+                    }
+                    if (s[i] === '\n') { line++; col = 1; i++; }
+                    else { i++; col++; }
+                }
+                if (!closed) {
+                    throw makeSyntaxError(`주석(/* ... */)이 닫히지 않았습니다.`, startLine, 1);
+                }
+                continue;
+            }
+
+            const startCol = col;
+
+            // Number literal
+            if ((ch >= '0' && ch <= '9') || (ch === '.' && s[i + 1] >= '0' && s[i + 1] <= '9')) {
+                let numStr = '';
+                let hasDot = false;
+                while (i < n && ((s[i] >= '0' && s[i] <= '9') || (!hasDot && s[i] === '.'))) {
+                    if (s[i] === '.') hasDot = true;
+                    numStr += s[i];
+                    i++; col++;
+                }
+                const val = Number(numStr);
+                if (!Number.isFinite(val)) {
+                    throw makeSyntaxError(`올바르지 않은 숫자 '${numStr}'입니다.`, line, startCol);
+                }
+                tokens.push({ type: 'NUM', value: val, line, col: startCol });
+                continue;
+            }
+
+            // Identifier / Keyword
+            if (isIdentStart(ch)) {
+                let id = '';
+                while (i < n && isIdentPart(s[i])) {
+                    id += s[i];
+                    i++; col++;
+                }
+                const low = id.toLowerCase();
+                if (KEYWORDS.has(low)) {
+                    if (low === 'true' || low === 'false') {
+                        tokens.push({ type: 'NUM', value: low === 'true' ? 1 : 0, line, col: startCol });
+                    } else {
+                        tokens.push({ type: 'OP', value: low, line, col: startCol });
+                    }
+                } else {
+                    tokens.push({ type: 'IDENT', value: id, line, col: startCol });
+                }
+                continue;
+            }
+
+            // Two-character operators
+            const two = s.slice(i, i + 2);
+            if (two === ':=' || two === '==' || two === '!=' || two === '<=' || two === '>=' || two === '&&' || two === '||' || two === '<>') {
+                const normOp = two === '&&' ? 'and' : (two === '||' ? 'or' : (two === '<>' ? '!=' : two));
+                tokens.push({ type: 'OP', value: normOp, line, col: startCol });
+                i += 2; col += 2;
+                continue;
+            }
+
+            // Single-character operators & punctuation
+            if ('+-*/%<>=!?'.includes(ch)) {
+                const normOp = ch === '!' ? 'not' : ch;
+                tokens.push({ type: 'OP', value: normOp, line, col: startCol });
+                i++; col++;
+                continue;
+            }
+            if ('()[],;:'.includes(ch)) {
+                tokens.push({ type: 'PUNC', value: ch, line, col: startCol });
+                i++; col++;
+                continue;
+            }
+
+            throw makeSyntaxError(`인식할 수 없는 문자 '${ch}'입니다.`, line, startCol);
+        }
+
+        tokens.push({ type: 'EOF', value: '', line, col });
+        return tokens;
+    }
+
+    function makeSyntaxError(msg, line, col) {
+        const err = new Error(line ? `${line}번째 줄: ${msg}` : msg);
+        err.line = line || 1;
+        err.col = col || 1;
+        return err;
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. Recursive-Descent AST Parser
+    // ------------------------------------------------------------------------
+    function parse(tokens) {
+        let pos = 0;
+        let nodeCount = 0;
+
+        function bumpNode() {
+            nodeCount++;
+            if (nodeCount > MAX_AST_NODES) {
+                throw makeSyntaxError(`수식이 너무 복잡합니다 (최대 ${MAX_AST_NODES}개 노드 초과).`, peek().line, peek().col);
+            }
+        }
+
+        function peek(offset = 0) {
+            return tokens[Math.min(pos + offset, tokens.length - 1)];
+        }
+
+        function consume() {
+            const t = peek();
+            if (pos < tokens.length - 1) pos++;
+            return t;
+        }
+
+        function match(type, value) {
+            const t = peek();
+            if (t.type === type && (value === undefined || t.value === value)) {
+                consume();
+                return t;
+            }
+            return null;
+        }
+
+        function expect(type, value, label) {
+            const t = peek();
+            if (t.type === type && (value === undefined || t.value === value)) {
+                return consume();
+            }
+            throw makeSyntaxError(`'${label || value}' 위치가 올바르지 않습니다 (발견: '${t.value || '끝'}').`, t.line, t.col);
+        }
+
+        function parseProgram() {
+            const stmts = [];
+            while (peek().type !== 'EOF') {
+                while (match('PUNC', ';')) { /* skip empty statements */ }
+                if (peek().type === 'EOF') break;
+                stmts.push(parseStatement());
+                if (peek().type !== 'EOF') {
+                    // Allow semicolon separator or implicit newline statement boundary
+                    if (!match('PUNC', ';')) {
+                        // Only allow implicit break when next token starts a new line
+                        const prev = tokens[Math.max(0, pos - 1)];
+                        const next = peek();
+                        if (!prev || next.line <= prev.line) {
+                            throw makeSyntaxError(`문장 끝에 세미콜론(;)이 필요합니다 (발견: '${next.value}').`, next.line, next.col);
+                        }
+                    }
+                }
+            }
+            return { type: 'Program', body: stmts };
+        }
+
+        function parseStatement() {
+            const t0 = peek(0);
+            const t1 = peek(1);
+            if (t0.type === 'IDENT' && t1.type === 'OP' && (t1.value === '=' || t1.value === ':=')) {
+                consume(); // ident
+                consume(); // = or :=
+                const expr = parseExpr();
+                bumpNode();
+                return { type: 'Assign', name: t0.value, value: expr, line: t0.line };
+            }
+            return parseExpr();
+        }
+
+        function parseExpr() {
+            return parseTernary();
+        }
+
+        function parseTernary() {
+            let cond = parseOr();
+            if (match('OP', '?')) {
+                const whenTrue = parseExpr();
+                expect('PUNC', ':', ':');
+                const whenFalse = parseExpr();
+                bumpNode();
+                return { type: 'Call', name: 'if', args: [cond, whenTrue, whenFalse], line: cond.line };
+            }
+            return cond;
+        }
+
+        function parseOr() {
+            let left = parseAnd();
+            while (match('OP', 'or')) {
+                const right = parseAnd();
+                bumpNode();
+                left = { type: 'Binary', op: 'or', left, right, line: left.line };
+            }
+            return left;
+        }
+
+        function parseAnd() {
+            let left = parseEquality();
+            while (match('OP', 'and')) {
+                const right = parseEquality();
+                bumpNode();
+                left = { type: 'Binary', op: 'and', left, right, line: left.line };
+            }
+            return left;
+        }
+
+        function parseEquality() {
+            let left = parseRelational();
+            while (true) {
+                const op = match('OP', '==') || match('OP', '!=');
+                if (!op) break;
+                const right = parseRelational();
+                bumpNode();
+                left = { type: 'Binary', op: op.value, left, right, line: op.line };
+            }
+            return left;
+        }
+
+        function parseRelational() {
+            let left = parseAdd();
+            while (true) {
+                const op = match('OP', '<') || match('OP', '<=') || match('OP', '>') || match('OP', '>=');
+                if (!op) break;
+                const right = parseAdd();
+                bumpNode();
+                left = { type: 'Binary', op: op.value, left, right, line: op.line };
+            }
+            return left;
+        }
+
+        function parseAdd() {
+            let left = parseMul();
+            while (true) {
+                const op = match('OP', '+') || match('OP', '-');
+                if (!op) break;
+                const right = parseMul();
+                bumpNode();
+                left = { type: 'Binary', op: op.value, left, right, line: op.line };
+            }
+            return left;
+        }
+
+        function parseMul() {
+            let left = parseUnary();
+            while (true) {
+                const op = match('OP', '*') || match('OP', '/') || match('OP', '%');
+                if (!op) break;
+                const right = parseUnary();
+                bumpNode();
+                left = { type: 'Binary', op: op.value, left, right, line: op.line };
+            }
+            return left;
+        }
+
+        function parseUnary() {
+            const op = match('OP', '-') || match('OP', '+') || match('OP', 'not');
+            if (op) {
+                const arg = parseUnary();
+                bumpNode();
+                return { type: 'Unary', op: op.value, arg, line: op.line };
+            }
+            return parsePostfix();
+        }
+
+        function parsePostfix() {
+            let node = parsePrimary();
+            while (match('PUNC', '[')) {
+                const idx = parseExpr();
+                expect('PUNC', ']', ']');
+                bumpNode();
+                node = { type: 'Index', target: node, offset: idx, line: node.line };
+            }
+            return node;
+        }
+
+        function parsePrimary() {
+            const t = peek();
+            if (t.type === 'NUM') {
+                consume();
+                bumpNode();
+                return { type: 'Number', value: t.value, line: t.line };
+            }
+            if (t.type === 'IDENT') {
+                consume();
+                if (match('PUNC', '(')) {
+                    const args = [];
+                    if (peek().type !== 'PUNC' || peek().value !== ')') {
+                        do {
+                            args.push(parseExpr());
+                        } while (match('PUNC', ','));
+                    }
+                    expect('PUNC', ')', ')');
+                    bumpNode();
+                    return { type: 'Call', name: t.value, args, line: t.line };
+                }
+                bumpNode();
+                return { type: 'Ident', name: t.value, line: t.line };
+            }
+            if (match('PUNC', '(')) {
+                const expr = parseExpr();
+                expect('PUNC', ')', ')');
+                return expr;
+            }
+            throw makeSyntaxError(`예상치 못한 토큰 '${t.value || '수식 끝'}'입니다.`, t.line, t.col);
+        }
+
+        return parseProgram();
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. Vectorized Technical Analysis Primitives (Float64Array)
+    // ------------------------------------------------------------------------
+    function isSeries(v) {
+        return v instanceof Float64Array;
+    }
+
+    function toSeries(v, len) {
+        if (v instanceof Float64Array) return v;
+        const out = new Float64Array(len);
+        const num = Number.isFinite(v) ? v : NaN;
+        out.fill(num);
+        return out;
+    }
+
+    function toScalar(v, fallback = 0) {
+        if (typeof v === 'number') return Number.isFinite(v) ? v : fallback;
+        if (v instanceof Float64Array) {
+            for (let i = v.length - 1; i >= 0; i--) {
+                if (Number.isFinite(v[i])) return v[i];
+            }
+        }
+        return fallback;
+    }
+
+    function clampPeriod(v, minVal = 1, maxVal = 1000) {
+        const p = Math.round(toScalar(v, minVal));
+        if (!Number.isFinite(p) || p < minVal) return minVal;
+        return Math.min(maxVal, p);
+    }
+
+    function calcSma(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 1, 1000);
+        let sum = 0;
+        let valid = 0;
+        for (let i = 0; i < n; i++) {
+            const x = src[i];
+            if (Number.isFinite(x)) { sum += x; valid++; }
+            if (i >= p) {
+                const old = src[i - p];
+                if (Number.isFinite(old)) { sum -= old; valid--; }
+            }
+            if (i >= p - 1 && valid === p) {
+                out[i] = sum / p;
+            }
+        }
+        return out;
+    }
+
+    function calcEma(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 1, 1000);
+        const k = 2 / (p + 1);
+        let prev = NaN;
+        let seedSum = 0;
+        let seedCnt = 0;
+        for (let i = 0; i < n; i++) {
+            const x = src[i];
+            if (!Number.isFinite(x)) continue;
+            if (!Number.isFinite(prev)) {
+                seedSum += x;
+                seedCnt++;
+                if (seedCnt === p) {
+                    prev = seedSum / p;
+                    out[i] = prev;
+                }
+            } else {
+                prev = x * k + prev * (1 - k);
+                out[i] = prev;
+            }
+        }
+        return out;
+    }
+
+    function calcWma(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 1, 500);
+        const denom = (p * (p + 1)) / 2;
+        for (let i = p - 1; i < n; i++) {
+            let num = 0;
+            let ok = true;
+            for (let j = 0; j < p; j++) {
+                const v = src[i - j];
+                if (!Number.isFinite(v)) { ok = false; break; }
+                num += v * (p - j);
+            }
+            if (ok) out[i] = num / denom;
+        }
+        return out;
+    }
+
+    function calcRma(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 1, 1000);
+        let prev = NaN;
+        let sum = 0;
+        let cnt = 0;
+        for (let i = 0; i < n; i++) {
+            const x = src[i];
+            if (!Number.isFinite(x)) continue;
+            if (!Number.isFinite(prev)) {
+                sum += x;
+                cnt++;
+                if (cnt === p) {
+                    prev = sum / p;
+                    out[i] = prev;
+                }
+            } else {
+                prev = (prev * (p - 1) + x) / p;
+                out[i] = prev;
+            }
+        }
+        return out;
+    }
+
+    function calcStdev(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 2, 1000);
+        for (let i = p - 1; i < n; i++) {
+            let sum = 0;
+            let ok = true;
+            for (let j = 0; j < p; j++) {
+                const v = src[i - j];
+                if (!Number.isFinite(v)) { ok = false; break; }
+                sum += v;
+            }
+            if (!ok) continue;
+            const mean = sum / p;
+            let vSum = 0;
+            for (let j = 0; j < p; j++) {
+                const d = src[i - j] - mean;
+                vSum += d * d;
+            }
+            out[i] = Math.sqrt(vSum / p);
+        }
+        return out;
+    }
+
+    function calcRsi(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 2, 500);
+        const gains = new Float64Array(n);
+        const losses = new Float64Array(n);
+        gains.fill(NaN);
+        losses.fill(NaN);
+        for (let i = 1; i < n; i++) {
+            const a = src[i], b = src[i - 1];
+            if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+            const d = a - b;
+            gains[i] = d > 0 ? d : 0;
+            losses[i] = d < 0 ? -d : 0;
+        }
+        const avgG = calcRma(gains, p);
+        const avgL = calcRma(losses, p);
+        for (let i = 0; i < n; i++) {
+            const g = avgG[i], l = avgL[i];
+            if (!Number.isFinite(g) || !Number.isFinite(l)) continue;
+            if (g === 0 && l === 0) out[i] = 50;
+            else if (l === 0) out[i] = 100;
+            else out[i] = 100 - 100 / (1 + g / l);
+        }
+        return out;
+    }
+
+    function calcTrueRange(H, L, C) {
+        const n = C.length;
+        const tr = new Float64Array(n);
+        tr[0] = H[0] - L[0];
+        for (let i = 1; i < n; i++) {
+            const hl = H[i] - L[i];
+            const hc = Math.abs(H[i] - C[i - 1]);
+            const lc = Math.abs(L[i] - C[i - 1]);
+            tr[i] = Math.max(hl, hc, lc);
+        }
+        return tr;
+    }
+
+    function calcHighest(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 1, 1000);
+        for (let i = p - 1; i < n; i++) {
+            let mx = -Infinity;
+            for (let j = 0; j < p; j++) {
+                const v = src[i - j];
+                if (Number.isFinite(v) && v > mx) mx = v;
+            }
+            if (mx > -Infinity) out[i] = mx;
+        }
+        return out;
+    }
+
+    function calcLowest(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 1, 1000);
+        for (let i = p - 1; i < n; i++) {
+            let mn = Infinity;
+            for (let j = 0; j < p; j++) {
+                const v = src[i - j];
+                if (Number.isFinite(v) && v < mn) mn = v;
+            }
+            if (mn < Infinity) out[i] = mn;
+        }
+        return out;
+    }
+
+    function calcSum(src, period) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const p = clampPeriod(period, 1, 1000);
+        let s = 0, valid = 0;
+        for (let i = 0; i < n; i++) {
+            const x = src[i];
+            if (Number.isFinite(x)) { s += x; valid++; }
+            if (i >= p) {
+                const old = src[i - p];
+                if (Number.isFinite(old)) { s -= old; valid--; }
+            }
+            if (i >= p - 1 && valid === p) out[i] = s;
+        }
+        return out;
+    }
+
+    function calcShift(src, offset) {
+        const n = src.length;
+        const out = new Float64Array(n);
+        out.fill(NaN);
+        const off = Math.round(toScalar(offset, 0));
+        for (let i = 0; i < n; i++) {
+            const srcIdx = i - off;
+            if (srcIdx >= 0 && srcIdx < n) out[i] = src[srcIdx];
+        }
+        return out;
+    }
+
+    function calcAdxBundle(H, L, C, period) {
+        const n = C.length;
+        const p = clampPeriod(period, 2, 200);
+        const plusDM = new Float64Array(n);
+        const minusDM = new Float64Array(n);
+        for (let i = 1; i < n; i++) {
+            const up = H[i] - H[i - 1];
+            const dn = L[i - 1] - L[i];
+            plusDM[i] = (up > dn && up > 0) ? up : 0;
+            minusDM[i] = (dn > up && dn > 0) ? dn : 0;
+        }
+        const tr = calcTrueRange(H, L, C);
+        const atr = calcRma(tr, p);
+        const smP = calcRma(plusDM, p);
+        const smM = calcRma(minusDM, p);
+        const pdi = new Float64Array(n).fill(NaN);
+        const mdi = new Float64Array(n).fill(NaN);
+        const dx = new Float64Array(n).fill(NaN);
+        for (let i = 0; i < n; i++) {
+            if (!Number.isFinite(atr[i]) || atr[i] <= 0) continue;
+            pdi[i] = 100 * smP[i] / atr[i];
+            mdi[i] = 100 * smM[i] / atr[i];
+            const denom = pdi[i] + mdi[i];
+            dx[i] = denom > 0 ? 100 * Math.abs(pdi[i] - mdi[i]) / denom : 0;
+        }
+        const adx = calcRma(dx, p);
+        return { adx, pdi, mdi };
+    }
+
+    function calcSupertrend(H, L, C, period, mult) {
+        const n = C.length;
+        const p = clampPeriod(period, 2, 200);
+        const m = Math.max(0.2, toScalar(mult, 3));
+        const atr = calcRma(calcTrueRange(H, L, C), p);
+        const out = new Float64Array(n).fill(NaN);
+        let upper = NaN, lower = NaN, dir = 1;
+        for (let i = 0; i < n; i++) {
+            if (!Number.isFinite(atr[i])) continue;
+            const hl2 = (H[i] + L[i]) / 2;
+            const bu = hl2 + m * atr[i];
+            const bl = hl2 - m * atr[i];
+            if (!Number.isFinite(upper)) {
+                upper = bu; lower = bl; dir = 1;
+                out[i] = lower;
+                continue;
+            }
+            const prevC = C[i - 1];
+            upper = (bu < upper || prevC > upper) ? bu : upper;
+            lower = (bl > lower || prevC < lower) ? bl : lower;
+            if (dir === 1 && C[i] < lower) dir = -1;
+            else if (dir === -1 && C[i] > upper) dir = 1;
+            out[i] = dir === 1 ? lower : upper;
+        }
+        return out;
+    }
+
+    function calcSar(H, L, stepVal, maxVal) {
+        const n = H.length;
+        const out = new Float64Array(n).fill(NaN);
+        if (n < 2) return out;
+        const step = Math.max(0.001, toScalar(stepVal, 0.02));
+        const maxAf = Math.max(step, toScalar(maxVal, 0.2));
+        let isLong = H[1] >= H[0];
+        let af = step;
+        let ep = isLong ? H[1] : L[1];
+        let sar = isLong ? L[0] : H[0];
+        out[0] = sar;
+        for (let i = 1; i < n; i++) {
+            sar = sar + af * (ep - sar);
+            if (isLong) {
+                sar = Math.min(sar, L[i - 1], i >= 2 ? L[i - 2] : L[i - 1]);
+                if (L[i] < sar) {
+                    isLong = false; sar = ep; ep = L[i]; af = step;
+                } else if (H[i] > ep) {
+                    ep = H[i]; af = Math.min(maxAf, af + step);
+                }
+            } else {
+                sar = Math.max(sar, H[i - 1], i >= 2 ? H[i - 2] : H[i - 1]);
+                if (H[i] > sar) {
+                    isLong = true; sar = ep; ep = H[i]; af = step;
+                } else if (L[i] < ep) {
+                    ep = L[i]; af = Math.min(maxAf, af + step);
+                }
+            }
+            out[i] = sar;
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------------
+    // 5. Built-in Function Registry (65+ Kiwoom HTS & Pine Core Aliases)
+    // ------------------------------------------------------------------------
+    function createBuiltins(ctx) {
+        const { O, H, L, C, V, N } = ctx;
+        const map = Object.create(null);
+
+        const reg = (names, fn) => {
+            names.forEach(nm => { map[nm.toLowerCase()] = fn; });
+        };
+
+        // Moving Averages
+        reg(['ma', 'avg', 'sma', 'ta.sma'], (args) => calcSma(toSeries(args[0], N), args[1]));
+        reg(['eavg', 'ema', 'ta.ema'], (args) => calcEma(toSeries(args[0], N), args[1]));
+        reg(['wavg', 'wma', 'ta.wma'], (args) => calcWma(toSeries(args[0], N), args[1]));
+        reg(['rma', 'wilder', 'ta.rma'], (args) => calcRma(toSeries(args[0], N), args[1]));
+        reg(['dema'], (args) => {
+            const s = toSeries(args[0], N);
+            const e1 = calcEma(s, args[1]);
+            const e2 = calcEma(e1, args[1]);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = 2 * e1[i] - e2[i];
+            return out;
+        });
+        reg(['tema'], (args) => {
+            const s = toSeries(args[0], N);
+            const e1 = calcEma(s, args[1]);
+            const e2 = calcEma(e1, args[1]);
+            const e3 = calcEma(e2, args[1]);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = 3 * e1[i] - 3 * e2[i] + e3[i];
+            return out;
+        });
+        reg(['hma', 'ta.hma'], (args) => {
+            const s = toSeries(args[0], N);
+            const p = clampPeriod(args[1], 2, 500);
+            const half = calcWma(s, Math.max(1, Math.floor(p / 2)));
+            const full = calcWma(s, p);
+            const diff = new Float64Array(N);
+            for (let i = 0; i < N; i++) diff[i] = 2 * half[i] - full[i];
+            return calcWma(diff, Math.max(1, Math.round(Math.sqrt(p))));
+        });
+        reg(['vwma', 'ta.vwma'], (args) => {
+            const s = toSeries(args[0], N);
+            const p = clampPeriod(args[1], 1, 500);
+            const pv = new Float64Array(N);
+            for (let i = 0; i < N; i++) pv[i] = s[i] * V[i];
+            const spv = calcSum(pv, p);
+            const sv = calcSum(V, p);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = sv[i] > 0 ? spv[i] / sv[i] : NaN;
+            return out;
+        });
+        reg(['kama'], (args) => {
+            const s = toSeries(args[0], N);
+            const p = clampPeriod(args[1] !== undefined ? args[1] : 10, 2, 300);
+            const fastSc = 2 / (2 + 1);
+            const slowSc = 2 / (30 + 1);
+            const out = new Float64Array(N).fill(NaN);
+            let prev = NaN;
+            for (let i = p; i < N; i++) {
+                const change = Math.abs(s[i] - s[i - p]);
+                let vol = 0;
+                for (let j = 0; j < p; j++) vol += Math.abs(s[i - j] - s[i - j - 1]);
+                const er = vol > 0 ? change / vol : 0;
+                const sc = Math.pow(er * (fastSc - slowSc) + slowSc, 2);
+                prev = Number.isFinite(prev) ? prev + sc * (s[i] - prev) : s[i];
+                out[i] = prev;
+            }
+            return out;
+        });
+
+        // Momentum / Oscillators
+        reg(['rsi', 'ta.rsi'], (args) => {
+            if (args.length === 1) return calcRsi(C, args[0]);
+            return calcRsi(toSeries(args[0], N), args[1]);
+        });
+        reg(['macd', 'ta.macd'], (args) => {
+            let src = C, sP = 12, lP = 26;
+            if (args.length >= 3) { src = toSeries(args[0], N); sP = args[1]; lP = args[2]; }
+            else if (args.length === 2) { sP = args[0]; lP = args[1]; }
+            const e1 = calcEma(src, sP);
+            const e2 = calcEma(src, lP);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = e1[i] - e2[i];
+            return out;
+        });
+        reg(['cci', 'ta.cci'], (args) => {
+            const p = clampPeriod(args.length >= 2 ? args[1] : args[0], 2, 500);
+            const tp = args.length >= 2 ? toSeries(args[0], N) : ctx.TP;
+            const sm = calcSma(tp, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = p - 1; i < N; i++) {
+                if (!Number.isFinite(sm[i])) continue;
+                let md = 0;
+                for (let j = 0; j < p; j++) md += Math.abs(tp[i - j] - sm[i]);
+                md /= p;
+                out[i] = md > 0 ? (tp[i] - sm[i]) / (0.015 * md) : 0;
+            }
+            return out;
+        });
+        reg(['mfi', 'ta.mfi'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 500);
+            const pos = new Float64Array(N), neg = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                const mf = ctx.TP[i] * V[i];
+                if (ctx.TP[i] > ctx.TP[i - 1]) pos[i] = mf;
+                else if (ctx.TP[i] < ctx.TP[i - 1]) neg[i] = mf;
+            }
+            const sp = calcSum(pos, p), sn = calcSum(neg, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(sp[i]) || !Number.isFinite(sn[i])) continue;
+                out[i] = sn[i] === 0 ? 100 : 100 - 100 / (1 + sp[i] / sn[i]);
+            }
+            return out;
+        });
+        reg(['roc', 'ta.roc'], (args) => {
+            const s = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = clampPeriod(args.length >= 2 ? args[1] : args[0], 1, 500);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = p; i < N; i++) {
+                out[i] = s[i - p] !== 0 ? ((s[i] - s[i - p]) / s[i - p]) * 100 : NaN;
+            }
+            return out;
+        });
+        reg(['mom', 'ta.mom'], (args) => {
+            const s = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = clampPeriod(args.length >= 2 ? args[1] : args[0], 1, 500);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = p; i < N; i++) out[i] = s[i] - s[i - p];
+            return out;
+        });
+        reg(['stochasticsfast', 'stochk', 'ta.stoch'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 500);
+            const hh = calcHighest(H, p);
+            const ll = calcLowest(L, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                const rng = hh[i] - ll[i];
+                out[i] = rng > 0 ? ((C[i] - ll[i]) / rng) * 100 : 50;
+            }
+            return out;
+        });
+        reg(['stochasticsslow', 'stochd'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 500);
+            const m = clampPeriod(args[1] !== undefined ? args[1] : 3, 1, 100);
+            const hh = calcHighest(H, p), ll = calcLowest(L, p);
+            const fast = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                const rng = hh[i] - ll[i];
+                fast[i] = rng > 0 ? ((C[i] - ll[i]) / rng) * 100 : 50;
+            }
+            return calcSma(fast, m);
+        });
+        reg(['williamsr', 'willr', 'ta.wpr'], (args) => {
+            const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 500);
+            const hh = calcHighest(H, p), ll = calcLowest(L, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                const rng = hh[i] - ll[i];
+                out[i] = rng > 0 ? ((hh[i] - C[i]) / rng) * -100 : -50;
+            }
+            return out;
+        });
+        reg(['cmo', 'ta.cmo'], (args) => {
+            const s = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = clampPeriod(args.length >= 2 ? args[1] : args[0], 2, 500);
+            const up = new Float64Array(N), dn = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                const d = s[i] - s[i - 1];
+                if (d > 0) up[i] = d; else dn[i] = -d;
+            }
+            const su = calcSum(up, p), sd = calcSum(dn, p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                const tot = su[i] + sd[i];
+                out[i] = tot > 0 ? ((su[i] - sd[i]) / tot) * 100 : 0;
+            }
+            return out;
+        });
+        reg(['dpo'], (args) => {
+            const s = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = clampPeriod(args.length >= 2 ? args[1] : args[0], 2, 500);
+            const sm = calcSma(s, p);
+            const sh = Math.floor(p / 2) + 1;
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = sh; i < N; i++) out[i] = s[i - sh] - sm[i];
+            return out;
+        });
+        reg(['trix'], (args) => {
+            const s = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = clampPeriod(args.length >= 2 ? args[1] : args[0], 2, 300);
+            const e3 = calcEma(calcEma(calcEma(s, p), p), p);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 1; i < N; i++) out[i] = e3[i - 1] !== 0 ? ((e3[i] - e3[i - 1]) / e3[i - 1]) * 100 : NaN;
+            return out;
+        });
+
+        // Volatility / Bands / Trend / Volume
+        reg(['tr', 'ta.tr'], () => calcTrueRange(H, L, C));
+        reg(['atr', 'ta.atr'], (args) => calcRma(calcTrueRange(H, L, C), args[0] !== undefined ? args[0] : 14));
+        reg(['stdev', 'std', 'ta.stdev'], (args) => calcStdev(toSeries(args[0], N), args[1]));
+        reg(['bbandsup', 'bbup'], (args) => {
+            const src = args.length >= 3 ? toSeries(args[0], N) : C;
+            const p = args.length >= 3 ? args[1] : args[0];
+            const k = toScalar(args.length >= 3 ? args[2] : args[1], 2);
+            const mid = calcSma(src, p), sd = calcStdev(src, p);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = mid[i] + k * sd[i];
+            return out;
+        });
+        reg(['bbandsdown', 'bbdown'], (args) => {
+            const src = args.length >= 3 ? toSeries(args[0], N) : C;
+            const p = args.length >= 3 ? args[1] : args[0];
+            const k = toScalar(args.length >= 3 ? args[2] : args[1], 2);
+            const mid = calcSma(src, p), sd = calcStdev(src, p);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = mid[i] - k * sd[i];
+            return out;
+        });
+        reg(['bbandsc', 'bbmid'], (args) => {
+            const src = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = args.length >= 2 ? args[1] : args[0];
+            return calcSma(src, p);
+        });
+        reg(['keltnerup', 'kcup'], (args) => {
+            const p = args[0] !== undefined ? args[0] : 20;
+            const k = toScalar(args[1], 1.5);
+            const mid = calcEma(C, p), a = calcRma(calcTrueRange(H, L, C), p);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = mid[i] + k * a[i];
+            return out;
+        });
+        reg(['keltnerdown', 'kcdown'], (args) => {
+            const p = args[0] !== undefined ? args[0] : 20;
+            const k = toScalar(args[1], 1.5);
+            const mid = calcEma(C, p), a = calcRma(calcTrueRange(H, L, C), p);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = mid[i] - k * a[i];
+            return out;
+        });
+        reg(['adx'], (args) => calcAdxBundle(H, L, C, args[0] !== undefined ? args[0] : 14).adx);
+        reg(['diplus', 'pdi'], (args) => calcAdxBundle(H, L, C, args[0] !== undefined ? args[0] : 14).pdi);
+        reg(['diminus', 'mdi'], (args) => calcAdxBundle(H, L, C, args[0] !== undefined ? args[0] : 14).mdi);
+        reg(['supertrend'], (args) => calcSupertrend(H, L, C, args[0], args[1]));
+        reg(['sar', 'ta.sar'], (args) => calcSar(H, L, args[0], args[1]));
+        reg(['obv', 'ta.obv'], () => {
+            const out = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                if (C[i] > C[i - 1]) out[i] = out[i - 1] + V[i];
+                else if (C[i] < C[i - 1]) out[i] = out[i - 1] - V[i];
+                else out[i] = out[i - 1];
+            }
+            return out;
+        });
+        reg(['vwap', 'ta.vwap'], () => {
+            const out = new Float64Array(N).fill(NaN);
+            let cpv = 0, cv = 0;
+            for (let i = 0; i < N; i++) {
+                const vol = Number.isFinite(V[i]) && V[i] > 0 ? V[i] : 0;
+                cpv += ctx.TP[i] * vol;
+                cv += vol;
+                out[i] = cv > 0 ? cpv / cv : ctx.TP[i];
+            }
+            return out;
+        });
+
+        // Lookback / Events / State
+        reg(['highest', 'ta.highest'], (args) => {
+            if (args.length === 1) return calcHighest(H, args[0]);
+            return calcHighest(toSeries(args[0], N), args[1]);
+        });
+        reg(['lowest', 'ta.lowest'], (args) => {
+            if (args.length === 1) return calcLowest(L, args[0]);
+            return calcLowest(toSeries(args[0], N), args[1]);
+        });
+        reg(['sum', 'math.sum'], (args) => calcSum(toSeries(args[0], N), args[1]));
+        reg(['cum', 'ta.cum'], (args) => {
+            const s = toSeries(args[0], N);
+            const out = new Float64Array(N);
+            let acc = 0;
+            for (let i = 0; i < N; i++) {
+                if (Number.isFinite(s[i])) acc += s[i];
+                out[i] = acc;
+            }
+            return out;
+        });
+        reg(['crossup', 'ta.crossover'], (args) => {
+            const a = toSeries(args[0], N), b = toSeries(args[1], N);
+            const out = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                out[i] = (a[i - 1] <= b[i - 1] && a[i] > b[i]) ? 1 : 0;
+            }
+            return out;
+        });
+        reg(['crossdown', 'ta.crossunder'], (args) => {
+            const a = toSeries(args[0], N), b = toSeries(args[1], N);
+            const out = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                out[i] = (a[i - 1] >= b[i - 1] && a[i] < b[i]) ? 1 : 0;
+            }
+            return out;
+        });
+        reg(['valuewhen', 'ta.valuewhen'], (args) => {
+            // Kiwoom: valueWhen(nth, cond, src) (1-based nth)
+            // Pine:   ta.valuewhen(cond, src, occ) (0-based occ)
+            let nth = 1, cond, src;
+            if (typeof args[0] === 'number' && args.length >= 3) {
+                nth = Math.max(1, Math.round(args[0]));
+                cond = toSeries(args[1], N);
+                src = toSeries(args[2], N);
+            } else {
+                cond = toSeries(args[0], N);
+                src = toSeries(args[1], N);
+                nth = Math.max(1, Math.round(toScalar(args[2], 0)) + 1);
+            }
+            const out = new Float64Array(N).fill(NaN);
+            const ring = [];
+            for (let i = 0; i < N; i++) {
+                if (cond[i] !== 0 && Number.isFinite(cond[i])) {
+                    ring.push(src[i]);
+                    if (ring.length > nth + 4) ring.shift();
+                }
+                if (ring.length >= nth) out[i] = ring[ring.length - nth];
+            }
+            return out;
+        });
+        reg(['barssince', 'ta.barssince'], (args) => {
+            const cond = toSeries(args[0], N);
+            const out = new Float64Array(N).fill(NaN);
+            let last = -1;
+            for (let i = 0; i < N; i++) {
+                if (cond[i] !== 0 && Number.isFinite(cond[i])) last = i;
+                if (last >= 0) out[i] = i - last;
+            }
+            return out;
+        });
+        reg(['highestsince'], (args) => {
+            const nth = Math.max(1, Math.round(toScalar(args[0], 1)));
+            const cond = toSeries(args[1], N);
+            const src = toSeries(args[2], N);
+            const out = new Float64Array(N).fill(NaN);
+            const starts = [];
+            for (let i = 0; i < N; i++) {
+                if (cond[i] !== 0 && Number.isFinite(cond[i])) {
+                    starts.push(i);
+                    if (starts.length > nth + 2) starts.shift();
+                }
+                if (starts.length >= nth) {
+                    const st = starts[starts.length - nth];
+                    let mx = -Infinity;
+                    for (let j = st; j <= i; j++) {
+                        if (Number.isFinite(src[j]) && src[j] > mx) mx = src[j];
+                    }
+                    if (mx > -Infinity) out[i] = mx;
+                }
+            }
+            return out;
+        });
+        reg(['lowestsince'], (args) => {
+            const nth = Math.max(1, Math.round(toScalar(args[0], 1)));
+            const cond = toSeries(args[1], N);
+            const src = toSeries(args[2], N);
+            const out = new Float64Array(N).fill(NaN);
+            const starts = [];
+            for (let i = 0; i < N; i++) {
+                if (cond[i] !== 0 && Number.isFinite(cond[i])) {
+                    starts.push(i);
+                    if (starts.length > nth + 2) starts.shift();
+                }
+                if (starts.length >= nth) {
+                    const st = starts[starts.length - nth];
+                    let mn = Infinity;
+                    for (let j = st; j <= i; j++) {
+                        if (Number.isFinite(src[j]) && src[j] < mn) mn = src[j];
+                    }
+                    if (mn < Infinity) out[i] = mn;
+                }
+            }
+            return out;
+        });
+        reg(['shift', 'ref'], (args) => {
+            const off = Math.round(toScalar(args[1], 0));
+            if (off < 0) ctx.hasLookahead = true;
+            return calcShift(toSeries(args[0], N), off);
+        });
+        reg(['change', 'ta.change'], (args) => {
+            const s = toSeries(args[0], N);
+            const p = clampPeriod(args[1] !== undefined ? args[1] : 1, 1, 500);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = p; i < N; i++) out[i] = s[i] - s[i - p];
+            return out;
+        });
+        reg(['rising', 'ta.rising'], (args) => {
+            const s = toSeries(args[0], N);
+            const p = clampPeriod(args[1] !== undefined ? args[1] : 1, 1, 200);
+            const out = new Float64Array(N);
+            for (let i = p; i < N; i++) {
+                let ok = 1;
+                for (let j = 0; j < p; j++) {
+                    if (!(s[i - j] > s[i - j - 1])) { ok = 0; break; }
+                }
+                out[i] = ok;
+            }
+            return out;
+        });
+        reg(['falling', 'ta.falling'], (args) => {
+            const s = toSeries(args[0], N);
+            const p = clampPeriod(args[1] !== undefined ? args[1] : 1, 1, 200);
+            const out = new Float64Array(N);
+            for (let i = p; i < N; i++) {
+                let ok = 1;
+                for (let j = 0; j < p; j++) {
+                    if (!(s[i - j] < s[i - j - 1])) { ok = 0; break; }
+                }
+                out[i] = ok;
+            }
+            return out;
+        });
+        reg(['countif'], (args) => {
+            const cond = toSeries(args[0], N);
+            const p = clampPeriod(args[1] !== undefined ? args[1] : 10, 1, 500);
+            const out = new Float64Array(N);
+            let cnt = 0;
+            for (let i = 0; i < N; i++) {
+                if (cond[i] !== 0 && Number.isFinite(cond[i])) cnt++;
+                if (i >= p && cond[i - p] !== 0 && Number.isFinite(cond[i - p])) cnt--;
+                out[i] = cnt;
+            }
+            return out;
+        });
+
+        // Conditional & Math
+        reg(['if', 'iff'], (args) => {
+            const cond = args[0], a = args[1], b = args[2];
+            if (!isSeries(cond) && !isSeries(a) && !isSeries(b)) {
+                return (cond !== 0 && Number.isFinite(cond)) ? a : b;
+            }
+            const cS = toSeries(cond, N), aS = toSeries(a, N), bS = toSeries(b, N);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) {
+                out[i] = (cS[i] !== 0 && Number.isFinite(cS[i])) ? aS[i] : bS[i];
+            }
+            return out;
+        });
+
+        const regUnaryMath = (names, fn) => {
+            reg(names, (args) => {
+                const v = args[0];
+                if (!isSeries(v)) return fn(v);
+                const out = new Float64Array(N);
+                for (let i = 0; i < N; i++) out[i] = fn(v[i]);
+                return out;
+            });
+        };
+        regUnaryMath(['abs', 'math.abs'], Math.abs);
+        regUnaryMath(['sqrt', 'math.sqrt'], (x) => (x >= 0 ? Math.sqrt(x) : NaN));
+        regUnaryMath(['log', 'math.log'], (x) => (x > 0 ? Math.log(x) : NaN));
+        regUnaryMath(['exp', 'math.exp'], Math.exp);
+        regUnaryMath(['round', 'math.round'], Math.round);
+        regUnaryMath(['floor', 'math.floor'], Math.floor);
+        regUnaryMath(['ceil', 'math.ceil'], Math.ceil);
+        regUnaryMath(['sign', 'math.sign'], Math.sign);
+
+        reg(['max', 'math.max'], (args) => {
+            if (args.length < 2) return args[0];
+            let acc = args[0];
+            for (let k = 1; k < args.length; k++) {
+                const b = args[k];
+                if (!isSeries(acc) && !isSeries(b)) acc = Math.max(acc, b);
+                else {
+                    const aS = toSeries(acc, N), bS = toSeries(b, N);
+                    const out = new Float64Array(N);
+                    for (let i = 0; i < N; i++) out[i] = Math.max(aS[i], bS[i]);
+                    acc = out;
+                }
+            }
+            return acc;
+        });
+        reg(['min', 'math.min'], (args) => {
+            if (args.length < 2) return args[0];
+            let acc = args[0];
+            for (let k = 1; k < args.length; k++) {
+                const b = args[k];
+                if (!isSeries(acc) && !isSeries(b)) acc = Math.min(acc, b);
+                else {
+                    const aS = toSeries(acc, N), bS = toSeries(b, N);
+                    const out = new Float64Array(N);
+                    for (let i = 0; i < N; i++) out[i] = Math.min(aS[i], bS[i]);
+                    acc = out;
+                }
+            }
+            return acc;
+        });
+        reg(['pow', 'math.pow'], (args) => {
+            const a = args[0], b = args[1];
+            if (!isSeries(a) && !isSeries(b)) return Math.pow(a, b);
+            const aS = toSeries(a, N), bS = toSeries(b, N);
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = Math.pow(aS[i], bS[i]);
+            return out;
+        });
+        reg(['nz'], (args) => {
+            const v = args[0];
+            const rep = toScalar(args[1], 0);
+            if (!isSeries(v)) return Number.isFinite(v) ? v : rep;
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = Number.isFinite(v[i]) ? v[i] : rep;
+            return out;
+        });
+        reg(['na'], (args) => {
+            const v = args[0];
+            if (v === undefined) return NaN;
+            if (!isSeries(v)) return Number.isFinite(v) ? 0 : 1;
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = Number.isFinite(v[i]) ? 0 : 1;
+            return out;
+        });
+        reg(['clamp'], (args) => {
+            const v = args[0], lo = toScalar(args[1], -Infinity), hi = toScalar(args[2], Infinity);
+            if (!isSeries(v)) return Math.min(hi, Math.max(lo, v));
+            const out = new Float64Array(N);
+            for (let i = 0; i < N; i++) out[i] = Number.isFinite(v[i]) ? Math.min(hi, Math.max(lo, v[i])) : NaN;
+            return out;
+        });
+
+        return map;
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. AST Evaluator (Zero-eval, Vectorized, Budget-Guarded)
+    // ------------------------------------------------------------------------
+    function buildCandleContext(candles) {
+        const N = candles.length;
+        const O = new Float64Array(N);
+        const H = new Float64Array(N);
+        const L = new Float64Array(N);
+        const C = new Float64Array(N);
+        const V = new Float64Array(N);
+        const M = new Float64Array(N);
+        const TP = new Float64Array(N);
+        const OHLC4 = new Float64Array(N);
+        const BarIdx = new Float64Array(N);
+        const PreC = new Float64Array(N);
+
+        for (let i = 0; i < N; i++) {
+            const bar = candles[i] || {};
+            const o = Number(bar.open), h = Number(bar.high), l = Number(bar.low), c = Number(bar.close);
+            const v = Number(bar.volume || 0);
+            O[i] = o; H[i] = h; L[i] = l; C[i] = c; V[i] = Number.isFinite(v) ? v : 0;
+            M[i] = (h + l) * 0.5;
+            TP[i] = (h + l + c) / 3;
+            OHLC4[i] = (o + h + l + c) * 0.25;
+            BarIdx[i] = i;
+            PreC[i] = i > 0 ? C[i - 1] : o;
+        }
+        return { O, H, L, C, V, M, TP, OHLC4, BarIdx, PreC, N, hasLookahead: false, steps: 0 };
+    }
+
+    function applyBinary(op, left, right, N) {
+        const lIsS = isSeries(left), rIsS = isSeries(right);
+        if (!lIsS && !rIsS) {
+            switch (op) {
+                case '+': return left + right;
+                case '-': return left - right;
+                case '*': return left * right;
+                case '/': return right !== 0 ? left / right : NaN;
+                case '%': return right !== 0 ? left % right : NaN;
+                case '>': return left > right ? 1 : 0;
+                case '>=': return left >= right ? 1 : 0;
+                case '<': return left < right ? 1 : 0;
+                case '<=': return left <= right ? 1 : 0;
+                case '==': return left === right ? 1 : 0;
+                case '!=': return left !== right ? 1 : 0;
+                case 'and': return (left !== 0 && Number.isFinite(left) && right !== 0 && Number.isFinite(right)) ? 1 : 0;
+                case 'or': return ((left !== 0 && Number.isFinite(left)) || (right !== 0 && Number.isFinite(right))) ? 1 : 0;
+                default: return NaN;
+            }
+        }
+        const out = new Float64Array(N);
+        const aS = lIsS ? left : null;
+        const bS = rIsS ? right : null;
+        const aNum = lIsS ? 0 : left;
+        const bNum = rIsS ? 0 : right;
+
+        for (let i = 0; i < N; i++) {
+            const a = aS ? aS[i] : aNum;
+            const b = bS ? bS[i] : bNum;
+            switch (op) {
+                case '+': out[i] = a + b; break;
+                case '-': out[i] = a - b; break;
+                case '*': out[i] = a * b; break;
+                case '/': out[i] = b !== 0 ? a / b : NaN; break;
+                case '%': out[i] = b !== 0 ? a % b : NaN; break;
+                case '>': out[i] = a > b ? 1 : 0; break;
+                case '>=': out[i] = a >= b ? 1 : 0; break;
+                case '<': out[i] = a < b ? 1 : 0; break;
+                case '<=': out[i] = a <= b ? 1 : 0; break;
+                case '==': out[i] = a === b ? 1 : 0; break;
+                case '!=': out[i] = a !== b ? 1 : 0; break;
+                case 'and': out[i] = (a !== 0 && Number.isFinite(a) && b !== 0 && Number.isFinite(b)) ? 1 : 0; break;
+                case 'or': out[i] = ((a !== 0 && Number.isFinite(a)) || (b !== 0 && Number.isFinite(b))) ? 1 : 0; break;
+                default: out[i] = NaN;
+            }
+        }
+        return out;
+    }
+
+    function applyUnary(op, val, N) {
+        if (!isSeries(val)) {
+            if (op === '-') return -val;
+            if (op === '+') return +val;
+            if (op === 'not') return (val === 0 || !Number.isFinite(val)) ? 1 : 0;
+            return val;
+        }
+        const out = new Float64Array(N);
+        for (let i = 0; i < N; i++) {
+            const x = val[i];
+            if (op === '-') out[i] = -x;
+            else if (op === '+') out[i] = +x;
+            else if (op === 'not') out[i] = (x === 0 || !Number.isFinite(x)) ? 1 : 0;
+            else out[i] = x;
+        }
+        return out;
+    }
+
+    function createBaseEnv(ctx, params) {
+        const env = Object.create(null);
+        env.o = env.open = env.dayopen = ctx.O;
+        env.h = env.high = env.dayhigh = ctx.H;
+        env.l = env.low = env.daylow = ctx.L;
+        env.c = env.close = env.dayclose = ctx.C;
+        env.v = env.volume = ctx.V;
+        env.m = env.hl2 = ctx.M;
+        env.tp = env.hlc3 = ctx.TP;
+        env.ohlc4 = ctx.OHLC4;
+        env.barindex = env.bar_index = ctx.BarIdx;
+        env.predayclose = ctx.PreC;
+        if (params && typeof params === 'object') {
+            Object.keys(params).forEach(k => {
+                const v = Number(params[k]);
+                if (Number.isFinite(v)) env[k.toLowerCase()] = v;
+            });
+        }
+        return env;
+    }
+
+    function evalAst(ast, ctx, builtins, env, userFuncMap, depth) {
+        if (depth > MAX_CALL_DEPTH) {
+            throw makeSyntaxError(`일반함수 호출 깊이가 최대치(${MAX_CALL_DEPTH}단계)를 초과했습니다 (순환 호출 의심).`, 1, 1);
+        }
+
+        function step(cost = 1) {
+            ctx.steps += cost;
+            if (ctx.steps > MAX_EVAL_STEPS) {
+                throw makeSyntaxError(`수식 연산 한도(${MAX_EVAL_STEPS.toLocaleString()} 스텝)를 초과했습니다.`, 1, 1);
+            }
+        }
+
+        function exec(node) {
+            step(1);
+            switch (node.type) {
+                case 'Program': {
+                    let last = NaN;
+                    for (let i = 0; i < node.body.length; i++) {
+                        last = exec(node.body[i]);
+                    }
+                    return last;
+                }
+                case 'Assign': {
+                    const val = exec(node.value);
+                    env[node.name.toLowerCase()] = val;
+                    return val;
+                }
+                case 'Number':
+                    return node.value;
+                case 'Ident': {
+                    const key = node.name.toLowerCase();
+                    if (key in env) return env[key];
+                    throw makeSyntaxError(`정의되지 않은 변수 '${node.name}'입니다. 지표변수 탭에 등록하거나 먼저 대입하세요.`, node.line, 1);
+                }
+                case 'Unary':
+                    step(Math.ceil(ctx.N / 20));
+                    return applyUnary(node.op, exec(node.arg), ctx.N);
+                case 'Binary':
+                    step(Math.ceil(ctx.N / 15));
+                    return applyBinary(node.op, exec(node.left), exec(node.right), ctx.N);
+                case 'Index': {
+                    const target = exec(node.target);
+                    const off = Math.round(toScalar(exec(node.offset), 0));
+                    if (off < 0) ctx.hasLookahead = true;
+                    step(Math.ceil(ctx.N / 15));
+                    return calcShift(toSeries(target, ctx.N), off);
+                }
+                case 'Call': {
+                    const low = node.name.toLowerCase();
+                    const evalArgs = node.args.map(a => exec(a));
+
+                    // 1) Built-in function
+                    if (builtins[low]) {
+                        step(Math.ceil(ctx.N / 4));
+                        return builtins[low](evalArgs);
+                    }
+                    // 2) User-defined function (일반함수)
+                    if (userFuncMap && userFuncMap[low]) {
+                        const uf = userFuncMap[low];
+                        const ufParams = Array.isArray(uf.argNames) ? uf.argNames : [];
+                        const childEnv = createBaseEnv(ctx, uf.params || {});
+                        for (let i = 0; i < ufParams.length; i++) {
+                            if (i < evalArgs.length) {
+                                childEnv[String(ufParams[i]).toLowerCase()] = evalArgs[i];
+                            }
+                        }
+                        const ufAst = uf._ast || parse(tokenize(uf.code || ''));
+                        return evalAst(ufAst, ctx, builtins, childEnv, userFuncMap, depth + 1);
+                    }
+                    // 3) Kiwoom past-bar reference on variable/series: C(1), H(2), R(1)
+                    if (low in env && evalArgs.length === 1) {
+                        const off = Math.round(toScalar(evalArgs[0], 0));
+                        if (off < 0) ctx.hasLookahead = true;
+                        step(Math.ceil(ctx.N / 15));
+                        return calcShift(toSeries(env[low], ctx.N), off);
+                    }
+                    throw makeSyntaxError(`알 수 없는 함수 '${node.name}()'입니다. [함수설명]에서 지원 함수를 확인하세요.`, node.line, 1);
+                }
+                default:
+                    return NaN;
+            }
+        }
+
+        return exec(ast);
+    }
+
+    // ------------------------------------------------------------------------
+    // 7. Public Validation, Dependency Extraction & Memoized Execution API
+    // ------------------------------------------------------------------------
+    const evalCache = new Map();
+
+    function buildUserFuncMap(userFuncsList) {
+        const map = Object.create(null);
+        if (!Array.isArray(userFuncsList)) return map;
+        userFuncsList.forEach(uf => {
+            if (!uf || !uf.name || !uf.code) return;
+            const key = String(uf.name).trim().toLowerCase();
+            if (!key) return;
+            map[key] = uf;
+        });
+        return map;
+    }
+
+    function extractReferencedFunctions(code) {
+        const names = new Set();
+        try {
+            const toks = tokenize(code);
+            for (let i = 0; i < toks.length - 1; i++) {
+                if (toks[i].type === 'IDENT' && toks[i + 1].type === 'PUNC' && toks[i + 1].value === '(') {
+                    names.add(toks[i].value.toLowerCase());
+                }
+            }
+        } catch (e) {}
+        return Array.from(names);
+    }
+
+    function makeDummyCandles(count = 60) {
+        const arr = [];
+        let p = 10000;
+        for (let i = 0; i < count; i++) {
+            const d = Math.sin(i * 0.25) * 220 + (i % 3 === 0 ? 90 : -45);
+            const o = p;
+            const c = Math.max(1000, p + d);
+            const h = Math.max(o, c) + 120;
+            const l = Math.max(500, Math.min(o, c) - 110);
+            arr.push({ time: 1700000000 + i * 86400, open: o, high: h, low: l, close: c, volume: 100000 + (i % 7) * 25000 });
+            p = c;
+        }
+        return arr;
+    }
+
+    function validateExpression(code, params, userFuncsList) {
+        const trimmed = String(code || '').trim();
+        if (!trimmed) return { ok: false, error: '수식이 비어 있습니다.', line: 1 };
+        try {
+            const toks = tokenize(trimmed);
+            const ast = parse(toks);
+            const dummy = makeDummyCandles(80);
+            const ctx = buildCandleContext(dummy);
+            const builtins = createBuiltins(ctx);
+            const env = createBaseEnv(ctx, params);
+            const ufMap = buildUserFuncMap(userFuncsList);
+            const res = evalAst(ast, ctx, builtins, env, ufMap, 0);
+            const series = toSeries(res, ctx.N);
+            let finiteCnt = 0;
+            for (let i = 0; i < series.length; i++) if (Number.isFinite(series[i])) finiteCnt++;
+            return {
+                ok: true,
+                hasLookahead: !!ctx.hasLookahead,
+                finiteCount: finiteCnt,
+                sampleLast: series[series.length - 1]
+            };
+        } catch (err) {
+            return {
+                ok: false,
+                error: err && err.message ? err.message : String(err),
+                line: (err && err.line) || 1
+            };
+        }
+    }
+
+    function validateFormula(formula, userFuncsList) {
+        if (!formula || typeof formula !== 'object') {
+            return { ok: false, error: '유효하지 않은 수식 객체입니다.' };
+        }
+        const params = formula.params || {};
+        if (formula.kind === 'indicator') {
+            const plots = Array.isArray(formula.plots) ? formula.plots : [];
+            const nonEmpty = plots.filter(p => p && String(p.code || '').trim());
+            if (!nonEmpty.length) {
+                return { ok: false, error: '최소 1개 이상의 수식(수식 1~5)을 입력해 주세요.' };
+            }
+            let hasLookahead = false;
+            for (let i = 0; i < plots.length; i++) {
+                const p = plots[i];
+                if (!p || !String(p.code || '').trim()) continue;
+                const r = validateExpression(p.code, params, userFuncsList);
+                if (!r.ok) {
+                    return { ok: false, error: `[수식 ${i + 1}${p.name ? ` · ${p.name}` : ''}] ${r.error}`, plotIndex: i, line: r.line };
+                }
+                if (r.hasLookahead) hasLookahead = true;
+            }
+            return { ok: true, hasLookahead, plotCount: nonEmpty.length };
+        }
+        if (formula.kind === 'signal') {
+            return validateExpression(formula.code, params, userFuncsList);
+        }
+        if (formula.kind === 'shading') {
+            const bCode = String(formula.bullCode || '').trim();
+            const rCode = String(formula.bearCode || '').trim();
+            if (!bCode && !rCode) return { ok: false, error: '강세 수식 또는 약세 수식을 최소 1개 입력하세요.' };
+            let hasLookahead = false;
+            if (bCode) {
+                const rb = validateExpression(bCode, params, userFuncsList);
+                if (!rb.ok) return { ok: false, error: `[강세 패턴] ${rb.error}`, line: rb.line };
+                if (rb.hasLookahead) hasLookahead = true;
+            }
+            if (rCode) {
+                const rr = validateExpression(rCode, params, userFuncsList);
+                if (!rr.ok) return { ok: false, error: `[약세 패턴] ${rr.error}`, line: rr.line };
+                if (rr.hasLookahead) hasLookahead = true;
+            }
+            return { ok: true, hasLookahead };
+        }
+        if (formula.kind === 'function') {
+            const nm = String(formula.name || '').trim();
+            if (!nm || !/^[A-Za-z_\uAC00-\uD7A3][A-Za-z0-9_\uAC00-\uD7A3]*$/.test(nm)) {
+                return { ok: false, error: '함수명은 영문/한글/밑줄로 시작해야 하며 공백이 없어야 합니다.' };
+            }
+            const mockParams = { ...(params || {}) };
+            (formula.argNames || []).forEach(a => { if (!(a in mockParams)) mockParams[a] = 14; });
+            return validateExpression(formula.code, mockParams, (userFuncsList || []).filter(u => u.id !== formula.id));
+        }
+        return { ok: false, error: `지원하지 않는 수식 종류(${formula.kind})입니다.` };
+    }
+
+    function computeCacheSignature(formula, candles, datasetKey) {
+        const n = candles ? candles.length : 0;
+        const last = n > 0 ? candles[n - 1] : null;
+        const first = n > 0 ? candles[0] : null;
+        const fVer = formula.updatedAt || formula.id || '';
+        const pStr = JSON.stringify(formula.params || {});
+        const codeStr = formula.kind === 'indicator'
+            ? (formula.plots || []).map(p => (p && p.enabled !== false ? (p.code || '') : '')).join('|')
+            : (formula.kind === 'shading' ? `${formula.bullCode || ''}|${formula.bearCode || ''}` : (formula.code || ''));
+        return `${datasetKey || ''}|${n}|${first ? first.time : ''}|${last ? `${last.time}:${last.close}:${last.high}:${last.low}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}`;
+    }
+
+    function evaluateFormula(formula, candles, userFuncsList, datasetKey) {
+        if (!formula || !Array.isArray(candles) || !candles.length) {
+            return { ok: false, error: '캔들 데이터 없음' };
+        }
+        const sig = computeCacheSignature(formula, candles, datasetKey);
+        if (evalCache.has(sig)) {
+            return evalCache.get(sig);
+        }
+
+        const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        try {
+            const ctx = buildCandleContext(candles);
+            const builtins = createBuiltins(ctx);
+            const ufMap = buildUserFuncMap(userFuncsList);
+            const params = formula.params || {};
+            let out;
+
+            if (formula.kind === 'indicator') {
+                const plotsOut = [];
+                const plots = Array.isArray(formula.plots) ? formula.plots : [];
+                for (let i = 0; i < plots.length; i++) {
+                    const p = plots[i];
+                    if (!p || p.enabled === false || !String(p.code || '').trim()) continue;
+                    const ast = parse(tokenize(p.code));
+                    const env = createBaseEnv(ctx, params);
+                    const raw = evalAst(ast, ctx, builtins, env, ufMap, 0);
+                    const values = toSeries(raw, ctx.N);
+                    plotsOut.push({
+                        index: i,
+                        name: p.name || `수식 ${i + 1}`,
+                        values,
+                        style: p.style || 'line',
+                        color: p.color || ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'][i % 5],
+                        width: Number(p.width) || 1.6
+                    });
+                }
+                out = {
+                    ok: true,
+                    kind: 'indicator',
+                    scale: formula.scale === 'osc' ? 'osc' : 'price',
+                    plots: plotsOut,
+                    hasLookahead: !!ctx.hasLookahead
+                };
+            } else if (formula.kind === 'signal') {
+                const ast = parse(tokenize(formula.code || ''));
+                const env = createBaseEnv(ctx, params);
+                const raw = evalAst(ast, ctx, builtins, env, ufMap, 0);
+                const series = toSeries(raw, ctx.N);
+                const indices = [];
+                for (let i = 0; i < ctx.N; i++) {
+                    if (series[i] !== 0 && Number.isFinite(series[i])) indices.push(i);
+                }
+                out = {
+                    ok: true,
+                    kind: 'signal',
+                    indices,
+                    series,
+                    side: formula.side === 'sell' ? 'sell' : 'buy',
+                    shape: formula.shape || 'arrow',
+                    color: formula.color || (formula.side === 'sell' ? '#ef4444' : '#3b82f6'),
+                    hasLookahead: !!ctx.hasLookahead
+                };
+            } else if (formula.kind === 'shading') {
+                let bull = null, bear = null;
+                if (String(formula.bullCode || '').trim()) {
+                    const astB = parse(tokenize(formula.bullCode));
+                    bull = toSeries(evalAst(astB, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
+                }
+                if (String(formula.bearCode || '').trim()) {
+                    const astR = parse(tokenize(formula.bearCode));
+                    bear = toSeries(evalAst(astR, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
+                }
+                out = {
+                    ok: true,
+                    kind: 'shading',
+                    bull,
+                    bear,
+                    bullColor: formula.bullColor || '#38bdf8',
+                    bearColor: formula.bearColor || '#f472b6',
+                    alpha: Number.isFinite(Number(formula.alpha)) ? Number(formula.alpha) : 0.14,
+                    hasLookahead: !!ctx.hasLookahead
+                };
+            } else {
+                out = { ok: false, error: '실행 대상이 아닌 수식 종류입니다.' };
+            }
+
+            const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+            out.computeMs = Math.round((t1 - t0) * 100) / 100;
+
+            if (evalCache.size >= MAX_CACHE_ENTRIES) {
+                const firstKey = evalCache.keys().next().value;
+                evalCache.delete(firstKey);
+            }
+            evalCache.set(sig, out);
+            return out;
+        } catch (err) {
+            return {
+                ok: false,
+                error: err && err.message ? err.message : String(err),
+                line: (err && err.line) || 1
+            };
+        }
+    }
+
+    function clearCache() {
+        evalCache.clear();
+    }
+
+    window.ChartFormulaEngine = {
+        VERSION: '1.0.0',
+        FUNCTION_DOCS,
+        tokenize,
+        parse,
+        validateExpression,
+        validateFormula,
+        evaluateFormula,
+        extractReferencedFunctions,
+        clearCache
+    };
+})();

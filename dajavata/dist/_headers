@@ -45,6 +45,18 @@
 /chart_quant_lab_v2.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/chart_formula_engine.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/chart_formula_vault.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/chart_formula_studio.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/chart_formula_studio.css
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /trader_room.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 

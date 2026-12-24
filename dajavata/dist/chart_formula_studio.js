@@ -1,0 +1,1533 @@
+/* ============================================================================
+ * DAJAVATA Custom Formula Studio & Unified Indicator Search (v1.0.0)
+ * - TradingView-style Unified Search Modal (31+ built-in + V2 15 + Custom + Library)
+ * - Kiwoom HTS-style Formula Manager Modal (5 plots, params, lines, baselines, signals)
+ * - Slim Active Chip Bar above main chart (hidden when 0 active)
+ * - High-speed Canvas Overlay + Auto-Stacking Signal Renderer (up to 30 simultaneous)
+ * - Lower Custom Oscillator Drawer (2x2 grid, X/Y axes, pills, crosshair sync, resize)
+ * ============================================================================ */
+(function () {
+    'use strict';
+
+    const state = {
+        candles: [],
+        stock: null,
+        isOverseas: false,
+        tf: '1D',
+        datasetKey: '',
+        chartRef: null,
+        seriesRef: null,
+        redrawCb: null,
+        results: new Map(), // formulaId -> eval result
+        hoverTime: null,
+        visibleRange: null,
+        container: null,
+        activeModal: null,
+        activeParamPop: null
+    };
+
+    // Catalog of existing built-in indicators (maps cleanly to existing DOM controls)
+    const BUILTIN_CATALOG = [
+        { key: 'builtin:ict-zones', name: '🌐 ICT 구름대 (8대 스마트머니)', cat: '기본 차트', desc: 'Bullish/Bearish FVG, Order Block, IFVG, BPR 자동 작도', selector: 'button.cs-ind-btn[data-ind="ict-zones"]', type: 'btn' },
+        { key: 'builtin:high-prob', name: '⚡ 고확률 구름대만', cat: '기본 차트', desc: '유동성 스윕(BSL/SSL) 검증 완료 구름대 필터', selector: '#cs-btn-high-prob', type: 'btn' },
+        { key: 'builtin:ict-signals', name: '🎯 ICT 타점', cat: '기본 차트', desc: '유동성 스윕 후 기관 매수/매도 타점', selector: 'button.cs-ind-btn[data-ind="ict-signals"]', type: 'btn' },
+        { key: 'builtin:hts-signals', name: '🧪 HTS 급소', cat: '기본 차트', desc: 'HTS 4대 급소 (상승/하락 FVG · SSL/BSL 스윕)', selector: 'button.cs-ind-btn[data-ind="hts-signals"]', type: 'btn' },
+        { key: 'builtin:wilder-rsi', name: '📊 Wilder RSI', cat: '기본 차트', desc: 'Wilder RSI(14) 및 골든/데드 크로스', selector: 'button.cs-ind-btn[data-ind="wilder-rsi"]', type: 'btn' },
+        { key: 'builtin:support-line', name: '🛡️ AI 지지선', cat: '기본 차트', desc: 'AI 실시간 자동 스윙 지지 추세선', selector: 'button.cs-ind-btn[data-ind="support-line"]', type: 'btn' },
+        { key: 'builtin:accum', name: '🏦 외인·기관 매집대 / 미국 VPVR', cat: '기본 차트', desc: 'KRX 외국인·기관 추정 매집 평단가 (미장 대량거래 VPVR)', selector: '#cs-chk-investor-accum', type: 'chk' },
+        { key: 'builtin:vrvp', name: '📊 매물대 VRVP', cat: '기본 차트', desc: '가시 구간 30레벨 거래량 매물대 + POC + 70% VA', selector: '#cs-chk-vrvp', type: 'chk' },
+        { key: 'builtin:vcp', name: '📐 VCP 패턴 (미너비니)', cat: '퀀트 랩 V1', desc: '변동성 수축 패턴 및 Stage 2 돌파 피벗', selector: '#cs-chk-ql-vcp', type: 'chk' },
+        { key: 'builtin:oneil', name: '🛡️ 오닐 FTD·분배일', cat: '퀀트 랩 V1', desc: '윌리엄 오닐 기관 분배일(D) 및 바닥 확인일(FTD)', selector: '#cs-chk-ql-oneil', type: 'chk' },
+        { key: 'builtin:stockbee', name: '🚀 Stockbee MB·EP', cat: '퀀트 랩 V1', desc: '4% 모멘텀 버스트 및 에피소딕 피벗(EP)', selector: '#cs-chk-ql-stockbee', type: 'chk' },
+        { key: 'builtin:score', name: '📊 4축 스코어', cat: '퀀트 랩 V1', desc: '추세·확인·변동성·참여도 4축 정량 관측', selector: '#cs-chk-ql-score', type: 'chk' },
+        { key: 'builtin:fib', name: '🌀 자동 피보나치', cat: '퀀트 랩 V1', desc: 'ATR 자동 파동 및 3대 피보나치 풀백/반전 존', selector: '#cs-chk-ql-fib', type: 'chk' },
+        { key: 'builtin:vsr', name: '🧱 볼륨 지지·저항', cat: '퀀트 랩 V1', desc: '거래량 집중 피벗 지지·저항 및 S/R Flip', selector: '#cs-chk-ql-vsr', type: 'chk' },
+        { key: 'builtin:smc', name: '🏛️ SMC 구조·유동성', cat: '퀀트 랩 V1', desc: 'BOS·CHoCH 시장 구조 및 EQH/EQL 유동성', selector: '#cs-chk-ql-smc', type: 'chk' },
+        { key: 'builtin:klc', name: '🎯 키레벨 합류존', cat: '퀀트 랩 V1', desc: '다중 근거 ATR 합류 점수화 지지·저항 존', selector: '#cs-chk-ql-klc', type: 'chk' },
+        { key: 'builtin:mtf', name: '🧩 MTF 매트릭스 (6분할)', cat: '퀀트 랩 V1', desc: '상위봉 캔들·RSI·MACD·RTI·ASI·Range Osc 6분할', selector: '#cs-chk-ql-mtf', type: 'chk' },
+        { key: 'builtin:acp', name: '🔺 오토 패턴 (13종)', cat: '퀀트 랩 V1', desc: '채널·쐐기·삼각형 13종 자동 식별 및 돌파 판정', selector: '#cs-chk-ql-acp', type: 'chk' },
+        { key: 'builtin:top5', name: '⚡ 슈퍼트렌드·스퀴즈·VixFix', cat: '퀀트 랩 V1', desc: '슈퍼트렌드 + 스퀴즈 모멘텀 + 윌리엄스 Vix Fix', selector: '#cs-chk-ql-top5', type: 'chk' },
+        { key: 'builtin:classic', name: '📚 클래식 팩 (일목·5EMA·BB·Stoch·ADX)', cat: '퀀트 랩 V1', desc: '일목구름 + 5-EMA + 볼린저밴드 + 스토캐스틱 + ADX', selector: '#cs-chk-ql-classic', type: 'chk' },
+        { key: 'builtin:avwap', name: '⚓ 앵커드 VWAP', cat: '퀀트 랩 V1', desc: '브라이언 섀넌 Higher-Low 리앵커링 AVWAP', selector: '#cs-chk-ql-avwap', type: 'chk' },
+        { key: 'builtin:ml', name: '🤖 로렌츠 ML', cat: '퀀트 랩 V1', desc: '로렌츠 거리 머신러닝 k-NN 분류 + RQ 커널', selector: '#cs-chk-ql-ml', type: 'chk' },
+        { key: 'builtin:cipher', name: '🌊 웨이브·사이퍼B·QQE', cat: '퀀트 랩 V1', desc: 'WaveTrend + VuManChu Cipher B + QQE MOD', selector: '#cs-chk-ql-cipher', type: 'chk' },
+        { key: 'builtin:mdiv', name: '🔀 10종 다이버전스', cat: '퀀트 랩 V1', desc: '10대 오실레이터 자동 합의 다이버전스', selector: '#cs-chk-ql-mdiv', type: 'chk' },
+        { key: 'builtin:atrend', name: '🎯 알파·헐·샹들리에', cat: '퀀트 랩 V1', desc: 'AlphaTrend + Hull Suite + Chandelier + UT Bot', selector: '#cs-chk-ql-atrend', type: 'chk' },
+        { key: 'builtin:nw', name: '📈 커널 회귀 밴드', cat: '퀀트 랩 V1', desc: '인과적 Nadaraya-Watson 커널 회귀 밴드', selector: '#cs-chk-ql-nw', type: 'chk' }
+    ];
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function isLight() {
+        return typeof document !== 'undefined' && document.body && document.body.classList.contains('light-theme');
+    }
+
+    function fmtNum(v) {
+        if (!Number.isFinite(v)) return '-';
+        const a = Math.abs(v);
+        if (a >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+        if (a >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+        if (a >= 1e4) return Math.round(v).toLocaleString();
+        if (a >= 100) return v.toFixed(1);
+        if (a >= 1) return v.toFixed(2);
+        return v.toFixed(3);
+    }
+
+    function fmtAxisDate(t, isIntraday) {
+        if (t == null) return '';
+        if (typeof t === 'string') {
+            return t.length >= 10 ? `${t.slice(2, 4)}.${t.slice(5, 7)}.${t.slice(8, 10)}` : t;
+        }
+        if (typeof t === 'object' && t.year) {
+            return `${String(t.year).slice(-2)}.${String(t.month).padStart(2, '0')}.${String(t.day).padStart(2, '0')}`;
+        }
+        const num = Number(t);
+        if (!Number.isFinite(num)) return '';
+        const ms = num > 1e12 ? num : num * 1000;
+        const d = new Date(ms);
+        if (isIntraday) {
+            return `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        }
+        return `${String(d.getFullYear()).slice(-2)}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function isIntradayTf(tf) {
+        return /^(?:\d+[mh]|minute)/.test(String(tf || ''));
+    }
+
+    function isBuiltinActive(item) {
+        if (item.v2Id) {
+            const keys = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function')
+                ? window.ChartQuantLabV2.getActiveKeys() : [];
+            return keys.includes(item.v2Id);
+        }
+        const el = document.querySelector(item.selector);
+        if (!el) return false;
+        return item.type === 'chk' ? !!el.checked : el.classList.contains('active');
+    }
+
+    function toggleBuiltin(item) {
+        if (item.v2Id) {
+            if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function' && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
+                const cur = new Set(window.ChartQuantLabV2.getActiveKeys());
+                if (cur.has(item.v2Id)) cur.delete(item.v2Id);
+                else cur.add(item.v2Id);
+                window.ChartQuantLabV2.applyCustomKeys(Array.from(cur));
+            }
+            return;
+        }
+        const el = document.querySelector(item.selector);
+        if (!el) return;
+        el.click();
+    }
+
+    function getAllBuiltins() {
+        const list = BUILTIN_CATALOG.slice();
+        if (window.ChartQuantLabV2 && Array.isArray(window.ChartQuantLabV2.ALL_ITEMS)) {
+            window.ChartQuantLabV2.ALL_ITEMS.forEach(it => {
+                list.push({
+                    key: `v2:${it.id}`,
+                    v2Id: it.id,
+                    name: it.name,
+                    cat: '퀀트 랩 V2 (TV TOP 15)',
+                    desc: it.desc || '',
+                    isV2: true
+                });
+            });
+        }
+        return list;
+    }
+
+    // ------------------------------------------------------------------------
+    // Evaluation & Redraw Pipeline
+    // ------------------------------------------------------------------------
+    function recomputeAllActive() {
+        state.results.clear();
+        const V = window.ChartFormulaVault;
+        const E = window.ChartFormulaEngine;
+        if (!V || !E || !state.candles.length) {
+            renderActiveChipBar();
+            renderOscDrawer();
+            return;
+        }
+        const actives = V.getActiveFormulas();
+        const ufs = V.getUserFunctions();
+        actives.forEach(f => {
+            if (V.isHidden(f.id)) return;
+            const res = E.evaluateFormula(f, state.candles, ufs, state.datasetKey);
+            state.results.set(f.id, res);
+        });
+        renderActiveChipBar();
+        renderOscDrawer();
+        triggerMainRedraw();
+    }
+
+    function triggerMainRedraw() {
+        if (typeof state.redrawCb === 'function') {
+            try { state.redrawCb(); } catch (e) {}
+        }
+    }
+
+    function onCandlesLoaded(candles, stock, isOverseas, tf) {
+        state.candles = Array.isArray(candles) ? candles : [];
+        state.stock = stock || null;
+        state.isOverseas = !!isOverseas;
+        state.tf = tf || '1D';
+        state.datasetKey = `${stock ? stock.code : ''}|${state.tf}`;
+        state.visibleRange = null;
+        recomputeAllActive();
+    }
+
+    // ------------------------------------------------------------------------
+    // Active Custom Chip Bar (#cs-custom-formula-active-bar)
+    // ------------------------------------------------------------------------
+    function closeParamPop() {
+        if (state.activeParamPop) {
+            state.activeParamPop.remove();
+            state.activeParamPop = null;
+        }
+    }
+
+    function openQuickParamPop(formula, anchorEl) {
+        closeParamPop();
+        const V = window.ChartFormulaVault;
+        if (!V || !formula) return;
+        const params = formula.params || {};
+        const keys = Object.keys(params);
+
+        const pop = document.createElement('div');
+        pop.className = 'cfs-param-pop';
+        pop.innerHTML = `
+            <div class="cfs-param-pop-head">
+                <strong>⚙ ${esc(formula.name)}</strong>
+                <button type="button" class="cfs-chip-btn" id="cfs-pp-close">✕</button>
+            </div>
+            ${keys.length ? keys.map(k => `
+                <div class="cfs-param-row">
+                    <label>${esc(k)}</label>
+                    <input type="number" step="any" data-pp-key="${esc(k)}" value="${esc(params[k])}">
+                </div>
+            `).join('') : '<div style="font-size:11.5px; color:#94a3b8; margin-bottom:8px;">등록된 지표변수가 없습니다.</div>'}
+            <div style="display:flex; justify-content:space-between; gap:6px; margin-top:10px;">
+                <button type="button" class="cfs-btn" id="cfs-pp-edit">✏️ 전체 편집</button>
+                ${keys.length ? '<button type="button" class="cfs-btn primary" id="cfs-pp-apply">적용</button>' : ''}
+            </div>
+        `;
+        document.body.appendChild(pop);
+        state.activeParamPop = pop;
+
+        const r = anchorEl.getBoundingClientRect();
+        const left = Math.min(window.innerWidth - 295, Math.max(10, r.left));
+        const top = Math.min(window.innerHeight - 260, r.bottom + 6);
+        pop.style.left = `${left}px`;
+        pop.style.top = `${top}px`;
+
+        pop.querySelector('#cfs-pp-close').addEventListener('click', closeParamPop);
+        pop.querySelector('#cfs-pp-edit').addEventListener('click', () => {
+            closeParamPop();
+            openEditorModal(formula);
+        });
+        const applyBtn = pop.querySelector('#cfs-pp-apply');
+        if (applyBtn) {
+            applyBtn.addEventListener('click', () => {
+                const nextParams = { ...params };
+                pop.querySelectorAll('input[data-pp-key]').forEach(inp => {
+                    const k = inp.getAttribute('data-pp-key');
+                    const v = Number(inp.value);
+                    if (Number.isFinite(v)) nextParams[k] = v;
+                });
+                const updated = { ...formula, params: nextParams };
+                V.saveFormula(updated);
+                closeParamPop();
+                recomputeAllActive();
+            });
+        }
+    }
+
+    function renderActiveChipBar() {
+        const bar = document.getElementById('cs-custom-formula-active-bar');
+        const V = window.ChartFormulaVault;
+        if (!bar || !V) return;
+        const actives = V.getActiveFormulas();
+        if (!actives.length) {
+            bar.classList.remove('is-visible');
+            bar.innerHTML = '';
+            return;
+        }
+        const ui = V.getUiPrefs();
+        const maxShow = ui.chipBarExpanded ? actives.length : 8;
+        const visibleList = actives.slice(0, maxShow);
+        const hiddenOverflow = actives.length - visibleList.length;
+
+        bar.classList.add('is-visible');
+        bar.innerHTML = `
+            <span class="cfs-active-bar-head">
+                🧩 커스텀 (${actives.length}/${V.ACTIVE_LIMITS.total})
+                ${actives.length > V.ACTIVE_LIMITS.softWarn ? '<span class="cfs-warn-pill">고밀도 활성</span>' : ''}
+            </span>
+            <div class="cfs-active-chips">
+                ${visibleList.map(f => {
+                    const hidden = V.isHidden(f.id);
+                    const res = state.results.get(f.id);
+                    const isErr = !hidden && res && !res.ok;
+                    const dotCol = f.kind === 'signal'
+                        ? (f.color || '#3b82f6')
+                        : ((f.plots && f.plots[0] && f.plots[0].color) || '#38bdf8');
+                    const typeTag = f.kind === 'signal' ? '신호' : (f.scale === 'osc' ? '하단' : '차트');
+                    return `
+                        <span class="cfs-active-chip ${hidden ? 'is-hidden' : ''} ${isErr ? 'is-error' : ''}" title="${esc(isErr ? `오류: ${res.error}` : `${f.name} (${typeTag})`)}">
+                            <span class="cfs-chip-dot" style="background:${esc(dotCol)}"></span>
+                            <span class="cfs-chip-name">${esc(f.name)}</span>
+                            <button type="button" class="cfs-chip-btn" data-cfs-eye="${esc(f.id)}" title="${hidden ? '다시 표시' : '일시 숨기기'}">${hidden ? '🙈' : '👁'}</button>
+                            <button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(f.id)}" title="변수 빠른 설정 / 편집">⚙</button>
+                            <button type="button" class="cfs-chip-btn is-del" data-cfs-off="${esc(f.id)}" title="차트에서 제거">×</button>
+                        </span>
+                    `;
+                }).join('')}
+                ${hiddenOverflow > 0 ? `<button type="button" class="cfs-mini-btn" id="cfs-bar-expand">+${hiddenOverflow}개 더보기</button>` : ''}
+                ${ui.chipBarExpanded && actives.length > 8 ? `<button type="button" class="cfs-mini-btn" id="cfs-bar-collapse">접기</button>` : ''}
+            </div>
+            <div class="cfs-active-actions">
+                <button type="button" class="cfs-mini-btn primary" id="cfs-bar-add">+ 추가</button>
+                <button type="button" class="cfs-mini-btn" id="cfs-bar-clear">전체 OFF</button>
+            </div>
+        `;
+
+        bar.querySelectorAll('[data-cfs-eye]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                V.toggleHidden(btn.getAttribute('data-cfs-eye'));
+                recomputeAllActive();
+            });
+        });
+        bar.querySelectorAll('[data-cfs-cfg]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const f = V.getById(btn.getAttribute('data-cfs-cfg'));
+                if (f) openQuickParamPop(f, btn);
+            });
+        });
+        bar.querySelectorAll('[data-cfs-off]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                V.setActive(btn.getAttribute('data-cfs-off'), false);
+                recomputeAllActive();
+            });
+        });
+        const expBtn = bar.querySelector('#cfs-bar-expand');
+        if (expBtn) expBtn.addEventListener('click', () => { V.updateUiPrefs({ chipBarExpanded: true }); renderActiveChipBar(); });
+        const colBtn = bar.querySelector('#cfs-bar-collapse');
+        if (colBtn) colBtn.addEventListener('click', () => { V.updateUiPrefs({ chipBarExpanded: false }); renderActiveChipBar(); });
+        const addBtn = bar.querySelector('#cfs-bar-add');
+        if (addBtn) addBtn.addEventListener('click', () => openSearchModal('custom'));
+        const clrBtn = bar.querySelector('#cfs-bar-clear');
+        if (clrBtn) clrBtn.addEventListener('click', () => { V.clearAllActive(); recomputeAllActive(); });
+    }
+
+    // ------------------------------------------------------------------------
+    // High-Speed Main Chart Canvas Overlay & Signal Auto-Stacking Renderer
+    // ------------------------------------------------------------------------
+    function drawShape(ctx, shape, x, y, side, color) {
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.strokeStyle = isLight() ? '#ffffff' : '#0f172a';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        if (shape === 'diamond') {
+            ctx.moveTo(x, y - 6);
+            ctx.lineTo(x + 6, y);
+            ctx.lineTo(x, y + 6);
+            ctx.lineTo(x - 6, y);
+            ctx.closePath();
+        } else if (shape === 'circle') {
+            ctx.arc(x, y, 5, 0, Math.PI * 2);
+        } else if (shape === 'triangle') {
+            if (side === 'sell') {
+                ctx.moveTo(x, y + 6); ctx.lineTo(x - 6, y - 5); ctx.lineTo(x + 6, y - 5);
+            } else {
+                ctx.moveTo(x, y - 6); ctx.lineTo(x - 6, y + 5); ctx.lineTo(x + 6, y + 5);
+            }
+            ctx.closePath();
+        } else {
+            // Arrow (default Kiwoom style)
+            if (side === 'sell') {
+                ctx.moveTo(x, y + 7);
+                ctx.lineTo(x - 6, y - 1);
+                ctx.lineTo(x - 2.4, y - 1);
+                ctx.lineTo(x - 2.4, y - 8);
+                ctx.lineTo(x + 2.4, y - 8);
+                ctx.lineTo(x + 2.4, y - 1);
+                ctx.lineTo(x + 6, y - 1);
+            } else {
+                ctx.moveTo(x, y - 7);
+                ctx.lineTo(x - 6, y + 1);
+                ctx.lineTo(x - 2.4, y + 1);
+                ctx.lineTo(x - 2.4, y + 8);
+                ctx.lineTo(x + 2.4, y + 8);
+                ctx.lineTo(x + 2.4, y + 1);
+                ctx.lineTo(x + 6, y + 1);
+            }
+            ctx.closePath();
+        }
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawOnCanvas(ctx, chart, series) {
+        state.chartRef = chart;
+        state.seriesRef = series;
+        const V = window.ChartFormulaVault;
+        if (!V || !ctx || !chart || !series || !state.candles.length) return;
+        const actives = V.getActiveFormulas();
+        if (!actives.length) return;
+
+        const ts = chart.timeScale();
+        const lr = ts.getVisibleLogicalRange();
+        const N = state.candles.length;
+        const fromIdx = lr ? Math.max(0, Math.floor(lr.from) - 2) : 0;
+        const toIdx = lr ? Math.min(N - 1, Math.ceil(lr.to) + 2) : N - 1;
+        state.visibleRange = { from: fromIdx, to: toIdx };
+
+        // Sync lower custom oscillator range smoothly if visible range shifted
+        const ui = V.getUiPrefs();
+        if (ui.syncMainRange && document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
+            redrawOscCanvasesOnly();
+        }
+
+        const buyStack = new Map();
+        const sellStack = new Map();
+
+        actives.forEach(f => {
+            if (V.isHidden(f.id)) return;
+            const res = state.results.get(f.id);
+            if (!res || !res.ok) return;
+
+            // 1) Price-scale Overlays
+            if (res.kind === 'indicator' && res.scale === 'price') {
+                res.plots.forEach(pl => {
+                    const arr = pl.values;
+                    ctx.save();
+                    ctx.strokeStyle = pl.color;
+                    ctx.fillStyle = pl.color;
+                    ctx.lineWidth = pl.width || 1.6;
+                    if (pl.style === 'dashed') ctx.setLineDash([5, 4]);
+
+                    if (pl.style === 'histogram') {
+                        const zeroY = series.priceToCoordinate(0);
+                        const baseY = zeroY != null ? zeroY : ctx.canvas.height;
+                        for (let i = fromIdx; i <= toIdx; i++) {
+                            const v = arr[i];
+                            if (!Number.isFinite(v)) continue;
+                            const x = ts.timeToCoordinate(state.candles[i].time);
+                            const y = series.priceToCoordinate(v);
+                            if (x == null || y == null) continue;
+                            ctx.globalAlpha = 0.45;
+                            ctx.fillRect(x - 2, Math.min(y, baseY), 4, Math.max(1, Math.abs(baseY - y)));
+                        }
+                    } else {
+                        ctx.beginPath();
+                        let started = false;
+                        for (let i = fromIdx; i <= toIdx; i++) {
+                            const v = arr[i];
+                            if (!Number.isFinite(v)) { started = false; continue; }
+                            const x = ts.timeToCoordinate(state.candles[i].time);
+                            const y = series.priceToCoordinate(v);
+                            if (x == null || y == null) { started = false; continue; }
+                            if (!started) { ctx.moveTo(x, y); started = true; }
+                            else ctx.lineTo(x, y);
+                        }
+                        ctx.stroke();
+                    }
+                    ctx.restore();
+                });
+            }
+
+            // 2) Signal Markers with Auto-Stacking
+            if (res.kind === 'signal' && Array.isArray(res.indices)) {
+                const isSell = res.side === 'sell';
+                for (let k = 0; k < res.indices.length; k++) {
+                    const i = res.indices[k];
+                    if (i < fromIdx || i > toIdx) continue;
+                    const bar = state.candles[i];
+                    const x = ts.timeToCoordinate(bar.time);
+                    const yBase = series.priceToCoordinate(isSell ? bar.high : bar.low);
+                    if (x == null || yBase == null) continue;
+                    const stackMap = isSell ? sellStack : buyStack;
+                    const tier = stackMap.get(i) || 0;
+                    stackMap.set(i, tier + 1);
+                    const y = isSell ? (yBase - 14 - tier * 15) : (yBase + 14 + tier * 15);
+                    drawShape(ctx, res.shape, x, y, res.side, res.color);
+                }
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------------
+    // Custom Lower Oscillator Drawer (#cfs-osc-wrap)
+    // ------------------------------------------------------------------------
+    function ensureOscHost() {
+        let host = document.getElementById('cfs-osc-wrap');
+        if (host) return host;
+        const v2Wrap = document.getElementById('cql-v2-osc-wrap');
+        const chartWrap = document.getElementById('cs-chart-wrapper');
+        const anchor = v2Wrap || chartWrap;
+        if (!anchor || !anchor.parentNode) return null;
+        host = document.createElement('div');
+        host.id = 'cfs-osc-wrap';
+        host.className = 'cfs-osc-wrap';
+        anchor.parentNode.insertBefore(host, anchor.nextSibling);
+        return host;
+    }
+
+    function getActiveOscCards() {
+        const V = window.ChartFormulaVault;
+        if (!V) return [];
+        const out = [];
+        V.getActiveFormulas().forEach(f => {
+            if (V.isHidden(f.id)) return;
+            if (f.kind !== 'indicator' || f.scale !== 'osc') return;
+            const res = state.results.get(f.id);
+            if (!res || !res.ok || !res.plots || !res.plots.length) return;
+            out.push({ formula: f, res });
+        });
+        return out;
+    }
+
+    function getOscSliceBounds() {
+        const N = state.candles.length;
+        const V = window.ChartFormulaVault;
+        const ui = V ? V.getUiPrefs() : { syncMainRange: true };
+        if (ui.syncMainRange && state.visibleRange && state.visibleRange.to > state.visibleRange.from) {
+            return {
+                start: Math.max(0, state.visibleRange.from),
+                end: Math.min(N - 1, state.visibleRange.to)
+            };
+        }
+        const win = Math.min(N, 150);
+        return { start: Math.max(0, N - win), end: Math.max(0, N - 1) };
+    }
+
+    function drawSingleOscCanvas(cv, item, hoverIdx = -1) {
+        if (!cv || !item || !state.candles.length) return;
+        const rect = cv.getBoundingClientRect();
+        const w = Math.max(200, Math.floor(rect.width || cv.clientWidth || 400));
+        const h = Math.max(90, Math.floor(rect.height || cv.clientHeight || 165));
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) {
+            cv.width = Math.floor(w * dpr);
+            cv.height = Math.floor(h * dpr);
+        }
+        const ctx = cv.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        const light = isLight();
+        const padL = 8, padR = 58, padT = 12, padB = 22;
+        const plotW = Math.max(40, w - padL - padR);
+        const plotH = Math.max(30, h - padT - padB);
+        const { start, end } = getOscSliceBounds();
+        const count = Math.max(1, end - start + 1);
+
+        // Compute min/max across all plots and baselines
+        let mn = Infinity, mx = -Infinity;
+        item.res.plots.forEach(pl => {
+            for (let i = start; i <= end; i++) {
+                const v = pl.values[i];
+                if (Number.isFinite(v)) {
+                    if (v < mn) mn = v;
+                    if (v > mx) mx = v;
+                }
+            }
+        });
+        (item.formula.baselines || []).forEach(b => {
+            if (Number.isFinite(b.value)) {
+                if (b.value < mn) mn = b.value;
+                if (b.value > mx) mx = b.value;
+            }
+        });
+        if (!Number.isFinite(mn) || !Number.isFinite(mx)) { mn = -1; mx = 1; }
+        if (Math.abs(mx - mn) < 1e-9) { mn -= 1; mx += 1; }
+        const padVal = (mx - mn) * 0.08;
+        mn -= padVal; mx += padVal;
+
+        const xOf = (idx) => padL + ((idx - start + 0.5) / count) * plotW;
+        const yOf = (val) => padT + (1 - (val - mn) / (mx - mn)) * plotH;
+
+        // Grid & Y-axis ticks
+        ctx.font = '10px Pretendard, sans-serif';
+        const ticks = [mx - padVal, (mx + mn) / 2, mn + padVal];
+        ticks.forEach(tv => {
+            const y = yOf(tv);
+            ctx.strokeStyle = light ? 'rgba(148,163,184,0.22)' : 'rgba(148,163,184,0.12)';
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+            ctx.fillStyle = light ? '#475569' : '#94a3b8';
+            ctx.fillText(fmtNum(tv), padL + plotW + 5, y + 3);
+        });
+
+        // User baselines (0, 30, 70, etc.)
+        (item.formula.baselines || []).forEach(b => {
+            const y = yOf(b.value);
+            ctx.save();
+            ctx.strokeStyle = b.color || '#64748b';
+            ctx.lineWidth = 1;
+            if (b.dashed !== false) ctx.setLineDash([4, 3]);
+            ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
+            ctx.restore();
+        });
+
+        // Plots
+        const barW = Math.max(1.5, Math.min(8, (plotW / count) * 0.65));
+        item.res.plots.forEach(pl => {
+            const arr = pl.values;
+            ctx.save();
+            ctx.strokeStyle = pl.color;
+            ctx.fillStyle = pl.color;
+            ctx.lineWidth = pl.width || 1.6;
+            if (pl.style === 'dashed') ctx.setLineDash([4, 3]);
+
+            if (pl.style === 'histogram') {
+                const zy = Math.min(padT + plotH, Math.max(padT, yOf(0)));
+                for (let i = start; i <= end; i++) {
+                    const v = arr[i];
+                    if (!Number.isFinite(v)) continue;
+                    const x = xOf(i), y = yOf(v);
+                    ctx.fillStyle = v >= 0 ? pl.color : '#f43f5e';
+                    ctx.globalAlpha = 0.72;
+                    ctx.fillRect(x - barW / 2, Math.min(y, zy), barW, Math.max(1, Math.abs(zy - y)));
+                }
+            } else {
+                ctx.beginPath();
+                let started = false;
+                for (let i = start; i <= end; i++) {
+                    const v = arr[i];
+                    if (!Number.isFinite(v)) { started = false; continue; }
+                    const x = xOf(i), y = yOf(v);
+                    if (!started) { ctx.moveTo(x, y); started = true; }
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            }
+            ctx.restore();
+        });
+
+        // Right current-value pill for plot 0
+        const mainPl = item.res.plots[0];
+        if (mainPl) {
+            let lastVal = NaN;
+            for (let i = end; i >= start; i--) {
+                if (Number.isFinite(mainPl.values[i])) { lastVal = mainPl.values[i]; break; }
+            }
+            if (Number.isFinite(lastVal)) {
+                const py = Math.max(padT + 8, Math.min(padT + plotH - 8, yOf(lastVal)));
+                ctx.fillStyle = mainPl.color || '#38bdf8';
+                ctx.fillRect(padL + plotW + 2, py - 8, padR - 4, 16);
+                ctx.fillStyle = '#0f172a';
+                ctx.font = 'bold 10px Pretendard, sans-serif';
+                ctx.fillText(fmtNum(lastVal), padL + plotW + 5, py + 3);
+            }
+        }
+
+        // X-axis dates (3~4 evenly spaced ticks)
+        const intra = isIntradayTf(state.tf);
+        ctx.fillStyle = light ? '#475569' : '#94a3b8';
+        ctx.font = '10px Pretendard, sans-serif';
+        const step = Math.max(1, Math.floor(count / 4));
+        for (let i = start; i <= end; i += step) {
+            const x = xOf(i);
+            const lbl = fmtAxisDate(state.candles[i].time, intra);
+            if (lbl && x < padL + plotW - 32) ctx.fillText(lbl, Math.max(padL, x - 18), h - 6);
+        }
+
+        // Crosshair line + tooltip
+        const tipEl = cv.parentNode && cv.parentNode.querySelector('.cfs-osc-tip');
+        if (hoverIdx >= start && hoverIdx <= end) {
+            const hx = xOf(hoverIdx);
+            ctx.save();
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + plotH); ctx.stroke();
+            ctx.restore();
+
+            const parts = [fmtAxisDate(state.candles[hoverIdx].time, intra)];
+            item.res.plots.slice(0, 3).forEach(pl => {
+                const v = pl.values[hoverIdx];
+                if (Number.isFinite(v)) {
+                    const hy = yOf(v);
+                    ctx.fillStyle = pl.color;
+                    ctx.beginPath(); ctx.arc(hx, hy, 3.2, 0, Math.PI * 2); ctx.fill();
+                    parts.push(`${pl.name} ${fmtNum(v)}`);
+                }
+            });
+            if (tipEl) {
+                tipEl.textContent = parts.join(' · ');
+                tipEl.style.display = 'block';
+            }
+        } else if (tipEl) {
+            tipEl.style.display = 'none';
+        }
+    }
+
+    function findIndexByTime(timeVal) {
+        if (timeVal == null || !state.candles.length) return -1;
+        const norm = (t) => (t && typeof t === 'object' && t.year)
+            ? `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`
+            : String(t);
+        const target = norm(timeVal);
+        for (let i = state.candles.length - 1; i >= 0; i--) {
+            if (norm(state.candles[i].time) === target) return i;
+        }
+        return -1;
+    }
+
+    function redrawOscCanvasesOnly() {
+        const cards = getActiveOscCards();
+        const hoverIdx = state.hoverTime != null ? findIndexByTime(state.hoverTime) : -1;
+        cards.forEach(item => {
+            const cv = document.querySelector(`canvas.cfs-osc-cv[data-cfs-osc="${CSS.escape(item.formula.id)}"]`);
+            if (cv) drawSingleOscCanvas(cv, item, hoverIdx);
+        });
+    }
+
+    function renderOscDrawer() {
+        const V = window.ChartFormulaVault;
+        const host = ensureOscHost();
+        if (!host || !V) return;
+        const cards = getActiveOscCards();
+        if (!cards.length) {
+            host.classList.remove('is-visible');
+            host.innerHTML = '';
+            return;
+        }
+        const ui = V.getUiPrefs();
+        host.classList.add('is-visible');
+
+        if (ui.oscHidden) {
+            host.innerHTML = `
+                <div class="cfs-osc-collapsed-bar">
+                    <span>🧩 커스텀 수식 하단 오실레이터 (${cards.length}종 활성 · 숨김 상태)</span>
+                    <button type="button" class="cfs-mini-btn primary" id="cfs-osc-reopen">▼ 다시 열기</button>
+                </div>
+            `;
+            host.querySelector('#cfs-osc-reopen').addEventListener('click', () => {
+                V.updateUiPrefs({ oscHidden: false });
+                renderOscDrawer();
+            });
+            return;
+        }
+
+        const hCur = Math.max(100, Math.min(340, Number(ui.oscHeight) || 165));
+        host.innerHTML = `
+            <div class="cfs-osc-head">
+                <div class="cfs-osc-title">🧩 커스텀 수식 하단 오실레이터 (${cards.length}종 활성)</div>
+                <div class="cfs-osc-tools">
+                    <button type="button" class="cfs-mini-btn ${ui.syncMainRange ? 'primary' : ''}" id="cfs-osc-sync">🔗 차트기간 동기화</button>
+                    <button type="button" class="cfs-mini-btn ${hCur <= 125 ? 'primary' : ''}" data-cfs-h="120">소</button>
+                    <button type="button" class="cfs-mini-btn ${hCur > 125 && hCur <= 190 ? 'primary' : ''}" data-cfs-h="165">중</button>
+                    <button type="button" class="cfs-mini-btn ${hCur > 190 ? 'primary' : ''}" data-cfs-h="240">대</button>
+                    <button type="button" class="cfs-mini-btn" id="cfs-osc-hide" title="접기">×</button>
+                </div>
+            </div>
+            <div class="cfs-osc-grid ${cards.length === 1 ? 'is-single' : ''}">
+                ${cards.map(({ formula, res }) => {
+                    const isExp = ui.expandedOscId === formula.id;
+                    const legend = res.plots.map(p => `<span style="color:${esc(p.color)}; font-weight:700;">● ${esc(p.name)}</span>`).join(' ');
+                    return `
+                        <div class="cfs-osc-card ${isExp ? 'is-expanded' : ''}">
+                            <div class="cfs-osc-card-hdr">
+                                <div><strong>${esc(formula.name)}</strong> <span style="font-size:10.5px; margin-left:6px;">${legend}</span></div>
+                                <div style="display:flex; gap:4px;">
+                                    <button type="button" class="cfs-chip-btn" data-cfs-exp="${esc(formula.id)}" title="크게 보기">${isExp ? '⤡' : '⤢'}</button>
+                                    <button type="button" class="cfs-chip-btn" data-cfs-edit="${esc(formula.id)}" title="편집">⚙</button>
+                                </div>
+                            </div>
+                            <div class="cfs-osc-cv-wrap">
+                                <canvas class="cfs-osc-cv" data-cfs-osc="${esc(formula.id)}" style="height:${hCur}px;"></canvas>
+                                <div class="cfs-osc-tip"></div>
+                            </div>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+            <div class="cfs-osc-resizer" id="cfs-osc-resizer" title="위아래로 드래그하여 높이 조절"><span></span></div>
+        `;
+
+        host.querySelector('#cfs-osc-sync').addEventListener('click', () => {
+            V.updateUiPrefs({ syncMainRange: !V.getUiPrefs().syncMainRange });
+            renderOscDrawer();
+        });
+        host.querySelector('#cfs-osc-hide').addEventListener('click', () => {
+            V.updateUiPrefs({ oscHidden: true });
+            renderOscDrawer();
+        });
+        host.querySelectorAll('[data-cfs-h]').forEach(b => {
+            b.addEventListener('click', () => {
+                V.updateUiPrefs({ oscHeight: Number(b.getAttribute('data-cfs-h')) || 165 });
+                renderOscDrawer();
+            });
+        });
+        host.querySelectorAll('[data-cfs-exp]').forEach(b => {
+            b.addEventListener('click', () => {
+                const id = b.getAttribute('data-cfs-exp');
+                const cur = V.getUiPrefs().expandedOscId;
+                V.updateUiPrefs({ expandedOscId: cur === id ? '' : id });
+                renderOscDrawer();
+            });
+        });
+        host.querySelectorAll('[data-cfs-edit]').forEach(b => {
+            b.addEventListener('click', () => {
+                const f = V.getById(b.getAttribute('data-cfs-edit'));
+                if (f) openEditorModal(f);
+            });
+        });
+
+        // Drag resizer
+        const resizer = host.querySelector('#cfs-osc-resizer');
+        if (resizer) {
+            resizer.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                const startY = e.clientY;
+                const startH = V.getUiPrefs().oscHeight || 165;
+                const onMove = (ev) => {
+                    const nextH = Math.max(100, Math.min(340, Math.round(startH + (ev.clientY - startY))));
+                    V.updateUiPrefs({ oscHeight: nextH });
+                    host.querySelectorAll('canvas.cfs-osc-cv').forEach(cv => { cv.style.height = `${nextH}px`; });
+                    redrawOscCanvasesOnly();
+                };
+                const onUp = () => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+            });
+        }
+
+        // Direct hover crosshair on custom oscillator canvases
+        host.querySelectorAll('canvas.cfs-osc-cv').forEach(cv => {
+            cv.addEventListener('mousemove', (e) => {
+                const r = cv.getBoundingClientRect();
+                const padL = 8, padR = 58;
+                const plotW = Math.max(20, r.width - padL - padR);
+                const relX = e.clientX - r.left - padL;
+                if (relX < 0 || relX > plotW) return;
+                const { start, end } = getOscSliceBounds();
+                const cnt = Math.max(1, end - start + 1);
+                const idx = Math.max(start, Math.min(end, start + Math.floor((relX / plotW) * cnt)));
+                const bar = state.candles[idx];
+                if (bar) {
+                    state.hoverTime = bar.time;
+                    redrawOscCanvasesOnly();
+                }
+            }, { passive: true });
+            cv.addEventListener('mouseleave', () => {
+                state.hoverTime = null;
+                redrawOscCanvasesOnly();
+            });
+        });
+
+        requestAnimationFrame(redrawOscCanvasesOnly);
+    }
+
+    function syncCrosshairTime(timeVal) {
+        state.hoverTime = timeVal != null ? timeVal : null;
+        if (document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
+            redrawOscCanvasesOnly();
+        }
+    }
+
+    function refreshTheme() {
+        redrawOscCanvasesOnly();
+        triggerMainRedraw();
+    }
+
+    // ------------------------------------------------------------------------
+    // Unified Indicator & Formula Search Modal (TradingView-style)
+    // ------------------------------------------------------------------------
+    function closeActiveModal() {
+        if (state.activeModal) {
+            state.activeModal.remove();
+            state.activeModal = null;
+        }
+    }
+
+    async function openSearchModal(initialTab = 'all') {
+        closeActiveModal();
+        closeParamPop();
+        const V = window.ChartFormulaVault;
+        if (!V) return;
+        await V.init();
+        await V.loadOfficialLibrary();
+
+        let activeTab = initialTab;
+        let query = '';
+
+        const overlay = document.createElement('div');
+        overlay.className = 'cfs-modal-overlay';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.innerHTML = `
+            <div class="cfs-modal">
+                <div class="cfs-modal-header">
+                    <div class="cfs-modal-title">
+                        🔍 통합 지표 · 커스텀 수식 검색
+                        <span class="cfs-modal-sub">기존 33대 내장 지표 + 내 커스텀 수식 + 공식 수식 도서관</span>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <button type="button" class="cfs-btn primary" id="cfs-open-new-formula">+ 새 수식 만들기</button>
+                        <button type="button" class="cfs-modal-close" id="cfs-search-close" aria-label="닫기">✕</button>
+                    </div>
+                </div>
+                <div class="cfs-search-top">
+                    <input type="text" class="cfs-search-input" id="cfs-search-input" placeholder="지표명·수식명·태그 검색 (예: RSI, MACD, VCP, 슈퍼트렌드, 50% 기준선, 손절)..." autocomplete="off">
+                </div>
+                <div class="cfs-search-layout">
+                    <div class="cfs-search-sidebar" id="cfs-search-tabs"></div>
+                    <div class="cfs-search-list" id="cfs-search-list"></div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        state.activeModal = overlay;
+
+        const searchInp = overlay.querySelector('#cfs-search-input');
+        const tabsBox = overlay.querySelector('#cfs-search-tabs');
+        const listBox = overlay.querySelector('#cfs-search-list');
+
+        const renderTabsAndList = () => {
+            const customs = V.getAll();
+            const lib = V.getLibrary();
+            const builtins = getAllBuiltins();
+            const favCount = V.exportAllSync().favorites.length;
+
+            const tabs = [
+                { id: 'all', label: '🌐 전체 통합', cnt: customs.length + builtins.length },
+                { id: 'fav', label: '⭐ 즐겨찾기', cnt: favCount },
+                { id: 'custom', label: '🧩 내 커스텀 수식', cnt: customs.length },
+                { id: 'library', label: '📚 공식 수식 도서관', cnt: lib.length },
+                { id: 'builtin', label: '📊 내장 33대 지표', cnt: builtins.length }
+            ];
+            tabsBox.innerHTML = tabs.map(t => `
+                <button type="button" class="cfs-tab-btn ${activeTab === t.id ? 'active' : ''}" data-cfs-tab="${t.id}">
+                    <span>${t.label}</span><span class="cfs-tab-cnt">${t.cnt}</span>
+                </button>
+            `).join('');
+            tabsBox.querySelectorAll('[data-cfs-tab]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    activeTab = btn.getAttribute('data-cfs-tab');
+                    renderTabsAndList();
+                });
+            });
+
+            const q = query.trim().toLowerCase();
+            const matchQ = (name, desc, tags) => {
+                if (!q) return true;
+                return `${name} ${desc} ${(tags || []).join(' ')}`.toLowerCase().includes(q);
+            };
+
+            const rows = [];
+            const showCustom = activeTab === 'all' || activeTab === 'custom' || activeTab === 'fav';
+            const showLib = activeTab === 'library';
+            const showBuiltin = activeTab === 'all' || activeTab === 'builtin' || activeTab === 'fav';
+
+            if (showCustom) {
+                customs.forEach(f => {
+                    if (activeTab === 'fav' && !V.isFavorite(f.id)) return;
+                    if (!matchQ(f.name, f.desc, f.tags)) return;
+                    const act = V.isActive(f.id);
+                    const fav = V.isFavorite(f.id);
+                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.scale === 'osc' ? 'is-osc' : '');
+                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.kind === 'function' ? '일반함수' : (f.scale === 'osc' ? '커스텀 하단' : '커스텀 오버레이'));
+                    rows.push(`
+                        <div class="cfs-item-row ${act ? 'is-active' : ''}">
+                            <div class="cfs-item-left">
+                                <button type="button" class="cfs-star-btn ${fav ? 'is-fav' : ''}" data-fav-key="${esc(f.id)}" title="즐겨찾기">★</button>
+                                <div class="cfs-item-info">
+                                    <div class="cfs-item-name">
+                                        <span>${esc(f.name)}</span>
+                                        <span class="cfs-kind-badge ${kindCls}">${kindLbl}</span>
+                                    </div>
+                                    <div class="cfs-item-desc">${esc(f.desc || '사용자 커스텀 수식')}</div>
+                                </div>
+                            </div>
+                            <div class="cfs-item-actions">
+                                ${f.kind !== 'function' ? `<button type="button" class="cfs-btn ${act ? 'active' : 'primary'}" data-toggle-custom="${esc(f.id)}">${act ? '✓ 활성' : '+ 적용'}</button>` : ''}
+                                <button type="button" class="cfs-btn" data-edit-custom="${esc(f.id)}">✏️ 편집</button>
+                                <button type="button" class="cfs-btn" data-dup-custom="${esc(f.id)}" title="복제">📋</button>
+                                <button type="button" class="cfs-btn danger" data-del-custom="${esc(f.id)}" title="삭제">🗑️</button>
+                            </div>
+                        </div>
+                    `);
+                });
+            }
+
+            if (showLib) {
+                lib.forEach(f => {
+                    if (!matchQ(f.name, f.desc, f.tags)) return;
+                    const installed = !!V.getById(f.id);
+                    const act = V.isActive(f.id);
+                    const kindCls = f.kind === 'signal' ? 'is-sig' : (f.scale === 'osc' ? 'is-osc' : '');
+                    const kindLbl = f.kind === 'signal' ? '신호검색' : (f.scale === 'osc' ? '하단 오실레이터' : '차트 오버레이');
+                    rows.push(`
+                        <div class="cfs-item-row ${act ? 'is-active' : ''}">
+                            <div class="cfs-item-left">
+                                <div class="cfs-item-info">
+                                    <div class="cfs-item-name">
+                                        <span>${esc(f.name)}</span>
+                                        <span class="cfs-kind-badge ${kindCls}">${kindLbl}</span>
+                                        ${(f.tags || []).slice(0, 3).map(t => `<span class="cfs-kind-badge">#${esc(t)}</span>`).join('')}
+                                    </div>
+                                    <div class="cfs-item-desc">${esc(f.desc)}</div>
+                                </div>
+                            </div>
+                            <div class="cfs-item-actions">
+                                <button type="button" class="cfs-btn ${act ? 'active' : 'primary'}" data-install-apply="${esc(f.id)}">${act ? '✓ 적용됨' : '⚡ 저장 & 적용'}</button>
+                                ${!installed ? `<button type="button" class="cfs-btn" data-install-only="${esc(f.id)}">📥 담기</button>` : ''}
+                            </div>
+                        </div>
+                    `);
+                });
+            }
+
+            if (showBuiltin) {
+                builtins.forEach(it => {
+                    if (activeTab === 'fav' && !V.isFavorite(it.key)) return;
+                    if (!matchQ(it.name, it.desc, [it.cat])) return;
+                    const act = isBuiltinActive(it);
+                    const fav = V.isFavorite(it.key);
+                    rows.push(`
+                        <div class="cfs-item-row ${act ? 'is-active' : ''}">
+                            <div class="cfs-item-left">
+                                <button type="button" class="cfs-star-btn ${fav ? 'is-fav' : ''}" data-fav-key="${esc(it.key)}" title="즐겨찾기">★</button>
+                                <div class="cfs-item-info">
+                                    <div class="cfs-item-name">
+                                        <span>${esc(it.name)}</span>
+                                        <span class="cfs-kind-badge ${it.isV2 ? 'is-v2' : ''}">${esc(it.cat)}</span>
+                                    </div>
+                                    <div class="cfs-item-desc">${esc(it.desc)}</div>
+                                </div>
+                            </div>
+                            <div class="cfs-item-actions">
+                                <button type="button" class="cfs-btn ${act ? 'active' : ''}" data-toggle-builtin="${esc(it.key)}">${act ? '✓ ON' : 'OFF'}</button>
+                            </div>
+                        </div>
+                    `);
+                });
+            }
+
+            listBox.innerHTML = rows.length ? rows.join('') : `
+                <div style="text-align:center; padding:44px 16px; color:#94a3b8; font-size:13px;">
+                    ${activeTab === 'custom'
+                        ? '아직 저장된 커스텀 수식이 없습니다.<br>상단 <strong>[+ 새 수식 만들기]</strong> 또는 <strong>[📚 공식 수식 도서관]</strong>에서 바로 시작해 보세요!'
+                        : (activeTab === 'fav' ? '별표(★)로 즐겨찾기한 지표나 수식이 아직 없습니다.' : '검색 조건과 일치하는 지표가 없습니다.')}
+                </div>
+            `;
+
+            // Bind list actions
+            listBox.querySelectorAll('[data-fav-key]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    V.toggleFavorite(btn.getAttribute('data-fav-key'));
+                    renderTabsAndList();
+                });
+            });
+            listBox.querySelectorAll('[data-toggle-custom]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const id = btn.getAttribute('data-toggle-custom');
+                    const res = V.setActive(id, !V.isActive(id));
+                    if (!res.ok) alert(res.error);
+                    recomputeAllActive();
+                    renderTabsAndList();
+                });
+            });
+            listBox.querySelectorAll('[data-edit-custom]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const f = V.getById(btn.getAttribute('data-edit-custom'));
+                    if (f) openEditorModal(f);
+                });
+            });
+            listBox.querySelectorAll('[data-dup-custom]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    V.duplicateFormula(btn.getAttribute('data-dup-custom'));
+                    renderTabsAndList();
+                });
+            });
+            listBox.querySelectorAll('[data-del-custom]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const f = V.getById(btn.getAttribute('data-del-custom'));
+                    if (!f || !confirm(`'${f.name}' 커스텀 수식을 삭제하시겠습니까?`)) return;
+                    V.deleteFormula(f.id);
+                    recomputeAllActive();
+                    renderTabsAndList();
+                });
+            });
+            listBox.querySelectorAll('[data-install-apply]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const id = btn.getAttribute('data-install-apply');
+                    V.installFromLibrary(id, true);
+                    recomputeAllActive();
+                    renderTabsAndList();
+                });
+            });
+            listBox.querySelectorAll('[data-install-only]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    V.installFromLibrary(btn.getAttribute('data-install-only'), false);
+                    renderTabsAndList();
+                });
+            });
+            listBox.querySelectorAll('[data-toggle-builtin]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const key = btn.getAttribute('data-toggle-builtin');
+                    const target = getAllBuiltins().find(x => x.key === key);
+                    if (target) {
+                        toggleBuiltin(target);
+                        setTimeout(renderTabsAndList, 60);
+                    }
+                });
+            });
+        };
+
+        searchInp.addEventListener('input', (e) => {
+            query = e.target.value || '';
+            renderTabsAndList();
+        });
+        overlay.querySelector('#cfs-search-close').addEventListener('click', closeActiveModal);
+        overlay.querySelector('#cfs-open-new-formula').addEventListener('click', () => openEditorModal(null));
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeActiveModal(); });
+
+        renderTabsAndList();
+        setTimeout(() => searchInp.focus(), 40);
+    }
+
+    // ------------------------------------------------------------------------
+    // Kiwoom HTS-Style Formula Manager Editor Modal
+    // ------------------------------------------------------------------------
+    function createEmptyDraft(kind = 'indicator') {
+        const defCols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'];
+        return {
+            id: window.ChartFormulaVault ? window.ChartFormulaVault.genId('cf') : `cf_${Date.now()}`,
+            name: '',
+            kind,
+            scale: 'price',
+            desc: '',
+            tags: [],
+            params: { Period: 20 },
+            baselines: [{ value: 0, color: '#64748b', dashed: true }],
+            plots: defCols.map((c, i) => ({
+                name: `수식 ${i + 1}`,
+                code: i === 0 ? 'eavg(C, Period)' : '',
+                style: 'line',
+                color: c,
+                width: 1.6,
+                enabled: true
+            })),
+            code: 'crossup(C, ma(C, Period))',
+            side: 'buy',
+            shape: 'arrow',
+            color: '#10b981',
+            history: []
+        };
+    }
+
+    function openEditorModal(existingFormula) {
+        closeActiveModal();
+        closeParamPop();
+        const V = window.ChartFormulaVault;
+        const E = window.ChartFormulaEngine;
+        if (!V || !E) return;
+
+        const isEdit = !!(existingFormula && existingFormula.id);
+        const draft = isEdit
+            ? JSON.parse(JSON.stringify(existingFormula))
+            : createEmptyDraft('indicator');
+        if (draft.kind === 'indicator') {
+            const defCols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'];
+            draft.plots = Array.isArray(draft.plots) ? draft.plots : [];
+            while (draft.plots.length < 5) {
+                const i = draft.plots.length;
+                draft.plots.push({ name: `수식 ${i + 1}`, code: '', style: 'line', color: defCols[i], width: 1.6, enabled: true });
+            }
+        }
+        let activePlotIdx = 0;
+
+        const overlay = document.createElement('div');
+        overlay.className = 'cfs-modal-overlay';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.innerHTML = `
+            <div class="cfs-modal cfs-editor-modal">
+                <div class="cfs-modal-header">
+                    <div class="cfs-modal-title">
+                        📐 다자바타 수식관리자
+                        <span class="cfs-modal-sub">${isEdit ? '기존 수식 편집 (저장 시 이전 버전 자동 스냅샷)' : '새 커스텀 지표 · 신호검색 작성 (키움 영웅문 + Pine 핵심 함수 호환)'}</span>
+                    </div>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <button type="button" class="cfs-btn" id="cfs-ed-back">← 검색 목록</button>
+                        <button type="button" class="cfs-modal-close" id="cfs-ed-close" aria-label="닫기">✕</button>
+                    </div>
+                </div>
+                <div class="cfs-editor-body">
+                    <div class="cfs-editor-main" id="cfs-ed-main"></div>
+                    <div class="cfs-editor-side">
+                        <div style="font-size:12.5px; font-weight:800; color:#7dd3fc;">📖 함수 설명 (클릭 시 삽입)</div>
+                        <input type="text" class="cfs-search-input" id="cfs-doc-filter" placeholder="함수 검색 (eavg, rsi, crossup...)" style="padding:6px 9px; font-size:12px;">
+                        <div id="cfs-doc-list" style="display:flex; flex-direction:column; gap:6px;"></div>
+                    </div>
+                </div>
+                <div class="cfs-modal-footer">
+                    <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
+                        <button type="button" class="cfs-btn" id="cfs-ed-validate">✓ 수식검증</button>
+                        ${(draft.history && draft.history.length) ? `
+                            <select id="cfs-ed-history" class="cfs-btn" style="padding:5px 8px;">
+                                <option value="">🕒 이전 버전 복원 (${draft.history.length})</option>
+                                ${draft.history.map((h, idx) => `<option value="${idx}">${esc(String(h.savedAt || '').slice(0, 19).replace('T', ' '))}</option>`).join('')}
+                            </select>
+                        ` : ''}
+                    </div>
+                    <div style="display:flex; gap:8px;">
+                        <button type="button" class="cfs-btn" id="cfs-ed-save-only">💾 저장만</button>
+                        <button type="button" class="cfs-btn primary" id="cfs-ed-save-apply">⚡ 저장 및 차트 적용</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        state.activeModal = overlay;
+
+        const mainBox = overlay.querySelector('#cfs-ed-main');
+        const docList = overlay.querySelector('#cfs-doc-list');
+        const docFilter = overlay.querySelector('#cfs-doc-filter');
+
+        const syncDraftFromDom = () => {
+            const nm = mainBox.querySelector('#cfs-f-name');
+            const kd = mainBox.querySelector('#cfs-f-kind');
+            const ds = mainBox.querySelector('#cfs-f-desc');
+            if (nm) draft.name = nm.value.trim();
+            if (kd) draft.kind = kd.value;
+            if (ds) draft.desc = ds.value.trim();
+
+            // Params
+            const nextParams = {};
+            mainBox.querySelectorAll('tr[data-param-row]').forEach(tr => {
+                const k = tr.querySelector('.cfs-pk')?.value.trim();
+                const v = Number(tr.querySelector('.cfs-pv')?.value);
+                if (k && Number.isFinite(v)) nextParams[k] = v;
+            });
+            draft.params = nextParams;
+
+            if (draft.kind === 'indicator') {
+                const sc = mainBox.querySelector('#cfs-f-scale');
+                if (sc) draft.scale = sc.value;
+                const p = draft.plots[activePlotIdx];
+                if (p) {
+                    const pn = mainBox.querySelector('#cfs-p-name');
+                    const pc = mainBox.querySelector('#cfs-p-code');
+                    const ps = mainBox.querySelector('#cfs-p-style');
+                    const pcol = mainBox.querySelector('#cfs-p-color');
+                    const pw = mainBox.querySelector('#cfs-p-width');
+                    const pen = mainBox.querySelector('#cfs-p-enabled');
+                    if (pn) p.name = pn.value.trim() || `수식 ${activePlotIdx + 1}`;
+                    if (pc) p.code = pc.value;
+                    if (ps) p.style = ps.value;
+                    if (pcol) p.color = pcol.value;
+                    if (pw) p.width = Number(pw.value) || 1.6;
+                    if (pen) p.enabled = pen.checked;
+                }
+                const blInp = mainBox.querySelector('#cfs-f-baselines');
+                if (blInp) {
+                    draft.baselines = blInp.value.split(',')
+                        .map(x => Number(x.trim()))
+                        .filter(v => Number.isFinite(v))
+                        .map(v => ({ value: v, color: '#64748b', dashed: true }));
+                }
+            } else {
+                const scode = mainBox.querySelector('#cfs-s-code');
+                const sside = mainBox.querySelector('#cfs-s-side');
+                const sshape = mainBox.querySelector('#cfs-s-shape');
+                const scol = mainBox.querySelector('#cfs-s-color');
+                if (scode) draft.code = scode.value;
+                if (sside) draft.side = sside.value;
+                if (sshape) draft.shape = sshape.value;
+                if (scol) draft.color = scol.value;
+            }
+        };
+
+        const renderMain = () => {
+            const pEntries = Object.entries(draft.params || {});
+            const curPlot = draft.plots && draft.plots[activePlotIdx];
+            const blText = (draft.baselines || []).map(b => b.value).join(', ');
+
+            mainBox.innerHTML = `
+                <div class="cfs-form-row">
+                    <div class="cfs-field" style="grid-column: span 2;">
+                        <label>지표 / 신호명 *</label>
+                        <input type="text" id="cfs-f-name" value="${esc(draft.name)}" placeholder="예: RSI-MACD 커스텀1, 모멘텀 돌파 매수">
+                    </div>
+                    <div class="cfs-field">
+                        <label>수식 종류</label>
+                        <select id="cfs-f-kind">
+                            <option value="indicator" ${draft.kind === 'indicator' ? 'selected' : ''}>📊 기술적지표 (수식 1~5)</option>
+                            <option value="signal" ${draft.kind === 'signal' ? 'selected' : ''}>🎯 신호검색 (화살표·마커)</option>
+                        </select>
+                    </div>
+                    ${draft.kind === 'indicator' ? `
+                        <div class="cfs-field">
+                            <label>스케일 (출력 위치)</label>
+                            <select id="cfs-f-scale">
+                                <option value="price" ${draft.scale !== 'osc' ? 'selected' : ''}>가격 (본차트 오버레이)</option>
+                                <option value="osc" ${draft.scale === 'osc' ? 'selected' : ''}>화면 (하단 오실레이터)</option>
+                            </select>
+                        </div>
+                    ` : ''}
+                </div>
+
+                ${draft.kind === 'indicator' ? `
+                    <div>
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                            <div class="cfs-plot-tabs">
+                                ${draft.plots.map((pl, idx) => `
+                                    <button type="button" class="cfs-plot-tab ${idx === activePlotIdx ? 'active' : ''} ${String(pl.code || '').trim() ? 'has-code' : ''}" data-plot-tab="${idx}">수식 ${idx + 1}</button>
+                                `).join('')}
+                            </div>
+                            <label style="font-size:11.5px; display:flex; align-items:center; gap:5px; cursor:pointer;">
+                                <input type="checkbox" id="cfs-p-enabled" ${curPlot.enabled !== false ? 'checked' : ''}> 이 수식 표시
+                            </label>
+                        </div>
+                        <div class="cfs-form-row" style="margin-bottom:8px;">
+                            <div class="cfs-field"><label>수식 이름</label><input type="text" id="cfs-p-name" value="${esc(curPlot.name)}"></div>
+                            <div class="cfs-field">
+                                <label>라인 형태</label>
+                                <select id="cfs-p-style">
+                                    <option value="line" ${curPlot.style === 'line' ? 'selected' : ''}>실선 (Line)</option>
+                                    <option value="dashed" ${curPlot.style === 'dashed' ? 'selected' : ''}>점선 (Dashed)</option>
+                                    <option value="histogram" ${curPlot.style === 'histogram' ? 'selected' : ''}>막대 (Histogram)</option>
+                                </select>
+                            </div>
+                            <div class="cfs-field"><label>색상</label><input type="color" id="cfs-p-color" value="${esc(curPlot.color || '#38bdf8')}" style="height:33px; width:100%; border-radius:6px; cursor:pointer;"></div>
+                            <div class="cfs-field"><label>굵기</label><input type="number" id="cfs-p-width" min="1" max="4" step="0.2" value="${esc(curPlot.width || 1.6)}"></div>
+                        </div>
+                        <textarea class="cfs-code-area" id="cfs-p-code" spellcheck="false" placeholder="예:&#10;R = rsi(RSI_Period);&#10;M = eavg(R, Short_Period) - eavg(R, Long_Period);&#10;M">${esc(curPlot.code || '')}</textarea>
+                    </div>
+                    ${draft.scale === 'osc' ? `
+                        <div class="cfs-field">
+                            <label>기준선 설정 (쉼표로 구분 · 예: 0 또는 30, 50, 70)</label>
+                            <input type="text" id="cfs-f-baselines" value="${esc(blText)}" placeholder="0, 30, 70">
+                        </div>
+                    ` : ''}
+                ` : `
+                    <div class="cfs-form-row">
+                        <div class="cfs-field">
+                            <label>표시 위치</label>
+                            <select id="cfs-s-side">
+                                <option value="buy" ${draft.side !== 'sell' ? 'selected' : ''}>매수 (캔들 하단)</option>
+                                <option value="sell" ${draft.side === 'sell' ? 'selected' : ''}>매도 (캔들 상단)</option>
+                            </select>
+                        </div>
+                        <div class="cfs-field">
+                            <label>마커 모양</label>
+                            <select id="cfs-s-shape">
+                                <option value="arrow" ${draft.shape === 'arrow' ? 'selected' : ''}>화살표 (↑/↓)</option>
+                                <option value="diamond" ${draft.shape === 'diamond' ? 'selected' : ''}>다이아몬드 (◆)</option>
+                                <option value="circle" ${draft.shape === 'circle' ? 'selected' : ''}>원형 (●)</option>
+                                <option value="triangle" ${draft.shape === 'triangle' ? 'selected' : ''}>삼각형 (▲/▼)</option>
+                            </select>
+                        </div>
+                        <div class="cfs-field"><label>마커 색상</label><input type="color" id="cfs-s-color" value="${esc(draft.color || '#10b981')}" style="height:33px; width:100%; border-radius:6px; cursor:pointer;"></div>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:11.5px; font-weight:700; color:#94a3b8; margin-bottom:4px;">신호 조건 수식 (참일 때 마커 표시)</label>
+                        <textarea class="cfs-code-area" id="cfs-s-code" spellcheck="false" placeholder="예:&#10;R = rsi(RSI_Period);&#10;crossup(R, 50) and C > ma(C, 20)">${esc(draft.code || '')}</textarea>
+                    </div>
+                `}
+
+                <div class="cfs-validate-box" id="cfs-validate-box"></div>
+
+                <div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                        <strong style="font-size:12px;">지표조건설정 (변수 테이블)</strong>
+                        <button type="button" class="cfs-mini-btn" id="cfs-add-param">+ 변수 추가</button>
+                    </div>
+                    <table class="cfs-param-table">
+                        <thead><tr><th>변수명</th><th>기본값</th><th style="width:44px;">삭제</th></tr></thead>
+                        <tbody id="cfs-param-tbody">
+                            ${pEntries.map(([k, v]) => `
+                                <tr data-param-row="1">
+                                    <td><input type="text" class="cfs-pk" value="${esc(k)}"></td>
+                                    <td><input type="number" step="any" class="cfs-pv" value="${esc(v)}"></td>
+                                    <td><button type="button" class="cfs-chip-btn is-del cfs-del-param">✕</button></td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="cfs-field">
+                    <label>설명 / 매매 메모 (선택)</label>
+                    <input type="text" id="cfs-f-desc" value="${esc(draft.desc || '')}" placeholder="이 지표/신호의 해석 기준이나 진입 원칙을 적어두세요.">
+                </div>
+            `;
+
+            mainBox.querySelector('#cfs-f-kind').addEventListener('change', () => { syncDraftFromDom(); renderMain(); });
+            const scaleEl = mainBox.querySelector('#cfs-f-scale');
+            if (scaleEl) scaleEl.addEventListener('change', () => { syncDraftFromDom(); renderMain(); });
+            mainBox.querySelectorAll('[data-plot-tab]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    syncDraftFromDom();
+                    activePlotIdx = Number(btn.getAttribute('data-plot-tab')) || 0;
+                    renderMain();
+                });
+            });
+            mainBox.querySelector('#cfs-add-param').addEventListener('click', () => {
+                syncDraftFromDom();
+                let idx = Object.keys(draft.params).length + 1;
+                while (`Param${idx}` in draft.params) idx++;
+                draft.params[`Param${idx}`] = 14;
+                renderMain();
+            });
+            mainBox.querySelectorAll('.cfs-del-param').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    btn.closest('tr')?.remove();
+                    syncDraftFromDom();
+                });
+            });
+        };
+
+        const renderDocs = () => {
+            const q = (docFilter.value || '').trim().toLowerCase();
+            const items = E.FUNCTION_DOCS.filter(d => !q || `${d.cat} ${d.sig} ${d.desc}`.toLowerCase().includes(q));
+            docList.innerHTML = items.map(d => `
+                <div class="cfs-doc-card" data-ins-sig="${esc(d.sig.split('/')[0].split(' ')[0].trim())}">
+                    <div class="cfs-doc-sig">${esc(d.sig)}</div>
+                    <div class="cfs-doc-desc">${esc(d.desc)}</div>
+                </div>
+            `).join('');
+            docList.querySelectorAll('[data-ins-sig]').forEach(card => {
+                card.addEventListener('click', () => {
+                    const ta = mainBox.querySelector('.cfs-code-area');
+                    if (!ta) return;
+                    const ins = card.getAttribute('data-ins-sig');
+                    const s = ta.selectionStart || 0, e = ta.selectionEnd || 0;
+                    ta.value = ta.value.slice(0, s) + ins + ta.value.slice(e);
+                    ta.focus();
+                    ta.selectionStart = ta.selectionEnd = s + ins.length;
+                });
+            });
+        };
+
+        const runValidationUi = () => {
+            syncDraftFromDom();
+            const box = mainBox.querySelector('#cfs-validate-box');
+            const res = E.validateFormula(draft, V.getUserFunctions());
+            if (!box) return res;
+            if (res.ok) {
+                box.className = 'cfs-validate-box ok';
+                const warn = res.hasLookahead ? ' · ⚠️ 음수 shift(미래 이동)가 포함되어 있습니다.' : '';
+                box.textContent = `✓ 수식검증 통과! 정상적으로 계산됩니다.${warn}`;
+            } else {
+                box.className = 'cfs-validate-box err';
+                box.textContent = `✕ 수식 오류: ${res.error}`;
+            }
+            return res;
+        };
+
+        const doSave = (applyToChart) => {
+            const res = runValidationUi();
+            if (!res.ok) return;
+            if (!draft.name) draft.name = draft.kind === 'signal' ? '내 커스텀 신호' : '내 커스텀 지표';
+            const saved = V.saveFormula(draft);
+            if (applyToChart && saved) {
+                const actRes = V.setActive(saved.id, true);
+                if (!actRes.ok) alert(actRes.error);
+            }
+            recomputeAllActive();
+            closeActiveModal();
+        };
+
+        docFilter.addEventListener('input', renderDocs);
+        overlay.querySelector('#cfs-ed-validate').addEventListener('click', runValidationUi);
+        overlay.querySelector('#cfs-ed-save-only').addEventListener('click', () => doSave(false));
+        overlay.querySelector('#cfs-ed-save-apply').addEventListener('click', () => doSave(true));
+        overlay.querySelector('#cfs-ed-close').addEventListener('click', closeActiveModal);
+        overlay.querySelector('#cfs-ed-back').addEventListener('click', () => openSearchModal('custom'));
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeActiveModal(); });
+
+        const histSel = overlay.querySelector('#cfs-ed-history');
+        if (histSel) {
+            histSel.addEventListener('change', () => {
+                const idx = Number(histSel.value);
+                if (!Number.isFinite(idx) || !draft.history[idx]) return;
+                const snap = draft.history[idx].snapshot;
+                if (snap) {
+                    Object.assign(draft, JSON.parse(JSON.stringify(snap)), { history: draft.history });
+                    renderMain();
+                    runValidationUi();
+                }
+            });
+        }
+
+        renderMain();
+        renderDocs();
+    }
+
+    // ------------------------------------------------------------------------
+    // Toolbar Binding & Global `/` Shortcut
+    // ------------------------------------------------------------------------
+    function bindToolbar(container, redrawCb) {
+        state.container = container;
+        state.redrawCb = redrawCb;
+        const btn = container && container.querySelector('#cs-btn-indicator-search');
+        if (btn && !btn.dataset.cfsBound) {
+            btn.dataset.cfsBound = '1';
+            btn.addEventListener('click', () => openSearchModal('all'));
+        }
+        if (!window._cfsGlobalEventsBound) {
+            window._cfsGlobalEventsBound = true;
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    if (state.activeParamPop) { closeParamPop(); return; }
+                    if (state.activeModal) { closeActiveModal(); return; }
+                }
+                if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    const tag = (e.target && e.target.tagName || '').toLowerCase();
+                    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+                    const scannerBox = document.getElementById('chart-scanner-container');
+                    if (scannerBox && getComputedStyle(scannerBox).display !== 'none') {
+                        e.preventDefault();
+                        openSearchModal('all');
+                    }
+                }
+            });
+            document.addEventListener('click', (e) => {
+                if (state.activeParamPop && !state.activeParamPop.contains(e.target) && !e.target.closest('[data-cfs-cfg]')) {
+                    closeParamPop();
+                }
+            });
+            window.addEventListener('dajavata:vault-restored', () => {
+                if (window.ChartFormulaVault) {
+                    window.ChartFormulaVault.init().then(recomputeAllActive);
+                }
+            });
+        }
+        renderActiveChipBar();
+        renderOscDrawer();
+    }
+
+    window.ChartFormulaStudio = {
+        VERSION: '1.0.0',
+        bindToolbar,
+        onCandlesLoaded,
+        drawOnCanvas,
+        syncCrosshairTime,
+        refreshTheme,
+        openSearchModal,
+        openEditorModal,
+        recomputeAllActive,
+        _debugState: state
+    };
+})();
