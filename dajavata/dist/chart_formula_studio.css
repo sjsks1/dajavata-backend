@@ -593,6 +593,25 @@ body.light-theme .cfs-vault-code-preview {
     content: ' •';
     color: #10b981;
 }
+.cfs-plot-tab.cfs-plot-add-btn {
+    border-style: dashed;
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #7dd3fc;
+    background: rgba(14, 165, 233, 0.1);
+}
+.cfs-plot-tab.cfs-plot-add-btn:hover:not(:disabled) {
+    border-color: #38bdf8;
+    background: rgba(14, 165, 233, 0.22);
+    color: #e0f2fe;
+}
+.cfs-plot-tab.cfs-plot-add-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.cfs-plot-del-btn:hover {
+    border-color: #ef4444;
+    color: #fca5a5;
+}
 .cfs-code-area {
     width: 100%;
     min-height: 155px;
@@ -841,6 +860,21 @@ body.light-theme .cfs-code-area {
     background: #f8fafc;
     color: #0f172a;
     border-color: #94a3b8;
+}
+body.light-theme .cfs-plot-tab {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #475569;
+}
+body.light-theme .cfs-plot-tab.active {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0369a1;
+}
+body.light-theme .cfs-plot-tab.cfs-plot-add-btn {
+    background: #f0f9ff;
+    border-color: #0284c7;
+    color: #0369a1;
 }
 body.light-theme .cfs-btn {
     background: #f1f5f9;

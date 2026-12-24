@@ -71,30 +71,35 @@
                 color: String(b.color || '#64748b'),
                 dashed: b.dashed !== false
             })).filter(b => Number.isFinite(b.value)) : [];
-            const defCols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'];
+            const MAX_PLOTS = 20;
+            const defCols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e', '#22d3ee', '#fb923c', '#e879f9', '#4ade80', '#fb7185', '#60a5fa', '#facc15'];
             const srcPlots = Array.isArray(raw.plots) ? raw.plots : [];
+            const plotCount = Math.max(1, Math.min(MAX_PLOTS, srcPlots.length || 5));
             base.plots = [];
-            for (let i = 0; i < 5; i++) {
+            for (let i = 0; i < plotCount; i++) {
                 const p = srcPlots[i] || {};
                 base.plots.push({
-                    name: String(p.name || (i === 0 ? '수식 1' : `수식 ${i + 1}`)).slice(0, 40),
+                    name: String(p.name || `수식 ${i + 1}`).slice(0, 40),
                     code: String(p.code || ''),
                     style: ['line', 'dashed', 'histogram'].includes(p.style) ? p.style : 'line',
-                    color: String(p.color || defCols[i]),
+                    color: String(p.color || defCols[i % defCols.length]),
                     width: Math.max(1, Math.min(4, Number(p.width) || 1.6)),
                     enabled: p.enabled !== false
                 });
             }
+            const maxFillIdx = Math.max(0, plotCount - 1);
             if (raw.fill && typeof raw.fill === 'object') {
+                const rawA = Number(raw.fill.plotA);
+                const rawB = (raw.fill.plotB === undefined || raw.fill.plotB === null) ? Math.min(1, maxFillIdx) : Number(raw.fill.plotB);
                 base.fill = {
                     enabled: !!raw.fill.enabled,
-                    plotA: Math.max(0, Math.min(4, Number(raw.fill.plotA) || 0)),
-                    plotB: Math.max(0, Math.min(4, Number(raw.fill.plotB) || 1)),
+                    plotA: Math.max(0, Math.min(maxFillIdx, Number.isFinite(rawA) ? rawA : 0)),
+                    plotB: Math.max(0, Math.min(maxFillIdx, Number.isFinite(rawB) ? rawB : Math.min(1, maxFillIdx))),
                     upColor: String(raw.fill.upColor || 'rgba(16,185,129,0.16)'),
                     downColor: String(raw.fill.downColor || 'rgba(244,63,94,0.16)')
                 };
             } else {
-                base.fill = { enabled: false, plotA: 0, plotB: 1, upColor: 'rgba(16,185,129,0.16)', downColor: 'rgba(244,63,94,0.16)' };
+                base.fill = { enabled: false, plotA: 0, plotB: Math.min(1, maxFillIdx), upColor: 'rgba(16,185,129,0.16)', downColor: 'rgba(244,63,94,0.16)' };
             }
         } else if (kind === 'signal') {
             base.code = String(raw.code || '');

@@ -1209,8 +1209,11 @@
     // ------------------------------------------------------------------------
     // Kiwoom HTS-Style Formula Manager Editor Modal
     // ------------------------------------------------------------------------
+    const MAX_PLOTS = 20;
+    const PLOT_PALETTE = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e', '#22d3ee', '#fb923c', '#e879f9', '#4ade80', '#fb7185', '#60a5fa', '#facc15'];
+
     function createEmptyDraft(kind = 'indicator') {
-        const defCols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'];
+        const defCols = PLOT_PALETTE.slice(0, 5);
         return {
             id: window.ChartFormulaVault ? window.ChartFormulaVault.genId('cf') : `cf_${Date.now()}`,
             name: '',
@@ -1254,15 +1257,17 @@
         const draft = isEdit
             ? JSON.parse(JSON.stringify(existingFormula))
             : createEmptyDraft('indicator');
-        if (draft.kind === 'indicator') {
-            const defCols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'];
-            draft.plots = Array.isArray(draft.plots) ? draft.plots : [];
-            while (draft.plots.length < 5) {
-                const i = draft.plots.length;
-                draft.plots.push({ name: `수식 ${i + 1}`, code: '', style: 'line', color: defCols[i], width: 1.6, enabled: true });
-            }
-        }
         let activePlotIdx = 0;
+        const ensureIndicatorPlots = () => {
+            if (!Array.isArray(draft.plots) || !draft.plots.length) {
+                draft.plots = [{ name: '수식 1', code: '', style: 'line', color: PLOT_PALETTE[0], width: 1.6, enabled: true }];
+            }
+            if (draft.plots.length > MAX_PLOTS) draft.plots = draft.plots.slice(0, MAX_PLOTS);
+            activePlotIdx = Math.max(0, Math.min(activePlotIdx, draft.plots.length - 1));
+        };
+        if (draft.kind === 'indicator') {
+            ensureIndicatorPlots();
+        }
 
         const overlay = document.createElement('div');
         overlay.className = 'cfs-modal-overlay';
@@ -1394,9 +1399,11 @@
         };
 
         const renderMain = () => {
+            if (draft.kind === 'indicator') ensureIndicatorPlots();
             const pEntries = Object.entries(draft.params || {});
             const curPlot = draft.plots && draft.plots[activePlotIdx];
             const blText = (draft.baselines || []).map(b => b.value).join(', ');
+            const plotCount = Array.isArray(draft.plots) ? draft.plots.length : 0;
 
             mainBox.innerHTML = `
                 <div class="cfs-form-row">
@@ -1407,7 +1414,7 @@
                     <div class="cfs-field">
                         <label>수식 종류</label>
                         <select id="cfs-f-kind">
-                            <option value="indicator" ${draft.kind === 'indicator' ? 'selected' : ''}>📊 기술적지표 (수식 1~5)</option>
+                            <option value="indicator" ${draft.kind === 'indicator' ? 'selected' : ''}>📊 기술적지표 (수식 1~20)</option>
                             <option value="signal" ${draft.kind === 'signal' ? 'selected' : ''}>🎯 신호검색 (화살표·마커)</option>
                             <option value="shading" ${draft.kind === 'shading' ? 'selected' : ''}>🎨 강세약세 (배경 세로 음영)</option>
                             <option value="function" ${draft.kind === 'function' ? 'selected' : ''}>⚙️ 일반함수 (재사용 사용자 함수)</option>
@@ -1426,15 +1433,19 @@
 
                 ${draft.kind === 'indicator' ? `
                     <div>
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
                             <div class="cfs-plot-tabs">
                                 ${draft.plots.map((pl, idx) => `
                                     <button type="button" class="cfs-plot-tab ${idx === activePlotIdx ? 'active' : ''} ${String(pl.code || '').trim() ? 'has-code' : ''}" data-plot-tab="${idx}">수식 ${idx + 1}</button>
                                 `).join('')}
+                                <button type="button" class="cfs-plot-tab cfs-plot-add-btn" id="cfs-add-plot" ${plotCount >= MAX_PLOTS ? 'disabled title="수식은 최대 20개까지 추가할 수 있습니다"' : 'title="새 수식 탭 추가 (최대 20개)"'}>+ 수식 추가 (${plotCount}/${MAX_PLOTS})</button>
                             </div>
-                            <label style="font-size:11.5px; display:flex; align-items:center; gap:5px; cursor:pointer;">
-                                <input type="checkbox" id="cfs-p-enabled" ${curPlot.enabled !== false ? 'checked' : ''}> 이 수식 표시
-                            </label>
+                            <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+                                <label style="font-size:11.5px; display:flex; align-items:center; gap:5px; cursor:pointer;">
+                                    <input type="checkbox" id="cfs-p-enabled" ${curPlot.enabled !== false ? 'checked' : ''}> 이 수식 표시
+                                </label>
+                                ${plotCount > 1 ? `<button type="button" class="cfs-mini-btn cfs-plot-del-btn" id="cfs-del-plot" title="현재 선택된 수식 ${activePlotIdx + 1} 삭제">🗑 삭제</button>` : ''}
+                            </div>
                         </div>
                         <div class="cfs-form-row" style="margin-bottom:8px;">
                             <div class="cfs-field"><label>수식 이름</label><input type="text" id="cfs-p-name" value="${esc(curPlot.name)}"></div>
@@ -1464,11 +1475,11 @@
                         <div class="cfs-form-row" style="${(draft.fill && draft.fill.enabled) ? '' : 'display:none;'}">
                             <div class="cfs-field">
                                 <label>수식 A</label>
-                                <select id="cfs-fill-a">${[0, 1, 2, 3, 4].map(i => `<option value="${i}" ${Number(draft.fill?.plotA || 0) === i ? 'selected' : ''}>수식 ${i + 1}</option>`).join('')}</select>
+                                <select id="cfs-fill-a">${draft.plots.map((pl, i) => `<option value="${i}" ${Number(draft.fill?.plotA || 0) === i ? 'selected' : ''}>수식 ${i + 1}${pl.name && pl.name !== `수식 ${i + 1}` ? ` (${esc(pl.name)})` : ''}</option>`).join('')}</select>
                             </div>
                             <div class="cfs-field">
                                 <label>수식 B</label>
-                                <select id="cfs-fill-b">${[0, 1, 2, 3, 4].map(i => `<option value="${i}" ${Number(draft.fill?.plotB ?? 1) === i ? 'selected' : ''}>수식 ${i + 1}</option>`).join('')}</select>
+                                <select id="cfs-fill-b">${draft.plots.map((pl, i) => `<option value="${i}" ${Number(draft.fill?.plotB ?? Math.min(1, plotCount - 1)) === i ? 'selected' : ''}>수식 ${i + 1}${pl.name && pl.name !== `수식 ${i + 1}` ? ` (${esc(pl.name)})` : ''}</option>`).join('')}</select>
                             </div>
                             <div class="cfs-field"><label>A≥B 상승 구름색 (CSS)</label><input type="text" id="cfs-fill-up" value="${esc(draft.fill?.upColor || 'rgba(16,185,129,0.16)')}"></div>
                             <div class="cfs-field"><label>A&lt;B 하락 구름색 (CSS)</label><input type="text" id="cfs-fill-down" value="${esc(draft.fill?.downColor || 'rgba(244,63,94,0.16)')}"></div>
@@ -1571,6 +1582,47 @@
                     renderMain();
                 });
             });
+            const addPlotBtn = mainBox.querySelector('#cfs-add-plot');
+            if (addPlotBtn) {
+                addPlotBtn.addEventListener('click', () => {
+                    syncDraftFromDom();
+                    if (!Array.isArray(draft.plots)) draft.plots = [];
+                    if (draft.plots.length >= MAX_PLOTS) return;
+                    const nextIdx = draft.plots.length;
+                    draft.plots.push({
+                        name: `수식 ${nextIdx + 1}`,
+                        code: '',
+                        style: 'line',
+                        color: PLOT_PALETTE[nextIdx % PLOT_PALETTE.length],
+                        width: 1.6,
+                        enabled: true
+                    });
+                    activePlotIdx = nextIdx;
+                    renderMain();
+                    const codeTa = mainBox.querySelector('#cfs-p-code');
+                    if (codeTa) codeTa.focus();
+                });
+            }
+            const delPlotBtn = mainBox.querySelector('#cfs-del-plot');
+            if (delPlotBtn) {
+                delPlotBtn.addEventListener('click', () => {
+                    syncDraftFromDom();
+                    if (!Array.isArray(draft.plots) || draft.plots.length <= 1) return;
+                    const removedIdx = activePlotIdx;
+                    draft.plots.splice(removedIdx, 1);
+                    activePlotIdx = Math.max(0, Math.min(removedIdx, draft.plots.length - 1));
+                    if (draft.fill) {
+                        const maxIdx = Math.max(0, draft.plots.length - 1);
+                        const adj = (v) => {
+                            const n = Number(v) || 0;
+                            return Math.max(0, Math.min(maxIdx, n > removedIdx ? n - 1 : n));
+                        };
+                        draft.fill.plotA = adj(draft.fill.plotA);
+                        draft.fill.plotB = adj(draft.fill.plotB);
+                    }
+                    renderMain();
+                });
+            }
             mainBox.querySelector('#cfs-add-param').addEventListener('click', () => {
                 syncDraftFromDom();
                 let idx = Object.keys(draft.params).length + 1;
@@ -1649,7 +1701,14 @@
             draft.kind = 'indicator';
             draft.scale = conv.scale || 'price';
             draft.params = { ...draft.params, ...conv.params };
-            conv.plots.forEach((pl, i) => { if (i < 5) draft.plots[i] = pl; });
+            draft.plots = conv.plots.slice(0, MAX_PLOTS).map((pl, i) => ({
+                name: pl.name || `수식 ${i + 1}`,
+                code: pl.code || '',
+                style: pl.style || 'line',
+                color: pl.color || PLOT_PALETTE[i % PLOT_PALETTE.length],
+                width: Number(pl.width) || 1.6,
+                enabled: pl.enabled !== false
+            }));
             activePlotIdx = 0;
             renderMain();
             const box = mainBox.querySelector('#cfs-validate-box');
@@ -1675,6 +1734,7 @@
                 const snap = draft.history[idx].snapshot;
                 if (snap) {
                     Object.assign(draft, JSON.parse(JSON.stringify(snap)), { history: draft.history });
+                    activePlotIdx = 0;
                     renderMain();
                     runValidationUi();
                 }
@@ -2043,7 +2103,7 @@
     }
 
     window.ChartFormulaStudio = {
-        VERSION: '3.0.0',
+        VERSION: '3.1.0',
         bindToolbar,
         onCandlesLoaded,
         drawBackground,

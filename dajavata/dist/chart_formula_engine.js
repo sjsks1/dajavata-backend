@@ -1567,7 +1567,7 @@
             const plots = Array.isArray(formula.plots) ? formula.plots : [];
             const nonEmpty = plots.filter(p => p && String(p.code || '').trim());
             if (!nonEmpty.length) {
-                return { ok: false, error: '최소 1개 이상의 수식(수식 1~5)을 입력해 주세요.' };
+                return { ok: false, error: '최소 1개 이상의 수식을 입력해 주세요.' };
             }
             let hasLookahead = false;
             for (let i = 0; i < plots.length; i++) {
@@ -1661,7 +1661,7 @@
                         name: p.name || `수식 ${i + 1}`,
                         values,
                         style: p.style || 'line',
-                        color: p.color || ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'][i % 5],
+                        color: p.color || ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e', '#22d3ee', '#fb923c', '#e879f9', '#4ade80', '#fb7185', '#60a5fa', '#facc15'][i % 12],
                         width: Number(p.width) || 1.6
                     });
                 }
@@ -1802,14 +1802,14 @@
 
         const prefix = bodyLines.join('\n');
         const plots = [];
-        const cols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e'];
+        const cols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e', '#22d3ee', '#fb923c', '#e879f9', '#4ade80', '#fb7185', '#60a5fa', '#facc15'];
         if (plotExprs.length) {
-            plotExprs.slice(0, 5).forEach((pe, idx) => {
+            plotExprs.slice(0, 20).forEach((pe, idx) => {
                 plots.push({
                     name: pe.name,
                     code: prefix ? `${prefix}\n${pe.expr}` : pe.expr,
                     style: 'line',
-                    color: cols[idx % 5],
+                    color: cols[idx % cols.length],
                     width: 1.6,
                     enabled: true
                 });

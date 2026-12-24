@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v125" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v126" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -802,8 +802,7 @@ def main():
     )
     check(
         "v125 Formula Studio Phase 3 (Zero-Lookahead Bar Replay, Signal Timeline, 3Y Backtester, PNG/AI Prompt & Alpha Vault Formula Sharing)",
-        "dajavata-static-v125" in sw_txt
-        and "getTimelineSignals" in cfs_js
+        "getTimelineSignals" in cfs_js
         and "getBacktestEntrySets" in cfs_js
         and "getCompactSummary" in cfs_js
         and "ChartFormulaStudio.onCandlesLoaded(slice" in cs_js
@@ -813,6 +812,16 @@ def main():
         and "shareFormulaToVault" in ch_js
         and "handleImportVaultFormula" in ch_js
         and "formulaBundle" in main_py,
+    )
+    check(
+        "v126 Formula Studio Dynamic Plots (+ 수식 추가 up to 20, 삭제, Dynamic Cloud Fill A/B, 20-Plot Pine Converter)",
+        "dajavata-static-v126" in sw_txt
+        and "const MAX_PLOTS = 20;" in cfv_js
+        and "const MAX_PLOTS = 20;" in cfs_js
+        and "cfs-add-plot" in cfs_js
+        and "cfs-del-plot" in cfs_js
+        and "plotExprs.slice(0, 20)" in cfe_js
+        and "chart_formula_studio.js?v=4" in idx_html,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
