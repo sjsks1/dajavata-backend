@@ -2144,6 +2144,7 @@
                         index: i,
                         name: rl.name || `조건 ${i + 1}`,
                         color: rl.color || bcPal[i % bcPal.length],
+                        tip: rl.tip || '',
                         values: vals
                     });
                 }

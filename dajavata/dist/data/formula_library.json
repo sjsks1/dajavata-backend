@@ -632,14 +632,14 @@
       "name": "[캔들색칠] MACD 오실레이터 4색 캔들",
       "kind": "barcolor",
       "alpha": 0.9,
-      "desc": "MACD 오실레이터의 0선 위치와 직전 봉 대비 증감에 따라 캔들 몸통을 4색(상승가속·상승둔화·하락가속·하락둔화)으로 칠해 모멘텀 전환을 한눈에 보여줍니다.",
+      "desc": "MACD 오실레이터의 0선 위치와 전봉 대비 증감으로 모멘텀 4국면(상승가속·상승둔화·하락가속·하락둔화)을 고대비 4색으로 표시합니다.",
       "tags": ["캔들색칠", "영웅문", "MACD", "오실레이터"],
       "params": { "Fast": 12, "Slow": 26, "Sig": 9 },
       "rules": [
-        { "name": "상승 가속 (양수 확대)", "color": "#10b981", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 > 0 and O1 >= O1(1)" },
-        { "name": "상승 둔화 (양수 축소)", "color": "#86efac", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 > 0 and O1 < O1(1)" },
-        { "name": "하락 가속 (음수 확대)", "color": "#e11d48", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 <= 0 and O1 <= O1(1)" },
-        { "name": "하락 둔화 (음수 반발)", "color": "#fbbf24", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 <= 0 and O1 > O1(1)" }
+        { "name": "상승 가속 (강세 확대)", "color": "#10b981", "tip": "상승 모멘텀이 강해지는 구간 · 추세 보유에 유리합니다.", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 > 0 and O1 >= O1(1)" },
+        { "name": "상승 둔화 (탄력 약화)", "color": "#38bdf8", "tip": "상승권이나 탄력이 줄어드는 구간 · 추격 매수 주의 및 분할 익절 경계.", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 > 0 and O1 < O1(1)" },
+        { "name": "하락 가속 (매도 확대)", "color": "#f43f5e", "tip": "하락 압력이 확대되는 구간 · 신규 매수 보류 및 리스크 관리 권장.", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 <= 0 and O1 <= O1(1)" },
+        { "name": "하락 둔화 (바닥 반발)", "color": "#f59e0b", "tip": "매도 압력이 약해지는 구간 · 바닥 전환 및 반등 시그널 관찰 구간.", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 <= 0 and O1 > O1(1)" }
       ]
     },
     {
@@ -647,14 +647,16 @@
       "name": "[캔들색칠] VW-MACD 거래량 모멘텀 캔들",
       "kind": "barcolor",
       "alpha": 0.9,
-      "desc": "단순 종가 대신 거래량 가중 이동평균(VWMA) 기반 MACD 오실레이터로 캔들 몸통을 4색 구분해 자금이 실린 진짜 추세를 판별합니다.",
+      "desc": "지수 가중 거래량 평균(EVWMA) 기반 정통 VW-MACD와 20일 평균 대비 거래량 1.5배↑ 세력 확증 봉(네온 그린/딥 레드)을 분리해 돈이 실린 진짜 추세를 가려냅니다.",
       "tags": ["캔들색칠", "영웅문", "VWMACD", "거래량"],
-      "params": { "Fast": 12, "Slow": 26, "Sig": 9 },
+      "params": { "Fast": 12, "Slow": 26, "Sig": 9, "VolMult": 1.5 },
       "rules": [
-        { "name": "거래량 강세 가속", "color": "#22c55e", "enabled": true, "code": "VM = vwma(C, Fast) - vwma(C, Slow);\nVO = VM - eavg(VM, Sig);\nVO > 0 and VO >= VO(1)" },
-        { "name": "거래량 강세 숨고르기", "color": "#38bdf8", "enabled": true, "code": "VM = vwma(C, Fast) - vwma(C, Slow);\nVO = VM - eavg(VM, Sig);\nVO > 0 and VO < VO(1)" },
-        { "name": "거래량 약세 가속", "color": "#ef4444", "enabled": true, "code": "VM = vwma(C, Fast) - vwma(C, Slow);\nVO = VM - eavg(VM, Sig);\nVO <= 0 and VO <= VO(1)" },
-        { "name": "거래량 약세 둔화", "color": "#f59e0b", "enabled": true, "code": "VM = vwma(C, Fast) - vwma(C, Slow);\nVO = VM - eavg(VM, Sig);\nVO <= 0 and VO > VO(1)" }
+        { "name": "🔥 세력 매수 폭발 (거래량 1.5×↑)", "color": "#00e676", "tip": "평균 1.5배 이상 대량 거래가 실린 강한 상승 가속 · 진짜 돌파 핵심 봉!", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO > 0 and VO >= VO(1) and V >= avg(V, 20) * VolMult" },
+        { "name": "강세 가속 (일반)", "color": "#10b981", "tip": "자금 유입과 함께 거래량 가중 상승 모멘텀이 유지되는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO > 0 and VO >= VO(1)" },
+        { "name": "강세 숨고르기 (둔화)", "color": "#38bdf8", "tip": "상승권이나 거래량·모멘텀 탄력이 일시적으로 숨을 고르는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO > 0 and VO < VO(1)" },
+        { "name": "⚠️ 투매 경계 (거래량 1.5×↑ 하락)", "color": "#dc2626", "tip": "평균 1.5배 이상 대량 거래가 동반된 강한 하락 가속 · 리스크 관리 최우선 경고!", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO <= 0 and VO <= VO(1) and V >= avg(V, 20) * VolMult" },
+        { "name": "일반 약세 가속", "color": "#f43f5e", "tip": "거래량 가중 매도 우위가 이어지는 하락 국면.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO <= 0 and VO <= VO(1)" },
+        { "name": "약세 둔화 (반발 탐색)", "color": "#f59e0b", "tip": "하락 탄력이 줄어들며 저점 매수세 유입 여부를 탐색하는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nVO <= 0 and VO > VO(1)" }
       ]
     },
     {
@@ -662,14 +664,14 @@
       "name": "[캔들색칠] Bill Williams MFI 4색 캔들",
       "kind": "barcolor",
       "alpha": 0.9,
-      "desc": "빌 윌리엄스 Market Facilitation Index(고가-저가/거래량) 4국면을 캔들 몸통에 직접 채웁니다: 초록(추세가속)·회색(관심저하)·하늘(속임수)·주황(스쿼트·변곡 임박).",
+      "desc": "빌 윌리엄스 Market Facilitation Index(가격 효율성 vs 거래량 변화) 4국면으로 추세 가속·변곡 응축(스쿼트)·속임수·관망을 한눈에 판독합니다.",
       "tags": ["캔들색칠", "영웅문", "BWMFI", "거래량"],
       "params": {},
       "rules": [
-        { "name": "Green (추세 가속)", "color": "#10b981", "enabled": true, "code": "B = if(V > 0, (H - L) / V, 0);\nB > B(1) and V > V(1)" },
-        { "name": "Fade (관심 저하)", "color": "#64748b", "enabled": true, "code": "B = if(V > 0, (H - L) / V, 0);\nB < B(1) and V < V(1)" },
-        { "name": "Fake (속임수 움직임)", "color": "#38bdf8", "enabled": true, "code": "B = if(V > 0, (H - L) / V, 0);\nB > B(1) and V < V(1)" },
-        { "name": "Squat (변곡·에너지 응축)", "color": "#f59e0b", "enabled": true, "code": "B = if(V > 0, (H - L) / V, 0);\nB < B(1) and V > V(1)" }
+        { "name": "추세 가속 · Green (효율↑·거래량↑)", "color": "#10b981", "tip": "거래량과 가격 변동폭이 동시에 확장 · 현재 방향 추세가 이어질 확률이 높습니다.", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB > B(1) and V > V(1)" },
+        { "name": "변곡 응축 · Squat (효율↓·거래량↑)", "color": "#f59e0b", "tip": "거래량은 늘었는데 몸통은 압축 · 매수/매도 정면충돌로 곧 강한 방향 폭발·변곡 임박!", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB < B(1) and V > V(1)" },
+        { "name": "속임수 주의 · Fake (효율↑·거래량↓)", "color": "#38bdf8", "tip": "거래량 뒷받침 없이 가격만 출렁임 · 추격 매수 주의(단기 속임수 경계).", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB > B(1) and V < V(1)" },
+        { "name": "관망 휴지기 · Fade (효율↓·거래량↓)", "color": "#64748b", "tip": "거래량과 변동폭이 함께 감소 · 시장 관심 저하 및 에너지 소강 상태.", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB < B(1) and V < V(1)" }
       ]
     }
   ]

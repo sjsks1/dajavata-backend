@@ -124,9 +124,10 @@
             for (let i = 0; i < rCount; i++) {
                 const r = srcRules[i] || {};
                 base.rules.push({
-                    name: String(r.name || `조건 ${i + 1}`).slice(0, 40),
+                    name: String(r.name || `조건 ${i + 1}`).slice(0, 48),
                     code: String(r.code || ''),
                     color: String(r.color || bcPal[i % bcPal.length]),
+                    tip: String(r.tip || '').slice(0, 180),
                     enabled: r.enabled !== false
                 });
             }
@@ -288,7 +289,7 @@
     async function loadOfficialLibrary() {
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=3', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=4', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
@@ -401,6 +402,22 @@
         return idx < 0;
     }
 
+    function setHidden(id, hide) {
+        if (!mem.activeIds.includes(id)) return false;
+        const wantHide = !!hide;
+        const idx = mem.hiddenIds.indexOf(id);
+        if (wantHide && idx < 0) {
+            mem.hiddenIds.push(id);
+            saveMetaToLs();
+            emitVaultChange('hidden');
+        } else if (!wantHide && idx >= 0) {
+            mem.hiddenIds.splice(idx, 1);
+            saveMetaToLs();
+            emitVaultChange('hidden');
+        }
+        return wantHide;
+    }
+
     function clearAllActive() {
         mem.activeIds = [];
         mem.hiddenIds = [];
@@ -495,6 +512,29 @@
             setActive(target.id, true);
         }
         return target;
+    }
+
+    function hasLibraryUpdate(libId) {
+        const src = mem.library.find(x => x.id === libId);
+        const cur = mem.formulas.find(x => x.id === libId);
+        if (!src || !cur) return false;
+        const sig = (f) => JSON.stringify({
+            kind: f.kind,
+            desc: f.desc || '',
+            params: f.params || {},
+            code: f.code || '',
+            plots: (f.plots || []).map(p => ({ n: p.name, c: p.code, col: p.color })),
+            rules: (f.rules || []).map(r => ({ n: r.name, c: r.code, col: r.color, t: r.tip || '' }))
+        });
+        return sig(src) !== sig(cur);
+    }
+
+    function updateFromLibrary(libId) {
+        const src = mem.library.find(x => x.id === libId);
+        if (!src) return null;
+        const copy = cloneDeep(src);
+        copy.history = [];
+        return saveFormula(copy);
     }
 
     // Dependency Auto-Bundler (for exporting/importing formulas referencing 일반함수)
@@ -601,11 +641,14 @@
         toggleFavorite,
         setActive,
         toggleHidden,
+        setHidden,
         clearAllActive,
         saveFormula,
         deleteFormula,
         duplicateFormula,
         installFromLibrary,
+        hasLibraryUpdate,
+        updateFromLibrary,
         exportBundle,
         importBundle,
         exportAllSync,
