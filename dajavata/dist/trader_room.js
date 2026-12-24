@@ -950,6 +950,7 @@
             { key: 'dajavata_news_pref_v1', label: '뉴스 와이어 필터 설정', type: 'json' },
             { key: 'dajavata_recent_stocks_v1', label: 'Ctrl+K 최근 조회 종목', type: 'json' },
             { key: 'dajavata_chart_quant_lab_v1', label: '차트 퀀트랩 활성 지표', type: 'json' },
+            { key: 'dajavata_chart_quant_lab_v2', label: '차트 퀀트랩 V2 (TV TOP 15)', type: 'json' },
             { key: 'dajavata_chart_height_v1', label: '차트 캔버스 높이', type: 'raw' },
             { key: 'dajavata_log_scale_v1', label: '차트 로그 스케일 설정', type: 'raw' },
             { key: 'dajavata_show_vrvp_v1', label: '차트 매물대(VRVP) 표시', type: 'raw' },

@@ -1,0 +1,2042 @@
+/* ==========================================================================
+   DAJAVATA AI Chart Scanner — Quant Lab V2 (TradingView TOP 15 Non-Duplicate Pack)
+   --------------------------------------------------------------------------
+   Standalone companion module (zero edits to chart_quant_lab.js).
+   5 Modular Packs (15 Indicators, 0% overlap with existing 18 Quant Lab engines):
+     Pack A (orderflow): #1 CVD & Absorption, #4 Pocket Pivot & RVOL, #7 Wyckoff VSA
+     Pack B (regime):    #2 CHOP & Hurst Regime, #3 Weinstein Stage + Mansfield RS
+     Pack C (exhaust):   #5 TD Sequential (9/13/TDST), #11 Auto Elliott Wave, #15 TPO
+     Pack D (adaptive):  #6 Adaptive Kalman + Levels, #8 Gaussian 4-Pole, #12 KAMA/ER, #13 Ehlers SS + Laguerre
+     Pack E (statbreak): #9 Rolling Z-Score (VW), #10 Donchian Turtle 20/55 + ATR Pyramid, #14 Poly Reg VP
+   ========================================================================== */
+(function () {
+    'use strict';
+
+    const STORAGE_KEY = 'dajavata_chart_quant_lab_v2';
+    const API_BASE = (typeof window.API_BASE === 'string' && window.API_BASE)
+        ? window.API_BASE
+        : 'https://dajavata-backend.onrender.com';
+
+    const PACKS = [
+        {
+            id: 'orderflow',
+            btnId: 'cs-btn-ql2-orderflow',
+            icon: '💧',
+            label: '오더플로우·CVD',
+            title: 'Pack A: #1 CVD·흡수 다이버전스 · #4 포켓 피벗·RVOL · #7 와이코프 VSA',
+            items: [
+                { id: 'cvd', name: '#1 CVD & 흡수 다이버전스', desc: 'OHLCV 추정 누적 델타 + 흡수(Absorption) + 다이버전스', causal: true, osc: true },
+                { id: 'pocket', name: '#4 포켓 피벗 & RVOL', desc: '직전 10일 최대 음봉 거래량 돌파 양봉 + 상대거래량 배수', causal: true, osc: false },
+                { id: 'wyckoff', name: '#7 와이코프 매집·분산 & VSA', desc: 'SC/AR/Spring/SOS/UTAD + 노력대비결과 (피벗 2봉 지연)', causal: false, osc: false }
+            ]
+        },
+        {
+            id: 'regime',
+            btnId: 'cs-btn-ql2-regime',
+            icon: '🧭',
+            label: '국면·상대강도',
+            title: 'Pack B: #2 CHOP·허스트 국면 필터 · #3 와인스타인 4국면·맨스필드 RS',
+            items: [
+                { id: 'regime', name: '#2 CHOP & Hurst 국면 필터', desc: '추세장(<38.2) vs 횡보장(>61.8) + 허스트 지수(H)', causal: true, osc: true },
+                { id: 'weinstein', name: '#3 와인스타인 4국면 + 맨스필드 RS', desc: '30주선 4국면(Stage 1~4) + 지수(KOSPI/SPY) 대비 상대강도', causal: true, osc: true }
+            ]
+        },
+        {
+            id: 'exhaust',
+            btnId: 'cs-btn-ql2-exhaust',
+            icon: '⏱️',
+            label: '소진·파동·TPO',
+            title: 'Pack C: #5 TD 시퀀셜(9/13/TDST) · #11 자동 엘리엇 파동 · #15 Market Profile(TPO)',
+            items: [
+                { id: 'tdseq', name: '#5 TD 시퀀셜 (9·13·TDST)', desc: 'Setup 1~9 + Countdown 13 + TDST 지지·저항 수평선', causal: true, osc: false },
+                { id: 'elliott', name: '#11 자동 엘리엇 파동', desc: '3대 규칙 검증 (1)~(5)/(A)~(C) 자동 표기 (진행파 점선)', causal: false, osc: false },
+                { id: 'tpo', name: '#15 Market Profile (TPO)', desc: '시간 기반 가치영역(tPOC·VA 70%) + Single Print 공백', causal: false, osc: false }
+            ]
+        },
+        {
+            id: 'adaptive',
+            btnId: 'cs-btn-ql2-adaptive',
+            icon: '🛰️',
+            label: '칼만·가우시안·DSP',
+            title: 'Pack D: #6 적응형 칼만 필터 · #8 가우시안 4극 채널 · #12 KAMA·ER · #13 Ehlers SS·Laguerre',
+            items: [
+                { id: 'kalman', name: '#6 적응형 칼만 필터 & 레벨', desc: '베이지안 상태공간 무지연 추세선 + 전환 지지·저항 레벨', causal: true, osc: false },
+                { id: 'gaussian', name: '#8 가우시안 4극 채널 (DW)', desc: 'Ehlers 4-Pole 가우시안 필터 + TR 구름 채널', causal: true, osc: false },
+                { id: 'kama', name: '#12 KAMA 적응형 이평선 & ER', desc: '효율비율(ER) 기반 횡보 평탄화·추세 추종 이평선', causal: true, osc: false },
+                { id: 'ehlers', name: '#13 Ehlers SuperSmoother & Laguerre', desc: '2-Pole DSP 저지연 평활 + Laguerre RSI(0~1) 오실레이터', causal: true, osc: true }
+            ]
+        },
+        {
+            id: 'statbreak',
+            btnId: 'cs-btn-ql2-statbreak',
+            icon: '📐',
+            label: '통계회귀·터틀',
+            title: 'Pack E: #9 Rolling Z-Score(VW) · #10 돈치안·터틀 피라미딩 · #14 2차 다항회귀 VP',
+            items: [
+                { id: 'zscore', name: '#9 Rolling Z-Score (VW 평균회귀)', desc: '거래량가중 평균 ±2σ/±2.5σ 통계 밴드 + Z-Score 오실레이터', causal: true, osc: true },
+                { id: 'turtle', name: '#10 돈치안·터틀 20/55 & ATR 피라미딩', desc: '20/10 · 55/20 돌파 채널 + +0.5N 피라미딩 / -2N 손절선', causal: true, osc: false },
+                { id: 'polyvp', name: '#14 2차 다항회귀 볼륨 프로파일', desc: '최근 120봉 2차 곡선 회귀 밴드 + 로컬 VP (시각 가이드)', causal: false, osc: false }
+            ]
+        }
+    ];
+
+    const ALL_ITEMS = [];
+    const ITEM_BY_ID = Object.create(null);
+    const PACK_BY_ID = Object.create(null);
+    PACKS.forEach(pk => {
+        PACK_BY_ID[pk.id] = pk;
+        pk.items.forEach(it => {
+            it.packId = pk.id;
+            ALL_ITEMS.push(it);
+            ITEM_BY_ID[it.id] = it;
+        });
+    });
+
+    const DEFAULT_ENABLED = {
+        cvd: false, pocket: false, wyckoff: false,
+        regime: false, weinstein: false,
+        tdseq: false, elliott: false, tpo: false,
+        kalman: false, gaussian: false, kama: false, ehlers: false,
+        zscore: false, turtle: false, polyvp: false
+    };
+
+    const state = {
+        enabled: { ...DEFAULT_ENABLED },
+        candles: [],
+        stock: null,
+        isOverseas: false,
+        tf: 'dayCandle',
+        meta: null,
+        results: Object.create(null),
+        benchCache: Object.create(null), // 'KR' | 'US' -> Map(dateStr -> close)
+        benchInFlight: Object.create(null),
+        redrawCb: null,
+        openPopoverPack: null,
+        oscHidden: false,
+        crosshairTime: null
+    };
+
+    function loadPrefs() {
+        try {
+            const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+            if (raw && typeof raw === 'object') {
+                Object.keys(DEFAULT_ENABLED).forEach(k => {
+                    state.enabled[k] = !!raw[k];
+                });
+            }
+        } catch (e) {}
+    }
+
+    function savePrefs() {
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state.enabled));
+        } catch (e) {}
+    }
+
+    loadPrefs();
+
+    // =========================================================================
+    // COMMON MATH HELPERS (Strict NaN / 0-div safe)
+    // =========================================================================
+    function num(v, fallback = 0) {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
+    function computeTR(candles) {
+        const n = candles.length;
+        const tr = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+            const h = num(candles[i].high);
+            const l = num(candles[i].low);
+            if (i === 0) {
+                tr[i] = Math.max(0, h - l);
+            } else {
+                const pc = num(candles[i - 1].close);
+                tr[i] = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+            }
+        }
+        return tr;
+    }
+
+    function computeATR(candles, period = 14) {
+        const n = candles.length;
+        const tr = computeTR(candles);
+        const atr = new Float64Array(n);
+        let sum = 0;
+        for (let i = 0; i < n; i++) {
+            if (i < period) {
+                sum += tr[i];
+                atr[i] = sum / (i + 1);
+            } else {
+                atr[i] = (atr[i - 1] * (period - 1) + tr[i]) / period;
+            }
+        }
+        return atr;
+    }
+
+    function computeSMA(arr, period) {
+        const n = arr.length;
+        const out = new Array(n).fill(null);
+        let sum = 0;
+        for (let i = 0; i < n; i++) {
+            sum += arr[i];
+            if (i >= period) sum -= arr[i - period];
+            if (i >= period - 1) out[i] = sum / period;
+        }
+        return out;
+    }
+
+    function dateKey(t) {
+        if (typeof t === 'string') return t.slice(0, 10);
+        if (typeof t === 'number' && Number.isFinite(t)) {
+            const d = new Date(t * 1000);
+            return d.toISOString().slice(0, 10);
+        }
+        return '';
+    }
+
+    function isLightTheme() {
+        return document.documentElement.getAttribute('data-theme') === 'light'
+            || document.body.classList.contains('light-theme');
+    }
+
+    function fmtPx(p) {
+        if (!Number.isFinite(p)) return '-';
+        if (state.isOverseas) return '$' + (Math.abs(p) >= 100 ? p.toFixed(2) : p.toFixed(2));
+        return Math.round(p).toLocaleString('ko-KR') + '원';
+    }
+
+    // =========================================================================
+    // BENCHMARK LOADER FOR #3 MANSFIELD RS (Session cached, 1 fetch per market)
+    // =========================================================================
+    function ensureBenchmarkLoaded(isOverseas) {
+        const key = isOverseas ? 'US' : 'KR';
+        if (state.benchCache[key] || state.benchInFlight[key]) return;
+        const sym = isOverseas ? 'SPY' : '069500'; // KODEX 200 (KRX) / SPY (US)
+        state.benchInFlight[key] = true;
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const tid = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+        fetch(`${API_BASE}/api/chart/${encodeURIComponent(sym)}?timeframe=dayCandle`, ctrl ? { signal: ctrl.signal } : {})
+            .then(r => (r.ok ? r.json() : null))
+            .then(data => {
+                const list = Array.isArray(data) ? data : (data && Array.isArray(data.candles) ? data.candles : []);
+                if (list.length >= 40) {
+                    const map = new Map();
+                    list.forEach(c => {
+                        const dk = dateKey(c.time);
+                        const cl = num(c.close, NaN);
+                        if (dk && Number.isFinite(cl) && cl > 0) map.set(dk, cl);
+                    });
+                    state.benchCache[key] = map;
+                    if (state.enabled.weinstein && state.candles.length) {
+                        recomputeAll();
+                        triggerRedraw();
+                    }
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (tid) clearTimeout(tid);
+                state.benchInFlight[key] = false;
+            });
+    }
+
+    // =========================================================================
+    // PACK A: #1 CVD & ABSORPTION, #4 POCKET PIVOT & RVOL, #7 WYCKOFF & VSA
+    // =========================================================================
+    function computeCVD(candles) {
+        const n = candles.length;
+        if (n < 25) return null;
+        const delta = new Float64Array(n);
+        const cvd = new Float64Array(n);
+        const vols = new Float64Array(n);
+        const absorptions = [];
+        const signals = [];
+
+        let runCvd = 0;
+        for (let i = 0; i < n; i++) {
+            const o = num(candles[i].open);
+            const h = num(candles[i].high);
+            const l = num(candles[i].low);
+            const c = num(candles[i].close);
+            const v = Math.max(0, num(candles[i].volume));
+            vols[i] = v;
+            const rng = h - l;
+            const pressure = rng > 1e-9 ? ((2 * c - h - l) / rng) : (c >= o ? 0.5 : -0.5);
+            delta[i] = v * pressure;
+            runCvd += delta[i];
+            cvd[i] = runCvd;
+        }
+
+        const volSma = computeSMA(vols, 20);
+        // Absorption bars: Volume >= 1.8x SMA20 & narrow body ratio (<0.32)
+        for (let i = 20; i < n; i++) {
+            const o = num(candles[i].open);
+            const h = num(candles[i].high);
+            const l = num(candles[i].low);
+            const c = num(candles[i].close);
+            const rng = h - l;
+            const bodyRatio = rng > 1e-9 ? Math.abs(c - o) / rng : 1;
+            const vAvg = volSma[i] || 1;
+            if (vols[i] >= vAvg * 1.8 && bodyRatio < 0.32 && rng > 0) {
+                const closePos = (c - l) / rng;
+                const dir = closePos >= 0.55 ? 1 : (closePos <= 0.45 ? -1 : 0);
+                if (dir !== 0) {
+                    absorptions.push({ idx: i, time: candles[i].time, price: dir > 0 ? l : h, dir, rvol: vols[i] / vAvg });
+                }
+            }
+        }
+
+        // Causal CVD Divergence (compare 14-bar swing low/high vs CVD, confirmed on current bar)
+        const lb = 14;
+        let lastBull = -99, lastBear = -99;
+        for (let i = lb + 10; i < n; i++) {
+            // Find prior lowest close in [i-lb-10 .. i-4]
+            let prevLowIdx = i - lb;
+            let prevHighIdx = i - lb;
+            for (let j = i - lb - 8; j <= i - 4; j++) {
+                if (j < 0) continue;
+                if (num(candles[j].low) < num(candles[prevLowIdx].low)) prevLowIdx = j;
+                if (num(candles[j].high) > num(candles[prevHighIdx].high)) prevHighIdx = j;
+            }
+            const cNow = num(candles[i].close);
+            const cPrev = num(candles[i - 1].close);
+            const lNow = num(candles[i].low);
+            const hNow = num(candles[i].high);
+            // Bullish CVD Divergence: price makes lower/equal low while CVD makes higher low + green reversal bar
+            if (i - lastBull >= 8 && lNow <= num(candles[prevLowIdx].low) * 1.004 && cvd[i] > cvd[prevLowIdx] && cNow > cPrev && delta[i] > 0) {
+                lastBull = i;
+                signals.push({ idx: i, time: candles[i].time, price: cNow, dir: 1, label: 'CVD 강세 흡수', engineId: 'v2_cvd', engineName: '💧 CVD·흡수' });
+            }
+            // Bearish CVD Divergence: price makes higher/equal high while CVD makes lower high + red bar
+            if (i - lastBear >= 8 && hNow >= num(candles[prevHighIdx].high) * 0.996 && cvd[i] < cvd[prevHighIdx] && cNow < cPrev && delta[i] < 0) {
+                lastBear = i;
+                signals.push({ idx: i, time: candles[i].time, price: cNow, dir: -1, label: 'CVD 약세 이탈', engineId: 'v2_cvd', engineName: '💧 CVD·흡수' });
+            }
+        }
+
+        const cvdEma = computeSMA(cvd, 20);
+        const lastIdx = n - 1;
+        const slopeBull = cvdEma[lastIdx] !== null && cvd[lastIdx] > cvdEma[lastIdx];
+        return {
+            delta, cvd, cvdEma, absorptions, signals,
+            summary: slopeBull ? 'CVD 매수 우위' : 'CVD 매도 우위',
+            bias: slopeBull ? 1 : -1,
+            latestAbs: absorptions.length ? absorptions[absorptions.length - 1] : null
+        };
+    }
+
+    function computePocketPivot(candles) {
+        const n = candles.length;
+        if (n < 52) return null;
+        const closes = candles.map(c => num(c.close));
+        const vols = candles.map(c => Math.max(0, num(c.volume)));
+        const sma10 = computeSMA(closes, 10);
+        const sma50 = computeSMA(closes, 50);
+        const volSma20 = computeSMA(vols, 20);
+        const rvol = new Float64Array(n);
+        const pivots = [];
+        const signals = [];
+
+        for (let i = 0; i < n; i++) {
+            const va = volSma20[i] || 0;
+            rvol[i] = va > 0 ? vols[i] / va : 1;
+        }
+
+        for (let i = 50; i < n; i++) {
+            const c = closes[i];
+            const pc = closes[i - 1];
+            const v = vols[i];
+            if (c <= pc || v <= 0) continue;
+
+            // Highest down-day volume in previous 10 sessions
+            let maxDownVol = 0;
+            let downCount = 0;
+            for (let j = i - 10; j < i; j++) {
+                if (closes[j] < closes[j - 1]) {
+                    downCount++;
+                    if (vols[j] > maxDownVol) maxDownVol = vols[j];
+                }
+            }
+            if (downCount === 0 || maxDownVol <= 0 || v <= maxDownVol) continue;
+
+            // Not overly extended from 10-SMA or 50-SMA (classic Morales/Kacher filter)
+            const s10 = sma10[i];
+            const s50 = sma50[i];
+            const nearMa = (s10 && c <= s10 * 1.07 && c >= s10 * 0.96) || (s50 && c <= s50 * 1.09 && c >= s50 * 0.97);
+            const h = num(candles[i].high);
+            const l = num(candles[i].low);
+            const closeStrong = (h - l) > 0 ? ((c - l) / (h - l) >= 0.50) : true;
+            if (nearMa && closeStrong) {
+                const isStrong = rvol[i] >= 1.5;
+                pivots.push({ idx: i, time: candles[i].time, price: c, rvol: rvol[i], isStrong });
+                signals.push({
+                    idx: i, time: candles[i].time, price: c, dir: 1,
+                    label: `★포켓피벗 (RVOL ${rvol[i].toFixed(1)}×)`,
+                    engineId: 'v2_pocket', engineName: '💧 포켓피벗·RVOL'
+                });
+            }
+        }
+        const curRvol = rvol[n - 1];
+        const recentPivot = pivots.length && (n - 1 - pivots[pivots.length - 1].idx) <= 5;
+        return {
+            rvol, pivots, signals, curRvol,
+            summary: `RVOL ${curRvol.toFixed(2)}×${recentPivot ? ' · 최근 포켓피벗' : ''}`,
+            bias: recentPivot ? 1 : (curRvol >= 2.0 && closes[n - 1] > closes[n - 2] ? 1 : 0)
+        };
+    }
+
+    function computeWyckoffVSA(candles) {
+        const n = candles.length;
+        if (n < 60) return null;
+        const vols = candles.map(c => Math.max(0, num(c.volume)));
+        const volSma = computeSMA(vols, 20);
+        const atr = computeATR(candles, 14);
+        const vsaBars = []; // { idx, kind: 'climax'|'churn'|'nosupply', color }
+        const events = [];  // { idx, time, price, tag, dir }
+
+        for (let i = 20; i < n; i++) {
+            const h = num(candles[i].high);
+            const l = num(candles[i].low);
+            const c = num(candles[i].close);
+            const o = num(candles[i].open);
+            const spr = h - l;
+            const va = volSma[i] || 1;
+            const vr = vols[i] / va;
+            const a = atr[i] || 1;
+            if (vr >= 2.2 && spr >= a * 1.4) {
+                vsaBars.push({ idx: i, kind: 'climax', dir: c >= o ? 1 : -1 });
+            } else if (vr >= 1.7 && spr <= a * 0.75) {
+                vsaBars.push({ idx: i, kind: 'churn', dir: c >= o ? 1 : -1 });
+            } else if (vr <= 0.55 && spr <= a * 0.7) {
+                vsaBars.push({ idx: i, kind: 'nosupply', dir: c >= o ? 1 : -1 });
+            }
+        }
+
+        // Detect trading range over recent 80 bars & Wyckoff SC / Spring / SOS / UTAD (2-bar confirmed)
+        const start = Math.max(20, n - 90);
+        let rangeLo = Infinity, rangeHi = -Infinity, loIdx = start, hiIdx = start;
+        for (let i = start; i < n - 10; i++) {
+            const l = num(candles[i].low);
+            const h = num(candles[i].high);
+            if (l < rangeLo) { rangeLo = l; loIdx = i; }
+            if (h > rangeHi) { rangeHi = h; hiIdx = i; }
+        }
+        // Approximate inner support/resistance (15th / 85th percentile of closes in [start..n-5])
+        const sliceCloses = candles.slice(start, n - 4).map(c => num(c.close)).sort((a, b) => a - b);
+        const sup = sliceCloses[Math.floor(sliceCloses.length * 0.15)] || rangeLo;
+        const res = sliceCloses[Math.floor(sliceCloses.length * 0.85)] || rangeHi;
+
+        if (loIdx >= start && vols[loIdx] >= (volSma[loIdx] || 1) * 1.6) {
+            events.push({ idx: loIdx, time: candles[loIdx].time, price: rangeLo, tag: 'SC(투매)', dir: 1 });
+        }
+        for (let i = start + 10; i < n - 2; i++) {
+            const l = num(candles[i].low);
+            const h = num(candles[i].high);
+            const c = num(candles[i].close);
+            const c2 = num(candles[i + 2].close);
+            // Spring: dips below sup then closes back above sup & holds 2 bars
+            if (l < sup * 0.995 && c > sup && c2 > sup && vols[i] >= (volSma[i] || 1) * 1.1) {
+                if (!events.some(e => e.tag === 'Spring' && Math.abs(e.idx - i) < 10)) {
+                    events.push({ idx: i, time: candles[i].time, price: l, tag: 'Spring', dir: 1 });
+                }
+            }
+            // UTAD: spikes above res then closes back inside & falls 2 bars later
+            if (h > res * 1.005 && c < res && c2 < res && vols[i] >= (volSma[i] || 1) * 1.1) {
+                if (!events.some(e => e.tag === 'UTAD' && Math.abs(e.idx - i) < 10)) {
+                    events.push({ idx: i, time: candles[i].time, price: h, tag: 'UTAD', dir: -1 });
+                }
+            }
+            // SOS: strong breakout above res on volume
+            if (c > res * 1.01 && num(candles[i - 1].close) <= res * 1.005 && vols[i] >= (volSma[i] || 1) * 1.4) {
+                if (!events.some(e => e.tag === 'SOS' && Math.abs(e.idx - i) < 12)) {
+                    events.push({ idx: i, time: candles[i].time, price: h, tag: 'SOS', dir: 1 });
+                }
+            }
+        }
+        const lastEv = events.length ? events[events.length - 1] : null;
+        return {
+            sup, res, startIdx: start, vsaBars, events,
+            summary: lastEv ? `와이코프 ${lastEv.tag} (피벗지연)` : '와이코프 박스 관찰',
+            bias: lastEv ? lastEv.dir : 0
+        };
+    }
+
+    // =========================================================================
+    // PACK B: #2 CHOP + HURST REGIME, #3 WEINSTEIN STAGE + MANSFIELD RS
+    // =========================================================================
+    function computeRegime(candles) {
+        const n = candles.length;
+        if (n < 45) return null;
+        const tr = computeTR(candles);
+        const period = 14;
+        const chop = new Array(n).fill(null);
+        const hurst = new Array(n).fill(null);
+        const logP = Math.log10(period);
+
+        for (let i = period - 1; i < n; i++) {
+            let sumTr = 0, hh = -Infinity, ll = Infinity;
+            for (let j = i - period + 1; j <= i; j++) {
+                sumTr += tr[j];
+                const h = num(candles[j].high);
+                const l = num(candles[j].low);
+                if (h > hh) hh = h;
+                if (l < ll) ll = l;
+            }
+            const rng = hh - ll;
+            if (rng > 1e-9 && sumTr > 0) {
+                chop[i] = Math.max(0, Math.min(100, (100 * Math.log10(sumTr / rng)) / logP));
+            } else {
+                chop[i] = 50;
+            }
+        }
+
+        // Rolling R/S Hurst Exponent approximation over 32-bar window of log-returns
+        const hWin = 32;
+        const rets = new Float64Array(n);
+        for (let i = 1; i < n; i++) {
+            const c0 = num(candles[i - 1].close);
+            const c1 = num(candles[i].close);
+            rets[i] = (c0 > 0 && c1 > 0) ? Math.log(c1 / c0) : 0;
+        }
+        const logHWin = Math.log(hWin * 0.5);
+        for (let i = hWin; i < n; i++) {
+            let mean = 0;
+            for (let j = i - hWin + 1; j <= i; j++) mean += rets[j];
+            mean /= hWin;
+            let cum = 0, maxC = -Infinity, minC = Infinity, varSum = 0;
+            for (let j = i - hWin + 1; j <= i; j++) {
+                const d = rets[j] - mean;
+                cum += d;
+                if (cum > maxC) maxC = cum;
+                if (cum < minC) minC = cum;
+                varSum += d * d;
+            }
+            const sd = Math.sqrt(varSum / hWin);
+            const rs = sd > 1e-9 ? (maxC - minC) / sd : 1;
+            const hVal = rs > 0 ? Math.log(rs) / logHWin : 0.5;
+            hurst[i] = Math.max(0.15, Math.min(0.95, hVal));
+        }
+
+        // Causal regime-breakout signal: CHOP exits >61.8 squeeze down below 45 with directional momentum
+        const signals = [];
+        let wasChop = false;
+        let lastSig = -99;
+        for (let i = 20; i < n; i++) {
+            if (chop[i] === null) continue;
+            if (chop[i] >= 60) wasChop = true;
+            if (wasChop && chop[i] < 45 && i - lastSig >= 10) {
+                const dir = num(candles[i].close) > num(candles[i - 5].close) ? 1 : -1;
+                wasChop = false;
+                lastSig = i;
+                signals.push({
+                    idx: i, time: candles[i].time, price: num(candles[i].close), dir,
+                    label: dir > 0 ? '국면 전환: 추세 상승' : '국면 전환: 추세 하락',
+                    engineId: 'v2_regime', engineName: '🧭 CHOP·허스트'
+                });
+            }
+        }
+
+        const cLast = chop[n - 1] ?? 50;
+        const hLast = hurst[n - 1] ?? 0.5;
+        let regimeLabel = '중립 혼조';
+        let hint = '추세·역추세 병행';
+        if (cLast < 38.2 || hLast > 0.56) {
+            regimeLabel = '강한 추세장';
+            hint = '돌파·슈퍼트렌드 유리';
+        } else if (cLast > 61.8 || hLast < 0.44) {
+            regimeLabel = '횡보·응축장';
+            hint = '평균회귀(Z-Score)·돌파 대기';
+        }
+        return {
+            chop, hurst, signals, cLast, hLast, regimeLabel, hint,
+            summary: `${regimeLabel} (CHOP ${cLast.toFixed(1)} · H ${hLast.toFixed(2)})`,
+            bias: 0
+        };
+    }
+
+    function computeWeinsteinMansfield(candles, isOverseas) {
+        const n = candles.length;
+        if (n < 60) return null;
+        ensureBenchmarkLoaded(isOverseas);
+
+        const closes = candles.map(c => num(c.close));
+        const ma150 = computeSMA(closes, Math.min(150, Math.floor(n * 0.6)));
+        const ma50 = computeSMA(closes, Math.min(50, Math.floor(n * 0.3)));
+
+        // Build Mansfield RS against KOSPI(069500) / SPY if benchmark loaded
+        const benchMap = state.benchCache[isOverseas ? 'US' : 'KR'] || null;
+        const mrs = new Array(n).fill(null);
+        let hasBench = false;
+        if (benchMap && benchMap.size >= 40) {
+            const rawRatio = new Array(n).fill(null);
+            let lastB = null;
+            for (let i = 0; i < n; i++) {
+                const dk = dateKey(candles[i].time);
+                const bv = benchMap.get(dk);
+                if (bv && bv > 0) lastB = bv;
+                if (lastB && closes[i] > 0) rawRatio[i] = closes[i] / lastB;
+            }
+            const win = Math.min(200, Math.max(40, Math.floor(n * 0.5)));
+            let sum = 0, cnt = 0;
+            const q = [];
+            for (let i = 0; i < n; i++) {
+                const rv = rawRatio[i];
+                q.push(rv);
+                if (rv !== null) { sum += rv; cnt++; }
+                if (q.length > win) {
+                    const old = q.shift();
+                    if (old !== null) { sum -= old; cnt--; }
+                }
+                if (rv !== null && cnt >= 30) {
+                    const base = sum / cnt;
+                    if (base > 0) {
+                        mrs[i] = ((rv / base) - 1) * 100;
+                        hasBench = true;
+                    }
+                }
+            }
+        }
+
+        const stages = new Int8Array(n); // 1=Base, 2=Advance, 3=Top, 4=Decline
+        const signals = [];
+        for (let i = 15; i < n; i++) {
+            const m150 = ma150[i];
+            const m150Prev = ma150[Math.max(0, i - 10)];
+            const m50 = ma50[i];
+            if (m150 === null || m150Prev === null) continue;
+            const slopePct = ((m150 - m150Prev) / m150Prev) * 100;
+            const c = closes[i];
+            const rsPos = mrs[i] === null ? true : mrs[i] >= 0;
+
+            let stg = 1;
+            if (c > m150 && slopePct > 0.35 && (m50 === null || c >= m50 * 0.97)) {
+                stg = 2;
+            } else if (c < m150 && slopePct < -0.35) {
+                stg = 4;
+            } else if (c < m150 * 1.03 && slopePct <= 0.35 && slopePct >= -0.35 && m50 !== null && m50 > m150) {
+                stg = 3;
+            } else {
+                stg = 1;
+            }
+            stages[i] = stg;
+
+            // Causal Stage 2 entry or Stage 4 exit
+            if (i > 20 && stg === 2 && stages[i - 1] !== 2 && rsPos) {
+                signals.push({
+                    idx: i, time: candles[i].time, price: c, dir: 1,
+                    label: `Stage 2 진입${mrs[i] !== null ? ` (RS ${mrs[i] >= 0 ? '+' : ''}${mrs[i].toFixed(1)})` : ''}`,
+                    engineId: 'v2_weinstein', engineName: '🧭 와인스타인·RS'
+                });
+            } else if (i > 20 && stg === 4 && stages[i - 1] !== 4) {
+                signals.push({
+                    idx: i, time: candles[i].time, price: c, dir: -1,
+                    label: 'Stage 4 하락 진입',
+                    engineId: 'v2_weinstein', engineName: '🧭 와인스타인·RS'
+                });
+            }
+        }
+
+        const curStage = stages[n - 1] || 1;
+        const curMrs = mrs[n - 1];
+        const stgNames = { 1: 'Stage 1 바닥', 2: 'Stage 2 상승주도', 3: 'Stage 3 고점분산', 4: 'Stage 4 하락' };
+        return {
+            ma150, ma50, mrs, stages, signals, hasBench, curStage, curMrs,
+            benchLabel: isOverseas ? 'SPY' : 'KOSPI(200)',
+            summary: `${stgNames[curStage]}${curMrs !== null ? ` · RS ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}` : ''}`,
+            bias: curStage === 2 ? 1 : (curStage === 4 ? -1 : 0)
+        };
+    }
+
+    // =========================================================================
+    // PACK C: #5 TD SEQUENTIAL (9/13/TDST), #11 AUTO ELLIOTT WAVE, #15 TPO
+    // =========================================================================
+    function computeTDSequential(candles) {
+        const n = candles.length;
+        if (n < 15) return null;
+        const buySetup = new Int8Array(n);
+        const sellSetup = new Int8Array(n);
+        const buyCD = new Int8Array(n);
+        const sellCD = new Int8Array(n);
+        const tdstLines = []; // { startIdx, endIdx, price, dir }
+        const signals = [];
+
+        let bCnt = 0, sCnt = 0;
+        let bCdActive = false, bCdVal = 0;
+        let sCdActive = false, sCdVal = 0;
+
+        for (let i = 4; i < n; i++) {
+            const c = num(candles[i].close);
+            const c4 = num(candles[i - 4].close);
+            if (c < c4) {
+                bCnt = (bCnt % 9) + 1;
+                sCnt = 0;
+            } else if (c > c4) {
+                sCnt = (sCnt % 9) + 1;
+                bCnt = 0;
+            } else {
+                bCnt = 0;
+                sCnt = 0;
+            }
+            buySetup[i] = bCnt;
+            sellSetup[i] = sCnt;
+
+            if (bCnt === 9) {
+                bCdActive = true; bCdVal = 0; sCdActive = false;
+                const s1Idx = i - 8;
+                tdstLines.push({ startIdx: s1Idx, endIdx: Math.min(n - 1, i + 25), price: num(candles[s1Idx].high), dir: -1, label: 'TDST 저항' });
+                signals.push({ idx: i, time: candles[i].time, price: c, dir: 1, label: 'TD 매수소진 9', engineId: 'v2_tdseq', engineName: '⏱️ TD 시퀀셜' });
+            }
+            if (sCnt === 9) {
+                sCdActive = true; sCdVal = 0; bCdActive = false;
+                const s1Idx = i - 8;
+                tdstLines.push({ startIdx: s1Idx, endIdx: Math.min(n - 1, i + 25), price: num(candles[s1Idx].low), dir: 1, label: 'TDST 지지' });
+                signals.push({ idx: i, time: candles[i].time, price: c, dir: -1, label: 'TD 매도소진 9', engineId: 'v2_tdseq', engineName: '⏱️ TD 시퀀셜' });
+            }
+
+            if (bCdActive && i >= 2 && c <= num(candles[i - 2].low)) {
+                bCdVal++;
+                buyCD[i] = bCdVal;
+                if (bCdVal === 13) {
+                    bCdActive = false;
+                    signals.push({ idx: i, time: candles[i].time, price: c, dir: 1, label: 'TD 카운트다운 13(바닥)', engineId: 'v2_tdseq', engineName: '⏱️ TD 시퀀셜' });
+                }
+            }
+            if (sCdActive && i >= 2 && c >= num(candles[i - 2].high)) {
+                sCdVal++;
+                sellCD[i] = sCdVal;
+                if (sCdVal === 13) {
+                    sCdActive = false;
+                    signals.push({ idx: i, time: candles[i].time, price: c, dir: -1, label: 'TD 카운트다운 13(고점)', engineId: 'v2_tdseq', engineName: '⏱️ TD 시퀀셜' });
+                }
+            }
+        }
+        const activeTdst = tdstLines.slice(-4);
+        const lastB = buySetup[n - 1], lastS = sellSetup[n - 1];
+        const curTxt = lastB > 0 ? `매수 셋업 ${lastB}/9` : (lastS > 0 ? `매도 셋업 ${lastS}/9` : '대기');
+        return {
+            buySetup, sellSetup, buyCD, sellCD, tdstLines: activeTdst, signals,
+            summary: `TD ${curTxt}`,
+            bias: lastB >= 8 ? 1 : (lastS >= 8 ? -1 : 0)
+        };
+    }
+
+    function computeAutoElliott(candles) {
+        const n = candles.length;
+        if (n < 50) return null;
+        const atr = computeATR(candles, 14);
+        const start = Math.max(0, n - 200);
+
+        function buildZigZag(atrMult, pctMin) {
+            const pivots = [];
+            let dir = 0;
+            let extIdx = start;
+            let extPx = num(candles[start].close);
+            for (let i = start + 1; i < n; i++) {
+                const h = num(candles[i].high);
+                const l = num(candles[i].low);
+                const thr = Math.max(atr[i] * atrMult, extPx * pctMin);
+                if (dir === 0) {
+                    if (h - extPx >= thr) {
+                        pivots.push({ idx: extIdx, time: candles[extIdx].time, price: num(candles[extIdx].low), type: 'L' });
+                        dir = 1; extIdx = i; extPx = h;
+                    } else if (extPx - l >= thr) {
+                        pivots.push({ idx: extIdx, time: candles[extIdx].time, price: num(candles[extIdx].high), type: 'H' });
+                        dir = -1; extIdx = i; extPx = l;
+                    }
+                } else if (dir === 1) {
+                    if (h > extPx) { extIdx = i; extPx = h; }
+                    else if (extPx - l >= thr) {
+                        pivots.push({ idx: extIdx, time: candles[extIdx].time, price: extPx, type: 'H' });
+                        dir = -1; extIdx = i; extPx = l;
+                    }
+                } else {
+                    if (l < extPx) { extIdx = i; extPx = l; }
+                    else if (h - extPx >= thr) {
+                        pivots.push({ idx: extIdx, time: candles[extIdx].time, price: extPx, type: 'L' });
+                        dir = 1; extIdx = i; extPx = h;
+                    }
+                }
+            }
+            pivots.push({ idx: extIdx, time: candles[extIdx].time, price: extPx, type: dir >= 0 ? 'H' : 'L', forming: true });
+            return pivots;
+        }
+
+        // Adaptively relax threshold on low-volatility stocks so meaningful wave swings always resolve
+        let pivots = buildZigZag(2.2, 0.028);
+        if (pivots.length < 4) pivots = buildZigZag(1.4, 0.015);
+        if (pivots.length < 4) pivots = buildZigZag(0.8, 0.006);
+        if (pivots.length < 4) return null;
+
+        // Validate 5-wave Impulse (3 Elliott cardinal rules) on most recent 6 pivots, else label ABC
+        let waveSet = null;
+        for (let end = pivots.length - 1; end >= 5; end--) {
+            const p = pivots.slice(end - 5, end + 1);
+            // Bullish 1-2-3-4-5: L-H-L-H-L-H
+            if (p[0].type === 'L' && p[1].type === 'H' && p[2].type === 'L' && p[3].type === 'H' && p[4].type === 'L' && p[5].type === 'H') {
+                const w1 = p[1].price - p[0].price;
+                const w3 = p[3].price - p[2].price;
+                const w5 = p[5].price - p[4].price;
+                const rule1 = p[2].price > p[0].price;       // Wave 2 never below Wave 1 origin
+                const rule2 = !(w3 < w1 && w3 < w5);         // Wave 3 never shortest
+                const rule3 = p[4].price > p[1].price * 0.98;// Wave 4 no major overlap with Wave 1
+                if (w1 > 0 && w3 > 0 && w5 > 0 && rule1 && rule2 && rule3) {
+                    waveSet = {
+                        kind: 'impulse_bull',
+                        points: p.map((pt, k) => ({ ...pt, label: k === 0 ? '0' : `(${k})` })),
+                        fibTarget: p[4].price + w1 * 1.0,
+                        summary: '엘리엇 상승 5파 구조 (진행 점선)',
+                        bias: 1
+                    };
+                    break;
+                }
+            }
+            // Bearish 1-2-3-4-5: H-L-H-L-H-L
+            if (p[0].type === 'H' && p[1].type === 'L' && p[2].type === 'H' && p[3].type === 'L' && p[4].type === 'H' && p[5].type === 'L') {
+                const w1 = p[0].price - p[1].price;
+                const w3 = p[2].price - p[3].price;
+                const w5 = p[4].price - p[5].price;
+                const rule1 = p[2].price < p[0].price;
+                const rule2 = !(w3 < w1 && w3 < w5);
+                const rule3 = p[4].price < p[1].price * 1.02;
+                if (w1 > 0 && w3 > 0 && w5 > 0 && rule1 && rule2 && rule3) {
+                    waveSet = {
+                        kind: 'impulse_bear',
+                        points: p.map((pt, k) => ({ ...pt, label: k === 0 ? '0' : `(${k})` })),
+                        fibTarget: p[4].price - w1 * 1.0,
+                        summary: '엘리엇 하락 5파 구조 (진행 점선)',
+                        bias: -1
+                    };
+                    break;
+                }
+            }
+        }
+        // Fallback: label latest 4 pivots as A-B-C corrective or 1-2-3 impulse start
+        if (!waveSet && pivots.length >= 4) {
+            const p = pivots.slice(-4);
+            const isUp = p[3].price > p[0].price;
+            waveSet = {
+                kind: isUp ? 'abc_up' : 'abc_down',
+                points: p.map((pt, k) => ({ ...pt, label: ['0', '(A)', '(B)', '(C)'][k] })),
+                fibTarget: isUp ? (p[2].price + Math.abs(p[1].price - p[0].price)) : (p[2].price - Math.abs(p[1].price - p[0].price)),
+                summary: isUp ? '엘리엇 반등파 (A-B-C)' : '엘리엇 조정파 (A-B-C)',
+                bias: isUp ? 1 : -1
+            };
+        }
+        return waveSet;
+    }
+
+    function computeTPO(candles) {
+        const n = candles.length;
+        if (n < 30) return null;
+        // Compute Time Price Opportunity over recent 60 bars (equal weight per bar touching a price bin)
+        const win = Math.min(60, n);
+        const slice = candles.slice(n - win);
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < slice.length; i++) {
+            const l = num(slice[i].low), h = num(slice[i].high);
+            if (l < lo) lo = l;
+            if (h > hi) hi = h;
+        }
+        if (!(hi > lo)) return null;
+        const bins = 24;
+        const step = (hi - lo) / bins;
+        const counts = new Int32Array(bins);
+        let totalTouches = 0;
+
+        for (let i = 0; i < slice.length; i++) {
+            const l = num(slice[i].low), h = num(slice[i].high);
+            const b0 = Math.max(0, Math.min(bins - 1, Math.floor((l - lo) / step)));
+            const b1 = Math.max(0, Math.min(bins - 1, Math.floor((h - lo) / step)));
+            for (let b = b0; b <= b1; b++) {
+                counts[b]++;
+                totalTouches++;
+            }
+        }
+        let pocBin = 0;
+        for (let b = 1; b < bins; b++) {
+            if (counts[b] > counts[pocBin]) pocBin = b;
+        }
+        // Expand 70% Value Area from tPOC
+        const target = totalTouches * 0.70;
+        let acc = counts[pocBin];
+        let loBin = pocBin, hiBin = pocBin;
+        while (acc < target && (loBin > 0 || hiBin < bins - 1)) {
+            const upVal = hiBin < bins - 1 ? counts[hiBin + 1] : -1;
+            const dnVal = loBin > 0 ? counts[loBin - 1] : -1;
+            if (upVal >= dnVal && hiBin < bins - 1) { hiBin++; acc += counts[hiBin]; }
+            else if (loBin > 0) { loBin--; acc += counts[loBin]; }
+            else break;
+        }
+        const tPoc = lo + (pocBin + 0.5) * step;
+        const vah = lo + (hiBin + 1) * step;
+        const val = lo + loBin * step;
+        const singlePrints = [];
+        for (let b = 1; b < bins - 1; b++) {
+            if (counts[b] === 1) singlePrints.push(lo + (b + 0.5) * step);
+        }
+        const curC = num(candles[n - 1].close);
+        const pos = curC > vah ? 'VA 상단 돌파' : (curC < val ? 'VA 하단 이탈' : '가치영역(VA) 내부');
+        return {
+            lo, hi, step, bins, counts, maxCount: counts[pocBin] || 1,
+            tPoc, vah, val, singlePrints,
+            summary: `tPOC ${fmtPx(tPoc)} · ${pos}`,
+            bias: curC > vah ? 1 : (curC < val ? -1 : 0)
+        };
+    }
+
+    // =========================================================================
+    // PACK D: #6 KALMAN, #8 GAUSSIAN 4-POLE, #12 KAMA/ER, #13 EHLERS SS + LAGUERRE
+    // =========================================================================
+    function computeKalman(candles) {
+        const n = candles.length;
+        if (n < 20) return null;
+        const Q = 0.015;
+        const R = 0.25;
+        const est = new Float64Array(n);
+        const dir = new Int8Array(n);
+        const levels = []; // dynamic support/resistance on trend flips
+        const signals = [];
+
+        let x = num(candles[0].close);
+        let P = 1.0;
+        est[0] = x;
+
+        for (let i = 1; i < n; i++) {
+            const z = num(candles[i].close);
+            const xPred = x;
+            const pPred = P + Q;
+            const K = pPred / (pPred + R);
+            x = xPred + K * (z - xPred);
+            P = (1 - K) * pPred;
+            est[i] = x;
+            dir[i] = x >= est[i - 1] ? 1 : -1;
+
+            if (i >= 15 && dir[i] !== dir[i - 1] && dir[i - 1] !== 0) {
+                levels.push({ startIdx: i, price: x, dir: dir[i] });
+                signals.push({
+                    idx: i, time: candles[i].time, price: z, dir: dir[i],
+                    label: dir[i] > 0 ? '칼만 상승 전환' : '칼만 하락 전환',
+                    engineId: 'v2_kalman', engineName: '🛰️ 칼만 필터'
+                });
+            }
+        }
+        const curDir = dir[n - 1];
+        return {
+            est, dir, levels: levels.slice(-4), signals,
+            summary: curDir > 0 ? `칼만 상승 (${fmtPx(est[n - 1])})` : `칼만 하락 (${fmtPx(est[n - 1])})`,
+            bias: curDir
+        };
+    }
+
+    function computeGaussianChannel(candles, period = 34, mult = 1.414) {
+        const n = candles.length;
+        if (n < 40) return null;
+        const tr = computeTR(candles);
+        const hlc3 = candles.map(c => (num(c.high) + num(c.low) + num(c.close)) / 3);
+
+        // Ehlers 4-Pole Gaussian filter coefficients
+        const beta = (1 - Math.cos((2 * Math.PI) / period)) / (Math.pow(2, 1 / 4) - 1);
+        const alpha = -beta + Math.sqrt(beta * beta + 2 * beta);
+        const a4 = Math.pow(alpha, 4);
+        const om = 1 - alpha;
+
+        function filter4Pole(src) {
+            const f = new Float64Array(n);
+            for (let i = 0; i < n; i++) {
+                const s = src[i];
+                const f1 = i >= 1 ? f[i - 1] : s;
+                const f2 = i >= 2 ? f[i - 2] : s;
+                const f3 = i >= 3 ? f[i - 3] : s;
+                const f4 = i >= 4 ? f[i - 4] : s;
+                f[i] = a4 * s + 4 * om * f1 - 6 * om * om * f2 + 4 * Math.pow(om, 3) * f3 - Math.pow(om, 4) * f4;
+            }
+            return f;
+        }
+
+        const mid = filter4Pole(hlc3);
+        const trF = filter4Pole(tr);
+        const upper = new Float64Array(n);
+        const lower = new Float64Array(n);
+        const dir = new Int8Array(n);
+        const signals = [];
+
+        for (let i = 0; i < n; i++) {
+            upper[i] = mid[i] + trF[i] * mult;
+            lower[i] = mid[i] - trF[i] * mult;
+            dir[i] = i > 0 ? (mid[i] >= mid[i - 1] ? 1 : -1) : 1;
+            if (i >= 30) {
+                const c = num(candles[i].close);
+                const pc = num(candles[i - 1].close);
+                if (c > upper[i] && pc <= upper[i - 1] && dir[i] > 0) {
+                    signals.push({ idx: i, time: candles[i].time, price: c, dir: 1, label: '가우시안 상단 돌파', engineId: 'v2_gaussian', engineName: '🛰️ 가우시안 4극' });
+                } else if (c < lower[i] && pc >= lower[i - 1] && dir[i] < 0) {
+                    signals.push({ idx: i, time: candles[i].time, price: c, dir: -1, label: '가우시안 하단 이탈', engineId: 'v2_gaussian', engineName: '🛰️ 가우시안 4극' });
+                }
+            }
+        }
+        const lastDir = dir[n - 1];
+        return {
+            mid, upper, lower, dir, signals,
+            summary: lastDir > 0 ? '가우시안 구름 상승' : '가우시안 구름 하락',
+            bias: lastDir
+        };
+    }
+
+    function computeKAMA(candles, erPeriod = 10, fastP = 2, slowP = 30) {
+        const n = candles.length;
+        if (n < erPeriod + 5) return null;
+        const closes = candles.map(c => num(c.close));
+        const kama = new Float64Array(n);
+        const er = new Float64Array(n);
+        const fastSC = 2 / (fastP + 1);
+        const slowSC = 2 / (slowP + 1);
+        const signals = [];
+
+        kama[0] = closes[0];
+        for (let i = 1; i < n; i++) {
+            if (i < erPeriod) {
+                kama[i] = closes[i];
+                er[i] = 0.5;
+                continue;
+            }
+            const change = Math.abs(closes[i] - closes[i - erPeriod]);
+            let volatility = 0;
+            for (let j = i - erPeriod + 1; j <= i; j++) volatility += Math.abs(closes[j] - closes[j - 1]);
+            const curEr = volatility > 1e-9 ? change / volatility : 0;
+            er[i] = curEr;
+            const sc = Math.pow(curEr * (fastSC - slowSC) + slowSC, 2);
+            kama[i] = kama[i - 1] + sc * (closes[i] - kama[i - 1]);
+
+            if (i >= erPeriod + 5 && curEr >= 0.30) {
+                if (closes[i] > kama[i] && closes[i - 1] <= kama[i - 1]) {
+                    signals.push({ idx: i, time: candles[i].time, price: closes[i], dir: 1, label: `KAMA 돌파 (ER ${curEr.toFixed(2)})`, engineId: 'v2_kama', engineName: '🛰️ KAMA·ER' });
+                } else if (closes[i] < kama[i] && closes[i - 1] >= kama[i - 1]) {
+                    signals.push({ idx: i, time: candles[i].time, price: closes[i], dir: -1, label: `KAMA 이탈 (ER ${curEr.toFixed(2)})`, engineId: 'v2_kama', engineName: '🛰️ KAMA·ER' });
+                }
+            }
+        }
+        const curEr = er[n - 1];
+        const above = closes[n - 1] >= kama[n - 1];
+        return {
+            kama, er, signals, curEr,
+            summary: `KAMA ${above ? '상회' : '하회'} (ER ${curEr.toFixed(2)})`,
+            bias: curEr >= 0.30 ? (above ? 1 : -1) : 0
+        };
+    }
+
+    function computeEhlersLaguerre(candles, period = 18, gamma = 0.65) {
+        const n = candles.length;
+        if (n < 25) return null;
+        const closes = candles.map(c => num(c.close));
+        const ss = new Float64Array(n);
+        const lagRsi = new Float64Array(n);
+        const signals = [];
+
+        // 2-Pole Butterworth SuperSmoother
+        const a1 = Math.exp(-Math.SQRT2 * Math.PI / period);
+        const b1 = 2 * a1 * Math.cos(Math.SQRT2 * Math.PI / period);
+        const c2 = b1;
+        const c3 = -a1 * a1;
+        const c1 = 1 - c2 - c3;
+
+        let L0 = closes[0], L1 = closes[0], L2 = closes[0], L3 = closes[0];
+        for (let i = 0; i < n; i++) {
+            const c = closes[i];
+            if (i < 2) {
+                ss[i] = c;
+            } else {
+                ss[i] = c1 * (c + closes[i - 1]) * 0.5 + c2 * ss[i - 1] + c3 * ss[i - 2];
+            }
+            // Laguerre 4-stage filter & Laguerre RSI
+            const prevL0 = L0, prevL1 = L1, prevL2 = L2;
+            L0 = (1 - gamma) * c + gamma * prevL0;
+            L1 = -gamma * L0 + prevL0 + gamma * prevL1;
+            L2 = -gamma * L1 + prevL1 + gamma * prevL2;
+            L3 = -gamma * L2 + prevL2 + gamma * L3;
+            let cu = 0, cd = 0;
+            if (L0 >= L1) cu += L0 - L1; else cd += L1 - L0;
+            if (L1 >= L2) cu += L1 - L2; else cd += L2 - L1;
+            if (L2 >= L3) cu += L2 - L3; else cd += L3 - L2;
+            lagRsi[i] = (cu + cd) > 1e-9 ? cu / (cu + cd) : 0.5;
+
+            if (i >= 20) {
+                if (lagRsi[i] > 0.20 && lagRsi[i - 1] <= 0.20 && c >= ss[i] * 0.985) {
+                    signals.push({ idx: i, time: candles[i].time, price: c, dir: 1, label: 'Laguerre 과매도 반등', engineId: 'v2_ehlers', engineName: '🛰️ Ehlers·Laguerre' });
+                } else if (lagRsi[i] < 0.80 && lagRsi[i - 1] >= 0.80 && c <= ss[i] * 1.015) {
+                    signals.push({ idx: i, time: candles[i].time, price: c, dir: -1, label: 'Laguerre 과매수 꺾임', engineId: 'v2_ehlers', engineName: '🛰️ Ehlers·Laguerre' });
+                }
+            }
+        }
+        const curLag = lagRsi[n - 1];
+        return {
+            ss, lagRsi, signals, curLag,
+            summary: `Laguerre ${(curLag * 100).toFixed(0)} (${curLag <= 0.2 ? '과매도' : (curLag >= 0.8 ? '과매수' : '중립')})`,
+            bias: curLag <= 0.2 ? 1 : (curLag >= 0.8 ? -1 : 0)
+        };
+    }
+
+    // =========================================================================
+    // PACK E: #9 ROLLING Z-SCORE (VW), #10 DONCHIAN TURTLE, #14 POLY REG VP
+    // =========================================================================
+    function computeZScore(candles, period = 20) {
+        const n = candles.length;
+        if (n < period + 5) return null;
+        const meanArr = new Array(n).fill(null);
+        const up2 = new Array(n).fill(null);
+        const dn2 = new Array(n).fill(null);
+        const zArr = new Array(n).fill(null);
+        const signals = [];
+
+        for (let i = period - 1; i < n; i++) {
+            let sumW = 0, sumWC = 0;
+            for (let j = i - period + 1; j <= i; j++) {
+                const w = Math.max(1, num(candles[j].volume, 1));
+                sumW += w;
+                sumWC += w * num(candles[j].close);
+            }
+            const mu = sumWC / sumW;
+            let varSum = 0;
+            for (let j = i - period + 1; j <= i; j++) {
+                const w = Math.max(1, num(candles[j].volume, 1));
+                const d = num(candles[j].close) - mu;
+                varSum += w * d * d;
+            }
+            const sd = Math.sqrt(varSum / sumW);
+            meanArr[i] = mu;
+            up2[i] = mu + 2.0 * sd;
+            dn2[i] = mu - 2.0 * sd;
+            const z = sd > 1e-9 ? (num(candles[i].close) - mu) / sd : 0;
+            zArr[i] = z;
+
+            if (i > period && zArr[i - 1] !== null) {
+                if (zArr[i - 1] <= -2.0 && z > -2.0) {
+                    signals.push({ idx: i, time: candles[i].time, price: num(candles[i].close), dir: 1, label: `Z-Score 과매도 복귀 (${z.toFixed(1)}σ)`, engineId: 'v2_zscore', engineName: '📐 Z-Score 회귀' });
+                } else if (zArr[i - 1] >= 2.0 && z < 2.0) {
+                    signals.push({ idx: i, time: candles[i].time, price: num(candles[i].close), dir: -1, label: `Z-Score 과매수 복귀 (${z.toFixed(1)}σ)`, engineId: 'v2_zscore', engineName: '📐 Z-Score 회귀' });
+                }
+            }
+        }
+        const curZ = zArr[n - 1] ?? 0;
+        return {
+            meanArr, up2, dn2, zArr, signals, curZ,
+            summary: `VW-Z ${curZ >= 0 ? '+' : ''}${curZ.toFixed(2)}σ`,
+            bias: curZ <= -1.8 ? 1 : (curZ >= 1.8 ? -1 : 0)
+        };
+    }
+
+    function computeDonchianTurtle(candles) {
+        const n = candles.length;
+        if (n < 56) return null;
+        const atr20 = computeATR(candles, 20);
+        const hi20 = new Array(n).fill(null);
+        const lo20 = new Array(n).fill(null);
+        const lo10 = new Array(n).fill(null);
+        const hi55 = new Array(n).fill(null);
+        const signals = [];
+
+        let lastBreak = null;
+        for (let i = 20; i < n; i++) {
+            // Causal prior-bar channel (exclude current bar i so breakout is genuine!)
+            let h20 = -Infinity, l20 = Infinity, l10 = Infinity, h55 = -Infinity;
+            for (let j = i - 20; j < i; j++) {
+                const h = num(candles[j].high), l = num(candles[j].low);
+                if (h > h20) h20 = h;
+                if (l < l20) l20 = l;
+            }
+            for (let j = i - 10; j < i; j++) {
+                const l = num(candles[j].low);
+                if (l < l10) l10 = l;
+            }
+            if (i >= 55) {
+                for (let j = i - 55; j < i; j++) {
+                    const h = num(candles[j].high);
+                    if (h > h55) h55 = h;
+                }
+                hi55[i] = h55;
+            }
+            hi20[i] = h20; lo20[i] = l20; lo10[i] = l10;
+
+            const c = num(candles[i].close);
+            const pc = num(candles[i - 1].close);
+            const N = atr20[i];
+            if (c > h20 && pc <= (hi20[i - 1] || h20)) {
+                lastBreak = { idx: i, entry: c, N, add1: c + 0.5 * N, add2: c + 1.0 * N, sl: c - 2.0 * N };
+                signals.push({ idx: i, time: candles[i].time, price: c, dir: 1, label: '터틀 20일 돌파', engineId: 'v2_turtle', engineName: '📐 돈치안·터틀' });
+            } else if (c < lo10[i] && pc >= (lo10[i - 1] || lo10[i])) {
+                signals.push({ idx: i, time: candles[i].time, price: c, dir: -1, label: '터틀 10일 청산', engineId: 'v2_turtle', engineName: '📐 돈치안·터틀' });
+            }
+        }
+        const curC = num(candles[n - 1].close);
+        const curN = atr20[n - 1];
+        const nearHi = hi20[n - 1] && curC >= hi20[n - 1] * 0.98;
+        return {
+            hi20, lo20, lo10, hi55, atr20, lastBreak, signals,
+            summary: `돈치안 20 (${nearHi ? '돌파권' : '채널내'}) · N=${fmtPx(curN)}`,
+            bias: nearHi ? 1 : 0
+        };
+    }
+
+    function computePolyRegVP(candles, win = 120) {
+        const n = candles.length;
+        if (n < 40) return null;
+        const m = Math.min(win, n);
+        const start = n - m;
+        // Fit quadratic polynomial y = a*x^2 + b*x + c over x in [0..m-1] via 3x3 normal equations
+        let s0 = m, s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+        let sy = 0, sxy = 0, sx2y = 0;
+        for (let k = 0; k < m; k++) {
+            const x = k;
+            const y = num(candles[start + k].close);
+            const x2 = x * x;
+            s1 += x; s2 += x2; s3 += x2 * x; s4 += x2 * x2;
+            sy += y; sxy += x * y; sx2y += x2 * y;
+        }
+        // Solve 3x3 Gaussian elimination: [s4 s3 s2; s3 s2 s1; s2 s1 s0] * [a, b, c]^T = [sx2y, sxy, sy]^T
+        const A = [
+            [s4, s3, s2, sx2y],
+            [s3, s2, s1, sxy],
+            [s2, s1, s0, sy]
+        ];
+        for (let col = 0; col < 3; col++) {
+            let piv = col;
+            for (let r = col + 1; r < 3; r++) {
+                if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+            }
+            if (Math.abs(A[piv][col]) < 1e-12) return null;
+            [A[col], A[piv]] = [A[piv], A[col]];
+            const div = A[col][col];
+            for (let j = col; j < 4; j++) A[col][j] /= div;
+            for (let r = 0; r < 3; r++) {
+                if (r === col) continue;
+                const f = A[r][col];
+                for (let j = col; j < 4; j++) A[r][j] -= f * A[col][j];
+            }
+        }
+        const a = A[0][3], b = A[1][3], c = A[2][3];
+        const curve = new Float64Array(m);
+        let resVar = 0;
+        for (let k = 0; k < m; k++) {
+            const yHat = a * k * k + b * k + c;
+            curve[k] = yHat;
+            const d = num(candles[start + k].close) - yHat;
+            resVar += d * d;
+        }
+        const sd = Math.sqrt(resVar / m);
+        const curZ = sd > 1e-9 ? (num(candles[n - 1].close) - curve[m - 1]) / sd : 0;
+        return {
+            startIdx: start, m, curve, sd, curZ,
+            summary: `2차 회귀 ${curZ >= 0 ? '+' : ''}${curZ.toFixed(1)}σ (시각가이드)`,
+            bias: 0
+        };
+    }
+
+    // =========================================================================
+    // RECOMPUTE DISPATCHER
+    // =========================================================================
+    function recomputeAll() {
+        const c = state.candles;
+        state.results = Object.create(null);
+        if (!c || c.length < 15) {
+            renderOscDrawer();
+            return;
+        }
+        const e = state.enabled;
+        if (e.cvd) state.results.cvd = computeCVD(c);
+        if (e.pocket) state.results.pocket = computePocketPivot(c);
+        if (e.wyckoff) state.results.wyckoff = computeWyckoffVSA(c);
+        if (e.regime) state.results.regime = computeRegime(c);
+        if (e.weinstein) state.results.weinstein = computeWeinsteinMansfield(c, state.isOverseas);
+        if (e.tdseq) state.results.tdseq = computeTDSequential(c);
+        if (e.elliott) state.results.elliott = computeAutoElliott(c);
+        if (e.tpo) state.results.tpo = computeTPO(c);
+        if (e.kalman) state.results.kalman = computeKalman(c);
+        if (e.gaussian) state.results.gaussian = computeGaussianChannel(c);
+        if (e.kama) state.results.kama = computeKAMA(c);
+        if (e.ehlers) state.results.ehlers = computeEhlersLaguerre(c);
+        if (e.zscore) state.results.zscore = computeZScore(c);
+        if (e.turtle) state.results.turtle = computeDonchianTurtle(c);
+        if (e.polyvp) state.results.polyvp = computePolyRegVP(c);
+
+        renderOscDrawer();
+    }
+
+    function triggerRedraw() {
+        if (typeof state.redrawCb === 'function') {
+            try { state.redrawCb(); } catch (e) {}
+        }
+        window.dispatchEvent(new CustomEvent('dajavata:ql2-changed'));
+    }
+
+    // =========================================================================
+    // CANVAS OVERLAY RENDERER (Called right after ChartQuantLab.drawOnCanvas)
+    // =========================================================================
+    function drawLineSeries(ctx, ts, ser, candles, values, color, width = 1.8, dash = []) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < candles.length; i++) {
+            const v = values[i];
+            if (v === null || !Number.isFinite(v)) { started = false; continue; }
+            const x = ts.timeToCoordinate(candles[i].time);
+            const y = ser.priceToCoordinate(v);
+            if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) { started = false; continue; }
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawOnCanvas(ctx, chartInstance, candleSeries) {
+        if (!ctx || !chartInstance || !candleSeries || !state.candles.length) return;
+        const ts = chartInstance.timeScale();
+        const candles = state.candles;
+        const W = ctx.canvas.width;
+        const H = ctx.canvas.height;
+        const light = isLightTheme();
+        const R = state.results;
+
+        ctx.save();
+
+        // 1) #3 Weinstein Stage 1~4 top subtle ribbon & 150-day(30W) / 50-day(10W) MA
+        if (R.weinstein) {
+            const w = R.weinstein;
+            const stgColor = {
+                1: 'rgba(148,163,184,0.16)',
+                2: 'rgba(16,185,129,0.22)',
+                3: 'rgba(245,158,11,0.22)',
+                4: 'rgba(239,68,68,0.20)'
+            };
+            for (let i = 15; i < candles.length; i++) {
+                const stg = w.stages[i];
+                if (!stg) continue;
+                const x1 = ts.timeToCoordinate(candles[i].time);
+                const x0 = ts.timeToCoordinate(candles[i - 1].time);
+                if (x1 == null || x0 == null) continue;
+                ctx.fillStyle = stgColor[stg];
+                ctx.fillRect(Math.min(x0, x1), 0, Math.max(1.5, Math.abs(x1 - x0)), 7);
+            }
+            drawLineSeries(ctx, ts, candleSeries, candles, w.ma150, '#fbbf24', 2.0, []);
+            drawLineSeries(ctx, ts, candleSeries, candles, w.ma50, 'rgba(56,189,248,0.75)', 1.3, [4, 3]);
+        }
+
+        // 2) #8 Gaussian 4-Pole Channel (Cloud)
+        if (R.gaussian) {
+            const g = R.gaussian;
+            // Subtle fill per segment colored by trend direction
+            for (let i = 1; i < candles.length; i++) {
+                const x0 = ts.timeToCoordinate(candles[i - 1].time);
+                const x1 = ts.timeToCoordinate(candles[i].time);
+                if (x0 == null || x1 == null) continue;
+                const yu0 = candleSeries.priceToCoordinate(g.upper[i - 1]);
+                const yu1 = candleSeries.priceToCoordinate(g.upper[i]);
+                const yl0 = candleSeries.priceToCoordinate(g.lower[i - 1]);
+                const yl1 = candleSeries.priceToCoordinate(g.lower[i]);
+                if (yu0 == null || yu1 == null || yl0 == null || yl1 == null) continue;
+                ctx.fillStyle = g.dir[i] > 0 ? 'rgba(16,185,129,0.11)' : 'rgba(239,68,68,0.11)';
+                ctx.beginPath();
+                ctx.moveTo(x0, yu0); ctx.lineTo(x1, yu1); ctx.lineTo(x1, yl1); ctx.lineTo(x0, yl0);
+                ctx.closePath(); ctx.fill();
+            }
+            drawLineSeries(ctx, ts, candleSeries, candles, g.upper, 'rgba(16,185,129,0.65)', 1.2, []);
+            drawLineSeries(ctx, ts, candleSeries, candles, g.lower, 'rgba(239,68,68,0.65)', 1.2, []);
+            drawLineSeries(ctx, ts, candleSeries, candles, g.mid, '#22d3ee', 1.8, []);
+        }
+
+        // 3) #14 Polynomial Linear Regression Volume Profile (2nd-order curve + ±1.5σ/±2.2σ)
+        if (R.polyvp) {
+            const p = R.polyvp;
+            const upper1 = new Array(candles.length).fill(null);
+            const lower1 = new Array(candles.length).fill(null);
+            const midArr = new Array(candles.length).fill(null);
+            for (let k = 0; k < p.m; k++) {
+                midArr[p.startIdx + k] = p.curve[k];
+                upper1[p.startIdx + k] = p.curve[k] + p.sd * 1.8;
+                lower1[p.startIdx + k] = p.curve[k] - p.sd * 1.8;
+            }
+            drawLineSeries(ctx, ts, candleSeries, candles, midArr, '#c084fc', 1.8, [6, 3]);
+            drawLineSeries(ctx, ts, candleSeries, candles, upper1, 'rgba(192,132,252,0.55)', 1.2, [3, 3]);
+            drawLineSeries(ctx, ts, candleSeries, candles, lower1, 'rgba(192,132,252,0.55)', 1.2, [3, 3]);
+        }
+
+        // 4) #9 Rolling Z-Score ±2σ Bands
+        if (R.zscore) {
+            drawLineSeries(ctx, ts, candleSeries, candles, R.zscore.meanArr, 'rgba(148,163,184,0.75)', 1.2, [4, 4]);
+            drawLineSeries(ctx, ts, candleSeries, candles, R.zscore.up2, 'rgba(244,63,94,0.75)', 1.3, [5, 3]);
+            drawLineSeries(ctx, ts, candleSeries, candles, R.zscore.dn2, 'rgba(16,185,129,0.75)', 1.3, [5, 3]);
+        }
+
+        // 5) #10 Donchian Channel + Turtle 20/55 & ATR Pyramid levels
+        if (R.turtle) {
+            const t = R.turtle;
+            drawLineSeries(ctx, ts, candleSeries, candles, t.hi20, '#38bdf8', 1.5, []);
+            drawLineSeries(ctx, ts, candleSeries, candles, t.lo20, 'rgba(56,189,248,0.45)', 1.2, [4, 4]);
+            drawLineSeries(ctx, ts, candleSeries, candles, t.lo10, '#f97316', 1.2, [3, 3]);
+            drawLineSeries(ctx, ts, candleSeries, candles, t.hi55, 'rgba(250,204,21,0.7)', 1.3, [6, 4]);
+            if (t.lastBreak && (candles.length - 1 - t.lastBreak.idx) <= 45) {
+                const lb = t.lastBreak;
+                const xStart = ts.timeToCoordinate(candles[lb.idx].time);
+                const drawGuide = (px, lbl, col) => {
+                    const y = candleSeries.priceToCoordinate(px);
+                    if (y == null || xStart == null) return;
+                    ctx.save();
+                    ctx.strokeStyle = col;
+                    ctx.lineWidth = 1.1;
+                    ctx.setLineDash([4, 3]);
+                    ctx.beginPath(); ctx.moveTo(xStart, y); ctx.lineTo(W - 72, y); ctx.stroke();
+                    ctx.fillStyle = col;
+                    ctx.font = 'bold 10px Pretendard, sans-serif';
+                    ctx.fillText(lbl, Math.max(xStart + 4, W - 185), y - 3);
+                    ctx.restore();
+                };
+                drawGuide(lb.add1, '+0.5N 피라미딩', '#34d399');
+                drawGuide(lb.sl, '-2N 터틀손절', '#f87171');
+            }
+        }
+
+        // 6) #6 Adaptive Kalman Filter & Levels
+        if (R.kalman) {
+            const k = R.kalman;
+            for (let i = 1; i < candles.length; i++) {
+                const x0 = ts.timeToCoordinate(candles[i - 1].time);
+                const x1 = ts.timeToCoordinate(candles[i].time);
+                const y0 = candleSeries.priceToCoordinate(k.est[i - 1]);
+                const y1 = candleSeries.priceToCoordinate(k.est[i]);
+                if (x0 == null || x1 == null || y0 == null || y1 == null) continue;
+                ctx.strokeStyle = k.dir[i] > 0 ? '#10b981' : '#f43f5e';
+                ctx.lineWidth = 2.2;
+                ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+            }
+            k.levels.forEach(lv => {
+                const x0 = ts.timeToCoordinate(candles[lv.startIdx].time);
+                const y = candleSeries.priceToCoordinate(lv.price);
+                if (x0 == null || y == null) return;
+                ctx.save();
+                ctx.strokeStyle = lv.dir > 0 ? 'rgba(16,185,129,0.55)' : 'rgba(244,63,94,0.55)';
+                ctx.setLineDash([3, 3]);
+                ctx.lineWidth = 1.1;
+                ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W - 72, y); ctx.stroke();
+                ctx.restore();
+            });
+        }
+
+        // 7) #12 KAMA Adaptive Line & #13 Ehlers SuperSmoother
+        if (R.kama) drawLineSeries(ctx, ts, candleSeries, candles, R.kama.kama, '#f59e0b', 2.0, []);
+        if (R.ehlers) drawLineSeries(ctx, ts, candleSeries, candles, R.ehlers.ss, '#e879f9', 1.8, []);
+
+        // 8) #15 Market Profile / TPO right-edge time histogram + tPOC / VAH / VAL
+        if (R.tpo) {
+            const tpo = R.tpo;
+            const maxBarW = 58;
+            const rightX = W - 78;
+            for (let b = 0; b < tpo.bins; b++) {
+                const p0 = tpo.lo + b * tpo.step;
+                const p1 = p0 + tpo.step;
+                const y0 = candleSeries.priceToCoordinate(p1);
+                const y1 = candleSeries.priceToCoordinate(p0);
+                if (y0 == null || y1 == null) continue;
+                const bw = (tpo.counts[b] / tpo.maxCount) * maxBarW;
+                const inVA = (p0 + p1) * 0.5 >= tpo.val && (p0 + p1) * 0.5 <= tpo.vah;
+                ctx.fillStyle = tpo.counts[b] === 1
+                    ? 'rgba(249,115,22,0.45)'
+                    : (inVA ? 'rgba(56,189,248,0.28)' : 'rgba(148,163,184,0.16)');
+                ctx.fillRect(rightX - bw, Math.min(y0, y1), bw, Math.max(2, Math.abs(y1 - y0) - 1));
+            }
+            const drawTpoLine = (px, lbl, col) => {
+                const y = candleSeries.priceToCoordinate(px);
+                if (y == null) return;
+                ctx.save();
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 1.3;
+                ctx.setLineDash([4, 3]);
+                ctx.beginPath(); ctx.moveTo(W * 0.45, y); ctx.lineTo(rightX, y); ctx.stroke();
+                ctx.fillStyle = col;
+                ctx.font = 'bold 10px Pretendard, sans-serif';
+                ctx.fillText(lbl, rightX - 96, y - 3);
+                ctx.restore();
+            };
+            drawTpoLine(tpo.tPoc, 'tPOC', '#fbbf24');
+            drawTpoLine(tpo.vah, 'TPO VAH', '#38bdf8');
+            drawTpoLine(tpo.val, 'TPO VAL', '#38bdf8');
+        }
+
+        // 9) #7 Wyckoff Trading Range & SC/Spring/SOS/UTAD labels
+        if (R.wyckoff) {
+            const w = R.wyckoff;
+            const x0 = ts.timeToCoordinate(candles[w.startIdx].time) ?? 20;
+            const ySup = candleSeries.priceToCoordinate(w.sup);
+            const yRes = candleSeries.priceToCoordinate(w.res);
+            if (ySup != null && yRes != null) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(167,139,250,0.55)';
+                ctx.setLineDash([5, 4]);
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.moveTo(x0, ySup); ctx.lineTo(W - 72, ySup);
+                ctx.moveTo(x0, yRes); ctx.lineTo(W - 72, yRes);
+                ctx.stroke();
+                ctx.restore();
+            }
+            ctx.font = 'bold 10.5px Pretendard, sans-serif';
+            w.events.forEach(ev => {
+                const x = ts.timeToCoordinate(ev.time);
+                const y = candleSeries.priceToCoordinate(ev.price);
+                if (x == null || y == null) return;
+                const col = ev.dir > 0 ? '#34d399' : '#fb7185';
+                ctx.fillStyle = col;
+                ctx.fillText(ev.tag, x - 14, ev.dir > 0 ? y + 16 : y - 8);
+            });
+        }
+
+        // 10) #11 Auto Elliott Wave (Confirmed = Solid, Forming = Dashed!)
+        if (R.elliott && R.elliott.points && R.elliott.points.length >= 2) {
+            const pts = R.elliott.points;
+            for (let i = 1; i < pts.length; i++) {
+                const x0 = ts.timeToCoordinate(pts[i - 1].time);
+                const y0 = candleSeries.priceToCoordinate(pts[i - 1].price);
+                const x1 = ts.timeToCoordinate(pts[i].time);
+                const y1 = candleSeries.priceToCoordinate(pts[i].price);
+                if (x0 == null || y0 == null || x1 == null || y1 == null) continue;
+                ctx.save();
+                ctx.strokeStyle = R.elliott.bias > 0 ? '#38bdf8' : '#fb7185';
+                ctx.lineWidth = 2.0;
+                ctx.setLineDash(pts[i].forming ? [6, 4] : []);
+                ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+                ctx.restore();
+            }
+            ctx.font = 'bold 11px Pretendard, sans-serif';
+            pts.forEach(pt => {
+                const x = ts.timeToCoordinate(pt.time);
+                const y = candleSeries.priceToCoordinate(pt.price);
+                if (x == null || y == null) return;
+                const ty = pt.type === 'H' ? y - 10 : y + 15;
+                ctx.fillStyle = pt.forming ? '#fbbf24' : '#e0f2fe';
+                ctx.fillText(pt.label + (pt.forming ? '?' : ''), x - 8, ty);
+            });
+        }
+
+        // 11) #5 TD Sequential (Setup 9 / Countdown 13 / TDST lines)
+        if (R.tdseq) {
+            const td = R.tdseq;
+            td.tdstLines.forEach(ln => {
+                const x0 = ts.timeToCoordinate(candles[ln.startIdx].time);
+                const x1 = ts.timeToCoordinate(candles[ln.endIdx].time);
+                const y = candleSeries.priceToCoordinate(ln.price);
+                if (x0 == null || x1 == null || y == null) return;
+                ctx.save();
+                ctx.strokeStyle = ln.dir > 0 ? 'rgba(52,211,153,0.65)' : 'rgba(251,113,133,0.65)';
+                ctx.setLineDash([4, 3]);
+                ctx.lineWidth = 1.2;
+                ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+                ctx.restore();
+            });
+            for (let i = Math.max(4, candles.length - 180); i < candles.length; i++) {
+                const bs = td.buySetup[i], ss = td.sellSetup[i];
+                const bc = td.buyCD[i], sc = td.sellCD[i];
+                if (bs < 7 && ss < 7 && bc !== 13 && sc !== 13) continue;
+                const x = ts.timeToCoordinate(candles[i].time);
+                if (x == null) continue;
+                if (bs >= 7) {
+                    const y = candleSeries.priceToCoordinate(num(candles[i].low));
+                    if (y != null) {
+                        ctx.font = bs === 9 ? 'bold 12px Pretendard, sans-serif' : '10px Pretendard, sans-serif';
+                        ctx.fillStyle = bs === 9 ? '#10b981' : 'rgba(16,185,129,0.75)';
+                        ctx.fillText(bs === 9 ? 'TD9' : String(bs), x - (bs === 9 ? 10 : 3), y + 15);
+                    }
+                }
+                if (ss >= 7) {
+                    const y = candleSeries.priceToCoordinate(num(candles[i].high));
+                    if (y != null) {
+                        ctx.font = ss === 9 ? 'bold 12px Pretendard, sans-serif' : '10px Pretendard, sans-serif';
+                        ctx.fillStyle = ss === 9 ? '#ef4444' : 'rgba(239,68,68,0.75)';
+                        ctx.fillText(ss === 9 ? 'TD9' : String(ss), x - (ss === 9 ? 10 : 3), y - 7);
+                    }
+                }
+                if (bc === 13 || sc === 13) {
+                    const y = candleSeries.priceToCoordinate(bc === 13 ? num(candles[i].low) : num(candles[i].high));
+                    if (y != null) {
+                        ctx.font = 'bold 12px Pretendard, sans-serif';
+                        ctx.fillStyle = '#facc15';
+                        ctx.fillText('★13', x - 11, bc === 13 ? y + 27 : y - 19);
+                    }
+                }
+            }
+        }
+
+        // 12) #1 CVD Absorption Dots & #4 Pocket Pivot Stars
+        if (R.cvd) {
+            R.cvd.absorptions.slice(-24).forEach(ab => {
+                const x = ts.timeToCoordinate(ab.time);
+                const y = candleSeries.priceToCoordinate(ab.price);
+                if (x == null || y == null) return;
+                ctx.fillStyle = ab.dir > 0 ? '#a855f7' : '#f97316';
+                ctx.beginPath(); ctx.arc(x, ab.dir > 0 ? y + 7 : y - 7, 3.5, 0, Math.PI * 2); ctx.fill();
+            });
+        }
+        if (R.pocket) {
+            ctx.font = 'bold 11px Pretendard, sans-serif';
+            R.pocket.pivots.slice(-18).forEach(pv => {
+                const x = ts.timeToCoordinate(pv.time);
+                const y = candleSeries.priceToCoordinate(num(candles[pv.idx].low));
+                if (x == null || y == null) return;
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillText('★PP', x - 11, y + 15);
+            });
+        }
+
+        // 13) Compact Top-Left HUD Badge Strip for Active V2 Indicators (non-overlapping)
+        const hudPills = [];
+        if (R.regime) hudPills.push({ t: `🧭 ${R.regime.summary}`, c: '#38bdf8' });
+        if (R.weinstein) hudPills.push({ t: `📊 ${R.weinstein.summary}`, c: R.weinstein.curStage === 2 ? '#34d399' : (R.weinstein.curStage === 4 ? '#f87171' : '#fbbf24') });
+        if (R.cvd) hudPills.push({ t: `💧 ${R.cvd.summary}`, c: R.cvd.bias > 0 ? '#34d399' : '#fb7185' });
+        if (R.pocket) hudPills.push({ t: `⚡ ${R.pocket.summary}`, c: '#7dd3fc' });
+        if (R.tdseq) hudPills.push({ t: `⏱️ ${R.tdseq.summary}`, c: '#fde047' });
+        if (R.kalman) hudPills.push({ t: `🛰️ ${R.kalman.summary}`, c: R.kalman.bias > 0 ? '#34d399' : '#fb7185' });
+        if (R.zscore) hudPills.push({ t: `📐 ${R.zscore.summary}`, c: '#c084fc' });
+        if (R.tpo) hudPills.push({ t: `🏛️ ${R.tpo.summary}`, c: '#fbbf24' });
+
+        if (hudPills.length) {
+            let hx = 14, hy = 18;
+            ctx.font = 'bold 11px Pretendard, sans-serif';
+            hudPills.slice(0, 6).forEach(pill => {
+                const tw = ctx.measureText(pill.t).width + 14;
+                if (hx + tw > W - 110) { hx = 14; hy += 22; }
+                ctx.fillStyle = light ? 'rgba(255,255,255,0.86)' : 'rgba(15,23,42,0.82)';
+                ctx.strokeStyle = pill.c;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.roundRect ? ctx.roundRect(hx, hy, tw, 19, 5) : ctx.rect(hx, hy, tw, 19);
+                ctx.fill(); ctx.stroke();
+                ctx.fillStyle = light ? '#0f172a' : pill.c;
+                ctx.fillText(pill.t, hx + 7, hy + 13);
+                hx += tw + 6;
+            });
+        }
+
+        ctx.restore();
+    }
+
+    // =========================================================================
+    // MINI OSCILLATOR DRAWER (CVD / CHOP-Hurst / Mansfield RS / Laguerre / Z-Score)
+    // =========================================================================
+    function renderOscDrawer() {
+        const host = document.getElementById('cs-chart-canvas-host')
+            || document.getElementById('cs-chart-wrapper')
+            || document.querySelector('.cs-chart-main-wrap');
+        if (!host) return;
+
+        const R = state.results;
+        const activeOsc = [];
+        if (state.enabled.cvd && R.cvd) activeOsc.push({ id: 'cvd', title: '💧 CVD (OHLCV 추정 누적 델타)', data: Array.from(R.cvd.cvd), ref: null, col: '#38bdf8', sub: R.cvd.summary });
+        if (state.enabled.regime && R.regime) activeOsc.push({ id: 'regime', title: '🧭 CHOP(14) 국면 (61.8 횡보 / 38.2 추세)', data: R.regime.chop, ref: [38.2, 61.8], min: 0, max: 100, col: '#f59e0b', sub: R.regime.summary });
+        if (state.enabled.weinstein && R.weinstein && R.weinstein.hasBench) activeOsc.push({ id: 'weinstein', title: `📊 Mansfield RS vs ${R.weinstein.benchLabel} (0선 돌파 주도)`, data: R.weinstein.mrs, ref: [0], col: '#10b981', sub: R.weinstein.summary });
+        if (state.enabled.ehlers && R.ehlers) activeOsc.push({ id: 'ehlers', title: '🛰️ Laguerre RSI (0.2 과매도 / 0.8 과매수)', data: Array.from(R.ehlers.lagRsi), ref: [0.2, 0.8], min: 0, max: 1, col: '#e879f9', sub: R.ehlers.summary });
+        if (state.enabled.zscore && R.zscore) activeOsc.push({ id: 'zscore', title: '📐 VW Z-Score (±2σ 통계 극단)', data: R.zscore.zArr, ref: [-2, 0, 2], col: '#a78bfa', sub: R.zscore.summary });
+
+        let wrap = document.getElementById('cql-v2-osc-wrap');
+        if (!activeOsc.length || state.oscHidden) {
+            if (wrap) wrap.style.display = 'none';
+            return;
+        }
+        if (!wrap) {
+            wrap = document.createElement('div');
+            wrap.id = 'cql-v2-osc-wrap';
+            wrap.className = 'cql-v2-osc-wrap';
+            host.insertAdjacentElement('afterend', wrap);
+        }
+        wrap.style.display = 'block';
+        wrap.innerHTML = `
+            <div class="cql-v2-osc-hdr">
+                <span>📡 Quant Lab V2 하단 오실레이터 (${activeOsc.length}종 활성)</span>
+                <button type="button" class="cql-v2-osc-close" id="cql-v2-osc-hide" title="하단 V2 오실레이터 숨기기">×</button>
+            </div>
+            <div class="cql-v2-osc-grid">
+                ${activeOsc.map(o => `
+                    <div class="cql-v2-osc-card">
+                        <div class="cql-v2-osc-card-hdr">
+                            <strong>${o.title}</strong>
+                            <span>${o.sub}</span>
+                        </div>
+                        <canvas class="cql-v2-osc-cv" data-osc-id="${o.id}" width="520" height="84"></canvas>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+        const closeBtn = wrap.querySelector('#cql-v2-osc-hide');
+        if (closeBtn) closeBtn.addEventListener('click', () => { state.oscHidden = true; wrap.style.display = 'none'; });
+
+        // Draw sparkline charts for each active oscillator (recent 160 bars)
+        const light = isLightTheme();
+        activeOsc.forEach(o => {
+            const cv = wrap.querySelector(`canvas[data-osc-id="${o.id}"]`);
+            if (!cv) return;
+            const ctx = cv.getContext('2d');
+            const w = cv.width, h = cv.height;
+            ctx.clearRect(0, 0, w, h);
+            const slice = o.data.slice(-160);
+            const valid = slice.filter(v => v !== null && Number.isFinite(v));
+            if (valid.length < 2) return;
+            let mn = o.min !== undefined ? o.min : Math.min(...valid);
+            let mx = o.max !== undefined ? o.max : Math.max(...valid);
+            if (mx - mn < 1e-9) { mx += 1; mn -= 1; }
+            const toY = v => 8 + (1 - (v - mn) / (mx - mn)) * (h - 16);
+
+            // Reference lines
+            if (Array.isArray(o.ref)) {
+                ctx.save();
+                ctx.strokeStyle = light ? 'rgba(100,116,139,0.45)' : 'rgba(148,163,184,0.35)';
+                ctx.setLineDash([4, 3]);
+                ctx.lineWidth = 1;
+                o.ref.forEach(rv => {
+                    const y = toY(rv);
+                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+                });
+                ctx.restore();
+            }
+            // Main curve
+            ctx.strokeStyle = o.col;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            let started = false;
+            for (let i = 0; i < slice.length; i++) {
+                const v = slice[i];
+                if (v === null || !Number.isFinite(v)) { started = false; continue; }
+                const x = (i / (slice.length - 1)) * w;
+                const y = toY(v);
+                if (!started) { ctx.moveTo(x, y); started = true; }
+                else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+        });
+    }
+
+    // =========================================================================
+    // TOOLBAR & SUB-INDICATOR POPOVER UI (5 Clean Pack Buttons)
+    // =========================================================================
+    function countPackActive(packId) {
+        const pk = PACK_BY_ID[packId];
+        if (!pk) return 0;
+        return pk.items.filter(it => state.enabled[it.id]).length;
+    }
+
+    function updatePackButtons() {
+        PACKS.forEach(pk => {
+            const btn = document.getElementById(pk.btnId);
+            if (!btn) return;
+            const cnt = countPackActive(pk.id);
+            btn.classList.toggle('active', cnt > 0);
+            const badge = btn.querySelector('.ql2-cnt');
+            if (badge) {
+                badge.textContent = cnt > 0 ? `(${cnt})` : '▾';
+            }
+        });
+    }
+
+    function closePopover() {
+        const pop = document.getElementById('cs-ql2-popover');
+        if (pop) pop.remove();
+        state.openPopoverPack = null;
+    }
+
+    function openPopoverForPack(packId, anchorBtn) {
+        if (state.openPopoverPack === packId) {
+            closePopover();
+            return;
+        }
+        closePopover();
+        const pk = PACK_BY_ID[packId];
+        if (!pk || !anchorBtn) return;
+        state.openPopoverPack = packId;
+
+        const pop = document.createElement('div');
+        pop.id = 'cs-ql2-popover';
+        pop.className = 'cs-ql2-popover';
+        pop.setAttribute('role', 'dialog');
+        pop.innerHTML = `
+            <div class="cs-ql2-pop-hdr">
+                <span>${pk.icon} ${pk.label}</span>
+                <div class="cs-ql2-pop-actions">
+                    <button type="button" data-ql2-all="on">전체 ON</button>
+                    <button type="button" data-ql2-all="off">OFF</button>
+                    <button type="button" data-ql2-close="1">✕</button>
+                </div>
+            </div>
+            <div class="cs-ql2-pop-list">
+                ${pk.items.map(it => `
+                    <label class="cs-ql2-pop-item">
+                        <input type="checkbox" data-ql2-id="${it.id}" ${state.enabled[it.id] ? 'checked' : ''}>
+                        <div class="cs-ql2-pop-txt">
+                            <div class="cs-ql2-pop-name">
+                                ${it.name}
+                                ${it.causal ? '<span class="ql2-tag-causal">비리페인팅</span>' : '<span class="ql2-tag-vis">시각·피벗</span>'}
+                            </div>
+                            <div class="cs-ql2-pop-desc">${it.desc}</div>
+                        </div>
+                    </label>
+                `).join('')}
+            </div>
+        `;
+        document.body.appendChild(pop);
+
+        const r = anchorBtn.getBoundingClientRect();
+        const popW = Math.min(340, window.innerWidth - 20);
+        const left = Math.max(10, Math.min(r.left, window.innerWidth - popW - 12));
+        const top = Math.min(r.bottom + 6, window.innerHeight - 260);
+        pop.style.left = `${left}px`;
+        pop.style.top = `${Math.max(12, top)}px`;
+
+        pop.querySelectorAll('input[data-ql2-id]').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const id = chk.getAttribute('data-ql2-id');
+                state.enabled[id] = chk.checked;
+                state.oscHidden = false;
+                savePrefs();
+                updatePackButtons();
+                recomputeAll();
+                triggerRedraw();
+            });
+        });
+        const onAll = pop.querySelector('[data-ql2-all="on"]');
+        const offAll = pop.querySelector('[data-ql2-all="off"]');
+        const clsBtn = pop.querySelector('[data-ql2-close="1"]');
+        if (onAll) onAll.addEventListener('click', () => {
+            pk.items.forEach(it => { state.enabled[it.id] = true; });
+            state.oscHidden = false;
+            savePrefs(); updatePackButtons(); recomputeAll(); triggerRedraw();
+            pop.querySelectorAll('input[data-ql2-id]').forEach(c => { c.checked = true; });
+        });
+        if (offAll) offAll.addEventListener('click', () => {
+            pk.items.forEach(it => { state.enabled[it.id] = false; });
+            savePrefs(); updatePackButtons(); recomputeAll(); triggerRedraw();
+            pop.querySelectorAll('input[data-ql2-id]').forEach(c => { c.checked = false; });
+        });
+        if (clsBtn) clsBtn.addEventListener('click', closePopover);
+    }
+
+    let _docClickBound = false;
+    function bindToolbar(container, redrawCb) {
+        state.redrawCb = redrawCb;
+        PACKS.forEach(pk => {
+            const btn = (container && container.querySelector(`#${pk.btnId}`)) || document.getElementById(pk.btnId);
+            if (!btn || btn.dataset.ql2Bound) return;
+            btn.dataset.ql2Bound = '1';
+            btn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                openPopoverForPack(pk.id, btn);
+            });
+        });
+        if (!_docClickBound) {
+            _docClickBound = true;
+            document.addEventListener('click', (ev) => {
+                const pop = document.getElementById('cs-ql2-popover');
+                if (!pop) return;
+                if (pop.contains(ev.target)) return;
+                if (ev.target && ev.target.closest && ev.target.closest('.cs-ql2-pack-btn')) return;
+                closePopover();
+            });
+            document.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Escape') closePopover();
+            });
+        }
+        updatePackButtons();
+    }
+
+    // =========================================================================
+    // INTEGRATION ADAPTERS: BACKTEST (11 CAUSAL ENGINES), TIMELINE, SUMMARY, SPLIT MTF
+    // =========================================================================
+    function getBacktestEntrySets(mode = 'active', dir = 'long') {
+        const c = state.candles;
+        if (!c || c.length < 40) return [];
+        const targetDir = dir === 'short' ? -1 : 1;
+        const causalIds = ['cvd', 'pocket', 'regime', 'weinstein', 'tdseq', 'kalman', 'gaussian', 'kama', 'ehlers', 'zscore', 'turtle'];
+        const sets = [];
+
+        causalIds.forEach(id => {
+            const isActive = !!state.enabled[id];
+            if (mode === 'active' && !isActive) return;
+            // Compute on demand when mode === 'all'
+            let res = state.results[id];
+            if (!res) {
+                if (id === 'cvd') res = computeCVD(c);
+                else if (id === 'pocket') res = computePocketPivot(c);
+                else if (id === 'regime') res = computeRegime(c);
+                else if (id === 'weinstein') res = computeWeinsteinMansfield(c, state.isOverseas);
+                else if (id === 'tdseq') res = computeTDSequential(c);
+                else if (id === 'kalman') res = computeKalman(c);
+                else if (id === 'gaussian') res = computeGaussianChannel(c);
+                else if (id === 'kama') res = computeKAMA(c);
+                else if (id === 'ehlers') res = computeEhlersLaguerre(c);
+                else if (id === 'zscore') res = computeZScore(c);
+                else if (id === 'turtle') res = computeDonchianTurtle(c);
+            }
+            if (!res || !Array.isArray(res.signals)) return;
+            const entries = res.signals.filter(s => s.dir === targetDir).map(s => s.idx);
+            const it = ITEM_BY_ID[id];
+            sets.push({
+                id: `v2_${id}`,
+                name: `[V2] ${it ? it.name : id}`,
+                active: isActive,
+                entries
+            });
+        });
+        return sets;
+    }
+
+    function getBottomAnalysisData() {
+        const engines = [];
+        const levels = [];
+        const allSignals = [];
+        ALL_ITEMS.forEach(it => {
+            if (!state.enabled[it.id]) return;
+            const res = state.results[it.id];
+            if (!res) return;
+            const pk = PACK_BY_ID[it.packId] || { icon: '📡' };
+            const biasStr = res.bias > 0 ? 'bull' : (res.bias < 0 ? 'bear' : 'neut');
+            const statusText = res.bias > 0 ? '강세 우위' : (res.bias < 0 ? '약세 경계' : '중립 관찰');
+            engines.push({
+                id: `v2_${it.id}`,
+                icon: pk.icon,
+                name: it.name,
+                summary: res.summary || '-',
+                bias: res.bias || 0,
+                signalCount: Array.isArray(res.signals) ? res.signals.length : 0
+            });
+            levels.push({
+                icon: pk.icon,
+                name: it.name,
+                bias: biasStr,
+                statusText,
+                keyLevelsText: res.summary || '-',
+                detailText: it.desc || ''
+            });
+            if (Array.isArray(res.signals)) {
+                res.signals.forEach(s => {
+                    const tStr = dateKey(s.time) || String(s.time || '');
+                    allSignals.push({
+                        idx: s.idx,
+                        time: s.time,
+                        timeText: tStr,
+                        price: s.price,
+                        priceText: fmtPx(s.price),
+                        dir: s.dir,
+                        engineId: s.engineId || `v2_${it.id}`,
+                        engineIcon: pk.icon,
+                        badgeText: s.label || it.name,
+                        logic: `${it.name} · ${it.desc}`
+                    });
+                });
+            }
+        });
+        return {
+            activeCount: engines.length,
+            engines,
+            levels,
+            allSignals,
+            signals: allSignals.slice(-30)
+        };
+    }
+
+    function getCompactQuantSummary() {
+        const out = [];
+        ALL_ITEMS.forEach(it => {
+            if (!state.enabled[it.id] || !state.results[it.id]) return;
+            out.push(`${it.name}: ${state.results[it.id].summary}`);
+        });
+        return out;
+    }
+
+    function getActiveKeys() {
+        return ALL_ITEMS.filter(it => state.enabled[it.id]).map(it => it.id);
+    }
+
+    function applyCustomKeys(keys) {
+        const set = new Set(Array.isArray(keys) ? keys : []);
+        Object.keys(DEFAULT_ENABLED).forEach(k => { state.enabled[k] = set.has(k); });
+        savePrefs();
+        updatePackButtons();
+        recomputeAll();
+        triggerRedraw();
+    }
+
+    // Split MTF (v115) helper functions so right-pane weekly/monthly chart can plot Kalman, Gaussian, Donchian, TD9!
+    function computeSplitKalmanLine(higherCandles) {
+        const res = computeKalman(higherCandles);
+        if (!res) return null;
+        return higherCandles.map((c, i) => ({ time: c.time, value: res.est[i] })).filter(x => Number.isFinite(x.value));
+    }
+
+    function computeSplitGaussianBands(higherCandles) {
+        const res = computeGaussianChannel(higherCandles);
+        if (!res) return null;
+        return {
+            mid: higherCandles.map((c, i) => ({ time: c.time, value: res.mid[i] })).filter(x => Number.isFinite(x.value)),
+            upper: higherCandles.map((c, i) => ({ time: c.time, value: res.upper[i] })).filter(x => Number.isFinite(x.value)),
+            lower: higherCandles.map((c, i) => ({ time: c.time, value: res.lower[i] })).filter(x => Number.isFinite(x.value))
+        };
+    }
+
+    function computeSplitDonchianBands(higherCandles) {
+        const res = computeDonchianTurtle(higherCandles);
+        if (!res) return null;
+        return {
+            upper: higherCandles.map((c, i) => ({ time: c.time, value: res.hi20[i] })).filter(x => x.value !== null && Number.isFinite(x.value)),
+            lower: higherCandles.map((c, i) => ({ time: c.time, value: res.lo20[i] })).filter(x => x.value !== null && Number.isFinite(x.value))
+        };
+    }
+
+    function computeSplitTDMarkers(higherCandles) {
+        const res = computeTDSequential(higherCandles);
+        if (!res) return [];
+        const markers = [];
+        for (let i = 4; i < higherCandles.length; i++) {
+            if (res.buySetup[i] === 9) {
+                markers.push({ time: higherCandles[i].time, position: 'belowBar', color: '#10b981', shape: 'arrowUp', text: 'TD9' });
+            } else if (res.sellSetup[i] === 9) {
+                markers.push({ time: higherCandles[i].time, position: 'aboveBar', color: '#ef4444', shape: 'arrowDown', text: 'TD9' });
+            }
+        }
+        return markers;
+    }
+
+    function onCandlesLoaded(candles, stock, isOverseas, tf, meta) {
+        state.candles = Array.isArray(candles) ? candles : [];
+        state.stock = stock || null;
+        state.isOverseas = !!isOverseas;
+        state.tf = tf || 'dayCandle';
+        state.meta = meta || null;
+        state.oscHidden = false;
+        recomputeAll();
+        updatePackButtons();
+    }
+
+    window.addEventListener('dajavata:vault-restored', () => {
+        loadPrefs();
+        updatePackButtons();
+        recomputeAll();
+        triggerRedraw();
+    });
+
+    window.ChartQuantLabV2 = {
+        VERSION: '2.0.0',
+        PACKS,
+        ALL_ITEMS,
+        bindToolbar,
+        onCandlesLoaded,
+        drawOnCanvas,
+        getBacktestEntrySets,
+        getBottomAnalysisData,
+        getCompactQuantSummary,
+        getActiveKeys,
+        applyCustomKeys,
+        computeSplitKalmanLine,
+        computeSplitGaussianBands,
+        computeSplitDonchianBands,
+        computeSplitTDMarkers,
+        _debugState: state
+    };
+})();

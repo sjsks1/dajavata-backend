@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v116" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v117" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -684,6 +684,24 @@ def main():
         and idxnow_file.is_file()
         and idxnow_file.read_text(encoding="utf-8").strip() == "dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e"
         and "rebuild_rss_xml" in (ROOT / "article_studio" / "publisher.py").read_text(encoding="utf-8"),
+    )
+
+    cql2_path = DIST / "chart_quant_lab_v2.js"
+    cql2_js = cql2_path.read_text(encoding="utf-8") if cql2_path.is_file() else ""
+    check(
+        "v117 Quant Lab V2 (TV TOP 15 · 5 Modular Packs · 11 Causal Backtest · Split MTF Phase 4 · Vault v3)",
+        cql2_path.is_file()
+        and "chart_quant_lab_v2.js?v=" in idx_html
+        and "dajavata_chart_quant_lab_v2" in tr_js
+        and "ChartQuantLabV2.drawOnCanvas" in cs_js
+        and "ChartQuantLabV2.getBacktestEntrySets" in cs_js
+        and "computeSplitKalmanLine" in cql2_js
+        and "computeGaussianChannel" in cql2_js
+        and "computeTDSequential" in cql2_js
+        and "computeAutoElliott" in cql2_js
+        and "computeTPO" in cql2_js
+        and "computePolyRegVP" in cql2_js
+        and ".cs-ql2-popover" in cs_css,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

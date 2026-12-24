@@ -6260,3 +6260,206 @@ body.light-theme .cs-kbd {
     border-color: #7dd3fc;
     color: #0369a1;
 }
+
+
+/* ==========================================================================
+   [v117] Quant Lab V2 (TradingView TOP 15 · 5 Modular Packs + Popover + Osc)
+   ========================================================================== */
+.cs-ql2-pack-btn {
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    background: rgba(14, 165, 233, 0.08);
+}
+.cs-ql2-pack-btn.active {
+    border-color: #38bdf8;
+    background: rgba(14, 165, 233, 0.24);
+    color: #e0f2fe;
+}
+.cs-ql2-pack-btn .ql2-cnt {
+    font-size: 10px;
+    opacity: 0.85;
+    margin-left: 2px;
+}
+.cs-ql2-popover {
+    position: fixed;
+    z-index: 11500;
+    width: min(340px, calc(100vw - 20px));
+    background: #0f172a;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    border-radius: 12px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+    padding: 10px 12px;
+    color: #e2e8f0;
+}
+.cs-ql2-pop-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    font-size: 12.5px;
+    font-weight: 800;
+}
+.cs-ql2-pop-actions {
+    display: flex;
+    gap: 4px;
+}
+.cs-ql2-pop-actions button {
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.85);
+    color: #cbd5e1;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 11px;
+    cursor: pointer;
+}
+.cs-ql2-pop-actions button:hover {
+    border-color: #38bdf8;
+    color: #fff;
+}
+.cs-ql2-pop-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.cs-ql2-pop-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    cursor: pointer;
+}
+.cs-ql2-pop-item:hover {
+    border-color: rgba(56, 189, 248, 0.45);
+}
+.cs-ql2-pop-item input[type="checkbox"] {
+    margin-top: 2px;
+    accent-color: #38bdf8;
+    flex-shrink: 0;
+}
+.cs-ql2-pop-name {
+    font-size: 12px;
+    font-weight: 700;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+.cs-ql2-pop-desc {
+    font-size: 11px;
+    color: #94a3b8;
+    margin-top: 2px;
+    line-height: 1.35;
+}
+.ql2-tag-causal {
+    font-size: 9.5px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(16, 185, 129, 0.2);
+    color: #6ee7b7;
+}
+.ql2-tag-vis {
+    font-size: 9.5px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(245, 158, 11, 0.2);
+    color: #fde68a;
+}
+.cql-v2-osc-wrap {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid rgba(56, 189, 248, 0.26);
+}
+.cql-v2-osc-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #7dd3fc;
+    margin-bottom: 6px;
+}
+.cql-v2-osc-close {
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: transparent;
+    color: #94a3b8;
+    border-radius: 6px;
+    width: 22px;
+    height: 22px;
+    cursor: pointer;
+}
+.cql-v2-osc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 8px;
+}
+.cql-v2-osc-card {
+    background: rgba(11, 18, 32, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 8px;
+    padding: 6px 8px;
+}
+.cql-v2-osc-card-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+    margin-bottom: 4px;
+    color: #e2e8f0;
+}
+.cql-v2-osc-card-hdr span {
+    color: #94a3b8;
+    font-size: 10.5px;
+}
+.cql-v2-osc-cv {
+    display: block;
+    width: 100%;
+    height: 76px;
+}
+body.light-theme .cs-ql2-pack-btn {
+    background: #f0f9ff;
+    border-color: #7dd3fc;
+    color: #0369a1;
+}
+body.light-theme .cs-ql2-pack-btn.active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+body.light-theme .cs-ql2-popover {
+    background: #ffffff;
+    border-color: #7dd3fc;
+    color: #0f172a;
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
+}
+body.light-theme .cs-ql2-pop-item {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+}
+body.light-theme .cs-ql2-pop-name { color: #0f172a; }
+body.light-theme .cs-ql2-pop-desc { color: #475569; }
+body.light-theme .cs-ql2-pop-actions button {
+    background: #f1f5f9;
+    color: #334155;
+    border-color: #cbd5e1;
+}
+body.light-theme .cql-v2-osc-wrap {
+    background: #f8fafc;
+    border-color: #bae6fd;
+}
+body.light-theme .cql-v2-osc-hdr { color: #0369a1; }
+body.light-theme .cql-v2-osc-card {
+    background: #ffffff;
+    border-color: #e2e8f0;
+}
+body.light-theme .cql-v2-osc-card-hdr { color: #0f172a; }

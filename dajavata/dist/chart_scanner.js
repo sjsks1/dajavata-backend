@@ -2747,6 +2747,21 @@
                                         <input type="checkbox" id="cs-chk-ql-nw">
                                         <span>📈 커널 회귀 밴드</span>
                                     </label>
+                                    <button type="button" class="cs-ind-btn cs-ql2-pack-btn" id="cs-btn-ql2-orderflow" title="TV 신규 Pack A: #1 CVD·흡수 다이버전스 · #4 포켓 피벗·RVOL · #7 와이코프 VSA">
+                                        <span>💧 오더플로우·CVD <b class="ql2-cnt">▾</b></span>
+                                    </button>
+                                    <button type="button" class="cs-ind-btn cs-ql2-pack-btn" id="cs-btn-ql2-regime" title="TV 신규 Pack B: #2 CHOP·허스트 국면 필터 · #3 와인스타인 4국면·맨스필드 RS">
+                                        <span>🧭 국면·상대강도 <b class="ql2-cnt">▾</b></span>
+                                    </button>
+                                    <button type="button" class="cs-ind-btn cs-ql2-pack-btn" id="cs-btn-ql2-exhaust" title="TV 신규 Pack C: #5 TD 시퀀셜(9/13/TDST) · #11 자동 엘리엇 파동 · #15 Market Profile(TPO)">
+                                        <span>⏱️ 소진·파동·TPO <b class="ql2-cnt">▾</b></span>
+                                    </button>
+                                    <button type="button" class="cs-ind-btn cs-ql2-pack-btn" id="cs-btn-ql2-adaptive" title="TV 신규 Pack D: #6 적응형 칼만 필터 · #8 가우시안 4극 채널 · #12 KAMA·ER · #13 Ehlers SS·Laguerre">
+                                        <span>🛰️ 칼만·가우시안·DSP <b class="ql2-cnt">▾</b></span>
+                                    </button>
+                                    <button type="button" class="cs-ind-btn cs-ql2-pack-btn" id="cs-btn-ql2-statbreak" title="TV 신규 Pack E: #9 Rolling Z-Score(VW) · #10 돈치안·터틀 피라미딩 · #14 2차 다항회귀 VP">
+                                        <span>📐 통계회귀·터틀 <b class="ql2-cnt">▾</b></span>
+                                    </button>
                                     <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
                                         <span>⏱️ 타임머신</span>
                                     </button>
@@ -4971,6 +4986,10 @@
         // 1.5. 차트 퀀트 랩 오버레이 (VCP 수축·피벗 / 오닐 분배일·FTD / Stockbee MB·EP — ON인 항목만 렌더링)
         if (window.ChartQuantLab && state.chartInstance && state.candlestickSeries) {
             window.ChartQuantLab.drawOnCanvas(ctx, state.chartInstance, state.candlestickSeries);
+        }
+        // 1.6. 차트 퀀트 랩 V2 오버레이 (TV TOP 15 5대 통합 팩 — ON인 항목만 렌더링)
+        if (window.ChartQuantLabV2 && state.chartInstance && state.candlestickSeries) {
+            window.ChartQuantLabV2.drawOnCanvas(ctx, state.chartInstance, state.candlestickSeries);
         }
 
         // 2. 사용자 인터랙티브 드로잉 렌더링
@@ -8257,6 +8276,23 @@
         // 📐 차트 퀀트 랩 (VCP · 오닐 · Stockbee · 4축 스코어 · 타임머신) 이벤트 바인딩
         if (window.ChartQuantLab && typeof window.ChartQuantLab.bindToolbar === 'function') {
             window.ChartQuantLab.bindToolbar(container, redrawDrawings);
+        }
+        // 🛰️ 차트 퀀트 랩 V2 (TV TOP 15 5대 팩) 이벤트 바인딩
+        if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.bindToolbar === 'function') {
+            window.ChartQuantLabV2.bindToolbar(container, redrawDrawings);
+        }
+        if (!window._csQl2ChangeListenerBound) {
+            window._csQl2ChangeListenerBound = true;
+            window.addEventListener('dajavata:ql2-changed', () => {
+                try { renderQuantLabBottomTables(); } catch (e) {}
+                try {
+                    const panel = document.getElementById('cs-backtest-panel');
+                    if (panel && state.currentStock && state.currentCandles && state.currentCandles.length) {
+                        panel.innerHTML = renderSignalBacktestHtml(state.currentStock);
+                        bindSignalBacktestEvents(state.currentStock);
+                    }
+                } catch (e) {}
+            });
         }
 
         // 🏦 외국인·기관 매집 가격대 마스터 ON/OFF 체크박스
@@ -11732,6 +11768,15 @@
                 window.ChartScanner.applyQuantPreset(pendingP);
             }
         }
+        if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function') {
+            window.ChartQuantLabV2.onCandlesLoaded(
+                dataset.candles,
+                stock,
+                dataset.isOverseas,
+                actualTfLoaded,
+                state.currentDatasetMeta
+            );
+        }
 
         // [C-01, H-04, U-02] 실제 캔들 분석 완료 후 후보/대기 상태를 '✓ 실측 검증'으로 업그레이드 & 고정 대표 문구 제거
         if (dataset.candles && dataset.candles.length >= 5) {
@@ -13550,9 +13595,13 @@
 
         const splitIdx = Math.floor(candles.length * 0.7);
         const qlBtMode = state.backtestQlMode || 'active';
-        const qlEntrySets = (window.ChartQuantLab && typeof window.ChartQuantLab.getBacktestEntrySets === 'function')
+        const qlEntrySetsV1 = (window.ChartQuantLab && typeof window.ChartQuantLab.getBacktestEntrySets === 'function')
             ? window.ChartQuantLab.getBacktestEntrySets(qlBtMode, btDir, { oosSplitIdx: state.btShowOos ? splitIdx : null })
             : [];
+        const qlEntrySetsV2 = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBacktestEntrySets === 'function')
+            ? window.ChartQuantLabV2.getBacktestEntrySets(qlBtMode, btDir)
+            : [];
+        const qlEntrySets = [...qlEntrySetsV1, ...qlEntrySetsV2];
         const qlStrategies = qlEntrySets.map(set => ({
             key: `ql:${set.id || set.name}`,
             name: set.name,
@@ -14102,10 +14151,33 @@
     function renderQuantLabBottomTables() {
         const slot = document.getElementById('cs-ql-bottom-tables-slot');
         if (!slot) return;
-        const data = (window.ChartQuantLab && typeof window.ChartQuantLab.getBottomAnalysisData === 'function')
+        const dataV1 = (window.ChartQuantLab && typeof window.ChartQuantLab.getBottomAnalysisData === 'function')
             ? window.ChartQuantLab.getBottomAnalysisData()
             : null;
-        if (!data || data.activeCount === 0) {
+        const dataV2 = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+            ? window.ChartQuantLabV2.getBottomAnalysisData()
+            : null;
+        const engines = [
+            ...(dataV1 && Array.isArray(dataV1.engines) ? dataV1.engines : []),
+            ...(dataV2 && Array.isArray(dataV2.engines) ? dataV2.engines : [])
+        ];
+        const levels = [
+            ...(dataV1 && Array.isArray(dataV1.levels) ? dataV1.levels : []),
+            ...(dataV2 && Array.isArray(dataV2.levels) ? dataV2.levels : [])
+        ];
+        const allSignals = [
+            ...(dataV1 && Array.isArray(dataV1.allSignals) ? dataV1.allSignals : (dataV1 && Array.isArray(dataV1.signals) ? dataV1.signals : [])),
+            ...(dataV2 && Array.isArray(dataV2.allSignals) ? dataV2.allSignals : [])
+        ];
+        const data = {
+            ...(dataV1 || {}),
+            activeCount: engines.length,
+            engines,
+            levels,
+            allSignals,
+            signals: allSignals.slice(-40)
+        };
+        if (data.activeCount === 0) {
             slot.innerHTML = '';
             return;
         }
@@ -16744,7 +16816,7 @@
     }
 
     function countActiveSplitIndicators(p) {
-        const keys = ['sma5', 'sma20', 'sma60', 'sma120', 'ema20', 'ema50', 'ema200', 'ictZones', 'ictSignals', 'bb', 'supertrend', 'vrvp', 'autofib', 'refLines', 'volume', 'rsi', 'avwap', 'nwKernel', 'alphaTrend', 'vcp'];
+        const keys = ['sma5', 'sma20', 'sma60', 'sma120', 'ema20', 'ema50', 'ema200', 'ictZones', 'ictSignals', 'bb', 'supertrend', 'vrvp', 'autofib', 'refLines', 'volume', 'rsi', 'avwap', 'nwKernel', 'alphaTrend', 'vcp', 'kalman', 'gaussian', 'donchian', 'td9'];
         return keys.reduce((acc, k) => acc + (p[k] ? 1 : 0), 0);
     }
 
@@ -17393,6 +17465,10 @@
             if (prefs.nwKernel) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#c084fc;">NW커널</span>');
             if (prefs.alphaTrend) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#2dd4bf;">AlphaTrend</span>');
             if (prefs.vcp) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#67e8f9;">VCP</span>');
+            if (prefs.kalman) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#10b981;">Kalman</span>');
+            if (prefs.gaussian) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#22d3ee;">Gaussian4P</span>');
+            if (prefs.donchian) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#38bdf8;">Donchian20</span>');
+            if (prefs.td9) pills.push('<span class="cs-split-mtf-leg-pill" style="color:#facc15;">TD9</span>');
             legEl.innerHTML = pills.join('');
         }
     }
@@ -17514,6 +17590,38 @@
             state.splitMtfVcp = detectSplitVcpBase(higherCandles);
         }
 
+        // Phase 4 (Quant Lab V2): Higher-TF Kalman, Gaussian 4-Pole, Donchian 20, TD9 markers
+        if (window.ChartQuantLabV2) {
+            if (prefs.kalman && typeof window.ChartQuantLabV2.computeSplitKalmanLine === 'function') {
+                addLine(window.ChartQuantLabV2.computeSplitKalmanLine(higherCandles), '#10b981', 1.8);
+            }
+            if (prefs.gaussian && typeof window.ChartQuantLabV2.computeSplitGaussianBands === 'function') {
+                const gb = window.ChartQuantLabV2.computeSplitGaussianBands(higherCandles);
+                if (gb) {
+                    addLine(gb.mid, '#22d3ee', 1.6);
+                    addLine(gb.upper, 'rgba(16,185,129,0.7)', 1.1, LightweightCharts.LineStyle.Dashed);
+                    addLine(gb.lower, 'rgba(239,68,68,0.7)', 1.1, LightweightCharts.LineStyle.Dashed);
+                }
+            }
+            if (prefs.donchian && typeof window.ChartQuantLabV2.computeSplitDonchianBands === 'function') {
+                const db = window.ChartQuantLabV2.computeSplitDonchianBands(higherCandles);
+                if (db) {
+                    addLine(db.upper, '#38bdf8', 1.3);
+                    addLine(db.lower, 'rgba(56,189,248,0.55)', 1.1, LightweightCharts.LineStyle.Dashed);
+                }
+            }
+            if (prefs.td9 && typeof window.ChartQuantLabV2.computeSplitTDMarkers === 'function') {
+                const tdMk = window.ChartQuantLabV2.computeSplitTDMarkers(higherCandles);
+                if (tdMk && tdMk.length) {
+                    try {
+                        const existing = (typeof cs.markers === 'function' ? cs.markers() : []) || [];
+                        const merged = existing.concat(tdMk).sort((a, b) => String(a.time).localeCompare(String(b.time)));
+                        cs.setMarkers(merged);
+                    } catch (e) {}
+                }
+            }
+        }
+
         // Phase 2: Collapsible Mini Wilder RSI(14) Sub-Chart
         const rsiWrap = document.getElementById('cs-split-mtf-rsi-wrap');
         const rsiEl = document.getElementById('cs-split-mtf-rsi-chart');
@@ -17624,6 +17732,15 @@
                     ${chk('nwKernel', 'NW 커널 밴드')}
                     ${chk('alphaTrend', 'AlphaTrend')}
                     ${chk('vcp', 'VCP 수축 베이스')}
+                </div>
+            </div>
+            <div class="cs-split-pop-sec">
+                <div class="cs-split-pop-title">🛰️ Phase 4 · Quant Lab V2 신규 (4종)</div>
+                <div class="cs-split-pop-grid">
+                    ${chk('kalman', '칼만 필터')}
+                    ${chk('gaussian', '가우시안 4극')}
+                    ${chk('donchian', '돈치안 20')}
+                    ${chk('td9', 'TD 시퀀셜 9')}
                 </div>
             </div>
             <div class="cs-split-pop-actions">
