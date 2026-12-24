@@ -4317,6 +4317,21 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             prof["passes"] = _safe_int(prof.get("passes"), 0) + 1
             _recompute_user_tiers(profiles)
 
+            raw_fb = body.get("formulaBundle")
+            safe_fb = None
+            if isinstance(raw_fb, dict) and isinstance(raw_fb.get("formulas"), list):
+                trimmed_formulas = raw_fb.get("formulas")[:15]
+                try:
+                    fb_json = json.dumps(trimmed_formulas, ensure_ascii=False)
+                    if len(fb_json) <= 48000:
+                        safe_fb = {
+                            "schema": "dajavata_formula_bundle_v1",
+                            "count": len(trimmed_formulas),
+                            "formulas": trimmed_formulas,
+                        }
+                except Exception:
+                    safe_fb = None
+
             new_item = {
                 "id": f"vault-{int(time.time() * 1000)}",
                 "kind": str(body.get("kind") or "chart")[:20],
@@ -4340,6 +4355,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                 "created_at": now_str,
                 "chartPreview": body.get("chartPreview") or {"candles": [100, 102, 101, 105, 108, 106, 111], "fibLevels": [0.382, 0.618]},
                 "drawings": (body.get("drawings") or [])[:60] if isinstance(body.get("drawings"), list) else [],
+                "formulaBundle": safe_fb,
             }
             vaults = db.setdefault("vaultItems", [])
             vaults.insert(0, new_item)

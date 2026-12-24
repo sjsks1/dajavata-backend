@@ -1176,6 +1176,7 @@
                     <button type="button" class="al-pill-btn ${state.vaultKind === 'ALL' ? 'active' : ''}" data-vault-kind="ALL">전체 (${items.length})</button>
                     <button type="button" class="al-pill-btn ${state.vaultKind === 'chart' ? 'active' : ''}" data-vault-kind="chart">📐 AI 스캐너 차트 작도</button>
                     <button type="button" class="al-pill-btn ${state.vaultKind === 'scenario' ? 'active' : ''}" data-vault-kind="scenario">📋 트레이더 룸 매매 시나리오</button>
+                    <button type="button" class="al-pill-btn ${state.vaultKind === 'formula' ? 'active' : ''}" data-vault-kind="formula">🧩 커스텀 수식</button>
                     <span style="width:1px; background:rgba(148,163,184,0.2); margin:0 4px;"></span>
                     <button type="button" class="al-pill-btn ${state.vaultMarket === 'ALL' ? 'active' : ''}" data-vault-mkt="ALL">한·미 전체</button>
                     <button type="button" class="al-pill-btn ${state.vaultMarket === 'KR' ? 'active' : ''}" data-vault-mkt="KR">🇰🇷 국내주식</button>
@@ -1196,6 +1197,47 @@
 
             <div class="al-vault-grid">
                 ${filtered.length > 0 ? filtered.map(it => {
+                    if (it.kind === 'formula' && it.formulaBundle && Array.isArray(it.formulaBundle.formulas)) {
+                        const fList = it.formulaBundle.formulas;
+                        const primaryF = fList[0] || {};
+                        const fnDeps = fList.filter(x => x && x.kind === 'function').length;
+                        const snippet = primaryF.kind === 'indicator'
+                            ? ((primaryF.plots || []).find(p => p && p.code)?.code || '')
+                            : (primaryF.kind === 'shading' ? `강세: ${primaryF.bullCode || '-'}\n약세: ${primaryF.bearCode || '-'}` : (primaryF.code || ''));
+                        return `
+                            <div class="al-vault-card">
+                                <div class="al-vault-chart-box" style="padding:12px 14px; background:linear-gradient(135deg, rgba(14,165,233,0.12), rgba(99,102,241,0.12));">
+                                    <div class="al-vault-top-tags">
+                                        <div style="display:flex; align-items:center; gap:6px;">
+                                            <span style="background:rgba(14,165,233,0.24); color:#7dd3fc; font-weight:800; font-size:11px; padding:2px 7px; border-radius:4px;">🧩 커스텀 수식</span>
+                                            <strong style="font-size:13px; color:var(--text-main);">${esc(primaryF.name || it.title)}</strong>
+                                        </div>
+                                        <span style="font-size:11px; color:#94a3b8;">번들 ${fList.length}개${fnDeps > 0 ? ` (일반함수 ${fnDeps} 포함)` : ''}</span>
+                                    </div>
+                                    <pre style="margin:8px 0 0; padding:8px 10px; border-radius:7px; background:rgba(6,11,22,0.78); color:#cbd5e1; font-size:11px; font-family:Consolas,monospace; max-height:76px; overflow:hidden; white-space:pre-wrap;">${esc(snippet.slice(0, 220))}</pre>
+                                </div>
+                                <div class="al-vault-body">
+                                    <h3 class="al-vault-title">${esc(it.title)}</h3>
+                                    <p class="al-vault-summary">${esc(it.summary || primaryF.desc || '커스텀 수식 번들 공유')}</p>
+                                    <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                                        ${(it.tags || []).map(t => `<span style="font-size:11px; color:#93c5fd; background:rgba(59,130,246,0.1); padding:2px 7px; border-radius:4px;">#${esc(t)}</span>`).join('')}
+                                    </div>
+                                </div>
+                                <div class="al-vault-footer">
+                                    <div style="display:flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8;">
+                                        ${renderTierEmblem(it.authorTier || 1, 16)}
+                                        <strong style="color:#e2e8f0;">${esc(it.authorNick)}</strong>
+                                        <span>· 가져감 <b style="color:#38bdf8;">${Number(it.imports) || 0}</b></span>
+                                        <button type="button" class="al-ghost-btn" data-vault-like="${esc(it.id)}" style="padding:2px 7px; font-size:11.5px;">♥ ${Number(it.likes) || 0}</button>
+                                    </div>
+                                    <div style="display:flex; align-items:center; gap:6px;">
+                                        <button type="button" class="al-ghost-btn" data-vault-formula-save="${esc(it.id)}" style="padding:5px 9px; font-size:11.5px;">📥 내 저장고 담기</button>
+                                        <button type="button" class="al-primary-btn" data-vault-formula-apply="${esc(it.id)}" style="padding:5px 11px; font-size:11.5px;">⚡ 저장 & 차트 적용</button>
+                                    </div>
+                                </div>
+                            </div>
+                        `;
+                    }
                     const stanceLabel = it.stance === 'BEAR' ? '🔴 매도/숏 관점' : (it.stance === 'NEUTRAL' ? '🟡 변곡점/관망' : '🟢 매수/롱 관점');
                     const isUnlocked = state.unlockedIds.has(it.id) || (state.user && state.user.id === it.authorId);
                     return `
@@ -1273,8 +1315,9 @@
                     <div>
                         <label style="display:block; font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:4px;">공유 유형</label>
                         <select id="al-sv-kind" class="al-search-input" style="width:100%;">
-                            <option value="chart">📐 AI 스캐너 차트 작도</option>
-                            <option value="scenario">📋 트레이더 룸 매매 시나리오</option>
+                            <option value="chart" ${prefill.kind === 'chart' ? 'selected' : ''}>📐 AI 스캐너 차트 작도</option>
+                            <option value="scenario" ${prefill.kind === 'scenario' ? 'selected' : ''}>📋 트레이더 룸 매매 시나리오</option>
+                            <option value="formula" ${prefill.kind === 'formula' ? 'selected' : ''}>🧩 커스텀 수식 번들</option>
                         </select>
                     </div>
                     <div>
@@ -1385,7 +1428,8 @@
                     { type: 'hline', label: '관찰 진입선 (ENTRY)', price: entryP },
                     { type: 'hline', label: '1차 목표선 (TARGET)', price: targetP },
                     { type: 'hline', label: '원칙 손절선 (STOP)', price: stopP }
-                ]
+                ],
+                formulaBundle: prefill.formulaBundle || null
             };
 
             const svRes = await postCommunityApi({
@@ -2554,6 +2598,12 @@
         container.querySelectorAll('[data-vault-import]').forEach(btn => {
             btn.addEventListener('click', () => handleImportVaultToScanner(btn.getAttribute('data-vault-import'), false));
         });
+        container.querySelectorAll('[data-vault-formula-save]').forEach(btn => {
+            btn.addEventListener('click', () => handleImportVaultFormula(btn.getAttribute('data-vault-formula-save'), false));
+        });
+        container.querySelectorAll('[data-vault-formula-apply]').forEach(btn => {
+            btn.addEventListener('click', () => handleImportVaultFormula(btn.getAttribute('data-vault-formula-apply'), true));
+        });
         container.querySelectorAll('[data-vault-to-trader]').forEach(btn => {
             btn.addEventListener('click', () => handleImportVaultToScanner(btn.getAttribute('data-vault-to-trader'), true));
         });
@@ -2703,9 +2753,55 @@
         openCloudSyncModal,
         openAdminAnalyticsModal,
         openShareVaultModal,
+        shareFormulaToVault(bundle, primaryFormula) {
+            if (!bundle || !Array.isArray(bundle.formulas) || !bundle.formulas.length) return;
+            const pf = primaryFormula || bundle.formulas[0];
+            openShareVaultModal({
+                kind: 'formula',
+                ticker: 'FORMULA',
+                stockName: '커스텀 수식',
+                title: `[수식] ${pf.name || '커스텀 지표'}`,
+                summary: pf.desc || `영웅문/Pine 호환 커스텀 수식 번들 (${bundle.formulas.length}개 수식 포함)`,
+                tags: (pf.tags && pf.tags.length) ? pf.tags : ['커스텀수식', '영웅문'],
+                entryPrice: 1,
+                targetPrice: 2,
+                stopPrice: 1,
+                formulaBundle: bundle
+            });
+        },
         syncHeaderAuthWidget,
         trackVisitorActivity
     };
+
+    async function handleImportVaultFormula(itemId, applyToChart = false) {
+        const it = (state.db.vaultItems || []).find(x => x.id === itemId);
+        if (!it || !it.formulaBundle || !Array.isArray(it.formulaBundle.formulas)) return;
+        if (!window.ChartFormulaVault && typeof window.ensureChartScannerLoaded === 'function') {
+            await window.ensureChartScannerLoaded();
+        }
+        if (!window.ChartFormulaVault) {
+            notify('커스텀 수식 스튜디오를 불러오지 못했습니다.');
+            return;
+        }
+        const res = window.ChartFormulaVault.importBundle(it.formulaBundle, { merge: true });
+        it.imports = (Number(it.imports) || 0) + 1;
+        saveLocalCommunityDb();
+        if (applyToChart) {
+            it.formulaBundle.formulas.forEach(f => {
+                if (f && f.id && f.kind !== 'function') window.ChartFormulaVault.setActive(f.id, true);
+            });
+            if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.recomputeAllActive === 'function') {
+                window.ChartFormulaStudio.recomputeAllActive();
+            }
+            if (window.ChartScanner && typeof window.ChartScanner.show === 'function') {
+                window.ChartScanner.show();
+            }
+            notify(`커스텀 수식 ${res.imported}건(의존함수 포함)을 저장하고 차트에 적용했습니다!`);
+        } else {
+            notify(`커스텀 수식 ${res.imported}건을 내 [📐 수식 저장고]에 저장했습니다!`);
+            render();
+        }
+    }
 
     // =========================================================================
     // 9. [🏠 다자바타 메인 홈] — 심플 2단 구성 (① 실시간 글로벌·국내 증시 상황판 + ② 218 국장 / 198 미장 / 140 테마 히트맵)

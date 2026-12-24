@@ -180,6 +180,7 @@
         renderActiveChipBar();
         renderOscDrawer();
         triggerMainRedraw();
+        try { window.dispatchEvent(new CustomEvent('dajavata:formula-recomputed')); } catch (e) {}
     }
 
     function triggerMainRedraw() {
@@ -292,12 +293,14 @@
                     const isErr = !hidden && res && !res.ok;
                     const dotCol = f.kind === 'signal'
                         ? (f.color || '#3b82f6')
-                        : ((f.plots && f.plots[0] && f.plots[0].color) || '#38bdf8');
-                    const typeTag = f.kind === 'signal' ? '신호' : (f.scale === 'osc' ? '하단' : '차트');
+                        : (f.kind === 'shading' ? (f.bullColor || '#38bdf8') : ((f.plots && f.plots[0] && f.plots[0].color) || '#38bdf8'));
+                    const typeTag = f.kind === 'signal' ? '신호' : (f.kind === 'shading' ? '음영' : (f.scale === 'osc' ? '하단' : '차트'));
+                    const laBadge = (!hidden && res && res.ok && res.hasLookahead) ? '<span class="cfs-warn-pill" title="음수 shift(미래 이동)가 포함된 수식입니다">⚠미래이동</span>' : '';
                     return `
                         <span class="cfs-active-chip ${hidden ? 'is-hidden' : ''} ${isErr ? 'is-error' : ''}" title="${esc(isErr ? `오류: ${res.error}` : `${f.name} (${typeTag})`)}">
                             <span class="cfs-chip-dot" style="background:${esc(dotCol)}"></span>
                             <span class="cfs-chip-name">${esc(f.name)}</span>
+                            ${laBadge}
                             <button type="button" class="cfs-chip-btn" data-cfs-eye="${esc(f.id)}" title="${hidden ? '다시 표시' : '일시 숨기기'}">${hidden ? '🙈' : '👁'}</button>
                             <button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(f.id)}" title="변수 빠른 설정 / 편집">⚙</button>
                             <button type="button" class="cfs-chip-btn is-del" data-cfs-off="${esc(f.id)}" title="차트에서 제거">×</button>
@@ -1834,6 +1837,7 @@
                                                     ${f.kind !== 'function' ? `<button type="button" class="cfs-btn ${act ? 'active' : 'primary'}" data-vp-apply="${esc(f.id)}">${act ? '✓ 활성 해제' : '📈 차트에 적용'}</button>` : ''}
                                                     <button type="button" class="cfs-btn" data-vp-edit="${esc(f.id)}">✏️ 편집</button>
                                                     <button type="button" class="cfs-btn" data-vp-dup="${esc(f.id)}" title="복제">📋</button>
+                                                    <button type="button" class="cfs-btn" data-vp-share="${esc(f.id)}" title="알파 볼트 커뮤니티에 수식(+의존함수) 공유">🚀 볼트 공유</button>
                                                     <button type="button" class="cfs-btn" data-vp-one-exp="${esc(f.id)}" title="의존함수 포함 번들 내보내기">📤</button>
                                                     <button type="button" class="cfs-btn danger" data-vp-del="${esc(f.id)}" title="삭제">🗑️</button>
                                                 </div>
@@ -1911,6 +1915,19 @@
             container.querySelectorAll('[data-vp-dup]').forEach(b => {
                 b.addEventListener('click', () => { V.duplicateFormula(b.getAttribute('data-vp-dup')); draw(); });
             });
+            container.querySelectorAll('[data-vp-share]').forEach(b => {
+                b.addEventListener('click', () => {
+                    const id = b.getAttribute('data-vp-share');
+                    const f = V.getById(id);
+                    if (!f) return;
+                    const bundle = V.exportBundle([id]);
+                    if (window.CommunityHub && typeof window.CommunityHub.shareFormulaToVault === 'function') {
+                        window.CommunityHub.shareFormulaToVault(bundle, f);
+                    } else {
+                        alert('알파 라운지 모듈을 불러오는 중입니다. 잠시 후 다시 시도해 주세요.');
+                    }
+                });
+            });
             container.querySelectorAll('[data-vp-one-exp]').forEach(b => {
                 b.addEventListener('click', () => {
                     const id = b.getAttribute('data-vp-one-exp');
@@ -1942,8 +1959,91 @@
         draw();
     }
 
+    // ------------------------------------------------------------------------
+    // Phase 3 Ecosystem Integration APIs (Timeline, Backtester, PNG, AI Prompt)
+    // ------------------------------------------------------------------------
+    function getTimelineSignals() {
+        const V = window.ChartFormulaVault;
+        if (!V || !state.candles.length) return [];
+        const out = [];
+        V.getActiveFormulas().forEach(f => {
+            if (V.isHidden(f.id) || f.kind !== 'signal') return;
+            const res = state.results.get(f.id);
+            if (!res || !res.ok || !Array.isArray(res.indices)) return;
+            const dir = res.side === 'sell' ? -1 : 1;
+            const badgeClass = dir < 0 ? 'bearish' : 'bullish';
+            res.indices.forEach(idx => {
+                const bar = state.candles[idx];
+                if (!bar) return;
+                out.push({
+                    time: bar.time,
+                    price: bar.close,
+                    type: `[커스텀] ${f.name}`,
+                    reason: `${f.desc || '커스텀 신호검색'}${res.hasLookahead ? ' (⚠️ 미래이동 포함)' : ''}`,
+                    badgeClass,
+                    _cfDir: dir,
+                    _cfLookahead: !!res.hasLookahead
+                });
+            });
+        });
+        return out;
+    }
+
+    function getBacktestEntrySets(mode = 'active', btDir = 'long') {
+        const V = window.ChartFormulaVault;
+        if (!V || !state.candles.length) return [];
+        const isShort = String(btDir || 'long').toLowerCase() === 'short';
+        const sets = [];
+        V.getActiveFormulas().forEach(f => {
+            if (V.isHidden(f.id) || f.kind !== 'signal') return;
+            const res = state.results.get(f.id);
+            if (!res || !res.ok || !Array.isArray(res.indices)) return;
+            const matchesDir = isShort ? (res.side === 'sell') : (res.side !== 'sell');
+            if (!matchesDir) return;
+            const entries = res.indices.filter(idx => Number.isInteger(idx) && idx >= 0 && idx < state.candles.length);
+            sets.push({
+                id: `cf_${f.id}`,
+                name: `🧩 [커스텀] ${f.name}${res.hasLookahead ? ' ⚠' : ''}`,
+                active: true,
+                isCustom: true,
+                hasLookahead: !!res.hasLookahead,
+                entries
+            });
+        });
+        return sets;
+    }
+
+    function getCompactSummary() {
+        const V = window.ChartFormulaVault;
+        if (!V) return { activeCount: 0, names: [], lines: [], summaryLine: '' };
+        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id));
+        const names = actives.map(f => f.name);
+        const lines = actives.map(f => {
+            const res = state.results.get(f.id);
+            if (f.kind === 'signal') {
+                const hits = res && res.ok && Array.isArray(res.indices) ? res.indices.length : 0;
+                const lastHit = hits > 0 ? state.candles[res.indices[hits - 1]] : null;
+                return `${f.name} [${f.side === 'sell' ? '매도신호' : '매수신호'}]: 총 ${hits}회 포착${lastHit ? ` (최근 ${fmtAxisDate(lastHit.time, isIntradayTf(state.tf))})` : ''}`;
+            }
+            if (f.kind === 'shading') {
+                return `${f.name} [강세/약세 배경음영]`;
+            }
+            const vals = (res && res.ok && res.plots) ? res.plots.slice(0, 3).map(pl => {
+                const v = pl.values[pl.values.length - 1];
+                return `${pl.name}=${fmtNum(v)}`;
+            }).join(', ') : '-';
+            return `${f.name} [${f.scale === 'osc' ? '하단 오실레이터' : '본차트 오버레이'}]: ${vals}`;
+        });
+        return {
+            activeCount: actives.length,
+            names,
+            lines,
+            summaryLine: names.length ? `커스텀 ${names.length}종: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` 외 ${names.length - 3}` : ''}` : ''
+        };
+    }
+
     window.ChartFormulaStudio = {
-        VERSION: '2.0.0',
+        VERSION: '3.0.0',
         bindToolbar,
         onCandlesLoaded,
         drawBackground,
@@ -1954,6 +2054,9 @@
         openEditorModal,
         renderVaultPage,
         recomputeAllActive,
+        getTimelineSignals,
+        getBacktestEntrySets,
+        getCompactSummary,
         _debugState: state
     };
 })();
