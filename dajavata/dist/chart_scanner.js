@@ -3136,7 +3136,15 @@
                                     <canvas class="cs-split-mtf-overlay" id="cs-split-mtf-overlay"></canvas>
                                 </div>
                                 <div class="cs-split-mtf-rsi-wrap" id="cs-split-mtf-rsi-wrap">
-                                    <span class="cs-split-mtf-rsi-hdr" id="cs-split-mtf-rsi-hdr">Wilder RSI(14)</span>
+                                    <div class="cs-split-mtf-rsi-resizer" id="cs-split-mtf-rsi-resizer" title="위아래로 드래그하여 RSI 패널 높이 조절 (100~260px)"><span></span></div>
+                                    <div class="cs-split-mtf-rsi-bar">
+                                        <span class="cs-split-mtf-rsi-hdr" id="cs-split-mtf-rsi-hdr">Wilder RSI(14)</span>
+                                        <div class="cs-split-mtf-rsi-size-grp" role="group" aria-label="2분할 RSI 높이 조절">
+                                            <button type="button" class="cs-split-mtf-rsi-sz-btn" data-split-rsi-h="110">소</button>
+                                            <button type="button" class="cs-split-mtf-rsi-sz-btn" data-split-rsi-h="150">중</button>
+                                            <button type="button" class="cs-split-mtf-rsi-sz-btn" data-split-rsi-h="210">대</button>
+                                        </div>
+                                    </div>
                                     <div class="cs-split-mtf-rsi-chart" id="cs-split-mtf-rsi-chart"></div>
                                 </div>
                             </div>
@@ -16790,6 +16798,7 @@
         // Phase 2 Sub-pane
         volume: false,
         rsi: false,
+        rsiHeight: 150,      // 100 ~ 260 (px)
         // Phase 3 Quant Lab Advanced 4
         avwap: false,
         nwKernel: false,
@@ -17318,6 +17327,9 @@
             try { state.splitMtfRsiChart.remove(); } catch (e) {}
             state.splitMtfRsiChart = null;
         }
+        state.splitMtfRsiSeries = null;
+        state.splitMtfRsiDataMap = null;
+        state.splitMtfRsiDefaultHdr = '';
         const rsiEl = document.getElementById('cs-split-mtf-rsi-chart');
         if (rsiEl) rsiEl.innerHTML = '';
         const rsiWrap = document.getElementById('cs-split-mtf-rsi-wrap');
@@ -17361,10 +17373,18 @@
         const rsiEl = document.getElementById('cs-split-mtf-rsi-chart');
         if (state.splitMtfRsiChart && rsiEl && rsiEl.clientWidth >= 40 && rsiEl.clientHeight >= 30) {
             try {
+                let psW = 72;
+                try {
+                    const uw = state.splitMtfChart.priceScale('right').width();
+                    if (Number.isFinite(uw) && uw >= 50) psW = Math.round(uw);
+                } catch (e) {}
                 state.splitMtfRsiChart.applyOptions({
                     width: rsiEl.clientWidth,
-                    height: rsiEl.clientHeight
+                    height: rsiEl.clientHeight,
+                    rightPriceScale: { minimumWidth: psW }
                 });
+                const lr = state.splitMtfChart.timeScale().getVisibleLogicalRange();
+                if (lr) state.splitMtfRsiChart.timeScale().setVisibleLogicalRange(lr);
             } catch (e) {}
         }
         scheduleSplitMtfOverlayRedraw();
@@ -17626,7 +17646,7 @@
             }
         }
 
-        // Phase 2: Collapsible Mini Wilder RSI(14) Sub-Chart
+        // Phase 2: Collapsible Mini Wilder RSI(14) Sub-Chart (v121: 1:1 Whitespace Alignment, 3-Way Crosshair Sync, 70/50/30 Axes, Resize)
         const rsiWrap = document.getElementById('cs-split-mtf-rsi-wrap');
         const rsiEl = document.getElementById('cs-split-mtf-rsi-chart');
         const rsiHdr = document.getElementById('cs-split-mtf-rsi-hdr');
@@ -17634,51 +17654,142 @@
             const rsiRes = computeHTSRSI(higherCandles, 14);
             const rsiPts = [];
             const ma9Pts = [];
+            const rsiMap = new Map();
+            let validRsiCount = 0;
             if (rsiRes && Array.isArray(rsiRes.rsiList)) {
                 for (let ri = 0; ri < higherCandles.length; ri++) {
+                    const tVal = higherCandles[ri].time;
                     const rv = rsiRes.rsiList[ri];
-                    if (rv != null && Number.isFinite(Number(rv))) {
-                        rsiPts.push({ time: higherCandles[ri].time, value: Number(Number(rv).toFixed(2)) });
-                    }
                     const mv = rsiRes.maList && rsiRes.maList[ri];
-                    if (mv != null && Number.isFinite(Number(mv))) {
-                        ma9Pts.push({ time: higherCandles[ri].time, value: Number(Number(mv).toFixed(2)) });
+                    const hasRsi = rv != null && Number.isFinite(Number(rv));
+                    const hasMa = mv != null && Number.isFinite(Number(mv));
+                    if (hasRsi) {
+                        const rNum = Number(Number(rv).toFixed(2));
+                        const mNum = hasMa ? Number(Number(mv).toFixed(2)) : null;
+                        rsiPts.push({ time: tVal, value: rNum });
+                        validRsiCount++;
+                        const dKey = timeToDayStr(tVal);
+                        const rec = { time: tVal, rsi: rNum, sig: mNum, dayStr: dKey };
+                        rsiMap.set(String(tVal), rec);
+                        if (dKey) rsiMap.set(dKey, rec);
+                    } else {
+                        // Official LightweightCharts whitespace object so logical indices match upper chart 1:1!
+                        rsiPts.push({ time: tVal });
+                    }
+                    if (hasMa) {
+                        ma9Pts.push({ time: tVal, value: Number(Number(mv).toFixed(2)) });
+                    } else {
+                        ma9Pts.push({ time: tVal });
                     }
                 }
             }
-            if (rsiPts.length >= 2) {
+            if (validRsiCount >= 2) {
+                const targetRsiH = Math.max(100, Math.min(260, Number(prefs.rsiHeight) || 150));
                 rsiWrap.style.display = 'flex';
-                if (rsiHdr) rsiHdr.textContent = `Wilder RSI(14): ${rsiRes.latestRSI != null ? Number(rsiRes.latestRSI).toFixed(1) : '-'}${rsiRes.latestMA9 != null ? ` · Sig(9): ${Number(rsiRes.latestMA9).toFixed(1)}` : ''}`;
+                rsiWrap.style.height = `${targetRsiH}px`;
+                bindSplitRsiResizeControls();
+                syncSplitRsiSizeButtons(targetRsiH);
+
+                const latestRsi = rsiRes.latestRSI != null ? Number(rsiRes.latestRSI) : null;
+                const latestMa9 = rsiRes.latestMA9 != null ? Number(rsiRes.latestMA9) : null;
+                const stLbl = latestRsi != null ? (latestRsi >= 70 ? '과매수' : (latestRsi <= 30 ? '과매도' : '중립')) : '';
+                const defaultHdrTxt = `Wilder RSI(14): ${latestRsi != null ? latestRsi.toFixed(1) : '-'}${latestMa9 != null ? ` · Sig(9): ${latestMa9.toFixed(1)}` : ''}${stLbl ? ` (${stLbl})` : ''}`;
+                state.splitMtfRsiDefaultHdr = defaultHdrTxt;
+                if (rsiHdr) rsiHdr.textContent = defaultHdrTxt;
+
                 const tOpts = getLightweightChartThemeOpts();
+                let upperPsW = 72;
+                try {
+                    const uw = ch.priceScale('right').width();
+                    if (Number.isFinite(uw) && uw >= 50) upperPsW = Math.round(uw);
+                } catch (e) {}
+                const chartH = Math.max(70, rsiEl.clientHeight || (targetRsiH - 30));
                 const rCh = LightweightCharts.createChart(rsiEl, {
                     width: Math.max(180, rsiEl.clientWidth || 300),
-                    height: 92,
+                    height: chartH,
                     layout: tOpts.layout,
                     grid: tOpts.grid,
-                    rightPriceScale: { borderColor: tOpts.rightPriceScale.borderColor, autoScale: false, scaleMargins: { top: 0.1, bottom: 0.1 } },
-                    timeScale: { visible: false, borderColor: tOpts.timeScale.borderColor },
+                    rightPriceScale: {
+                        borderColor: tOpts.rightPriceScale.borderColor,
+                        autoScale: true,
+                        minimumWidth: upperPsW,
+                        scaleMargins: { top: 0.16, bottom: 0.16 }
+                    },
+                    timeScale: {
+                        visible: false,
+                        borderColor: tOpts.timeScale.borderColor,
+                        timeVisible: false
+                    },
                     crosshair: { mode: LightweightCharts.CrosshairMode.Normal }
                 });
                 const rSer = rCh.addLineSeries({
                     color: '#a78bfa',
-                    lineWidth: 1.6,
+                    lineWidth: 1.75,
                     priceLineVisible: false,
                     lastValueVisible: true,
-                    autoscaleInfoProvider: () => ({ priceRange: { minValue: 10, maxValue: 90 } })
+                    autoscaleInfoProvider: () => ({ priceRange: { minValue: 5, maxValue: 95 } })
                 });
                 rSer.setData(rsiPts);
-                if (ma9Pts.length >= 2) {
-                    const mSer = rCh.addLineSeries({ color: '#f59e0b', lineWidth: 1.1, priceLineVisible: false, lastValueVisible: false });
+                if (ma9Pts.some(pt => pt.value !== undefined)) {
+                    const mSer = rCh.addLineSeries({ color: '#f59e0b', lineWidth: 1.15, priceLineVisible: false, lastValueVisible: false });
                     mSer.setData(ma9Pts);
                 }
-                rSer.createPriceLine({ price: 70, color: 'rgba(239, 68, 68, 0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: false, title: '' });
-                rSer.createPriceLine({ price: 30, color: 'rgba(16, 185, 129, 0.5)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: false, title: '' });
+                rSer.createPriceLine({ price: 70, color: 'rgba(239, 68, 68, 0.58)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: '' });
+                rSer.createPriceLine({ price: 50, color: 'rgba(148, 163, 184, 0.36)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dotted, axisLabelVisible: false, title: '' });
+                rSer.createPriceLine({ price: 30, color: 'rgba(16, 185, 129, 0.58)', lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: '' });
                 try {
                     const lr = ch.timeScale().getVisibleLogicalRange();
                     if (lr) rCh.timeScale().setVisibleLogicalRange(lr);
                     else rCh.timeScale().fitContent();
                 } catch (e) {}
+
+                // Bidirectional Logical Range sync (RSI pan/zoom -> upper Split MTF chart)
+                rCh.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
+                    if (state._syncingSplitRange || !lr || !state.splitMtfChart) return;
+                    state._syncingSplitRange = true;
+                    try {
+                        state.splitMtfChart.timeScale().setVisibleLogicalRange(lr);
+                        scheduleSplitMtfOverlayRedraw();
+                    } catch (e) {} finally {
+                        state._syncingSplitRange = false;
+                    }
+                });
+
+                // Reverse Crosshair sync (RSI hover -> update RSI header + upper Split MTF chart + left Main chart)
+                rCh.subscribeCrosshairMove((param) => {
+                    if (state._syncingSplitRsiXhair) return;
+                    const t = (param && param.time != null) ? param.time : null;
+                    updateSplitRsiHeaderReadout(t);
+                    state._syncingSplitRsiXhair = true;
+                    try {
+                        if (state.splitMtfChart && state.splitMtfSeries) {
+                            if (t == null) {
+                                if (typeof state.splitMtfChart.clearCrosshairPosition === 'function') state.splitMtfChart.clearCrosshairPosition();
+                            } else {
+                                const targetDay = timeToDayStr(t);
+                                let cMatch = null;
+                                for (let ci = state.splitMtfCandles.length - 1; ci >= 0; ci--) {
+                                    if (String(state.splitMtfCandles[ci].time) === String(t) || timeToDayStr(state.splitMtfCandles[ci].time) <= targetDay) {
+                                        cMatch = state.splitMtfCandles[ci];
+                                        break;
+                                    }
+                                }
+                                if (cMatch && typeof state.splitMtfChart.setCrosshairPosition === 'function') {
+                                    state.splitMtfChart.setCrosshairPosition(cMatch.close, cMatch.time, state.splitMtfSeries);
+                                }
+                            }
+                        }
+                        if (!state._syncingSplitXhair) {
+                            syncCrosshairToMainFromSplit(t);
+                        }
+                    } catch (e) {} finally {
+                        state._syncingSplitRsiXhair = false;
+                    }
+                });
+
                 state.splitMtfRsiChart = rCh;
+                state.splitMtfRsiSeries = rSer;
+                state.splitMtfRsiDataMap = rsiMap;
             }
         }
 
@@ -17914,12 +18025,122 @@
         return String(t || '').slice(0, 10);
     }
 
+    function syncSplitRsiSizeButtons(hPx) {
+        const wrap = document.getElementById('cs-split-mtf-rsi-wrap');
+        if (!wrap) return;
+        wrap.querySelectorAll('[data-split-rsi-h]').forEach(btn => {
+            const sz = Number(btn.getAttribute('data-split-rsi-h'));
+            btn.classList.toggle('active',
+                (sz === 110 && hPx <= 125) ||
+                (sz === 150 && hPx > 125 && hPx <= 180) ||
+                (sz === 210 && hPx > 180)
+            );
+        });
+    }
+
+    function applySplitRsiHeight(hPx, save = true) {
+        const h = Math.max(100, Math.min(260, Math.round(Number(hPx) || 150)));
+        const wrap = document.getElementById('cs-split-mtf-rsi-wrap');
+        if (wrap) wrap.style.height = `${h}px`;
+        syncSplitRsiSizeButtons(h);
+        if (save) saveSplitMtfPrefs({ rsiHeight: h });
+        requestAnimationFrame(() => resizeSplitMtfChart());
+    }
+
+    function bindSplitRsiResizeControls() {
+        const wrap = document.getElementById('cs-split-mtf-rsi-wrap');
+        if (!wrap || wrap.dataset.rsiCtrlBound === '1') return;
+        wrap.dataset.rsiCtrlBound = '1';
+        wrap.querySelectorAll('[data-split-rsi-h]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const sz = Number(btn.getAttribute('data-split-rsi-h'));
+                if (Number.isFinite(sz)) applySplitRsiHeight(sz, true);
+            });
+        });
+        const resizer = document.getElementById('cs-split-mtf-rsi-resizer');
+        if (resizer) {
+            resizer.addEventListener('pointerdown', (ev) => {
+                ev.preventDefault();
+                const startY = ev.clientY;
+                const startH = wrap.getBoundingClientRect().height || 150;
+                resizer.classList.add('dragging');
+                let curH = Math.round(startH);
+                const onMove = (me) => {
+                    curH = Math.max(100, Math.min(260, Math.round(startH + (startY - me.clientY))));
+                    applySplitRsiHeight(curH, false);
+                };
+                const onUp = () => {
+                    resizer.classList.remove('dragging');
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    applySplitRsiHeight(curH, true);
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+            });
+        }
+    }
+
+    function findSplitRsiRecord(targetTime) {
+        const map = state.splitMtfRsiDataMap;
+        if (!map || !map.size || targetTime == null) return null;
+        if (map.has(String(targetTime))) return map.get(String(targetTime));
+        const targetDay = timeToDayStr(targetTime);
+        if (targetDay && map.has(targetDay)) return map.get(targetDay);
+        if (targetDay && Array.isArray(state.splitMtfCandles)) {
+            for (let i = state.splitMtfCandles.length - 1; i >= 0; i--) {
+                const d = timeToDayStr(state.splitMtfCandles[i].time);
+                if (d && d <= targetDay && map.has(d)) return map.get(d);
+            }
+        }
+        return null;
+    }
+
+    function updateSplitRsiHeaderReadout(targetTime) {
+        const rsiHdr = document.getElementById('cs-split-mtf-rsi-hdr');
+        if (!rsiHdr) return;
+        if (targetTime == null) {
+            if (state.splitMtfRsiDefaultHdr) rsiHdr.textContent = state.splitMtfRsiDefaultHdr;
+            return;
+        }
+        const rec = findSplitRsiRecord(targetTime);
+        if (!rec) {
+            if (state.splitMtfRsiDefaultHdr) rsiHdr.textContent = state.splitMtfRsiDefaultHdr;
+            return;
+        }
+        const stLbl = rec.rsi >= 70 ? '과매수' : (rec.rsi <= 30 ? '과매도' : '중립');
+        const sigTxt = rec.sig != null ? ` · Sig(9): ${rec.sig.toFixed(1)}` : '';
+        rsiHdr.textContent = `${rec.dayStr} · Wilder RSI(14): ${rec.rsi.toFixed(1)}${sigTxt} (${stLbl})`;
+    }
+
+    function syncSplitRsiCrosshair(targetTime) {
+        if (!state.splitMtfRsiChart || !state.splitMtfRsiSeries || state._syncingSplitRsiXhair) return;
+        state._syncingSplitRsiXhair = true;
+        try {
+            if (targetTime == null) {
+                if (typeof state.splitMtfRsiChart.clearCrosshairPosition === 'function') {
+                    state.splitMtfRsiChart.clearCrosshairPosition();
+                }
+                updateSplitRsiHeaderReadout(null);
+            } else {
+                const rec = findSplitRsiRecord(targetTime);
+                if (rec && typeof state.splitMtfRsiChart.setCrosshairPosition === 'function') {
+                    state.splitMtfRsiChart.setCrosshairPosition(rec.rsi, rec.time, state.splitMtfRsiSeries);
+                }
+                updateSplitRsiHeaderReadout(rec ? rec.time : null);
+            }
+        } catch (e) {} finally {
+            state._syncingSplitRsiXhair = false;
+        }
+    }
+
     function syncCrosshairToSplit(mainTime) {
         if (!state.splitMtfChart || !state.splitMtfSeries || !state.splitMtfCandles.length) return;
         state._syncingSplitXhair = true;
         try {
             if (mainTime == null) {
                 if (typeof state.splitMtfChart.clearCrosshairPosition === 'function') state.splitMtfChart.clearCrosshairPosition();
+                syncSplitRsiCrosshair(null);
             } else {
                 const targetDay = timeToDayStr(mainTime);
                 let match = null;
@@ -17932,11 +18153,13 @@
                 if (match && typeof state.splitMtfChart.setCrosshairPosition === 'function') {
                     state.splitMtfChart.setCrosshairPosition(match.close, match.time, state.splitMtfSeries);
                 }
+                syncSplitRsiCrosshair(match ? match.time : null);
             }
         } catch (e) {} finally {
             state._syncingSplitXhair = false;
         }
     }
+    const syncCrosshairToSplitMtf = syncCrosshairToSplit;
 
     function syncCrosshairToMainFromSplit(splitTime) {
         if (!state.chartInstance || !state.candlestickSeries || !state.currentCandles.length) return;
@@ -18017,14 +18240,19 @@
 
         ch.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
             scheduleSplitMtfOverlayRedraw();
-            if (state.splitMtfRsiChart && lr) {
-                try { state.splitMtfRsiChart.timeScale().setVisibleLogicalRange(lr); } catch (e) {}
+            if (state.splitMtfRsiChart && lr && !state._syncingSplitRange) {
+                state._syncingSplitRange = true;
+                try { state.splitMtfRsiChart.timeScale().setVisibleLogicalRange(lr); } catch (e) {} finally {
+                    state._syncingSplitRange = false;
+                }
             }
         });
 
         ch.subscribeCrosshairMove((param) => {
+            const t = (param && param.time != null) ? param.time : null;
+            syncSplitRsiCrosshair(t);
             if (!state._syncingSplitXhair) {
-                syncCrosshairToMainFromSplit(param && param.time != null ? param.time : null);
+                syncCrosshairToMainFromSplit(t);
             }
         });
     }

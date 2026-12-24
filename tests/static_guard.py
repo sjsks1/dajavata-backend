@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v120" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v121" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -726,6 +726,16 @@ def main():
         and "ChartQuantLabV2.syncCrosshairTime" in cs_js
         and "repeat(2, minmax(0, 1fr))" in cs_css
         and ".cql-xhair-tip" in cs_css,
+    )
+    check(
+        "v121 Split MTF RSI 3-Way Crosshair Sync, 1:1 Whitespace Alignment, 70/50/30 Axes & Size/Drag Resizer",
+        "syncSplitRsiCrosshair" in cs_js
+        and "updateSplitRsiHeaderReadout" in cs_js
+        and "applySplitRsiHeight" in cs_js
+        and "cs-split-mtf-rsi-resizer" in cs_js
+        and "data-split-rsi-h" in cs_js
+        and "rsiHeight: 150" in cs_js
+        and ".cs-split-mtf-rsi-resizer" in cs_css,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
