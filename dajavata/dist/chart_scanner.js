@@ -2630,7 +2630,11 @@
                         <div id="cs-compare-duel-bar" class="cs-compare-duel-bar" style="display:none;"></div>
 
                         <!-- 차트 범례 및 지표 토글 바 (app3.py 연동) -->
-                        <div class="cs-chart-legend-bar">
+                        <div class="cs-chart-legend-bar" id="cs-chart-legend-bar">
+                            <div class="cs-ind-collapse-row">
+                                <span class="cs-ind-collapse-summary" id="cs-ind-collapse-summary">🎛️ 33대 지표·도구 바</span>
+                                <button type="button" class="cs-ind-collapse-btn" id="cs-btn-toggle-ind-bar" title="지표 툴바를 접어 차트 세로 공간을 +130px 넓게 봅니다">▲ 지표바 접기</button>
+                            </div>
                             <div class="cs-legend-top-row">
                                 <div class="cs-indicator-toolbar" id="cs-indicator-toolbar">
                                     <button class="cs-ind-btn ${state.showICTZones ? 'active' : ''}" data-ind="ict-zones" title="스마트 머니 8대 구름대 전체 토글">
@@ -2786,6 +2790,8 @@
                                         <option value="classic">📚 클래식 풀세트 (일목·5EMA·BB·Stoch·ADX)</option>
                                         <option value="avwap">⚓ 섀넌 AVWAP (앵커드VWAP·20일선·5단계타점)</option>
                                         <option value="tvtop">🏆 트레이딩뷰 Top20 (로렌츠ML·사이퍼B·알파트렌드)</option>
+                                        <option value="v2_swing">🛰️ V2 스윙 국면 (와인스타인·칼만·CHOP·돈치안)</option>
+                                        <option value="v2_orderflow">💧 V2 오더플로우 반전 (CVD·포켓피벗·TD9·Z-Score)</option>
                                         <option value="reset">🧹 전체 OFF</option>
                                     </select>
                                     <button type="button" class="cs-ind-btn" id="cs-btn-save-ql-preset" title="현재 켜진 지표·구름대·로그 스케일 조합을 내 프리셋으로 저장 (최대 8개)">
@@ -8275,6 +8281,30 @@
             }, true);
         }
 
+        // 🎛️ 지표 툴바 접기/펼치기 컴팩트 모드 토글 (IMP-3: 노트북 +130px 차트 확장)
+        const indBarWrap = container.querySelector('#cs-chart-legend-bar');
+        const indBarToggleBtn = container.querySelector('#cs-btn-toggle-ind-bar');
+        const applyIndBarCollapsed = (collapsed, save = false) => {
+            if (!indBarWrap || !indBarToggleBtn) return;
+            indBarWrap.classList.toggle('is-ind-bar-collapsed', !!collapsed);
+            indBarToggleBtn.textContent = collapsed ? '▼ 지표바 펼치기' : '▲ 지표바 접기';
+            if (save) {
+                try { localStorage.setItem('dajavata_ind_bar_collapsed_v1', collapsed ? '1' : '0'); } catch (e) {}
+            }
+            requestAnimationFrame(() => {
+                if (typeof resizeDrawingOverlay === 'function') resizeDrawingOverlay();
+                if (state.splitMtfEnabled) resizeSplitMtfChart();
+            });
+        };
+        if (indBarToggleBtn && indBarWrap) {
+            let initCollapsed = false;
+            try { initCollapsed = localStorage.getItem('dajavata_ind_bar_collapsed_v1') === '1'; } catch (e) {}
+            applyIndBarCollapsed(initCollapsed, false);
+            indBarToggleBtn.addEventListener('click', () => {
+                applyIndBarCollapsed(!indBarWrap.classList.contains('is-ind-bar-collapsed'), true);
+            });
+        }
+
         // 🔔 로컬 가격 알림 관리 버튼
         refreshAlertBadgeCount();
         const alertsBtn = container.querySelector('#cs-btn-local-alerts');
@@ -8294,6 +8324,7 @@
             window._csQl2ChangeListenerBound = true;
             window.addEventListener('dajavata:ql2-changed', () => {
                 try { renderQuantLabBottomTables(); } catch (e) {}
+                try { if (state.currentStock) renderSignalTimelineCard(state.currentStock); } catch (e) {}
                 try {
                     const panel = document.getElementById('cs-backtest-panel');
                     if (panel && state.currentStock && state.currentCandles && state.currentCandles.length) {
@@ -13221,23 +13252,33 @@
             lines.push(`- ${posParts.join(' | ')}`);
         }
 
-        // (d) Active 19 Quant Lab engines
+        // (d) Active 33 Quant Lab engines (V1 18 + V2 15)
         lines.push('');
-        lines.push('## 4. 활성 19대 퀀트 랩 엔진 요약');
+        lines.push('## 4. 활성 33대 퀀트 랩 엔진 요약 (V1 + V2)');
         const compactQ = (window.ChartQuantLab && typeof window.ChartQuantLab.getCompactQuantSummary === 'function')
             ? window.ChartQuantLab.getCompactQuantSummary()
             : null;
         const bData = (window.ChartQuantLab && typeof window.ChartQuantLab.getBottomAnalysisData === 'function')
             ? window.ChartQuantLab.getBottomAnalysisData()
             : null;
+        const bDataV2 = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+            ? window.ChartQuantLabV2.getBottomAnalysisData()
+            : null;
+        const compactV2 = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getCompactQuantSummary === 'function')
+            ? window.ChartQuantLabV2.getCompactQuantSummary()
+            : [];
         if (compactQ) {
             const qMeta = [];
             if (compactQ.score != null) qMeta.push(`4축 스코어 ${compactQ.score}/100`);
             if (compactQ.mtfDir) qMeta.push(`상위 MTF 방향 ${compactQ.mtfDir}`);
             qMeta.push(`강세 편향 엔진 ${compactQ.bullCount || 0}종`);
+            if (compactV2.length) qMeta.push(`V2 신규 활성 ${compactV2.length}종`);
             lines.push(`- 종합 요약: ${qMeta.join(' · ')}`);
         }
-        const lvls = (bData && Array.isArray(bData.levels)) ? bData.levels : [];
+        const lvls = [
+            ...((bData && Array.isArray(bData.levels)) ? bData.levels : []),
+            ...((bDataV2 && Array.isArray(bDataV2.levels)) ? bDataV2.levels : [])
+        ];
         if (lvls.length === 0) {
             lines.push('- 활성화된 퀀트 랩 엔진 없음');
         } else {
@@ -13979,18 +14020,29 @@
             : (fullBars.length - 1);
         const tIdxMap = buildCandleTimeIndexMap(fullBars, maxEvalIdx);
 
-        // Enrich every signal with category + causal forward metrics
+        // Enrich every signal with category + causal forward metrics (ICT/HTS + active Quant Lab V2 causal signals)
+        const v2RawSigs = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+            ? ((window.ChartQuantLabV2.getBottomAnalysisData().allSignals) || []).map(s => ({
+                time: s.time,
+                price: s.price,
+                type: `[V2] ${s.badgeText || '시그널'}`,
+                desc: s.logic || '',
+                _v2Dir: s.dir
+            }))
+            : [];
+        const combinedRaw = rawAll.concat(v2RawSigs);
         const enriched = [];
-        const catCounts = { all: 0, settled: 0, buy: 0, sell: 0, ict_buy: 0, ict_sell: 0, hts_buy: 0, hts_sell: 0 };
-        for (let i = 0; i < rawAll.length; i++) {
-            const sig = rawAll[i];
+        const catCounts = { all: 0, settled: 0, buy: 0, sell: 0, ict_buy: 0, ict_sell: 0, hts_buy: 0, hts_sell: 0, v2_buy: 0, v2_sell: 0 };
+        for (let i = 0; i < combinedRaw.length; i++) {
+            const sig = combinedRaw[i];
             const si = tIdxMap.get(String(sig.time));
             if (si === undefined || si > maxEvalIdx) continue;
             const basePx = Number(sig.price || fullBars[si].close || 0);
             const tStr = String(sig.type || '');
-            const isSell = tStr.includes('Sell') || tStr.includes('하락') || tStr.includes('BSL');
-            const isIct = tStr.includes('ICT');
-            const catId = isIct ? (isSell ? 'ict_sell' : 'ict_buy') : (isSell ? 'hts_sell' : 'hts_buy');
+            const isV2 = sig._v2Dir === 1 || sig._v2Dir === -1 || tStr.startsWith('[V2]');
+            const isSell = isV2 ? (sig._v2Dir < 0) : (tStr.includes('Sell') || tStr.includes('하락') || tStr.includes('BSL'));
+            const isIct = !isV2 && tStr.includes('ICT');
+            const catId = isV2 ? (isSell ? 'v2_sell' : 'v2_buy') : (isIct ? (isSell ? 'ict_sell' : 'ict_buy') : (isSell ? 'hts_sell' : 'hts_buy'));
             const fwd = computeCausalForwardStats(fullBars, maxEvalIdx, si, basePx, isSell);
             const item = { ...sig, _barIdx: si, _basePx: basePx, _isSell: isSell, _catId: catId, _fwd: fwd };
             enriched.push(item);
@@ -13999,6 +14051,7 @@
             if (isSell) catCounts.sell++; else catCounts.buy++;
             catCounts[catId]++;
         }
+        enriched.sort((a, b) => b._barIdx - a._barIdx);
         if (!enriched.length) {
             slot.innerHTML = '';
             return;
@@ -14040,7 +14093,9 @@
             { id: 'ict_buy', label: '🟢 ICT 매수', cnt: catCounts.ict_buy },
             { id: 'ict_sell', label: '🔴 ICT 매도', cnt: catCounts.ict_sell },
             { id: 'hts_buy', label: '⚡ HTS 상승', cnt: catCounts.hts_buy },
-            { id: 'hts_sell', label: '⚡ HTS 하락', cnt: catCounts.hts_sell }
+            { id: 'hts_sell', label: '⚡ HTS 하락', cnt: catCounts.hts_sell },
+            { id: 'v2_buy', label: '🛰️ V2 매수', cnt: catCounts.v2_buy },
+            { id: 'v2_sell', label: '🛰️ V2 매도', cnt: catCounts.v2_sell }
         ].filter(c => c.id === 'all' || c.id === 'settled' || c.cnt > 0);
 
         const rowsHtml = visibleRows.length > 0 ? visibleRows.map(it => {
@@ -14630,6 +14685,13 @@
                     }
                     if (state.splitMtfEnabled && typeof scheduleSplitMtfOverlayRedraw === 'function') {
                         scheduleSplitMtfOverlayRedraw();
+                    }
+                    try { redrawDrawings(); } catch (e) {}
+                    if (window.ChartQuantLab && typeof window.ChartQuantLab.refreshTheme === 'function') {
+                        try { window.ChartQuantLab.refreshTheme(); } catch (e) {}
+                    }
+                    if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.refreshTheme === 'function') {
+                        try { window.ChartQuantLabV2.refreshTheme(); } catch (e) {}
                     }
                     if (state.currentStock) {
                         const btPanel = document.getElementById('cs-backtest-panel');
@@ -15322,6 +15384,9 @@
         }).filter(Boolean);
         const tlSum = summarizeForwardMetrics(tlEval);
 
+        const v2CompactPng = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getCompactQuantSummary === 'function')
+            ? window.ChartQuantLabV2.getCompactQuantSummary()
+            : [];
         const kpis = [
             {
                 k: '시나리오 기준가 (손절 / 1차 목표)',
@@ -15339,9 +15404,11 @@
                 sub: `+5봉 ${tlSum.avg5 !== null ? `${tlSum.avg5 >= 0 ? '+' : ''}${tlSum.avg5.toFixed(1)}%` : '-'} · +20봉 ${tlSum.avg20 !== null ? `${tlSum.avg20 >= 0 ? '+' : ''}${tlSum.avg20.toFixed(1)}%` : '-'}`
             },
             {
-                k: '데이터 출처 · 테마',
-                v: String(stock.theme || '대표 종목').split('/')[0].slice(0, 14),
-                sub: `${dsMeta.provider || (isOv ? 'US API' : 'KRX API')} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`
+                k: v2CompactPng.length ? `Quant Lab V2 활성 (${v2CompactPng.length}종)` : '데이터 출처 · 테마',
+                v: v2CompactPng.length ? String(v2CompactPng[0]).slice(0, 22) : String(stock.theme || '대표 종목').split('/')[0].slice(0, 14),
+                sub: v2CompactPng.length > 1
+                    ? String(v2CompactPng[1]).slice(0, 34)
+                    : `${dsMeta.provider || (isOv ? 'US API' : 'KRX API')} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`
             }
         ];
 
@@ -15690,7 +15757,7 @@
 
         applyQuantPreset(preset, opts = {}) {
             const p = String(preset || '').trim().toLowerCase();
-            if (!['swing', 'confluence', 'mtf', 'top5', 'classic', 'avwap', 'tvtop', 'reset'].includes(p)) return false;
+            if (!['swing', 'confluence', 'mtf', 'top5', 'classic', 'avwap', 'tvtop', 'v2_swing', 'v2_orderflow', 'reset'].includes(p)) return false;
             const sel = document.getElementById('cs-sel-ql-preset');
             if (sel) sel.value = p;
             // [P1-13] 공유 링크(?preset=) 미리보기 시 개인 localStorage 덮어쓰기 차단
@@ -15804,10 +15871,13 @@
         if (!name || !name.trim()) return;
         const qlSnap = (window.ChartQuantLab && typeof window.ChartQuantLab.exportPresetSnapshot === 'function')
             ? window.ChartQuantLab.exportPresetSnapshot() : {};
+        const ql2Keys = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function')
+            ? window.ChartQuantLabV2.getActiveKeys() : [];
         const entry = {
             id: 'up-' + Date.now(),
             name: name.trim().slice(0, 24),
             ql: qlSnap,
+            ql2: ql2Keys,
             logScale: !!state.logScale,
             invertPriceScale: !!state.invertPriceScale,
             showICTZones: !!state.showICTZones,
@@ -15823,6 +15893,9 @@
         if (!p) return;
         if (window.ChartQuantLab && typeof window.ChartQuantLab.applyPresetSnapshot === 'function' && p.ql) {
             window.ChartQuantLab.applyPresetSnapshot(p.ql);
+        }
+        if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function' && Array.isArray(p.ql2)) {
+            window.ChartQuantLabV2.applyCustomKeys(p.ql2);
         }
         if (typeof p.logScale === 'boolean') {
             const lChk = document.getElementById('cs-chk-log-scale');
@@ -16335,6 +16408,9 @@
             if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
                 window.ChartQuantLab.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
             }
+            if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function' && state.currentStock) {
+                window.ChartQuantLabV2.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
+            }
             if (state.splitMtfEnabled) {
                 renderSplitMtfChart();
             }
@@ -16417,6 +16493,9 @@
         }
         if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
             window.ChartQuantLab.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
+        }
+        if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function' && state.currentStock) {
+            window.ChartQuantLabV2.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
         }
         refreshMarkersAndSeries();
         redrawDrawings();
@@ -16803,7 +16882,12 @@
         avwap: false,
         nwKernel: false,
         alphaTrend: false,
-        vcp: false
+        vcp: false,
+        // Phase 4 Quant Lab V2 (TV TOP 15)
+        kalman: false,
+        gaussian: false,
+        donchian: false,
+        td9: false
     });
 
     function loadSplitMtfPrefs() {
@@ -17893,6 +17977,11 @@
                 prefs.supertrend = !!qlSt.showTop5;
                 prefs.bb = !!qlSt.showClassic;
                 prefs.autofib = !!qlSt.showAutoFib;
+                const v2Active = new Set((window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function') ? window.ChartQuantLabV2.getActiveKeys() : []);
+                prefs.kalman = v2Active.has('kalman');
+                prefs.gaussian = v2Active.has('gaussian');
+                prefs.donchian = v2Active.has('turtle');
+                prefs.td9 = v2Active.has('tdseq');
                 saveSplitMtfPrefs(prefs);
                 renderSplitMtfIndicatorPopover();
                 if (state.splitMtfCandles && state.splitMtfCandles.length >= 3) {

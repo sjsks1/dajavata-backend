@@ -4106,7 +4106,25 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function bindDefaultViewAriaSync() {
+        const defaultView = document.getElementById('default-view-container');
+        if (!defaultView) return;
+        const sync = () => {
+            const hidden = defaultView.style.display === 'none' || getComputedStyle(defaultView).display === 'none';
+            defaultView.setAttribute('aria-hidden', hidden ? 'true' : 'false');
+        };
+        if (!defaultView.dataset.ariaSyncBound) {
+            defaultView.dataset.ariaSyncBound = '1';
+            try {
+                new MutationObserver(sync).observe(defaultView, { attributes: true, attributeFilter: ['style'] });
+            } catch (e) {}
+        }
+        sync();
+    }
+    bindDefaultViewAriaSync();
+
     function showDefaultView(isHome = false) {
+        bindDefaultViewAriaSync();
         const defaultView = document.getElementById('default-view-container');
         const mainHomeBox = document.getElementById('main-home-dashboard');
         const tableSection = document.getElementById('default-table-section');

@@ -14,6 +14,23 @@ import threading
 import re
 import shutil
 import requests
+from requests.adapters import HTTPAdapter as _HTTPAdapter
+
+_FAST_HTTP_SESSION = requests.Session()
+_fast_adapter = _HTTPAdapter(pool_connections=24, pool_maxsize=36, max_retries=0)
+_FAST_HTTP_SESSION.mount("https://", _fast_adapter)
+_FAST_HTTP_SESSION.mount("http://", _fast_adapter)
+_chart_swr_inflight = set()
+_briefing_swr_inflight = set()
+_swr_lock = threading.Lock()
+
+
+def _is_kr_market_open_kst() -> bool:
+    dt = now_kst()
+    if dt.weekday() >= 5:
+        return False
+    hm = dt.hour * 100 + dt.minute
+    return 830 <= hm <= 2015
 import xml.etree.ElementTree as ET
 import json
 import os
@@ -2356,9 +2373,30 @@ def get_stock_briefing(code: str):
     import urllib.parse
     clean_code = _validate_ticker_code(code)
     now_ts = time.time()
+    brief_ttl = 300 if _is_kr_market_open_kst() else 900
     cached = _stock_briefing_cache.get(clean_code)
-    if cached and (now_ts - cached["ts"] < 120):
-        return cached["data"]
+    if cached:
+        age = now_ts - cached["ts"]
+        if age < brief_ttl:
+            return cached["data"]
+        if age < 1800:
+            # Stale-While-Revalidate: return cached briefing in <5ms and refresh asynchronously
+            with _swr_lock:
+                should_spawn = clean_code not in _briefing_swr_inflight
+                if should_spawn:
+                    _briefing_swr_inflight.add(clean_code)
+            if should_spawn:
+                def _bg_brief():
+                    try:
+                        _stock_briefing_cache.pop(clean_code, None)
+                        get_stock_briefing(clean_code)
+                    except Exception:
+                        pass
+                    finally:
+                        with _swr_lock:
+                            _briefing_swr_inflight.discard(clean_code)
+                threading.Thread(target=_bg_brief, daemon=True).start()
+            return cached["data"]
 
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
@@ -2482,7 +2520,7 @@ def get_stock_briefing(code: str):
 
     def _kr_basic():
         try:
-            r = requests.get(f"https://m.stock.naver.com/api/stock/{clean_code}/basic", headers=headers, timeout=4)
+            r = _FAST_HTTP_SESSION.get(f"https://m.stock.naver.com/api/stock/{clean_code}/basic", headers=headers, timeout=2.5)
             if r.status_code == 200:
                 return r.json()
         except Exception as e:
@@ -2491,7 +2529,7 @@ def get_stock_briefing(code: str):
 
     def _kr_integ():
         try:
-            r = requests.get(f"https://m.stock.naver.com/api/stock/{clean_code}/integration", headers=headers, timeout=4)
+            r = _FAST_HTTP_SESSION.get(f"https://m.stock.naver.com/api/stock/{clean_code}/integration", headers=headers, timeout=2.8)
             if r.status_code == 200:
                 return r.json()
         except Exception as e:
@@ -2500,7 +2538,7 @@ def get_stock_briefing(code: str):
 
     def _kr_news():
         try:
-            r = requests.get(f"https://m.stock.naver.com/api/news/stock/{clean_code}?pageSize=6&page=1", headers=headers, timeout=4)
+            r = _FAST_HTTP_SESSION.get(f"https://m.stock.naver.com/api/news/stock/{clean_code}?pageSize=6&page=1", headers=headers, timeout=2.5)
             if r.status_code == 200:
                 return r.json()
         except Exception as e:
@@ -2712,9 +2750,30 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
     clean_key = f"{clean_code}:{periodType}"
     now_ts = time.time()
     cached = _stock_chart_cache.get(clean_key)
-    cache_ttl = 60 if (_parse_intraday_spec(periodType) is not None or periodType == "day") else 240
-    if cached and (now_ts - cached["ts"] < cache_ttl):
-        return cached["data"]
+    is_intra = _parse_intraday_spec(periodType) is not None or periodType == "day"
+    cache_ttl = 90 if is_intra else (600 if _is_kr_market_open_kst() else 1800)
+    if cached:
+        age = now_ts - cached["ts"]
+        if age < cache_ttl:
+            return cached["data"]
+        if age < 3600:
+            with _swr_lock:
+                should_spawn = clean_key not in _chart_swr_inflight
+                if should_spawn:
+                    _chart_swr_inflight.add(clean_key)
+            if should_spawn:
+                def _bg_chart():
+                    try:
+                        res = _fetch_stock_chart_uncached(clean_code, periodType)
+                        if isinstance(res, dict) and res.get("priceInfos"):
+                            _stock_chart_cache[clean_key] = {"ts": time.time(), "data": res}
+                    except Exception:
+                        pass
+                    finally:
+                        with _swr_lock:
+                            _chart_swr_inflight.discard(clean_key)
+                threading.Thread(target=_bg_chart, daemon=True).start()
+            return cached["data"]
     key_lock = _get_chart_key_lock(clean_key)
     with key_lock:
         now_ts = time.time()
@@ -2724,7 +2783,7 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
         result = _fetch_stock_chart_uncached(clean_code, periodType)
         if isinstance(result, dict) and result.get("priceInfos"):
             _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
-            _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=300)
+            _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=3600)
         return result
 
 def _parse_intraday_spec(periodType: str):

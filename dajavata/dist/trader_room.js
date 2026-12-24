@@ -951,6 +951,8 @@
             { key: 'dajavata_recent_stocks_v1', label: 'Ctrl+K 최근 조회 종목', type: 'json' },
             { key: 'dajavata_chart_quant_lab_v1', label: '차트 퀀트랩 활성 지표', type: 'json' },
             { key: 'dajavata_chart_quant_lab_v2', label: '차트 퀀트랩 V2 (TV TOP 15)', type: 'json' },
+            { key: 'dajavata_chart_quant_lab_v2_ui', label: '차트 퀀트랩 V2 오실레이터 UI', type: 'json' },
+            { key: 'dajavata_split_mtf_prefs_v1', label: '2분할 MTF 지표·RSI 설정', type: 'json' },
             { key: 'dajavata_chart_height_v1', label: '차트 캔버스 높이', type: 'raw' },
             { key: 'dajavata_log_scale_v1', label: '차트 로그 스케일 설정', type: 'raw' },
             { key: 'dajavata_show_vrvp_v1', label: '차트 매물대(VRVP) 표시', type: 'raw' },
@@ -2919,7 +2921,10 @@
                         <h1 id="calc-main-title">포지션 & 리스크 사이징 계산기</h1>
                         <p class="tw-desc">"진입 버튼을 누르기 전, 1회 거래에 감수할 최대 손실(1R)과 최적 계약/주수를 확정하세요."</p>
                     </div>
-                    <div class="tw-header-right">
+                    <div class="tw-header-right" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                        <button class="tw-btn tw-btn-primary tw-btn-sm" id="btn-calc-open-chart" type="button" title="입력된 종목의 AI 차트 스캐너 바로 열기">
+                            <i class="ph ph-chart-line-up"></i> 📈 AI 차트 열기
+                        </button>
                         <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-reset-calc">
                             <i class="ph ph-arrows-counter-clockwise"></i> 초기화
                         </button>
@@ -4363,6 +4368,40 @@
                 }
             });
 
+            // [v122 IMP-8] 리스크 계산기 -> 1클릭 AI 차트 스캐너 열기
+            const openChartBtn = container.querySelector('#btn-calc-open-chart');
+            if (openChartBtn) {
+                openChartBtn.addEventListener('click', () => {
+                    const rawName = String(container.querySelector('#calc-item-name')?.value || '').trim();
+                    let targetCode = String(selectedStockCode || '').trim().toUpperCase();
+                    let targetName = rawName || targetCode;
+                    const scannerSt = typeof window.ChartScanner?.getState === 'function' ? window.ChartScanner.getState() : null;
+                    const pool = [
+                        ...(Array.isArray(window.allStocks) ? window.allStocks : []),
+                        ...(Array.isArray(window.OVERSEAS_STOCKS) ? window.OVERSEAS_STOCKS : []),
+                        ...(Array.isArray(scannerSt?.overseasUniverse) ? scannerSt.overseasUniverse : [])
+                    ];
+                    if (!targetCode && rawName) {
+                        const q = rawName.toLowerCase();
+                        const exact = pool.find(s => String(s.code || '').toLowerCase() === q || String(s.name || '').toLowerCase() === q);
+                        const partial = exact || pool.find(s => String(s.name || '').toLowerCase().includes(q));
+                        if (partial && partial.code) {
+                            targetCode = String(partial.code).trim().toUpperCase();
+                            targetName = partial.name || rawName;
+                        } else if (/^(\d{6}|[A-Za-z][A-Za-z0-9.\-]{0,9})$/.test(rawName)) {
+                            targetCode = rawName.toUpperCase();
+                        }
+                    }
+                    if (!targetCode) {
+                        alert('차트로 열 국내 종목명/코드 또는 미국 티커를 먼저 입력·선택해 주세요.');
+                        return;
+                    }
+                    if (typeof window.openInDajavataScanner === 'function') {
+                        window.openInDajavataScanner(targetCode, targetName);
+                    }
+                });
+            }
+
             // 초기화 버튼 이벤트
             const resetBtn = container.querySelector('#btn-reset-calc');
             if (resetBtn) {
@@ -5102,6 +5141,7 @@
                                                 ${isSnap ? '<span class="tw-badge tw-badge-status-draft">관찰 기록</span>' : renderComplianceBadge(j.ruleCompliance, true)}
                                             </td>
                                             <td style="white-space:nowrap;">
+                                                <button class="tw-btn tw-btn-secondary tw-btn-sm btn-open-journal-chart" data-id="${j.id}" title="AI 차트 스캐너에서 종목 열기">📈 차트</button>
                                                 <button class="tw-btn tw-btn-secondary tw-btn-sm btn-view-review" data-id="${j.id}">
                                                     ${j.reviewed ? '복기 보기' : '복기 작성'}
                                                 </button>
@@ -5143,7 +5183,8 @@
                                             <td><strong style="color:#fff;">${escHtml(j.stockName)}</strong></td>
                                             <td class="${j.pnlAmount >= 0 ? 'pos' : 'neg'}">${formatTradeMoney(j.pnlAmount, j, true)}</td>
                                             <td><span class="tw-badge tw-badge-status-draft">복기 필요</span></td>
-                                            <td>
+                                            <td style="white-space:nowrap;">
+                                                <button class="tw-btn tw-btn-secondary tw-btn-sm btn-open-journal-chart" data-id="${j.id}" title="AI 차트 스캐너에서 종목 열기">📈 차트</button>
                                                 <button class="tw-btn tw-btn-primary tw-btn-sm btn-view-review" data-id="${j.id}">지금 복기하기</button>
                                             </td>
                                         </tr>
@@ -5289,6 +5330,41 @@
             if (btnSampleClose && sampleBox) {
                 btnSampleClose.addEventListener('click', () => { sampleBox.style.display = 'none'; });
             }
+
+            // [v122 IMP-8] 매매일지 -> 1클릭 AI 차트 스캐너 열기
+            container.querySelectorAll('.btn-open-journal-chart').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const id = btn.getAttribute('data-id');
+                    const target = journal.find(j => j.id === id);
+                    if (!target) return;
+                    let code = String(target.stockCode || target.code || '').trim().toUpperCase();
+                    let name = String(target.stockName || '').trim();
+                    if (!code && name) {
+                        const scannerSt = typeof window.ChartScanner?.getState === 'function' ? window.ChartScanner.getState() : null;
+                        const pool = [
+                            ...(Array.isArray(window.allStocks) ? window.allStocks : []),
+                            ...(Array.isArray(window.OVERSEAS_STOCKS) ? window.OVERSEAS_STOCKS : []),
+                            ...(Array.isArray(scannerSt?.overseasUniverse) ? scannerSt.overseasUniverse : [])
+                        ];
+                        const q = name.toLowerCase();
+                        const hit = pool.find(s => String(s.name || '').toLowerCase() === q || String(s.code || '').toLowerCase() === q)
+                            || pool.find(s => String(s.name || '').toLowerCase().includes(q));
+                        if (hit && hit.code) {
+                            code = String(hit.code).trim().toUpperCase();
+                            name = hit.name || name;
+                        } else if (/^(\d{6}|[A-Za-z][A-Za-z0-9.\-]{0,9})$/.test(name)) {
+                            code = name.toUpperCase();
+                        }
+                    }
+                    if (!code) {
+                        alert(`'${name || '종목'}'의 종목코드를 찾을 수 없어 차트를 열 수 없습니다.`);
+                        return;
+                    }
+                    if (typeof window.openInDajavataScanner === 'function') {
+                        window.openInDajavataScanner(code, name || code);
+                    }
+                });
+            });
 
             // 복기 버튼
             container.querySelectorAll('.btn-view-review').forEach(btn => {

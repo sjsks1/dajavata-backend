@@ -408,7 +408,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v121" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v122" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -736,6 +736,34 @@ def main():
         and "data-split-rsi-h" in cs_js
         and "rsiHeight: 150" in cs_js
         and ".cs-split-mtf-rsi-resizer" in cs_css,
+    )
+    guide_cs_txt = (DIST / "guide" / "chart-scanner.html").read_text(encoding="utf-8")
+    check(
+        "v122 Option C Full Master Package (7 Bug Fixes + 8 Upgrades: Replay V2, Intraday X-Axis, Light Theme, Vault 41, Backend SWR, V2 Presets/AI/Timeline/Guide, Ind-Bar Collapse, Direct Hover, SEO 33, Cross-Links)",
+        "dajavata-static-v122" in sw_txt
+        and "ChartQuantLabV2.onCandlesLoaded(slice" in cs_js
+        and "/^(?:\\d+[mh]|minute)/" in cql2_js
+        and "/^(?:\\d+[mh]|minute)/" in cql_js
+        and "refreshTheme()" in cql2_js
+        and "refreshTheme()" in cql_js
+        and "body.light-theme .cs-chart-legend-bar" in cs_css
+        and "dajavata_chart_quant_lab_v2_ui" in tr_js
+        and "dajavata_split_mtf_prefs_v1" in tr_js
+        and "cql-v2-osc-reopen" in cql2_js
+        and "aria-hidden" in app_js
+        and "_FAST_HTTP_SESSION" in main_py
+        and "_is_kr_market_open_kst" in main_py
+        and "v2_swing" in cs_js
+        and "v2_orderflow" in cs_js
+        and "cs-btn-toggle-ind-bar" in cs_js
+        and "is-ind-bar-collapsed" in cs_css
+        and "_cqlDirectHoverBound" in cql_js
+        and "33대 퀀트" in llms_txt
+        and "33대 퀀트 엔진" in guide_cs_txt
+        and "max-age=60, stale-while-revalidate=300" in headers_txt
+        and "/chart_quant_lab_v2.js" in headers_txt
+        and "btn-calc-open-chart" in tr_js
+        and "btn-open-journal-chart" in tr_js,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

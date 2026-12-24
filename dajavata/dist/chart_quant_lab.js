@@ -5026,7 +5026,7 @@
     }
 
     function fmtMiniAxisDate(t, compact = true) {
-        const isIntraday = typeof state.timeframe === 'string' && state.timeframe.toLowerCase().includes('minute');
+        const isIntraday = typeof state.timeframe === 'string' && /^(?:\d+[mh]|minute)/.test(state.timeframe);
         if (typeof t === 'number' && Number.isFinite(t)) {
             const ms = t > 1e12 ? t : t * 1000;
             const d = new Date(ms);
@@ -10757,7 +10757,7 @@
             <div class="cql-modal cql-guide-modal" role="dialog" aria-modal="true" aria-label="차트 퀀트 랩 지표 해석 가이드">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>❓ AI 차트 퀀트 랩 19대 지표 가이드</h3>
+                        <h3>❓ AI 차트 퀀트 랩 33대 지표 가이드 (V1 18 + V2 TV TOP 15)</h3>
                         <p>모든 연산은 추가 API·AI 토큰 없이 현재 차트의 실제 캔들(OHLCV)만으로 브라우저에서 즉시 계산됩니다.</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-guide-close" aria-label="닫기">×</button>
@@ -10771,9 +10771,15 @@
                     <button type="button" class="cql-fib-sel" data-qpreset="classic">📚 클래식 풀세트 (일목·5EMA·BB·스토캐스틱·ADX)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="avwap">⚓ 섀넌 AVWAP (앵커드VWAP·20일선·5단계타점)</button>
                     <button type="button" class="cql-fib-sel" data-qpreset="tvtop">🏆 트레이딩뷰 Top20 (로렌츠ML·사이퍼B·알파트렌드)</button>
+                    <button type="button" class="cql-fib-sel" data-qpreset="v2_swing">🛰️ V2 스윙 국면 (와인스타인·칼만·CHOP·돈치안)</button>
+                    <button type="button" class="cql-fib-sel" data-qpreset="v2_orderflow">💧 V2 오더플로우 반전 (CVD·포켓피벗·TD9·Z-Score)</button>
                     <button type="button" class="cql-fib-sel cql-bar-reset-btn" data-qpreset="reset">🧹 전체 OFF</button>
                 </div>
                 <div class="cql-guide-list">
+                    <div class="cql-guide-item" style="border-color:rgba(56,189,248,0.45); background:rgba(14,165,233,0.08);">
+                        <strong>🛰️ [신규 V2] TradingView TOP 15 비중복 5대 통합 팩 (15종 · 11종 인과 백테스트)</strong>
+                        <p>기존 18종과 0% 중복되는 최신 퀀트 팩입니다. ① <b>💧 오더플로우·CVD</b>(CVD 누적델타·포켓피벗/RVOL·와이코프 VSA), ② <b>🧭 국면·상대강도</b>(CHOP·허스트 국면 필터·와인스타인 Stage 1~4+맨스필드 RS), ③ <b>⏱️ 소진·파동·TPO</b>(TD 시퀀셜 9/13/TDST·자동 엘리엇 파동·마켓프로파일 TPO), ④ <b>🛰️ 칼만·가우시안·DSP</b>(적응형 칼만 필터·가우시안 4극 채널·KAMA/ER·Ehlers SuperSmoother/Laguerre RSI), ⑤ <b>📐 통계회귀·터틀</b>(거래량가중 Z-Score ±2σ·돈치안 터틀 20/55 &amp; ATR 피라미딩·2차 다항회귀 VP)를 하단 2×2 오실레이터·본차트 십자선 동기화·2분할 MTF Phase 4까지 함께 지원합니다.</p>
+                    </div>
                     <div class="cql-guide-item">
                         <strong>📐 마크 미너비니 VCP &amp; Stage 2 추세</strong>
                         <p>이동평균선 정배열·52주 고저 위치 등 8대 추세 조건과 최근 변동성 수축 구간(T1→T2→T3), 거래량 고갈 여부, 직전 수축 고점 피벗선을 표시합니다. (일봉 기준 권장)</p>
@@ -11280,6 +11286,18 @@
             state.showMl = true;
             state.showCipher = true;
             state.showAtrend = true;
+        } else if (name === 'v2_swing') {
+            if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
+                window.ChartQuantLabV2.applyCustomKeys(['weinstein', 'kalman', 'regime', 'turtle']);
+            }
+        } else if (name === 'v2_orderflow') {
+            if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
+                window.ChartQuantLabV2.applyCustomKeys(['cvd', 'pocket', 'tdseq', 'zscore']);
+            }
+        } else if (name === 'reset') {
+            if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
+                window.ChartQuantLabV2.applyCustomKeys([]);
+            }
         } else if (name === 'swing') {
             state.showVcp = true;
             state.showSmc = true;
@@ -11370,6 +11388,20 @@
     }
 
     window.ChartQuantLab = {
+        refreshTheme() {
+            if (state.showTop5 && state.top5 && !state.top5DrawerCollapsed) {
+                try { paintTop5OscCanvases(state.top5); } catch (e) {}
+            }
+            if (state.showClassic && state.classic && !state.clsDrawerCollapsed) {
+                try { paintClassicOscCanvases(state.classic); } catch (e) {}
+            }
+            if (state.showMtf && state.mtf && !state.mtfDrawerCollapsed) {
+                try { paintMtfCanvases(state.mtf); } catch (e) {}
+            }
+            if (state.showCipher && state.cipher && !state.tvDrawerCollapsed) {
+                try { renderTvOscPanel(); } catch (e) {}
+            }
+        },
         getState() {
             return {
                 showVcp: state.showVcp,
@@ -12951,12 +12983,15 @@
         overlay.id = 'cql-consensus-modal';
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-modal', 'true');
+        const v2ConsLevels = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+            ? ((window.ChartQuantLabV2.getBottomAnalysisData().levels) || [])
+            : [];
         overlay.innerHTML = `
             <div class="cql-modal cql-cons-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>🧠 19대 엔진 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${esc(st.name)} (${esc(st.code)})</h3>
-                        <p>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) · 현재가 <b>${fmtPx(lastClose, isOv)}</b> · 추가 API 0회 즉시 집계</p>
+                        <h3>🧠 33대 엔진 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${esc(st.name)} (${esc(st.code)})</h3>
+                        <p>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) · 현재가 <b>${fmtPx(lastClose, isOv)}</b> · V1 18종 + V2 활성 ${v2ConsLevels.length}종 즉시 집계</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-cons-close" aria-label="닫기">✕</button>
                 </div>
@@ -12993,6 +13028,19 @@
                     }).join('')}
                 </div>
 
+                ${v2ConsLevels.length ? `
+                <div class="cql-cons-pillar-card" style="margin-bottom:12px; border-color:rgba(56,189,248,0.35);">
+                    <div class="cql-cons-pillar-title">🛰️ Quant Lab V2 (TV TOP 15 · 활성 ${v2ConsLevels.length}종)</div>
+                    <div class="cql-cons-pills">
+                        ${v2ConsLevels.map(lv => `
+                            <div class="cql-cons-pill bias-${lv.bias === 'bull' ? 'bull' : (lv.bias === 'bear' ? 'bear' : 'neut')}">
+                                <span class="nm">${lv.icon} ${esc(lv.name)}</span>
+                                <span class="dt">${esc(lv.keyLevelsText)}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>` : ''}
+
                 <div class="cql-cons-ladder-section">
                     <div class="cql-cons-ladder-head">
                         <strong>🧲 통합 지지·저항 매그넷 래더 (AVWAP · Vol S/R · KLC · AutoFib · SuperTrend · AlphaTrend · Chandelier · NW Kernel · ICT OB/FVG · 1.2% 합류 클러스터)</strong>
@@ -13009,7 +13057,7 @@
                 </div>
 
                 <div class="cql-tm-footer">
-                    <span class="cql-disclaimer">※ 19대 엔진의 객관적 관찰 지표와 가격대를 한눈에 집계한 참고 화면이며, 최종 진입·손절 결정은 본인의 리스크 원칙에 따릅니다.</span>
+                    <span class="cql-disclaimer">※ 33대 엔진(V1 18 + V2 15)의 객관적 관찰 지표와 가격대를 한눈에 집계한 참고 화면이며, 최종 진입·손절 결정은 본인의 리스크 원칙에 따릅니다.</span>
                 </div>
             </div>
         `;
@@ -13030,5 +13078,55 @@
 
         document.body.appendChild(overlay);
         activeModalGuardCleanup = createModalA11yGuard(overlay, closeAllModals);
+    }
+
+    // [v122 IMP-5] V1/MTF/TV 12종 하단 오실레이터 캔버스 직접 호버 십자선 연동 (클릭 확대 무간섭)
+    if (!window._cqlDirectHoverBound && typeof document !== 'undefined') {
+        window._cqlDirectHoverBound = true;
+        let _lastHoverCv = null;
+        document.addEventListener('mousemove', (e) => {
+            const cv = e.target && e.target.closest ? e.target.closest('canvas.cql-mtf-canvas, canvas.cql-tv-osc-canvas') : null;
+            if (!cv) {
+                if (_lastHoverCv) {
+                    _lastHoverCv = null;
+                    if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') window.ChartQuantLab.syncCrosshairTime(null);
+                    if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') window.ChartQuantLabV2.syncCrosshairTime(null);
+                }
+                return;
+            }
+            const panel = cv.closest('#cs-top5-osc-panel, #cs-classic-osc-panel, #cs-tv-legend-osc-panel, #cs-mtf-matrix-panel');
+            if (!panel) return;
+            _lastHoverCv = cv;
+            let arr = state.candles;
+            let winBars = 90;
+            if (panel.id === 'cs-top5-osc-panel') {
+                winBars = state.top5OscBars || 90;
+            } else if (panel.id === 'cs-classic-osc-panel') {
+                winBars = state.clsOscBars || 90;
+            } else if (panel.id === 'cs-tv-legend-osc-panel') {
+                winBars = Math.min((arr || []).length, 150);
+            } else if (panel.id === 'cs-mtf-matrix-panel') {
+                arr = state.mtf && Array.isArray(state.mtf.candles) ? state.mtf.candles : null;
+                winBars = state.mtfBars || 90;
+            }
+            if (!arr || !arr.length) return;
+            const rect = cv.getBoundingClientRect();
+            const padL = 8, padR = 54;
+            const plotW = Math.max(20, rect.width - padL - padR);
+            const relX = e.clientX - rect.left - padL;
+            if (relX < 0 || relX > plotW) return;
+            const total = arr.length;
+            const win = Math.min(total, Math.max(25, winBars));
+            const start = total - win;
+            const localIdx = Math.max(0, Math.min(win - 1, Math.floor((relX / plotW) * win)));
+            const bar = arr[start + localIdx];
+            if (!bar || bar.time == null) return;
+            if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') {
+                window.ChartQuantLab.syncCrosshairTime(bar.time);
+            }
+            if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') {
+                window.ChartQuantLabV2.syncCrosshairTime(bar.time);
+            }
+        }, { passive: true });
     }
 })();

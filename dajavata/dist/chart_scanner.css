@@ -6768,3 +6768,97 @@ body.light-theme .cql-range-pill {
     color: #334155;
     border-color: #cbd5e1;
 }
+.cql-v2-osc-wrap.is-collapsed {
+    padding: 5px 10px;
+}
+.cql-v2-osc-collapsed-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #7dd3fc;
+}
+body.light-theme .cql-v2-osc-collapsed-bar {
+    color: #0369a1;
+}
+body.light-theme .cs-chart-legend-bar {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+body.light-theme .cs-indicator-toolbar {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+}
+body.light-theme .cs-cloud-selector-bar {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+}
+body.light-theme .cs-cloud-selector-bar .cs-cs-label {
+    color: #334155;
+}
+body.light-theme .cs-cloud-selector-bar .cs-cloud-chip {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cs-cloud-selector-bar .cs-cloud-chip.active {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0369a1;
+}
+body.light-theme .cs-cloud-selector-bar .cs-cs-btn {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+body.light-theme .cs-cloud-selector-bar .cs-cs-btn:hover {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0369a1;
+}
+.cs-ind-collapse-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+}
+.cs-ind-collapse-summary {
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+}
+.cs-ind-collapse-btn {
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.72);
+    color: #cbd5e1;
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.cs-ind-collapse-btn:hover {
+    border-color: #38bdf8;
+    color: #7dd3fc;
+}
+.cs-chart-legend-bar.is-ind-bar-collapsed .cs-legend-top-row,
+.cs-chart-legend-bar.is-ind-bar-collapsed .cs-cloud-selector-bar {
+    display: none !important;
+}
+.cs-chart-legend-bar.is-ind-bar-collapsed .cs-ind-collapse-row {
+    margin-bottom: 0;
+}
+body.light-theme .cs-ind-collapse-summary { color: #475569; }
+body.light-theme .cs-ind-collapse-btn {
+    background: #ffffff;
+    color: #334155;
+    border-color: #cbd5e1;
+}
+body.light-theme .cs-ind-collapse-btn:hover {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #0284c7;
+}

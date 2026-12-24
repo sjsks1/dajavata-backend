@@ -232,9 +232,10 @@
     }
 
     function formatCandleTime(t, compact = false) {
-        const isIntraday = typeof state.tf === 'string' && state.tf.toLowerCase().includes('minute');
+        const isIntraday = typeof state.tf === 'string' && /^(?:\d+[mh]|minute)/.test(state.tf);
         if (typeof t === 'number' && Number.isFinite(t)) {
-            const d = new Date(t * 1000);
+            const ms = t > 1e12 ? t : t * 1000;
+            const d = new Date(ms);
             const yy = String(d.getFullYear()).slice(-2);
             const mm = String(d.getMonth() + 1).padStart(2, '0');
             const dd = String(d.getDate()).padStart(2, '0');
@@ -2302,7 +2303,7 @@
 
         const activeOsc = buildActiveOscList();
         let wrap = document.getElementById('cql-v2-osc-wrap');
-        if (!activeOsc.length || state.oscHidden) {
+        if (!activeOsc.length) {
             if (wrap) wrap.style.display = 'none';
             return;
         }
@@ -2313,6 +2314,22 @@
             host.insertAdjacentElement('afterend', wrap);
         }
         wrap.style.display = 'block';
+        if (state.oscHidden) {
+            wrap.classList.add('is-collapsed');
+            wrap.innerHTML = `
+                <div class="cql-v2-osc-collapsed-bar">
+                    <span>📡 Quant Lab V2 하단 오실레이터 (${activeOsc.length}종 활성 · 접힘)</span>
+                    <button type="button" class="cql-v2-osc-tool-btn active" id="cql-v2-osc-reopen">▼ 다시 열기</button>
+                </div>
+            `;
+            const reopenBtn = wrap.querySelector('#cql-v2-osc-reopen');
+            if (reopenBtn) reopenBtn.addEventListener('click', () => {
+                state.oscHidden = false;
+                renderOscDrawer();
+            });
+            return;
+        }
+        wrap.classList.remove('is-collapsed');
 
         const { startIdx, endIdx } = getOscSliceBounds(state.candles.length);
         const startTxt = state.candles[startIdx] ? formatCandleTime(state.candles[startIdx].time, false) : '';
@@ -2367,7 +2384,7 @@
 
         // Bind header controls
         const closeBtn = wrap.querySelector('#cql-v2-osc-hide');
-        if (closeBtn) closeBtn.addEventListener('click', () => { state.oscHidden = true; wrap.style.display = 'none'; });
+        if (closeBtn) closeBtn.addEventListener('click', () => { state.oscHidden = true; renderOscDrawer(); });
 
         const syncBtn = wrap.querySelector('#cql-v2-osc-sync');
         if (syncBtn) {
@@ -2777,14 +2794,19 @@
         triggerRedraw();
     });
 
+    function refreshTheme() {
+        redrawOscCanvasesOnly();
+    }
+
     window.ChartQuantLabV2 = {
-        VERSION: '2.2.0',
+        VERSION: '2.3.0',
         PACKS,
         ALL_ITEMS,
         bindToolbar,
         onCandlesLoaded,
         drawOnCanvas,
         syncCrosshairTime,
+        refreshTheme,
         getBacktestEntrySets,
         getBottomAnalysisData,
         getCompactQuantSummary,
