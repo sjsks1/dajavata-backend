@@ -105,6 +105,66 @@
     max-width: 135px;
     font-weight: 600;
 }
+.cfs-chip-cnt {
+    font-size: 10px;
+    font-weight: 700;
+    color: #7dd3fc;
+    background: rgba(14, 165, 233, 0.16);
+    padding: 0 5px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+.cfs-sig-hover-tip {
+    display: none;
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    z-index: 28;
+    max-width: 390px;
+    pointer-events: none;
+    background: rgba(10, 15, 29, 0.94);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    border-radius: 9px;
+    padding: 9px 11px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    color: #f1f5f9;
+    font-size: 11.5px;
+    backdrop-filter: blur(6px);
+}
+.cfs-sht-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-weight: 800;
+    color: #7dd3fc;
+    padding-bottom: 5px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+.cfs-sht-meta {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #94a3b8;
+}
+.cfs-sht-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    margin-top: 5px;
+}
+.cfs-sht-badge {
+    font-size: 10px;
+    font-weight: 800;
+    color: #ffffff;
+    padding: 1px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+    margin-top: 1px;
+}
+.cfs-sht-body { min-width: 0; }
+.cfs-sht-name { font-weight: 700; color: #f8fafc; line-height: 1.3; }
+.cfs-sht-desc { font-size: 10.5px; color: #94a3b8; line-height: 1.38; margin-top: 2px; }
 .cfs-chip-btn {
     background: transparent;
     border: none;
@@ -922,6 +982,20 @@ body.light-theme .cfs-lib-pill.active {
     border-color: #0284c7;
     color: #0369a1;
 }
+body.light-theme .cfs-chip-cnt {
+    background: #e0f2fe;
+    color: #0369a1;
+}
+body.light-theme .cfs-sig-hover-tip {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: #0284c7;
+    color: #0f172a;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+}
+body.light-theme .cfs-sht-head { color: #0369a1; border-color: #e2e8f0; }
+body.light-theme .cfs-sht-name { color: #0f172a; }
+body.light-theme .cfs-sht-desc,
+body.light-theme .cfs-sht-meta { color: #475569; }
 body.light-theme .cfs-btn {
     background: #f1f5f9;
     border-color: #cbd5e1;

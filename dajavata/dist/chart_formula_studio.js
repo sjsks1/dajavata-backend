@@ -23,7 +23,11 @@
         visibleRange: null,
         container: null,
         activeModal: null,
-        activeParamPop: null
+        activeParamPop: null,
+        highlightFormulaId: null,
+        _lastYProbe: null,
+        _ySettleRaf1: 0,
+        _ySettleRaf2: 0
     };
 
     // Catalog of existing built-in indicators (maps cleanly to existing DOM controls)
@@ -295,11 +299,13 @@
                         ? (f.color || '#3b82f6')
                         : (f.kind === 'shading' ? (f.bullColor || '#38bdf8') : ((f.plots && f.plots[0] && f.plots[0].color) || '#38bdf8'));
                     const typeTag = f.kind === 'signal' ? '신호' : (f.kind === 'shading' ? '음영' : (f.scale === 'osc' ? '하단' : '차트'));
+                    const hitCnt = (!hidden && f.kind === 'signal' && res && res.ok && Array.isArray(res.indices)) ? res.indices.length : null;
                     const laBadge = (!hidden && res && res.ok && res.hasLookahead) ? '<span class="cfs-warn-pill" title="음수 shift(미래 이동)가 포함된 수식입니다">⚠미래이동</span>' : '';
                     return `
-                        <span class="cfs-active-chip ${hidden ? 'is-hidden' : ''} ${isErr ? 'is-error' : ''}" title="${esc(isErr ? `오류: ${res.error}` : `${f.name} (${typeTag})`)}">
+                        <span class="cfs-active-chip ${hidden ? 'is-hidden' : ''} ${isErr ? 'is-error' : ''}" data-cfs-chip-id="${esc(f.id)}" title="${esc(isErr ? `오류: ${res.error}` : `${f.name} (${typeTag}${hitCnt != null ? ` · ${hitCnt}회 포착` : ''}) — 마우스를 올리면 해당 신호만 강조됩니다`)}">
                             <span class="cfs-chip-dot" style="background:${esc(dotCol)}"></span>
                             <span class="cfs-chip-name">${esc(f.name)}</span>
+                            ${hitCnt != null ? `<span class="cfs-chip-cnt">${hitCnt}회</span>` : ''}
                             ${laBadge}
                             <button type="button" class="cfs-chip-btn" data-cfs-eye="${esc(f.id)}" title="${hidden ? '다시 표시' : '일시 숨기기'}">${hidden ? '🙈' : '👁'}</button>
                             <button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(f.id)}" title="변수 빠른 설정 / 편집">⚙</button>
@@ -311,10 +317,36 @@
                 ${ui.chipBarExpanded && actives.length > 8 ? `<button type="button" class="cfs-mini-btn" id="cfs-bar-collapse">접기</button>` : ''}
             </div>
             <div class="cfs-active-actions">
+                ${actives.some(f => f.kind === 'signal') ? `<button type="button" class="cfs-mini-btn ${ui.showSignalLabels !== false ? 'primary' : ''}" id="cfs-bar-toggle-labels" title="차트 위 패턴·신호 이름 배지 표시 전환">🏷️ 라벨 ${ui.showSignalLabels !== false ? 'ON' : 'OFF'}</button>` : ''}
                 <button type="button" class="cfs-mini-btn primary" id="cfs-bar-add">+ 추가</button>
                 <button type="button" class="cfs-mini-btn" id="cfs-bar-clear">전체 OFF</button>
             </div>
         `;
+
+        bar.querySelectorAll('[data-cfs-chip-id]').forEach(chip => {
+            chip.addEventListener('mouseenter', () => {
+                const cid = chip.getAttribute('data-cfs-chip-id');
+                if (state.highlightFormulaId !== cid) {
+                    state.highlightFormulaId = cid;
+                    triggerMainRedraw();
+                }
+            });
+            chip.addEventListener('mouseleave', () => {
+                if (state.highlightFormulaId) {
+                    state.highlightFormulaId = null;
+                    triggerMainRedraw();
+                }
+            });
+        });
+        const lblBtn = bar.querySelector('#cfs-bar-toggle-labels');
+        if (lblBtn) {
+            lblBtn.addEventListener('click', () => {
+                const cur = V.getUiPrefs().showSignalLabels !== false;
+                V.updateUiPrefs({ showSignalLabels: !cur });
+                renderActiveChipBar();
+                triggerMainRedraw();
+            });
+        }
 
         bar.querySelectorAll('[data-cfs-eye]').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -348,11 +380,167 @@
     // ------------------------------------------------------------------------
     // High-Speed Main Chart Canvas Overlay & Signal Auto-Stacking Renderer
     // ------------------------------------------------------------------------
-    function drawShape(ctx, shape, x, y, side, color) {
+    const SHORT_LABEL_MAP = [
+        [/상승\s*장악/, '상승장악'],
+        [/하락\s*장악/, '하락장악'],
+        [/샛별/, '샛별'],
+        [/석별/, '석별'],
+        [/적삼병/, '적삼병'],
+        [/흑삼병/, '흑삼병'],
+        [/해머/, '해머'],
+        [/유성/, '유성'],
+        [/상승\s*삼법/, '상승삼법'],
+        [/하락\s*삼법/, '하락삼법'],
+        [/1-2-3-4/, '1-2-3-4'],
+        [/Gilligan/i, 'Gilligan'],
+        [/Boomers/i, 'Boomers'],
+        [/Lizards/i, 'Lizards'],
+        [/Oops/i, 'Oops!'],
+        [/SlingShot/i, 'SlingShot'],
+        [/Inside\s*Day/i, 'Inside'],
+        [/Outside\s*Day/i, 'Outside'],
+        [/이격도.*투자심리/, '이격·심리'],
+        [/TRIX.*SAR/i, 'TRIX·SAR'],
+        [/RSI\s*50/, 'RSI50↑'],
+        [/RSI\s*과매도/, 'RSI반등'],
+        [/거래량.*신고가/, '거래량돌파'],
+        [/모멘텀\s*채널/, '모멘텀이탈']
+    ];
+
+    function getShortSignalLabel(formula) {
+        const raw = String((formula && formula.name) || '신호').trim();
+        for (let i = 0; i < SHORT_LABEL_MAP.length; i++) {
+            if (SHORT_LABEL_MAP[i][0].test(raw)) return SHORT_LABEL_MAP[i][1];
+        }
+        const cleaned = raw
+            .replace(/^\[[^\]]+\]\s*/, '')
+            .replace(/\([^)]*\)/g, '')
+            .replace(/[·+].*$/, '')
+            .trim();
+        return (cleaned || raw).slice(0, 7);
+    }
+
+    function drawRoundedRectPath(ctx, x, y, w, h, r) {
+        const rad = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rad);
+        ctx.arcTo(x + w, y + h, x, y + h, rad);
+        ctx.arcTo(x, y + h, x, y, rad);
+        ctx.arcTo(x, y, x + w, y, rad);
+        ctx.closePath();
+    }
+
+    function drawSignalPill(ctx, x, y, yAnchor, label, side, color, isHighlight, dimmed) {
+        const light = isLight();
+        const prefix = side === 'sell' ? '▼ ' : '▲ ';
+        const text = `${prefix}${label}`;
         ctx.save();
+        if (dimmed) ctx.globalAlpha = 0.22;
+        ctx.font = `${isHighlight ? '800' : '700'} 10.5px Pretendard, system-ui, -apple-system, sans-serif`;
+        const tw = ctx.measureText(text).width;
+        const padX = 6;
+        const w = Math.ceil(tw + padX * 2);
+        const h = 17;
+        const bx = Math.round(x - w / 2);
+        const by = Math.round(y - h / 2);
+
+        // Thin connector guide stem from candle wick to pill
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = dimmed ? 0.14 : (isHighlight ? 0.9 : 0.55);
+        ctx.lineWidth = isHighlight ? 1.4 : 1;
+        ctx.beginPath();
+        ctx.moveTo(x, yAnchor);
+        ctx.lineTo(x, side === 'sell' ? (by + h) : by);
+        ctx.stroke();
+
+        // Pill background & crisp colored border
+        ctx.globalAlpha = dimmed ? 0.24 : 0.96;
+        drawRoundedRectPath(ctx, bx, by, w, h, 4.5);
+        ctx.fillStyle = isHighlight
+            ? color
+            : (light ? 'rgba(255, 255, 255, 0.96)' : 'rgba(11, 17, 32, 0.92)');
+        ctx.fill();
+        ctx.lineWidth = isHighlight ? 1.8 : 1.15;
+        ctx.strokeStyle = isHighlight ? (light ? '#0f172a' : '#f8fafc') : color;
+        ctx.stroke();
+
+        // Label text
+        ctx.fillStyle = isHighlight
+            ? '#ffffff'
+            : (light ? '#0f172a' : '#f8fafc');
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, x, y + 0.5);
+
+        // Colored prefix triangle accent when not highlighted
+        if (!isHighlight) {
+            ctx.fillStyle = color;
+            ctx.textAlign = 'left';
+            ctx.fillText(prefix.trim(), bx + padX, y + 0.5);
+        }
+        ctx.restore();
+        return { x1: bx - 2, y1: by - 2, x2: bx + w + 2, y2: by + h + 2 };
+    }
+
+    function scheduleYScaleSettleCheck() {
+        if (!state.seriesRef || !state.redrawCb || !state._lastYProbe) return;
+        const checkOnce = () => {
+            const ser = state.seriesRef;
+            const pr = state._lastYProbe;
+            if (!ser || !pr) return false;
+            const curY1 = ser.priceToCoordinate(pr.p1);
+            const curY2 = ser.priceToCoordinate(pr.p2);
+            if (curY1 == null || curY2 == null) return false;
+            if (Math.abs(curY1 - pr.y1) >= 0.75 || Math.abs(curY2 - pr.y2) >= 0.75) {
+                triggerMainRedraw();
+                return true;
+            }
+            return false;
+        };
+        if (state._ySettleRaf1) cancelAnimationFrame(state._ySettleRaf1);
+        if (state._ySettleRaf2) cancelAnimationFrame(state._ySettleRaf2);
+        if (state._ySettleTimer) clearTimeout(state._ySettleTimer);
+        state._ySettleRaf1 = requestAnimationFrame(() => {
+            state._ySettleRaf1 = 0;
+            if (!checkOnce()) {
+                state._ySettleRaf2 = requestAnimationFrame(() => {
+                    state._ySettleRaf2 = 0;
+                    checkOnce();
+                });
+            }
+        });
+        state._ySettleTimer = setTimeout(() => {
+            state._ySettleTimer = 0;
+            checkOnce();
+        }, 110);
+    }
+
+    function ensureChartYScaleSyncListeners() {
+        const tvBox = document.getElementById('cs-tv-chart');
+        if (!tvBox || tvBox.dataset.cfsYsyncBound) return;
+        tvBox.dataset.cfsYsyncBound = '1';
+        let dragging = false;
+        tvBox.addEventListener('pointerdown', () => { dragging = true; }, { passive: true });
+        window.addEventListener('pointermove', () => {
+            if (dragging) scheduleYScaleSettleCheck();
+        }, { passive: true });
+        window.addEventListener('pointerup', () => {
+            if (dragging) {
+                dragging = false;
+                scheduleYScaleSettleCheck();
+            }
+        }, { passive: true });
+        tvBox.addEventListener('wheel', () => scheduleYScaleSettleCheck(), { passive: true });
+        tvBox.addEventListener('dblclick', () => scheduleYScaleSettleCheck(), { passive: true });
+    }
+
+    function drawShape(ctx, shape, x, y, side, color, isHighlight, dimmed) {
+        ctx.save();
+        if (dimmed) ctx.globalAlpha = 0.22;
         ctx.fillStyle = color;
-        ctx.strokeStyle = isLight() ? '#ffffff' : '#0f172a';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = isHighlight ? '#ffffff' : (isLight() ? '#ffffff' : '#0f172a');
+        ctx.lineWidth = isHighlight ? 2.0 : 1.2;
         ctx.beginPath();
         if (shape === 'diamond') {
             ctx.moveTo(x, y - 6);
@@ -464,6 +652,7 @@
     function drawOnCanvas(ctx, chart, series) {
         state.chartRef = chart;
         state.seriesRef = series;
+        ensureChartYScaleSyncListeners();
         const V = window.ChartFormulaVault;
         if (!V || !ctx || !chart || !series || !state.candles.length) return;
         const actives = V.getActiveFormulas();
@@ -476,6 +665,23 @@
         const toIdx = lr ? Math.min(N - 1, Math.ceil(lr.to) + 2) : N - 1;
         state.visibleRange = { from: fromIdx, to: toIdx };
 
+        // Record current Y-scale probe & verify after LightweightCharts' async rAF auto-scale completes
+        const probeLoBar = state.candles[fromIdx] || state.candles[0];
+        const probeHiBar = state.candles[toIdx] || state.candles[N - 1];
+        if (probeLoBar && probeHiBar) {
+            const p1 = probeLoBar.low;
+            const p2 = probeHiBar.high !== p1 ? probeHiBar.high : p1 * 1.05;
+            const y1 = series.priceToCoordinate(p1);
+            const y2 = series.priceToCoordinate(p2);
+            if (y1 != null && y2 != null) {
+                state._lastYProbe = { p1, p2, y1, y2 };
+                scheduleYScaleSettleCheck();
+            }
+        }
+
+        const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, ctx.canvas.width - 72);
+        const canvasH = ctx.canvas.height || 520;
+
         // Sync lower custom oscillator range smoothly if visible range shifted
         const ui = V.getUiPrefs();
         if (ui.syncMainRange && document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
@@ -484,11 +690,18 @@
 
         const buyStack = new Map();
         const sellStack = new Map();
+        const placedRects = [];
+        const showLabels = ui.showSignalLabels !== false;
+        const hlId = state.highlightFormulaId;
+
+        const rectsOverlap = (a, b) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
 
         actives.forEach(f => {
             if (V.isHidden(f.id)) return;
             const res = state.results.get(f.id);
             if (!res || !res.ok) return;
+            const isHl = hlId === f.id;
+            const isDim = !!(hlId && hlId !== f.id);
 
             // 1) Price-scale Overlays
             if (res.kind === 'indicator' && res.scale === 'price') {
@@ -507,21 +720,22 @@
                 res.plots.forEach(pl => {
                     const arr = pl.values;
                     ctx.save();
+                    if (isDim) ctx.globalAlpha = 0.25;
                     ctx.strokeStyle = pl.color;
                     ctx.fillStyle = pl.color;
-                    ctx.lineWidth = pl.width || 1.6;
+                    ctx.lineWidth = (pl.width || 1.6) + (isHl ? 0.9 : 0);
                     if (pl.style === 'dashed') ctx.setLineDash([5, 4]);
 
                     if (pl.style === 'histogram') {
                         const zeroY = series.priceToCoordinate(0);
-                        const baseY = zeroY != null ? zeroY : ctx.canvas.height;
+                        const baseY = zeroY != null ? zeroY : canvasH;
                         for (let i = fromIdx; i <= toIdx; i++) {
                             const v = arr[i];
                             if (!Number.isFinite(v)) continue;
                             const x = ts.timeToCoordinate(state.candles[i].time);
                             const y = series.priceToCoordinate(v);
-                            if (x == null || y == null) continue;
-                            ctx.globalAlpha = 0.45;
+                            if (x == null || y == null || x < 0 || x > plotW) continue;
+                            ctx.globalAlpha = isDim ? 0.14 : 0.45;
                             ctx.fillRect(x - 2, Math.min(y, baseY), 4, Math.max(1, Math.abs(baseY - y)));
                         }
                     } else {
@@ -532,7 +746,7 @@
                             if (!Number.isFinite(v)) { started = false; continue; }
                             const x = ts.timeToCoordinate(state.candles[i].time);
                             const y = series.priceToCoordinate(v);
-                            if (x == null || y == null) { started = false; continue; }
+                            if (x == null || y == null || x < 0 || x > plotW) { started = false; continue; }
                             if (!started) { ctx.moveTo(x, y); started = true; }
                             else ctx.lineTo(x, y);
                         }
@@ -542,21 +756,47 @@
                 });
             }
 
-            // 2) Signal Markers with Auto-Stacking
+            // 2) Signal Markers with Crisp Pattern Pill Labels + 2D Overlap Collision Guard
             if (res.kind === 'signal' && Array.isArray(res.indices)) {
                 const isSell = res.side === 'sell';
+                const shortLbl = getShortSignalLabel(f);
                 for (let k = 0; k < res.indices.length; k++) {
                     const i = res.indices[k];
                     if (i < fromIdx || i > toIdx) continue;
                     const bar = state.candles[i];
                     const x = ts.timeToCoordinate(bar.time);
                     const yBase = series.priceToCoordinate(isSell ? bar.high : bar.low);
-                    if (x == null || yBase == null) continue;
+                    if (x == null || yBase == null || x < 4 || x > plotW - 4) continue;
                     const stackMap = isSell ? sellStack : buyStack;
                     const tier = stackMap.get(i) || 0;
                     stackMap.set(i, tier + 1);
-                    const y = isSell ? (yBase - 14 - tier * 15) : (yBase + 14 + tier * 15);
-                    drawShape(ctx, res.shape, x, y, res.side, res.color);
+
+                    if (showLabels) {
+                        const estW = Math.max(44, shortLbl.length * 10 + 22);
+                        let chosenY = null;
+                        for (let step = tier; step < tier + 5; step++) {
+                            const candY = isSell ? (yBase - 18 - step * 20) : (yBase + 18 + step * 20);
+                            if (candY < 13 || candY > canvasH - 13) continue;
+                            const candRect = { x1: x - estW / 2 - 2, y1: candY - 10, x2: x + estW / 2 + 2, y2: candY + 10 };
+                            if (candRect.x1 < 2 || candRect.x2 > plotW - 2) continue;
+                            let hit = false;
+                            for (let r = 0; r < placedRects.length; r++) {
+                                if (rectsOverlap(candRect, placedRects[r])) { hit = true; break; }
+                            }
+                            if (!hit) { chosenY = candY; break; }
+                        }
+                        if (chosenY != null) {
+                            const box = drawSignalPill(ctx, x, chosenY, yBase, shortLbl, res.side, res.color, isHl, isDim);
+                            placedRects.push(box);
+                        } else {
+                            // Ultra-dense fallback: crisp directional triangle right at candle wick
+                            const yFallback = Math.max(12, Math.min(canvasH - 12, isSell ? (yBase - 11 - tier * 11) : (yBase + 11 + tier * 11)));
+                            drawShape(ctx, 'triangle', x, yFallback, res.side, res.color, isHl, isDim);
+                        }
+                    } else {
+                        const y = Math.max(12, Math.min(canvasH - 12, isSell ? (yBase - 14 - tier * 15) : (yBase + 14 + tier * 15)));
+                        drawShape(ctx, res.shape, x, y, res.side, res.color, isHl, isDim);
+                    }
                 }
             }
         });
@@ -937,8 +1177,78 @@
         requestAnimationFrame(redrawOscCanvasesOnly);
     }
 
+    function renderSignalHoverTip(timeVal) {
+        const box = document.getElementById('cs-chart-canvas-box');
+        if (!box) return;
+        let tip = document.getElementById('cfs-sig-hover-tip');
+        const V = window.ChartFormulaVault;
+        if (timeVal == null || !V || !state.candles.length) {
+            if (tip) tip.style.display = 'none';
+            return;
+        }
+        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'signal');
+        if (!actives.length) {
+            if (tip) tip.style.display = 'none';
+            return;
+        }
+        const targetKey = typeof timeVal === 'object' && timeVal.year
+            ? `${timeVal.year}-${String(timeVal.month).padStart(2, '0')}-${String(timeVal.day).padStart(2, '0')}`
+            : String(timeVal);
+        let idx = -1;
+        for (let i = state.candles.length - 1; i >= 0; i--) {
+            const bt = state.candles[i].time;
+            const bk = typeof bt === 'object' && bt.year
+                ? `${bt.year}-${String(bt.month).padStart(2, '0')}-${String(bt.day).padStart(2, '0')}`
+                : String(bt);
+            if (bk === targetKey) { idx = i; break; }
+        }
+        if (idx < 0) {
+            if (tip) tip.style.display = 'none';
+            return;
+        }
+        const hits = [];
+        actives.forEach(f => {
+            const res = state.results.get(f.id);
+            if (res && res.ok && res.kind === 'signal' && Array.isArray(res.indices) && res.indices.includes(idx)) {
+                hits.push({ formula: f, res });
+            }
+        });
+        if (!hits.length) {
+            if (tip) tip.style.display = 'none';
+            return;
+        }
+        if (!tip) {
+            tip = document.createElement('div');
+            tip.id = 'cfs-sig-hover-tip';
+            tip.className = 'cfs-sig-hover-tip';
+            box.appendChild(tip);
+        }
+        const bar = state.candles[idx];
+        const dateStr = fmtAxisDate(bar.time, isIntradayTf(state.tf));
+        const closeStr = Number.isFinite(bar.close)
+            ? (state.isOverseas ? `$${Number(bar.close).toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `${Math.round(bar.close).toLocaleString()}원`)
+            : '-';
+        tip.style.display = 'block';
+        tip.innerHTML = `
+            <div class="cfs-sht-head">
+                <span>🧩 포착 패턴 · 신호 (${hits.length}건)</span>
+                <span class="cfs-sht-meta">${esc(dateStr)} · 종가 ${esc(closeStr)}</span>
+            </div>
+            ${hits.map(({ formula: f, res }) => `
+                <div class="cfs-sht-row">
+                    <span class="cfs-sht-badge" style="background:${esc(res.color)};">${res.side === 'sell' ? '▼ 매도' : '▲ 매수'}</span>
+                    <div class="cfs-sht-body">
+                        <div class="cfs-sht-name">${esc(f.name)}</div>
+                        ${f.desc ? `<div class="cfs-sht-desc">${esc(f.desc)}</div>` : ''}
+                    </div>
+                </div>
+            `).join('')}
+        `;
+    }
+
     function syncCrosshairTime(timeVal) {
         state.hoverTime = timeVal != null ? timeVal : null;
+        renderSignalHoverTip(state.hoverTime);
         if (document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
             redrawOscCanvasesOnly();
         }
@@ -2182,7 +2492,7 @@
     }
 
     window.ChartFormulaStudio = {
-        VERSION: '3.2.0',
+        VERSION: '3.3.0',
         bindToolbar,
         onCandlesLoaded,
         drawBackground,
