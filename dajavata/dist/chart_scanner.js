@@ -7956,6 +7956,7 @@
         indBtns.forEach(btn => {
             btn.addEventListener('click', () => {
                 const ind = btn.getAttribute('data-ind');
+                if (!ind) return; // data-ind 없는 팝오버/실행 버튼(Quant Lab V2 5대 팩 등)의 active 상태 보호
 
                 // ⚡ app3.py 고확률(스윕 검증) 구름대만 필터링
                 if (ind === 'high-prob') {

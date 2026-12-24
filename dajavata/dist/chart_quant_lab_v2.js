@@ -2411,6 +2411,7 @@
         const pop = document.getElementById('cs-ql2-popover');
         if (pop) pop.remove();
         state.openPopoverPack = null;
+        updatePackButtons();
     }
 
     function openPopoverForPack(packId, anchorBtn) {
@@ -2422,6 +2423,7 @@
         const pk = PACK_BY_ID[packId];
         if (!pk || !anchorBtn) return;
         state.openPopoverPack = packId;
+        updatePackButtons();
 
         const pop = document.createElement('div');
         pop.id = 'cs-ql2-popover';
