@@ -1949,7 +1949,7 @@
     window.addEventListener('dajavata:watchlist-updated', refreshEventsLockupAlerts);
     window.addEventListener('dajavata:vault-restored', refreshEventsLockupAlerts);
 
-    document.addEventListener('DOMContentLoaded', () => {
+    const _bootMarketNoteDeepLink = () => {
         try {
             const sp = new URLSearchParams(window.location.search);
             if (sp.get('view') === 'market-note') {
@@ -1961,5 +1961,10 @@
                 }, 60);
             }
         } catch (e) {}
-    });
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', _bootMarketNoteDeepLink);
+    } else {
+        _bootMarketNoteDeepLink();
+    }
 })();

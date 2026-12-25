@@ -631,6 +631,19 @@
 
     // Dependency Auto-Bundler (for exporting/importing formulas referencing 일반함수)
     function exportBundle(ids) {
+        const isOwner = (() => {
+            try { return sessionStorage.getItem('dajavata_admin') === '1' && localStorage.getItem('dajavata_owner_studio_v1') === '1'; } catch (e) { return false; }
+        })();
+        if (!isOwner) {
+            // [v140 P0-05] Never expose raw official formula source code to unauthenticated visitors
+            const safeAll = exportAllSync();
+            return {
+                schema: 'dajavata_formula_bundle_v1',
+                exportedAt: new Date().toISOString(),
+                count: (safeAll.formulas || []).length,
+                formulas: safeAll.formulas || []
+            };
+        }
         const idSet = new Set(Array.isArray(ids) && ids.length ? ids : mem.formulas.map(f => f.id));
         const picked = mem.formulas.filter(f => idSet.has(f.id));
         const ufByName = new Map(getUserFunctions().map(u => [u.name.toLowerCase(), u]));
@@ -710,6 +723,43 @@
             return normalizeFormula(raw);
         };
         const normList = arr.filter(isPlausibleRaw).map(hydrateEntry).filter(Boolean);
+        // [v140 P0-05] If redacted libraryRef entries arrived before official library loaded, auto-hydrate asynchronously once loaded
+        const pendingLibRefs = arr.filter(r => r && r.libraryRef && r.id && !normList.some(n => n.id === r.id));
+        if (pendingLibRefs.length > 0 && typeof loadOfficialLibrary === 'function') {
+            loadOfficialLibrary().then(() => {
+                let hydrated = 0;
+                pendingLibRefs.forEach(raw => {
+                    const libSrc = mem.library.find(x => x && x.id === raw.id);
+                    if (!libSrc) return;
+                    const copy = cloneDeep(libSrc);
+                    if (raw.params && typeof raw.params === 'object') {
+                        copy.params = { ...(libSrc.params || {}), ...raw.params };
+                    }
+                    const norm = normalizeFormula(copy);
+                    if (norm) {
+                        const idx = mem.formulas.findIndex(f => f.id === norm.id);
+                        if (idx >= 0) mem.formulas[idx] = norm;
+                        else mem.formulas.unshift(norm);
+                        hydrated++;
+                    }
+                });
+                if (hydrated > 0) {
+                    if (Array.isArray(payload.activeIds)) {
+                        const byId = new Map(mem.formulas.map(f => [f.id, f]));
+                        payload.activeIds.forEach(aid => {
+                            if (byId.has(aid) && !mem.activeIds.includes(aid) && mem.activeIds.length < MAX_ACTIVE) {
+                                mem.activeIds.push(aid);
+                            }
+                        });
+                    }
+                    persistMeta();
+                    try { window.dispatchEvent(new CustomEvent('dajavata:formula-vault-changed', { detail: { reason: 'hydrate-lib-ref' } })); } catch (e) {}
+                }
+            }).catch(() => {});
+            if (normList.length === 0) {
+                return { ok: true, imported: pendingLibRefs.length, pendingHydration: true };
+            }
+        }
         if (arr.length > 0 && normList.length === 0) {
             return { ok: false, imported: 0, error: '유효한 수식 항목을 파싱할 수 없어 기존 보관함을 보존했습니다.' };
         }

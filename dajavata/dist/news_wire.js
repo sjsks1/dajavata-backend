@@ -1715,7 +1715,7 @@
     });
 
     // Deep-link auto-open ONLY when URL explicitly requests ?view=news-wire (ZERO cost on Main Home!)
-    document.addEventListener('DOMContentLoaded', () => {
+    const _bootNewsWireDeepLink = () => {
         try {
             const sp = new URLSearchParams(window.location.search);
             if (sp.get('view') === 'news-wire') {
@@ -1726,5 +1726,10 @@
                 }, 60);
             }
         } catch (e) {}
-    });
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', _bootNewsWireDeepLink);
+    } else {
+        _bootNewsWireDeepLink();
+    }
 })();

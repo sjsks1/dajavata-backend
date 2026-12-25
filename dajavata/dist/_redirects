@@ -2,3 +2,6 @@
 /company/post-mvx3l4ov-hh7k13 /company/ 301
 /analyzer /?view=scanner 301
 /analyzer/ /?view=scanner 301
+/math /books/ 301
+/math/ /books/ 301
+/math/* /books/ 301

@@ -107,8 +107,8 @@ async def _render_github_actions_watchdog():
         try:
             kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
             hm = kst_now.hour * 100 + kst_now.minute
-            is_wd_active = (kst_now.weekday() < 5) and (825 <= hm <= 2135)
-            is_we_active = (kst_now.weekday() >= 5) and ((1025 <= hm <= 1115) or (1825 <= hm <= 1915))
+            is_wd_active = (kst_now.weekday() < 5) and (832 <= hm <= 2145)
+            is_we_active = (kst_now.weekday() >= 5) and ((1032 <= hm <= 1125) or (1832 <= hm <= 1925))
             if (is_wd_active or is_we_active) and (time.time() - last_dispatch_ts > 2700.0):
                 def _check_and_dispatch():
                     r = _FAST_HTTP_SESSION.get(
@@ -129,7 +129,7 @@ async def _render_github_actions_watchdog():
                         int(m.group(4)), int(m.group(5)), tzinfo=kst_tz
                     )
                     age_min = (datetime.datetime.now(kst_tz) - upd_dt).total_seconds() / 60.0
-                    if age_min <= 68.0:
+                    if age_min <= 78.0:
                         return False, f"fresh({age_min:.1f}m)"
                     disp = _FAST_HTTP_SESSION.post(
                         "https://api.github.com/repos/sjsks1/dajavata-backend/actions/workflows/update-data.yml/dispatches",
@@ -148,6 +148,8 @@ async def _render_github_actions_watchdog():
                 if ok_disp:
                     last_dispatch_ts = time.time()
                     print(f"[Watchdog] Self-healing workflow_dispatch triggered: {note}", flush=True)
+                elif note.startswith("dispatched("):
+                    print(f"[Watchdog] workflow_dispatch non-2xx (check GITHUB_PAT): {note}", flush=True)
         except Exception as we:
             print(f"[Watchdog] Check warning: {type(we).__name__}", flush=True)
         await asyncio.sleep(900)
@@ -538,6 +540,14 @@ def sanitize_insight_post(post: dict) -> dict:
     if not isinstance(post, dict):
         return post
     post["title"] = sanitize_html_content(str(post.get("title", ""))).strip()
+    if "summary" in post and post.get("summary") is not None:
+        post["summary"] = sanitize_html_content(str(post.get("summary") or "")).strip()
+    if isinstance(post.get("quick_scan"), dict):
+        qs_clean = dict(post["quick_scan"])
+        for qk in ("highlight", "summary"):
+            if qk in qs_clean and qs_clean[qk] is not None:
+                qs_clean[qk] = sanitize_html_content(str(qs_clean[qk])).strip()
+        post["quick_scan"] = qs_clean
     blocks = post.get("blocks", [])
     if isinstance(blocks, list):
         sanitized_blocks = []
@@ -551,6 +561,13 @@ def sanitize_insight_post(post: dict) -> dict:
                     b_copy["text"] = sanitize_html_content(str(raw_text))
                 elif raw_text is None:
                     b_copy["text"] = ""
+            if "caption" in b_copy and b_copy.get("caption") is not None:
+                b_copy["caption"] = sanitize_html_content(str(b_copy.get("caption") or "")).strip()
+            if "rows" in b_copy and isinstance(b_copy.get("rows"), list):
+                b_copy["rows"] = [
+                    [sanitize_html_content(str(cell or "")).strip() for cell in row]
+                    for row in b_copy["rows"] if isinstance(row, list)
+                ]
             if "html" in b_copy:
                 raw_html = b_copy.get("html")
                 if raw_html is not None and str(raw_html).strip() not in ("None", "null", ""):
@@ -1550,7 +1567,7 @@ def _trigger_themes_bg_refresh(raw_themes_snapshot: list, kst_dt: datetime.datet
 def get_themes(response: Response):
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now_t = time.time()
-    if _themes_response_cache["data"] is not None and (now_t - _themes_response_cache["ts"] < 30.0):
+    if _themes_response_cache["data"] is not None and (now_t - _themes_response_cache["ts"] < 180.0):
         return _themes_response_cache["data"]
     cache_candidates = [
         'data/theme_cache.json',
@@ -1559,6 +1576,37 @@ def get_themes(response: Response):
         os.path.join(os.path.dirname(__file__), 'data', 'theme_cache.json'),
         os.path.join(os.path.dirname(__file__), '..', 'data', 'theme_cache.json'),
     ]
+
+    # [v140 P0-07] Render [skip ci] 환경에서도 GitHub Raw 최신 theme_cache.json을 ETag로 5분 주기 비차단 조회
+    raw_list_seed = None
+    try:
+        raw_entry = _RAW_JSON_ETAG_CACHE.get("theme_cache.json")
+        if raw_entry and (now_t - float(raw_entry.get("ts") or 0) < 300.0):
+            raw_list_seed = raw_entry.get("data")
+        else:
+            hdrs = {"User-Agent": "DAJAVATA-Backend/1.0"}
+            if raw_entry and raw_entry.get("etag"):
+                hdrs["If-None-Match"] = raw_entry["etag"]
+            rr = _FAST_HTTP_SESSION.get(f"{_GITHUB_RAW_DATA_BASE}/theme_cache.json", headers=hdrs, timeout=3)
+            if rr.status_code == 304 and raw_entry:
+                raw_entry["ts"] = now_t
+                raw_list_seed = raw_entry.get("data")
+            elif rr.status_code == 200:
+                parsed_th = rr.json()
+                if isinstance(parsed_th, list) and len(parsed_th) > 0:
+                    _RAW_JSON_ETAG_CACHE["theme_cache.json"] = {"ts": now_t, "etag": rr.headers.get("ETag") or "", "data": parsed_th}
+                    raw_list_seed = parsed_th
+    except Exception:
+        if _RAW_JSON_ETAG_CACHE.get("theme_cache.json"):
+            raw_list_seed = _RAW_JSON_ETAG_CACHE["theme_cache.json"].get("data")
+
+    if isinstance(raw_list_seed, list) and len(raw_list_seed) > 0:
+        kst_now_dt = now_kst()
+        seed_payload = _themes_response_cache["data"] or _format_themes_payload(raw_list_seed, kst_now_dt)
+        _themes_response_cache["ts"] = now_t
+        _themes_response_cache["data"] = seed_payload
+        _trigger_themes_bg_refresh(raw_list_seed, kst_now_dt)
+        return seed_payload
 
     # 1. theme_cache.json 파일 후보군 중 가장 최신 파일 우선 검증 ([v138 P1-02] 비차단 SWR 즉시응답)
     existing_caches = [f for f in cache_candidates if os.path.exists(f) and os.path.getsize(f) > 10]
@@ -1663,14 +1711,32 @@ def get_themes(response: Response):
 
 _live_krx_market_cache = {"ts": 0.0, "map": {}}
 _live_krx_market_lock = threading.Lock()
+_live_krx_bg_inflight = False
 
-def get_live_krx_market_map(max_age_sec: int = 120):
+def get_live_krx_market_map(max_age_sec: int = 120, non_blocking: bool = False):
     """
     네이버 증권 KOSPI/KOSDAQ 전 종목 실시간 시세(현재가·등락률·시가총액) 병렬 스냅샷 (2분 메모리 캐시)
     -> /api/stocks/fundamentals, /api/themes/detail, /api/quant/hub 전 카테고리에 실시간 가격 자동 오버레이
+    [v140 P1-12] non_blocking=True 호출 시 40요청 동기 블로킹 대신 백그라운드 갱신 트리거 후 즉시 반환
     """
+    global _live_krx_bg_inflight
     now_ts = time.time()
     if _live_krx_market_cache["map"] and (now_ts - _live_krx_market_cache["ts"] < max_age_sec):
+        return _live_krx_market_cache["map"]
+
+    if non_blocking:
+        if not _live_krx_bg_inflight:
+            _live_krx_bg_inflight = True
+            def _bg_krx():
+                global _live_krx_bg_inflight
+                try:
+                    get_live_krx_market_map(max_age_sec=max_age_sec, non_blocking=False)
+                finally:
+                    _live_krx_bg_inflight = False
+            try:
+                threading.Thread(target=_bg_krx, daemon=True).start()
+            except Exception:
+                _live_krx_bg_inflight = False
         return _live_krx_market_cache["map"]
 
     with _live_krx_market_lock:
@@ -1814,7 +1880,7 @@ def resolve_theme_details(theme_name: str):
                 if not data or len(data) == 0:
                     continue
                 
-                live_map = get_live_krx_market_map()
+                live_map = get_live_krx_market_map(non_blocking=True)
                 upd_s = now_kst().strftime("%m.%d %H:%M") if live_map else None
 
                 # 1. Exact match
@@ -1880,8 +1946,8 @@ def get_stocks_fundamentals(response: Response):
             with open(file_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
 
-            # 국내 전 종목 실시간 시세·등락률·시가총액 자동 오버레이
-            live_map = get_live_krx_market_map()
+            # 국내 전 종목 실시간 시세·등락률·시가총액 비차단 오버레이 ([v140 P1-12])
+            live_map = get_live_krx_market_map(non_blocking=True)
             if live_map:
                 now_k = now_kst()
                 update_str = now_k.strftime("%m.%d %H:%M")
@@ -3670,8 +3736,8 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 except Exception:
                     pass
 
-            # 국내 일봉(dayCandle): 1차로 만 3년(약 750거래일) 기간 지정 API 호출 (약 0.2초, 외인보유율 포함)
-            if periodType == "dayCandle":
+            # 국내 일봉(dayCandle / day): 1차로 만 3년(약 750거래일) 기간 지정 API 호출 ([v140 P1-12] day 별칭 통일)
+            if periodType in ("dayCandle", "day"):
                 try:
                     kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
                     end_dt_s = kst_now.strftime("%Y%m%d") + "0000"
@@ -3923,76 +3989,132 @@ def _load_local_quant_hub_fast(candidates: List[str]) -> Optional[dict]:
 
 
 def _build_quant_hub_live_payload(candidates: List[str]) -> Optional[dict]:
-    payload = _load_freshest_json_with_raw(candidates, "quant_hub_cache.json", min_size=500)
-    if not payload:
+    payload_src = _load_freshest_json_with_raw(candidates, "quant_hub_cache.json", min_size=500)
+    if not payload_src:
         return None
-    # Shallow/nested overlay on a fresh copy so _RAW_JSON_ETAG_CACHE is not mutated in place
-    payload = json.loads(json.dumps(payload))
+    # [v140 P0-06] Render 512MB RAM OOM 방지: 3MB 전체 json.loads(json.dumps()) 4중 복제 제거 -> KR 오버레이 슬라이스만 얕은 복사
+    payload = dict(payload_src)
     live_map = get_live_krx_market_map()
     live_themes = fetch_live_naver_theme_rankings()
     if live_map:
         try:
-            kr_rising = (payload.get("rising") or {}).get("kr") or {}
-            for item in (kr_rising.get("top") or []):
-                lv = live_map.get(str(item.get("s") or ""))
-                if lv:
-                    item["price"] = lv["price"]
-                    item["day1"] = lv["day1"]
-                    if lv["marcap"] > 0:
-                        item["marcap"] = lv["marcap"]
-            for lst in (kr_rising.get("lists") or {}).values():
-                for item in (lst or []):
+            if isinstance(payload.get("rising"), dict):
+                rising_c = dict(payload["rising"])
+                kr_r = dict(rising_c.get("kr") or {})
+                kr_r["top"] = [dict(x) for x in (kr_r.get("top") or [])]
+                kr_lists = {}
+                for lk, lv_list in (kr_r.get("lists") or {}).items():
+                    kr_lists[lk] = [dict(x) for x in (lv_list or [])]
+                kr_r["lists"] = kr_lists
+                rising_c["kr"] = kr_r
+                payload["rising"] = rising_c
+                for item in kr_r["top"]:
                     lv = live_map.get(str(item.get("s") or ""))
                     if lv:
                         item["price"] = lv["price"]
                         item["day1"] = lv["day1"]
                         if lv["marcap"] > 0:
                             item["marcap"] = lv["marcap"]
-            for item in ((payload.get("promising") or {}).get("kr") or []):
-                lv = live_map.get(str(item.get("s") or ""))
-                if lv:
-                    item["px"] = lv["price"]
-                    item["chg"] = lv["day1"]
-                    if lv["marcap"] > 0:
-                        item["mc"] = lv["marcap"]
-            mv_kr = (payload.get("market_view") or {}).get("kr") or []
-            for item in mv_kr:
-                lv = live_map.get(str(item.get("ticker") or ""))
-                if lv:
-                    item["price"] = lv["price"]
-                    item["chg"] = lv["day1"]
-                    if lv["marcap"] > 0:
-                        item["marketCap"] = lv["marcap"]
-            mv_kr.sort(key=lambda x: float(x.get("marketCap") or 0), reverse=True)
-            for grp in ((payload.get("peer") or {}).get("kr") or []):
-                t_nm = grp.get("name", "")
-                if live_themes and t_nm in live_themes:
-                    grp["chg"] = round(float(live_themes[t_nm].get("day1Pos") or 0), 2)
-                peers = grp.get("peers") or []
-                for pr in peers:
-                    lv = live_map.get(str(pr.get("code") or ""))
+                for lst in kr_r["lists"].values():
+                    for item in lst:
+                        lv = live_map.get(str(item.get("s") or ""))
+                        if lv:
+                            item["price"] = lv["price"]
+                            item["day1"] = lv["day1"]
+                            if lv["marcap"] > 0:
+                                item["marcap"] = lv["marcap"]
+            if isinstance(payload.get("promising"), dict):
+                prom_c = dict(payload["promising"])
+                prom_kr = [dict(x) for x in (prom_c.get("kr") or [])]
+                for item in prom_kr:
+                    lv = live_map.get(str(item.get("s") or ""))
                     if lv:
-                        pr["price"] = lv["price"]
-                        pr["chg"] = lv["day1"]
+                        item["px"] = lv["price"]
+                        item["chg"] = lv["day1"]
                         if lv["marcap"] > 0:
-                            pr["marcap"] = lv["marcap"]
-                peers.sort(key=lambda x: float(x.get("marcap") or 0), reverse=True)
-            for g in ((payload.get("guru") or {}).get("kr") or []):
-                for h in (g.get("holdings") or []):
-                    lv = live_map.get(str(h.get("symbol") or ""))
+                            item["mc"] = lv["marcap"]
+                prom_c["kr"] = prom_kr
+                payload["promising"] = prom_c
+            if isinstance(payload.get("market_view"), dict):
+                mv_c = dict(payload["market_view"])
+                mv_kr = [dict(x) for x in (mv_c.get("kr") or [])]
+                for item in mv_kr:
+                    lv = live_map.get(str(item.get("ticker") or ""))
                     if lv:
-                        h["price"] = lv["price"]
-                        h["chg"] = lv["day1"]
+                        item["price"] = lv["price"]
+                        item["chg"] = lv["day1"]
                         if lv["marcap"] > 0:
-                            h["value"] = lv["marcap"]
+                            item["marketCap"] = lv["marcap"]
+                mv_kr.sort(key=lambda x: float(x.get("marketCap") or 0), reverse=True)
+                mv_c["kr"] = mv_kr
+                payload["market_view"] = mv_c
+            if isinstance(payload.get("peer"), dict):
+                peer_c = dict(payload["peer"])
+                peer_kr = []
+                for grp in (peer_c.get("kr") or []):
+                    gc = dict(grp)
+                    t_nm = gc.get("name", "")
+                    if live_themes and t_nm in live_themes:
+                        gc["chg"] = round(float(live_themes[t_nm].get("day1Pos") or 0), 2)
+                    peers = [dict(pr) for pr in (gc.get("peers") or [])]
+                    for pr in peers:
+                        lv = live_map.get(str(pr.get("code") or ""))
+                        if lv:
+                            pr["price"] = lv["price"]
+                            pr["chg"] = lv["day1"]
+                            if lv["marcap"] > 0:
+                                pr["marcap"] = lv["marcap"]
+                    peers.sort(key=lambda x: float(x.get("marcap") or 0), reverse=True)
+                    gc["peers"] = peers
+                    peer_kr.append(gc)
+                peer_c["kr"] = peer_kr
+                payload["peer"] = peer_c
+            if isinstance(payload.get("guru"), dict):
+                guru_c = dict(payload["guru"])
+                guru_kr = []
+                for g in (guru_c.get("kr") or []):
+                    gc = dict(g)
+                    holdings = [dict(h) for h in (gc.get("holdings") or [])]
+                    for h in holdings:
+                        lv = live_map.get(str(h.get("symbol") or ""))
+                        if lv:
+                            h["price"] = lv["price"]
+                            h["chg"] = lv["day1"]
+                            if lv["marcap"] > 0:
+                                h["value"] = lv["marcap"]
+                    gc["holdings"] = holdings
+                    guru_kr.append(gc)
+                guru_c["kr"] = guru_kr
+                payload["guru"] = guru_c
             payload["updated_at"] = now_kst().strftime("%Y-%m-%d %H:%M:%S")
             payload["live_synced"] = True
         except Exception as oe:
             print(f"[QuantHub Live Overlay Warning]: {oe}")
-    payload = sanitize(payload)
     _quant_hub_live_cache["ts"] = time.time()
     _quant_hub_live_cache["data"] = payload
     return payload
+
+
+def _slice_quant_hub_payload(data: dict, market: Optional[str] = None) -> dict:
+    """[v140 Upgrade 1] ?market=kr|us|calendar 경량 분할 응답 헬퍼 (미지정 시 전체 100% 하위호환)"""
+    m = str(market or "").strip().lower()
+    if m not in ("kr", "us", "calendar") or not isinstance(data, dict):
+        return data
+    base = {k: data.get(k) for k in ("updated_at", "source", "kr_updated_at", "live_synced", "warming") if k in data}
+    if m == "calendar":
+        base["calendar"] = data.get("calendar") or {}
+        return base
+    for sec in ("rising", "promising", "market_view", "peer", "etf_finder", "guru"):
+        sv = data.get(sec)
+        if isinstance(sv, dict):
+            base[sec] = {m: sv.get(m)}
+    mf = data.get("money_flow")
+    if isinstance(mf, dict):
+        if m == "kr":
+            base["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in ("updated_at", "source")}
+        else:
+            base["money_flow"] = {k: mf.get(k) for k in mf if not k.startswith("kr")}
+    return base
 
 
 def _trigger_quant_hub_bg_refresh(candidates: List[str]):
@@ -4027,12 +4149,12 @@ def _trigger_quant_hub_bg_refresh(candidates: List[str]):
 
 
 @app.get("/api/quant/hub")
-def get_quant_hub(response: Response):
-    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 ([v138 P1-02] 비차단 SWR 즉시응답 + 백그라운드 실시간 오버레이)"""
+def get_quant_hub(response: Response, market: Optional[str] = None):
+    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 ([v138 P1-02 / v140 ?market=kr|us|calendar 경량 분할])"""
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now_ts = time.time()
     if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
-        return _quant_hub_live_cache["data"]
+        return _slice_quant_hub_payload(_quant_hub_live_cache["data"], market)
 
     _bd = os.path.dirname(os.path.abspath(__file__))
     candidates = [
@@ -4045,9 +4167,15 @@ def get_quant_hub(response: Response):
     if _quant_hub_live_cache["data"]:
         _trigger_quant_hub_bg_refresh(candidates)
         response.headers["Cache-Control"] = "no-store"
-        return {**_quant_hub_live_cache["data"], "warming": True}
+        return _slice_quant_hub_payload({**_quant_hub_live_cache["data"], "warming": True}, market)
 
     local_seed = _load_local_quant_hub_fast(candidates)
+    if local_seed:
+        _quant_hub_live_cache["data"] = local_seed
+        _quant_hub_live_cache["ts"] = now_ts - 60
+        _trigger_quant_hub_bg_refresh(candidates)
+        response.headers["Cache-Control"] = "no-store"
+        return _slice_quant_hub_payload({**local_seed, "warming": True}, market)
     if local_seed:
         _quant_hub_live_cache["data"] = sanitize(local_seed)
         _quant_hub_live_cache["ts"] = now_ts - 60.0
@@ -4578,7 +4706,7 @@ def _recompute_user_tiers(profiles_map: dict):
 
 
 @app.get("/api/community/data")
-def get_community_data(request: Request, user_id: Optional[str] = None, is_admin: Optional[bool] = False, admin_token: Optional[str] = None):
+def get_community_data(request: Request, user_id: Optional[str] = None, is_admin: Optional[bool] = False):
     with _JSON_IO_LOCK:
         db = _load_community_db_cached()
         profiles = dict(db.get("profiles") or {})
@@ -4589,8 +4717,8 @@ def get_community_data(request: Request, user_id: Optional[str] = None, is_admin
         raw_tickets = list(db.get("supportTickets") or [])
         updated_at = db.get("updated_at")
 
-    # 관리자 열람 권한은 단순 쿼리(?is_admin=true)가 아닌 실제 서명 토큰 검증으로만 허용
-    hdr_token = request.headers.get("x-admin-token") or admin_token
+    # [v140 P0-08] 관리자 토큰은 오직 X-Admin-Token 헤더로만 수용 (URL 쿼리 노출 차단)
+    hdr_token = request.headers.get("x-admin-token") or ""
     verified_admin = is_authorized_admin(token=hdr_token)
     owner_secret = request.headers.get("x-owner-secret") or ""
 
@@ -4838,13 +4966,16 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                     if len(_IMPORT_DEDUP_SET) > 5000:
                         _IMPORT_DEDUP_SET.clear()
                     if import_actor_key not in _IMPORT_DEDUP_SET:
+                        author_id = it.get("authorId")
+                        if uid and uid in profiles and author_id != uid and not is_admin:
+                            cur_passes = _safe_int(profiles[uid].get("passes"), 0)
+                            if cur_passes <= 0:
+                                raise HTTPException(status_code=400, detail="열람권(Pass)이 부족합니다.")
+                            profiles[uid]["passes"] = cur_passes - 1
                         _IMPORT_DEDUP_SET[import_actor_key] = time.time()
                         it["imports"] = _safe_int(it.get("imports"), 0) + 1
-                        author_id = it.get("authorId")
                         if uid and uid in profiles and author_id and author_id in profiles and author_id != uid:
                             profiles[author_id]["ap"] = _safe_int(profiles[author_id].get("ap"), 0) + 1
-                        if uid and uid in profiles and author_id != uid:
-                            profiles[uid]["passes"] = max(0, _safe_int(profiles[uid].get("passes"), 0) - 1)
                         _recompute_user_tiers(profiles)
                         db["updated_at"] = now_str
                         _save_community_db(db)

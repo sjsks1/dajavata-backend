@@ -1546,7 +1546,7 @@ def main():
     if not mmf_series:
         mmf_series = (cap_flows.get("mmf") or [])[-60:]
 
-    # [LIVE 4 / v133] 신형 네이버 증권 증시자금동향 공식 JSON API(/api/domestic/market/trendDeposit) 3페이지 병렬·순차 페이징으로 60거래일 완전 수집
+    # [LIVE 4 / v140 P0-09] 네이버 증권 증시자금동향 공식 JSON API(/api/domestic/market/trendDeposit?size=60) 60거래일 완전 수집
     kr_deposit_series = []
     try:
         nav_dep_headers = {
@@ -1554,17 +1554,13 @@ def main():
             "Referer": "https://stock.naver.com/market/stock/kr/deposit",
         }
         dep_by_date = {}
-        for p_idx in range(1, 4):
-            dep_resp = requests.get(
-                f"https://stock.naver.com/api/domestic/market/trendDeposit?page={p_idx}&size=20",
-                headers=nav_dep_headers,
-                timeout=8,
-            )
-            if dep_resp.status_code != 200:
-                break
+        dep_resp = requests.get(
+            "https://stock.naver.com/api/domestic/market/trendDeposit?size=60",
+            headers=nav_dep_headers,
+            timeout=10,
+        )
+        if dep_resp.status_code == 200:
             dep_items = (dep_resp.json() or {}).get("content") or []
-            if not dep_items:
-                break
             for item in dep_items:
                 b_dt = str(item.get("bizdate") or "").strip()
                 if len(b_dt) == 8:
@@ -1945,6 +1941,30 @@ def main():
 
     payload = _clean_nan_rec(payload)
 
+    # [v140 Upgrade 1] 경량 분할 캐시 생성 (KR / US / Calendar) + 통합 quant_hub_cache.json 압축(-296KB) 동시 저장
+    def _build_split_quant_files(full_payload: dict) -> dict:
+        meta_hdr = {k: full_payload.get(k) for k in ("updated_at", "source", "kr_updated_at") if k in full_payload}
+        mf = full_payload.get("money_flow") or {}
+        kr_split = dict(meta_hdr)
+        us_split = dict(meta_hdr)
+        for sec in ("rising", "promising", "market_view", "peer", "etf_finder", "guru"):
+            sv = full_payload.get(sec) or {}
+            kr_split[sec] = {"kr": sv.get("kr")}
+            us_split[sec] = {"us": sv.get("us")}
+        kr_split["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in ("updated_at", "source")}
+        us_split["money_flow"] = {k: mf.get(k) for k in mf if not k.startswith("kr")}
+        cal_raw = dict(full_payload.get("calendar") or {})
+        cal_split = dict(meta_hdr)
+        cal_split["calendar"] = cal_raw
+        return {
+            "quant_hub_cache.json": full_payload,
+            "quant_hub_kr.json": kr_split,
+            "quant_hub_us.json": us_split,
+            "quant_hub_calendar.json": cal_split,
+        }
+
+    split_bundles = _build_split_quant_files(payload)
+
     # Save and sync to all 3 data directories atomically (Rule #1.4 in AGENTS.md)
     target_dirs = [
         os.path.join(BASE_DIR, "data"),
@@ -1953,13 +1973,14 @@ def main():
     ]
     for d in target_dirs:
         os.makedirs(d, exist_ok=True)
-        out_file = os.path.join(d, "quant_hub_cache.json")
-        tmp_file = out_file + ".tmp"
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, allow_nan=False)
-        os.replace(tmp_file, out_file)
-        size_kb = os.path.getsize(out_file) / 1024
-        print(f"Saved: {out_file} ({size_kb:.1f} KB)")
+        for fname, obj in split_bundles.items():
+            out_file = os.path.join(d, fname)
+            tmp_file = out_file + ".tmp"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(obj, f, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            os.replace(tmp_file, out_file)
+            size_kb = os.path.getsize(out_file) / 1024
+            print(f"Saved: {out_file} ({size_kb:.1f} KB)")
 
     print("=== Quant Hub Cache Update Complete! ===")
 

@@ -194,15 +194,23 @@ def calculate_stock_metrics(code, df_krx):
         # 기대수익률 (단순 예시)
         exp_return = max(0.0, high52_change)
         
-        # Market Cap & Market (KOSPI/KOSDAQ/KONEX) from KRX
+        # Market Cap & Market (KOSPI/KOSDAQ/KONEX) from KRX ([v140 P2-05] O(1) dict lookup instead of O(N) DataFrame scan)
         marcap = 0
         market_val = ''
-        krx_row = df_krx[df_krx['Code'] == code]
-        if not krx_row.empty:
-            marcap = krx_row.iloc[0]['Marcap']
-            name = krx_row.iloc[0]['Name']
-            if 'Market' in krx_row.columns and pd.notna(krx_row.iloc[0]['Market']):
-                raw_mkt = str(krx_row.iloc[0]['Market']).strip().upper()
+        krx_map = getattr(df_krx, '_dajavata_code_map', None)
+        if krx_map is None:
+            try:
+                krx_map = {str(r['Code']): r for r in df_krx.to_dict('records')}
+                df_krx._dajavata_code_map = krx_map
+            except Exception:
+                krx_map = {}
+        krx_rec = krx_map.get(str(code))
+        if krx_rec is not None:
+            marcap = krx_rec.get('Marcap', 0)
+            name = krx_rec.get('Name', code)
+            raw_m = krx_rec.get('Market')
+            if raw_m is not None and pd.notna(raw_m):
+                raw_mkt = str(raw_m).strip().upper()
                 if 'KOSPI' in raw_mkt:
                     market_val = 'KOSPI'
                 elif 'KOSDAQ' in raw_mkt:

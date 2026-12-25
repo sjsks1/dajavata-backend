@@ -2446,6 +2446,20 @@
         return hydrated;
     }
 
+    // [v140 P1-09] Subscribe to live USD/KRW FX broadcast so TraderRoom badges & USD capital update instantaneously
+    window.addEventListener('dajavata:fx-updated', (ev) => {
+        try {
+            const det = ev && ev.detail;
+            const px = det ? Number(det.rate || 0) : 0;
+            if (px > 900 && px < 2500 && fxMetaState.source !== 'manual') {
+                fxMetaState.rate = px;
+                fxMetaState.source = det.source || 'live';
+                fxMetaState.updatedAt = det.updatedAt || null;
+                refreshRiskProfileFxBadges(document, getUsdKrwMeta());
+            }
+        } catch (e) {}
+    });
+
     function summarizeMultiCurrencyTrades(trades) {
         let krwPnl = 0, usdPnl = 0, usdtPnl = 0;
         let hasKrw = false, hasUsd = false, hasUsdt = false;
@@ -6955,6 +6969,23 @@
         showReviewModal(container, trade) {
             const modal = document.createElement('div');
             modal.className = 'tw-modal-overlay';
+            modal.setAttribute('role', 'dialog');
+            modal.setAttribute('aria-modal', 'true');
+            const onRevEsc = (ev) => {
+                if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    document.removeEventListener('keydown', onRevEsc, true);
+                    modal.remove();
+                }
+            };
+            document.addEventListener('keydown', onRevEsc, true);
+            modal.addEventListener('click', (ev) => {
+                if (ev.target === modal) {
+                    document.removeEventListener('keydown', onRevEsc, true);
+                    modal.remove();
+                }
+            });
             modal.innerHTML = `
                 <div class="tw-modal">
                     <div class="tw-modal-header">
@@ -8365,7 +8396,7 @@
         _RiskEngine: Calculator
     };
 
-    document.addEventListener('DOMContentLoaded', () => {
+    const _bootTraderDeepLink = () => {
         try {
             const sp = new URLSearchParams(window.location.search);
             const v = sp.get('view');
@@ -8378,6 +8409,11 @@
                 }, 80);
             }
         } catch (e) {}
-    });
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', _bootTraderDeepLink);
+    } else {
+        _bootTraderDeepLink();
+    }
 
 })();

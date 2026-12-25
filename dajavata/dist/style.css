@@ -677,7 +677,7 @@ tbody tr:hover td {
     inset: 0;
     background: rgba(4, 7, 13, 0.82);
     backdrop-filter: blur(6px);
-    z-index: 1000;
+    z-index: 12300;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1982,15 +1982,40 @@ body.light-theme .legal-box-danger {
     color: #991b1b;
 }
 
-body.light-theme .read-math-btn {
-    background: #f3e8ff !important;
-    border-color: #a855f7 !important;
-    color: #6b21a8 !important;
+body.light-theme .read-math-btn,
+body.light-theme .read-book-btn,
+body.light-theme #books-reset-cat-btn {
+    background: #fef3c7 !important;
+    border-color: #d97706 !important;
+    color: #92400e !important;
 }
 
-body.light-theme .read-math-btn:hover {
-    background: #7e22ce !important;
+body.light-theme .read-math-btn:hover,
+body.light-theme .read-book-btn:hover,
+body.light-theme #books-reset-cat-btn:hover {
+    background: #d97706 !important;
     color: #ffffff !important;
+}
+
+body.light-theme .book-tool-cta {
+    background: #e0f2fe !important;
+    border-color: #0284c7 !important;
+    color: #0369a1 !important;
+}
+
+body.light-theme .book-tool-cta:hover {
+    background: #0284c7 !important;
+    color: #ffffff !important;
+}
+
+body.light-theme #sb-data-trust-strip {
+    background: #f1f5f9 !important;
+    color: #334155 !important;
+    border-color: #cbd5e1 !important;
+}
+
+body.light-theme .insight-disclaimer-header {
+    color: #b45309 !important;
 }
 
 /* =========================================================================

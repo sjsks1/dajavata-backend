@@ -2162,10 +2162,16 @@
     // =========================================================================
     const NAV_SHORTCUTS = [
         { label: '메인 홈 · 마켓 커맨드 센터', action: 'main-home', keywords: '홈 메인 지수 히트맵 home' },
+        { label: '마켓 인텔리전스 (PULSE · 야간선물 · VIX · FRED · 의무보유)', action: 'market-note', keywords: '마켓 인텔리전스 펄스 야간선물 공포탐욕 의무보유 pulse macro' },
+        { label: '실시간 속보 · 공시 와이어 (LIVE · DART · SEC)', action: 'news-wire', keywords: '속보 뉴스 공시 다트 특징주 live news dart sec' },
+        { label: '투자 서재 · 북리뷰 (주식 · 경제 · 부동산 · 마인드)', action: 'books', keywords: '서재 북리뷰 책 도서 독서 주식 경제 부동산 마인드 books' },
         { label: '전체 테마 수급 동향', action: 'all', keywords: '테마 전체 수급 theme' },
+        { label: '기업개요 및 차트분석 리포트', action: 'company', keywords: '기업분석 기업개요 리포트 재무 company' },
+        { label: '기술적 분석 학습 자료 (3D 도해)', action: 'learning', keywords: '학습 자료 공부 매집 ict smc learning' },
         { label: '나만의 조건검색식 (커스텀 스크리너)', action: 'custom-screener', keywords: '조건검색 스크리너 필터 per pbr screener' },
         { label: '실시간 워치리스트 & 목표가 알림', action: 'pro-watchlist', keywords: '워치리스트 관심종목 알림 목표가 손절가 평가손익 watchlist alert' },
         { label: 'AI 차트 스캐너 (15종 작도 · ICT)', action: 'chart-scanner', keywords: '차트 스캐너 작도 피보나치 chart scanner' },
+        { label: '보조지표 도서관 (48종 지표 · 캔들색칠 · 패턴 신호)', action: 'formula-vault', keywords: '보조지표 도서관 수식 캔들색칠 패턴 formula vault library' },
         { label: '급등 초입 포착 (Rising KR/US)', action: 'quant-rising', keywords: '급등 라이징 퀀트 rising quant' },
         { label: '낙폭과대 우량주 랭킹 (Promising)', action: 'quant-promising', keywords: '낙폭과대 우량주 저평가 promising' },
         { label: '글로벌 마켓 뷰 (수급/회전율)', action: 'quant-market-view', keywords: '마켓뷰 회전율 시총 market view' },
@@ -2544,6 +2550,7 @@
         inp.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
+                e.stopPropagation();
                 closeCommandPalette();
                 return;
             }
@@ -3067,10 +3074,14 @@
             window._proCmdkGlobalEsc = (e) => {
                 if (e.key === 'Escape') {
                     const o = document.getElementById('pro-cmdk-overlay');
-                    if (o && o.classList.contains('open')) closeCommandPalette();
+                    if (o && o.classList.contains('open')) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        closeCommandPalette();
+                    }
                 }
             };
-            document.addEventListener('keydown', window._proCmdkGlobalEsc);
+            document.addEventListener('keydown', window._proCmdkGlobalEsc, true);
         }
         renderCmdkResults('');
         setTimeout(() => { if (ov.classList.contains('open')) inp.focus(); }, 20);
@@ -3734,7 +3745,13 @@
         try {
             localStorage.setItem(WATCHLIST_KEY, JSON.stringify(list));
             window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated', { detail: { source: 'dajavata-pro', count: Array.isArray(list) ? list.length : 0 } }));
-        } catch (e) {}
+            return true;
+        } catch (e) {
+            if (typeof window.showToast === 'function') {
+                window.showToast('⚠️ 브라우저 저장소 용량이 부족해 워치리스트 저장에 실패했습니다. 불필요한 데이터를 정리해 주세요.');
+            }
+            return false;
+        }
     }
 
     const ALERT_LOG_KEY = 'dajavata_pro_alert_log_v1';
@@ -5111,6 +5128,7 @@
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';
         });
+        if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
         if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
 
         document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));

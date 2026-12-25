@@ -6808,15 +6808,20 @@ body.light-theme .cs-cloud-selector-bar .cs-cloud-chip.active {
     border-color: #0284c7;
     color: #0369a1;
 }
-body.light-theme .cs-cloud-selector-bar .cs-cs-btn {
+body.light-theme .cs-cloud-selector-bar .cs-cs-btn,
+body.light-theme .cs-cloud-selector-bar .cs-cs-act-btn {
     background: #ffffff;
     border-color: #cbd5e1;
     color: #334155;
 }
-body.light-theme .cs-cloud-selector-bar .cs-cs-btn:hover {
+body.light-theme .cs-cloud-selector-bar .cs-cs-btn:hover,
+body.light-theme .cs-cloud-selector-bar .cs-cs-act-btn:hover {
     background: #e0f2fe;
     border-color: #0284c7;
     color: #0369a1;
+}
+body.light-theme .cs-draw-caret {
+    color: #475569;
 }
 .cs-ind-collapse-row {
     display: flex;

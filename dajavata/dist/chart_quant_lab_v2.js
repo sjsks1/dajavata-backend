@@ -2838,16 +2838,21 @@
         return markers;
     }
 
-    function onCandlesLoaded(candles, stock, isOverseas, tf, meta) {
+    function onCandlesLoaded(candles, stock, isOverseas, tf, meta, opts) {
+        const isReplayTick = !!(opts && opts.isReplayTick);
         state.candles = Array.isArray(candles) ? candles : [];
         state.stock = stock || null;
         state.isOverseas = !!isOverseas;
         state.tf = tf || 'dayCandle';
         state.meta = meta || null;
-        state.oscHidden = false;
-        state.visibleRange = null;
+        if (!isReplayTick) {
+            state.oscHidden = false;
+            state.visibleRange = null;
+        }
         recomputeAll();
-        updatePackButtons();
+        if (!isReplayTick) {
+            updatePackButtons();
+        }
     }
 
     window.addEventListener('dajavata:vault-restored', () => {

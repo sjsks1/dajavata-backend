@@ -13,6 +13,8 @@
 
     function isOwnerStudio() {
         try {
+            // [v140 P0-05] Require authenticated admin session before exposing raw formula editor/code
+            if (sessionStorage.getItem('dajavata_admin') !== '1') return false;
             return localStorage.getItem(OWNER_STUDIO_KEY) === '1';
         } catch (e) {
             return false;
@@ -218,9 +220,13 @@
         }
         const actives = V.getActiveFormulas();
         const ufs = V.getUserFunctions();
+        const previewMap = state.previewParamOverrides || (state.previewParamOverrides = new Map());
         actives.forEach(f => {
             if (V.isHidden(f.id)) return;
-            const res = E.evaluateFormula(f, state.candles, ufs, state.datasetKey, { isOverseas: state.isOverseas });
+            const ovParams = previewMap.get(f.id);
+            const effF = ovParams ? { ...f, params: ovParams } : f;
+            const evalOpts = ovParams ? { isOverseas: state.isOverseas, skipCache: true } : { isOverseas: state.isOverseas };
+            const res = E.evaluateFormula(effF, state.candles, ufs, state.datasetKey, evalOpts);
             state.results.set(f.id, res);
         });
         applyHollowCandleMode(state.seriesRef);
@@ -322,10 +328,9 @@
         let committed = false;
 
         const revertToOrig = () => {
+            if (state.previewParamOverrides) state.previewParamOverrides.delete(formula.id);
             if (!previewDirty || committed) return;
             previewDirty = false;
-            const curF = (V.getById && V.getById(formula.id)) || formula;
-            V.saveFormula({ ...curF, params: { ...origParams } });
             recomputeAllActive();
         };
         state._paramPopRevert = revertToOrig;
@@ -410,7 +415,7 @@
             }).catch(() => {});
         }
 
-        // [v138 U-05] 60ms debounced live preview as user edits numeric params (reverts on Cancel/Escape)
+        // [v140 P1-03] 60ms debounced in-memory live preview (0 IDB writes, preserves revision history; reverts on Cancel/Escape/outside-click)
         pop.querySelectorAll('input[data-pp-key]').forEach(inp => {
             inp.addEventListener('input', () => {
                 if (state._paramPopPreviewTimer) clearTimeout(state._paramPopPreviewTimer);
@@ -418,8 +423,8 @@
                     if (!pop.isConnected) return;
                     const nextParams = collectParams();
                     previewDirty = true;
-                    const curF = (V.getById && V.getById(formula.id)) || formula;
-                    V.saveFormula({ ...curF, params: nextParams });
+                    if (!state.previewParamOverrides) state.previewParamOverrides = new Map();
+                    state.previewParamOverrides.set(formula.id, nextParams);
                     recomputeAllActive();
                 }, 60);
             });
@@ -440,6 +445,7 @@
         if (applyBtn) {
             applyBtn.addEventListener('click', () => {
                 committed = true;
+                if (state.previewParamOverrides) state.previewParamOverrides.delete(formula.id);
                 const nextParams = collectParams();
                 const curF = (V.getById && V.getById(formula.id)) || formula;
                 V.saveFormula({ ...curF, params: nextParams });
@@ -2178,6 +2184,10 @@
     }
 
     function openEditorModal(existingFormula, onSavedCb) {
+        if (!isOwnerStudio()) {
+            showOwnerToast('🔒 관리자 인증 후에만 수식 편집기를 열 수 있습니다.');
+            return;
+        }
         closeActiveModal();
         closeParamPop();
         state._modalOpener = document.activeElement;
@@ -2907,9 +2917,13 @@
                 if (state.activeParamPop) { e.preventDefault(); e.stopPropagation(); closeParamPop(true); return; }
                 if (state.activeModal) { e.preventDefault(); e.stopPropagation(); closeActiveModal(); return; }
             }
-            // [v133/v134] Owner-only stealth studio mode toggle: Ctrl + Shift + Alt + E (zero public buttons)
+            // [v133/v134/v140 P0-05] Owner-only stealth studio mode toggle: requires authenticated admin session
             if (e.ctrlKey && e.shiftKey && e.altKey && (e.key === 'E' || e.key === 'e')) {
                 e.preventDefault();
+                if (sessionStorage.getItem('dajavata_admin') !== '1') {
+                    showOwnerToast('🔒 관리자 인증 후에만 스튜디오 편집 모드를 열 수 있습니다.');
+                    return;
+                }
                 const nextOn = !isOwnerStudio();
                 try {
                     if (nextOn) localStorage.setItem(OWNER_STUDIO_KEY, '1');
@@ -2950,7 +2964,7 @@
         }, { passive: true });
         document.addEventListener('click', (e) => {
             if (state.activeParamPop && !state.activeParamPop.contains(e.target) && !e.target.closest('[data-cfs-cfg]')) {
-                closeParamPop();
+                closeParamPop(true);
             }
         });
         window.addEventListener('dajavata:vault-restored', (e) => {

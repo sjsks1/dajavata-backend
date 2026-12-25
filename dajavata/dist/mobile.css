@@ -398,15 +398,15 @@
         display: none !important;
     }
 
-    #theme-table:not(.single-insight-table) th,
-    #theme-table:not(.single-insight-table) td {
+    #theme-table:not(.single-insight-table):not(.is-article-list) th,
+    #theme-table:not(.single-insight-table):not(.is-article-list) td {
         padding: 9px 10px !important;
         font-size: 12.5px !important;
         white-space: nowrap;
     }
 
-    #theme-table:not(.single-insight-table) th:first-child,
-    #theme-table:not(.single-insight-table) td:first-child,
+    #theme-table:not(.single-insight-table):not(.is-article-list) th:first-child,
+    #theme-table:not(.single-insight-table):not(.is-article-list) td:first-child,
     .qh-table th:first-child,
     .qh-table td:first-child,
     .pro-table th:first-child,
@@ -421,27 +421,35 @@
         text-overflow: ellipsis;
     }
 
-    #theme-table:not(.single-insight-table) th:first-child,
+    #theme-table:not(.single-insight-table):not(.is-article-list) th:first-child,
     .qh-table th:first-child,
     .pro-table th:first-child {
         z-index: 5;
         background: #131a29;
     }
 
-    body.light-theme #theme-table:not(.single-insight-table) td:first-child,
+    body.light-theme #theme-table:not(.single-insight-table):not(.is-article-list) td:first-child,
     body.light-theme .qh-table td:first-child,
     body.light-theme .pro-table td:first-child {
         background: #ffffff;
         box-shadow: 3px 0 8px rgba(15, 23, 42, 0.08);
     }
 
-    body.light-theme #theme-table:not(.single-insight-table) th:first-child,
+    body.light-theme #theme-table:not(.single-insight-table):not(.is-article-list) th:first-child,
     body.light-theme .qh-table th:first-child,
     body.light-theme .pro-table th:first-child {
         background: #f1f5f9;
     }
 
-    /* 게시글 상세 뷰(기업분석·이것저것·학습자료·수학자료): 모바일 본문 줄바꿈 100% 보장 & 내부 표만 독립 가로 스크롤 */
+    /* [v140 P0-01] 게시글/투자 서재 목록 뷰: 모바일 필터바·본문 줄바꿈 100% 보장 (145px 짤림 방지) */
+    #theme-table.is-article-list th,
+    #theme-table.is-article-list td {
+        white-space: normal !important;
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+    }
+
+    /* 게시글 상세 뷰(기업분석·이것저것·학습자료·투자서재): 모바일 본문 줄바꿈 100% 보장 & 내부 표만 독립 가로 스크롤 */
     #theme-table.single-insight-table {
         table-layout: fixed !important;
         width: 100% !important;

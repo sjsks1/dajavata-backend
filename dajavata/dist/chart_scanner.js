@@ -11565,13 +11565,17 @@
                                     const subBars = csArr.slice(0, evalIdx + 1);
                                     for (let fi = 0; fi < activeSigFormulas.length && hits.length < 3; fi++) {
                                         try {
-                                            const ev = window.ChartFormulaEngine.evaluateFormula(activeSigFormulas[fi], subBars, userFns);
-                                            const mask = ev && (ev.signalMask || ev.mask || (ev.plots && ev.plots[0] && ev.plots[0].values));
-                                            if (Array.isArray(mask) && mask.length > evalIdx) {
-                                                if (mask[evalIdx] || (evalIdx > 0 && mask[evalIdx - 1])) {
-                                                    const nm = String(activeSigFormulas[fi].name || '도서관 신호').replace(/^\[[^\]]+\]\s*/, '').slice(0, 14);
-                                                    hits.push(`📚 ${nm}`);
-                                                }
+                                            const ev = window.ChartFormulaEngine.evaluateFormula(
+                                                activeSigFormulas[fi], subBars, userFns,
+                                                `wl_${stItem.code}_${subBars.length}`, { isOverseas: isOv }
+                                            );
+                                            const hitIndices = ev && Array.isArray(ev.indices) ? ev.indices : null;
+                                            const hitSeries = ev && ev.series && typeof ev.series.length === 'number' ? ev.series : null;
+                                            const fired = (hitIndices && hitIndices.some(ix => ix === evalIdx || ix === evalIdx - 1))
+                                                || (hitSeries && hitSeries.length > evalIdx && (hitSeries[evalIdx] > 0 || (evalIdx > 0 && hitSeries[evalIdx - 1] > 0)));
+                                            if (fired) {
+                                                const nm = String(activeSigFormulas[fi].name || '도서관 신호').replace(/^\[[^\]]+\]\s*/, '').slice(0, 14);
+                                                hits.push(`📚 ${nm}`);
                                             }
                                         } catch (fe) {}
                                     }
@@ -13867,15 +13871,20 @@
 
         const splitIdx = Math.floor(candles.length * 0.7);
         const qlBtMode = state.backtestQlMode || 'active';
-        const qlEntrySetsV1 = (window.ChartQuantLab && typeof window.ChartQuantLab.getBacktestEntrySets === 'function')
-            ? window.ChartQuantLab.getBacktestEntrySets(qlBtMode, btDir, { oosSplitIdx: state.btShowOos ? splitIdx : null })
-            : [];
-        const qlEntrySetsV2 = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBacktestEntrySets === 'function')
-            ? window.ChartQuantLabV2.getBacktestEntrySets(qlBtMode, btDir)
-            : [];
-        const cfEntrySets = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBacktestEntrySets === 'function')
-            ? window.ChartFormulaStudio.getBacktestEntrySets(qlBtMode, btDir)
-            : [];
+        const btMaxIdx = candles.length - 1;
+        const _clampEntries = (sets) => (Array.isArray(sets) ? sets.map(s => ({
+            ...s,
+            entries: Array.isArray(s.entries) ? s.entries.filter(ix => Number.isFinite(ix) && ix <= btMaxIdx) : []
+        })) : []);
+        const qlEntrySetsV1 = _clampEntries((window.ChartQuantLab && typeof window.ChartQuantLab.getBacktestEntrySets === 'function')
+            ? window.ChartQuantLab.getBacktestEntrySets(qlBtMode, btDir, { oosSplitIdx: state.btShowOos ? splitIdx : null, maxIdx: btMaxIdx })
+            : []);
+        const qlEntrySetsV2 = _clampEntries((window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBacktestEntrySets === 'function')
+            ? window.ChartQuantLabV2.getBacktestEntrySets(qlBtMode, btDir, { maxIdx: btMaxIdx })
+            : []);
+        const cfEntrySets = _clampEntries((window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBacktestEntrySets === 'function')
+            ? window.ChartFormulaStudio.getBacktestEntrySets(qlBtMode, btDir, { maxIdx: btMaxIdx })
+            : []);
         const qlEntrySets = [...qlEntrySetsV1, ...qlEntrySetsV2, ...cfEntrySets];
         const qlStrategies = qlEntrySets.map(set => ({
             key: `ql:${set.id || set.name}`,
@@ -15872,14 +15881,19 @@
                 window.ChartFormulaStudio.closeAllModals();
             }
             closeScannerShortcutsModal();
-            ['cs-shortcut-modal', 'cs-alerts-modal', 'cs-ql2-popover', 'cs-my-pos-popover', 'cs-replay-report-modal'].forEach(mid => {
+            const myPosPop = document.getElementById('cs-my-pos-pop');
+            if (myPosPop) myPosPop.style.display = 'none';
+            ['cs-shortcut-modal', 'cs-alerts-modal', 'cs-ql2-popover', 'cs-replay-report-modal'].forEach(mid => {
                 const el = document.getElementById(mid);
                 if (el) {
                     if (typeof el._csModalClose === 'function') el._csModalClose();
                     else el.remove();
                 }
             });
-            if (document.body) document.body.classList.remove('cs-mob-fs-lock');
+            if (document.body) {
+                document.body.classList.remove('cs-mob-fs-lock');
+                document.body.classList.remove('cs-mobile-focus-mode');
+            }
             const fsWrap = document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen');
             if (fsWrap) fsWrap.classList.remove('cs-mobile-fullscreen');
             const scannerContainer = document.getElementById('chart-scanner-container');
@@ -16940,19 +16954,15 @@
             const slicedCmp = state.compareSeriesData.filter(pt => toTs(pt.time) <= lastTs);
             try { state.compareSeries.setData(slicedCmp.length >= 2 ? slicedCmp : []); } catch (e) {}
         }
-        if (state.stoplossLineSeries && state.currentStock && state.currentStock.stopPrice > 0 && slice.length >= 2) {
-            const t0 = slice[0].time, t1 = lastC.time;
-            try {
-                state.stoplossLineSeries.setData(String(t0) !== String(t1)
-                    ? [{ time: t0, value: state.currentStock.stopPrice }, { time: t1, value: state.currentStock.stopPrice }]
-                    : []);
-            } catch (e) {}
+        if (state.stoplossLineSeries) {
+            // [v140 P1-04] Hide future-derived stopPrice during bar replay (0% lookahead)
+            try { state.stoplossLineSeries.setData([]); } catch (e) {}
         }
         if (window.ChartQuantLab && typeof window.ChartQuantLab.onCandlesLoaded === 'function' && state.currentStock) {
             window.ChartQuantLab.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
         }
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function' && state.currentStock) {
-            window.ChartQuantLabV2.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
+            window.ChartQuantLabV2.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta, { isReplayTick: true });
         }
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function' && state.currentStock) {
             window.ChartFormulaStudio.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
@@ -16967,8 +16977,19 @@
                 renderReplayDeck();
                 refreshBacktestPanelOnce();
             }
-            if (state.replayPaper && state.replayPaper.trades > 0 && clamped > prevIdx) {
-                openReplaySessionReport(state.replayPaper, state.currentStock);
+            if (state.replayPaper && !state.replayPaper._reportShown && clamped > prevIdx) {
+                if (state.replayPaper.pos && Number.isFinite(lastC.close) && lastC.close > 0) {
+                    const p = state.replayPaper.pos;
+                    const pnlPct = p.side === 'short' ? ((p.entry - lastC.close) / p.entry) * 100 : ((lastC.close - p.entry) / p.entry) * 100;
+                    state.replayPaper.trades = (state.replayPaper.trades || 0) + 1;
+                    if (pnlPct > 0) state.replayPaper.wins = (state.replayPaper.wins || 0) + 1;
+                    state.replayPaper.cumPct = (state.replayPaper.cumPct || 0) + pnlPct;
+                    state.replayPaper.pos = null;
+                }
+                if (state.replayPaper.trades > 0) {
+                    state.replayPaper._reportShown = true;
+                    openReplaySessionReport(state.replayPaper, state.currentStock);
+                }
             }
         }
     }
@@ -18836,7 +18857,7 @@
                 if (typeof state.chartInstance.clearCrosshairPosition === 'function') state.chartInstance.clearCrosshairPosition();
             } else {
                 const targetDay = timeToDayStr(splitTime);
-                const splitTf = (typeof getSplitMtfPrefs === 'function' && getSplitMtfPrefs().tf) || 'auto';
+                const splitTf = (typeof getSplitMtfPrefs === 'function' && (getSplitMtfPrefs().tfMode || getSplitMtfPrefs().tf)) || 'auto';
                 const bucketKeyOf = (dayStr) => {
                     if (!dayStr || dayStr.length < 10) return dayStr;
                     if (splitTf === '1Y' || (splitTf === 'auto' && state.activeTimeframe === '1M')) return dayStr.slice(0, 4);

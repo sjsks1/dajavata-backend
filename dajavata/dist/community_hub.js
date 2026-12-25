@@ -382,7 +382,18 @@
         `;
         document.body.appendChild(backdrop);
 
-        const close = () => backdrop.remove();
+        const onKeyEsc = (ev) => {
+            if (ev.key === 'Escape') {
+                ev.preventDefault();
+                ev.stopPropagation();
+                close();
+            }
+        };
+        const close = () => {
+            document.removeEventListener('keydown', onKeyEsc, true);
+            backdrop.remove();
+        };
+        document.addEventListener('keydown', onKeyEsc, true);
         backdrop.addEventListener('click', (e) => {
             if (e.target === backdrop || e.target.closest('[data-al-close]')) close();
         });
@@ -3604,22 +3615,18 @@
                     renderMainHomeDashboardSafe(true);
                 }
             };
-            const triggerQuantLoad = () => {
-                window.dajavataLoadQuantHubCache().then(applyQuantCache).catch(() => {});
+            const triggerQuantUsLoad = () => {
+                // [v140 Upgrade 1] 미국 히트맵 전용 경량 quant_hub_us.json(745KB) 우선 로드 (미장 탭 진입 시에만 실행)
+                const cbUs = Math.floor(Date.now() / 180000);
+                fetch(`data/quant_hub_us.json?t=${cbUs}`, { cache: 'no-cache' })
+                    .then(r => r.ok ? r.json() : null)
+                    .then(d => d && d.market_view ? applyQuantCache(d) : window.dajavataLoadQuantHubCache().then(applyQuantCache))
+                    .catch(() => window.dajavataLoadQuantHubCache().then(applyQuantCache).catch(() => {}));
             };
-            if (window._dajavataQuantHubCache || homeState.heatmapTab === 'US') {
-                triggerQuantLoad();
-            } else if (!homeState.quantIdleScheduled) {
-                homeState.quantIdleScheduled = true;
-                setTimeout(() => {
-                    if (!homeState.quantCache) {
-                        if (typeof window.requestIdleCallback === 'function') {
-                            window.requestIdleCallback(triggerQuantLoad, { timeout: 3000 });
-                        } else {
-                            triggerQuantLoad();
-                        }
-                    }
-                }, 4800);
+            if (window._dajavataQuantHubCache) {
+                applyQuantCache(window._dajavataQuantHubCache);
+            } else if (homeState.heatmapTab === 'US') {
+                triggerQuantUsLoad();
             }
         }
 
@@ -4481,6 +4488,9 @@
             <!-- [0-C단] 오늘의 우선 점검 큐 (U-6 · 관찰 항목 0건 시 완전 숨김) -->
             <div id="mh-morning-triage-slot" style="display:none;"></div>
 
+            <!-- [0-D단 / v140 Upgrade 2] 첫 방문자 10초 무료 진단 & 3대 투자 스타일 원클릭 온보딩 바 (접기 기억) -->
+            <div id="mh-onboarding-slot"></div>
+
             <!-- [1단] 당일 실시간 국내·글로벌 주요 증시 상황판 (참고 이미지 2 스타일) -->
             <div class="mh-section-block">
                 <div class="mh-sec-header">
@@ -4702,6 +4712,61 @@
                 }
             }
         }
+        // [v140 Upgrade 2] 첫 방문자 10초 무료 진단 & 3대 투자 스타일 원클릭 온보딩 바 (기존 2단 메인 홈 100% 무손실 보존)
+        const obSlot = box.querySelector('#mh-onboarding-slot');
+        if (obSlot) {
+            let dismissed = false;
+            try { dismissed = localStorage.getItem('dajavata_onboarded_v1') === '1'; } catch (e) {}
+            if (!dismissed) {
+                obSlot.innerHTML = `
+                    <div class="mh-onboard-bar" id="mh-onboard-bar" role="region" aria-label="10초 빠른 시작 가이드">
+                        <div class="mh-onboard-left">
+                            <span class="mh-onboard-badge">⚡ 10초 빠른 시작</span>
+                            <span class="mh-onboard-title">무회원·무료로 내 종목 타점·수급·거시 흐름을 바로 진단하세요</span>
+                        </div>
+                        <div class="mh-onboard-actions">
+                            <button type="button" class="mh-onboard-chip primary" id="mh-ob-quick-diag">🔎 내 종목 10초 진단 (Ctrl+K)</button>
+                            <button type="button" class="mh-onboard-chip" data-ob-preset="swing">⚡ 단타·스윙 차트</button>
+                            <button type="button" class="mh-onboard-chip" data-ob-preset="theme">🧭 주도테마·수급</button>
+                            <button type="button" class="mh-onboard-chip" data-ob-preset="us">💎 미국주식·ETF</button>
+                            <button type="button" class="mh-onboard-close" id="mh-ob-dismiss" title="닫기 (다시 보지 않기)" aria-label="온보딩 가이드 닫기">✕</button>
+                        </div>
+                    </div>
+                `;
+                const diagBtn = obSlot.querySelector('#mh-ob-quick-diag');
+                if (diagBtn) diagBtn.addEventListener('click', () => {
+                    if (window.DajavataPro && typeof window.DajavataPro.openCommandPalette === 'function') {
+                        window.DajavataPro.openCommandPalette();
+                    }
+                });
+                obSlot.querySelectorAll('[data-ob-preset]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const mode = btn.getAttribute('data-ob-preset');
+                        if (mode === 'swing') {
+                            const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
+                            if (li) li.click();
+                        } else if (mode === 'theme') {
+                            const li = document.querySelector('#theme-menu-list li[data-action="rising"]');
+                            if (li) li.click();
+                        } else if (mode === 'us') {
+                            const li = document.querySelector('#quant-menu-list li[data-action="quant-etf-finder"]');
+                            if (li) li.click();
+                            setTimeout(() => {
+                                if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
+                                    window.QuantHub.navigate('quant-etf-finder', { market: 'US' });
+                                }
+                            }, 180);
+                        }
+                    });
+                });
+                const disBtn = obSlot.querySelector('#mh-ob-dismiss');
+                if (disBtn) disBtn.addEventListener('click', () => {
+                    try { localStorage.setItem('dajavata_onboarded_v1', '1'); } catch (e) {}
+                    obSlot.innerHTML = '';
+                });
+            }
+        }
+
         // [U3 #10] 히트맵 즉시 검색 하이라이터 + 업종 펄스 클릭 연동
         const tmSearchInput = box.querySelector('#mh-treemap-search');
         const tmSearchClear = box.querySelector('#mh-treemap-search-clear');
@@ -5220,7 +5285,15 @@
             if (activeHoldings.length > 0) {
                 const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
                 const prof = (tdb && tdb.profile) || {};
-                const fx = (window.TraderRoom && typeof window.TraderRoom.getLiveUsdKrw === 'function') ? Number(window.TraderRoom.getLiveUsdKrw()) || 1400 : 1400;
+                const fx = (() => {
+                try {
+                    const u = window._dajavataMarketIndicesCache && window._dajavataMarketIndicesCache.indices && window._dajavataMarketIndicesCache.indices.USDKRW;
+                    const livePx = u ? Number(u.price || u.val || 0) : 0;
+                    if (livePx > 900 && livePx < 2500) return livePx;
+                    if (window.TraderRoom && typeof window.TraderRoom.getLiveUsdKrw === 'function') return Number(window.TraderRoom.getLiveUsdKrw()) || 1380;
+                } catch (e) {}
+                return 1380;
+            })();
                 const capKrw = (Number(prof.accountBalance) || 10000000) + (Number(prof.usdAccountBalance) || 0) * fx;
                 const maxHeatPct = Number(prof.maxHeatPct) || 5.0;
                 let openRiskKrw = 0, heldCnt = 0;
@@ -5435,7 +5508,16 @@
         mhTriageScheduled = true;
         const doHydrate = () => {
             if (typeof window.dajavataEnsureIntelCaches === 'function') {
-                window.dajavataEnsureIntelCaches({ need: ['marketNote', 'quantHub', 'newsWire'] })
+                // [v140 Upgrade 1] 첫 방문자 메인 홈에서 불필요한 2.6MB quant_hub_cache.json 자동 다운로드 차단 (관심종목/플랜 보유 시에만 필요)
+                let hasUserPortfolio = false;
+                try {
+                    const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+                    const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+                    const plans = Array.isArray(tdb && tdb.plans) ? tdb.plans.filter(p => p && !p.isSample && p.id !== 'plan-sample-1') : [];
+                    hasUserPortfolio = (Array.isArray(wl) && wl.length > 0) || plans.length > 0;
+                } catch (e) {}
+                const needList = hasUserPortfolio ? ['marketNote', 'quantHub', 'newsWire'] : ['marketNote', 'newsWire'];
+                window.dajavataEnsureIntelCaches({ need: needList })
                     .then(() => renderMainHomeMorningTriage())
                     .catch(() => { mhTriageScheduled = false; });
             } else {
@@ -5627,7 +5709,7 @@
         try {
             const spInit = new URLSearchParams(window.location.search);
             const pathInit = String(window.location.pathname || '/');
-            const isPathDeepLink = /^\/(company|insight|insights|learning|math|theme)\b/i.test(pathInit);
+            const isPathDeepLink = /^\/(books|company|insight|insights|learning|math|theme)\b/i.test(pathInit);
             hasDeepLink = !!(spInit.get('view') || spInit.get('action') || isPathDeepLink);
         } catch (e) {}
         if (!hasDeepLink) {

@@ -144,6 +144,16 @@ function dajavataIsValidHigh52Candidate(s) {
                         if (curCache && Number(curCache.ts || 0) >= msgTs) return;
                         window._dajavataHeatmapLiveCache = { ts: msgTs || Date.now(), data: msg.data };
                         if (msg.data.stocks) mergeIntoStore(msg.data.stocks, msgTs || Date.now());
+                        if (msg.data.indices && msg.data.indices.USDKRW) {
+                            const u = msg.data.indices.USDKRW;
+                            const px = Number(u.price || u.val || 0);
+                            if (px > 900 && px < 2500) {
+                                if (!window._dajavataMarketIndicesCache) window._dajavataMarketIndicesCache = { indices: {} };
+                                if (!window._dajavataMarketIndicesCache.indices) window._dajavataMarketIndicesCache.indices = {};
+                                window._dajavataMarketIndicesCache.indices.USDKRW = u;
+                                window.dispatchEvent(new CustomEvent('dajavata:fx-updated', { detail: { rate: px, source: 'live', fromTab: true, updatedAt: msg.data.updated_at || null } }));
+                            }
+                        }
                         if (msg.data.updated_at) window._mainHomeLiveUpdatedAt = String(msg.data.updated_at);
                         applyToGlobalPools(msg.data);
                         if (typeof window.updateDajavataHeaderBadge === 'function') window.updateDajavataHeaderBadge();
@@ -1084,17 +1094,28 @@ document.addEventListener('DOMContentLoaded', () => {
     function openLinkedBookTool(toolKey) {
         const k = String(toolKey || '').trim().toLowerCase();
         if (k === 'scanner') {
-            if (window.ChartScanner && typeof window.ChartScanner.show === 'function') window.ChartScanner.show();
-            else window.location.href = '/?view=scanner';
+            const li = document.querySelector('#scanner-menu-list li[data-action="chart-scanner"]');
+            if (li) li.click();
+            else if (window.ChartScanner && typeof window.ChartScanner.show === 'function') {
+                currentMode = 'scanner';
+                updateUrlState({ view: 'scanner', id: null, cat: null });
+                window.ChartScanner.show();
+            } else window.location.href = '/?view=scanner';
         } else if (k === 'quant') {
             const li = document.querySelector('#quant-menu-list li[data-action="quant-rising"]');
             if (li) li.click();
-            else window.location.href = '/?view=quant-rising';
+            else window.location.href = '/?view=quant&tab=quant-rising';
         } else if (k === 'risk') {
-            if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') window.TraderRoom.navigate('trader-calc');
-            else window.location.href = '/?view=trader-calc';
+            const li = document.querySelector('#trader-menu-list li[data-action="trader-calc"]');
+            if (li) li.click();
+            else if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                updateUrlState({ view: 'trader', tab: 'trader-calc', id: null, cat: null });
+                window.TraderRoom.navigate('trader-calc');
+            } else window.location.href = '/?view=trader&tab=trader-calc';
         } else if (k === 'market-note') {
-            if (window.MarketNote && typeof window.MarketNote.open === 'function') window.MarketNote.open();
+            const li = document.querySelector('#home-menu-list li[data-action="market-note"]');
+            if (li) li.click();
+            else if (window.MarketNote && typeof window.MarketNote.open === 'function') window.MarketNote.open();
             else window.location.href = '/?view=market-note';
         } else if (k === 'themes') {
             const li = document.querySelector('#theme-menu-list li[data-action="rising"]');
@@ -2267,29 +2288,58 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
                 
-            if (themeResults.length > 0 && stockResults.length === 0) {
-                filteredList = themeResults;
-                displayMode = 'themes';
-            } else if (stockResults.length > 0 && themeResults.length === 0) {
-                filteredList = stockResults;
-                displayMode = 'stocks';
-            } else if (stockResults.length > 0 && themeResults.length > 0) {
-                if (currentMode === 'themes') {
+            // [v140 P0-02] 투자 서재 모드에서는 도서 제목·저자·한줄통찰 검색도 우선 지원
+            if ((currentMode === 'books' || currentMode === 'math') && Array.isArray(window.allBookPosts)) {
+                const bookResults = window.allBookPosts.filter(p => {
+                    const bm = (p && p.book_meta) || {};
+                    const hay = `${p?.title || ''} ${bm.bookTitle || ''} ${bm.bookAuthor || ''} ${bm.oneLiner || ''}`.toLowerCase();
+                    return hay.includes(query);
+                });
+                if (bookResults.length > 0) {
+                    filteredList = bookResults;
+                    displayMode = 'books';
+                }
+            }
+            if (displayMode !== 'books') {
+                if (themeResults.length > 0 && stockResults.length === 0) {
                     filteredList = themeResults;
                     displayMode = 'themes';
-                } else {
+                } else if (stockResults.length > 0 && themeResults.length === 0) {
                     filteredList = stockResults;
                     displayMode = 'stocks';
+                } else if (stockResults.length > 0 && themeResults.length > 0) {
+                    if (currentMode === 'themes') {
+                        filteredList = themeResults;
+                        displayMode = 'themes';
+                    } else {
+                        filteredList = stockResults;
+                        displayMode = 'stocks';
+                    }
+                } else {
+                    filteredList = [];
+                    displayMode = currentMode;
                 }
-            } else {
-                filteredList = [];
-                displayMode = currentMode;
             }
         } else {
             // 검색어가 없을 때 테마 상세가 아니면 기본 헤더 유지
             if (!isThemeDetail && headerTitle && previousState.headerTitle) {
                 headerTitle.textContent = previousState.headerTitle;
                 if (themeBadge && previousState.themeBadge) themeBadge.textContent = previousState.themeBadge;
+            }
+        }
+
+        // [v140 P0-01] 게시글/투자 서재 목록 테이블에 .is-article-list 부여 (모바일 145px 짤림 방지)
+        const themeTableEl = document.getElementById('theme-table');
+        if (themeTableEl) {
+            const isArticleList = (displayMode === 'books' || displayMode === 'math' || displayMode === 'company' || displayMode === 'learning' || displayMode === 'insights');
+            themeTableEl.classList.toggle('is-article-list', isArticleList);
+        }
+
+        // [v140 P0-02] 투자 서재 분야 필터를 totalPages 계산 이전에 선행 적용 (페이지네이션 정확도 보장)
+        if (displayMode === 'books' || displayMode === 'math') {
+            const activeCatPre = BOOK_CATEGORY_META[window._activeBookCategory] ? window._activeBookCategory : 'all';
+            if (activeCatPre !== 'all') {
+                filteredList = filteredList.filter(p => getBookCatKey(p) === activeCatPre);
             }
         }
 
@@ -2687,10 +2737,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 catCounts[k] = (catCounts[k] || 0) + 1;
             });
 
-            const filteredBooks = activeCat === 'all'
-                ? filteredList
-                : filteredList.filter(p => getBookCatKey(p) === activeCat);
-            const bookSlice = filteredBooks.slice(startIndex, startIndex + itemsPerPage);
+            const bookSlice = paginatedList;
 
             thead.innerHTML = `
                 <tr>
@@ -2720,8 +2767,10 @@ document.addEventListener('DOMContentLoaded', () => {
             tbody.appendChild(filterRow);
             filterRow.querySelectorAll('.book-filter-pill').forEach(btn => {
                 btn.addEventListener('click', () => {
-                    window._activeBookCategory = btn.getAttribute('data-book-cat') || 'all';
+                    const nextCat = btn.getAttribute('data-book-cat') || 'all';
+                    window._activeBookCategory = nextCat;
                     currentPage = 1;
+                    updateUrlState({ view: 'books', cat: nextCat === 'all' ? null : nextCat, page: null });
                     renderTable(window.allBookPosts || [], 'books');
                 });
             });
@@ -2785,7 +2834,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             ${starsTxt ? `<span class="book-rating-badge">${escapeHtml(starsTxt)}</span>` : ''}
                             ${bookSub ? `<span style="font-size:12px; color:var(--text-muted); font-weight:600;">${escapeHtml(bookSub)}</span>` : ''}
                         </div>
-                        <h3 style="margin-top: 0; margin-bottom: 8px; color: var(--text-main); font-size: 1.18rem;">${escapeHtml(post.title || '')}${buildReadStatusPillHtml(post.id)}</h3>
+                        <h3 style="margin-top: 0; margin-bottom: 8px; color: var(--text-main); font-size: 1.18rem;"><a href="/books/${encodeURIComponent(post.id)}" class="book-title-link" data-id="${escapeHtml(post.id)}" style="color:inherit; text-decoration:none;">${escapeHtml(post.title || '')}</a>${buildReadStatusPillHtml(post.id)}</h3>
                         <div class="book-preview-snippet" style="line-height: 1.65; color: var(--text-muted); font-size: 0.94rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px;">
                             <button class="read-book-btn" data-id="${escapeHtml(post.id)}" style="background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.45); color: #fcd34d; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-weight: 700;">서평 자세히 읽기</button>
@@ -2798,8 +2847,10 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             renderMathFormulasOnDemand(tbody);
 
-            document.querySelectorAll('.read-book-btn').forEach(btn => {
+            document.querySelectorAll('.read-book-btn, .book-title-link').forEach(btn => {
                 btn.addEventListener('click', (e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                    e.preventDefault();
                     const id = e.currentTarget.getAttribute('data-id');
                     const post = (window.allBookPosts || []).find(p => String(p.id) === String(id));
                     if (post) renderSingleBook(post);
@@ -5623,6 +5674,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             if (e.key === 'Escape') {
+                const cmdkOv = document.getElementById('pro-cmdk-overlay');
+                if (cmdkOv && cmdkOv.classList.contains('open')) return;
+                const snapOv = document.getElementById('dj-snap-modal-overlay');
+                if (snapOv && snapOv.classList.contains('active')) return;
                 const thModal = document.getElementById('pro-thesis-modal');
                 if (thModal && thModal.classList.contains('open')) return;
                 const wikiPop = document.getElementById('pro-wiki-ac-pop');

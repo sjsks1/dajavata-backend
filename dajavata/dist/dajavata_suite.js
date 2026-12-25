@@ -4216,6 +4216,19 @@
     });
 
     // 외부 공개 API
+    // [v140 P1-09] Subscribe to live USD/KRW FX broadcast for US Tax Calculator
+    window.addEventListener('dajavata:fx-updated', (ev) => {
+        try {
+            const det = ev && ev.detail;
+            const px = det ? Number(det.rate || 0) : 0;
+            if (px > 900 && px < 2500 && !taxCalcState.fxCustom) {
+                taxCalcState.fxRate = px;
+                taxCalcState.fxSource = det.source || 'live';
+                taxCalcState.fxUpdatedAt = det.updatedAt || null;
+            }
+        } catch (e) {}
+    });
+
     window.DajavataSuite = {
         mountRoutineDesk,
         attachAnalyticsXRayTabs,

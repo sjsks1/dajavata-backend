@@ -31,6 +31,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'dajavata_backend/requirements.txt'
 
       - name: Install dependencies
         working-directory: dajavata_backend
@@ -57,7 +59,7 @@ jobs:
       - name: Sync public data caches to all directories (whitelist only — never expose private DBs)
         run: |
           mkdir -p data dajavata/dist/data dajavata_backend/data
-          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
           for f in $PUBLIC_FILES; do
             if [ -f "dajavata_backend/data/$f" ]; then
               cp "dajavata_backend/data/$f" "data/$f"
@@ -73,7 +75,7 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
           for f in $PUBLIC_FILES; do
             [ -f "data/$f" ] && git add "data/$f" || true
             [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true

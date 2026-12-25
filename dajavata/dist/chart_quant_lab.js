@@ -12388,7 +12388,7 @@
         };
         engines.forEach(eObj => {
             if (!eObj || !Array.isArray(eObj.signals)) return;
-            if (eObj.id === 'oneil' || eObj.id === 'pocket') {
+            if (eObj.id === 'oneil' || eObj.id === 'pocket' || eObj.id === 'v2_pocket') {
                 eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) _confirmIdxMap.pocket_pivot.add(`${s.idx}:${s.dir}`); });
             } else if (eObj.id === 'cipher') {
                 eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) _confirmIdxMap.cipher_buy.add(`${s.idx}:${s.dir}`); });

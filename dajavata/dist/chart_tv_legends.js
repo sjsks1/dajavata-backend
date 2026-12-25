@@ -544,7 +544,7 @@
         const bbMid = computeSma(qqeZero, Math.min(50, Math.max(14, Math.floor(n / 3))));
         const bbUp = new Array(n).fill(3);
         const bbLo = new Array(n).fill(-3);
-        const bbLen = Math.min(50, Math.max(14, Math.floor(n / 3)));
+        const bbLen = 50;
         for (let i = bbLen - 1; i < n; i++) {
             const mu = bbMid[i] || 0;
             let sq = 0;
@@ -1223,8 +1223,8 @@
             }
         }
 
-        // 2) Hull Suite (InSilico, HMA 55)
-        const hLen = Math.min(55, Math.max(16, Math.floor(n / 3)));
+        // 2) Hull Suite (InSilico, fixed HMA 55 for strict causal prefix-invariance)
+        const hLen = 55;
         const wHalf = computeWma(closes, Math.max(2, Math.round(hLen / 2)));
         const wFull = computeWma(closes, hLen);
         const diffW = closes.map((_, i) => (wHalf[i] != null && wFull[i] != null ? 2 * wHalf[i] - wFull[i] : null));
@@ -1424,16 +1424,23 @@
         const highs = candles.map(c => Number(c.high) || 0);
         const lows = candles.map(c => Number(c.low) || 0);
 
-        // 1) Causal Endpoint Nadaraya-Watson Rational Quadratic Kernel (0% Lookahead!)
+        // 1) Causal Endpoint Nadaraya-Watson Rational Quadratic Kernel (0% Lookahead, fixed 100-bar MAE window)
         const mid = computeCausalRqKernel(closes, 8, 8, 55);
         const absErr = closes.map((c, i) => Math.abs(c - (mid[i] || c)));
-        const mae = computeSma(absErr, Math.min(120, Math.max(20, Math.floor(n / 2))));
+        const mae = computeSma(absErr, 100);
         const upper = new Array(n).fill(null);
         const lower = new Array(n).fill(null);
         const signals = [];
 
         for (let i = 20; i < n; i++) {
-            const e = (mae[i] != null ? mae[i] : absErr[i]) * mult;
+            // [v140 P1-06] Avoid single-bar absErr warmup spike while 100-bar MAE is still warming up (use rolling causal mean >= 20 bars)
+            let curMae = mae[i];
+            if (curMae == null) {
+                let sErr = 0;
+                for (let k = 0; k <= i; k++) sErr += absErr[k];
+                curMae = sErr / (i + 1);
+            }
+            const e = curMae * mult;
             upper[i] = mid[i] + e;
             lower[i] = Math.max(0.0001, mid[i] - e);
             if (i >= 22 && upper[i - 1] != null && lower[i - 1] != null) {

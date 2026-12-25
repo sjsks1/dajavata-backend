@@ -564,6 +564,9 @@ def collect_sentiment_and_adr(existing_cache: Dict[str, Any]) -> Dict[str, Any]:
 
     # Fetch macro series for transparent 5-factor KR & US Fear & Greed (0~100)
     macro = _fetch_yahoo_spark(["^VIX", "^GSPC", "^NDX", "^KS11", "^KQ11", "DX-Y.NYB", "KRW=X", "^TNX"], range_str="6mo", interval="1d")
+    if not macro and isinstance(prev_sent, dict) and prev_sent.get("krFearGreed"):
+        print("[MarketNote] Yahoo macro spark unavailable — preserving previous sentiment_adr (no synthetic overwrite)")
+        return prev_sent
 
     def _series_closes(sym: str) -> List[float]:
         obj = macro.get(sym) or {}
@@ -947,34 +950,31 @@ def collect_market_valuation_and_funds(kp_today: Dict[str, Any], kq_today: Dict[
     kp_band = _build_band_series(kp_m, agg["KOSPI"]["per"], agg["KOSPI"]["pbr"], agg["KOSPI"]["marcapJo"])
     kq_band = _build_band_series(kq_m, agg["KOSDAQ"]["per"], agg["KOSDAQ"]["pbr"], agg["KOSDAQ"]["marcapJo"])
 
-    # 3. Naver trendDeposit (60d via 3-page pagination): customerDeposit, creditLoan, stock/bond/mixing funds
+    # 3. [v140 P0-09] Naver trendDeposit (size=60 single fetch): customerDeposit, creditLoan, stock/bond/mixing funds
     deposit_series = []
     try:
         dep_by_date: Dict[str, Dict[str, Any]] = {}
-        for p_idx in range(1, 4):
-            dep_raw = json.loads(
-                _http_get(
-                    f"https://stock.naver.com/api/domestic/market/trendDeposit?page={p_idx}&size=20",
-                    extra_headers={"Referer": "https://stock.naver.com/market/stock/kr/deposit"},
-                    timeout=12,
-                )
+        dep_raw = json.loads(
+            _http_get(
+                "https://stock.naver.com/api/domestic/market/trendDeposit?size=60",
+                extra_headers={"Referer": "https://stock.naver.com/market/stock/kr/deposit"},
+                timeout=12,
             )
-            rows_p = dep_raw.get("content") or []
-            if not rows_p:
-                break
-            for row in rows_p:
-                bd = str(row.get("bizdate") or "")
-                if len(bd) != 8:
-                    continue
-                iso_d = f"{bd[:4]}-{bd[4:6]}-{bd[6:8]}"
-                if iso_d not in dep_by_date:
-                    dep_by_date[iso_d] = {
-                        "date": iso_d,
-                        "depositJo": round(_to_float(row.get("customerDeposit")) / 10000.0, 2),
-                        "creditJo": round(_to_float(row.get("creditLoan")) / 10000.0, 2),
-                        "stockFundJo": round(_to_float(row.get("beneficiaryCertificateStock")) / 10000.0, 2),
-                        "bondFundJo": round(_to_float(row.get("beneficiaryCertificateBond")) / 10000.0, 2),
-                    }
+        )
+        rows_p = dep_raw.get("content") or []
+        for row in rows_p:
+            bd = str(row.get("bizdate") or "")
+            if len(bd) != 8:
+                continue
+            iso_d = f"{bd[:4]}-{bd[4:6]}-{bd[6:8]}"
+            if iso_d not in dep_by_date:
+                dep_by_date[iso_d] = {
+                    "date": iso_d,
+                    "depositJo": round(_to_float(row.get("customerDeposit")) / 10000.0, 2),
+                    "creditJo": round(_to_float(row.get("creditLoan")) / 10000.0, 2),
+                    "stockFundJo": round(_to_float(row.get("beneficiaryCertificateStock")) / 10000.0, 2),
+                    "bondFundJo": round(_to_float(row.get("beneficiaryCertificateBond")) / 10000.0, 2),
+                }
         deposit_series = [dep_by_date[k] for k in sorted(dep_by_date.keys())][-60:]
     except Exception as exc:
         print(f"[WARN] Naver deposit series failed: {exc}")

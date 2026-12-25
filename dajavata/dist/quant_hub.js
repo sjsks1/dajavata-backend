@@ -299,7 +299,10 @@
             window.open(url, '_blank', 'noopener,noreferrer');
         }
     };
-    window.openInDajavataScanner = _preLoadOpenInDajavataScanner;
+    // [v140 Upgrade 1] Lazy-Load safety guard: never overwrite the real ChartScanner launcher if already loaded
+    if (!window.openInDajavataScanner || window.openInDajavataScanner.__isStub) {
+        window.openInDajavataScanner = _preLoadOpenInDajavataScanner;
+    }
 
     // KST 기준 현재 슬롯 시각 포맷 헬퍼 (평일 08:15 ~ 20:15 매시 15분 정기 슬롯 동기화)
     function formatEffectiveQuantUpdateTime(rawUpdatedStr) {
@@ -682,14 +685,21 @@
         }
     }
 
-    // 데이터 로드 (동일 출처 Fresh-First + 인플라이트 중복 방지 + 장애 시 GitHub Raw/백엔드/CDN 폴백)
+    // 데이터 로드 (동일 출처 경량 분할 캐시 우선 + 인플라이트 중복 방지 + 통합 캐시 자동 폴백)
     async function ensureDataLoaded() {
-        if (state.cache) {
+        const _ls = state._loadedSlices || (state._loadedSlices = new Set());
+        const _activeMktKey = state.market === 'US' ? 'us' : 'kr';
+        const _needCal = state.currentTab === 'quant-calendar';
+        const _hasNeededSlice = !!(state.cache && _ls.has(_activeMktKey) && (!_needCal || _ls.has('calendar')));
+        if (_hasNeededSlice) {
             syncKrQuantWithLatestStocks(state.cache);
             return state.cache;
         }
         if (state.loadPromise) {
-            return state.loadPromise;
+            await state.loadPromise;
+            if (state.cache && _ls.has(_activeMktKey) && (!_needCal || _ls.has('calendar'))) {
+                return state.cache;
+            }
         }
 
         const cb = Math.floor(Date.now() / 180000); // 3분 단위 캐시 버스터
@@ -729,17 +739,86 @@
             return state.cache;
         };
 
-        // 통합 싱글톤 캐시가 이미 준비/진행 중이면 재사용 (중복 2.4MB 다운로드 방지)
-        if (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising) {
+        const mergeSliceIntoCache = (baseObj, sliceObj) => {
+            if (!sliceObj || typeof sliceObj !== 'object') return baseObj;
+            const out = baseObj && typeof baseObj === 'object' ? baseObj : {};
+            ['updated_at', 'source', 'kr_updated_at'].forEach(k => { if (sliceObj[k] && !out[k]) out[k] = sliceObj[k]; });
+            ['rising', 'promising', 'market_view', 'peer', 'etf_finder', 'guru'].forEach(sec => {
+                if (sliceObj[sec] && typeof sliceObj[sec] === 'object') {
+                    out[sec] = { ...(out[sec] || {}), ...sliceObj[sec] };
+                }
+            });
+            if (sliceObj.money_flow && typeof sliceObj.money_flow === 'object') {
+                out.money_flow = { ...(out.money_flow || {}), ...sliceObj.money_flow };
+            }
+            if (sliceObj.calendar && typeof sliceObj.calendar === 'object') {
+                out.calendar = { ...(out.calendar || {}), ...sliceObj.calendar };
+            }
+            return out;
+        };
+
+        const fetchSplitSlice = async (sliceKey) => {
+            const fname = sliceKey === 'calendar' ? 'quant_hub_calendar.json'
+                : (sliceKey === 'us' ? 'quant_hub_us.json' : 'quant_hub_kr.json');
+            const cands = [
+                `data/${fname}?t=${cb}`,
+                `/data/${fname}?t=${cb}`,
+                `${API_BASE}/api/quant/hub?market=${sliceKey}`
+            ];
+            for (const u of cands) {
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), 3500);
+                try {
+                    const res = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
+                    if (res.ok) {
+                        const txt = await res.text();
+                        if (!txt.trim().startsWith('<')) {
+                            const parsed = JSON.parse(txt);
+                            if (parsed && (parsed.rising || parsed.calendar || parsed.money_flow)) return parsed;
+                        }
+                    }
+                } catch (e) {} finally { clearTimeout(tid); }
+            }
+            return null;
+        };
+
+        // [v140 Upgrade 1] 경량 분할 캐시(KR 1.15MB / US 746KB / Calendar 724KB) 우선 로드 -> 실패 시 통합 2.6MB 폴백
+        const _loadedSlices = state._loadedSlices || (state._loadedSlices = new Set());
+        const needSlices = [state.market === 'US' ? 'us' : 'kr'];
+        if (state.currentTab === 'quant-calendar') needSlices.push('calendar');
+
+        // 통합 싱글톤 캐시가 이미 준비/진행 중이면 재사용 (중복 다운로드 방지)
+        if (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising && window._dajavataQuantHubCache.rising.kr && window._dajavataQuantHubCache.rising.us && window._dajavataQuantHubCache.calendar) {
+            _loadedSlices.add('kr'); _loadedSlices.add('us'); _loadedSlices.add('calendar');
             return finalizeCache(window._dajavataQuantHubCache);
         }
 
         state.loading = true;
         const run = (async () => {
+            try {
+                const splitResults = await Promise.all(needSlices.map(sk => fetchSplitSlice(sk)));
+                let merged = state.cache ? { ...state.cache } : {};
+                let gotAny = false;
+                needSlices.forEach((sk, i) => {
+                    if (splitResults[i]) {
+                        merged = mergeSliceIntoCache(merged, splitResults[i]);
+                        _loadedSlices.add(sk);
+                        gotAny = true;
+                    }
+                });
+                const activeMktKey = state.market === 'US' ? 'us' : 'kr';
+                const hasActiveSlice = !!(merged.rising && merged.rising[activeMktKey])
+                    && (state.currentTab !== 'quant-calendar' || !!(merged.calendar && Object.keys(merged.calendar).length > 0));
+                if (gotAny && hasActiveSlice) {
+                    return finalizeCache(merged);
+                }
+            } catch (e) {}
+
             if (typeof window.dajavataLoadQuantHubCache === 'function') {
                 try {
                     const shared = await window.dajavataLoadQuantHubCache();
                     if (shared && shared.rising) {
+                        _loadedSlices.add('kr'); _loadedSlices.add('us'); _loadedSlices.add('calendar');
                         return finalizeCache(shared);
                     }
                 } catch (e) {}
@@ -3486,13 +3565,18 @@
         const container = document.getElementById('quant-hub-container');
         if (!container) return;
 
-        if (!state.cache) {
-            container.innerHTML = `
-                <div style="padding:60px; text-align:center; color:var(--text-muted);">
-                    <i class="ph ph-spinner ph-spin" style="font-size:32px; color:#3b82f6;"></i>
-                    <p style="margin-top:12px; font-size:14px;">국내주식(KRX) 및 미국주식(US) 8대 퀀트 인텔리전스 데이터를 불러오는 중입니다...</p>
-                </div>
-            `;
+        const _lsRender = state._loadedSlices || (state._loadedSlices = new Set());
+        const _activeMktKeyR = state.market === 'US' ? 'us' : 'kr';
+        const _needSliceR = !state.cache || !_lsRender.has(_activeMktKeyR) || (state.currentTab === 'quant-calendar' && !_lsRender.has('calendar'));
+        if (_needSliceR) {
+            if (!state.cache) {
+                container.innerHTML = `
+                    <div style="padding:60px; text-align:center; color:var(--text-muted);">
+                        <i class="ph ph-spinner ph-spin" style="font-size:32px; color:#3b82f6;"></i>
+                        <p style="margin-top:12px; font-size:14px;">국내주식(KRX) 및 미국주식(US) 8대 퀀트 인텔리전스 데이터를 불러오는 중입니다...</p>
+                    </div>
+                `;
+            }
             await ensureDataLoaded();
         }
 
@@ -4186,8 +4270,8 @@
         }
     };
 
-    // URL 딥링크(?view=quant&tab=...&market=...)로 직접 진입하거나 새로고침했을 때 즉시 렌더링
-    document.addEventListener('DOMContentLoaded', () => {
+    // URL 딥링크(?view=quant&tab=...&market=...)로 직접 진입하거나 지연 로드되었을 때 안전 초기화
+    const _bootQuantHubDeepLink = () => {
         try {
             const params = new URLSearchParams(window.location.search);
             if (params.get('view') === 'quant') {
@@ -4196,5 +4280,10 @@
                 window.QuantHub.navigate(params.get('tab') || 'quant-rising');
             }
         } catch (e) { }
-    });
+    };
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', _bootQuantHubDeepLink);
+    } else {
+        _bootQuantHubDeepLink();
+    }
 })();
