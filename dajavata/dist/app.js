@@ -4082,7 +4082,10 @@ document.addEventListener('DOMContentLoaded', () => {
                             <span>작성일: ${escapeHtml(post.date || '-')} · 읽기 약 ${bookReadMin}분</span>
                             <span class="book-cat-badge ${catInfo.cls}" style="margin-left:6px;">${catInfo.icon} 투자 서재 · ${catInfo.label}</span>
                         </div>
-                        <div style="display:flex; align-items:center; gap:8px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <button id="snap-book-card-btn" type="button" style="background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.42); color:#7dd3fc; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;" title="이 북리뷰의 핵심 통찰을 2x 고해상도 PNG 카드로 저장·공유">
+                                📸 북리뷰 카드
+                            </button>
                             <button id="copy-book-link-btn" style="background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--text-main); padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                 <i class="ph ph-share-network"></i> 링크 복사
                             </button>
@@ -4121,6 +4124,24 @@ document.addEventListener('DOMContentLoaded', () => {
         const toolBtn = document.getElementById('book-detail-tool-btn');
         if (toolBtn) {
             toolBtn.addEventListener('click', () => openLinkedBookTool(toolBtn.getAttribute('data-book-tool')));
+        }
+        const snapBookBtn = document.getElementById('snap-book-card-btn');
+        if (snapBookBtn) {
+            snapBookBtn.addEventListener('click', () => {
+                if (window.DajavataSuite && typeof window.DajavataSuite.openSnapshotModal === 'function') {
+                    window.DajavataSuite.openSnapshotModal('book', {
+                        title: post.title,
+                        bookTitle: bm.bookTitle || post.title,
+                        bookAuthor: bm.bookAuthor || '',
+                        ratingText: starsTxt || '★★★★★',
+                        oneLiner: bm.oneLiner || summaryText,
+                        targetReader: bm.targetReader || '주식·경제·부동산 실전 투자자',
+                        catLabel: catInfo.label || '투자 서재',
+                        toolLabel: toolMeta ? toolMeta.label : 'DAJAVATA AI 차트 스캐너',
+                        date: post.date || ''
+                    });
+                }
+            });
         }
         const copyBtn = document.getElementById('copy-book-link-btn');
         if (copyBtn) {

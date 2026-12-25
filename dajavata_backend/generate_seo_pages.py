@@ -1,0 +1,760 @@
+#!/usr/bin/env python3
+"""
+DAJAVATA Automated SEO/GEO Static Page Generator (v142 Track 3)
+Generates:
+  1. /themes/index.html + Top 50 Theme Detail Pages (/themes/theme-{id}.html)
+  2. /briefing/index.html + Rolling 14-Day Daily Market Briefing Pages (/briefing/YYYY-MM-DD.html)
+  3. Updates sitemap.xml (preserving all existing manual/article URLs) & llms.txt
+
+Zero fabricated data: strictly uses real theme_cache.json, theme_details.json,
+market_indices_cache.json, and daily_briefing.json. Idempotent & safe for GitHub Actions.
+"""
+import datetime
+import html
+import json
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST = ROOT / "dajavata" / "dist"
+DATA_DIR = DIST / "data"
+THEMES_OUT = DIST / "themes"
+BRIEFING_OUT = DIST / "briefing"
+SITEMAP_PATH = DIST / "sitemap.xml"
+LLMS_PATH = DIST / "llms.txt"
+ARCHIVE_PATH = DATA_DIR / "briefing_archive.json"
+
+SITE_ORIGIN = "https://dajavata.com"
+TOP_THEME_LIMIT = 50
+MAX_BRIEFING_DAYS = 14
+
+
+def kst_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+
+
+def esc(s) -> str:
+    return html.escape("" if s is None else str(s), quote=True)
+
+
+def safe_float(v, default=0.0) -> float:
+    try:
+        f = float(str(v).replace(",", "").replace("%", "").replace("+", "").strip())
+        return f if f == f else default
+    except Exception:
+        return default
+
+
+def fmt_pct(v) -> str:
+    f = safe_float(v, 0.0)
+    sign = "+" if f > 0 else ""
+    return f"{sign}{f:.2f}%"
+
+
+def fmt_krw(v) -> str:
+    f = safe_float(v, 0.0)
+    if f <= 0:
+        return "-"
+    return f"{int(round(f)):,}원"
+
+
+def fmt_marcap(v) -> str:
+    f = safe_float(v, 0.0)
+    if f <= 0:
+        return "-"
+    eok = f / 1e8 if f > 1e7 else f
+    if eok >= 10000:
+        return f"{eok / 10000:.1f}조"
+    return f"{int(round(eok)):,}억"
+
+
+def load_json(path: Path, default):
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def json_ld_script(obj: dict) -> str:
+    # Strictly avoid HTML-escaping ampersands inside application/ld+json
+    raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    return f'<script type="application/ld+json">{raw}</script>'
+
+
+COMMON_CSS = """
+    :root { --bg:#0a0b10; --surface:#111622; --surface2:rgba(255,255,255,0.03); --border:rgba(148,163,184,0.18); --text:#e2e8f0; --strong:#ffffff; --muted:#94a3b8; --pos:#f87171; --neg:#60a5fa; --accent:#38bdf8; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:'Pretendard Variable','Pretendard','Malgun Gothic',sans-serif; line-height:1.7; }
+    a { color:#60a5fa; text-decoration:none; } a:hover { text-decoration:underline; }
+    .topbar { position:sticky; top:0; z-index:40; background:rgba(10,11,16,0.92); backdrop-filter:blur(10px); border-bottom:1px solid var(--border); }
+    .topbar-inner { max-width:1040px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .brand { font-weight:900; font-size:16px; color:var(--strong); letter-spacing:0.8px; }
+    .nav { display:flex; gap:8px; flex-wrap:wrap; font-size:13px; font-weight:600; }
+    .nav a { color:#cbd5e1; padding:4px 9px; border-radius:6px; }
+    .nav a:hover, .nav a[aria-current="page"] { background:rgba(59,130,246,0.16); color:#93c5fd; text-decoration:none; }
+    .container { max-width:1040px; margin:0 auto; padding:28px 20px 64px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:28px; margin-bottom:20px; }
+    .badge { display:inline-block; padding:3px 10px; border-radius:999px; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.32); color:#38bdf8; font-size:12px; font-weight:700; }
+    h1 { margin:12px 0 10px; font-size:clamp(22px,3vw,30px); color:var(--strong); line-height:1.35; }
+    h2 { margin:24px 0 12px; font-size:18px; color:var(--strong); }
+    .lead { color:var(--muted); font-size:14.5px; margin:0 0 20px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+    .kpi-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(165px, 1fr)); gap:12px; margin:18px 0; }
+    .kpi { background:var(--surface2); border:1px solid var(--border); border-radius:10px; padding:14px; }
+    .kpi-lbl { font-size:12px; color:var(--muted); margin-bottom:4px; }
+    .kpi-val { font-size:20px; font-weight:900; color:var(--strong); font-family:monospace; }
+    .pos { color:var(--pos); } .neg { color:var(--neg); }
+    .tbl-wrap { overflow-x:auto; margin-top:12px; }
+    table { width:100%; border-collapse:collapse; font-size:13.5px; }
+    th { text-align:left; padding:9px 10px; color:var(--muted); border-bottom:1px solid var(--border); font-weight:700; white-space:nowrap; }
+    td { padding:9px 10px; border-bottom:1px solid rgba(148,163,184,0.1); white-space:nowrap; }
+    tr:hover td { background:rgba(56,189,248,0.05); }
+    .theme-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:12px; margin-top:16px; }
+    .theme-card { display:flex; flex-direction:column; gap:6px; padding:16px; background:var(--surface2); border:1px solid var(--border); border-radius:11px; color:var(--text); transition:border-color 0.15s ease; }
+    .theme-card:hover { border-color:#38bdf8; text-decoration:none; }
+    .theme-card-top { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .theme-card-name { font-weight:800; font-size:15px; color:var(--strong); }
+    .theme-card-meta { font-size:12px; color:var(--muted); display:flex; justify-content:space-between; gap:6px; }
+    .pill-links { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; }
+    .pill-link { padding:5px 11px; border-radius:999px; background:rgba(255,255,255,0.04); border:1px solid var(--border); font-size:12.5px; color:#cbd5e1; }
+    .pill-link:hover { border-color:#38bdf8; color:#fff; text-decoration:none; }
+    .cta-row { display:flex; gap:10px; flex-wrap:wrap; margin-top:24px; }
+    .btn { display:inline-block; padding:10px 18px; border-radius:9px; font-weight:800; font-size:13.5px; background:linear-gradient(135deg,#2563eb,#1d4ed8); color:#fff; }
+    .btn.sec { background:rgba(255,255,255,0.06); border:1px solid var(--border); color:#e2e8f0; }
+    .btn:hover { text-decoration:none; opacity:0.92; }
+    .mini-btn { display:inline-block; padding:4px 9px; border-radius:6px; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.32); color:#7dd3fc; font-size:12px; font-weight:700; }
+    .mini-btn:hover { background:#0284c7; color:#fff; text-decoration:none; }
+    .disclaimer { margin-top:24px; padding:14px 16px; border-radius:10px; background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.25); font-size:12.5px; color:#cbd5e1; }
+    footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
+    .footer-inner { max-width:1040px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    @media (max-width:640px) { .card { padding:18px 14px; } }
+"""
+
+
+def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav: str, body_html: str) -> str:
+    def nav_attr(k: str) -> str:
+        return ' aria-current="page"' if active_nav == k else ""
+
+    return f"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{esc(title)}</title>
+  <meta name="description" content="{esc(desc)}">
+  <link rel="canonical" href="{esc(canonical)}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAJAVATA">
+  <meta property="og:title" content="{esc(title)}">
+  <meta property="og:description" content="{esc(desc)}">
+  <meta property="og:url" content="{esc(canonical)}">
+  <meta property="og:image" content="{SITE_ORIGIN}/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0a0b10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  {json_ld_script(ld_obj)}
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <style>{COMMON_CSS}</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">DAJAVATA</a>
+      <nav class="nav" aria-label="주요 메뉴">
+        <a href="/">메인 홈</a>
+        <a href="/themes/"{nav_attr("themes")}>주도 테마</a>
+        <a href="/briefing/"{nav_attr("briefing")}>데일리 시황</a>
+        <a href="/guide/"{nav_attr("guide")}>기능 가이드</a>
+        <a href="/company/">기업분석</a>
+        <a href="/books/">투자 서재</a>
+        <a href="/?view=scanner">AI 차트 스캐너</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    {body_html}
+  </main>
+  <footer>
+    <div class="footer-inner">
+      <div>© 2026 DAJAVATA(다자바타) · 무료 · 무로그인 · Zero-PII 로컬 우선 금융 데이터 분석</div>
+      <div class="footer-links">
+        <a href="/about">사이트 소개</a>
+        <a href="/privacy">개인정보처리방침</a>
+        <a href="/terms">이용약관·면책</a>
+        <a href="/contact">문의</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
+"""
+
+
+def select_top_themes(themes_raw: list, details_map: dict, limit: int = TOP_THEME_LIMIT) -> list:
+    candidates = []
+    seen_ids = set()
+    for t in themes_raw:
+        if not isinstance(t, dict):
+            continue
+        tid = str(t.get("theme_id") or "").strip()
+        name = str(t.get("name") or "").strip()
+        if not tid or not re.fullmatch(r"[A-Za-z0-9_-]+", tid) or not name or tid in seen_ids:
+            continue
+        stocks = details_map.get(name) if isinstance(details_map, dict) else []
+        if not isinstance(stocks, list) or len(stocks) < 2:
+            continue
+        seen_ids.add(tid)
+        d1 = safe_float(t.get("day1Pos", t.get("day1", 0.0)))
+        d3 = safe_float(t.get("day3Pos", t.get("day3", 0.0)))
+        score = safe_float(t.get("score", 0.0))
+        # Prioritize liquid/active themes with strong momentum + depth
+        rank_key = (abs(d1) * 3.0 + min(len(stocks), 30) * 0.4 + score * 0.05)
+        candidates.append((rank_key, d1, d3, t, stocks))
+
+    candidates.sort(key=lambda x: (-x[0], -x[1], x[3].get("theme_id", "")))
+    return candidates[:limit]
+
+
+def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) -> list:
+    THEMES_OUT.mkdir(parents=True, exist_ok=True)
+    selected = select_top_themes(themes_raw, details_map, TOP_THEME_LIMIT)
+    if not selected:
+        print("[SEO] No valid themes found; skipping /themes/ generation.")
+        return []
+
+    generated_urls = []
+    # Clean stale theme-*.html files that are no longer in top 50
+    keep_files = {"index.html"} | {f"theme-{t.get('theme_id')}.html" for _, _, _, t, _ in selected}
+    for old_f in THEMES_OUT.glob("theme-*.html"):
+        if old_f.name not in keep_files:
+            try:
+                old_f.unlink()
+            except Exception:
+                pass
+
+    # Build each Top 50 Theme Detail Page
+    for rank_idx, (_, d1, d3, th, stocks) in enumerate(selected, start=1):
+        tid = str(th.get("theme_id")).strip()
+        name = str(th.get("name")).strip()
+        high52 = safe_float(th.get("high52", 0.0))
+        neglect52 = safe_float(th.get("neglect52", 0.0))
+        upd = str(th.get("update") or today_ymd)
+
+        sorted_stocks = sorted(
+            stocks,
+            key=lambda s: (-safe_float(s.get("day1", 0.0)), -safe_float(s.get("marcap", 0.0))),
+        )
+        top_stocks = sorted_stocks[:15]
+        leader = top_stocks[0] if top_stocks else {}
+        leader_name = str(leader.get("name") or "-")
+        leader_code = str(leader.get("code") or "")
+        leader_d1 = safe_float(leader.get("day1", 0.0))
+
+        pos_cnt = sum(1 for s in stocks if safe_float(s.get("day1", 0.0)) > 0)
+        neg_cnt = sum(1 for s in stocks if safe_float(s.get("day1", 0.0)) < 0)
+        per_vals = [safe_float(s.get("PER", 0.0)) for s in stocks if 0 < safe_float(s.get("PER", 0.0)) < 200]
+        med_per = sorted(per_vals)[len(per_vals) // 2] if per_vals else None
+
+        regime_txt = (
+            "단기 수급 유입 및 강세 흐름"
+            if d1 >= 2.0
+            else ("완만한 상승·순환 흐름" if d1 > 0 else ("조정·차익 실현 흐름" if d1 <= -2.0 else "혼조·보합권 수렴"))
+        )
+
+        title = f"{name} 관련주 · 대장주 · 테마 수급 분석 | DAJAVATA(다자바타)"
+        desc = (
+            f"국내 증시 {name} 테마({len(stocks)}종목) 실시간 등락률 {fmt_pct(d1)}, 3일 추이 {fmt_pct(d3)}, "
+            f"대장주 {leader_name}({fmt_pct(leader_d1)}) 포함 핵심 구성 종목 시세·시가총액·PER·AI 차트 분석."
+        )
+        canonical = f"{SITE_ORIGIN}/themes/theme-{tid}"
+
+        rows_html = []
+        for idx_s, s in enumerate(top_stocks, start=1):
+            sc = str(s.get("code") or "")
+            sn = str(s.get("name") or sc)
+            sd1 = safe_float(s.get("day1", 0.0))
+            sd3 = safe_float(s.get("day3", 0.0))
+            per_v = safe_float(s.get("PER", 0.0))
+            pbr_v = safe_float(s.get("PBR", 0.0))
+            cls1 = "pos" if sd1 > 0 else ("neg" if sd1 < 0 else "")
+            cls3 = "pos" if sd3 > 0 else ("neg" if sd3 < 0 else "")
+            rows_html.append(
+                f"<tr>"
+                f"<td>{idx_s}</td>"
+                f"<td><strong>{esc(sn)}</strong> <span style='color:#94a3b8;font-family:monospace;'>{esc(sc)}</span></td>"
+                f"<td style='font-family:monospace;'>{esc(fmt_krw(s.get('current_price')))}</td>"
+                f"<td class='{cls1}' style='font-weight:800;font-family:monospace;'>{esc(fmt_pct(sd1))}</td>"
+                f"<td class='{cls3}' style='font-family:monospace;'>{esc(fmt_pct(sd3))}</td>"
+                f"<td style='font-family:monospace;'>{esc(fmt_marcap(s.get('marcap')))}</td>"
+                f"<td style='font-family:monospace;'>{f'{per_v:.1f}' if per_v > 0 else '-'} / {f'{pbr_v:.2f}' if pbr_v > 0 else '-'}</td>"
+                f"<td><a class='mini-btn' href='/?view=scanner&code={esc(sc)}&tf=1D'>AI 차트 →</a></td>"
+                f"</tr>"
+            )
+
+        related = [
+            f"<a class='pill-link' href='/themes/theme-{esc(ot.get('theme_id'))}'>{esc(ot.get('name'))} ({esc(fmt_pct(od1))})</a>"
+            for _, od1, _, ot, _ in selected[:12]
+            if str(ot.get("theme_id")) != tid
+        ][:8]
+
+        ld_obj = {
+            "@context": "https://schema.org",
+            "@graph": [
+                {
+                    "@type": "WebPage",
+                    "name": title,
+                    "description": desc,
+                    "url": canonical,
+                    "dateModified": today_ymd,
+                    "inLanguage": "ko-KR",
+                },
+                {
+                    "@type": "Dataset",
+                    "name": f"DAJAVATA {name} 테마 구성 종목 및 수급 데이터",
+                    "description": desc,
+                    "url": canonical,
+                    "creator": {"@type": "Organization", "name": "DAJAVATA", "url": SITE_ORIGIN},
+                    "dateModified": today_ymd,
+                },
+                {
+                    "@type": "BreadcrumbList",
+                    "itemListElement": [
+                        {"@type": "ListItem", "position": 1, "name": "DAJAVATA 메인", "item": f"{SITE_ORIGIN}/"},
+                        {"@type": "ListItem", "position": 2, "name": "주도 테마 허브", "item": f"{SITE_ORIGIN}/themes/"},
+                        {"@type": "ListItem", "position": 3, "name": name, "item": canonical},
+                    ],
+                },
+            ],
+        }
+
+        d1_cls = "pos" if d1 > 0 else ("neg" if d1 < 0 else "")
+        d3_cls = "pos" if d3 > 0 else ("neg" if d3 < 0 else "")
+        body_html = f"""
+    <article class="card">
+      <span class="badge">KRX THEME ARCHIVE · RANK #{rank_idx} · 기준 {esc(upd)}</span>
+      <h1>{esc(name)} 관련주 · 대장주 · 수급 현황 ({len(stocks)}종목)</h1>
+      <p class="lead">현재 <strong>{esc(name)}</strong> 테마는 <strong>{regime_txt}</strong>을 기록 중이며, 전체 {len(stocks)}개 구성 종목 중 상승 {pos_cnt}종목 · 하락 {neg_cnt}종목입니다. 선도 대장주는 <strong>{esc(leader_name)}({esc(leader_code)})</strong>({esc(fmt_pct(leader_d1))})이며{f', 유효 구성 종목의 중앙 PER은 약 {med_per:.1f}배입니다.' if med_per else '입니다.'}</p>
+      <div class="kpi-grid">
+        <div class="kpi"><div class="kpi-lbl">테마 1일 등락률</div><div class="kpi-val {d1_cls}">{esc(fmt_pct(d1))}</div></div>
+        <div class="kpi"><div class="kpi-lbl">테마 3일 누적 흐름</div><div class="kpi-val {d3_cls}">{esc(fmt_pct(d3))}</div></div>
+        <div class="kpi"><div class="kpi-lbl">52주 고점 복귀 여력</div><div class="kpi-val">{esc(fmt_pct(high52))}</div></div>
+        <div class="kpi"><div class="kpi-lbl">52주 소외도 지표</div><div class="kpi-val">{neglect52:.1f}%</div></div>
+        <div class="kpi"><div class="kpi-lbl">구성 종목 / 상승 비중</div><div class="kpi-val">{len(stocks)}종목 ({pos_cnt}↑)</div></div>
+      </div>
+
+      <h2>📋 {esc(name)} 핵심 관련주 · 대장주 TOP {len(top_stocks)}</h2>
+      <div class="tbl-wrap">
+        <table>
+          <thead>
+            <tr><th>순위</th><th>종목명 (코드)</th><th>현재가</th><th>1일 등락</th><th>3일 추이</th><th>시가총액</th><th>PER / PBR</th><th>실시간 차트</th></tr>
+          </thead>
+          <tbody>
+            {"".join(rows_html)}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="cta-row">
+        <a class="btn" href="/?view=scanner&code={esc(leader_code)}&tf=1D">대장주 {esc(leader_name)} AI 차트 열기 →</a>
+        <a class="btn sec" href="/?view=themes">실시간 전체 테마 수급판 보기</a>
+        <a class="btn sec" href="/themes/">주도 테마 TOP 50 허브</a>
+      </div>
+
+      <h2>🔥 함께 주목받는 주도 테마</h2>
+      <div class="pill-links">{"".join(related)}</div>
+
+      <div class="disclaimer">
+        ※ 본 페이지는 한국거래소(KRX) 및 공개 시장 데이터 기반의 정량 정보 요약이며, 특정 테마나 종목의 매수·매도 권유가 아닙니다. 모든 투자 판단과 책임은 투자자 본인에게 있습니다.
+      </div>
+    </article>"""
+
+        html_out = render_shell(title, desc, canonical, ld_obj, "themes", body_html)
+        (THEMES_OUT / f"theme-{tid}.html").write_text(html_out, encoding="utf-8")
+        generated_urls.append((canonical, today_ymd, "daily", "0.8"))
+
+    # Build /themes/index.html Hub
+    hub_cards = []
+    for rank_idx, (_, d1, d3, th, stocks) in enumerate(selected, start=1):
+        tid = str(th.get("theme_id")).strip()
+        name = str(th.get("name")).strip()
+        top_s = sorted(stocks, key=lambda s: -safe_float(s.get("day1", 0.0)))[:2]
+        leaders_str = ", ".join(str(s.get("name") or "") for s in top_s if s.get("name"))
+        d1_cls = "pos" if d1 > 0 else ("neg" if d1 < 0 else "")
+        hub_cards.append(
+            f'<a class="theme-card" href="/themes/theme-{esc(tid)}">'
+            f'<div class="theme-card-top"><span class="theme-card-name">#{rank_idx} {esc(name)}</span>'
+            f'<span class="{d1_cls}" style="font-weight:900;font-family:monospace;">{esc(fmt_pct(d1))}</span></div>'
+            f'<div class="theme-card-meta"><span>대장주: {esc(leaders_str)}</span><span>{len(stocks)}종목 · 3일 {esc(fmt_pct(d3))}</span></div>'
+            f'</a>'
+        )
+
+    hub_title = f"국내 증시 주도 테마 TOP {len(selected)} · 관련주·대장주 수급 허브 | DAJAVATA(다자바타)"
+    hub_desc = f"코스피·코스닥 실시간 주도 테마 TOP {len(selected)}의 1일·3일 등락률, 대장주, 구성 종목 시세·PER·PBR 및 AI 차트 분석을 무료로 제공합니다."
+    hub_canon = f"{SITE_ORIGIN}/themes/"
+    hub_ld = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {"@type": "CollectionPage", "name": hub_title, "description": hub_desc, "url": hub_canon, "dateModified": today_ymd, "inLanguage": "ko-KR"},
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "DAJAVATA 메인", "item": f"{SITE_ORIGIN}/"},
+                    {"@type": "ListItem", "position": 2, "name": "주도 테마 TOP 50", "item": hub_canon},
+                ],
+            },
+        ],
+    }
+    hub_body = f"""
+    <section class="card">
+      <span class="badge">LIVE THEME DIRECTORY · UPDATED {esc(today_ymd)}</span>
+      <h1>국내 증시 주도 테마 TOP {len(selected)} · 관련주 · 대장주 아카이브</h1>
+      <p class="lead">실시간 시장 수급과 종목 깊이를 기준으로 선별한 핵심 {len(selected)}대 테마의 대장주·등락률·밸류에이션 스냅샷입니다. 각 테마를 클릭하면 구성 종목 전체 표와 AI 차트 스캐너 바로가기를 확인할 수 있습니다.</p>
+      <div class="theme-grid">{"".join(hub_cards)}</div>
+      <div class="cta-row">
+        <a class="btn" href="/?view=themes">실시간 260+ 전체 테마 대시보드 열기 →</a>
+        <a class="btn sec" href="/briefing/">데일리 증시 시황 아카이브</a>
+      </div>
+    </section>"""
+    (THEMES_OUT / "index.html").write_text(
+        render_shell(hub_title, hub_desc, hub_canon, hub_ld, "themes", hub_body),
+        encoding="utf-8",
+    )
+    generated_urls.insert(0, (hub_canon, today_ymd, "daily", "0.9"))
+    print(f"[SEO] Generated /themes/index.html + {len(selected)} theme detail pages.")
+    return generated_urls
+
+
+def parse_ymd_from_briefing(briefing: dict, fallback_ymd: str) -> str:
+    raw = str(briefing.get("date") or "")
+    m = re.search(r"(20\d{2})\D+(\d{1,2})\D+(\d{1,2})", raw)
+    if m:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    return fallback_ymd
+
+
+def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict, indices_raw: dict, daily_brief: dict) -> list:
+    BRIEFING_OUT.mkdir(parents=True, exist_ok=True)
+    archive = load_json(ARCHIVE_PATH, [])
+    if not isinstance(archive, list):
+        archive = []
+
+    snap_ymd = parse_ymd_from_briefing(daily_brief if isinstance(daily_brief, dict) else {}, today_ymd)
+    idx_map = (indices_raw.get("indices") or {}) if isinstance(indices_raw, dict) else {}
+
+    def pick_idx(keys):
+        for k in keys:
+            v = idx_map.get(k)
+            if isinstance(v, dict) and v.get("value"):
+                return {
+                    "name": v.get("name") or k,
+                    "value": v.get("value"),
+                    "changePct": safe_float(v.get("changePct", v.get("change_pct", 0.0))),
+                }
+        return None
+
+    key_indices = []
+    for label, ks in [
+        ("코스피 (KOSPI)", ["KOSPI", "kospi"]),
+        ("코스닥 (KOSDAQ)", ["KOSDAQ", "kosdaq"]),
+        ("나스닥 (NASDAQ)", ["NASDAQ", "IXIC", "^IXIC"]),
+        ("S&P 500", ["SP500", "GSPC", "^GSPC"]),
+        ("원/달러 환율", ["USDKRW", "KRW=X"]),
+        ("필라델피아 반도체", ["SOX", "^SOX"]),
+    ]:
+        got = pick_idx(ks)
+        if got:
+            got["label"] = label
+            key_indices.append(got)
+
+    top_themes = sorted(
+        [t for t in themes_raw if isinstance(t, dict) and t.get("name")],
+        key=lambda t: -safe_float(t.get("day1Pos", t.get("day1", 0.0))),
+    )[:10]
+    top_themes_compact = []
+    for t in top_themes:
+        nm = str(t.get("name"))
+        tid = str(t.get("theme_id") or "")
+        st_list = details_map.get(nm) if isinstance(details_map, dict) else []
+        leader = ""
+        if isinstance(st_list, list) and st_list:
+            top1 = max(st_list, key=lambda s: safe_float(s.get("day1", 0.0)))
+            leader = f"{top1.get('name', '')} ({fmt_pct(top1.get('day1', 0.0))})"
+        top_themes_compact.append({
+            "name": nm,
+            "theme_id": tid,
+            "day1": round(safe_float(t.get("day1Pos", t.get("day1", 0.0))), 2),
+            "day3": round(safe_float(t.get("day3Pos", t.get("day3", 0.0))), 2),
+            "leader": leader,
+        })
+
+    entry = {
+        "ymd": snap_ymd,
+        "updated_at": str((daily_brief or {}).get("updated_at") or (indices_raw or {}).get("updated_at") or kst_now().strftime("%H:%M KST")),
+        "headline": str((daily_brief or {}).get("headline") or f"{snap_ymd} 국내·글로벌 증시 데일리 브리핑"),
+        "summary": str((daily_brief or {}).get("summary") or ""),
+        "indices": key_indices,
+        "top_themes": top_themes_compact,
+    }
+
+    archive = [a for a in archive if isinstance(a, dict) and a.get("ymd") != snap_ymd]
+    archive.insert(0, entry)
+    archive.sort(key=lambda a: str(a.get("ymd") or ""), reverse=True)
+    archive = archive[:MAX_BRIEFING_DAYS]
+
+    # Persist archive across all 3 data directories
+    archive_txt = json.dumps(archive, ensure_ascii=False, indent=2)
+    for d in [ROOT / "data", ROOT / "dajavata_backend" / "data", DATA_DIR]:
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "briefing_archive.json").write_text(archive_txt, encoding="utf-8")
+        except Exception:
+            pass
+
+    keep_files = {"index.html"} | {f"{a['ymd']}.html" for a in archive}
+    for old_f in BRIEFING_OUT.glob("20*.html"):
+        if old_f.name not in keep_files:
+            try:
+                old_f.unlink()
+            except Exception:
+                pass
+
+    generated_urls = []
+    for item in archive:
+        ymd = str(item["ymd"])
+        hl = str(item.get("headline") or f"{ymd} 데일리 증시 시황")
+        sm = str(item.get("summary") or "")
+        upd = str(item.get("updated_at") or "")
+        idx_cards = "".join(
+            f'<div class="kpi"><div class="kpi-lbl">{esc(ix.get("label") or ix.get("name"))}</div>'
+            f'<div class="kpi-val">{esc(ix.get("value"))}</div>'
+            f'<div class="{"pos" if safe_float(ix.get("changePct")) > 0 else ("neg" if safe_float(ix.get("changePct")) < 0 else "")}" style="font-size:13px;font-weight:800;font-family:monospace;">{esc(fmt_pct(ix.get("changePct")))}</div></div>'
+            for ix in (item.get("indices") or [])
+        )
+        th_rows_list = []
+        for i, th in enumerate(item.get("top_themes") or [], start=1):
+            tid_val = th.get("theme_id") or ""
+            link_cell = (
+                f'<a class="mini-btn" href="/themes/theme-{esc(tid_val)}">테마 상세 →</a>'
+                if tid_val
+                else "-"
+            )
+            d1_cls = "pos" if safe_float(th.get("day1")) > 0 else "neg"
+            th_rows_list.append(
+                f"<tr><td>{i}</td><td><strong>{esc(th.get('name'))}</strong></td>"
+                f"<td class='{d1_cls}' style='font-weight:800;font-family:monospace;'>{esc(fmt_pct(th.get('day1')))}</td>"
+                f"<td style='font-family:monospace;'>{esc(fmt_pct(th.get('day3')))}</td>"
+                f"<td>{esc(th.get('leader') or '-')}</td>"
+                f"<td>{link_cell}</td></tr>"
+            )
+        th_rows = "".join(th_rows_list)
+
+        title = f"{ymd} 국내·글로벌 증시 데일리 브리핑 · 주도 테마 TOP 10 | DAJAVATA"
+        desc = f"{ymd} 증시 시황 요약: {hl}. {sm} 코스피·코스닥·미국 주요 지수 및 당일 주도 테마 TOP 10 수급 리포트."
+        canonical = f"{SITE_ORIGIN}/briefing/{ymd}"
+        ld_obj = {
+            "@context": "https://schema.org",
+            "@graph": [
+                {
+                    "@type": "Article",
+                    "headline": title,
+                    "description": desc,
+                    "datePublished": ymd,
+                    "dateModified": ymd,
+                    "author": {"@type": "Organization", "name": "DAJAVATA", "url": SITE_ORIGIN},
+                    "publisher": {"@type": "Organization", "name": "DAJAVATA", "url": SITE_ORIGIN},
+                    "mainEntityOfPage": canonical,
+                    "inLanguage": "ko-KR",
+                },
+                {
+                    "@type": "BreadcrumbList",
+                    "itemListElement": [
+                        {"@type": "ListItem", "position": 1, "name": "DAJAVATA 메인", "item": f"{SITE_ORIGIN}/"},
+                        {"@type": "ListItem", "position": 2, "name": "데일리 시황 아카이브", "item": f"{SITE_ORIGIN}/briefing/"},
+                        {"@type": "ListItem", "position": 3, "name": ymd, "item": canonical},
+                    ],
+                },
+            ],
+        }
+        body_html = f"""
+    <article class="card">
+      <span class="badge">DAILY MARKET BRIEFING · {esc(ymd)} · {esc(upd)}</span>
+      <h1>{esc(ymd)} 증시 데일리 시황 · 주도 테마 리포트</h1>
+      <p class="lead"><strong>{esc(hl)}</strong>{f' — {esc(sm)}' if sm else ''}</p>
+      {f'<h2>🌐 주요 국내·글로벌 지수 마감 현황</h2><div class="kpi-grid">{idx_cards}</div>' if idx_cards else ''}
+      <h2>🔥 당일 실시간 주도 테마 TOP 10</h2>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>순위</th><th>테마명</th><th>1일 등락</th><th>3일 추이</th><th>선도 대장주</th><th>상세</th></tr></thead>
+          <tbody>{th_rows}</tbody>
+        </table>
+      </div>
+      <div class="cta-row">
+        <a class="btn" href="/">실시간 메인 홈 커맨드 센터 →</a>
+        <a class="btn sec" href="/themes/">주도 테마 TOP 50 허브</a>
+        <a class="btn sec" href="/briefing/">최근 시황 아카이브 목록</a>
+      </div>
+      <div class="disclaimer">
+        ※ 본 데일리 브리핑은 공개 시장 데이터 기반의 사실 요약이며, 특정 금융상품의 매수·매도 권유가 아닙니다.
+      </div>
+    </article>"""
+        (BRIEFING_OUT / f"{ymd}.html").write_text(
+            render_shell(title, desc, canonical, ld_obj, "briefing", body_html),
+            encoding="utf-8",
+        )
+        generated_urls.append((canonical, ymd, "weekly", "0.8"))
+
+    # Hub /briefing/index.html
+    hub_cards = "".join(
+        f'<a class="theme-card" href="/briefing/{esc(a["ymd"])}">'
+        f'<div class="theme-card-top"><span class="theme-card-name">📅 {esc(a["ymd"])} 시황 리포트</span>'
+        f'<span style="font-size:11.5px;color:#38bdf8;font-weight:700;">{esc(a.get("updated_at") or "")}</span></div>'
+        f'<div style="font-size:13px;color:#cbd5e1;">{esc(a.get("headline") or "")}</div>'
+        f'<div class="theme-card-meta"><span>주도 테마: {esc(", ".join(t.get("name","") for t in (a.get("top_themes") or [])[:3]))}</span></div>'
+        f'</a>'
+        for a in archive
+    )
+    hub_title = "데일리 증시 시황 · 주도 테마 브리핑 아카이브 (최근 14거래일) | DAJAVATA"
+    hub_desc = "매일 자동 업데이트되는 국내 코스피·코스닥·미국 주요 지수 및 당일 주도 테마 TOP 10 데일리 브리핑 아카이브입니다."
+    hub_canon = f"{SITE_ORIGIN}/briefing/"
+    hub_ld = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {"@type": "CollectionPage", "name": hub_title, "description": hub_desc, "url": hub_canon, "dateModified": today_ymd, "inLanguage": "ko-KR"},
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "DAJAVATA 메인", "item": f"{SITE_ORIGIN}/"},
+                    {"@type": "ListItem", "position": 2, "name": "데일리 시황 아카이브", "item": hub_canon},
+                ],
+            },
+        ],
+    }
+    hub_body = f"""
+    <section class="card">
+      <span class="badge">ROLLING 14-DAY MARKET ARCHIVE</span>
+      <h1>DAJAVATA 데일리 증시 시황 아카이브</h1>
+      <p class="lead">매일 장 마감 및 정기 배치 시점마다 자동 기록되는 코스피·코스닥·미국 주요 지수와 주도 테마 TOP 10 일별 리포트입니다.</p>
+      <div class="theme-grid">{hub_cards}</div>
+      <div class="cta-row">
+        <a class="btn" href="/">실시간 메인 홈 시황판 →</a>
+        <a class="btn sec" href="/themes/">주도 테마 TOP 50 아카이브</a>
+      </div>
+    </section>"""
+    (BRIEFING_OUT / "index.html").write_text(
+        render_shell(hub_title, hub_desc, hub_canon, hub_ld, "briefing", hub_body),
+        encoding="utf-8",
+    )
+    generated_urls.insert(0, (hub_canon, today_ymd, "daily", "0.9"))
+    print(f"[SEO] Generated /briefing/index.html + {len(archive)} daily briefing page(s).")
+    return generated_urls
+
+
+def update_sitemap(new_urls: list, today_ymd: str) -> int:
+    ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
+    existing = []
+    if SITEMAP_PATH.is_file():
+        try:
+            tree = ET.parse(SITEMAP_PATH)
+            root = tree.getroot()
+            for u in root.findall(f"{{{ns}}}url"):
+                loc_el = u.find(f"{{{ns}}}loc")
+                if loc_el is None or not loc_el.text:
+                    continue
+                loc = loc_el.text.strip()
+                # Replace previously auto-generated /themes/* and /briefing/* entries cleanly
+                if loc.startswith(f"{SITE_ORIGIN}/themes/") or loc.startswith(f"{SITE_ORIGIN}/briefing/"):
+                    continue
+                lm = (u.findtext(f"{{{ns}}}lastmod") or today_ymd).strip()
+                cf = (u.findtext(f"{{{ns}}}changefreq") or "weekly").strip()
+                pr = (u.findtext(f"{{{ns}}}priority") or "0.7").strip()
+                if loc == f"{SITE_ORIGIN}/":
+                    lm = today_ymd
+                existing.append((loc, lm, cf, pr))
+        except Exception as e:
+            print(f"[SEO][WARN] Failed to parse existing sitemap.xml: {e}")
+
+    # Ensure /books/ hub is included
+    if not any(x[0] == f"{SITE_ORIGIN}/books/" for x in existing):
+        existing.append((f"{SITE_ORIGIN}/books/", today_ymd, "weekly", "0.85"))
+
+    merged = []
+    seen = set()
+    for row in existing + new_urls:
+        if row[0] in seen:
+            continue
+        seen.add(row[0])
+        merged.append(row)
+
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', f'<urlset xmlns="{ns}">']
+    for loc, lm, cf, pr in merged:
+        lines.append("  <url>")
+        lines.append(f"    <loc>{esc(loc)}</loc>")
+        lines.append(f"    <lastmod>{esc(lm)}</lastmod>")
+        lines.append(f"    <changefreq>{esc(cf)}</changefreq>")
+        lines.append(f"    <priority>{esc(pr)}</priority>")
+        lines.append("  </url>")
+    lines.append("</urlset>")
+    SITEMAP_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[SEO] Updated sitemap.xml with {len(merged)} total URLs.")
+    return len(merged)
+
+
+def update_llms_txt() -> None:
+    if not LLMS_PATH.is_file():
+        return
+    txt = LLMS_PATH.read_text(encoding="utf-8")
+    additions = [
+        (
+            "https://dajavata.com/themes/",
+            "- [국내 증시 주도 테마 TOP 50 아카이브 (Static HTML)](https://dajavata.com/themes/): 코스피·코스닥 핵심 주도 테마 50종의 1일·3일 수급, 대장주, 구성 종목 PER/PBR 및 AI 차트 바로가기",
+        ),
+        (
+            "https://dajavata.com/briefing/",
+            "- [데일리 증시 시황 브리핑 아카이브 (Static HTML)](https://dajavata.com/briefing/): 최근 14거래일 국내·글로벌 주요 지수 및 당일 주도 테마 TOP 10 일별 자동 리포트",
+        ),
+    ]
+    changed = False
+    for url_part, line in additions:
+        if url_part not in txt:
+            anchor = "https://dajavata.com/books/"
+            pos = txt.find(anchor)
+            if pos != -1:
+                nl = txt.find("\n", pos)
+                if nl != -1:
+                    txt = txt[: nl + 1] + line + "\n" + txt[nl + 1 :]
+                    changed = True
+                else:
+                    txt = txt + "\n" + line + "\n"
+                    changed = True
+            else:
+                txt = txt.rstrip() + "\n" + line + "\n"
+                changed = True
+    if changed:
+        LLMS_PATH.write_text(txt, encoding="utf-8")
+        print("[SEO] Updated llms.txt with /themes/ and /briefing/ hubs.")
+
+
+def main():
+    today_ymd = kst_now().strftime("%Y-%m-%d")
+    themes_raw = load_json(DATA_DIR / "theme_cache.json", [])
+    if isinstance(themes_raw, dict):
+        themes_raw = themes_raw.get("themes", [])
+    details_map = load_json(DATA_DIR / "theme_details.json", {})
+    indices_raw = load_json(DATA_DIR / "market_indices_cache.json", {})
+    daily_brief = load_json(DATA_DIR / "daily_briefing.json", {})
+
+    theme_urls = generate_theme_pages(today_ymd, themes_raw, details_map)
+    brief_urls = generate_briefing_pages(today_ymd, themes_raw, details_map, indices_raw, daily_brief)
+    total = update_sitemap(theme_urls + brief_urls, today_ymd)
+    update_llms_txt()
+    print(f"[SEO] Complete. Total indexed URLs in sitemap.xml: {total}")
+
+
+if __name__ == "__main__":
+    main()

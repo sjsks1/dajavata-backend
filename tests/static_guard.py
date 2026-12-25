@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v141" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v142" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v141" in sw_txt
+        "dajavata-static-v142" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1286,7 +1286,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v141" in sw_txt,
+        and "dajavata-static-v142" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1353,10 +1353,10 @@ def main():
         and 'id="sb-scorecard-slot"' in app_js
         and "DajavataScorecard.renderInto" in app_js
         and "chart_multichart.js?v=5" in idx_html
-        and "dajavata_scorecard.js?v=1" in idx_html
+        and "dajavata_scorecard.js?v=2" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v141f" in sw_txt
+        and "dajavata-static-v142" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1373,6 +1373,37 @@ def main():
         and "computeTileSignalsAndBacktest" in mc_js
         and "MTF_PRESET_4" in mc_js
         and "cs-resizer-v" in mc_js,
+    )
+
+    suite_js = read_text(DIST / "dajavata_suite.js")
+    sm_txt = read_text(DIST / "sitemap.xml")
+    sm_count = sm_txt.count("<loc>")
+    theme_pages = list((DIST / "themes").glob("theme-*.html")) if (DIST / "themes").is_dir() else []
+    sample_theme_html = read_text(theme_pages[0]) if theme_pages else ""
+    sample_ld_clean = (
+        'application/ld+json">' in sample_theme_html
+        and "&amp;" not in sample_theme_html.split('application/ld+json">')[1].split("</script>")[0]
+    )
+    check(
+        "v142 Track 3 Master (Automated SEO 85+ Static Pages /themes/ & /briefing/ + 5 Viral 2x HiDPI PNG Share Cards + Workflow Hook)",
+        (BACKEND / "generate_seo_pages.py").is_file()
+        and (DIST / "themes" / "index.html").is_file()
+        and len(theme_pages) >= 40
+        and sample_ld_clean
+        and (DIST / "briefing" / "index.html").is_file()
+        and sm_count >= 85
+        and "https://dajavata.com/themes/" in read_text(DIST / "llms.txt")
+        and "https://dajavata.com/briefing/" in read_text(DIST / "llms.txt")
+        and "generate_seo_pages.py" in read_text(WORKFLOW)
+        and "const DPR = 2;" in suite_js
+        and "mode === 'scorecard'" in suite_js
+        and "mode === 'etf10y'" in suite_js
+        and "mode === 'rrg'" in suite_js
+        and "mode === 'book'" in suite_js
+        and 'data-sc-snap-btn="1"' in sc_js
+        and 'id="qh-etf-cmp-snap-btn"' in read_text(DIST / "quant_hub.js")
+        and 'id="mh-rrg-snap-btn"' in read_text(DIST / "community_hub.js")
+        and 'id="snap-book-card-btn"' in app_js,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

@@ -4049,7 +4049,10 @@
             <div style="padding:14px; display:flex; flex-direction:column; gap:14px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span style="font-size:11.5px; color:#94a3b8;">4사분면 상대 로테이션 레이더</span>
-                    <button type="button" id="mh-rrg-fit-toggle" data-fit="${rrgFitMode ? '1' : '0'}" style="font-size:11.5px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.35); border-radius:7px; padding:4px 10px; cursor:pointer;">${rrgFitMode ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기'}</button>
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <button type="button" id="mh-rrg-snap-btn" style="font-size:11.5px; font-weight:700; color:#34d399; background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.38); border-radius:7px; padding:4px 10px; cursor:pointer;" title="RRG 4사분면 자금 순환 레이더를 고해상도 PNG 카드로 저장">📸 RRG 카드</button>
+                        <button type="button" id="mh-rrg-fit-toggle" data-fit="${rrgFitMode ? '1' : '0'}" style="font-size:11.5px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.35); border-radius:7px; padding:4px 10px; cursor:pointer;">${rrgFitMode ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기'}</button>
+                    </div>
                 </div>
                 ${breakoutStripHtml}
                 <div style="position:relative; background:rgba(11,15,25,0.88); border:1px solid rgba(148,163,184,0.16); border-radius:12px; padding:12px; overflow-x:auto;">
@@ -4972,6 +4975,15 @@
                 btn.textContent = nextState ? '접기' : '펼치기';
             });
         });
+
+        const rrgSnapBtn = box.querySelector('#mh-rrg-snap-btn');
+        if (rrgSnapBtn) {
+            rrgSnapBtn.addEventListener('click', () => {
+                if (window.DajavataSuite && typeof window.DajavataSuite.openSnapshotModal === 'function') {
+                    window.DajavataSuite.openSnapshotModal('rrg', { themes: window.allThemes || [] });
+                }
+            });
+        }
 
         const rrgFitBtn = box.querySelector('#mh-rrg-fit-toggle');
         if (rrgFitBtn) {

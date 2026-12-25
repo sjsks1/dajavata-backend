@@ -2931,10 +2931,12 @@
 
     function renderSnapshotCanvas(mode, payload = {}) {
         const W = 1200, H = 630;
+        const DPR = 2; // [v142 Track 3] 2x HiDPI Retina PNG (2400x1260)
         const canvas = document.createElement('canvas');
-        canvas.width = W;
-        canvas.height = H;
+        canvas.width = W * DPR;
+        canvas.height = H * DPR;
         const ctx = canvas.getContext('2d');
+        ctx.scale(DPR, DPR);
         if (mode === 'analytics') {
             const isLight = !!(document.body && document.body.classList.contains('light-theme'));
             if (isLight) {
@@ -3230,6 +3232,312 @@
             return { canvas, filename: `dajavata_xray_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
         }
 
+        if (mode === 'scorecard' && payload.scorecard) {
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+            const sc = payload.scorecard;
+            const axes = Array.isArray(sc.axes) ? sc.axes.slice(0, 5) : [];
+            const gradeColors = { S: '#10b981', A: '#38bdf8', B: '#818cf8', C: '#f59e0b', D: '#f87171' };
+            const gCol = gradeColors[sc.grade] || '#38bdf8';
+            drawCardBaseFrame(ctx, W, H, '5-AXIS QUANT SCORECARD', `${sc.name || sc.code} (${sc.code || ''}) 100점 정량 진단`, `종합 ${sc.total}/100점 · ${sc.grade}등급 (0-LLM 순수 수학 정량 스코어)`);
+
+            // Left Pentagon Radar (cx=240, cy=362, r=138)
+            const cx = 240, cy = 362, r = 132;
+            drawRoundRect(ctx, 44, 174, 392, 370, 16);
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(56, 189, 248, 0.35)';
+            ctx.stroke();
+
+            const ptAt = (idx, ratio) => {
+                const ang = (-Math.PI / 2) + (idx * 2 * Math.PI / 5);
+                return [cx + Math.cos(ang) * r * ratio, cy + Math.sin(ang) * r * ratio];
+            };
+            [0.25, 0.5, 0.75, 1].forEach(lv => {
+                ctx.beginPath();
+                for (let i = 0; i < 5; i++) {
+                    const [x, y] = ptAt(i, lv);
+                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                }
+                ctx.closePath();
+                ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.12)' : 'rgba(148,163,184,0.22)';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+            });
+            for (let i = 0; i < 5; i++) {
+                const [x, y] = ptAt(i, 1);
+                ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x, y);
+                ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.1)' : 'rgba(148,163,184,0.18)';
+                ctx.stroke();
+            }
+            if (axes.length === 5) {
+                ctx.beginPath();
+                axes.forEach((ax, i) => {
+                    const [x, y] = ptAt(i, Math.max(0.1, (Number(ax.score) || 0) / 20));
+                    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+                });
+                ctx.closePath();
+                ctx.fillStyle = gCol + '40';
+                ctx.fill();
+                ctx.strokeStyle = gCol;
+                ctx.lineWidth = 3;
+                ctx.stroke();
+                ctx.font = '800 13px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.textAlign = 'center';
+                axes.forEach((ax, i) => {
+                    const [lx, ly] = ptAt(i, 1.22);
+                    ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
+                    ctx.fillText(String(ax.short || ax.label || '').slice(0, 6), lx, ly + 4);
+                });
+            }
+            ctx.fillStyle = gCol;
+            ctx.font = '900 34px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`${sc.total}`, cx, cy + 8);
+            ctx.font = '800 14px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+            ctx.fillText(`${sc.grade}등급 / 100`, cx, cy + 28);
+            ctx.textAlign = 'left';
+
+            // Right 5-Axis Bars
+            drawRoundRect(ctx, 458, 174, 698, 370, 16);
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148, 163, 184, 0.22)';
+            ctx.stroke();
+            axes.forEach((ax, i) => {
+                const y = 210 + i * 66;
+                ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+                ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(String(ax.label || ''), 482, y);
+                ctx.textAlign = 'right';
+                ctx.fillStyle = ax.color || gCol;
+                ctx.fillText(`${ax.score} / 20`, 1130, y);
+                ctx.textAlign = 'left';
+                drawRoundRect(ctx, 482, y + 10, 648, 12, 6);
+                ctx.fillStyle = isLight ? '#e2e8f0' : 'rgba(148,163,184,0.16)';
+                ctx.fill();
+                const fw = Math.max(8, (Math.max(0, Math.min(20, Number(ax.score) || 0)) / 20) * 648);
+                drawRoundRect(ctx, 482, y + 10, fw, 12, 6);
+                ctx.fillStyle = ax.color || gCol;
+                ctx.fill();
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                ctx.font = '600 12.5px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(fitCanvasEllipsis(ctx, String(ax.reason || ''), 648), 482, y + 38, 648);
+            });
+            return { canvas, filename: `dajavata_scorecard_${String(sc.code || 'stock').replace(/[^\w-]/g, '')}_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
+        }
+
+        if (mode === 'etf10y' && payload.a && payload.b) {
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+            const a = payload.a, b = payload.b, mkt = payload.mkt || 'KR';
+            const principal = mkt === 'KR' ? 10000000 : 10000;
+            const unitTxt = mkt === 'KR' ? '1,000만원' : '$10,000';
+            const fmtM = (v) => mkt === 'KR' ? `${Math.round(v).toLocaleString()}원` : `$${Math.round(v).toLocaleString()}`;
+            const erA = Number.isFinite(Number(a.expenseRatio)) ? Number(a.expenseRatio) : 0.15;
+            const erB = Number.isFinite(Number(b.expenseRatio)) ? Number(b.expenseRatio) : 0.15;
+            const fvA = principal * Math.pow(1 + 0.08 - erA / 100, 10);
+            const fvB = principal * Math.pow(1 + 0.08 - erB / 100, 10);
+            const gap = Math.abs(fvA - fvB);
+            const cheaper = erA <= erB ? a : b;
+
+            drawCardBaseFrame(ctx, W, H, 'ETF 10-YEAR SIMULATOR', `${a.ticker} vs ${b.ticker} 10년 복리 비교`, `${unitTxt} 투자 · 연 8% 복리 가정 · 보수율 및 성과 격차 리포트`);
+
+            [a, b].forEach((etf, idx) => {
+                const cx = 44 + idx * 566, cy = 176, cw = 546, ch = 196;
+                const er = idx === 0 ? erA : erB;
+                const fv = idx === 0 ? fvA : fvB;
+                const accent = idx === 0 ? '#38bdf8' : '#a855f7';
+                drawRoundRect(ctx, cx, cy, cw, ch, 16);
+                ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+                ctx.fill();
+                ctx.strokeStyle = accent + '88';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.fillStyle = accent;
+                ctx.font = '800 14px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(`ETF #${idx + 1} · ${etf.ticker}`, cx + 22, cy + 34);
+                ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+                ctx.font = '900 22px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(fitCanvasEllipsis(ctx, String(etf.name || etf.ticker), cw - 44), cx + 22, cy + 68, cw - 44);
+                ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(`총보수 연 ${er.toFixed(2)}%   ·   배당/3M: ${etf.dividendYield != null ? `${Number(etf.dividendYield).toFixed(2)}%` : (etf.return3M != null ? fmtPct(etf.return3M) : '-')}`, cx + 22, cy + 106, cw - 44);
+                ctx.fillStyle = isLight ? '#047857' : '#34d399';
+                ctx.font = '900 26px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(`10년 예상 ${fmtM(fv)}`, cx + 22, cy + 156, cw - 44);
+            });
+
+            // Bottom highlight banner
+            drawRoundRect(ctx, 44, 394, W - 88, 148, 16);
+            ctx.fillStyle = isLight ? '#eff6ff' : 'rgba(14, 165, 233, 0.14)';
+            ctx.fill();
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+            ctx.fillStyle = isLight ? '#0369a1' : '#7dd3fc';
+            ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('💸 10년 복리 총보수 절감 핵심 요약', 68, 434);
+            ctx.fillStyle = isLight ? '#0f172a' : '#ffffff';
+            ctx.font = '900 30px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText(fitCanvasEllipsis(ctx, `${cheaper.ticker} 선택 시 10년 누적 ${fmtM(gap)} 보수 절감`, W - 140), 68, 484, W - 140);
+            ctx.fillStyle = isLight ? '#475569' : '#cbd5e1';
+            ctx.font = '600 14.5px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('※ 동일 수익률(연 8%) 가정 하의 순수 보수 복리 효과 시뮬레이션이며 미래 수익을 보장하지 않습니다.', 68, 520, W - 140);
+            return { canvas, filename: `dajavata_etf10y_${a.ticker}_vs_${b.ticker}_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
+        }
+
+        if (mode === 'rrg') {
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+            const themes = (Array.isArray(payload.themes) && payload.themes.length ? payload.themes : (window.allThemes || [])).slice();
+            drawCardBaseFrame(ctx, W, H, 'RRG ROTATION RADAR', '4사분면 자금 순환 레이더 (선도 · 개선 · 약화 · 침체)', '국내 주도 테마 상대강도(RS) × 단기 모멘텀 실시간 분포');
+
+            // Left 4-Quadrant Canvas Chart
+            const gx = 44, gy = 174, gw = 640, gh = 370;
+            drawRoundRect(ctx, gx, gy, gw, gh, 16);
+            ctx.fillStyle = isLight ? '#ffffff' : '#0b101b';
+            ctx.fill();
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148,163,184,0.28)';
+            ctx.stroke();
+
+            const mx = gx + gw / 2, my = gy + gh / 2;
+            ctx.fillStyle = 'rgba(16,185,129,0.09)'; ctx.fillRect(mx, gy + 2, gw / 2 - 2, gh / 2 - 2);
+            ctx.fillStyle = 'rgba(56,189,248,0.09)'; ctx.fillRect(gx + 2, gy + 2, gw / 2 - 2, gh / 2 - 2);
+            ctx.fillStyle = 'rgba(245,158,11,0.09)'; ctx.fillRect(mx, my, gw / 2 - 2, gh / 2 - 2);
+            ctx.fillStyle = 'rgba(239,68,68,0.09)'; ctx.fillRect(gx + 2, my, gw / 2 - 2, gh / 2 - 2);
+            ctx.strokeStyle = 'rgba(148,163,184,0.4)';
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath(); ctx.moveTo(mx, gy + 12); ctx.lineTo(mx, gy + gh - 12); ctx.moveTo(gx + 12, my); ctx.lineTo(gx + gw - 12, my); ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.font = '800 13px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillStyle = '#38bdf8'; ctx.fillText('개선 (Improving)', gx + 14, gy + 24);
+            ctx.fillStyle = '#34d399'; ctx.fillText('선도 (Leading)', mx + 14, gy + 24);
+            ctx.fillStyle = '#f87171'; ctx.fillText('침체 (Lagging)', gx + 14, gy + gh - 12);
+            ctx.fillStyle = '#fbbf24'; ctx.fillText('약화 (Weakening)', mx + 14, gy + gh - 12);
+
+            const pts = themes.map(t => {
+                const d1 = parseFloat(t.day1Pos != null ? t.day1Pos : (t.day1 || 0)) || 0;
+                const d3 = parseFloat(t.day3Pos != null ? t.day3Pos : (t.day3 || 0)) || 0;
+                const mom = d1 * 0.6 + d3 * 0.4;
+                return { name: String(t.name || ''), d1, d3, mom };
+            }).filter(x => x.name).sort((a, b) => Math.abs(b.mom) - Math.abs(a.mom));
+
+            const topPts = pts.slice(0, 28);
+            const maxX = Math.max(4, ...topPts.map(p => Math.abs(p.d3)));
+            const maxY = Math.max(3, ...topPts.map(p => Math.abs(p.mom)));
+            topPts.forEach((p, idx) => {
+                const px = mx + (p.d3 / maxX) * (gw * 0.42);
+                const py = my - (p.mom / maxY) * (gh * 0.40);
+                const col = (p.d3 >= 0 && p.mom >= 0) ? '#10b981' : (p.d3 < 0 && p.mom >= 0) ? '#38bdf8' : (p.d3 >= 0 ? '#f59e0b' : '#ef4444');
+                ctx.beginPath(); ctx.arc(px, py, idx < 8 ? 6.5 : 4.5, 0, Math.PI * 2);
+                ctx.fillStyle = col; ctx.fill();
+                if (idx < 8) {
+                    ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+                    ctx.font = '700 11px Pretendard, "Malgun Gothic", sans-serif';
+                    ctx.fillText(p.name.slice(0, 10), px + 8, py + 4);
+                }
+            });
+
+            // Right Top Leading & Improving List
+            drawRoundRect(ctx, 706, 174, 450, 370, 16);
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148,163,184,0.22)';
+            ctx.stroke();
+
+            const leading = pts.filter(p => p.d3 >= 0 && p.mom >= 0).sort((a, b) => b.mom - a.mom).slice(0, 4);
+            const improving = pts.filter(p => p.d3 < 0 && p.mom >= 0).sort((a, b) => b.mom - a.mom).slice(0, 3);
+            ctx.fillStyle = '#10b981'; ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('🚀 선도 국면 (Leading TOP 4)', 728, 210);
+            leading.forEach((p, i) => {
+                const y = 242 + i * 32;
+                ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc'; ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(fitCanvasEllipsis(ctx, `${i + 1}. ${p.name}`, 280), 728, y, 280);
+                ctx.textAlign = 'right'; ctx.fillStyle = '#f87171';
+                ctx.fillText(`${fmtPct(p.d1)} (3일 ${fmtPct(p.d3)})`, 1134, y);
+                ctx.textAlign = 'left';
+            });
+            ctx.fillStyle = '#38bdf8'; ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('🌱 개선 국면 (Improving TOP 3)', 728, 394);
+            improving.forEach((p, i) => {
+                const y = 426 + i * 32;
+                ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc'; ctx.font = '700 15px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(fitCanvasEllipsis(ctx, `${i + 1}. ${p.name}`, 280), 728, y, 280);
+                ctx.textAlign = 'right'; ctx.fillStyle = '#34d399';
+                ctx.fillText(`${fmtPct(p.d1)}`, 1134, y);
+                ctx.textAlign = 'left';
+            });
+            return { canvas, filename: `dajavata_rrg_radar_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
+        }
+
+        if (mode === 'book') {
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+            const bTitle = String(payload.bookTitle || payload.title || 'DAJAVATA 투자 서재 · 북리뷰');
+            const bAuthor = String(payload.bookAuthor || '');
+            const catLbl = String(payload.catLabel || '투자 서재');
+            const ratingTxt = String(payload.ratingText || '★★★★★');
+            const quote = String(payload.oneLiner || payload.summary || payload.title || '시장을 이기는 통찰은 기록에서 시작됩니다.');
+            const target = String(payload.targetReader || '실전 투자자 · 거시/차트 학습자');
+            const toolLbl = String(payload.toolLabel || 'DAJAVATA 실전 도구 연계');
+
+            drawCardBaseFrame(ctx, W, H, `BOOK REVIEW · ${catLbl}`, `『${bTitle}』${bAuthor ? ` — ${bAuthor}` : ''}`, `${ratingTxt}  ·  ${payload.title || 'DAJAVATA 투자 서재 큐레이션 서평'}`);
+
+            // Quote Editorial Box
+            drawRoundRect(ctx, 44, 178, W - 88, 232, 18);
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(30, 41, 59, 0.78)';
+            ctx.fill();
+            ctx.strokeStyle = '#f59e0b88';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            ctx.fillStyle = '#f59e0b';
+            ctx.font = '900 16px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('💡 핵심 한 줄 통찰', 74, 218);
+
+            ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+            ctx.font = '800 26px Pretendard, "Malgun Gothic", sans-serif';
+            const qWords = quote.split(/\s+/).filter(Boolean);
+            let ql = '', qy = 268, qLines = 0;
+            for (let i = 0; i < qWords.length; i++) {
+                const t = ql ? `${ql} ${qWords[i]}` : qWords[i];
+                if (ctx.measureText(t).width > W - 160) {
+                    if (qLines >= 3) {
+                        ctx.fillText(fitCanvasEllipsis(ctx, `${ql} ${qWords.slice(i).join(' ')}`, W - 160), 74, qy, W - 160);
+                        ql = '';
+                        break;
+                    }
+                    ctx.fillText(ql || qWords[i], 74, qy, W - 160);
+                    ql = ql ? qWords[i] : '';
+                    qy += 40; qLines++;
+                } else { ql = t; }
+            }
+            if (ql && qLines < 4) ctx.fillText(ql, 74, qy, W - 160);
+
+            // Bottom Meta Chips
+            drawRoundRect(ctx, 44, 434, 540, 106, 14);
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148,163,184,0.22)';
+            ctx.stroke();
+            ctx.fillStyle = '#38bdf8'; ctx.font = '800 14px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('🎯 추천 독자', 68, 468);
+            ctx.fillStyle = isLight ? '#1e293b' : '#e2e8f0'; ctx.font = '700 18px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText(fitCanvasEllipsis(ctx, target, 490), 68, 506, 490);
+
+            drawRoundRect(ctx, 608, 434, 548, 106, 14);
+            ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)';
+            ctx.stroke();
+            ctx.fillStyle = '#34d399'; ctx.font = '800 14px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText('⚡ 함께 쓰면 좋은 다자바타 실전 도구', 632, 468);
+            ctx.fillStyle = isLight ? '#1e293b' : '#e2e8f0'; ctx.font = '700 18px Pretendard, "Malgun Gothic", sans-serif';
+            ctx.fillText(fitCanvasEllipsis(ctx, toolLbl, 498), 632, 506, 498);
+
+            return { canvas, filename: `dajavata_book_${bTitle.replace(/[^\w가-힣-]/g, '').slice(0, 24) || 'review'}_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
+        }
+
         // mode === 'daily' (메인 홈 AI 데일리 시황 카드)
         const isLight = !!(document.body && document.body.classList.contains('light-theme'));
         const headline = (payload.headline || document.querySelector('.mh-daily-ai-head strong')?.textContent || 'DAJAVATA 오늘의 증시 시황').trim();
@@ -3320,7 +3628,7 @@
             <div class="dj-snap-modal" role="dialog" aria-modal="true" aria-label="다자바타 스냅샷 카드 스튜디오">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
                     <div>
-                        <strong style="font-size:16px;">📸 DAJAVATA 브리핑 카드 스튜디오 (1200×630 PNG)</strong>
+                        <strong style="font-size:16px;">📸 DAJAVATA 브리핑 카드 스튜디오 (2400×1260 2× HiDPI PNG)</strong>
                         <div style="font-size:12px; color:#94a3b8; margin-top:2px;">카톡방·블로그·X·텔레그램에 바로 붙여넣거나 저장해 공유하세요.</div>
                     </div>
                     <button type="button" class="dj-btn-secondary" id="dj-snap-close">닫기 (ESC)</button>

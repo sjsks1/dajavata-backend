@@ -1710,7 +1710,7 @@
                         ⚖️ ETF 2종 나란히 비교 (${cmpList.length}/2 선택됨${cmpList.length < 2 ? ' — 1종 더 체크하면 즉시 비교' : ''})
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        ${cmpList.length === 2 ? `<button type="button" class="qh-pill active" id="qh-etf-cmp-chart-btn">📈 AI 차트에서 겹쳐 비교</button>` : ''}
+                        ${cmpList.length === 2 ? `<button type="button" class="qh-pill active" id="qh-etf-cmp-chart-btn">📈 AI 차트에서 겹쳐 비교</button><button type="button" class="qh-pill" id="qh-etf-cmp-snap-btn" title="ETF 2종 10년 복리 비교 카드를 고해상도 PNG로 저장">📸 10년 비교 카드</button>` : ''}
                         <button type="button" class="qh-pill" id="qh-etf-cmp-clear-btn">초기화</button>
                     </div>
                 </div>
@@ -3855,6 +3855,19 @@
             etfCmpClear.addEventListener('click', () => {
                 state[activeCmpKey] = [];
                 render();
+            });
+        }
+        const etfCmpSnap = container.querySelector('#qh-etf-cmp-snap-btn');
+        if (etfCmpSnap) {
+            etfCmpSnap.addEventListener('click', () => {
+                const list = state[activeCmpKey] || [];
+                const etfPool = state.market === 'KR'
+                    ? (((state.data || {}).etf_finder || {}).kr || [])
+                    : (((state.data || {}).etf_finder || {}).us || []);
+                const pair = list.map(tk => etfPool.find(r => String(r.ticker || '').toUpperCase() === tk)).filter(Boolean);
+                if (pair.length >= 2 && window.DajavataSuite && typeof window.DajavataSuite.openSnapshotModal === 'function') {
+                    window.DajavataSuite.openSnapshotModal('etf10y', { a: pair[0], b: pair[1], mkt: state.market });
+                }
             });
         }
         const etfCmpChart = container.querySelector('#qh-etf-cmp-chart-btn');
