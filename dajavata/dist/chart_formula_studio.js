@@ -62,7 +62,10 @@
         activeModal: null,
         activeParamPop: null,
         highlightFormulaId: null,
+        highlightPlot: null,
         highlightBarcolorRule: null,
+        previewParamOverrides: new Map(),
+        previewStyleOverrides: new Map(),
         _lastYProbe: null,
         _ySettleRaf1: 0,
         _ySettleRaf2: 0,
@@ -205,12 +208,25 @@
     // ------------------------------------------------------------------------
     // Evaluation & Redraw Pipeline
     // ------------------------------------------------------------------------
+    function getEffectiveFormula(f) {
+        if (!f) return f;
+        const pMap = state.previewParamOverrides;
+        const sMap = state.previewStyleOverrides;
+        const ovP = pMap && pMap.get(f.id);
+        const ovS = sMap && sMap.get(f.id);
+        if (!ovP && !ovS) return f;
+        return { ...f, ...(ovS || {}), ...(ovP ? { params: ovP } : {}) };
+    }
+
     function recomputeAllActive() {
         state.results.clear();
         const V = window.ChartFormulaVault;
         const E = window.ChartFormulaEngine;
         if (V && state.highlightFormulaId && (!V.isActive(state.highlightFormulaId) || V.isHidden(state.highlightFormulaId))) {
             state.highlightFormulaId = null;
+        }
+        if (V && state.highlightPlot && (!V.isActive(state.highlightPlot.formulaId) || V.isHidden(state.highlightPlot.formulaId))) {
+            state.highlightPlot = null;
         }
         if (!V || !E || !state.candles.length) {
             renderActiveChipBar();
@@ -221,11 +237,13 @@
         const actives = V.getActiveFormulas();
         const ufs = V.getUserFunctions();
         const previewMap = state.previewParamOverrides || (state.previewParamOverrides = new Map());
+        const styleMap = state.previewStyleOverrides || (state.previewStyleOverrides = new Map());
         actives.forEach(f => {
             if (V.isHidden(f.id)) return;
             const ovParams = previewMap.get(f.id);
-            const effF = ovParams ? { ...f, params: ovParams } : f;
-            const evalOpts = ovParams ? { isOverseas: state.isOverseas, skipCache: true } : { isOverseas: state.isOverseas };
+            const ovStyle = styleMap.get(f.id);
+            const effF = (ovParams || ovStyle) ? { ...f, ...(ovStyle || {}), ...(ovParams ? { params: ovParams } : {}) } : f;
+            const evalOpts = (ovParams || ovStyle) ? { isOverseas: state.isOverseas, skipCache: true } : { isOverseas: state.isOverseas };
             const res = E.evaluateFormula(effF, state.candles, ufs, state.datasetKey, evalOpts);
             state.results.set(f.id, res);
         });
@@ -313,6 +331,60 @@
         }
     }
 
+    const PARAM_HINTS = {
+        P1: '1차 기간', P2: '2차 기간', P3: '3차 기간', P4: '4차 기간',
+        EMA_P: 'EMA 추세 기간', Period: '기준 기간', ATR_P: 'ATR 기간', ATR_Mult: 'ATR 배수',
+        BuyTop: '매집존 상단(ATR)', BuyBot: '매집존 하단(ATR)', TP1_Mult: '1차 익절(ATR)',
+        TP2_Mult: '극단 익절(ATR)', AddBuy_Mult: '2차 매수(ATR)',
+        LenFast: '단기 기간', LenSlow: '장기 기간', Fast: '단기', Mid: '중기', Slow: '장기',
+        Short: '단기', Long: '장기', Signal: '시그널', Sig: '시그널',
+        Short_Period: '단기 EMA', Long_Period: '장기 EMA', Signal_Period: '시그널 EMA',
+        RSI_Period: 'RSI 기간', RSI_P: 'RSI 기간', RSI_MA: 'RSI 이평', Base_P: '기준 체급 기간',
+        Channel: '동적 채널 기간', EnvP: '경계 채널 기간',
+        InnerD: '내측 σ 배수', OuterD: '외측 σ 배수', InnerSigma: '내측 σ 배수', OuterSigma: '외측 σ 배수',
+        LongP: '장기 기간', ShortP: '중기 기간', BB_Mult: '볼린저 σ', KC_Mult: '켈트너 배수',
+        Smooth: '평활 기간', ShiftBars: '전방 이동 봉', Tenkan: '전환선 기간', Kijun: '기준선 기간', SpanB: '선행스팬2 기간',
+        SqueezeP: '압축 측정 기간', Threshold: '강한 응축 임계값',
+        Tier1: '1단계 배수', Tier2: '2단계 배수', Tier3: '3단계 배수', HighDays: '신고가 기간',
+        Mult: '배수', BodyRatio: '최소 몸통 비율', ADX_P: 'ADX 기간', ADX_Min: 'ADX 최소강도',
+        TSF_P: '회귀 예측 기간', NormP: 'Z-Score 기간', DispMult: '변위봉 배수', VolMult: '거래량 배수',
+        Lookback: '탐색 기간', Level: '기준선', Pct: '이격률(%)', T3_P: 'T3 기간', Vidya_P: 'VIDYA 기간', CMO_P: 'CMO 기간'
+    };
+
+    function cssColorToHex(col, fallback) {
+        const s = String(col || '').trim();
+        if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+        if (/^#[0-9a-f]{3}$/i.test(s)) return '#' + s.slice(1).split('').map(c => c + c).join('').toLowerCase();
+        const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        if (m) {
+            const h = (n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+            return `#${h(m[1])}${h(m[2])}${h(m[3])}`;
+        }
+        return fallback || '#38bdf8';
+    }
+
+    function hexToRgba(hex, origCss, defaultAlpha) {
+        const clean = cssColorToHex(hex, '#38bdf8').slice(1);
+        const r = parseInt(clean.slice(0, 2), 16);
+        const g = parseInt(clean.slice(2, 4), 16);
+        const b = parseInt(clean.slice(4, 6), 16);
+        const am = String(origCss || '').match(/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)/i);
+        const a = am ? Number(am[1]) : (defaultAlpha || 0.16);
+        return `rgba(${r},${g},${b},${Number.isFinite(a) ? a : 0.16})`;
+    }
+
+    function lineStyleGlyph(style, color, negColor) {
+        const c = esc(color || '#38bdf8');
+        if (style === 'histogram') {
+            if (negColor) {
+                return `<span class="cfs-leg-hist-glyph"><i style="background:${c}"></i><i style="background:${esc(negColor)}"></i></span>`;
+            }
+            return `<span class="cfs-leg-hist-glyph"><i style="background:${c}"></i></span>`;
+        }
+        const bStyle = style === 'dashed' ? 'dashed' : (style === 'dotted' ? 'dotted' : 'solid');
+        return `<span class="cfs-leg-line-glyph" style="border-top:2.5px ${bStyle} ${c};"></span>`;
+    }
+
     function openQuickParamPop(formula, anchorEl) {
         closeParamPop(true);
         const V = window.ChartFormulaVault;
@@ -322,41 +394,158 @@
         const params = { ...origParams };
         const keys = Object.keys(params);
         let libList = V.getLibrary ? V.getLibrary() : [];
-        let libMatch = libList.find(x => x && x.id === formula.id);
-        let defaultParams = (libMatch && libMatch.params && typeof libMatch.params === 'object') ? libMatch.params : null;
+        let libMatch = libList.find(x => x && x.id === formula.id) || null;
         let previewDirty = false;
         let committed = false;
 
         const revertToOrig = () => {
             if (state.previewParamOverrides) state.previewParamOverrides.delete(formula.id);
+            if (state.previewStyleOverrides) state.previewStyleOverrides.delete(formula.id);
             if (!previewDirty || committed) return;
             previewDirty = false;
             recomputeAllActive();
         };
         state._paramPopRevert = revertToOrig;
 
+        // Build Visual Style Customization HTML (100% safe for all visitors — ZERO raw code exposed!)
+        let styleHtml = '';
+        if (formula.kind === 'indicator' && Array.isArray(formula.plots)) {
+            const plotRows = formula.plots.map((p, idx) => {
+                if (!p || !String(p.code || '').trim()) return '';
+                const st = p.style || 'line';
+                const colHex = cssColorToHex(p.color, '#38bdf8');
+                const negHex = cssColorToHex(p.negColor || '#3b82f6', '#3b82f6');
+                const wVal = Number(p.width) || 1.6;
+                const wOpts = [1, 1.5, 2, 2.5, 3, 4].map(wv => `<option value="${wv}" ${Math.abs(wVal - wv) < 0.26 ? 'selected' : ''}>${wv}px</option>`).join('');
+                return `
+                    <div class="cfs-style-row" data-st-plot="${idx}">
+                        <label class="cfs-style-chk-lbl" title="이 선 표시/숨김">
+                            <input type="checkbox" class="cfs-st-en" ${p.enabled !== false ? 'checked' : ''}>
+                            <span class="cfs-style-name">${esc(p.name || `라인 ${idx + 1}`)}</span>
+                        </label>
+                        <div class="cfs-style-ctrls">
+                            <input type="color" class="cfs-color-inp cfs-st-col" value="${esc(colHex)}" title="${st === 'histogram' ? '양수(+) 막대 색상' : '선 색상'}">
+                            <input type="color" class="cfs-color-inp cfs-st-neg" value="${esc(negHex)}" title="음수(-) 막대 색상" style="display:${st === 'histogram' ? 'inline-block' : 'none'};">
+                            <select class="cfs-style-sel cfs-st-style" title="선 형태 선택 (실선·긴점선·점선·막대)">
+                                <option value="line" ${st === 'line' ? 'selected' : ''}>실선</option>
+                                <option value="dashed" ${st === 'dashed' ? 'selected' : ''}>긴점선</option>
+                                <option value="dotted" ${st === 'dotted' ? 'selected' : ''}>점선</option>
+                                <option value="histogram" ${st === 'histogram' ? 'selected' : ''}>막대</option>
+                            </select>
+                            <select class="cfs-width-sel cfs-st-width" title="선 굵기 (px)">${wOpts}</select>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            const fillBlock = (formula.fill && typeof formula.fill === 'object' && formula.plots.length >= 2) ? `
+                <div class="cfs-style-row cfs-style-fill-row">
+                    <label class="cfs-style-chk-lbl">
+                        <input type="checkbox" id="cfs-st-fill-en" ${formula.fill.enabled ? 'checked' : ''}>
+                        <span class="cfs-style-name">구름대 채우기</span>
+                    </label>
+                    <div class="cfs-style-ctrls">
+                        <span class="cfs-st-mini-lbl">상승</span>
+                        <input type="color" class="cfs-color-inp" id="cfs-st-fill-up" value="${esc(cssColorToHex(formula.fill.upColor, '#10b981'))}" title="상승 구름 색상">
+                        <span class="cfs-st-mini-lbl">하락</span>
+                        <input type="color" class="cfs-color-inp" id="cfs-st-fill-dn" value="${esc(cssColorToHex(formula.fill.downColor, '#f43f5e'))}" title="하락 구름 색상">
+                    </div>
+                </div>
+            ` : '';
+            styleHtml = `
+                <div class="cfs-pp-sec-title">🎨 라인 · 색상 · 굵기 · 형태</div>
+                <div class="cfs-style-list">${plotRows}${fillBlock}</div>
+            `;
+        } else if (formula.kind === 'shading') {
+            const alphaPct = Math.round((Number(formula.alpha) || 0.14) * 100);
+            styleHtml = `
+                <div class="cfs-pp-sec-title">🎨 강세/약세 배경음영 스타일</div>
+                <div class="cfs-style-list">
+                    <div class="cfs-style-row">
+                        <span class="cfs-style-name">강세 / 약세 색상</span>
+                        <div class="cfs-style-ctrls">
+                            <span class="cfs-st-mini-lbl">강세</span>
+                            <input type="color" class="cfs-color-inp" id="cfs-st-sh-bull" value="${esc(cssColorToHex(formula.bullColor, '#f472b6'))}">
+                            <span class="cfs-st-mini-lbl">약세</span>
+                            <input type="color" class="cfs-color-inp" id="cfs-st-sh-bear" value="${esc(cssColorToHex(formula.bearColor, '#38bdf8'))}">
+                        </div>
+                    </div>
+                    <div class="cfs-style-row">
+                        <span class="cfs-style-name">음영 농도 (<span id="cfs-st-sh-alpha-lbl">${alphaPct}%</span>)</span>
+                        <input type="range" id="cfs-st-sh-alpha" min="5" max="40" step="1" value="${alphaPct}" style="width:130px;">
+                    </div>
+                </div>
+            `;
+        } else if (formula.kind === 'signal') {
+            const sh = formula.shape || 'arrow';
+            styleHtml = `
+                <div class="cfs-pp-sec-title">🎨 신호 마커 스타일</div>
+                <div class="cfs-style-list">
+                    <div class="cfs-style-row">
+                        <span class="cfs-style-name">마커 색상 · 모양</span>
+                        <div class="cfs-style-ctrls">
+                            <input type="color" class="cfs-color-inp" id="cfs-st-sig-col" value="${esc(cssColorToHex(formula.color, '#10b981'))}">
+                            <select class="cfs-style-sel" id="cfs-st-sig-shape">
+                                <option value="arrow" ${sh === 'arrow' ? 'selected' : ''}>화살표</option>
+                                <option value="diamond" ${sh === 'diamond' ? 'selected' : ''}>다이아몬드</option>
+                                <option value="triangle" ${sh === 'triangle' ? 'selected' : ''}>삼각형</option>
+                                <option value="circle" ${sh === 'circle' ? 'selected' : ''}>원형</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            `;
+        } else if (formula.kind === 'barcolor' && Array.isArray(formula.rules)) {
+            const ruleRows = formula.rules.map((rl, idx) => {
+                if (!rl || !String(rl.code || '').trim()) return '';
+                return `
+                    <div class="cfs-style-row" data-st-rule="${idx}">
+                        <label class="cfs-style-chk-lbl">
+                            <input type="checkbox" class="cfs-st-ren" ${rl.enabled !== false ? 'checked' : ''}>
+                            <span class="cfs-style-name">${esc(rl.name || `조건 ${idx + 1}`)}</span>
+                        </label>
+                        <div class="cfs-style-ctrls">
+                            <input type="color" class="cfs-color-inp cfs-st-rcol" value="${esc(cssColorToHex(rl.color, '#10b981'))}">
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            styleHtml = `
+                <div class="cfs-pp-sec-title">🎨 캔들 색칠 국면 색상</div>
+                <div class="cfs-style-list">${ruleRows}</div>
+            `;
+        }
+
         const pop = document.createElement('div');
         pop.className = 'cfs-param-pop';
         pop.id = 'cfs-param-pop-box';
         pop.innerHTML = `
             <div class="cfs-param-pop-head">
-                <strong>⚙ ${esc(formula.name)} 변수</strong>
-                <button type="button" class="cfs-chip-btn" id="cfs-pp-close" aria-label="닫기">✕</button>
+                <strong>⚙ ${esc(formula.name)} 설정</strong>
+                <button type="button" class="cfs-chip-btn" id="cfs-pp-close" aria-label="닫기" data-cfs-tip="닫기|변경사항을 취소하고 설정창을 닫습니다">✕</button>
             </div>
-            ${keys.length ? keys.map(k => `
-                <div class="cfs-param-row">
-                    <label for="cfs-pp-inp-${esc(k)}">${esc(k)}</label>
-                    <input type="number" step="any" id="cfs-pp-inp-${esc(k)}" data-pp-key="${esc(k)}" value="${esc(params[k])}">
-                </div>
-            `).join('') : '<div style="font-size:11.5px; color:#94a3b8; margin-bottom:8px;">조절 가능한 숫자 변수가 없는 지표입니다.</div>'}
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:10px; flex-wrap:wrap;">
+            <div class="cfs-pp-scroll">
+                ${keys.length ? `
+                    <div class="cfs-pp-sec-title">🔢 숫자 변수 (실시간 미리보기)</div>
+                    ${keys.map(k => {
+                        const hint = PARAM_HINTS[k] ? ` <span class="cfs-pp-hint">${esc(PARAM_HINTS[k])}</span>` : '';
+                        return `
+                            <div class="cfs-param-row">
+                                <label for="cfs-pp-inp-${esc(k)}">${esc(k)}${hint}</label>
+                                <input type="number" step="any" id="cfs-pp-inp-${esc(k)}" data-pp-key="${esc(k)}" value="${esc(params[k])}">
+                            </div>
+                        `;
+                    }).join('')}
+                ` : ''}
+                ${styleHtml}
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:10px; padding-top:8px; border-top:1px solid rgba(148,163,184,0.16); flex-wrap:wrap;">
                 <div style="display:flex; gap:6px;" id="cfs-pp-left-actions">
-                    ${defaultParams && keys.length ? '<button type="button" class="cfs-btn" id="cfs-pp-reset" title="공식 기본값으로 되돌리기">↺ 기본값</button>' : ''}
+                    ${libMatch ? '<button type="button" class="cfs-btn" id="cfs-pp-reset" data-cfs-tip="기본값 복원|숫자 변수와 선 색상·굵기·형태를 공식 기본값으로 되돌립니다">↺ 기본값</button>' : ''}
                     ${ownerMode ? '<button type="button" class="cfs-btn" id="cfs-pp-edit">✏️ 전체 편집</button>' : ''}
                 </div>
                 <div style="display:flex; gap:6px;">
-                    ${keys.length ? '<button type="button" class="cfs-btn" id="cfs-pp-cancel">취소</button>' : ''}
-                    ${keys.length ? '<button type="button" class="cfs-btn primary" id="cfs-pp-apply">적용</button>' : ''}
+                    <button type="button" class="cfs-btn" id="cfs-pp-cancel">취소</button>
+                    <button type="button" class="cfs-btn primary" id="cfs-pp-apply">적용</button>
                 </div>
             </div>
         `;
@@ -364,8 +553,10 @@
         state.activeParamPop = pop;
 
         const r = anchorEl.getBoundingClientRect();
-        const left = Math.min(window.innerWidth - 295, Math.max(10, r.left));
-        const top = Math.min(window.innerHeight - 260, r.bottom + 6);
+        const popW = Math.min(365, window.innerWidth - 20);
+        const popH = Math.min(pop.offsetHeight || 380, window.innerHeight - 24);
+        const left = Math.min(window.innerWidth - popW - 10, Math.max(10, r.left));
+        const top = Math.min(window.innerHeight - popH - 10, Math.max(10, r.bottom + 6));
         pop.style.left = `${left}px`;
         pop.style.top = `${top}px`;
 
@@ -382,52 +573,119 @@
             return nextParams;
         };
 
-        const bindResetBtn = (btnEl, defP) => {
-            if (!btnEl || !defP) return;
+        const collectStylePatch = () => {
+            const patch = {};
+            if (formula.kind === 'indicator' && Array.isArray(formula.plots)) {
+                patch.plots = formula.plots.map((p, idx) => {
+                    const row = pop.querySelector(`[data-st-plot="${idx}"]`);
+                    if (!row) return { ...p };
+                    const en = row.querySelector('.cfs-st-en')?.checked !== false;
+                    const col = row.querySelector('.cfs-st-col')?.value || p.color;
+                    const st = row.querySelector('.cfs-st-style')?.value || p.style || 'line';
+                    const neg = row.querySelector('.cfs-st-neg')?.value || p.negColor || '';
+                    const w = Number(row.querySelector('.cfs-st-width')?.value) || p.width || 1.6;
+                    return { ...p, enabled: en, color: col, negColor: st === 'histogram' ? neg : (p.negColor || ''), style: st, width: w };
+                });
+                const fEnEl = pop.querySelector('#cfs-st-fill-en');
+                if (fEnEl && formula.fill) {
+                    patch.fill = {
+                        ...formula.fill,
+                        enabled: !!fEnEl.checked,
+                        upColor: hexToRgba(pop.querySelector('#cfs-st-fill-up')?.value, formula.fill.upColor, 0.16),
+                        downColor: hexToRgba(pop.querySelector('#cfs-st-fill-dn')?.value, formula.fill.downColor, 0.16)
+                    };
+                }
+            } else if (formula.kind === 'shading') {
+                patch.bullColor = pop.querySelector('#cfs-st-sh-bull')?.value || formula.bullColor;
+                patch.bearColor = pop.querySelector('#cfs-st-sh-bear')?.value || formula.bearColor;
+                const aPct = Number(pop.querySelector('#cfs-st-sh-alpha')?.value);
+                if (Number.isFinite(aPct)) patch.alpha = Math.max(0.05, Math.min(0.42, aPct / 100));
+            } else if (formula.kind === 'signal') {
+                patch.color = pop.querySelector('#cfs-st-sig-col')?.value || formula.color;
+                patch.shape = pop.querySelector('#cfs-st-sig-shape')?.value || formula.shape;
+            } else if (formula.kind === 'barcolor' && Array.isArray(formula.rules)) {
+                patch.rules = formula.rules.map((rl, idx) => {
+                    const row = pop.querySelector(`[data-st-rule="${idx}"]`);
+                    if (!row) return { ...rl };
+                    return {
+                        ...rl,
+                        enabled: row.querySelector('.cfs-st-ren')?.checked !== false,
+                        color: row.querySelector('.cfs-st-rcol')?.value || rl.color
+                    };
+                });
+            }
+            return patch;
+        };
+
+        const scheduleLivePreview = () => {
+            if (state._paramPopPreviewTimer) clearTimeout(state._paramPopPreviewTimer);
+            state._paramPopPreviewTimer = setTimeout(() => {
+                if (!pop.isConnected) return;
+                previewDirty = true;
+                if (!state.previewParamOverrides) state.previewParamOverrides = new Map();
+                if (!state.previewStyleOverrides) state.previewStyleOverrides = new Map();
+                if (keys.length) state.previewParamOverrides.set(formula.id, collectParams());
+                state.previewStyleOverrides.set(formula.id, collectStylePatch());
+                recomputeAllActive();
+            }, 60);
+        };
+
+        const bindResetBtn = (btnEl, libItem) => {
+            if (!btnEl || !libItem) return;
             btnEl.addEventListener('click', () => {
                 committed = true;
-                const curF = (V.getById && V.getById(formula.id)) || formula;
-                V.saveFormula({ ...curF, params: { ...defP } });
+                if (state.previewParamOverrides) state.previewParamOverrides.delete(formula.id);
+                if (state.previewStyleOverrides) state.previewStyleOverrides.delete(formula.id);
+                const resetCopy = JSON.parse(JSON.stringify(libItem));
+                resetCopy.userStyled = false;
+                resetCopy.history = (V.getById(formula.id)?.history) || [];
+                V.saveFormula(resetCopy);
                 closeParamPop(false);
                 recomputeAllActive();
             });
         };
 
-        // [v138 P2-01] Lazily load official library if not yet fetched so ↺ 기본값 always appears
-        if (!defaultParams && keys.length && typeof V.loadOfficialLibrary === 'function') {
+        if (!libMatch && typeof V.loadOfficialLibrary === 'function') {
             Promise.resolve(V.loadOfficialLibrary()).then((loaded) => {
                 if (!pop.isConnected) return;
                 const found = (Array.isArray(loaded) ? loaded : (V.getLibrary ? V.getLibrary() : [])).find(x => x && x.id === formula.id);
-                if (found && found.params && typeof found.params === 'object') {
-                    defaultParams = found.params;
+                if (found) {
+                    libMatch = found;
                     const leftBox = pop.querySelector('#cfs-pp-left-actions');
                     if (leftBox && !pop.querySelector('#cfs-pp-reset')) {
                         const btn = document.createElement('button');
                         btn.type = 'button';
                         btn.className = 'cfs-btn';
                         btn.id = 'cfs-pp-reset';
-                        btn.title = '공식 기본값으로 되돌리기';
+                        btn.setAttribute('data-cfs-tip', '기본값 복원|숫자 변수와 선 색상·굵기·형태를 공식 기본값으로 되돌립니다');
                         btn.textContent = '↺ 기본값';
                         leftBox.prepend(btn);
-                        bindResetBtn(btn, defaultParams);
+                        bindResetBtn(btn, libMatch);
                     }
                 }
             }).catch(() => {});
         }
 
-        // [v140 P1-03] 60ms debounced in-memory live preview (0 IDB writes, preserves revision history; reverts on Cancel/Escape/outside-click)
-        pop.querySelectorAll('input[data-pp-key]').forEach(inp => {
-            inp.addEventListener('input', () => {
-                if (state._paramPopPreviewTimer) clearTimeout(state._paramPopPreviewTimer);
-                state._paramPopPreviewTimer = setTimeout(() => {
-                    if (!pop.isConnected) return;
-                    const nextParams = collectParams();
-                    previewDirty = true;
-                    if (!state.previewParamOverrides) state.previewParamOverrides = new Map();
-                    state.previewParamOverrides.set(formula.id, nextParams);
-                    recomputeAllActive();
-                }, 60);
+        // Toggle negative color picker visibility when plot style switches to/from histogram
+        pop.querySelectorAll('.cfs-st-style').forEach(sel => {
+            sel.addEventListener('change', () => {
+                const row = sel.closest('[data-st-plot]');
+                const negInp = row && row.querySelector('.cfs-st-neg');
+                if (negInp) negInp.style.display = sel.value === 'histogram' ? 'inline-block' : 'none';
+                scheduleLivePreview();
             });
+        });
+        const shAlpha = pop.querySelector('#cfs-st-sh-alpha');
+        if (shAlpha) {
+            shAlpha.addEventListener('input', () => {
+                const lbl = pop.querySelector('#cfs-st-sh-alpha-lbl');
+                if (lbl) lbl.textContent = `${shAlpha.value}%`;
+                scheduleLivePreview();
+            });
+        }
+        pop.querySelectorAll('input[data-pp-key], .cfs-st-en, .cfs-st-col, .cfs-st-neg, .cfs-st-width, #cfs-st-fill-en, #cfs-st-fill-up, #cfs-st-fill-dn, #cfs-st-sh-bull, #cfs-st-sh-bear, #cfs-st-sig-col, #cfs-st-sig-shape, .cfs-st-ren, .cfs-st-rcol').forEach(el => {
+            el.addEventListener('input', scheduleLivePreview);
+            el.addEventListener('change', scheduleLivePreview);
         });
 
         pop.querySelector('#cfs-pp-close').addEventListener('click', () => closeParamPop(true));
@@ -440,15 +698,17 @@
                 openEditorModal(formula);
             });
         }
-        bindResetBtn(pop.querySelector('#cfs-pp-reset'), defaultParams);
+        bindResetBtn(pop.querySelector('#cfs-pp-reset'), libMatch);
         const applyBtn = pop.querySelector('#cfs-pp-apply');
         if (applyBtn) {
             applyBtn.addEventListener('click', () => {
                 committed = true;
                 if (state.previewParamOverrides) state.previewParamOverrides.delete(formula.id);
+                if (state.previewStyleOverrides) state.previewStyleOverrides.delete(formula.id);
                 const nextParams = collectParams();
+                const stylePatch = collectStylePatch();
                 const curF = (V.getById && V.getById(formula.id)) || formula;
-                V.saveFormula({ ...curF, params: nextParams });
+                V.saveFormula({ ...curF, ...stylePatch, params: nextParams, userStyled: true });
                 closeParamPop(false);
                 recomputeAllActive();
             });
@@ -590,7 +850,23 @@
 
         const visibleBC = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'barcolor');
         const visibleSH = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'shading');
+        const visibleOV = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'indicator' && f.scale === 'price');
         const parts = [];
+
+        // Update live numeric values on Price Overlay Legend pills
+        if (visibleOV.length) {
+            document.querySelectorAll('#cfs-legend-ribbon [data-leg-ov-val]').forEach(sp => {
+                const key = sp.getAttribute('data-leg-ov-val') || '';
+                const sep = key.lastIndexOf('::');
+                if (sep < 0) return;
+                const fid = key.slice(0, sep);
+                const pIdx = Number(key.slice(sep + 2));
+                const res = state.results.get(fid);
+                const pl = res && res.ok && Array.isArray(res.plots) ? res.plots.find(p => p.index === pIdx) : null;
+                const v = pl && pl.values ? pl.values[idx] : NaN;
+                sp.textContent = Number.isFinite(v) ? fmtNum(v) : '-';
+            });
+        }
 
         if (visibleBC.length) {
             const topF = visibleBC[visibleBC.length - 1];
@@ -637,7 +913,7 @@
         el.innerHTML = `
             <span class="cfs-leg-date">${isLatest ? '최근 봉' : '선택 봉'} ${esc(dateStr)}</span>
             ${dirBadge}
-            ${parts.length ? parts.join(' ') : '<span class="cfs-leg-cur-tip">위 전환 버튼에서 표시할 캔들 색칠 수식을 선택해 보세요.</span>'}
+            ${parts.length ? parts.join(' ') : (visibleOV.length ? '<span class="cfs-leg-cur-tip">각 라인 칩에 마우스를 올리면 차트에서 해당 선만 강조되며, ⚙ 버튼으로 색상·굵기·점선을 변경할 수 있습니다.</span>' : '<span class="cfs-leg-cur-tip">위 전환 버튼에서 표시할 캔들 색칠 수식을 선택해 보세요.</span>')}
         `;
     }
 
@@ -648,9 +924,11 @@
         const allBarcolors = V.getActiveFormulas().filter(f => f.kind === 'barcolor');
         const visibleBarcolors = allBarcolors.filter(f => !V.isHidden(f.id));
         const visibleShadings = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'shading');
+        const visibleOverlays = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'indicator' && f.scale === 'price');
 
-        if (!allBarcolors.length && !visibleShadings.length) {
+        if (!allBarcolors.length && !visibleShadings.length && !visibleOverlays.length) {
             state.highlightBarcolorRule = null;
+            state.highlightPlot = null;
             host.classList.remove('is-visible');
             host.innerHTML = '';
             return;
@@ -660,10 +938,13 @@
         if (state.highlightBarcolorRule && !visibleBarcolors.some(f => f.id === state.highlightBarcolorRule.formulaId)) {
             state.highlightBarcolorRule = null;
         }
+        if (state.highlightPlot && !visibleOverlays.some(f => f.id === state.highlightPlot.formulaId)) {
+            state.highlightPlot = null;
+        }
 
         const primaryBC = visibleBarcolors.length ? visibleBarcolors[visibleBarcolors.length - 1] : null;
         const switcherHtml = allBarcolors.length >= 2 ? `
-            <div class="cfs-leg-switch" title="캔들 색칠 수식은 한 번에 1개씩 보면 가장 명확합니다 (원클릭 전환)">
+            <div class="cfs-leg-switch" data-cfs-tip="캔들 색칠 단독 전환|캔들 색칠은 1개씩 보면 가장 명확합니다. 클릭해 즉시 전환하세요.">
                 <span class="cfs-leg-switch-lbl">🎨 전환:</span>
                 ${allBarcolors.map(f => {
                     const isVis = !V.isHidden(f.id);
@@ -691,22 +972,55 @@
             });
         }
         visibleShadings.forEach(f => {
+            const ef = getEffectiveFormula(f);
             chips.push(`
-                <span class="cfs-leg-chip" title="${esc(`${f.name} 강세 배경 음영`)}">
-                    <span class="cfs-leg-swatch" style="background:${esc(f.bullColor || '#38bdf8')};"></span>
-                    <span>${esc(shortFormulaTitle(f.name))} 강세</span>
+                <span class="cfs-leg-chip" title="${esc(`${ef.name} 강세 배경 음영`)}">
+                    <span class="cfs-leg-swatch" style="background:${esc(ef.bullColor || '#38bdf8')};"></span>
+                    <span>${esc(shortFormulaTitle(ef.name))} 강세</span>
                 </span>
-                <span class="cfs-leg-chip" title="${esc(`${f.name} 약세 배경 음영`)}">
-                    <span class="cfs-leg-swatch" style="background:${esc(f.bearColor || '#f472b6')};"></span>
-                    <span>${esc(shortFormulaTitle(f.name))} 약세</span>
+                <span class="cfs-leg-chip" title="${esc(`${ef.name} 약세 배경 음영`)}">
+                    <span class="cfs-leg-swatch" style="background:${esc(ef.bearColor || '#f472b6')};"></span>
+                    <span>${esc(shortFormulaTitle(ef.name))} 약세</span>
                 </span>
             `);
         });
 
+        // Build per-indicator Price Overlay Line Legend rows (exact line name + color + style glyph + live price)
+        const lastBarIdx = state.candles.length ? state.candles.length - 1 : -1;
+        const overlayRowsHtml = visibleOverlays.map(f => {
+            const ef = getEffectiveFormula(f);
+            const res = state.results.get(f.id);
+            const plots = (res && res.ok && Array.isArray(res.plots)) ? res.plots : [];
+            if (!plots.length) return '';
+            const pills = plots.map(pl => {
+                const isHl = !!(state.highlightPlot && state.highlightPlot.formulaId === f.id && state.highlightPlot.plotIndex === pl.index);
+                const val = lastBarIdx >= 0 && pl.values ? pl.values[lastBarIdx] : NaN;
+                return `
+                    <span class="cfs-leg-chip ${isHl ? 'is-hl' : ''}" data-leg-ov-fid="${esc(f.id)}" data-leg-ov-pidx="${pl.index}" data-cfs-tip="${esc(pl.name)}|마우스를 올리면 차트에서 이 선만 밝게 강조됩니다">
+                        ${lineStyleGlyph(pl.style, pl.color, pl.negColor)}
+                        <span>${esc(pl.name)}</span>
+                        <strong class="cfs-leg-ov-val" data-leg-ov-val="${esc(f.id)}::${pl.index}">${Number.isFinite(val) ? fmtNum(val) : '-'}</strong>
+                    </span>
+                `;
+            }).join('');
+            return `
+                <div class="cfs-leg-ov-row">
+                    <span class="cfs-leg-ov-title">
+                        📈 ${esc(ef.name)}
+                        <button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(f.id)}" data-cfs-tip="변수 · 색상 · 선 스타일 설정|기간 숫자, 각 선의 색상·굵기·점선/실선 형태를 자유롭게 변경합니다">⚙</button>
+                    </span>
+                    <div class="cfs-leg-chips">${pills}</div>
+                </div>
+            `;
+        }).join('');
+
         const titleLabel = primaryBC
             ? `🕯️ ${shortFormulaTitle(primaryBC.name)}`
-            : (visibleShadings.length ? '🎨 배경 음영 범례' : '🕯️ 캔들 색칠 (숨김됨)');
+            : (visibleOverlays.length
+                ? `📈 차트 오버레이 범례 (${visibleOverlays.length}종)`
+                : (visibleShadings.length ? '🎨 배경 음영 범례' : '🕯️ 캔들 색칠 (숨김됨)'));
         const folded = !!(V.getUiPrefs().legendCollapsed);
+        const showLineTags = V.getUiPrefs().showOverlayLineLabels !== false;
 
         host.classList.add('is-visible');
         host.classList.toggle('is-folded', folded);
@@ -715,11 +1029,12 @@
                 <span class="cfs-leg-title">${esc(titleLabel)}</span>
                 ${switcherHtml}
                 <div style="display:inline-flex; align-items:center; gap:6px; margin-left:auto;">
-                    <button type="button" class="cfs-mini-btn primary" id="cfs-leg-guide-btn" title="색상 의미·매매 해석표 열기">? 해석 가이드</button>
-                    <button type="button" class="cfs-mini-btn" id="cfs-leg-fold-btn" title="${folded ? '범례 펼치기' : '범례 1줄로 접기'}">${folded ? '▼ 펼치기' : '▲ 접기'}</button>
+                    ${visibleOverlays.length ? `<button type="button" class="cfs-mini-btn ${showLineTags ? 'primary' : ''}" id="cfs-leg-linelbl-btn" data-cfs-tip="차트 끝 선이름 태그|각 선의 오른쪽 끝에 이름 라벨을 표시하거나 숨깁니다">🏷️ 선이름 ${showLineTags ? 'ON' : 'OFF'}</button>` : ''}
+                    ${(allBarcolors.length || visibleShadings.length) ? '<button type="button" class="cfs-mini-btn primary" id="cfs-leg-guide-btn" data-cfs-tip="해석 가이드|캔들 색칠 및 배경 음영의 색상별 매매 해석표를 봅니다">? 해석 가이드</button>' : ''}
+                    <button type="button" class="cfs-mini-btn" id="cfs-leg-fold-btn" data-cfs-tip="${folded ? '범례 펼치기|숨겨진 라인 범례를 다시 펼칩니다' : '범례 접기|차트 공간을 넓히기 위해 범례를 1줄로 접습니다'}">${folded ? '▼ 펼치기' : '▲ 접기'}</button>
                 </div>
             </div>
-            ${folded ? '' : `<div class="cfs-leg-chips">${chips.join('')}</div><div class="cfs-leg-live" id="cfs-leg-live-readout"></div>`}
+            ${folded ? '' : `${chips.length ? `<div class="cfs-leg-chips">${chips.join('')}</div>` : ''}${overlayRowsHtml}<div class="cfs-leg-live" id="cfs-leg-live-readout"></div>`}
         `;
 
         const foldBtn = host.querySelector('#cfs-leg-fold-btn');
@@ -729,6 +1044,37 @@
                 renderLegendRibbon();
             });
         }
+        const lineLblBtn = host.querySelector('#cfs-leg-linelbl-btn');
+        if (lineLblBtn) {
+            lineLblBtn.addEventListener('click', () => {
+                V.updateUiPrefs({ showOverlayLineLabels: !showLineTags });
+                renderLegendRibbon();
+                triggerMainRedraw();
+            });
+        }
+        host.querySelectorAll('[data-cfs-cfg]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const f = V.getById(btn.getAttribute('data-cfs-cfg'));
+                if (f) openQuickParamPop(f, btn);
+            });
+        });
+        host.querySelectorAll('[data-leg-ov-fid]').forEach(chip => {
+            const fid = chip.getAttribute('data-leg-ov-fid');
+            const pIdx = Number(chip.getAttribute('data-leg-ov-pidx'));
+            chip.addEventListener('mouseenter', () => {
+                state.highlightPlot = { formulaId: fid, plotIndex: pIdx };
+                host.querySelectorAll('[data-leg-ov-fid]').forEach(c => c.classList.toggle('is-hl', c === chip));
+                triggerMainRedraw();
+            });
+            chip.addEventListener('mouseleave', () => {
+                if (state.highlightPlot && state.highlightPlot.formulaId === fid && state.highlightPlot.plotIndex === pIdx) {
+                    state.highlightPlot = null;
+                    chip.classList.remove('is-hl');
+                    triggerMainRedraw();
+                }
+            });
+        });
 
         host.querySelectorAll('[data-leg-solo-bc]').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -816,9 +1162,9 @@
                             <span class="cfs-chip-name">${esc(f.name)}</span>
                             ${hitCnt != null ? `<span class="cfs-chip-cnt">${hitCnt}회</span>` : ''}
                             ${laBadge}
-                            <button type="button" class="cfs-chip-btn" data-cfs-eye="${esc(f.id)}" title="${hidden ? '다시 표시' : '일시 숨기기'}">${hidden ? '🙈' : '👁'}</button>
-                            ${((f.params && Object.keys(f.params).length > 0) || ownerMode) ? `<button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(f.id)}" title="${ownerMode ? '변수 설정 / 전체 편집 (오너)' : '기간·배수 변수 조절'}">⚙</button>` : ''}
-                            <button type="button" class="cfs-chip-btn is-del" data-cfs-off="${esc(f.id)}" title="차트에서 제거">×</button>
+                            <button type="button" class="cfs-chip-btn" data-cfs-eye="${esc(f.id)}" data-cfs-tip="${hidden ? '지표 다시 표시|숨겨둔 지표를 차트에 다시 표시합니다' : '일시 숨기기|제거하지 않고 차트에서만 잠시 숨깁니다'}">${hidden ? '🙈' : '👁'}</button>
+                            <button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(f.id)}" data-cfs-tip="변수 · 색상 · 선 스타일 설정|기간 숫자, 각 선의 색상·굵기·점선/실선 형태를 변경합니다">⚙</button>
+                            <button type="button" class="cfs-chip-btn is-del" data-cfs-off="${esc(f.id)}" data-cfs-tip="지표 제거|이 지표를 현재 차트에서 완전히 끕니다">×</button>
                         </span>
                     `;
                 }).join('')}
@@ -826,9 +1172,9 @@
                 ${ui.chipBarExpanded && actives.length > 8 ? `<button type="button" class="cfs-mini-btn" id="cfs-bar-collapse">접기</button>` : ''}
             </div>
             <div class="cfs-active-actions">
-                ${actives.some(f => f.kind === 'signal') ? `<button type="button" class="cfs-mini-btn ${ui.showSignalLabels !== false ? 'primary' : ''}" id="cfs-bar-toggle-labels" title="차트 위 패턴·신호 이름 배지 표시 전환">🏷️ 라벨 ${ui.showSignalLabels !== false ? 'ON' : 'OFF'}</button>` : ''}
-                <button type="button" class="cfs-mini-btn primary" id="cfs-bar-add">+ 추가</button>
-                <button type="button" class="cfs-mini-btn" id="cfs-bar-clear">전체 OFF</button>
+                ${actives.some(f => f.kind === 'signal') ? `<button type="button" class="cfs-mini-btn ${ui.showSignalLabels !== false ? 'primary' : ''}" id="cfs-bar-toggle-labels" data-cfs-tip="신호 이름 배지 전환|차트 위 매수·매도 타점의 텍스트 이름 배지를 켜거나 끕니다">🏷️ 라벨 ${ui.showSignalLabels !== false ? 'ON' : 'OFF'}</button>` : ''}
+                <button type="button" class="cfs-mini-btn primary" id="cfs-bar-add" data-cfs-tip="보조지표 추가|통합 검색창을 열어 보조지표·오실레이터·신호를 추가합니다">+ 추가</button>
+                <button type="button" class="cfs-mini-btn" id="cfs-bar-clear" data-cfs-tip="보조지표 전체 끄기|활성화된 모든 커스텀 보조지표를 한 번에 해제합니다">전체 OFF</button>
             </div>
         `;
 
@@ -1270,19 +1616,23 @@
 
         const rectsOverlap = (a, b) => !(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2);
 
+        const showLineTags = V.getUiPrefs().showOverlayLineLabels !== false;
+        const rightTagCandidates = [];
+
         actives.forEach(f => {
             if (V.isHidden(f.id)) return;
             const res = state.results.get(f.id);
             if (!res || !res.ok) return;
+            const ef = getEffectiveFormula(f);
             const isHl = hlId === f.id;
             const isDim = !!(hlId && hlId !== f.id);
 
             // 1) Price-scale Overlays
             if (res.kind === 'indicator' && res.scale === 'price') {
                 const fillList = [];
-                if (f.fill && f.fill.enabled) fillList.push(f.fill);
-                if (Array.isArray(f.extraFills) && f.extraFills.length) {
-                    f.extraFills.forEach(ef => { if (ef && ef.enabled !== false) fillList.push(ef); });
+                if (ef.fill && ef.fill.enabled) fillList.push(ef.fill);
+                if (Array.isArray(ef.extraFills) && ef.extraFills.length) {
+                    ef.extraFills.forEach(efl => { if (efl && efl.enabled !== false) fillList.push(efl); });
                 }
                 fillList.forEach(fl => {
                     const pA = res.plots.find(p => p.index === Number(fl.plotA));
@@ -1296,15 +1646,20 @@
                         );
                     }
                 });
+                const hp = state.highlightPlot;
                 res.plots.forEach(pl => {
                     const arr = pl.values;
+                    const isPlotSpot = !!(hp && hp.formulaId === f.id && hp.plotIndex === pl.index);
+                    const isPlotDim = !!(hp && !isPlotSpot);
                     ctx.save();
-                    if (isDim) ctx.globalAlpha = 0.25;
+                    if (isDim || isPlotDim) ctx.globalAlpha = 0.18;
                     ctx.strokeStyle = pl.color;
                     ctx.fillStyle = pl.color;
-                    ctx.lineWidth = (pl.width || 1.6) + (isHl ? 0.9 : 0);
-                    if (pl.style === 'dashed') ctx.setLineDash([5, 4]);
+                    ctx.lineWidth = (pl.width || 1.6) + (isHl ? 0.9 : 0) + (isPlotSpot ? 1.4 : 0);
+                    if (pl.style === 'dashed') ctx.setLineDash([6, 4]);
+                    else if (pl.style === 'dotted') ctx.setLineDash([2, 3]);
 
+                    let lastVisX = null, lastVisY = null;
                     if (pl.style === 'histogram') {
                         const zeroY = series.priceToCoordinate(0);
                         const baseY = zeroY != null ? zeroY : canvasH;
@@ -1314,8 +1669,10 @@
                             const x = ts.timeToCoordinate(state.candles[i].time);
                             const y = series.priceToCoordinate(v);
                             if (x == null || y == null || x < 0 || x > plotW) continue;
-                            ctx.globalAlpha = isDim ? 0.14 : 0.45;
+                            ctx.globalAlpha = (isDim || isPlotDim) ? 0.12 : 0.45;
+                            ctx.fillStyle = v >= 0 ? pl.color : (pl.negColor || '#3b82f6');
                             ctx.fillRect(x - 2, Math.min(y, baseY), 4, Math.max(1, Math.abs(baseY - y)));
+                            lastVisX = x; lastVisY = y;
                         }
                     } else {
                         ctx.beginPath();
@@ -1328,10 +1685,21 @@
                             if (x == null || y == null || x < 0 || x > plotW) { started = false; continue; }
                             if (!started) { ctx.moveTo(x, y); started = true; }
                             else ctx.lineTo(x, y);
+                            lastVisX = x; lastVisY = y;
                         }
                         ctx.stroke();
                     }
                     ctx.restore();
+                    if (showLineTags && lastVisX != null && lastVisY != null && lastVisY >= 10 && lastVisY <= canvasH - 10) {
+                        rightTagCandidates.push({
+                            y: lastVisY,
+                            x: lastVisX,
+                            label: pl.name || '라인',
+                            color: pl.color || '#38bdf8',
+                            spot: isPlotSpot || isHl,
+                            dim: isDim || isPlotDim
+                        });
+                    }
                 });
             }
 
@@ -1379,6 +1747,58 @@
                 }
             }
         });
+
+        // 3) Crisp Right-Edge Inline Line Name Pills (Y-collision staggered so lines are 100% identifiable on chart!)
+        if (rightTagCandidates.length) {
+            rightTagCandidates.sort((a, b) => a.y - b.y);
+            const minGap = 16;
+            const lightMode = isLight();
+            for (let i = 0; i < rightTagCandidates.length; i++) {
+                const cur = rightTagCandidates[i];
+                cur.drawY = Math.max(12, Math.min(canvasH - 12, cur.y));
+                if (i > 0 && cur.drawY < rightTagCandidates[i - 1].drawY + minGap) {
+                    cur.drawY = rightTagCandidates[i - 1].drawY + minGap;
+                }
+            }
+            for (let i = rightTagCandidates.length - 1; i >= 0; i--) {
+                const cur = rightTagCandidates[i];
+                if (cur.drawY > canvasH - 11) cur.drawY = canvasH - 11;
+                if (i < rightTagCandidates.length - 1 && cur.drawY > rightTagCandidates[i + 1].drawY - minGap) {
+                    cur.drawY = rightTagCandidates[i + 1].drawY - minGap;
+                }
+            }
+            ctx.save();
+            rightTagCandidates.forEach(tag => {
+                if (tag.drawY < 8 || tag.drawY > canvasH - 8) return;
+                ctx.font = `${tag.spot ? '800' : '700'} 10px Pretendard, system-ui, sans-serif`;
+                const txt = String(tag.label || '').slice(0, 14);
+                const tw = ctx.measureText(txt).width;
+                const pw = Math.ceil(tw + 10);
+                const ph = 15;
+                const bx = Math.max(6, Math.min(plotW - pw - 4, tag.x + 6));
+                const by = Math.round(tag.drawY - ph / 2);
+                ctx.globalAlpha = tag.dim ? 0.2 : 0.92;
+                if (Math.abs(tag.drawY - tag.y) > 2 && tag.x + 4 < bx) {
+                    ctx.strokeStyle = tag.color;
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    ctx.moveTo(tag.x, tag.y);
+                    ctx.lineTo(bx, tag.drawY);
+                    ctx.stroke();
+                }
+                drawRoundedRectPath(ctx, bx, by, pw, ph, 3.5);
+                ctx.fillStyle = tag.spot ? tag.color : (lightMode ? 'rgba(255,255,255,0.92)' : 'rgba(9,14,28,0.86)');
+                ctx.fill();
+                ctx.lineWidth = tag.spot ? 1.5 : 1;
+                ctx.strokeStyle = tag.color;
+                ctx.stroke();
+                ctx.fillStyle = tag.spot ? contrastTextColor(tag.color) : (lightMode ? '#0f172a' : tag.color);
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(txt, bx + 5, tag.drawY + 0.5);
+            });
+            ctx.restore();
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -1426,7 +1846,7 @@
         return { start: Math.max(0, N - win), end: Math.max(0, N - 1) };
     }
 
-    function drawSingleOscCanvas(cv, item, hoverIdx = -1) {
+    function drawOscCanvasRange(cv, item, start, end, hoverIdx = -1) {
         if (!cv || !item || !state.candles.length) return;
         const rect = cv.getBoundingClientRect();
         const w = Math.max(200, Math.floor(rect.width || cv.clientWidth || 400));
@@ -1444,8 +1864,8 @@
         const padL = 8, padR = 58, padT = 12, padB = 22;
         const plotW = Math.max(40, w - padL - padR);
         const plotH = Math.max(30, h - padT - padB);
-        const { start, end } = getOscSliceBounds();
         const count = Math.max(1, end - start + 1);
+        const ef = getEffectiveFormula(item.formula);
 
         // Compute min/max across all plots and baselines
         let mn = Infinity, mx = -Infinity;
@@ -1458,7 +1878,7 @@
                 }
             }
         });
-        (item.formula.baselines || []).forEach(b => {
+        (ef.baselines || []).forEach(b => {
             if (Number.isFinite(b.value)) {
                 if (b.value < mn) mn = b.value;
                 if (b.value > mx) mx = b.value;
@@ -1485,7 +1905,7 @@
         });
 
         // User baselines (0, 30, 70, etc.)
-        (item.formula.baselines || []).forEach(b => {
+        (ef.baselines || []).forEach(b => {
             const y = yOf(b.value);
             ctx.save();
             ctx.strokeStyle = b.color || '#64748b';
@@ -1497,9 +1917,9 @@
 
         // Plots (plus optional single or multi between-plot cloud fill)
         const oscFillList = [];
-        if (item.formula.fill && item.formula.fill.enabled) oscFillList.push(item.formula.fill);
-        if (Array.isArray(item.formula.extraFills) && item.formula.extraFills.length) {
-            item.formula.extraFills.forEach(ef => { if (ef && ef.enabled !== false) oscFillList.push(ef); });
+        if (ef.fill && ef.fill.enabled) oscFillList.push(ef.fill);
+        if (Array.isArray(ef.extraFills) && ef.extraFills.length) {
+            ef.extraFills.forEach(efl => { if (efl && efl.enabled !== false) oscFillList.push(efl); });
         }
         oscFillList.forEach(fl => {
             const pA = item.res.plots.find(p => p.index === Number(fl.plotA));
@@ -1508,23 +1928,25 @@
                 drawBetweenPlotsFill(ctx, pA.values, pB.values, start, end, xOf, yOf, fl.upColor, fl.downColor);
             }
         });
-        const barW = Math.max(1.5, Math.min(8, (plotW / count) * 0.65));
+        const barW = Math.max(1.5, Math.min(10, (plotW / count) * 0.65));
         item.res.plots.forEach(pl => {
             const arr = pl.values;
             ctx.save();
             ctx.strokeStyle = pl.color;
             ctx.fillStyle = pl.color;
             ctx.lineWidth = pl.width || 1.6;
-            if (pl.style === 'dashed') ctx.setLineDash([4, 3]);
+            if (pl.style === 'dashed') ctx.setLineDash([6, 4]);
+            else if (pl.style === 'dotted') ctx.setLineDash([2, 3]);
 
             if (pl.style === 'histogram') {
                 const zy = Math.min(padT + plotH, Math.max(padT, yOf(0)));
+                const negCol = pl.negColor || '#3b82f6';
                 for (let i = start; i <= end; i++) {
                     const v = arr[i];
                     if (!Number.isFinite(v)) continue;
                     const x = xOf(i), y = yOf(v);
-                    ctx.fillStyle = v >= 0 ? pl.color : '#f43f5e';
-                    ctx.globalAlpha = 0.72;
+                    ctx.fillStyle = v >= 0 ? pl.color : negCol;
+                    ctx.globalAlpha = 0.78;
                     ctx.fillRect(x - barW / 2, Math.min(y, zy), barW, Math.max(1, Math.abs(zy - y)));
                 }
             } else {
@@ -1551,7 +1973,7 @@
             }
             if (Number.isFinite(lastVal)) {
                 const py = Math.max(padT + 8, Math.min(padT + plotH - 8, yOf(lastVal)));
-                const pillCol = mainPl.color || '#38bdf8';
+                const pillCol = (mainPl.style === 'histogram' && lastVal < 0) ? (mainPl.negColor || '#3b82f6') : (mainPl.color || '#38bdf8');
                 ctx.fillStyle = pillCol;
                 ctx.fillRect(padL + plotW + 2, py - 8, padR - 4, 16);
                 ctx.fillStyle = contrastTextColor(pillCol);
@@ -1560,11 +1982,12 @@
             }
         }
 
-        // X-axis dates (3~4 evenly spaced ticks)
+        // X-axis dates (3~6 evenly spaced ticks)
         const intra = isIntradayTf(state.tf);
         ctx.fillStyle = light ? '#475569' : '#94a3b8';
         ctx.font = '10px Pretendard, sans-serif';
-        const step = Math.max(1, Math.floor(count / 4));
+        const tickDiv = w > 720 ? 6 : 4;
+        const step = Math.max(1, Math.floor(count / tickDiv));
         for (let i = start; i <= end; i += step) {
             const x = xOf(i);
             const lbl = fmtAxisDate(state.candles[i].time, intra);
@@ -1583,11 +2006,11 @@
             ctx.restore();
 
             const parts = [fmtAxisDate(state.candles[hoverIdx].time, intra)];
-            item.res.plots.slice(0, 3).forEach(pl => {
+            item.res.plots.slice(0, 6).forEach(pl => {
                 const v = pl.values[hoverIdx];
                 if (Number.isFinite(v)) {
                     const hy = yOf(v);
-                    ctx.fillStyle = pl.color;
+                    ctx.fillStyle = (pl.style === 'histogram' && v < 0) ? (pl.negColor || '#3b82f6') : pl.color;
                     ctx.beginPath(); ctx.arc(hx, hy, 3.2, 0, Math.PI * 2); ctx.fill();
                     parts.push(`${pl.name} ${fmtNum(v)}`);
                 }
@@ -1599,6 +2022,119 @@
         } else if (tipEl) {
             tipEl.style.display = 'none';
         }
+    }
+
+    function drawSingleOscCanvas(cv, item, hoverIdx = -1) {
+        const { start, end } = getOscSliceBounds();
+        drawOscCanvasRange(cv, item, start, end, hoverIdx);
+    }
+
+    function openOscZoomModal(formula) {
+        if (!formula || !state.candles.length) return;
+        const res = state.results.get(formula.id);
+        if (!res || !res.ok) return;
+        closeActiveModal();
+        const total = state.candles.length;
+        const initSlice = getOscSliceBounds();
+        let zStart = initSlice.start;
+        let zEnd = initSlice.end;
+        let zHover = -1;
+
+        const overlay = document.createElement('div');
+        overlay.className = 'cfs-modal-overlay';
+        const stockLabel = state.stock ? `${state.stock.name} (${state.stock.code})` : '';
+        const legend = res.plots.map(p => `<span class="cfs-osc-z-leg">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.name)}</span></span>`).join(' ');
+        overlay.innerHTML = `
+            <div class="cfs-modal cfs-osc-zoom-modal" role="dialog" aria-modal="true" aria-label="오실레이터 확대 보기">
+                <div class="cfs-modal-head">
+                    <div>
+                        <h3 style="margin:0; font-size:15px;">🔍 ${esc(formula.name)} ${stockLabel ? `<span style="color:#94a3b8; font-weight:500; font-size:12px;">· ${esc(stockLabel)}</span>` : ''}</h3>
+                        <div style="font-size:11px; color:#94a3b8; margin-top:3px;">마우스 휠로 확대/축소 · 좌우 드래그로 과거 이동 · 마우스 오버로 전 라인 정확한 날짜·수치 확인</div>
+                    </div>
+                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                        <button type="button" class="cfs-mini-btn" id="cfs-oz-in" data-cfs-tip="확대|표시 구간을 좁혀 최근 흐름을 더 자세히 봅니다">➕ 확대</button>
+                        <button type="button" class="cfs-mini-btn" id="cfs-oz-out" data-cfs-tip="축소|표시 구간을 넓혀 더 긴 흐름을 봅니다">➖ 축소</button>
+                        <button type="button" class="cfs-mini-btn" id="cfs-oz-all" data-cfs-tip="전체 기간 보기|로드된 전체 ${total}봉 데이터를 한 화면에 봅니다">🗺️ 전체(${total}봉)</button>
+                        <button type="button" class="cfs-mini-btn primary" id="cfs-oz-cfg" data-cfs-cfg="${esc(formula.id)}" data-cfs-tip="변수 · 색상 · 선 스타일 설정|색상·선 굵기·점선/실선 형태와 숫자 변수를 조절합니다">⚙ 설정</button>
+                        <button type="button" class="cfs-chip-btn" id="cfs-oz-close" aria-label="닫기" style="font-size:16px;">✕</button>
+                    </div>
+                </div>
+                <div class="cfs-osc-z-legend-bar">${legend}</div>
+                <div class="cfs-osc-cv-wrap" style="padding:8px 12px 12px;">
+                    <canvas class="cfs-osc-cv cfs-osc-zoom-cv" id="cfs-oz-canvas"></canvas>
+                    <div class="cfs-osc-tip" id="cfs-oz-tip"></div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        state.activeModal = overlay;
+
+        const cv = overlay.querySelector('#cfs-oz-canvas');
+        const redraw = () => {
+            const curF = (window.ChartFormulaVault && window.ChartFormulaVault.getById(formula.id)) || formula;
+            const curRes = state.results.get(formula.id) || res;
+            drawOscCanvasRange(cv, { formula: curF, res: curRes }, zStart, zEnd, zHover);
+        };
+        const zoomBy = (factor) => {
+            const len = Math.max(20, zEnd - zStart + 1);
+            const nextLen = Math.max(20, Math.min(total, Math.round(len * factor)));
+            const center = zHover >= zStart && zHover <= zEnd ? zHover : Math.round((zStart + zEnd) / 2);
+            zStart = Math.max(0, Math.min(total - nextLen, Math.round(center - nextLen / 2)));
+            zEnd = Math.min(total - 1, zStart + nextLen - 1);
+            redraw();
+        };
+
+        overlay.querySelector('#cfs-oz-in').addEventListener('click', () => zoomBy(0.7));
+        overlay.querySelector('#cfs-oz-out').addEventListener('click', () => zoomBy(1.4));
+        overlay.querySelector('#cfs-oz-all').addEventListener('click', () => { zStart = 0; zEnd = total - 1; redraw(); });
+        overlay.querySelector('#cfs-oz-cfg').addEventListener('click', (e) => {
+            e.stopPropagation();
+            const curF = (window.ChartFormulaVault && window.ChartFormulaVault.getById(formula.id)) || formula;
+            openQuickParamPop(curF, e.currentTarget);
+        });
+        overlay.querySelector('#cfs-oz-close').addEventListener('click', closeActiveModal);
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeActiveModal(); });
+
+        cv.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            zoomBy(e.deltaY > 0 ? 1.2 : 0.82);
+        }, { passive: false });
+
+        let dragging = false, dragX = 0, dragStart = 0, dragEnd = 0;
+        cv.addEventListener('pointerdown', (e) => {
+            dragging = true;
+            dragX = e.clientX;
+            dragStart = zStart;
+            dragEnd = zEnd;
+            try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+        cv.addEventListener('pointermove', (e) => {
+            const r = cv.getBoundingClientRect();
+            const padL = 8, padR = 58;
+            const plotW = Math.max(20, r.width - padL - padR);
+            if (dragging) {
+                const span = Math.max(1, dragEnd - dragStart + 1);
+                const deltaBars = Math.round(((dragX - e.clientX) / plotW) * span);
+                const nextS = Math.max(0, Math.min(total - span, dragStart + deltaBars));
+                zStart = nextS;
+                zEnd = Math.min(total - 1, nextS + span - 1);
+                redraw();
+                return;
+            }
+            const relX = e.clientX - r.left - padL;
+            if (relX < 0 || relX > plotW) { zHover = -1; redraw(); return; }
+            const cnt = Math.max(1, zEnd - zStart + 1);
+            zHover = Math.max(zStart, Math.min(zEnd, zStart + Math.floor((relX / plotW) * cnt)));
+            redraw();
+        });
+        const stopDrag = () => { dragging = false; };
+        cv.addEventListener('pointerup', stopDrag);
+        cv.addEventListener('pointercancel', stopDrag);
+        cv.addEventListener('mouseleave', () => { dragging = false; zHover = -1; redraw(); });
+
+        const onRecomp = () => { if (overlay.isConnected) redraw(); else window.removeEventListener('dajavata:formula-recomputed', onRecomp); };
+        window.addEventListener('dajavata:formula-recomputed', onRecomp);
+        requestAnimationFrame(redraw);
     }
 
     function findIndexByTime(timeVal) {
@@ -1664,24 +2200,25 @@
             <div class="cfs-osc-head">
                 <div class="cfs-osc-title">📚 보조지표 하단 오실레이터 (${cards.length}종 활성)</div>
                 <div class="cfs-osc-tools">
-                    <button type="button" class="cfs-mini-btn ${ui.syncMainRange ? 'primary' : ''}" id="cfs-osc-sync">🔗 차트기간 동기화</button>
-                    <button type="button" class="cfs-mini-btn ${hCur <= 125 ? 'primary' : ''}" data-cfs-h="120">소</button>
-                    <button type="button" class="cfs-mini-btn ${hCur > 125 && hCur <= 190 ? 'primary' : ''}" data-cfs-h="165">중</button>
-                    <button type="button" class="cfs-mini-btn ${hCur > 190 ? 'primary' : ''}" data-cfs-h="240">대</button>
-                    <button type="button" class="cfs-mini-btn" id="cfs-osc-hide" title="접기">×</button>
+                    <button type="button" class="cfs-mini-btn ${ui.syncMainRange ? 'primary' : ''}" id="cfs-osc-sync" data-cfs-tip="차트기간 동기화|위 캔들 차트를 확대·이동할 때 하단 오실레이터 구간도 1:1로 맞춰 보여줍니다">🔗 차트기간 동기화</button>
+                    <button type="button" class="cfs-mini-btn ${hCur <= 125 ? 'primary' : ''}" data-cfs-h="120" data-cfs-tip="작은 높이 (120px)|오실레이터 창 높이를 컴팩트하게 줄입니다">소</button>
+                    <button type="button" class="cfs-mini-btn ${hCur > 125 && hCur <= 190 ? 'primary' : ''}" data-cfs-h="165" data-cfs-tip="기본 높이 (165px)|오실레이터 창 높이를 표준 크기로 맞춥니다">중</button>
+                    <button type="button" class="cfs-mini-btn ${hCur > 190 ? 'primary' : ''}" data-cfs-h="240" data-cfs-tip="큰 높이 (240px)|오실레이터 창 높이를 넓게 키웁니다">대</button>
+                    <button type="button" class="cfs-mini-btn" id="cfs-osc-hide" data-cfs-tip="하단 오실레이터 접기|지표를 끄지 않고 하단 창만 임시로 접어둡니다">×</button>
                 </div>
             </div>
             <div class="cfs-osc-grid ${cards.length === 1 ? 'is-single' : ''}">
                 ${cards.map(({ formula, res }) => {
                     const isExp = ui.expandedOscId === formula.id;
-                    const legend = res.plots.map(p => `<span style="color:${esc(p.color)}; font-weight:700;">● ${esc(p.name)}</span>`).join(' ');
+                    const legend = res.plots.map(p => `<span class="cfs-osc-leg-item">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.name)}</span></span>`).join(' ');
                     return `
                         <div class="cfs-osc-card ${isExp ? 'is-expanded' : ''}">
                             <div class="cfs-osc-card-hdr">
-                                <div><strong>${esc(formula.name)}</strong> <span style="font-size:10.5px; margin-left:6px;">${legend}</span></div>
-                                <div style="display:flex; gap:4px;">
-                                    <button type="button" class="cfs-chip-btn" data-cfs-exp="${esc(formula.id)}" title="크게 보기">${isExp ? '⤡' : '⤢'}</button>
-                                    ${ownerMode ? `<button type="button" class="cfs-chip-btn" data-cfs-edit="${esc(formula.id)}" title="편집 (오너 전용)">⚙</button>` : ''}
+                                <div class="cfs-osc-card-hdr-left"><strong>${esc(formula.name)}</strong> <span class="cfs-osc-leg-wrap">${legend}</span></div>
+                                <div style="display:flex; gap:5px; align-items:center; flex-shrink:0;">
+                                    <button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(formula.id)}" data-cfs-tip="변수 · 색상 · 선 스타일 설정|기간 숫자, 양수/음수 막대 색상, 선 굵기와 점선/실선 형태를 바꿉니다">⚙</button>
+                                    <button type="button" class="cfs-chip-btn" data-cfs-exp="${esc(formula.id)}" data-cfs-tip="전체 화면 크게 확대 보기|클릭하면 대형 팝업 창으로 확대되어 휠 줌·드래그·전 라인 정밀 수치를 확인할 수 있습니다">⤢</button>
+                                    ${ownerMode ? `<button type="button" class="cfs-chip-btn" data-cfs-edit="${esc(formula.id)}" data-cfs-tip="수식 전체 편집 (오너 전용)|원본 수식 코드를 직접 편집합니다">✏️</button>` : ''}
                                 </div>
                             </div>
                             <div class="cfs-osc-cv-wrap">
@@ -1692,7 +2229,7 @@
                     `;
                 }).join('')}
             </div>
-            <div class="cfs-osc-resizer" id="cfs-osc-resizer" title="위아래로 드래그하여 높이 조절"><span></span></div>
+            <div class="cfs-osc-resizer" id="cfs-osc-resizer" data-cfs-tip="높이 자유 조절|위아래로 드래그해 하단 오실레이터 창 높이를 조절합니다"><span></span></div>
         `;
 
         host.querySelector('#cfs-osc-sync').addEventListener('click', () => {
@@ -1709,12 +2246,17 @@
                 renderOscDrawer();
             });
         });
+        host.querySelectorAll('[data-cfs-cfg]').forEach(b => {
+            b.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const f = V.getById(b.getAttribute('data-cfs-cfg'));
+                if (f) openQuickParamPop(f, b);
+            });
+        });
         host.querySelectorAll('[data-cfs-exp]').forEach(b => {
             b.addEventListener('click', () => {
-                const id = b.getAttribute('data-cfs-exp');
-                const cur = V.getUiPrefs().expandedOscId;
-                V.updateUiPrefs({ expandedOscId: cur === id ? '' : id });
-                renderOscDrawer();
+                const f = V.getById(b.getAttribute('data-cfs-exp'));
+                if (f) openOscZoomModal(f);
             });
         });
         host.querySelectorAll('[data-cfs-edit]').forEach(b => {
@@ -2919,7 +3461,70 @@
     // ------------------------------------------------------------------------
     // Toolbar Binding & Global `/` Shortcut
     // ------------------------------------------------------------------------
+    function ensureRichTooltipSystem() {
+        if (window._cfsRichTipBound) return;
+        window._cfsRichTipBound = true;
+        let tipEl = null;
+        let timer = 0;
+        let activeTarget = null;
+        const hideTip = () => {
+            if (timer) { clearTimeout(timer); timer = 0; }
+            activeTarget = null;
+            if (tipEl) tipEl.classList.remove('is-show');
+        };
+        const showTip = (el, rawSpec) => {
+            if (!tipEl) {
+                tipEl = document.createElement('div');
+                tipEl.id = 'cfs-rich-tooltip';
+                tipEl.className = 'cfs-rich-tooltip';
+                document.body.appendChild(tipEl);
+            }
+            const sep = rawSpec.indexOf('|');
+            const head = sep >= 0 ? rawSpec.slice(0, sep).trim() : rawSpec.trim();
+            const desc = sep >= 0 ? rawSpec.slice(sep + 1).trim() : '';
+            tipEl.innerHTML = `<div class="cfs-rt-title">${esc(head)}</div>${desc ? `<div class="cfs-rt-desc">${esc(desc)}</div>` : ''}`;
+            tipEl.classList.add('is-show');
+            const r = el.getBoundingClientRect();
+            const tw = Math.min(280, tipEl.offsetWidth || 220);
+            const th = tipEl.offsetHeight || 48;
+            let left = r.left + r.width / 2 - tw / 2;
+            left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
+            let top = r.top - th - 8;
+            if (top < 8) top = r.bottom + 8;
+            tipEl.style.left = `${Math.round(left)}px`;
+            tipEl.style.top = `${Math.round(top)}px`;
+        };
+        document.addEventListener('pointerover', (e) => {
+            const target = e.target && e.target.closest ? e.target.closest('[data-cfs-tip], .cql-v2-osc-expand, .cql-zoom-btn, #cql-v2-osc-sync, #cql-v2-osc-hide, #cfs-btn-hollow-candles, #cs-btn-indicator-search') : null;
+            if (!target) return;
+            if (target === activeTarget) return;
+            hideTip();
+            const spec = target.getAttribute('data-cfs-tip')
+                || (target.id === 'cfs-btn-hollow-candles' ? '속빈 캔들 모드|캔들 몸통 색을 투명하게 비워 캔들 색칠 지표가 선명히 보이도록 전환합니다' : '')
+                || (target.id === 'cs-btn-indicator-search' ? '지표 · 수식 통합 검색 (단축키 /)|33대 기본·퀀트 엔진과 69종 보조지표 도서관을 검색해 차트에 적용합니다' : '')
+                || (target.classList.contains('cql-v2-osc-expand') ? '오실레이터 크게 확대/축소|클릭하면 이 오실레이터 창을 전체 너비와 큰 높이로 확대하거나 원래 크기로 되돌립니다' : '')
+                || (target.classList.contains('cql-zoom-btn') ? '미니 차트 확대 보기|클릭하면 대형 팝업에서 마우스 휠 줌·드래그·정밀 십자선으로 확대해 봅니다' : '')
+                || (target.id === 'cql-v2-osc-sync' ? '차트기간 동기화|위 메인 캔들 차트의 확대·이동 구간과 하단 오실레이터 기간을 동기화합니다' : '')
+                || (target.id === 'cql-v2-osc-hide' ? '하단 오실레이터 접기|지표 설정을 유지한 채 하단 오실레이터 영역만 잠시 접어둡니다' : '')
+                || target.getAttribute('title') || '';
+            if (!spec) return;
+            activeTarget = target;
+            timer = setTimeout(() => {
+                if (activeTarget === target && target.isConnected) showTip(target, spec);
+            }, 180);
+        }, { passive: true });
+        document.addEventListener('pointerout', (e) => {
+            if (!activeTarget) return;
+            const rel = e.relatedTarget;
+            if (rel && activeTarget.contains && activeTarget.contains(rel)) return;
+            hideTip();
+        }, { passive: true });
+        document.addEventListener('pointerdown', hideTip, { passive: true });
+        window.addEventListener('scroll', hideTip, { passive: true, capture: true });
+    }
+
     function ensureGlobalEventsBound() {
+        ensureRichTooltipSystem();
         if (window._cfsGlobalEventsBound) return;
         window._cfsGlobalEventsBound = true;
         document.addEventListener('keydown', (e) => {

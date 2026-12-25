@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v143" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v144" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -878,7 +878,7 @@ def main():
         "v132 Full-Site Master Stabilization & Option C Upgrades (P0/P1/P2 Fixes + Real-Stock Preview + Split MTF Custom Sync + Backend Security/SWR/RateLimit)",
         "resetAll" in cfv_js
         and "preserveParams" in cfv_js
-        and "formula_library.json?v=6" in cfv_js
+        and "formula_library.json?v=7" in cfv_js
         and "parsePinePlotCall" in cfe_js
         and "cfs-pine-drawer" in cfs_js
         and "cfs-leg-fold-btn" in cfs_js
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v143" in sw_txt
+        "dajavata-static-v144" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1021,8 +1021,8 @@ def main():
         and 'hreflang="ko"' in idx_html
         and 'role="dialog" aria-modal="true" aria-labelledby="modal-legal-title"' in idx_html
         and "chart_quant_lab.js?v=54" in idx_html
-        and "chart_scanner.js?v=114" in idx_html
-        and "chart_formula_studio.js?v=17" in idx_html
+        and "chart_scanner.js?v=115" in idx_html
+        and "chart_formula_studio.js?v=18" in idx_html
         and "trader_room.js?v=44" in idx_html
         and "engineSpecs" not in cql_js
         and "cql-mtf-confluence-matrix" in cql_js
@@ -1286,7 +1286,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v143" in sw_txt,
+        and "dajavata-static-v144" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1356,7 +1356,7 @@ def main():
         and "dajavata_scorecard.js?v=2" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v143" in sw_txt
+        and "dajavata-static-v144" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1422,8 +1422,7 @@ def main():
         and "reg(['countsince']" in cfe_js
         and "linearregressionvalue" in cfe_js
         and "base.extraFills" in cfv_js
-        and "f.extraFills" in cfs_js
-        and "item.formula.extraFills" in cfs_js
+        and "ef.extraFills" in cfs_js
         and "lib_hts_vol_shield_avsl" in lib_ids
         and "lib_hts_atr_eq_zone" in lib_ids
         and "lib_hts_dbb_sigma_cloud" in lib_ids
@@ -1434,10 +1433,29 @@ def main():
         and "lib_hts_sig_fvg_tsf_sell" in lib_ids
         and "lib_hts_triple_alpha_squeeze" in lib_ids
         and "lib_hts_sig_inst_disp_fvg_alpha" in lib_ids
-        and "chart_formula_engine.js?v=12" in idx_html
-        and "chart_formula_vault.js?v=14" in idx_html
-        and "chart_formula_studio.js?v=17" in idx_html
-        and "dajavata-static-v143" in sw_txt,
+        and "chart_formula_engine.js?v=13" in idx_html
+        and "chart_formula_vault.js?v=15" in idx_html
+        and "chart_formula_studio.js?v=18" in idx_html
+        and "dajavata-static-v144" in sw_txt,
+    )
+
+    check(
+        "v144 Overlay Legend & Right-Edge Line Labels + KRX Histogram Colors + Full Visitor Style Customizer + Osc Zoom Modal & Rich Tooltips",
+        "rightTagCandidates" in cfs_js
+        and "cfs-leg-ov-row" in cfs_js
+        and "cfs-st-style" in cfs_js
+        and "cfs-st-col" in cfs_js
+        and "cfs-st-width" in cfs_js
+        and "openOscZoomModal" in cfs_js
+        and "ensureRichTooltipSystem" in cfs_js
+        and "negColor" in cfe_js
+        and "negColor" in cfv_js
+        and "userStyled" in cfv_js
+        and "'dotted'" in cfv_js
+        and "Math.max(300, hCur + 135)" in cql2_js
+        and "cfs-rich-tooltip" in cfs_css
+        and "cfs-osc-zoom-modal" in cfs_css
+        and "dajavata-static-v144" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

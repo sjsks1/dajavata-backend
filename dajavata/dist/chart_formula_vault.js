@@ -68,6 +68,7 @@
             params: (raw.params && typeof raw.params === 'object') ? { ...raw.params } : {},
             createdAt: raw.createdAt || now,
             updatedAt: raw.updatedAt || now,
+            userStyled: !!raw.userStyled,
             history: Array.isArray(raw.history) ? raw.history.slice(0, MAX_HISTORY_PER_ITEM) : []
         };
         if (kind === 'indicator') {
@@ -87,8 +88,9 @@
                 base.plots.push({
                     name: String(p.name || `수식 ${i + 1}`).slice(0, 40),
                     code: String(p.code || ''),
-                    style: ['line', 'dashed', 'histogram'].includes(p.style) ? p.style : 'line',
+                    style: ['line', 'dashed', 'dotted', 'histogram'].includes(p.style) ? p.style : 'line',
                     color: String(p.color || defCols[i % defCols.length]),
+                    negColor: p.negColor ? String(p.negColor) : '',
                     width: Math.max(1, Math.min(4, Number(p.width) || 1.6)),
                     enabled: p.enabled !== false
                 });
@@ -339,7 +341,7 @@
     async function loadOfficialLibrary() {
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=6', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=7', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
@@ -600,7 +602,7 @@
             baselines: f.baselines || [],
             argNames: f.argNames || [],
             paramKeys: Object.keys(f.params || {}).sort(),
-            plots: (f.plots || []).map(p => ({ n: p.name, c: p.code, col: p.color, st: p.style })),
+            plots: (f.plots || []).map(p => ({ n: p.name, c: p.code, col: p.color, nc: p.negColor || '', st: p.style, w: p.width })),
             rules: (f.rules || []).map(r => ({ n: r.name, c: r.code, col: r.color, t: r.tip || '' }))
         });
         return sig(src) !== sig(cur);
@@ -638,6 +640,30 @@
         copy.history = [];
         if (opts && opts.preserveParams !== false && curItem && curItem.params && typeof curItem.params === 'object') {
             copy.params = { ...(src.params || {}), ...curItem.params };
+        }
+        if (opts && opts.preserveParams !== false && curItem && curItem.userStyled) {
+            copy.userStyled = true;
+            if (copy.kind === 'indicator' && Array.isArray(copy.plots) && Array.isArray(curItem.plots)) {
+                copy.plots = copy.plots.map((p, idx) => {
+                    const prevP = curItem.plots[idx];
+                    if (!prevP) return p;
+                    return { ...p, color: prevP.color || p.color, negColor: prevP.negColor !== undefined ? prevP.negColor : p.negColor, style: prevP.style || p.style, width: prevP.width || p.width, enabled: prevP.enabled !== false };
+                });
+                if (curItem.fill && copy.fill) copy.fill = { ...copy.fill, enabled: !!curItem.fill.enabled, upColor: curItem.fill.upColor || copy.fill.upColor, downColor: curItem.fill.downColor || copy.fill.downColor };
+            } else if (copy.kind === 'shading') {
+                copy.bullColor = curItem.bullColor || copy.bullColor;
+                copy.bearColor = curItem.bearColor || copy.bearColor;
+                if (Number.isFinite(curItem.alpha)) copy.alpha = curItem.alpha;
+            } else if (copy.kind === 'signal') {
+                copy.color = curItem.color || copy.color;
+                copy.shape = curItem.shape || copy.shape;
+            } else if (copy.kind === 'barcolor' && Array.isArray(copy.rules) && Array.isArray(curItem.rules)) {
+                copy.rules = copy.rules.map((r, idx) => {
+                    const prevR = curItem.rules[idx];
+                    return prevR ? { ...r, color: prevR.color || r.color, enabled: prevR.enabled !== false } : r;
+                });
+                if (Number.isFinite(curItem.alpha)) copy.alpha = curItem.alpha;
+            }
         }
         return saveFormula(copy);
     }

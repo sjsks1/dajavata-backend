@@ -2439,6 +2439,7 @@
             <div class="cql-v2-osc-grid ${activeOsc.length === 1 ? 'is-single' : ''}">
                 ${activeOsc.map(o => {
                     const isExp = state.expandedOscId === o.id;
+                    const cardH = isExp ? Math.max(300, hCur + 135) : hCur;
                     return `
                     <div class="cql-v2-osc-card ${isExp ? 'is-expanded' : ''}" data-osc-card="${o.id}">
                         <div class="cql-v2-osc-card-hdr">
@@ -2448,11 +2449,11 @@
                             </div>
                             <div class="cql-v2-osc-card-right">
                                 <span class="cql-v2-osc-stat">${o.sub}</span>
-                                <button type="button" class="cql-v2-osc-expand" data-osc-expand="${o.id}" title="${isExp ? '기본 크기로 축소' : '전체 너비로 크게 보기'}">${isExp ? '⤡' : '⤢'}</button>
+                                <button type="button" class="cql-v2-osc-expand" data-osc-expand="${o.id}" title="${isExp ? '기본 크기로 축소' : '전체 너비·높이로 크게 보기'}">${isExp ? '⤡' : '⤢'}</button>
                             </div>
                         </div>
                         <div class="cql-v2-osc-cv-wrap">
-                            <canvas class="cql-v2-osc-cv" data-osc-id="${o.id}" style="height:${hCur}px"></canvas>
+                            <canvas class="cql-v2-osc-cv" data-osc-id="${o.id}" style="height:${cardH}px"></canvas>
                             <div class="cql-v2-osc-tip" data-osc-tip="${o.id}"></div>
                         </div>
                     </div>

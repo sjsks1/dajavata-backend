@@ -17983,7 +17983,8 @@
                         ctx.save();
                         ctx.strokeStyle = pl.color || '#38bdf8';
                         ctx.lineWidth = pl.width || 1.5;
-                        if (pl.style === 'dashed') ctx.setLineDash([4, 3]);
+                        if (pl.style === 'dashed') ctx.setLineDash([5, 4]);
+                        else if (pl.style === 'dotted') ctx.setLineDash([2, 3]);
                         ctx.beginPath();
                         let started = false;
                         for (let i = fromCf; i <= toCf; i++) {

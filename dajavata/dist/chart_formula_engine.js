@@ -2296,7 +2296,7 @@
         const fVer = formula.updatedAt || formula.id || '';
         const pStr = JSON.stringify(formula.params || {});
         const codeStr = formula.kind === 'indicator'
-            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.width || ''}:${p.code || ''}` : '')).join('|')
+            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.negColor || ''}:${p.width || ''}:${p.code || ''}` : '')).join('|')
             : (formula.kind === 'barcolor'
                 ? `${formula.alpha || 0.9}|` + (formula.rules || []).map(r => (r && r.enabled !== false ? `${r.name || ''}:${r.color || ''}:${r.tip || ''}:${r.code || ''}` : '')).join('|')
                 : (formula.kind === 'shading'
@@ -2343,6 +2343,7 @@
                         values,
                         style: p.style || 'line',
                         color: p.color || ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e', '#22d3ee', '#fb923c', '#e879f9', '#4ade80', '#fb7185', '#60a5fa', '#facc15'][i % 12],
+                        negColor: p.negColor || '',
                         width: Number(p.width) || 1.6
                     });
                 }
