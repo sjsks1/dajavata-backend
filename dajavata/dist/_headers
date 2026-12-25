@@ -103,6 +103,12 @@
 /chart_tv_legends.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/chart_multichart.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/dajavata_scorecard.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /favicon.svg
   Cache-Control: public, max-age=604800
 

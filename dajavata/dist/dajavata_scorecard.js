@@ -1,0 +1,345 @@
+/* ============================================================================
+ * DAJAVATA 0-LLM Deterministic 5-Axis 100-Point Stock Scorecard (v141 Track 2)
+ * Axes (20pt each = 100pt):
+ *   1) 추세·모멘텀 (Trend)       2) 수급·스마트머니 (Flow)
+ *   3) 밸류·컨센서스 (Value)     4) 테마·섹터 주도력 (Leadership)
+ *   5) 리스크·촉매 위생 (Risk)
+ * ============================================================================ */
+(function () {
+    'use strict';
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function clamp(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    function isUsStock(stock) {
+        if (typeof window.dajavataIsUsStock === 'function') return window.dajavataIsUsStock(stock);
+        const c = String((stock && stock.code) || stock || '').trim().toUpperCase();
+        if (/^\d{6}$/.test(c) || /^Q\d{6}$/.test(c) || /^[0-9][0-9A-Z]{5}$/.test(c)) return false;
+        return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(c);
+    }
+
+    function calcWilderRsi14(candles) {
+        if (!Array.isArray(candles) || candles.length < 16) return null;
+        let g = 0, l = 0;
+        for (let i = 1; i <= 14; i++) {
+            const d = Number(candles[i].close) - Number(candles[i - 1].close);
+            if (d > 0) g += d; else l -= d;
+        }
+        g /= 14; l /= 14;
+        for (let i = 15; i < candles.length; i++) {
+            const d = Number(candles[i].close) - Number(candles[i - 1].close);
+            g = (g * 13 + (d > 0 ? d : 0)) / 14;
+            l = (l * 13 + (d < 0 ? -d : 0)) / 14;
+        }
+        return l === 0 ? 100 : (100 - 100 / (1 + g / l));
+    }
+
+    function compute(stock, ctx = {}) {
+        const st = stock || {};
+        const code = String(st.code || '').trim().toUpperCase();
+        const isUs = isUsStock(st);
+        const candles = Array.isArray(ctx.candles) ? ctx.candles.filter(c => c && Number(c.close) > 0) : [];
+        const briefing = ctx.briefingData || {};
+        const daCtx = ctx.daCtx || {};
+
+        // 1. 추세·모멘텀 (0..20)
+        let trendScore = 10;
+        const trendNotes = [];
+        if (candles.length >= 20) {
+            const n = candles.length;
+            const last = candles[n - 1];
+            const closes = candles.map(c => Number(c.close));
+            const vols = candles.map(c => Number(c.volume || 0));
+            const recent5 = closes.slice(-5);
+            const isFlat = recent5.length >= 3 && Math.max(...recent5) === Math.min(...recent5);
+            if (isFlat) {
+                trendScore = 10;
+                trendNotes.push('거래정지/보합 구간 중립 처리');
+            } else {
+                const sma = (len) => {
+                    const sub = closes.slice(-Math.min(len, closes.length));
+                    return sub.reduce((a, b) => a + b, 0) / sub.length;
+                };
+                const ma5 = sma(5), ma20 = sma(20), ma60 = sma(Math.min(60, n));
+                let s = 8;
+                if (last.close > ma20) { s += 3; trendNotes.push('20일선 상회'); } else { s -= 2; trendNotes.push('20일선 하회'); }
+                if (ma5 > ma20 && ma20 > ma60) { s += 4; trendNotes.push('5·20·60 정배열'); }
+                else if (ma5 < ma20 && ma20 < ma60) { s -= 3; trendNotes.push('역배열'); }
+                const rsi = calcWilderRsi14(candles);
+                if (rsi != null) {
+                    if (rsi >= 48 && rsi <= 68) { s += 3; trendNotes.push(`RSI ${rsi.toFixed(0)} 건전`); }
+                    else if (rsi > 75) { s -= 1; trendNotes.push(`RSI ${rsi.toFixed(0)} 과열`); }
+                    else if (rsi < 32) { s += 1; trendNotes.push(`RSI ${rsi.toFixed(0)} 반등권`); }
+                }
+                const avgVol20 = vols.slice(-20).reduce((a, b) => a + b, 0) / 20;
+                if (avgVol20 > 0 && vols[n - 1] >= avgVol20 * 1.4 && last.close >= Number(last.open || last.close)) {
+                    s += 2;
+                    trendNotes.push('양봉 거래량 확장');
+                }
+                trendScore = clamp(Math.round(s), 0, 20);
+            }
+        } else {
+            const d1 = Number(st.day1 || 0);
+            trendScore = clamp(Math.round(10 + d1 * 0.8), 4, 16);
+            trendNotes.push('일봉 로딩 전 등락률 기준 추정');
+        }
+
+        // 2. 수급·스마트머니 (0..20)
+        let flowScore = 10;
+        const flowNotes = [];
+        const frnNet = Number(daCtx.frnNet);
+        const orgNet = Number(daCtx.orgNet);
+        if (!isUs && (Number.isFinite(frnNet) && Number.isFinite(orgNet)) && (frnNet !== 0 || orgNet !== 0)) {
+            let s = 10;
+            if (frnNet > 0 && orgNet > 0) { s = 18; flowNotes.push('외인·기관 6일 쌍끌이 순매수'); }
+            else if (frnNet > 0 || orgNet > 0) { s = 14; flowNotes.push(frnNet > 0 ? '외국인 순매수 우위' : '기관 순매수 우위'); }
+            else { s = 5; flowNotes.push('외인·기관 동반 순매도'); }
+            flowScore = clamp(s, 0, 20);
+        } else if (candles.length >= 20) {
+            let upVol = 0, dnVol = 0;
+            candles.slice(-20).forEach(c => {
+                const v = Number(c.volume || 0);
+                if (Number(c.close) >= Number(c.open || c.close)) upVol += v; else dnVol += v;
+            });
+            const ratio = (upVol + dnVol) > 0 ? upVol / (upVol + dnVol) : 0.5;
+            flowScore = clamp(Math.round(4 + ratio * 16), 2, 19);
+            flowNotes.push(`20봉 양봉 거래량 비중 ${(ratio * 100).toFixed(0)}%`);
+        } else {
+            flowNotes.push('수급 데이터 확인 중 (중립)');
+        }
+
+        // 3. 밸류·컨센서스 (0..20)
+        let valScore = 10;
+        const valNotes = [];
+        const per = Number(st.PER);
+        const pbr = Number(st.PBR);
+        let hasValData = false;
+        let vs = 10;
+        if (Number.isFinite(per) && per > 0) {
+            hasValData = true;
+            if (per <= 12) { vs += 4; valNotes.push(`PER ${per.toFixed(1)}배 저평가권`); }
+            else if (per <= 25) { vs += 2; valNotes.push(`PER ${per.toFixed(1)}배 적정`); }
+            else if (per > 60) { vs -= 3; valNotes.push(`PER ${per.toFixed(1)}배 고밸류`); }
+        }
+        if (Number.isFinite(pbr) && pbr > 0) {
+            hasValData = true;
+            if (pbr <= 1.2) { vs += 3; valNotes.push(`PBR ${pbr.toFixed(2)}배`); }
+            else if (pbr > 6) { vs -= 2; valNotes.push(`PBR ${pbr.toFixed(2)}배 부담`); }
+        }
+        const rawTarget = briefing && briefing.consensus && briefing.consensus.priceTargetMean;
+        const targetNum = rawTarget ? Number(String(rawTarget).replace(/[^0-9.]/g, '')) : 0;
+        const curPx = Number(st.current_price || (candles.length ? candles[candles.length - 1].close : 0));
+        if (targetNum > 0 && curPx > 0) {
+            hasValData = true;
+            const upside = ((targetNum - curPx) / curPx) * 100;
+            if (upside >= 20) { vs += 4; valNotes.push(`컨센서스 +${upside.toFixed(0)}% 여력`); }
+            else if (upside >= 5) { vs += 2; valNotes.push(`컨센서스 +${upside.toFixed(0)}%`); }
+            else if (upside < -5) { vs -= 2; valNotes.push(`목표가 대비 ${upside.toFixed(0)}%`); }
+        }
+        if (!hasValData) {
+            valScore = 10;
+            valNotes.push('재무/컨센서스 미제공 (정직 중립 10점)');
+        } else {
+            valScore = clamp(Math.round(vs), 2, 20);
+        }
+
+        // 4. 테마·섹터 주도력 (0..20)
+        let leadScore = 10;
+        const leadNotes = [];
+        const details = window.globalThemeDetailsStore || {};
+        let bestRank = 999, bestThemeName = '', bestAvg = -99;
+        Object.keys(details).forEach(tName => {
+            const arr = details[tName];
+            if (!Array.isArray(arr)) return;
+            const idx = arr.findIndex(x => x && String(x.code || '').toUpperCase() === code);
+            if (idx >= 0) {
+                const rank = idx + 1;
+                const avg = arr.slice(0, 8).reduce((s, x) => s + (Number(x.day1) || 0), 0) / Math.max(1, Math.min(8, arr.length));
+                if (rank < bestRank || (rank === bestRank && avg > bestAvg)) {
+                    bestRank = rank; bestThemeName = tName; bestAvg = avg;
+                }
+            }
+        });
+        if (bestRank < 999) {
+            let ls = 10;
+            if (bestRank === 1) { ls += 6; leadNotes.push(`${bestThemeName} 1위 대장주`); }
+            else if (bestRank <= 3) { ls += 4; leadNotes.push(`${bestThemeName} ${bestRank}위 주도군`); }
+            else { ls += 1; leadNotes.push(`${bestThemeName} ${bestRank}위`); }
+            if (bestAvg >= 1.5) { ls += 3; leadNotes.push(`테마 강세(+${bestAvg.toFixed(1)}%)`); }
+            else if (bestAvg <= -1.5) { ls -= 3; leadNotes.push(`테마 약세(${bestAvg.toFixed(1)}%)`); }
+            leadScore = clamp(Math.round(ls), 2, 20);
+        } else {
+            const d1 = Number(st.day1 || 0);
+            leadScore = clamp(Math.round(10 + d1 * 0.6), 5, 15);
+            leadNotes.push(isUs ? '미국 개별/빅테크 섹터 기준' : '독립 개별주 (테마 미편입)');
+        }
+
+        // 5. 리스크·촉매 위생 (0..20)
+        let riskScore = 18;
+        const riskNotes = [];
+        if (candles.length >= 15) {
+            let trSum = 0;
+            for (let i = candles.length - 14; i < candles.length; i++) {
+                const c = candles[i], pc = candles[i - 1].close;
+                trSum += Math.max(c.high - c.low, Math.abs(c.high - pc), Math.abs(c.low - pc));
+            }
+            const atrPct = (trSum / 14) / (candles[candles.length - 1].close || 1) * 100;
+            if (atrPct >= 6.5) { riskScore -= 5; riskNotes.push(`고변동성 주의(ATR ${atrPct.toFixed(1)}%)`); }
+            else if (atrPct >= 4.2) { riskScore -= 2; riskNotes.push(`변동성 보통(ATR ${atrPct.toFixed(1)}%)`); }
+            else { riskNotes.push(`안정 변동성(ATR ${atrPct.toFixed(1)}%)`); }
+        }
+        try {
+            if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateOne === 'function') {
+                const th = window.DajavataThesisChecks.evaluateOne(code);
+                if (th && th.triggered) { riskScore -= 6; riskNotes.push('킬스위치 경고 발동'); }
+            }
+        } catch (e) {}
+        const neg52 = Number(st.neglect52);
+        if (Number.isFinite(neg52) && neg52 <= 3) {
+            riskScore -= 2;
+            riskNotes.push('52주 신고가 근접(추격 주의)');
+        }
+        if (riskNotes.length === 0) riskNotes.push('특이 리스크 신호 없음');
+        riskScore = clamp(Math.round(riskScore), 2, 20);
+
+        const total = clamp(trendScore + flowScore + valScore + leadScore + riskScore, 0, 100);
+        const grade = total >= 85 ? 'S' : (total >= 72 ? 'A' : (total >= 58 ? 'B' : (total >= 45 ? 'C' : 'D')));
+
+        return {
+            code,
+            name: String(st.name || code),
+            total,
+            grade,
+            axes: [
+                { key: 'trend', label: '① 추세·모멘텀', score: trendScore, color: '#38bdf8', reason: trendNotes.join(' · ') },
+                { key: 'flow', label: '② 수급·스마트머니', score: flowScore, color: '#10b981', reason: flowNotes.join(' · ') },
+                { key: 'value', label: '③ 밸류·컨센서스', score: valScore, color: '#f59e0b', reason: valNotes.join(' · ') },
+                { key: 'lead', label: '④ 테마·섹터 주도력', score: leadScore, color: '#a855f7', reason: leadNotes.join(' · ') },
+                { key: 'risk', label: '⑤ 리스크·변동성 위생', score: riskScore, color: '#f43f5e', reason: riskNotes.join(' · ') }
+            ]
+        };
+    }
+
+    function buildSvgRadar(res) {
+        const cx = 80, cy = 80, maxR = 56;
+        const shortNames = ['추세', '수급', '밸류', '주도력', '위생'];
+        const angles = [0, 1, 2, 3, 4].map(i => (-Math.PI / 2) + (i * 2 * Math.PI / 5));
+        const pt = (ang, r) => `${(cx + Math.cos(ang) * r).toFixed(1)},${(cy + Math.sin(ang) * r).toFixed(1)}`;
+
+        const rings = [0.33, 0.66, 1.0].map(f =>
+            `<polygon points="${angles.map(a => pt(a, maxR * f)).join(' ')}" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>`
+        ).join('');
+        const spokes = angles.map(a =>
+            `<line x1="${cx}" y1="${cy}" x2="${(cx + Math.cos(a) * maxR).toFixed(1)}" y2="${(cy + Math.sin(a) * maxR).toFixed(1)}" stroke="rgba(148,163,184,0.18)" stroke-width="1"/>`
+        ).join('');
+        const vals = (res.axes || []).map(ax => clamp((ax.score || 0) / 20, 0.08, 1));
+        const polyPts = angles.map((a, i) => pt(a, maxR * (vals[i] || 0.1))).join(' ');
+        const dots = angles.map((a, i) => {
+            const x = cx + Math.cos(a) * maxR * (vals[i] || 0.1);
+            const y = cy + Math.sin(a) * maxR * (vals[i] || 0.1);
+            return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${res.axes[i].color || '#38bdf8'}"/>`;
+        }).join('');
+        const labels = angles.map((a, i) => {
+            const lx = cx + Math.cos(a) * (maxR + 16);
+            const ly = cy + Math.sin(a) * (maxR + 14) + 3;
+            return `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#94a3b8">${shortNames[i]}</text>`;
+        }).join('');
+
+        return `
+            <svg width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="종목 5축 정량 레이더 차트 (${res.total}점)">
+                ${rings}
+                ${spokes}
+                <polygon points="${polyPts}" fill="rgba(56,189,248,0.24)" stroke="#38bdf8" stroke-width="2"/>
+                ${dots}
+                ${labels}
+                <text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="16" font-weight="900" fill="#38bdf8">${res.total}</text>
+            </svg>
+        `;
+    }
+
+    function buildCardHtml(res) {
+        return `
+            <div class="dj-sc-card" data-sc-code="${esc(res.code)}" data-sc-total="${res.total}" data-sc-grade="${res.grade}">
+                <div class="dj-sc-head">
+                    <span class="dj-sc-title">🏆 DAJAVATA 5축 100점 스코어카드 <span style="font-size:11px; color:#94a3b8; font-weight:600;">(0-LLM 정량 산출)</span></span>
+                    <span class="dj-sc-grade grade-${res.grade}" id="sb-scorecard-total">${res.total} / 100 · ${res.grade}등급</span>
+                </div>
+                <div class="dj-sc-body">
+                    <div class="dj-sc-radar-wrap">${buildSvgRadar(res)}</div>
+                    <div class="dj-sc-bars">
+                        ${res.axes.map(ax => `
+                            <div class="dj-sc-row">
+                                <div class="dj-sc-row-top">
+                                    <span class="dj-sc-ax-lbl">${esc(ax.label)}</span>
+                                    <span class="dj-sc-ax-val">${ax.score} / 20</span>
+                                </div>
+                                <div class="dj-sc-track">
+                                    <div class="dj-sc-fill" style="width:${(ax.score / 20) * 100}%; background:${ax.color};"></div>
+                                </div>
+                                <div class="dj-sc-reason">${esc(ax.reason)}</div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+                <div class="dj-sc-foot">
+                    <span>※ 과거 시세·수급·기술 지표 기반의 정량 참고 지수이며, 특정 종목의 매수·매도 권유가 아닙니다.</span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderInto(containerEl, stock, ctx = {}) {
+        if (!containerEl) return null;
+        const res = compute(stock, ctx);
+        containerEl.innerHTML = buildCardHtml(res);
+        containerEl.style.display = 'block';
+        window._dajavataLastScorecard = res;
+        return res;
+    }
+
+    function openPopover(stock, ctx = {}) {
+        const prev = document.getElementById('dj-sc-popover-backdrop');
+        if (prev) prev.remove();
+        const res = compute(stock, ctx);
+        const bd = document.createElement('div');
+        bd.id = 'dj-sc-popover-backdrop';
+        bd.className = 'dj-sc-popover-backdrop';
+        bd.setAttribute('role', 'dialog');
+        bd.setAttribute('aria-modal', 'true');
+        bd.innerHTML = `
+            <div class="dj-sc-popover-box">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <strong style="font-size:15px; color:#f8fafc;">${esc(res.name)} (${esc(res.code)}) 5축 정량 진단</strong>
+                    <button type="button" id="dj-sc-pop-close" style="background:rgba(255,255,255,0.08); border:1px solid rgba(148,163,184,0.3); color:#cbd5e1; border-radius:6px; padding:4px 10px; cursor:pointer; font-weight:700;">닫기 ✕</button>
+                </div>
+                ${buildCardHtml(res)}
+            </div>
+        `;
+        document.body.appendChild(bd);
+        const close = () => {
+            document.removeEventListener('keydown', onEsc, true);
+            bd.remove();
+        };
+        const onEsc = (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+        };
+        document.addEventListener('keydown', onEsc, true);
+        bd.addEventListener('click', (e) => { if (e.target === bd || e.target.closest('#dj-sc-pop-close')) close(); });
+        return res;
+    }
+
+    window.DajavataScorecard = {
+        VERSION: '1.0.0',
+        compute,
+        buildSvgRadar,
+        buildCardHtml,
+        renderInto,
+        openPopover
+    };
+})();

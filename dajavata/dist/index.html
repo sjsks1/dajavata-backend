@@ -163,9 +163,11 @@
     <link rel="stylesheet" href="dajavata_pro.css?v=11">
     <link rel="stylesheet" href="mobile.css?v=11">
     <link rel="stylesheet" href="dajavata_suite.css?v=9">
+    <link rel="stylesheet" href="dajavata_scorecard.css?v=1">
     <link rel="stylesheet" href="trader_room.css?v=20" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=58" media="print" onload="this.media='all'" data-view-css="scanner">
     <link rel="stylesheet" href="chart_formula_studio.css?v=11" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
+    <link rel="stylesheet" href="chart_multichart.css?v=1" media="print" onload="this.media='all'" data-view-css="scanner-mc">
     <link rel="stylesheet" href="quant_hub.css?v=11" media="print" onload="this.media='all'" data-view-css="quant">
     <link rel="stylesheet" href="market_note.css?v=10" media="print" onload="this.media='all'" data-view-css="market-note">
     <link rel="stylesheet" href="news_wire.css?v=8" media="print" onload="this.media='all'" data-view-css="news-wire">
@@ -186,6 +188,8 @@
                     if (target === 'scanner') {
                         var lnkCfs = document.querySelector('link[data-view-css="scanner-cfs"]');
                         if (lnkCfs) lnkCfs.media = 'all';
+                        var lnkMc = document.querySelector('link[data-view-css="scanner-mc"]');
+                        if (lnkMc) lnkMc.media = 'all';
                     }
                 }
             } catch (e) {}
@@ -824,7 +828,8 @@
                             'chart_formula_engine.js?v=11',
                             'chart_formula_vault.js?v=13',
                             'chart_formula_studio.js?v=16',
-                            'chart_scanner.js?v=113'
+                            'chart_multichart.js?v=1',
+                            'chart_scanner.js?v=114'
                         ]);
                     })
                     .then(function () {
@@ -1023,8 +1028,9 @@
             } catch (e) {}
         })();
     </script>
+    <script defer src="dajavata_scorecard.js?v=1"></script>
     <script defer src="community_hub.js?v=64"></script>
-    <script defer src="app.js?v=101"></script>
+    <script defer src="app.js?v=102"></script>
     <script defer src="dajavata_pro.js?v=33"></script>
     <script defer src="mobile_ux.js?v=10"></script>
 

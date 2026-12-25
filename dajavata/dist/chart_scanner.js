@@ -2533,6 +2533,8 @@
                                     </select>
                                     <span id="cs-compare-alpha-badge" class="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 7px; border-radius:5px; font-family:monospace;"></span>
                                     <button type="button" class="cs-ind-btn cs-split-mtf-btn" id="cs-btn-split-mtf" title="데스크톱 전용: 추가 API 없이 상위 타임프레임(일봉→주봉 / 분봉→일봉) 2분할 동기화 차트">◫ 2분할 MTF</button>
+                                    <button type="button" class="cs-ind-btn" id="cs-btn-multichart" title="관심종목·주도테마 4분할(2×2) / 6분할(3×2) 실시간 멀티차트 워치보드">📺 4·6분할</button>
+                                    <button type="button" class="cs-sc-pill-btn" id="cs-btn-scorecard-pill" title="DAJAVATA 0-LLM 5축 100점 정량 스코어카드 상세 보기">🏆 5축 진단</button>
                                     <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 1200x630 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
                                     <button type="button" class="cs-share-link-btn" id="cs-btn-share-link" title="현재 종목·타임프레임·프리셋 상태로 바로 열리는 차트 딥링크 URL 복사">🔗 링크</button>
                                     <button type="button" class="cs-share-link-btn cs-ai-prompt-btn" id="cs-btn-copy-ai-prompt" title="현재 차트·수동 작도·19대 퀀트 엔진 수치·반박 질문을 AI 분석용 마크다운 프롬프트로 복사 (클릭: 심층 반박 · Shift+클릭: ⚡ 3줄 핵심 요약)">🤖 AI 프롬프트</button>
@@ -8276,6 +8278,23 @@
         }
 
         // ◫ 데스크톱 전용 제로-API 2분할 MTF 동기화 차트 토글
+        const multiChartBtn = container.querySelector('#cs-btn-multichart');
+        if (multiChartBtn) {
+            multiChartBtn.addEventListener('click', () => {
+                if (state.splitMtfEnabled) toggleSplitMtfView(false);
+                if (window.ChartMultiChart && typeof window.ChartMultiChart.toggle === 'function') {
+                    window.ChartMultiChart.toggle();
+                }
+            });
+        }
+        const scPillBtn = container.querySelector('#cs-btn-scorecard-pill');
+        if (scPillBtn) {
+            scPillBtn.addEventListener('click', () => {
+                if (window.DajavataScorecard && typeof window.DajavataScorecard.openPopover === 'function' && state.currentStock) {
+                    window.DajavataScorecard.openPopover(state.currentStock, { candles: state.currentCandles || [] });
+                }
+            });
+        }
         const splitMtfBtn = container.querySelector('#cs-btn-split-mtf');
         if (splitMtfBtn) {
             splitMtfBtn.addEventListener('click', () => toggleSplitMtfView());
@@ -12011,6 +12030,13 @@
                 state._pendingPreset = '';
                 window.ChartScanner.applyQuantPreset(pendingP);
             }
+        }
+        if (window.DajavataScorecard && typeof window.DajavataScorecard.compute === 'function') {
+            try {
+                const scRes = window.DajavataScorecard.compute(stock, { candles: dataset.candles });
+                const scPill = document.getElementById('cs-btn-scorecard-pill');
+                if (scPill && scRes) scPill.textContent = '🏆 ' + scRes.total + '점 · ' + scRes.grade;
+            } catch (sce) {}
         }
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function') {
             window.ChartQuantLabV2.onCandlesLoaded(
@@ -15874,6 +15900,9 @@
             if (state.splitMtfEnabled || state.splitMtfChart) {
                 toggleSplitMtfView(false);
             }
+            if (window.ChartMultiChart && typeof window.ChartMultiChart.hide === 'function') {
+                window.ChartMultiChart.hide();
+            }
             if (window.ChartQuantLab && typeof window.ChartQuantLab.closeModals === 'function') {
                 window.ChartQuantLab.closeModals();
             }
@@ -18663,10 +18692,12 @@
                 if (typeof window._csChartResizeHandler === 'function') window._csChartResizeHandler();
                 resizeSplitMtfChart();
             });
-            resizer.addEventListener('mousedown', (e) => {
+            resizer.style.touchAction = 'none';
+            resizer.addEventListener('pointerdown', (e) => {
                 const wrap = document.getElementById('cs-chart-wrapper');
                 if (!wrap || !state.splitMtfEnabled) return;
                 e.preventDefault();
+                try { resizer.setPointerCapture(e.pointerId); } catch (ce) {}
                 resizer.classList.add('is-dragging');
                 const onMove = (mv) => {
                     const rect = wrap.getBoundingClientRect();
@@ -18678,12 +18709,16 @@
                 };
                 const onUp = () => {
                     resizer.classList.remove('is-dragging');
-                    document.removeEventListener('mousemove', onMove);
-                    document.removeEventListener('mouseup', onUp);
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onUp);
+                    window.removeEventListener('blur', onUp);
                     saveSplitMtfPrefs(getSplitMtfPrefs());
                 };
-                document.addEventListener('mousemove', onMove);
-                document.addEventListener('mouseup', onUp);
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
+                window.addEventListener('blur', onUp);
             });
         }
     }
@@ -18747,8 +18782,10 @@
         });
         const resizer = document.getElementById('cs-split-mtf-rsi-resizer');
         if (resizer) {
+            resizer.style.touchAction = 'none';
             resizer.addEventListener('pointerdown', (ev) => {
                 ev.preventDefault();
+                try { resizer.setPointerCapture(ev.pointerId); } catch (ce) {}
                 const startY = ev.clientY;
                 const startH = wrap.getBoundingClientRect().height || 150;
                 resizer.classList.add('dragging');
@@ -18761,10 +18798,14 @@
                     resizer.classList.remove('dragging');
                     window.removeEventListener('pointermove', onMove);
                     window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onUp);
+                    window.removeEventListener('blur', onUp);
                     applySplitRsiHeight(curH, true);
                 };
                 window.addEventListener('pointermove', onMove);
                 window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
+                window.addEventListener('blur', onUp);
             });
         }
     }

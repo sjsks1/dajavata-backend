@@ -5447,6 +5447,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                     </div>
 
+                    <!-- [v141 Track 2] DAJAVATA 0-LLM 5축 100점 정량 스코어카드 (SVG 오각형 레이더 + 근거 공개) -->
+                    <div id="sb-scorecard-slot" style="display:none;"></div>
+
                     <!-- [v107 #3] 반박 리스크 레이더 (Devil's Advocate · 0-LLM 객관 점검) -->
                     <div id="sb-devils-advocate-box" class="sb-da-box" style="display:none;"></div>
 
@@ -6536,6 +6539,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (tf === 'dayCandle') {
                     computeAndRenderTargets(stock, activeCandles);
                     renderChartFallbackFlowsIfNeeded(activeCandles);
+                    if (window.DajavataScorecard && typeof window.DajavataScorecard.renderInto === 'function') {
+                        window.DajavataScorecard.renderInto(document.getElementById('sb-scorecard-slot'), stock, {
+                            candles: activeCandles,
+                            briefingData: window._lastBriefingApiData || {},
+                            daCtx: activeDaCtx
+                        });
+                    }
                 }
                 drawBriefingCanvas();
             };
@@ -7365,7 +7375,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 activeDaCtx.frnNet = frnSum;
                 activeDaCtx.orgNet = orgSum;
+                window._lastBriefingApiData = briefingData;
                 renderBriefingDevilsAdvocate(stock, sessionId);
+                if (window.DajavataScorecard && typeof window.DajavataScorecard.renderInto === 'function') {
+                    window.DajavataScorecard.renderInto(document.getElementById('sb-scorecard-slot'), stock, {
+                        candles: activeCandles,
+                        briefingData,
+                        daCtx: activeDaCtx
+                    });
+                }
 
                 if (flowBadge) {
                     if (frnSum === 0 && orgSum === 0) {
@@ -7490,7 +7508,11 @@ document.addEventListener('DOMContentLoaded', () => {
             activeStock = stock;
             activeCandles = [];
             activeDaCtx = { isFlatOrHalted: false, frnNet: null, orgNet: null, matchedThemes: null, candles52High: null, recent5GainPct: null };
+            window._lastBriefingApiData = {};
             hoverIndex = -1;
+            if (window.DajavataScorecard && typeof window.DajavataScorecard.renderInto === 'function') {
+                window.DajavataScorecard.renderInto(document.getElementById('sb-scorecard-slot'), stock, { candles: [], briefingData: {}, daCtx: activeDaCtx });
+            }
 
             // 이전 종목 차트/타점 잔상 즉시 초기화 (종목 섞임 원천 차단 — B-01 null crash 방지)
             const oldCanvas = document.getElementById('sb-chart-canvas');

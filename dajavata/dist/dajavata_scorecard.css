@@ -1,0 +1,185 @@
+/* [v141 Track 2] 종목 5축 100점 정량 스코어카드 (SVG 오각형 레이더 + 근거 공개) */
+.dj-sc-card {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.78), rgba(30, 41, 59, 0.56));
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin: 0 0 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+body.light-theme .dj-sc-card {
+    background: linear-gradient(135deg, #f8fafc, #f0f9ff);
+    border-color: #cbd5e1;
+}
+.dj-sc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.dj-sc-title {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #f8fafc;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+body.light-theme .dj-sc-title {
+    color: #0f172a;
+}
+.dj-sc-grade {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 900;
+    font-family: monospace;
+}
+.dj-sc-grade.grade-S { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.5); }
+.dj-sc-grade.grade-A { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.5); }
+.dj-sc-grade.grade-B { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.5); }
+.dj-sc-grade.grade-C { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.45); }
+.dj-sc-grade.grade-D { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.5); }
+body.light-theme .dj-sc-grade.grade-S { background: #d1fae5; color: #047857; }
+body.light-theme .dj-sc-grade.grade-A { background: #e0f2fe; color: #0369a1; }
+body.light-theme .dj-sc-grade.grade-B { background: #fef3c7; color: #b45309; }
+body.light-theme .dj-sc-grade.grade-C { background: #e2e8f0; color: #334155; }
+body.light-theme .dj-sc-grade.grade-D { background: #fee2e2; color: #b91c1c; }
+
+.dj-sc-body {
+    display: grid;
+    grid-template-columns: 162px minmax(0, 1fr);
+    gap: 14px;
+    align-items: center;
+}
+@media (max-width: 640px) {
+    .dj-sc-body {
+        grid-template-columns: 1fr;
+        justify-items: center;
+    }
+    .dj-sc-bars {
+        width: 100%;
+    }
+}
+.dj-sc-radar-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.dj-sc-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.dj-sc-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.dj-sc-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    gap: 8px;
+}
+.dj-sc-ax-lbl {
+    font-weight: 700;
+    color: #e2e8f0;
+}
+body.light-theme .dj-sc-ax-lbl {
+    color: #1e293b;
+}
+.dj-sc-ax-val {
+    font-weight: 800;
+    font-family: monospace;
+    color: #38bdf8;
+}
+body.light-theme .dj-sc-ax-val {
+    color: #0284c7;
+}
+.dj-sc-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.16);
+    overflow: hidden;
+}
+.dj-sc-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.25s ease;
+}
+.dj-sc-reason {
+    font-size: 11px;
+    color: #94a3b8;
+    line-height: 1.45;
+}
+body.light-theme .dj-sc-reason {
+    color: #475569;
+}
+.dj-sc-foot {
+    font-size: 10.8px;
+    color: #94a3b8;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+    padding-top: 7px;
+}
+
+/* Scanner Header Scorecard Pill & Popover */
+.cs-sc-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.14);
+    color: #6ee7b7;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+}
+.cs-sc-pill-btn:hover {
+    background: rgba(16, 185, 129, 0.28);
+    color: #ffffff;
+}
+body.light-theme .cs-sc-pill-btn {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #047857;
+}
+.dj-sc-popover-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 12350;
+    background: rgba(4, 7, 13, 0.68);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+}
+.dj-sc-popover-box {
+    width: 100%;
+    max-width: 560px;
+    background: #0f172a;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+}
+body.light-theme .dj-sc-popover-box {
+    background: #ffffff;
+    border-color: #cbd5e1;
+}
