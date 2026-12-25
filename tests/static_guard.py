@@ -1356,7 +1356,8 @@ def main():
         and "dajavata_scorecard.js?v=1" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v141c" in sw_txt
+        and "dajavata-static-v141d" in sw_txt
+        and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "data-mc-tile-tf=" in mc_js
         and 'id="cs-mc-resizer"' in mc_js
         and 'id="cs-mc-bulk-stock-inp"' in mc_js

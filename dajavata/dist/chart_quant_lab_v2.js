@@ -63,7 +63,7 @@
             items: [
                 { id: 'kalman', name: '#6 적응형 칼만 필터 & 레벨', desc: '베이지안 상태공간 무지연 추세선 + 전환 지지·저항 레벨', causal: true, osc: false },
                 { id: 'gaussian', name: '#8 가우시안 4극 채널 (DW)', desc: 'Ehlers 4-Pole 가우시안 필터 + TR 구름 채널', causal: true, osc: false },
-                { id: 'kama', name: '#12 KAMA 적응형 이평선 & ER', desc: '효율비율(ER) 기반 횡보 평탄화·추세 추종 이평선', causal: true, osc: false },
+                { id: 'kama', name: '#12 KAMA 적응형 이평선 & ER', desc: '효율비율(ER) 기반 횡보 평탄화·추세 추종 이평선 + ER 오실레이터', causal: true, osc: true },
                 { id: 'ehlers', name: '#13 Ehlers SuperSmoother & Laguerre', desc: '2-Pole DSP 저지연 평활 + Laguerre RSI(0~1) 오실레이터', causal: true, osc: true }
             ]
         },
@@ -1918,6 +1918,7 @@
         if (id === 'regime') return v.toFixed(1);
         if (id === 'weinstein') return `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
         if (id === 'ehlers') return v.toFixed(2);
+        if (id === 'kama') return v.toFixed(2);
         if (id === 'zscore') return `${v >= 0 ? '+' : ''}${v.toFixed(2)}σ`;
         return v.toFixed(2);
     }
@@ -1928,6 +1929,7 @@
         if (id === 'regime') return Number.isInteger(v) ? String(v) : v.toFixed(1);
         if (id === 'weinstein') return `${v >= 0 ? '+' : ''}${v.toFixed(0)}%`;
         if (id === 'ehlers') return v.toFixed(1);
+        if (id === 'kama') return v.toFixed(1);
         if (id === 'zscore') return `${v > 0 ? '+' : ''}${v.toFixed(1)}σ`;
         return v.toFixed(1);
     }
@@ -2007,6 +2009,26 @@
                 zones: [
                     { from: 2, to: 99, color: 'rgba(244,63,94,0.11)' },
                     { from: -99, to: -2, color: 'rgba(16,185,129,0.11)' }
+                ]
+            });
+        }
+        if (state.enabled.kama && R.kama) {
+            const erArr = Array.from(R.kama.er);
+            const curEr = R.kama.curEr;
+            const erState = curEr >= 0.60 ? '강추세 효율' : (curEr >= 0.30 ? '추세 유효' : '횡보·노이즈');
+            activeOsc.push({
+                id: 'kama',
+                title: '⚡ KAMA 효율비율 ER(10) (0.30 추세 / 0.60 강추세)',
+                data: erArr,
+                ref: [0.3, 0.6],
+                yTicks: [0, 0.3, 0.6, 1.0],
+                min: 0,
+                max: 1,
+                col: '#f59e0b',
+                sub: `${R.kama.summary} · ${erState}`,
+                zones: [
+                    { from: 0.6, to: 1.0, color: 'rgba(16,185,129,0.11)' },
+                    { from: 0, to: 0.3, color: 'rgba(245,158,11,0.09)' }
                 ]
             });
         }
