@@ -3437,7 +3437,24 @@
                 if (!data || !data.ok) {
                     throw new Error('empty heatmap-live');
                 }
-                homeState.liveSyncStarted = true;
+                const isWarmingSeed = data.warming === true;
+                if (isWarmingSeed && (homeState.warmingRefetchCount || 0) < 2) {
+                    // [v136.1] 백엔드 SWR 콜드부트/갱신 시드는 즉시 표시하되 8.5초 뒤 최신 LIVE 응답을 자동 재조회하여 시각/시세 교체
+                    homeState.liveSyncStarted = false;
+                    homeState.warmingRefetchCount = (homeState.warmingRefetchCount || 0) + 1;
+                    if (homeState.warmingRefetchTimer) clearTimeout(homeState.warmingRefetchTimer);
+                    homeState.warmingRefetchTimer = setTimeout(() => {
+                        homeState.warmingRefetchTimer = null;
+                        syncMainHomeLivePrices(false);
+                    }, 8500);
+                } else {
+                    homeState.liveSyncStarted = true;
+                    homeState.warmingRefetchCount = 0;
+                    if (homeState.warmingRefetchTimer) {
+                        clearTimeout(homeState.warmingRefetchTimer);
+                        homeState.warmingRefetchTimer = null;
+                    }
+                }
                 homeState.liveRetryCount = 0;
                 if (!usedQuoteBus) {
                     window._dajavataHeatmapLiveCache = { ts: Date.now(), data };

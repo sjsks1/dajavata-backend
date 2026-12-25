@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v136" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v137" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -1008,7 +1008,10 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v136" in sw_txt
+        "dajavata-static-v137" in sw_txt
+        and "warmingRefetchCount" in ch_js
+        and "_themesBgRetryDone" in app_js
+        and '"warming": True' in main_py
         and "caches.open(SW_CACHE)" in sw_txt and "'/manifest.json'" in sw_txt
         and "https://static.cloudflareinsights.com" in headers_txt
         and "https://cloudflareinsights.com" in headers_txt

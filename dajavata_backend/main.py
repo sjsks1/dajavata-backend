@@ -2077,10 +2077,11 @@ def get_market_heatmap_live(response: Response, refresh: bool = False):
     if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
         return _heatmap_live_cache["data"]
 
-    # [v136 U-09] SWR: 캐시가 존재하고 강제 refresh가 아니면 즉시 반환 후 백그라운드 갱신 (17.7s -> <0.3s)
+    # [v136 U-09 / v136.1] SWR: 캐시가 존재하고 강제 refresh가 아니면 즉시 반환 후 백그라운드 갱신 (warming=True로 프론트 자동 재조회 유도)
     if not refresh and _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 1800.0):
         _trigger_heatmap_bg_refresh(urllib.parse)
-        return _heatmap_live_cache["data"]
+        response.headers["Cache-Control"] = "no-store"
+        return {**_heatmap_live_cache["data"], "warming": True}
 
     # 콜드 부트 시 정적 시드가 있으면 즉시 반환하면서 백그라운드 라이브 수집 가동
     if not refresh and not _heatmap_live_cache["data"]:
@@ -2089,12 +2090,14 @@ def get_market_heatmap_live(response: Response, refresh: bool = False):
             _heatmap_live_cache["data"] = seed
             _heatmap_live_cache["ts"] = now_ts - 60.0
             _trigger_heatmap_bg_refresh(urllib.parse)
-            return seed
+            response.headers["Cache-Control"] = "no-store"
+            return {**seed, "warming": True}
 
     # 동시 만료 시 중복 외부 갱신 방지
     if not _heatmap_refresh_lock.acquire(blocking=False):
         if not refresh and _heatmap_live_cache["data"]:
-            return _heatmap_live_cache["data"]
+            response.headers["Cache-Control"] = "no-store"
+            return {**_heatmap_live_cache["data"], "warming": True}
         _heatmap_refresh_lock.acquire()
 
     try:

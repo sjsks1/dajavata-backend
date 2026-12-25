@@ -279,8 +279,10 @@ function dajavataIsValidHigh52Candidate(s) {
 
     async function fetchOrReuse(force = false, ttlMs = 60000) {
         const cache = window._dajavataHeatmapLiveCache;
+        const wasWarming = !!(cache && cache.data && cache.data.warming === true);
+        const effectiveTtl = wasWarming ? Math.min(ttlMs, 6000) : ttlMs;
         if (!force && cache && cache.data && cache.data.stocks && Object.keys(cache.data.stocks).length > 0) {
-            if ((Date.now() - Number(cache.ts || 0)) < ttlMs) {
+            if ((Date.now() - Number(cache.ts || 0)) < effectiveTtl) {
                 return cache.data;
             }
         }
@@ -291,7 +293,7 @@ function dajavataIsValidHigh52Candidate(s) {
             try { await _inFlightPromise; } catch (e) {}
         }
 
-        const url = `${LIVE_API_BASE}/api/market/heatmap-live${force ? `?refresh=true&t=${Date.now()}` : `?t=${Math.floor(Date.now() / 30000)}`}`;
+        const url = `${LIVE_API_BASE}/api/market/heatmap-live${force ? `?refresh=true&t=${Date.now()}` : (wasWarming ? `?t=${Date.now()}` : `?t=${Math.floor(Date.now() / 30000)}`)}`;
         const p = (async () => {
             const ctrl = new AbortController();
             const tid = setTimeout(() => ctrl.abort(), 35000);
@@ -1738,11 +1740,13 @@ document.addEventListener('DOMContentLoaded', () => {
             fetchWithAbort(`data/theme_cache.json?t=${cacheBuster}`, 2000)
         ]);
 
+        let apiThemesSucceeded = false;
         if (apiRes && apiRes.ok) {
             try {
                 const serverDate = apiRes.headers.get('date');
                 const data = await apiRes.json();
                 if (data && Array.isArray(data.themes) && data.themes.length > 0) {
+                    apiThemesSucceeded = true;
                     const dt = data.updated_at ? new Date(data.updated_at) : (serverDate ? new Date(serverDate) : new Date());
                     considerCandidate(data.themes, dt);
                 }
@@ -1824,6 +1828,27 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (currentMode === 'themes' && !isThemeDetail) {
                 currentDataList = filterThemesByAction(window.allThemes, previousState && previousState.themeAction ? previousState.themeAction : 'all');
                 renderCurrentPage();
+            }
+            // [v136.1] 초기 2.2초 타임아웃으로 백엔드 /api/themes가 미도착했으면 비블로킹으로 1회 마저 수신해 헤더 시각·실시간 등락률 자동 갱신
+            if (!isBackgroundRefresh && !apiThemesSucceeded && !window._themesBgRetryDone) {
+                window._themesBgRetryDone = true;
+                fetchWithAbort(API_URL, 9000).then(async (bgRes) => {
+                    if (!bgRes || !bgRes.ok) return;
+                    const bgData = await bgRes.json().catch(() => null);
+                    if (!bgData || !Array.isArray(bgData.themes) || bgData.themes.length <= 20) return;
+                    const bgDt = getKstDate(bgData.updated_at || new Date());
+                    if (!window._themeUpdatedAt || (bgDt && bgDt.getTime() > window._themeUpdatedAt.getTime())) {
+                        window.allThemes = bgData.themes;
+                        window._themeUpdatedAt = bgDt;
+                        updateHeaderBadge();
+                        if (currentMode === 'home' && window.MainHome && typeof window.MainHome.refreshBriefing === 'function') {
+                            window.MainHome.refreshBriefing();
+                        } else if (currentMode === 'themes' && !isThemeDetail) {
+                            currentDataList = filterThemesByAction(window.allThemes, previousState && previousState.themeAction ? previousState.themeAction : 'all');
+                            renderCurrentPage();
+                        }
+                    }
+                }).catch(() => {});
             }
         } else if (!isBackgroundRefresh && !window._dajavataUserNavigated && !initialDeepLinkDispatched) {
             tbody.innerHTML = '<tr><td colspan="15" class="center">데이터를 불러올 수 없습니다. API 연결을 확인해주세요.</td></tr>';
