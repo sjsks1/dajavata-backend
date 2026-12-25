@@ -1601,7 +1601,7 @@ def get_themes(response: Response):
             raw_list_seed = _RAW_JSON_ETAG_CACHE["theme_cache.json"].get("data")
 
     if isinstance(raw_list_seed, list) and len(raw_list_seed) > 0:
-        kst_now_dt = now_kst()
+        kst_now_dt = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
         seed_payload = _themes_response_cache["data"] or _format_themes_payload(raw_list_seed, kst_now_dt)
         _themes_response_cache["ts"] = now_t
         _themes_response_cache["data"] = seed_payload
