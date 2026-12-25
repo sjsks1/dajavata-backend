@@ -1,16 +1,17 @@
-/* [v141.1] 관심종목 4분할/6분할 멀티차트 워치보드 전용 스타일 (chart_scanner.css 완전 독립) */
+/* [v141.2] 관심종목 4분할/6분할 멀티차트 워치보드 전용 스타일 (chart_scanner.css 완전 독립) */
 #cs-multichart-overlay {
     --cs-mc-tile-h: 280px;
     display: none;
     flex-direction: column;
     gap: 10px;
     width: 100%;
-    padding: 12px 14px 10px;
+    padding: 12px 14px 12px;
     background: #090d16;
     border: 1px solid rgba(56, 189, 248, 0.25);
     border-radius: 12px;
     margin-bottom: 12px;
     box-sizing: border-box;
+    position: relative;
 }
 #cs-multichart-overlay.is-open {
     display: flex;
@@ -32,7 +33,7 @@ body.light-theme #cs-multichart-overlay {
 .cs-mc-title-group {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     flex-wrap: wrap;
 }
 .cs-mc-title {
@@ -54,6 +55,92 @@ body.light-theme .cs-mc-title {
     background: linear-gradient(135deg, #0284c7, #10b981);
     color: #ffffff;
 }
+
+/* [v141.2] 상단 전체 종목 일괄 입력 검색창 */
+.cs-mc-bulk-wrap {
+    position: relative;
+    width: 245px;
+    max-width: 100%;
+}
+.cs-mc-bulk-inp {
+    width: 100%;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    background: rgba(15, 23, 42, 0.88);
+    color: #f8fafc;
+    font-size: 11.5px;
+    font-weight: 600;
+    font-family: inherit;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.cs-mc-bulk-inp:focus {
+    border-color: #38bdf8;
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+}
+body.light-theme .cs-mc-bulk-inp {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: #38bdf8;
+}
+.cs-mc-bulk-list {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    width: 290px;
+    max-height: 245px;
+    overflow-y: auto;
+    z-index: 45;
+    flex-direction: column;
+    gap: 3px;
+    padding: 7px;
+    border-radius: 9px;
+    background: #0f172a;
+    border: 1px solid rgba(56, 189, 248, 0.48);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.58);
+}
+body.light-theme .cs-mc-bulk-list {
+    background: #ffffff;
+    border-color: #0284c7;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+}
+.cs-mc-bulk-hint {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #38bdf8;
+    padding: 2px 4px 5px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    margin-bottom: 3px;
+}
+body.light-theme .cs-mc-bulk-hint {
+    color: #0369a1;
+}
+
+.cs-mc-ind-btn {
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.14);
+    color: #6ee7b7;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+}
+.cs-mc-ind-btn:hover {
+    background: rgba(16, 185, 129, 0.26);
+    color: #ffffff;
+    border-color: #34d399;
+}
+body.light-theme .cs-mc-ind-btn {
+    background: #d1fae5;
+    color: #047857;
+    border-color: #34d399;
+}
+
 .cs-mc-controls {
     display: flex;
     align-items: center;
@@ -182,12 +269,20 @@ body.light-theme .cs-mc-close-btn {
     border-radius: 10px;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: visible;
     position: relative;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.cs-mc-tile.is-analyzed {
+    border-color: #38bdf8;
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45);
 }
 body.light-theme .cs-mc-tile {
     background: #ffffff;
     border-color: #cbd5e1;
+}
+body.light-theme .cs-mc-tile.is-analyzed {
+    border-color: #0284c7;
 }
 .cs-mc-tile-head {
     display: flex;
@@ -197,6 +292,7 @@ body.light-theme .cs-mc-tile {
     padding: 7px 10px;
     background: rgba(15, 23, 42, 0.7);
     border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    border-radius: 10px 10px 0 0;
     flex-wrap: wrap;
 }
 body.light-theme .cs-mc-tile-head {
@@ -206,7 +302,7 @@ body.light-theme .cs-mc-tile-head {
 .cs-mc-tile-id {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     min-width: 0;
     flex-wrap: wrap;
 }
@@ -214,7 +310,7 @@ body.light-theme .cs-mc-tile-head {
     font-size: 13px;
     font-weight: 800;
     color: #f8fafc;
-    max-width: 135px;
+    max-width: 120px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -252,9 +348,9 @@ body.light-theme .cs-mc-tile-price {
     color: #0f172a;
 }
 .cs-mc-tile-chg {
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 800;
-    padding: 1px 6px;
+    padding: 1px 5px;
     border-radius: 5px;
     font-family: monospace;
 }
@@ -271,7 +367,7 @@ body.light-theme .cs-mc-tile-chg.neg { background: #dbeafe; color: #2563eb; }
     flex-wrap: wrap;
 }
 .cs-mc-tf-sel {
-    padding: 3px 6px;
+    padding: 3px 5px;
     border-radius: 5px;
     border: 1px solid rgba(56, 189, 248, 0.42);
     background: rgba(14, 165, 233, 0.14);
@@ -281,11 +377,6 @@ body.light-theme .cs-mc-tile-chg.neg { background: #dbeafe; color: #2563eb; }
     cursor: pointer;
     font-family: inherit;
     outline: none;
-}
-.cs-mc-tf-sel:hover,
-.cs-mc-tf-sel:focus {
-    border-color: #38bdf8;
-    background: rgba(14, 165, 233, 0.24);
 }
 .cs-mc-tf-sel option {
     background: #0f172a;
@@ -302,7 +393,7 @@ body.light-theme .cs-mc-tf-sel option {
 }
 
 .cs-mc-mini-btn {
-    padding: 3px 7px;
+    padding: 3px 6px;
     border-radius: 5px;
     border: 1px solid rgba(148, 163, 184, 0.28);
     background: rgba(255, 255, 255, 0.05);
@@ -311,17 +402,39 @@ body.light-theme .cs-mc-tf-sel option {
     font-weight: 700;
     cursor: pointer;
     font-family: inherit;
+    white-space: nowrap;
 }
 .cs-mc-mini-btn:hover {
     border-color: #38bdf8;
     color: #ffffff;
     background: rgba(56, 189, 248, 0.16);
 }
+.cs-mc-mini-btn.is-custom {
+    border-color: #10b981;
+    color: #6ee7b7;
+    background: rgba(16, 185, 129, 0.16);
+}
+.cs-mc-an-btn {
+    border-color: rgba(245, 158, 11, 0.42);
+    color: #fcd34d;
+    background: rgba(245, 158, 11, 0.12);
+}
+.cs-mc-an-btn:hover {
+    background: rgba(245, 158, 11, 0.26);
+    border-color: #f59e0b;
+    color: #ffffff;
+}
 body.light-theme .cs-mc-mini-btn {
     background: #ffffff;
     border-color: #cbd5e1;
     color: #334155;
 }
+body.light-theme .cs-mc-an-btn {
+    background: #fef3c7;
+    border-color: #f59e0b;
+    color: #b45309;
+}
+
 .cs-mc-tile-meta {
     display: flex;
     align-items: center;
@@ -351,7 +464,30 @@ body.light-theme .cs-mc-pill.neutral { background: #e2e8f0; color: #475569; }
     width: 100%;
     height: var(--cs-mc-tile-h, 280px);
     flex: 0 0 auto;
+    overflow: hidden;
+    border-radius: 0 0 10px 10px;
 }
+.cs-mc-rsi-wrap {
+    flex-direction: column;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    background: rgba(11, 16, 27, 0.9);
+    border-radius: 0 0 10px 10px;
+    overflow: hidden;
+}
+body.light-theme .cs-mc-rsi-wrap {
+    background: #ffffff;
+    border-top-color: #cbd5e1;
+}
+.cs-mc-rsi-hdr {
+    font-size: 10px;
+    font-weight: 800;
+    color: #a78bfa;
+    padding: 3px 10px 1px;
+}
+.cs-mc-rsi-box {
+    width: 100%;
+}
+
 .cs-mc-status {
     position: absolute;
     inset: 0;
@@ -370,7 +506,94 @@ body.light-theme .cs-mc-status {
     color: #475569;
 }
 
-/* [v141.1] 전용 하단 높이 드래그 리사이저 핸들 */
+/* [v141.2] 보조지표 설정 팝오버 (전체 공통 / 타일 개별) */
+.cs-mc-ind-pop {
+    position: absolute;
+    z-index: 50;
+    width: 340px;
+    max-width: calc(100vw - 32px);
+    background: #0f172a;
+    border: 1px solid rgba(56, 189, 248, 0.5);
+    border-radius: 10px;
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+}
+.cs-mc-ind-pop.is-global {
+    top: 52px;
+    left: 260px;
+}
+.cs-mc-ind-pop.is-tile {
+    top: 38px;
+    right: 8px;
+}
+body.light-theme .cs-mc-ind-pop {
+    background: #ffffff;
+    border-color: #0284c7;
+    box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18);
+}
+.cs-mc-ind-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 11px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #f8fafc;
+    background: rgba(30, 41, 59, 0.8);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+body.light-theme .cs-mc-ind-pop-head {
+    background: #f1f5f9;
+    color: #0f172a;
+}
+.cs-mc-ind-pop-body {
+    max-height: 330px;
+    overflow-y: auto;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.cs-mc-ind-sec-title {
+    font-size: 11px;
+    font-weight: 800;
+    color: #38bdf8;
+    margin-bottom: 5px;
+}
+body.light-theme .cs-mc-ind-sec-title {
+    color: #0369a1;
+}
+.cs-mc-ind-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 8px;
+}
+.cs-mc-ind-chk {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: #e2e8f0;
+    cursor: pointer;
+    user-select: none;
+}
+body.light-theme .cs-mc-ind-chk {
+    color: #1e293b;
+}
+.cs-mc-ind-pop-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 8px 11px;
+    background: rgba(15, 23, 42, 0.9);
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+body.light-theme .cs-mc-ind-pop-foot {
+    background: #f8fafc;
+}
+
+/* 전용 하단 높이 드래그 리사이저 핸들 */
 .cs-mc-resizer {
     display: flex;
     align-items: center;
@@ -404,29 +627,170 @@ body.light-theme .cs-mc-status {
     font-weight: 700;
     color: #94a3b8;
 }
-.cs-mc-resizer:hover .cs-mc-resizer-label,
-.cs-mc-resizer.dragging .cs-mc-resizer-label {
-    color: #e0f2fe;
-}
 body.light-theme .cs-mc-resizer {
     background: #e2e8f0;
     border-color: #94a3b8;
-}
-body.light-theme .cs-mc-resizer:hover,
-body.light-theme .cs-mc-resizer.dragging {
-    background: #bae6fd;
-    border-color: #0284c7;
 }
 body.light-theme .cs-mc-resizer-label {
     color: #334155;
 }
 
+/* [v141.2] 선택 타일 전용 타점 신호 · 백테스팅 패널 */
+.cs-mc-analysis-panel {
+    margin-top: 6px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: #0d1424;
+    border: 1px solid rgba(56, 189, 248, 0.38);
+}
+body.light-theme .cs-mc-analysis-panel {
+    background: #ffffff;
+    border-color: #0284c7;
+}
+.cs-mc-an-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-bottom: 9px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+.cs-mc-an-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #f8fafc;
+}
+body.light-theme .cs-mc-an-title {
+    color: #0f172a;
+}
+.cs-mc-an-badge {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: rgba(245, 158, 11, 0.18);
+    color: #fcd34d;
+    font-size: 12px;
+}
+body.light-theme .cs-mc-an-badge {
+    background: #fef3c7;
+    color: #b45309;
+}
+.cs-mc-an-sub {
+    font-size: 11px;
+    font-weight: 600;
+    color: #94a3b8;
+}
+.cs-mc-an-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.cs-mc-an-kpis {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    margin: 10px 0;
+}
+@media (max-width: 1120px) {
+    .cs-mc-an-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+    .cs-mc-an-kpis { grid-template-columns: 1fr; }
+}
+.cs-mc-an-kpi {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+}
+body.light-theme .cs-mc-an-kpi {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+}
+.cs-mc-an-kpi-lbl {
+    font-size: 10.5px;
+    color: #94a3b8;
+    margin-bottom: 3px;
+}
+.cs-mc-an-kpi-val {
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #f8fafc;
+}
+body.light-theme .cs-mc-an-kpi-val {
+    color: #0f172a;
+}
+.cs-mc-an-filters {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+.cs-mc-an-note {
+    font-size: 11px;
+    color: #64748b;
+}
+.cs-mc-an-table-wrap {
+    overflow-x: auto;
+}
+.cs-mc-an-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+}
+.cs-mc-an-table th {
+    text-align: left;
+    padding: 6px 8px;
+    color: #94a3b8;
+    font-weight: 700;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    white-space: nowrap;
+}
+.cs-mc-an-table td {
+    padding: 6px 8px;
+    color: #e2e8f0;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+    white-space: nowrap;
+}
+body.light-theme .cs-mc-an-table td {
+    color: #1e293b;
+}
+.cs-mc-an-src {
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(56, 189, 248, 0.14);
+    color: #38bdf8;
+    font-weight: 700;
+    font-size: 10.5px;
+}
+body.light-theme .cs-mc-an-src {
+    background: #e0f2fe;
+    color: #0369a1;
+}
+.cs-mc-an-sig {
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-weight: 800;
+    font-size: 10.5px;
+}
+.cs-mc-an-sig.buy { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+.cs-mc-an-sig.sell { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+body.light-theme .cs-mc-an-sig.buy { background: #d1fae5; color: #047857; }
+body.light-theme .cs-mc-an-sig.sell { background: #fee2e2; color: #b91c1c; }
+
+/* 타일 종목 교체 팝오버 */
 .cs-mc-swap-pop {
     position: absolute;
     top: 38px;
     right: 8px;
-    width: 265px;
-    z-index: 30;
+    width: 280px;
+    z-index: 40;
     background: #0f172a;
     border: 1px solid rgba(56, 189, 248, 0.45);
     border-radius: 9px;
@@ -492,6 +856,22 @@ body.light-theme .cs-mc-swap-inp {
 }
 body.light-theme .cs-mc-swap-item {
     color: #0f172a;
+}
+.cs-mc-swap-all-btn {
+    padding: 3px 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(16, 185, 129, 0.42);
+    background: rgba(16, 185, 129, 0.14);
+    color: #6ee7b7;
+    font-size: 10px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    flex-shrink: 0;
+}
+.cs-mc-swap-all-btn:hover {
+    background: #059669;
+    color: #ffffff;
 }
 .cs-mc-swap-mtf-btn {
     padding: 3px 6px;

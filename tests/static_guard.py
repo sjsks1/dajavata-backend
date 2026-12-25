@@ -1352,13 +1352,17 @@ def main():
         and "pointercancel" in cs_js
         and 'id="sb-scorecard-slot"' in app_js
         and "DajavataScorecard.renderInto" in app_js
-        and "chart_multichart.js?v=2" in idx_html
+        and "chart_multichart.js?v=3" in idx_html
         and "dajavata_scorecard.js?v=1" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v141b" in sw_txt
+        and "dajavata-static-v141c" in sw_txt
         and "data-mc-tile-tf=" in mc_js
         and 'id="cs-mc-resizer"' in mc_js
+        and 'id="cs-mc-bulk-stock-inp"' in mc_js
+        and 'id="cs-mc-btn-ind"' in mc_js
+        and 'id="cs-mc-analysis-panel"' in mc_js
+        and "computeTileSignalsAndBacktest" in mc_js
         and "MTF_PRESET_4" in mc_js
         and "cs-resizer-v" in mc_js,
     )
