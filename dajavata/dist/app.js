@@ -443,9 +443,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (viewParam === 'learning-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
                 return `https://dajavata.com/learning/${encodeURIComponent(idParam)}`;
             }
-            if (viewParam === 'math') return 'https://dajavata.com/math/';
-            if (viewParam === 'math-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
-                return `https://dajavata.com/math/${encodeURIComponent(idParam)}`;
+            if (viewParam === 'books' || viewParam === 'math') return 'https://dajavata.com/books/';
+            if ((viewParam === 'books-detail' || viewParam === 'math-detail') && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+                return `https://dajavata.com/books/${encodeURIComponent(idParam)}`;
             }
             return 'https://dajavata.com/';
         } catch (e) {
@@ -580,6 +580,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'company-detail': ['view', 'id', 'name'],
         learning: ['view', 'page'],
         'learning-detail': ['view', 'id', 'name'],
+        books: ['view', 'page', 'cat'],
+        'books-detail': ['view', 'id', 'name'],
         math: ['view', 'page'],
         'math-detail': ['view', 'id', 'name']
     };
@@ -1042,19 +1044,74 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // =========================================================================
-    // [수학 아카이브 (수학 자료실)] 독립 데이터 로더 & 온디맨드 KaTeX 수식 렌더러
+    // [투자 아카이브 (투자 서재 · 북리뷰)] 독립 데이터 로더 · 분야 필터 · 연관 도구 연동 (+ math 하위호환)
     // =========================================================================
-    window.allMathPosts = [];
+    window.allBookPosts = [];
+    window.allMathPosts = window.allBookPosts;
+    window._activeBookCategory = 'all';
 
-    async function loadMathPosts(forceReload = false) {
-        if (!forceReload && window.allMathPosts && Array.isArray(window.allMathPosts) && window.allMathPosts.length > 0) {
-            return window.allMathPosts;
+    const BOOK_CATEGORY_META = {
+        stock: { label: '주식', icon: '📈', cls: 'book-cat-stock' },
+        economy: { label: '경제·거시', icon: '🌍', cls: 'book-cat-economy' },
+        realestate: { label: '부동산', icon: '🏠', cls: 'book-cat-realestate' },
+        mindset: { label: '마인드·심리', icon: '🧠', cls: 'book-cat-mindset' }
+    };
+
+    const BOOK_LINKED_TOOL_META = {
+        scanner: { label: 'AI 차트 스캐너 열기', icon: 'ph-chart-line-up' },
+        quant: { label: '글로벌 퀀트 허브 열기', icon: 'ph-globe-hemisphere-west' },
+        risk: { label: '1R 리스크 계산기 열기', icon: 'ph-calculator' },
+        'market-note': { label: '마켓 인텔리전스 열기', icon: 'ph-pulse' },
+        themes: { label: '주도 테마 수급 보기', icon: 'ph-squares-four' }
+    };
+
+    function getBookCatKey(post) {
+        const bm = post && post.book_meta && typeof post.book_meta === 'object' ? post.book_meta : {};
+        const raw = String(bm.bookCategory || bm.category || post?.book_category || 'stock').trim().toLowerCase();
+        return BOOK_CATEGORY_META[raw] ? raw : 'stock';
+    }
+
+    function formatBookStars(rawRating) {
+        const n = Number(rawRating);
+        if (!Number.isFinite(n) || n <= 0) return '';
+        const clamped = Math.min(5, Math.max(1, n));
+        const full = Math.floor(clamped);
+        const half = (clamped - full) >= 0.45 ? 1 : 0;
+        const empty = Math.max(0, 5 - full - half);
+        return '★'.repeat(full) + (half ? '☆' : '') + '☆'.repeat(empty) + ` ${clamped.toFixed(1)}`;
+    }
+
+    function openLinkedBookTool(toolKey) {
+        const k = String(toolKey || '').trim().toLowerCase();
+        if (k === 'scanner') {
+            if (window.ChartScanner && typeof window.ChartScanner.show === 'function') window.ChartScanner.show();
+            else window.location.href = '/?view=scanner';
+        } else if (k === 'quant') {
+            const li = document.querySelector('#quant-menu-list li[data-action="quant-rising"]');
+            if (li) li.click();
+            else window.location.href = '/?view=quant-rising';
+        } else if (k === 'risk') {
+            if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') window.TraderRoom.navigate('trader-calc');
+            else window.location.href = '/?view=trader-calc';
+        } else if (k === 'market-note') {
+            if (window.MarketNote && typeof window.MarketNote.open === 'function') window.MarketNote.open();
+            else window.location.href = '/?view=market-note';
+        } else if (k === 'themes') {
+            const li = document.querySelector('#theme-menu-list li[data-action="rising"]');
+            if (li) li.click();
+            else window.location.href = '/?view=themes&action=rising';
+        }
+    }
+
+    async function loadBookPosts(forceReload = false) {
+        if (!forceReload && window.allBookPosts && Array.isArray(window.allBookPosts) && window.allBookPosts.length > 0) {
+            return window.allBookPosts;
         }
         const cb = Math.floor(Date.now() / 60000);
         const staticUrls = [
-            `data/math_db.json?t=${cb}`,
-            `/data/math_db.json?t=${cb}`,
-            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/math_db.json?t=${cb}`
+            `data/books_db.json?t=${cb}`,
+            `/data/books_db.json?t=${cb}`,
+            `https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data/books_db.json?t=${cb}`
         ];
         for (const url of staticUrls) {
             try {
@@ -1064,37 +1121,41 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (!text.trim().startsWith('<')) {
                         const data = JSON.parse(text);
                         if (data && Array.isArray(data.posts)) {
-                            window.allMathPosts = data.posts;
-                            try { localStorage.setItem('dajavata_local_math_db', JSON.stringify(data)); } catch (e) {}
-                            return window.allMathPosts;
+                            window.allBookPosts = data.posts;
+                            window.allMathPosts = window.allBookPosts;
+                            try { localStorage.setItem('dajavata_local_books_db', JSON.stringify(data)); } catch (e) {}
+                            return window.allBookPosts;
                         }
                     }
                 }
             } catch (err) {}
         }
         try {
-            const res = await fetchWithTimeout(`${API_BASE}/api/math`, { cache: 'no-cache' }, 2500);
+            const res = await fetchWithTimeout(`${API_BASE}/api/books`, { cache: 'no-cache' }, 2500);
             if (res.ok) {
                 const data = await res.json();
                 if (data && Array.isArray(data.posts)) {
-                    window.allMathPosts = data.posts;
-                    try { localStorage.setItem('dajavata_local_math_db', JSON.stringify(data)); } catch (e) {}
-                    return window.allMathPosts;
+                    window.allBookPosts = data.posts;
+                    window.allMathPosts = window.allBookPosts;
+                    try { localStorage.setItem('dajavata_local_books_db', JSON.stringify(data)); } catch (e) {}
+                    return window.allBookPosts;
                 }
             }
         } catch (e) {}
         try {
-            const localSaved = localStorage.getItem('dajavata_local_math_db');
+            const localSaved = localStorage.getItem('dajavata_local_books_db');
             if (localSaved) {
                 const parsed = JSON.parse(localSaved);
                 if (parsed && Array.isArray(parsed.posts)) {
-                    window.allMathPosts = parsed.posts;
-                    return window.allMathPosts;
+                    window.allBookPosts = parsed.posts;
+                    window.allMathPosts = window.allBookPosts;
+                    return window.allBookPosts;
                 }
             }
         } catch (e) {}
-        return window.allMathPosts || [];
+        return window.allBookPosts || [];
     }
+    const loadMathPosts = loadBookPosts;
 
     let _dajavataKatexPromise = null;
     function loadKatexOnDemand() {
@@ -1368,45 +1429,47 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             }
 
-            // 2-5. 특정 수학 자료 단독 조회 (?view=math-detail&id=xxx)
-            if (view === 'math-detail' && id) {
-                currentMode = 'math';
+            // 2-5. 특정 투자 서재 · 북리뷰 단독 조회 (?view=books-detail&id=xxx, 구 math-detail 하위호환)
+            if ((view === 'books-detail' || view === 'math-detail') && id) {
+                currentMode = 'books';
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
-                const mathLi = document.querySelector('#math-menu-list li[data-action="math"]');
-                if (mathLi) mathLi.classList.add('active');
+                const booksLi = document.querySelector('#books-menu-list li[data-action="books"]');
+                if (booksLi) booksLi.classList.add('active');
 
-                tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">수학 자료를 불러오는 중입니다...</td></tr>';
-                const posts = (window.allMathPosts && window.allMathPosts.length > 0) ? window.allMathPosts : await loadMathPosts();
+                tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">투자 서재 · 북리뷰를 불러오는 중입니다...</td></tr>';
+                const posts = (window.allBookPosts && window.allBookPosts.length > 0) ? window.allBookPosts : await loadBookPosts();
                 const targetPost = posts.find(p => String(p.id) === String(id) || (p.title && p.title.includes(id)));
                 if (targetPost) {
-                    renderSingleMath(targetPost, false);
+                    renderSingleBook(targetPost, false);
                     return true;
                 } else {
-                    renderTable(posts, 'math');
+                    renderTable(posts, 'books');
                     return true;
                 }
             }
 
-            // 2-6. 수학 자료실 목록 (?view=math)
-            if (view === 'math') {
-                currentMode = 'math';
+            // 2-6. 투자 서재 · 북리뷰 목록 (?view=books, 구 ?view=math 하위호환)
+            if (view === 'books' || view === 'math') {
+                currentMode = 'books';
+                const catParam = String(params.get('cat') || 'all').trim().toLowerCase();
+                window._activeBookCategory = BOOK_CATEGORY_META[catParam] ? catParam : 'all';
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
-                const mathLi = document.querySelector('#math-menu-list li[data-action="math"]');
-                if (mathLi) mathLi.classList.add('active');
+                const booksLi = document.querySelector('#books-menu-list li[data-action="books"]');
+                if (booksLi) booksLi.classList.add('active');
 
-                headerTitle.textContent = "수학 자료실";
-                themeBadge.textContent = "수학 아카이브";
+                headerTitle.textContent = "투자 서재 · 북리뷰";
+                themeBadge.textContent = "투자 아카이브";
                 if (previousState) {
-                    previousState.mode = 'math';
+                    previousState.mode = 'books';
                     previousState.headerTitle = headerTitle.textContent;
                     previousState.themeBadge = themeBadge.textContent;
                 }
-                setPageSeo("수학 자료실", "다자바타 수학 아카이브 — 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 자료실", "https://dajavata.com/math/");
-                tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">수학 자료를 불러오는 중입니다...</td></tr>';
-                const posts = await loadMathPosts();
-                renderTable(posts, 'math');
+                setPageSeo("투자 서재 · 북리뷰", "다자바타 투자 아카이브 — 주식·경제·거시·부동산·투자심리 필독서 실전 북리뷰와 핵심 통찰 아카이브", "https://dajavata.com/books/");
+                tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">투자 서재 · 북리뷰를 불러오는 중입니다...</td></tr>';
+                const posts = await loadBookPosts();
+                renderTable(posts, 'books');
                 return true;
             }
 
@@ -1883,6 +1946,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'company', 'company-detail',
                 'insights', 'insight', 'insights-detail', 'etc',
                 'learning', 'learning-detail',
+                'books', 'books-detail',
                 'math', 'math-detail',
                 'trader', 'trader-room', 'trader-today', 'trader-calc', 'trader-plan', 'trader-journal', 'trader-analytics', 'trader-vault',
                 'quant', 'quant-rising', 'quant-promising', 'quant-market-view', 'quant-peer',
@@ -1930,7 +1994,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const tc = tblElSearch.closest('.table-container');
                 if (tc) tc.classList.remove('is-article-view');
             }
-            const validTableModes = new Set(['themes', 'stocks', 'insights', 'company', 'learning', 'math']);
+            const validTableModes = new Set(['themes', 'stocks', 'insights', 'company', 'learning', 'books', 'math']);
             if (!searchInput.value.trim()) {
                 if (!validTableModes.has(currentMode)) {
                     if (Array.isArray(window.allThemes) && window.allThemes.length > 0) {
@@ -2229,7 +2293,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
-        if (filteredList.length === 0 && displayMode !== 'math') {
+        if (filteredList.length === 0 && displayMode !== 'books' && displayMode !== 'math') {
             tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px;">데이터가 없습니다.</td></tr>';
             return;
         }
@@ -2614,49 +2678,118 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 });
             });
-        } else if (displayMode === 'math') {
+        } else if (displayMode === 'books' || displayMode === 'math') {
+            const allBooks = Array.isArray(window.allBookPosts) ? window.allBookPosts : [];
+            const activeCat = BOOK_CATEGORY_META[window._activeBookCategory] ? window._activeBookCategory : 'all';
+            const catCounts = { all: allBooks.length, stock: 0, economy: 0, realestate: 0, mindset: 0 };
+            allBooks.forEach(p => {
+                const k = getBookCatKey(p);
+                catCounts[k] = (catCounts[k] || 0) + 1;
+            });
+
+            const filteredBooks = activeCat === 'all'
+                ? filteredList
+                : filteredList.filter(p => getBookCatKey(p) === activeCat);
+            const bookSlice = filteredBooks.slice(startIndex, startIndex + itemsPerPage);
+
             thead.innerHTML = `
                 <tr>
                     <th style="width: 15%">작성일</th>
-                    <th style="width: 85%">수학 자료실 (수학 아카이브)</th>
+                    <th style="width: 85%">투자 서재 · 북리뷰 (주식 · 경제 · 부동산 · 마인드)</th>
                 </tr>
             `;
 
-            if (!paginatedList || paginatedList.length === 0) {
-                const adminNote = window.isDajavataAdmin
-                    ? '<div style="margin-bottom:14px; color:#a78bfa; font-weight:700;">관리자 안내: 로컬 글 발행 스튜디오(📐 수학 자료실 탭)에서 수식·이미지와 함께 첫 자료를 바로 업로드할 수 있습니다.</div>'
-                    : '';
-                tbody.innerHTML = `<tr><td colspan="10" style="padding: 36px 20px;">
-                    <div style="max-width:680px; margin:0 auto; text-align:center; background:rgba(139,92,246,0.06); border:1px solid rgba(139,92,246,0.28); border-radius:14px; padding:28px 22px;">
-                        ${adminNote}
-                        <div style="font-size:16px; font-weight:800; color:var(--text-main); margin-bottom:8px;">📐 수학 아카이브 자료를 준비하고 있습니다</div>
-                        <p style="font-size:13.5px; color:var(--text-muted); margin:0 0 18px; line-height:1.65;">핵심 수학 개념, 공식 유도, 문제 풀이와 수식 자료가 순차적으로 업데이트됩니다. (LaTeX 수식 자동 렌더링 지원)</p>
-                        <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center;">
-                            <a href="/learning/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:linear-gradient(135deg,#8b5cf6,#3b82f6); color:#fff; font-weight:700; font-size:13px; text-decoration:none;">📘 3D 도해 학습 자료 보기 →</a>
-                            <a href="/company/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.35); color:#60a5fa; font-weight:700; font-size:13px; text-decoration:none;">📊 기업개요 및 차트분석 →</a>
+            const filterRow = document.createElement('tr');
+            const filterDefs = [
+                { key: 'all', icon: '📚', label: '전체' },
+                { key: 'stock', icon: '📈', label: '주식' },
+                { key: 'economy', icon: '🌍', label: '경제·거시' },
+                { key: 'realestate', icon: '🏠', label: '부동산' },
+                { key: 'mindset', icon: '🧠', label: '마인드·심리' }
+            ];
+            filterRow.innerHTML = `<td colspan="10" style="padding: 12px 10px 4px; border-bottom: none;">
+                <div class="book-filter-bar" role="tablist" aria-label="투자 서재 분야 필터">
+                    ${filterDefs.map(f => `
+                        <button type="button" class="book-filter-pill${activeCat === f.key ? ' active' : ''}" data-book-cat="${f.key}" role="tab" aria-selected="${activeCat === f.key ? 'true' : 'false'}">
+                            <span>${f.icon} ${f.label}</span>
+                            <span style="opacity:0.75; font-size:11px;">(${catCounts[f.key] || 0})</span>
+                        </button>
+                    `).join('')}
+                </div>
+            </td>`;
+            tbody.appendChild(filterRow);
+            filterRow.querySelectorAll('.book-filter-pill').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    window._activeBookCategory = btn.getAttribute('data-book-cat') || 'all';
+                    currentPage = 1;
+                    renderTable(window.allBookPosts || [], 'books');
+                });
+            });
+
+            if (!bookSlice || bookSlice.length === 0) {
+                const emptyTr = document.createElement('tr');
+                if (allBooks.length === 0) {
+                    const adminNote = window.isDajavataAdmin
+                        ? '<div style="margin-bottom:14px; color:#fbbf24; font-weight:700;">관리자 안내: 로컬 글 발행 스튜디오(📚 투자 서재 · 북리뷰 탭)에서 도서명·저자·분야·별점·한 줄 통찰과 함께 첫 서평을 바로 발행할 수 있습니다.</div>'
+                        : '';
+                    emptyTr.innerHTML = `<td colspan="10" style="padding: 28px 20px;">
+                        <div style="max-width:720px; margin:0 auto; text-align:center; background:linear-gradient(135deg, rgba(245,158,11,0.06), rgba(16,185,129,0.05)); border:1px solid rgba(245,158,11,0.3); border-radius:14px; padding:30px 22px;">
+                            ${adminNote}
+                            <div style="font-size:17px; font-weight:800; color:var(--text-main); margin-bottom:8px;">📚 주식 · 경제 · 부동산 · 투자심리 북리뷰를 준비하고 있습니다</div>
+                            <p style="font-size:13.5px; color:var(--text-muted); margin:0 0 18px; line-height:1.7;">실전 투자에 도움이 되는 필독서의 핵심 통찰, 별점, 한 줄 요약과 다자바타 분석 도구 연계 리뷰가 순차적으로 기록됩니다.</p>
+                            <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center;">
+                                <a href="/learning/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:linear-gradient(135deg,#f59e0b,#10b981); color:#052e16; font-weight:800; font-size:13px; text-decoration:none;">📘 3D 도해 학습 자료 보기 →</a>
+                                <a href="/company/" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.35); color:#60a5fa; font-weight:700; font-size:13px; text-decoration:none;">📊 기업개요 및 차트분석 →</a>
+                                <button type="button" id="books-empty-open-scanner" style="display:inline-flex; align-items:center; gap:6px; padding:9px 16px; border-radius:8px; background:rgba(255,255,255,0.05); border:1px solid var(--border); color:var(--text-main); font-weight:700; font-size:13px; cursor:pointer; font-family:inherit;">📈 AI 차트 스캐너 →</button>
+                            </div>
                         </div>
-                    </div>
-                </td></tr>`;
+                    </td>`;
+                } else {
+                    emptyTr.innerHTML = `<td colspan="10" style="padding: 32px 20px; text-align:center;">
+                        <div style="color:var(--text-muted); font-size:14px; margin-bottom:12px;">선택한 분야에 등록된 북리뷰가 아직 없습니다.</div>
+                        <button type="button" id="books-reset-cat-btn" style="padding:7px 16px; border-radius:8px; background:rgba(245,158,11,0.16); border:1px solid rgba(245,158,11,0.45); color:#fcd34d; font-weight:700; cursor:pointer; font-family:inherit;">전체 북리뷰 보기</button>
+                    </td>`;
+                }
+                tbody.appendChild(emptyTr);
+                const openScBtn = document.getElementById('books-empty-open-scanner');
+                if (openScBtn) openScBtn.addEventListener('click', () => openLinkedBookTool('scanner'));
+                const resetCatBtn = document.getElementById('books-reset-cat-btn');
+                if (resetCatBtn) resetCatBtn.addEventListener('click', () => {
+                    window._activeBookCategory = 'all';
+                    renderTable(window.allBookPosts || [], 'books');
+                });
                 return;
             }
 
-            paginatedList.forEach(post => {
+            bookSlice.forEach(post => {
                 const tr = document.createElement('tr');
-                const rawText = (post.quick_scan && post.quick_scan.summary) ? post.quick_scan.summary : getBlocksText(post.blocks);
+                const bm = (post.book_meta && typeof post.book_meta === 'object') ? post.book_meta : {};
+                const catKey = getBookCatKey(post);
+                const catInfo = BOOK_CATEGORY_META[catKey] || BOOK_CATEGORY_META.stock;
+                const starsTxt = formatBookStars(bm.rating);
+                const bookSub = [bm.bookTitle ? `『${bm.bookTitle}』` : '', bm.bookAuthor ? `${bm.bookAuthor} 저` : ''].filter(Boolean).join(' · ');
+                const rawText = bm.oneLiner || (post.quick_scan && post.quick_scan.summary) || getBlocksText(post.blocks);
                 const textPreview = rawText.length > 200 ? rawText.substring(0, 200) + '...' : rawText;
                 const formattedContent = escapeHtml(textPreview).replace(/\n/g, '<br>');
+                const toolMeta = bm.linkedTool && BOOK_LINKED_TOOL_META[bm.linkedTool] ? BOOK_LINKED_TOOL_META[bm.linkedTool] : null;
 
                 const adminBtnsHtml = window.isDajavataAdmin ? `
-                    <button class="admin-delete-math-btn" data-id="${escapeHtml(post.id)}" style="margin-left: 8px; background: rgba(239,68,68,0.15); border: 1px solid #ef4444; color: #f87171; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><i class="ph ph-trash"></i> 삭제</button>
+                    <button class="admin-delete-book-btn" data-id="${escapeHtml(post.id)}" style="margin-left: 8px; background: rgba(239,68,68,0.15); border: 1px solid #ef4444; color: #f87171; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><i class="ph ph-trash"></i> 삭제</button>
                 ` : '';
 
                 tr.innerHTML = `
                     <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date || '-')}</td>
-                    <td style="padding: 20px 10px;">
-                        <h3 style="margin-top: 0; margin-bottom: 10px; color: var(--text-main); font-size: 1.2rem;">${escapeHtml(post.title || '')}${buildReadStatusPillHtml(post.id)}</h3>
-                        <div class="math-preview-snippet" style="line-height: 1.65; color: var(--text-muted); font-size: 0.95rem;">${formattedContent}</div>
-                        <div style="display: flex; align-items: center; margin-top: 15px;">
-                            <button class="read-math-btn" data-id="${escapeHtml(post.id)}" style="background: rgba(139,92,246,0.14); border: 1px solid rgba(139,92,246,0.42); color: #c4b5fd; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-weight: 700;">자세히 읽기</button>
+                    <td style="padding: 18px 10px;">
+                        <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:7px;">
+                            <span class="book-cat-badge ${catInfo.cls}">${catInfo.icon} ${catInfo.label}</span>
+                            ${starsTxt ? `<span class="book-rating-badge">${escapeHtml(starsTxt)}</span>` : ''}
+                            ${bookSub ? `<span style="font-size:12px; color:var(--text-muted); font-weight:600;">${escapeHtml(bookSub)}</span>` : ''}
+                        </div>
+                        <h3 style="margin-top: 0; margin-bottom: 8px; color: var(--text-main); font-size: 1.18rem;">${escapeHtml(post.title || '')}${buildReadStatusPillHtml(post.id)}</h3>
+                        <div class="book-preview-snippet" style="line-height: 1.65; color: var(--text-muted); font-size: 0.94rem;">${formattedContent}</div>
+                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px;">
+                            <button class="read-book-btn" data-id="${escapeHtml(post.id)}" style="background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.45); color: #fcd34d; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-weight: 700;">서평 자세히 읽기</button>
+                            ${toolMeta ? `<button type="button" class="book-tool-cta" data-book-tool="${escapeHtml(bm.linkedTool)}"><i class="ph ${toolMeta.icon}"></i> ${toolMeta.label}</button>` : ''}
                             ${adminBtnsHtml}
                         </div>
                     </td>
@@ -2665,17 +2798,22 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             renderMathFormulasOnDemand(tbody);
 
-            document.querySelectorAll('.read-math-btn').forEach(btn => {
+            document.querySelectorAll('.read-book-btn').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const id = e.currentTarget.getAttribute('data-id');
-                    const post = (window.allMathPosts || []).find(p => String(p.id) === String(id));
-                    if (post) renderSingleMath(post);
+                    const post = (window.allBookPosts || []).find(p => String(p.id) === String(id));
+                    if (post) renderSingleBook(post);
                 });
             });
-            document.querySelectorAll('.admin-delete-math-btn').forEach(btn => {
+            document.querySelectorAll('.book-tool-cta[data-book-tool]').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    openLinkedBookTool(e.currentTarget.getAttribute('data-book-tool'));
+                });
+            });
+            document.querySelectorAll('.admin-delete-book-btn').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     const id = e.currentTarget.getAttribute('data-id');
-                    if (window.deleteMathPost) window.deleteMathPost(id);
+                    if (window.deleteBookPost) window.deleteBookPost(id);
                 });
             });
         }
@@ -3825,15 +3963,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // =========================================================================
-    // [수학 자료실 단독 상세 뷰] renderSingleMath (Quick Scan + 목차 + 온디맨드 KaTeX)
+    // [투자 서재 · 북리뷰 단독 상세 뷰] renderSingleBook (도서 정보 카드 + Quick Scan + 목차)
     // =========================================================================
-    function renderSingleMath(post, updateHistory = true) {
+    function renderSingleBook(post, updateHistory = true) {
         if (!post) return;
-        currentMode = 'math';
+        currentMode = 'books';
         if (typeof window.updateAdminUI === 'function') window.updateAdminUI();
 
         headerTitle.textContent = post.title;
-        themeBadge.textContent = "수학 자료실";
+        themeBadge.textContent = "투자 서재 · 북리뷰";
 
         const tableEl = document.getElementById('theme-table');
         if (tableEl) {
@@ -3849,16 +3987,40 @@ document.addEventListener('DOMContentLoaded', () => {
         const tr = document.createElement('tr');
         const formattedContent = blocksToHtml(post.blocks);
 
-        const summaryText = (post.quick_scan && post.quick_scan.summary)
-            ? post.quick_scan.summary
-            : getBlocksText(post.blocks).substring(0, 140).replace(/\s+/g, ' ');
-        if (updateHistory) {
-            updateUrlState({ view: 'math-detail', id: post.id });
-        }
-        const mathCanon = `https://dajavata.com/math/${encodeURIComponent(post.id)}`;
-        setPageSeo(post.title, summaryText || `${post.title} - 다자바타 수학 자료실`, mathCanon, post);
+        const bm = (post.book_meta && typeof post.book_meta === 'object') ? post.book_meta : {};
+        const catKey = getBookCatKey(post);
+        const catInfo = BOOK_CATEGORY_META[catKey] || BOOK_CATEGORY_META.stock;
+        const starsTxt = formatBookStars(bm.rating);
+        const toolMeta = bm.linkedTool && BOOK_LINKED_TOOL_META[bm.linkedTool] ? BOOK_LINKED_TOOL_META[bm.linkedTool] : null;
 
-        const { readMin: mathReadMin, quickScanHtml: mathQuickScanHtml } = buildArticleQuickScanHtml(post);
+        const summaryText = bm.oneLiner
+            || (post.quick_scan && post.quick_scan.summary)
+            || getBlocksText(post.blocks).substring(0, 140).replace(/\s+/g, ' ');
+        if (updateHistory) {
+            updateUrlState({ view: 'books-detail', id: post.id });
+        }
+        const bookCanon = `https://dajavata.com/books/${encodeURIComponent(post.id)}`;
+        setPageSeo(post.title, summaryText || `${post.title} - 다자바타 투자 서재 · 북리뷰`, bookCanon, post);
+
+        const { readMin: bookReadMin, quickScanHtml: bookQuickScanHtml } = buildArticleQuickScanHtml(post);
+        const hasBookMeta = Boolean(bm.bookTitle || bm.bookAuthor || bm.oneLiner || bm.targetReader || starsTxt || toolMeta);
+        const bookMetaCardHtml = hasBookMeta ? `
+            <div class="book-meta-card">
+                <div class="book-meta-top">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span class="book-cat-badge ${catInfo.cls}">${catInfo.icon} ${catInfo.label}</span>
+                        ${bm.bookTitle ? `<span class="book-meta-title">『${escapeHtml(bm.bookTitle)}』</span>` : ''}
+                        ${bm.bookAuthor ? `<span style="font-size:13px; color:var(--text-muted);">${escapeHtml(bm.bookAuthor)} 저</span>` : ''}
+                    </div>
+                    ${starsTxt ? `<span class="book-rating-badge">${escapeHtml(starsTxt)}</span>` : ''}
+                </div>
+                ${bm.oneLiner ? `<div class="book-meta-oneliner">💡 <strong>한 줄 통찰:</strong> ${escapeHtml(bm.oneLiner)}</div>` : ''}
+                <div class="book-meta-foot">
+                    <span>${bm.targetReader ? `🎯 추천 독자: ${escapeHtml(bm.targetReader)}` : '📚 DAJAVATA 투자 아카이브 큐레이션 서평'}</span>
+                    ${toolMeta ? `<button type="button" class="book-tool-cta" id="book-detail-tool-btn" data-book-tool="${escapeHtml(bm.linkedTool)}"><i class="ph ${toolMeta.icon}"></i> ${toolMeta.label} →</button>` : ''}
+                </div>
+            </div>
+        ` : '';
 
         tr.innerHTML = `
             <td colspan="10" style="padding: 24px 20px;">
@@ -3866,90 +4028,96 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="insight-meta-bar">
                         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                             <i class="ph ph-calendar"></i>
-                            <span>작성일: ${escapeHtml(post.date || '-')} · 읽기 약 ${mathReadMin}분</span>
-                            <span style="background:rgba(139,92,246,0.18); color:#c4b5fd; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:700; margin-left:6px;">수학 자료실</span>
+                            <span>작성일: ${escapeHtml(post.date || '-')} · 읽기 약 ${bookReadMin}분</span>
+                            <span class="book-cat-badge ${catInfo.cls}" style="margin-left:6px;">${catInfo.icon} 투자 서재 · ${catInfo.label}</span>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
-                            <button id="copy-math-link-btn" style="background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--text-main); padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                            <button id="copy-book-link-btn" style="background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--text-main); padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                 <i class="ph ph-share-network"></i> 링크 복사
                             </button>
                             ${window.isDajavataAdmin ? `
-                                <button id="single-admin-delete-math-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
+                                <button id="single-admin-delete-book-btn" data-id="${escapeHtml(post.id)}" style="background:rgba(239,68,68,0.18); border:1px solid #ef4444; color:#fca5a5; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
                                     <i class="ph ph-trash"></i> 삭제
                                 </button>
                             ` : ''}
                         </div>
                     </div>
 
-                    ${mathQuickScanHtml}
-                    <div id="math-spa-toc-slot"></div>
+                    ${bookMetaCardHtml}
+                    ${bookQuickScanHtml}
+                    <div id="book-spa-toc-slot"></div>
 
-                    <div class="insight-body-content" id="math-spa-body-content">
+                    <div class="insight-body-content" id="book-spa-body-content">
                         ${formattedContent}
                     </div>
 
-                    <div class="insight-disclaimer-card" style="background:rgba(56,189,248,0.06); border-color:rgba(56,189,248,0.28);">
-                        <div class="insight-disclaimer-header" style="color:#7dd3fc;">
-                            <i class="ph-bold ph-function"></i> 수학 아카이브 학습 안내
+                    <div class="insight-disclaimer-card" style="background:rgba(245,158,11,0.06); border-color:rgba(245,158,11,0.28);">
+                        <div class="insight-disclaimer-header" style="color:#fcd34d;">
+                            <i class="ph-bold ph-books"></i> 투자 서재 · 북리뷰 안내 및 면책 고지
                         </div>
                         <p class="insight-disclaimer-text">
-                            본 수학 자료는 핵심 개념 이해, 공식 유도 및 문제 해결 능력 향상을 위한 교육·학습 목적의 정리 콘텐츠입니다.
+                            본 서평은 도서 학습 기록 및 투자 사고력 확장을 위한 개인 리뷰이며, 특정 종목·부동산·금융상품의 매수·매도 권유나 수익 보장이 아닙니다. 모든 투자 판단의 책임은 본인에게 있습니다.
                         </p>
                     </div>
                 </div>
             </td>
         `;
         tbody.appendChild(tr);
-        mountArticleToc(tr, '#math-spa-toc-slot', 'math-spa');
-        mountArticleReadingStudio(tr, post, window.allMathPosts, renderSingleMath);
+        mountArticleToc(tr, '#book-spa-toc-slot', 'book-spa');
+        mountArticleReadingStudio(tr, post, window.allBookPosts, renderSingleBook);
         renderMathFormulasOnDemand(tr);
 
-        const copyBtn = document.getElementById('copy-math-link-btn');
+        const toolBtn = document.getElementById('book-detail-tool-btn');
+        if (toolBtn) {
+            toolBtn.addEventListener('click', () => openLinkedBookTool(toolBtn.getAttribute('data-book-tool')));
+        }
+        const copyBtn = document.getElementById('copy-book-link-btn');
         if (copyBtn) {
             copyBtn.addEventListener('click', () => {
                 const currentUrl = window.location.href;
                 if (navigator.clipboard && navigator.clipboard.writeText) {
                     navigator.clipboard.writeText(currentUrl).then(() => {
-                        showToast('수학 자료 링크가 클립보드에 복사되었습니다.');
+                        showToast('북리뷰 링크가 클립보드에 복사되었습니다.');
                     }).catch(() => {
                         showToast('링크 복사에 실패했습니다.');
                     });
                 }
             });
         }
-        const singleDelBtn = document.getElementById('single-admin-delete-math-btn');
+        const singleDelBtn = document.getElementById('single-admin-delete-book-btn');
         if (singleDelBtn) {
             singleDelBtn.addEventListener('click', () => {
-                if (window.deleteMathPost) window.deleteMathPost(post.id);
+                if (window.deleteBookPost) window.deleteBookPost(post.id);
             });
         }
 
         const footerTr = document.createElement('tr');
         footerTr.innerHTML = `
             <td colspan="10" class="center" style="padding: 24px 10px 40px;">
-                <button id="back-to-math" style="padding: 10px 22px; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s ease;">
-                    <i class="ph ph-arrow-left"></i> 수학 자료실 목록으로 돌아가기
+                <button id="back-to-books" style="padding: 10px 22px; background: var(--bg-card); color: var(--text-main); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; transition: all 0.2s ease;">
+                    <i class="ph ph-arrow-left"></i> 투자 서재 · 북리뷰 목록으로 돌아가기
                 </button>
             </td>
         `;
         tbody.appendChild(footerTr);
-        document.getElementById('back-to-math').addEventListener('click', () => {
+        document.getElementById('back-to-books').addEventListener('click', () => {
             const currentTableEl = document.getElementById('theme-table');
             if (currentTableEl) {
                 currentTableEl.classList.remove('single-insight-table');
                 const tc = currentTableEl.closest('.table-container');
                 if (tc) tc.classList.remove('is-article-view');
             }
-            headerTitle.textContent = "수학 자료실";
-            themeBadge.textContent = "수학 아카이브";
-            updateUrlState({ view: 'math', id: null });
-            setPageSeo("수학 자료실", "다자바타 수학 아카이브 — 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 자료실", "https://dajavata.com/math/");
+            headerTitle.textContent = "투자 서재 · 북리뷰";
+            themeBadge.textContent = "투자 아카이브";
+            updateUrlState({ view: 'books', id: null });
+            setPageSeo("투자 서재 · 북리뷰", "다자바타 투자 아카이브 — 주식·경제·거시·부동산·투자심리 필독서 실전 북리뷰와 핵심 통찰 아카이브", "https://dajavata.com/books/");
             scrollToTopInstantly();
-            renderTable(window.allMathPosts, 'math');
+            renderTable(window.allBookPosts, 'books');
         });
 
         applyArticleInitialScroll(post.id);
     }
+    const renderSingleMath = renderSingleBook;
 
     // 테마 상세 로드 (3단계 장애 방지 캐싱 & 글로벌 프리페치 엔진)
     async function loadThemeDetails(themeName) {
@@ -4328,13 +4496,13 @@ document.addEventListener('DOMContentLoaded', () => {
             if (li) li.click();
         },
         async getAllPosts() {
-            const [company, learning, insights, math] = await Promise.all([
+            const [company, learning, insights, books] = await Promise.all([
                 loadCompanyPosts(),
                 loadLearningPosts(),
                 loadInsights(),
-                loadMathPosts()
+                loadBookPosts()
             ]);
-            return { company, learning, insights, math };
+            return { company, learning, insights, books, math: books };
         },
         async openArticle(cat, id) {
             showDefaultView(false);
@@ -4348,11 +4516,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 const posts = await loadLearningPosts();
                 const post = (posts || []).find(p => String(p.id) === String(id));
                 if (post) renderSingleLearning(post);
-            } else if (cat === 'math') {
-                currentMode = 'math';
-                const posts = await loadMathPosts();
+            } else if (cat === 'books' || cat === 'math') {
+                currentMode = 'books';
+                const posts = await loadBookPosts();
                 const post = (posts || []).find(p => String(p.id) === String(id));
-                if (post) renderSingleMath(post);
+                if (post) renderSingleBook(post);
             } else {
                 currentMode = 'insights';
                 const posts = await loadInsights();
@@ -4593,30 +4761,31 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // 수학 아카이브 (수학 자료실) 메뉴 클릭 이벤트
-    const mathMenus = document.querySelectorAll('#math-menu-list li');
-    mathMenus.forEach(menu => {
+    // 투자 아카이브 (투자 서재 · 북리뷰) 메뉴 클릭 이벤트
+    const booksMenus = document.querySelectorAll('#books-menu-list li, #math-menu-list li');
+    booksMenus.forEach(menu => {
         menu.addEventListener('click', async (e) => {
             e.preventDefault();
-            currentMode = 'math';
+            currentMode = 'books';
+            window._activeBookCategory = 'all';
             showDefaultView();
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
             menu.classList.add('active');
 
-            headerTitle.textContent = "수학 자료실";
-            themeBadge.textContent = "수학 아카이브";
+            headerTitle.textContent = "투자 서재 · 북리뷰";
+            themeBadge.textContent = "투자 아카이브";
             if (previousState) {
-                previousState.mode = 'math';
+                previousState.mode = 'books';
                 previousState.headerTitle = headerTitle.textContent;
                 previousState.themeBadge = themeBadge.textContent;
             }
-            updateUrlState({ view: 'math', id: null, name: null, tab: null, action: null });
-            setPageSeo("수학 자료실", "다자바타 수학 아카이브 — 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 자료실", "https://dajavata.com/math/");
+            updateUrlState({ view: 'books', id: null, name: null, tab: null, action: null, cat: null });
+            setPageSeo("투자 서재 · 북리뷰", "다자바타 투자 아카이브 — 주식·경제·거시·부동산·투자심리 필독서 실전 북리뷰와 핵심 통찰 아카이브", "https://dajavata.com/books/");
             if (window.updateAdminUI) window.updateAdminUI();
 
-            tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">수학 자료를 불러오는 중입니다...</td></tr>';
-            const posts = await loadMathPosts(true);
-            renderTable(posts, 'math');
+            tbody.innerHTML = '<tr><td colspan="10" class="center" style="padding: 40px; color: var(--text-muted);">투자 서재 · 북리뷰를 불러오는 중입니다...</td></tr>';
+            const posts = await loadBookPosts(true);
+            renderTable(posts, 'books');
         });
     });
 
@@ -5148,7 +5317,8 @@ document.addEventListener('DOMContentLoaded', () => {
         window.deleteInsightPost = async function () {};
         window.deleteCompanyPost = async function () {};
         window.deleteLearningPost = async function () {};
-        window.deleteMathPost = async function () {};
+        window.deleteBookPost = async function () {};
+        window.deleteMathPost = window.deleteBookPost;
         updateAdminUI();
     }
 

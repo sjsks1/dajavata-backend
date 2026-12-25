@@ -45,10 +45,10 @@
                     canon = 'https://dajavata.com/learning/';
                 } else if (viewParam === 'learning-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
                     canon = 'https://dajavata.com/learning/' + encodeURIComponent(idParam);
-                } else if (viewParam === 'math') {
-                    canon = 'https://dajavata.com/math/';
-                } else if (viewParam === 'math-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
-                    canon = 'https://dajavata.com/math/' + encodeURIComponent(idParam);
+                } else if (viewParam === 'books' || viewParam === 'math') {
+                    canon = 'https://dajavata.com/books/';
+                } else if ((viewParam === 'books-detail' || viewParam === 'math-detail') && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
+                    canon = 'https://dajavata.com/books/' + encodeURIComponent(idParam);
                 } else {
                     // SPA 기능 뷰(?view=scanner, market-note, quant, themes, insights-detail 등)는 루트 표준 URL로 통합하여 GSC 404/중복 방지
                     canon = 'https://dajavata.com/';
@@ -158,7 +158,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/bold/style.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/fill/style.css" />
     <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint, deep-link promoted immediately) -->
-    <link rel="stylesheet" href="style.css?v=25">
+    <link rel="stylesheet" href="style.css?v=26">
     <link rel="stylesheet" href="community_hub.css?v=20">
     <link rel="stylesheet" href="dajavata_pro.css?v=11">
     <link rel="stylesheet" href="mobile.css?v=10">
@@ -264,7 +264,7 @@
                         <li><a href="/learning/learn_20261210_ict_smc">ICT·SMC 스마트머니 8대 구조(OB·FVG·IFVG·BPR) 해석법</a></li>
                         <li><a href="/learning/learn_20261210_ma_volume">이동평균선 배열과 거래량 추세 읽기</a></li>
                         <li><a href="/learning/learn_20261210_bb_rsi">볼린저밴드와 Wilder RSI(14) 모멘텀 해석법</a></li>
-                        <li><a href="/math/">수학 자료실 아카이브</a></li>
+                        <li><a href="/books/">투자 서재 · 북리뷰 아카이브</a></li>
                         <li><a href="/guide/chart-scanner">AI 차트 스캐너 기능 가이드</a></li>
                         <li><a href="/guide/formula-studio">보조지표 도서관 · 캔들색칠 · 패턴 신호 가이드</a></li>
                         <li><a href="/guide/accumulation">외국인·기관 추정 매집가 &amp; VPVR 가이드</a></li>
@@ -328,12 +328,12 @@
                     </ul>
                 </div>
                 <div class="menu-section">
-                    <h3>수학 아카이브</h3>
-                    <ul id="math-menu-list">
-                        <li data-action="math">
-                            <a href="/math/"><i class="ph-fill ph-function" style="color: #a78bfa;"></i> 수학 자료실
+                    <h3>투자 아카이브</h3>
+                    <ul id="books-menu-list">
+                        <li data-action="books">
+                            <a href="/books/"><i class="ph-fill ph-books" style="color: #f59e0b;"></i> 투자 서재 · 북리뷰
                                 <span
-                                    style="background: linear-gradient(135deg, #8b5cf6, #3b82f6); color: white; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-left: 4px;">MATH</span>
+                                    style="background: linear-gradient(135deg, #f59e0b, #10b981); color: #052e16; font-size: 9.5px; font-weight: 900; padding: 1px 5px; border-radius: 4px; margin-left: 4px;">BOOK</span>
                             </a>
                         </li>
                     </ul>
@@ -926,7 +926,7 @@
     <script defer src="trader_room.js?v=43"></script>
     <script defer src="quant_hub.js?v=43"></script>
     <script defer src="community_hub.js?v=63"></script>
-    <script defer src="app.js?v=99"></script>
+    <script defer src="app.js?v=100"></script>
     <script defer src="dajavata_pro.js?v=32"></script>
     <script defer src="mobile_ux.js?v=10"></script>
     <script defer src="market_note.js?v=24"></script>

@@ -934,41 +934,83 @@ def delete_learning_post(req: AdminDeletePostRequest):
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
 
 # ==============================================================================
-# 수학 아카이브 (수학 자료실) 전용 독립 DB & API
+# 투자 아카이브 (투자 서재 · 북리뷰) 전용 독립 DB & API (+ /api/math 하위호환 별칭)
 # ==============================================================================
+BOOKS_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "books_db.json")
 MATH_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "math_db.json")
 
-def load_local_math_db():
-    """로컬 math_db.json에서 수학 자료 목록을 즉각 로드"""
-    if os.path.exists(MATH_DB_PATH):
+def _sanitize_book_meta(meta):
+    """도서 북리뷰 메타데이터 안전 정제 (XSS 차단 + 수치 범위 보정)"""
+    if not isinstance(meta, dict):
+        return None
+    allowed_cats = {"stock", "economy", "realestate", "mindset"}
+    allowed_tools = {"", "scanner", "quant", "risk", "market-note", "themes"}
+    cat = str(meta.get("bookCategory") or meta.get("category") or "stock").strip().lower()
+    if cat not in allowed_cats:
+        cat = "stock"
+    tool = str(meta.get("linkedTool") or "").strip().lower()
+    if tool not in allowed_tools:
+        tool = ""
+    raw_rating = meta.get("rating")
+    try:
+        rating_val = round(min(5.0, max(1.0, float(raw_rating))), 1) if raw_rating not in (None, "") else 5.0
+    except Exception:
+        rating_val = 5.0
+    def _clean_plain(val, limit):
+        txt = sanitize_html_content(str(val or ""))
+        txt = re.sub(r"<[^>]+>", "", txt).strip()
+        return txt[:limit]
+
+    clean = {
+        "bookTitle": _clean_plain(meta.get("bookTitle"), 140),
+        "bookAuthor": _clean_plain(meta.get("bookAuthor"), 100),
+        "bookCategory": cat,
+        "rating": rating_val,
+        "oneLiner": _clean_plain(meta.get("oneLiner"), 240),
+        "targetReader": _clean_plain(meta.get("targetReader"), 160),
+        "linkedTool": tool,
+    }
+    return clean
+
+def load_local_books_db():
+    """로컬 books_db.json에서 투자 서재 · 북리뷰 목록을 즉각 로드"""
+    if os.path.exists(BOOKS_DB_PATH):
         try:
-            with open(MATH_DB_PATH, "r", encoding="utf-8") as f:
+            with open(BOOKS_DB_PATH, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if data and isinstance(data.get("posts"), list):
                     return data
         except Exception as e:
-            print(f"Error loading math_db.json: {e}")
+            print(f"Error loading books_db.json: {e}")
     return {"posts": []}
 
-def save_local_math_db(data):
-    """math_db.json에 수학 자료 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
+def save_local_books_db(data):
+    """books_db.json에 북리뷰 데이터를 안전하게 원자적 저장 및 3개 디렉터리 동기화"""
     with _JSON_IO_LOCK:
-        _write_json_atomic(MATH_DB_PATH, data, indent=2)
+        _write_json_atomic(BOOKS_DB_PATH, data, indent=2)
         try:
-            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "math_db.json"))
-            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "math_db.json"))
+            root_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "books_db.json"))
+            dist_data_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "books_db.json"))
             for target_p in [root_data_path, dist_data_path]:
                 if os.path.exists(os.path.dirname(target_p)):
                     _write_json_atomic(target_p, data, indent=2)
         except Exception as sync_e:
-            print(f"Error syncing math_db: {sync_e}")
+            print(f"Error syncing books_db: {sync_e}")
 
-@app.get("/api/math")
-def get_math_posts():
-    return load_local_math_db()
+def load_local_math_db():
+    """구 수학 자료실 DB 하위호환 로더 (books_db 우선 반환)"""
+    return load_local_books_db()
 
-@app.post("/api/math/save")
-def save_math_post(req: AdminSavePostRequest):
+def save_local_math_db(data):
+    """구 수학 자료실 DB 하위호환 세이버"""
+    save_local_books_db(data)
+
+@app.get("/api/books")
+def get_book_posts():
+    return load_local_books_db()
+
+@app.post("/api/books/save")
+def save_book_post(req: AdminSavePostRequest):
     if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
@@ -976,15 +1018,18 @@ def save_math_post(req: AdminSavePostRequest):
     if not post or not post.get("title"):
         raise HTTPException(status_code=400, detail="Title is required")
 
+    raw_book_meta = post.get("book_meta") if isinstance(post, dict) else None
     post = sanitize_insight_post(post)
+    if raw_book_meta is not None:
+        post["book_meta"] = _sanitize_book_meta(raw_book_meta)
 
     with _JSON_IO_LOCK:
-        db = load_local_math_db()
+        db = load_local_books_db()
         posts = db.get("posts", [])
 
         post_id = post.get("id")
         if not post_id:
-            post_id = f"math_{int(time.time())}"
+            post_id = f"book_{int(time.time())}"
             post["id"] = post_id
 
         existing_idx = next((i for i, p in enumerate(posts) if str(p.get("id")) == str(post_id)), -1)
@@ -995,25 +1040,37 @@ def save_math_post(req: AdminSavePostRequest):
 
         db["posts"] = posts
         db["updated_at"] = now_kst().isoformat()
-        save_local_math_db(db)
+        save_local_books_db(db)
 
     return {"success": True, "post": post, "total": len(posts)}
 
-@app.post("/api/math/delete")
-def delete_math_post(req: AdminDeletePostRequest):
+@app.post("/api/books/delete")
+def delete_book_post(req: AdminDeletePostRequest):
     if not is_authorized_admin(token=req.token):
         raise HTTPException(status_code=403, detail="Unauthorized")
 
     with _JSON_IO_LOCK:
-        db = load_local_math_db()
+        db = load_local_books_db()
         posts = db.get("posts", [])
         posts = [p for p in posts if str(p.get("id")) != str(req.id)]
 
         db["posts"] = posts
         db["updated_at"] = now_kst().isoformat()
-        save_local_math_db(db)
+        save_local_books_db(db)
 
     return {"success": True, "deleted_id": req.id, "total": len(posts)}
+
+@app.get("/api/math")
+def get_math_posts():
+    return load_local_books_db()
+
+@app.post("/api/math/save")
+def save_math_post(req: AdminSavePostRequest):
+    return save_book_post(req)
+
+@app.post("/api/math/delete")
+def delete_math_post(req: AdminDeletePostRequest):
+    return delete_book_post(req)
 
 def is_valid_num(val):
     if val is None:

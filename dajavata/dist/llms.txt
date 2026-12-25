@@ -12,7 +12,7 @@
 - [DAJAVATA RSS 2.0 피드](https://dajavata.com/rss.xml): 기업분석 리포트·학습 자료·기능 가이드 최신 글 전체 본문 RSS 피드
 - [기업개요 및 차트분석 아카이브](https://dajavata.com/company/): OpenDART 연결 재무제표·KRX 수급·2년 이동평균선·ICT/SMC 3단 차트 심층 리포트
 - [기술적 분석 학습 아카데미](https://dajavata.com/learning/): 인터랙티브 3D 아이소메트릭 계측기 도해 포함 실전 차트·수급 학습 가이드
-- [수학 아카이브 · 수학 자료실](https://dajavata.com/math/): 핵심 수학 개념, 공식 유도, 문제 풀이 및 수리·퀀트 수학 정리 아카이브 (LaTeX 수식 지원)
+- [투자 아카이브 · 투자 서재 · 북리뷰](https://dajavata.com/books/): 주식·경제·거시·부동산·투자심리 핵심 서적의 실전 서평, 별점, 한 줄 통찰 및 다자바타 도구 연계 아카이브
 
 ## 대표 기능 가이드 (Static HTML)
 - [DAJAVATA 기능 가이드 허브](https://dajavata.com/guide/)
