@@ -2810,7 +2810,7 @@
                     const u = new URL(window.location.href);
                     if (tab === 'xray') u.searchParams.set('sub', 'xray');
                     else u.searchParams.delete('sub');
-                    window.history.replaceState({}, '', u.toString());
+                    window.history.replaceState(window.history.state || {}, '', u.toString());
                 } catch (e) {}
             }
             if (tab === 'xray') {
@@ -4160,7 +4160,7 @@
                     const u = new URL(window.location.href);
                     if (tab && tab !== 'risk') u.searchParams.set('sub', tab);
                     else u.searchParams.delete('sub');
-                    window.history.replaceState({}, '', u.toString());
+                    window.history.replaceState(window.history.state || {}, '', u.toString());
                 } catch (e) {}
             }
             if (tab === 'risk') {

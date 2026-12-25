@@ -824,7 +824,7 @@
                 ? { badge: '🟢 정상·우호 레짐 · 1.0R 표준 운용', riskPct: 1.0, border: 'rgba(16,185,129,0.45)', bg: 'rgba(16,185,129,0.10)', guide: '변동성 구조와 반도체·심리 지표가 우호적입니다. 계획된 주도주 돌파/눌림 타점에 표준 1.0R 운용이 가능합니다.' }
                 : { badge: '🟡 중립·선별 레짐 · 0.75R 권장', riskPct: 0.75, border: 'rgba(245,158,11,0.45)', bg: 'rgba(245,158,11,0.10)', guide: '혼조·방향성 탐색 구간입니다. 확실한 A급 주도주만 선별 진입하고 0.75R 비중으로 방어력을 유지하세요.' });
 
-        const playbookHtml = `
+        const playbookHtml = state.data ? `
             <div class="mn-panel" id="mn-regime-playbook-card" style="margin-bottom:14px; border-color:${regimeCfg.border}; background:${regimeCfg.bg};">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                     <div style="flex:1; min-width:240px;">
@@ -842,7 +842,7 @@
                     </button>
                 </div>
             </div>
-        `;
+        ` : '';
 
         return `
             ${playbookHtml}
@@ -1801,9 +1801,9 @@
             root.addEventListener('click', (ev) => {
                 const riskCalcBtn = ev.target.closest('[data-mn-open-calc-risk]');
                 if (riskCalcBtn) {
-                    const rVal = parseFloat(riskCalcBtn.getAttribute('data-mn-open-calc-risk')) || 1.0;
+                    const rMult = parseFloat(riskCalcBtn.getAttribute('data-mn-open-calc-risk')) || 1.0;
                     if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                        window.TraderRoom.navigate('trader-calc', { riskValue: rVal });
+                        window.TraderRoom.navigate('trader-calc', { riskMultiplier: rMult, source: 'regime-playbook' });
                     }
                     return;
                 }

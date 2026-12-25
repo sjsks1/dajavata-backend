@@ -760,8 +760,6 @@
 
     function normalizeCalcParams(raw = {}) {
         const p = (raw && typeof raw === 'object') ? raw : {};
-        const keys = Object.keys(p).filter(k => p[k] !== undefined && p[k] !== null && p[k] !== '');
-        const isExternalHandoff = keys.length > 0;
         const code = String(p.code || p.symbol || '').trim();
         const stockName = String(p.stockName || p.name || p.symbol || p.code || '').trim();
         const market = String(p.market || '').trim().toUpperCase();
@@ -784,6 +782,10 @@
         const hasValidEntry = Number.isFinite(entryNum) && entryNum > 0;
         const hasValidStop = Number.isFinite(stopNum) && stopNum > 0;
         const hasValidTarget = Number.isFinite(targetNum) && targetNum > 0;
+        // [v138 P0-07] Only treat as stock/price external handoff when stock identity OR price fields are actually provided
+        const hasStockIdentity = Boolean(code || stockName);
+        const isExternalHandoff = hasStockIdentity || hasValidEntry || hasValidStop || hasValidTarget;
+        const riskMultiplier = (Number.isFinite(Number(p.riskMultiplier)) && Number(p.riskMultiplier) > 0) ? Number(p.riskMultiplier) : '';
         const rawDir = String(p.direction || '').trim().toLowerCase();
         let direction = rawDir === 'short' ? 'Short' : (rawDir === 'long' ? 'Long' : '');
         if (!direction && assetType !== 'krx' && hasValidEntry && hasValidStop) {
@@ -804,6 +806,7 @@
             entryPrice: hasValidEntry ? entryNum : '',
             stopPrice: hasValidStop ? stopNum : '',
             targetPrice: hasValidTarget ? targetNum : '',
+            riskMultiplier,
             riskValue: (Number.isFinite(Number(p.riskValue)) && Number(p.riskValue) > 0) ? Number(p.riskValue) : '',
             isExternalHandoff,
             hasValidExternalPrices: hasValidEntry && hasValidStop,
@@ -992,6 +995,25 @@
                 focusList: rawObj.focusList !== undefined ? filterObjs(rawObj.focusList) : base.focusList,
             });
         },
+        redactFormulaVaultForVisitor(obj) {
+            // [v138 P1-01] Public Formula Privacy: never leak raw formula code inside general visitor Vault v3 backups
+            if (!obj || typeof obj !== 'object') return obj;
+            const ownerMode = !!(window.ChartFormulaStudio && typeof window.ChartFormulaStudio.isOwnerStudio === 'function' && window.ChartFormulaStudio.isOwnerStudio());
+            if (ownerMode) return obj;
+            const arr = Array.isArray(obj.formulas) ? obj.formulas : (Array.isArray(obj) ? obj : null);
+            if (!arr) return obj;
+            const safeList = arr.map(f => {
+                if (!f || typeof f !== 'object' || !f.id) return null;
+                return {
+                    id: f.id,
+                    name: f.name || f.id,
+                    kind: f.kind || 'indicator',
+                    libraryRef: true,
+                    params: (f.params && typeof f.params === 'object') ? { ...f.params } : {}
+                };
+            }).filter(Boolean);
+            return Array.isArray(obj) ? safeList : { ...obj, formulas: safeList };
+        },
         collectWorkspaceStores() {
             const stores = {};
             this.WORKSPACE_VAULT_KEYS.forEach(({ key, type }) => {
@@ -1006,7 +1028,7 @@
                     if (key === 'dajavata_formula_vault_v1' && window.ChartFormulaVault) {
                         const exportedF = window.ChartFormulaVault.exportAllSync();
                         if (exportedF && ((exportedF.formulas && exportedF.formulas.length > 0) || (exportedF.favorites && exportedF.favorites.length > 0))) {
-                            stores[key] = exportedF;
+                            stores[key] = this.redactFormulaVaultForVisitor(exportedF);
                             return;
                         }
                     }
@@ -1020,14 +1042,16 @@
                             if (key === 'dajavata_formula_vault_v1' && Array.isArray(parsed)) {
                                 let meta = {};
                                 try { meta = JSON.parse(localStorage.getItem('dajavata_formula_meta_v1') || '{}') || {}; } catch (em) {}
-                                stores[key] = {
+                                stores[key] = this.redactFormulaVaultForVisitor({
                                     schema: 'dajavata_formula_vault_v1',
                                     formulas: parsed,
                                     activeIds: Array.isArray(meta.activeIds) ? meta.activeIds : [],
                                     hiddenIds: Array.isArray(meta.hiddenIds) ? meta.hiddenIds : [],
                                     favorites: Array.isArray(meta.favorites) ? meta.favorites : [],
                                     ui: (meta.ui && typeof meta.ui === 'object') ? meta.ui : {}
-                                };
+                                });
+                            } else if (key === 'dajavata_formula_vault_v1') {
+                                stores[key] = this.redactFormulaVaultForVisitor(parsed);
                             } else {
                                 stores[key] = parsed;
                             }
@@ -1074,13 +1098,21 @@
                 return [];
             }
         },
-        saveRollbackSnapshot(reason = '복원 전 자동 백업') {
+        async saveRollbackSnapshot(reason = '복원 전 자동 백업', preloadedStores = null) {
             try {
+                const stores = preloadedStores ? { ...preloadedStores } : this.collectWorkspaceStores();
+                // [v138 P0-09] Hydrate >450KB IDB-only formulas before saving rollback snapshot so rollback never wipes formulas
+                if (!stores['dajavata_formula_vault_v1'] && !window.ChartFormulaVault) {
+                    try {
+                        const idbF = await this.readFormulaVaultIdbFallback();
+                        if (idbF) stores['dajavata_formula_vault_v1'] = this.redactFormulaVaultForVisitor(idbF);
+                    } catch (e) {}
+                }
                 const snap = {
                     id: 'rb_' + Date.now(),
                     createdAt: new Date().toISOString(),
                     reason,
-                    stores: this.collectWorkspaceStores()
+                    stores
                 };
                 const ring = this.loadRollbackSnapshots();
                 ring.unshift(snap);
@@ -1309,7 +1341,7 @@
             if (!stores['dajavata_formula_vault_v1'] && !window.ChartFormulaVault) {
                 try {
                     const idbFormula = await this.readFormulaVaultIdbFallback();
-                    if (idbFormula) stores['dajavata_formula_vault_v1'] = idbFormula;
+                    if (idbFormula) stores['dajavata_formula_vault_v1'] = this.redactFormulaVaultForVisitor(idbFormula);
                 } catch (e) {}
             }
             const payload = {
@@ -1328,10 +1360,17 @@
             URL.revokeObjectURL(url);
             try { localStorage.setItem('dajavata_trader_last_backup_ts', String(Date.now())); } catch (e) {}
         },
-        showVaultDiffModal(candidateStores, metaLabel, onSuccess) {
+        async showVaultDiffModal(candidateStores, metaLabel, onSuccess) {
             const old = document.getElementById('tw-vault-diff-modal');
             if (old) old.remove();
             const curStores = this.collectWorkspaceStores();
+            // [v138 P0-09] Hydrate >450KB IDB-only formulas so Diff preview & rollback snapshot accurately preserve them
+            if (!curStores['dajavata_formula_vault_v1'] && !window.ChartFormulaVault) {
+                try {
+                    const idbF = await this.readFormulaVaultIdbFallback();
+                    if (idbF) curStores['dajavata_formula_vault_v1'] = this.redactFormulaVaultForVisitor(idbF);
+                } catch (e) {}
+            }
             const availableSpecs = this.WORKSPACE_VAULT_KEYS.filter(spec => Object.prototype.hasOwnProperty.call(candidateStores, spec.key));
             if (!availableSpecs.length) {
                 alert('복원 가능한 워크스페이스 데이터가 없습니다.');
@@ -1396,13 +1435,13 @@
             modal.querySelector('#btn-vdiff-none')?.addEventListener('click', () => {
                 modal.querySelectorAll('.tw-vdiff-chk').forEach(c => { c.checked = false; });
             });
-            modal.querySelector('#btn-vdiff-confirm')?.addEventListener('click', () => {
+            modal.querySelector('#btn-vdiff-confirm')?.addEventListener('click', async () => {
                 const selectedKeys = Array.from(modal.querySelectorAll('.tw-vdiff-chk:checked')).map(c => c.value);
                 if (!selectedKeys.length) {
                     alert('최소 1개 이상의 모듈을 선택해 주세요.');
                     return;
                 }
-                const snapOk = this.saveRollbackSnapshot(`복원 전 자동 스냅샷 (${metaLabel})`);
+                const snapOk = await this.saveRollbackSnapshot(`복원 전 자동 스냅샷 (${metaLabel})`, curStores);
                 // [v135 P0-05] Warn and require explicit confirmation if rollback snapshot could not be persisted
                 if (!snapOk && !confirm('⚠️ 브라우저 저장 공간이 부족하여 복원 직전 롤백 스냅샷을 저장하지 못했습니다.\n스냅샷 없이 선택한 모듈 복원을 계속 진행할까요?')) {
                     return;
@@ -3114,6 +3153,49 @@
             const db = Storage.load();
             const profile = db.profile || {};
             const initialParams = normalizeCalcParams(rawInitialParams);
+            const baseDefRiskPct = Math.max(0.1, Number(profile.defaultRiskPercent) || 1.0);
+            const regimeRiskAppliedPct = initialParams.riskMultiplier
+                ? Number((baseDefRiskPct * initialParams.riskMultiplier).toFixed(2))
+                : (initialParams.riskValue && !initialParams.isExternalHandoff ? Number(initialParams.riskValue) : null);
+            initialParams.regimeRiskAppliedPct = regimeRiskAppliedPct;
+
+            // [v138 P1-08] Stock-only handoff (e.g. News Wire [계산기]): auto-hydrate live price & default -4%/+8% stop/target
+            let autoHydratedFromLive = false;
+            if (initialParams.isExternalHandoff && !initialParams.hasValidExternalPrices && (initialParams.code || initialParams.stockName)) {
+                const lookupCode = String(initialParams.code || '').trim().toUpperCase();
+                const lookupName = String(initialParams.stockName || '').trim().toLowerCase();
+                let livePx = 0;
+                const busQ = lookupCode ? getLiveBusQuote(lookupCode) : null;
+                if (busQ && busQ.price > 0) livePx = Number(busQ.price);
+                if (!(livePx > 0)) {
+                    const scannerSt = typeof window.ChartScanner?.getState === 'function' ? window.ChartScanner.getState() : null;
+                    const pools = [
+                        ...(Array.isArray(window.allStocks) ? window.allStocks : []),
+                        ...(Array.isArray(window.OVERSEAS_STOCKS) ? window.OVERSEAS_STOCKS : []),
+                        ...(Array.isArray(scannerSt?.overseasUniverse) ? scannerSt.overseasUniverse : [])
+                    ];
+                    const hit = pools.find(s => s && ((lookupCode && String(s.code || '').toUpperCase() === lookupCode) || (lookupName && String(s.name || '').toLowerCase() === lookupName)));
+                    if (hit) {
+                        const candPx = Number(hit.current_price || hit.price || 0);
+                        if (candPx > 0) livePx = candPx;
+                        if (!initialParams.stockName && hit.name) initialParams.stockName = hit.name;
+                    }
+                }
+                if (livePx > 0) {
+                    const isOv = initialParams.assetType === 'us';
+                    const snapTick = (v) => {
+                        if (isOv) return Number(v.toFixed(2));
+                        if (typeof snapToKrxTick === 'function') return snapToKrxTick(v);
+                        return Math.round(v);
+                    };
+                    const isShort = initialParams.direction === 'Short';
+                    initialParams.entryPrice = isOv ? Number(livePx.toFixed(2)) : Math.round(livePx);
+                    initialParams.stopPrice = snapTick(livePx * (isShort ? 1.04 : 0.96));
+                    initialParams.targetPrice = snapTick(livePx * (isShort ? 0.92 : 1.08));
+                    initialParams.hasValidExternalPrices = true;
+                    autoHydratedFromLive = true;
+                }
+            }
 
             let currentAsset = initialParams.assetType || 'krx'; // 'krx', 'us', 'futures', 'crypto', 'custom'
 
@@ -3124,20 +3206,32 @@
                     : `${Math.round(Number(v)).toLocaleString()}원`;
             };
             let handoffBannerHtml = '';
-            if (initialParams.isExternalHandoff) {
+            if (regimeRiskAppliedPct && !initialParams.isExternalHandoff) {
+                const multTag = initialParams.riskMultiplier ? ` = ${initialParams.riskMultiplier}R` : '';
+                handoffBannerHtml = `
+                    <div class="tw-calc-handoff-banner ok" id="tw-calc-handoff-banner">
+                        <span class="tw-ch-badge">🧭 장전 레짐 플레이북 적용됨</span>
+                        <span class="tw-ch-summary">
+                            권장 1회 리스크 <strong>${regimeRiskAppliedPct}%${multTag}</strong> (기본 ${baseDefRiskPct}% 기준)가 자동 세팅되었습니다. 원하는 종목을 검색하거나 진입·손절가를 입력해 주수를 산출하세요.
+                        </span>
+                    </div>
+                `;
+            } else if (initialParams.isExternalHandoff) {
                 if (initialParams.hasValidExternalPrices) {
                     const tfTxt = initialParams.timeframe ? ` · 주기 ${escHtml(initialParams.timeframe)}` : '';
                     const srcTxt = initialParams.source ? `[${escHtml(initialParams.source)}] ` : '';
                     const codeTxt = initialParams.code && !initialParams.stockName.includes(initialParams.code) ? ` (${escHtml(initialParams.code)})` : '';
+                    const badgeTxt = autoHydratedFromLive ? '📌 현재가 기준 자동 세팅' : '📥 차트 타점 수신';
+                    const subNote = autoHydratedFromLive ? ' (기본 손절 -4% / 목표 +8%)' : '';
                     handoffBannerHtml = `
                         <div class="tw-calc-handoff-banner ok" id="tw-calc-handoff-banner">
-                            <span class="tw-ch-badge">📥 차트 타점 수신</span>
+                            <span class="tw-ch-badge">${badgeTxt}</span>
                             <span class="tw-ch-summary">
                                 ${srcTxt}<strong>${escHtml(initialParams.stockName || initialParams.code || '종목')}</strong>${codeTxt}
                                 · <b>${escHtml(initialParams.market)}</b> · <b>${escHtml(initialParams.currency)}</b>${tfTxt}
                                 · 진입 <b>${fmtHandoffPx(initialParams.entryPrice)}</b>
                                 / 손절 <b>${fmtHandoffPx(initialParams.stopPrice)}</b>
-                                / 목표 <b>${fmtHandoffPx(initialParams.targetPrice)}</b>
+                                / 목표 <b>${fmtHandoffPx(initialParams.targetPrice)}</b>${subNote}
                             </span>
                         </div>
                     `;
@@ -3974,6 +4068,17 @@
                             if (rm === 'KOSPI' || rm === 'KOSDAQ') marketSelect.value = rm;
                         }
                     }
+                    // [v138 P1-08] Auto-toggle KRX ETF 0% tax mode when an ETF/ETN is selected from autocomplete
+                    const krxTaxSel = container.querySelector('#calc-krx-tax-mode');
+                    if (krxTaxSel && !isOverseas) {
+                        const isKrEtfSel = /\b(KODEX|TIGER|ACE|RISE|SOL|PLUS|HANARO|TIMEFOLIO|ARIRANG|KOSEF|KBSTAR|KOACT|WON|1Q|ETF|ETN)\b|ETF|ETN/i.test(`${stock.name || ''} ${stock.market || ''}`);
+                        krxTaxSel.value = isKrEtfSel ? 'etf' : 'stock';
+                        if (feeLabel) {
+                            feeLabel.textContent = isKrEtfSel
+                                ? "국내상장 ETF 거래세 비과세(0.00%) · 위탁수수료(0.015%) 실질 손익 반영"
+                                : "2026 국내주식 거래세(0.20%) 및 위탁수수료(0.015%) 실질 손익 반영";
+                        }
+                    }
 
                     // 당일 현재가 기준 3단계 가격 자동 주입 (롱/숏 방향에 맞게 손절·목표 자동 배치)
                     const liveBus = getLiveBusQuote(stock.code);
@@ -4667,12 +4772,13 @@
                 dynamicFields.addEventListener('change', recalc);
             }
 
-            // AI 차트 스캐너 등 외부에서 전달된 타점 파라미터가 있다면 우선 주입
-            if (initialParams.riskValue !== '' && initialParams.riskValue !== undefined && Number(initialParams.riskValue) > 0) {
+            // AI 차트 스캐너 또는 장전 레짐 플레이북에서 전달된 리스크/타점 파라미터 우선 주입
+            const effectiveInitRisk = initialParams.regimeRiskAppliedPct || (initialParams.riskValue !== '' && Number(initialParams.riskValue) > 0 ? Number(initialParams.riskValue) : null);
+            if (effectiveInitRisk && effectiveInitRisk > 0) {
                 riskMode = 'percent';
-                riskValInput.value = String(initialParams.riskValue);
+                riskValInput.value = String(effectiveInitRisk);
                 container.querySelectorAll('.tw-risk-pill').forEach(p => {
-                    p.classList.toggle('active', p.getAttribute('data-val') === String(initialParams.riskValue));
+                    p.classList.toggle('active', Math.abs(Number(p.getAttribute('data-val')) - effectiveInitRisk) < 1e-6);
                 });
             }
             if (initialParams.entryPrice !== '' && initialParams.entryPrice !== undefined) entryInput.value = initialParams.entryPrice;
@@ -6276,7 +6382,7 @@
                 ${(!isEdit && activeWlHoldings.length > 0) ? `
                     <div class="tw-calc-handoff-banner ok" style="margin-bottom:14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
                         <span class="tw-ch-badge">⭐ 워치리스트 → 청산 일지 1클릭 연동</span>
-                        <select id="j-from-watchlist-sel" aria-label="보유 워치리스트에서 청산 불러오기" style="flex:1; min-width:220px; max-width:440px; padding:7px 10px; border-radius:8px; border:1px solid rgba(56,189,248,0.4); background:rgba(15,23,42,0.75); color:#f8fafc; font-size:12.5px; font-weight:700;">
+                        <select id="j-from-watchlist-sel" class="tw-wl-select" aria-label="보유 워치리스트에서 청산 불러오기">
                             <option value="">⭐ 보유 워치리스트에서 청산 불러오기 (${activeWlHoldings.length}종목)...</option>
                             ${activeWlHoldings.map((w, idx) => {
                                 const liveQ = getLiveBusQuote(w.code);
@@ -8030,7 +8136,7 @@
         // [P1-03] 차트/브리핑→리스크 계산기 전송 핸드오프 세션 저장/복원 (민감 수치 URL 미노출)
         _saveCalcHandoff(params) {
             if (!params || typeof params !== 'object') return null;
-            const hasPayload = Number(params.entryPrice) > 0 || Number(params.stopPrice || params.stopLoss) > 0 || Number(params.targetPrice) > 0 || !!(params.stockName || params.symbol || params.code);
+            const hasPayload = Number(params.entryPrice) > 0 || Number(params.stopPrice || params.stopLoss) > 0 || Number(params.targetPrice) > 0 || Number(params.riskMultiplier) > 0 || Number(params.riskValue) > 0 || !!(params.stockName || params.symbol || params.code);
             if (!hasPayload) return null;
             const token = 'ho_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
             const safePayload = {
@@ -8047,6 +8153,8 @@
                 entryPrice: Number(params.entryPrice) || 0,
                 stopPrice: Number(params.stopPrice != null ? params.stopPrice : params.stopLoss) || 0,
                 targetPrice: Number(params.targetPrice) || 0,
+                riskMultiplier: Number(params.riskMultiplier) || 0,
+                riskValue: Number(params.riskValue) || 0,
                 savedAt: Date.now()
             };
             try {

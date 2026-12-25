@@ -6862,3 +6862,109 @@ body.light-theme .cs-ind-collapse-btn:hover {
     color: #0369a1;
     border-color: #0284c7;
 }
+
+/* [v138 P1-10 / U-03] Watchlist Signal Scan Controls & Hit Badges (Dark + WCAG AA Light) */
+.cs-wl-scan-btn,
+.cs-wl-only-hits-btn {
+    margin-left: 6px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+.cs-wl-scan-btn {
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fbbf24;
+}
+.cs-wl-scan-btn:hover {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: #fbbf24;
+}
+.cs-wl-only-hits-btn {
+    border: 1px solid rgba(16, 185, 129, 0.42);
+    background: rgba(16, 185, 129, 0.12);
+    color: #34d399;
+}
+.cs-wl-only-hits-btn.active {
+    background: rgba(16, 185, 129, 0.28);
+    border-color: #10b981;
+    color: #ecfdf5;
+}
+.cs-wl-hit-pill {
+    margin-top: 4px;
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 800;
+    background: rgba(16, 185, 129, 0.18);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.4);
+}
+body.light-theme .cs-wl-scan-btn {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #d97706;
+}
+body.light-theme .cs-wl-scan-btn:hover {
+    background: #fde68a;
+}
+body.light-theme .cs-wl-only-hits-btn {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #059669;
+}
+body.light-theme .cs-wl-only-hits-btn.active {
+    background: #059669;
+    color: #ffffff;
+    border-color: #047857;
+}
+body.light-theme .cs-wl-hit-pill {
+    background: #ecfdf5;
+    color: #047857;
+    border-color: #10b981;
+}
+
+/* [v138 U-06] Consensus Radar 1-click Horizontal Level & Alert Micro-Buttons */
+.cql-cons-micro-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+.cql-cons-micro-btn {
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 10.5px;
+    font-weight: 700;
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    background: rgba(56, 189, 248, 0.12);
+    color: #7dd3fc;
+    cursor: pointer;
+}
+.cql-cons-micro-btn:hover {
+    background: rgba(56, 189, 248, 0.26);
+    color: #ffffff;
+}
+.cql-cons-micro-btn.is-alert {
+    border-color: rgba(251, 191, 36, 0.45);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fbbf24;
+}
+.cql-cons-micro-btn.is-alert:hover {
+    background: rgba(245, 158, 11, 0.28);
+    color: #fef3c7;
+}
+body.light-theme .cql-cons-micro-btn {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #0284c7;
+}
+body.light-theme .cql-cons-micro-btn.is-alert {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: #d97706;
+}

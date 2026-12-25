@@ -12,6 +12,7 @@ import requests
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 }
+KST = datetime.timezone(datetime.timedelta(hours=9))
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BASE_DIR = os.path.dirname(_SCRIPT_DIR) if os.path.basename(_SCRIPT_DIR) == "dajavata_backend" else _SCRIPT_DIR
@@ -112,7 +113,7 @@ def build_kr_rising_and_promising(all_stocks, theme_details):
         pbr = float(s.get("PBR") or 0)
         raw_vol = s.get("volume")
         is_zero_vol_halted = (raw_vol is not None and float(raw_vol or 0) == 0 and day1 == 0 and day3 == 0)
-        is_high52_anomaly = (raw_high52 is None or high52 < 0)
+        is_high52_anomaly = (raw_high52 is None or (not math.isfinite(high52)) or high52 < 0)
         themes = stock_themes.get(code, [])
         primary_sector = themes[0] if themes else "일반산업"
 
@@ -1313,11 +1314,18 @@ def main():
 
     kr_latest_ipos.sort(key=lambda x: x["date"], reverse=True)
 
-    # [v133] 연도별 월간 상장 건수 동적 집계 (2026~2027+ 해넘이 자동 대응 + 직전 캐시 보존)
+    # [v133 / v138 P1-05] 연도별 월간 상장 건수 동적 집계 (해넘이 시 이전 월 실적 유실 방지 max 병합)
     prev_mf_early = (load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}
-    prev_2026_months = prev_mf_early.get("krIpoMonths2026")
+    prev_by_year = prev_mf_early.get("krIpoMonthsByYear") if isinstance(prev_mf_early.get("krIpoMonthsByYear"), dict) else {}
+    prev_2026_months = prev_mf_early.get("krIpoMonths2026") or prev_by_year.get("2026")
     fallback_2026_months = prev_2026_months if (isinstance(prev_2026_months, list) and len(prev_2026_months) == 12 and sum(prev_2026_months) > 0) else [4, 0, 9, 8, 4, 7, 7, 8, 9, 13, 12, 0]
-    kr_ipo_months_2026 = kr_ipo_months_by_year.get("2026") if sum(kr_ipo_months_by_year.get("2026") or []) > 0 else fallback_2026_months
+    for y_prev, m_prev in prev_by_year.items():
+        if not (isinstance(m_prev, list) and len(m_prev) == 12):
+            continue
+        cur_m = kr_ipo_months_by_year.get(y_prev) or [0] * 12
+        kr_ipo_months_by_year[y_prev] = [max(int(cur_m[i] or 0), int(m_prev[i] or 0)) for i in range(12)]
+    cur_2026 = kr_ipo_months_by_year.get("2026") or [0] * 12
+    kr_ipo_months_2026 = [max(int(cur_2026[i] or 0), int(fallback_2026_months[i] or 0)) for i in range(12)] if sum(cur_2026) > 0 else list(fallback_2026_months)
     kr_ipo_months_by_year["2026"] = kr_ipo_months_2026
     if cur_year_str not in kr_ipo_months_by_year:
         kr_ipo_months_by_year[cur_year_str] = [0] * 12
@@ -1328,10 +1336,16 @@ def main():
         {"y": 2021, "n": 135}, {"y": 2022, "n": 115}, {"y": 2023, "n": 128},
         {"y": 2024, "n": 116}, {"y": 2025, "n": 109}, {"y": 2026, "n": kr_ipo_total_2026}
     ]
-    # [v136 P1-18] Dynamically compute 2026 IPO proceeds instead of static hardcode
+    # [v136 P1-18 / v138 P1-05] Dynamically compute 2026 IPO proceeds while preserving higher prior YTD proceeds across year-rollover
+    prev_proc_map = {
+        int(x.get("y")): x
+        for x in (prev_mf_early.get("krIpoProceeds") or [])
+        if isinstance(x, dict) and str(x.get("y") or "").isdigit()
+    }
     proc_2026 = kr_ipo_proceeds_by_year.get("2026") or {}
-    co_2026 = round(float(proc_2026.get("co") or 0.0), 2)
-    spac_2026 = round(float(proc_2026.get("spac") or 0.0), 2)
+    prev_p26 = prev_proc_map.get(2026) or {}
+    co_2026 = round(max(float(proc_2026.get("co") or 0.0), float(prev_p26.get("co") or 0.0)), 2)
+    spac_2026 = round(max(float(proc_2026.get("spac") or 0.0), float(prev_p26.get("spac") or 0.0)), 2)
     kr_ipo_proceeds_list = [
         {"y": 2015, "co": 4.2, "spac": 0.4}, {"y": 2016, "co": 6.4, "spac": 0.3},
         {"y": 2017, "co": 7.8, "spac": 0.4}, {"y": 2018, "co": 2.9, "spac": 0.3},
@@ -1363,10 +1377,24 @@ def main():
         spx_monthly.append([spx_raw[-1][0], spx_raw[-1][1]])
 
     # Build Net Liquidity series: Fed Assets (walcl, $M) - TGA (tga, $M) - RRP (rrp, $B) in $Trillions
-    # [v136 P1-18] Chronological date-aligned join for both TGA & ON RRP (fixes subtracting today's single RRP from 80 historical weeks)
-    walcl_list = [x for x in (liq_raw.get("walcl") or []) if isinstance(x, list) and len(x) >= 2][-80:]
-    tga_rows = sorted([x for x in (liq_raw.get("tga") or []) if isinstance(x, list) and len(x) >= 2], key=lambda x: str(x[0]))
-    rrp_all_rows = sorted([x for x in (liq_raw.get("rrp") or []) if isinstance(x, list) and len(x) >= 2], key=lambda x: str(x[0]))
+    # [v136 P1-18 / v138 P1-05] Filter non-null finite points + chronological sort before two-pointer join
+    def _clean_ts_rows(raw_rows):
+        cleaned = []
+        for x in (raw_rows or []):
+            if not (isinstance(x, list) and len(x) >= 2 and x[0] is not None and x[1] is not None):
+                continue
+            try:
+                fv = float(x[1])
+                if math.isfinite(fv):
+                    cleaned.append([str(x[0]), fv])
+            except Exception:
+                continue
+        cleaned.sort(key=lambda r: r[0])
+        return cleaned
+
+    walcl_list = _clean_ts_rows(liq_raw.get("walcl"))[-80:]
+    tga_rows = _clean_ts_rows(liq_raw.get("tga"))
+    rrp_all_rows = _clean_ts_rows(liq_raw.get("rrp"))
     rrp_list = rrp_all_rows[-120:]
     vix_list = (liq_raw.get("vix") or [])[-120:]
     net_liq_series = []
@@ -1376,10 +1404,10 @@ def main():
     cur_rrp = float(rrp_all_rows[0][1]) if rrp_all_rows else 0.2
     for dt_w, w_val in walcl_list:
         dt_s = str(dt_w)
-        while t_idx < len(tga_rows) and str(tga_rows[t_idx][0]) <= dt_s:
+        while t_idx < len(tga_rows) and tga_rows[t_idx][0] <= dt_s:
             cur_tga = float(tga_rows[t_idx][1])
             t_idx += 1
-        while r_idx < len(rrp_all_rows) and str(rrp_all_rows[r_idx][0]) <= dt_s:
+        while r_idx < len(rrp_all_rows) and rrp_all_rows[r_idx][0] <= dt_s:
             cur_rrp = float(rrp_all_rows[r_idx][1])
             r_idx += 1
         net_t = round((float(w_val) / 1e6) - (cur_tga / 1e6) - (cur_rrp / 1e3), 3)
@@ -1908,7 +1936,7 @@ def main():
 
     def _clean_nan_rec(obj):
         if isinstance(obj, float):
-            return 0.0 if (math.isnan(obj) or math.isinf(obj)) else obj
+            return None if (math.isnan(obj) or math.isinf(obj)) else obj
         if isinstance(obj, dict):
             return {k: _clean_nan_rec(v) for k, v in obj.items()}
         if isinstance(obj, list):

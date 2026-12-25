@@ -292,7 +292,15 @@
     // ------------------------------------------------------------------------
     // Active Custom Chip Bar (#cs-custom-formula-active-bar)
     // ------------------------------------------------------------------------
-    function closeParamPop() {
+    function closeParamPop(revertIfDirty = false) {
+        if (state._paramPopPreviewTimer) {
+            clearTimeout(state._paramPopPreviewTimer);
+            state._paramPopPreviewTimer = null;
+        }
+        if (revertIfDirty && state._paramPopRevert) {
+            try { state._paramPopRevert(); } catch (e) {}
+        }
+        state._paramPopRevert = null;
         if (state.activeParamPop) {
             state.activeParamPop.remove();
             state.activeParamPop = null;
@@ -300,14 +308,27 @@
     }
 
     function openQuickParamPop(formula, anchorEl) {
-        closeParamPop();
+        closeParamPop(true);
         const V = window.ChartFormulaVault;
         if (!V || !formula) return;
         const ownerMode = isOwnerStudio();
-        const params = formula.params || {};
+        const origParams = { ...(formula.params || {}) };
+        const params = { ...origParams };
         const keys = Object.keys(params);
-        const libMatch = (V.getLibrary ? V.getLibrary() : []).find(x => x && x.id === formula.id);
-        const defaultParams = (libMatch && libMatch.params && typeof libMatch.params === 'object') ? libMatch.params : null;
+        let libList = V.getLibrary ? V.getLibrary() : [];
+        let libMatch = libList.find(x => x && x.id === formula.id);
+        let defaultParams = (libMatch && libMatch.params && typeof libMatch.params === 'object') ? libMatch.params : null;
+        let previewDirty = false;
+        let committed = false;
+
+        const revertToOrig = () => {
+            if (!previewDirty || committed) return;
+            previewDirty = false;
+            const curF = (V.getById && V.getById(formula.id)) || formula;
+            V.saveFormula({ ...curF, params: { ...origParams } });
+            recomputeAllActive();
+        };
+        state._paramPopRevert = revertToOrig;
 
         const pop = document.createElement('div');
         pop.className = 'cfs-param-pop';
@@ -324,11 +345,14 @@
                 </div>
             `).join('') : '<div style="font-size:11.5px; color:#94a3b8; margin-bottom:8px;">조절 가능한 숫자 변수가 없는 지표입니다.</div>'}
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:10px; flex-wrap:wrap;">
-                <div style="display:flex; gap:6px;">
+                <div style="display:flex; gap:6px;" id="cfs-pp-left-actions">
                     ${defaultParams && keys.length ? '<button type="button" class="cfs-btn" id="cfs-pp-reset" title="공식 기본값으로 되돌리기">↺ 기본값</button>' : ''}
                     ${ownerMode ? '<button type="button" class="cfs-btn" id="cfs-pp-edit">✏️ 전체 편집</button>' : ''}
                 </div>
-                ${keys.length ? '<button type="button" class="cfs-btn primary" id="cfs-pp-apply">적용</button>' : ''}
+                <div style="display:flex; gap:6px;">
+                    ${keys.length ? '<button type="button" class="cfs-btn" id="cfs-pp-cancel">취소</button>' : ''}
+                    ${keys.length ? '<button type="button" class="cfs-btn primary" id="cfs-pp-apply">적용</button>' : ''}
+                </div>
             </div>
         `;
         document.body.appendChild(pop);
@@ -340,35 +364,86 @@
         pop.style.left = `${left}px`;
         pop.style.top = `${top}px`;
 
-        pop.querySelector('#cfs-pp-close').addEventListener('click', closeParamPop);
+        const collectParams = () => {
+            const nextParams = { ...origParams };
+            pop.querySelectorAll('input[data-pp-key]').forEach(inp => {
+                const k = inp.getAttribute('data-pp-key');
+                const rawStr = String(inp.value == null ? '' : inp.value).trim();
+                // [v138 P2-01] Never coerce blank input to 0
+                if (rawStr === '') return;
+                const v = Number(rawStr);
+                if (Number.isFinite(v)) nextParams[k] = v;
+            });
+            return nextParams;
+        };
+
+        const bindResetBtn = (btnEl, defP) => {
+            if (!btnEl || !defP) return;
+            btnEl.addEventListener('click', () => {
+                committed = true;
+                const curF = (V.getById && V.getById(formula.id)) || formula;
+                V.saveFormula({ ...curF, params: { ...defP } });
+                closeParamPop(false);
+                recomputeAllActive();
+            });
+        };
+
+        // [v138 P2-01] Lazily load official library if not yet fetched so ↺ 기본값 always appears
+        if (!defaultParams && keys.length && typeof V.loadOfficialLibrary === 'function') {
+            Promise.resolve(V.loadOfficialLibrary()).then((loaded) => {
+                if (!pop.isConnected) return;
+                const found = (Array.isArray(loaded) ? loaded : (V.getLibrary ? V.getLibrary() : [])).find(x => x && x.id === formula.id);
+                if (found && found.params && typeof found.params === 'object') {
+                    defaultParams = found.params;
+                    const leftBox = pop.querySelector('#cfs-pp-left-actions');
+                    if (leftBox && !pop.querySelector('#cfs-pp-reset')) {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'cfs-btn';
+                        btn.id = 'cfs-pp-reset';
+                        btn.title = '공식 기본값으로 되돌리기';
+                        btn.textContent = '↺ 기본값';
+                        leftBox.prepend(btn);
+                        bindResetBtn(btn, defaultParams);
+                    }
+                }
+            }).catch(() => {});
+        }
+
+        // [v138 U-05] 60ms debounced live preview as user edits numeric params (reverts on Cancel/Escape)
+        pop.querySelectorAll('input[data-pp-key]').forEach(inp => {
+            inp.addEventListener('input', () => {
+                if (state._paramPopPreviewTimer) clearTimeout(state._paramPopPreviewTimer);
+                state._paramPopPreviewTimer = setTimeout(() => {
+                    if (!pop.isConnected) return;
+                    const nextParams = collectParams();
+                    previewDirty = true;
+                    const curF = (V.getById && V.getById(formula.id)) || formula;
+                    V.saveFormula({ ...curF, params: nextParams });
+                    recomputeAllActive();
+                }, 60);
+            });
+        });
+
+        pop.querySelector('#cfs-pp-close').addEventListener('click', () => closeParamPop(true));
+        const cancelBtn = pop.querySelector('#cfs-pp-cancel');
+        if (cancelBtn) cancelBtn.addEventListener('click', () => closeParamPop(true));
         const editBtn = pop.querySelector('#cfs-pp-edit');
         if (editBtn && ownerMode) {
             editBtn.addEventListener('click', () => {
-                closeParamPop();
+                closeParamPop(true);
                 openEditorModal(formula);
             });
         }
-        const resetBtn = pop.querySelector('#cfs-pp-reset');
-        if (resetBtn && defaultParams) {
-            resetBtn.addEventListener('click', () => {
-                const restored = { ...formula, params: { ...defaultParams } };
-                V.saveFormula(restored);
-                closeParamPop();
-                recomputeAllActive();
-            });
-        }
+        bindResetBtn(pop.querySelector('#cfs-pp-reset'), defaultParams);
         const applyBtn = pop.querySelector('#cfs-pp-apply');
         if (applyBtn) {
             applyBtn.addEventListener('click', () => {
-                const nextParams = { ...params };
-                pop.querySelectorAll('input[data-pp-key]').forEach(inp => {
-                    const k = inp.getAttribute('data-pp-key');
-                    const v = Number(inp.value);
-                    if (Number.isFinite(v)) nextParams[k] = v;
-                });
-                const updated = { ...formula, params: nextParams };
-                V.saveFormula(updated);
-                closeParamPop();
+                committed = true;
+                const nextParams = collectParams();
+                const curF = (V.getById && V.getById(formula.id)) || formula;
+                V.saveFormula({ ...curF, params: nextParams });
+                closeParamPop(false);
                 recomputeAllActive();
             });
         }
@@ -2829,8 +2904,8 @@
         window._cfsGlobalEventsBound = true;
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
-                if (state.activeParamPop) { closeParamPop(); return; }
-                if (state.activeModal) { closeActiveModal(); return; }
+                if (state.activeParamPop) { e.preventDefault(); e.stopPropagation(); closeParamPop(true); return; }
+                if (state.activeModal) { e.preventDefault(); e.stopPropagation(); closeActiveModal(); return; }
             }
             // [v133/v134] Owner-only stealth studio mode toggle: Ctrl + Shift + Alt + E (zero public buttons)
             if (e.ctrlKey && e.shiftKey && e.altKey && (e.key === 'E' || e.key === 'e')) {

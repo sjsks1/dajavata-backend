@@ -4,7 +4,7 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: geolocation=(), microphone=(), camera=()
-  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://cdn.jsdelivr.net https://unpkg.com https://translate.google.com https://translate.googleapis.com https://translate-pa.googleapis.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://translate.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://cdn.jsdelivr.net https://unpkg.com; connect-src 'self' https://dajavata-backend.onrender.com https://raw.githubusercontent.com https://cdn.jsdelivr.net https://cloudflareinsights.com https://translate.google.com https://translate.googleapis.com https://translate-pa.googleapis.com; frame-src 'self' https://translate.google.com; frame-ancestors 'self'; object-src 'none'; base-uri 'self'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com https://cdn.jsdelivr.net https://unpkg.com https://translate.google.com https://translate.googleapis.com https://translate-pa.googleapis.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://translate.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://cdn.jsdelivr.net https://unpkg.com; connect-src 'self' https://dajavata-backend.onrender.com https://raw.githubusercontent.com https://cdn.jsdelivr.net https://cloudflareinsights.com https://goodstock123.com https://api.allorigins.win https://api.codetabs.com https://translate.google.com https://translate.googleapis.com https://translate-pa.googleapis.com; frame-src 'self' https://translate.google.com; frame-ancestors 'self'; object-src 'none'; base-uri 'self'
 
 /
   Cache-Control: public, max-age=0, must-revalidate
@@ -19,6 +19,9 @@
   Cache-Control: public, max-age=60, stale-while-revalidate=300
 
 /data/company_images/*
+  Cache-Control: public, max-age=604800, immutable
+
+/data/post_images/*
   Cache-Control: public, max-age=604800, immutable
 
 /llms.txt
@@ -73,9 +76,6 @@
 /chart_formula_studio.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
-/chart_formula_studio.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
 /trader_room.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
@@ -103,36 +103,6 @@
 /chart_tv_legends.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
-/style.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/mobile.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/market_note.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/news_wire.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/chart_scanner.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/quant_hub.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/trader_room.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/community_hub.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/dajavata_pro.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
-/dajavata_suite.css
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
-
 /favicon.svg
   Cache-Control: public, max-age=604800
 
@@ -148,13 +118,13 @@
 /guide/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
-/guide/*.html
-  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
-
 /company/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
 /learning/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/math/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
 /about

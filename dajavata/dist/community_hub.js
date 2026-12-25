@@ -3346,13 +3346,32 @@
             if (data.indices && applyLiveIndicesToGroups(data.indices)) {
                 updated = true;
             }
+            // [v138 U-02] Broadcast live USD/KRW FX snapshot globally so TraderRoom / Pro / Suite never fall back to 1,380원
+            if (data.indices && data.indices.USDKRW && Number(data.indices.USDKRW.price) >= 900) {
+                const prevFxCache = window._dajavataMarketIndicesCache;
+                const prevIsLive = !!(prevFxCache && prevFxCache._isLive);
+                if (isLiveBackend || !prevIsLive) {
+                    window._dajavataMarketIndicesCache = {
+                        ...(prevFxCache || {}),
+                        indices: { ...((prevFxCache && prevFxCache.indices) || {}), ...data.indices },
+                        updated_at: data.updated_at || (prevFxCache && prevFxCache.updated_at) || '',
+                        _isLive: !!isLiveBackend
+                    };
+                    try {
+                        window.dispatchEvent(new CustomEvent('dajavata:fx-updated', {
+                            detail: { rate: Number(data.indices.USDKRW.price), updatedAt: data.updated_at || '', isLive: !!isLiveBackend }
+                        }));
+                    } catch (e) {}
+                }
+            }
             if (Array.isArray(data.topThemes) && data.topThemes.length >= 2) {
                 homeState.liveTopThemes = data.topThemes.slice(0, 4);
                 updated = true;
             }
-            if (data.updated_at && (!homeState.indicesUpdatedAt || String(data.updated_at) >= String(homeState.indicesUpdatedAt))) {
+            const isWarmingPayload = data.warming === true;
+            if (data.updated_at && (!isWarmingPayload || !homeState.indicesUpdatedAt) && (!homeState.indicesUpdatedAt || String(data.updated_at) >= String(homeState.indicesUpdatedAt))) {
                 homeState.indicesUpdatedAt = String(data.updated_at);
-                if (isLiveBackend) {
+                if (isLiveBackend && !isWarmingPayload) {
                     window._mainHomeLiveUpdatedAt = String(data.updated_at);
                     if (typeof window.updateDajavataHeaderBadge === 'function') {
                         window.updateDajavataHeaderBadge();
@@ -3438,15 +3457,17 @@
                     throw new Error('empty heatmap-live');
                 }
                 const isWarmingSeed = data.warming === true;
-                if (isWarmingSeed && (homeState.warmingRefetchCount || 0) < 2) {
-                    // [v136.1] 백엔드 SWR 콜드부트/갱신 시드는 즉시 표시하되 8.5초 뒤 최신 LIVE 응답을 자동 재조회하여 시각/시세 교체
+                const warmingDelays = [6000, 9000, 12000, 15000];
+                const warmCnt = homeState.warmingRefetchCount || 0;
+                if (isWarmingSeed && warmCnt < warmingDelays.length) {
+                    // [v136.1 / v138 P1-09] SWR warming seed: paint immediately without locking _liveLocked, poll up to 4 times with backoff
                     homeState.liveSyncStarted = false;
-                    homeState.warmingRefetchCount = (homeState.warmingRefetchCount || 0) + 1;
+                    homeState.warmingRefetchCount = warmCnt + 1;
                     if (homeState.warmingRefetchTimer) clearTimeout(homeState.warmingRefetchTimer);
                     homeState.warmingRefetchTimer = setTimeout(() => {
                         homeState.warmingRefetchTimer = null;
                         syncMainHomeLivePrices(false);
-                    }, 8500);
+                    }, warmingDelays[warmCnt]);
                 } else {
                     homeState.liveSyncStarted = true;
                     homeState.warmingRefetchCount = 0;
@@ -3468,7 +3489,7 @@
                         } catch (e) {}
                     }
                 }
-                const updated = applySnapshotPayload(data, true);
+                const updated = applySnapshotPayload(data, !isWarmingSeed);
                 const box = document.getElementById('main-home-dashboard');
                 if (updated && box && box.style.display !== 'none') {
                     renderMainHomeDashboardSafe(!forceFetch);
@@ -5183,12 +5204,19 @@
         pills.push(`<button type="button" class="mh-mp-pill${d7Lock > 0 ? ' warn' : ''}" data-mp-act="lockup">🚨 D-7 의무보유 해제 <b>${d7Lock}건</b>${d7High > 0 ? ` (5%↑ ${d7High})` : ''}</button>`);
         pills.push(`<button type="button" class="mh-mp-pill streak" data-mp-act="routine">🔥 연속 마켓체크 <b>${streak}일</b> · 1분 루틴 →</button>`);
 
-        // [v136 U-06] Conditional 1-line My Positions & Portfolio Heat Strip (0px for new visitors)
+        // [v136 U-06 / v138 P1-11/U-08] Conditional 1-line My Positions & Portfolio Heat Strip + Thesis Kill-Switch Alerts
         let myPosHtml = '';
         try {
             const wlRaw = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
             const wlArr = Array.isArray(wlRaw) ? wlRaw : [];
-            const activeHoldings = wlArr.filter(w => w && (Number(w.qty || 0) > 0 || Number(w.stopPrice || 0) > 0 || Number(w.targetPrice || 0) > 0));
+            const activeHoldings = wlArr
+                .filter(w => w && (Number(w.qty || 0) > 0 || Number(w.stopPrice || 0) > 0 || Number(w.targetPrice || 0) > 0))
+                .sort((a, b) => {
+                    const qa = Number(a.qty || 0) > 0 ? 1 : 0;
+                    const qb = Number(b.qty || 0) > 0 ? 1 : 0;
+                    if (qb !== qa) return qb - qa;
+                    return (Number(b.qty || 0) * Number(b.avgPrice || 0)) - (Number(a.qty || 0) * Number(a.avgPrice || 0));
+                });
             if (activeHoldings.length > 0) {
                 const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
                 const prof = (tdb && tdb.profile) || {};
@@ -5197,6 +5225,17 @@
                 const maxHeatPct = Number(prof.maxHeatPct) || 5.0;
                 let openRiskKrw = 0, heldCnt = 0;
                 const chips = [];
+                const thesisBreachByCode = new Map();
+                try {
+                    if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateAll === 'function') {
+                        const evalRes = window.DajavataThesisChecks.evaluateAll() || {};
+                        const trigCodes = Array.isArray(evalRes.triggeredCodes) ? evalRes.triggeredCodes : [];
+                        trigCodes.forEach(cRaw => {
+                            const c = String(cRaw || '').trim().toUpperCase();
+                            if (c) thesisBreachByCode.set(c, (evalRes.byCode && evalRes.byCode[c]) || { triggered: true });
+                        });
+                    }
+                } catch (te) {}
                 activeHoldings.forEach((w) => {
                     const code = String(w.code || '').trim().toUpperCase();
                     const isUs = /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code) && !/^[0-9][0-9A-Z]{5}$/.test(code);
@@ -5216,10 +5255,14 @@
                         const pnlPct = (avg > 0 && px > 0) ? (((w.direction === 'Short' ? (avg - px) : (px - avg)) / avg) * 100) : null;
                         const hitSl = sl > 0 && px > 0 && (w.direction === 'Short' ? px >= sl : px <= sl);
                         const hitTp = tp > 0 && px > 0 && (w.direction === 'Short' ? px <= tp : px >= tp);
-                        const flag = hitSl ? '🚨SL' : (hitTp ? '🎯TP' : '');
+                        const hasThesisBreach = thesisBreachByCode.has(code);
+                        const flag = hasThesisBreach ? '🛡️🚨' : (hitSl ? '🚨SL' : (hitTp ? '🎯TP' : ''));
                         const pctTxt = pnlPct != null ? ` ${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%` : '';
-                        const cls = hitSl ? 'warn' : (pnlPct != null && pnlPct >= 0 ? 'streak' : '');
-                        chips.push(`<button type="button" class="mh-mp-pill ${cls}" data-mh-pos-code="${esc(code)}" data-mh-pos-name="${esc(w.name || code)}">${flag ? flag + ' ' : ''}${esc(w.name || code)}<b>${pctTxt}</b></button>`);
+                        const cls = hasThesisBreach ? 'thesis-breach' : (hitSl ? 'warn' : (pnlPct != null && pnlPct >= 0 ? 'pos' : ''));
+                        const clickAttr = hasThesisBreach
+                            ? `data-mh-thesis-code="${esc(code)}" data-mh-thesis-name="${esc(w.name || code)}" title="보유 가설 킬스위치 경보 발동 — 클릭하여 가설 점검 모달 열기"`
+                            : `data-mh-pos-code="${esc(code)}" data-mh-pos-name="${esc(w.name || code)}"`;
+                        chips.push(`<button type="button" class="mh-mp-pill ${cls}" ${clickAttr}>${flag ? flag + ' ' : ''}${esc(w.name || code)}<b>${pctTxt}</b></button>`);
                     }
                 });
                 const heatPct = capKrw > 0 ? (openRiskKrw / capKrw) * 100 : 0;
@@ -5230,7 +5273,7 @@
                             📌 내 포지션 <b>${heldCnt || activeHoldings.length}종목</b> · Heat <b>${heatPct.toFixed(2)}%</b> / ${maxHeatPct.toFixed(1)}%
                         </button>
                         ${chips.join('')}
-                        <button type="button" class="mh-mp-pill" data-mp-act="watchlist">워치리스트 전체 →</button>
+                        <button type="button" class="mh-mp-pill right-edge" data-mp-act="watchlist">워치리스트 전체 →</button>
                     </div>
                 `;
             }
@@ -5238,6 +5281,19 @@
 
         slot.style.display = 'block';
         slot.innerHTML = `<div class="mh-macro-pulse-bar">${pills.join('')}</div>${myPosHtml}`;
+        slot.querySelectorAll('[data-mh-thesis-code]').forEach(b => {
+            b.addEventListener('click', () => {
+                const c = b.getAttribute('data-mh-thesis-code');
+                const n = b.getAttribute('data-mh-thesis-name') || c;
+                if (c && window.DajavataPro && typeof window.DajavataPro.openThesisModal === 'function') {
+                    window.DajavataPro.openThesisModal(c, n, () => {
+                        if (window._dajavataMarketNoteCache) renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
+                    });
+                } else if (c && typeof window.openInDajavataScanner === 'function') {
+                    window.openInDajavataScanner(c, n);
+                }
+            });
+        });
         slot.querySelectorAll('[data-mh-pos-code]').forEach(b => {
             b.addEventListener('click', () => {
                 const c = b.getAttribute('data-mh-pos-code');
@@ -5531,16 +5587,30 @@
         window.addEventListener('dajavata:live-quotes-updated', (ev) => {
             try {
                 const detail = (ev && ev.detail) || {};
+                const box = document.getElementById('main-home-dashboard');
+                if (box && box.style.display !== 'none' && window._dajavataMarketNoteCache) {
+                    renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
+                }
                 if (detail.source === 'heatmap-kr35' || detail.source === 'heatmap-us') return;
                 const qMap = (detail.quotes && typeof detail.quotes === 'object')
                     ? detail.quotes
                     : (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getAllQuotes === 'function' ? window.DajavataLiveQuotes.getAllQuotes() : null);
                 const changed = applyBusQuotesToSectorTrees(qMap);
-                const box = document.getElementById('main-home-dashboard');
                 if (changed && box && box.style.display !== 'none') {
                     renderMainHomeDashboardSafe(true);
                 }
             } catch (e) {}
+        });
+        // [v138 P1-11 / U-08] Live-sync Home My Positions & Thesis Kill-Switch bar when watchlist/thesis/vault updates
+        ['dajavata:watchlist-updated', 'dajavata:thesis-checks-updated', 'dajavata:vault-restored', 'dajavata:fx-updated'].forEach(evName => {
+            window.addEventListener(evName, () => {
+                try {
+                    const box = document.getElementById('main-home-dashboard');
+                    if (box && box.style.display !== 'none' && window._dajavataMarketNoteCache) {
+                        renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
+                    }
+                } catch (e) {}
+            });
         });
     }
 

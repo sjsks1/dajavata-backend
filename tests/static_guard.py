@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v137" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v138" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -644,7 +644,7 @@ def main():
         and "/guide/" in idx_html
         and "/guide/chart-scanner" in llms_txt
         and "Strict-Transport-Security" in headers_txt
-        and "/guide/*.html" in headers_txt
+        and "/guide/*" in headers_txt
         and "openScannerShortcutsModal" in cs_js
         and "exportScannerSummaryPng" in cs_js
         and "cs-btn-export-png" in cs_js
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v137" in sw_txt
+        "dajavata-static-v138" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1020,10 +1020,10 @@ def main():
         and "www.dajavata.com" not in rss_xml
         and 'hreflang="ko"' in idx_html
         and 'role="dialog" aria-modal="true" aria-labelledby="modal-legal-title"' in idx_html
-        and "chart_quant_lab.js?v=52" in idx_html
-        and "chart_scanner.js?v=111" in idx_html
-        and "chart_formula_studio.js?v=14" in idx_html
-        and "trader_room.js?v=42" in idx_html
+        and "chart_quant_lab.js?v=53" in idx_html
+        and "chart_scanner.js?v=112" in idx_html
+        and "chart_formula_studio.js?v=15" in idx_html
+        and "trader_room.js?v=43" in idx_html
         and "engineSpecs" not in cql_js
         and "cql-mtf-confluence-matrix" in cql_js
         and "atr_trail" in cql_js
@@ -1056,6 +1056,207 @@ def main():
         and "for _ in range(6):" in main_py
         and "allow_nan=False" in uq_py
         and "formula_library.json" in read_text(WORKFLOW),
+    )
+
+    # [v138] Python AST undefined-global check across core backend scripts (catches NameError like undefined KST at test time)
+    import ast, builtins
+    _py_builtins = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__", "__spec__", "__annotations__"}
+
+    def _find_undefined_globals(py_path: Path) -> list[str]:
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        undef: list[str] = []
+
+        def _collect_targets(node, out: set[str]):
+            if isinstance(node, ast.Name):
+                out.add(node.id)
+            elif isinstance(node, (ast.Tuple, ast.List)):
+                for e in node.elts:
+                    _collect_targets(e, out)
+            elif isinstance(node, ast.Starred):
+                _collect_targets(node.value, out)
+
+        def _collect_block_bindings(stmts, out: set[str]):
+            for st in stmts:
+                if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    out.add(st.name)
+                elif isinstance(st, ast.Import):
+                    for a in st.names:
+                        out.add(a.asname or a.name.split(".")[0])
+                elif isinstance(st, ast.ImportFrom):
+                    for a in st.names:
+                        if a.name != "*":
+                            out.add(a.asname or a.name)
+                elif isinstance(st, ast.Assign):
+                    for t in st.targets:
+                        _collect_targets(t, out)
+                elif isinstance(st, ast.AnnAssign) and st.target:
+                    _collect_targets(st.target, out)
+                elif isinstance(st, ast.AugAssign):
+                    _collect_targets(st.target, out)
+                elif isinstance(st, (ast.For, ast.AsyncFor)):
+                    _collect_targets(st.target, out)
+                    _collect_block_bindings(st.body, out)
+                    _collect_block_bindings(st.orelse, out)
+                elif isinstance(st, (ast.With, ast.AsyncWith)):
+                    for item in st.items:
+                        if item.optional_vars:
+                            _collect_targets(item.optional_vars, out)
+                    _collect_block_bindings(st.body, out)
+                elif isinstance(st, ast.If):
+                    _collect_block_bindings(st.body, out)
+                    _collect_block_bindings(st.orelse, out)
+                elif isinstance(st, ast.While):
+                    _collect_block_bindings(st.body, out)
+                    _collect_block_bindings(st.orelse, out)
+                elif isinstance(st, ast.Try):
+                    _collect_block_bindings(st.body, out)
+                    for h in st.handlers:
+                        if h.name:
+                            out.add(h.name)
+                        _collect_block_bindings(h.body, out)
+                    _collect_block_bindings(st.orelse, out)
+                    _collect_block_bindings(st.finalbody, out)
+                elif isinstance(st, (ast.Global, ast.Nonlocal)):
+                    out.update(st.names)
+                elif isinstance(st, ast.Expr) and isinstance(st.value, ast.NamedExpr):
+                    _collect_targets(st.value.target, out)
+
+        def _collect_walrus(node, out: set[str]):
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.NamedExpr):
+                    _collect_targets(sub.target, out)
+
+        mod_scope = set(_py_builtins)
+        _collect_block_bindings(tree.body, mod_scope)
+        _collect_walrus(tree, mod_scope)
+
+        def _visit(node, scopes: list[set[str]]):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for d in node.decorator_list:
+                    _visit(d, scopes)
+                for d in node.args.defaults + [x for x in node.args.kw_defaults if x is not None]:
+                    _visit(d, scopes)
+                if node.returns:
+                    _visit(node.returns, scopes)
+                local = set()
+                for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                    local.add(a.arg)
+                    if a.annotation:
+                        _visit(a.annotation, scopes)
+                if node.args.vararg:
+                    local.add(node.args.vararg.arg)
+                if node.args.kwarg:
+                    local.add(node.args.kwarg.arg)
+                _collect_block_bindings(node.body, local)
+                for st in node.body:
+                    _collect_walrus(st, local)
+                new_scopes = scopes + [local]
+                for st in node.body:
+                    _visit(st, new_scopes)
+                return
+            if isinstance(node, ast.Lambda):
+                for d in node.args.defaults + [x for x in node.args.kw_defaults if x is not None]:
+                    _visit(d, scopes)
+                local = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}
+                if node.args.vararg:
+                    local.add(node.args.vararg.arg)
+                if node.args.kwarg:
+                    local.add(node.args.kwarg.arg)
+                _visit(node.body, scopes + [local])
+                return
+            if isinstance(node, ast.ClassDef):
+                for d in node.decorator_list:
+                    _visit(d, scopes)
+                for b in node.bases:
+                    _visit(b, scopes)
+                for kw in node.keywords:
+                    _visit(kw.value, scopes)
+                cls_scope = set()
+                _collect_block_bindings(node.body, cls_scope)
+                for st in node.body:
+                    _visit(st, scopes + [cls_scope])
+                return
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                comp_scope = set()
+                cur_scopes = scopes + [comp_scope]
+                for gen in node.generators:
+                    _visit(gen.iter, cur_scopes)
+                    _collect_targets(gen.target, comp_scope)
+                    for cond in gen.ifs:
+                        _visit(cond, cur_scopes)
+                if isinstance(node, ast.DictComp):
+                    _visit(node.key, cur_scopes)
+                    _visit(node.value, cur_scopes)
+                else:
+                    _visit(node.elt, cur_scopes)
+                return
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                if not any(node.id in sc for sc in scopes):
+                    undef.append(f"{py_path.name}:{getattr(node, 'lineno', '?')}:{node.id}")
+                return
+            for child in ast.iter_child_nodes(node):
+                _visit(child, scopes)
+
+        for st in tree.body:
+            _visit(st, [mod_scope])
+        return sorted(set(undef))
+
+    ast_undef_all = []
+    for py_f in sorted(BACKEND.glob("*.py")):
+        ast_undef_all.extend(_find_undefined_globals(py_f))
+    check(
+        "v138 Python AST zero undefined globals across all dajavata_backend/*.py",
+        len(ast_undef_all) == 0,
+        f"undefined={ast_undef_all[:10]}",
+    )
+
+    llms_full_txt = read_text(DIST / "llms-full.txt")
+    llms_txt = read_text(DIST / "llms.txt")
+    math_idx_txt = read_text(DIST / "math" / "index.html")
+    check(
+        "v138 Post-v137 Full Master Package (28 Fixes + 8 Upgrades U-01..U-08: Watchdog, Backend SWR+ETag, Visitor Vault Redaction, Watchlist 4x Parallel Scan, Consensus HLine/Alert, Backtest Confirm Combo, ETF 10Y Sim, Live FX Bus, Thesis Home Bar, PWA/Headers/LLMs)",
+        "KST = datetime.timezone(datetime.timedelta(hours=9))" in uq_py
+        and "merge_with_channel_safeguard" in unw_py
+        and "_render_github_actions_watchdog" in main_py
+        and "_RAW_JSON_ETAG_CACHE" in main_py
+        and "_trigger_themes_bg_refresh" in main_py
+        and "_trigger_quant_hub_bg_refresh" in main_py
+        and "_load_theme_details_cached" in main_py
+        and "live_indices_fetched" in main_py
+        and "DefaultCookiePolicy" in main_py
+        and "DATA_CHANGED=1" in read_text(WORKFLOW)
+        and "cs-wl-only-hits-btn" in cs_js
+        and "addHorizontalLevel(" in cs_js
+        and "cfParamsById" in cs_js
+        and "cs-mob-fs-lock" in cs_js
+        and "allDiamonds: diamonds" in cql_js
+        and "cql-bt-confirm-sel" in cql_js
+        and "data-cons-hline" in cql_js
+        and "statusTxt: '표본 부족'" in cql_js
+        and "libraryRef: true" in cfv_js
+        and "_paramPopPreviewTimer" in cfs_js
+        and "cs-mob-fs-lock" in read_text(DIST / "mobile_ux.js")
+        and "etfCompareTickersKR" in qh_js
+        and "qh-etf-sim-box" in qh_js
+        and "ChartScanner.applyCompare" in qh_js
+        and "openThesisModal:" in pro_js
+        and "riskMultiplier:" in mn_js
+        and "redactFormulaVaultForVisitor" in tr_js
+        and "tw-wl-select" in tr_js
+        and "regimeRiskAppliedPct" in tr_js
+        and "dajavata:fx-updated" in ch_js
+        and "dajavata:fx-updated" in app_js
+        and "data-mh-thesis-code" in ch_js
+        and "isWarming" in nw_js
+        and "applyQuantPreset: function (p, opts)" in idx_html
+        and "!res.redirected" in sw_txt
+        and "https://goodstock123.com" in headers_txt
+        and "/math/*" in headers_txt
+        and "기술적 분석 인터랙티브 학습 자료" in llms_full_txt
+        and "기업개요 및 차트분석 심층 리포트" in llms_full_txt
+        and "/guide/formula-studio" in llms_txt
+        and "guide/index.html" not in rss_xml
+        and 'name="robots" content="noindex, follow"' in math_idx_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

@@ -503,8 +503,16 @@ def collect_sentiment_and_adr(existing_cache: Dict[str, Any]) -> Dict[str, Any]:
         try:
             last_dt = datetime.strptime(str(hist_rows[-1].get("date") or ""), "%Y-%m-%d").date()
             live_dt = datetime.strptime(str(live_biz), "%Y-%m-%d").date()
-            # More than 4 calendar days (e.g. missing mid-week trading days) -> backfill proxy gap
-            return (live_dt - last_dt).days > 4
+            if live_dt <= last_dt:
+                return False
+            # [v138 P2-07] Count intervening weekdays instead of calendar days (>1 missing weekday -> backfill)
+            cur = last_dt + timedelta(days=1)
+            biz_days = 0
+            while cur < live_dt:
+                if cur.weekday() < 5:
+                    biz_days += 1
+                cur += timedelta(days=1)
+            return biz_days > 1
         except Exception:
             return False
 

@@ -2202,7 +2202,9 @@
         try {
             const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
             const prof = (tdb && tdb.profile) || {};
-            capKrw = (Number(prof.accountBalance) || 0) + (Number(prof.usdAccountBalance) || 0) * fx;
+            const baseKrw = (prof.accountBalance !== undefined && prof.accountBalance !== null && prof.accountBalance !== '')
+                ? Number(prof.accountBalance) : 10000000;
+            capKrw = (Number.isFinite(baseKrw) ? baseKrw : 10000000) + (Number(prof.usdAccountBalance) || 0) * fx;
             maxHeatPct = Number(prof.maxHeatPct) || 5.0;
             const plans = Array.isArray(tdb.plans) ? tdb.plans : [];
             openPlans = plans.filter(p => p && !p.isSample && p.id !== 'plan-sample-1' && (p.status === '진행중' || p.status === '초안')).length;
@@ -3781,7 +3783,8 @@
         } else {
             const isUs = isUsStockSafe(stockObj);
             const roundPx = (v) => isUs ? Number(v.toFixed(2)) : Math.round(v);
-            const finalDir = dirNorm || 'Long';
+            const inferredDir = (!dirNorm && isUs && Number(slV) > 0 && Number(avgV) > 0 && Number(slV) > Number(avgV)) ? 'Short' : 'Long';
+            const finalDir = dirNorm || inferredDir;
             const isShort = finalDir === 'Short';
             list.unshift({
                 id: 'wl_' + Date.now(),
@@ -4281,12 +4284,13 @@
                 const it = list.find(x => x.code === cd);
                 if (!it || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
                 const isUs = isUsStockCode(cd);
+                const resolvedKrMkt = isUs ? 'US Equity' : ((typeof resolveKrMarket === 'function' ? resolveKrMarket({ code: cd, name: it.name }) : '') || 'KOSPI');
                 window.TraderRoom.navigate('trader-journal', {
                     action: 'newFromPlan',
                     plan: {
                         stockCode: cd,
                         stockName: it.name || cd,
-                        market: isUs ? 'US Equity' : 'KOSPI',
+                        market: resolvedKrMkt,
                         direction: it.direction || 'Long',
                         entryPrice: Number(it.avgPrice || it.lastPrice || 0),
                         exitPrice: Number(it.lastPrice || it.avgPrice || 0),
@@ -5182,7 +5186,12 @@
         refreshWatchlist: refreshWatchlistLivePrices,
         recordRecentStock,
         getLiveUsdKrw,
-        attachScannerHooks: attachProScannerHooks
+        attachScannerHooks: attachProScannerHooks,
+        openThesisModal: (code, name, onSaved, stockHint) => {
+            if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.openEditorModal === 'function') {
+                return window.DajavataThesisChecks.openEditorModal(code, name, onSaved, stockHint);
+            }
+        }
     };
 
     document.addEventListener('DOMContentLoaded', () => {

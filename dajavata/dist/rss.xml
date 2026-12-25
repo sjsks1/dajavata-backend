@@ -5,7 +5,7 @@
     <link>https://dajavata.com/</link>
     <description>국내·미국 주식 테마 수급, 외국인·기관 매집 분석, 심층 기업분석 리포트 및 기술적 분석 학습 아카이브</description>
     <language>ko</language>
-    <lastBuildDate>Fri, 25 Dec 2026 14:30:00 +0900</lastBuildDate>
+    <lastBuildDate>Fri, 25 Dec 2026 20:52:05 +0900</lastBuildDate>
     <atom:link href="https://dajavata.com/rss.xml" rel="self" type="application/rss+xml" />
     <item>
       <title>SK바이오팜(326030) 세노바메이트 실적 고성장과 방사성 항암제 임상 가시화 분석</title>
@@ -77,15 +77,6 @@
 <p>... 전문은 DAJAVATA 원문에서 확인하세요.</p>]]></description>
     </item>
     <item>
-      <title>보조지표 도서관 — 46종 큐레이션 캔들색칠 · 전략·패턴 신호 가이드 | DAJAVATA(다자바타)</title>
-      <link>https://dajavata.com/guide/formula-studio</link>
-      <guid isPermaLink="true">https://dajavata.com/guide/formula-studio</guid>
-      <pubDate>Fri, 25 Dec 2026 09:00:00 +0900</pubDate>
-      <category>기능가이드</category>
-      <dc:creator>DAJAVATA</dc:creator>
-      <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="보조지표 도서관 — 46종 큐레이션 캔들색칠 · 전략·패턴 신호 가이드 | DAJAVATA(다자바타)"/></p><p>다자바타 보조지표 도서관에 수록된 46종 큐레이션 보조지표(MACD·VW-MACD·Bill Williams MFI 4색 캔들색칠, 래리 윌리엄스·코너스 전략신호, 10대 캔들패턴, 강세약세 음영)를 1클릭으로 AI 차트 스캐너에 적용하는 가이드.</p>]]></description>
-    </item>
-    <item>
       <title>외국인·기관 추정 매집 가격대 &amp; 미국 대량거래 VPVR | DAJAVATA(다자바타)</title>
       <link>https://dajavata.com/guide/accumulation</link>
       <guid isPermaLink="true">https://dajavata.com/guide/accumulation</guid>
@@ -98,10 +89,10 @@
       <title>AI 차트 스캐너 — ICT·SMC 8대 구름대 &amp; 33대 퀀트 엔진(V1 18 + V2 15) | DAJAVATA(다자바타)</title>
       <link>https://dajavata.com/guide/chart-scanner</link>
       <guid isPermaLink="true">https://dajavata.com/guide/chart-scanner</guid>
-      <pubDate>Fri, 25 Dec 2026 00:00:00 +0900</pubDate>
+      <pubDate>Wed, 23 Dec 2026 00:00:00 +0900</pubDate>
       <category>기능가이드</category>
       <dc:creator>DAJAVATA</dc:creator>
-      <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="AI 차트 스캐너 — ICT·SMC 8대 구름대 &amp; 33대 퀀트 엔진 | DAJAVATA(다자바타)"/></p><p>국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 ICT FVG·오더블록·BPR, 33대 퀀트 엔진(V1 18 + V2 트레이딩뷰 TOP 15 5대 팩), 2분할 MTF 4단계, 바 리플레이와 과거 모의 백테스트를 무료로 활용하는 방법 안내.</p>]]></description>
+      <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="AI 차트 스캐너 — ICT·SMC 8대 구름대 &amp; 33대 퀀트 엔진(V1 18 + V2 15) | DAJAVATA(다자바타)"/></p><p>국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 ICT FVG·오더블록·BPR, 33대 퀀트 엔진(V1 18 + V2 트레이딩뷰 TOP 15 5대 팩), 2분할 MTF 4단계, 바 리플레이와 과거 모의 백테스트를 무료로 활용하는 방법 안내.</p>]]></description>
     </item>
     <item>
       <title>한·미 ETF 비교 스크리너 &amp; RRG 섹터 로테이션 레이더 | DAJAVATA(다자바타)</title>
@@ -111,6 +102,15 @@
       <category>기능가이드</category>
       <dc:creator>DAJAVATA</dc:creator>
       <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="한·미 ETF 비교 스크리너 &amp; RRG 섹터 로테이션 레이더 | DAJAVATA(다자바타)"/></p><p>국내·미국 대표 ETF 비교, 동종 피어 밸류에이션, 그리고 시장 중앙값 대비 4사분면 RRG(선도·개선·약화·침체) 테마 로테이션 분석 안내.</p>]]></description>
+    </item>
+    <item>
+      <title>보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 · 커스텀 오실레이터 가이드 | DAJAVATA(다자바타)</title>
+      <link>https://dajavata.com/guide/formula-studio</link>
+      <guid isPermaLink="true">https://dajavata.com/guide/formula-studio</guid>
+      <pubDate>Wed, 23 Dec 2026 00:00:00 +0900</pubDate>
+      <category>기능가이드</category>
+      <dc:creator>DAJAVATA</dc:creator>
+      <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 · 커스텀 오실레이터 가이드 | DAJAVATA(다자바타)"/></p><p>다자바타 보조지표 도서관에 수록된 46종 큐레이션 보조지표(MACD·VW-MACD·Bill Williams MFI 4색 캔들색칠, 래리 윌리엄스·코너스 전략신호, 10대 캔들패턴, 강세약세 배경음영)를 1클릭으로 AI 차트 스캐너에 적용하는 방법 안내.</p>]]></description>
     </item>
     <item>
       <title>포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트 | DAJAVATA(다자바타)</title>

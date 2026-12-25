@@ -653,7 +653,8 @@
         state.loading = false;
 
         if (liveData) {
-            // [v135 P1-12] Prevent stale Render live response from overwriting newer static snapshot via equal item timestamps
+            const isWarming = liveData.warming === true;
+            // [v135 P1-12 / v138 P1-03] Prevent stale Render live response from overwriting newer static snapshot, and auto-refetch warming seeds
             const curTs = Number(state.updatedTs || 0);
             const liveUpdTs = Number(liveData.updatedTs || 0);
             const curItemTs = state.items.length ? Math.max(...state.items.slice(0, 5).map((x) => Number(x.publishedTs || 0))) : 0;
@@ -663,7 +664,18 @@
                 : (liveItemTs > curItemTs);
             if (forceRefresh || !state.items.length || liveIsFresher) {
                 state.updatedTs = liveUpdTs || curTs;
-                applyPayload(liveData, '실시간 LIVE API', isPoll);
+                applyPayload(liveData, isWarming ? '캐시 시드 (실시간 갱신 중)' : '실시간 LIVE API', isPoll);
+            }
+            if (isWarming && !forceRefresh && (state._warmingRetryCnt || 0) < 2) {
+                state._warmingRetryCnt = (state._warmingRetryCnt || 0) + 1;
+                if (state._warmingTimer) clearTimeout(state._warmingTimer);
+                state._warmingTimer = setTimeout(() => {
+                    state._warmingTimer = null;
+                    if (isContainerVisible()) loadData({ isPoll: true });
+                }, 5500);
+            } else if (!isWarming) {
+                state._warmingRetryCnt = 0;
+                if (state._warmingTimer) { clearTimeout(state._warmingTimer); state._warmingTimer = null; }
             }
         } else if (forceRefresh) {
             state.liveError = true;

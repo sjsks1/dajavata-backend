@@ -87,9 +87,10 @@ jobs:
               exit 1
             fi
             git push
+            echo "DATA_CHANGED=1" >> "$GITHUB_ENV"
           fi
 
       - name: Ping IndexNow (best-effort SEO freshness signal)
-        if: always()
+        if: env.DATA_CHANGED == '1'
         run: |
           curl -fsS -m 8 "https://api.indexnow.org/indexnow?url=https://dajavata.com/&key=dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e" || true

@@ -681,6 +681,7 @@
         }
         const isPlausibleRaw = (raw) => {
             if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+            if (raw.libraryRef && typeof raw.id === 'string' && raw.id.trim().length > 0) return true;
             const hasName = typeof raw.name === 'string' && raw.name.trim().length > 0;
             const hasCode = (Array.isArray(raw.plots) && raw.plots.length > 0)
                 || (Array.isArray(raw.rules) && raw.rules.length > 0)
@@ -693,7 +694,22 @@
                 || (typeof raw.body === 'string' && raw.body.trim().length > 0);
             return hasName || hasCode;
         };
-        const normList = arr.filter(isPlausibleRaw).map(normalizeFormula).filter(Boolean);
+        const hydrateEntry = (raw) => {
+            // [v138 P1-01] Re-hydrate redacted libraryRef entries from official library while preserving user-tuned numeric params
+            if (raw && raw.libraryRef && raw.id) {
+                const libSrc = mem.library.find(x => x && x.id === raw.id) || mem.formulas.find(x => x && x.id === raw.id);
+                if (libSrc) {
+                    const copy = cloneDeep(libSrc);
+                    if (raw.params && typeof raw.params === 'object') {
+                        copy.params = { ...(libSrc.params || {}), ...raw.params };
+                    }
+                    return normalizeFormula(copy);
+                }
+                return null;
+            }
+            return normalizeFormula(raw);
+        };
+        const normList = arr.filter(isPlausibleRaw).map(hydrateEntry).filter(Boolean);
         if (arr.length > 0 && normList.length === 0) {
             return { ok: false, imported: 0, error: '유효한 수식 항목을 파싱할 수 없어 기존 보관함을 보존했습니다.' };
         }
@@ -764,10 +780,35 @@
     }
 
     // Synchronous Vault v3 compatibility (mirrors DajavataDrawingsVault)
+    // [v138 P1-01] Public Formula Privacy: redact official library code for general visitors (export { id, name, kind, libraryRef: true, params })
     function exportAllSync() {
+        const ownerMode = !!(window.ChartFormulaStudio && typeof window.ChartFormulaStudio.isOwnerStudio === 'function' && window.ChartFormulaStudio.isOwnerStudio());
+        const libIds = new Set((mem.library || []).map(x => x && x.id).filter(Boolean));
+        const safeFormulas = ownerMode
+            ? cloneDeep(mem.formulas)
+            : mem.formulas.map(f => {
+                if (!f || !f.id) return null;
+                const isOfficial = libIds.has(f.id) || String(f.id).startsWith('lib_') || f.source === 'library';
+                if (isOfficial) {
+                    return {
+                        id: f.id,
+                        name: f.name,
+                        kind: f.kind,
+                        libraryRef: true,
+                        params: (f.params && typeof f.params === 'object') ? cloneDeep(f.params) : {}
+                    };
+                }
+                return {
+                    id: f.id,
+                    name: f.name,
+                    kind: f.kind,
+                    libraryRef: true,
+                    params: (f.params && typeof f.params === 'object') ? cloneDeep(f.params) : {}
+                };
+            }).filter(Boolean);
         return {
             schema: 'dajavata_formula_vault_v1',
-            formulas: cloneDeep(mem.formulas),
+            formulas: safeFormulas,
             activeIds: mem.activeIds.slice(),
             hiddenIds: mem.hiddenIds.slice(),
             favorites: mem.favorites.slice(),

@@ -1348,6 +1348,19 @@ body.light-theme .al-scanner-imported-banner {
     background: rgba(16, 185, 129, 0.12);
     margin-left: auto;
 }
+.mh-mp-pill.pos {
+    border-color: rgba(16, 185, 129, 0.48);
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.12);
+}
+.mh-mp-pill.right-edge {
+    margin-left: auto;
+}
+.mh-mp-pill.thesis-breach {
+    border-color: rgba(244, 63, 94, 0.65);
+    color: #fda4af;
+    background: rgba(244, 63, 94, 0.16);
+}
 body.light-theme .mh-macro-pulse-bar {
     background: #ffffff;
     border-color: #cbd5e1;
@@ -1366,6 +1379,16 @@ body.light-theme .mh-mp-pill.streak {
     background: #ecfdf5;
     border-color: #10b981;
     color: #047857;
+}
+body.light-theme .mh-mp-pill.pos {
+    background: #ecfdf5;
+    border-color: #10b981;
+    color: #047857;
+}
+body.light-theme .mh-mp-pill.thesis-breach {
+    background: #fef2f2;
+    border-color: #e11d48;
+    color: #be123c;
 }
 .mh-treemap-viewport.mh-tm-my-mode .mh-tm-tile {
     opacity: 0.28;

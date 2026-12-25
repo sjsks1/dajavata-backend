@@ -740,4 +740,126 @@ body.light-theme .qh-sig-pill {
     border-color: #7dd3fc;
 }
 
+/* [v138 P1-10 / U-07] ETF Compare Drawer & 10-Year Compound Fee/Dividend Simulator (Dark + Light WCAG AA) */
+.qh-etf-cmp-drawer {
+    margin-bottom: 12px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    background: rgba(30, 41, 59, 0.78);
+    border: 1px solid rgba(56, 189, 248, 0.42);
+}
+.qh-etf-cmp-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.qh-etf-cmp-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #7dd3fc;
+}
+.qh-etf-cmp-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+}
+.qh-etf-cmp-card {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.68);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    font-size: 12px;
+}
+.qh-etf-cmp-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.qh-etf-cmp-card-name {
+    font-size: 13px;
+    color: #f8fafc;
+}
+.qh-etf-cmp-ticker {
+    font-family: monospace;
+    color: #38bdf8;
+}
+.qh-etf-cmp-kv {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 10px;
+    color: var(--text-muted);
+}
+.qh-etf-cmp-kv b {
+    color: var(--text-main);
+}
+.qh-etf-sim-grid {
+    margin-top: 10px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 8px;
+}
+.qh-etf-sim-box {
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.34);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.qh-etf-sim-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    color: #6ee7b7;
+}
+.qh-etf-sim-val {
+    font-size: 12.5px;
+    color: #f8fafc;
+}
+.qh-etf-sim-sub {
+    font-size: 11px;
+    color: #cbd5e1;
+}
+body.light-theme .qh-etf-cmp-drawer {
+    background: #f0f9ff;
+    border-color: #7dd3fc;
+}
+body.light-theme .qh-etf-cmp-title {
+    color: #0369a1;
+}
+body.light-theme .qh-etf-cmp-card {
+    background: #ffffff;
+    border-color: #cbd5e1;
+}
+body.light-theme .qh-etf-cmp-card-name {
+    color: #0f172a;
+}
+body.light-theme .qh-etf-cmp-ticker {
+    color: #0284c7;
+}
+body.light-theme .qh-etf-cmp-kv {
+    color: #475569;
+}
+body.light-theme .qh-etf-cmp-kv b {
+    color: #0f172a;
+}
+body.light-theme .qh-etf-sim-box {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+}
+body.light-theme .qh-etf-sim-lbl {
+    color: #047857;
+}
+body.light-theme .qh-etf-sim-val {
+    color: #064e3b;
+}
+body.light-theme .qh-etf-sim-sub {
+    color: #334155;
+}
+
 

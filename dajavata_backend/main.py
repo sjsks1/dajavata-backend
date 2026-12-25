@@ -13,10 +13,12 @@ import secrets
 import threading
 import re
 import shutil
+import http.cookiejar
 import requests
 from requests.adapters import HTTPAdapter as _HTTPAdapter
 
 _FAST_HTTP_SESSION = requests.Session()
+_FAST_HTTP_SESSION.cookies.set_policy(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
 _fast_adapter = _HTTPAdapter(pool_connections=24, pool_maxsize=36, max_retries=0)
 _FAST_HTTP_SESSION.mount("https://", _fast_adapter)
 _FAST_HTTP_SESSION.mount("http://", _fast_adapter)
@@ -93,12 +95,71 @@ def load_stocks_sync():
     except Exception as e:
         print("Failed to load stocks:", e, flush=True)
 
+async def _render_github_actions_watchdog():
+    """[v138 U-01] Render 0-MB Self-Healing Watchdog: detects GitHub Actions cron drops and dispatches workflow_dispatch."""
+    pat = (os.getenv("GITHUB_PAT") or "").strip()
+    if not pat:
+        print("[Watchdog] GITHUB_PAT not configured; watchdog stays idle (safe no-op).", flush=True)
+        return
+    last_dispatch_ts = 0.0
+    print("[Watchdog] Active (15m poll; dispatches update-data.yml if raw cache age > 68m in active KST window).", flush=True)
+    while True:
+        try:
+            kst_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+            hm = kst_now.hour * 100 + kst_now.minute
+            is_wd_active = (kst_now.weekday() < 5) and (825 <= hm <= 2135)
+            is_we_active = (kst_now.weekday() >= 5) and ((1025 <= hm <= 1115) or (1825 <= hm <= 1915))
+            if (is_wd_active or is_we_active) and (time.time() - last_dispatch_ts > 2700.0):
+                def _check_and_dispatch():
+                    r = _FAST_HTTP_SESSION.get(
+                        f"{_GITHUB_RAW_DATA_BASE}/market_indices_cache.json",
+                        timeout=6,
+                        headers={"Cache-Control": "no-cache", "User-Agent": "DAJAVATA-Watchdog/1.0"},
+                    )
+                    if r.status_code != 200:
+                        return False, f"raw_status={r.status_code}"
+                    raw_obj = r.json()
+                    stamp = str((raw_obj or {}).get("updated_at") or "")
+                    m = re.search(r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})", stamp)
+                    if not m:
+                        return False, "unparseable_stamp"
+                    kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+                    upd_dt = datetime.datetime(
+                        int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                        int(m.group(4)), int(m.group(5)), tzinfo=kst_tz
+                    )
+                    age_min = (datetime.datetime.now(kst_tz) - upd_dt).total_seconds() / 60.0
+                    if age_min <= 68.0:
+                        return False, f"fresh({age_min:.1f}m)"
+                    disp = _FAST_HTTP_SESSION.post(
+                        "https://api.github.com/repos/sjsks1/dajavata-backend/actions/workflows/update-data.yml/dispatches",
+                        json={"ref": "main"},
+                        headers={
+                            "Authorization": f"Bearer {pat}",
+                            "Accept": "application/vnd.github+json",
+                            "X-GitHub-Api-Version": "2022-11-28",
+                            "User-Agent": "DAJAVATA-Watchdog/1.0",
+                        },
+                        timeout=8,
+                    )
+                    return disp.status_code in (200, 201, 204), f"dispatched(status={disp.status_code},age={age_min:.1f}m)"
+
+                ok_disp, note = await asyncio.to_thread(_check_and_dispatch)
+                if ok_disp:
+                    last_dispatch_ts = time.time()
+                    print(f"[Watchdog] Self-healing workflow_dispatch triggered: {note}", flush=True)
+        except Exception as we:
+            print(f"[Watchdog] Check warning: {type(we).__name__}", flush=True)
+        await asyncio.sleep(900)
+
+
 async def periodic_update():
     print("!!! periodic_update 대기 시작 (Render 포트 스캔 통과를 위해 부팅 후 180초 대기) !!!", flush=True)
     await asyncio.sleep(180)
-    # Render 무료 인스턴스(512MB RAM)에서는 무거운 전체 크롤링(update_themes.py)을 GitHub Actions에 위임하여 OOM 및 타임아웃 방지
+    # Render 무료 인스턴스(512MB RAM)에서는 무거운 전체 크롤링(update_themes.py)을 GitHub Actions에 위임하되, cron 드롭 감지 워치독만 경량 가동
     if os.getenv("RENDER"):
-        print("[Render Mode] Heavy batch updates are delegated to GitHub Actions; keeping web worker lightweight.", flush=True)
+        print("[Render Mode] Heavy batch updates are delegated to GitHub Actions; starting lightweight watchdog.", flush=True)
+        await _render_github_actions_watchdog()
         return
 
     last_run_hour_key = None
@@ -1334,6 +1395,98 @@ def get_effective_kst_slot(file_kst_dt):
     return slot_dt
 
 _themes_response_cache = {"ts": 0.0, "data": None}
+_themes_refresh_lock = threading.Lock()
+_themes_bg_inflight = False
+
+
+def _format_themes_payload(raw_themes: list, effective_dt: datetime.datetime) -> dict:
+    update_str = effective_dt.strftime("%m.%d %H:%M")
+    updated_iso = effective_dt.strftime("%Y-%m-%d %H:%M:%S")
+    formatted_themes = []
+    for t in raw_themes:
+        d1 = t.get('day1Pos')
+        d3 = t.get('day3Pos')
+        h52 = t.get('high52')
+        l52 = t.get('low52')
+        n52 = t.get('neglect52')
+        h3y = t.get('high3y')
+        l3y = t.get('low3y')
+        n3y = t.get('neglect3y')
+        exp = t.get('expReturn')
+        formatted_themes.append({
+            "name": t.get("name", ""),
+            "theme_id": t.get("theme_id", ""),
+            "desc": f"{t.get('name', '')} 테마 구성종목 평균 데이터입니다.",
+            "day1": f"{d1:+.2f}%" if is_valid_num(d1) else "-",
+            "day1Pos": bool(d1 >= 0) if is_valid_num(d1) else True,
+            "day3": f"{d3:+.2f}%" if is_valid_num(d3) else "-",
+            "day3Pos": bool(d3 >= 0) if is_valid_num(d3) else True,
+            "high52": f"{h52:+.1f}%" if is_valid_num(h52) else "-",
+            "high52Pos": bool(h52 >= 0) if is_valid_num(h52) else True,
+            "low52": f"{l52:+.1f}%" if is_valid_num(l52) else "-",
+            "low52Pos": bool(l52 >= 0) if is_valid_num(l52) else True,
+            "neglect52": f"{n52:.0f}" if is_valid_num(n52) else "-",
+            "high3y": f"{h3y:+.1f}%" if is_valid_num(h3y) else "-",
+            "high3yPos": bool(h3y >= 0) if is_valid_num(h3y) else True,
+            "low3y": f"{l3y:+.1f}%" if is_valid_num(l3y) else "-",
+            "low3yPos": bool(l3y >= 0) if is_valid_num(l3y) else True,
+            "neglect3y": f"{n3y:.0f}" if is_valid_num(n3y) else "-",
+            "expReturn": f"{exp:.0f}%" if is_valid_num(exp) else "-",
+            "rsi_d": "-",
+            "rsi_w": "-",
+            "rsi_m": "-",
+            "update": update_str,
+            "score": t.get("score", 100)
+        })
+    return {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
+
+
+def _trigger_themes_bg_refresh(raw_themes_snapshot: list, kst_dt: datetime.datetime):
+    global _themes_bg_inflight
+    if _themes_bg_inflight:
+        return
+    if not _themes_refresh_lock.acquire(blocking=False):
+        return
+    _themes_bg_inflight = True
+
+    def _worker():
+        global _themes_bg_inflight
+        try:
+            items = [dict(t) for t in raw_themes_snapshot]
+            live_map = fetch_live_naver_theme_rankings()
+            if live_map:
+                for t in items:
+                    t_name = t.get("name", "")
+                    if t_name in live_map:
+                        t["day1Pos"] = live_map[t_name]["day1Pos"]
+                        if not t.get("theme_id") and live_map[t_name]["code"]:
+                            t["theme_id"] = live_map[t_name]["code"]
+                items.sort(key=lambda x: x.get("day1Pos") if x.get("day1Pos") is not None else -999, reverse=True)
+                # [v138 P2-05] Only advance effective timestamp when live_map actually succeeded
+                eff_dt = get_effective_kst_slot(kst_dt)
+                _themes_response_cache["data"] = _format_themes_payload(items, eff_dt)
+                _themes_response_cache["ts"] = time.time()
+            else:
+                # Honest timestamp on live fetch failure (retryable after 60s, never fake slot time)
+                _themes_response_cache["data"] = _format_themes_payload(items, kst_dt)
+                _themes_response_cache["ts"] = time.time() - 15.0
+        except Exception as e:
+            print(f"[Themes SWR BG] warning: {e}")
+        finally:
+            _themes_bg_inflight = False
+            try:
+                _themes_refresh_lock.release()
+            except Exception:
+                pass
+
+    try:
+        threading.Thread(target=_worker, daemon=True).start()
+    except Exception:
+        _themes_bg_inflight = False
+        try:
+            _themes_refresh_lock.release()
+        except Exception:
+            pass
 
 
 @app.get("/api/themes")
@@ -1349,78 +1502,35 @@ def get_themes(response: Response):
         os.path.join(os.path.dirname(__file__), 'data', 'theme_cache.json'),
         os.path.join(os.path.dirname(__file__), '..', 'data', 'theme_cache.json'),
     ]
-    
-    # 1. theme_cache.json 파일 후보군 중 가장 최신 파일 우선 검증
+
+    # 1. theme_cache.json 파일 후보군 중 가장 최신 파일 우선 검증 ([v138 P1-02] 비차단 SWR 즉시응답)
     existing_caches = [f for f in cache_candidates if os.path.exists(f) and os.path.getsize(f) > 10]
     existing_caches.sort(key=lambda x: os.path.getmtime(x), reverse=True)
     for cache_file in existing_caches:
-            try:
-                mtime = os.path.getmtime(cache_file)
-                kst_tz = datetime.timezone(datetime.timedelta(hours=9))
-                kst_dt = datetime.datetime.fromtimestamp(mtime, tz=kst_tz)
+        try:
+            mtime = os.path.getmtime(cache_file)
+            kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+            kst_dt = datetime.datetime.fromtimestamp(mtime, tz=kst_tz)
 
-                with open(cache_file, 'r', encoding='utf-8') as f:
-                    raw_themes = json.load(f)
-                    
-                if raw_themes and len(raw_themes) > 0:
-                    effective_dt = get_effective_kst_slot(kst_dt)
-                    # 파일이 최근 정기 슬롯보다 오래된 경우 네이버 실시간 테마 등락률 즉시 동기화
-                    if effective_dt > kst_dt or (time.time() - mtime > 1200):
-                        live_map = fetch_live_naver_theme_rankings()
-                        if live_map:
-                            for t in raw_themes:
-                                t_name = t.get("name", "")
-                                if t_name in live_map:
-                                    t["day1Pos"] = live_map[t_name]["day1Pos"]
-                                    if not t.get("theme_id") and live_map[t_name]["code"]:
-                                        t["theme_id"] = live_map[t_name]["code"]
-                            raw_themes.sort(key=lambda x: x.get("day1Pos") if x.get("day1Pos") is not None else -999, reverse=True)
+            with open(cache_file, 'r', encoding='utf-8') as f:
+                raw_themes = json.load(f)
 
-                    update_str = effective_dt.strftime("%m.%d %H:%M")
-                    updated_iso = effective_dt.strftime("%Y-%m-%d %H:%M:%S")
+            if raw_themes and len(raw_themes) > 0:
+                effective_dt = get_effective_kst_slot(kst_dt)
+                needs_live_sync = (effective_dt > kst_dt) or (time.time() - mtime > 1200)
+                if needs_live_sync:
+                    # [v138 P1-02/P2-05] Serve existing cache immediately with honest file timestamp + warming=True while BG refreshes
+                    seed_payload = _themes_response_cache["data"] or _format_themes_payload(raw_themes, kst_dt)
+                    _trigger_themes_bg_refresh(raw_themes, kst_dt)
+                    response.headers["Cache-Control"] = "no-store"
+                    return {**seed_payload, "warming": True}
 
-                    formatted_themes = []
-                    for t in raw_themes:
-                        d1 = t.get('day1Pos')
-                        d3 = t.get('day3Pos')
-                        h52 = t.get('high52')
-                        l52 = t.get('low52')
-                        n52 = t.get('neglect52')
-                        h3y = t.get('high3y')
-                        l3y = t.get('low3y')
-                        n3y = t.get('neglect3y')
-                        exp = t.get('expReturn')
-                        formatted_themes.append({
-                            "name": t.get("name", ""),
-                            "theme_id": t.get("theme_id", ""),
-                            "desc": f"{t.get('name', '')} 테마 구성종목 평균 데이터입니다.",
-                            "day1": f"{d1:+.2f}%" if is_valid_num(d1) else "-",
-                            "day1Pos": bool(d1 >= 0) if is_valid_num(d1) else True,
-                            "day3": f"{d3:+.2f}%" if is_valid_num(d3) else "-",
-                            "day3Pos": bool(d3 >= 0) if is_valid_num(d3) else True,
-                            "high52": f"{h52:+.1f}%" if is_valid_num(h52) else "-",
-                            "high52Pos": bool(h52 >= 0) if is_valid_num(h52) else True,
-                            "low52": f"{l52:+.1f}%" if is_valid_num(l52) else "-",
-                            "low52Pos": bool(l52 >= 0) if is_valid_num(l52) else True,
-                            "neglect52": f"{n52:.0f}" if is_valid_num(n52) else "-",
-                            "high3y": f"{h3y:+.1f}%" if is_valid_num(h3y) else "-",
-                            "high3yPos": bool(h3y >= 0) if is_valid_num(h3y) else True,
-                            "low3y": f"{l3y:+.1f}%" if is_valid_num(l3y) else "-",
-                            "low3yPos": bool(l3y >= 0) if is_valid_num(l3y) else True,
-                            "neglect3y": f"{n3y:.0f}" if is_valid_num(n3y) else "-",
-                            "expReturn": f"{exp:.0f}%" if is_valid_num(exp) else "-",
-                            "rsi_d": "-",
-                            "rsi_w": "-",
-                            "rsi_m": "-",
-                            "update": update_str,
-                            "score": t.get("score", 100)
-                        })
-                    payload_out = {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
-                    _themes_response_cache["ts"] = time.time()
-                    _themes_response_cache["data"] = payload_out
-                    return payload_out
-            except Exception as e:
-                print(f"[Themes] Error reading {cache_file}:", e)
+                payload_out = _format_themes_payload(raw_themes, kst_dt)
+                _themes_response_cache["ts"] = time.time()
+                _themes_response_cache["data"] = payload_out
+                return payload_out
+        except Exception as e:
+            print(f"[Themes] Error reading {cache_file}:", e)
                 
     # 2. theme_details.json 기반 실시간 복구 Fallback
     detail_candidates = [
@@ -1604,6 +1714,26 @@ def _overlay_live_krx_on_stock_list(stock_items, live_map, update_str=None):
     return stock_items
 
 
+_theme_details_mem_cache = {"path": "", "mtime": 0.0, "data": None}
+
+
+def _load_theme_details_cached(file_path: str):
+    mtime = os.path.getmtime(file_path)
+    if (
+        _theme_details_mem_cache["data"] is not None
+        and _theme_details_mem_cache["path"] == file_path
+        and _theme_details_mem_cache["mtime"] == mtime
+    ):
+        return _theme_details_mem_cache["data"]
+    with open(file_path, 'r', encoding='utf-8') as f:
+        data = json.load(f)
+    if isinstance(data, dict) and data:
+        _theme_details_mem_cache["path"] = file_path
+        _theme_details_mem_cache["mtime"] = mtime
+        _theme_details_mem_cache["data"] = data
+    return data
+
+
 def resolve_theme_details(theme_name: str):
     import urllib.parse
     cleaned_names = [
@@ -1612,19 +1742,18 @@ def resolve_theme_details(theme_name: str):
         theme_name.strip(),
         urllib.parse.unquote(theme_name).strip()
     ]
-    
+
     file_candidates = [
         os.path.join(os.path.dirname(__file__), 'data', 'theme_details.json'),
         'data/theme_details.json',
         '../data/theme_details.json',
         'dajavata_backend/data/theme_details.json'
     ]
-    
+
     for file_path in file_candidates:
         if os.path.exists(file_path):
             try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
+                data = _load_theme_details_cached(file_path)
                 if not data or len(data) == 0:
                     continue
                 
@@ -2042,7 +2171,14 @@ def _trigger_heatmap_bg_refresh(urllib_parse):
                 _heatmap_refresh_lock.release()
             except Exception:
                 pass
-    threading.Thread(target=_worker, daemon=True).start()
+    try:
+        threading.Thread(target=_worker, daemon=True).start()
+    except Exception:
+        _heatmap_bg_inflight = False
+        try:
+            _heatmap_refresh_lock.release()
+        except Exception:
+            pass
 
 
 def _load_static_market_indices_seed():
@@ -2180,21 +2316,22 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                 continue
         return k, None
 
-    # 0. 정적 market_indices_cache.json 시드 로드 (일부 Yahoo 심볼 지연/차단 시에도 최신 스냅샷 보장)
-    for m_cand in (
-        os.path.join(os.path.dirname(__file__), "data", "market_indices_cache.json"),
-        "data/market_indices_cache.json",
-        "../data/market_indices_cache.json",
-    ):
-        if os.path.exists(m_cand) and os.path.getsize(m_cand) > 200:
-            try:
-                with open(m_cand, "r", encoding="utf-8") as mf:
-                    seed_snap = json.load(mf)
-                if isinstance(seed_snap.get("indices"), dict):
-                    indices_out.update(seed_snap["indices"])
-                break
-            except Exception:
-                pass
+    # 0. [v138 P0-02] 직전 라이브 메모리 캐시 > GitHub Raw/로컬 최신 시드 순으로 초기 시드 구성 (정적 시드 롤백 방지)
+    prev_cached_snap = _heatmap_live_cache.get("data") if isinstance(_heatmap_live_cache.get("data"), dict) else None
+    if prev_cached_snap and isinstance(prev_cached_snap.get("indices"), dict) and prev_cached_snap["indices"]:
+        for _sk, _sv in prev_cached_snap["indices"].items():
+            indices_out[_sk] = dict(_sv) if isinstance(_sv, dict) else _sv
+    else:
+        _seed_cands = [
+            os.path.join(os.path.dirname(__file__), "data", "market_indices_cache.json"),
+            "data/market_indices_cache.json",
+            "../data/market_indices_cache.json",
+            os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "dajavata", "dist", "data", "market_indices_cache.json")),
+        ]
+        seed_snap = _load_freshest_json_with_raw(_seed_cands, "market_indices_cache.json", min_size=200)
+        if isinstance(seed_snap, dict) and isinstance(seed_snap.get("indices"), dict):
+            for _sk, _sv in seed_snap["indices"].items():
+                indices_out[_sk] = dict(_sv) if isinstance(_sv, dict) else _sv
 
     def _fetch_kr_index(idx_code):
         # Worker thread MUST NOT read shared indices_out (prevents race & stale sparkline seed overwrite)
@@ -2313,6 +2450,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
 
     # 1~2단계 전체 통합 병렬 실행 (28대 글로벌 지수 + KOSPI/KOSDAQ + 하나은행 환율 + 시총 600종목 6페이지 + 네이버 실시간 주도 테마 TOP 4 동시 수집)
     top_themes_live = []
+    live_indices_fetched = 0
     try:
         mkt_tasks = [(m, p) for m in ("KOSPI", "KOSDAQ") for p in (1, 2, 3)]
         with ThreadPoolExecutor(max_workers=19) as ex_all:
@@ -2328,6 +2466,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                     k, val = fut.result()
                     if val:
                         indices_out[k] = val
+                        live_indices_fetched += 1
                         if val.get("series") and len(val.get("series") or []) >= 2:
                             yahoo_live_keys.add(k)
                 except Exception:
@@ -2336,6 +2475,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                 try:
                     c, obj = fut.result()
                     if obj and obj.get("price", 0) > 0:
+                        live_indices_fetched += 1
                         # Yahoo 최신 스파크라인을 보존하면서 네이버 실시간 시세 필드만 오버레이
                         merged_kr = dict(indices_out.get(c) or {})
                         merged_kr.update({k: v for k, v in obj.items() if k != "series"})
@@ -2358,6 +2498,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
             try:
                 fx_live = f_fx.result()
                 if fx_live:
+                    live_indices_fetched += 1
                     fx_obj = dict(indices_out.get("USDKRW") or {})
                     fx_obj.update(fx_live)
                     if isinstance(fx_obj.get("series"), list) and fx_obj["series"]:
@@ -2410,6 +2551,10 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         except Exception:
             pass
 
+    # [v138 P0-02] Preserve previous cached stocks if live KRX stock fetch temporarily failed
+    if len(stocks_out) <= 20 and prev_cached_snap and isinstance(prev_cached_snap.get("stocks"), dict) and len(prev_cached_snap["stocks"]) > 20:
+        stocks_out = dict(prev_cached_snap["stocks"])
+
     res_payload = {
         "ok": True,
         "updated_at": now_kst().strftime("%Y-%m-%d %H:%M:%S"),
@@ -2417,8 +2562,8 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         "stocks": stocks_out,
         "topThemes": top_themes_live
     }
-    if len(stocks_out) > 20 or len(indices_out) > 5:
-        _heatmap_live_cache["ts"] = now_ts
+    if len(stocks_out) > 20 or live_indices_fetched > 3:
+        _heatmap_live_cache["ts"] = time.time()
         _heatmap_live_cache["data"] = res_payload
     return res_payload
 
@@ -3618,7 +3763,10 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
         raise HTTPException(status_code=500, detail="차트 데이터를 불러오는 중 일시적 오류가 발생했습니다.")
 
 _quant_hub_live_cache = {"ts": 0.0, "data": None}
+_quant_hub_refresh_lock = threading.Lock()
+_quant_hub_bg_inflight = False
 _GITHUB_RAW_DATA_BASE = "https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data"
+_RAW_JSON_ETAG_CACHE = {}  # raw_filename -> {"ts": float, "etag": str, "data": dict}
 
 
 def _extract_iso_stamp(obj: Any) -> str:
@@ -3634,7 +3782,7 @@ def _extract_iso_stamp(obj: Any) -> str:
 
 
 def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_size: int = 200) -> Optional[dict]:
-    """[v136 P1-17/U-09] 로컬 mtime 최신본과 GitHub Raw 최신본의 updated_at을 비교해 항상 가장 최신 캐시 반환"""
+    """[v136 P1-17 / v138 P1-02] 로컬 mtime 최신본과 GitHub Raw(ETag+30초 쿨다운) 최신본의 updated_at을 비교해 반환"""
     existing = []
     seen = set()
     for p in local_paths:
@@ -3658,48 +3806,75 @@ def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_
                 break
         except Exception:
             continue
-    # Render 환경 등에서 [skip ci] 커밋으로 로컬이 뒤처진 경우 GitHub Raw 최신본과 비교
-    try:
-        r = _FAST_HTTP_SESSION.get(
-            f"{_GITHUB_RAW_DATA_BASE}/{raw_filename}",
-            timeout=5,
-            headers={"Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0"},
-        )
-        if r.status_code == 200:
-            raw_obj = r.json()
-            if isinstance(raw_obj, dict) and raw_obj:
-                if best is None or _extract_iso_stamp(raw_obj) > _extract_iso_stamp(best):
-                    best = raw_obj
-    except Exception:
-        pass
+
+    # [v138 P1-02] ETag + 30s check cooldown to eliminate repeated multi-MB GitHub Raw downloads
+    now_t = time.time()
+    cached_raw = _RAW_JSON_ETAG_CACHE.get(raw_filename)
+    raw_obj = None
+    if cached_raw and (now_t - cached_raw.get("ts", 0.0) < 30.0):
+        raw_obj = cached_raw.get("data")
+    else:
+        try:
+            req_hdrs = {"Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0"}
+            if cached_raw and cached_raw.get("etag"):
+                req_hdrs["If-None-Match"] = cached_raw["etag"]
+            r = _FAST_HTTP_SESSION.get(
+                f"{_GITHUB_RAW_DATA_BASE}/{raw_filename}",
+                timeout=5,
+                headers=req_hdrs,
+            )
+            if r.status_code == 304 and cached_raw:
+                cached_raw["ts"] = now_t
+                raw_obj = cached_raw.get("data")
+            elif r.status_code == 200:
+                parsed = r.json()
+                if isinstance(parsed, dict) and parsed:
+                    _RAW_JSON_ETAG_CACHE[raw_filename] = {
+                        "ts": now_t,
+                        "etag": r.headers.get("ETag") or "",
+                        "data": parsed,
+                    }
+                    raw_obj = parsed
+        except Exception:
+            if cached_raw:
+                raw_obj = cached_raw.get("data")
+
+    if isinstance(raw_obj, dict) and raw_obj:
+        if best is None or _extract_iso_stamp(raw_obj) > _extract_iso_stamp(best):
+            best = raw_obj
     return best
 
 
-@app.get("/api/quant/hub")
-def get_quant_hub(response: Response):
-    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 + 국내 전 종목 실시간 시세 자동 오버레이 반환"""
-    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
-    now_ts = time.time()
-    if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
-        return _quant_hub_live_cache["data"]
+def _load_local_quant_hub_fast(candidates: List[str]) -> Optional[dict]:
+    existing = []
+    for p in candidates:
+        if os.path.exists(p) and os.path.getsize(p) > 500:
+            try:
+                existing.append((os.path.getmtime(p), p))
+            except Exception:
+                pass
+    existing.sort(key=lambda x: x[0], reverse=True)
+    for _, np in existing:
+        try:
+            with open(np, "r", encoding="utf-8") as f:
+                cand = json.load(f)
+            if isinstance(cand, dict) and cand:
+                return cand
+        except Exception:
+            continue
+    return None
 
-    _bd = os.path.dirname(os.path.abspath(__file__))
-    candidates = [
-        os.path.join(_bd, "data", "quant_hub_cache.json"),
-        os.path.join(_bd, "..", "data", "quant_hub_cache.json"),
-        os.path.join(_bd, "..", "dajavata", "dist", "data", "quant_hub_cache.json"),
-    ]
+
+def _build_quant_hub_live_payload(candidates: List[str]) -> Optional[dict]:
     payload = _load_freshest_json_with_raw(candidates, "quant_hub_cache.json", min_size=500)
-
     if not payload:
-        return {"error": "Quant Hub cache not found"}
-
-    # 국내 전 종목 실시간 현재가·등락률·시가총액 & 네이버 실시간 테마 등락률 자동 오버레이
+        return None
+    # Shallow/nested overlay on a fresh copy so _RAW_JSON_ETAG_CACHE is not mutated in place
+    payload = json.loads(json.dumps(payload))
     live_map = get_live_krx_market_map()
     live_themes = fetch_live_naver_theme_rankings()
     if live_map:
         try:
-            # 1) Rising KR
             kr_rising = (payload.get("rising") or {}).get("kr") or {}
             for item in (kr_rising.get("top") or []):
                 lv = live_map.get(str(item.get("s") or ""))
@@ -3716,8 +3891,6 @@ def get_quant_hub(response: Response):
                         item["day1"] = lv["day1"]
                         if lv["marcap"] > 0:
                             item["marcap"] = lv["marcap"]
-
-            # 2) Promising KR
             for item in ((payload.get("promising") or {}).get("kr") or []):
                 lv = live_map.get(str(item.get("s") or ""))
                 if lv:
@@ -3725,8 +3898,6 @@ def get_quant_hub(response: Response):
                     item["chg"] = lv["day1"]
                     if lv["marcap"] > 0:
                         item["mc"] = lv["marcap"]
-
-            # 3) Market View KR
             mv_kr = (payload.get("market_view") or {}).get("kr") or []
             for item in mv_kr:
                 lv = live_map.get(str(item.get("ticker") or ""))
@@ -3736,8 +3907,6 @@ def get_quant_hub(response: Response):
                     if lv["marcap"] > 0:
                         item["marketCap"] = lv["marcap"]
             mv_kr.sort(key=lambda x: float(x.get("marketCap") or 0), reverse=True)
-
-            # 4) Peer Groups KR
             for grp in ((payload.get("peer") or {}).get("kr") or []):
                 t_nm = grp.get("name", "")
                 if live_themes and t_nm in live_themes:
@@ -3751,8 +3920,6 @@ def get_quant_hub(response: Response):
                         if lv["marcap"] > 0:
                             pr["marcap"] = lv["marcap"]
                 peers.sort(key=lambda x: float(x.get("marcap") or 0), reverse=True)
-
-            # 5) Guru KR
             for g in ((payload.get("guru") or {}).get("kr") or []):
                 for h in (g.get("holdings") or []):
                     lv = live_map.get(str(h.get("symbol") or ""))
@@ -3761,15 +3928,79 @@ def get_quant_hub(response: Response):
                         h["chg"] = lv["day1"]
                         if lv["marcap"] > 0:
                             h["value"] = lv["marcap"]
-
             payload["updated_at"] = now_kst().strftime("%Y-%m-%d %H:%M:%S")
             payload["live_synced"] = True
         except Exception as oe:
             print(f"[QuantHub Live Overlay Warning]: {oe}")
-
     payload = sanitize(payload)
-    _quant_hub_live_cache["ts"] = now_ts
+    _quant_hub_live_cache["ts"] = time.time()
     _quant_hub_live_cache["data"] = payload
+    return payload
+
+
+def _trigger_quant_hub_bg_refresh(candidates: List[str]):
+    global _quant_hub_bg_inflight
+    if _quant_hub_bg_inflight:
+        return
+    if not _quant_hub_refresh_lock.acquire(blocking=False):
+        return
+    _quant_hub_bg_inflight = True
+
+    def _worker():
+        global _quant_hub_bg_inflight
+        try:
+            _build_quant_hub_live_payload(candidates)
+        except Exception as e:
+            print(f"[QuantHub SWR BG] warning: {e}")
+        finally:
+            _quant_hub_bg_inflight = False
+            try:
+                _quant_hub_refresh_lock.release()
+            except Exception:
+                pass
+
+    try:
+        threading.Thread(target=_worker, daemon=True).start()
+    except Exception:
+        _quant_hub_bg_inflight = False
+        try:
+            _quant_hub_refresh_lock.release()
+        except Exception:
+            pass
+
+
+@app.get("/api/quant/hub")
+def get_quant_hub(response: Response):
+    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 ([v138 P1-02] 비차단 SWR 즉시응답 + 백그라운드 실시간 오버레이)"""
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    now_ts = time.time()
+    if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
+        return _quant_hub_live_cache["data"]
+
+    _bd = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(_bd, "data", "quant_hub_cache.json"),
+        os.path.join(_bd, "..", "data", "quant_hub_cache.json"),
+        os.path.join(_bd, "..", "dajavata", "dist", "data", "quant_hub_cache.json"),
+    ]
+
+    # SWR: serve warm memory cache or fast local seed immediately while BG fetches Raw + live KRX overlay
+    if _quant_hub_live_cache["data"]:
+        _trigger_quant_hub_bg_refresh(candidates)
+        response.headers["Cache-Control"] = "no-store"
+        return {**_quant_hub_live_cache["data"], "warming": True}
+
+    local_seed = _load_local_quant_hub_fast(candidates)
+    if local_seed:
+        _quant_hub_live_cache["data"] = sanitize(local_seed)
+        _quant_hub_live_cache["ts"] = now_ts - 60.0
+        _trigger_quant_hub_bg_refresh(candidates)
+        response.headers["Cache-Control"] = "no-store"
+        return {**_quant_hub_live_cache["data"], "warming": True}
+
+    payload = _build_quant_hub_live_payload(candidates)
+    if not payload:
+        return {"error": "Quant Hub cache not found"}
     return payload
 
 
@@ -4060,8 +4291,10 @@ def get_quant_calendar_month(year: int = None, month: int = None):
         "dividends": compact_dividends,
         "economic": deduped_economic
     }
-    _calendar_month_cache[ym_key] = {"ts": time.time(), "data": data}
-    _prune_ttl_cache(_calendar_month_cache, max_size=36, ttl_sec=7200)
+    # [v138 P1-05] Never cache completely empty upstream failure responses
+    if any((data["earnings"], data["ipos"], data["splits"], data["dividends"], data["economic"])):
+        _calendar_month_cache[ym_key] = {"ts": time.time(), "data": data}
+        _prune_ttl_cache(_calendar_month_cache, max_size=36, ttl_sec=7200)
     return data
 
 
@@ -5369,23 +5602,11 @@ def _collect_news_wire_locked() -> Optional[dict]:
     import update_news_wire  # lazy import for fast Render boot
     payload = update_news_wire.collect_news_wire()
     if payload and payload.get("items"):
-        live_dart_cnt = sum(1 for x in payload["items"] if x.get("kind") == "dart")
-        if live_dart_cnt < 5:
-            static_fb = _load_freshest_json_with_raw(NEWS_WIRE_CACHE_PATHS, "news_wire_cache.json", min_size=100) or {"items": []}
-            seen_ids = {x.get("id") for x in payload["items"]}
-            extra_dart = [x for x in (static_fb.get("items") or []) if x.get("kind") == "dart" and x.get("id") not in seen_ids]
-            if extra_dart:
-                merged = payload["items"] + extra_dart[:30]
-                merged.sort(key=lambda x: int(x.get("publishedTs") or 0), reverse=True)
-                payload["items"] = merged[:220]
-                payload["counts"] = {
-                    "all": len(payload["items"]),
-                    "krNews": sum(1 for x in payload["items"] if x.get("market") == "KR" and x.get("kind") == "news"),
-                    "usNews": sum(1 for x in payload["items"] if x.get("market") == "US" and x.get("kind") == "news"),
-                    "dart": sum(1 for x in payload["items"] if x.get("kind") == "dart"),
-                    "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
-                    "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
-                }
+        # [v138 P1-03] Apply shared 48h 5-channel safeguard (KR/US news, DART, SEC 8-K/Form 4)
+        prev_mem = _NEWS_WIRE_MEM.get("payload")
+        static_fb = prev_mem if (isinstance(prev_mem, dict) and prev_mem.get("items")) else _load_freshest_json_with_raw(NEWS_WIRE_CACHE_PATHS, "news_wire_cache.json", min_size=100)
+        if static_fb:
+            payload = update_news_wire.merge_with_channel_safeguard(payload, static_fb)
         _NEWS_WIRE_MEM["ts"] = time.time()
         _NEWS_WIRE_MEM["payload"] = payload
         return payload
@@ -5411,12 +5632,19 @@ def _trigger_news_wire_bg_refresh():
                 _NEWS_WIRE_REFRESH_LOCK.release()
             except Exception:
                 pass
-    threading.Thread(target=_worker, daemon=True).start()
+    try:
+        threading.Thread(target=_worker, daemon=True).start()
+    except Exception:
+        _NEWS_WIRE_BG_INFLIGHT = False
+        try:
+            _NEWS_WIRE_REFRESH_LOCK.release()
+        except Exception:
+            pass
 
 
 @app.get("/api/news/wire")
 def get_news_wire(response: Response, refresh: bool = False):
-    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 ([v136 U-09] SWR 즉시응답 + 백그라운드 갱신)"""
+    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 ([v136 U-09 / v138 P1-03] SWR 즉시응답 + warming 플래그)"""
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=90"
     now = time.time()
     ttl = 150.0
@@ -5424,10 +5652,11 @@ def get_news_wire(response: Response, refresh: bool = False):
     if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < min_ttl:
         return _NEWS_WIRE_MEM["payload"]
 
-    # [v136 U-09] SWR: 비강제 요청 시 기존 메모리/정적 캐시 즉시 반환 + 백그라운드 라이브 갱신 (9.8s -> <0.3s)
+    # [v136 U-09 / v138 P1-03] SWR: 비강제 요청 시 기존 메모리/정적 캐시 즉시 반환 + warming=True & no-store
     if not refresh and _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < 1800.0:
         _trigger_news_wire_bg_refresh()
-        return _NEWS_WIRE_MEM["payload"]
+        response.headers["Cache-Control"] = "no-store"
+        return {**_NEWS_WIRE_MEM["payload"], "warming": True}
 
     if not refresh and not _NEWS_WIRE_MEM.get("payload"):
         seed = _load_freshest_json_with_raw(NEWS_WIRE_CACHE_PATHS, "news_wire_cache.json", min_size=100)
@@ -5435,11 +5664,13 @@ def get_news_wire(response: Response, refresh: bool = False):
             _NEWS_WIRE_MEM["ts"] = now - ttl
             _NEWS_WIRE_MEM["payload"] = seed
             _trigger_news_wire_bg_refresh()
-            return seed
+            response.headers["Cache-Control"] = "no-store"
+            return {**seed, "warming": True}
 
     if not _NEWS_WIRE_REFRESH_LOCK.acquire(blocking=False):
         if not refresh and _NEWS_WIRE_MEM.get("payload"):
-            return _NEWS_WIRE_MEM["payload"]
+            response.headers["Cache-Control"] = "no-store"
+            return {**_NEWS_WIRE_MEM["payload"], "warming": True}
         _NEWS_WIRE_REFRESH_LOCK.acquire()
 
     try:

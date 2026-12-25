@@ -305,8 +305,26 @@ function dajavataIsValidHigh52Candidate(s) {
                 if (!data || !data.ok) return null;
                 const nowTs = Date.now();
                 window._dajavataHeatmapLiveCache = { ts: nowTs, data };
+                // [v138 U-02] Sync live Yahoo/Naver USD/KRW FX into global cache + notify TraderRoom/Pro/Suite
+                if (data.indices && data.indices.USDKRW && Number(data.indices.USDKRW.price) >= 900) {
+                    const isLiveFx = data.warming !== true;
+                    const prevFx = window._dajavataMarketIndicesCache;
+                    if (isLiveFx || !(prevFx && prevFx._isLive)) {
+                        window._dajavataMarketIndicesCache = {
+                            ...(prevFx || {}),
+                            indices: { ...((prevFx && prevFx.indices) || {}), ...data.indices },
+                            updated_at: data.updated_at || (prevFx && prevFx.updated_at) || '',
+                            _isLive: isLiveFx
+                        };
+                        try {
+                            window.dispatchEvent(new CustomEvent('dajavata:fx-updated', {
+                                detail: { rate: Number(data.indices.USDKRW.price), updatedAt: data.updated_at || '', isLive: isLiveFx }
+                            }));
+                        } catch (e) {}
+                    }
+                }
                 const mergedBatch = data.stocks ? mergeIntoStore(data.stocks, nowTs) : {};
-                if (data.updated_at) {
+                if (data.updated_at && data.warming !== true) {
                     window._mainHomeLiveUpdatedAt = String(data.updated_at);
                 }
                 applyToGlobalPools(data);
@@ -1539,11 +1557,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             // 5. 트레이더 룸 (?view=trader&tab=xxx 또는 ?view=trader-room / ?view=trader-today 등 단축 별칭 지원)
-            if (view === 'trader' || view === 'trader-room' || ['trader-today', 'trader-calc', 'trader-journal', 'trader-analytics'].includes(view)) {
+            const traderAliases = ['trader-today', 'trader-calc', 'trader-plan', 'trader-journal', 'trader-analytics', 'trader-vault'];
+            if (view === 'trader' || view === 'trader-room' || traderAliases.includes(view)) {
                 if (window.ChartScanner) window.ChartScanner.hide();
                 if (window.TraderRoom) {
                     currentMode = 'trader';
-                    const resolvedTab = ['trader-today', 'trader-calc', 'trader-journal', 'trader-analytics'].includes(view) ? view : (tab || 'trader-today');
+                    const resolvedTab = traderAliases.includes(view) ? view : (tab || 'trader-today');
                     // [P1-03] 뒤로가기/앞으로가기(popstate) 시 차트→계산기 전송 핸드오프 토큰 복원
                     let restoredParams = {};
                     if (resolvedTab === 'trader-calc' && typeof window.TraderRoom.resolveCalcHandoff === 'function') {
@@ -1565,13 +1584,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (marketParam === 'KR' || marketParam === 'US') window.QuantHub.market = marketParam;
                 const resolvedQTab = (view && view.startsWith('quant-')) ? view : (tab || 'quant-rising');
                 setPageSeo("글로벌 퀀트 & 마켓 허브", "다자바타 국내주식(KRX) 및 미국주식(US) 8대 퀀트 스크리너");
-                window.QuantHub.navigate(resolvedQTab);
+                window.QuantHub.navigate(resolvedQTab, { skipUrlPush: true });
                 return true;
             }
             if (view === 'community' && window.CommunityHub) {
                 currentMode = 'community';
                 if (window.ChartScanner) window.ChartScanner.hide();
-                window.CommunityHub.navigate(tab || 'community-vault');
+                window.CommunityHub.navigate(tab || 'community-vault', { skipUrlPush: true });
                 setPageSeo("다자바타 알파 라운지", "다자바타 알파 차트·시나리오 볼트 및 투자자 집단지성 커뮤니티");
                 return true;
             }
@@ -1746,8 +1765,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const serverDate = apiRes.headers.get('date');
                 const data = await apiRes.json();
                 if (data && Array.isArray(data.themes) && data.themes.length > 0) {
-                    apiThemesSucceeded = true;
-                    const dt = data.updated_at ? new Date(data.updated_at) : (serverDate ? new Date(serverDate) : new Date());
+                    if (data.warming !== true) apiThemesSucceeded = true;
+                    const dt = data.updated_at ? getKstDate(data.updated_at) : (serverDate ? new Date(serverDate) : new Date());
                     considerCandidate(data.themes, dt);
                 }
             } catch (e) {}
@@ -1865,7 +1884,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'insights', 'insight', 'insights-detail', 'etc',
                 'learning', 'learning-detail',
                 'math', 'math-detail',
-                'trader', 'trader-room', 'trader-today', 'trader-calc', 'trader-journal', 'trader-analytics',
+                'trader', 'trader-room', 'trader-today', 'trader-calc', 'trader-plan', 'trader-journal', 'trader-analytics', 'trader-vault',
                 'quant', 'quant-rising', 'quant-promising', 'quant-market-view', 'quant-peer',
                 'quant-etf-finder', 'quant-calendar', 'quant-guru', 'quant-money-flow',
                 'market-note', 'market-intel',

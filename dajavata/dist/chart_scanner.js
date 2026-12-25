@@ -4133,7 +4133,7 @@
             const scannerEl = document.getElementById('chart-scanner-container');
             if (!scannerEl || scannerEl.style.display === 'none') return;
             if ((document.body && document.body.dataset && document.body.dataset.csModalOpen === '1')
-                || document.querySelector('.cql-modal-overlay, .cfs-modal-overlay, .dajavata-modal-overlay.active')) {
+                || document.querySelector('.cql-modal-overlay, .cfs-modal-overlay, .cfs-param-pop, .dajavata-modal-overlay.active')) {
                 return;
             }
             const activeEl = document.activeElement;
@@ -11473,71 +11473,128 @@
             });
         }
 
-        // 렌더링 성능을 위해 화면에는 상위 250개 렌더링 (검색 시 상위 120개)
-        const displayList = state.searchQuery ? filtered.slice(0, 120) : filtered.slice(0, 250);
+        // [v138 U-03] Watchlist "신호 포착만" filter
+        const wlHitsMap = (state._wlSignalHits instanceof Map) ? state._wlSignalHits : null;
+        if (state.marketFilter !== 'watchlist') state._wlOnlyHitsFilter = false;
+        const viewFiltered = (state.marketFilter === 'watchlist' && state._wlOnlyHitsFilter && wlHitsMap && wlHitsMap.size > 0)
+            ? filtered.filter(s => wlHitsMap.has(String(s.code || '').toUpperCase()))
+            : filtered;
 
-        if (countSpan) countSpan.textContent = filtered.length.toLocaleString();
+        // 렌더링 성능을 위해 화면에는 상위 250개 렌더링 (검색 시 상위 120개)
+        const displayList = state.searchQuery ? viewFiltered.slice(0, 120) : viewFiltered.slice(0, 250);
+
+        if (countSpan) countSpan.textContent = viewFiltered.length.toLocaleString();
         const metaWrap = document.getElementById('cs-filtered-meta-wrap');
         if (metaWrap) {
             const krDb = (state.universeStocks && state.universeStocks.length) || 0;
             const usDb = (state.overseasUniverse && state.overseasUniverse.length) || OVERSEAS_STOCKS.length;
-            metaWrap.title = `검색 DB: 국내 ${krDb > 0 ? krDb.toLocaleString() : '로딩중'} + 미국 ${usDb.toLocaleString()} (전체 티커 직접 조회 지원) / 현재 포착: ${filtered.length.toLocaleString()}종목 / 화면 표시: ${displayList.length}행`;
-            const countHtml = filtered.length > displayList.length
-                ? `포착 <strong id="cs-filtered-count">${filtered.length.toLocaleString()}</strong>개 <span style="opacity:0.75; font-size:10.5px;">(상위 ${displayList.length} 표시)</span>`
-                : `포착 종목 <strong id="cs-filtered-count">${filtered.length.toLocaleString()}</strong>개`;
-            // [v136 U-04] 1-click Watchlist Signal Scan button inside ⭐ 관심 tab
-            const wlScanBtnHtml = (state.marketFilter === 'watchlist' && displayList.length > 0)
-                ? ` <button type="button" id="cs-wl-signal-scan-btn" style="margin-left:6px; padding:2px 8px; border-radius:6px; font-size:10.5px; font-weight:800; border:1px solid rgba(251,191,36,0.45); background:rgba(245,158,11,0.14); color:#fbbf24; cursor:pointer;" title="관심종목의 최근 확정봉에서 ICT/RSI/추세 돌파 시그널이 포착된 종목을 즉시 스캔">⚡ 신호 스캔</button>`
+            metaWrap.title = `검색 DB: 국내 ${krDb > 0 ? krDb.toLocaleString() : '로딩중'} + 미국 ${usDb.toLocaleString()} (전체 티커 직접 조회 지원) / 현재 포착: ${viewFiltered.length.toLocaleString()}종목 / 화면 표시: ${displayList.length}행`;
+            const countHtml = viewFiltered.length > displayList.length
+                ? `포착 <strong id="cs-filtered-count">${viewFiltered.length.toLocaleString()}</strong>개 <span style="opacity:0.75; font-size:10.5px;">(상위 ${displayList.length} 표시)</span>`
+                : `포착 종목 <strong id="cs-filtered-count">${viewFiltered.length.toLocaleString()}</strong>개`;
+            // [v136 U-04 / v138 P0-03/U-03] 1-click Watchlist Signal Scan + Only-Hits Filter
+            const scanTargetsAll = filtered.slice(0, 40);
+            const scanLabel = (wlHitsMap && state._wlLastScannedCount)
+                ? `⚡ 포착 ${wlHitsMap.size}/${state._wlLastScannedCount}`
+                : '⚡ 신호 스캔';
+            const wlScanBtnHtml = (state.marketFilter === 'watchlist' && scanTargetsAll.length > 0)
+                ? ` <button type="button" id="cs-wl-signal-scan-btn" class="cs-wl-scan-btn" title="관심종목 최대 40개의 최근 확정봉에서 ICT·Wilder RSI·20일 고가돌파·활성 도서관 신호를 병렬 스캔">${scanLabel}</button>`
                 : '';
-            metaWrap.innerHTML = countHtml + wlScanBtnHtml;
+            const wlOnlyHitsBtnHtml = (state.marketFilter === 'watchlist' && wlHitsMap && wlHitsMap.size > 0)
+                ? ` <button type="button" id="cs-wl-only-hits-btn" class="cs-wl-only-hits-btn ${state._wlOnlyHitsFilter ? 'active' : ''}" title="신호가 포착된 관심종목만 필터링">🔥 신호 포착만 (${wlHitsMap.size})</button>`
+                : '';
+            metaWrap.innerHTML = countHtml + wlScanBtnHtml + wlOnlyHitsBtnHtml;
+            const onlyHitsBtn = metaWrap.querySelector('#cs-wl-only-hits-btn');
+            if (onlyHitsBtn) {
+                onlyHitsBtn.addEventListener('click', () => {
+                    state._wlOnlyHitsFilter = !state._wlOnlyHitsFilter;
+                    updateStockList({ skipAutoSelect: true });
+                });
+            }
             const scanBtn = metaWrap.querySelector('#cs-wl-signal-scan-btn');
             if (scanBtn) {
                 scanBtn.addEventListener('click', async () => {
                     if (scanBtn.disabled) return;
+                    const myScanSeq = (state._wlScanSeq || 0) + 1;
+                    state._wlScanSeq = myScanSeq;
                     scanBtn.disabled = true;
-                    const targets = displayList.slice(0, 20);
+                    const targets = scanTargetsAll.slice(0, 40);
                     const hitMap = new Map();
-                    for (let i = 0; i < targets.length; i++) {
-                        const stItem = targets[i];
-                        scanBtn.textContent = `⏳ 스캔 ${i + 1}/${targets.length}`;
+                    const activeSigFormulas = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function' && window.ChartFormulaEngine && typeof window.ChartFormulaEngine.evaluateFormula === 'function')
+                        ? window.ChartFormulaVault.getActiveFormulas().filter(f => f && f.kind === 'signal' && !window.ChartFormulaVault.isHidden(f.id))
+                        : [];
+                    const userFns = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getUserFunctions === 'function')
+                        ? window.ChartFormulaVault.getUserFunctions() : [];
+                    let completed = 0;
+                    const scanOne = async (stItem) => {
                         try {
-                            const ds = await fetchLiveChartDataset(stItem.code, '1D', isOverseasStock(stItem.code, stItem.market));
+                            const stockObj = { ...stItem };
+                            const isOv = isUsStockSafe(stockObj);
+                            const ds = await fetchLiveChartDataset(stockObj, '1D');
+                            if (state._wlScanSeq !== myScanSeq) return;
                             const csArr = (ds && Array.isArray(ds.candles)) ? ds.candles : [];
                             if (csArr.length >= 25) {
-                                const lastI = csArr.length - 1;
+                                const fin = (typeof evaluateLastCandleFinality === 'function')
+                                    ? evaluateLastCandleFinality(csArr, '1D', false, isOv)
+                                    : { isForming: false };
+                                const evalIdx = (fin && fin.isForming && csArr.length >= 26) ? (csArr.length - 2) : (csArr.length - 1);
                                 const hits = [];
                                 if (typeof calculateICTSignals === 'function') {
                                     const ictS = calculateICTSignals(csArr) || [];
-                                    const rec = ictS.find(s => s && s.idx >= lastI - 2);
+                                    const rec = ictS.find(s => {
+                                        if (!s) return false;
+                                        const ix = Number.isFinite(s.barIdx) ? s.barIdx : (Number.isFinite(s.idx) ? s.idx : -1);
+                                        return ix >= evalIdx - 2 && ix <= evalIdx;
+                                    });
                                     if (rec) hits.push(rec.type === 'Buy' ? 'ICT 매수' : 'ICT 매도');
                                 }
-                                // Quick Wilder RSI(14) crossover & 20D breakout check
-                                const closes = csArr.map(x => Number(x.close) || 0);
+                                if (typeof computeHTSRSI === 'function') {
+                                    const rInfo = computeHTSRSI(csArr.slice(0, evalIdx + 1), 14);
+                                    if (rInfo && rInfo.isGoldenCross) hits.push('RSI 골든');
+                                }
+                                // Prior 20-bar high breakout check on confirmed bar
                                 let hi20 = 0;
-                                for (let k = Math.max(0, lastI - 20); k < lastI; k++) if (closes[k] > hi20) hi20 = closes[k];
-                                if (hi20 > 0 && closes[lastI] > hi20) hits.push('20일 돌파');
-                                if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBacktestEntrySets === 'function') {
-                                    // Reuse active library signals if current stock matches
+                                for (let k = Math.max(0, evalIdx - 20); k < evalIdx; k++) {
+                                    const hk = Number(csArr[k].high) || Number(csArr[k].close) || 0;
+                                    if (hk > hi20) hi20 = hk;
+                                }
+                                const evalClose = Number(csArr[evalIdx].close) || 0;
+                                if (hi20 > 0 && evalClose > hi20) hits.push('20일 고가돌파');
+                                // Active Formula Library signal formulas on confirmed bar
+                                if (activeSigFormulas.length) {
+                                    const subBars = csArr.slice(0, evalIdx + 1);
+                                    for (let fi = 0; fi < activeSigFormulas.length && hits.length < 3; fi++) {
+                                        try {
+                                            const ev = window.ChartFormulaEngine.evaluateFormula(activeSigFormulas[fi], subBars, userFns);
+                                            const mask = ev && (ev.signalMask || ev.mask || (ev.plots && ev.plots[0] && ev.plots[0].values));
+                                            if (Array.isArray(mask) && mask.length > evalIdx) {
+                                                if (mask[evalIdx] || (evalIdx > 0 && mask[evalIdx - 1])) {
+                                                    const nm = String(activeSigFormulas[fi].name || '도서관 신호').replace(/^\[[^\]]+\]\s*/, '').slice(0, 14);
+                                                    hits.push(`📚 ${nm}`);
+                                                }
+                                            }
+                                        } catch (fe) {}
+                                    }
                                 }
                                 if (hits.length) hitMap.set(String(stItem.code).toUpperCase(), hits.slice(0, 2).join(' · '));
                             }
-                        } catch (e) {}
-                    }
-                    state._wlSignalHits = hitMap;
-                    listContainer.querySelectorAll('.cs-stock-item').forEach(el => {
-                        const cd = String(el.getAttribute('data-code') || '').toUpperCase();
-                        el.querySelectorAll('.cs-wl-hit-pill').forEach(p => p.remove());
-                        if (hitMap.has(cd)) {
-                            const b = document.createElement('div');
-                            b.className = 'cs-wl-hit-pill';
-                            b.style.cssText = 'margin-top:4px; display:inline-block; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:800; background:rgba(16,185,129,0.18); color:#34d399; border:1px solid rgba(16,185,129,0.4);';
-                            b.textContent = `🔥 오늘 포착: ${hitMap.get(cd)}`;
-                            el.appendChild(b);
+                        } catch (e) {} finally {
+                            completed++;
+                            if (state._wlScanSeq === myScanSeq && scanBtn.isConnected) {
+                                scanBtn.textContent = `⏳ 스캔 ${completed}/${targets.length}`;
+                            }
                         }
-                    });
-                    scanBtn.disabled = false;
-                    scanBtn.textContent = `⚡ 포착 ${hitMap.size}/${targets.length}`;
-                    showScannerToast(`⚡ 관심종목 ${targets.length}개 스캔 완료 — ${hitMap.size}개 종목 신호 포착`);
+                    };
+                    // 4-way bounded concurrency
+                    for (let b = 0; b < targets.length; b += 4) {
+                        if (state._wlScanSeq !== myScanSeq) return;
+                        await Promise.all(targets.slice(b, b + 4).map(scanOne));
+                    }
+                    if (state._wlScanSeq !== myScanSeq) return;
+                    state._wlSignalHits = hitMap;
+                    state._wlLastScannedCount = targets.length;
+                    updateStockList({ skipAutoSelect: true });
+                    showScannerToast(`⚡ 관심종목 ${targets.length}개 확정봉 스캔 완료 — ${hitMap.size}개 종목 신호 포착`);
                 });
             }
         }
@@ -11579,6 +11636,8 @@
                 : (stock.verificationLevel === 'verified'
                     ? '<span class="cs-verify-pill is-verified">✓ 실측 검증</span>'
                     : '<span class="cs-verify-pill is-candidate">후보</span>');
+            const wlHitTxt = (wlHitsMap && wlHitsMap.get(String(stock.code || '').toUpperCase())) || '';
+            const wlHitPillHtml = wlHitTxt ? `<div class="cs-wl-hit-pill">🔥 오늘 포착: ${escCsHtml(wlHitTxt)}</div>` : '';
 
             return `
                 <div class="cs-stock-item ${isActive}" data-code="${escCsHtml(stock.code)}" role="button" tabindex="0" aria-label="${escCsHtml(ariaLabel)}">
@@ -11609,6 +11668,7 @@
                             <span class="cs-trade-amt">${escCsHtml(stock.tradeAmount || '실시간')}</span>
                         </span>
                     </div>
+                    ${wlHitPillHtml}
                 </div>
             `;
         }).join('');
@@ -15819,6 +15879,9 @@
                     else el.remove();
                 }
             });
+            if (document.body) document.body.classList.remove('cs-mob-fs-lock');
+            const fsWrap = document.querySelector('#cs-chart-wrapper.cs-mobile-fullscreen');
+            if (fsWrap) fsWrap.classList.remove('cs-mobile-fullscreen');
             const scannerContainer = document.getElementById('chart-scanner-container');
             if (scannerContainer) {
                 scannerContainer.style.display = 'none';
@@ -16116,6 +16179,47 @@
         evaluateDevilsAdvocateFlags(stockArg) { return evaluateDevilsAdvocateFlags(stockArg); },
         queueAutoIndicators(list) {
             state._pendingAutoIndicators = Array.isArray(list) ? list.slice() : null;
+        },
+        addHorizontalLevel(price, label = '', color = '#38bdf8') {
+            const px = Number(price);
+            if (!(px > 0)) return false;
+            try {
+                if (typeof getDrawingHistory === 'function') {
+                    const curC = String(state.selectedStockCode || '').trim().toUpperCase();
+                    const h = getDrawingHistory(curC);
+                    h.undo.push({ code: curC, drawings: JSON.parse(JSON.stringify(state.userDrawings || [])) });
+                    if (h.undo.length > 20) h.undo.shift();
+                    h.redo = [];
+                }
+            } catch (e) {}
+            state.userDrawings.push({
+                type: 'horizontal',
+                y: 0,
+                price: px,
+                color: color || '#38bdf8',
+                label: String(label || '').slice(0, 32)
+            });
+            persistCurrentDrawings();
+            redrawDrawings();
+            const isOv = !!(state.currentStock && isUsStockSafe(state.currentStock));
+            showScannerToast(`📌 수평선 추가: ${formatPrice(px, isOv)}${label ? ` (${label})` : ''}`);
+            return true;
+        },
+        addPriceAlert(price, note = '') {
+            const px = Number(price);
+            if (!(px > 0) || !state.currentStock) return false;
+            const curClose = state.currentCandles && state.currentCandles.length
+                ? Number(state.currentCandles[state.currentCandles.length - 1].close || 0)
+                : Number(state.currentStock.price || 0);
+            const dir = (curClose > 0 && px < curClose) ? 'below' : 'above';
+            addLocalPriceAlert({
+                code: state.currentStock.code,
+                name: state.currentStock.name || state.currentStock.code,
+                price: px,
+                dir,
+                note: note || '컨센서스 합류 구간'
+            });
+            return true;
         }
     };
 
@@ -16165,8 +16269,15 @@
             ? window.ChartQuantLab.exportPresetSnapshot() : {};
         const ql2Keys = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function')
             ? window.ChartQuantLabV2.getActiveKeys() : [];
-        const cfActiveIds = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function')
-            ? window.ChartFormulaVault.getActiveFormulas().map(f => f.id) : [];
+        const cfActiveList = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function')
+            ? window.ChartFormulaVault.getActiveFormulas() : [];
+        const cfActiveIds = cfActiveList.map(f => f.id);
+        const cfParamsById = {};
+        cfActiveList.forEach(f => {
+            if (f && f.id && f.params && typeof f.params === 'object' && Object.keys(f.params).length) {
+                cfParamsById[f.id] = { ...f.params };
+            }
+        });
         const hollowCandles = !!(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
         const entry = {
             id: 'up-' + Date.now(),
@@ -16174,6 +16285,7 @@
             ql: qlSnap,
             ql2: ql2Keys,
             cfActiveIds,
+            cfParamsById,
             hollowCandles,
             logScale: !!state.logScale,
             invertPriceScale: !!state.invertPriceScale,
@@ -16204,6 +16316,10 @@
             if (typeof cfV.clearAllActive === 'function') cfV.clearAllActive();
             p.cfActiveIds.forEach(fid => {
                 if (!cfV.getById(fid) && typeof cfV.installFromLibrary === 'function') cfV.installFromLibrary(fid, false);
+                if (p.cfParamsById && p.cfParamsById[fid] && typeof cfV.getById === 'function' && typeof cfV.saveFormula === 'function') {
+                    const existingF = cfV.getById(fid);
+                    if (existingF) cfV.saveFormula({ ...existingF, params: { ...(existingF.params || {}), ...p.cfParamsById[fid] } });
+                }
                 if (typeof cfV.setActive === 'function') cfV.setActive(fid, true);
             });
             if (typeof p.hollowCandles === 'boolean' && typeof cfV.updateUiPrefs === 'function') {
@@ -18720,11 +18836,37 @@
                 if (typeof state.chartInstance.clearCrosshairPosition === 'function') state.chartInstance.clearCrosshairPosition();
             } else {
                 const targetDay = timeToDayStr(splitTime);
+                const splitTf = (typeof getSplitMtfPrefs === 'function' && getSplitMtfPrefs().tf) || 'auto';
+                const bucketKeyOf = (dayStr) => {
+                    if (!dayStr || dayStr.length < 10) return dayStr;
+                    if (splitTf === '1Y' || (splitTf === 'auto' && state.activeTimeframe === '1M')) return dayStr.slice(0, 4);
+                    if (splitTf === '1M' || (splitTf === 'auto' && state.activeTimeframe === '1W')) return dayStr.slice(0, 7);
+                    if (splitTf === '1W' || (splitTf === 'auto' && /^(1D|day)$/i.test(state.activeTimeframe || '1D'))) {
+                        const dt = new Date(`${dayStr.slice(0, 10)}T00:00:00Z`);
+                        if (!isNaN(dt.getTime())) {
+                            const dow = dt.getUTCDay();
+                            const mon = new Date(dt.getTime() + (dow === 0 ? -6 : 1 - dow) * 86400000);
+                            return mon.toISOString().slice(0, 10);
+                        }
+                    }
+                    return dayStr;
+                };
+                const targetBucket = bucketKeyOf(targetDay);
                 let match = null;
+                // 1) Prefer latest main bar belonging to the exact same higher-TF bucket
                 for (let i = state.currentCandles.length - 1; i >= 0; i--) {
-                    if (timeToDayStr(state.currentCandles[i].time) <= targetDay) {
+                    if (bucketKeyOf(timeToDayStr(state.currentCandles[i].time)) === targetBucket) {
                         match = state.currentCandles[i];
                         break;
+                    }
+                }
+                // 2) Fallback: latest main bar <= targetDay
+                if (!match) {
+                    for (let i = state.currentCandles.length - 1; i >= 0; i--) {
+                        if (timeToDayStr(state.currentCandles[i].time) <= targetDay) {
+                            match = state.currentCandles[i];
+                            break;
+                        }
                     }
                 }
                 if (match && typeof state.chartInstance.setCrosshairPosition === 'function') {

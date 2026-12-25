@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First for HTML/Data/API) */
-const SW_CACHE = 'dajavata-static-v137';
+const SW_CACHE = 'dajavata-static-v138';
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
@@ -43,7 +43,7 @@ self.addEventListener('fetch', (event) => {
                 if (hit) return hit;
                 return fetch(req)
                     .then((res) => {
-                        if (res && res.ok && res.type === 'basic') {
+                        if (res && res.ok && !res.redirected && res.type === 'basic') {
                             const clone = res.clone();
                             event.waitUntil(
                                 caches.open(SW_CACHE).then((c) =>
@@ -83,7 +83,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
         fetch(req)
             .then((res) => {
-                if (res && res.ok && res.type === 'basic') {
+                if (res && res.ok && !res.redirected && res.type === 'basic') {
                     const clone = res.clone();
                     event.waitUntil(caches.open(SW_CACHE).then((c) => c.put(cacheKey, clone)).catch(() => {}));
                 }

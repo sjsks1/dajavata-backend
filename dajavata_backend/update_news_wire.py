@@ -1215,6 +1215,48 @@ def collect_news_wire() -> Dict[str, Any]:
     }
 
 
+def merge_with_channel_safeguard(payload: Dict[str, Any], prev_payload: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """[v136 P1-20 / v138 P1-03] Shared 48h per-(market, kind) channel safeguard for both batch & live API."""
+    if not isinstance(payload, dict) or not payload.get("items"):
+        return payload
+    prev_items = prev_payload.get("items") if isinstance(prev_payload, dict) and isinstance(prev_payload.get("items"), list) else []
+    if not prev_items:
+        return payload
+    cur_items = list(payload.get("items") or [])
+    cur_channels = {(str(x.get("market") or ""), str(x.get("kind") or "")) for x in cur_items if isinstance(x, dict)}
+    seen_ids = {x.get("id") for x in cur_items if isinstance(x, dict) and x.get("id")}
+    cutoff_ts = int(time.time()) - 48 * 3600
+    preserved = []
+    for ch_key in (("KR", "news"), ("US", "news"), ("KR", "dart"), ("US", "sec_8k"), ("US", "sec_form4")):
+        if ch_key not in cur_channels:
+            ch_prev = [
+                x for x in prev_items
+                if isinstance(x, dict)
+                and (str(x.get("market") or ""), str(x.get("kind") or "")) == ch_key
+                and int(x.get("publishedTs") or 0) >= cutoff_ts
+                and x.get("id") not in seen_ids
+            ][:30]
+            if ch_prev:
+                preserved.extend(ch_prev)
+                for x in ch_prev:
+                    if x.get("id"):
+                        seen_ids.add(x["id"])
+                print(f"[NewsWire] Channel safeguard preserved {len(ch_prev)} items for {ch_key}")
+    if preserved:
+        merged = cur_items + preserved
+        merged.sort(key=lambda x: int(x.get("publishedTs") or 0), reverse=True)
+        payload["items"] = merged[:220]
+        payload["counts"] = {
+            "all": len(payload["items"]),
+            "krNews": sum(1 for x in payload["items"] if x.get("market") == "KR" and x.get("kind") == "news"),
+            "usNews": sum(1 for x in payload["items"] if x.get("market") == "US" and x.get("kind") == "news"),
+            "dart": sum(1 for x in payload["items"] if x.get("kind") == "dart"),
+            "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
+            "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
+        }
+    return payload
+
+
 def save_news_wire_cache(payload: Dict[str, Any]) -> None:
     if not payload or not payload.get("items"):
         print("[NewsWire] Safeguard triggered: 0 items collected, preserving existing cache.")
@@ -1226,8 +1268,8 @@ def save_news_wire_cache(payload: Dict[str, Any]) -> None:
         os.path.join(BASE_DIR, "dajavata", "dist", "data"),
     ]
 
-    # [v136 P1-20] Per-(market, kind) channel safeguard: preserve prior channel items (<=48h) if one upstream channel fails
-    prev_items = []
+    # [v136 P1-20 / v138 P1-03] Per-(market, kind) channel safeguard
+    prev_obj_found = None
     for d in target_dirs:
         cand = os.path.join(d, "news_wire_cache.json")
         if os.path.exists(cand) and os.path.getsize(cand) > 100:
@@ -1235,43 +1277,12 @@ def save_news_wire_cache(payload: Dict[str, Any]) -> None:
                 with open(cand, "r", encoding="utf-8") as f:
                     prev_obj = json.load(f)
                 if isinstance(prev_obj, dict) and isinstance(prev_obj.get("items"), list):
-                    prev_items = prev_obj["items"]
+                    prev_obj_found = prev_obj
                     break
             except Exception:
                 pass
-    if prev_items:
-        cur_items = list(payload.get("items") or [])
-        cur_channels = {(str(x.get("market") or ""), str(x.get("kind") or "")) for x in cur_items if isinstance(x, dict)}
-        seen_ids = {x.get("id") for x in cur_items if isinstance(x, dict) and x.get("id")}
-        cutoff_ts = int(time.time()) - 48 * 3600
-        preserved = []
-        for ch_key in (("KR", "news"), ("US", "news"), ("KR", "dart"), ("US", "sec_8k"), ("US", "sec_form4")):
-            if ch_key not in cur_channels:
-                ch_prev = [
-                    x for x in prev_items
-                    if isinstance(x, dict)
-                    and (str(x.get("market") or ""), str(x.get("kind") or "")) == ch_key
-                    and int(x.get("publishedTs") or 0) >= cutoff_ts
-                    and x.get("id") not in seen_ids
-                ][:30]
-                if ch_prev:
-                    preserved.extend(ch_prev)
-                    for x in ch_prev:
-                        if x.get("id"):
-                            seen_ids.add(x["id"])
-                    print(f"[NewsWire] Channel safeguard preserved {len(ch_prev)} items for {ch_key}")
-        if preserved:
-            merged = cur_items + preserved
-            merged.sort(key=lambda x: int(x.get("publishedTs") or 0), reverse=True)
-            payload["items"] = merged[:220]
-            payload["counts"] = {
-                "all": len(payload["items"]),
-                "krNews": sum(1 for x in payload["items"] if x.get("market") == "KR" and x.get("kind") == "news"),
-                "usNews": sum(1 for x in payload["items"] if x.get("market") == "US" and x.get("kind") == "news"),
-                "dart": sum(1 for x in payload["items"] if x.get("kind") == "dart"),
-                "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
-                "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
-            }
+    if prev_obj_found:
+        payload = merge_with_channel_safeguard(payload, prev_obj_found)
 
     all_items = payload.get("items") or []
     highs = [x for x in all_items if x.get("importance") == "high"][:8]

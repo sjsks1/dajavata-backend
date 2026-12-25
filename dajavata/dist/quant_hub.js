@@ -165,7 +165,8 @@
         etfCategoryKR: 'ALL',
         etfCategoryUS: 'ALL',
         etfSearch: '',
-        etfCompareTickers: [],
+        etfCompareTickersKR: [],
+        etfCompareTickersUS: [],
         calCategory: 'earnings',        // 'earnings' | 'ipo' | 'split' | 'dividend' | 'economic'
         calSurpriseFilter: 'all',       // 'all' | 'beat' | 'miss' | 'bigbeat'
         calYear: _initKst.year,
@@ -1559,40 +1560,100 @@
             return true;
         });
 
-        const cmpList = (state.etfCompareTickers || [])
+        const cmpKey = mkt === 'KR' ? 'etfCompareTickersKR' : 'etfCompareTickersUS';
+        const cmpList = (state[cmpKey] || [])
             .map(tk => rows.find(r => String(r.ticker || '').toUpperCase() === tk))
             .filter(Boolean)
             .slice(0, 2);
         const cmpSet = new Set(cmpList.map(r => String(r.ticker || '').toUpperCase()));
+        // [v138 U-07] Deterministic 10-Year Compound Expense & Annual Dividend Gap Simulator (when 2 ETFs selected)
+        let cmpSimHtml = '';
+        if (cmpList.length === 2) {
+            const [a, b] = cmpList;
+            const principal = mkt === 'KR' ? 10000000 : 10000;
+            const unitTxt = mkt === 'KR' ? '1,000만원' : '$10,000';
+            const grossR = 0.08;
+            const erA = Number.isFinite(Number(a.expenseRatio)) ? Number(a.expenseRatio) : null;
+            const erB = Number.isFinite(Number(b.expenseRatio)) ? Number(b.expenseRatio) : null;
+            const dyA = Number.isFinite(Number(a.dividendYield)) ? Number(a.dividendYield) : null;
+            const dyB = Number.isFinite(Number(b.dividendYield)) ? Number(b.dividendYield) : null;
+            const r3A = Number.isFinite(Number(a.return3M)) ? Number(a.return3M) : null;
+            const r3B = Number.isFinite(Number(b.return3M)) ? Number(b.return3M) : null;
+            const fmtMoney = (v) => mkt === 'KR' ? `${Math.round(v).toLocaleString()}원` : `$${Math.round(v).toLocaleString()}`;
+            const simCols = [];
+            if (erA != null && erB != null) {
+                const fvA = principal * Math.pow(1 + grossR - erA / 100, 10);
+                const fvB = principal * Math.pow(1 + grossR - erB / 100, 10);
+                const gap = Math.abs(fvA - fvB);
+                const cheaper = erA <= erB ? a : b;
+                simCols.push(`
+                    <div class="qh-etf-sim-box">
+                        <span class="qh-etf-sim-lbl">💸 10년 복리 보수 격차 (${unitTxt} · 연 8% 가정)</span>
+                        <strong class="qh-etf-sim-val">${esc(cheaper.ticker)} 유리 · 10년 누적 ${fmtMoney(gap)} 절감</strong>
+                        <span class="qh-etf-sim-sub">${esc(a.ticker)}(${erA.toFixed(2)}% → ${fmtMoney(fvA)}) vs ${esc(b.ticker)}(${erB.toFixed(2)}% → ${fmtMoney(fvB)})</span>
+                    </div>
+                `);
+            }
+            if (dyA != null && dyB != null) {
+                const annA = principal * (dyA / 100);
+                const annB = principal * (dyB / 100);
+                const dGap = Math.abs(annA - annB);
+                const higherD = dyA >= dyB ? a : b;
+                simCols.push(`
+                    <div class="qh-etf-sim-box">
+                        <span class="qh-etf-sim-lbl">💰 연간 예상 분배금 차이 (${unitTxt} 기준)</span>
+                        <strong class="qh-etf-sim-val">${esc(higherD.ticker)} 연 +${fmtMoney(dGap)} 우위</strong>
+                        <span class="qh-etf-sim-sub">${esc(a.ticker)}(${dyA.toFixed(2)}% · ${fmtMoney(annA)}/년) vs ${esc(b.ticker)}(${dyB.toFixed(2)}% · ${fmtMoney(annB)}/년)</span>
+                    </div>
+                `);
+            }
+            if (mkt === 'KR' && r3A != null && r3B != null) {
+                const winner3m = r3A >= r3B ? a : b;
+                const diff3m = Math.abs(r3A - r3B);
+                const aumA = Number(a.marketCap) || 0, aumB = Number(b.marketCap) || 0;
+                const liqWinner = aumA >= aumB ? a : b;
+                simCols.push(`
+                    <div class="qh-etf-sim-box">
+                        <span class="qh-etf-sim-lbl">📊 3개월 성과 &amp; 유동성(AUM) 격차</span>
+                        <strong class="qh-etf-sim-val">${esc(winner3m.name)} 3M +${diff3m.toFixed(2)}%p 우위</strong>
+                        <span class="qh-etf-sim-sub">순자산(AUM) 선두: ${esc(liqWinner.name)} (${fmtKRW(Math.max(aumA, aumB))})</span>
+                    </div>
+                `);
+            }
+            if (simCols.length) {
+                cmpSimHtml = `<div class="qh-etf-sim-grid">${simCols.join('')}</div>`;
+            }
+        }
         const cmpDrawerHtml = cmpList.length > 0 ? `
-            <div id="qh-etf-compare-drawer" style="margin-bottom:12px; padding:12px 16px; border-radius:10px; background:rgba(30,41,59,0.72); border:1px solid rgba(56,189,248,0.42);">
-                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-                    <div style="font-size:13px; font-weight:800; color:#7dd3fc;">
+            <div id="qh-etf-compare-drawer" class="qh-etf-cmp-drawer">
+                <div class="qh-etf-cmp-head">
+                    <div class="qh-etf-cmp-title">
                         ⚖️ ETF 2종 나란히 비교 (${cmpList.length}/2 선택됨${cmpList.length < 2 ? ' — 1종 더 체크하면 즉시 비교' : ''})
                     </div>
-                    <div style="display:flex; gap:6px;">
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
                         ${cmpList.length === 2 ? `<button type="button" class="qh-pill active" id="qh-etf-cmp-chart-btn">📈 AI 차트에서 겹쳐 비교</button>` : ''}
                         <button type="button" class="qh-pill" id="qh-etf-cmp-clear-btn">초기화</button>
                     </div>
                 </div>
-                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px;">
+                <div class="qh-etf-cmp-grid">
                     ${cmpList.map((r, idx) => `
-                        <div style="padding:10px 12px; border-radius:8px; background:rgba(15,23,42,0.65); border:1px solid rgba(148,163,184,0.22); font-size:12px;">
-                            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px;">
-                                <strong style="font-size:13px; color:#f8fafc;">#${idx + 1} ${esc(r.name)} <span style="font-family:monospace; color:#38bdf8;">${esc(r.ticker)}</span></strong>
+                        <div class="qh-etf-cmp-card">
+                            <div class="qh-etf-cmp-card-top">
+                                <strong class="qh-etf-cmp-card-name">#${idx + 1} ${esc(r.name)} <span class="qh-etf-cmp-ticker">${esc(r.ticker)}</span></strong>
                                 <button type="button" class="qh-pill" data-etf-cmp-remove="${esc(r.ticker)}" style="padding:2px 7px; font-size:11px;">✕</button>
                             </div>
-                            <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px 10px; color:var(--text-muted);">
-                                <span>유형: <b style="color:var(--text-main);">${esc(r.type || '-')}</b></span>
+                            <div class="qh-etf-cmp-kv">
+                                <span>유형: <b>${esc(r.type || '-')}</b></span>
                                 <span>1일 등락: ${fmtPct(r.chg)}</span>
-                                <span>${mkt === 'KR' ? '3개월 수익률' : '배당수익률'}: <b style="color:var(--text-main);">${mkt === 'KR' ? fmtPct(r.return3M) : (r.dividendYield != null ? `${Number(r.dividendYield).toFixed(2)}%` : '-')}</b></span>
-                                <span>AUM: <b style="color:var(--text-main);">${mkt === 'KR' ? fmtKRW(r.marketCap) : fmtUSD(r.marketCap)}</b></span>
-                                <span>${mkt === 'KR' ? '거래대금' : '총보수'}: <b style="color:var(--text-main);">${mkt === 'KR' ? fmtKRW(r.amount) : (r.expenseRatio != null ? `${r.expenseRatio}%` : '-')}</b></span>
-                                <span>${mkt === 'KR' ? 'NAV' : '보유종목'}: <b style="color:var(--text-main);">${mkt === 'KR' ? `${Math.round(r.nav || 0).toLocaleString()}원` : `${r.holdings || '-'}종목`}</b></span>
+                                <span>${mkt === 'KR' ? '3개월 수익률' : '배당수익률'}: <b>${mkt === 'KR' ? fmtPct(r.return3M) : (r.dividendYield != null ? `${Number(r.dividendYield).toFixed(2)}%` : '-')}</b></span>
+                                <span>AUM: <b>${mkt === 'KR' ? fmtKRW(r.marketCap) : fmtUSD(r.marketCap)}</b></span>
+                                <span>${mkt === 'KR' ? '거래대금' : '총보수'}: <b>${mkt === 'KR' ? fmtKRW(r.amount) : (r.expenseRatio != null ? `${r.expenseRatio}%` : '-')}</b></span>
+                                <span>${mkt === 'KR' ? 'NAV' : '보유종목'}: <b>${mkt === 'KR' ? `${Math.round(r.nav || 0).toLocaleString()}원` : `${r.holdings || '-'}종목`}</b></span>
                             </div>
                         </div>
                     `).join('')}
                 </div>
+                ${cmpSimHtml}
             </div>
         ` : '';
 
@@ -2147,12 +2208,21 @@
                     const epsSurprisePct = (hasAct && hasEst && Math.abs(estNum) >= 0.01)
                         ? ((actNum - estNum) / Math.abs(estNum)) * 100
                         : null;
-                    const surpriseStatus = hasAct && hasEst ? (actNum >= estNum ? 'beat' : 'miss') : null;
+                    // [v138 P2-04] Separate Inline (0.0%) from Beat/Miss + support $0.00 break-even beats
+                    const epsDiff = (hasAct && hasEst) ? (actNum - estNum) : null;
+                    const surpriseStatus = (hasAct && hasEst)
+                        ? (Math.abs(epsDiff) <= 1e-9 ? 'inline' : (epsDiff > 0 ? 'beat' : 'miss'))
+                        : null;
                     let actStr = '발표예정';
                     if (hasAct) {
-                        const beat = (hasEst && actNum >= estNum);
                         const surpTxt = epsSurprisePct != null ? ` ${epsSurprisePct >= 0 ? '+' : ''}${epsSurprisePct.toFixed(1)}%` : '';
-                        actStr = `${fmtEps(actNum)}${hasEst ? (beat ? ` (Beat${surpTxt} 🔥)` : ` (Miss${surpTxt} ❄️)`) : ''}`;
+                        if (hasEst) {
+                            if (surpriseStatus === 'inline') actStr = `${fmtEps(actNum)} (Inline 0.0%)`;
+                            else if (surpriseStatus === 'beat') actStr = `${fmtEps(actNum)} (Beat${surpTxt} 🔥)`;
+                            else actStr = `${fmtEps(actNum)} (Miss${surpTxt} ❄️)`;
+                        } else {
+                            actStr = fmtEps(actNum);
+                        }
                     } else if (isPast) {
                         actStr = '예정일 경과 (실적 미수신)';
                     }
@@ -2282,7 +2352,7 @@
             if (state.calMyOnly && !isMyEv(e)) return false;
             if (surpMode === 'beat' && e.surpriseStatus !== 'beat') return false;
             if (surpMode === 'miss' && e.surpriseStatus !== 'miss') return false;
-            if (surpMode === 'bigbeat' && !(e.surpriseStatus === 'beat' && Number.isFinite(e.epsSurprisePct) && e.epsSurprisePct >= 10)) return false;
+            if (surpMode === 'bigbeat' && !(e.surpriseStatus === 'beat' && ((Number.isFinite(e.epsSurprisePct) && e.epsSurprisePct >= 10) || (e.epsSurprisePct == null && Number(e.epsAct) - Number(e.epsEst) >= 0.05)))) return false;
             if (!term) return true;
             return String(e.code || '').toLowerCase().includes(term) || String(e.title || '').toLowerCase().includes(term);
         });
@@ -2359,13 +2429,13 @@
             : searchFiltered.filter(e => e.date && e.date.startsWith(ym));
 
         const dateEventsKey = dateEventsAll.filter(e => e.isKey);
-        const activeDayCounts = (activeDate && exactDayCounts[activeDate])
+        const activeDayCounts = (activeDate && !term && !state.calMyOnly && surpMode === 'all' && exactDayCounts[activeDate])
             ? exactDayCounts[activeDate]
             : { key: dateEventsKey.length, all: dateEventsAll.length };
 
         const displayEvents = isKeyOnly ? dateEventsKey : dateEventsAll;
-        // [P0-11] 원본 필터 결과 전수 보관 (표 페이지네이션 및 .ics 100% 무절단 내보내기 공용)
-        const calFilterSig = `${mkt}|${ym}|${state.calCategory}|${activeDate || 'ALL'}|${isKeyOnly ? 'key' : 'all'}|${state.calSearch || ''}|${state.calMyOnly ? '1' : '0'}`;
+        // [P0-11 / v138 P2-04] 원본 필터 결과 전수 보관 (서프라이즈 필터 포함)
+        const calFilterSig = `${mkt}|${ym}|${state.calCategory}|${activeDate || 'ALL'}|${isKeyOnly ? 'key' : 'all'}|${state.calSearch || ''}|${state.calMyOnly ? '1' : '0'}|${surpMode}`;
         if (state._lastCalFilterSig !== calFilterSig) {
             state._lastCalFilterSig = calFilterSig;
             state.calVisibleLimit = 200;
@@ -3669,12 +3739,13 @@
             });
         });
         bindImeSafeSearch('#qh-etf-search', 'etfSearch');
-        // [v136 U-07] ETF 2-item side-by-side comparison handlers
+        // [v136 U-07 / v138 P0-05] Market-isolated ETF 2-item side-by-side comparison handlers + real ChartScanner.applyCompare
+        const activeCmpKey = state.market === 'KR' ? 'etfCompareTickersKR' : 'etfCompareTickersUS';
         container.querySelectorAll('.qh-etf-cmp-chk').forEach(chk => {
             chk.addEventListener('change', () => {
                 const tk = String(chk.getAttribute('data-etf-cmp-ticker') || '').toUpperCase();
                 if (!tk) return;
-                const list = Array.isArray(state.etfCompareTickers) ? state.etfCompareTickers.slice() : [];
+                const list = Array.isArray(state[activeCmpKey]) ? state[activeCmpKey].slice() : [];
                 if (chk.checked) {
                     if (!list.includes(tk)) {
                         if (list.length >= 2) list.shift();
@@ -3684,35 +3755,52 @@
                     const idx = list.indexOf(tk);
                     if (idx >= 0) list.splice(idx, 1);
                 }
-                state.etfCompareTickers = list;
+                state[activeCmpKey] = list;
                 render();
             });
         });
         container.querySelectorAll('[data-etf-cmp-remove]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const tk = String(btn.getAttribute('data-etf-cmp-remove') || '').toUpperCase();
-                state.etfCompareTickers = (state.etfCompareTickers || []).filter(x => x !== tk);
+                state[activeCmpKey] = (state[activeCmpKey] || []).filter(x => x !== tk);
                 render();
             });
         });
         const etfCmpClear = container.querySelector('#qh-etf-cmp-clear-btn');
         if (etfCmpClear) {
             etfCmpClear.addEventListener('click', () => {
-                state.etfCompareTickers = [];
+                state[activeCmpKey] = [];
                 render();
             });
         }
         const etfCmpChart = container.querySelector('#qh-etf-cmp-chart-btn');
         if (etfCmpChart) {
-            etfCmpChart.addEventListener('click', () => {
-                const list = state.etfCompareTickers || [];
+            etfCmpChart.addEventListener('click', async () => {
+                const list = state[activeCmpKey] || [];
+                const etfPool = state.market === 'KR'
+                    ? (((state.data || {}).etf_finder || {}).kr || [])
+                    : (((state.data || {}).etf_finder || {}).us || []);
+                const findNm = (tk) => {
+                    const hit = etfPool.find(r => String(r.ticker || '').toUpperCase() === tk);
+                    return (hit && hit.name) ? hit.name : tk;
+                };
                 if (list.length >= 2 && typeof window.openInDajavataScanner === 'function') {
-                    window.openInDajavataScanner(list[0], list[0]);
-                    setTimeout(() => {
-                        if (window.ChartScanner && typeof window.ChartScanner.setCompareSymbol === 'function') {
-                            window.ChartScanner.setCompareSymbol(list[1]);
+                    const [t1, t2] = list;
+                    await Promise.resolve(window.openInDajavataScanner(t1, findNm(t1)));
+                    let tries = 0;
+                    const tryOverlay = () => {
+                        if (window.ChartScanner && typeof window.ChartScanner.applyCompare === 'function') {
+                            window.ChartScanner.applyCompare(t2);
+                            try {
+                                const u = new URL(window.location.href);
+                                u.searchParams.set('cmp', t2);
+                                window.history.replaceState(window.history.state || {}, '', u.pathname + u.search);
+                            } catch (e) {}
+                            return;
                         }
-                    }, 500);
+                        if (++tries < 12) setTimeout(tryOverlay, 250);
+                    };
+                    setTimeout(tryOverlay, 200);
                 }
             });
         }
