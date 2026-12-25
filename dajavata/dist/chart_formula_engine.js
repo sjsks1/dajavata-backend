@@ -35,13 +35,14 @@
         { cat: '모멘텀', sig: 'disparity(n), psycho(n), rmi(n, m)', desc: '이격도(%) · 투자심리도(0~100) · 상대모멘텀지수 RMI' },
         { cat: '변동성·추세', sig: 'atr(n), tr(), rvi(n)', desc: '평균진폭 ATR(Wilder) · True Range · 상대변동성지수 RVI' },
         { cat: '변동성·추세', sig: 'stdev(src, n, m) / 표준편차', desc: '표준편차 (3번째 인자 m 지원, 별칭: std, ta.stdev)' },
-        { cat: '변동성·추세', sig: 'lrl(n), lrs(n), stdError(src, n)', desc: '선형회귀선 LRL · 회귀 기울기 LRS · 표준오차(표준오차밴드용)' },
+        { cat: '변동성·추세', sig: 'lrl(n), lrs(n), stdError(src, n)', desc: '선형회귀선 LRL(LinearRegressionValue) · 회귀 기울기 LRS(LinearRegressionSlope) · 표준오차' },
         { cat: '변동성·추세', sig: 'bbandsUp(n, k) / bbandsDown(n, k) / bbandsC(n)', desc: '볼린저밴드 상단·하단·중심선 (src 지정 3인자 지원)' },
         { cat: '변동성·추세', sig: 'envelopeUp(n, pct) / envelopeDown(n, pct)', desc: '엔벨로프 상·하단 채널 (MA ± pct%)' },
         { cat: '변동성·추세', sig: 'keltnerUp(n, k) / keltnerDown(n, k)', desc: '켈트너 채널 상단·하단 (EMA ± k*ATR)' },
         { cat: '변동성·추세', sig: 'adx(n), diplus(n), diminus(n)', desc: '방향성 지표 ADX · +DI · -DI' },
         { cat: '변동성·추세', sig: 'supertrend(n, mult), sar(step, max)', desc: '슈퍼트렌드 추세선 · Parabolic SAR' },
-        { cat: '거래량·자금', sig: 'OBV / obv(), vwap(), AD / ad()', desc: '누적 거래량 OBV(무괄호 가능) · VWAP · 누적분산선 A/D' },
+        { cat: '거래량·자금', sig: 'OBV / obv(), vwap(), AD / ad(), wad(), pvt()', desc: '누적 거래량 OBV · VWAP · A/D · 래리 윌리엄스 WAD() · 등락률 거래량 PVT()' },
+        { cat: '거래량·자금', sig: 'sessionVwap(mult)', desc: '분봉 일별/일봉 월별 자동 리셋 세션 VWAP (mult=0 중심, ±1/±2 표준편차 밴드)' },
         { cat: '거래량·자금', sig: 'vr(n), cmf(n), cho(s, l), forceIndex(n), eom(n)', desc: '거래량비율 VR · 차이킨 CMF/CHO · 엘더 ForceIndex · EOM' },
         { cat: '캔들 패턴', sig: 'WhiteLine, BlackLine, Doji, LongCandle, Marubozu', desc: '양봉·음봉·도지·장대봉·마루보즈 (과거 참조 BlackLine(1) 지원)' },
         { cat: '캔들 패턴', sig: 'Body, UpShadow, DownShadow, Height', desc: '몸통·윗꼬리·아랫꼬리·전체 길이 (예: DownShadow > Body * 2)' },
@@ -53,7 +54,7 @@
         { cat: '시계열·이벤트', sig: 'barsSince(cond)', desc: '마지막으로 cond가 참이었던 이후 경과 봉 수' },
         { cat: '시계열·이벤트', sig: 'highestSince(nth, cond, src) / lowestSince(...)', desc: '최근 nth번째 cond 발생 이후의 최고값 / 최저값' },
         { cat: '시계열·이벤트', sig: 'shift(src, n) / ref(src, n)', desc: '과거(+n) 또는 미래(-n, 경고표시) 봉 이동' },
-        { cat: '시계열·이벤트', sig: 'rising(src, n), falling(src, n), countIf(cond, n)', desc: 'n봉 연속 상승/하락, 최근 n봉 중 조건 참 횟수' },
+        { cat: '시계열·이벤트', sig: 'rising(src, n), falling(src, n), countIf(cond, n), countSince(reset, cond)', desc: 'n봉 연속 상승/하락, 최근 n봉 중 참 횟수, reset 이후 cond 발생 횟수' },
         { cat: '조건·수학', sig: 'if(cond, a, b) / 만일(cond, a, b) 또는 cond ? a : b', desc: '조건이 참이면 a, 거짓이면 b 반환 (별칭: iff, 만일)' },
         { cat: '조건·수학', sig: 'abs, max, min, sqrt, pow, log, exp, round, nz, na, clamp', desc: '표준 수학 함수 · NaN 대체 nz(x, 0) · 빈 값 na()' }
     ];
@@ -1167,12 +1168,13 @@
             }
             return { lrl, lrs, se };
         };
-        reg(['lrl', 'ta.linreg'], (args) => {
+        reg(['lrl', 'ta.linreg', 'linearregressionvalue'], (args) => {
             const src = args.length >= 2 ? toSeries(args[0], N) : C;
             const p = args.length >= 2 ? args[1] : args[0];
-            return calcLinReg(src, p).lrl;
+            const res = calcLinReg(src, p).lrl;
+            return args.length >= 3 ? withOffset(res, args[2]) : res;
         });
-        reg(['lrs', 'linregslope'], (args) => {
+        reg(['lrs', 'linregslope', 'linearregressionslope'], (args) => {
             const src = args.length >= 2 ? toSeries(args[0], N) : C;
             const p = args.length >= 2 ? args[1] : args[0];
             return calcLinReg(src, p).lrs;
@@ -1312,6 +1314,70 @@
                 cpv += ctx.TP[i] * vol;
                 cv += vol;
                 out[i] = cv > 0 ? cpv / cv : ctx.TP[i];
+            }
+            return out;
+        });
+        reg(['wad'], () => {
+            const out = new Float64Array(N);
+            out[0] = 0;
+            for (let i = 1; i < N; i++) {
+                const prevC = C[i - 1];
+                let d = 0;
+                if (Number.isFinite(C[i]) && Number.isFinite(prevC)) {
+                    if (C[i] > prevC) d = C[i] - Math.min(L[i], prevC);
+                    else if (C[i] < prevC) d = C[i] - Math.max(H[i], prevC);
+                }
+                out[i] = out[i - 1] + (Number.isFinite(d) ? d : 0);
+            }
+            return out;
+        });
+        reg(['pvt'], () => {
+            const out = new Float64Array(N);
+            out[0] = 0;
+            for (let i = 1; i < N; i++) {
+                const prevC = C[i - 1];
+                const vol = Number.isFinite(V[i]) && V[i] > 0 ? V[i] : 0;
+                const d = (Number.isFinite(prevC) && prevC > 0 && Number.isFinite(C[i]))
+                    ? ((C[i] - prevC) / prevC) * vol : 0;
+                out[i] = out[i - 1] + d;
+            }
+            return out;
+        });
+        reg(['sessionvwap'], (args) => {
+            const mult = args[0] !== undefined ? toScalar(args[0], 0) : 0;
+            const out = new Float64Array(N).fill(NaN);
+            const D = ctx.DateArr;
+            let sameDayPairs = 0;
+            for (let i = 1; i < N; i++) {
+                if (D[i] > 0 && D[i] === D[i - 1]) sameDayPairs++;
+            }
+            const isIntraday = N > 3 && sameDayPairs > N * 0.15;
+            let cpv = 0, cp2v = 0, cv = 0;
+            for (let i = 0; i < N; i++) {
+                const reset = i === 0 || (
+                    isIntraday
+                        ? (D[i] !== D[i - 1])
+                        : (Math.floor(D[i] / 100) !== Math.floor(D[i - 1] / 100))
+                );
+                if (reset) { cpv = 0; cp2v = 0; cv = 0; }
+                const tp = ctx.TP[i];
+                const vol = Number.isFinite(V[i]) && V[i] > 0 ? V[i] : 0;
+                if (Number.isFinite(tp) && vol > 0) {
+                    cpv += tp * vol;
+                    cp2v += tp * tp * vol;
+                    cv += vol;
+                }
+                if (cv > 0) {
+                    const mean = cpv / cv;
+                    if (mult === 0) {
+                        out[i] = mean;
+                    } else {
+                        const variance = Math.max(0, (cp2v / cv) - (mean * mean));
+                        out[i] = mean + mult * Math.sqrt(variance);
+                    }
+                } else {
+                    out[i] = tp;
+                }
             }
             return out;
         });
@@ -1514,6 +1580,24 @@
             for (let i = 0; i < N; i++) {
                 if (cond[i] !== 0 && Number.isFinite(cond[i])) cnt++;
                 if (i >= p && cond[i - p] !== 0 && Number.isFinite(cond[i - p])) cnt--;
+                out[i] = cnt;
+            }
+            return out;
+        });
+        reg(['countsince'], (args) => {
+            const resetCond = toSeries(args[0], N);
+            const targetCond = toSeries(args[1], N);
+            const out = new Float64Array(N);
+            let active = false;
+            let cnt = 0;
+            for (let i = 0; i < N; i++) {
+                if (resetCond[i] !== 0 && Number.isFinite(resetCond[i])) {
+                    active = true;
+                    cnt = 0;
+                }
+                if (active && targetCond[i] !== 0 && Number.isFinite(targetCond[i])) {
+                    cnt++;
+                }
                 out[i] = cnt;
             }
             return out;

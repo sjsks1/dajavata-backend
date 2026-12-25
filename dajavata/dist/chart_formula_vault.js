@@ -107,6 +107,18 @@
             } else {
                 base.fill = { enabled: false, plotA: 0, plotB: Math.min(1, maxFillIdx), upColor: 'rgba(16,185,129,0.16)', downColor: 'rgba(244,63,94,0.16)' };
             }
+            base.extraFills = Array.isArray(raw.extraFills)
+                ? raw.extraFills.slice(0, 6).filter(ef => ef && typeof ef === 'object').map(ef => {
+                    const eA = Number(ef.plotA);
+                    const eB = Number(ef.plotB);
+                    return {
+                        plotA: Math.max(0, Math.min(maxFillIdx, Number.isFinite(eA) ? eA : 0)),
+                        plotB: Math.max(0, Math.min(maxFillIdx, Number.isFinite(eB) ? eB : Math.min(1, maxFillIdx))),
+                        upColor: String(ef.upColor || 'rgba(56,189,248,0.14)'),
+                        downColor: String(ef.downColor || 'rgba(244,63,94,0.14)')
+                    };
+                })
+                : [];
         } else if (kind === 'signal') {
             base.code = String(raw.code || '');
             base.side = raw.side === 'sell' ? 'sell' : 'buy';
@@ -327,7 +339,7 @@
     async function loadOfficialLibrary() {
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=5', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=6', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
@@ -584,6 +596,7 @@
             bullColor: f.bullColor || '',
             bearColor: f.bearColor || '',
             fill: f.fill || null,
+            extraFills: f.extraFills || [],
             baselines: f.baselines || [],
             argNames: f.argNames || [],
             paramKeys: Object.keys(f.params || {}).sort(),

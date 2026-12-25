@@ -1279,18 +1279,23 @@
 
             // 1) Price-scale Overlays
             if (res.kind === 'indicator' && res.scale === 'price') {
-                if (f.fill && f.fill.enabled) {
-                    const pA = res.plots.find(p => p.index === Number(f.fill.plotA));
-                    const pB = res.plots.find(p => p.index === Number(f.fill.plotB));
+                const fillList = [];
+                if (f.fill && f.fill.enabled) fillList.push(f.fill);
+                if (Array.isArray(f.extraFills) && f.extraFills.length) {
+                    f.extraFills.forEach(ef => { if (ef && ef.enabled !== false) fillList.push(ef); });
+                }
+                fillList.forEach(fl => {
+                    const pA = res.plots.find(p => p.index === Number(fl.plotA));
+                    const pB = res.plots.find(p => p.index === Number(fl.plotB));
                     if (pA && pB) {
                         drawBetweenPlotsFill(
                             ctx, pA.values, pB.values, fromIdx, toIdx,
                             (idx) => ts.timeToCoordinate(state.candles[idx].time),
                             (val) => series.priceToCoordinate(val),
-                            f.fill.upColor, f.fill.downColor
+                            fl.upColor, fl.downColor
                         );
                     }
-                }
+                });
                 res.plots.forEach(pl => {
                     const arr = pl.values;
                     ctx.save();
@@ -1490,14 +1495,19 @@
             ctx.restore();
         });
 
-        // Plots (plus optional between-plot cloud fill)
-        if (item.formula.fill && item.formula.fill.enabled) {
-            const pA = item.res.plots.find(p => p.index === Number(item.formula.fill.plotA));
-            const pB = item.res.plots.find(p => p.index === Number(item.formula.fill.plotB));
-            if (pA && pB) {
-                drawBetweenPlotsFill(ctx, pA.values, pB.values, start, end, xOf, yOf, item.formula.fill.upColor, item.formula.fill.downColor);
-            }
+        // Plots (plus optional single or multi between-plot cloud fill)
+        const oscFillList = [];
+        if (item.formula.fill && item.formula.fill.enabled) oscFillList.push(item.formula.fill);
+        if (Array.isArray(item.formula.extraFills) && item.formula.extraFills.length) {
+            item.formula.extraFills.forEach(ef => { if (ef && ef.enabled !== false) oscFillList.push(ef); });
         }
+        oscFillList.forEach(fl => {
+            const pA = item.res.plots.find(p => p.index === Number(fl.plotA));
+            const pB = item.res.plots.find(p => p.index === Number(fl.plotB));
+            if (pA && pB) {
+                drawBetweenPlotsFill(ctx, pA.values, pB.values, start, end, xOf, yOf, fl.upColor, fl.downColor);
+            }
+        });
         const barW = Math.max(1.5, Math.min(8, (plotW / count) * 0.65));
         item.res.plots.forEach(pl => {
             const arr = pl.values;
