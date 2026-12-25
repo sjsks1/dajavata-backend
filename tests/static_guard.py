@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v144" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v145" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v144" in sw_txt
+        "dajavata-static-v145" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1022,7 +1022,7 @@ def main():
         and 'role="dialog" aria-modal="true" aria-labelledby="modal-legal-title"' in idx_html
         and "chart_quant_lab.js?v=54" in idx_html
         and "chart_scanner.js?v=115" in idx_html
-        and "chart_formula_studio.js?v=18" in idx_html
+        and "chart_formula_studio.js?v=19" in idx_html
         and "trader_room.js?v=44" in idx_html
         and "engineSpecs" not in cql_js
         and "cql-mtf-confluence-matrix" in cql_js
@@ -1286,7 +1286,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v144" in sw_txt,
+        and "dajavata-static-v145" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1356,7 +1356,7 @@ def main():
         and "dajavata_scorecard.js?v=2" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v144" in sw_txt
+        and "dajavata-static-v145" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1435,8 +1435,8 @@ def main():
         and "lib_hts_sig_inst_disp_fvg_alpha" in lib_ids
         and "chart_formula_engine.js?v=13" in idx_html
         and "chart_formula_vault.js?v=15" in idx_html
-        and "chart_formula_studio.js?v=18" in idx_html
-        and "dajavata-static-v144" in sw_txt,
+        and "chart_formula_studio.js?v=19" in idx_html
+        and "dajavata-static-v145" in sw_txt,
     )
 
     check(
@@ -1455,7 +1455,10 @@ def main():
         and "Math.max(300, hCur + 135)" in cql2_js
         and "cfs-rich-tooltip" in cfs_css
         and "cfs-osc-zoom-modal" in cfs_css
-        and "dajavata-static-v144" in sw_txt,
+        and "resolveDynamicPlotName" in cfs_js
+        and "resolveDynamicFormulaName" in cfs_js
+        and "syncPopDynamicLabels" in cfs_js
+        and "dajavata-static-v145" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

@@ -208,6 +208,97 @@
     // ------------------------------------------------------------------------
     // Evaluation & Redraw Pipeline
     // ------------------------------------------------------------------------
+    function fmtParamLabelNum(v) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return String(v);
+        return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+    }
+
+    function replaceParamNumberInLabel(text, key, defVal, curVal) {
+        const s = String(text || '');
+        if (!s || !Number.isFinite(defVal) || !Number.isFinite(curVal) || defVal === curVal) return s;
+        const kLow = String(key || '').toLowerCase();
+        const isPctParam = kLow === 'pct' || kLow.endsWith('pct');
+        const defStr = fmtParamLabelNum(defVal);
+        const curStr = fmtParamLabelNum(curVal);
+        const variants = new Set([defStr]);
+        if (Number.isInteger(defVal)) variants.add(`${defStr}.0`);
+        const pat = Array.from(variants)
+            .sort((a, b) => b.length - a.length)
+            .map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+            .join('|');
+        const rx = new RegExp(`(?<![0-9.A-Za-z])(${pat})(?![0-9.])`, 'g');
+        return s.replace(rx, (match, g1, offset, full) => {
+            const prev = offset > 0 ? full[offset - 1] : '';
+            const after = full.slice(offset + match.length);
+            if (!isPctParam && after.startsWith('%')) return match;
+            if (/^(차|단계|단|색|년|종|분할)/.test(after)) return match;
+            if (prev === '팬' || prev === 'T' || prev === 't') return match;
+            return curStr;
+        });
+    }
+
+    function getDefaultParamsForFormula(formula) {
+        const V = window.ChartFormulaVault;
+        if (!V || !formula || !V.getLibrary) return null;
+        const lib = V.getLibrary();
+        if (!Array.isArray(lib) || !lib.length) return null;
+        const m = lib.find(x => x && x.id === formula.id);
+        return (m && m.params && typeof m.params === 'object') ? m.params : null;
+    }
+
+    function resolveDynamicFormulaName(formula, effParams) {
+        if (!formula) return '';
+        const baseName = String(formula.name || '');
+        const curP = effParams || formula.params;
+        const defP = getDefaultParamsForFormula(formula);
+        if (!curP || !defP) return baseName;
+        const defVals = Object.values(defP).map(Number).filter(Number.isFinite);
+        const changes = [];
+        Object.keys(defP).forEach(k => {
+            const dv = Number(defP[k]);
+            const cv = Number(curP[k]);
+            if (!Number.isFinite(dv) || !Number.isFinite(cv) || dv === cv) return;
+            // Only substitute in formula title if default value is unique among params
+            if (defVals.filter(v => v === dv).length > 1) return;
+            changes.push({ key: k, dv, cv });
+        });
+        if (!changes.length) return baseName;
+        changes.sort((a, b) => fmtParamLabelNum(b.dv).length - fmtParamLabelNum(a.dv).length);
+        let out = baseName;
+        changes.forEach(ch => { out = replaceParamNumberInLabel(out, ch.key, ch.dv, ch.cv); });
+        return out;
+    }
+
+    function resolveDynamicPlotName(formula, plot, effParams) {
+        const baseName = String((plot && plot.name) || '');
+        if (!formula || !plot || !baseName) return baseName;
+        const curP = effParams || formula.params;
+        const defP = getDefaultParamsForFormula(formula);
+        if (!curP || !defP) return baseName;
+        const srcPlot = Array.isArray(formula.plots)
+            ? (formula.plots[plot.index] || formula.plots.find(p => p && p.name === baseName))
+            : null;
+        const codeStr = String((plot.code || (srcPlot && srcPlot.code) || ''));
+        const changes = [];
+        Object.keys(defP).forEach(k => {
+            const dv = Number(defP[k]);
+            const cv = Number(curP[k]);
+            if (!Number.isFinite(dv) || !Number.isFinite(cv) || dv === cv) return;
+            if (codeStr) {
+                const kEsc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const refRx = new RegExp(`(?<![A-Za-z0-9_\\uAC00-\\uD7A3])${kEsc}(?![A-Za-z0-9_\\uAC00-\\uD7A3])`, 'i');
+                if (!refRx.test(codeStr)) return;
+            }
+            changes.push({ key: k, dv, cv });
+        });
+        if (!changes.length) return baseName;
+        changes.sort((a, b) => fmtParamLabelNum(b.dv).length - fmtParamLabelNum(a.dv).length);
+        let out = baseName;
+        changes.forEach(ch => { out = replaceParamNumberInLabel(out, ch.key, ch.dv, ch.cv); });
+        return out;
+    }
+
     function getEffectiveFormula(f) {
         if (!f) return f;
         const pMap = state.previewParamOverrides;
@@ -245,6 +336,11 @@
             const effF = (ovParams || ovStyle) ? { ...f, ...(ovStyle || {}), ...(ovParams ? { params: ovParams } : {}) } : f;
             const evalOpts = (ovParams || ovStyle) ? { isOverseas: state.isOverseas, skipCache: true } : { isOverseas: state.isOverseas };
             const res = E.evaluateFormula(effF, state.candles, ufs, state.datasetKey, evalOpts);
+            if (res && res.ok && res.kind === 'indicator' && Array.isArray(res.plots)) {
+                res.plots.forEach(pl => {
+                    pl.displayName = resolveDynamicPlotName(effF, pl, effF.params);
+                });
+            }
             state.results.set(f.id, res);
         });
         applyHollowCandleMode(state.seriesRef);
@@ -417,11 +513,12 @@
                 const negHex = cssColorToHex(p.negColor || '#3b82f6', '#3b82f6');
                 const wVal = Number(p.width) || 1.6;
                 const wOpts = [1, 1.5, 2, 2.5, 3, 4].map(wv => `<option value="${wv}" ${Math.abs(wVal - wv) < 0.26 ? 'selected' : ''}>${wv}px</option>`).join('');
+                const dynPlotName = resolveDynamicPlotName(formula, { ...p, index: idx }, params);
                 return `
                     <div class="cfs-style-row" data-st-plot="${idx}">
                         <label class="cfs-style-chk-lbl" title="이 선 표시/숨김">
                             <input type="checkbox" class="cfs-st-en" ${p.enabled !== false ? 'checked' : ''}>
-                            <span class="cfs-style-name">${esc(p.name || `라인 ${idx + 1}`)}</span>
+                            <span class="cfs-style-name">${esc(dynPlotName || `라인 ${idx + 1}`)}</span>
                         </label>
                         <div class="cfs-style-ctrls">
                             <input type="color" class="cfs-color-inp cfs-st-col" value="${esc(colHex)}" title="${st === 'histogram' ? '양수(+) 막대 색상' : '선 색상'}">
@@ -518,9 +615,10 @@
         const pop = document.createElement('div');
         pop.className = 'cfs-param-pop';
         pop.id = 'cfs-param-pop-box';
+        const dynTitle = resolveDynamicFormulaName(formula, params);
         pop.innerHTML = `
             <div class="cfs-param-pop-head">
-                <strong>⚙ ${esc(formula.name)} 설정</strong>
+                <strong id="cfs-pp-title">⚙ ${esc(dynTitle)} 설정</strong>
                 <button type="button" class="cfs-chip-btn" id="cfs-pp-close" aria-label="닫기" data-cfs-tip="닫기|변경사항을 취소하고 설정창을 닫습니다">✕</button>
             </div>
             <div class="cfs-pp-scroll">
@@ -617,6 +715,17 @@
             return patch;
         };
 
+        const syncPopDynamicLabels = (nextP) => {
+            const tEl = pop.querySelector('#cfs-pp-title');
+            if (tEl) tEl.textContent = `⚙ ${resolveDynamicFormulaName(formula, nextP)} 설정`;
+            if (formula.kind === 'indicator' && Array.isArray(formula.plots)) {
+                formula.plots.forEach((p, idx) => {
+                    const nameEl = pop.querySelector(`[data-st-plot="${idx}"] .cfs-style-name`);
+                    if (nameEl) nameEl.textContent = resolveDynamicPlotName(formula, { ...p, index: idx }, nextP) || `라인 ${idx + 1}`;
+                });
+            }
+        };
+
         const scheduleLivePreview = () => {
             if (state._paramPopPreviewTimer) clearTimeout(state._paramPopPreviewTimer);
             state._paramPopPreviewTimer = setTimeout(() => {
@@ -624,8 +733,10 @@
                 previewDirty = true;
                 if (!state.previewParamOverrides) state.previewParamOverrides = new Map();
                 if (!state.previewStyleOverrides) state.previewStyleOverrides = new Map();
-                if (keys.length) state.previewParamOverrides.set(formula.id, collectParams());
+                const nextP = keys.length ? collectParams() : params;
+                if (keys.length) state.previewParamOverrides.set(formula.id, nextP);
                 state.previewStyleOverrides.set(formula.id, collectStylePatch());
+                syncPopDynamicLabels(nextP);
                 recomputeAllActive();
             }, 60);
         };
@@ -995,18 +1106,20 @@
             const pills = plots.map(pl => {
                 const isHl = !!(state.highlightPlot && state.highlightPlot.formulaId === f.id && state.highlightPlot.plotIndex === pl.index);
                 const val = lastBarIdx >= 0 && pl.values ? pl.values[lastBarIdx] : NaN;
+                const dName = pl.displayName || resolveDynamicPlotName(ef, pl, ef.params);
                 return `
-                    <span class="cfs-leg-chip ${isHl ? 'is-hl' : ''}" data-leg-ov-fid="${esc(f.id)}" data-leg-ov-pidx="${pl.index}" data-cfs-tip="${esc(pl.name)}|마우스를 올리면 차트에서 이 선만 밝게 강조됩니다">
+                    <span class="cfs-leg-chip ${isHl ? 'is-hl' : ''}" data-leg-ov-fid="${esc(f.id)}" data-leg-ov-pidx="${pl.index}" data-cfs-tip="${esc(dName)}|마우스를 올리면 차트에서 이 선만 밝게 강조됩니다">
                         ${lineStyleGlyph(pl.style, pl.color, pl.negColor)}
-                        <span>${esc(pl.name)}</span>
+                        <span>${esc(dName)}</span>
                         <strong class="cfs-leg-ov-val" data-leg-ov-val="${esc(f.id)}::${pl.index}">${Number.isFinite(val) ? fmtNum(val) : '-'}</strong>
                     </span>
                 `;
             }).join('');
+            const dTitle = resolveDynamicFormulaName(ef, ef.params);
             return `
                 <div class="cfs-leg-ov-row">
                     <span class="cfs-leg-ov-title">
-                        📈 ${esc(ef.name)}
+                        📈 ${esc(dTitle)}
                         <button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(f.id)}" data-cfs-tip="변수 · 색상 · 선 스타일 설정|기간 숫자, 각 선의 색상·굵기·점선/실선 형태를 자유롭게 변경합니다">⚙</button>
                     </span>
                     <div class="cfs-leg-chips">${pills}</div>
@@ -1156,10 +1269,12 @@
                     const typeTag = f.kind === 'signal' ? '신호' : (f.kind === 'shading' ? '음영' : (f.kind === 'barcolor' ? '캔들색칠' : (f.scale === 'osc' ? '하단' : '차트')));
                     const hitCnt = (!hidden && f.kind === 'signal' && res && res.ok && Array.isArray(res.indices)) ? res.indices.length : null;
                     const laBadge = (!hidden && res && res.ok && res.hasLookahead) ? '<span class="cfs-warn-pill" title="음수 shift(미래 이동)가 포함된 수식입니다">⚠미래이동</span>' : '';
+                    const efChip = getEffectiveFormula(f);
+                    const chipDisplayName = resolveDynamicFormulaName(efChip, efChip.params);
                     return `
-                        <span class="cfs-active-chip ${hidden ? 'is-hidden' : ''} ${isErr ? 'is-error' : ''}" data-cfs-chip-id="${esc(f.id)}" title="${esc(isErr ? `오류: ${res.error}` : `${f.name} (${typeTag}${hitCnt != null ? ` · ${hitCnt}회 포착` : ''}) — 마우스를 올리면 해당 신호만 강조됩니다`)}">
+                        <span class="cfs-active-chip ${hidden ? 'is-hidden' : ''} ${isErr ? 'is-error' : ''}" data-cfs-chip-id="${esc(f.id)}" title="${esc(isErr ? `오류: ${res.error}` : `${chipDisplayName} (${typeTag}${hitCnt != null ? ` · ${hitCnt}회 포착` : ''}) — 마우스를 올리면 해당 신호만 강조됩니다`)}">
                             <span class="cfs-chip-dot" style="background:${esc(dotCol)}"></span>
-                            <span class="cfs-chip-name">${esc(f.name)}</span>
+                            <span class="cfs-chip-name">${esc(chipDisplayName)}</span>
                             ${hitCnt != null ? `<span class="cfs-chip-cnt">${hitCnt}회</span>` : ''}
                             ${laBadge}
                             <button type="button" class="cfs-chip-btn" data-cfs-eye="${esc(f.id)}" data-cfs-tip="${hidden ? '지표 다시 표시|숨겨둔 지표를 차트에 다시 표시합니다' : '일시 숨기기|제거하지 않고 차트에서만 잠시 숨깁니다'}">${hidden ? '🙈' : '👁'}</button>
@@ -1694,7 +1809,7 @@
                         rightTagCandidates.push({
                             y: lastVisY,
                             x: lastVisX,
-                            label: pl.name || '라인',
+                            label: pl.displayName || resolveDynamicPlotName(ef, pl, ef.params) || pl.name || '라인',
                             color: pl.color || '#38bdf8',
                             spot: isPlotSpot || isHl,
                             dim: isDim || isPlotDim
@@ -2012,7 +2127,7 @@
                     const hy = yOf(v);
                     ctx.fillStyle = (pl.style === 'histogram' && v < 0) ? (pl.negColor || '#3b82f6') : pl.color;
                     ctx.beginPath(); ctx.arc(hx, hy, 3.2, 0, Math.PI * 2); ctx.fill();
-                    parts.push(`${pl.name} ${fmtNum(v)}`);
+                    parts.push(`${pl.displayName || pl.name} ${fmtNum(v)}`);
                 }
             });
             if (tipEl) {
@@ -2043,12 +2158,14 @@
         const overlay = document.createElement('div');
         overlay.className = 'cfs-modal-overlay';
         const stockLabel = state.stock ? `${state.stock.name} (${state.stock.code})` : '';
-        const legend = res.plots.map(p => `<span class="cfs-osc-z-leg">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.name)}</span></span>`).join(' ');
+        const efZ = getEffectiveFormula(formula);
+        const zTitle = resolveDynamicFormulaName(efZ, efZ.params);
+        const legend = res.plots.map(p => `<span class="cfs-osc-z-leg">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.displayName || resolveDynamicPlotName(efZ, p, efZ.params))}</span></span>`).join(' ');
         overlay.innerHTML = `
             <div class="cfs-modal cfs-osc-zoom-modal" role="dialog" aria-modal="true" aria-label="오실레이터 확대 보기">
                 <div class="cfs-modal-head">
                     <div>
-                        <h3 style="margin:0; font-size:15px;">🔍 ${esc(formula.name)} ${stockLabel ? `<span style="color:#94a3b8; font-weight:500; font-size:12px;">· ${esc(stockLabel)}</span>` : ''}</h3>
+                        <h3 id="cfs-oz-title" style="margin:0; font-size:15px;">🔍 ${esc(zTitle)} ${stockLabel ? `<span style="color:#94a3b8; font-weight:500; font-size:12px;">· ${esc(stockLabel)}</span>` : ''}</h3>
                         <div style="font-size:11px; color:#94a3b8; margin-top:3px;">마우스 휠로 확대/축소 · 좌우 드래그로 과거 이동 · 마우스 오버로 전 라인 정확한 날짜·수치 확인</div>
                     </div>
                     <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
@@ -2072,7 +2189,14 @@
         const cv = overlay.querySelector('#cfs-oz-canvas');
         const redraw = () => {
             const curF = (window.ChartFormulaVault && window.ChartFormulaVault.getById(formula.id)) || formula;
+            const curEf = getEffectiveFormula(curF);
             const curRes = state.results.get(formula.id) || res;
+            const tH = overlay.querySelector('#cfs-oz-title');
+            if (tH) tH.innerHTML = `🔍 ${esc(resolveDynamicFormulaName(curEf, curEf.params))} ${stockLabel ? `<span style="color:#94a3b8; font-weight:500; font-size:12px;">· ${esc(stockLabel)}</span>` : ''}`;
+            const legBar = overlay.querySelector('.cfs-osc-z-legend-bar');
+            if (legBar && curRes && Array.isArray(curRes.plots)) {
+                legBar.innerHTML = curRes.plots.map(p => `<span class="cfs-osc-z-leg">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.displayName || resolveDynamicPlotName(curEf, p, curEf.params))}</span></span>`).join(' ');
+            }
             drawOscCanvasRange(cv, { formula: curF, res: curRes }, zStart, zEnd, zHover);
         };
         const zoomBy = (factor) => {
@@ -2210,11 +2334,13 @@
             <div class="cfs-osc-grid ${cards.length === 1 ? 'is-single' : ''}">
                 ${cards.map(({ formula, res }) => {
                     const isExp = ui.expandedOscId === formula.id;
-                    const legend = res.plots.map(p => `<span class="cfs-osc-leg-item">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.name)}</span></span>`).join(' ');
+                    const efOsc = getEffectiveFormula(formula);
+                    const oscTitle = resolveDynamicFormulaName(efOsc, efOsc.params);
+                    const legend = res.plots.map(p => `<span class="cfs-osc-leg-item">${lineStyleGlyph(p.style, p.color, p.style === 'histogram' ? (p.negColor || '#3b82f6') : '')}<span style="color:${esc(p.color)}; font-weight:700;">${esc(p.displayName || resolveDynamicPlotName(efOsc, p, efOsc.params))}</span></span>`).join(' ');
                     return `
                         <div class="cfs-osc-card ${isExp ? 'is-expanded' : ''}">
                             <div class="cfs-osc-card-hdr">
-                                <div class="cfs-osc-card-hdr-left"><strong>${esc(formula.name)}</strong> <span class="cfs-osc-leg-wrap">${legend}</span></div>
+                                <div class="cfs-osc-card-hdr-left"><strong>${esc(oscTitle)}</strong> <span class="cfs-osc-leg-wrap">${legend}</span></div>
                                 <div style="display:flex; gap:5px; align-items:center; flex-shrink:0;">
                                     <button type="button" class="cfs-chip-btn" data-cfs-cfg="${esc(formula.id)}" data-cfs-tip="변수 · 색상 · 선 스타일 설정|기간 숫자, 양수/음수 막대 색상, 선 굵기와 점선/실선 형태를 바꿉니다">⚙</button>
                                     <button type="button" class="cfs-chip-btn" data-cfs-exp="${esc(formula.id)}" data-cfs-tip="전체 화면 크게 확대 보기|클릭하면 대형 팝업 창으로 확대되어 휠 줌·드래그·전 라인 정밀 수치를 확인할 수 있습니다">⤢</button>
@@ -3632,7 +3758,7 @@
         renderLegendRibbon();
         renderOscDrawer();
         if (window.ChartFormulaVault && typeof window.ChartFormulaVault.loadOfficialLibrary === 'function') {
-            window.ChartFormulaVault.loadOfficialLibrary().then(() => renderLegendRibbon()).catch(() => {});
+            window.ChartFormulaVault.loadOfficialLibrary().then(() => recomputeAllActive()).catch(() => {});
         }
     }
 
