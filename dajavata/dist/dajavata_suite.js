@@ -1577,11 +1577,17 @@
         }
 
         // 포트폴리오 시뮬레이션 (거치식 + 월 적립식 DCA + 실제 리밸런싱 반영 TWR)
+        // [v135 P1-10] 한·미 혼합 휴장일에는 FFill 종가로 가상 매수하지 않고 종목별 첫 실제 거래일에 대기 현금 체결
         const initCap = Math.max(10, Number(opts.initialMan) || 1000) * 10000;
         const dcaCap = Math.max(0, Number(opts.monthlyMan) || 0) * 10000;
         let shares = {};
-        normH.forEach(h => { shares[h.code] = (initCap * h.w) / pxByCode[h.code][0]; });
+        const pendingDcaCash = {};
+        normH.forEach(h => {
+            shares[h.code] = (initCap * h.w) / pxByCode[h.code][0];
+            pendingDcaCash[h.code] = 0;
+        });
         let benchShares = benchPx ? (initCap / benchPx[0]) : 0;
+        let pendingBenchCash = 0;
 
         let totalInvested = initCap;
         const portEq = [];
@@ -1592,27 +1598,59 @@
         let monthStep = 0;
 
         for (let i = 0; i < dates.length; i++) {
-            const curMonth = dates[i].slice(0, 7);
+            const dt = dates[i];
+            const curMonth = dt.slice(0, 7);
             let cashFlowToday = 0;
+            let isNewMonth = false;
             if (i > 0 && curMonth !== lastMonth) {
                 lastMonth = curMonth;
                 monthStep += 1;
+                isNewMonth = true;
                 if (dcaCap > 0) {
                     cashFlowToday = dcaCap;
                     totalInvested += dcaCap;
-                    normH.forEach(h => { shares[h.code] += (dcaCap * h.w) / pxByCode[h.code][i]; });
-                    if (benchPx) benchShares += dcaCap / benchPx[i];
+                    normH.forEach(h => { pendingDcaCash[h.code] += dcaCap * h.w; });
+                    if (benchPx) pendingBenchCash += dcaCap;
                 }
+            }
+            // 종목별 실제 거래일에만 대기 중인 적립금(DCA)을 실제 종가로 체결 (휴장일 가상 체결 제거)
+            normH.forEach(h => {
+                if (pendingDcaCash[h.code] > 0) {
+                    const realPx = realDatePriceByCode[h.code][dt];
+                    if (realPx != null && realPx > 0) {
+                        shares[h.code] += pendingDcaCash[h.code] / realPx;
+                        pendingDcaCash[h.code] = 0;
+                    }
+                }
+            });
+            if (benchPx && pendingBenchCash > 0) {
+                const realBenchPx = benchRealDateMap[dt];
+                if (realBenchPx != null && realBenchPx > 0) {
+                    benchShares += pendingBenchCash / realBenchPx;
+                    pendingBenchCash = 0;
+                }
+            }
+            if (isNewMonth) {
                 const doRebal = (opts.rebalance === 'quarterly' && monthStep % 3 === 0)
                     || (opts.rebalance === 'semiannual' && monthStep % 6 === 0);
                 if (doRebal) {
-                    const curValReb = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i], 0);
-                    normH.forEach(h => { shares[h.code] = (curValReb * h.w) / pxByCode[h.code][i]; });
+                    const curValReb = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i] + pendingDcaCash[h.code], 0);
+                    normH.forEach(h => {
+                        const targetVal = curValReb * h.w;
+                        const realPx = realDatePriceByCode[h.code][dt];
+                        if (realPx != null && realPx > 0) {
+                            shares[h.code] = targetVal / realPx;
+                            pendingDcaCash[h.code] = 0;
+                        } else {
+                            shares[h.code] = targetVal / pxByCode[h.code][i];
+                            pendingDcaCash[h.code] = 0;
+                        }
+                    });
                 }
             }
-            const curVal = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i], 0);
+            const curVal = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i] + pendingDcaCash[h.code], 0);
             if (i > 0) {
-                // 실제 보유 주식수·리밸런싱 상태를 반영한 시간가중 일수익률(TWR, 당일 적립금 제외)
+                // 실제 보유 주식수·대기현금·리밸런싱 상태를 반영한 시간가중 일수익률(TWR, 당일 신규 적립금 제외)
                 const prevVal = portEq[i - 1];
                 const dayR = prevVal > 0 ? ((curVal - cashFlowToday) / prevVal) - 1 : 0;
                 portDailyRets.push(Number.isFinite(dayR) ? dayR : 0);
@@ -1620,7 +1658,7 @@
             portEq.push(curVal);
             portRetPct.push(((curVal / totalInvested) - 1) * 100);
             if (benchPx) {
-                const bVal = benchShares * benchPx[i];
+                const bVal = benchShares * benchPx[i] + pendingBenchCash;
                 benchRetPct.push(((bVal / totalInvested) - 1) * 100);
             }
         }

@@ -1094,7 +1094,8 @@
                         if (!normDraw) throw new Error('손상된 작도 데이터 형식');
                         window.DajavataDrawingsVault.importAll(normDraw, { merge: false });
                     } else if (k === 'dajavata_formula_vault_v1' && window.ChartFormulaVault) {
-                        window.ChartFormulaVault.importAllSync(val, { merge: false });
+                        const fRes = window.ChartFormulaVault.importAllSync(val, { merge: false });
+                        if (fRes && fRes.ok === false) throw new Error(fRes.error || '손상된 수식 보관함 데이터');
                     } else if (spec.type === 'raw') {
                         let rawStr = typeof val === 'string' ? val : String(val);
                         // v2 호환: raw 값이 JSON 문자열로 이중 따옴표 저장된 경우 안전 언래핑
@@ -1150,14 +1151,68 @@
                     try { localStorage.removeItem(key); } catch (e) {}
                 }
             });
-            this.applySelectedStores(latest.stores, keys);
-            ring.shift();
-            try { localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify(ring)); } catch (e) {}
-            alert(`↩ 직전 백업(${tsLabel})으로 안전하게 롤백되었습니다!`);
+            const applied = this.applySelectedStores(latest.stores, keys);
+            // [v135 P0-05] Only consume rollback slot when all snapshot modules were restored without error
+            if (applied.length === keys.length) {
+                ring.shift();
+                try { localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify(ring)); } catch (e) {}
+                alert(`↩ 직전 백업(${tsLabel})으로 안전하게 롤백되었습니다! (${applied.length}개 모듈)`);
+            } else {
+                alert(`⚠️ 일부 모듈(${applied.length}/${keys.length})만 롤백되었습니다. 추가 복구 시도를 위해 직전 스냅샷은 삭제하지 않고 유지했습니다.`);
+            }
             if (onSuccess) onSuccess();
         },
-        exportWorkspaceV2() {
+        readFormulaVaultIdbFallback() {
+            // [v135 P1-13] Read IndexedDB formula store directly when ChartFormulaVault is not yet loaded and >450KB shadow was cleared
+            return new Promise((resolve) => {
+                if (typeof indexedDB === 'undefined') { resolve(null); return; }
+                let settled = false;
+                const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+                try {
+                    const req = indexedDB.open('dajavata_formula_vault_idb_v1', 1);
+                    req.onupgradeneeded = () => {};
+                    req.onerror = () => done(null);
+                    req.onsuccess = () => {
+                        const db = req.result;
+                        try {
+                            if (!db.objectStoreNames.contains('formulas')) { db.close(); done(null); return; }
+                            const tx = db.transaction('formulas', 'readonly');
+                            const getReq = tx.objectStore('formulas').getAll();
+                            getReq.onsuccess = () => {
+                                const formulas = Array.isArray(getReq.result) ? getReq.result : [];
+                                db.close();
+                                let meta = {};
+                                try {
+                                    const rawMeta = localStorage.getItem('dajavata_formula_meta_v1');
+                                    if (rawMeta) meta = JSON.parse(rawMeta) || {};
+                                } catch (e) {}
+                                if (formulas.length > 0 || (Array.isArray(meta.favorites) && meta.favorites.length > 0)) {
+                                    done({
+                                        schema: 'dajavata_formula_vault_v1',
+                                        formulas,
+                                        activeIds: Array.isArray(meta.activeIds) ? meta.activeIds : [],
+                                        hiddenIds: Array.isArray(meta.hiddenIds) ? meta.hiddenIds : [],
+                                        favorites: Array.isArray(meta.favorites) ? meta.favorites : [],
+                                        ui: (meta.ui && typeof meta.ui === 'object') ? meta.ui : {}
+                                    });
+                                } else {
+                                    done(null);
+                                }
+                            };
+                            getReq.onerror = () => { try { db.close(); } catch (e) {} done(null); };
+                        } catch (e) { try { db.close(); } catch (e2) {} done(null); }
+                    };
+                } catch (e) { done(null); }
+            });
+        },
+        async exportWorkspaceV2() {
             const stores = this.collectWorkspaceStores();
+            if (!stores['dajavata_formula_vault_v1'] && !window.ChartFormulaVault) {
+                try {
+                    const idbFormula = await this.readFormulaVaultIdbFallback();
+                    if (idbFormula) stores['dajavata_formula_vault_v1'] = idbFormula;
+                } catch (e) {}
+            }
             const payload = {
                 schema: 'dajavata_workspace_v3',
                 _format: 'dajavata_workspace_v3',
@@ -1248,10 +1303,17 @@
                     alert('최소 1개 이상의 모듈을 선택해 주세요.');
                     return;
                 }
-                this.saveRollbackSnapshot(`복원 전 자동 스냅샷 (${metaLabel})`);
+                const snapOk = this.saveRollbackSnapshot(`복원 전 자동 스냅샷 (${metaLabel})`);
+                // [v135 P0-05] Warn and require explicit confirmation if rollback snapshot could not be persisted
+                if (!snapOk && !confirm('⚠️ 브라우저 저장 공간이 부족하여 복원 직전 롤백 스냅샷을 저장하지 못했습니다.\n스냅샷 없이 선택한 모듈 복원을 계속 진행할까요?')) {
+                    return;
+                }
                 const applied = this.applySelectedStores(candidateStores, selectedKeys);
                 close();
-                alert(`✅ 총 ${applied.length}개 모듈이 안전하게 복원되었습니다! (직전 상태는 롤백 슬롯에 보관됨)`);
+                const snapNote = snapOk
+                    ? '(직전 상태는 롤백 슬롯에 보관됨)'
+                    : '(⚠️ 저장공간 부족으로 직전 롤백 스냅샷은 생략됨)';
+                alert(`✅ 총 ${applied.length}/${selectedKeys.length}개 모듈이 복원되었습니다! ${snapNote}`);
                 if (onSuccess) onSuccess();
             });
         },
@@ -1767,31 +1829,45 @@
             }
             if (!Number.isFinite(rawMaxQty) || rawMaxQty < 0) rawMaxQty = 0;
 
-            // 적정 매수/매도 수량 (반올림 상승 금지 -> 항상 내림 + 역검산 보정)
+            // 적정 매수/매도 수량 (반올림 상승 금지 -> 항상 내림 + 거래소 최소주문단위/스텝 준수 + 역검산 보정)
             let qty = 0;
             let qtyStep = 1;
+            let minQty = 1;
             let qtyDecimals = 0;
             let isFractional = false;
             if (assetType === 'krx' || assetType === 'futures' || assetType === 'custom') {
                 qty = Math.floor(rawMaxQty + 1e-12);
                 qtyStep = 1;
+                minQty = 1;
                 qtyDecimals = 0;
             } else if (assetType === 'us') {
                 if (params.allowFractional) {
                     qtyStep = 0.001;
+                    minQty = 0.001;
                     qtyDecimals = 3;
                     qty = Math.floor((rawMaxQty + 1e-12) * 1000) / 1000;
                     isFractional = true;
                 } else {
                     qty = Math.floor(rawMaxQty + 1e-12);
                     qtyStep = 1;
+                    minQty = 1;
                     qtyDecimals = 0;
                 }
             } else if (assetType === 'crypto') {
-                qtyStep = 0.0001;
-                qtyDecimals = 4;
-                qty = Math.floor((rawMaxQty + 1e-12) * 10000) / 10000;
-                isFractional = true;
+                // [v135 P0-02] Enforce exchange CRYPTO_SPECS step & minQty (e.g. BTC 0.001, ETH 0.01, SOL 0.1, XRP 1, DOGE 10)
+                const cSpec = CRYPTO_SPECS[params.cryptoSymbol] || CRYPTO_SPECS['BTCUSDT'];
+                qtyStep = (cSpec && cSpec.step > 0) ? cSpec.step : 0.0001;
+                minQty = (cSpec && cSpec.minQty > 0) ? cSpec.minQty : qtyStep;
+                if (qtyStep >= 1) {
+                    qtyDecimals = 0;
+                    isFractional = false;
+                } else {
+                    const stepStr = qtyStep.toFixed(10).replace(/0+$/, '');
+                    const dotIdx = stepStr.indexOf('.');
+                    qtyDecimals = dotIdx >= 0 ? Math.min(8, stepStr.length - dotIdx - 1) : 4;
+                    isFractional = true;
+                }
+                qty = Number((Math.floor((rawMaxQty + 1e-12) / qtyStep) * qtyStep).toFixed(qtyDecimals));
             }
             // 역검산 가드: 비용 포함 실제 예상 손실이 allowedRisk(1R)를 단 1원/센트도 초과하지 않도록 보정
             let guardIter = 0;
@@ -1799,6 +1875,7 @@
                 qty = Number(Math.max(0, qty - qtyStep).toFixed(qtyDecimals));
                 guardIter++;
             }
+            if (qty < minQty - 1e-12) qty = 0;
             if (!isFractional && qty < 1) qty = 0;
 
             // 총 포지션 가치 (Notional Value)
@@ -1885,7 +1962,7 @@
             // 안전 경고 체크
             const warnings = [];
             if (qty === 0) {
-                const oneUnitStopLoss = calcStopLossForQty(isFractional ? qtyStep : 1);
+                const oneUnitStopLoss = calcStopLossForQty(minQty);
                 const feeNote = includeFees ? ' (수수료·거래세 포함)' : '';
                 if (assetType === 'futures') {
                     warnings.push(`⚠️ 최소 1계약 예상 손절액${feeNote}($${Math.round(oneUnitStopLoss).toLocaleString()})이 1회 허용 리스크($${Math.round(allowedRisk).toLocaleString()})를 초과합니다.`);
@@ -1895,6 +1972,8 @@
                     } else {
                         warnings.push(`💡 조치 권장: 손절 가격폭을 좁히거나, 계좌 허용 리스크(%)를 현실적으로 조정하세요.`);
                     }
+                } else if (assetType === 'crypto') {
+                    warnings.push(`⚠️ 거래소 최소 주문단위(${minQty.toLocaleString('en-US', { maximumFractionDigits: qtyDecimals })} ${unitName}) 예상 손절액${feeNote}(${oneUnitStopLoss.toFixed(2)} USDT)이 1회 허용 리스크(${allowedRisk.toFixed(2)} USDT)를 초과하여 0 ${unitName}으로 산출되었습니다.`);
                 } else {
                     warnings.push(`⚠️ 최소 거래 단위 예상 손절액${feeNote}이 1회 허용 리스크를 초과하여 0${unitName}으로 산출되었습니다. 손절폭을 좁히거나 허용 리스크를 조정하세요.`);
                 }
@@ -1960,15 +2039,28 @@
                     beOffsetPerUnit = (feeCost / (qty * multiplier));
                     breakevenPrice = entryPrice + dirSign * beOffsetPerUnit;
                 }
-                if (assetType === 'krx' && effectiveTick >= 1) {
+                if (assetType === 'krx') {
+                    // [v135 P1-08] Re-evaluate KRX tick band at the breakeven price itself (e.g., 1,999->2,005, 19,990->20,050)
+                    const beTick = getKrxTickUnit(breakevenPrice);
                     breakevenPrice = direction === 'Long'
-                        ? Math.ceil(breakevenPrice / effectiveTick) * effectiveTick
-                        : Math.floor(breakevenPrice / effectiveTick) * effectiveTick;
+                        ? Math.ceil((breakevenPrice - 1e-12) / beTick) * beTick
+                        : Math.floor((breakevenPrice + 1e-12) / beTick) * beTick;
+                } else if (effectiveTick > 0) {
+                    // [v135 P1-08] Snap breakeven price to actual instrument tick grid (e.g., NQ 0.25, 6J 0.0000005)
+                    const snapped = direction === 'Long'
+                        ? Math.ceil((breakevenPrice - 1e-12) / effectiveTick) * effectiveTick
+                        : Math.floor((breakevenPrice + 1e-12) / effectiveTick) * effectiveTick;
+                    breakevenPrice = Number(snapped.toFixed(priceDecimals));
                 } else {
                     breakevenPrice = Number(breakevenPrice.toFixed(priceDecimals));
                 }
             }
             const breakevenPct = entryPrice > 0 ? (Math.abs(breakevenPrice - entryPrice) / entryPrice) * 100 : 0;
+            // [v135 U-02] 1R remaining buffer & next-unit excess helper
+            const nextStepQty = qty > 0 ? Number((qty + qtyStep).toFixed(qtyDecimals)) : minQty;
+            const nextUnitRisk1R = calcStopLossForQty(nextStepQty);
+            const remainingRisk1R = qty > 0 ? Math.max(0, allowedRisk - netLoss) : allowedRisk;
+            const nextUnitExcess1R = Math.max(0, nextUnitRisk1R - allowedRisk);
 
             return {
                 assetType,
@@ -1988,8 +2080,14 @@
                 stopTicks,
                 targetTicks,
                 qty,
+                qtyStep,
+                qtyDecimals,
+                minQty,
                 unitName,
                 isFractional,
+                remainingRisk1R,
+                nextUnitRisk1R,
+                nextUnitExcess1R,
                 notionalValue,
                 portfolioPercent,
                 gainPerUnit,
@@ -3010,7 +3108,7 @@
 
                             <div class="tw-input-grid-2">
                                 <div class="tw-form-group">
-                                    <label id="label-calc-capital">총 계좌 운용 자산 <span class="req">*</span></label>
+                                    <label id="label-calc-capital" for="calc-capital">총 계좌 운용 자산 <span class="req">*</span></label>
                                     <div class="tw-input-wrapper">
                                         <input type="number" id="calc-capital" value="${profile.accountBalance || 10000000}" step="100000">
                                         <span class="tw-input-unit" id="unit-calc-capital">원</span>
@@ -3027,7 +3125,7 @@
 
                             <div class="tw-form-group">
                                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px;">
-                                    <label style="margin-bottom:0;">1회 거래당 최대 감수 손실 (1R) <span class="req">*</span></label>
+                                    <label for="calc-risk-val" style="margin-bottom:0;">1회 거래당 최대 감수 손실 (1R) <span class="req">*</span></label>
                                     <!-- 퀵 비율 버튼 -->
                                     <div class="tw-quick-risk-group" id="quick-risk-pills">
                                         <button type="button" class="tw-risk-pill" data-val="0.5">0.5%</button>
@@ -3037,7 +3135,7 @@
                                     </div>
                                 </div>
                                 <div class="tw-input-wrapper">
-                                    <input type="number" id="calc-risk-val" value="${profile.defaultRiskPercent || 1.0}" step="0.1">
+                                    <input type="number" id="calc-risk-val" aria-describedby="calc-risk-guide" value="${profile.defaultRiskPercent || 1.0}" step="0.1">
                                     <span class="tw-input-unit" id="calc-risk-unit">%</span>
                                 </div>
                                 <div style="font-size:11px; color:var(--text-muted); margin-top:5px;" id="calc-risk-guide">
@@ -3242,15 +3340,18 @@
             const guideStopDir = container.querySelector('#guide-stop-dir');
             const guideTargetDir = container.querySelector('#guide-target-dir');
 
-            // 방향 가이드 텍스트 동적 업데이트
+            // 방향 가이드 텍스트 동적 업데이트 ([v135 P1-17] 라이트 테마 WCAG AA 대비 4.5:1+ 보장)
             const updateDirectionGuides = () => {
+                const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+                const clrPos = isLight ? '#b91c1c' : 'var(--pos, #f94d5d)';
+                const clrGreen = isLight ? '#047857' : '#00e676';
                 if (guideStopDir) {
                     guideStopDir.textContent = currentDirection === 'Short' ? "(진입가 상방 무효화)" : "(진입가 하방 무효화)";
-                    guideStopDir.style.color = currentDirection === 'Short' ? "var(--pos, #f94d5d)" : "#00e676";
+                    guideStopDir.style.color = currentDirection === 'Short' ? clrPos : clrGreen;
                 }
                 if (guideTargetDir) {
                     guideTargetDir.textContent = currentDirection === 'Short' ? "(진입가 하방 TP)" : "(진입가 상방 TP)";
-                    guideTargetDir.style.color = currentDirection === 'Short' ? "#00e676" : "var(--pos, #f94d5d)";
+                    guideTargetDir.style.color = currentDirection === 'Short' ? clrGreen : clrPos;
                 }
             };
 
@@ -4117,8 +4218,13 @@
                     <!-- 히어로 카드: 추천 진입 수량 -->
                     <div class="tw-calc-hero-qty-box">
                         <div class="lbl">추천 최적 포지션 규모</div>
-                        <div class="qty-val">${res.qty.toLocaleString()} <span class="unit">${res.unitName} (${res.direction === 'Long' ? '롱' : '숏'})</span></div>
+                        <div class="qty-val">${res.qty.toLocaleString('en-US', { maximumFractionDigits: Number.isFinite(res.qtyDecimals) ? res.qtyDecimals : 4 })} <span class="unit">${res.unitName} (${res.direction === 'Long' ? '롱' : '숏'})</span></div>
                         <div class="sub-val">총 포지션 가치: ${formatAssetVal(res.notionalValue, currentAsset)} (${formatNumber(res.portfolioPercent, 1)}%)</div>
+                        <div class="sub-val" id="calc-1r-buffer-note" style="margin-top:4px; font-size:11.5px; opacity:0.88;">
+                            ${res.qty > 0
+                                ? `1R 한도 내 잔여 버퍼: ${formatAssetVal(res.remainingRisk1R, currentAsset)} · +${res.qtyStep.toLocaleString('en-US', { maximumFractionDigits: res.qtyDecimals })}${res.unitName} 추가 시 1R +${formatAssetVal(res.nextUnitExcess1R, currentAsset)} 초과`
+                                : `최소단위(${res.minQty.toLocaleString('en-US', { maximumFractionDigits: res.qtyDecimals })}${res.unitName}) 진입 필요 1R: ${formatAssetVal(res.nextUnitRisk1R, currentAsset)}`}
+                        </div>
                     </div>
 
                     <div class="tw-calc-result-row">
@@ -4234,23 +4340,33 @@
                         const e1 = entryVal;
                         const e2 = formatAutoDecimals(entryVal + (stopVal - entryVal) * 0.35);
                         const e3 = formatAutoDecimals(entryVal + (stopVal - entryVal) * 0.65);
-                        let q1, q2, q3;
-                        if (res.isFractional) {
-                            const decs = currentAsset === 'crypto' ? 4 : 3;
-                            q1 = Number((res.qty * 0.5).toFixed(decs));
-                            q2 = Number((res.qty * 0.3).toFixed(decs));
-                            q3 = Math.max(0, Number((res.qty - q1 - q2).toFixed(decs)));
-                        } else {
-                            q1 = Math.max(1, Math.round(res.qty * 0.5));
-                            q2 = Math.max(0, Math.round(res.qty * 0.3));
-                            q3 = Math.max(0, res.qty - q1 - q2);
-                            if (q1 + q2 > res.qty) { q2 = Math.max(0, res.qty - q1); q3 = 0; }
-                        }
-                        const totQ = q1 + q2 + q3;
+                        const qStep = (res.qtyStep > 0) ? res.qtyStep : 1;
+                        const qDecs = Number.isFinite(res.qtyDecimals) ? res.qtyDecimals : (res.isFractional ? 3 : 0);
+                        const quantizeQ = (v) => Number((Math.floor((Math.max(0, v) + 1e-12) / qStep) * qStep).toFixed(qDecs));
+                        let q1 = quantizeQ(res.qty * 0.5);
+                        if (q1 <= 0 && res.qty >= qStep) q1 = qStep;
+                        let q2 = quantizeQ(res.qty * 0.3);
+                        let q3 = Number(Math.max(0, res.qty - q1 - q2).toFixed(qDecs));
+                        if (q1 + q2 > res.qty + 1e-12) { q2 = Number(Math.max(0, res.qty - q1).toFixed(qDecs)); q3 = 0; }
+                        const totQ = Number((q1 + q2 + q3).toFixed(qDecs));
                         const blendedAvg = totQ > 0 ? ((e1 * q1 + e2 * q2 + e3 * q3) / totQ) : entryVal;
                         const blendedRiskUnit = Math.abs(blendedAvg - stopVal);
-                        const blendedRiskTotal = blendedRiskUnit * totQ * res.multiplier;
-                        const singleRiskTotal = res.lossPerUnit * totQ;
+                        // [v135 P1-09] Include fees consistently in 3-tranche blended risk & R:R when includeFees is active
+                        const customFeePctVal = parseFloat(params.customFeePct);
+                        const customFeeRt = (Number.isFinite(customFeePctVal) && customFeePctVal >= 0) ? (customFeePctVal / 100) : 0.001;
+                        const calcBlendedRoundTripFee = (qUse, avgIn, pxOut) => {
+                            if (!params.includeFees || !(qUse > 0)) return 0;
+                            const inNotional = qUse * avgIn * res.multiplier;
+                            if (currentAsset === 'krx') return (inNotional * 0.00015) + (qUse * pxOut * res.multiplier * 0.00195);
+                            if (currentAsset === 'futures') return qUse * 4.5;
+                            if (currentAsset === 'us') return Math.max(1, inNotional * 0.0005);
+                            if (currentAsset === 'crypto') return inNotional * 0.0008;
+                            if (currentAsset === 'custom') return inNotional * customFeeRt;
+                            return 0;
+                        };
+                        const blendedStopFee = calcBlendedRoundTripFee(totQ, blendedAvg, stopVal);
+                        const blendedRiskTotal = (blendedRiskUnit * totQ * res.multiplier) + blendedStopFee;
+                        const singleRiskTotal = (params.includeFees && res.netLoss > 0) ? res.netLoss : (res.lossPerUnit * totQ);
                         const riskSavedPct = singleRiskTotal > 0 ? Math.max(0, ((singleRiskTotal - blendedRiskTotal) / singleRiskTotal) * 100) : 0;
                         const hasUserTarget = targetVal > 0 && ((isLongDir && targetVal > blendedAvg) || (!isLongDir && targetVal < blendedAvg));
                         const tp2Raw = hasUserTarget
@@ -4259,7 +4375,20 @@
                         const tp2R = blendedRiskUnit > 0 ? Math.abs(tp2Raw - blendedAvg) / blendedRiskUnit : 0;
                         const tp1R = (hasUserTarget && tp2R > 0 && tp2R < 1.5) ? Math.min(1.5, tp2R * 0.6) : 1.5;
                         const tp1Px = formatAutoDecimals(isLongDir ? (blendedAvg + tp1R * blendedRiskUnit) : (blendedAvg - tp1R * blendedRiskUnit));
-                        const netBlendedRR = 0.5 * tp1R + 0.5 * tp2R;
+                        let netBlendedRR = 0.5 * tp1R + 0.5 * tp2R;
+                        if (params.includeFees && blendedRiskTotal > 0) {
+                            const halfQ = totQ * 0.5;
+                            const tp1Gross = Math.abs(tp1Px - blendedAvg) * halfQ * res.multiplier;
+                            const tp2Gross = Math.abs(tp2Raw - blendedAvg) * halfQ * res.multiplier;
+                            const tp1Fee = currentAsset === 'us'
+                                ? (Math.max(1, totQ * blendedAvg * res.multiplier * 0.0005) * 0.5)
+                                : calcBlendedRoundTripFee(halfQ, blendedAvg, tp1Px);
+                            const tp2Fee = currentAsset === 'us'
+                                ? (Math.max(1, totQ * blendedAvg * res.multiplier * 0.0005) * 0.5)
+                                : calcBlendedRoundTripFee(halfQ, blendedAvg, tp2Raw);
+                            netBlendedRR = ((tp1Gross - tp1Fee) + (tp2Gross - tp2Fee)) / blendedRiskTotal;
+                        }
+                        const fmtQ = (q) => q.toLocaleString('en-US', { maximumFractionDigits: qDecs });
                         const tp1RLbl = tp1R === 1.5 ? '1.5' : tp1R.toFixed(2);
                         const pDec = Number.isFinite(res.priceDecimals) ? res.priceDecimals : 2;
                         const fmtP = (v) => currentAsset === 'krx'
@@ -4271,31 +4400,31 @@
                             <details id="tw-tranche-ladder-box" class="tw-tranche-ladder-box" ${trancheLadderOpen ? 'open' : ''}>
                                 <summary class="tw-tranche-summary">
                                     <span>🪜 3단계 분할 진입·익절 래더 (50/30/20%)</span>
-                                    <span class="tw-tranche-pill">평균단가 ${fmtP(blendedAvg)} · 순 R:R 1:${netBlendedRR.toFixed(2)}</span>
+                                    <span class="tw-tranche-pill">평균단가 ${fmtP(blendedAvg)} · ${params.includeFees ? '세후 순' : '순'} R:R 1:${netBlendedRR.toFixed(2)}</span>
                                 </summary>
                                 <div class="tw-tranche-body">
                                     <div class="tw-tranche-grid">
                                         <div class="tw-tranche-step">
                                             <span class="t-lbl">1차 진입 (50%)</span>
                                             <strong class="t-px">${fmtP(e1)}</strong>
-                                            <span class="t-qty">${q1.toLocaleString()} ${escTwHtml(res.unitName)}</span>
+                                            <span class="t-qty">${fmtQ(q1)} ${escTwHtml(res.unitName)}</span>
                                         </div>
                                         <div class="tw-tranche-step">
                                             <span class="t-lbl">2차 눌림 (30%)</span>
                                             <strong class="t-px">${fmtP(e2)}</strong>
-                                            <span class="t-qty">${q2.toLocaleString()} ${escTwHtml(res.unitName)}</span>
+                                            <span class="t-qty">${fmtQ(q2)} ${escTwHtml(res.unitName)}</span>
                                         </div>
                                         <div class="tw-tranche-step">
                                             <span class="t-lbl">3차 방어 (20%)</span>
                                             <strong class="t-px">${fmtP(e3)}</strong>
-                                            <span class="t-qty">${q3.toLocaleString()} ${escTwHtml(res.unitName)}</span>
+                                            <span class="t-qty">${fmtQ(q3)} ${escTwHtml(res.unitName)}</span>
                                         </div>
                                     </div>
                                     <div class="tw-tranche-meta">
                                         <div><span>분할 평균 진입가 (Blended Avg)</span><strong>${fmtP(blendedAvg)}</strong></div>
-                                        <div><span>분할 완료 시 실손실 (손절가 기준)</span><strong class="neg">-${formatAssetVal(blendedRiskTotal, currentAsset)} <small>(단일 대비 -${riskSavedPct.toFixed(0)}% 절감)</small></strong></div>
+                                        <div><span>분할 완료 시 실손실 (${params.includeFees ? '수수료·세금 포함' : '손절가 기준'})</span><strong class="neg">-${formatAssetVal(blendedRiskTotal, currentAsset)} <small>(단일 대비 -${riskSavedPct.toFixed(0)}% 절감)</small></strong></div>
                                         <div><span>TP1 (+${tp1RLbl}R · 50% 익절 후 본절 스탑)</span><strong class="pos">${fmtP(tp1Px)} → 잔여 50% 스탑 ${fmtP(blendedAvg)} (무위험 0R)</strong></div>
-                                        <div><span>TP2 최종 목표 &amp; 순 블렌디드 R:R</span><strong class="pos">${fmtP(tp2Raw)} (순 1 : ${netBlendedRR.toFixed(2)})</strong></div>
+                                        <div><span>TP2 최종 목표 &amp; ${params.includeFees ? '세후 순' : '순'} 블렌디드 R:R</span><strong class="pos">${fmtP(tp2Raw)} (순 1 : ${netBlendedRR.toFixed(2)})</strong></div>
                                     </div>
                                 </div>
                             </details>

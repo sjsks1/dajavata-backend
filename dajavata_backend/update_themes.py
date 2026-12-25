@@ -513,18 +513,28 @@ async def main():
         )
     else:
         print("Saving to JSON files...")
-        # [P3-08 / v133] RRG 실제 과거 거래일 좌표 5거래일 롤링 누적 (rrg_history.json)
-        rrg_date = kst_now.strftime("%Y-%m-%d")
+        # [P3-08 / v133 / v135 P1-15] RRG 실제 과거 거래일 좌표 5거래일 롤링 누적 (주말 실행일은 직전 금요일 영업일로 정규화)
+        rrg_biz_dt = kst_now
+        if rrg_biz_dt.weekday() == 5:  # Saturday -> Friday
+            rrg_biz_dt = rrg_biz_dt - datetime.timedelta(days=1)
+        elif rrg_biz_dt.weekday() == 6:  # Sunday -> Friday
+            rrg_biz_dt = rrg_biz_dt - datetime.timedelta(days=2)
+        rrg_date = rrg_biz_dt.strftime("%Y-%m-%d")
         rrg_snap_themes = {}
         for th in final_themes:
             try:
                 nm = th.get('name')
                 if not nm:
                     continue
-                d1 = float(th.get('day1Pos', th.get('day1', 0)) or 0)
-                d3 = float(th.get('day3Pos', th.get('day3', 0)) or 0)
-                neg52 = float(th.get('neglect52', 50) or 50)
-                rsi_d = float(th.get('rsi_d', 0) or 0)
+                raw_d1 = th.get('day1Pos') if th.get('day1Pos') is not None else th.get('day1')
+                raw_d3 = th.get('day3Pos') if th.get('day3Pos') is not None else th.get('day3')
+                raw_neg52 = th.get('neglect52')
+                raw_rsi = th.get('rsi_d')
+                d1 = float(raw_d1) if raw_d1 is not None and not (isinstance(raw_d1, float) and math.isnan(raw_d1)) else 0.0
+                d3 = float(raw_d3) if raw_d3 is not None and not (isinstance(raw_d3, float) and math.isnan(raw_d3)) else 0.0
+                # [v135 P2-04] neglect52=0.0은 52주 신고가 정상값 — falsy `or 50` 금지
+                neg52 = float(raw_neg52) if raw_neg52 is not None and not (isinstance(raw_neg52, float) and math.isnan(raw_neg52)) else 50.0
+                rsi_d = float(raw_rsi) if raw_rsi is not None and not (isinstance(raw_rsi, float) and math.isnan(raw_rsi)) else 0.0
                 base_pos = 100.0 - neg52
                 raw_x = round(base_pos * 0.65 + rsi_d * 0.35, 2) if rsi_d > 10 else round(base_pos, 2)
                 raw_y = round(d1 * 0.6 + d3 * 0.4, 2)

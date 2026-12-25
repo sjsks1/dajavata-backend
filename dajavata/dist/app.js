@@ -524,6 +524,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.dajavataUpdateSeoMeta = setPageSeo;
     let isHandlingPopState = false;
+    let _scannerRouteSeq = 0;
+    let _scannerPresetTimer = null;
+    let _scannerCmpTimer = null;
+    let _scannerQlTimer = null;
+    function cancelPendingScannerRouteTimers() {
+        _scannerRouteSeq += 1;
+        if (_scannerPresetTimer) { clearTimeout(_scannerPresetTimer); _scannerPresetTimer = null; }
+        if (_scannerCmpTimer) { clearTimeout(_scannerCmpTimer); _scannerCmpTimer = null; }
+        if (_scannerQlTimer) { clearTimeout(_scannerQlTimer); _scannerQlTimer = null; }
+    }
     window._dajavataUserNavigated = false;
 
     const VIEW_ALLOWED_URL_PARAMS = {
@@ -1452,11 +1462,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 4. AI 차트 스캐너 (?view=scanner&code=NVDA&tf=15m&preset=classic&cmp=005930)
             if (view === 'scanner') {
+                cancelPendingScannerRouteTimers();
+                const myRouteSeq = _scannerRouteSeq;
                 currentMode = 'scanner';
                 if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
                     await window.ensureChartScannerLoaded();
                 }
-                if (currentMode !== 'scanner') return true;
+                if (currentMode !== 'scanner' || myRouteSeq !== _scannerRouteSeq) return true;
                 if (window.ChartScanner) {
                     const isPopState = isHandlingPopState;
                     window.ChartScanner.show();
@@ -1484,18 +1496,34 @@ document.addEventListener('DOMContentLoaded', () => {
                     } else if (!codeParam && tfChanged && typeof window.ChartScanner.setTimeframe === 'function') {
                         window.ChartScanner.setTimeframe(tfParam, true);
                     }
+                    // [v135 P1-11] Route-seq guarded timers + clear compare overlay when popstate removes ?cmp=
                     if (presetParam && typeof window.ChartScanner.applyQuantPreset === 'function') {
-                        setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam, { preview: true }), 120);
+                        _scannerPresetTimer = setTimeout(() => {
+                            _scannerPresetTimer = null;
+                            if (myRouteSeq !== _scannerRouteSeq || currentMode !== 'scanner') return;
+                            window.ChartScanner.applyQuantPreset(presetParam, { preview: true });
+                        }, 120);
                     }
-                    if (cmpParam && typeof window.ChartScanner.applyCompare === 'function') {
-                        const curCmp = curState ? String(curState.compareSymbol || '').toUpperCase() : '';
-                        if (curCmp !== String(cmpParam).trim().toUpperCase()) {
-                            setTimeout(() => window.ChartScanner.applyCompare(cmpParam), 260);
+                    if (typeof window.ChartScanner.applyCompare === 'function') {
+                        const curCmp = curState ? String(curState.compareSymbol || '').trim().toUpperCase() : '';
+                        const targetCmp = String(cmpParam || '').trim().toUpperCase();
+                        if (targetCmp && curCmp !== targetCmp) {
+                            _scannerCmpTimer = setTimeout(() => {
+                                _scannerCmpTimer = null;
+                                if (myRouteSeq !== _scannerRouteSeq || currentMode !== 'scanner') return;
+                                window.ChartScanner.applyCompare(cmpParam);
+                            }, 260);
+                        } else if (!targetCmp && curCmp) {
+                            window.ChartScanner.applyCompare('');
                         }
                     }
                     const qlParam = params.get('ql');
                     if (qlParam && typeof window.ChartScanner.applyQuantKeys === 'function') {
-                        setTimeout(() => window.ChartScanner.applyQuantKeys(qlParam), 160);
+                        _scannerQlTimer = setTimeout(() => {
+                            _scannerQlTimer = null;
+                            if (myRouteSeq !== _scannerRouteSeq || currentMode !== 'scanner') return;
+                            window.ChartScanner.applyQuantKeys(qlParam);
+                        }, 160);
                     }
                     const activeCsSt = (window.ChartScanner && typeof window.ChartScanner.getState === 'function')
                         ? window.ChartScanner.getState().currentStock
@@ -1607,6 +1635,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 브라우저 뒤로가기 / 앞으로가기 이벤트 연동 (popstate 처리 중 중복 pushState 완벽 차단)
     window.addEventListener('popstate', async () => {
+        cancelPendingScannerRouteTimers();
         if (typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
         const briefingModal = document.getElementById('stock-briefing-modal-overlay');
         if (briefingModal) briefingModal.classList.remove('active');

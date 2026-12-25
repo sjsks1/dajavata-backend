@@ -44,6 +44,7 @@
     };
 
     let idbPromise = null;
+    let idbAvailable = false;
     const deletedBeforeInit = new Set();
 
     function genId(prefix = 'cf') {
@@ -156,9 +157,10 @@
                         db.createObjectStore(IDB_STORE, { keyPath: 'id' });
                     }
                 };
-                req.onsuccess = () => resolve(req.result);
-                req.onerror = () => resolve(null);
+                req.onsuccess = () => { idbAvailable = true; resolve(req.result); };
+                req.onerror = () => { idbAvailable = false; resolve(null); };
             } catch (e) {
+                idbAvailable = false;
                 resolve(null);
             }
         });
@@ -176,17 +178,28 @@
         } catch (e) {}
     }
 
-    function saveBackupShadowLs() {
+    function saveBackupShadowLs(opts = {}) {
         // Keep a compact shadow copy in localStorage if under 450KB for instant synchronous boot;
-        // remove stale shadow copy once exceeded so old deleted items never resurrect on boot.
+        // [v135 P0-04] Only clear shadow copy above 450KB when IndexedDB persistence is actually committed.
+        // When IndexedDB is unavailable, attempt full localStorage persistence (catching QuotaExceeded without wiping existing data).
         try {
             const str = JSON.stringify(mem.formulas);
             if (str.length < 450000) {
                 localStorage.setItem(LS_BACKUP_KEY, str);
-            } else {
-                localStorage.removeItem(LS_BACKUP_KEY);
+                return true;
             }
-        } catch (e) {}
+            if (opts && opts.idbCommitted === true && idbAvailable) {
+                localStorage.removeItem(LS_BACKUP_KEY);
+                return true;
+            }
+            if (!idbAvailable) {
+                localStorage.setItem(LS_BACKUP_KEY, str);
+                return true;
+            }
+            return false;
+        } catch (e) {
+            return false;
+        }
     }
 
     async function writeFormulaToIdb(rec) {
@@ -481,7 +494,9 @@
         }
         if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
         saveBackupShadowLs();
-        writeFormulaToIdb(norm);
+        writeFormulaToIdb(norm).then((ok) => {
+            if (ok) saveBackupShadowLs({ idbCommitted: true });
+        });
         emitVaultChange('save');
         return norm;
     }
@@ -495,7 +510,9 @@
         if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
         saveMetaToLs();
         saveBackupShadowLs();
-        deleteFormulaFromIdb(id);
+        deleteFormulaFromIdb(id).then((ok) => {
+            if (ok) saveBackupShadowLs({ idbCommitted: true });
+        });
         emitVaultChange('delete');
         return true;
     }
@@ -647,9 +664,38 @@
     }
 
     function importBundle(payload, opts = { merge: true }) {
-        if (!payload || typeof payload !== 'object') return { ok: false, imported: 0 };
-        const arr = Array.isArray(payload.formulas) ? payload.formulas : (Array.isArray(payload) ? payload : []);
-        const normList = arr.map(normalizeFormula).filter(Boolean);
+        // [v135 P0-06] Strictly validate bundle schema before mutating memory or IndexedDB
+        if (!payload || typeof payload !== 'object') {
+            return { ok: false, imported: 0, error: '유효한 수식 번들 객체가 아닙니다.' };
+        }
+        let arr = null;
+        if (Array.isArray(payload)) {
+            arr = payload;
+        } else if (Object.prototype.hasOwnProperty.call(payload, 'formulas')) {
+            if (!Array.isArray(payload.formulas)) {
+                return { ok: false, imported: 0, error: '손상된 수식 번들(formulas 배열 누락) — 기존 보관함을 보존했습니다.' };
+            }
+            arr = payload.formulas;
+        } else {
+            return { ok: false, imported: 0, error: '수식 목록(formulas)이 없는 백업 형식입니다.' };
+        }
+        const isPlausibleRaw = (raw) => {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+            const hasName = typeof raw.name === 'string' && raw.name.trim().length > 0;
+            const hasCode = (Array.isArray(raw.plots) && raw.plots.length > 0)
+                || (Array.isArray(raw.barColorRules) && raw.barColorRules.length > 0)
+                || (Array.isArray(raw.conditions) && raw.conditions.length > 0)
+                || (typeof raw.signalCode === 'string' && raw.signalCode.trim().length > 0)
+                || (typeof raw.bullCode === 'string' && raw.bullCode.trim().length > 0)
+                || (typeof raw.bearCode === 'string' && raw.bearCode.trim().length > 0)
+                || (typeof raw.code === 'string' && raw.code.trim().length > 0)
+                || (typeof raw.body === 'string' && raw.body.trim().length > 0);
+            return hasName || hasCode;
+        };
+        const normList = arr.filter(isPlausibleRaw).map(normalizeFormula).filter(Boolean);
+        if (arr.length > 0 && normList.length === 0) {
+            return { ok: false, imported: 0, error: '유효한 수식 항목을 파싱할 수 없어 기존 보관함을 보존했습니다.' };
+        }
         if (!opts.merge) {
             mem.formulas = normList;
             const byId = new Map(normList.map(f => [f.id, f]));
@@ -686,7 +732,9 @@
         if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
         saveMetaToLs();
         saveBackupShadowLs();
-        replaceAllInIdb(mem.formulas);
+        replaceAllInIdb(mem.formulas).then((ok) => {
+            if (ok) saveBackupShadowLs({ idbCommitted: true });
+        });
         emitVaultChange('import');
         return { ok: true, imported: normList.length };
     }

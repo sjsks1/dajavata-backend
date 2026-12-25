@@ -449,20 +449,42 @@ def _sanitize_market_indices_payload(payload, prev_payload=None):
     prev_stocks = (prev_payload.get("stocks") if isinstance(prev_payload, dict) and isinstance(prev_payload.get("stocks"), dict) else {})
 
     # 독립 섹션별 급감(-30%) 또는 최소 하한 미달 시 직전 정상 섹션 원자적 보존
+    indices_fallback = False
+    stocks_fallback = False
     if len(clean_indices) < 5 or (len(prev_indices) >= 10 and len(clean_indices) < int(len(prev_indices) * 0.7)):
         if prev_indices:
             print(f"[MarketIndices][QualityGuard] indices 급감({len(prev_indices)}->{len(clean_indices)}), 직전 정상 indices 보존")
             clean_indices = prev_indices
+            indices_fallback = True
     if len(clean_stocks) < 20 or (len(prev_stocks) >= 100 and len(clean_stocks) < int(len(prev_stocks) * 0.7)):
         if prev_stocks:
             print(f"[MarketIndices][QualityGuard] stocks 급감({len(prev_stocks)}->{len(clean_stocks)}), 직전 정상 stocks 보존")
             clean_stocks = prev_stocks
+            stocks_fallback = True
 
     if len(clean_indices) < 5 and len(clean_stocks) < 20:
         return None
     out = dict(payload)
     out["indices"] = clean_indices
     out["stocks"] = clean_stocks
+    attempt_at = payload.get("updated_at")
+    prev_updated_at = prev_payload.get("updated_at") if isinstance(prev_payload, dict) else None
+    out["last_attempt_at"] = attempt_at
+    if indices_fallback and stocks_fallback and prev_updated_at:
+        # [v135 P1-14] 양쪽 수집이 모두 실패해 직전 데이터로 대체된 경우 이전 관측 시각 보존 & stale 명시
+        out["updated_at"] = prev_updated_at
+        out["ok"] = False
+        out["stale"] = True
+    elif indices_fallback or stocks_fallback:
+        out["stale"] = False
+        out["partial_stale"] = True
+        out["indices_as_of"] = (prev_payload.get("indices_as_of") or prev_updated_at) if indices_fallback else attempt_at
+        out["stocks_as_of"] = (prev_payload.get("stocks_as_of") or prev_updated_at) if stocks_fallback else attempt_at
+    else:
+        out["stale"] = False
+        out["partial_stale"] = False
+        out["indices_as_of"] = attempt_at
+        out["stocks_as_of"] = attempt_at
     return out
 
 

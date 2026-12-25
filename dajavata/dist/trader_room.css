@@ -104,14 +104,14 @@
 }
 
 .tw-btn-primary {
-    background: var(--pos, #f94d5d);
+    background: #d92d3e;
     color: #fff;
-    box-shadow: 0 2px 10px rgba(249, 77, 93, 0.3);
+    box-shadow: 0 2px 10px rgba(217, 45, 62, 0.3);
 }
 .tw-btn-primary:hover {
-    background: #ff5e6e;
+    background: #b91c1c;
     transform: translateY(-1px);
-    box-shadow: 0 4px 14px rgba(249, 77, 93, 0.45);
+    box-shadow: 0 4px 14px rgba(185, 28, 28, 0.45);
 }
 
 .tw-btn-accent {

@@ -161,7 +161,7 @@ def main():
 
     # PWA sw.js offline 503 fallback & root /sw.js registration
     check("sw.js has 503 offline Response fallback", "new Response(" in sw_js and "status: 503" in sw_js)
-    check("index.html registers root /sw.js", "register('/sw.js')" in idx_html)
+    check("index.html registers root /sw.js", "register('/sw.js'" in idx_html)
 
     # Batch 5 Upgrade markers present
     check("Upgrade #2 drawing selection bar & long/short pos", "cs-draw-sel-bar" in cs_js and "'long_pos'" in cs_js)
@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v134" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v135" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -921,7 +921,7 @@ def main():
         and "_wlInFlight" in pro_js
         and "prevVoteSnap" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "if (existing && existing.loading) return;" in nw_js
-        and 'kst_now.strftime("%Y-%m-%d")' in ut_py
+        and 'rrg_biz_dt.strftime("%Y-%m-%d")' in ut_py
         and "day1Pos" in ut_py
         and "krIpoMonthsByYear" in uq_py
         and "page={p_idx}&size=20" in uq_py
@@ -933,12 +933,8 @@ def main():
     m_cal_render = re.search(r"function renderCalendarView\([\s\S]{0,400}", qh_js)
     check(
         "v134 Post-v133 Full Master Package (Zero Calendar Recursion, Backend List+Pooling+SVG Block, True Neglect52, Scanner Cache+HiDPI+Backtest V2/CF, RRG Breakouts, KR Calendar SEIBro/IPO, 6J Precision, Guide Hub)",
-        "dajavata-static-v134" in sw_txt
-        and "ignoreSearch: true" in sw_txt
-        and "chart_scanner.js?v=109" in idx_html
-        and "chart_formula_studio.js?v=12" in idx_html
+        "ignoreSearch: true" in sw_txt
         and "_loadedUrls" in idx_html
-        and "<script defer src=\"app.js?v=95\">" in idx_html
         and (DIST / "guide" / "index.html").is_file()
         and "Content-Security-Policy-Report-Only" in read_text(DIST / "_headers")
         and bool(m_cal_render) and "render();" not in m_cal_render.group(0)
@@ -963,6 +959,54 @@ def main():
         and "_ALLOWED_CHART_PERIODS" in main_py
         and "requests.get(" not in main_py
         and "high52 - current_price" in ut_py,
+    )
+    umi_py = (BACKEND / "update_market_indices.py").read_text(encoding="utf-8")
+    cql2_js = (DIST / "chart_quant_lab_v2.js").read_text(encoding="utf-8")
+    mn_css = (DIST / "market_note.css").read_text(encoding="utf-8")
+    tr_css = (DIST / "trader_room.css").read_text(encoding="utf-8")
+    check(
+        "v135 External Cross-Audit Master Package (All 31 Fixes + 5 Upgrades: SW/Headers, Crypto Step/MinQty, Breakeven Tick, Tranche Fees, IDB Vault, Causal nz/Fingerprint/Sci, MTF 1Y/Replay, Weinstein RS, DCA Trading-Day, Popstate Compare Clear, News Freshness, Contrast, Backtest CSV, Save-Data)",
+        "dajavata-static-v135" in sw_txt
+        and "event.waitUntil(caches.open(SW_CACHE)" in sw_txt
+        and "/guide/*" in headers_txt
+        and "updateViaCache: 'none'" in idx_html
+        and "/guide/chart-scanner.html" not in idx_html
+        and "_dajavataModuleStatus" in idx_html
+        and "isSaveData" in idx_html
+        and "chart_scanner.js?v=110" in idx_html
+        and "chart_formula_studio.js?v=13" in idx_html
+        and "trader_room.js?v=41" in idx_html
+        and "<script defer src=\"app.js?v=96\">" in idx_html
+        and "extractChartRows" in cql2_js
+        and "rsAvailable: hasBench" in cql2_js
+        and "if (targetTf === '1Y')" in cs_js
+        and "cs-bt-export-csv" in cs_js
+        and "fullTradeLog" in cs_js
+        and "blownUp" in cs_js
+        and "인과 지표만 종합" in cs_js
+        and "computeCandlesFingerprint" in cfe_js
+        and "_activeEvalCtx" in cfe_js
+        and "idbCommitted" in cfv_js
+        and "isPlausibleRaw" in cfv_js
+        and "cfs-ed-lookahead-check" in cfs_js
+        and "readFormulaVaultIdbFallback" in tr_js
+        and "remainingRisk1R" in tr_js
+        and "calc-1r-buffer-note" in tr_js
+        and "const beTick = getKrxTickUnit(breakevenPrice)" in tr_js
+        and "calcBlendedRoundTripFee" in tr_js
+        and 'for="calc-capital"' in tr_js
+        and 'aria-describedby="calc-risk-guide"' in tr_js
+        and "background: #d92d3e;" in tr_css
+        and "pendingDcaCash" in suite_js
+        and "cancelPendingScannerRouteTimers" in app_js
+        and "window.ChartScanner.applyCompare('');" in app_js
+        and "liveIsFresher" in nw_js
+        and "rrgHistoryFetching" in ch_js
+        and "openColor = isLight ? '#047857'" in ch_js
+        and "body.light-theme .mn-mq-odd-link" in mn_css
+        and "indices_fallback" in umi_py
+        and "raw_neg52 is not None" in ut_py
+        and "rrg_biz_dt.weekday() == 5" in ut_py,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

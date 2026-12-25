@@ -2115,6 +2115,7 @@
                 <div class="cfs-modal-footer">
                     <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
                         <button type="button" class="cfs-btn" id="cfs-ed-validate">✓ 수식검증</button>
+                        <button type="button" class="cfs-btn" id="cfs-ed-lookahead-check" title="현재 차트 전체 vs 마지막 3봉 제외 표본을 비교해 과거 신호 변동(미래참조) 여부를 자가진단합니다">🔬 미래참조 검증</button>
                         ${(draft.history && draft.history.length) ? `
                             <select id="cfs-ed-history" class="cfs-btn" style="padding:5px 8px;">
                                 <option value="">🕒 이전 버전 복원 (${draft.history.length})</option>
@@ -2672,6 +2673,70 @@
 
         docFilter.addEventListener('input', renderDocs);
         overlay.querySelector('#cfs-ed-validate').addEventListener('click', runValidationUi);
+        overlay.querySelector('#cfs-ed-lookahead-check')?.addEventListener('click', () => {
+            syncDraftFromDom();
+            const box = mainBox.querySelector('#cfs-validate-box');
+            if (!box) return;
+            const ufs = V.getUserFunctions();
+            if (draft.kind === 'function') {
+                box.className = 'cfs-validate-box ok';
+                box.textContent = 'ℹ️ 일반함수는 호출하는 지표·신호 수식에서 미래참조 검증을 실행하세요.';
+                return;
+            }
+            if (state.candles.length < 25) {
+                box.className = 'cfs-validate-box err';
+                box.textContent = '✕ 미래참조 검증에는 최소 25봉 이상의 로드된 차트가 필요합니다.';
+                return;
+            }
+            const fullBars = state.candles;
+            const cutN = fullBars.length - 3;
+            const prefBars = fullBars.slice(0, cutN);
+            const rFull = E.evaluateFormula(draft, fullBars, ufs, `la_full_${Date.now()}`, { isOverseas: state.isOverseas, skipCache: true });
+            const rPref = E.evaluateFormula(draft, prefBars, ufs, `la_pref_${Date.now()}`, { isOverseas: state.isOverseas, skipCache: true });
+            if (!rFull.ok || !rPref.ok) {
+                box.className = 'cfs-validate-box err';
+                box.textContent = `✕ 수식 오류로 미래참조 검증 불가: ${rFull.error || rPref.error}`;
+                return;
+            }
+            let firstDiffIdx = -1;
+            let diffDesc = '';
+            const cmpArr = (a, b, lbl) => {
+                for (let i = 0; i < cutN; i++) {
+                    const va = a ? a[i] : NaN;
+                    const vb = b ? b[i] : NaN;
+                    const na = !Number.isFinite(va), nb = !Number.isFinite(vb);
+                    if (na !== nb || (!na && Math.abs(va - vb) > 1e-6)) {
+                        firstDiffIdx = i;
+                        diffDesc = `${lbl} (접두=${fmtNum(vb)} → 전체=${fmtNum(va)})`;
+                        return true;
+                    }
+                }
+                return false;
+            };
+            if (rFull.kind === 'signal') {
+                cmpArr(rFull.series, rPref.series, '신호');
+            } else if (rFull.kind === 'indicator') {
+                for (let k = 0; k < (rFull.plots || []).length; k++) {
+                    if (cmpArr(rFull.plots[k].values, rPref.plots[k]?.values, rFull.plots[k].name || `수식${k + 1}`)) break;
+                }
+            } else if (rFull.kind === 'barcolor') {
+                for (let k = 0; k < (rFull.rules || []).length; k++) {
+                    if (cmpArr(rFull.rules[k].values, rPref.rules[k]?.values, rFull.rules[k].name || `조건${k + 1}`)) break;
+                }
+            } else if (rFull.kind === 'shading') {
+                if (!cmpArr(rFull.bull, rPref.bull, '강세음영')) cmpArr(rFull.bear, rPref.bear, '약세음영');
+            }
+            if (firstDiffIdx >= 0 || rFull.hasLookahead) {
+                const dtLbl = firstDiffIdx >= 0 ? fmtAxisDate(fullBars[firstDiffIdx].time, isIntradayTf(state.tf)) : '';
+                box.className = 'cfs-validate-box err';
+                box.textContent = firstDiffIdx >= 0
+                    ? `⚠️ 미래참조(접두 불일치) 감지! ${dtLbl}(${firstDiffIdx + 1}봉) ${diffDesc} — 끝 3봉 추가 시 과거 값이 변합니다.`
+                    : `⚠️ 엔진 미래참조 플래그(음수 shift 또는 시계열 스칼라 변환)가 감지되었습니다.`;
+            } else {
+                box.className = 'cfs-validate-box ok';
+                box.textContent = `✓ 미래참조 검증 통과! 앞 ${cutN}봉 vs 전체 ${fullBars.length}봉 모든 출력·신호 100% 일치 (접두 불변 확인)`;
+            }
+        });
         overlay.querySelector('#cfs-ed-save-only').addEventListener('click', () => doSave(false));
         overlay.querySelector('#cfs-ed-save-apply').addEventListener('click', () => doSave(true));
         overlay.querySelector('#cfs-ed-close').addEventListener('click', closeActiveModal);

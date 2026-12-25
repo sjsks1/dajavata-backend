@@ -2829,7 +2829,8 @@
         rrgExpandAll: false,
         rrgMobileFit: true,
         rrgHistoryDays: null,
-        rrgHistoryFetched: false,
+        rrgHistoryFetching: false,
+        rrgHistoryLoaded: false,
         treemapComposing: false,
         rrgComposing: false,
         pendingMainHomeRefresh: false
@@ -2900,95 +2901,105 @@
     function getLiveMarketStatus(mktType, apiStatus) {
         // 주의: 과거 장중에 저장된 정적 스냅샷의 apiStatus='OPEN'이 장마감 이후까지 남아 '장중·실시간'으로 오표기되지 않도록
         //       항상 현지 거래소 실시간 시각을 1차 기준으로 판정하고, 공휴일 장마감(apiStatus==='CLOSE')만 보조 반영합니다.
+        // [v135 P1-17] 라이트 테마 WCAG AA 대비(>= 4.5:1) 색상 자동 분기
+        const isLight = !!(typeof document !== 'undefined' && document.body && document.body.classList.contains('light-theme'));
+        const openColor = isLight ? '#047857' : '#34d399';
+        const openDot = isLight ? '#059669' : '#10b981';
+        const warnColor = isLight ? '#b45309' : '#fbbf24';
+        const warnDot = isLight ? '#d97706' : '#f59e0b';
+        const closedColor = isLight ? '#475569' : '#94a3b8';
+        const closedDot = '#64748b';
+
         if (mktType === 'KR') {
             const t = getTzParts('Asia/Seoul');
-            if (t.isWeekend) return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
             if (t.mins >= 540 && t.mins <= 930) { // 09:00 ~ 15:30 KST
                 if (apiStatus === 'CLOSE' && homeState.liveSyncStarted) {
-                    return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+                    return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
                 }
-                return { label: '장중 · 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
+                return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
             }
             if ((t.mins >= 480 && t.mins < 540) || (t.mins > 930 && t.mins <= 1080)) { // 08:00~09:00, 15:30~18:00
-                return { label: '장마감 (시간외)', color: '#fbbf24', dot: '#f59e0b', isOpen: false };
+                return { label: '장마감 (시간외)', color: warnColor, dot: warnDot, isOpen: false };
             }
-            return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
         }
 
         if (mktType === 'US') {
             // 미국 동부시간(America/New_York) 기준: 서머타임(EDT)과 동절기(EST)를 브라우저가 자동 변환
             const t = getTzParts('America/New_York');
-            if (t.isWeekend) return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
             if (t.mins >= 570 && t.mins < 960) { // 09:30 ~ 16:00 ET (한국시간 밤 22:30/23:30 ~ 새벽 05:00/06:00)
-                return { label: '장중 · 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
+                return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
             }
             if (t.mins >= 240 && t.mins < 570) { // 04:00 ~ 09:30 ET (한국시간 오후 17:00/18:00 ~ 22:30/23:30)
-                return { label: '프리마켓', color: '#fbbf24', dot: '#f59e0b', isOpen: false };
+                return { label: '프리마켓', color: warnColor, dot: warnDot, isOpen: false };
             }
             if (t.mins >= 960 && t.mins < 1200) { // 16:00 ~ 20:00 ET
-                return { label: '애프터마켓 · 정규장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+                return { label: '애프터마켓 · 정규장마감', color: closedColor, dot: closedDot, isOpen: false };
             }
-            return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
         }
 
         if (mktType === 'EU') {
             // 유럽 중부시간(Europe/Berlin) 기준: 09:00 ~ 17:35 CET/CEST (한국시간 오후 16:00/17:00 ~ 새벽 00:35/01:35)
             const t = getTzParts('Europe/Berlin');
-            if (t.isWeekend) return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
             if (t.mins >= 540 && t.mins <= 1055) {
-                return { label: '장중 · 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
+                return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
             }
-            return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
         }
 
         if (mktType === 'EU_FUT') {
             // 유럽 지수 선물(Eurex): 평일 01:15 ~ 22:00 CET (한국시간 09:15 ~ 익일 06:00)
             const t = getTzParts('Europe/Berlin');
-            if (t.isWeekend) return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
             if (t.mins >= 75 && t.mins <= 1320) {
-                return { label: '선물 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
+                return { label: '선물 실시간', color: openColor, dot: openDot, isOpen: true };
             }
-            return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
         }
 
         if (mktType === 'JP') {
             const t = getTzParts('Asia/Tokyo');
-            if (t.isWeekend) return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
             if (t.mins >= 690 && t.mins < 750) { // 도쿄거래소 점심 휴장 11:30 ~ 12:30 JST
-                return { label: '점심 휴장', color: '#fbbf24', dot: '#f59e0b', isOpen: false };
+                return { label: '점심 휴장', color: warnColor, dot: warnDot, isOpen: false };
             }
             if (t.mins >= 540 && t.mins <= 930) {
-                return { label: '장중 · 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
+                return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
             }
-            return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
         }
 
         if (mktType === 'TW') {
             const t = getTzParts('Asia/Seoul'); // 대만 09:00~13:30 CST = 한국 10:00~14:30 KST
-            if (t.isWeekend) return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
             if (t.mins >= 600 && t.mins <= 870) {
-                return { label: '장중 · 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
+                return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
             }
-            return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+            return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
         }
 
         if (mktType === 'FX24') {
             const t = getTzParts('America/New_York');
             if (t.wd === 'Sat' || (t.wd === 'Fri' && t.mins >= 1020) || (t.wd === 'Sun' && t.mins < 1020)) {
-                return { label: '주말 마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+                return { label: '주말 마감', color: closedColor, dot: closedDot, isOpen: false };
             }
-            return { label: '24H 실시간', color: '#34d399', dot: '#10b981', isOpen: true };
+            return { label: '24H 실시간', color: openColor, dot: openDot, isOpen: true };
         }
 
-        return { label: '장마감', color: '#94a3b8', dot: '#64748b', isOpen: false };
+        return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
     }
 
     function renderStatusBadgeHtml(mktType, apiStatus, compact = false) {
         const st = getLiveMarketStatus(mktType, apiStatus);
         const dotSize = compact ? 5 : 6;
         const fontSize = compact ? '10px' : '11px';
+        const stateCls = st.isOpen ? 'is-open' : (st.dot === '#f59e0b' || st.dot === '#d97706' ? 'is-warn' : 'is-closed');
         return `
-            <span style="display:inline-flex; align-items:center; gap:4px; font-size:${fontSize}; font-weight:700; color:${st.color}; margin-left:2px;">
+            <span class="mh-mkt-status-badge ${stateCls}" style="display:inline-flex; align-items:center; gap:4px; font-size:${fontSize}; font-weight:700; color:${st.color}; margin-left:2px;">
                 <span style="width:${dotSize}px; height:${dotSize}px; border-radius:50%; background:${st.dot}; ${st.isOpen ? 'box-shadow:0 0 6px ' + st.dot + ';' : ''}"></span>
                 <span>${esc(st.label)}</span>
             </span>
@@ -3767,18 +3778,23 @@
         const trailsOnly = [];
         const labelsOnly = [];
 
-        // 먼저 대표 라벨 후보(중요도 높은 순)에 충돌 없는 좌표 배정 + 3일 이동 화살표 궤적 ([P3-08] 실측 과거 거래일 우선, 미축적 시 추정 궤적)
-        if (!homeState.rrgHistoryFetched) {
-            homeState.rrgHistoryFetched = true;
+        // 먼저 대표 라벨 후보(중요도 높은 순)에 충돌 없는 좌표 배정 + 3일 이동 화살표 궤적 ([v135 P2-08] 실패 시 재시도 허용)
+        if (!homeState.rrgHistoryLoaded && !homeState.rrgHistoryFetching) {
+            homeState.rrgHistoryFetching = true;
             fetch('data/rrg_history.json', { cache: 'no-store' })
                 .then(r => (r.ok ? r.json() : null))
                 .then(j => {
                     const days = (j && Array.isArray(j.days)) ? j.days : (Array.isArray(j) ? j : []);
                     if (days.length >= 2) {
                         homeState.rrgHistoryDays = days;
+                        homeState.rrgHistoryLoaded = true;
                         if (homeState.heatmapTab === 'RRG') renderMainHomeDashboardSafe(true);
                     }
-                }).catch(() => {});
+                })
+                .catch(() => {})
+                .finally(() => {
+                    homeState.rrgHistoryFetching = false;
+                });
         }
         const realHistDays = Array.isArray(homeState.rrgHistoryDays) && homeState.rrgHistoryDays.length >= 2 ? homeState.rrgHistoryDays : null;
         let usedRealTrailCount = 0;

@@ -13405,12 +13405,14 @@
         const eqSeries = [{ time: candles[0] ? candles[0].time : '', eq: 100 }];
         const tradeLog = [];
 
-        // [추가 04] 체결 가정 선택: 기본 'signal_close'(신호 봉 종가) vs 'next_open'(다음 봉 시가 체결 검증)
+        // [추가 04 / v135 P2-02] 체결 가정 선택: 기본 'signal_close'(신호 봉 종가) vs 'next_open'(다음 봉 시가 체결 검증)
         const fillMode = (opts && opts.fillMode === 'next_open') ? 'next_open' : 'signal_close';
+        let blownUp = false;
         for (const idx of sortedIdx) {
-            if (idx < nextAllowedIdx || idx >= candles.length - 2) continue;
+            if (idx < nextAllowedIdx || idx < 0 || idx >= candles.length - 1) continue;
             const entryBarIdx = fillMode === 'next_open' ? (idx + 1) : idx;
-            if (entryBarIdx >= candles.length - 1) continue;
+            const firstCheckIdx = fillMode === 'next_open' ? entryBarIdx : (idx + 1);
+            if (entryBarIdx >= candles.length || firstCheckIdx >= candles.length) continue;
             const entryPx = fillMode === 'next_open'
                 ? Number(candles[entryBarIdx].open || candles[entryBarIdx].close || 0)
                 : Number(candles[idx].close || 0);
@@ -13421,7 +13423,6 @@
             let exitPx = Number(candles[exitIdx].close || entryPx);
             let reason = '만기';
 
-            const firstCheckIdx = fillMode === 'next_open' ? entryBarIdx : (idx + 1);
             for (let j = firstCheckIdx; j <= exitIdx; j++) {
                 const c = candles[j];
                 const cOpen = Number(c.open || c.close || entryPx);
@@ -13496,6 +13497,7 @@
                 lossCnt += 1;
                 totalLoss += Math.abs(ret);
             }
+            if (ret <= -100) blownUp = true;
             const clampedRet = Math.max(-99, ret);
             equity = equity * (1 + clampedRet / 100);
             if (equity > peak) peak = equity;
@@ -13528,8 +13530,9 @@
             expectancyPct: avgRet,
             profitFactor,
             mdd: maxDd,
+            blownUp,
             eqSeries,
-            tradeLog: tradeLog.slice(-40)
+            tradeLog: (opts && opts.fullTradeLog) ? tradeLog : tradeLog.slice(-40)
         };
     }
 
@@ -13641,8 +13644,11 @@
         return `
             <div class="cs-bt-detail-drawer">
                 <div class="cs-bt-detail-head">
-                    <strong>${escCsHtml(card.name)} — 자산곡선 &amp; 최근 거래 로그 (최대 40건 · 행 클릭 시 차트 점프)</strong>
-                    <button type="button" class="cs-ql-fchip" id="cs-bt-detail-close">✕ 닫기</button>
+                    <strong>${escCsHtml(card.name)} — 자산곡선 &amp; 최근 거래 로그 (최대 40건 · 총 ${r.trades}건 · 행 클릭 시 차트 점프)${r.blownUp ? ' · ⚠ 숏 갭 계좌소진(-100%↓) 포함' : ''}</strong>
+                    <div style="display:flex; align-items:center; gap:6px;">
+                        ${r.trades > 0 ? `<button type="button" class="cs-ql-fchip" id="cs-bt-export-csv" data-bt-csv-key="${escCsHtml(card.key)}" title="전체 ${r.trades}건 거래 내역을 CSV 파일로 내보내기">📥 전체 거래 CSV (${r.trades}건)</button>` : ''}
+                        <button type="button" class="cs-ql-fchip" id="cs-bt-detail-close">✕ 닫기</button>
+                    </div>
                 </div>
                 ${svgHtml}
                 ${rowsHtml}
@@ -13729,19 +13735,37 @@
             key: `ql:${set.id || set.name}`,
             name: set.name,
             active: set.active,
+            hasLookahead: !!set.hasLookahead,
             entries: set.entries || [],
             res: runSignalBacktestOnCandles(candles, set.entries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts)
         }));
         if (qlBtMode === 'active' && qlEntrySets.length >= 2) {
+            const mergedHasLookahead = qlEntrySets.some(s => !!s.hasLookahead);
             const mergedQl = qlEntrySets.reduce((acc, s) => acc.concat(s.entries || []), []);
             qlStrategies.push({
                 key: 'ql:merged',
-                name: `⚡ 활성 퀀트 지표 종합 (${qlEntrySets.length}종)`,
+                name: `⚡ 활성 퀀트 지표 종합 (${qlEntrySets.length}종${mergedHasLookahead ? ' · ⚠ 미래이동 포함' : ''})`,
                 highlight: true,
+                hasLookahead: mergedHasLookahead,
                 entries: mergedQl,
                 res: runSignalBacktestOnCandles(candles, mergedQl, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts)
             });
+            if (mergedHasLookahead) {
+                const causalOnlySets = qlEntrySets.filter(s => !s.hasLookahead);
+                if (causalOnlySets.length > 0) {
+                    const causalEntries = causalOnlySets.reduce((acc, s) => acc.concat(s.entries || []), []);
+                    qlStrategies.push({
+                        key: 'ql:merged_causal',
+                        name: `🛡️ 인과 지표만 종합 (${causalOnlySets.length}종 · 미래이동 제외)`,
+                        highlight: false,
+                        hasLookahead: false,
+                        entries: causalEntries,
+                        res: runSignalBacktestOnCandles(candles, causalEntries, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts)
+                    });
+                }
+            }
         }
+        state._lastBtRunMeta = { candles, cfg, btDir, btOpts, isOv };
 
         const allCards = [...strategies, ...qlStrategies];
         const isCandles = state.btShowOos ? candles.slice(0, splitIdx) : null;
@@ -13887,6 +13911,9 @@
                 ];
                 const wfRows = foldBounds.map(([s, e], fi) => {
                     const subC = candles.slice(s, e);
+                    if (subC.length < 15) {
+                        return `<tr><td>Fold ${fi + 1} (${subC.length}봉)</td><td colspan="3" style="color:${isLight ? '#64748b' : '#94a3b8'};">표본 부족 (최소 15봉 필요 · 전체 75봉↑ 권장)</td></tr>`;
+                    }
                     const subEnt = combinedEntries.filter(ix => ix >= s && ix < e).map(ix => ix - s);
                     const rF = runSignalBacktestOnCandles(subC, subEnt, cfg.tp, cfg.sl, cfg.hold, btDir, btOpts);
                     return `<tr><td>Fold ${fi + 1} (${subC.length}봉)</td><td>${rF.trades}회</td><td>${rF.trades ? rF.winRate.toFixed(1) + '%' : '-'}</td><td>${rF.trades ? (rF.avgRet >= 0 ? '+' : '') + rF.avgRet.toFixed(2) + '%' : '-'}</td></tr>`;
@@ -14687,6 +14714,35 @@
                 }
             });
         });
+        const exportCsvBtn = panel.querySelector('#cs-bt-export-csv');
+        if (exportCsvBtn) {
+            exportCsvBtn.addEventListener('click', () => {
+                const key = exportCsvBtn.getAttribute('data-bt-csv-key');
+                const meta = state._lastBtRunMeta;
+                const card = Array.isArray(state._lastBtCards) ? state._lastBtCards.find(c => c.key === key) : null;
+                if (!meta || !card) return;
+                const fullRes = runSignalBacktestOnCandles(
+                    meta.candles, card.entries || [], meta.cfg.tp, meta.cfg.sl, meta.cfg.hold, meta.btDir,
+                    { ...meta.btOpts, fullTradeLog: true }
+                );
+                const rows = Array.isArray(fullRes.tradeLog) ? fullRes.tradeLog : [];
+                if (!rows.length) return;
+                const escCsv = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+                const header = ['종목', '전략', '방향', '체결방식', '비용(%)', '미래이동포함', '진입일', '청산일', '진입가', '청산가', '수익률(%)', '종료사유'];
+                const stkLbl = stock ? `${stock.name || ''}(${stock.code || ''})` : '';
+                const lines = [header.map(escCsv).join(',')].concat(rows.map(tr => [
+                    stkLbl, card.name, meta.btDir, tr.fillMode || 'signal_close', meta.btOpts.costPct || 0,
+                    card.hasLookahead ? 'Y' : 'N', formatTimeDisplay(tr.entryTime), formatTimeDisplay(tr.exitTime),
+                    tr.entryPx, tr.exitPx, tr.ret, tr.reason
+                ].map(escCsv).join(',')));
+                const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `dajavata_backtest_${(stock && stock.code) || 'chart'}_${rows.length}trades.csv`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+            });
+        }
         const closeDetailBtn = panel.querySelector('#cs-bt-detail-close');
         if (closeDetailBtn) {
             closeDetailBtn.addEventListener('click', () => {
@@ -16396,14 +16452,21 @@
     }
 
     function syncSplitMtfForReplaySlice(slice) {
-        if (!state.splitMtfEnabled || !state.splitMtfSeries || !Array.isArray(slice) || slice.length < 2) return;
+        if (!state.splitMtfEnabled || !state.splitMtfSeries || !Array.isArray(slice) || slice.length < 1) return;
         const resolved = resolveSplitMtfCandles(slice, true);
-        const higherCandles = resolved.candles;
-        if (!higherCandles || higherCandles.length < 2) return;
+        const higherCandles = Array.isArray(resolved.candles) ? resolved.candles : [];
         state.splitMtfCandles = higherCandles;
         try {
             state.splitMtfSeries.setData(higherCandles);
-            applySplitMtfIndicatorsOnCandles(higherCandles, true);
+            if (higherCandles.length >= 2) {
+                applySplitMtfIndicatorsOnCandles(higherCandles, true);
+            } else {
+                const ov = document.getElementById('cs-split-mtf-overlay');
+                if (ov) {
+                    const ctx = ov.getContext('2d');
+                    if (ctx) ctx.clearRect(0, 0, ov.width, ov.height);
+                }
+            }
             const titleEl = document.getElementById('cs-split-mtf-title');
             if (titleEl) titleEl.textContent = `${resolved.titleBase} (${higherCandles.length}봉 · 리플레이)`;
         } catch (e) {}
@@ -17010,6 +17073,9 @@
             }
             if (targetTf === '1M') {
                 return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-01`;
+            }
+            if (targetTf === '1Y') {
+                return `${dt.getUTCFullYear()}-01-01`;
             }
             // Default 1W (Monday of the week)
             const day = dt.getUTCDay();

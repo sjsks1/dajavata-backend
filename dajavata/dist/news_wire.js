@@ -638,12 +638,16 @@
         state.loading = false;
 
         if (liveData) {
+            // [v135 P1-12] Prevent stale Render live response from overwriting newer static snapshot via equal item timestamps
             const curTs = Number(state.updatedTs || 0);
             const liveUpdTs = Number(liveData.updatedTs || 0);
             const curItemTs = state.items.length ? Math.max(...state.items.slice(0, 5).map((x) => Number(x.publishedTs || 0))) : 0;
-            const liveItemTs = Math.max(...liveData.items.slice(0, 5).map((x) => Number(x.publishedTs || 0)));
-            if (forceRefresh || liveUpdTs >= curTs || liveItemTs >= curItemTs || !state.items.length) {
-                state.updatedTs = liveUpdTs;
+            const liveItemTs = liveData.items.length ? Math.max(...liveData.items.slice(0, 5).map((x) => Number(x.publishedTs || 0))) : 0;
+            const liveIsFresher = (liveUpdTs > 0 && curTs > 0)
+                ? (liveUpdTs > curTs || (liveUpdTs === curTs && liveData.items.length >= state.items.length))
+                : (liveItemTs > curItemTs);
+            if (forceRefresh || !state.items.length || liveIsFresher) {
+                state.updatedTs = liveUpdTs || curTs;
                 applyPayload(liveData, '실시간 LIVE API', isPoll);
             }
         } else if (forceRefresh) {

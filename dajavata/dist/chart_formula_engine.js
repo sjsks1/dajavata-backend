@@ -130,7 +130,7 @@
 
             const startCol = col;
 
-            // Number literal
+            // Number literal (supports decimals and scientific notation e.g. 1e-3, 2.5E+4)
             if ((ch >= '0' && ch <= '9') || (ch === '.' && s[i + 1] >= '0' && s[i + 1] <= '9')) {
                 let numStr = '';
                 let hasDot = false;
@@ -138,6 +138,19 @@
                     if (s[i] === '.') hasDot = true;
                     numStr += s[i];
                     i++; col++;
+                }
+                if (i < n && (s[i] === 'e' || s[i] === 'E')) {
+                    const nextCh = s[i + 1];
+                    const next2 = s[i + 2];
+                    const hasExpDigits = (nextCh >= '0' && nextCh <= '9') ||
+                        ((nextCh === '+' || nextCh === '-') && next2 >= '0' && next2 <= '9');
+                    if (hasExpDigits) {
+                        numStr += s[i]; i++; col++;
+                        if (s[i] === '+' || s[i] === '-') { numStr += s[i]; i++; col++; }
+                        while (i < n && s[i] >= '0' && s[i] <= '9') {
+                            numStr += s[i]; i++; col++;
+                        }
+                    }
                 }
                 const val = Number(numStr);
                 if (!Number.isFinite(val)) {
@@ -438,12 +451,30 @@
         return out;
     }
 
+    let _activeEvalCtx = null;
+
     function toScalar(v, fallback = 0) {
         if (typeof v === 'number') return Number.isFinite(v) ? v : fallback;
         if (v instanceof Float64Array) {
+            let lastVal = fallback;
+            let found = false;
+            let varies = false;
             for (let i = v.length - 1; i >= 0; i--) {
-                if (Number.isFinite(v[i])) return v[i];
+                if (Number.isFinite(v[i])) {
+                    if (!found) {
+                        lastVal = v[i];
+                        found = true;
+                    } else if (v[i] !== lastVal) {
+                        varies = true;
+                        break;
+                    }
+                }
             }
+            if (found && varies && _activeEvalCtx) {
+                // [v135 P0-03] Collapsing a time-varying series to its final bar leaks future information
+                _activeEvalCtx.hasLookahead = true;
+            }
+            return found ? lastVal : fallback;
         }
         return fallback;
     }
@@ -1557,10 +1588,20 @@
         });
         reg(['nz'], (args) => {
             const v = args[0];
-            const rep = toScalar(args[1], 0);
-            if (!isSeries(v)) return Number.isFinite(v) ? v : rep;
+            const repArg = args[1];
+            // [v135 P0-03] Per-bar causal replacement when args[1] is a series (prevents leaking final bar into bar 0)
+            if (!isSeries(v) && !isSeries(repArg)) {
+                const rep = repArg !== undefined ? toScalar(repArg, 0) : 0;
+                return Number.isFinite(v) ? v : rep;
+            }
+            const vS = toSeries(v, N);
+            const rS = isSeries(repArg) ? repArg : null;
+            const rNum = rS ? 0 : (repArg !== undefined ? toScalar(repArg, 0) : 0);
             const out = new Float64Array(N);
-            for (let i = 0; i < N; i++) out[i] = Number.isFinite(v[i]) ? v[i] : rep;
+            for (let i = 0; i < N; i++) {
+                if (Number.isFinite(vS[i])) out[i] = vS[i];
+                else out[i] = rS ? (Number.isFinite(rS[i]) ? rS[i] : 0) : rNum;
+            }
             return out;
         });
         reg(['na'], (args) => {
@@ -1942,7 +1983,13 @@
             }
         }
 
-        return exec(ast);
+        const prevCtx = _activeEvalCtx;
+        _activeEvalCtx = ctx;
+        try {
+            return exec(ast);
+        } finally {
+            _activeEvalCtx = prevCtx;
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -2134,10 +2181,31 @@
         return { ok: false, error: `지원하지 않는 수식 종류(${formula.kind})입니다.` };
     }
 
+    function computeCandlesFingerprint(candles) {
+        if (!Array.isArray(candles) || !candles.length) return '0';
+        let h1 = 2166136261 >>> 0;
+        let h2 = 33554467 >>> 0;
+        for (let i = 0; i < candles.length; i++) {
+            const b = candles[i];
+            if (!b) continue;
+            const t = typeof b.time === 'number' ? b.time : (typeof b.time === 'string' ? b.time.length + (b.time.charCodeAt(b.time.length - 1) || 0) * 31 : 0);
+            const o = Number(b.open) || 0;
+            const hi = Number(b.high) || 0;
+            const lo = Number(b.low) || 0;
+            const cl = Number(b.close) || 0;
+            const vo = Number(b.volume) || 0;
+            const mix = ((Math.round(o * 100) ^ Math.round(cl * 131)) + (Math.round(hi * 17) ^ Math.round(lo * 53)) + Math.round(vo) + Math.round(t)) | 0;
+            h1 = Math.imul(h1 ^ mix, 16777619) >>> 0;
+            h2 = Math.imul(h2 ^ ((mix >>> 16) + i), 2246822519) >>> 0;
+        }
+        return `${h1.toString(36)}_${h2.toString(36)}`;
+    }
+
     function computeCacheSignature(formula, candles, datasetKey, userFuncsList, isOverseas) {
         const n = candles ? candles.length : 0;
         const last = n > 0 ? candles[n - 1] : null;
         const first = n > 0 ? candles[0] : null;
+        const fp = computeCandlesFingerprint(candles);
         const fVer = formula.updatedAt || formula.id || '';
         const pStr = JSON.stringify(formula.params || {});
         const codeStr = formula.kind === 'indicator'
@@ -2150,7 +2218,7 @@
         const ufSig = Array.isArray(userFuncsList) && userFuncsList.length
             ? userFuncsList.map(u => `${u.name || ''}:${(u.argNames || []).join(',')}:${u.updatedAt || ''}:${(u.code || '').length}:${u.code || ''}`).join(';')
             : '';
-        return `${datasetKey || ''}|${isOverseas ? 'US' : 'KR'}|${n}|${first ? first.time : ''}|${last ? `${last.time}:${last.open}:${last.close}:${last.high}:${last.low}:${last.volume}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}|UF:${ufSig.length}:${ufSig}`;
+        return `${datasetKey || ''}|${isOverseas ? 'US' : 'KR'}|${n}|${fp}|${first ? first.time : ''}|${last ? `${last.time}:${last.open}:${last.close}:${last.high}:${last.low}:${last.volume}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}|UF:${ufSig.length}:${ufSig}`;
     }
 
     function evaluateFormula(formula, candles, userFuncsList, datasetKey, opts) {
@@ -2385,9 +2453,18 @@
                 warnings.push(`${i + 1}줄 고급 Pine 문법은 단순화 또는 생략되었습니다.`);
                 continue;
             }
-            const inpM = ln.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*input(?:\.(?:int|float))?\s*\(\s*([-+]?\d+(?:\.\d+)?)/i);
-            if (inpM) {
-                params[inpM[1]] = Number(inpM[2]);
+            const inpCallM = ln.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*input(?:\.(?:int|float))?\s*\(([\s\S]+)\)\s*;?$/i);
+            if (inpCallM) {
+                const inpArgs = splitTopLevelArgs(inpCallM[2]);
+                const rawDef = (inpArgs[0] || '').replace(/^defval\s*=\s*/i, '').trim();
+                if (/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(rawDef)) {
+                    const numVal = Number(rawDef);
+                    if (Number.isFinite(numVal)) {
+                        params[inpCallM[1]] = numVal;
+                        continue;
+                    }
+                }
+                warnings.push(`${i + 1}줄 input('${rawDef}')은 숫자 상수가 아니어서 수동 확인이 필요합니다.`);
                 continue;
             }
             const plotParsed = parsePinePlotCall(ln);

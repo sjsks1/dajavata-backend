@@ -276,28 +276,50 @@
     // =========================================================================
     // BENCHMARK LOADER FOR #3 MANSFIELD RS (Session cached, 1 fetch per market)
     // =========================================================================
+    function extractChartRows(data) {
+        if (!data) return [];
+        if (Array.isArray(data)) return data;
+        if (Array.isArray(data.candles)) return data.candles;
+        if (Array.isArray(data.priceInfos)) return data.priceInfos;
+        if (Array.isArray(data.items)) return data.items;
+        return [];
+    }
+
+    function normalizeBenchmarkRow(c) {
+        if (!c || typeof c !== 'object') return null;
+        let rawT = c.time !== undefined ? c.time : (c.localDate || c.date || '');
+        if (typeof rawT === 'string' && /^\d{8}$/.test(rawT)) {
+            rawT = `${rawT.slice(0, 4)}-${rawT.slice(4, 6)}-${rawT.slice(6, 8)}`;
+        }
+        const dk = dateKey(rawT);
+        const cl = num(c.close !== undefined ? c.close : (c.closePrice !== undefined ? c.closePrice : c.c), NaN);
+        if (!dk || !Number.isFinite(cl) || cl <= 0) return null;
+        return { dk, cl };
+    }
+
     function ensureBenchmarkLoaded(isOverseas) {
         const key = isOverseas ? 'US' : 'KR';
         if (state.benchCache[key] || state.benchInFlight[key]) return;
         const sym = isOverseas ? 'SPY' : '069500'; // KODEX 200 (KRX) / SPY (US)
         state.benchInFlight[key] = true;
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const tid = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
-        fetch(`${API_BASE}/api/chart/${encodeURIComponent(sym)}?timeframe=dayCandle`, ctrl ? { signal: ctrl.signal } : {})
+        const tid = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
+        fetch(`${API_BASE}/api/chart/${encodeURIComponent(sym)}?periodType=dayCandle&timeframe=dayCandle`, ctrl ? { signal: ctrl.signal } : {})
             .then(r => (r.ok ? r.json() : null))
             .then(data => {
-                const list = Array.isArray(data) ? data : (data && Array.isArray(data.candles) ? data.candles : []);
+                const list = extractChartRows(data);
                 if (list.length >= 40) {
                     const map = new Map();
                     list.forEach(c => {
-                        const dk = dateKey(c.time);
-                        const cl = num(c.close, NaN);
-                        if (dk && Number.isFinite(cl) && cl > 0) map.set(dk, cl);
+                        const nr = normalizeBenchmarkRow(c);
+                        if (nr) map.set(nr.dk, nr.cl);
                     });
-                    state.benchCache[key] = map;
-                    if (state.enabled.weinstein && state.candles.length) {
-                        recomputeAll();
-                        triggerRedraw();
+                    if (map.size >= 40) {
+                        state.benchCache[key] = map;
+                        if (state.enabled.weinstein && state.candles.length) {
+                            recomputeAll();
+                            triggerRedraw();
+                        }
                     }
                 }
             })
@@ -627,9 +649,11 @@
         if (n < 60) return null;
         ensureBenchmarkLoaded(isOverseas);
 
+        // [v135 P1-04] Prefix-invariant fixed standard periods (150MA / 50MA / 200-bar Mansfield RS)
+        // Guarantees identical Stage 2/4 timestamps regardless of total loaded bar count (60 -> 62 -> 250 -> 740).
         const closes = candles.map(c => num(c.close));
-        const ma150 = computeSMA(closes, Math.min(150, Math.floor(n * 0.6)));
-        const ma50 = computeSMA(closes, Math.min(50, Math.floor(n * 0.3)));
+        const ma150 = computeSMA(closes, 150);
+        const ma50 = computeSMA(closes, 50);
 
         // Build Mansfield RS against KOSPI(069500) / SPY if benchmark loaded
         const benchMap = state.benchCache[isOverseas ? 'US' : 'KR'] || null;
@@ -644,7 +668,7 @@
                 if (bv && bv > 0) lastB = bv;
                 if (lastB && closes[i] > 0) rawRatio[i] = closes[i] / lastB;
             }
-            const win = Math.min(200, Math.max(40, Math.floor(n * 0.5)));
+            const win = 200;
             let sum = 0, cnt = 0;
             const q = [];
             for (let i = 0; i < n; i++) {
@@ -723,11 +747,15 @@
             4: { short: 'S4 하락', name: 'Stage 4 하락(약세)', guide: '150일선 하향·약세 추세 · 바닥(S1) 전환 전 추격 주의', color: '#f87171' }
         };
         const stgInfo = stageMeta[curStage] || stageMeta[1];
-        const maTxt = ma150DiffPct !== null ? ` · 150MA ${ma150DiffPct >= 0 ? '+' : ''}${ma150DiffPct.toFixed(1)}%` : '';
-        const rsTxt = curMrs !== null ? ` · RS ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%` : '';
+        const maTxt = ma150DiffPct !== null
+            ? ` · 150MA ${ma150DiffPct >= 0 ? '+' : ''}${ma150DiffPct.toFixed(1)}%`
+            : ` · 150MA 준비중(${n}/150봉)`;
+        const rsTxt = curMrs !== null
+            ? ` · RS ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%`
+            : (hasBench ? '' : ' · RS 대기');
         const detailText = `${stgInfo.name} (${stageStreak}봉째${maTxt}${rsTxt}) — ${stgInfo.guide}`;
         return {
-            ma150, ma50, mrs, stages, signals, hasBench, curStage, curMrs,
+            ma150, ma50, mrs, stages, signals, hasBench, rsAvailable: hasBench, curStage, curMrs,
             stageStreak, ma150DiffPct, ma50DiffPct, stageMeta, detailText,
             benchLabel: isOverseas ? 'SPY' : 'KOSPI(200)',
             summary: `${stgInfo.name} (${stageStreak}봉${maTxt}${rsTxt})`,

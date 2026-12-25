@@ -1624,3 +1624,8 @@ body.light-theme .mh-tm-search-clear {
         padding: 8px 10px;
     }
 }
+
+/* [v135 P1-17] Live Dark <-> Light Theme WCAG AA Contrast Override for Market Status Badges */
+body.light-theme .mh-mkt-status-badge.is-open { color: #047857 !important; }
+body.light-theme .mh-mkt-status-badge.is-warn { color: #b45309 !important; }
+body.light-theme .mh-mkt-status-badge.is-closed { color: #475569 !important; }
