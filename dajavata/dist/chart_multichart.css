@@ -467,24 +467,36 @@ body.light-theme .cs-mc-pill.neutral { background: #e2e8f0; color: #475569; }
     overflow: hidden;
     border-radius: 0 0 10px 10px;
 }
-.cs-mc-rsi-wrap {
+.cs-mc-ov-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 3;
+}
+.cs-mc-sub-stack {
+    display: none;
     flex-direction: column;
-    border-top: 1px solid rgba(148, 163, 184, 0.16);
-    background: rgba(11, 16, 27, 0.9);
     border-radius: 0 0 10px 10px;
     overflow: hidden;
 }
-body.light-theme .cs-mc-rsi-wrap {
+.cs-mc-sub-pane {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    background: rgba(11, 16, 27, 0.92);
+}
+body.light-theme .cs-mc-sub-pane {
     background: #ffffff;
     border-top-color: #cbd5e1;
 }
-.cs-mc-rsi-hdr {
+.cs-mc-sub-hdr {
     font-size: 10px;
     font-weight: 800;
-    color: #a78bfa;
     padding: 3px 10px 1px;
 }
-.cs-mc-rsi-box {
+.cs-mc-sub-box {
     width: 100%;
 }
 
@@ -506,17 +518,44 @@ body.light-theme .cs-mc-status {
     color: #475569;
 }
 
-/* [v141.2] 보조지표 설정 팝오버 (전체 공통 / 타일 개별) */
+/* [v141.4] 보조지표 설정 팝오버 (36종 전체 공통 / 타일 개별 + 빠른 검색) */
 .cs-mc-ind-pop {
     position: absolute;
     z-index: 50;
-    width: 340px;
+    width: 375px;
     max-width: calc(100vw - 32px);
     background: #0f172a;
     border: 1px solid rgba(56, 189, 248, 0.5);
     border-radius: 10px;
     box-shadow: 0 16px 38px rgba(0, 0, 0, 0.65);
     overflow: hidden;
+}
+.cs-mc-ind-search-wrap {
+    padding: 7px 11px 4px;
+    background: rgba(15, 23, 42, 0.92);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+body.light-theme .cs-mc-ind-search-wrap {
+    background: #f8fafc;
+}
+.cs-mc-ind-search {
+    width: 100%;
+    padding: 5px 9px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.85);
+    color: #f8fafc;
+    font-size: 11.5px;
+    font-family: inherit;
+    outline: none;
+    box-sizing: border-box;
+}
+.cs-mc-ind-search:focus {
+    border-color: #38bdf8;
+}
+body.light-theme .cs-mc-ind-search {
+    background: #ffffff;
+    color: #0f172a;
 }
 .cs-mc-ind-pop.is-global {
     top: 52px;
@@ -547,7 +586,7 @@ body.light-theme .cs-mc-ind-pop-head {
     color: #0f172a;
 }
 .cs-mc-ind-pop-body {
-    max-height: 330px;
+    max-height: 380px;
     overflow-y: auto;
     padding: 9px 11px;
     display: flex;

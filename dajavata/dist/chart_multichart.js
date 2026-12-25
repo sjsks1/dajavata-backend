@@ -1,13 +1,15 @@
 /* ============================================================================
- * DAJAVATA 4/6-Split Multi-Chart Watchboard (v141.2 — Standalone Module)
+ * DAJAVATA 4/6-Split Multi-Chart Watchboard (v141.4 — Standalone Module)
  * - 100% isolated from chart_scanner.js (preserves single chart & 2-Pane Split MTF untouched)
- * - Topbar Bulk Stock Input (applies 1 stock to ALL tiles while preserving per-tile TFs)
- * - Per-Tile Independent Timeframe (5m/15m/30m/1h/4h/1D/1W/1M) + 1-Click MTF Preset
- * - 19 Real Indicators (Global Topbar Popover + Per-Tile [⚙] Override + Main Sync)
- *   - 7 MAs (SMA 5/20/60/120, EMA 20/50/200), BB, SuperTrend, AVWAP, NW Kernel, AlphaTrend,
- *     Donchian 20, Kalman, Gaussian 4-Pole, TD9, ICT/SMC Signals, Volume, Wilder RSI(14) Sub-Pane
- * - Per-Tile [🎯 분석] Button -> Dedicated Bottom Tile Signal & 0%-Lookahead Backtest Panel
- *   (preserves existing bottom single-chart daily report untouched)
+ * - 36 Real Indicators (100% of 2-Split's 25 indicators + 11 high-value single-chart indicators):
+ *   1. MAs & Adaptive (9): SMA 5/20/60/120, EMA 20/50/200, HMA 20, KAMA
+ *   2. Structure/Zones/Fib/VP (7): ICT/SMC Zones, ICT Signals, VRVP+POC, AutoFib, VCP Base, VSR, My Position Lines
+ *   3. Bands/Trend/Channel (8): BB(20), SuperTrend, Ichimoku Cloud, AVWAP, NW Kernel, AlphaTrend, Chandelier, LinReg ±2σ
+ *   4. Quant V2 & Signals (6): Kalman, Gaussian 4-Pole, Donchian 20, Z-Score ±2σ, TD9, Divergence Markers
+ *   5. Sub-Panes & Volume (5): Volume, Wilder RSI(14), MACD(12,26,9), Stochastic(14,3,3), Squeeze Momentum
+ *   6. Custom Formula Studio (1): Opt-in Price Overlay & BarColor Sync (auto hollow candles)
+ * - Global Topbar [📊 지표] + Quick Search + Per-Tile [⚙] Override + Main Scanner 1-Click Sync
+ * - Topbar Bulk Stock Input + Per-Tile Independent TF + Per-Tile [🎯 분석] Signal/Backtest Panel
  * - Smooth Pointer-Events Vertical Height Resizer (200~680px/tile) + Quick Size Presets
  * ============================================================================ */
 (function () {
@@ -18,7 +20,7 @@
     const DEFAULT_TILE_HEIGHT = 280;
     const MIN_TILE_HEIGHT = 200;
     const MAX_TILE_HEIGHT = 680;
-    const RSI_PANE_HEIGHT = 88;
+    const SUB_PANE_HEIGHT = 82;
 
     const API_BASE = window.DAJAVATA_API_BASE || (
         (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
@@ -57,7 +59,7 @@
 
     const INDICATOR_GROUPS = [
         {
-            title: '📈 이동평균선 (7종)',
+            title: '📈 이동평균선 · 적응형 추세 (9종)',
             items: [
                 { k: 'sma5', l: 'SMA 5' },
                 { k: 'sma20', l: 'SMA 20' },
@@ -65,45 +67,66 @@
                 { k: 'sma120', l: 'SMA 120' },
                 { k: 'ema20', l: 'EMA 20' },
                 { k: 'ema50', l: 'EMA 50' },
-                { k: 'ema200', l: 'EMA 200' }
+                { k: 'ema200', l: 'EMA 200' },
+                { k: 'hma', l: '헐 이평선(HMA 20)' },
+                { k: 'kama', l: 'KAMA 적응형 이평' }
             ]
         },
         {
-            title: '⚡ 밴드 · 추세 엔진 (6종)',
+            title: '🏛️ 구름대 · 매물대 · 피보나치 · 구조 (7종)',
+            items: [
+                { k: 'ictZones', l: 'ICT·SMC 구름대' },
+                { k: 'ictSignals', l: 'ICT 타점 마커' },
+                { k: 'vrvp', l: 'VRVP 매물대·POC' },
+                { k: 'autofib', l: '자동 피보나치' },
+                { k: 'vcp', l: 'VCP 수축 베이스' },
+                { k: 'vsr', l: '볼륨 지지·저항(VSR)' },
+                { k: 'refLines', l: '평단·포지션선' }
+            ]
+        },
+        {
+            title: '⚡ 밴드 · 추세 · 채널 엔진 (8종)',
             items: [
                 { k: 'bb', l: '볼린저밴드(20)' },
                 { k: 'supertrend', l: '슈퍼트렌드' },
+                { k: 'ichimoku', l: '일목균형표 구름' },
                 { k: 'avwap', l: '앵커드 VWAP' },
                 { k: 'nwKernel', l: 'NW 커널 밴드' },
                 { k: 'alphaTrend', l: 'AlphaTrend' },
-                { k: 'donchian', l: '돈치안 20' }
+                { k: 'chandelier', l: '샹들리에 청산선' },
+                { k: 'linreg', l: '선형 회귀 채널(±2σ)' }
             ]
         },
         {
-            title: '🛰️ 퀀트 V2 · 타점 시그널 (4종)',
+            title: '🛰️ 퀀트 V2 · 통계 · 시그널 (6종)',
             items: [
                 { k: 'kalman', l: '칼만 필터' },
                 { k: 'gaussian', l: '가우시안 4극' },
+                { k: 'donchian', l: '돈치안 20' },
+                { k: 'zscore', l: 'Rolling Z-Score ±2σ' },
                 { k: 'td9', l: 'TD 시퀀셜 9' },
-                { k: 'ictSignals', l: 'ICT·SMC 타점' }
+                { k: 'mdiv', l: '다이버전스 마커' }
             ]
         },
         {
-            title: '📊 서브 지표 · 하단 창 (2종)',
+            title: '📊 서브 지표 · 하단 미니 창 (5종)',
             items: [
-                { k: 'volume', l: '거래량 바' },
-                { k: 'rsi', l: 'Wilder RSI(14) 창' }
+                { k: 'volume', l: '거래량 히스토그램' },
+                { k: 'rsi', l: 'Wilder RSI(14) 창' },
+                { k: 'macd', l: 'MACD(12,26,9) 창' },
+                { k: 'stoch', l: '스토캐스틱(14,3,3) 창' },
+                { k: 'squeeze', l: '스퀴즈 모멘텀 창' }
+            ]
+        },
+        {
+            title: '🧩 커스텀 수식 스튜디오 (1종)',
+            items: [
+                { k: 'customFormulas', l: '커스텀 오버레이·캔들색칠 동기화' }
             ]
         }
     ];
     const ALL_IND_KEYS = INDICATOR_GROUPS.flatMap(g => g.items.map(i => i.k));
-    const DEFAULT_INDICATORS = {
-        sma5: false, sma20: true, sma60: true, sma120: false,
-        ema20: false, ema50: false, ema200: false,
-        bb: false, supertrend: false, avwap: false, nwKernel: false, alphaTrend: false, donchian: false,
-        kalman: false, gaussian: false, td9: false, ictSignals: false,
-        volume: true, rsi: false
-    };
+    const DEFAULT_INDICATORS = Object.fromEntries(ALL_IND_KEYS.map(k => [k, k === 'sma20' || k === 'sma60' || k === 'volume']));
 
     const PRESET_KR_TOP6 = [
         { code: '005930', name: '삼성전자' },
@@ -131,9 +154,9 @@
         source: 'watchlist', // mtf | watchlist | themes | kr6 | us6 | custom
         indicators: { ...DEFAULT_INDICATORS },
         tickers: [], // [{ code, name, tf, indOverride }]
-        instances: [], // indexed by slotIdx: { chart, cSeries, extraSeries, rsiChart, rsiRo, ro, abort, box, rsiWrap, rsiBox, tileTf, candles, tileSeq }
-        analyzedSlot: null, // slotIdx currently shown in bottom analysis panel
-        analysisFilter: 'all', // all | buy | sell
+        instances: [], // indexed by slotIdx
+        analyzedSlot: null,
+        analysisFilter: 'all',
         analysisShowAll: false,
         renderSeq: 0,
         resizeRaf: 0
@@ -368,14 +391,17 @@
         return getWatchlistTickers();
     }
 
-    function disposeRsiSubChart(inst) {
+    function disposeSubPanes(inst) {
         if (!inst) return;
-        try { if (inst.rsiRo) inst.rsiRo.disconnect(); } catch (e) {}
-        try { if (inst.rsiChart) inst.rsiChart.remove(); } catch (e) {}
-        inst.rsiRo = null;
-        inst.rsiChart = null;
-        if (inst.rsiWrap) inst.rsiWrap.style.display = 'none';
-        if (inst.rsiBox) inst.rsiBox.innerHTML = '';
+        (inst.subCharts || []).forEach(sc => {
+            try { if (sc.ro) sc.ro.disconnect(); } catch (e) {}
+            try { if (sc.chart) sc.chart.remove(); } catch (e) {}
+        });
+        inst.subCharts = [];
+        if (inst.subStack) {
+            inst.subStack.innerHTML = '';
+            inst.subStack.style.display = 'none';
+        }
     }
 
     function clearExtraSeries(inst) {
@@ -384,8 +410,17 @@
             try { inst.chart.removeSeries(s); } catch (e) {}
         });
         inst.extraSeries = [];
+        (inst.priceLines || []).forEach(pl => {
+            try { if (inst.cSeries) inst.cSeries.removePriceLine(pl); } catch (e) {}
+        });
+        inst.priceLines = [];
         try { if (inst.cSeries) inst.cSeries.setMarkers([]); } catch (e) {}
-        disposeRsiSubChart(inst);
+        if (inst.ovCanvas) {
+            const ctx = inst.ovCanvas.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, inst.ovCanvas.width, inst.ovCanvas.height);
+        }
+        inst.overlayData = null;
+        disposeSubPanes(inst);
     }
 
     function disposeSlotInstance(slotIdx) {
@@ -393,7 +428,8 @@
         if (!inst) return;
         try { if (inst.abort) inst.abort.abort(); } catch (e) {}
         try { if (inst.ro) inst.ro.disconnect(); } catch (e) {}
-        disposeRsiSubChart(inst);
+        if (inst.ovRaf) { try { cancelAnimationFrame(inst.ovRaf); } catch (e) {} }
+        disposeSubPanes(inst);
         try { if (inst.chart) inst.chart.remove(); } catch (e) {}
         state.instances[slotIdx] = null;
     }
@@ -465,7 +501,7 @@
     }
 
     // =========================================================================
-    // Pure Causal Indicator Math Library (0% Lookahead, Fast <5ms/tile)
+    // Pure Causal 36-Indicator Math Library (0% Lookahead, Fast <5ms/tile)
     // =========================================================================
     function calcSmaSeries(candles, period) {
         const out = [];
@@ -478,16 +514,81 @@
         return out;
     }
 
-    function calcEmaSeries(candles, period) {
-        if (!candles.length || candles.length < period) return [];
+    function calcEmaValues(values, period) {
+        const n = values.length;
+        const out = new Array(n).fill(null);
+        if (n < period) return out;
         const k = 2 / (period + 1);
         let sum = 0;
-        for (let i = 0; i < period; i++) sum += candles[i].close;
+        for (let i = 0; i < period; i++) sum += values[i];
         let ema = sum / period;
-        const out = [{ time: candles[period - 1].time, value: ema }];
-        for (let i = period; i < candles.length; i++) {
-            ema = candles[i].close * k + ema * (1 - k);
-            out.push({ time: candles[i].time, value: ema });
+        out[period - 1] = ema;
+        for (let i = period; i < n; i++) {
+            ema = values[i] * k + ema * (1 - k);
+            out[i] = ema;
+        }
+        return out;
+    }
+
+    function calcEmaSeries(candles, period) {
+        const arr = calcEmaValues(candles.map(c => c.close), period);
+        const out = [];
+        for (let i = 0; i < arr.length; i++) {
+            if (arr[i] != null) out.push({ time: candles[i].time, value: arr[i] });
+        }
+        return out;
+    }
+
+    function calcWmaValues(values, period) {
+        const n = values.length;
+        const out = new Array(n).fill(null);
+        const denom = (period * (period + 1)) / 2;
+        for (let i = period - 1; i < n; i++) {
+            let sum = 0, valid = true;
+            for (let j = 0; j < period; j++) {
+                const v = values[i - period + 1 + j];
+                if (v == null || !Number.isFinite(v)) { valid = false; break; }
+                sum += v * (j + 1);
+            }
+            if (valid) out[i] = sum / denom;
+        }
+        return out;
+    }
+
+    function calcHmaSeries(candles, period) {
+        const closes = candles.map(c => c.close);
+        const half = Math.max(2, Math.floor(period / 2));
+        const sq = Math.max(2, Math.round(Math.sqrt(period)));
+        const wHalf = calcWmaValues(closes, half);
+        const wFull = calcWmaValues(closes, period);
+        const diff = closes.map((_, i) => (wHalf[i] != null && wFull[i] != null) ? (2 * wHalf[i] - wFull[i]) : null);
+        const hma = calcWmaValues(diff, sq);
+        const out = [];
+        for (let i = 0; i < hma.length; i++) {
+            if (hma[i] != null) out.push({ time: candles[i].time, value: hma[i] });
+        }
+        return out;
+    }
+
+    function calcKamaSeries(candles, erPeriod = 10, fastP = 2, slowP = 30) {
+        const n = candles.length;
+        if (n < erPeriod + 2) return [];
+        const fastSC = 2 / (fastP + 1);
+        const slowSC = 2 / (slowP + 1);
+        const out = [];
+        let kama = candles[0].close;
+        for (let i = 1; i < n; i++) {
+            if (i < erPeriod) {
+                kama = candles[i].close;
+                continue;
+            }
+            const change = Math.abs(candles[i].close - candles[i - erPeriod].close);
+            let vol = 0;
+            for (let j = i - erPeriod + 1; j <= i; j++) vol += Math.abs(candles[j].close - candles[j - 1].close);
+            const er = vol > 1e-9 ? change / vol : 0;
+            const sc = Math.pow(er * (fastSC - slowSC) + slowSC, 2);
+            kama = kama + sc * (candles[i].close - kama);
+            out.push({ time: candles[i].time, value: kama, er });
         }
         return out;
     }
@@ -552,6 +653,132 @@
             lower.push({ time: candles[i].time, value: m - mult * sd });
         }
         return { upper, mid, lower };
+    }
+
+    function calcIchimoku(candles) {
+        const n = candles.length;
+        const tenkan = [], kijun = [], spanA = [], spanB = [];
+        const midHL = (idx, len) => {
+            if (idx < len - 1) return null;
+            let hi = -Infinity, lo = Infinity;
+            for (let j = idx - len + 1; j <= idx; j++) {
+                if (candles[j].high > hi) hi = candles[j].high;
+                if (candles[j].low < lo) lo = candles[j].low;
+            }
+            return (hi + lo) / 2;
+        };
+        const tArr = new Array(n).fill(null);
+        const kArr = new Array(n).fill(null);
+        for (let i = 0; i < n; i++) {
+            tArr[i] = midHL(i, 9);
+            kArr[i] = midHL(i, 26);
+            if (tArr[i] != null) tenkan.push({ time: candles[i].time, value: tArr[i] });
+            if (kArr[i] != null) kijun.push({ time: candles[i].time, value: kArr[i] });
+            if (i >= 26) {
+                const src = i - 26;
+                if (tArr[src] != null && kArr[src] != null) {
+                    spanA.push({ idx: i, time: candles[i].time, value: (tArr[src] + kArr[src]) / 2 });
+                }
+                const sb = midHL(src, 52);
+                if (sb != null) spanB.push({ idx: i, time: candles[i].time, value: sb });
+            }
+        }
+        return { tenkan, kijun, spanA, spanB };
+    }
+
+    function calcChandelier(candles, period = 22, mult = 3.0) {
+        const n = candles.length;
+        const atr = calcAtrArray(candles, period);
+        const longPts = [], shortPts = [], signals = [];
+        let dir = 1, longStop = 0, shortStop = 0;
+        for (let i = period; i < n; i++) {
+            const a = atr[i];
+            if (a == null) continue;
+            let hi = -Infinity, lo = Infinity;
+            for (let j = i - period + 1; j <= i; j++) {
+                if (candles[j].high > hi) hi = candles[j].high;
+                if (candles[j].low < lo) lo = candles[j].low;
+            }
+            const rawL = hi - a * mult;
+            const rawS = lo + a * mult;
+            if (i === period) {
+                longStop = rawL; shortStop = rawS;
+                dir = candles[i].close >= (hi + lo) / 2 ? 1 : -1;
+            } else {
+                longStop = candles[i - 1].close > longStop ? Math.max(rawL, longStop) : rawL;
+                shortStop = candles[i - 1].close < shortStop ? Math.min(rawS, shortStop) : rawS;
+                const prevDir = dir;
+                if (dir === 1 && candles[i].close < longStop) dir = -1;
+                else if (dir === -1 && candles[i].close > shortStop) dir = 1;
+                if (prevDir !== dir) {
+                    signals.push({ idx: i, time: candles[i].time, type: dir === 1 ? 'Buy' : 'Sell', source: '샹들리에', reason: dir === 1 ? '샹들리에 상승 추세 전환' : '샹들리에 트레일링 청산 이탈', price: candles[i].close });
+                }
+            }
+            if (dir === 1) { longPts.push({ time: candles[i].time, value: longStop }); shortPts.push({ time: candles[i].time }); }
+            else { shortPts.push({ time: candles[i].time, value: shortStop }); longPts.push({ time: candles[i].time }); }
+        }
+        return { longPts, shortPts, signals };
+    }
+
+    function calcLinRegChannel(candles, len = 100, mult = 2.0) {
+        const n = candles.length;
+        const m = Math.min(len, n);
+        if (m < 15) return { mid: [], upper: [], lower: [] };
+        const start = n - m;
+        let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+        for (let k = 0; k < m; k++) {
+            const y = candles[start + k].close;
+            sumX += k; sumY += y; sumXY += k * y; sumXX += k * k;
+        }
+        const denom = m * sumXX - sumX * sumX;
+        const slope = denom !== 0 ? (m * sumXY - sumX * sumY) / denom : 0;
+        const intercept = (sumY - slope * sumX) / m;
+        let sq = 0;
+        for (let k = 0; k < m; k++) {
+            const diff = candles[start + k].close - (intercept + slope * k);
+            sq += diff * diff;
+        }
+        const sd = Math.sqrt(sq / m);
+        const mid = [], upper = [], lower = [];
+        for (let k = 0; k < m; k++) {
+            const v = intercept + slope * k;
+            const t = candles[start + k].time;
+            mid.push({ time: t, value: v });
+            upper.push({ time: t, value: v + sd * mult });
+            lower.push({ time: t, value: v - sd * mult });
+        }
+        return { mid, upper, lower };
+    }
+
+    function calcRollingZScoreBands(candles, period = 20) {
+        const n = candles.length;
+        const mid = [], up2 = [], dn2 = [], signals = [];
+        for (let i = period - 1; i < n; i++) {
+            let pv = 0, vSum = 0;
+            for (let j = i - period + 1; j <= i; j++) {
+                const v = Math.max(1, candles[j].volume || 1);
+                pv += candles[j].close * v;
+                vSum += v;
+            }
+            const mean = pv / vSum;
+            let sq = 0;
+            for (let j = i - period + 1; j <= i; j++) {
+                const d = candles[j].close - mean;
+                sq += d * d;
+            }
+            const sd = Math.sqrt(sq / period);
+            const t = candles[i].time;
+            mid.push({ time: t, value: mean });
+            up2.push({ time: t, value: mean + 2 * sd });
+            dn2.push({ time: t, value: mean - 2 * sd });
+            if (sd > 1e-9 && i > period) {
+                const z = (candles[i].close - mean) / sd;
+                const prevZ = (candles[i - 1].close - mean) / sd;
+                if (prevZ <= -2 && z > -2) signals.push({ idx: i, time: t, type: 'Buy', source: 'Z-Score', reason: '거래량가중 -2σ 과매도 평균회귀', price: candles[i].close });
+                else if (prevZ >= 2 && z < 2) signals.push({ idx: i, time: t, type: 'Sell', source: 'Z-Score', reason: '거래량가중 +2σ 과열 회귀 이탈', price: candles[i].close });
+            }
+        }
+        return { mid, up2, dn2, signals };
     }
 
     function calcSuperTrend(candles, period, mult) {
@@ -752,6 +979,32 @@
         return markers;
     }
 
+    function calcCausalIctZones(candles) {
+        const n = candles.length;
+        const zones = [];
+        for (let i = 2; i < n; i++) {
+            const c0 = candles[i - 2], c1 = candles[i - 1], c2 = candles[i];
+            if (c0.high < c2.low) {
+                zones.push({ kind: 'bullFvg', startIdx: i - 1, top: c2.low, bottom: c0.high, mitigated: false });
+            } else if (c0.low > c2.high) {
+                zones.push({ kind: 'bearFvg', startIdx: i - 1, top: c0.low, bottom: c2.high, mitigated: false });
+            }
+            if (c1.close < c1.open && c2.close > c1.high && (c2.close - c2.open) > (c1.open - c1.close) * 1.3) {
+                zones.push({ kind: 'bullOb', startIdx: i - 1, top: c1.open, bottom: c1.low, mitigated: false });
+            } else if (c1.close > c1.open && c2.close < c1.low && (c2.open - c2.close) > (c1.close - c1.open) * 1.3) {
+                zones.push({ kind: 'bearOb', startIdx: i - 1, top: c1.high, bottom: c1.open, mitigated: false });
+            }
+        }
+        // Mark mitigated zones strictly causally
+        zones.forEach(z => {
+            for (let j = z.startIdx + 2; j < n; j++) {
+                if ((z.kind === 'bullFvg' || z.kind === 'bullOb') && candles[j].low <= z.bottom) { z.mitigated = true; break; }
+                if ((z.kind === 'bearFvg' || z.kind === 'bearOb') && candles[j].high >= z.top) { z.mitigated = true; break; }
+            }
+        });
+        return zones.filter(z => !z.mitigated).slice(-10);
+    }
+
     function calcCausalIctSignals(candles) {
         const n = candles.length;
         const signals = [];
@@ -763,7 +1016,6 @@
                 if (candles[j].high > prevHi) prevHi = candles[j].high;
             }
             const c = candles[i];
-            // Causal SSL Sweep + Bullish Reclaim or Bullish FVG breakout
             const bullFvg = candles[i - 2].high < c.low && c.close > c.open;
             const bearFvg = candles[i - 2].low > c.high && c.close < c.open;
             const sslSweep = c.low < prevLo && c.close > prevLo && c.close > c.open;
@@ -781,8 +1033,500 @@
         return signals;
     }
 
+    function calcVrvpProfile(candles, bins = 24) {
+        if (!candles || candles.length < 10) return null;
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < candles.length; i++) {
+            if (candles[i].low < lo) lo = candles[i].low;
+            if (candles[i].high > hi) hi = candles[i].high;
+        }
+        if (!(hi > lo)) return null;
+        const step = (hi - lo) / bins;
+        const vols = new Array(bins).fill(0);
+        for (let i = 0; i < candles.length; i++) {
+            const tp = (candles[i].high + candles[i].low + candles[i].close) / 3;
+            const b = Math.max(0, Math.min(bins - 1, Math.floor((tp - lo) / step)));
+            vols[b] += Math.max(1, candles[i].volume || 1);
+        }
+        let maxV = 0, pocBin = 0;
+        for (let b = 0; b < bins; b++) {
+            if (vols[b] > maxV) { maxV = vols[b]; pocBin = b; }
+        }
+        return { lo, hi, step, bins, vols, maxV, pocPrice: lo + (pocBin + 0.5) * step };
+    }
+
+    function calcAutoFibLevels(candles) {
+        if (!candles || candles.length < 15) return null;
+        const slice = candles.slice(-100);
+        let hi = -Infinity, lo = Infinity, hiIdx = 0, loIdx = 0;
+        for (let i = 0; i < slice.length; i++) {
+            if (slice[i].high > hi) { hi = slice[i].high; hiIdx = i; }
+            if (slice[i].low < lo) { lo = slice[i].low; loIdx = i; }
+        }
+        if (!(hi > lo)) return null;
+        const upTrend = hiIdx > loIdx;
+        const ratios = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+        return {
+            upTrend,
+            levels: ratios.map(r => ({
+                ratio: r,
+                label: `Fib ${(r * 100).toFixed(1)}%`,
+                price: upTrend ? (hi - (hi - lo) * r) : (lo + (hi - lo) * r)
+            }))
+        };
+    }
+
+    function calcVcpBase(candles) {
+        const n = candles.length;
+        if (n < 28) return null;
+        const win = Math.min(45, n);
+        const startIdx = n - win;
+        let hi1 = -Infinity, lo1 = Infinity, hi2 = -Infinity, lo2 = Infinity;
+        const half = Math.floor(win / 2);
+        for (let i = startIdx; i < startIdx + half; i++) {
+            if (candles[i].high > hi1) hi1 = candles[i].high;
+            if (candles[i].low < lo1) lo1 = candles[i].low;
+        }
+        for (let i = startIdx + half; i < n; i++) {
+            if (candles[i].high > hi2) hi2 = candles[i].high;
+            if (candles[i].low < lo2) lo2 = candles[i].low;
+        }
+        const depth1 = hi1 > 0 ? ((hi1 - lo1) / hi1) * 100 : 0;
+        const depth2 = hi2 > 0 ? ((hi2 - lo2) / hi2) * 100 : 0;
+        return {
+            startIdx,
+            endIdx: n - 1,
+            pivotHigh: Math.max(hi1, hi2),
+            baseLow: Math.min(lo1, lo2),
+            contracted: depth2 < depth1 * 0.85,
+            depthPct: depth2
+        };
+    }
+
+    function calcVolumeSrLevels(candles) {
+        const n = candles.length;
+        if (n < 25) return [];
+        const avgV = candles.reduce((s, c) => s + (c.volume || 0), 0) / n;
+        const levels = [];
+        for (let i = 4; i < n - 4; i++) {
+            if ((candles[i].volume || 0) < avgV * 1.45) continue;
+            let isHi = true, isLo = true;
+            for (let j = i - 4; j <= i + 4; j++) {
+                if (j === i) continue;
+                if (candles[j].high > candles[i].high) isHi = false;
+                if (candles[j].low < candles[i].low) isLo = false;
+            }
+            if (isHi) levels.push({ type: 'res', price: candles[i].high, startIdx: i });
+            if (isLo) levels.push({ type: 'sup', price: candles[i].low, startIdx: i });
+        }
+        return levels.slice(-6);
+    }
+
+    function getUserPositionLevels(code) {
+        const c = String(code || '').trim().toUpperCase();
+        if (!c) return null;
+        try {
+            const db = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+            const plans = Array.isArray(db.plans) ? db.plans : [];
+            const hit = plans.find(p => p && !p.isSample && p.id !== 'plan-sample-1' && String(p.stockCode || '').trim().toUpperCase() === c);
+            if (!hit) return null;
+            return {
+                entry: Number(hit.entryPrice) || 0,
+                stop: Number(hit.stopLoss) || 0,
+                target: Number(hit.targetPrice) || 0
+            };
+        } catch (e) { return null; }
+    }
+
+    function calcMacd(candles) {
+        const closes = candles.map(c => c.close);
+        const e12 = calcEmaValues(closes, 12);
+        const e26 = calcEmaValues(closes, 26);
+        const macdRaw = closes.map((_, i) => (e12[i] != null && e26[i] != null) ? (e12[i] - e26[i]) : null);
+        const validMacd = [];
+        const validIdx = [];
+        for (let i = 0; i < macdRaw.length; i++) {
+            if (macdRaw[i] != null) { validMacd.push(macdRaw[i]); validIdx.push(i); }
+        }
+        const sigRaw = calcEmaValues(validMacd, 9);
+        const sigFull = new Array(candles.length).fill(null);
+        for (let k = 0; k < validIdx.length; k++) sigFull[validIdx[k]] = sigRaw[k];
+        const macdPts = [], sigPts = [], histPts = [], signals = [];
+        for (let i = 0; i < candles.length; i++) {
+            const m = macdRaw[i], s = sigFull[i];
+            macdPts.push(m != null ? { time: candles[i].time, value: m } : { time: candles[i].time });
+            sigPts.push(s != null ? { time: candles[i].time, value: s } : { time: candles[i].time });
+            if (m != null && s != null) {
+                const h = m - s;
+                histPts.push({ time: candles[i].time, value: h, color: h >= 0 ? 'rgba(16,185,129,0.65)' : 'rgba(239,68,68,0.65)' });
+                if (i > 0 && macdRaw[i - 1] != null && sigFull[i - 1] != null) {
+                    if (macdRaw[i - 1] <= sigFull[i - 1] && m > s) signals.push({ idx: i, time: candles[i].time, type: 'Buy', source: 'MACD', reason: 'MACD 시그널 골든크로스', price: candles[i].close });
+                    else if (macdRaw[i - 1] >= sigFull[i - 1] && m < s) signals.push({ idx: i, time: candles[i].time, type: 'Sell', source: 'MACD', reason: 'MACD 시그널 데드크로스', price: candles[i].close });
+                }
+            } else {
+                histPts.push({ time: candles[i].time });
+            }
+        }
+        return { macdPts, sigPts, histPts, macdRaw, signals };
+    }
+
+    function calcStochastic(candles, kLen = 14, smoothK = 3, dLen = 3) {
+        const n = candles.length;
+        const rawK = new Array(n).fill(null);
+        for (let i = kLen - 1; i < n; i++) {
+            let hi = -Infinity, lo = Infinity;
+            for (let j = i - kLen + 1; j <= i; j++) {
+                if (candles[j].high > hi) hi = candles[j].high;
+                if (candles[j].low < lo) lo = candles[j].low;
+            }
+            rawK[i] = hi > lo ? ((candles[i].close - lo) / (hi - lo)) * 100 : 50;
+        }
+        const smaArr = (arr, len) => arr.map((_, i) => {
+            if (i < len - 1) return null;
+            let s = 0;
+            for (let j = i - len + 1; j <= i; j++) {
+                if (arr[j] == null) return null;
+                s += arr[j];
+            }
+            return s / len;
+        });
+        const kArr = smaArr(rawK, smoothK);
+        const dArr = smaArr(kArr, dLen);
+        const kPts = [], dPts = [], signals = [];
+        for (let i = 0; i < n; i++) {
+            kPts.push(kArr[i] != null ? { time: candles[i].time, value: kArr[i] } : { time: candles[i].time });
+            dPts.push(dArr[i] != null ? { time: candles[i].time, value: dArr[i] } : { time: candles[i].time });
+            if (i > 0 && kArr[i] != null && dArr[i] != null && kArr[i - 1] != null && dArr[i - 1] != null) {
+                if (kArr[i - 1] <= dArr[i - 1] && kArr[i] > dArr[i] && kArr[i] < 30) {
+                    signals.push({ idx: i, time: candles[i].time, type: 'Buy', source: '스토캐스틱', reason: '침체권(30↓) 골든크로스', price: candles[i].close });
+                } else if (kArr[i - 1] >= dArr[i - 1] && kArr[i] < dArr[i] && kArr[i] > 70) {
+                    signals.push({ idx: i, time: candles[i].time, type: 'Sell', source: '스토캐스틱', reason: '과열권(70↑) 데드크로스', price: candles[i].close });
+                }
+            }
+        }
+        return { kPts, dPts, signals };
+    }
+
+    function calcSqueezeMomentum(candles, len = 20) {
+        const n = candles.length;
+        const pts = [], signals = [];
+        let prevVal = null;
+        for (let i = 0; i < n; i++) {
+            if (i < len - 1) { pts.push({ time: candles[i].time }); continue; }
+            let hi = -Infinity, lo = Infinity, sumC = 0;
+            for (let j = i - len + 1; j <= i; j++) {
+                if (candles[j].high > hi) hi = candles[j].high;
+                if (candles[j].low < lo) lo = candles[j].low;
+                sumC += candles[j].close;
+            }
+            const mid = ((hi + lo) / 2 + sumC / len) / 2;
+            const val = candles[i].close - mid;
+            const rising = prevVal == null || val >= prevVal;
+            const col = val >= 0
+                ? (rising ? '#22d3ee' : '#0284c7')
+                : (rising ? '#f97316' : '#ef4444');
+            pts.push({ time: candles[i].time, value: val, color: col });
+            if (prevVal != null) {
+                if (prevVal <= 0 && val > 0) signals.push({ idx: i, time: candles[i].time, type: 'Buy', source: '스퀴즈 모멘텀', reason: '스퀴즈 양(+) 모멘텀 전환', price: candles[i].close });
+                else if (prevVal >= 0 && val < 0) signals.push({ idx: i, time: candles[i].time, type: 'Sell', source: '스퀴즈 모멘텀', reason: '스퀴즈 음(-) 모멘텀 전환', price: candles[i].close });
+            }
+            prevVal = val;
+        }
+        return { pts, signals };
+    }
+
+    function calcDivergenceSignals(candles) {
+        const n = candles.length;
+        if (n < 30) return [];
+        const rsi = calcWilderRsiArray(candles, 14);
+        const macd = calcMacd(candles).macdRaw;
+        const signals = [];
+        const pivotLo = [], pivotHi = [];
+        for (let i = 5; i < n - 2; i++) {
+            if (rsi[i] == null) continue;
+            let isLo = true, isHi = true;
+            for (let j = i - 3; j <= i + 2; j++) {
+                if (j === i) continue;
+                if (candles[j].low < candles[i].low) isLo = false;
+                if (candles[j].high > candles[i].high) isHi = false;
+            }
+            if (isLo) {
+                if (pivotLo.length) {
+                    const prev = pivotLo[pivotLo.length - 1];
+                    if (i - prev >= 5 && i - prev <= 40 && candles[i].low < candles[prev].low && rsi[i] > rsi[prev] + 2) {
+                        const macdAgree = macd[i] != null && macd[prev] != null && macd[i] > macd[prev];
+                        signals.push({ idx: i + 2, time: candles[i + 2].time, type: 'Buy', source: '다이버전스', reason: macdAgree ? 'RSI+MACD 동시 상승 다이버전스' : 'RSI 상승 다이버전스', price: candles[i + 2].close });
+                    }
+                }
+                pivotLo.push(i);
+            }
+            if (isHi) {
+                if (pivotHi.length) {
+                    const prev = pivotHi[pivotHi.length - 1];
+                    if (i - prev >= 5 && i - prev <= 40 && candles[i].high > candles[prev].high && rsi[i] < rsi[prev] - 2) {
+                        const macdAgree = macd[i] != null && macd[prev] != null && macd[i] < macd[prev];
+                        signals.push({ idx: i + 2, time: candles[i + 2].time, type: 'Sell', source: '다이버전스', reason: macdAgree ? 'RSI+MACD 동시 하락 다이버전스' : 'RSI 하락 다이버전스', price: candles[i + 2].close });
+                    }
+                }
+                pivotHi.push(i);
+            }
+        }
+        return signals;
+    }
+
     // =========================================================================
-    // Apply Active Indicators onto a Mounted Tile Chart (Zero Network Fetch!)
+    // Canvas Overlay Renderer (ICT Zones, VRVP, AutoFib, VCP, Ichimoku Cloud, Custom Formulas)
+    // =========================================================================
+    function scheduleTileOverlayDraw(slotIdx) {
+        const inst = state.instances[slotIdx];
+        if (!inst || !inst.ovCanvas || !inst.chart || !inst.cSeries) return;
+        if (inst.ovRaf) return;
+        inst.ovRaf = requestAnimationFrame(() => {
+            inst.ovRaf = 0;
+            drawTileOverlayCanvas(slotIdx);
+        });
+    }
+
+    function drawTileOverlayCanvas(slotIdx) {
+        const inst = state.instances[slotIdx];
+        if (!inst || !inst.ovCanvas || !inst.chart || !inst.cSeries || !inst.candles) return;
+        const cv = inst.ovCanvas;
+        const box = inst.box;
+        const cssW = Math.max(100, box.clientWidth || 320);
+        const cssH = Math.max(100, state.tileHeight);
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+            cv.width = Math.round(cssW * dpr);
+            cv.height = Math.round(cssH * dpr);
+        }
+        const ctx = cv.getContext('2d');
+        if (!ctx) return;
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cssW, cssH);
+
+        const ov = inst.overlayData;
+        if (!ov) { ctx.restore(); return; }
+        const ts = inst.chart.timeScale();
+        const cs = inst.cSeries;
+        const candles = inst.candles;
+        const rightEdge = Math.max(80, cssW - 62);
+        const isUs = isUsTicker(inst.code);
+        const isLight = document.body && document.body.classList.contains('light-theme');
+
+        // 1) Ichimoku Cloud Fill
+        if (ov.ichimoku && ov.ichimoku.spanA.length && ov.ichimoku.spanB.length) {
+            const bMap = new Map(ov.ichimoku.spanB.map(p => [p.idx, p.value]));
+            const ptsA = ov.ichimoku.spanA;
+            for (let k = 1; k < ptsA.length; k++) {
+                const a0 = ptsA[k - 1], a1 = ptsA[k];
+                const b0 = bMap.get(a0.idx), b1 = bMap.get(a1.idx);
+                if (b0 == null || b1 == null) continue;
+                const x0 = ts.timeToCoordinate(a0.time), x1 = ts.timeToCoordinate(a1.time);
+                const ya0 = cs.priceToCoordinate(a0.value), ya1 = cs.priceToCoordinate(a1.value);
+                const yb0 = cs.priceToCoordinate(b0), yb1 = cs.priceToCoordinate(b1);
+                if (x0 == null || x1 == null || ya0 == null || ya1 == null || yb0 == null || yb1 == null) continue;
+                ctx.fillStyle = a1.value >= b1 ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)';
+                ctx.beginPath();
+                ctx.moveTo(x0, ya0); ctx.lineTo(x1, ya1); ctx.lineTo(x1, yb1); ctx.lineTo(x0, yb0);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        // 2) ICT/SMC Zones
+        if (ov.ictZones && ov.ictZones.length) {
+            ov.ictZones.forEach(z => {
+                const x0 = ts.timeToCoordinate(candles[z.startIdx].time);
+                const yT = cs.priceToCoordinate(z.top);
+                const yB = cs.priceToCoordinate(z.bottom);
+                if (yT == null || yB == null) return;
+                const left = x0 != null ? Math.max(0, x0) : 0;
+                const w = Math.max(12, rightEdge - left);
+                const y = Math.min(yT, yB);
+                const h = Math.max(3, Math.abs(yB - yT));
+                const isBull = z.kind === 'bullFvg' || z.kind === 'bullOb';
+                ctx.fillStyle = isBull ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.16)';
+                ctx.strokeStyle = isBull ? 'rgba(52, 211, 153, 0.55)' : 'rgba(248, 113, 113, 0.55)';
+                ctx.lineWidth = 0.8;
+                ctx.fillRect(left, y, w, h);
+                ctx.strokeRect(left, y, w, h);
+            });
+        }
+
+        // 3) VCP Base Box
+        if (ov.vcp) {
+            const v = ov.vcp;
+            const x0 = ts.timeToCoordinate(candles[v.startIdx].time);
+            const x1 = ts.timeToCoordinate(candles[v.endIdx].time);
+            const yT = cs.priceToCoordinate(v.pivotHigh);
+            const yB = cs.priceToCoordinate(v.baseLow);
+            if (x0 != null && x1 != null && yT != null && yB != null) {
+                const left = Math.max(0, Math.min(x0, x1));
+                const width = Math.max(14, Math.min(rightEdge, Math.max(x0, x1)) - left);
+                ctx.fillStyle = 'rgba(14, 165, 233, 0.08)';
+                ctx.strokeStyle = v.contracted ? '#22d3ee' : 'rgba(56, 189, 248, 0.5)';
+                ctx.setLineDash([4, 3]);
+                ctx.lineWidth = 1.1;
+                ctx.fillRect(left, Math.min(yT, yB), width, Math.abs(yB - yT));
+                ctx.strokeRect(left, Math.min(yT, yB), width, Math.abs(yB - yT));
+                ctx.setLineDash([]);
+                ctx.font = 'bold 9.5px Pretendard, sans-serif';
+                ctx.fillStyle = isLight ? '#0369a1' : '#67e8f9';
+                ctx.fillText(`VCP ${v.contracted ? '수축' : '베이스'} (-${v.depthPct.toFixed(1)}%)`, left + 4, Math.max(12, Math.min(yT, yB) - 3));
+            }
+        }
+
+        // 4) VRVP Right-Side Profile Bars + POC Line
+        if (ov.vrvp && ov.vrvp.maxV > 0) {
+            const vp = ov.vrvp;
+            const maxBarW = Math.min(64, Math.round(rightEdge * 0.22));
+            for (let b = 0; b < vp.bins; b++) {
+                const p0 = vp.lo + b * vp.step;
+                const p1 = p0 + vp.step;
+                const y0 = cs.priceToCoordinate(p1);
+                const y1 = cs.priceToCoordinate(p0);
+                if (y0 == null || y1 == null) continue;
+                const bw = Math.max(2, (vp.vols[b] / vp.maxV) * maxBarW);
+                const isPoc = Math.abs((p0 + p1) / 2 - vp.pocPrice) < vp.step * 0.6;
+                ctx.fillStyle = isPoc ? 'rgba(245, 158, 11, 0.55)' : 'rgba(56, 189, 248, 0.26)';
+                ctx.fillRect(rightEdge - bw, Math.min(y0, y1), bw, Math.max(2, Math.abs(y1 - y0) - 1));
+            }
+            const yPoc = cs.priceToCoordinate(vp.pocPrice);
+            if (yPoc != null) {
+                ctx.strokeStyle = 'rgba(245, 158, 11, 0.8)';
+                ctx.setLineDash([4, 3]);
+                ctx.lineWidth = 1.1;
+                ctx.beginPath(); ctx.moveTo(0, yPoc); ctx.lineTo(rightEdge, yPoc); ctx.stroke();
+                ctx.setLineDash([]);
+            }
+        }
+
+        // 5) AutoFib Levels
+        if (ov.autofib && ov.autofib.levels) {
+            ctx.font = 'bold 9.5px Pretendard, sans-serif';
+            ov.autofib.levels.forEach(lv => {
+                const y = cs.priceToCoordinate(lv.price);
+                if (y == null || y < 8 || y > cssH - 18) return;
+                const isKey = lv.ratio === 0.382 || lv.ratio === 0.5 || lv.ratio === 0.618;
+                ctx.strokeStyle = isKey ? 'rgba(250, 204, 21, 0.58)' : 'rgba(148, 163, 184, 0.34)';
+                ctx.setLineDash(isKey ? [4, 3] : [2, 3]);
+                ctx.lineWidth = isKey ? 1.1 : 0.8;
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(rightEdge, y); ctx.stroke();
+                ctx.fillStyle = isKey ? (isLight ? '#b45309' : '#fde047') : (isLight ? '#475569' : '#94a3b8');
+                ctx.fillText(`${lv.label} · ${formatPx(lv.price, isUs)}`, 6, y - 3);
+            });
+            ctx.setLineDash([]);
+        }
+
+        // 6) Custom Formula Studio Sync (Price Overlays & BarColor)
+        if (ov.customFormulas && window.ChartFormulaVault && window.ChartFormulaEngine && candles.length >= 5) {
+            const cfV = window.ChartFormulaVault;
+            const cfE = window.ChartFormulaEngine;
+            const ufs = cfV.getUserFunctions();
+            const actives = cfV.getActiveFormulas().filter(f => !cfV.isHidden(f.id));
+            const lr = ts.getVisibleLogicalRange();
+            const fromI = lr ? Math.max(0, Math.floor(lr.from) - 2) : 0;
+            const toI = lr ? Math.min(candles.length - 1, Math.ceil(lr.to) + 2) : candles.length - 1;
+            let barSpan = 6;
+            if (toI > fromI) {
+                const xA = ts.timeToCoordinate(candles[fromI].time);
+                const xB = ts.timeToCoordinate(candles[Math.min(toI, fromI + 1)].time);
+                if (xA != null && xB != null) barSpan = Math.max(2, Math.abs(xB - xA));
+            }
+            const bodyW = Math.max(2, Math.min(22, Math.round(barSpan * 0.65)));
+            const dsKey = `mc_${inst.code}_${inst.tileTf}`;
+            actives.forEach(f => {
+                try {
+                    if (f.kind === 'barcolor') {
+                        const res = cfE.evaluateFormula(f, candles, ufs, dsKey, { isOverseas: isUs });
+                        if (!res || !res.ok || !Array.isArray(res.rules)) return;
+                        for (let i = fromI; i <= toI; i++) {
+                            let col = null;
+                            for (let r = 0; r < res.rules.length; r++) {
+                                const vals = res.rules[r].values;
+                                if (vals && vals[i] !== 0 && Number.isFinite(vals[i])) { col = res.rules[r].color; break; }
+                            }
+                            if (!col) continue;
+                            const x = ts.timeToCoordinate(candles[i].time);
+                            const yO = cs.priceToCoordinate(candles[i].open);
+                            const yC = cs.priceToCoordinate(candles[i].close);
+                            if (x == null || yO == null || yC == null || x < 0 || x > rightEdge) continue;
+                            ctx.globalAlpha = res.alpha || 0.88;
+                            ctx.fillStyle = col;
+                            ctx.fillRect(x - bodyW / 2, Math.min(yO, yC), bodyW, Math.max(1.5, Math.abs(yC - yO)));
+                        }
+                        ctx.globalAlpha = 1;
+                    } else if (f.kind === 'indicator' && f.scale === 'price') {
+                        const res = cfE.evaluateFormula(f, candles, ufs, dsKey, { isOverseas: isUs });
+                        if (!res || !res.ok || !Array.isArray(res.plots)) return;
+                        res.plots.forEach(pl => {
+                            ctx.strokeStyle = pl.color || '#38bdf8';
+                            ctx.lineWidth = pl.width || 1.4;
+                            ctx.setLineDash(pl.style === 'dashed' ? [4, 3] : []);
+                            ctx.beginPath();
+                            let started = false;
+                            for (let i = fromI; i <= toI; i++) {
+                                const v = pl.values[i];
+                                if (!Number.isFinite(v)) { started = false; continue; }
+                                const x = ts.timeToCoordinate(candles[i].time);
+                                const y = cs.priceToCoordinate(v);
+                                if (x == null || y == null || x < 0 || x > rightEdge) { started = false; continue; }
+                                if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+                            }
+                            ctx.stroke();
+                            ctx.setLineDash([]);
+                        });
+                    }
+                } catch (e) {}
+            });
+        }
+
+        ctx.restore();
+    }
+
+    // =========================================================================
+    // Sub-Pane Builder (RSI / MACD / Stochastic / Squeeze Momentum)
+    // =========================================================================
+    function mountSubPaneChart(inst, label, color, buildFn) {
+        if (!inst.subStack || !window.LightweightCharts) return;
+        const pane = document.createElement('div');
+        pane.className = 'cs-mc-sub-pane';
+        pane.innerHTML = `<div class="cs-mc-sub-hdr" style="color:${color};">${esc(label)}</div><div class="cs-mc-sub-box" style="height:${SUB_PANE_HEIGHT}px;"></div>`;
+        inst.subStack.appendChild(pane);
+        inst.subStack.style.display = 'flex';
+        const subBox = pane.querySelector('.cs-mc-sub-box');
+        const tOpts = getThemeChartOpts(inst.tileTf);
+        const subChart = window.LightweightCharts.createChart(subBox, {
+            width: Math.max(200, subBox.clientWidth || inst.box.clientWidth || 320),
+            height: SUB_PANE_HEIGHT,
+            ...tOpts,
+            rightPriceScale: {
+                borderColor: tOpts.rightPriceScale.borderColor,
+                scaleMargins: { top: 0.14, bottom: 0.14 }
+            },
+            timeScale: { visible: false }
+        });
+        buildFn(subChart);
+        try {
+            const lr = inst.chart.timeScale().getVisibleLogicalRange();
+            if (lr) subChart.timeScale().setVisibleLogicalRange(lr);
+            else subChart.timeScale().fitContent();
+        } catch (e) {}
+        let ro = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            ro = new ResizeObserver(() => {
+                if (subChart && subBox.clientWidth > 80) {
+                    try { subChart.applyOptions({ width: subBox.clientWidth, height: SUB_PANE_HEIGHT }); } catch (e) {}
+                }
+            });
+            ro.observe(subBox);
+        }
+        inst.subCharts.push({ chart: subChart, ro });
+    }
+
+    // =========================================================================
+    // Apply Active Indicators (36 Kinds) onto a Mounted Tile Chart (Zero Network!)
     // =========================================================================
     function applyTileIndicators(slotIdx) {
         const inst = state.instances[slotIdx];
@@ -793,6 +1537,25 @@
         const cs = inst.cSeries;
         const LWC = window.LightweightCharts;
         clearExtraSeries(inst);
+
+        // Smart hollow candle mode when custom barcolor is active
+        let hasCustomBarColor = false;
+        if (ind.customFormulas && window.ChartFormulaVault) {
+            try {
+                const actives = window.ChartFormulaVault.getActiveFormulas().filter(f => !window.ChartFormulaVault.isHidden(f.id));
+                hasCustomBarColor = actives.some(f => f.kind === 'barcolor');
+            } catch (e) {}
+        }
+        try {
+            cs.applyOptions({
+                upColor: hasCustomBarColor ? 'rgba(0,0,0,0)' : '#ef4444',
+                downColor: hasCustomBarColor ? 'rgba(0,0,0,0)' : '#3b82f6',
+                borderUpColor: '#ef4444',
+                borderDownColor: '#3b82f6',
+                wickUpColor: '#ef4444',
+                wickDownColor: '#3b82f6'
+            });
+        } catch (e) {}
 
         const addLine = (data, color, lineWidth, lineStyle) => {
             if (!data || data.length < 2) return null;
@@ -809,7 +1572,10 @@
         };
 
         const markers = [];
+        const ovData = {};
+        let hasOverlay = false;
 
+        // Group 1: MAs & Adaptive
         if (ind.sma5) addLine(calcSmaSeries(candles, 5), '#38bdf8', 1.15);
         if (ind.sma20) addLine(calcSmaSeries(candles, 20), '#f59e0b', 1.45);
         if (ind.sma60) addLine(calcSmaSeries(candles, 60), '#a855f7', 1.45);
@@ -817,7 +1583,54 @@
         if (ind.ema20) addLine(calcEmaSeries(candles, 20), '#22d3ee', 1.25, LWC.LineStyle.Dashed);
         if (ind.ema50) addLine(calcEmaSeries(candles, 50), '#c084fc', 1.25, LWC.LineStyle.Dashed);
         if (ind.ema200) addLine(calcEmaSeries(candles, 200), '#f43f5e', 1.35, LWC.LineStyle.Dashed);
+        if (ind.hma) addLine(calcHmaSeries(candles, 20), '#fb923c', 1.55);
+        if (ind.kama) addLine(calcKamaSeries(candles, 10, 2, 30).map(p => ({ time: p.time, value: p.value })), '#facc15', 1.6);
 
+        // Group 2: Structure / Zones / VRVP / AutoFib / VCP / VSR / Position Lines
+        if (ind.ictZones) { ovData.ictZones = calcCausalIctZones(candles); hasOverlay = true; }
+        if (ind.ictSignals) {
+            calcCausalIctSignals(candles).slice(-18).forEach(s => markers.push({
+                time: s.time,
+                position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
+                color: s.type === 'Buy' ? '#34d399' : '#f87171',
+                shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
+                text: 'ICT'
+            }));
+        }
+        if (ind.vrvp) { ovData.vrvp = calcVrvpProfile(candles, 24); hasOverlay = true; }
+        if (ind.autofib) { ovData.autofib = calcAutoFibLevels(candles); hasOverlay = true; }
+        if (ind.vcp) { ovData.vcp = calcVcpBase(candles); hasOverlay = true; }
+        if (ind.vsr) {
+            calcVolumeSrLevels(candles).forEach(lv => {
+                try {
+                    const pl = cs.createPriceLine({
+                        price: lv.price,
+                        color: lv.type === 'res' ? 'rgba(248, 113, 113, 0.7)' : 'rgba(52, 211, 153, 0.7)',
+                        lineWidth: 1,
+                        lineStyle: LWC.LineStyle.Dashed,
+                        axisLabelVisible: false,
+                        title: lv.type === 'res' ? 'VSR 저항' : 'VSR 지지'
+                    });
+                    inst.priceLines.push(pl);
+                } catch (e) {}
+            });
+        }
+        if (ind.refLines) {
+            const pos = getUserPositionLevels(inst.code);
+            if (pos) {
+                const addRef = (px, col, title) => {
+                    if (!(px > 0)) return;
+                    try {
+                        inst.priceLines.push(cs.createPriceLine({ price: px, color: col, lineWidth: 1.5, lineStyle: LWC.LineStyle.Solid, axisLabelVisible: true, title }));
+                    } catch (e) {}
+                };
+                addRef(pos.entry, '#38bdf8', '내 진입가');
+                addRef(pos.stop, '#ef4444', '손절가');
+                addRef(pos.target, '#10b981', '목표가');
+            }
+        }
+
+        // Group 3: Bands / Trend / Channel
         if (ind.bb) {
             const bb = calcBollinger(candles, 20, 2);
             addLine(bb.upper, 'rgba(96, 165, 250, 0.8)', 1.15);
@@ -828,13 +1641,20 @@
             const st = calcSuperTrend(candles, 10, 3.0);
             addLine(st.upPts, '#10b981', 1.7);
             addLine(st.dnPts, '#ef4444', 1.7);
-            st.signals.slice(-16).forEach(s => markers.push({
+            st.signals.slice(-14).forEach(s => markers.push({
                 time: s.time,
                 position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
                 color: s.type === 'Buy' ? '#10b981' : '#ef4444',
                 shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
                 text: s.type === 'Buy' ? 'ST↑' : 'ST↓'
             }));
+        }
+        if (ind.ichimoku) {
+            const ichi = calcIchimoku(candles);
+            addLine(ichi.tenkan, '#38bdf8', 1.15);
+            addLine(ichi.kijun, '#f43f5e', 1.25);
+            ovData.ichimoku = ichi;
+            hasOverlay = true;
         }
         if (ind.avwap) {
             const av = calcAnchoredVwap(candles);
@@ -851,7 +1671,7 @@
             const at = calcAlphaTrend(candles, 1.0, 14);
             addLine(at.upPts, '#2dd4bf', 1.7);
             addLine(at.dnPts, '#f43f5e', 1.7);
-            at.signals.slice(-14).forEach(s => markers.push({
+            at.signals.slice(-12).forEach(s => markers.push({
                 time: s.time,
                 position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
                 color: s.type === 'Buy' ? '#2dd4bf' : '#f43f5e',
@@ -859,32 +1679,52 @@
                 text: s.type === 'Buy' ? 'AT↑' : 'AT↓'
             }));
         }
-        if (ind.donchian) {
-            const dc = calcDonchian(candles, 20);
-            addLine(dc.upper, '#38bdf8', 1.25);
-            addLine(dc.lower, 'rgba(56, 189, 248, 0.55)', 1.1, LWC.LineStyle.Dashed);
+        if (ind.chandelier) {
+            const chd = calcChandelier(candles, 22, 3.0);
+            addLine(chd.longPts, '#34d399', 1.4, LWC.LineStyle.Dotted);
+            addLine(chd.shortPts, '#fb7185', 1.4, LWC.LineStyle.Dotted);
         }
-        if (ind.kalman) {
-            addLine(calcKalmanLine(candles), '#10b981', 1.7);
+        if (ind.linreg) {
+            const lr = calcLinRegChannel(candles, 100, 2.0);
+            addLine(lr.mid, 'rgba(148, 163, 184, 0.75)', 1.15, LWC.LineStyle.Dashed);
+            addLine(lr.upper, 'rgba(56, 189, 248, 0.75)', 1.15);
+            addLine(lr.lower, 'rgba(56, 189, 248, 0.75)', 1.15);
         }
+
+        // Group 4: Quant V2 & Signals
+        if (ind.kalman) addLine(calcKalmanLine(candles), '#10b981', 1.7);
         if (ind.gaussian) {
             const gb = calcGaussianBands(candles);
             addLine(gb.mid, '#22d3ee', 1.5);
             addLine(gb.upper, 'rgba(16, 185, 129, 0.7)', 1.05, LWC.LineStyle.Dashed);
             addLine(gb.lower, 'rgba(239, 68, 68, 0.7)', 1.05, LWC.LineStyle.Dashed);
         }
-        if (ind.td9) {
-            calcTd9Markers(candles).slice(-20).forEach(m => markers.push(m));
+        if (ind.donchian) {
+            const dc = calcDonchian(candles, 20);
+            addLine(dc.upper, '#38bdf8', 1.25);
+            addLine(dc.lower, 'rgba(56, 189, 248, 0.55)', 1.1, LWC.LineStyle.Dashed);
         }
-        if (ind.ictSignals) {
-            calcCausalIctSignals(candles).slice(-18).forEach(s => markers.push({
+        if (ind.zscore) {
+            const zs = calcRollingZScoreBands(candles, 20);
+            addLine(zs.mid, 'rgba(167, 139, 250, 0.6)', 1.0, LWC.LineStyle.Dotted);
+            addLine(zs.up2, 'rgba(244, 63, 94, 0.75)', 1.15, LWC.LineStyle.Dashed);
+            addLine(zs.dn2, 'rgba(16, 185, 129, 0.75)', 1.15, LWC.LineStyle.Dashed);
+        }
+        if (ind.td9) calcTd9Markers(candles).slice(-18).forEach(m => markers.push(m));
+        if (ind.mdiv) {
+            calcDivergenceSignals(candles).slice(-12).forEach(s => markers.push({
                 time: s.time,
                 position: s.type === 'Buy' ? 'belowBar' : 'aboveBar',
-                color: s.type === 'Buy' ? '#34d399' : '#f87171',
+                color: s.type === 'Buy' ? '#38bdf8' : '#f43f5e',
                 shape: s.type === 'Buy' ? 'arrowUp' : 'arrowDown',
-                text: s.type === 'Buy' ? 'ICT' : 'ICT'
+                text: s.type === 'Buy' ? 'Div↑' : 'Div↓'
             }));
         }
+
+        // Group 6: Custom Formula Studio Sync
+        if (ind.customFormulas) { ovData.customFormulas = true; hasOverlay = true; }
+
+        // Group 5: Volume + Sub-Panes
         if (ind.volume) {
             try {
                 const vSer = ch.addHistogramSeries({
@@ -905,71 +1745,74 @@
 
         if (markers.length) {
             markers.sort((a, b) => (typeof a.time === 'number' && typeof b.time === 'number') ? a.time - b.time : String(a.time).localeCompare(String(b.time)));
-            try { cs.setMarkers(markers.slice(-40)); } catch (e) {}
+            try { cs.setMarkers(markers.slice(-45)); } catch (e) {}
         }
 
-        // Wilder RSI(14) Mini Sub-Pane
-        if (ind.rsi && inst.rsiWrap && inst.rsiBox) {
+        if (ind.rsi) {
             const rsiArr = calcWilderRsiArray(candles, 14);
-            const rsiPts = [];
-            let validCnt = 0;
-            for (let i = 0; i < candles.length; i++) {
-                if (rsiArr[i] != null) {
-                    rsiPts.push({ time: candles[i].time, value: Number(rsiArr[i].toFixed(2)) });
-                    validCnt++;
-                } else {
-                    rsiPts.push({ time: candles[i].time });
-                }
+            const pts = candles.map((c, i) => rsiArr[i] != null ? { time: c.time, value: Number(rsiArr[i].toFixed(2)) } : { time: c.time });
+            if (pts.some(p => p.value !== undefined)) {
+                mountSubPaneChart(inst, 'Wilder RSI(14)', '#a78bfa', (subCh) => {
+                    const s = subCh.addLineSeries({ color: '#a78bfa', lineWidth: 1.55, priceLineVisible: false, lastValueVisible: true, autoscaleInfoProvider: () => ({ priceRange: { minValue: 5, maxValue: 95 } }) });
+                    s.setData(pts);
+                    s.createPriceLine({ price: 70, color: 'rgba(239,68,68,0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
+                    s.createPriceLine({ price: 50, color: 'rgba(148,163,184,0.35)', lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: false, title: '' });
+                    s.createPriceLine({ price: 30, color: 'rgba(16,185,129,0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
+                });
             }
-            if (validCnt >= 2) {
-                inst.rsiWrap.style.display = 'flex';
-                const rCh = LWC.createChart(inst.rsiBox, {
-                    width: Math.max(200, inst.rsiBox.clientWidth || inst.box.clientWidth || 320),
-                    height: RSI_PANE_HEIGHT,
-                    ...getThemeChartOpts(inst.tileTf),
-                    rightPriceScale: {
-                        borderColor: getThemeChartOpts(inst.tileTf).rightPriceScale.borderColor,
-                        scaleMargins: { top: 0.14, bottom: 0.14 }
-                    },
-                    timeScale: { visible: false }
+        }
+        if (ind.macd) {
+            const m = calcMacd(candles);
+            if (m.histPts.some(p => p.value !== undefined)) {
+                mountSubPaneChart(inst, 'MACD (12, 26, 9)', '#38bdf8', (subCh) => {
+                    const hs = subCh.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
+                    hs.setData(m.histPts);
+                    const ms = subCh.addLineSeries({ color: '#38bdf8', lineWidth: 1.35, priceLineVisible: false, lastValueVisible: true });
+                    ms.setData(m.macdPts);
+                    const ss = subCh.addLineSeries({ color: '#f59e0b', lineWidth: 1.15, priceLineVisible: false, lastValueVisible: false });
+                    ss.setData(m.sigPts);
                 });
-                const rSer = rCh.addLineSeries({
-                    color: '#a78bfa',
-                    lineWidth: 1.6,
-                    priceLineVisible: false,
-                    lastValueVisible: true,
-                    autoscaleInfoProvider: () => ({ priceRange: { minValue: 5, maxValue: 95 } })
+            }
+        }
+        if (ind.stoch) {
+            const st = calcStochastic(candles, 14, 3, 3);
+            if (st.kPts.some(p => p.value !== undefined)) {
+                mountSubPaneChart(inst, '스토캐스틱 (14, 3, 3)', '#22d3ee', (subCh) => {
+                    const ks = subCh.addLineSeries({ color: '#22d3ee', lineWidth: 1.4, priceLineVisible: false, lastValueVisible: true, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) });
+                    ks.setData(st.kPts);
+                    const ds = subCh.addLineSeries({ color: '#f97316', lineWidth: 1.15, priceLineVisible: false, lastValueVisible: false });
+                    ds.setData(st.dPts);
+                    ks.createPriceLine({ price: 80, color: 'rgba(239,68,68,0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
+                    ks.createPriceLine({ price: 20, color: 'rgba(16,185,129,0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
                 });
-                rSer.setData(rsiPts);
-                rSer.createPriceLine({ price: 70, color: 'rgba(239, 68, 68, 0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
-                rSer.createPriceLine({ price: 50, color: 'rgba(148, 163, 184, 0.35)', lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: false, title: '' });
-                rSer.createPriceLine({ price: 30, color: 'rgba(16, 185, 129, 0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
-                try {
-                    const lr = ch.timeScale().getVisibleLogicalRange();
-                    if (lr) rCh.timeScale().setVisibleLogicalRange(lr); else rCh.timeScale().fitContent();
-                } catch (e) {}
-                if (!inst._rsiRangeBound) {
-                    inst._rsiRangeBound = true;
-                    ch.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
-                        if (inst.rsiChart && lr) {
-                            try { inst.rsiChart.timeScale().setVisibleLogicalRange(lr); } catch (e) {}
-                        }
-                    });
-                }
-                if (typeof ResizeObserver !== 'undefined') {
-                    const rro = new ResizeObserver(() => {
-                        if (inst.rsiChart && inst.rsiBox.clientWidth > 80) {
-                            try { inst.rsiChart.applyOptions({ width: inst.rsiBox.clientWidth, height: RSI_PANE_HEIGHT }); } catch (e) {}
-                        }
-                    });
-                    rro.observe(inst.rsiBox);
-                    inst.rsiRo = rro;
-                }
-                inst.rsiChart = rCh;
+            }
+        }
+        if (ind.squeeze) {
+            const sq = calcSqueezeMomentum(candles, 20);
+            if (sq.pts.some(p => p.value !== undefined)) {
+                mountSubPaneChart(inst, '스퀴즈 모멘텀 (BB vs KC)', '#34d399', (subCh) => {
+                    const hs = subCh.addHistogramSeries({ priceLineVisible: false, lastValueVisible: true });
+                    hs.setData(sq.pts);
+                    hs.createPriceLine({ price: 0, color: 'rgba(148,163,184,0.45)', lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: false, title: '' });
+                });
             }
         }
 
-        // Update tile gear indicator badge
+        inst.overlayData = hasOverlay ? ovData : null;
+        if (hasOverlay) scheduleTileOverlayDraw(slotIdx);
+
+        if (!inst._rangeSyncBound) {
+            inst._rangeSyncBound = true;
+            ch.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
+                if (inst.overlayData) scheduleTileOverlayDraw(slotIdx);
+                if (lr && inst.subCharts && inst.subCharts.length) {
+                    inst.subCharts.forEach(sc => {
+                        try { sc.chart.timeScale().setVisibleLogicalRange(lr); } catch (e) {}
+                    });
+                }
+            });
+        }
+
         const tileEl = document.querySelector(`.cs-mc-tile[data-mc-slot="${slotIdx}"]`);
         if (tileEl) {
             const gearBtn = tileEl.querySelector('[data-mc-tile-ind]');
@@ -1001,7 +1844,7 @@
     // =========================================================================
     // Tile-Specific Causal Signal Extractor & 0%-Lookahead Backtest Engine
     // =========================================================================
-    function formatBarTime(t, tf) {
+    function formatBarTime(t) {
         if (typeof t === 'number') {
             const d = new Date(t * 1000);
             const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
@@ -1018,7 +1861,7 @@
         const allSignals = [];
         const activeNames = [];
 
-        if (ind.ictSignals) {
+        if (ind.ictSignals || ind.ictZones) {
             activeNames.push('ICT·SMC');
             calcCausalIctSignals(candles).forEach(s => allSignals.push(s));
         }
@@ -1030,9 +1873,33 @@
             activeNames.push('AlphaTrend');
             calcAlphaTrend(candles, 1.0, 14).signals.forEach(s => allSignals.push(s));
         }
+        if (ind.chandelier) {
+            activeNames.push('샹들리에');
+            calcChandelier(candles, 22, 3.0).signals.forEach(s => allSignals.push(s));
+        }
         if (ind.nwKernel) {
             activeNames.push('NW 커널');
             calcCausalNwKernel(candles, 8, 8, 2.5).signals.forEach(s => allSignals.push(s));
+        }
+        if (ind.zscore) {
+            activeNames.push('Z-Score');
+            calcRollingZScoreBands(candles, 20).signals.forEach(s => allSignals.push(s));
+        }
+        if (ind.mdiv) {
+            activeNames.push('다이버전스');
+            calcDivergenceSignals(candles).forEach(s => allSignals.push(s));
+        }
+        if (ind.macd) {
+            activeNames.push('MACD');
+            calcMacd(candles).signals.forEach(s => allSignals.push(s));
+        }
+        if (ind.stoch) {
+            activeNames.push('스토캐스틱');
+            calcStochastic(candles, 14, 3, 3).signals.forEach(s => allSignals.push(s));
+        }
+        if (ind.squeeze) {
+            activeNames.push('스퀴즈');
+            calcSqueezeMomentum(candles, 20).signals.forEach(s => allSignals.push(s));
         }
         if (ind.bb) {
             activeNames.push('볼린저밴드');
@@ -1077,6 +1944,21 @@
                 }
             }
         }
+        if (ind.kama) {
+            activeNames.push('KAMA');
+            const km = calcKamaSeries(candles, 10, 2, 30);
+            const kmMap = new Map(km.map(p => [String(p.time), p]));
+            for (let i = 12; i < n; i++) {
+                const k0 = kmMap.get(String(candles[i].time)), k1 = kmMap.get(String(candles[i - 1].time));
+                if (k0 && k1 && k0.er >= 0.3) {
+                    if (candles[i - 1].close <= k1.value && candles[i].close > k0.value) {
+                        allSignals.push({ idx: i, time: candles[i].time, type: 'Buy', source: 'KAMA', reason: `KAMA 돌파 (ER ${k0.er.toFixed(2)})`, price: candles[i].close });
+                    } else if (candles[i - 1].close >= k1.value && candles[i].close < k0.value) {
+                        allSignals.push({ idx: i, time: candles[i].time, type: 'Sell', source: 'KAMA', reason: `KAMA 이탈 (ER ${k0.er.toFixed(2)})`, price: candles[i].close });
+                    }
+                }
+            }
+        }
         if (ind.td9) {
             activeNames.push('TD9');
             const idxMap = new Map(candles.map((c, idx) => [String(c.time), idx]));
@@ -1115,11 +1997,9 @@
             }
         }
         if (allSignals.length === 0) {
-            // Fallback baseline ICT+MA20 cross so user always gets meaningful analysis even if only SMA20 is on
             calcCausalIctSignals(candles).forEach(s => allSignals.push(s));
         }
 
-        // Enrich with forward +5 / +10 / +20 bar outcomes (directional: Buy = +chg, Sell = -chg)
         const enriched = allSignals.map(s => {
             const p0 = s.price;
             const dir = s.type === 'Buy' ? 1 : -1;
@@ -1137,20 +2017,17 @@
             };
         }).sort((a, b) => b.idx - a.idx);
 
-        // Compute forward summary
         const f5 = enriched.filter(s => s.fwd5 != null);
         const f10 = enriched.filter(s => s.fwd10 != null);
         const f20 = enriched.filter(s => s.fwd20 != null);
         const avg = (arr, key) => arr.length ? arr.reduce((acc, x) => acc + x[key], 0) / arr.length : null;
         const win5 = f5.length ? (f5.filter(x => x.fwd5 > 0).length / f5.length) * 100 : null;
 
-        // 0%-Lookahead Long-Only Backtest: enter on next-bar open after Buy signal, exit on Sell signal or 10 bars (fee 0.25% RT)
         const chrono = enriched.slice().reverse();
         const feePct = 0.25;
         let equity = 100, peak = 100, maxDd = 0;
         let inPos = false, entryPx = 0, entryIdx = -1;
         let wins = 0, losses = 0, grossWin = 0, grossLoss = 0;
-        const trades = [];
         const sigByIdx = new Map();
         chrono.forEach(s => {
             if (!sigByIdx.has(s.idx)) sigByIdx.set(s.idx, s);
@@ -1170,7 +2047,6 @@
                 const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
                 if (dd > maxDd) maxDd = dd;
                 if (retPct > 0) { wins++; grossWin += retPct; } else { losses++; grossLoss += Math.abs(retPct); }
-                trades.push({ entryIdx, exitIdx: i + 1, retPct });
                 inPos = false;
             }
         }
@@ -1188,13 +2064,7 @@
             avg5: avg(f5, 'fwd5'),
             avg10: avg(f10, 'fwd10'),
             avg20: avg(f20, 'fwd20'),
-            backtest: {
-                totalTrades,
-                winRate: btWinRate,
-                cumRet: btCumRet,
-                pf: btPf,
-                mdd: maxDd
-            }
+            backtest: { totalTrades, winRate: btWinRate, cumRet: btCumRet, pf: btPf, mdd: maxDd }
         };
     }
 
@@ -1409,9 +2279,10 @@
         if (state.resizeRaf) cancelAnimationFrame(state.resizeRaf);
         state.resizeRaf = requestAnimationFrame(() => {
             state.resizeRaf = 0;
-            state.instances.forEach(inst => {
+            state.instances.forEach((inst, idx) => {
                 if (inst && inst.chart && inst.box && inst.box.clientWidth > 60) {
                     try { inst.chart.applyOptions({ width: inst.box.clientWidth, height: state.tileHeight }); } catch (e) {}
+                    if (inst.overlayData) scheduleTileOverlayDraw(idx);
                 }
             });
         });
@@ -1504,23 +2375,38 @@
         try {
             if (window.ChartScanner && typeof window.ChartScanner.getState === 'function') {
                 const cs = window.ChartScanner.getState();
+                next.ictZones = !!cs.showICTZones;
                 next.ictSignals = !!cs.showICTSignals;
                 next.rsi = !!cs.showWilderRSI;
+                next.vrvp = !!cs.showVrvp;
+                next.refLines = !!cs.showPosition;
             }
             if (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function') {
                 const ql = window.ChartQuantLab.getState();
+                next.vcp = !!ql.showVcp;
                 next.avwap = !!ql.showAvwap;
                 next.nwKernel = !!ql.showNw;
                 next.alphaTrend = !!ql.showAtrend;
-                if (typeof ql.showTop5 === 'boolean') next.supertrend = !!ql.showTop5;
-                if (typeof ql.showClassic === 'boolean') next.bb = !!ql.showClassic;
+                next.chandelier = !!ql.showAtrend && !!ql.atShowChand;
+                next.hma = !!ql.showAtrend && !!ql.atShowHull;
+                next.mdiv = !!ql.showMdiv;
+                if (typeof ql.showAutoFib === 'boolean') next.autofib = !!ql.showAutoFib;
+                if (typeof ql.showVsr === 'boolean') next.vsr = !!ql.showVsr;
+                if (typeof ql.showTop5 === 'boolean') { next.supertrend = !!ql.showTop5; next.squeeze = !!ql.showTop5; }
+                if (typeof ql.showClassic === 'boolean') { next.bb = !!ql.showClassic; next.ichimoku = !!ql.showClassic; next.stoch = !!ql.showClassic; }
             }
             if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function') {
                 const v2 = new Set(window.ChartQuantLabV2.getActiveKeys() || []);
                 next.kalman = v2.has('kalman');
                 next.gaussian = v2.has('gaussian');
+                next.kama = v2.has('kama');
                 next.donchian = v2.has('turtle');
+                next.zscore = v2.has('zscore');
                 next.td9 = v2.has('tdseq');
+            }
+            if (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function') {
+                const actives = window.ChartFormulaVault.getActiveFormulas().filter(f => !window.ChartFormulaVault.isHidden(f.id));
+                if (actives.length > 0) next.customFormulas = true;
             }
         } catch (e) {}
         return next;
@@ -1542,13 +2428,16 @@
         pop.className = `cs-mc-ind-pop${isGlobal ? ' is-global' : ' is-tile'}`;
         pop.setAttribute('data-ind-slot', isGlobal ? 'global' : String(slotIdx));
         const tileTitle = !isGlobal && state.tickers[slotIdx]
-            ? `타일 #${slotIdx + 1} (${esc(state.tickers[slotIdx].name)}) 개별 지표`
-            : `전체 ${state.layout}분할 차트 공통 지표`;
+            ? `타일 #${slotIdx + 1} (${esc(state.tickers[slotIdx].name)}) 개별 지표 (${ALL_IND_KEYS.length}종)`
+            : `전체 ${state.layout}분할 차트 공통 지표 (${ALL_IND_KEYS.length}종)`;
 
         pop.innerHTML = `
             <div class="cs-mc-ind-pop-head">
                 <span>${isGlobal ? '📊' : '⚙'} ${tileTitle}</span>
                 <button type="button" class="cs-mc-mini-btn" data-mc-ind-close>✕</button>
+            </div>
+            <div class="cs-mc-ind-search-wrap">
+                <input type="text" class="cs-mc-ind-search" placeholder="🔍 지표 빠르게 찾기 (예: 피보나치, 일목, MACD, 커스텀)..." autocomplete="off">
             </div>
             <div class="cs-mc-ind-pop-body">
                 ${INDICATOR_GROUPS.map(g => `
@@ -1556,7 +2445,7 @@
                         <div class="cs-mc-ind-sec-title">${g.title}</div>
                         <div class="cs-mc-ind-grid">
                             ${g.items.map(it => `
-                                <label class="cs-mc-ind-chk">
+                                <label class="cs-mc-ind-chk" data-ind-label="${esc(it.l.toLowerCase())}">
                                     <input type="checkbox" data-mc-ind-key="${it.k}"${currentInd[it.k] ? ' checked' : ''}>
                                     <span>${it.l}</span>
                                 </label>
@@ -1587,6 +2476,23 @@
 
         const closeBtn = pop.querySelector('[data-mc-ind-close]');
         if (closeBtn) closeBtn.addEventListener('click', closePop);
+
+        const searchInp = pop.querySelector('.cs-mc-ind-search');
+        if (searchInp) {
+            searchInp.addEventListener('input', () => {
+                const q = String(searchInp.value || '').trim().toLowerCase();
+                pop.querySelectorAll('.cs-mc-ind-sec').forEach(sec => {
+                    let vis = 0;
+                    sec.querySelectorAll('.cs-mc-ind-chk').forEach(lbl => {
+                        const txt = lbl.getAttribute('data-ind-label') || '';
+                        const match = !q || txt.includes(q);
+                        lbl.style.display = match ? 'flex' : 'none';
+                        if (match) vis++;
+                    });
+                    sec.style.display = vis > 0 ? 'block' : 'none';
+                });
+            });
+        }
 
         pop.querySelectorAll('input[data-mc-ind-key]').forEach(inp => {
             inp.addEventListener('change', () => {
@@ -1682,13 +2588,8 @@
             `;
         };
 
-        const openList = () => {
-            renderMatches(inp.value);
-            listEl.style.display = 'flex';
-        };
-        const closeList = () => {
-            listEl.style.display = 'none';
-        };
+        const openList = () => { renderMatches(inp.value); listEl.style.display = 'flex'; };
+        const closeList = () => { listEl.style.display = 'none'; };
 
         inp.addEventListener('focus', openList);
         inp.addEventListener('input', openList);
@@ -1696,10 +2597,7 @@
             if (e.key === 'Escape') { closeList(); inp.blur(); }
             if (e.key === 'Enter') {
                 const firstBtn = listEl.querySelector('[data-bulk-code]');
-                if (firstBtn) {
-                    e.preventDefault();
-                    firstBtn.click();
-                }
+                if (firstBtn) { e.preventDefault(); firstBtn.click(); }
             }
         });
 
@@ -1717,17 +2615,12 @@
             }
             const btn = e.target.closest('[data-bulk-code]');
             if (!btn) return;
-            const c = btn.getAttribute('data-bulk-code');
-            const n = btn.getAttribute('data-bulk-name');
             closeList();
-            applyBulkStockToAllTiles(c, n);
+            applyBulkStockToAllTiles(btn.getAttribute('data-bulk-code'), btn.getAttribute('data-bulk-name'));
         });
 
         const onOutside = (e) => {
-            if (!wrap.isConnected) {
-                document.removeEventListener('click', onOutside, true);
-                return;
-            }
+            if (!wrap.isConnected) { document.removeEventListener('click', onOutside, true); return; }
             if (!wrap.contains(e.target)) closeList();
         };
         document.addEventListener('click', onOutside, true);
@@ -1844,8 +2737,7 @@
 
     async function mountTileChart(tileEl, item, slotIdx, mySeq) {
         const box = tileEl.querySelector('.cs-mc-chart-box');
-        const rsiWrap = tileEl.querySelector('.cs-mc-rsi-wrap');
-        const rsiBox = tileEl.querySelector('.cs-mc-rsi-box');
+        const subStack = tileEl.querySelector('.cs-mc-sub-stack');
         const statusEl = tileEl.querySelector('.cs-mc-status');
         const priceEl = tileEl.querySelector('.cs-mc-tile-price');
         const chgEl = tileEl.querySelector('.cs-mc-tile-chg');
@@ -1858,9 +2750,10 @@
         const abort = new AbortController();
         const tileSeq = Date.now() + Math.random();
         const rec = {
-            chart: null, cSeries: null, extraSeries: [],
-            rsiChart: null, rsiRo: null, ro: null, abort,
-            box, rsiWrap, rsiBox, tileTf, candles: null, tileSeq
+            code: item.code,
+            chart: null, cSeries: null, extraSeries: [], priceLines: [],
+            subCharts: [], subStack, ovCanvas: null, overlayData: null, ovRaf: 0,
+            ro: null, abort, box, tileTf, candles: null, tileSeq
         };
         state.instances[slotIdx] = rec;
 
@@ -1919,13 +2812,20 @@
             cSeries.setData(candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
             rec.cSeries = cSeries;
 
+            const ovCv = document.createElement('canvas');
+            ovCv.className = 'cs-mc-ov-canvas';
+            box.appendChild(ovCv);
+            rec.ovCanvas = ovCv;
+
             applyTileIndicators(slotIdx);
             chart.timeScale().fitContent();
+            if (rec.overlayData) setTimeout(() => scheduleTileOverlayDraw(slotIdx), 40);
 
             if (typeof ResizeObserver !== 'undefined') {
                 const ro = new ResizeObserver(() => {
                     if (rec.chart && box.clientWidth > 80) {
                         try { rec.chart.applyOptions({ width: box.clientWidth, height: state.tileHeight }); } catch (e) {}
+                        if (rec.overlayData) scheduleTileOverlayDraw(slotIdx);
                     }
                 });
                 ro.observe(box);
@@ -2001,7 +2901,7 @@
                         <input type="text" id="cs-mc-bulk-stock-inp" class="cs-mc-bulk-inp" placeholder="🔍 전체 차트 종목 일괄 입력 (예: 삼성전자, NVDA)..." autocomplete="off" aria-label="전체 멀티차트에 한 종목 일괄 적용">
                         <div class="cs-mc-bulk-list" id="cs-mc-bulk-stock-list" style="display:none;"></div>
                     </div>
-                    <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-ind" title="4·6분할 차트 전체에 보조지표 일괄 적용 (19종)">📊 지표 (${globalIndCnt})</button>
+                    <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-ind" title="4·6분할 차트 전체에 보조지표 일괄 적용 (${ALL_IND_KEYS.length}종)">📊 지표 (${globalIndCnt})</button>
                     <div class="cs-mc-seg" role="group" aria-label="차트 높이 프리셋">
                         <span class="cs-mc-seg-label">높이</span>
                         ${HEIGHT_PRESETS.map(p => `<button type="button" class="cs-mc-btn${Math.abs(state.tileHeight - p.h) <= 12 ? ' active' : ''}" data-mc-height="${p.h}" title="타일 차트 높이 ${p.h}px">${p.l}</button>`).join('')}
@@ -2038,7 +2938,7 @@
                                 <select class="cs-mc-tf-sel" data-mc-tile-tf="${idx}" aria-label="${esc(it.name)} 타일 개별 주기 선택" title="이 타일만 독립 주기 변경">
                                     ${TF_OPTIONS.map(opt => `<option value="${opt.k}"${opt.k === tf ? ' selected' : ''}>${opt.l}</option>`).join('')}
                                 </select>
-                                <button type="button" class="cs-mc-mini-btn${isCustomInd ? ' is-custom' : ''}" data-mc-tile-ind="${idx}" title="이 타일만의 보조지표 개별 설정">⚙ ${countActiveIndicators(tileInd)}</button>
+                                <button type="button" class="cs-mc-mini-btn${isCustomInd ? ' is-custom' : ''}" data-mc-tile-ind="${idx}" title="이 타일만의 보조지표 개별 설정 (${ALL_IND_KEYS.length}종)">⚙ ${countActiveIndicators(tileInd)}</button>
                                 <button type="button" class="cs-mc-mini-btn cs-mc-an-btn" data-mc-analyze="${idx}" title="이 타일의 주기·지표 기준 타점 신호 및 0% 미래참조 백테스트 보기">🎯 분석</button>
                                 <button type="button" class="cs-mc-mini-btn" data-mc-swap="${idx}" title="이 타일의 종목 변경">⇄ 교체</button>
                                 <button type="button" class="cs-mc-mini-btn" data-mc-expand="${idx}" title="단일 AI 차트 스캐너에서 33대 지표로 확대 분석">🔍 확대 ↗</button>
@@ -2048,10 +2948,7 @@
                         <div class="cs-mc-chart-box" style="height:${state.tileHeight}px;">
                             <div class="cs-mc-status"><span>${esc(TF_LABEL_MAP[tf] || tf)} 실시간 캔들 불러오는 중...</span></div>
                         </div>
-                        <div class="cs-mc-rsi-wrap" style="display:none;">
-                            <div class="cs-mc-rsi-hdr">Wilder RSI(14)</div>
-                            <div class="cs-mc-rsi-box" style="height:${RSI_PANE_HEIGHT}px;"></div>
-                        </div>
+                        <div class="cs-mc-sub-stack" style="display:none;"></div>
                     </article>
                 `;
                 }).join('')}
@@ -2103,19 +3000,14 @@
             if (tfSel) {
                 tfSel.addEventListener('change', () => {
                     const nextTf = normalizeTf(tfSel.value, state.timeframe);
-                    if (state.tickers[idx]) {
-                        state.tickers[idx] = { ...state.tickers[idx], tf: nextTf };
-                    }
+                    if (state.tickers[idx]) state.tickers[idx] = { ...state.tickers[idx], tf: nextTf };
                     savePrefs();
                     refreshSingleTile(tileEl, idx);
                 });
             }
             const tileIndBtn = tileEl.querySelector('[data-mc-tile-ind]');
             if (tileIndBtn) {
-                tileIndBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    openIndicatorPopover(tileIndBtn, idx);
-                });
+                tileIndBtn.addEventListener('click', (e) => { e.stopPropagation(); openIndicatorPopover(tileIndBtn, idx); });
             }
             const anBtn = tileEl.querySelector('[data-mc-analyze]');
             if (anBtn) {
@@ -2145,7 +3037,6 @@
         bindMultiChartResizer(ov);
         if (state.analyzedSlot != null) renderTileAnalysisPanel(state.analyzedSlot);
 
-        // Bounded 4-way concurrent fetch queue
         let cursor = 0;
         const worker = async () => {
             while (cursor < activeTickers.length && mySeq === state.renderSeq && state.open) {
@@ -2202,12 +3093,15 @@
 
     function refreshTheme() {
         if (!state.open) return;
-        state.instances.forEach(inst => {
+        state.instances.forEach((inst, idx) => {
             if (inst && inst.chart) {
                 try { inst.chart.applyOptions(getThemeChartOpts(inst.tileTf)); } catch (e) {}
+                if (inst.overlayData) scheduleTileOverlayDraw(idx);
             }
-            if (inst && inst.rsiChart) {
-                try { inst.rsiChart.applyOptions(getThemeChartOpts(inst.tileTf)); } catch (e) {}
+            if (inst && inst.subCharts) {
+                inst.subCharts.forEach(sc => {
+                    try { sc.chart.applyOptions(getThemeChartOpts(inst.tileTf)); } catch (e) {}
+                });
             }
         });
     }
@@ -2218,7 +3112,8 @@
     }
 
     window.ChartMultiChart = {
-        VERSION: '1.2.0',
+        VERSION: '1.4.0',
+        INDICATOR_COUNT: ALL_IND_KEYS.length,
         open,
         close,
         hide: close,
@@ -2231,6 +3126,7 @@
             layout: state.layout,
             source: state.source,
             tileHeight: state.tileHeight,
+            indicatorCount: ALL_IND_KEYS.length,
             indicators: { ...state.indicators },
             analyzedSlot: state.analyzedSlot,
             tickers: state.tickers.slice(0, state.layout)

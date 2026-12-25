@@ -1352,12 +1352,17 @@ def main():
         and "pointercancel" in cs_js
         and 'id="sb-scorecard-slot"' in app_js
         and "DajavataScorecard.renderInto" in app_js
-        and "chart_multichart.js?v=3" in idx_html
+        and "chart_multichart.js?v=4" in idx_html
         and "dajavata_scorecard.js?v=1" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v141d" in sw_txt
+        and "dajavata-static-v141e" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
+        and "INDICATOR_COUNT:" in mc_js
+        and "customFormulas" in mc_js
+        and "calcIchimoku" in mc_js
+        and "calcAutoFibLevels" in mc_js
+        and "calcVrvpProfile" in mc_js
         and "data-mc-tile-tf=" in mc_js
         and 'id="cs-mc-resizer"' in mc_js
         and 'id="cs-mc-bulk-stock-inp"' in mc_js
