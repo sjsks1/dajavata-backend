@@ -5644,6 +5644,8 @@ document.addEventListener('DOMContentLoaded', () => {
             overlay.classList.remove('active');
             overlay.setAttribute('aria-hidden', 'true');
             try { overlay.inert = true; } catch (e) {}
+            const scSlot = document.getElementById('sb-scorecard-slot');
+            if (scSlot) { scSlot.innerHTML = ''; scSlot.style.display = 'none'; }
             if (briefingPrevFocus && typeof briefingPrevFocus.focus === 'function' && document.contains(briefingPrevFocus)) {
                 try { briefingPrevFocus.focus({ preventScroll: true }); } catch (e) {}
             }
