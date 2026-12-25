@@ -427,9 +427,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (viewParam === 'math-detail' && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
                 return `https://dajavata.com/math/${encodeURIComponent(idParam)}`;
             }
-            if ((viewParam === 'insights-detail' || viewParam === 'insight') && idParam && /^[A-Za-z0-9._-]+$/.test(idParam)) {
-                return `https://dajavata.com/insights/${encodeURIComponent(idParam)}`;
-            }
             return 'https://dajavata.com/';
         } catch (e) {
             return 'https://dajavata.com/';
@@ -544,7 +541,7 @@ document.addEventListener('DOMContentLoaded', () => {
         watchlist: ['view', 'tab'],
         themes: ['view', 'action', 'page', 'name'],
         'theme-detail': ['view', 'name', 'page'],
-        stocks: ['view', 'page', 'name', 'filter', 'q'],
+        stocks: ['view', 'action', 'page', 'name', 'filter', 'q'],
         'all-stocks': ['view', 'page', 'name', 'filter', 'q'],
         insights: ['view', 'page'],
         insight: ['view', 'id', 'name'],
@@ -2191,10 +2188,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
             paginatedList.forEach(theme => {
                 const tr = document.createElement('tr');
+                const safeThemeName = escapeHtml(theme.name || '');
+                const safeThemeDesc = escapeHtml(theme.desc || '');
                 tr.innerHTML = `
                     <td>
-                        <div class="theme-name-cell" title="${theme.desc}">
-                            <a href="#" class="theme-link" data-theme-name="${theme.name}" style="text-decoration: none; color: inherit; cursor: pointer;">${theme.name}</a>
+                        <div class="theme-name-cell" title="${safeThemeDesc}">
+                            <a href="#" class="theme-link" data-theme-name="${safeThemeName}" style="text-decoration: none; color: inherit; cursor: pointer;">${safeThemeName}</a>
                             <i class="ph ph-info" style="color: var(--text-muted); margin-left: 4px; font-size: 14px; cursor: help;"></i>
                         </div>
                     </td>
@@ -2255,14 +2254,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 const tr = document.createElement('tr');
                 tr.setAttribute('data-stock-code', stock.code);
                 
-                const price = new Intl.NumberFormat('ko-KR').format(stock.current_price || 0);
-                const day1 = stock.day1 ? stock.day1.toFixed(2) : '0.00';
-                const day1Class = stock.day1 >= 0 ? 'pos' : 'neg';
-                const day1Sign = stock.day1 > 0 ? '+' : '';
+                const price = new Intl.NumberFormat('ko-KR').format(Number.isFinite(Number(stock.current_price)) ? Number(stock.current_price) : 0);
+                const day1Val = Number(stock.day1);
+                const day1 = Number.isFinite(day1Val) ? day1Val.toFixed(2) : '0.00';
+                const day1Class = (Number.isFinite(day1Val) && day1Val < 0) ? 'neg' : 'pos';
+                const day1Sign = (Number.isFinite(day1Val) && day1Val > 0) ? '+' : '';
                 
-                const day3 = stock.day3 ? stock.day3.toFixed(2) : '0.00';
-                const day3Class = stock.day3 >= 0 ? 'pos' : 'neg';
-                const day3Sign = stock.day3 > 0 ? '+' : '';
+                const day3Val = Number(stock.day3);
+                const day3 = Number.isFinite(day3Val) ? day3Val.toFixed(2) : '0.00';
+                const day3Class = (Number.isFinite(day3Val) && day3Val < 0) ? 'neg' : 'pos';
+                const day3Sign = (Number.isFinite(day3Val) && day3Val > 0) ? '+' : '';
                 
                 const high52Num = (stock.high52 !== null && stock.high52 !== undefined && stock.high52 !== '') ? Number(stock.high52) : null;
                 const low52Num = (stock.low52 !== null && stock.low52 !== undefined && stock.low52 !== '') ? Number(stock.low52) : null;
@@ -2270,7 +2271,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const low52Str = (low52Num !== null && Number.isFinite(low52Num)) ? window.dajavataFormatSignedPct(low52Num, 1) : '-';
                 const high52Class = (high52Num !== null && high52Num < 0) ? 'neg' : 'pos';
                 const low52Class = (low52Num !== null && low52Num > 0) ? 'pos' : 'neg';
-                const neglect52 = stock.neglect52 ? stock.neglect52.toFixed(0) : '0';
+                const neg52Val = Number(stock.neglect52);
+                const neglect52 = (stock.neglect52 !== null && stock.neglect52 !== undefined && Number.isFinite(neg52Val)) ? neg52Val.toFixed(0) : '0';
                 
                 const high3yNum = (stock.high3y !== null && stock.high3y !== undefined && stock.high3y !== '') ? Number(stock.high3y) : null;
                 const low3yNum = (stock.low3y !== null && stock.low3y !== undefined && stock.low3y !== '') ? Number(stock.low3y) : null;
@@ -2278,11 +2280,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 const low3yStr = (low3yNum !== null && Number.isFinite(low3yNum)) ? window.dajavataFormatSignedPct(low3yNum, 1) : '-';
                 const high3yClass = (high3yNum !== null && high3yNum < 0) ? 'neg' : 'pos';
                 const low3yClass = (low3yNum !== null && low3yNum > 0) ? 'pos' : 'neg';
-                const neglect3y = stock.neglect3y ? stock.neglect3y.toFixed(0) : '0';
+                const neg3yVal = Number(stock.neglect3y);
+                const neglect3y = (stock.neglect3y !== null && stock.neglect3y !== undefined && Number.isFinite(neg3yVal)) ? neg3yVal.toFixed(0) : '0';
                 
-                const pbr = stock.PBR ? stock.PBR.toFixed(2) : '-';
-                const per = stock.PER ? stock.PER.toFixed(2) : '-';
-                const eps = stock.EPS ? new Intl.NumberFormat('ko-KR').format(stock.EPS) : '-';
+                const pbrVal = Number(stock.PBR);
+                const perVal = Number(stock.PER);
+                const epsVal = Number(stock.EPS);
+                const pbr = (stock.PBR !== null && stock.PBR !== undefined && stock.PBR !== '' && Number.isFinite(pbrVal) && pbrVal !== 0) ? pbrVal.toFixed(2) : '-';
+                const per = (stock.PER !== null && stock.PER !== undefined && stock.PER !== '' && Number.isFinite(perVal) && perVal !== 0) ? perVal.toFixed(2) : '-';
+                const eps = (stock.EPS !== null && stock.EPS !== undefined && stock.EPS !== '' && Number.isFinite(epsVal) && epsVal !== 0) ? new Intl.NumberFormat('ko-KR').format(Math.round(epsVal)) : '-';
                 
                 let marcapStr = '-';
                 if (stock.marcap) {
@@ -4154,7 +4160,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (mainHomeBox) mainHomeBox.style.display = isHome ? 'flex' : 'none';
         if (tableSection) tableSection.style.display = isHome ? 'none' : 'block';
         if (workspace) workspace.style.display = 'none';
-        if (scanner) scanner.style.display = 'none';
+        if (window.ChartScanner && window.ChartScanner.__loaded && typeof window.ChartScanner.hide === 'function') {
+            window.ChartScanner.hide();
+        } else if (scanner) {
+            scanner.style.display = 'none';
+        }
         if (quantHub) quantHub.style.display = 'none';
         if (communityHub) communityHub.style.display = 'none';
         if (proBox) proBox.style.display = 'none';
@@ -4584,8 +4594,19 @@ document.addEventListener('DOMContentLoaded', () => {
             updateUrlState({ view: 'formula-vault', id: null, name: null, tab: null, action: null });
         }
         setPageSeo('보조지표 도서관', '다자바타 큐레이션 커스텀 보조지표 · 캔들색칠 · 전략 및 패턴 신호 안내 및 원클릭 차트 적용');
-        if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
-            await window.ensureChartScannerLoaded();
+        if (fvBox && !window.ChartFormulaStudio) {
+            fvBox.innerHTML = `<div style="display:flex; flex-direction:column; align-items:center; justify-content:center; padding:80px 20px; color:var(--text-muted); gap:10px;"><div style="font-size:28px;">📚</div><div style="font-size:14px; font-weight:700; color:var(--text-main);">보조지표 도서관을 불러오는 중입니다...</div><div style="font-size:12px;">큐레이션 보조지표·캔들색칠·전략 신호 목록을 준비하고 있습니다.</div></div>`;
+        }
+        try {
+            if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
+                await window.ensureChartScannerLoaded();
+            }
+        } catch (err) {
+            if (currentMode === 'formula-vault' && fvBox) {
+                fvBox.innerHTML = `<div style="text-align:center; padding:72px 20px; color:var(--text-muted);"><div style="font-size:15px; font-weight:700; color:#f87171; margin-bottom:10px;">보조지표 도서관 스크립트를 불러오지 못했습니다.</div><button type="button" id="fv-retry-load-btn" style="padding:8px 16px; border-radius:8px; background:#3b82f6; color:#fff; border:none; font-weight:700; cursor:pointer;">다시 시도</button></div>`;
+                fvBox.querySelector('#fv-retry-load-btn')?.addEventListener('click', () => showFormulaVaultView(false));
+            }
+            return;
         }
         if (currentMode !== 'formula-vault') return;
         if (fvBox && window.ChartFormulaStudio && typeof window.ChartFormulaStudio.renderVaultPage === 'function') {

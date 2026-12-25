@@ -1011,8 +1011,8 @@
         const N = state.candles.length;
         const fromIdx = lr ? Math.max(0, Math.floor(lr.from) - 2) : 0;
         const toIdx = lr ? Math.min(N - 1, Math.ceil(lr.to) + 2) : N - 1;
-        const hPx = ctx.canvas.height || 600;
-        const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, ctx.canvas.width - 72);
+        const hPx = ctx.canvas.clientHeight || ctx.canvas.height || 600;
+        const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, (ctx.canvas.clientWidth || ctx.canvas.width) - 72);
 
         let barSpan = 6;
         if (toIdx > fromIdx) {
@@ -1153,13 +1153,13 @@
             }
         }
 
-        const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, ctx.canvas.width - 72);
-        const canvasH = ctx.canvas.height || 520;
+        const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, (ctx.canvas.clientWidth || ctx.canvas.width) - 72);
+        const canvasH = ctx.canvas.clientHeight || ctx.canvas.height || 520;
 
-        // Sync lower custom oscillator range smoothly if visible range shifted
+        // Sync lower custom oscillator range smoothly via rAF coalesce if visible range shifted
         const ui = V.getUiPrefs();
         if (ui.syncMainRange && document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
-            redrawOscCanvasesOnly();
+            scheduleOscRedraw();
         }
 
         const buyStack = new Map();
@@ -1503,6 +1503,15 @@
         return -1;
     }
 
+    let _oscRedrawRaf = 0;
+    function scheduleOscRedraw() {
+        if (_oscRedrawRaf) return;
+        _oscRedrawRaf = requestAnimationFrame(() => {
+            _oscRedrawRaf = 0;
+            redrawOscCanvasesOnly();
+        });
+    }
+
     function redrawOscCanvasesOnly() {
         const cards = getActiveOscCards();
         const hoverIdx = state.hoverTime != null ? findIndexByTime(state.hoverTime) : -1;
@@ -1790,6 +1799,7 @@
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-modal', 'true');
         const initBuiltinsCnt = getAllBuiltins().length;
+        const ownerMode = isOwnerStudio();
         overlay.setAttribute('aria-labelledby', 'cfs-search-modal-title');
         overlay.innerHTML = `
             <div class="cfs-modal">
@@ -1799,6 +1809,7 @@
                         <span class="cfs-modal-sub">내장 ${initBuiltinsCnt}대 지표 + 보조지표 도서관 원클릭 적용</span>
                     </div>
                     <div style="display:flex; gap:8px; align-items:center;">
+                        ${ownerMode ? '<button type="button" class="cfs-btn primary" id="cfs-owner-search-create">+ 새 수식 만들기</button>' : ''}
                         <button type="button" class="cfs-modal-close" id="cfs-search-close" aria-label="닫기">✕</button>
                     </div>
                 </div>
@@ -1974,6 +1985,9 @@
         searchInp.addEventListener('input', (e) => {
             query = e.target.value || '';
             renderTabsAndList();
+        });
+        overlay.querySelector('#cfs-owner-search-create')?.addEventListener('click', () => {
+            openEditorModal(null);
         });
         overlay.querySelector('#cfs-search-close').addEventListener('click', closeActiveModal);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeActiveModal(); });
@@ -2564,9 +2578,9 @@
             if (res.ok) {
                 box.className = 'cfs-validate-box ok';
                 const extras = [];
-                // Real-stock live preview on currently loaded chart candles
+                // Real-stock live preview on currently loaded chart candles (skipCache prevents LRU pollution)
                 if (state.candles.length >= 10 && draft.kind !== 'function') {
-                    const liveEval = E.evaluateFormula(draft, state.candles, ufs, `edprev_${Date.now()}`);
+                    const liveEval = E.evaluateFormula(draft, state.candles, ufs, `edprev_${Date.now()}`, { isOverseas: state.isOverseas, skipCache: true });
                     const stkLbl = state.stock && state.stock.name ? `${state.stock.name}(${state.candles.length}봉)` : `현재 차트(${state.candles.length}봉)`;
                     if (liveEval && liveEval.ok) {
                         const lastIdx = state.candles.length - 1;
@@ -2687,6 +2701,76 @@
     // ------------------------------------------------------------------------
     // Toolbar Binding & Global `/` Shortcut
     // ------------------------------------------------------------------------
+    function ensureGlobalEventsBound() {
+        if (window._cfsGlobalEventsBound) return;
+        window._cfsGlobalEventsBound = true;
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                if (state.activeParamPop) { closeParamPop(); return; }
+                if (state.activeModal) { closeActiveModal(); return; }
+            }
+            // [v133/v134] Owner-only stealth studio mode toggle: Ctrl + Shift + Alt + E (zero public buttons)
+            if (e.ctrlKey && e.shiftKey && e.altKey && (e.key === 'E' || e.key === 'e')) {
+                e.preventDefault();
+                const nextOn = !isOwnerStudio();
+                try {
+                    if (nextOn) localStorage.setItem(OWNER_STUDIO_KEY, '1');
+                    else localStorage.removeItem(OWNER_STUDIO_KEY);
+                } catch (err) {}
+                showOwnerToast(nextOn ? '🔧 오너 스튜디오 모드 ON (편집·새 수식·JSON 백업 표시)' : '📚 오너 스튜디오 모드 OFF (일반 방문자 뷰)');
+                renderActiveChipBar();
+                renderOscDrawer();
+                const vaultHost = document.getElementById('formula-vault-container');
+                if (vaultHost && getComputedStyle(vaultHost).display !== 'none') {
+                    renderVaultPage(vaultHost);
+                }
+                return;
+            }
+            if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                const tag = (e.target && e.target.tagName || '').toLowerCase();
+                if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+                const scannerBox = document.getElementById('chart-scanner-container');
+                if (scannerBox && getComputedStyle(scannerBox).display !== 'none') {
+                    e.preventDefault();
+                    openSearchModal('all');
+                }
+            }
+        });
+        let _cfsResizeTimer = 0;
+        window.addEventListener('resize', () => {
+            if (_cfsResizeTimer) clearTimeout(_cfsResizeTimer);
+            _cfsResizeTimer = setTimeout(() => {
+                _cfsResizeTimer = 0;
+                if (document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
+                    redrawOscCanvasesOnly();
+                }
+            }, 100);
+        }, { passive: true });
+        document.addEventListener('click', (e) => {
+            if (state.activeParamPop && !state.activeParamPop.contains(e.target) && !e.target.closest('[data-cfs-cfg]')) {
+                closeParamPop();
+            }
+        });
+        window.addEventListener('dajavata:vault-restored', (e) => {
+            const V = window.ChartFormulaVault;
+            if (!V) return;
+            if (e && e.detail && e.detail.reset && typeof V.resetAll === 'function') {
+                V.resetAll().then(recomputeAllActive);
+            } else {
+                V.init().then(recomputeAllActive);
+            }
+        });
+        window.addEventListener('dajavata:formula-vault-changed', (ev) => {
+            const r = ev && ev.detail && ev.detail.reason;
+            if (r === 'init') return;
+            if (state._vaultSyncTimer) clearTimeout(state._vaultSyncTimer);
+            state._vaultSyncTimer = setTimeout(() => {
+                state._vaultSyncTimer = 0;
+                recomputeAllActive();
+            }, 16);
+        });
+    }
+
     function bindToolbar(container, redrawCb) {
         state.container = container;
         state.redrawCb = redrawCb;
@@ -2712,70 +2796,7 @@
             btn.parentNode.insertBefore(hBtn, btn.nextSibling);
             applyHollowCandleMode(state.seriesRef);
         }
-        if (!window._cfsGlobalEventsBound) {
-            window._cfsGlobalEventsBound = true;
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape') {
-                    if (state.activeParamPop) { closeParamPop(); return; }
-                    if (state.activeModal) { closeActiveModal(); return; }
-                }
-                // [v133] Owner-only stealth studio mode toggle: Ctrl + Shift + Alt + E (zero public buttons)
-                if (e.ctrlKey && e.shiftKey && e.altKey && (e.key === 'E' || e.key === 'e')) {
-                    e.preventDefault();
-                    const nextOn = !isOwnerStudio();
-                    try {
-                        if (nextOn) localStorage.setItem(OWNER_STUDIO_KEY, '1');
-                        else localStorage.removeItem(OWNER_STUDIO_KEY);
-                    } catch (err) {}
-                    showOwnerToast(nextOn ? '🔧 오너 스튜디오 모드 ON (⚙ 칩 설정·수식 가이드 표시)' : '📚 오너 스튜디오 모드 OFF (일반 방문자 뷰)');
-                    renderActiveChipBar();
-                    renderOscDrawer();
-                    return;
-                }
-                if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                    const tag = (e.target && e.target.tagName || '').toLowerCase();
-                    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-                    const scannerBox = document.getElementById('chart-scanner-container');
-                    if (scannerBox && getComputedStyle(scannerBox).display !== 'none') {
-                        e.preventDefault();
-                        openSearchModal('all');
-                    }
-                }
-            });
-            let _cfsResizeTimer = 0;
-            window.addEventListener('resize', () => {
-                if (_cfsResizeTimer) clearTimeout(_cfsResizeTimer);
-                _cfsResizeTimer = setTimeout(() => {
-                    _cfsResizeTimer = 0;
-                    if (document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
-                        redrawOscCanvasesOnly();
-                    }
-                }, 100);
-            }, { passive: true });
-            document.addEventListener('click', (e) => {
-                if (state.activeParamPop && !state.activeParamPop.contains(e.target) && !e.target.closest('[data-cfs-cfg]')) {
-                    closeParamPop();
-                }
-            });
-            window.addEventListener('dajavata:vault-restored', (e) => {
-                const V = window.ChartFormulaVault;
-                if (!V) return;
-                if (e && e.detail && e.detail.reset && typeof V.resetAll === 'function') {
-                    V.resetAll().then(recomputeAllActive);
-                } else {
-                    V.init().then(recomputeAllActive);
-                }
-            });
-            window.addEventListener('dajavata:formula-vault-changed', (ev) => {
-                const r = ev && ev.detail && ev.detail.reason;
-                if (r === 'init') return;
-                if (state._vaultSyncTimer) clearTimeout(state._vaultSyncTimer);
-                state._vaultSyncTimer = setTimeout(() => {
-                    state._vaultSyncTimer = 0;
-                    recomputeAllActive();
-                }, 16);
-            });
-        }
+        ensureGlobalEventsBound();
         renderActiveChipBar();
         renderLegendRibbon();
         renderOscDrawer();
@@ -2791,6 +2812,7 @@
     // ------------------------------------------------------------------------
     async function renderVaultPage(container) {
         if (!container) return;
+        ensureGlobalEventsBound();
         const V = window.ChartFormulaVault;
         const E = window.ChartFormulaEngine;
         if (!V || !E) return;
@@ -2832,6 +2854,7 @@
         };
 
         const renderVaultShell = () => {
+            const ownerMode = isOwnerStudio();
             container.innerHTML = `
                 <div class="cfs-vault-page">
                     <div class="cfs-vault-header">
@@ -2840,6 +2863,11 @@
                             <p class="cfs-vault-sub">다자바타에 큐레이션·추가된 핵심 커스텀 보조지표, 캔들색칠, 전략·패턴 신호의 설명을 한눈에 확인하고 1클릭으로 AI 차트 스캐너에 바로 적용합니다.</p>
                         </div>
                         <div class="cfs-vault-actions">
+                            ${ownerMode ? `
+                                <button type="button" class="cfs-btn" id="cfs-owner-create-btn">+ 새 수식 만들기</button>
+                                <button type="button" class="cfs-btn" id="cfs-owner-export-btn">📤 JSON 백업</button>
+                                <button type="button" class="cfs-btn" id="cfs-owner-import-btn">📥 JSON 가져오기</button>
+                            ` : ''}
                             <button type="button" class="cfs-btn primary" id="cfs-vp-go-scanner">📈 차트 스캐너로 이동</button>
                         </div>
                     </div>
@@ -2852,6 +2880,43 @@
                 </div>
             `;
             container.querySelector('#cfs-vp-go-scanner').addEventListener('click', jumpToScannerFromVault);
+            container.querySelector('#cfs-owner-create-btn')?.addEventListener('click', () => {
+                openEditorModal(null, () => drawBody(false));
+            });
+            container.querySelector('#cfs-owner-export-btn')?.addEventListener('click', () => {
+                try {
+                    const bundle = V.exportBundle();
+                    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `dajavata_formulas_${new Date().toISOString().slice(0, 10)}.json`;
+                    a.click();
+                    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+                } catch (e) {}
+            });
+            container.querySelector('#cfs-owner-import-btn')?.addEventListener('click', () => {
+                const inp = document.createElement('input');
+                inp.type = 'file';
+                inp.accept = '.json,application/json';
+                inp.onchange = async () => {
+                    const file = inp.files && inp.files[0];
+                    if (!file) return;
+                    try {
+                        const txt = await file.text();
+                        const parsed = JSON.parse(txt);
+                        const res = V.importBundle(parsed);
+                        if (res && res.ok) {
+                            showOwnerToast(`📥 ${res.imported}개 수식을 가져왔습니다.`);
+                            drawBody(false);
+                        } else {
+                            alert((res && res.error) || '가져오기에 실패했습니다.');
+                        }
+                    } catch (e) {
+                        alert('유효한 JSON 수식 번들 파일이 아닙니다.');
+                    }
+                };
+                inp.click();
+            });
             const sInp = container.querySelector('#cfs-vp-search');
             if (sInp) {
                 sInp.addEventListener('input', (e) => {

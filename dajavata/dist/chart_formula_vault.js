@@ -44,6 +44,7 @@
     };
 
     let idbPromise = null;
+    const deletedBeforeInit = new Set();
 
     function genId(prefix = 'cf') {
         return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -176,11 +177,14 @@
     }
 
     function saveBackupShadowLs() {
-        // Keep a compact shadow copy in localStorage if under 450KB for instant synchronous boot
+        // Keep a compact shadow copy in localStorage if under 450KB for instant synchronous boot;
+        // remove stale shadow copy once exceeded so old deleted items never resurrect on boot.
         try {
             const str = JSON.stringify(mem.formulas);
             if (str.length < 450000) {
                 localStorage.setItem(LS_BACKUP_KEY, str);
+            } else {
+                localStorage.removeItem(LS_BACKUP_KEY);
             }
         } catch (e) {}
     }
@@ -277,10 +281,13 @@
                 } catch (e) { resolve([]); }
             });
             if (rows.length > 0) {
-                // [v133] Merge IDB rows with any formulas mutated in-memory before init() resolved (prevents async race overwrite)
+                // [v134] Merge IDB rows with any formulas mutated or deleted in-memory before init() resolved
                 const mergedMap = new Map();
-                rows.map(normalizeFormula).filter(Boolean).forEach(r => mergedMap.set(r.id, r));
+                rows.map(normalizeFormula).filter(Boolean).forEach(r => {
+                    if (!deletedBeforeInit.has(r.id)) mergedMap.set(r.id, r);
+                });
                 mem.formulas.forEach(cur => {
+                    if (deletedBeforeInit.has(cur.id)) return;
                     const prev = mergedMap.get(cur.id);
                     if (!prev || String(cur.updatedAt || '') >= String(prev.updatedAt || '')) {
                         mergedMap.set(cur.id, cur);
@@ -288,6 +295,7 @@
                 });
                 mem.formulas = Array.from(mergedMap.values())
                     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+                deletedBeforeInit.clear();
             } else if (mem.formulas.length > 0) {
                 // Migrate shadow LS entries into IndexedDB
                 await replaceAllInIdb(mem.formulas);
@@ -457,6 +465,7 @@
     function saveFormula(raw) {
         const norm = normalizeFormula(raw);
         if (!norm) return null;
+        deletedBeforeInit.delete(norm.id);
         const existingIdx = mem.formulas.findIndex(f => f.id === norm.id);
         norm.updatedAt = new Date().toISOString();
         if (existingIdx >= 0) {
@@ -478,6 +487,7 @@
     }
 
     function deleteFormula(id) {
+        if (!mem.ready) deletedBeforeInit.add(id);
         mem.formulas = mem.formulas.filter(f => f.id !== id);
         mem.activeIds = mem.activeIds.filter(x => x !== id);
         mem.hiddenIds = mem.hiddenIds.filter(x => x !== id);

@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v133" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v134" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -446,7 +446,7 @@ def main():
         and "autoDetectUsMarketForCode" in tr_js
         and "fetchOrReuse(!!forceFetch" in ch_js
         and "pretendardvariable-dynamic-subset.min.css" in read_text(DIST / "privacy.html")
-        and "19대 차트 퀀트 랩 엔진" in idx_html,
+        and "33대 차트 퀀트 랩 엔진" in idx_html,
     )
     check(
         "v107 Loupist 6-Feature Pack (AI Prompt Copy, 0-LLM Thesis/Kill-Switch, Devil's Advocate, Cost/OOS Backtest, Hidden Theme Overlap, [[Wikilinks]] & Obsidian .md)",
@@ -641,8 +641,8 @@ def main():
         (DIST / "data" / "rrg_history.json").exists()
         and "v.indexOf('quant-') === 0" in idx_html
         and "/light/style.css" not in idx_html
-        and "/guide/chart-scanner.html" in idx_html
-        and "/guide/chart-scanner.html" in llms_txt
+        and "/guide/" in idx_html
+        and "/guide/chart-scanner" in llms_txt
         and "Strict-Transport-Security" in headers_txt
         and "/guide/*.html" in headers_txt
         and "openScannerShortcutsModal" in cs_js
@@ -902,12 +902,9 @@ def main():
     umn_py = (BACKEND / "update_market_note.py").read_text(encoding="utf-8")
     check(
         "v133 Post-v132 Master Package & Curated Indicator Library (Batchers, Backend XSS/Dedup, Stealth Owner Mode, Clean View, Replay, Parallel Loader, SW Cache-First, SEO Guide)",
-        "dajavata-static-v133" in sw_txt
-        and "isVersionedAsset" in sw_txt
+        "isVersionedAsset" in sw_txt
         and "loadScriptsOrderedParallel" in idx_html
         and "보조지표 도서관" in idx_html
-        and "chart_formula_studio.js?v=11" in idx_html
-        and "chart_scanner.js?v=108" in idx_html
         and (DIST / "guide" / "formula-studio.html").is_file()
         and "dajavata_owner_studio_v1" in cfs_js
         and "closeAllModals" in cfs_js
@@ -932,6 +929,40 @@ def main():
         and "raw_xml_fname.split(\"/\")[-1]" in unw_py
         and "_IMPORT_DEDUP_SET" in main_py
         and "data:text/javascript" in main_py,
+    )
+    m_cal_render = re.search(r"function renderCalendarView\([\s\S]{0,400}", qh_js)
+    check(
+        "v134 Post-v133 Full Master Package (Zero Calendar Recursion, Backend List+Pooling+SVG Block, True Neglect52, Scanner Cache+HiDPI+Backtest V2/CF, RRG Breakouts, KR Calendar SEIBro/IPO, 6J Precision, Guide Hub)",
+        "dajavata-static-v134" in sw_txt
+        and "ignoreSearch: true" in sw_txt
+        and "chart_scanner.js?v=109" in idx_html
+        and "chart_formula_studio.js?v=12" in idx_html
+        and "_loadedUrls" in idx_html
+        and "<script defer src=\"app.js?v=95\">" in idx_html
+        and (DIST / "guide" / "index.html").is_file()
+        and "Content-Security-Policy-Report-Only" in read_text(DIST / "_headers")
+        and bool(m_cal_render) and "render();" not in m_cal_render.group(0)
+        and "ensureMarketNoteCacheLoaded" in qh_js
+        and "seibro_api" in qh_js
+        and "renderMainHomeDashboardSafe(true)" in ch_js
+        and "mh-rrg-breakout-strip" in ch_js
+        and "async function _fetchLiveChartDatasetNetwork(" in cs_js
+        and "function getCanvasLogicalW(" in cs_js
+        and "ChartQuantLabV2.getBacktestEntrySets" in cql_js
+        and "ChartFormulaStudio.getBacktestEntrySets" in cql_js
+        and "scheduleOscRedraw" in cfs_js
+        and "cfs-owner-create-btn" in cfs_js
+        and "deletedBeforeInit" in cfv_js
+        and "reg(['ta.valuewhen']" in cfe_js
+        and "priceDecimals" in tr_js
+        and "btn-snap-krx-ticks" in tr_js
+        and "dajavata:xray-updated" in pro_js
+        and "xray.userEdited === true" in (DIST / "market_note.js").read_text(encoding="utf-8")
+        and "from typing import Any, Dict, List, Optional" in main_py
+        and "TRUST_CLOUDFLARE_PROXY" in main_py
+        and "_ALLOWED_CHART_PERIODS" in main_py
+        and "requests.get(" not in main_py
+        and "high52 - current_price" in ut_py,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

@@ -176,7 +176,8 @@ def calculate_stock_metrics(code, df_krx):
         low52 = min(l52_pool)
         high52_change = max(0.0, ((high52 / current_price) - 1) * 100)
         low52_change = min(0.0, ((low52 / current_price) - 1) * 100)
-        neglect52 = max(0.0, min(100.0, ((current_price - low52) / (high52 - low52)) * 100)) if high52 > low52 else 0.0
+        # [v134 P0-6] 52주 소외지수 통일: 52주 저점(바닥·소외)=100, 52주 고점(강세)=0
+        neglect52 = max(0.0, min(100.0, ((high52 - current_price) / (high52 - low52)) * 100)) if high52 > low52 else 0.0
         
         # 3년 (거래정지/무거래일의 High=0, Low=0 이상치 제외 + 유효 종가 및 현재가 포함)
         valid_h3y = df.loc[df['High'] > 0, 'High']
@@ -188,7 +189,7 @@ def calculate_stock_metrics(code, df_krx):
         low3y = min(l3y_pool)
         high3y_change = max(0.0, ((high3y / current_price) - 1) * 100)
         low3y_change = min(0.0, ((low3y / current_price) - 1) * 100)
-        neglect3y = max(0.0, min(100.0, ((current_price - low3y) / (high3y - low3y)) * 100)) if high3y > low3y else 0.0
+        neglect3y = max(0.0, min(100.0, ((high3y - current_price) / (high3y - low3y)) * 100)) if high3y > low3y else 0.0
         
         # 기대수익률 (단순 예시)
         exp_return = max(0.0, high52_change)
@@ -360,7 +361,7 @@ async def main():
                                     l52_px = min(raw_l52, live_price) if raw_l52 > 0 else live_price
                                     h52_chg = max(0.0, ((h52_px / live_price) - 1.0) * 100.0)
                                     l52_chg = min(0.0, ((l52_px / live_price) - 1.0) * 100.0)
-                                    neg52 = max(0.0, min(100.0, ((live_price - l52_px) / (h52_px - l52_px)) * 100.0)) if h52_px > l52_px else 0.0
+                                    neg52 = max(0.0, min(100.0, ((h52_px - live_price) / (h52_px - l52_px)) * 100.0)) if h52_px > l52_px else 0.0
                                     m_entry['high52'] = float(h52_chg)
                                     m_entry['low52'] = float(l52_chg)
                                     m_entry['neglect52'] = float(neg52)
@@ -371,7 +372,7 @@ async def main():
                                     l3y_px = min(raw_l3y, live_price) if raw_l3y > 0 else live_price
                                     h3y_chg = max(0.0, ((h3y_px / live_price) - 1.0) * 100.0)
                                     l3y_chg = min(0.0, ((l3y_px / live_price) - 1.0) * 100.0)
-                                    neg3y = max(0.0, min(100.0, ((live_price - l3y_px) / (h3y_px - l3y_px)) * 100.0)) if h3y_px > l3y_px else 0.0
+                                    neg3y = max(0.0, min(100.0, ((h3y_px - live_price) / (h3y_px - l3y_px)) * 100.0)) if h3y_px > l3y_px else 0.0
                                     m_entry['high3y'] = float(h3y_chg)
                                     m_entry['low3y'] = float(l3y_chg)
                                     m_entry['neglect3y'] = float(neg3y)

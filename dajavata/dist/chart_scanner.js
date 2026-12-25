@@ -1759,14 +1759,14 @@
         if (liveChartInFlight.has(cacheKey)) {
             return liveChartInFlight.get(cacheKey);
         }
-        const reqPromise = _fetchLiveChartDatasetCore(stock, tf, cacheKey).finally(() => {
+        const reqPromise = _fetchLiveChartDatasetNetwork(stock, tf, cacheKey).finally(() => {
             liveChartInFlight.delete(cacheKey);
         });
         liveChartInFlight.set(cacheKey, reqPromise);
         return reqPromise;
     }
 
-    async function _fetchLiveChartDatasetCore(stock, tf, cacheKey) {
+    async function _fetchLiveChartDatasetNetwork(stock, tf, cacheKey) {
         const isOverseas = isOverseasStock(stock.code, stock.market);
 
         let periodType = 'dayCandle';
@@ -4801,8 +4801,8 @@
                 ctx.save();
                 ctx.font = 'bold 11px sans-serif';
                 const gw = ctx.measureText(guideText).width + 16;
-                const gx = Math.min(ctx.canvas.width - gw - 10, Math.max(10, currentX + 14));
-                const gy = Math.max(24, Math.min(ctx.canvas.height - 30, currentY + 16));
+                const gx = Math.min(getCanvasLogicalW(ctx) - gw - 10, Math.max(10, currentX + 14));
+                const gy = Math.max(24, Math.min(getCanvasLogicalH(ctx) - 30, currentY + 16));
                 ctx.fillStyle = 'rgba(13, 22, 40, 0.92)';
                 ctx.fillRect(gx, gy - 12, gw, 24);
                 ctx.strokeStyle = '#38bdf8';
@@ -4969,6 +4969,15 @@
         window.addEventListener('mouseup', window._csDrawWindowMouseUp);
     }
 
+    function getCanvasLogicalW(ctx) {
+        const cv = ctx && ctx.canvas;
+        return cv ? (cv.clientWidth || cv.width || 0) : 0;
+    }
+    function getCanvasLogicalH(ctx) {
+        const cv = ctx && ctx.canvas;
+        return cv ? (cv.clientHeight || cv.height || 0) : 0;
+    }
+
     function resizeDrawingOverlay() {
         const overlay = document.getElementById('cs-drawing-overlay');
         const box = document.getElementById('cs-chart-canvas-box');
@@ -4977,8 +4986,11 @@
         const h = box.clientHeight;
         if (w < 40 || h < 40) return;
 
-        overlay.width = w;
-        overlay.height = h;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        overlay.style.width = `${w}px`;
+        overlay.style.height = `${h}px`;
+        overlay.width = Math.round(w * dpr);
+        overlay.height = Math.round(h * dpr);
         redrawDrawings();
     }
 
@@ -4986,7 +4998,9 @@
         const overlay = document.getElementById('cs-drawing-overlay');
         if (!overlay) return;
         const ctx = overlay.getContext('2d');
-        ctx.clearRect(0, 0, overlay.width, overlay.height);
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, getCanvasLogicalW(ctx), getCanvasLogicalH(ctx));
 
         // -1. 커스텀 수식 강세/약세 패턴 배경 수직 음영 (최하단 레이어 · 다중 투명도 자동 보정)
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.drawBackground === 'function' && state.chartInstance && state.candlestickSeries) {
@@ -5885,8 +5899,8 @@
 
     function renderInvestorAccumOnCanvas(ctx, chart, series, accumData) {
         if (!accumData || !chart || !series) return;
-        const W = ctx.canvas.width;
-        const H = ctx.canvas.height;
+        const W = getCanvasLogicalW(ctx);
+        const H = getCanvasLogicalH(ctx);
         const rightAxisX = Math.max(100, W - getRightPriceScaleWidth(chart, 64));
         const maxBarW = Math.min(125, Math.max(60, W * 0.14));
         const isOverseas = accumData.mode === 'US_VPVR';
@@ -6085,7 +6099,7 @@
     function renderICTZonesOnCanvas(ctx, chart, series, zones) {
         if (!zones || zones.length === 0 || !chart || !series) return;
         const timeScale = chart.timeScale();
-        const rightCoord = Math.max(100, ctx.canvas.width - getRightPriceScaleWidth(chart, 60));
+        const rightCoord = Math.max(100, getCanvasLogicalW(ctx) - getRightPriceScaleWidth(chart, 60));
 
         const colors = {
             'Bullish FVG': { fill: 'rgba(16, 185, 129, 0.20)', stroke: '#10b981', label: 'Bullish FVG' },
@@ -6100,7 +6114,7 @@
 
         const activeZones = selectDisplayICTZones(zones, 'chart');
         const isOverseas = anyAlphabet(state.selectedStockCode);
-        const canvasH = ctx.canvas.height || 800;
+        const canvasH = getCanvasLogicalH(ctx) || 800;
 
         activeZones.forEach(z => {
             const yTop = series.priceToCoordinate(z.top);
@@ -6248,7 +6262,7 @@
         }
         // 2. 수평선 (Horizontal Line — 실제 가격 + 현재가 대비 괴리율 표시)
         else if (shape.type === 'horizontal') {
-            const lineRight = Math.max(80, ctx.canvas.width - 66);
+            const lineRight = Math.max(80, getCanvasLogicalW(ctx) - 66);
             const hClr = shape.color || (isLightTheme ? '#0284c7' : '#38bdf8');
             ctx.strokeStyle = hClr;
             ctx.setLineDash(shape.dashed === false ? [] : (shape.dashed ? [6, 4] : [5, 4]));
@@ -6274,7 +6288,7 @@
             ctx.font = 'bold 11px Pretendard, sans-serif';
             const tw = ctx.measureText(hLabel).width + 14;
             const bx = Math.max(8, lineRight - tw - 6);
-            const by = Math.max(4, Math.min(ctx.canvas.height - 24, shape.y - 22));
+            const by = Math.max(4, Math.min(getCanvasLogicalH(ctx) - 24, shape.y - 22));
             ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.95)' : 'rgba(15, 23, 42, 0.92)';
             ctx.fillRect(bx, by, tw, 19);
             ctx.strokeStyle = hClr;
@@ -6321,9 +6335,9 @@
                 const lbl = `⚓ AVWAP ${formatPrice(avRes.lastPrice, isOverseas)} (${gap >= 0 ? '+' : ''}${gap.toFixed(1)}%)`;
                 ctx.font = '800 10.5px Pretendard, sans-serif';
                 const tw = ctx.measureText(lbl).width + 12;
-                const lineRight = Math.max(80, ctx.canvas.width - 66);
+                const lineRight = Math.max(80, getCanvasLogicalW(ctx) - 66);
                 const bx = Math.max(8, Math.min(lineRight - tw - 4, pLast.x - tw + 4));
-                const by = Math.max(6, Math.min(ctx.canvas.height - 24, pLast.y - 20));
+                const by = Math.max(6, Math.min(getCanvasLogicalH(ctx) - 24, pLast.y - 20));
                 ctx.fillStyle = lineClr;
                 ctx.fillRect(bx, by, tw, 18);
                 if (isLightSwatch) {
@@ -6459,8 +6473,8 @@
             ctx.font = 'bold 11.5px Pretendard, monospace';
             const cardW = Math.max(ctx.measureText(line1).width, line2 ? ctx.measureText(line2).width : 0) + 20;
             const cardH = line2 ? 38 : 24;
-            const cx = Math.max(8, Math.min(ctx.canvas.width - cardW - 68, (shape.startX + shape.endX) / 2 - cardW / 2));
-            const cy = Math.max(6, Math.min(ctx.canvas.height - cardH - 6, isUp ? (yMin - cardH - 6) : (yMin + h + 6)));
+            const cx = Math.max(8, Math.min(getCanvasLogicalW(ctx) - cardW - 68, (shape.startX + shape.endX) / 2 - cardW / 2));
+            const cy = Math.max(6, Math.min(getCanvasLogicalH(ctx) - cardH - 6, isUp ? (yMin - cardH - 6) : (yMin + h + 6)));
 
             ctx.fillStyle = isLightTheme ? 'rgba(255, 255, 255, 0.96)' : 'rgba(15, 23, 42, 0.94)';
             ctx.fillRect(cx, cy, cardW, cardH);
@@ -6525,7 +6539,7 @@
             const minX = Math.min(x1, x2);
             const maxX = Math.max(x1, x2);
             const lineLeft = Math.max(0, minX - 20);
-            const lineRight = Math.max(ctx.canvas.width - 60, maxX + 180);
+            const lineRight = Math.max(getCanvasLogicalW(ctx) - 60, maxX + 180);
 
             // 레벨 사이 영역 투명 색상 밴드 채우기
             for (let i = 0; i < levels.length - 1; i++) {
@@ -6939,7 +6953,7 @@
                     ctx.setLineDash([4, 3]);
                     ctx.beginPath();
                     ctx.moveTo(pts[2].x, y);
-                    ctx.lineTo(ctx.canvas.width - 60, y);
+                    ctx.lineTo(getCanvasLogicalW(ctx) - 60, y);
                     ctx.stroke();
                     ctx.setLineDash([]);
 
@@ -6958,12 +6972,12 @@
 
             seq.forEach(n => {
                 const lineX = Math.min(x1, x2) + dx * n;
-                if (lineX < ctx.canvas.width) {
+                if (lineX < getCanvasLogicalW(ctx)) {
                     ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
                     ctx.setLineDash([3, 3]);
                     ctx.beginPath();
                     ctx.moveTo(lineX, 0);
-                    ctx.lineTo(lineX, ctx.canvas.height);
+                    ctx.lineTo(lineX, getCanvasLogicalH(ctx));
                     ctx.stroke();
                     ctx.setLineDash([]);
 
@@ -7021,7 +7035,7 @@
                 { ratio: 1.0, color: '#ef4444', label: '1.0' }
             ];
 
-            const rayLen = Math.max(ctx.canvas.width, ctx.canvas.height) * 2;
+            const rayLen = Math.max(getCanvasLogicalW(ctx), getCanvasLogicalH(ctx)) * 2;
             fanLevels.forEach(lvl => {
                 const targetY = p1.y + dy * lvl.ratio;
                 const rdx = dx;
@@ -7090,13 +7104,13 @@
             const anchorX = p3.x;
             fibRatios.forEach(lvl => {
                 const lx = anchorX + baseInterval * lvl.r;
-                if (lx >= 0 && lx <= ctx.canvas.width) {
+                if (lx >= 0 && lx <= getCanvasLogicalW(ctx)) {
                     ctx.strokeStyle = lvl.color;
                     ctx.setLineDash([4, 3]);
                     ctx.lineWidth = (lvl.r === 0.618 || lvl.r === 1.0 || lvl.r === 1.618) ? 1.5 : 1;
                     ctx.beginPath();
                     ctx.moveTo(lx, 0);
-                    ctx.lineTo(lx, ctx.canvas.height);
+                    ctx.lineTo(lx, getCanvasLogicalH(ctx));
                     ctx.stroke();
                     ctx.setLineDash([]);
 
@@ -7330,7 +7344,7 @@
                 { r: 1.0, color: '#ef4444', label: 'P3' }
             ];
 
-            const rayLen = Math.max(ctx.canvas.width, ctx.canvas.height) * 2;
+            const rayLen = Math.max(getCanvasLogicalW(ctx), getCanvasLogicalH(ctx)) * 2;
             fanRatios.forEach(lvl => {
                 const ix = p2.x + (p3.x - p2.x) * lvl.r;
                 const iy = p2.y + (p3.y - p2.y) * lvl.r;
@@ -7378,7 +7392,7 @@
                 { mult: 1 / 8, label: '8x1', color: '#8b5cf6' }
             ];
 
-            const rayDistance = Math.max(ctx.canvas.width, ctx.canvas.height) * 1.5;
+            const rayDistance = Math.max(getCanvasLogicalW(ctx), getCanvasLogicalH(ctx)) * 1.5;
 
             gannLevels.forEach(lvl => {
                 const targetDy = dx * baseSlope * lvl.mult;
@@ -7565,17 +7579,17 @@
 
             const startX = p1.x;
             const leftCount = Math.ceil(startX / dx);
-            const rightCount = Math.ceil((ctx.canvas.width - startX) / dx);
+            const rightCount = Math.ceil((getCanvasLogicalW(ctx) - startX) / dx);
 
             ctx.lineWidth = 1.2;
             for (let k = -leftCount; k <= rightCount; k++) {
                 const lx = startX + k * dx;
-                if (lx >= 0 && lx <= ctx.canvas.width) {
+                if (lx >= 0 && lx <= getCanvasLogicalW(ctx)) {
                     ctx.strokeStyle = k === 0 ? '#38bdf8' : (k === 1 ? '#f59e0b' : 'rgba(56, 189, 248, 0.45)');
                     ctx.setLineDash(k === 0 || k === 1 ? [] : [4, 4]);
                     ctx.beginPath();
                     ctx.moveTo(lx, 0);
-                    ctx.lineTo(lx, ctx.canvas.height);
+                    ctx.lineTo(lx, getCanvasLogicalH(ctx));
                     ctx.stroke();
                     ctx.setLineDash([]);
 
@@ -7604,12 +7618,12 @@
             ctx.setLineDash([3, 3]);
             ctx.beginPath();
             ctx.moveTo(0, baseY);
-            ctx.lineTo(ctx.canvas.width, baseY);
+            ctx.lineTo(getCanvasLogicalW(ctx), baseY);
             ctx.stroke();
             ctx.setLineDash([]);
 
             const leftCount = Math.ceil(p1.x / diameter);
-            const rightCount = Math.ceil((ctx.canvas.width - p1.x) / diameter);
+            const rightCount = Math.ceil((getCanvasLogicalW(ctx) - p1.x) / diameter);
 
             for (let k = -leftCount; k <= rightCount; k++) {
                 const arcCenterX = p1.x + k * diameter + radius;
@@ -7645,11 +7659,11 @@
             ctx.setLineDash([3, 3]);
             ctx.beginPath();
             ctx.moveTo(0, midY);
-            ctx.lineTo(ctx.canvas.width, midY);
+            ctx.lineTo(getCanvasLogicalW(ctx), midY);
             ctx.moveTo(0, midY - amplitude);
-            ctx.lineTo(ctx.canvas.width, midY - amplitude);
+            ctx.lineTo(getCanvasLogicalW(ctx), midY - amplitude);
             ctx.moveTo(0, midY + amplitude);
-            ctx.lineTo(ctx.canvas.width, midY + amplitude);
+            ctx.lineTo(getCanvasLogicalW(ctx), midY + amplitude);
             ctx.stroke();
             ctx.setLineDash([]);
 
@@ -7657,7 +7671,7 @@
             ctx.lineWidth = 2.2;
             ctx.beginPath();
             const stepPx = 3;
-            for (let x = 0; x <= ctx.canvas.width; x += stepPx) {
+            for (let x = 0; x <= getCanvasLogicalW(ctx); x += stepPx) {
                 const phase = ((x - p1.x) / wavelength) * Math.PI * 2;
                 const y = midY - amplitude * Math.sin(phase);
                 if (x === 0) ctx.moveTo(x, y);
@@ -7747,8 +7761,8 @@
                     handles.push({ x: avRes.points[0].x, y: avRes.points[0].y, clr: '#10b981' });
                 }
             } else if (shape.type === 'horizontal' && Number.isFinite(shape.y)) {
-                handles.push({ x: Math.max(40, ctx.canvas.width * 0.25), y: shape.y });
-                handles.push({ x: Math.max(80, ctx.canvas.width * 0.65), y: shape.y });
+                handles.push({ x: Math.max(40, getCanvasLogicalW(ctx) * 0.25), y: shape.y });
+                handles.push({ x: Math.max(80, getCanvasLogicalW(ctx) * 0.65), y: shape.y });
             } else {
                 if (Number.isFinite(shape.startX) && Number.isFinite(shape.startY)) handles.push({ x: shape.startX, y: shape.startY });
                 if (Number.isFinite(shape.endX) && Number.isFinite(shape.endY)) handles.push({ x: shape.endX, y: shape.endY });
@@ -11526,6 +11540,9 @@
                 }
             });
         });
+        if (_savedListScrollTop > 0) {
+            listContainer.scrollTop = _savedListScrollTop;
+        }
     }
 
     // -------------------------------------------------------------
@@ -12480,7 +12497,7 @@
         if (!briefingEl) return;
 
         const tfLabel = getTimeframeLabel(state.activeTimeframe);
-        const isOverseas = anyAlphabet(stock.code);
+        const isOverseas = isOverseasStock(stock.code, stock.market);
 
         // 1. 최근 타점 신호 표 (ICT Mitigation & HTS Signals)
         const allSignals = [];
@@ -13400,7 +13417,7 @@
             if (entryPx <= 0) continue;
             const tpPx = isShort ? entryPx * (1 - tpPct / 100) : entryPx * (1 + tpPct / 100);
             const slPx = isShort ? entryPx * (1 + slPct / 100) : entryPx * (1 - slPct / 100);
-            let exitIdx = Math.min(candles.length - 1, entryBarIdx + maxHold);
+            let exitIdx = Math.min(candles.length - 1, fillMode === 'next_open' ? (entryBarIdx + Math.max(1, maxHold) - 1) : (entryBarIdx + maxHold));
             let exitPx = Number(candles[exitIdx].close || entryPx);
             let reason = '만기';
 
@@ -14070,7 +14087,7 @@
             slot.innerHTML = '';
             return;
         }
-        const isOverseas = anyAlphabet(stock.code);
+        const isOverseas = isOverseasStock(stock.code, stock.market);
         const maxEvalIdx = (state.replayMode && Number.isFinite(Number(state.replayIdx)))
             ? Math.min(fullBars.length - 1, Math.max(0, Number(state.replayIdx)))
             : (fullBars.length - 1);
@@ -15653,7 +15670,7 @@
                 window.ChartFormulaStudio.closeAllModals();
             }
             closeScannerShortcutsModal();
-            ['cs-shortcut-modal', 'cs-alerts-modal'].forEach(mid => {
+            ['cs-shortcut-modal', 'cs-alerts-modal', 'cs-ql2-popover', 'cs-my-pos-popover', 'cs-replay-report-modal'].forEach(mid => {
                 const el = document.getElementById(mid);
                 if (el) {
                     if (typeof el._csModalClose === 'function') el._csModalClose();
@@ -16006,11 +16023,16 @@
             ? window.ChartQuantLab.exportPresetSnapshot() : {};
         const ql2Keys = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function')
             ? window.ChartQuantLabV2.getActiveKeys() : [];
+        const cfActiveIds = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function')
+            ? window.ChartFormulaVault.getActiveFormulas().map(f => f.id) : [];
+        const hollowCandles = !!(window.ChartFormulaVault && typeof window.ChartFormulaVault.getUiPrefs === 'function' && window.ChartFormulaVault.getUiPrefs().hollowCandles);
         const entry = {
             id: 'up-' + Date.now(),
             name: name.trim().slice(0, 24),
             ql: qlSnap,
             ql2: ql2Keys,
+            cfActiveIds,
+            hollowCandles,
             logScale: !!state.logScale,
             invertPriceScale: !!state.invertPriceScale,
             showICTZones: !!state.showICTZones,
@@ -16029,6 +16051,25 @@
         }
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function' && Array.isArray(p.ql2)) {
             window.ChartQuantLabV2.applyCustomKeys(p.ql2);
+        }
+        if (typeof p.showICTZones === 'boolean') {
+            state.showICTZones = p.showICTZones;
+            const ictBtn = document.querySelector('button.cs-ind-btn[data-ind="ict-zones"]');
+            if (ictBtn) ictBtn.classList.toggle('active', state.showICTZones);
+        }
+        if (Array.isArray(p.cfActiveIds) && window.ChartFormulaVault) {
+            const cfV = window.ChartFormulaVault;
+            if (typeof cfV.clearAllActive === 'function') cfV.clearAllActive();
+            p.cfActiveIds.forEach(fid => {
+                if (!cfV.getById(fid) && typeof cfV.installFromLibrary === 'function') cfV.installFromLibrary(fid, false);
+                if (typeof cfV.setActive === 'function') cfV.setActive(fid, true);
+            });
+            if (typeof p.hollowCandles === 'boolean' && typeof cfV.updateUiPrefs === 'function') {
+                cfV.updateUiPrefs({ hollowCandles: p.hollowCandles });
+            }
+            if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.recomputeAllActive === 'function') {
+                window.ChartFormulaStudio.recomputeAllActive();
+            }
         }
         if (typeof p.logScale === 'boolean') {
             const lChk = document.getElementById('cs-chk-log-scale');
@@ -16575,8 +16616,9 @@
 
         // Backward slider scrub: drop open paper position entered after the new cursor bar (prevents negative-time trade)
         if (clamped < prevIdx && state.replayPaper && state.replayPaper.pos) {
-            const entTs = state.replayPaper.pos.entryTime ? toTs(state.replayPaper.pos.entryTime) : -Infinity;
-            if (entTs > lastTs) {
+            const posRef = state.replayPaper.pos;
+            const entTs = posRef.entryTime ? toTs(posRef.entryTime) : -Infinity;
+            if ((Number.isFinite(posRef.entryIdx) && clamped < posRef.entryIdx) || entTs > lastTs) {
                 state.replayPaper.pos = null;
             }
         }
@@ -16743,7 +16785,7 @@
         const openPos = (side) => {
             const slP = state.replaySlPct > 0 ? (side === 'short' ? curC.close * (1 + state.replaySlPct / 100) : curC.close * (1 - state.replaySlPct / 100)) : 0;
             const tpP = state.replayTpPct > 0 ? (side === 'short' ? curC.close * (1 - state.replayTpPct / 100) : curC.close * (1 + state.replayTpPct / 100)) : 0;
-            pp.pos = { side, entry: curC.close, slPrice: slP, tpPrice: tpP };
+            pp.pos = { side, entry: curC.close, slPrice: slP, tpPrice: tpP, entryTime: curC.time, entryIdx: state.replayIdx };
             renderReplayDeck();
         };
         const buyBtn = deck.querySelector('#cs-rp-buy');
@@ -16763,8 +16805,8 @@
     // =========================================================================
     function renderVrvpOnCanvas(ctx, chart, series, candles) {
         if (!ctx || !chart || !series || !Array.isArray(candles) || candles.length < 10) return;
-        const W = ctx.canvas.width || 0;
-        const H = ctx.canvas.height || 0;
+        const W = getCanvasLogicalW(ctx) || 0;
+        const H = getCanvasLogicalH(ctx) || 0;
         if (W < 180 || H < 120) return;
         let vr = null;
         try { vr = chart.timeScale().getVisibleLogicalRange(); } catch (e) {}
@@ -17346,9 +17388,22 @@
             if (isIntraday) {
                 const cached1D = liveChartMemCache.get(`${code}:1D`);
                 if (cached1D && cached1D.dataset && Array.isArray(cached1D.dataset.candles) && cached1D.dataset.candles.length >= 10) {
-                    baseForAgg = isReplay && lastDay
-                        ? cached1D.dataset.candles.filter(c => timeToDayStr(c.time) <= lastDay)
-                        : cached1D.dataset.candles;
+                    if (isReplay && lastDay) {
+                        const pastDays = cached1D.dataset.candles.filter(c => timeToDayStr(c.time) < lastDay);
+                        const curDayBars = sourceCandles.filter(c => timeToDayStr(c.time) === lastDay);
+                        baseForAgg = curDayBars.length
+                            ? [...pastDays, {
+                                time: lastDay,
+                                open: curDayBars[0].open,
+                                high: Math.max(...curDayBars.map(b => Number(b.high) || 0)),
+                                low: Math.min(...curDayBars.map(b => Number(b.low) || Infinity)),
+                                close: curDayBars[curDayBars.length - 1].close,
+                                volume: curDayBars.reduce((acc, b) => acc + (Number(b.volume) || 0), 0)
+                            }]
+                            : pastDays;
+                    } else {
+                        baseForAgg = cached1D.dataset.candles;
+                    }
                 }
             }
             higherCandles = aggregateToHigherTfCandles(baseForAgg, targetTf);
@@ -17389,7 +17444,7 @@
         const isLight = document.body && document.body.classList.contains('light-theme');
         const ts = state.splitMtfChart.timeScale();
         const cs = state.splitMtfSeries;
-        const isOv = state.currentStock ? anyAlphabet(state.currentStock.code) : false;
+        const isOv = state.currentStock ? isOverseasStock(state.currentStock.code, state.currentStock.market) : false;
         const rightEdge = Math.max(40, w - 62);
 
         // 1. [Phase 1 #2] Higher-TF ICT·SMC Zones (OB / FVG / IFVG / BPR)
@@ -17599,7 +17654,7 @@
                     }
                     ctx.restore();
                 } else if (f.kind === 'indicator' && f.scale === 'price') {
-                    const res = cfE.evaluateFormula(f, candles, ufs, dsKey);
+                    const res = cfE.evaluateFormula(f, candles, ufs, dsKey, { isOverseas: isOv });
                     if (!res || !res.ok || !Array.isArray(res.plots)) return;
                     res.plots.forEach(pl => {
                         ctx.save();
@@ -17621,9 +17676,10 @@
                     });
                 }
             });
-        } else if (state.splitMtfSeries) {
+        } else if (state.splitMtfSeries && state._splitMtfHollowSeries === cs && state._splitMtfHollowApplied) {
             try {
                 cs.applyOptions({ upColor: '#ef4444', downColor: '#3b82f6', borderVisible: false });
+                state._splitMtfHollowApplied = false;
             } catch (e) {}
         }
     }

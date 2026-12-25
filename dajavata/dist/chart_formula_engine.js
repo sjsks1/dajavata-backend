@@ -1012,6 +1012,7 @@
             const ll = calcLowest(loS, p);
             const out = new Float64Array(N).fill(NaN);
             for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(hh[i]) || !Number.isFinite(ll[i]) || !Number.isFinite(src[i])) continue;
                 const rng = hh[i] - ll[i];
                 out[i] = rng > 0 ? ((src[i] - ll[i]) / rng) * 100 : 50;
             }
@@ -1023,6 +1024,7 @@
             const hh = calcHighest(H, p), ll = calcLowest(L, p);
             const fast = new Float64Array(N).fill(NaN);
             for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(hh[i]) || !Number.isFinite(ll[i]) || !Number.isFinite(C[i])) continue;
                 const rng = hh[i] - ll[i];
                 fast[i] = rng > 0 ? ((C[i] - ll[i]) / rng) * 100 : 50;
             }
@@ -1033,6 +1035,7 @@
             const hh = calcHighest(H, p), ll = calcLowest(L, p);
             const out = new Float64Array(N).fill(NaN);
             for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(hh[i]) || !Number.isFinite(ll[i]) || !Number.isFinite(C[i])) continue;
                 const rng = hh[i] - ll[i];
                 out[i] = rng > 0 ? ((hh[i] - C[i]) / rng) * -100 : -50;
             }
@@ -1049,6 +1052,7 @@
             const su = calcSum(up, p), sd = calcSum(dn, p);
             const out = new Float64Array(N).fill(NaN);
             for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(su[i]) || !Number.isFinite(sd[i])) continue;
                 const tot = su[i] + sd[i];
                 out[i] = tot > 0 ? ((su[i] - sd[i]) / tot) * 100 : 0;
             }
@@ -1060,7 +1064,11 @@
             const sm = calcSma(s, p);
             const sh = Math.floor(p / 2) + 1;
             const out = new Float64Array(N).fill(NaN);
-            for (let i = sh; i < N; i++) out[i] = s[i - sh] - sm[i];
+            for (let i = sh; i < N; i++) {
+                if (Number.isFinite(s[i]) && Number.isFinite(sm[i - sh])) {
+                    out[i] = s[i] - sm[i - sh];
+                }
+            }
             return out;
         });
         reg(['trix'], (args) => {
@@ -1222,7 +1230,10 @@
             }
             const smfv = calcSum(mfv, p), sv = calcSum(V, p);
             const out = new Float64Array(N).fill(NaN);
-            for (let i = 0; i < N; i++) out[i] = sv[i] > 0 ? smfv[i] / sv[i] : 0;
+            for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(smfv[i]) || !Number.isFinite(sv[i])) continue;
+                out[i] = sv[i] > 0 ? smfv[i] / sv[i] : 0;
+            }
             return out;
         });
         reg(['vr'], (args) => {
@@ -1307,19 +1318,7 @@
             }
             return out;
         });
-        reg(['valuewhen', 'ta.valuewhen'], (args) => {
-            // Kiwoom: valueWhen(nth, cond, src) (1-based nth)
-            // Pine:   ta.valuewhen(cond, src, occ) (0-based occ)
-            let nth = 1, cond, src;
-            if (typeof args[0] === 'number' && args.length >= 3) {
-                nth = Math.max(1, Math.round(args[0]));
-                cond = toSeries(args[1], N);
-                src = toSeries(args[2], N);
-            } else {
-                cond = toSeries(args[0], N);
-                src = toSeries(args[1], N);
-                nth = Math.max(1, Math.round(toScalar(args[2], 0)) + 1);
-            }
+        const runValueWhen = (nth, cond, src) => {
             const out = new Float64Array(N).fill(NaN);
             const ring = [];
             for (let i = 0; i < N; i++) {
@@ -1330,6 +1329,20 @@
                 if (ring.length >= nth) out[i] = ring[ring.length - nth];
             }
             return out;
+        };
+        reg(['valuewhen'], (args) => {
+            // Kiwoom: valueWhen(nth, cond, src) (1-based nth)
+            const nth = Math.max(1, Math.round(toScalar(args[0], 1)));
+            const cond = toSeries(args[1], N);
+            const src = toSeries(args[2], N);
+            return runValueWhen(nth, cond, src);
+        });
+        reg(['ta.valuewhen'], (args) => {
+            // Pine: ta.valuewhen(cond, src, occ) (0-based occ)
+            const cond = toSeries(args[0], N);
+            const src = toSeries(args[1], N);
+            const nth = Math.max(1, Math.round(toScalar(args[2], 0)) + 1);
+            return runValueWhen(nth, cond, src);
         });
         reg(['barssince', 'ta.barssince'], (args) => {
             const cond = toSeries(args[0], N);
@@ -1346,6 +1359,20 @@
             const cond = toSeries(args[1], N);
             const src = toSeries(args[2], N);
             const out = new Float64Array(N).fill(NaN);
+            if (nth === 1) {
+                let runMax = -Infinity;
+                let active = false;
+                for (let i = 0; i < N; i++) {
+                    if (cond[i] !== 0 && Number.isFinite(cond[i])) {
+                        active = true;
+                        runMax = Number.isFinite(src[i]) ? src[i] : -Infinity;
+                    } else if (active && Number.isFinite(src[i]) && src[i] > runMax) {
+                        runMax = src[i];
+                    }
+                    if (active && runMax > -Infinity) out[i] = runMax;
+                }
+                return out;
+            }
             const starts = [];
             for (let i = 0; i < N; i++) {
                 if (cond[i] !== 0 && Number.isFinite(cond[i])) {
@@ -1354,6 +1381,10 @@
                 }
                 if (starts.length >= nth) {
                     const st = starts[starts.length - nth];
+                    ctx.steps += Math.ceil((i - st + 1) / 4);
+                    if (ctx.steps > MAX_EVAL_STEPS) {
+                        throw makeSyntaxError(`수식 연산 한도(${MAX_EVAL_STEPS.toLocaleString()} 스텝)를 초과했습니다.`, 1, 1);
+                    }
                     let mx = -Infinity;
                     for (let j = st; j <= i; j++) {
                         if (Number.isFinite(src[j]) && src[j] > mx) mx = src[j];
@@ -1368,6 +1399,20 @@
             const cond = toSeries(args[1], N);
             const src = toSeries(args[2], N);
             const out = new Float64Array(N).fill(NaN);
+            if (nth === 1) {
+                let runMin = Infinity;
+                let active = false;
+                for (let i = 0; i < N; i++) {
+                    if (cond[i] !== 0 && Number.isFinite(cond[i])) {
+                        active = true;
+                        runMin = Number.isFinite(src[i]) ? src[i] : Infinity;
+                    } else if (active && Number.isFinite(src[i]) && src[i] < runMin) {
+                        runMin = src[i];
+                    }
+                    if (active && runMin < Infinity) out[i] = runMin;
+                }
+                return out;
+            }
             const starts = [];
             for (let i = 0; i < N; i++) {
                 if (cond[i] !== 0 && Number.isFinite(cond[i])) {
@@ -1376,6 +1421,10 @@
                 }
                 if (starts.length >= nth) {
                     const st = starts[starts.length - nth];
+                    ctx.steps += Math.ceil((i - st + 1) / 4);
+                    if (ctx.steps > MAX_EVAL_STEPS) {
+                        throw makeSyntaxError(`수식 연산 한도(${MAX_EVAL_STEPS.toLocaleString()} 스텝)를 초과했습니다.`, 1, 1);
+                    }
                     let mn = Infinity;
                     for (let j = st; j <= i; j++) {
                         if (Number.isFinite(src[j]) && src[j] < mn) mn = src[j];
@@ -1676,7 +1725,19 @@
             LongCandle[i] = (Number.isFinite(avgBody10[i]) && Body[i] > avgBody10[i] * 1.5) ? 1 : 0;
         }
         const nowKst = new Date(Date.now() + 9 * 3600 * 1000);
-        const TodayVal = nowKst.getUTCFullYear() * 10000 + (nowKst.getUTCMonth() + 1) * 100 + nowKst.getUTCDate();
+        let TodayVal = nowKst.getUTCFullYear() * 10000 + (nowKst.getUTCMonth() + 1) * 100 + nowKst.getUTCDate();
+        if (isOverseas && _nyDateTimeFmt) {
+            try {
+                const nyParts = _nyDateTimeFmt.formatToParts(new Date());
+                let yr = 0, mo = 1, dy = 1;
+                for (let k = 0; k < nyParts.length; k++) {
+                    if (nyParts[k].type === 'year') yr = Number(nyParts[k].value);
+                    else if (nyParts[k].type === 'month') mo = Number(nyParts[k].value);
+                    else if (nyParts[k].type === 'day') dy = Number(nyParts[k].value);
+                }
+                if (yr > 2000) TodayVal = yr * 10000 + mo * 100 + dy;
+            } catch (e) {}
+        }
 
         return {
             O, H, L, C, V, Amount, DateArr, TimeArr, TodayVal,
@@ -2097,8 +2158,9 @@
             return { ok: false, error: '캔들 데이터 없음' };
         }
         const isOverseas = !!(opts && opts.isOverseas);
-        const sig = computeCacheSignature(formula, candles, datasetKey, userFuncsList, isOverseas);
-        if (evalCache.has(sig)) {
+        const skipCache = !!(opts && opts.skipCache);
+        const sig = skipCache ? '' : computeCacheSignature(formula, candles, datasetKey, userFuncsList, isOverseas);
+        if (!skipCache && evalCache.has(sig)) {
             return evalCache.get(sig);
         }
 
@@ -2206,11 +2268,13 @@
             const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
             out.computeMs = Math.round((t1 - t0) * 100) / 100;
 
-            if (evalCache.size >= MAX_CACHE_ENTRIES) {
-                const firstKey = evalCache.keys().next().value;
-                evalCache.delete(firstKey);
+            if (!skipCache) {
+                if (evalCache.size >= MAX_CACHE_ENTRIES) {
+                    const firstKey = evalCache.keys().next().value;
+                    evalCache.delete(firstKey);
+                }
+                evalCache.set(sig, out);
             }
-            evalCache.set(sig, out);
             return out;
         } catch (err) {
             return {

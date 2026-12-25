@@ -528,12 +528,11 @@
         const { wt1, wt2 } = computeWaveTrendCore(candles, 10, 21);
         const wtVwap = wt1.map((v, i) => (v != null && wt2[i] != null ? v - wt2[i] : 0));
 
-        // 2) VuManChu Money Flow Cloud (SMA 60)
+        // 2) VuManChu Money Flow Cloud (SMA 60) — guard flat/dirty h===l candles against 6e10 spike
         const rawMf = candles.map(c => {
             const h = Number(c.high) || 0, l = Number(c.low) || 0;
             const o = Number(c.open) || 0, cl = Number(c.close) || 0;
-            const rng = Math.max(1e-9, h - l);
-            return ((cl - o) / rng) * 60;
+            return h > l ? Math.max(-60, Math.min(60, ((cl - o) / (h - l)) * 60)) : 0;
         });
         const mfSma = computeSma(rawMf, Math.min(60, Math.max(14, Math.floor(n / 3))));
         const mfCloud = mfSma.map(v => (v != null ? v - 2.5 : 0));

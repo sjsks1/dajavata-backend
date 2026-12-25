@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First for HTML/Data/API) */
-const SW_CACHE = 'dajavata-static-v133';
+const SW_CACHE = 'dajavata-static-v134';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
@@ -36,13 +36,19 @@ self.addEventListener('fetch', (event) => {
         event.respondWith(
             caches.match(req).then((hit) => {
                 if (hit) return hit;
-                return fetch(req).then((res) => {
-                    if (res && res.ok && res.type === 'basic') {
-                        const clone = res.clone();
-                        caches.open(SW_CACHE).then((c) => c.put(req, clone)).catch(() => {});
-                    }
-                    return res;
-                });
+                return fetch(req)
+                    .then((res) => {
+                        if (res && res.ok && res.type === 'basic') {
+                            const clone = res.clone();
+                            caches.open(SW_CACHE).then((c) => c.put(req, clone)).catch(() => {});
+                        }
+                        return res;
+                    })
+                    .catch(() => caches.match(req, { ignoreSearch: true }).then((stale) => stale || new Response('Offline — 자산 캐시 없음', {
+                        status: 503,
+                        statusText: 'Service Unavailable',
+                        headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+                    })));
             })
         );
         return;

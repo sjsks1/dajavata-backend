@@ -191,17 +191,27 @@
                 const st = (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function')
                     ? window.ChartQuantLab.getState()
                     : null;
-                if (!st) return;
-                const activeCnt = [
+                const v1Cnt = st ? [
                     st.showVcp, st.showOneil, st.showStockbee, st.showScorecard,
                     st.showAutoFib, st.showVolSr, st.showSmc, st.showKlc,
                     st.showMtf, st.showAcp, st.showTop5, st.showClassic, st.showAvwap,
                     st.showMl, st.showCipher, st.showMdiv, st.showAtrend, st.showNw,
-                ].filter(Boolean).length;
+                ].filter(Boolean).length : 0;
+                const v2Cnt = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function')
+                    ? window.ChartQuantLabV2.getActiveKeys().length
+                    : 0;
+                const cfCnt = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function')
+                    ? window.ChartFormulaVault.getActiveFormulas().length
+                    : 0;
+                const activeCnt = v1Cnt + v2Cnt + cfCnt;
                 const sp = btnInd.querySelector('span');
                 if (sp) sp.textContent = activeCnt > 0 ? `지표 · 퀀트랩 (${activeCnt})` : '지표 · 퀀트랩';
             };
             syncIndCount();
+            if (!window._dajavataMobIndVaultBound) {
+                window._dajavataMobIndVaultBound = true;
+                window.addEventListener('dajavata:formula-vault-changed', () => setTimeout(syncIndCount, 30));
+            }
             const legendBarWatch = scannerRoot.querySelector('.cs-chart-legend-bar');
             if (legendBarWatch && !legendBarWatch.dataset.mobCntBound) {
                 legendBarWatch.dataset.mobCntBound = '1';

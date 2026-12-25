@@ -1864,13 +1864,23 @@ def main():
         payload["calendar"]["months"] = prev_months
 
     prev_mf = prev_cache.get("money_flow") or {}
-    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "cot", "fedRate", "treasuryYields"):
+    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "fedRate", "treasuryYields"):
         cur_v = payload["money_flow"].get(mf_key)
         prev_v = prev_mf.get(mf_key)
         cur_n = len(cur_v) if isinstance(cur_v, (list, dict)) else (1 if cur_v else 0)
         prev_n = len(prev_v) if isinstance(prev_v, (list, dict)) else (1 if prev_v else 0)
         if (not cur_v or _dropped_too_much(cur_n, prev_n, 10)) and prev_v:
             payload["money_flow"][mf_key] = prev_v
+
+    # [v134 P1-14] CFTC COT 4개 지수 선물(ES/NQ/YM/QR) 심볼별 개별 보존 가드
+    prev_cot = prev_mf.get("cot") if isinstance(prev_mf.get("cot"), dict) else {}
+    cur_cot = payload["money_flow"].get("cot") if isinstance(payload["money_flow"].get("cot"), dict) else {}
+    for sym_k in ("ES", "NQ", "YM", "QR"):
+        c_rows = cur_cot.get(sym_k) or []
+        p_rows = prev_cot.get(sym_k) or []
+        if (not c_rows or _dropped_too_much(len(c_rows), len(p_rows), 5)) and p_rows:
+            cur_cot[sym_k] = p_rows
+    payload["money_flow"]["cot"] = cur_cot
 
     # Save and sync to all 3 data directories atomically (Rule #1.4 in AGENTS.md)
     target_dirs = [

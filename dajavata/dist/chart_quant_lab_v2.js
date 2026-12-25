@@ -1382,8 +1382,8 @@
         if (!ctx || !chartInstance || !candleSeries || !state.candles.length) return;
         const ts = chartInstance.timeScale();
         const candles = state.candles;
-        const W = ctx.canvas.width;
-        const H = ctx.canvas.height;
+        const W = ctx.canvas.clientWidth || ctx.canvas.width;
+        const H = ctx.canvas.clientHeight || ctx.canvas.height;
         const light = isLightTheme();
         const R = state.results;
 

@@ -2,7 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://dajavata.com/</loc>
-    <lastmod>2026-12-21</lastmod>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
@@ -32,15 +32,15 @@
   </url>
   <url>
     <loc>https://dajavata.com/learning/</loc>
-    <lastmod>2026-12-10</lastmod>
+    <lastmod>2026-12-14</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/math/</loc>
-    <lastmod>2026-12-17</lastmod>
+    <loc>https://dajavata.com/guide/</loc>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
+    <priority>0.85</priority>
   </url>
   <url>
     <loc>https://dajavata.com/learning/learn_20261210_ict_smc</loc>
@@ -67,44 +67,44 @@
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/guide/chart-scanner.html</loc>
+    <loc>https://dajavata.com/guide/chart-scanner</loc>
     <lastmod>2026-12-25</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/guide/formula-studio.html</loc>
+    <loc>https://dajavata.com/guide/formula-studio</loc>
     <lastmod>2026-12-25</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/guide/accumulation.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <loc>https://dajavata.com/guide/accumulation</loc>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/guide/risk-calculator.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <loc>https://dajavata.com/guide/risk-calculator</loc>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/guide/us-calendar.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <loc>https://dajavata.com/guide/us-calendar</loc>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/guide/etf-compare.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <loc>https://dajavata.com/guide/etf-compare</loc>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://dajavata.com/guide/portfolio-xray.html</loc>
-    <lastmod>2026-12-23</lastmod>
+    <loc>https://dajavata.com/guide/portfolio-xray</loc>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>

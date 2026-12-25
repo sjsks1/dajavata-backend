@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 import weakref
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -232,7 +232,7 @@ def fetch_block_children(block_id: str) -> list:
         url = f"https://api.notion.com/v1/blocks/{block_id}/children?page_size=100"
         if cursor:
             url += f"&start_cursor={cursor}"
-        r = requests.get(url, headers=headers, timeout=8)
+        r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=8)
         r.raise_for_status()
         data = r.json()
         results.extend(data.get("results", []))
@@ -323,9 +323,11 @@ ACTIVE_ADMIN_TOKENS = {}
 
 def get_client_ip(request: Request) -> str:
     """프록시(Cloudflare / Render) 환경을 고려한 스푸핑 불가 클라이언트 실제 IP 추출"""
-    cf_ip = request.headers.get("cf-connecting-ip")
-    if cf_ip:
-        return cf_ip.strip()
+    # [v134 P0-4] 직접 노출된 Render 오리진에서는 CF-Connecting-IP 스푸핑 차단을 위해 명시적 env 플래그 시에만 허용
+    if os.getenv("TRUST_CLOUDFLARE_PROXY") == "1":
+        cf_ip = request.headers.get("cf-connecting-ip")
+        if cf_ip:
+            return cf_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         # Render 등 리버스 프록시가 우측 끝에 실제 연결 IP를 추가하므로 좌측 위조 헤더를 무시하고 마지막 IP 사용
@@ -493,7 +495,8 @@ def sanitize_insight_post(post: dict) -> dict:
                     and ".." not in url_str
                     and ":" not in url_str
                 )
-                if not (url_str.startswith("http://") or url_str.startswith("https://") or url_str.startswith("data:image/") or is_safe_rel):
+                is_safe_data_img = bool(re.match(r"^data:image/(?:png|jpe?g|gif|webp);base64,", url_str, flags=re.IGNORECASE))
+                if not (url_str.startswith("http://") or url_str.startswith("https://") or is_safe_data_img or is_safe_rel):
                     b_copy["url"] = ""
                 else:
                     b_copy["url"] = url_str
@@ -968,7 +971,7 @@ def setup_korean_font():
 def fetch_stock_data(symbol: str, count: int = 300):
     import pandas as pd
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={symbol}&timeframe=day&count={count}&requestType=0"
-    res = requests.get(url, timeout=5)
+    res = _FAST_HTTP_SESSION.get(url, timeout=5)
     res.raise_for_status()
 
     root = ET.fromstring(res.text)
@@ -1259,7 +1262,7 @@ def fetch_live_naver_theme_rankings():
             url = "https://stock.naver.com/api/stockSecurity/rankings/v2/domestic/themes?sortType=changeRate&size=100&period=daily"
             if cursor:
                 url += f"&cursor={cursor}"
-            res = requests.get(url, headers=headers, timeout=3)
+            res = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=3)
             if res.status_code != 200:
                 break
             data = res.json()
@@ -1532,7 +1535,7 @@ def get_live_krx_market_map(max_age_sec: int = 120):
         def _fetch_page(pair):
             mkt, page = pair
             try:
-                r = requests.get(
+                r = _FAST_HTTP_SESSION.get(
                     f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
                     headers=headers,
                     timeout=4
@@ -1780,7 +1783,7 @@ def get_stocks_realtime(codes: str):
         url = f"https://polling.finance.naver.com/api/realtime/domestic/stock/{chunk}"
         chunk_out = {}
         try:
-            r = requests.get(url, headers=headers, timeout=4)
+            r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=4)
             if r.status_code == 200:
                 data = r.json()
                 for item in data.get("datas", []):
@@ -1881,7 +1884,7 @@ def get_us_stocks_realtime(codes: str):
         for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
             url = f"https://{host}/v8/finance/spark?symbols={q_syms}&range=1d&interval=1d"
             try:
-                r = requests.get(url, headers=headers, timeout=5)
+                r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=5)
                 if r.status_code == 200:
                     payload = r.json() or {}
                     if isinstance(payload, dict) and payload:
@@ -1923,7 +1926,7 @@ def get_us_stocks_realtime(codes: str):
         for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
             url = f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d"
             try:
-                r = requests.get(url, headers=headers, timeout=4)
+                r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=4)
                 if r.status_code == 200:
                     res_arr = (r.json().get("chart") or {}).get("result") or []
                     if res_arr:
@@ -2060,7 +2063,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
             url = f"https://{host}/v8/finance/chart/{enc}?interval=15m&range=1d"
             try:
-                r = requests.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=2.6)
+                r = _FAST_HTTP_SESSION.get(url, headers={"User-Agent": headers["User-Agent"]}, timeout=2.6)
                 if r.status_code == 200:
                     res = (r.json().get("chart") or {}).get("result")
                     if res:
@@ -2127,7 +2130,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         # Worker thread MUST NOT read shared indices_out (prevents race & stale sparkline seed overwrite)
         cur_obj = {}
         try:
-            ri = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/basic", headers=headers, timeout=2.8)
+            ri = _FAST_HTTP_SESSION.get(f"https://m.stock.naver.com/api/index/{idx_code}/basic", headers=headers, timeout=2.8)
             if ri.status_code == 200:
                 d = ri.json()
                 price = _pnum(d.get("closePrice"))
@@ -2148,7 +2151,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         except Exception:
             pass
         try:
-            rint = requests.get(f"https://m.stock.naver.com/api/index/{idx_code}/integration", headers=headers, timeout=2.8)
+            rint = _FAST_HTTP_SESSION.get(f"https://m.stock.naver.com/api/index/{idx_code}/integration", headers=headers, timeout=2.8)
             if rint.status_code == 200:
                 info_map = {it.get("code"): it.get("value") for it in (rint.json().get("totalInfos") or []) if isinstance(it, dict)}
                 if info_map.get("lastClosePrice"):
@@ -2184,7 +2187,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
 
     def _fetch_usdkrw_naver():
         try:
-            rfx = requests.get(
+            rfx = _FAST_HTTP_SESSION.get(
                 "https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW",
                 headers=headers,
                 timeout=2.8,
@@ -2213,7 +2216,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
         mkt, page = pair
         page_out = {}
         try:
-            rs = requests.get(
+            rs = _FAST_HTTP_SESSION.get(
                 f"https://m.stock.naver.com/api/stocks/marketValue/{mkt}?page={page}&pageSize=100",
                 headers=headers,
                 timeout=3.5
@@ -2268,7 +2271,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                         merged_kr.update({k: v for k, v in obj.items() if k != "series"})
                         if (c not in yahoo_live_keys) or (not merged_kr.get("series")) or (len(merged_kr.get("series") or []) < 2):
                             try:
-                                rc = requests.get(f"https://api.stock.naver.com/chart/domestic/index/{c}?periodType=day", headers=headers, timeout=2.8)
+                                rc = _FAST_HTTP_SESSION.get(f"https://api.stock.naver.com/chart/domestic/index/{c}?periodType=day", headers=headers, timeout=2.8)
                                 if rc.status_code == 200:
                                     pts = rc.json().get("priceInfos") or []
                                     vals = [round(_pnum(p.get("currentPrice") or p.get("closePrice")), 2) for p in pts if p.get("currentPrice") or p.get("closePrice")]
@@ -2417,7 +2420,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
             enc_sym = urllib.parse.quote(yf_sym)
             for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
                 try:
-                    r = requests.get(f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d", headers=us_headers, timeout=4)
+                    r = _FAST_HTTP_SESSION.get(f"https://{host}/v8/finance/chart/{enc_sym}?interval=1d&range=1d", headers=us_headers, timeout=4)
                     if r.status_code == 200:
                         res0 = ((r.json().get("chart") or {}).get("result") or [None])[0]
                         if res0 and res0.get("meta"):
@@ -2428,7 +2431,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
 
         def _us_stats():
             try:
-                r = requests.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={urllib.parse.quote(base_sym)}", headers=us_headers, timeout=4)
+                r = _FAST_HTTP_SESSION.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={urllib.parse.quote(base_sym)}", headers=us_headers, timeout=4)
                 if r.status_code == 200:
                     return r.json() or {}
             except Exception:
@@ -2438,7 +2441,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
         def _us_news():
             items = []
             try:
-                r = requests.get(f"https://query1.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(base_sym)}&quotesCount=0&newsCount=6", headers=us_headers, timeout=4)
+                r = _FAST_HTTP_SESSION.get(f"https://query1.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(base_sym)}&quotesCount=0&newsCount=6", headers=us_headers, timeout=4)
                 if r.status_code == 200:
                     for it in (r.json().get("news") or [])[:6]:
                         ts_p = it.get("providerPublishTime")
@@ -2664,7 +2667,7 @@ def get_stock_investor_flow(code: str, days: int = 240):
         if cursor_bizdate:
             url += f"&bizdate={cursor_bizdate}"
         try:
-            r = requests.get(url, headers=headers, timeout=6)
+            r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=6)
             if r.status_code != 200:
                 break
             rows = r.json()
@@ -2735,9 +2738,16 @@ def _get_chart_key_lock(key: str) -> _WeakLock:
         return lk
 
 
+_ALLOWED_CHART_PERIODS = frozenset({"dayCandle", "weekCandle", "monthCandle", "yearCandle", "day", "week", "month", "year"})
+
+
 @app.get("/api/chart/{code}")
 def get_stock_chart(code: str, periodType: str = "dayCandle"):
     clean_code = _validate_ticker_code(code)
+    period_clean = str(periodType or "dayCandle").strip()
+    if period_clean not in _ALLOWED_CHART_PERIODS and _parse_intraday_spec(period_clean) is None:
+        raise HTTPException(status_code=400, detail="Invalid periodType")
+    periodType = period_clean
     clean_key = f"{clean_code}:{periodType}"
     now_ts = time.time()
     cached = _stock_chart_cache.get(clean_key)
@@ -3092,7 +3102,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
             for yf_host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
                 yf_url = f"https://{yf_host}/v8/finance/chart/{yf_ticker}?interval={yf_interval}&range={yf_range}"
                 try:
-                    yr = requests.get(yf_url, headers=headers, timeout=5)
+                    yr = _FAST_HTTP_SESSION.get(yf_url, headers=headers, timeout=5)
                     if yr.status_code == 200:
                         ydata = yr.json()
                         result_list = (ydata.get("chart") or {}).get("result") or []
@@ -3178,7 +3188,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
             for cand in candidates:
                 url = f"https://api.stock.naver.com/chart/foreign/item/{cand}?periodType={naver_pt}"
                 try:
-                    r = requests.get(url, headers=headers, timeout=4)
+                    r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=4)
                     if r.status_code == 200:
                         data = r.json()
                         if data.get('priceInfos') and len(data['priceInfos']) > 0:
@@ -3190,7 +3200,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
             try:
                 gs_range = "5Y" if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year") else "3Y"
                 gs_url = f"https://goodstock123.com/api/fundamentals/price-history?symbol={base_ticker}&range={gs_range}"
-                gr = requests.get(gs_url, headers=headers, timeout=5)
+                gr = _FAST_HTTP_SESSION.get(gs_url, headers=headers, timeout=5)
                 if gr.status_code == 200:
                     gdata = gr.json()
                     pts = gdata.get("points") or gdata.get("rows") or gdata.get("prices") or []
@@ -3265,7 +3275,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                     for yf_host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
                         try:
                             y_url = f"https://{yf_host}/v8/finance/chart/{code}{sfx}?interval={y_int}&range={y_rng}"
-                            yr = requests.get(y_url, headers={'User-Agent': headers['User-Agent']}, timeout=5)
+                            yr = _FAST_HTTP_SESSION.get(y_url, headers={'User-Agent': headers['User-Agent']}, timeout=5)
                             if yr.status_code == 200:
                                 y_res = (yr.json().get("chart") or {}).get("result")
                                 if y_res:
@@ -3317,7 +3327,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
 
                 # 2차: 네이버 국내 장중 1분봉(periodType=day)을 KRX 09:00 기준으로 정확히 리샘플링 (45m/2h/4h/8h 포함)
                 try:
-                    nr = requests.get(f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType=day", headers=headers, timeout=5)
+                    nr = _FAST_HTTP_SESSION.get(f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType=day", headers=headers, timeout=5)
                     if nr.status_code == 200:
                         raw_pts = nr.json().get("priceInfos") or []
                         if raw_pts:
@@ -3395,7 +3405,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                     end_dt_s = kst_now.strftime("%Y%m%d") + "0000"
                     start_dt_s = (kst_now - datetime.timedelta(days=1120)).strftime("%Y%m%d") + "0000"
                     range_url = f"https://api.stock.naver.com/chart/domestic/item/{code}/day?startDateTime={start_dt_s}&endDateTime={end_dt_s}"
-                    rr = requests.get(range_url, headers=headers, timeout=5)
+                    rr = _FAST_HTTP_SESSION.get(range_url, headers=headers, timeout=5)
                     if rr.status_code == 200:
                         rdata = rr.json()
                         raw_items = rdata if isinstance(rdata, list) else (rdata.get("priceInfos") or [])
@@ -3425,7 +3435,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 # 국내 일봉 2차 고속 폴백: 네이버 fchart XML 750봉 (~0.07초)
                 try:
                     fchart_day_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe=day&count=750&requestType=0"
-                    fr_day = requests.get(fchart_day_url, timeout=5)
+                    fr_day = _FAST_HTTP_SESSION.get(fchart_day_url, timeout=5)
                     if fr_day.status_code == 200:
                         root_day = ET.fromstring(fr_day.text)
                         items_day = root_day.findall('.//item')
@@ -3451,7 +3461,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
 
             url = f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType={periodType}"
             try:
-                r = requests.get(url, headers=headers, timeout=6)
+                r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=6)
                 if r.status_code == 200:
                     data = r.json()
                     if data.get('priceInfos') and len(data['priceInfos']) > 0:
@@ -3494,7 +3504,7 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
             count = 120 if tf == 'month' else (250 if tf == 'week' else 750)
             fchart_url = f"https://fchart.stock.naver.com/sise.nhn?symbol={code}&timeframe={tf}&count={count}&requestType=0"
             try:
-                fr = requests.get(fchart_url, timeout=5)
+                fr = _FAST_HTTP_SESSION.get(fchart_url, timeout=5)
                 if fr.status_code == 200:
                     root = ET.fromstring(fr.text)
                     items = root.findall('.//item')
@@ -3638,11 +3648,14 @@ def get_quant_hub(response: Response):
 @app.get("/api/quant/guru-holdings")
 def get_us_guru_holdings(cik: str):
     """특정 미국 구루(CIK)의 SEC 13F 포트폴리오 상세 보유종목 실시간 프록시"""
-    clean_cik = "".join(ch for ch in str(cik) if ch.isdigit()).zfill(10)
+    raw_digits = "".join(ch for ch in str(cik or "") if ch.isdigit())
+    if not raw_digits or len(raw_digits) > 10 or int(raw_digits) == 0:
+        raise HTTPException(status_code=400, detail="Invalid CIK")
+    clean_cik = raw_digits.zfill(10)
     url = f"https://goodstock123.com/api/fundamentals/guru-holdings?cik={clean_cik}"
     headers = {"User-Agent": "Mozilla/5.0"}
     try:
-        r = requests.get(url, headers=headers, timeout=8)
+        r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=8)
         if r.status_code == 200:
             return r.json()
     except Exception as e:
@@ -3659,10 +3672,10 @@ def get_us_peer_summary(symbol: str):
     headers = {"User-Agent": "Mozilla/5.0"}
     res_data = {"symbol": sym, "peer": {}, "stats": {}}
     try:
-        r1 = requests.get(f"https://goodstock123.com/api/fundamentals/peer-summary?symbol={q_sym}", headers=headers, timeout=6)
+        r1 = _FAST_HTTP_SESSION.get(f"https://goodstock123.com/api/fundamentals/peer-summary?symbol={q_sym}", headers=headers, timeout=6)
         if r1.status_code == 200:
             res_data["peer"] = r1.json()
-        r2 = requests.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={q_sym}", headers=headers, timeout=6)
+        r2 = _FAST_HTTP_SESSION.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={q_sym}", headers=headers, timeout=6)
         if r2.status_code == 200:
             res_data["stats"] = r2.json()
     except Exception as e:
@@ -3695,7 +3708,7 @@ def get_quant_calendar_month(year: int = None, month: int = None):
 
     def _get(u):
         try:
-            r = requests.get(u, headers=headers, timeout=8)
+            r = _FAST_HTTP_SESSION.get(u, headers=headers, timeout=8)
             if r.status_code == 200:
                 return r.json()
         except Exception:
@@ -3713,7 +3726,7 @@ def get_quant_calendar_month(year: int = None, month: int = None):
                 "Origin": "https://www.tradingview.com",
                 "Referer": "https://www.tradingview.com/",
             }
-            r = requests.get(tv_url, headers=tv_headers, timeout=8)
+            r = _FAST_HTTP_SESSION.get(tv_url, headers=tv_headers, timeout=8)
             if r.status_code == 200:
                 return r.json().get("result") or []
         except Exception:
@@ -3732,7 +3745,7 @@ def get_quant_calendar_month(year: int = None, month: int = None):
                 "Origin": "https://www.fxstreet.com",
                 "Referer": "https://www.fxstreet.com/",
             }
-            r = requests.get(fx_url, headers=fx_headers, timeout=8)
+            r = _FAST_HTTP_SESSION.get(fx_url, headers=fx_headers, timeout=8)
             if r.status_code == 200:
                 data_fx = r.json()
                 return data_fx if isinstance(data_fx, list) else []
@@ -3966,7 +3979,7 @@ def get_daily_market_briefing():
                 pass
 
     try:
-        r = requests.get(_DAILY_BRIEFING_RAW_URL, timeout=4, headers={"Cache-Control": "no-cache"})
+        r = _FAST_HTTP_SESSION.get(_DAILY_BRIEFING_RAW_URL, timeout=4, headers={"Cache-Control": "no-cache"})
         if r.status_code == 200:
             raw_d = r.json()
             if isinstance(raw_d, dict) and (raw_d.get("summary") or raw_d.get("headline")):
@@ -4989,7 +5002,7 @@ def _fetch_kospi_settlement_price_map() -> dict:
     """외부 HTTP(네이버 KOSPI 일별 등락률) 조회 — 반드시 전역 파일 락 바깥에서 호출."""
     price_map = {}
     try:
-        r = requests.get("https://m.stock.naver.com/api/index/KOSPI/price?pageSize=30&page=1", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        r = _FAST_HTTP_SESSION.get("https://m.stock.naver.com/api/index/KOSPI/price?pageSize=30&page=1", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
         if r.status_code == 200:
             for row in r.json() or []:
                 dt = str(row.get("localTradedAt") or "").strip()

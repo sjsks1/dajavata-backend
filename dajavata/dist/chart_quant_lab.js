@@ -4076,8 +4076,8 @@
     function drawOnCanvas(ctx, chart, series) {
         if (!ctx || !chart || !series) return;
         const timeScale = chart.timeScale();
-        const W = ctx.canvas.width || 900;
-        const H = ctx.canvas.height || 500;
+        const W = ctx.canvas.clientWidth || ctx.canvas.width || 900;
+        const H = ctx.canvas.clientHeight || ctx.canvas.height || 500;
         const rightX = W - 64;
 
         // 1. Minervini VCP Contraction Boxes + Pivot Line
@@ -12257,6 +12257,47 @@
                 }));
             });
         }
+        // [v134] Include Quant Lab V2 (11 causal engines) & Active Indicator Library signals in 3Y Backtest Modal
+        if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBacktestEntrySets === 'function') {
+            ['long', 'short'].forEach(dMode => {
+                const dirNum = dMode === 'short' ? -1 : 1;
+                const sets = window.ChartQuantLabV2.getBacktestEntrySets('all', dMode) || [];
+                sets.forEach(sObj => {
+                    if (!sObj || !Array.isArray(sObj.entries) || !sObj.entries.length) return;
+                    const eid = `v2_${sObj.id}`;
+                    let target = engineSpecs.find(x => x.id === eid);
+                    if (!target) {
+                        target = { id: eid, name: sObj.name || sObj.id, icon: '🛰️', signals: [] };
+                        engineSpecs.push(target);
+                    }
+                    sObj.entries.forEach(i => {
+                        if (Number.isInteger(i) && candles[i]) {
+                            target.signals.push({ idx: i, time: candles[i].time, dir: dirNum, price: candles[i].close, label: sObj.name || 'V2' });
+                        }
+                    });
+                });
+            });
+        }
+        if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBacktestEntrySets === 'function') {
+            ['long', 'short'].forEach(dMode => {
+                const dirNum = dMode === 'short' ? -1 : 1;
+                const sets = window.ChartFormulaStudio.getBacktestEntrySets('active', dMode) || [];
+                sets.forEach(sObj => {
+                    if (!sObj || !Array.isArray(sObj.entries) || !sObj.entries.length) return;
+                    const eid = `cf_${sObj.id}`;
+                    let target = engineSpecs.find(x => x.id === eid);
+                    if (!target) {
+                        target = { id: eid, name: sObj.name || sObj.id, icon: '📚', signals: [] };
+                        engineSpecs.push(target);
+                    }
+                    sObj.entries.forEach(i => {
+                        if (Number.isInteger(i) && candles[i]) {
+                            target.signals.push({ idx: i, time: candles[i].time, dir: dirNum, price: candles[i].close, label: sObj.name || '도서관' });
+                        }
+                    });
+                });
+            });
+        }
 
         let nonOverlap = true;
         let btDir = 'long';
@@ -12304,7 +12345,7 @@
                 else { grossLoss += Math.abs(r10); }
                 sum5 += r5; sum10 += r10; sumMfe += maxF; sumMae += maxA;
                 if (r20 != null) { sum20 += r20; cnt20++; }
-                eq *= (1 + Math.max(-45, Math.min(80, r10)) / 100);
+                eq *= (1 + Math.max(-99, r10) / 100);
                 const tStr = formatCandleTime(s.time);
                 eqPts.push({ label: tStr, val: eq });
                 trades.push({ ...s, dateStr: tStr, entry, r5, r10, r20, mfe: maxF, mae: maxA });
@@ -12329,7 +12370,7 @@
                 const r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
                 isCount++;
                 if (r10 > 0) isWins++;
-                isEq *= (1 + Math.max(-45, Math.min(80, r10)) / 100);
+                isEq *= (1 + Math.max(-99, r10) / 100);
                 isEqPts.push({ label: formatCandleTime(s.time), val: isEq });
             }
             const oosValid = eng.signals
@@ -12348,7 +12389,7 @@
                 const r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
                 oosCount++;
                 if (r10 > 0) oosWins++;
-                oosEq *= (1 + Math.max(-45, Math.min(80, r10)) / 100);
+                oosEq *= (1 + Math.max(-99, r10) / 100);
                 oosEqPts.push({ label: formatCandleTime(s.time), val: oosEq });
             }
             const isWinRate = isCount > 0 ? (isWins / isCount) * 100 : 0;
@@ -12859,10 +12900,16 @@
             pushItem('levels', '📈', '커널 회귀 밴드', b, `${nwRes.posLabel}`);
         }
 
-        const bullCnt = items.filter(x => x.bias === 'bull').length;
-        const neutCnt = items.filter(x => x.bias === 'neutral').length;
-        const bearCnt = items.filter(x => x.bias === 'bear').length;
-        const totalCnt = Math.max(1, items.length);
+        const v2ConsLevels = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+            ? ((window.ChartQuantLabV2.getBottomAnalysisData().levels) || [])
+            : [];
+        const v2BullCnt = v2ConsLevels.filter(lv => lv.bias === 'bull').length;
+        const v2BearCnt = v2ConsLevels.filter(lv => lv.bias === 'bear').length;
+        const v2NeutCnt = v2ConsLevels.length - v2BullCnt - v2BearCnt;
+        const bullCnt = items.filter(x => x.bias === 'bull').length + v2BullCnt;
+        const neutCnt = items.filter(x => x.bias === 'neutral').length + v2NeutCnt;
+        const bearCnt = items.filter(x => x.bias === 'bear').length + v2BearCnt;
+        const totalCnt = Math.max(1, items.length + v2ConsLevels.length);
         const bullPct = (bullCnt / totalCnt) * 100;
         const neutPct = (neutCnt / totalCnt) * 100;
         const bearPct = (bearCnt / totalCnt) * 100;
@@ -12984,9 +13031,6 @@
         overlay.id = 'cql-consensus-modal';
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-modal', 'true');
-        const v2ConsLevels = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
-            ? ((window.ChartQuantLabV2.getBottomAnalysisData().levels) || [])
-            : [];
         overlay.innerHTML = `
             <div class="cql-modal cql-cons-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
@@ -13034,7 +13078,7 @@
                     <div class="cql-cons-pillar-title">🛰️ Quant Lab V2 (TV TOP 15 · 활성 ${v2ConsLevels.length}종)</div>
                     <div class="cql-cons-pills">
                         ${v2ConsLevels.map(lv => `
-                            <div class="cql-cons-pill bias-${lv.bias === 'bull' ? 'bull' : (lv.bias === 'bear' ? 'bear' : 'neut')}">
+                            <div class="cql-cons-pill bias-${lv.bias === 'bull' ? 'bull' : (lv.bias === 'bear' ? 'bear' : 'neutral')}">
                                 <span class="nm">${lv.icon} ${esc(lv.name)}</span>
                                 <span class="dt">${esc(lv.keyLevelsText)}</span>
                             </div>
@@ -13092,6 +13136,7 @@
                     _lastHoverCv = null;
                     if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') window.ChartQuantLab.syncCrosshairTime(null);
                     if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') window.ChartQuantLabV2.syncCrosshairTime(null);
+                    if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.syncCrosshairTime === 'function') window.ChartFormulaStudio.syncCrosshairTime(null);
                 }
                 return;
             }
@@ -13127,6 +13172,9 @@
             }
             if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') {
                 window.ChartQuantLabV2.syncCrosshairTime(bar.time);
+            }
+            if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.syncCrosshairTime === 'function') {
+                window.ChartFormulaStudio.syncCrosshairTime(bar.time);
             }
         }, { passive: true });
     }

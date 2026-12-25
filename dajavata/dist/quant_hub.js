@@ -144,6 +144,8 @@
         currentTab: 'quant-rising',
         market: 'KR', // 'KR' | 'US'
         cache: null,
+        marketNoteCache: null,
+        marketNoteFetching: false,
         loading: false,
         // 탭별 세부 필터 상태
         risingSignal: 'top',
@@ -1826,6 +1828,53 @@
                 };
             });
         const ipos = liveKrIpos.map(enrichKrEvent);
+        const ipoDedup = new Set(ipos.map(x => `${x.code}|${x.date}`));
+        const mnCache = state.marketNoteCache;
+        if (mnCache && mnCache.ipo_subscription && Array.isArray(mnCache.ipo_subscription.items)) {
+            mnCache.ipo_subscription.items.forEach(item => {
+                const st = String(item.status || '');
+                if (st.includes('철회')) return;
+                const cd = String(item.code || '').trim();
+                const nm = String(item.name || cd).trim();
+                const mktTag = item.market || 'KOSDAQ';
+                const poStart = String(item.poStartDate || '').slice(0, 10);
+                const poEnd = String(item.poEndDate || '').slice(0, 10);
+                const listDt = String(item.listingDate || '').slice(0, 10);
+                const priceInfo = item.fixPrice > 0
+                    ? `확정 공모가 ${Number(item.fixPrice).toLocaleString()}원`
+                    : (item.hopeRange && item.hopeRange !== '-' ? `희망밴드 ${item.hopeRange}` : '공모 진행');
+                const compInfo = item.competition > 0 ? ` · 경쟁률 ${Number(item.competition).toFixed(1)}:1` : '';
+                if (poStart && poStart.startsWith(ymPrefix) && !ipoDedup.has(`${cd}|${poStart}|sub`)) {
+                    ipoDedup.add(`${cd}|${poStart}|sub`);
+                    ipos.push(enrichKrEvent({
+                        date: poStart,
+                        code: cd,
+                        name: nm,
+                        title: `${nm} (${cd}) 공모주 청약 시작${poEnd ? ` (~${poEnd.slice(5)})` : ''}`,
+                        sub: `${mktTag} · ${priceInfo}${compInfo} · 주관사 ${item.underwriter || '-'} (네이버 공식 일정)`,
+                        badge: '공모청약',
+                        key: !item.isSpac,
+                        isEstimated: false,
+                        scheduleSource: 'naver_ipo'
+                    }));
+                }
+                if (listDt && listDt.startsWith(ymPrefix) && !ipoDedup.has(`${cd}|${listDt}`)) {
+                    ipoDedup.add(`${cd}|${listDt}`);
+                    ipos.push(enrichKrEvent({
+                        date: listDt,
+                        code: cd,
+                        name: nm,
+                        title: `${nm} (${cd}) ${mktTag} 신규 상장`,
+                        sub: `${priceInfo}${compInfo} · 주관사 ${item.underwriter || '-'} (네이버·KRX 공식 일정)`,
+                        badge: 'IPO상장',
+                        key: !item.isSpac,
+                        isEstimated: false,
+                        scheduleSource: 'naver_ipo'
+                    }));
+                }
+            });
+            ipos.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+        }
 
         const splits = [
             { date: clampBusinessDay(year, month, 10), code: '105560', title: 'KB금융 (105560) 자사주 매입·소각 이행 공시', sub: '코리아 밸류업 지수 핵심 편입 종목 주주환원 실행', badge: '자사주소각', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
@@ -1833,6 +1882,50 @@
             { date: clampBusinessDay(year, month, 23), code: '068270', title: '셀트리온 (068270) 자사주 추가 소각 및 주주가치 제고', sub: '주주가치 제고를 위한 자사주 소각 일정', badge: '자사주소각', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
             { date: clampBusinessDay(year, month, 29), code: '086790', title: '하나금융지주 (086790) 자사주 소각 및 밸류업 공시', sub: '실적 발표와 함께 대규모 자사주 소각 결의', badge: '밸류업', key: true, isEstimated: true, scheduleSource: 'rule_estimate' }
         ].map(enrichKrEvent);
+
+        if (mnCache && mnCache.lockup_schedule && Array.isArray(mnCache.lockup_schedule.items)) {
+            const lockupByKey = new Map();
+            mnCache.lockup_schedule.items.forEach(lk => {
+                const dt = String(lk.date || '').slice(0, 10);
+                if (!dt.startsWith(ymPrefix)) return;
+                if (lk.market === '기타비상장') return;
+                const cd = String(lk.code || '').trim();
+                const key = `${dt}|${cd}`;
+                const prev = lockupByKey.get(key);
+                const qty = Number(lk.releaseQty) || 0;
+                const pct = Number(lk.ratioPct) || 0;
+                if (prev) {
+                    prev.releaseQty += qty;
+                    prev.ratioPct = Math.round((prev.ratioPct + pct) * 100) / 100;
+                } else {
+                    lockupByKey.set(key, {
+                        date: dt,
+                        code: cd,
+                        name: String(lk.name || cd).trim(),
+                        market: lk.market || 'KRX',
+                        releaseQty: qty,
+                        ratioPct: pct,
+                        reason: lk.reason || '의무보유'
+                    });
+                }
+            });
+            Array.from(lockupByKey.values())
+                .sort((a, b) => a.date.localeCompare(b.date) || b.ratioPct - a.ratioPct)
+                .forEach(lk => {
+                    splits.push(enrichKrEvent({
+                        date: lk.date,
+                        code: lk.code,
+                        name: lk.name,
+                        title: `${lk.name} (${lk.code}) SEIBro 의무보유 ${lk.ratioPct.toFixed(1)}% 해제`,
+                        sub: `${lk.market} · 해제물량 ${Math.round(lk.releaseQty).toLocaleString()}주 (${lk.reason}) · 한국예탁결제원 공식 일정`,
+                        badge: lk.ratioPct >= 10 ? '보호예수 주의' : '보호예수 해제',
+                        key: lk.ratioPct >= 3.0,
+                        isEstimated: false,
+                        scheduleSource: 'seibro_api'
+                    }));
+                });
+            splits.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+        }
 
         const dividends = [
             { date: clampBusinessDay(year, month, 4), code: '005930', title: '삼성전자 (005930) 분기배당 기준일 / 배당금 지급 점검', sub: '보통주 및 우선주(005935) 분기 정규 배당 일정', badge: '분기배당', key: true, isEstimated: true, scheduleSource: 'rule_estimate' },
@@ -1906,15 +1999,31 @@
         return state.calDynamicMonths[ym] || calCache[ym] || null;
     }
 
+    function ensureMarketNoteCacheLoaded() {
+        if (state.marketNoteCache || state.marketNoteFetching) return;
+        state.marketNoteFetching = true;
+        fetchWithTimeout('data/market_note_cache.json', { cache: 'default' }, 8000)
+            .then(r => (r && r.ok ? r.json() : null))
+            .then(j => {
+                if (j && typeof j === 'object') {
+                    state.marketNoteCache = j;
+                    if (state.currentTab === 'quant-calendar' && state.market === 'KR') {
+                        render();
+                    }
+                }
+            })
+            .catch(() => {})
+            .finally(() => { state.marketNoteFetching = false; });
+    }
+
     function renderCalendarView() {
         const mkt = state.market;
         const year = state.calYear;
         const month = state.calMonth;
-        if (state.market === 'KR') {
-            render();
-            return null;
-        }
         const ym = `${year}-${String(month).padStart(2, '0')}`;
+        if (mkt === 'KR' && !state.marketNoteCache && !state.marketNoteFetching) {
+            ensureMarketNoteCacheLoaded();
+        }
         const todayStr = getTodayKstDateStr();
         const monthNamesEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
         const monthHeaderTitle = `${monthNamesEn[month - 1]} ${year} (${year}년 ${month}월)`;

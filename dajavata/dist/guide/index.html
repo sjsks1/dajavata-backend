@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>기능 가이드 허브 — AI 차트 스캐너 · 보조지표 도서관 · 퀀트 허브 · 트레이더 룸 | DAJAVATA(다자바타)</title>
+  <meta name="description" content="다자바타(DAJAVATA) 7대 핵심 기능 가이드 모음: AI 차트 스캐너(33대 퀀트 엔진), 보조지표 도서관(46종), 외인·기관 매집대 & VPVR, 1R 리스크 계산기, 한·미 증시 일정 캘린더, ETF & RRG 레이더, 포트폴리오 X-Ray.">
+  <link rel="canonical" href="https://dajavata.com/guide/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAJAVATA">
+  <meta property="og:title" content="기능 가이드 허브 | DAJAVATA(다자바타)">
+  <meta property="og:description" content="다자바타 7대 핵심 분석 도구(33대 퀀트 엔진, 46종 보조지표 도서관, 매집대·VPVR, 1R 계산기, 증시 캘린더, ETF·RRG, 포트폴리오 X-Ray) 활용 가이드.">
+  <meta property="og:url" content="https://dajavata.com/guide/">
+  <meta property="og:image" content="https://dajavata.com/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0a0b10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "CollectionPage",
+        "name": "기능 가이드 허브 | DAJAVATA(다자바타)",
+        "description": "다자바타 7대 핵심 금융 데이터 분석 도구 가이드 모음",
+        "url": "https://dajavata.com/guide/",
+        "inLanguage": "ko-KR"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "DAJAVATA 메인", "item": "https://dajavata.com/" },
+          { "@type": "ListItem", "position": 2, "name": "기능 가이드 허브", "item": "https://dajavata.com/guide/" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <style>
+    :root { --bg:#0a0b10; --surface:#111622; --border:rgba(148,163,184,0.18); --text:#e2e8f0; --strong:#ffffff; --muted:#94a3b8; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:'Pretendard Variable','Pretendard','Malgun Gothic',sans-serif; line-height:1.75; }
+    a { color:#60a5fa; text-decoration:none; } a:hover { text-decoration:underline; }
+    .topbar { position:sticky; top:0; z-index:40; background:rgba(10,11,16,0.92); backdrop-filter:blur(10px); border-bottom:1px solid var(--border); }
+    .topbar-inner { max-width:1040px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .brand { font-weight:900; font-size:16px; color:var(--strong); letter-spacing:0.8px; }
+    .nav { display:flex; gap:8px; flex-wrap:wrap; font-size:13px; font-weight:600; }
+    .nav a { color:#cbd5e1; padding:4px 9px; border-radius:6px; }
+    .nav a:hover, .nav a.active { background:rgba(59,130,246,0.16); color:#93c5fd; text-decoration:none; }
+    .container { max-width:980px; margin:0 auto; padding:30px 20px 64px; }
+    .hero { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:30px; margin-bottom:22px; }
+    .badge { display:inline-block; padding:3px 10px; border-radius:999px; background:rgba(59,130,246,0.14); border:1px solid rgba(59,130,246,0.3); color:#60a5fa; font-size:12px; font-weight:700; }
+    h1 { margin:12px 0 10px; font-size:clamp(22px,3vw,30px); color:var(--strong); line-height:1.35; }
+    .lead { color:var(--muted); font-size:15px; margin:0; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(270px, 1fr)); gap:16px; }
+    .g-card { display:flex; flex-direction:column; gap:8px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:20px; transition:border-color .16s, transform .16s; color:inherit; }
+    .g-card:hover { border-color:rgba(96,165,250,0.55); transform:translateY(-2px); text-decoration:none; }
+    .g-card strong { color:#fff; font-size:16px; }
+    .g-card p { margin:0; font-size:13.6px; color:#cbd5e1; flex:1; }
+    .g-tag { font-size:11.5px; font-weight:800; color:#7dd3fc; }
+    .g-cta { font-size:12.5px; font-weight:700; color:#60a5fa; margin-top:4px; }
+    footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
+    .footer-inner { max-width:980px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    @media (max-width:640px) { .hero { padding:20px 16px; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">DAJAVATA</a>
+      <nav class="nav" aria-label="가이드 메뉴">
+        <a href="/">메인 홈</a>
+        <a href="/guide/" class="active">전체 가이드</a>
+        <a href="/guide/chart-scanner">차트 스캐너</a>
+        <a href="/guide/formula-studio">보조지표 도서관</a>
+        <a href="/guide/accumulation">매집대·VPVR</a>
+        <a href="/guide/risk-calculator">리스크 계산기</a>
+        <a href="/guide/us-calendar">증시 캘린더</a>
+        <a href="/guide/etf-compare">ETF·RRG</a>
+        <a href="/guide/portfolio-xray">포트폴리오 X-Ray</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    <section class="hero">
+      <span class="badge">DAJAVATA FEATURE GUIDES</span>
+      <h1>다자바타 7대 핵심 기능 가이드</h1>
+      <p class="lead">무료 · 무로그인 · Zero-PII 로컬 우선 금융 데이터 플랫폼 다자바타의 모든 차트 엔진, 수급 분석, 퀀트 허브, 트레이더 룸 도구를 목적별로 빠르게 익혀보세요.</p>
+    </section>
+    <section class="grid">
+      <a class="g-card" href="/guide/chart-scanner">
+        <span class="g-tag">AI CHART SCANNER</span>
+        <strong>AI 차트 스캐너 · 33대 퀀트 엔진</strong>
+        <p>8대 ICT·SMC 구름대, V1 18 + V2 15(트레이딩뷰 TOP 15 5대 팩), 2분할 MTF 4단계, 통합 시그널 타임라인, 3년 워크포워드 백테스트 활용법.</p>
+        <span class="g-cta">가이드 읽기 →</span>
+      </a>
+      <a class="g-card" href="/guide/formula-studio">
+        <span class="g-tag">INDICATOR LIBRARY</span>
+        <strong>보조지표 도서관 · 46종 큐레이션</strong>
+        <p>MACD·VW-MACD·Bill Williams MFI 4색 캔들색칠, 래리 윌리엄스·코너스 전략신호, 10대 캔들패턴, 강세약세 배경음영 1클릭 적용 가이드.</p>
+        <span class="g-cta">가이드 읽기 →</span>
+      </a>
+      <a class="g-card" href="/guide/accumulation">
+        <span class="g-tag">INVESTOR FLOW &amp; VPVR</span>
+        <strong>외국인·기관 추정 매집가 &amp; 미국 VPVR</strong>
+        <p>KRX 240거래일 외국인·기관 Running Inventory 추정 평단가와 미국 종목 30구간 거래량 매물대(VPVR) 분석 방법.</p>
+        <span class="g-cta">가이드 읽기 →</span>
+      </a>
+      <a class="g-card" href="/guide/risk-calculator">
+        <span class="g-tag">1R POSITION SIZING</span>
+        <strong>1R 리스크 계산기 · 손익분기 &amp; 호가 맞춤</strong>
+        <p>국내·미국·선물·크립토 전 자산군 수수료·세금 반영 1R 진입 수량, 손익분기 가격, 1호가 민감도 및 3단계 분할 진입 래더 활용법.</p>
+        <span class="g-cta">가이드 읽기 →</span>
+      </a>
+      <a class="g-card" href="/guide/us-calendar">
+        <span class="g-tag">GLOBAL CALENDAR</span>
+        <strong>한·미 증시 일정 캘린더 (.ics 연동)</strong>
+        <p>미국·국내 실적 발표, SEIBro 의무보유 해제, 공모주 청약·상장, 배당락, FOMC·금통위 일정을 월간 달력으로 조회하고 .ics로 내보내기.</p>
+        <span class="g-cta">가이드 읽기 →</span>
+      </a>
+      <a class="g-card" href="/guide/etf-compare">
+        <span class="g-tag">ETF &amp; RRG RADAR</span>
+        <strong>한·미 ETF 파인더 &amp; RRG 섹터 로테이션</strong>
+        <p>KRX·US ETF 비교 스크리너와 시장 중앙값 대비 4사분면(선도·개선·약화·침체) 자금 순환 레이더 및 신규 선도 진입 포착.</p>
+        <span class="g-cta">가이드 읽기 →</span>
+      </a>
+      <a class="g-card" href="/guide/portfolio-xray">
+        <span class="g-tag">PORTFOLIO X-RAY</span>
+        <strong>포트폴리오 X-Ray · 상관관계 &amp; 환노출</strong>
+        <p>보유 종목 실제 수익률 상관관계 히트맵, 최대낙폭(MDD), 원/달러 환노출 vs 환헤지 비교, 숨은 테마 중복도 진단.</p>
+        <span class="g-cta">가이드 읽기 →</span>
+      </a>
+    </section>
+  </main>
+  <footer>
+    <div class="footer-inner">
+      <div>© 2026 DAJAVATA(다자바타) · 무료 · 무로그인 · Zero-PII 로컬 우선 금융 데이터 분석</div>
+      <div class="footer-links">
+        <a href="/about">사이트 소개</a>
+        <a href="/company/">기업분석</a>
+        <a href="/learning/">학습 자료</a>
+        <a href="/privacy">개인정보처리방침</a>
+        <a href="/terms">이용약관·면책</a>
+        <a href="/contact">문의하기</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

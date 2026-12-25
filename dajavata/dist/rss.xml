@@ -5,7 +5,7 @@
     <link>https://dajavata.com/</link>
     <description>국내·미국 주식 테마 수급, 외국인·기관 매집 분석, 심층 기업분석 리포트 및 기술적 분석 학습 아카이브</description>
     <language>ko</language>
-    <lastBuildDate>Wed, 23 Dec 2026 21:53:44 +0900</lastBuildDate>
+    <lastBuildDate>Fri, 25 Dec 2026 14:30:00 +0900</lastBuildDate>
     <atom:link href="https://dajavata.com/rss.xml" rel="self" type="application/rss+xml" />
     <item>
       <title>SK바이오팜(326030) 세노바메이트 실적 고성장과 방사성 항암제 임상 가시화 분석</title>
@@ -77,27 +77,36 @@
 <p>... 전문은 DAJAVATA 원문에서 확인하세요.</p>]]></description>
     </item>
     <item>
+      <title>보조지표 도서관 — 46종 큐레이션 캔들색칠 · 전략·패턴 신호 가이드 | DAJAVATA(다자바타)</title>
+      <link>https://dajavata.com/guide/formula-studio</link>
+      <guid isPermaLink="true">https://dajavata.com/guide/formula-studio</guid>
+      <pubDate>Fri, 25 Dec 2026 09:00:00 +0900</pubDate>
+      <category>기능가이드</category>
+      <dc:creator>DAJAVATA</dc:creator>
+      <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="보조지표 도서관 — 46종 큐레이션 캔들색칠 · 전략·패턴 신호 가이드 | DAJAVATA(다자바타)"/></p><p>다자바타 보조지표 도서관에 수록된 46종 큐레이션 보조지표(MACD·VW-MACD·Bill Williams MFI 4색 캔들색칠, 래리 윌리엄스·코너스 전략신호, 10대 캔들패턴, 강세약세 음영)를 1클릭으로 AI 차트 스캐너에 적용하는 가이드.</p>]]></description>
+    </item>
+    <item>
       <title>외국인·기관 추정 매집 가격대 &amp; 미국 대량거래 VPVR | DAJAVATA(다자바타)</title>
-      <link>https://dajavata.com/guide/accumulation.html</link>
-      <guid isPermaLink="true">https://dajavata.com/guide/accumulation.html</guid>
+      <link>https://dajavata.com/guide/accumulation</link>
+      <guid isPermaLink="true">https://dajavata.com/guide/accumulation</guid>
       <pubDate>Wed, 23 Dec 2026 00:00:00 +0900</pubDate>
       <category>기능가이드</category>
       <dc:creator>DAJAVATA</dc:creator>
       <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="외국인·기관 추정 매집 가격대 &amp; 미국 대량거래 VPVR | DAJAVATA(다자바타)"/></p><p>KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.</p>]]></description>
     </item>
     <item>
-      <title>AI 차트 스캐너 — ICT·SMC 8대 구름대 &amp; 19대 퀀트 엔진 | DAJAVATA(다자바타)</title>
-      <link>https://dajavata.com/guide/chart-scanner.html</link>
-      <guid isPermaLink="true">https://dajavata.com/guide/chart-scanner.html</guid>
-      <pubDate>Wed, 23 Dec 2026 00:00:00 +0900</pubDate>
+      <title>AI 차트 스캐너 — ICT·SMC 8대 구름대 &amp; 33대 퀀트 엔진(V1 18 + V2 15) | DAJAVATA(다자바타)</title>
+      <link>https://dajavata.com/guide/chart-scanner</link>
+      <guid isPermaLink="true">https://dajavata.com/guide/chart-scanner</guid>
+      <pubDate>Fri, 25 Dec 2026 00:00:00 +0900</pubDate>
       <category>기능가이드</category>
       <dc:creator>DAJAVATA</dc:creator>
-      <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="AI 차트 스캐너 — ICT·SMC 8대 구름대 &amp; 19대 퀀트 엔진 | DAJAVATA(다자바타)"/></p><p>국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 ICT FVG·오더블록·BPR, 19대 퀀트 엔진, 바 리플레이와 과거 모의 백테스트를 무료로 활용하는 방법 안내.</p>]]></description>
+      <description><![CDATA[<p><img src="https://dajavata.com/og-image.png" alt="AI 차트 스캐너 — ICT·SMC 8대 구름대 &amp; 33대 퀀트 엔진 | DAJAVATA(다자바타)"/></p><p>국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 ICT FVG·오더블록·BPR, 33대 퀀트 엔진(V1 18 + V2 트레이딩뷰 TOP 15 5대 팩), 2분할 MTF 4단계, 바 리플레이와 과거 모의 백테스트를 무료로 활용하는 방법 안내.</p>]]></description>
     </item>
     <item>
       <title>한·미 ETF 비교 스크리너 &amp; RRG 섹터 로테이션 레이더 | DAJAVATA(다자바타)</title>
-      <link>https://dajavata.com/guide/etf-compare.html</link>
-      <guid isPermaLink="true">https://dajavata.com/guide/etf-compare.html</guid>
+      <link>https://dajavata.com/guide/etf-compare</link>
+      <guid isPermaLink="true">https://dajavata.com/guide/etf-compare</guid>
       <pubDate>Wed, 23 Dec 2026 00:00:00 +0900</pubDate>
       <category>기능가이드</category>
       <dc:creator>DAJAVATA</dc:creator>
@@ -105,8 +114,8 @@
     </item>
     <item>
       <title>포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트 | DAJAVATA(다자바타)</title>
-      <link>https://dajavata.com/guide/portfolio-xray.html</link>
-      <guid isPermaLink="true">https://dajavata.com/guide/portfolio-xray.html</guid>
+      <link>https://dajavata.com/guide/portfolio-xray</link>
+      <guid isPermaLink="true">https://dajavata.com/guide/portfolio-xray</guid>
       <pubDate>Wed, 23 Dec 2026 00:00:00 +0900</pubDate>
       <category>기능가이드</category>
       <dc:creator>DAJAVATA</dc:creator>
@@ -114,8 +123,8 @@
     </item>
     <item>
       <title>포지션 사이징 &amp; 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)</title>
-      <link>https://dajavata.com/guide/risk-calculator.html</link>
-      <guid isPermaLink="true">https://dajavata.com/guide/risk-calculator.html</guid>
+      <link>https://dajavata.com/guide/risk-calculator</link>
+      <guid isPermaLink="true">https://dajavata.com/guide/risk-calculator</guid>
       <pubDate>Wed, 23 Dec 2026 00:00:00 +0900</pubDate>
       <category>기능가이드</category>
       <dc:creator>DAJAVATA</dc:creator>
@@ -123,8 +132,8 @@
     </item>
     <item>
       <title>미국·국내 증시 일정 캘린더 (실적 · 배당 · IPO · 액면분할 · FOMC) | DAJAVATA(다자바타)</title>
-      <link>https://dajavata.com/guide/us-calendar.html</link>
-      <guid isPermaLink="true">https://dajavata.com/guide/us-calendar.html</guid>
+      <link>https://dajavata.com/guide/us-calendar</link>
+      <guid isPermaLink="true">https://dajavata.com/guide/us-calendar</guid>
       <pubDate>Wed, 23 Dec 2026 00:00:00 +0900</pubDate>
       <category>기능가이드</category>
       <dc:creator>DAJAVATA</dc:creator>

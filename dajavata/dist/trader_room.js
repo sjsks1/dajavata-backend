@@ -1937,6 +1937,15 @@
             const effectiveTick = assetType === 'krx'
                 ? getKrxTickUnit(entryPrice)
                 : (tickSize > 0 ? tickSize : (assetType === 'us' ? 0.01 : (entryPrice >= 100 ? 1 : 0.01)));
+            const inferTickDecimals = (t) => {
+                if (assetType === 'krx') return 0;
+                if (!Number.isFinite(t) || t <= 0) return assetType === 'crypto' ? 4 : 2;
+                if (t >= 1) return 2;
+                const s = t.toFixed(10).replace(/0+$/, '');
+                const dot = s.indexOf('.');
+                return dot >= 0 ? Math.min(8, Math.max(2, s.length - dot - 1)) : 2;
+            };
+            const priceDecimals = inferTickDecimals(effectiveTick);
             const oneTickPnl = qty > 0 ? (qty * effectiveTick * multiplier) : 0;
             let breakevenPrice = entryPrice;
             if (includeFees && qty > 0 && entryPrice > 0) {
@@ -1956,7 +1965,7 @@
                         ? Math.ceil(breakevenPrice / effectiveTick) * effectiveTick
                         : Math.floor(breakevenPrice / effectiveTick) * effectiveTick;
                 } else {
-                    breakevenPrice = Number(breakevenPrice.toFixed(assetType === 'crypto' ? 4 : 2));
+                    breakevenPrice = Number(breakevenPrice.toFixed(priceDecimals));
                 }
             }
             const breakevenPct = entryPrice > 0 ? (Math.abs(breakevenPrice - entryPrice) / entryPrice) * 100 : 0;
@@ -1972,6 +1981,7 @@
                 tickSize,
                 tickValue,
                 effectiveTick,
+                priceDecimals,
                 oneTickPnl,
                 breakevenPrice,
                 breakevenPct,
@@ -3053,7 +3063,10 @@
                             <div class="tw-section-title" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                                 <h3><i class="ph ph-crosshair"></i> 3단계: 진입 호가 & 원칙 손절 타점</h3>
                                 <!-- 포지션 방향 토글러 및 국내주식 전용 배지 -->
-                                <div id="calc-dir-controls" style="display:flex; align-items:center;">
+                                <div id="calc-dir-controls" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <button type="button" id="btn-snap-krx-ticks" class="tw-btn tw-btn-outline" style="padding:4px 10px; font-size:11.5px; ${currentAsset === 'krx' ? 'display:inline-flex;' : 'display:none;'}" title="진입가·손절가·목표가를 KRX 정확한 호가 단위로 자동 반올림 맞춤">
+                                        🎯 호가 맞춤
+                                    </button>
                                     <div class="tw-dir-badge-lock" id="calc-dir-lock" style="${currentAsset === 'krx' ? 'display:inline-flex;' : 'display:none;'}">
                                         <i class="ph ph-shield-check"></i> 현물 매수(롱) 전용 시장
                                     </div>
@@ -3203,7 +3216,29 @@
             // 포지션 방향 제어 및 가이드 뱃지 요소
             const dirToggle = container.querySelector('#calc-dir-toggle');
             const dirLock = container.querySelector('#calc-dir-lock');
+            const btnSnapKrxTicks = container.querySelector('#btn-snap-krx-ticks');
             const labelShortBtn = container.querySelector('#label-short-btn');
+
+            const snapToKrxTick = (px, mode = 'nearest') => {
+                const v = Number(px);
+                if (!Number.isFinite(v) || v <= 0) return v;
+                const u = v < 2000 ? 1 : (v < 5000 ? 5 : (v < 20000 ? 10 : (v < 50000 ? 50 : (v < 200000 ? 100 : (v < 500000 ? 500 : 1000)))));
+                if (mode === 'floor') return Math.floor(v / u) * u;
+                if (mode === 'ceil') return Math.ceil(v / u) * u;
+                return Math.round(v / u) * u;
+            };
+            if (btnSnapKrxTicks) {
+                btnSnapKrxTicks.addEventListener('click', () => {
+                    if (currentAsset !== 'krx') return;
+                    const eV = parseFloat(entryInput?.value);
+                    const sV = parseFloat(stopInput?.value);
+                    const tV = parseFloat(targetInput?.value);
+                    if (Number.isFinite(eV) && eV > 0) entryInput.value = snapToKrxTick(eV, 'nearest');
+                    if (Number.isFinite(sV) && sV > 0) stopInput.value = snapToKrxTick(sV, 'floor');
+                    if (Number.isFinite(tV) && tV > 0) targetInput.value = snapToKrxTick(tV, 'ceil');
+                    recalc();
+                });
+            }
             const guideStopDir = container.querySelector('#guide-stop-dir');
             const guideTargetDir = container.querySelector('#guide-target-dir');
 
@@ -3239,9 +3274,9 @@
 
             const getTickDecimals = (tickSz) => {
                 if (!Number.isFinite(tickSz) || tickSz >= 1) return currentAsset === 'krx' ? 0 : 2;
-                const s = tickSz.toFixed(8).replace(/0+$/, '');
+                const s = tickSz.toFixed(10).replace(/0+$/, '');
                 const dot = s.indexOf('.');
-                return dot >= 0 ? Math.min(6, s.length - dot - 1) : 0;
+                return dot >= 0 ? Math.min(8, s.length - dot - 1) : 0;
             };
 
             // 소수점 포맷팅 도우미
@@ -3314,12 +3349,14 @@
                 if (asset === 'krx') {
                     // 1. 국내 주식: 숏 버튼 완전 제거, 현물 매수(롱) 전용 시장 락 배지만 단독 표시
                     if (dirLock) dirLock.style.display = 'inline-flex';
+                    if (btnSnapKrxTicks) btnSnapKrxTicks.style.display = 'inline-flex';
                     if (dirToggle) dirToggle.style.display = 'none';
                     currentDirection = 'Long';
                     userExplicitDir = 'Long';
                 } else {
                     // 2. 해외선물/가상자산/미국주식/사용자정의: 롱/숏 양방향 버튼 활성화
                     if (dirLock) dirLock.style.display = 'none';
+                    if (btnSnapKrxTicks) btnSnapKrxTicks.style.display = 'none';
                     if (dirToggle) dirToggle.style.display = 'inline-flex';
                     if (labelShortBtn) {
                         labelShortBtn.textContent = (asset === 'us') ? "SHORT (공매도)" : "SHORT (매도)";
@@ -4172,7 +4209,7 @@
                         <div class="tw-calc-result-row" id="calc-breakeven-box">
                             <span class="k">⚖️ 비용 손익분기 가격 · 1호가 민감도</span>
                             <span class="v" style="font-size:12px; text-align:right;">
-                                <strong>${formatAssetVal(res.breakevenPrice, currentAsset)}</strong> (${res.breakevenPct > 0 ? `${res.direction === 'Long' ? '+' : '-'}${res.breakevenPct.toFixed(2)}%` : '0.00%'})
+                                <strong>${formatAssetVal(res.breakevenPrice, currentAsset, res.priceDecimals)}</strong> (${res.breakevenPct > 0 ? `${res.direction === 'Long' ? '+' : '-'}${res.breakevenPct.toFixed(2)}%` : '0.00%'})
                                 · 1호가(${res.effectiveTick})당 <b>±${formatAssetVal(res.oneTickPnl, currentAsset)}</b>
                             </span>
                         </div>
@@ -4224,9 +4261,12 @@
                         const tp1Px = formatAutoDecimals(isLongDir ? (blendedAvg + tp1R * blendedRiskUnit) : (blendedAvg - tp1R * blendedRiskUnit));
                         const netBlendedRR = 0.5 * tp1R + 0.5 * tp2R;
                         const tp1RLbl = tp1R === 1.5 ? '1.5' : tp1R.toFixed(2);
+                        const pDec = Number.isFinite(res.priceDecimals) ? res.priceDecimals : 2;
                         const fmtP = (v) => currentAsset === 'krx'
                             ? `${Math.round(v).toLocaleString()}원`
-                            : (currentAsset === 'custom' ? `${Number(v).toLocaleString()}pt` : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`);
+                            : (currentAsset === 'custom'
+                                ? `${Number(v).toLocaleString('en-US', { minimumFractionDigits: Math.min(2, pDec), maximumFractionDigits: Math.max(2, pDec) })}pt`
+                                : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: Math.min(2, pDec), maximumFractionDigits: Math.max(2, pDec) })}`);
                         return `
                             <details id="tw-tranche-ladder-box" class="tw-tranche-ladder-box" ${trancheLadderOpen ? 'open' : ''}>
                                 <summary class="tw-tranche-summary">
@@ -7700,6 +7740,12 @@
                         nextUrl.search = '';
                         nextUrl.searchParams.set('view', 'trader');
                         nextUrl.searchParams.set('tab', viewAction);
+                        const reqSub = (params && params.sub) || curParams.get('sub') || '';
+                        if (viewAction === 'trader-analytics' && reqSub === 'xray') {
+                            nextUrl.searchParams.set('sub', 'xray');
+                        } else if (viewAction === 'trader-calc' && ['avg', 'tax', 'div'].includes(reqSub)) {
+                            nextUrl.searchParams.set('sub', reqSub);
+                        }
                         if (viewAction === 'trader-calc' && normCode) {
                             nextUrl.searchParams.set('code', normCode);
                         }
@@ -7757,6 +7803,10 @@
                 if (nwEl) nwEl.style.display = 'none';
             }
             workspace.style.display = 'flex';
+            const sbEl = document.getElementById('sidebar');
+            const sbOv = document.getElementById('sidebar-overlay');
+            if (sbEl) sbEl.classList.remove('open', 'mobile-open');
+            if (sbOv) sbOv.classList.remove('visible');
 
             // 사이드바 활성 상태 동기화
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
@@ -7852,7 +7902,11 @@
             const v = sp.get('view');
             if (v === 'trader' || v === 'trader-room') {
                 const tab = sp.get('tab') || 'trader-today';
-                setTimeout(() => window.TraderRoom.navigate(tab), 60);
+                setTimeout(() => {
+                    const ws = document.getElementById('trader-workspace-container');
+                    if (window.TraderRoom.currentView === tab && ws && ws.style.display !== 'none') return;
+                    window.TraderRoom.navigate(tab, {}, { skipUrlPush: true });
+                }, 80);
             }
         } catch (e) {}
     });

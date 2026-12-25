@@ -3776,12 +3776,44 @@
                     const days = (j && Array.isArray(j.days)) ? j.days : (Array.isArray(j) ? j : []);
                     if (days.length >= 2) {
                         homeState.rrgHistoryDays = days;
-                        if (homeState.heatmapTab === 'RRG') renderMainHome();
+                        if (homeState.heatmapTab === 'RRG') renderMainHomeDashboardSafe(true);
                     }
                 }).catch(() => {});
         }
         const realHistDays = Array.isArray(homeState.rrgHistoryDays) && homeState.rrgHistoryDays.length >= 2 ? homeState.rrgHistoryDays : null;
         let usedRealTrailCount = 0;
+
+        // [v134 Upgrade #4] Detect fresh Leading Quadrant breakouts (previous trading day in IMPROVING/LAGGING/WEAKENING -> today LEADING)
+        const breakoutThemes = [];
+        if (realHistDays) {
+            const prevDayThemes = (realHistDays[realHistDays.length - 2] && realHistDays[realHistDays.length - 2].themes) || {};
+            const prevXs = [];
+            const prevYs = [];
+            Object.values(prevDayThemes).forEach(t => {
+                if (t && Number.isFinite(Number(t.rawX)) && Number.isFinite(Number(t.rawY))) {
+                    prevXs.push(Number(t.rawX));
+                    prevYs.push(Number(t.rawY));
+                }
+            });
+            const calcMed = (arr) => {
+                if (!arr.length) return 0;
+                const s = arr.slice().sort((a, b) => a - b);
+                return s[Math.floor(s.length / 2)];
+            };
+            const pMedX = calcMed(prevXs);
+            const pMedY = calcMed(prevYs);
+            byQuad.LEADING.forEach(p => {
+                const prev = prevDayThemes[p.name];
+                if (!prev || !Number.isFinite(Number(prev.rawX)) || !Number.isFinite(Number(prev.rawY))) return;
+                const wasLeading = Number(prev.rawX) >= pMedX && Number(prev.rawY) >= pMedY;
+                if (!wasLeading) {
+                    const prevQuadLabel = (Number(prev.rawX) < pMedX && Number(prev.rawY) >= pMedY)
+                        ? '개선→선도'
+                        : (Number(prev.rawX) < pMedX ? '침체→선도' : '약화→선도');
+                    breakoutThemes.push({ name: p.name, d1: p.d1, from: prevQuadLabel });
+                }
+            });
+        }
 
         plotPts.forEach(p => {
             const cx = xOf(p.xNorm);
@@ -3920,12 +3952,28 @@
         };
 
         const rrgFitMode = homeState.rrgMobileFit !== false;
+        const breakoutStripHtml = breakoutThemes.length > 0 ? `
+            <div id="mh-rrg-breakout-strip" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:rgba(16,185,129,0.09); border:1px solid rgba(16,185,129,0.28); border-radius:10px; padding:8px 12px;">
+                <span style="font-size:11.5px; font-weight:800; color:#34d399; white-space:nowrap;">⚡ 신규 선도 진입 (${breakoutThemes.length})</span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                    ${breakoutThemes.slice(0, 8).map(b => `
+                        <button type="button" class="mh-rrg-list-row" data-rrg-theme="${esc(b.name)}"
+                            style="display:inline-flex; align-items:center; gap:5px; background:rgba(15,23,42,0.82); border:1px solid rgba(16,185,129,0.4); border-radius:999px; padding:3px 9px; color:#f1f5f9; font-size:11.5px; font-weight:700; cursor:pointer;">
+                            <span>${esc(b.name)}</span>
+                            <span style="font-size:10px; color:#38bdf8; font-weight:700;">${esc(b.from)}</span>
+                            <span style="font-family:monospace; color:${b.d1 >= 0 ? '#f43f5e' : '#38bdf8'};">${b.d1 >= 0 ? '+' : ''}${b.d1.toFixed(1)}%</span>
+                        </button>
+                    `).join('')}
+                </div>
+            </div>
+        ` : '';
         return `
             <div style="padding:14px; display:flex; flex-direction:column; gap:14px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span style="font-size:11.5px; color:#94a3b8;">4사분면 상대 로테이션 레이더</span>
                     <button type="button" id="mh-rrg-fit-toggle" data-fit="${rrgFitMode ? '1' : '0'}" style="font-size:11.5px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.35); border-radius:7px; padding:4px 10px; cursor:pointer;">${rrgFitMode ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기'}</button>
                 </div>
+                ${breakoutStripHtml}
                 <div style="position:relative; background:rgba(11,15,25,0.88); border:1px solid rgba(148,163,184,0.16); border-radius:12px; padding:12px; overflow-x:auto;">
                     <div id="mh-rrg-hover-tip" style="display:none; position:absolute; pointer-events:none; z-index:20; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.5); border-radius:8px; padding:8px 11px; font-size:11.5px; color:#f8fafc; box-shadow:0 8px 24px rgba(0,0,0,0.45); white-space:nowrap;"></div>
                     <svg id="mh-rrg-svg" viewBox="0 0 ${W} ${H}" style="width:100%; min-width:${rrgFitMode ? '0px' : '680px'}; height:auto; display:block;">

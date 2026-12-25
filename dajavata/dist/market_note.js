@@ -1209,7 +1209,7 @@
         } catch (e) {}
         try {
             const xray = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
-            if (xray && Array.isArray(xray.holdings)) {
+            if (xray && xray.userEdited === true && Array.isArray(xray.holdings)) {
                 xray.holdings.forEach(h => { if (h && typeof h === 'object') addItem(h.code || h.symbol, h.name || h.stockName); });
             }
         } catch (e) {}

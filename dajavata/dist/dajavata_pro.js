@@ -3502,7 +3502,8 @@
                 }));
                 try {
                     const prev = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
-                    localStorage.setItem('dajavata_xray_state_v1', JSON.stringify({ ...prev, holdings }));
+                    localStorage.setItem('dajavata_xray_state_v1', JSON.stringify({ ...prev, userEdited: true, holdings }));
+                    window.dispatchEvent(new CustomEvent('dajavata:xray-updated', { detail: { source: 'screener-batch', count: holdings.length } }));
                 } catch (e) {}
                 if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                     window.TraderRoom.navigate('trader-analytics');
