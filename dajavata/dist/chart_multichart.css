@@ -1,10 +1,11 @@
-/* [v141 Track 2] 관심종목 4분할/6분할 멀티차트 워치보드 전용 스타일 (chart_scanner.css 완전 독립) */
+/* [v141.1] 관심종목 4분할/6분할 멀티차트 워치보드 전용 스타일 (chart_scanner.css 완전 독립) */
 #cs-multichart-overlay {
+    --cs-mc-tile-h: 280px;
     display: none;
     flex-direction: column;
     gap: 10px;
     width: 100%;
-    padding: 12px 14px 16px;
+    padding: 12px 14px 10px;
     background: #090d16;
     border: 1px solid rgba(56, 189, 248, 0.25);
     border-radius: 12px;
@@ -23,7 +24,7 @@ body.light-theme #cs-multichart-overlay {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
     padding-bottom: 10px;
     border-bottom: 1px solid rgba(148, 163, 184, 0.16);
@@ -72,13 +73,40 @@ body.light-theme .cs-mc-seg {
     background: #e2e8f0;
     border-color: #cbd5e1;
 }
+.cs-mc-seg-label {
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #64748b;
+    padding: 0 5px 0 6px;
+    user-select: none;
+}
+body.light-theme .cs-mc-seg-label {
+    color: #475569;
+}
+.cs-mc-mixed-badge {
+    align-items: center;
+    padding: 3px 7px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    background: rgba(14, 165, 233, 0.18);
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    margin-left: 2px;
+    white-space: nowrap;
+}
+body.light-theme .cs-mc-mixed-badge {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #7dd3fc;
+}
 .cs-mc-btn {
-    padding: 5px 10px;
+    padding: 5px 9px;
     border-radius: 6px;
     border: 1px solid transparent;
     background: transparent;
     color: #94a3b8;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 700;
     cursor: pointer;
     font-family: inherit;
@@ -155,7 +183,6 @@ body.light-theme .cs-mc-close-btn {
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    min-height: 295px;
     position: relative;
 }
 body.light-theme .cs-mc-tile {
@@ -187,7 +214,7 @@ body.light-theme .cs-mc-tile-head {
     font-size: 13px;
     font-weight: 800;
     color: #f8fafc;
-    max-width: 140px;
+    max-width: 135px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -199,6 +226,21 @@ body.light-theme .cs-mc-tile-name {
     font-size: 11px;
     color: #94a3b8;
     font-family: monospace;
+}
+.cs-mc-tf-pill {
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(56, 189, 248, 0.18);
+    color: #38bdf8;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    white-space: nowrap;
+}
+body.light-theme .cs-mc-tf-pill {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #7dd3fc;
 }
 .cs-mc-tile-price {
     font-size: 12.5px;
@@ -226,7 +268,39 @@ body.light-theme .cs-mc-tile-chg.neg { background: #dbeafe; color: #2563eb; }
     display: flex;
     align-items: center;
     gap: 4px;
+    flex-wrap: wrap;
 }
+.cs-mc-tf-sel {
+    padding: 3px 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    background: rgba(14, 165, 233, 0.14);
+    color: #e0f2fe;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    outline: none;
+}
+.cs-mc-tf-sel:hover,
+.cs-mc-tf-sel:focus {
+    border-color: #38bdf8;
+    background: rgba(14, 165, 233, 0.24);
+}
+.cs-mc-tf-sel option {
+    background: #0f172a;
+    color: #f8fafc;
+}
+body.light-theme .cs-mc-tf-sel {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #38bdf8;
+}
+body.light-theme .cs-mc-tf-sel option {
+    background: #ffffff;
+    color: #0f172a;
+}
+
 .cs-mc-mini-btn {
     padding: 3px 7px;
     border-radius: 5px;
@@ -275,8 +349,8 @@ body.light-theme .cs-mc-pill.neutral { background: #e2e8f0; color: #475569; }
 .cs-mc-chart-box {
     position: relative;
     width: 100%;
-    height: 225px;
-    flex: 1;
+    height: var(--cs-mc-tile-h, 280px);
+    flex: 0 0 auto;
 }
 .cs-mc-status {
     position: absolute;
@@ -296,11 +370,62 @@ body.light-theme .cs-mc-status {
     color: #475569;
 }
 
+/* [v141.1] 전용 하단 높이 드래그 리사이저 핸들 */
+.cs-mc-resizer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 24px;
+    width: 100%;
+    margin-top: 2px;
+    border-radius: 7px;
+    background: rgba(30, 41, 59, 0.55);
+    border: 1px dashed rgba(56, 189, 248, 0.35);
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.cs-mc-resizer:hover,
+.cs-mc-resizer.dragging {
+    background: rgba(14, 165, 233, 0.18);
+    border-style: solid;
+    border-color: #38bdf8;
+}
+.cs-mc-resizer-grip {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.75);
+}
+.cs-mc-resizer-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+}
+.cs-mc-resizer:hover .cs-mc-resizer-label,
+.cs-mc-resizer.dragging .cs-mc-resizer-label {
+    color: #e0f2fe;
+}
+body.light-theme .cs-mc-resizer {
+    background: #e2e8f0;
+    border-color: #94a3b8;
+}
+body.light-theme .cs-mc-resizer:hover,
+body.light-theme .cs-mc-resizer.dragging {
+    background: #bae6fd;
+    border-color: #0284c7;
+}
+body.light-theme .cs-mc-resizer-label {
+    color: #334155;
+}
+
 .cs-mc-swap-pop {
     position: absolute;
     top: 38px;
     right: 8px;
-    width: 240px;
+    width: 265px;
     z-index: 30;
     background: #0f172a;
     border: 1px solid rgba(56, 189, 248, 0.45);
@@ -329,15 +454,26 @@ body.light-theme .cs-mc-swap-inp {
     background: #f8fafc;
     color: #0f172a;
 }
+.cs-mc-swap-hint {
+    margin-top: 5px;
+    font-size: 10.5px;
+    color: #64748b;
+}
 .cs-mc-swap-list {
     margin-top: 6px;
-    max-height: 180px;
+    max-height: 195px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 3px;
 }
+.cs-mc-swap-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
 .cs-mc-swap-item {
+    flex: 1;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -356,4 +492,20 @@ body.light-theme .cs-mc-swap-inp {
 }
 body.light-theme .cs-mc-swap-item {
     color: #0f172a;
+}
+.cs-mc-swap-mtf-btn {
+    padding: 3px 6px;
+    border-radius: 5px;
+    border: 1px solid rgba(56, 189, 248, 0.38);
+    background: rgba(14, 165, 233, 0.14);
+    color: #38bdf8;
+    font-size: 10px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    flex-shrink: 0;
+}
+.cs-mc-swap-mtf-btn:hover {
+    background: #0284c7;
+    color: #ffffff;
 }

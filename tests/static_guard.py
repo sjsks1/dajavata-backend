@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v138" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v141" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -924,8 +924,8 @@ def main():
         and 'rrg_biz_dt.strftime("%Y-%m-%d")' in ut_py
         and "day1Pos" in ut_py
         and "krIpoMonthsByYear" in uq_py
-        and "page={p_idx}&size=20" in uq_py
-        and "page={p_idx}&size=20" in umn_py
+        and "trendDeposit?size=60" in uq_py
+        and "trendDeposit?size=60" in umn_py
         and "raw_xml_fname.split(\"/\")[-1]" in unw_py
         and "_IMPORT_DEDUP_SET" in main_py
         and "data:text/javascript" in main_py,
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v138" in sw_txt
+        "dajavata-static-v141" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1020,10 +1020,10 @@ def main():
         and "www.dajavata.com" not in rss_xml
         and 'hreflang="ko"' in idx_html
         and 'role="dialog" aria-modal="true" aria-labelledby="modal-legal-title"' in idx_html
-        and "chart_quant_lab.js?v=53" in idx_html
-        and "chart_scanner.js?v=112" in idx_html
-        and "chart_formula_studio.js?v=15" in idx_html
-        and "trader_room.js?v=43" in idx_html
+        and "chart_quant_lab.js?v=54" in idx_html
+        and "chart_scanner.js?v=114" in idx_html
+        and "chart_formula_studio.js?v=16" in idx_html
+        and "trader_room.js?v=44" in idx_html
         and "engineSpecs" not in cql_js
         and "cql-mtf-confluence-matrix" in cql_js
         and "atr_trail" in cql_js
@@ -1257,6 +1257,110 @@ def main():
         and "/guide/formula-studio" in llms_txt
         and "guide/index.html" not in rss_xml
         and 'name="robots" content="noindex, follow"' in math_idx_txt,
+    )
+
+    books_idx_txt = read_text(DIST / "books" / "index.html")
+    pub_py_txt = read_text(ROOT / "article_studio" / "publisher.py")
+    check(
+        "v139 Phase 1 Investment Books Archive (/books/ UI, 4-Cat Filter, Book Meta Card, /api/books + /api/math Alias, /math/->/books/ Redirect, Article Studio Review Schema)",
+        "투자 아카이브" in idx_html
+        and "투자 서재 · 북리뷰" in idx_html
+        and 'id="books-menu-list"' in idx_html
+        and 'data-action="books"' in idx_html
+        and "loadBookPosts" in app_js
+        and "renderSingleBook" in app_js
+        and "BOOK_CATEGORY_META" in app_js
+        and "book-filter-pill" in app_js
+        and "book-meta-card" in app_js
+        and "const loadMathPosts = loadBookPosts" in app_js
+        and '@app.get("/api/books")' in main_py
+        and "BOOKS_DB_PATH" in main_py
+        and "_sanitize_book_meta" in main_py
+        and "books_db.json" in read_text(WORKFLOW)
+        and (ROOT / "data" / "books_db.json").is_file()
+        and (BACKEND / "data" / "books_db.json").is_file()
+        and (DIST / "data" / "books_db.json").is_file()
+        and "/books/*" in headers_txt
+        and "https://dajavata.com/books/" in llms_txt
+        and "투자 서재 · 북리뷰" in books_idx_txt
+        and 'content="0; url=/books/"' in math_idx_txt
+        and '"books": {' in pub_py_txt
+        and '"@type": "Review"' in pub_py_txt
+        and "dajavata-static-v141" in sw_txt,
+    )
+
+    mob_css_txt = read_text(DIST / "mobile.css")
+    style_css_txt = read_text(DIST / "style.css")
+    redir_txt = read_text(DIST / "_redirects")
+    check(
+        "v140 Track 1 Master (28 Bugs Fixed + 5-Module Lazy Load -58% + Split Quant Cache KR/US/Cal + 10s Onboarding + Security/OOM/60d Deposit)",
+        "is-article-list" in app_js
+        and "not(.is-article-list)" in mob_css_txt
+        and "body.light-theme .read-book-btn" in style_css_txt
+        and "body.light-theme .mh-rrg-list-row" in read_text(DIST / "community_hub.css")
+        and "hitIndices" in cs_js
+        and "getSplitMtfPrefs().tfMode" in cs_js
+        and "isReplayTick: true" in cs_js
+        and "eObj.id === 'v2_pocket'" in cql_js
+        and "previewParamOverrides" in cfs_js
+        and "sessionStorage.getItem('dajavata_admin') !== '1'" in cfs_js
+        and "pendingLibRefs" in cfv_js
+        and "ensureTraderRoomLoaded" in idx_html
+        and "ensureQuantHubLoaded" in idx_html
+        and "ensureMarketNoteLoaded" in idx_html
+        and "ensureNewsWireLoaded" in idx_html
+        and "ensureSuiteLoaded" in idx_html
+        and "if (!window.openInDajavataScanner || window.openInDajavataScanner.__isStub)" in qh_js
+        and "quant_hub_kr.json" in qh_js
+        and "quant_hub_us.json" in qh_js
+        and "quant_hub_calendar.json" in qh_js
+        and (DIST / "data" / "quant_hub_kr.json").is_file()
+        and (DIST / "data" / "quant_hub_us.json").is_file()
+        and (DIST / "data" / "quant_hub_calendar.json").is_file()
+        and "mh-onboard-bar" in ch_js
+        and "dajavata:fx-updated" in tr_js
+        and "dajavata:fx-updated" in suite_js
+        and "trendDeposit?size=60" in uq_py
+        and "trendDeposit?size=60" in read_text(BACKEND / "update_market_note.py")
+        and "_slice_quant_hub_payload" in main_py
+        and "non_blocking: bool = False" in main_py
+        and 'periodType in ("dayCandle", "day")' in main_py
+        and "열람권(Pass)이 부족합니다" in main_py
+        and "json.loads(json.dumps(payload))" not in main_py
+        and "/math/* /books/ 301" in redir_txt
+        and "www.dajavata.com" not in read_text(DIST / "company" / "comp_20261223_326030.html")
+        and "&amp;" not in read_text(DIST / "guide" / "accumulation.html").split('application/ld+json">')[1].split("</script>")[0],
+    )
+
+    mc_js = read_text(DIST / "chart_multichart.js")
+    sc_js = read_text(DIST / "dajavata_scorecard.js")
+    check(
+        "v141 Track 2 Master (Standalone 4/6-Split Multi-Chart Watchboard + 0-LLM 5-Axis 100-Point SVG Radar Scorecard + Pointer Events Resizers)",
+        (DIST / "chart_multichart.js").is_file()
+        and (DIST / "chart_multichart.css").is_file()
+        and (DIST / "dajavata_scorecard.js").is_file()
+        and (DIST / "dajavata_scorecard.css").is_file()
+        and "window.ChartMultiChart =" in mc_js
+        and "layout-${state.layout}" in mc_js
+        and "window.DajavataScorecard =" in sc_js
+        and "buildSvgRadar" in sc_js
+        and "매수·매도 권유가 아닙니다" in sc_js
+        and 'id="cs-btn-multichart"' in cs_js
+        and 'id="cs-btn-scorecard-pill"' in cs_js
+        and "ChartMultiChart.hide" in cs_js
+        and "setPointerCapture" in cs_js
+        and "pointercancel" in cs_js
+        and 'id="sb-scorecard-slot"' in app_js
+        and "DajavataScorecard.renderInto" in app_js
+        and "chart_multichart.js?v=2" in idx_html
+        and "dajavata_scorecard.js?v=1" in idx_html
+        and "/chart_multichart.js" in headers_txt
+        and "/dajavata_scorecard.js" in headers_txt
+        and "dajavata-static-v141b" in sw_txt
+        and "data-mc-tile-tf=" in mc_js
+        and 'id="cs-mc-resizer"' in mc_js
+        and "MTF_PRESET_4" in mc_js
+        and "cs-resizer-v" in mc_js,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")
