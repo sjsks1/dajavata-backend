@@ -492,9 +492,21 @@ body.light-theme .cs-mc-sub-pane {
     border-top-color: #cbd5e1;
 }
 .cs-mc-sub-hdr {
-    font-size: 10px;
+    font-size: 10.5px;
     font-weight: 800;
     padding: 3px 10px 1px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+.cs-mc-sub-val {
+    font-weight: 700;
+    font-family: monospace;
+    color: #cbd5e1;
+}
+body.light-theme .cs-mc-sub-val {
+    color: #334155;
 }
 .cs-mc-sub-box {
     width: 100%;

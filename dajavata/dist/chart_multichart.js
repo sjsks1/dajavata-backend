@@ -20,7 +20,7 @@
     const DEFAULT_TILE_HEIGHT = 280;
     const MIN_TILE_HEIGHT = 200;
     const MAX_TILE_HEIGHT = 680;
-    const SUB_PANE_HEIGHT = 82;
+    const SUB_PANE_HEIGHT = 104;
 
     const API_BASE = window.DAJAVATA_API_BASE || (
         (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
@@ -1487,42 +1487,136 @@
 
     // =========================================================================
     // Sub-Pane Builder (RSI / MACD / Stochastic / Squeeze Momentum)
+    // - Bidirectional Crosshair Sync (Upper <-> All Sub-Panes) + Live Header Readout
+    // - Visible Date/Time Axis on Every Sub-Pane + 1:1 Right Price Scale Width Alignment
     // =========================================================================
+    function syncTileCrosshair(inst, time, sourceChart) {
+        if (!inst || inst._syncingXhair) return;
+        inst._syncingXhair = true;
+        try {
+            const tKey = time != null ? String(time) : null;
+            const timeTxt = time != null ? formatBarTime(time) : '';
+
+            if (sourceChart !== inst.chart && inst.chart && inst.cSeries) {
+                if (tKey == null) {
+                    if (typeof inst.chart.clearCrosshairPosition === 'function') inst.chart.clearCrosshairPosition();
+                } else {
+                    const cHit = inst.candleByTime ? inst.candleByTime.get(tKey) : null;
+                    if (cHit && typeof inst.chart.setCrosshairPosition === 'function') {
+                        inst.chart.setCrosshairPosition(cHit.close, time, inst.cSeries);
+                    }
+                }
+            }
+
+            (inst.subCharts || []).forEach(sc => {
+                const rec = tKey != null && sc.valueMap ? sc.valueMap.get(tKey) : null;
+                if (sc.hdrEl) {
+                    if (tKey != null && rec && typeof sc.fmtHover === 'function') {
+                        sc.hdrEl.innerHTML = `${esc(sc.label)} <span class="cs-mc-sub-val">· ${esc(timeTxt)} · ${esc(sc.fmtHover(rec))}</span>`;
+                    } else {
+                        sc.hdrEl.innerHTML = sc.defaultHdrHtml;
+                    }
+                }
+                if (sc.chart === sourceChart) return;
+                if (tKey == null || !rec || rec.val == null || !Number.isFinite(rec.val)) {
+                    if (typeof sc.chart.clearCrosshairPosition === 'function') sc.chart.clearCrosshairPosition();
+                } else if (sc.mainSeries && typeof sc.chart.setCrosshairPosition === 'function') {
+                    sc.chart.setCrosshairPosition(rec.val, time, sc.mainSeries);
+                }
+            });
+        } catch (e) {
+        } finally {
+            inst._syncingXhair = false;
+        }
+    }
+
     function mountSubPaneChart(inst, label, color, buildFn) {
         if (!inst.subStack || !window.LightweightCharts) return;
         const pane = document.createElement('div');
         pane.className = 'cs-mc-sub-pane';
-        pane.innerHTML = `<div class="cs-mc-sub-hdr" style="color:${color};">${esc(label)}</div><div class="cs-mc-sub-box" style="height:${SUB_PANE_HEIGHT}px;"></div>`;
+        const defaultHdrHtml = esc(label);
+        pane.innerHTML = `<div class="cs-mc-sub-hdr" style="color:${color};">${defaultHdrHtml}</div><div class="cs-mc-sub-box" style="height:${SUB_PANE_HEIGHT}px;"></div>`;
         inst.subStack.appendChild(pane);
         inst.subStack.style.display = 'flex';
+        const hdrEl = pane.querySelector('.cs-mc-sub-hdr');
         const subBox = pane.querySelector('.cs-mc-sub-box');
         const tOpts = getThemeChartOpts(inst.tileTf);
+
+        let upperPsW = 68;
+        try {
+            const uw = inst.chart.priceScale('right').width();
+            if (Number.isFinite(uw) && uw >= 52) upperPsW = Math.max(68, Math.round(uw));
+            inst.chart.priceScale('right').applyOptions({ minimumWidth: upperPsW });
+        } catch (e) {}
+
         const subChart = window.LightweightCharts.createChart(subBox, {
             width: Math.max(200, subBox.clientWidth || inst.box.clientWidth || 320),
             height: SUB_PANE_HEIGHT,
             ...tOpts,
             rightPriceScale: {
                 borderColor: tOpts.rightPriceScale.borderColor,
+                minimumWidth: upperPsW,
                 scaleMargins: { top: 0.14, bottom: 0.14 }
             },
-            timeScale: { visible: false }
+            timeScale: {
+                visible: true,
+                borderColor: tOpts.timeScale.borderColor,
+                timeVisible: isIntradayTf(inst.tileTf),
+                secondsVisible: false
+            }
         });
-        buildFn(subChart);
+        const meta = buildFn(subChart) || {};
+        const scRec = {
+            chart: subChart,
+            ro: null,
+            label,
+            hdrEl,
+            defaultHdrHtml,
+            mainSeries: meta.mainSeries || null,
+            valueMap: meta.valueMap || new Map(),
+            fmtHover: meta.fmtHover || null
+        };
+        if (meta.latestText && hdrEl) {
+            scRec.defaultHdrHtml = `${esc(label)} <span class="cs-mc-sub-val">· ${esc(meta.latestText)}</span>`;
+            hdrEl.innerHTML = scRec.defaultHdrHtml;
+        }
+
         try {
             const lr = inst.chart.timeScale().getVisibleLogicalRange();
             if (lr) subChart.timeScale().setVisibleLogicalRange(lr);
             else subChart.timeScale().fitContent();
         } catch (e) {}
-        let ro = null;
+
+        subChart.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
+            if (inst._syncingRange || !lr || !inst.chart) return;
+            inst._syncingRange = true;
+            try {
+                inst.chart.timeScale().setVisibleLogicalRange(lr);
+                (inst.subCharts || []).forEach(other => {
+                    if (other.chart !== subChart) {
+                        try { other.chart.timeScale().setVisibleLogicalRange(lr); } catch (e) {}
+                    }
+                });
+            } catch (e) {
+            } finally {
+                inst._syncingRange = false;
+            }
+        });
+
+        subChart.subscribeCrosshairMove((param) => {
+            const t = (param && param.time != null) ? param.time : null;
+            syncTileCrosshair(inst, t, subChart);
+        });
+
         if (typeof ResizeObserver !== 'undefined') {
-            ro = new ResizeObserver(() => {
+            scRec.ro = new ResizeObserver(() => {
                 if (subChart && subBox.clientWidth > 80) {
                     try { subChart.applyOptions({ width: subBox.clientWidth, height: SUB_PANE_HEIGHT }); } catch (e) {}
                 }
             });
-            ro.observe(subBox);
+            scRec.ro.observe(subBox);
         }
-        inst.subCharts.push({ chart: subChart, ro });
+        inst.subCharts.push(scRec);
     }
 
     // =========================================================================
@@ -1748,22 +1842,49 @@
             try { cs.setMarkers(markers.slice(-45)); } catch (e) {}
         }
 
+        inst.candleByTime = new Map(candles.map(c => [String(c.time), c]));
+
         if (ind.rsi) {
             const rsiArr = calcWilderRsiArray(candles, 14);
             const pts = candles.map((c, i) => rsiArr[i] != null ? { time: c.time, value: Number(rsiArr[i].toFixed(2)) } : { time: c.time });
-            if (pts.some(p => p.value !== undefined)) {
+            const valMap = new Map();
+            let lastR = null;
+            for (let i = 0; i < candles.length; i++) {
+                if (rsiArr[i] != null) {
+                    const v = Number(rsiArr[i].toFixed(2));
+                    valMap.set(String(candles[i].time), { val: v });
+                    lastR = v;
+                }
+            }
+            if (valMap.size >= 2) {
                 mountSubPaneChart(inst, 'Wilder RSI(14)', '#a78bfa', (subCh) => {
                     const s = subCh.addLineSeries({ color: '#a78bfa', lineWidth: 1.55, priceLineVisible: false, lastValueVisible: true, autoscaleInfoProvider: () => ({ priceRange: { minValue: 5, maxValue: 95 } }) });
                     s.setData(pts);
                     s.createPriceLine({ price: 70, color: 'rgba(239,68,68,0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
                     s.createPriceLine({ price: 50, color: 'rgba(148,163,184,0.35)', lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: false, title: '' });
                     s.createPriceLine({ price: 30, color: 'rgba(16,185,129,0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
+                    return {
+                        mainSeries: s,
+                        valueMap: valMap,
+                        latestText: lastR != null ? `${lastR.toFixed(1)}` : '',
+                        fmtHover: (r) => `${r.val.toFixed(1)}`
+                    };
                 });
             }
         }
         if (ind.macd) {
             const m = calcMacd(candles);
-            if (m.histPts.some(p => p.value !== undefined)) {
+            const valMap = new Map();
+            let lastTxt = '';
+            for (let i = 0; i < candles.length; i++) {
+                const mv = m.macdPts[i] && m.macdPts[i].value;
+                const sv = m.sigPts[i] && m.sigPts[i].value;
+                if (mv != null && Number.isFinite(mv)) {
+                    valMap.set(String(candles[i].time), { val: mv, sig: sv });
+                    lastTxt = `${mv.toFixed(2)}${sv != null ? ` / Sig ${sv.toFixed(2)}` : ''}`;
+                }
+            }
+            if (valMap.size >= 2) {
                 mountSubPaneChart(inst, 'MACD (12, 26, 9)', '#38bdf8', (subCh) => {
                     const hs = subCh.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
                     hs.setData(m.histPts);
@@ -1771,12 +1892,28 @@
                     ms.setData(m.macdPts);
                     const ss = subCh.addLineSeries({ color: '#f59e0b', lineWidth: 1.15, priceLineVisible: false, lastValueVisible: false });
                     ss.setData(m.sigPts);
+                    return {
+                        mainSeries: ms,
+                        valueMap: valMap,
+                        latestText: lastTxt,
+                        fmtHover: (r) => `${r.val.toFixed(2)}${r.sig != null ? ` · Sig ${r.sig.toFixed(2)}` : ''}`
+                    };
                 });
             }
         }
         if (ind.stoch) {
             const st = calcStochastic(candles, 14, 3, 3);
-            if (st.kPts.some(p => p.value !== undefined)) {
+            const valMap = new Map();
+            let lastTxt = '';
+            for (let i = 0; i < candles.length; i++) {
+                const kv = st.kPts[i] && st.kPts[i].value;
+                const dv = st.dPts[i] && st.dPts[i].value;
+                if (kv != null && Number.isFinite(kv)) {
+                    valMap.set(String(candles[i].time), { val: kv, d: dv });
+                    lastTxt = `%K ${kv.toFixed(1)}${dv != null ? ` / %D ${dv.toFixed(1)}` : ''}`;
+                }
+            }
+            if (valMap.size >= 2) {
                 mountSubPaneChart(inst, '스토캐스틱 (14, 3, 3)', '#22d3ee', (subCh) => {
                     const ks = subCh.addLineSeries({ color: '#22d3ee', lineWidth: 1.4, priceLineVisible: false, lastValueVisible: true, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }) });
                     ks.setData(st.kPts);
@@ -1784,16 +1921,37 @@
                     ds.setData(st.dPts);
                     ks.createPriceLine({ price: 80, color: 'rgba(239,68,68,0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
                     ks.createPriceLine({ price: 20, color: 'rgba(16,185,129,0.5)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '' });
+                    return {
+                        mainSeries: ks,
+                        valueMap: valMap,
+                        latestText: lastTxt,
+                        fmtHover: (r) => `%K ${r.val.toFixed(1)}${r.d != null ? ` · %D ${r.d.toFixed(1)}` : ''}`
+                    };
                 });
             }
         }
         if (ind.squeeze) {
             const sq = calcSqueezeMomentum(candles, 20);
-            if (sq.pts.some(p => p.value !== undefined)) {
+            const valMap = new Map();
+            let lastTxt = '';
+            for (let i = 0; i < candles.length; i++) {
+                const v = sq.pts[i] && sq.pts[i].value;
+                if (v != null && Number.isFinite(v)) {
+                    valMap.set(String(candles[i].time), { val: v });
+                    lastTxt = `${v >= 0 ? '+' : ''}${v.toFixed(2)}`;
+                }
+            }
+            if (valMap.size >= 2) {
                 mountSubPaneChart(inst, '스퀴즈 모멘텀 (BB vs KC)', '#34d399', (subCh) => {
                     const hs = subCh.addHistogramSeries({ priceLineVisible: false, lastValueVisible: true });
                     hs.setData(sq.pts);
                     hs.createPriceLine({ price: 0, color: 'rgba(148,163,184,0.45)', lineWidth: 1, lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: false, title: '' });
+                    return {
+                        mainSeries: hs,
+                        valueMap: valMap,
+                        latestText: lastTxt,
+                        fmtHover: (r) => `${r.val >= 0 ? '+' : ''}${r.val.toFixed(2)}`
+                    };
                 });
             }
         }
@@ -1805,11 +1963,19 @@
             inst._rangeSyncBound = true;
             ch.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
                 if (inst.overlayData) scheduleTileOverlayDraw(slotIdx);
-                if (lr && inst.subCharts && inst.subCharts.length) {
+                if (inst._syncingRange || !lr || !inst.subCharts || !inst.subCharts.length) return;
+                inst._syncingRange = true;
+                try {
                     inst.subCharts.forEach(sc => {
                         try { sc.chart.timeScale().setVisibleLogicalRange(lr); } catch (e) {}
                     });
+                } finally {
+                    inst._syncingRange = false;
                 }
+            });
+            ch.subscribeCrosshairMove((param) => {
+                const t = (param && param.time != null) ? param.time : null;
+                syncTileCrosshair(inst, t, ch);
             });
         }
 
