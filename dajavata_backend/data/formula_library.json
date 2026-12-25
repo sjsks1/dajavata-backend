@@ -1,0 +1,678 @@
+{
+  "version": "2.0.0",
+  "updatedAt": "2026-12-25",
+  "items": [
+    {
+      "id": "lib_rsi_macd_custom",
+      "name": "RSI-MACD 커스텀1",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "영웅문 대표 커스텀 오실레이터: RSI(14) 위에 단기/장기 EMA와 시그널선 차이를 히스토그램·라인으로 시각화합니다.",
+      "tags": ["영웅문", "오실레이터", "RSI", "MACD"],
+      "params": { "RSI_Period": 14, "Short_Period": 12, "Long_Period": 26, "Signal_Period": 9 },
+      "baselines": [
+        { "value": 0, "color": "#94a3b8", "dashed": true }
+      ],
+      "plots": [
+        {
+          "name": "Oscillator",
+          "code": "R = rsi(RSI_Period);\nM = eavg(R, Short_Period) - eavg(R, Long_Period);\nS = eavg(M, Signal_Period);\nM - S",
+          "style": "histogram",
+          "color": "#38bdf8",
+          "width": 1.6,
+          "enabled": true
+        },
+        {
+          "name": "MACD Line",
+          "code": "R = rsi(RSI_Period);\neavg(R, Short_Period) - eavg(R, Long_Period)",
+          "style": "line",
+          "color": "#f59e0b",
+          "width": 1.6,
+          "enabled": true
+        },
+        {
+          "name": "Signal",
+          "code": "R = rsi(RSI_Period);\nM = eavg(R, Short_Period) - eavg(R, Long_Period);\neavg(M, Signal_Period)",
+          "style": "line",
+          "color": "#f43f5e",
+          "width": 1.4,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "lib_pivot_50_lines",
+      "name": "50% 기준선 (20·60·120일)",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "20일·60일·120일 최고가와 최저가의 정확히 절반(50% 평형선)을 본차트에 표시합니다.",
+      "tags": ["영웅문", "기준선", "지지저항", "ICT"],
+      "params": { "P1": 20, "P2": 60, "P3": 120 },
+      "baselines": [],
+      "plots": [
+        { "name": "50% 기준선(20일)", "code": "(highest(H, P1) + lowest(L, P1)) / 2", "style": "line", "color": "#f43f5e", "width": 1.5, "enabled": true },
+        { "name": "50% 기준선(60일)", "code": "(highest(H, P2) + lowest(L, P2)) / 2", "style": "line", "color": "#f59e0b", "width": 1.5, "enabled": true },
+        { "name": "50% 기준선(120일)", "code": "(highest(H, P3) + lowest(L, P3)) / 2", "style": "dashed", "color": "#10b981", "width": 1.6, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_dynamic_atr_stop",
+      "name": "다이나믹 ATR 손절·추적선",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "최근 고점 대비 N배수 ATR만큼 하단에 동적 트레일링 스탑 라인을 자동 계산합니다.",
+      "tags": ["손절선", "ATR", "트레일링", "리스크"],
+      "params": { "Period": 14, "Mult": 2.5, "Lookback": 10 },
+      "baselines": [],
+      "plots": [
+        { "name": "ATR 롱 손절선", "code": "highest(H, Lookback) - atr(Period) * Mult", "style": "line", "color": "#ef4444", "width": 1.8, "enabled": true },
+        { "name": "EMA 중심선", "code": "eavg(C, 20)", "style": "dashed", "color": "#38bdf8", "width": 1.3, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ema_ribbon_3",
+      "name": "스윙 3단 EMA 정배열 (8·21·55)",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "피보나치 주기 8·21·55 지수이동평균선으로 추세 가속과 눌림목 지지를 확인합니다.",
+      "tags": ["이동평균", "EMA", "스윙"],
+      "params": { "Fast": 8, "Mid": 21, "Slow": 55 },
+      "baselines": [],
+      "plots": [
+        { "name": "EMA 8", "code": "eavg(C, Fast)", "style": "line", "color": "#38bdf8", "width": 1.4, "enabled": true },
+        { "name": "EMA 21", "code": "eavg(C, Mid)", "style": "line", "color": "#fbbf24", "width": 1.6, "enabled": true },
+        { "name": "EMA 55", "code": "eavg(C, Slow)", "style": "line", "color": "#a78bfa", "width": 1.8, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_keltner_bb_channel",
+      "name": "켈트너·볼린저 압축 채널 (구름대)",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "볼린저밴드(20,2) 구름대와 켈트너채널(20,1.5)을 본차트에 겹쳐 변동성 스퀴즈 구간을 시각적으로 포착합니다.",
+      "tags": ["변동성", "스퀴즈", "채널", "구름대"],
+      "params": { "Period": 20, "BB_Mult": 2, "KC_Mult": 1.5 },
+      "baselines": [],
+      "fill": { "enabled": true, "plotA": 0, "plotB": 1, "upColor": "rgba(56,189,248,0.12)", "downColor": "rgba(244,63,94,0.12)" },
+      "plots": [
+        { "name": "BB 상단", "code": "bbandsUp(Period, BB_Mult)", "style": "line", "color": "#38bdf8", "width": 1.3, "enabled": true },
+        { "name": "BB 하단", "code": "bbandsDown(Period, BB_Mult)", "style": "line", "color": "#38bdf8", "width": 1.3, "enabled": true },
+        { "name": "KC 상단", "code": "keltnerUp(Period, KC_Mult)", "style": "dashed", "color": "#f59e0b", "width": 1.3, "enabled": true },
+        { "name": "KC 하단", "code": "keltnerDown(Period, KC_Mult)", "style": "dashed", "color": "#f59e0b", "width": 1.3, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_dema_cho_osc",
+      "name": "제로-지연 DEMA 모멘텀 오실레이터",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "단기·장기 DEMA 이격률(%)을 오실레이터로 표현해 일반 MACD보다 빠른 추세 전환을 포착합니다.",
+      "tags": ["DEMA", "오실레이터", "모멘텀"],
+      "params": { "Fast": 10, "Slow": 26, "Sig": 9 },
+      "baselines": [
+        { "value": 0, "color": "#64748b", "dashed": true }
+      ],
+      "plots": [
+        { "name": "DEMA Osc %", "code": "D1 = dema(C, Fast);\nD2 = dema(C, Slow);\n(D1 - D2) / D2 * 100", "style": "histogram", "color": "#10b981", "width": 1.6, "enabled": true },
+        { "name": "Signal", "code": "D1 = dema(C, Fast);\nD2 = dema(C, Slow);\nO1 = (D1 - D2) / D2 * 100;\neavg(O1, Sig)", "style": "line", "color": "#f59e0b", "width": 1.5, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_sig_rsi50_break",
+      "name": "RSI 50 상향돌파 + 20일선 상승 신호",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "arrow",
+      "color": "#10b981",
+      "desc": "Wilder RSI(14)가 50 기준선을 상향 돌파하면서 종가가 20일 이동평균선 위에 있을 때 매수 화살표를 표시합니다.",
+      "tags": ["지표신호", "신호검색", "RSI", "돌파"],
+      "params": { "RSI_Period": 14, "MA_Period": 20 },
+      "code": "R = rsi(RSI_Period);\ncrossup(R, 50) and C > ma(C, MA_Period)"
+    },
+    {
+      "id": "lib_sig_mom_channel_bear",
+      "name": "모멘텀 채널 약세 돌파 (매도 경고)",
+      "kind": "signal",
+      "side": "sell",
+      "shape": "diamond",
+      "color": "#ef4444",
+      "desc": "RSI-MACD 모멘텀이 최근 20봉 하단 채널을 이탈하고 종가가 추세선 아래로 내려갈 때 약세 신호를 표시합니다.",
+      "tags": ["영웅문", "지표신호", "신호검색", "약세"],
+      "params": { "RSI_Period": 14, "Short_Period": 12, "Long_Period": 26, "Trend_Period": 20 },
+      "code": "R = rsi(RSI_Period);\nM = eavg(R, Short_Period) - eavg(R, Long_Period);\nCB = lowest(M, 20);\nTrendFilter = C < ma(C, Trend_Period);\ncrossdown(M, CB(1)) and TrendFilter"
+    },
+    {
+      "id": "lib_sig_vol_breakout",
+      "name": "거래량 2배 동반 20일 신고가 돌파",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "triangle",
+      "color": "#3b82f6",
+      "desc": "종가가 직전 20일 최고가를 돌파하면서 거래량이 20일 평균 거래량의 2배 이상 터진 돌파 양봉을 포착합니다.",
+      "tags": ["지표신호", "신호검색", "거래량", "신고가"],
+      "params": { "Period": 20, "VolMult": 2.0 },
+      "code": "PrevHigh = highest(H, Period);\nVolAvg = ma(V, Period);\nC > PrevHigh(1) and V > 0 and V >= VolAvg * VolMult and C > O"
+    },
+    {
+      "id": "lib_sig_rsi_oversold_rebound",
+      "name": "RSI 과매도(30) 탈출 반등 타점",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "circle",
+      "color": "#a78bfa",
+      "desc": "RSI(14)가 과매도 기준선(30) 아래에서 위로 재돌파하며 양봉으로 마감할 때 반등 타점을 표시합니다.",
+      "tags": ["지표신호", "신호검색", "과매도", "반등"],
+      "params": { "RSI_Period": 14, "Level": 30 },
+      "code": "R = rsi(RSI_Period);\ncrossup(R, Level) and C > O"
+    },
+    {
+      "id": "lib_fn_rm_line",
+      "name": "f_RM_Line",
+      "kind": "function",
+      "desc": "일반함수 예시: RSI 기반 MACD 모멘텀 라인을 반환합니다. 신호검색이나 다른 지표에서 f_RM_Line(14, 12, 26)으로 호출 가능합니다.",
+      "tags": ["일반함수", "영웅문", "RSI", "MACD"],
+      "argNames": ["RSI_Period", "Short_Period", "Long_Period"],
+      "params": {},
+      "code": "R = rsi(RSI_Period);\neavg(R, Short_Period) - eavg(R, Long_Period)"
+    },
+    {
+      "id": "lib_fn_channel_bottom",
+      "name": "f_Channel_Bottom",
+      "kind": "function",
+      "desc": "일반함수 예시: f_RM_Line 모멘텀 값의 최근 N봉 하단 채널 경계선을 반환합니다.",
+      "tags": ["일반함수", "영웅문", "채널"],
+      "argNames": ["RSI_Period", "Short_Period", "Long_Period", "Lookback"],
+      "params": {},
+      "code": "M = f_RM_Line(RSI_Period, Short_Period, Long_Period);\nlowest(M, Lookback)"
+    },
+    {
+      "id": "lib_sig_fn_momentum_bear",
+      "name": "모멘텀 채널 하단 이탈 (복합 필터)",
+      "kind": "signal",
+      "side": "sell",
+      "shape": "arrow",
+      "color": "#2563eb",
+      "desc": "RSI 기반 MACD 모멘텀 라인이 최근 20봉 하단 지지 채널을 이탈할 때 약세 전환 신호를 포착합니다.",
+      "tags": ["영웅문", "지표신호", "모멘텀", "약세"],
+      "params": { "RSI_Period": 14, "Short_Period": 12, "Long_Period": 26, "Lookback": 20, "Trend_Period": 20 },
+      "code": "M = f_RM_Line(RSI_Period, Short_Period, Long_Period);\nCB = f_Channel_Bottom(RSI_Period, Short_Period, Long_Period, Lookback);\nTrendFilter = C < ma(C, Trend_Period);\ncrossdown(M, CB(1)) and TrendFilter"
+    },
+    {
+      "id": "lib_shade_ema_regime",
+      "name": "EMA 정배열·역배열 강세/약세 배경음영",
+      "kind": "shading",
+      "bullColor": "#38bdf8",
+      "bearColor": "#f472b6",
+      "alpha": 0.13,
+      "desc": "단기 EMA가 장기 EMA 위에 있고 종가가 지지받을 때 푸른 강세 음영, 역배열 이탈 시 분홍 약세 음영을 차트 배경에 칠합니다.",
+      "tags": ["강세약세", "영웅문", "배경음영", "추세"],
+      "params": { "Fast": 10, "Slow": 30 },
+      "bullCode": "eavg(C, Fast) > eavg(C, Slow) and C > eavg(C, Fast)",
+      "bearCode": "eavg(C, Fast) < eavg(C, Slow) and C < eavg(C, Fast)"
+    },
+    {
+      "id": "lib_shade_rsi_zone",
+      "name": "RSI 60↑ 강세 · 40↓ 약세 국면 음영",
+      "kind": "shading",
+      "bullColor": "#10b981",
+      "bearColor": "#ef4444",
+      "alpha": 0.12,
+      "desc": "Wilder RSI(14)가 60 이상 강세장일 때 에메랄드 배경, 40 이하 약세장일 때 레드 배경을 표시합니다.",
+      "tags": ["강세약세", "RSI", "국면"],
+      "params": { "Period": 14, "BullLvl": 60, "BearLvl": 40 },
+      "bullCode": "rsi(Period) >= BullLvl",
+      "bearCode": "rsi(Period) <= BearLvl"
+    },
+    {
+      "id": "lib_ind_lrl_stderr_bands",
+      "name": "선형회귀선(LRL) & 표준오차밴드",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "최소자승 선형회귀선(LRL)을 중심으로 표준오차(StdError) 상·하단 채널을 그려 추세의 통계적 정상 범위와 과열·침체 회귀 구간을 시각화합니다.",
+      "tags": ["영웅문", "선형회귀", "LRL", "채널", "구름대"],
+      "params": { "Period": 21, "Mult": 2.0 },
+      "baselines": [],
+      "fill": { "enabled": true, "plotA": 1, "plotB": 2, "upColor": "rgba(167,139,250,0.12)", "downColor": "rgba(167,139,250,0.12)" },
+      "plots": [
+        { "name": "LRL 중심선", "code": "lrl(C, Period)", "style": "line", "color": "#a78bfa", "width": 1.8, "enabled": true },
+        { "name": "표준오차 상단", "code": "lrl(C, Period) + stdError(C, Period) * Mult", "style": "dashed", "color": "#38bdf8", "width": 1.3, "enabled": true },
+        { "name": "표준오차 하단", "code": "lrl(C, Period) - stdError(C, Period) * Mult", "style": "dashed", "color": "#f43f5e", "width": 1.3, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_rvi_inertia",
+      "name": "RVI 상대변동성 & Inertia 관성 지표",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "도널드 도르시의 RVI(변동성의 방향성)와 이를 선형회귀로 평활화한 Inertia(관성) 지표입니다. 50 이상 상승 시 변동성 상방 확장을 확인합니다.",
+      "tags": ["영웅문", "변동성", "RVI", "Inertia", "오실레이터"],
+      "params": { "RVI_Period": 14, "Inertia_Period": 20 },
+      "baselines": [
+        { "value": 30, "color": "#10b981", "dashed": true },
+        { "value": 50, "color": "#94a3b8", "dashed": true },
+        { "value": 70, "color": "#f43f5e", "dashed": true }
+      ],
+      "plots": [
+        { "name": "RVI", "code": "rvi(RVI_Period)", "style": "line", "color": "#38bdf8", "width": 1.5, "enabled": true },
+        { "name": "Inertia(관성)", "code": "lrl(rvi(RVI_Period), Inertia_Period)", "style": "line", "color": "#f59e0b", "width": 1.9, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_rmi_osc",
+      "name": "RMI 상대모멘텀 오실레이터",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "1봉 변화 대신 N봉 모멘텀 변화를 RSI 공식에 결합해 횡보 노이즈를 줄이고 추세 전환을 매끄럽게 포착하는 상대모멘텀지수(RMI)입니다.",
+      "tags": ["영웅문", "오실레이터", "RMI", "모멘텀"],
+      "params": { "Period": 14, "MomPeriod": 5, "SigPeriod": 5 },
+      "baselines": [
+        { "value": 30, "color": "#10b981", "dashed": true },
+        { "value": 50, "color": "#64748b", "dashed": true },
+        { "value": 70, "color": "#f43f5e", "dashed": true }
+      ],
+      "plots": [
+        { "name": "RMI", "code": "rmi(Period, MomPeriod)", "style": "line", "color": "#22d3ee", "width": 1.7, "enabled": true },
+        { "name": "RMI 시그널", "code": "eavg(rmi(Period, MomPeriod), SigPeriod)", "style": "dashed", "color": "#fb923c", "width": 1.4, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_elder_ray",
+      "name": "Elder-Ray (Bull / Bear Power)",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "알렉산더 엘더의 시장 강도 지표: 매수 세력 힘(고가-EMA13)과 매도 세력 힘(저가-EMA13)을 0선 기준 히스토그램으로 비교합니다.",
+      "tags": ["영웅문", "시장강도", "ElderRay", "오실레이터"],
+      "params": { "Period": 13 },
+      "baselines": [
+        { "value": 0, "color": "#94a3b8", "dashed": true }
+      ],
+      "plots": [
+        { "name": "Bull Power", "code": "H - eavg(C, Period)", "style": "histogram", "color": "#10b981", "width": 1.6, "enabled": true },
+        { "name": "Bear Power", "code": "L - eavg(C, Period)", "style": "line", "color": "#f43f5e", "width": 1.6, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_force_index",
+      "name": "Elder Force Index (단기·장기 자금력)",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "가격 변화폭×거래량으로 매수·매도 자금의 실제 힘을 측정합니다. 단기(2) 눌림 반전과 장기(13) 추세 확증에 활용합니다.",
+      "tags": ["영웅문", "거래량", "ForceIndex", "오실레이터"],
+      "params": { "ShortP": 2, "LongP": 13 },
+      "baselines": [
+        { "value": 0, "color": "#94a3b8", "dashed": true }
+      ],
+      "plots": [
+        { "name": "Force(13) 장기", "code": "forceIndex(LongP)", "style": "histogram", "color": "#38bdf8", "width": 1.6, "enabled": true },
+        { "name": "Force(2) 단기", "code": "forceIndex(ShortP)", "style": "line", "color": "#f59e0b", "width": 1.5, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_vr_volume_ratio",
+      "name": "VR 거래량 비율 (과열·침체 에너지)",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "상승일 거래량 대비 하락일 거래량 비율(VR)입니다. 75% 이하 침체 바닥권 매수 검토, 450% 이상 과열 정점 경계에 활용합니다.",
+      "tags": ["영웅문", "거래량", "VR", "오실레이터"],
+      "params": { "Period": 20, "Sig": 5 },
+      "baselines": [
+        { "value": 75, "color": "#10b981", "dashed": true },
+        { "value": 150, "color": "#94a3b8", "dashed": true },
+        { "value": 450, "color": "#f43f5e", "dashed": true }
+      ],
+      "plots": [
+        { "name": "VR(%)", "code": "vr(Period)", "style": "line", "color": "#a78bfa", "width": 1.7, "enabled": true },
+        { "name": "VR 시그널", "code": "avg(vr(Period), Sig)", "style": "dashed", "color": "#fbbf24", "width": 1.4, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_darvas_box",
+      "name": "Darvas Box 가격박스 채널",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "니콜라스 다바스의 박스 돌파 이론을 현대화한 가격박스 상·하단 및 중심선입니다. 상단 돌파 시 추세 추종, 하단 이탈 시 리스크 관리에 쓰입니다.",
+      "tags": ["영웅문", "가격박스", "Darvas", "채널", "구름대"],
+      "params": { "Period": 20 },
+      "baselines": [],
+      "fill": { "enabled": true, "plotA": 0, "plotB": 1, "upColor": "rgba(16,185,129,0.10)", "downColor": "rgba(244,63,94,0.10)" },
+      "plots": [
+        { "name": "박스 상단", "code": "highest(H, Period)", "style": "line", "color": "#10b981", "width": 1.6, "enabled": true },
+        { "name": "박스 하단", "code": "lowest(L, Period)", "style": "line", "color": "#f43f5e", "width": 1.6, "enabled": true },
+        { "name": "박스 중심", "code": "(highest(H, Period) + lowest(L, Period)) / 2", "style": "dashed", "color": "#94a3b8", "width": 1.2, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_envelope_channel",
+      "name": "엔벨로프(Envelope) 이격 회귀 채널",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "이동평균선 기준 ±N% 고정 이격 밴드로, 횡보장 과매도 하단 반등 및 과열 상단 차익실현 구간을 직관적으로 포착합니다.",
+      "tags": ["영웅문", "엔벨로프", "이격도", "채널"],
+      "params": { "Period": 20, "Pct": 10 },
+      "baselines": [],
+      "plots": [
+        { "name": "엔벨로프 상단", "code": "envelopeUp(Period, Pct)", "style": "line", "color": "#f43f5e", "width": 1.4, "enabled": true },
+        { "name": "중심 이평", "code": "avg(C, Period)", "style": "dashed", "color": "#94a3b8", "width": 1.2, "enabled": true },
+        { "name": "엔벨로프 하단", "code": "envelopeDown(Period, Pct)", "style": "line", "color": "#10b981", "width": 1.6, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_t3_vidya_dual",
+      "name": "저지연 T3 & 적응형 VIDYA 추세선",
+      "kind": "indicator",
+      "scale": "price",
+      "desc": "틸슨 T3 저지연 이평과 CMO 변동성에 자동 반응하는 VIDYA를 겹쳐 일반 이평선보다 2~4봉 빠르게 추세 전환과 정배열 구름을 표시합니다.",
+      "tags": ["영웅문", "T3", "VIDYA", "이동평균", "구름대"],
+      "params": { "T3_P": 8, "Vidya_P": 21, "CMO_P": 9 },
+      "baselines": [],
+      "fill": { "enabled": true, "plotA": 0, "plotB": 1, "upColor": "rgba(56,189,248,0.15)", "downColor": "rgba(244,63,94,0.15)" },
+      "plots": [
+        { "name": "Tillson T3", "code": "t3(C, T3_P, 0.7)", "style": "line", "color": "#38bdf8", "width": 1.8, "enabled": true },
+        { "name": "VIDYA 적응선", "code": "vidya(C, Vidya_P, CMO_P)", "style": "line", "color": "#f59e0b", "width": 1.8, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_ind_cho_eom_flow",
+      "name": "차이킨 오실레이터(CHO) 자금흐름",
+      "kind": "indicator",
+      "scale": "osc",
+      "desc": "누적분산선(A/D)의 단기(3)·장기(10) EMA 차이로 세력의 자금 유입 가속도를 측정합니다. 0선 상향 돌파와 상승 다이버전스에 강합니다.",
+      "tags": ["영웅문", "거래량", "CHO", "차이킨", "오실레이터"],
+      "params": { "Fast": 3, "Slow": 10, "Sig": 5 },
+      "baselines": [
+        { "value": 0, "color": "#94a3b8", "dashed": true }
+      ],
+      "plots": [
+        { "name": "Chaikin Osc", "code": "cho(Fast, Slow)", "style": "histogram", "color": "#10b981", "width": 1.6, "enabled": true },
+        { "name": "CHO 시그널", "code": "eavg(cho(Fast, Slow), Sig)", "style": "line", "color": "#f59e0b", "width": 1.5, "enabled": true }
+      ]
+    },
+    {
+      "id": "lib_strat_inside_day_buy",
+      "name": "[전략] Inside Day 변동성 압축 상향돌파",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "triangle",
+      "color": "#10b981",
+      "desc": "직전 봉이 전전 봉 고저 범위 안에 갇힌 Inside Day(변동성 축소) 이후, 당일 양봉 종가로 직전 고점을 돌파하는 에너지 폭발 매수 신호입니다.",
+      "tags": ["전략신호", "InsideDay", "변동성돌파"],
+      "params": {},
+      "code": "H(1) < H(2) and L(1) > L(2) and C > H(1) and WhiteLine"
+    },
+    {
+      "id": "lib_strat_outside_day_buy",
+      "name": "[전략] Outside Day 장악 반전 매수",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "arrow",
+      "color": "#38bdf8",
+      "desc": "전일 고가와 저가를 모두 확장(Outside Day)하며 거래량 동반 양봉으로 직전 고가 위 마감하는 강력한 매수 세력 주도 신호입니다.",
+      "tags": ["전략신호", "OutsideDay", "반전"],
+      "params": { "VolP": 10 },
+      "code": "H > H(1) and L < L(1) and C > H(1) and WhiteLine and V > avg(V, VolP)"
+    },
+    {
+      "id": "lib_strat_cooper_1234_buy",
+      "name": "[전략] 제프 쿠퍼 1-2-3-4's 눌림목 돌파",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "arrow",
+      "color": "#22c55e",
+      "desc": "강한 상승 추세(ADX≥25, +DI>-DI) 속 2~3일 연속 저점이 낮아진 건전한 눌림 후, 직전 봉 고점을 돌파하는 제프 쿠퍼 대표 추세 눌림 매수 전략입니다.",
+      "tags": ["전략신호", "제프쿠퍼", "눌림목", "ADX"],
+      "params": { "ADX_P": 14, "ADX_Min": 25 },
+      "code": "adx(ADX_P) >= ADX_Min and diplus(ADX_P) > diminus(ADX_P) and L(1) < L(2) and L(2) < L(3) and H > H(1) and WhiteLine"
+    },
+    {
+      "id": "lib_strat_gilligan_buy",
+      "name": "[전략] Gilligan's Island 갭하락 반전",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "diamond",
+      "color": "#f59e0b",
+      "desc": "시가가 최근 20일 최저가 아래로 갭하락(공포 투매)했으나, 당일 고가 부근(상위 35%)에서 양봉 마감하는 제프 쿠퍼 갭 소진 반전 신호입니다.",
+      "tags": ["전략신호", "제프쿠퍼", "갭반전", "바닥"],
+      "params": { "Lookback": 20 },
+      "code": "O < lowest(L, Lookback, 1) and WhiteLine and Height > 0 and (C - L) / Height >= 0.65"
+    },
+    {
+      "id": "lib_strat_boomers_buy",
+      "name": "[전략] 제프 쿠퍼 Boomers 2연속 수축돌파",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "triangle",
+      "color": "#06b6d4",
+      "desc": "강추세(ADX≥25) 내에서 2연속 인사이드 데이(극단적 변동성 수축)가 형성된 직후 상단 고점을 돌파하는 폭발형 진입 신호입니다.",
+      "tags": ["전략신호", "제프쿠퍼", "Boomers", "스퀴즈"],
+      "params": { "ADX_P": 14, "ADX_Min": 25 },
+      "code": "adx(ADX_P) >= ADX_Min and H(1) < H(2) and L(1) > L(2) and H(2) < H(3) and L(2) > L(3) and C > H(1)"
+    },
+    {
+      "id": "lib_strat_lizards_buy",
+      "name": "[전략] 제프 쿠퍼 Lizards 아래꼬리 반전",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "circle",
+      "color": "#a78bfa",
+      "desc": "최근 10일 신저점을 찍었으나 장중 강력한 매수세 유입으로 시가와 종가가 모두 당일 고점 상위 25% 안에 마감된 긴 아래꼬리 반전 신호입니다.",
+      "tags": ["전략신호", "제프쿠퍼", "Lizards", "꼬리반전"],
+      "params": { "Lookback": 10 },
+      "code": "L <= lowest(L, Lookback) and Height > 0 and O >= L + Height * 0.75 and C >= L + Height * 0.75"
+    },
+    {
+      "id": "lib_strat_oops_gap_buy",
+      "name": "[전략] 래리 윌리엄스 Oops! 갭하락 반격",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "arrow",
+      "color": "#fb923c",
+      "desc": "전일 저가 아래로 갭하락 출발해 개미 투매를 유도한 뒤, 전일 저가를 강하게 회복하며 양봉 마감하는 래리 윌리엄스의 대표 단기 반전 전략입니다.",
+      "tags": ["전략신호", "래리윌리엄스", "Oops", "갭반격"],
+      "params": {},
+      "code": "O < L(1) and C > L(1) and WhiteLine and Body > avg(Body, 10) * 0.7"
+    },
+    {
+      "id": "lib_strat_slingshot_buy",
+      "name": "[전략] SlingShots 가짜 이탈 급반등",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "diamond",
+      "color": "#4ade80",
+      "desc": "전일 20일 저점을 일시 이탈(손절 사냥)한 뒤 저점 위로 복귀하고, 다음 날 전일 고점까지 돌파하는 새총(SlingShot) 반등 신호입니다.",
+      "tags": ["전략신호", "제프쿠퍼", "SlingShots", "스윕"],
+      "params": { "Lookback": 20 },
+      "code": "PrevLow = lowest(L, Lookback, 2);\nL(1) < PrevLow and C(1) > PrevLow and C > H(1) and WhiteLine"
+    },
+    {
+      "id": "lib_candle_bull_engulfing",
+      "name": "[캔들] 상승 장악형 + 거래량 (신뢰도 상)",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "arrow",
+      "color": "#10b981",
+      "desc": "하락 국면(20일선 아래)에서 전일 음봉 몸통을 당일 양봉이 거래량 증가와 함께 완전히 감싸는 대표 강세 반전 패턴입니다.",
+      "tags": ["캔들패턴", "상승반전", "장악형"],
+      "params": { "MA_P": 20 },
+      "code": "BlackLine(1) and WhiteLine and Engulfing and C(1) < avg(C, MA_P, 1) and V > avg(V, 10)"
+    },
+    {
+      "id": "lib_candle_morning_star",
+      "name": "[캔들] 샛별형 · Morning Star (신뢰도 최상)",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "diamond",
+      "color": "#38bdf8",
+      "desc": "장대음봉 → 작은 몸통 별(망설임) → 첫 음봉 중심(50%) 이상 회복하는 장대양봉 3봉 조합으로 바닥권 추세 전환 신뢰도가 매우 높습니다.",
+      "tags": ["캔들패턴", "상승반전", "샛별형"],
+      "params": {},
+      "code": "BlackLine(2) and Body(2) > avg(Body, 10, 2) and Body(1) < Body(2) * 0.4 and WhiteLine and C > (O(2) + C(2)) / 2"
+    },
+    {
+      "id": "lib_candle_three_white_stoch",
+      "name": "[캔들] 적삼병 + 스토캐스틱 (컨플루언스)",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "triangle",
+      "color": "#22c55e",
+      "desc": "3연속 상승 양봉(적삼병)이 스토캐스틱 과매수 이전 구간(<65)에서 출현해 추격 리스크를 줄인 고신뢰 강세 전환 신호입니다.",
+      "tags": ["캔들패턴", "상승반전", "적삼병", "스토캐스틱"],
+      "params": { "StochMax": 65 },
+      "code": "WhiteLine and WhiteLine(1) and WhiteLine(2) and C > C(1) and C(1) > C(2) and stochasticsSlow(14, 3) < StochMax"
+    },
+    {
+      "id": "lib_candle_hammer_vol",
+      "name": "[캔들] 해머형 + 거래량 확증 (신뢰도 중상)",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "circle",
+      "color": "#34d399",
+      "desc": "단기 저점권에서 몸통의 2배 이상 긴 아래꼬리(강한 저가 매수 유입)와 20일 평균 이상 거래량이 동반된 해머형 바닥 신호입니다.",
+      "tags": ["캔들패턴", "상승반전", "해머형"],
+      "params": { "Lookback": 10 },
+      "code": "DownShadow >= Body * 2 and UpShadow <= Body * 0.5 and Height > 0 and L <= lowest(L, Lookback) and V > avg(V, 20)"
+    },
+    {
+      "id": "lib_candle_rising_three",
+      "name": "[캔들] 상승 삼법형 (추세 지속 · 신뢰도 상)",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "arrow",
+      "color": "#60a5fa",
+      "desc": "장대양봉 이후 3개의 소형 조정 음봉이 첫 양봉 저점을 지지하고, 5번째 양봉이 첫 양봉 종가를 돌파하는 교과서적 추세 지속 패턴입니다.",
+      "tags": ["캔들패턴", "상승지속", "상승삼법"],
+      "params": {},
+      "code": "WhiteLine(4) and LongCandle(4) and BlackLine(3) and BlackLine(2) and BlackLine(1) and L(1) > L(4) and L(2) > L(4) and L(3) > L(4) and WhiteLine and C > C(4)"
+    },
+    {
+      "id": "lib_candle_bear_engulfing",
+      "name": "[캔들] 하락 장악형 + 거래량 (천장 경고)",
+      "kind": "signal",
+      "side": "sell",
+      "shape": "arrow",
+      "color": "#ef4444",
+      "desc": "상승 추세(20일선 위)에서 전일 양봉 몸통을 당일 음봉이 거래량 증가와 함께 완전히 삼키는 대표 약세 반전 매도 경고입니다.",
+      "tags": ["캔들패턴", "하락반전", "장악형"],
+      "params": { "MA_P": 20 },
+      "code": "WhiteLine(1) and BlackLine and Engulfing and C(1) > avg(C, MA_P, 1) and V > avg(V, 10)"
+    },
+    {
+      "id": "lib_candle_evening_star",
+      "name": "[캔들] 석별형 · Evening Star (신뢰도 최상)",
+      "kind": "signal",
+      "side": "sell",
+      "shape": "diamond",
+      "color": "#f43f5e",
+      "desc": "장대양봉 → 작은 몸통 별 → 첫 양봉 중심(50%) 아래로 급락 마감하는 3봉 고점 반전 패턴으로 분할 익절·리스크 관리에 핵심입니다.",
+      "tags": ["캔들패턴", "하락반전", "석별형"],
+      "params": {},
+      "code": "WhiteLine(2) and Body(2) > avg(Body, 10, 2) and Body(1) < Body(2) * 0.4 and BlackLine and C < (O(2) + C(2)) / 2"
+    },
+    {
+      "id": "lib_candle_three_black_stoch",
+      "name": "[캔들] 흑삼병 + 스토캐스틱 (약세 확증)",
+      "kind": "signal",
+      "side": "sell",
+      "shape": "triangle",
+      "color": "#fb7185",
+      "desc": "3연속 하락 음봉(흑삼병)이 스토캐스틱 과매도 이전 구간(>35)에서 발생해 추가 하락 여력을 경고하는 복합 매도 신호입니다.",
+      "tags": ["캔들패턴", "하락반전", "흑삼병", "스토캐스틱"],
+      "params": { "StochMin": 35 },
+      "code": "BlackLine and BlackLine(1) and BlackLine(2) and C < C(1) and C(1) < C(2) and stochasticsSlow(14, 3) > StochMin"
+    },
+    {
+      "id": "lib_candle_shooting_star",
+      "name": "[캔들] 유성형 · Shooting Star (고점 윗꼬리)",
+      "kind": "signal",
+      "side": "sell",
+      "shape": "circle",
+      "color": "#f97316",
+      "desc": "최근 10일 신고점 부근에서 몸통 2배 이상의 긴 윗꼬리(고점 매도 압력)가 출현한 단기 고점 경계 패턴입니다.",
+      "tags": ["캔들패턴", "하락반전", "유성형"],
+      "params": { "Lookback": 10 },
+      "code": "UpShadow >= Body * 2 and DownShadow <= Body * 0.5 and Height > 0 and H >= highest(H, Lookback)"
+    },
+    {
+      "id": "lib_candle_falling_three",
+      "name": "[캔들] 하락 삼법형 (하락 지속 경고)",
+      "kind": "signal",
+      "side": "sell",
+      "shape": "arrow",
+      "color": "#e11d48",
+      "desc": "장대음봉 후 3개의 소형 기술적 반등 양봉이 첫 음봉 고점을 넘지 못하고, 5번째 음봉이 저점을 이탈하는 하락 지속 패턴입니다.",
+      "tags": ["캔들패턴", "하락지속", "하락삼법"],
+      "params": {},
+      "code": "BlackLine(4) and LongCandle(4) and WhiteLine(3) and WhiteLine(2) and WhiteLine(1) and H(1) < H(4) and H(2) < H(4) and H(3) < H(4) and BlackLine and C < C(4)"
+    },
+    {
+      "id": "lib_sig_disparity_psycho_buy",
+      "name": "[지표신호] 이격도·투자심리도 이중 침체 반등",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "circle",
+      "color": "#22d3ee",
+      "desc": "20일 이격도(≤95%)와 12일 투자심리도(≤30%)가 동시에 극단 침체 구간에 진입한 뒤 양봉으로 반등하는 평균회귀 매수 신호입니다.",
+      "tags": ["지표신호", "이격도", "투자심리도", "과매도"],
+      "params": { "DispP": 20, "DispLvl": 95, "PsyP": 12, "PsyLvl": 30 },
+      "code": "disparity(DispP) <= DispLvl and psycho(PsyP) <= PsyLvl and WhiteLine"
+    },
+    {
+      "id": "lib_sig_trix_sar_buy",
+      "name": "[지표신호] TRIX 골든크로스 + 파라볼릭 SAR 상승",
+      "kind": "signal",
+      "side": "buy",
+      "shape": "arrow",
+      "color": "#10b981",
+      "desc": "삼중평활 노이즈 제거 지표 TRIX가 시그널선을 상향 돌파하고 종가가 Parabolic SAR 위에 안착한 추세 전환 컨플루언스 신호입니다.",
+      "tags": ["지표신호", "TRIX", "SAR", "추세전환"],
+      "params": { "TrixP": 12, "SigP": 9 },
+      "code": "T = trix(C, TrixP);\nS = eavg(T, SigP);\ncrossup(T, S) and C > sar(0.02, 0.2)"
+    },
+    {
+      "id": "lib_bc_macd_osc_4color",
+      "name": "[캔들색칠] MACD 오실레이터 4색 캔들",
+      "kind": "barcolor",
+      "alpha": 0.9,
+      "desc": "MACD 오실레이터의 0선 위치와 전봉 대비 증감으로 모멘텀 4국면(상승가속·상승둔화·하락가속·하락둔화)을 고대비 4색으로 표시합니다.",
+      "tags": ["캔들색칠", "영웅문", "MACD", "오실레이터"],
+      "params": { "Fast": 12, "Slow": 26, "Sig": 9 },
+      "rules": [
+        { "name": "상승 가속 (강세 확대)", "color": "#10b981", "tip": "상승 모멘텀이 강해지는 구간 · 추세 보유에 유리합니다.", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 > 0 and O1 >= O1(1)" },
+        { "name": "상승 둔화 (탄력 약화)", "color": "#38bdf8", "tip": "상승권이나 탄력이 줄어드는 구간 · 추격 매수 주의 및 분할 익절 경계.", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 > 0 and O1 < O1(1)" },
+        { "name": "하락 가속 (매도 확대)", "color": "#f43f5e", "tip": "하락 압력이 확대되는 구간 · 신규 매수 보류 및 리스크 관리 권장.", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 <= 0 and O1 <= O1(1)" },
+        { "name": "하락 둔화 (바닥 반발)", "color": "#f59e0b", "tip": "매도 압력이 약해지는 구간 · 바닥 전환 및 반등 시그널 관찰 구간.", "enabled": true, "code": "O1 = macd(Fast, Slow) - signal(Fast, Slow, Sig);\nO1 <= 0 and O1 > O1(1)" }
+      ]
+    },
+    {
+      "id": "lib_bc_vw_macd_candle",
+      "name": "[캔들색칠] VW-MACD 거래량 모멘텀 캔들",
+      "kind": "barcolor",
+      "alpha": 0.9,
+      "desc": "지수 가중 거래량 평균(EVWMA) 기반 정통 VW-MACD와 20일 평균 대비 거래량 1.5배↑ 세력 확증 봉(네온 그린/딥 레드)을 분리해 돈이 실린 진짜 추세를 가려냅니다.",
+      "tags": ["캔들색칠", "영웅문", "VWMACD", "거래량"],
+      "params": { "Fast": 12, "Slow": 26, "Sig": 9, "VolMult": 1.5 },
+      "rules": [
+        { "name": "🔥 세력 매수 폭발 (거래량 1.5×↑)", "color": "#00e676", "tip": "평균 1.5배 이상 대량 거래가 실린 강한 상승 가속 · 진짜 돌파 핵심 봉!", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO > 0 and VO >= VO(1) and V >= avg(V, 20) * VolMult" },
+        { "name": "강세 가속 (일반)", "color": "#10b981", "tip": "자금 유입과 함께 거래량 가중 상승 모멘텀이 유지되는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO > 0 and VO >= VO(1)" },
+        { "name": "강세 숨고르기 (둔화)", "color": "#38bdf8", "tip": "상승권이나 거래량·모멘텀 탄력이 일시적으로 숨을 고르는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO > 0 and VO < VO(1)" },
+        { "name": "⚠️ 투매 경계 (거래량 1.5×↑ 하락)", "color": "#dc2626", "tip": "평균 1.5배 이상 대량 거래가 동반된 강한 하락 가속 · 리스크 관리 최우선 경고!", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO <= 0 and VO <= VO(1) and V >= avg(V, 20) * VolMult" },
+        { "name": "일반 약세 가속", "color": "#f43f5e", "tip": "거래량 가중 매도 우위가 이어지는 하락 국면.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO <= 0 and VO <= VO(1)" },
+        { "name": "약세 둔화 (반발 탐색)", "color": "#f59e0b", "tip": "하락 탄력이 줄어들며 저점 매수세 유입 여부를 탐색하는 구간.", "enabled": true, "code": "evF = eavg(C * V, Fast) / max(eavg(V, Fast), 1);\nevS = eavg(C * V, Slow) / max(eavg(V, Slow), 1);\nVO = (evF - evS) - eavg(evF - evS, Sig);\nV > 0 and VO <= 0 and VO > VO(1)" }
+      ]
+    },
+    {
+      "id": "lib_bc_bw_mfi_4color",
+      "name": "[캔들색칠] Bill Williams MFI 4색 캔들",
+      "kind": "barcolor",
+      "alpha": 0.9,
+      "desc": "빌 윌리엄스 Market Facilitation Index(가격 효율성 vs 거래량 변화) 4국면으로 추세 가속·변곡 응축(스쿼트)·속임수·관망을 한눈에 판독합니다.",
+      "tags": ["캔들색칠", "영웅문", "BWMFI", "거래량"],
+      "params": {},
+      "rules": [
+        { "name": "추세 가속 · Green (효율↑·거래량↑)", "color": "#10b981", "tip": "거래량과 가격 변동폭이 동시에 확장 · 현재 방향 추세가 이어질 확률이 높습니다.", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB > B(1) and V > V(1)" },
+        { "name": "변곡 응축 · Squat (효율↓·거래량↑)", "color": "#f59e0b", "tip": "거래량은 늘었는데 몸통은 압축 · 매수/매도 정면충돌로 곧 강한 방향 폭발·변곡 임박!", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB < B(1) and V > V(1)" },
+        { "name": "속임수 주의 · Fake (효율↑·거래량↓)", "color": "#38bdf8", "tip": "거래량 뒷받침 없이 가격만 출렁임 · 추격 매수 주의(단기 속임수 경계).", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB > B(1) and V < V(1)" },
+        { "name": "관망 휴지기 · Fade (효율↓·거래량↓)", "color": "#64748b", "tip": "거래량과 변동폭이 함께 감소 · 시장 관심 저하 및 에너지 소강 상태.", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB < B(1) and V < V(1)" }
+      ]
+    }
+  ]
+}

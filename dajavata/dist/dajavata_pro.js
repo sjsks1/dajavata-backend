@@ -3258,10 +3258,10 @@
                 csvSafeCell(s.name || ''),
                 isUsMkt ? Number(s.current_price || 0).toFixed(2) : Math.round(s.current_price || 0),
                 Number(s.day1 || 0).toFixed(2),
-                Number(s.day3 || 0).toFixed(2),
+                (s.day3 !== null && s.day3 !== undefined && s.day3 !== '' && Number.isFinite(Number(s.day3))) ? Number(s.day3).toFixed(2) : '',
                 Math.round(s._mcEok || 0),
-                Number(s.PER || 0).toFixed(2),
-                Number(s.PBR || 0).toFixed(2),
+                Number(s.PER) > 0 ? Number(s.PER).toFixed(2) : '',
+                Number(s.PBR) > 0 ? Number(s.PBR).toFixed(2) : '',
                 s._offHigh52 !== null ? s._offHigh52.toFixed(2) : '',
                 s.neglect52 !== undefined ? Math.round(s.neglect52) : ''
             ].join(','));
@@ -3799,6 +3799,7 @@
     }
 
     async function refreshWatchlistLivePrices(notifyAlerts = true) {
+        if (proState._wlInFlight) return;
         const snapshot = loadWatchlist();
         if (snapshot.length === 0) return;
 
@@ -3806,12 +3807,20 @@
         const usCodes = snapshot.filter(x => isUsStockCode(x.code)).map(x => x.code);
         if (krCodes.length === 0 && usCodes.length === 0) return;
 
+        proState._wlInFlight = true;
+        const fetchWith12s = (url) => {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const tm = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+            return fetch(url, { cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined })
+                .finally(() => { if (tm) clearTimeout(tm); });
+        };
+
         try {
             const rmap = {};
             const reqs = [];
             if (krCodes.length > 0) {
                 reqs.push(
-                    fetch(`${API_BASE}/api/stocks/realtime?codes=${encodeURIComponent(krCodes.join(','))}`, { cache: 'no-cache' })
+                    fetchWith12s(`${API_BASE}/api/stocks/realtime?codes=${encodeURIComponent(krCodes.join(','))}`)
                         .then(r => r.ok ? r.json() : null)
                         .then(d => { if (d && d.realtime) Object.assign(rmap, d.realtime); })
                         .catch(() => {})
@@ -3819,7 +3828,7 @@
             }
             if (usCodes.length > 0) {
                 reqs.push(
-                    fetch(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usCodes.join(','))}`, { cache: 'no-cache' })
+                    fetchWith12s(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usCodes.join(','))}`)
                         .then(r => r.ok ? r.json() : null)
                         .then(d => { if (d && d.realtime) Object.assign(rmap, d.realtime); })
                         .catch(() => {})
@@ -3896,7 +3905,9 @@
                     }
                 }
             }
-        } catch (e) {}
+        } catch (e) {} finally {
+            proState._wlInFlight = false;
+        }
     }
 
     function startWatchlistPolling() {
@@ -3905,7 +3916,12 @@
         if (list.length === 0) return;
         proState.watchlistTimer = setInterval(() => {
             if (document.hidden) return; // 비활성 백그라운드 탭에서는 60초 폴링 일시 정지
-            if (loadWatchlist().length > 0) refreshWatchlistLivePrices(true);
+            if (loadWatchlist().length > 0) {
+                refreshWatchlistLivePrices(true);
+            } else {
+                clearInterval(proState.watchlistTimer);
+                proState.watchlistTimer = null;
+            }
         }, 60000);
     }
 

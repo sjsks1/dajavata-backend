@@ -912,32 +912,40 @@ def collect_market_valuation_and_funds(kp_today: Dict[str, Any], kq_today: Dict[
     kp_band = _build_band_series(kp_m, agg["KOSPI"]["per"], agg["KOSPI"]["pbr"], agg["KOSPI"]["marcapJo"])
     kq_band = _build_band_series(kq_m, agg["KOSDAQ"]["per"], agg["KOSDAQ"]["pbr"], agg["KOSDAQ"]["marcapJo"])
 
-    # 3. Naver trendDeposit (60d): customerDeposit, creditLoan, stock/bond/mixing funds
+    # 3. Naver trendDeposit (60d via 3-page pagination): customerDeposit, creditLoan, stock/bond/mixing funds
     deposit_series = []
     try:
-        dep_raw = json.loads(
-            _http_get(
-                "https://stock.naver.com/api/domestic/market/trendDeposit?size=60",
-                extra_headers={"Referer": "https://stock.naver.com/market/stock/kr/deposit"},
-                timeout=12,
+        dep_by_date: Dict[str, Dict[str, Any]] = {}
+        for p_idx in range(1, 4):
+            dep_raw = json.loads(
+                _http_get(
+                    f"https://stock.naver.com/api/domestic/market/trendDeposit?page={p_idx}&size=20",
+                    extra_headers={"Referer": "https://stock.naver.com/market/stock/kr/deposit"},
+                    timeout=12,
+                )
             )
-        )
-        for row in reversed(dep_raw.get("content") or []):
-            bd = str(row.get("bizdate") or "")
-            if len(bd) != 8:
-                continue
-            deposit_series.append({
-                "date": f"{bd[:4]}-{bd[4:6]}-{bd[6:8]}",
-                "depositJo": round(_to_float(row.get("customerDeposit")) / 10000.0, 2),
-                "creditJo": round(_to_float(row.get("creditLoan")) / 10000.0, 2),
-                "stockFundJo": round(_to_float(row.get("beneficiaryCertificateStock")) / 10000.0, 2),
-                "bondFundJo": round(_to_float(row.get("beneficiaryCertificateBond")) / 10000.0, 2),
-            })
+            rows_p = dep_raw.get("content") or []
+            if not rows_p:
+                break
+            for row in rows_p:
+                bd = str(row.get("bizdate") or "")
+                if len(bd) != 8:
+                    continue
+                iso_d = f"{bd[:4]}-{bd[4:6]}-{bd[6:8]}"
+                if iso_d not in dep_by_date:
+                    dep_by_date[iso_d] = {
+                        "date": iso_d,
+                        "depositJo": round(_to_float(row.get("customerDeposit")) / 10000.0, 2),
+                        "creditJo": round(_to_float(row.get("creditLoan")) / 10000.0, 2),
+                        "stockFundJo": round(_to_float(row.get("beneficiaryCertificateStock")) / 10000.0, 2),
+                        "bondFundJo": round(_to_float(row.get("beneficiaryCertificateBond")) / 10000.0, 2),
+                    }
+        deposit_series = [dep_by_date[k] for k in sorted(dep_by_date.keys())][-60:]
     except Exception as exc:
         print(f"[WARN] Naver deposit series failed: {exc}")
 
     return {
-        "source": "DAJAVATA 4,200+ 전종목 시총가중 집계 · 네이버 금융 KRX 5년 시계열 · 금융투자협회 자금동향",
+        "source": "DAJAVATA 4,200+ 전종목 시총가중 집계 · KRX 5년 지수 기반 PER/PBR 추정(연 5% EPS/BPS 성장 가정) · 금융투자협회 자금동향",
         "kospi": {**agg["KOSPI"], **kp_band, "todayTradingValueJo": kp_today.get("tradingValueJo", 0.0)},
         "kosdaq": {**agg["KOSDAQ"], **kq_band, "todayTradingValueJo": kq_today.get("tradingValueJo", 0.0)},
         "krxTodayTradingValueJo": round(kp_today.get("tradingValueJo", 0.0) + kq_today.get("tradingValueJo", 0.0), 2),

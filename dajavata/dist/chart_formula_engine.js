@@ -1536,7 +1536,16 @@
     // ------------------------------------------------------------------------
     // 6. AST Evaluator (Zero-eval, Vectorized, Budget-Guarded)
     // ------------------------------------------------------------------------
-    function parseBarDateTime(t) {
+    const _nyDateTimeFmt = (typeof Intl !== 'undefined' && Intl.DateTimeFormat)
+        ? new Intl.DateTimeFormat('en-US', {
+            timeZone: 'America/New_York',
+            year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', second: '2-digit',
+            hour12: false
+        })
+        : null;
+
+    function parseBarDateTime(t, isOverseas) {
         if (t && typeof t === 'object' && t.year) {
             return { ymd: t.year * 10000 + (t.month || 1) * 100 + (t.day || 1), hms: 0 };
         }
@@ -1545,6 +1554,22 @@
             if (m) return { ymd: Number(m[1]) * 10000 + Number(m[2]) * 100 + Number(m[3]), hms: 0 };
         }
         if (typeof t === 'number' && Number.isFinite(t)) {
+            if (isOverseas && _nyDateTimeFmt) {
+                try {
+                    const parts = _nyDateTimeFmt.formatToParts(new Date(t * 1000));
+                    let yr = 0, mo = 1, dy = 1, hr = 0, mn = 0, sc = 0;
+                    for (let i = 0; i < parts.length; i++) {
+                        const p = parts[i];
+                        if (p.type === 'year') yr = Number(p.value);
+                        else if (p.type === 'month') mo = Number(p.value);
+                        else if (p.type === 'day') dy = Number(p.value);
+                        else if (p.type === 'hour') hr = Number(p.value) % 24;
+                        else if (p.type === 'minute') mn = Number(p.value);
+                        else if (p.type === 'second') sc = Number(p.value);
+                    }
+                    return { ymd: yr * 10000 + mo * 100 + dy, hms: hr * 10000 + mn * 100 + sc };
+                } catch (e) {}
+            }
             // Convert epoch seconds to KST (UTC+9)
             const d = new Date((t + 9 * 3600) * 1000);
             const ymd = d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
@@ -1554,7 +1579,7 @@
         return { ymd: 0, hms: 0 };
     }
 
-    function buildCandleContext(candles) {
+    function buildCandleContext(candles, isOverseas) {
         const N = candles.length;
         const O = new Float64Array(N);
         const H = new Float64Array(N);
@@ -1595,7 +1620,7 @@
             const fv = Number.isFinite(v) ? v : 0;
             O[i] = o; H[i] = h; L[i] = l; C[i] = c; V[i] = fv;
             Amount[i] = (Number.isFinite(c) ? c : 0) * fv / 1e6; // 백만원 단위 (키움 표준)
-            const dt = parseBarDateTime(bar.time);
+            const dt = parseBarDateTime(bar.time, isOverseas);
             DateArr[i] = dt.ymd;
             TimeArr[i] = dt.hms;
             M[i] = (h + l) * 0.5;
@@ -2048,7 +2073,7 @@
         return { ok: false, error: `지원하지 않는 수식 종류(${formula.kind})입니다.` };
     }
 
-    function computeCacheSignature(formula, candles, datasetKey, userFuncsList) {
+    function computeCacheSignature(formula, candles, datasetKey, userFuncsList, isOverseas) {
         const n = candles ? candles.length : 0;
         const last = n > 0 ? candles[n - 1] : null;
         const first = n > 0 ? candles[0] : null;
@@ -2064,21 +2089,22 @@
         const ufSig = Array.isArray(userFuncsList) && userFuncsList.length
             ? userFuncsList.map(u => `${u.name || ''}:${(u.argNames || []).join(',')}:${u.updatedAt || ''}:${(u.code || '').length}:${u.code || ''}`).join(';')
             : '';
-        return `${datasetKey || ''}|${n}|${first ? first.time : ''}|${last ? `${last.time}:${last.open}:${last.close}:${last.high}:${last.low}:${last.volume}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}|UF:${ufSig.length}:${ufSig}`;
+        return `${datasetKey || ''}|${isOverseas ? 'US' : 'KR'}|${n}|${first ? first.time : ''}|${last ? `${last.time}:${last.open}:${last.close}:${last.high}:${last.low}:${last.volume}` : ''}|${fVer}|${pStr}|${codeStr.length}:${codeStr}|UF:${ufSig.length}:${ufSig}`;
     }
 
-    function evaluateFormula(formula, candles, userFuncsList, datasetKey) {
+    function evaluateFormula(formula, candles, userFuncsList, datasetKey, opts) {
         if (!formula || !Array.isArray(candles) || !candles.length) {
             return { ok: false, error: '캔들 데이터 없음' };
         }
-        const sig = computeCacheSignature(formula, candles, datasetKey, userFuncsList);
+        const isOverseas = !!(opts && opts.isOverseas);
+        const sig = computeCacheSignature(formula, candles, datasetKey, userFuncsList, isOverseas);
         if (evalCache.has(sig)) {
             return evalCache.get(sig);
         }
 
         const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
         try {
-            const ctx = buildCandleContext(candles);
+            const ctx = buildCandleContext(candles, isOverseas);
             const builtins = createBuiltins(ctx);
             const ufMap = buildUserFuncMap(userFuncsList);
             const params = formula.params || {};

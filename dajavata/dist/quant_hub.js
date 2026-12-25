@@ -1536,12 +1536,14 @@
                 } else {
                     const t = String(r.type || '').toLowerCase();
                     const nm = String(r.name || '').toLowerCase();
-                    if (curCat === 'Market' && !t.includes('market') && !t.includes('large') && !t.includes('blend')) return false;
-                    if (curCat === 'Style' && !t.includes('value') && !t.includes('growth') && !t.includes('dividend')) return false;
-                    if (curCat === 'Theme' && !t.includes('tech') && !t.includes('health') && !t.includes('sector') && !t.includes('semi')) return false;
-                    if (curCat === 'Leverage' && !t.includes('leverag') && !t.includes('inverse') && !nm.includes('2x') && !nm.includes('3x') && !nm.includes('ultra')) return false;
-                    if (curCat === 'Bond' && !t.includes('bond') && !t.includes('treasury') && !t.includes('fixed')) return false;
-                    if (curCat === 'Commodity' && !t.includes('gold') && !t.includes('silver') && !t.includes('commod') && !t.includes('bitcoin') && !t.includes('crypto')) return false;
+                    const tk = String(r.ticker || '').toLowerCase();
+                    const blob = `${t} ${nm} ${tk}`;
+                    if (curCat === 'Market' && !/(market|large|blend|s&p|spdr|nasdaq|russell|dow|total stock|core|index|equity|msci|ftse|voo|ivv|spy|vti|qqq|iwm|dia|vxus|vea|vwo|efa|eem)/.test(blob)) return false;
+                    if (curCat === 'Style' && !/(value|growth|dividend|quality|momentum|low vol|multi-factor|high yield|income|schd|vig|vym|vug|vtv|mtum|qual|jepi|jepq)/.test(blob)) return false;
+                    if (curCat === 'Theme' && !/(tech|health|sector|semi|ai |artificial|cyber|energy|financ|industr|utilit|real estate|reit|biotech|clean|defense|aerospace|robot|cloud|software|consumer|material|comm|xl[a-z]|smh|soxx|arkk|qqqm|igv|ita|ibb|xbi|vnq)/.test(blob)) return false;
+                    if (curCat === 'Leverage' && !/(leverag|inverse|2x|3x|-1x|-2x|-3x|ultra|short|bear|bull|tqqq|sqqq|soxl|soxs|upro|spxu|tna|tza|qld|sds|tsll|nvdl|conl|mstx|mstu)/.test(blob)) return false;
+                    if (curCat === 'Bond' && !/(bond|treasury|fixed|corp|muni|tips|credit|debt|t-bill|aggregate|short-term|long-term|agg|bnd|tlt|ief|shy|sgov|bil|lqd|hyg|jnk|tip|mub|vcit|vcsh)/.test(blob)) return false;
+                    if (curCat === 'Commodity' && !/(gold|silver|oil|commod|bitcoin|ether|crypto|btc|eth|metal|uranium|copper|agricult|gld|iau|slv|uso|ung|dbc|pdbc|ibit|fbtc|gbtc|etha|bitx|ura|copx)/.test(blob)) return false;
                 }
             }
             if (term) {
@@ -1852,6 +1854,10 @@
     }
 
     async function ensureCalendarMonthLoaded(year, month, forceRefresh = false) {
+        if (state.market === 'KR') {
+            render();
+            return null;
+        }
         const ym = `${year}-${String(month).padStart(2, '0')}`;
         const calCache = (state.cache && state.cache.calendar && state.cache.calendar.months) || {};
         if (!forceRefresh && (calCache[ym] || (state.calDynamicMonths[ym] && !state.calDynamicMonths[ym]._fetching))) {
@@ -1904,6 +1910,10 @@
         const mkt = state.market;
         const year = state.calYear;
         const month = state.calMonth;
+        if (state.market === 'KR') {
+            render();
+            return null;
+        }
         const ym = `${year}-${String(month).padStart(2, '0')}`;
         const todayStr = getTodayKstDateStr();
         const monthNamesEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -2462,7 +2472,7 @@
                                             <td class="right">${fmtPrice(h.price, 'KR')}</td>
                                             <td class="right">${fmtPct(h.chg)}</td>
                                             <td class="right"><b style="color:#60a5fa;">${h.pct}%</b></td>
-                                            <td class="right" style="font-size:12px;">${h.per}배 / ${h.pbr}배</td>
+                                            <td class="right" style="font-size:12px;">${Number(h.per) > 0 ? `${h.per}배` : '-'} / ${Number(h.pbr) > 0 ? `${h.pbr}배` : '-'}</td>
                                             <td class="center">
                                                 <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(h.symbol)}" data-qh-chart-name="${esc(h.nameOfIssuer)}">AI 차트</button>
                                             </td>
@@ -2735,13 +2745,14 @@
         const maxProceeds = Math.max(...proceedsRaw.map(r => (r.co || 0) + (r.spac || 0) + (incFunds ? (r.fund || 0) : 0)), 1);
         const totalProceedsSum = proceedsRaw.reduce((s, r) => s + (r.co || 0) + (r.spac || 0) + (incFunds ? (r.fund || 0) : 0), 0);
 
-        // 2. 2026년 월별 IPO 상장 추이 (Jan ~ Dec)
+        // 2. 월별 IPO 상장 추이 (Jan ~ Dec, 2026~2027+ 동적 해넘이 대응)
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        const curYearStr = String(peakYearObj ? (ipoYears[ipoYears.length - 1]?.y || 2026) : 2026);
+        const curYearStr = String(mf.krIpoCurrentYear || (ipoYears[ipoYears.length - 1]?.y) || 2026);
         const usMonthsMap = incFunds ? (mf.ipoMonthsAll || mf.ipoMonths || {}) : (mf.ipoMonths || {});
+        const krMonthsMap = mf.krIpoMonthsByYear || {};
         const monthsArr = mkt === 'KR'
-            ? (mf.krIpoMonths2026 || [7, 8, 9, 6, 8, 11, 9, 10, 7, 12, 7, 0])
-            : (usMonthsMap[curYearStr] || [18, 24, 29, 26, 31, 28, 33, 27, 35, 36, 0, 0]);
+            ? (krMonthsMap[curYearStr] || mf.krIpoMonths2026 || [7, 8, 9, 6, 8, 11, 9, 10, 7, 12, 7, 0])
+            : (usMonthsMap[curYearStr] || usMonthsMap['2026'] || [18, 24, 29, 26, 31, 28, 33, 27, 35, 36, 0, 0]);
         const maxMonthVal = Math.max(...monthsArr.map(v => Number(v) || 0), 1);
 
         // 3. CFTC 선물 포지셔닝 (US) vs KRX 투자자별 현·선물 수급 (KR)
@@ -2827,9 +2838,19 @@
             ? mf.spxSeries
             : ipoYears.map((y, idx) => [`${y.y}-06`, mkt === 'KR' ? (1800 + idx * 110 + (y.n || 80) * 2) : (1200 + idx * 260 + (y.n || 150))]);
 
-        // 6. 기준금리 & 국채 수익률 곡선 시계열
-        const fedRatePts = (mf.fedRate && mf.fedRate.length > 2) ? mf.fedRate.slice(-60) : [['2022-01', 0.08], ['2023-07', 5.33], ['2025-12', 4.25], ['2026-09', 3.75]];
+        // 6. 기준금리 & 국채 수익률 곡선 시계열 (월간 Fed Funds를 일간 10Y 날짜 축에 정확히 Forward-Fill 정렬)
+        const rawFedAll = (mf.fedRate && mf.fedRate.length > 2) ? mf.fedRate : [['2022-01', 0.08], ['2023-07', 5.33], ['2025-12', 4.25], ['2026-09', 3.75]];
         const ty10Pts = tyList.slice(-60).map(r => [r[0], r[2] || 4.5]);
+        const fedRateAlignedPts = ty10Pts.map(([dtStr]) => {
+            const ymKey = String(dtStr || '').slice(0, 7);
+            let matchedVal = Number(rawFedAll[0][1]) || 3.75;
+            for (let fi = 0; fi < rawFedAll.length; fi++) {
+                const fKey = String(rawFedAll[fi][0] || '').slice(0, 7);
+                if (fKey <= ymKey) matchedVal = Number(rawFedAll[fi][1]) || matchedVal;
+                else break;
+            }
+            return [dtStr, matchedVal];
+        });
         const spread10Y3M = tyList.slice(-60).map(r => [r[0], Number(((Number(r[2]) || 4.5) - (Number(r[1]) || 4.2)).toFixed(2))]);
 
         return `
@@ -3087,11 +3108,11 @@
                     <!-- 차트 7 & 8: 연준 기준금리 vs 미국채 10년물 & 장단기 금리차 (10Y-3M) / 연준 순유동성 & VIX -->
                     <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:16px;">
                         <div class="qh-table-card" style="padding:16px 18px;">
-                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                                <strong style="font-size:14px;">📈 연준 기준금리(Fed Funds) & 장단기 금리차(10Y–3M)</strong>
-                                <span style="font-size:11px; color:#a78bfa; font-weight:700;">10Y-3M: ${spread10Y3M.length ? spread10Y3M[spread10Y3M.length - 1][1] : '+0.49'}%p</span>
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                                <strong style="font-size:14px;">📈 미국채 10Y vs 연준 기준금리 (10Y–3M)</strong>
+                                <span style="font-size:11px; color:#a78bfa; font-weight:700;">● 10Y · <span style="color:#f59e0b;">-- 기준금리</span> · 10Y-3M: ${spread10Y3M.length ? spread10Y3M[spread10Y3M.length - 1][1] : '+0.49'}%p</span>
                             </div>
-                            ${buildSvgAreaChart(ty10Pts, { color: '#a78bfa', color2: '#f59e0b', points2: fedRatePts.slice(-ty10Pts.length), unit: '%', height: 165 })}
+                            ${buildSvgAreaChart(ty10Pts, { color: '#a78bfa', color2: '#f59e0b', points2: fedRateAlignedPts, unit: '%', height: 165 })}
                         </div>
 
                         <div class="qh-table-card" style="padding:16px 18px;">
@@ -3596,18 +3617,19 @@
             });
         });
         async function fetchGuruHoldingsByCik(cik) {
+            const reqCik = String(cik || '').trim();
             const urls = [
-                `${API_BASE}/api/quant/guru-holdings?cik=${cik}`,
-                `https://goodstock123.com/api/fundamentals/guru-holdings?cik=${cik}`
+                `${API_BASE}/api/quant/guru-holdings?cik=${encodeURIComponent(reqCik)}`,
+                `https://goodstock123.com/api/fundamentals/guru-holdings?cik=${encodeURIComponent(reqCik)}`
             ];
             for (const u of urls) {
                 try {
-                    const r = await fetch(u);
-                    if (r.ok) {
+                    const r = await fetchWithTimeout(u, {}, 12000);
+                    if (r && r.ok) {
                         const d = await r.json();
                         if (d && d.rows && d.rows.length > 0) {
-                            state.dynamicGuruHoldingsUS[cik] = d.rows.slice(0, 30);
-                            render();
+                            state.dynamicGuruHoldingsUS[reqCik] = d.rows.slice(0, 30);
+                            if (state.selectedGuruCikUS === reqCik) render();
                             return true;
                         }
                     }

@@ -392,6 +392,8 @@ import html as _html_lib
 _PUBLIC_RATE_BUCKETS: Dict[str, Dict[str, List[float]]] = {}
 _PUBLIC_RATE_LOCK = threading.Lock()
 _LIKE_DEDUP_SET: Dict[str, float] = {}
+_UNLIKE_DEDUP_SET: Dict[str, float] = {}
+_IMPORT_DEDUP_SET: Dict[str, float] = {}
 
 
 def _check_rate_limit(bucket: str, client_ip: str, max_req: int, window_sec: float) -> None:
@@ -433,19 +435,27 @@ def sanitize_html_content(raw_html: str) -> str:
         cleaned,
         flags=re.IGNORECASE,
     )
-    # 3. 인라인 이벤트 핸들러 제거 (공백·슬래시·직전 속성 닫는 따옴표 뒤 밀착 우회 포함)
+    # 3. 인라인 이벤트 핸들러 및 위험 srcdoc 속성 제거 (공백·슬래시·직전 속성 닫는 따옴표 뒤 밀착 우회 포함)
     cleaned = re.sub(r'(?<=[\s/"\'])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
-    # 4. 위험 URI 스킴(javascript:, vbscript:, data:text/html, data:image/svg+xml 및 엔티티 난독화) 무력화
+    cleaned = re.sub(r'(?<=[\s/"\'])srcdoc\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+    # 4. 위험 URI 스킴(javascript:, vbscript:, data:text/html, data:image/svg+xml, data:text/javascript, data:application/xhtml+xml 및 따옴표 내 공백/엔티티 난독화) 무력화
     def _scrub_uri_attr(m):
         attr = m.group(1)
-        val = m.group(3) or ""
+        val = m.group(2) if m.group(2) is not None else (m.group(3) if m.group(3) is not None else (m.group(4) or ""))
         decoded = re.sub(r'[\x00-\x20]+', '', _html_lib.unescape(val)).lower()
-        if decoded.startswith(("javascript:", "vbscript:", "data:text/html", "data:image/svg+xml")):
+        if decoded.startswith((
+            "javascript:",
+            "vbscript:",
+            "data:text/html",
+            "data:image/svg+xml",
+            "data:text/javascript",
+            "data:application/xhtml+xml",
+        )):
             return f'{attr}="#"'
         return m.group(0)
 
     cleaned = re.sub(
-        r'(href|src|action|formaction|xlink:href)\s*=\s*(["\']?)([^"\'>\s]*)\2',
+        r'(href|src|action|formaction|xlink:href)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
         _scrub_uri_attr,
         cleaned,
         flags=re.IGNORECASE,
@@ -2583,8 +2593,9 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                 break
         result["news"] = news_items
 
-    _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
-    _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=1800)
+    if result.get("closePrice") is not None or result.get("totalInfos") or result.get("news") or result.get("dealTrends"):
+        _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
+        _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=1800)
     return result
 
 
@@ -4374,17 +4385,24 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             uid = str(body.get("userId") or body.get("importerId") or "").strip()[:64]
             if uid:
                 _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
+            import_actor_key = hashlib.sha256(
+                f"imp|{item_id}|{uid or header_owner_secret or client_ip}".encode("utf-8")
+            ).hexdigest()[:24]
             for it in db.get("vaultItems") or []:
                 if it.get("id") == item_id:
-                    it["imports"] = _safe_int(it.get("imports"), 0) + 1
-                    author_id = it.get("authorId")
-                    if author_id and author_id in profiles and author_id != uid:
-                        profiles[author_id]["ap"] = _safe_int(profiles[author_id].get("ap"), 0) + 1
-                    if uid and uid in profiles and author_id != uid:
-                        profiles[uid]["passes"] = max(0, _safe_int(profiles[uid].get("passes"), 0) - 1)
-                    _recompute_user_tiers(profiles)
-                    db["updated_at"] = now_str
-                    _save_community_db(db)
+                    if len(_IMPORT_DEDUP_SET) > 5000:
+                        _IMPORT_DEDUP_SET.clear()
+                    if import_actor_key not in _IMPORT_DEDUP_SET:
+                        _IMPORT_DEDUP_SET[import_actor_key] = time.time()
+                        it["imports"] = _safe_int(it.get("imports"), 0) + 1
+                        author_id = it.get("authorId")
+                        if uid and uid in profiles and author_id and author_id in profiles and author_id != uid:
+                            profiles[author_id]["ap"] = _safe_int(profiles[author_id].get("ap"), 0) + 1
+                        if uid and uid in profiles and author_id != uid:
+                            profiles[uid]["passes"] = max(0, _safe_int(profiles[uid].get("passes"), 0) - 1)
+                        _recompute_user_tiers(profiles)
+                        db["updated_at"] = now_str
+                        _save_community_db(db)
                     return {"ok": True, "item": it, "profile": _strip_profile_secrets(profiles.get(uid))}
             raise HTTPException(status_code=404, detail="Vault item not found")
 
@@ -4427,13 +4445,19 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                 if it.get("id") == t_id:
                     if len(_LIKE_DEDUP_SET) > 5000:
                         _LIKE_DEDUP_SET.clear()
+                    if len(_UNLIKE_DEDUP_SET) > 5000:
+                        _UNLIKE_DEDUP_SET.clear()
                     already_liked = actor_key in _LIKE_DEDUP_SET
-                    if (not is_unlike and already_liked) or (is_unlike and not already_liked):
-                        return {"ok": True, "likes": _safe_int(it.get("likes"), 0)}
-                    if is_unlike:
-                        _LIKE_DEDUP_SET.pop(actor_key, None)
-                    else:
+                    if not is_unlike:
+                        if already_liked:
+                            return {"ok": True, "likes": _safe_int(it.get("likes"), 0)}
                         _LIKE_DEDUP_SET[actor_key] = time.time()
+                        _UNLIKE_DEDUP_SET.pop(actor_key, None)
+                    else:
+                        if not already_liked and actor_key in _UNLIKE_DEDUP_SET:
+                            return {"ok": True, "likes": _safe_int(it.get("likes"), 0)}
+                        _LIKE_DEDUP_SET.pop(actor_key, None)
+                        _UNLIKE_DEDUP_SET[actor_key] = time.time()
                     it["likes"] = max(0, _safe_int(it.get("likes"), 0) + delta)
                     db["updated_at"] = now_str
                     _save_community_db(db)
@@ -4822,13 +4846,14 @@ def _track_visitor_hit_sync(body: dict, client_ip: str, ua: str) -> dict:
 
 @app.post("/api/analytics/track")
 async def track_visitor_hit(req: Request):
+    client_ip = get_client_ip(req)
+    _check_rate_limit("analytics_track", client_ip, max_req=40, window_sec=60.0)
     try:
         body = await req.json()
         if not isinstance(body, dict):
             body = {}
     except Exception:
         body = {}
-    client_ip = get_client_ip(req)
     ua = req.headers.get("user-agent", "")
     return await asyncio.to_thread(_track_visitor_hit_sync, body, client_ip, ua)
 

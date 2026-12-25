@@ -898,17 +898,35 @@ _FORM4_XML_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 def _enrich_sec_form4_xml(item: Dict[str, Any]) -> None:
-    """Parse SEC Form 4 XML (with immutable in-memory cache) to distinguish Code P buys vs Code S sales."""
-    xml_url = item.pop("_xml_url", "")
-    if not xml_url:
+    """Parse SEC Form 4 XML (with immutable in-memory cache & fallback CIK URLs) to distinguish Code P buys vs Code S sales."""
+    xml_urls = item.pop("_xml_urls", None) or []
+    legacy_url = item.pop("_xml_url", "")
+    if legacy_url and legacy_url not in xml_urls:
+        xml_urls.insert(0, legacy_url)
+    if not xml_urls:
         return
     try:
-        parsed = _FORM4_XML_CACHE.get(xml_url)
+        parsed = None
+        for u in xml_urls:
+            if u in _FORM4_XML_CACHE:
+                parsed = _FORM4_XML_CACHE[u]
+                break
         if parsed is None:
-            r = requests.get(xml_url, headers=SEC_HEADERS, timeout=4.5)
-            if not r.ok or len(r.content) < 100:
+            raw_xml_bytes = None
+            hit_url = ""
+            for u in xml_urls:
+                try:
+                    time.sleep(0.15)
+                    r = requests.get(u, headers=SEC_HEADERS, timeout=5.0)
+                    if r.ok and len(r.content) >= 100 and b"<ownershipDocument" in r.content[:600]:
+                        raw_xml_bytes = r.content
+                        hit_url = u
+                        break
+                except Exception:
+                    continue
+            if not raw_xml_bytes:
                 return
-            root = ET.fromstring(r.content)
+            root = ET.fromstring(raw_xml_bytes)
             role = (root.findtext(".//officerTitle") or "").strip()
             if not role:
                 if (root.findtext(".//isDirector") or "").strip().lower() in ("1", "true"):
@@ -945,7 +963,7 @@ def _enrich_sec_form4_xml(item: Dict[str, Any]) -> None:
             }
             if len(_FORM4_XML_CACHE) > 400:
                 _FORM4_XML_CACHE.clear()
-            _FORM4_XML_CACHE[xml_url] = parsed
+            _FORM4_XML_CACHE[hit_url or xml_urls[0]] = parsed
 
         role = parsed["role"]
         buy_shares = parsed["buy_shares"]
@@ -1060,12 +1078,20 @@ def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
                     else f"https://www.sec.gov/edgar/search/#/q={urllib.parse.quote(ticker)}"
                 )
                 hid = str(h.get("_id") or "")
-                xml_fname = hid.split(":", 1)[1] if ":" in hid else ""
-                xml_url = (
-                    f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{adsh_nodash}/{xml_fname}"
-                    if (form.startswith("4") and cik_int and adsh_nodash and xml_fname.lower().endswith(".xml"))
-                    else ""
-                )
+                raw_xml_fname = hid.split(":", 1)[1] if ":" in hid else ""
+                xml_fname = raw_xml_fname.split("/")[-1] if raw_xml_fname else ""
+                xml_urls: List[str] = []
+                if form.startswith("4") and adsh_nodash and xml_fname.lower().endswith(".xml"):
+                    cand_ciks: List[str] = []
+                    for c_raw in ([target_cik] + list(ciks)):
+                        c_s = str(c_raw or "").strip()
+                        if not c_s:
+                            continue
+                        c_norm = str(int(c_s)) if c_s.isdigit() else c_s
+                        if c_norm not in cand_ciks:
+                            cand_ciks.append(c_norm)
+                    for c_norm in cand_ciks[:2]:
+                        xml_urls.append(f"https://www.sec.gov/Archives/edgar/data/{c_norm}/{adsh_nodash}/{xml_fname}")
 
                 file_date = str(src.get("file_date") or "").strip()
                 try:
@@ -1114,19 +1140,21 @@ def fetch_sec_edgar_filings() -> List[Dict[str, Any]]:
                     "publishedTs": int(dt_obj.timestamp()),
                     "tickers": [{"code": ticker, "name": disp_company, "market": "US"}],
                 }
-                if xml_url:
-                    entry["_xml_url"] = xml_url
+                if xml_urls:
+                    entry["_xml_urls"] = xml_urls
                 results.append(entry)
         except Exception as e:
             print(f"[SEC EDGAR] error: {e}")
 
     # Enrich up to 24 Form 4 filings with real XML transaction codes (Code P open-market buy vs Code S sale)
-    form4_targets = [x for x in results if x.get("kind") == "sec_form4" and x.get("_xml_url")][:24]
+    # [v133] SEC EDGAR fair-access <=10 req/s: max_workers=2 + 0.15s pacing prevents 403/429
+    form4_targets = [x for x in results if x.get("kind") == "sec_form4" and x.get("_xml_urls")][:24]
     if form4_targets:
-        with ThreadPoolExecutor(max_workers=6) as ex:
+        with ThreadPoolExecutor(max_workers=2) as ex:
             list(ex.map(_enrich_sec_form4_xml, form4_targets))
     for x in results:
         x.pop("_xml_url", None)
+        x.pop("_xml_urls", None)
 
     # Prioritize real Code P insider buys, mega-caps, then newest
     results.sort(

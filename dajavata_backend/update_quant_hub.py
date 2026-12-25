@@ -1221,8 +1221,10 @@ def main():
     # [LIVE 2] 신형 네이버 증권 KRX 신규상장 공식 JSON API(/api/domestic/market/stock/default?orderType=newStock) 직결
     # -> 과거 2~3년 전 하드코딩 더미 종목을 100% 제거하고, 실제 최근 1년 이내 코스피·코스닥(KRX) 신규 상장 종목 전체(100개사)를 매일 자동 수집
     kr_latest_ipos = []
-    live_month_counts = [0] * 12
-    cur_year_str = f"{now_dt.year:04d}"
+    kr_ipo_months_by_year = {}
+    kr_ipo_proceeds_by_year = {}
+    cur_year_int = int(now_dt.year)
+    cur_year_str = f"{cur_year_int:04d}"
 
     try:
         nav_new_headers = {
@@ -1290,21 +1292,57 @@ def main():
                     "kind": kind_str,
                 })
 
-                if l_date.startswith(cur_year_str):
-                    try:
-                        m_idx = int(l_date[4:6]) - 1
-                        if 0 <= m_idx < 12:
-                            live_month_counts[m_idx] += 1
-                    except Exception:
-                        pass
+                try:
+                    y_str = l_date[:4]
+                    m_idx = int(l_date[4:6]) - 1
+                    if y_str.isdigit() and 0 <= m_idx < 12:
+                        if y_str not in kr_ipo_months_by_year:
+                            kr_ipo_months_by_year[y_str] = [0] * 12
+                        kr_ipo_months_by_year[y_str][m_idx] += 1
+                        if y_str not in kr_ipo_proceeds_by_year:
+                            kr_ipo_proceeds_by_year[y_str] = {"co": 0.0, "spac": 0.0}
+                        deal_jo = float(deal_val) / 1e12
+                        if is_spac:
+                            kr_ipo_proceeds_by_year[y_str]["spac"] += deal_jo
+                        else:
+                            kr_ipo_proceeds_by_year[y_str]["co"] += deal_jo
+                except Exception:
+                    pass
     except Exception as ipo_e:
         print(f"  [WARN] Naver KRX newStock API fetch warning: {ipo_e}")
 
     kr_latest_ipos.sort(key=lambda x: x["date"], reverse=True)
 
-    # 월별 상장 건수 자동 집계 (KRX 실제 상장일 기준)
-    kr_ipo_months_2026 = live_month_counts if sum(live_month_counts) > 0 else [4, 0, 9, 8, 4, 7, 7, 8, 9, 13, 12, 0]
+    # [v133] 연도별 월간 상장 건수 동적 집계 (2026~2027+ 해넘이 자동 대응 + 직전 캐시 보존)
+    prev_mf_early = (load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}
+    prev_2026_months = prev_mf_early.get("krIpoMonths2026")
+    fallback_2026_months = prev_2026_months if (isinstance(prev_2026_months, list) and len(prev_2026_months) == 12 and sum(prev_2026_months) > 0) else [4, 0, 9, 8, 4, 7, 7, 8, 9, 13, 12, 0]
+    kr_ipo_months_2026 = kr_ipo_months_by_year.get("2026") if sum(kr_ipo_months_by_year.get("2026") or []) > 0 else fallback_2026_months
+    kr_ipo_months_by_year["2026"] = kr_ipo_months_2026
+    if cur_year_str not in kr_ipo_months_by_year:
+        kr_ipo_months_by_year[cur_year_str] = [0] * 12
     kr_ipo_total_2026 = sum(kr_ipo_months_2026)
+    kr_ipo_years_list = [
+        {"y": 2015, "n": 118}, {"y": 2016, "n": 82}, {"y": 2017, "n": 95},
+        {"y": 2018, "n": 102}, {"y": 2019, "n": 108}, {"y": 2020, "n": 119},
+        {"y": 2021, "n": 135}, {"y": 2022, "n": 115}, {"y": 2023, "n": 128},
+        {"y": 2024, "n": 116}, {"y": 2025, "n": 109}, {"y": 2026, "n": kr_ipo_total_2026}
+    ]
+    kr_ipo_proceeds_list = [
+        {"y": 2015, "co": 4.2, "spac": 0.4}, {"y": 2016, "co": 6.4, "spac": 0.3},
+        {"y": 2017, "co": 7.8, "spac": 0.4}, {"y": 2018, "co": 2.9, "spac": 0.3},
+        {"y": 2019, "co": 3.5, "spac": 0.4}, {"y": 2020, "co": 5.9, "spac": 0.5},
+        {"y": 2021, "co": 20.4, "spac": 0.8}, {"y": 2022, "co": 16.1, "spac": 0.7},
+        {"y": 2023, "co": 3.9, "spac": 0.6}, {"y": 2024, "co": 4.5, "spac": 0.5},
+        {"y": 2025, "co": 5.2, "spac": 0.5}, {"y": 2026, "co": 5.3, "spac": 0.4}
+    ]
+    if cur_year_int > 2026:
+        for y_extra in range(2027, cur_year_int + 1):
+            y_k = str(y_extra)
+            y_months = kr_ipo_months_by_year.get(y_k) or [0] * 12
+            kr_ipo_years_list.append({"y": y_extra, "n": sum(y_months)})
+            y_proc = kr_ipo_proceeds_by_year.get(y_k) or {"co": 0.0, "spac": 0.0}
+            kr_ipo_proceeds_list.append({"y": y_extra, "co": round(y_proc["co"], 2), "spac": round(y_proc["spac"], 2)})
 
     # Sample S&P 500 monthly series & US Liquidity for rich charts
     spx_raw = rates_raw.get("spx") or []
@@ -1321,13 +1359,17 @@ def main():
 
     # Build Net Liquidity series: Fed Assets (walcl, $M) - TGA (tga, $M) - RRP (rrp, $B) in $Trillions
     walcl_list = (liq_raw.get("walcl") or [])[-80:]
-    tga_map = {x[0]: x[1] for x in (liq_raw.get("tga") or []) if isinstance(x, list) and len(x) >= 2}
+    tga_rows = [x for x in (liq_raw.get("tga") or []) if isinstance(x, list) and len(x) >= 2]
+    tga_map = {x[0]: float(x[1]) for x in tga_rows}
     rrp_list = (liq_raw.get("rrp") or [])[-120:]
     vix_list = (liq_raw.get("vix") or [])[-120:]
     net_liq_series = []
-    last_rrp = rrp_list[-1][1] if rrp_list else 0.2
+    last_rrp = float(rrp_list[-1][1]) if rrp_list else 0.2
+    last_tga = float(tga_rows[-1][1]) if tga_rows else 750000.0
     for dt_w, w_val in walcl_list:
-        t_val = tga_map.get(dt_w, 800000)
+        if dt_w in tga_map:
+            last_tga = tga_map[dt_w]
+        t_val = last_tga
         net_t = round((float(w_val) / 1e6) - (float(t_val) / 1e6) - (float(last_rrp) / 1e3), 3)
         net_liq_series.append([dt_w, net_t, round(float(w_val) / 1e6, 2), round(float(t_val) / 1e6, 2)])
 
@@ -1464,29 +1506,35 @@ def main():
     if not mmf_series:
         mmf_series = (cap_flows.get("mmf") or [])[-60:]
 
-    # [LIVE 4] 신형 네이버 증권 증시자금동향 공식 JSON API(/api/domestic/market/trendDeposit)를 통한 실시간 일별 고객예탁금·신용잔고 수집
+    # [LIVE 4 / v133] 신형 네이버 증권 증시자금동향 공식 JSON API(/api/domestic/market/trendDeposit) 3페이지 병렬·순차 페이징으로 60거래일 완전 수집
     kr_deposit_series = []
     try:
         nav_dep_headers = {
             **HEADERS,
             "Referer": "https://stock.naver.com/market/stock/kr/deposit",
         }
-        dep_resp = requests.get(
-            "https://stock.naver.com/api/domestic/market/trendDeposit?size=60",
-            headers=nav_dep_headers,
-            timeout=8,
-        )
-        if dep_resp.status_code == 200:
+        dep_by_date = {}
+        for p_idx in range(1, 4):
+            dep_resp = requests.get(
+                f"https://stock.naver.com/api/domestic/market/trendDeposit?page={p_idx}&size=20",
+                headers=nav_dep_headers,
+                timeout=8,
+            )
+            if dep_resp.status_code != 200:
+                break
             dep_items = (dep_resp.json() or {}).get("content") or []
-            for item in reversed(dep_items):
+            if not dep_items:
+                break
+            for item in dep_items:
                 b_dt = str(item.get("bizdate") or "").strip()
                 if len(b_dt) == 8:
                     b_dt = f"{b_dt[:4]}-{b_dt[4:6]}-{b_dt[6:8]}"
                 # 네이버 API 단위는 억 원 -> 10,000으로 나누어 '조 원' 단위로 변환
                 c_dep_jo = round(float(item.get("customerDeposit") or 0) / 10000.0, 2)
                 c_loan_jo = round(float(item.get("creditLoan") or 0) / 10000.0, 2)
-                if b_dt and c_dep_jo > 0:
-                    kr_deposit_series.append([b_dt, c_dep_jo, c_loan_jo])
+                if b_dt and c_dep_jo > 0 and b_dt not in dep_by_date:
+                    dep_by_date[b_dt] = [b_dt, c_dep_jo, c_loan_jo]
+        kr_deposit_series = [dep_by_date[k] for k in sorted(dep_by_date.keys())][-60:]
     except Exception as dep_e:
         print(f"  [WARN] Naver trendDeposit API fetch warning: {dep_e}")
 
@@ -1673,21 +1721,11 @@ def main():
         "rrpSeries": rrp_list[-90:],
         "krDepositSeries": kr_deposit_series,
         "krM2Series": kr_m2_series,
-        "krIpoYears": [
-            {"y": 2015, "n": 118}, {"y": 2016, "n": 82}, {"y": 2017, "n": 95},
-            {"y": 2018, "n": 102}, {"y": 2019, "n": 108}, {"y": 2020, "n": 119},
-            {"y": 2021, "n": 135}, {"y": 2022, "n": 115}, {"y": 2023, "n": 128},
-            {"y": 2024, "n": 116}, {"y": 2025, "n": 109}, {"y": 2026, "n": kr_ipo_total_2026}
-        ],
-        "krIpoProceeds": [
-            {"y": 2015, "co": 4.2, "spac": 0.4}, {"y": 2016, "co": 6.4, "spac": 0.3},
-            {"y": 2017, "co": 7.8, "spac": 0.4}, {"y": 2018, "co": 2.9, "spac": 0.3},
-            {"y": 2019, "co": 3.5, "spac": 0.4}, {"y": 2020, "co": 5.9, "spac": 0.5},
-            {"y": 2021, "co": 20.4, "spac": 0.8}, {"y": 2022, "co": 16.1, "spac": 0.7},
-            {"y": 2023, "co": 3.9, "spac": 0.6}, {"y": 2024, "co": 4.5, "spac": 0.5},
-            {"y": 2025, "co": 5.2, "spac": 0.5}, {"y": 2026, "co": 5.3, "spac": 0.4}
-        ],
+        "krIpoYears": kr_ipo_years_list,
+        "krIpoProceeds": kr_ipo_proceeds_list,
         "krIpoMonths2026": kr_ipo_months_2026,
+        "krIpoMonthsByYear": kr_ipo_months_by_year,
+        "krIpoCurrentYear": cur_year_int,
         "krInvestorFlows": kr_investor_flows,
         "krLatestIpos": kr_latest_ipos,
         "krMacroSummary": {
@@ -1793,8 +1831,8 @@ def main():
     if (not payload["market_view"]["us"] or _dropped_too_much(len(payload["market_view"]["us"]), len(prev_mv_us), 10)) and prev_mv_us:
         payload["market_view"]["us"] = prev_mv_us
 
-    prev_peer_us = (prev_cache.get("peer") or {}).get("us") or {}
-    if (not payload["peer"]["us"] or (isinstance(prev_peer_us, dict) and _dropped_too_much(len(payload["peer"]["us"]), len(prev_peer_us), 5))) and prev_peer_us:
+    prev_peer_us = (prev_cache.get("peer") or {}).get("us") or []
+    if (not payload["peer"]["us"] or (isinstance(prev_peer_us, list) and _dropped_too_much(len(payload["peer"]["us"]), len(prev_peer_us), 5))) and prev_peer_us:
         payload["peer"]["us"] = prev_peer_us
 
     prev_etf_us = (prev_cache.get("etf_finder") or {}).get("us") or []

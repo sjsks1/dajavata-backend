@@ -1903,6 +1903,18 @@
             if (notionalValue > capital && (assetType === 'krx' || assetType === 'us')) {
                 warnings.push("⚠️ 계좌 총 예수금을 초과하는 포지션 규모입니다! (미수/신용 위험 주의)");
             }
+            if (assetType === 'crypto') {
+                const cryptoLev = Math.max(1, Number(params.cryptoLeverage) || 1);
+                const requiredMargin = notionalValue / cryptoLev;
+                if (requiredMargin > capital) {
+                    warnings.push(`⚠️ ${cryptoLev}x 레버리지 필요 증거금($${Math.round(requiredMargin).toLocaleString()})이 계좌 잔고($${Math.round(capital).toLocaleString()})를 초과합니다.`);
+                }
+                const stopPct = entryPrice > 0 ? (priceDiff / entryPrice) * 100 : 0;
+                const estLiqPct = (100 / cryptoLev) * 0.9;
+                if (cryptoLev > 1 && stopPct >= estLiqPct) {
+                    warnings.push(`🚨 손절폭(${stopPct.toFixed(1)}%)이 ${cryptoLev}x 추정 청산폭(약 ${estLiqPct.toFixed(1)}%)에 도달/초과합니다! 레버리지를 낮추세요.`);
+                }
+            }
             if (targetPrice > 0 && rrRatio > 0 && includeFees && feeCost > 0 && netProfit < 0) {
                 warnings.push("⚠️ 목표가가 왕복 수수료·거래세 손익분기 미만입니다. 목표가 도달 시에도 실질 순손실이 발생하므로 목표가를 높이거나 진입 구조를 재검토하세요.");
             } else if (targetPrice > 0 && rrRatio > 0 && netRrRatio < 1.5) {
@@ -3599,7 +3611,7 @@
                     unitStop.textContent = isKrStockSim ? "원" : "pt";
                     unitTarget.textContent = isKrStockSim ? "원" : "pt";
 
-                    if (!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) > 5000)) {
+                    if (!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value)) {
                         entryInput.value = "350.00";
                         if (currentDirection === 'Short') {
                             stopInput.value = "353.50";
@@ -4012,6 +4024,7 @@
                     includeFees: feeCheck.checked,
                     futuresSymbol: container.querySelector('#calc-futures-symbol')?.value || 'NQ',
                     cryptoSymbol: container.querySelector('#calc-crypto-symbol')?.value || 'BTCUSDT',
+                    cryptoLeverage: parseFloat(container.querySelector('#calc-crypto-lev')?.value) || 1,
                     customMultiplier: container.querySelector('#calc-custom-mult')?.value || 1,
                     customTickSize: container.querySelector('#calc-custom-tick')?.value || 0.01,
                     allowFractional: container.querySelector('#calc-us-fractional')?.value === 'frac'

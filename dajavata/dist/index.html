@@ -126,7 +126,8 @@
           "featureList": [
             "국내·미국 실시간 시가총액 히트맵 및 28개 글로벌 지수 상황판",
             "260+ 테마 수급 순위 및 RRG 섹터 로테이션 레이더",
-            "AI 차트 스캐너 (8대 ICT·SMC 구름대, 16종 작도 엔진, 3년 일봉)",
+            "AI 차트 스캐너 (8대 ICT·SMC 구름대, 33대 퀀트 엔진, 16종 작도, 3년 일봉)",
+            "보조지표 도서관 (46종 큐레이션 캔들색칠·전략/패턴 신호·오실레이터 1클릭 적용)",
             "외국인·기관 추정 매집 가격대(Running Inventory) 및 미국 대량거래 VPVR",
             "8대 글로벌 퀀트 허브 (KR/US) 및 로컬 우선 트레이더 룸"
           ],
@@ -162,8 +163,8 @@
     <link rel="stylesheet" href="dajavata_suite.css?v=9">
     <link rel="stylesheet" href="trader_room.css?v=18" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=56" media="print" onload="this.media='all'" data-view-css="scanner">
-    <link rel="stylesheet" href="chart_formula_studio.css?v=9" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
-    <link rel="stylesheet" href="quant_hub.css?v=9" media="print" onload="this.media='all'" data-view-css="quant">
+    <link rel="stylesheet" href="chart_formula_studio.css?v=10" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
+    <link rel="stylesheet" href="quant_hub.css?v=10" media="print" onload="this.media='all'" data-view-css="quant">
     <link rel="stylesheet" href="market_note.css?v=9" media="print" onload="this.media='all'" data-view-css="market-note">
     <link rel="stylesheet" href="news_wire.css?v=8" media="print" onload="this.media='all'" data-view-css="news-wire">
     <script>
@@ -191,8 +192,8 @@
     <noscript>
         <link rel="stylesheet" href="trader_room.css?v=18">
         <link rel="stylesheet" href="chart_scanner.css?v=56">
-        <link rel="stylesheet" href="chart_formula_studio.css?v=9">
-        <link rel="stylesheet" href="quant_hub.css?v=9">
+        <link rel="stylesheet" href="chart_formula_studio.css?v=10">
+        <link rel="stylesheet" href="quant_hub.css?v=10">
         <link rel="stylesheet" href="market_note.css?v=9">
         <link rel="stylesheet" href="news_wire.css?v=8">
     </noscript>
@@ -262,6 +263,7 @@
                         <li><a href="/learning/learn_20261210_bb_rsi">볼린저밴드와 Wilder RSI(14) 모멘텀 해석법</a></li>
                         <li><a href="/math/">수학 자료실 아카이브</a></li>
                         <li><a href="/guide/chart-scanner.html">AI 차트 스캐너 기능 가이드</a></li>
+                        <li><a href="/guide/formula-studio.html">보조지표 도서관 · 캔들색칠 · 패턴 신호 가이드</a></li>
                         <li><a href="/guide/accumulation.html">외국인·기관 추정 매집가 &amp; VPVR 가이드</a></li>
                         <li><a href="/guide/risk-calculator.html">1R 리스크 계산기 &amp; 손익분기 가이드</a></li>
                         <li><a href="/guide/us-calendar.html">한·미 증시 일정 캘린더 가이드</a></li>
@@ -383,11 +385,11 @@
                                     style="background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: white; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 4px; margin-left: 6px;">NEW</span>
                             </a>
                         </li>
-                        <li data-action="formula-vault" title="영웅문 수식관리자 · Pine 핵심 호환 커스텀 수식 저장고 (IndexedDB 무제한 보관)">
+                        <li data-action="formula-vault" title="다자바타 큐레이션 보조지표 · 캔들색칠 · 전략 및 패턴 신호 도서관 (1클릭 차트 적용)">
                             <a href="/?view=formula-vault" rel="nofollow">
-                                <i class="ph-fill ph-code-block" style="color: #38bdf8;"></i> 수식 저장고
+                                <i class="ph-fill ph-books" style="color: #38bdf8;"></i> 보조지표 도서관
                                 <span
-                                    style="background: linear-gradient(135deg, #0284c7, #6366f1); color: white; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-left: 5px;">STUDIO</span>
+                                    style="background: linear-gradient(135deg, #0284c7, #6366f1); color: white; font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px; margin-left: 5px;">LIBRARY</span>
                             </a>
                         </li>
                     </ul>
@@ -788,6 +790,18 @@
                     tryNext();
                 });
             }
+            function loadScriptsOrderedParallel(urls) {
+                return Promise.all(urls.map(function (src) {
+                    return new Promise(function (resolve, reject) {
+                        var s = document.createElement('script');
+                        s.src = src;
+                        s.async = false;
+                        s.onload = function () { resolve(); };
+                        s.onerror = function () { s.remove(); reject(new Error('Script load failed: ' + src)); };
+                        document.body.appendChild(s);
+                    });
+                }));
+            }
             window.ensureChartScannerLoaded = function () {
                 if (window.ChartScanner && window.ChartScanner.__loaded) return Promise.resolve(window.ChartScanner);
                 if (_chartLoadPromise) return _chartLoadPromise;
@@ -795,13 +809,17 @@
                     'https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js',
                     'https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js'
                 ])
-                    .then(function () { return loadScriptSeq(['chart_tv_legends.js?v=6']); })
-                    .then(function () { return loadScriptSeq(['chart_quant_lab.js?v=49']); })
-                    .then(function () { return loadScriptSeq(['chart_quant_lab_v2.js?v=6']); })
-                    .then(function () { return loadScriptSeq(['chart_formula_engine.js?v=7']); })
-                    .then(function () { return loadScriptSeq(['chart_formula_vault.js?v=7']); })
-                    .then(function () { return loadScriptSeq(['chart_formula_studio.js?v=10']); })
-                    .then(function () { return loadScriptSeq(['chart_scanner.js?v=107']); })
+                    .then(function () {
+                        return loadScriptsOrderedParallel([
+                            'chart_tv_legends.js?v=6',
+                            'chart_quant_lab.js?v=50',
+                            'chart_quant_lab_v2.js?v=7',
+                            'chart_formula_engine.js?v=8',
+                            'chart_formula_vault.js?v=8',
+                            'chart_formula_studio.js?v=11',
+                            'chart_scanner.js?v=108'
+                        ]);
+                    })
                     .then(function () {
                         if (window.ChartScanner) window.ChartScanner.__loaded = true;
                         return window.ChartScanner;
@@ -867,15 +885,15 @@
             } catch (e) {}
         })();
     </script>
-    <script src="trader_room.js?v=38"></script>
-    <script src="quant_hub.js?v=39"></script>
-    <script src="community_hub.js?v=57"></script>
-    <script src="app.js?v=93"></script>
-    <script src="dajavata_pro.js?v=28"></script>
+    <script src="trader_room.js?v=39"></script>
+    <script src="quant_hub.js?v=40"></script>
+    <script src="community_hub.js?v=58"></script>
+    <script src="app.js?v=94"></script>
+    <script src="dajavata_pro.js?v=29"></script>
     <script src="mobile_ux.js?v=8"></script>
-    <script src="market_note.js?v=20"></script>
-    <script src="news_wire.js?v=17"></script>
-    <script src="dajavata_suite.js?v=22"></script>
+    <script src="market_note.js?v=21"></script>
+    <script src="news_wire.js?v=18"></script>
+    <script src="dajavata_suite.js?v=23"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->
     <script>

@@ -380,6 +380,7 @@
                 myVote: null, accuracyPct: null, settledCount: 0, history: [],
             };
         }
+        const prevVoteSnap = JSON.parse(JSON.stringify(state.voteData));
         const cur = state.voteData;
         if (cur.myVote !== side) {
             if (cur.myVote === 'long') cur.longCount = Math.max(0, cur.longCount - 1);
@@ -389,11 +390,11 @@
             cur.totalVotes = cur.longCount + cur.shortCount;
             cur.longPct = cur.totalVotes ? +(cur.longCount / cur.totalVotes * 100).toFixed(1) : 50;
             cur.shortPct = cur.totalVotes ? +(cur.shortCount / cur.totalVotes * 100).toFixed(1) : 50;
-            try { localStorage.setItem(LOCAL_VOTE_CACHE_KEY, JSON.stringify(cur)); } catch (e) {}
             renderActiveDeskBody();
         }
 
         const secret = getOwnerSecret();
+        let persisted = false;
         try {
             const ctrl = new AbortController();
             const tm = setTimeout(() => ctrl.abort(), 25000);
@@ -412,13 +413,15 @@
                 if (d && d.ok) {
                     state.voteData = d;
                     try { localStorage.setItem(LOCAL_VOTE_CACHE_KEY, JSON.stringify(d)); } catch (e) {}
-                    state.voteSubmitting = false;
-                    renderActiveDeskBody();
-                    return;
+                    persisted = true;
                 }
             }
         } catch (e) {}
+        if (!persisted) {
+            state.voteData = prevVoteSnap;
+        }
         state.voteSubmitting = false;
+        renderActiveDeskBody();
     }
 
     async function openScanner(code, name, invert = false) {
@@ -1309,10 +1312,14 @@
         }
         const maxEok = Math.max(100, ...filtered.map(x => Number(x.offeringEok) || 0));
         return filtered.map(it => {
-            const stCls = it.status.includes('청약') ? 'mn-badge-high' : (it.status.includes('수요예측완료') ? 'mn-badge-mid' : 'mn-badge-blue');
+            const stStr = String(it.status || '');
+            const stCls = stStr.includes('철회')
+                ? 'mn-badge-low'
+                : (stStr.includes('청약') ? 'mn-badge-high' : (stStr.includes('수요예측완료') ? 'mn-badge-mid' : 'mn-badge-blue'));
             const subPeriod = it.poStartDate ? `${it.poStartDate.slice(5)} ~ ${(it.poEndDate || '').slice(5)}` : '-';
             const priceDisp = it.fixPrice > 0 ? `<strong>${fmtNum(it.fixPrice)}원</strong>` : `<span style="color:var(--text-muted);">${esc(it.hopeRange)}</span>`;
-            const compDisp = it.competition >= 0 ? `${fmtNum(it.competition, 1)}:1` : '-';
+            const compNum = (it.competition != null && it.competition !== '') ? Number(it.competition) : NaN;
+            const compDisp = Number.isFinite(compNum) && compNum >= 0 ? `${fmtNum(compNum, 1)}:1` : '-';
             const eokW = Math.min(100, ((Number(it.offeringEok) || 0) / maxEok) * 100);
             return `
                 <tr>
@@ -1855,7 +1862,9 @@
                     const url = new URL(window.location.href);
                     url.search = '';
                     url.searchParams.set('view', 'market-note');
-                    const tabParam = (state.activeDesk === 'events' && state.eventsSub === 'lockup') ? 'lockup' : state.activeDesk;
+                    const tabParam = (state.activeDesk === 'events' && (state.eventsSub === 'lockup' || state.eventsSub === 'ipo'))
+                        ? state.eventsSub
+                        : state.activeDesk;
                     url.searchParams.set('tab', tabParam);
                     window.history.pushState({ view: 'market-note', tab: tabParam }, '', url.toString());
                 } catch (e) {}

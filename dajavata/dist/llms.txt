@@ -15,6 +15,7 @@
 
 ## 대표 기능 가이드 (Static HTML)
 - [AI 차트 스캐너 · 33대 퀀트 엔진(V1 18 + V2 15) 및 통합 시그널 타임라인 가이드](https://dajavata.com/guide/chart-scanner.html)
+- [보조지표 도서관 · 46종 큐레이션 캔들색칠 · 전략 및 패턴 신호 가이드](https://dajavata.com/guide/formula-studio.html)
 - [외국인·기관 추정 매집가 & 미국 VPVR 매물대 분석 가이드](https://dajavata.com/guide/accumulation.html)
 - [1R 리스크 계산기 · 수수료 반영 손익분기 & 1호가 민감도 가이드](https://dajavata.com/guide/risk-calculator.html)
 - [한·미 증시 실적·배당·IPO·거시 일정 캘린더 가이드](https://dajavata.com/guide/us-calendar.html)

@@ -1200,21 +1200,17 @@
                     if (it.kind === 'formula' && it.formulaBundle && Array.isArray(it.formulaBundle.formulas)) {
                         const fList = it.formulaBundle.formulas;
                         const primaryF = fList[0] || {};
-                        const fnDeps = fList.filter(x => x && x.kind === 'function').length;
-                        const snippet = primaryF.kind === 'indicator'
-                            ? ((primaryF.plots || []).find(p => p && p.code)?.code || '')
-                            : (primaryF.kind === 'shading' ? `강세: ${primaryF.bullCode || '-'}\n약세: ${primaryF.bearCode || '-'}` : (primaryF.code || ''));
                         return `
                             <div class="al-vault-card">
                                 <div class="al-vault-chart-box" style="padding:12px 14px; background:linear-gradient(135deg, rgba(14,165,233,0.12), rgba(99,102,241,0.12));">
                                     <div class="al-vault-top-tags">
                                         <div style="display:flex; align-items:center; gap:6px;">
-                                            <span style="background:rgba(14,165,233,0.24); color:#7dd3fc; font-weight:800; font-size:11px; padding:2px 7px; border-radius:4px;">🧩 커스텀 수식</span>
+                                            <span style="background:rgba(14,165,233,0.24); color:#7dd3fc; font-weight:800; font-size:11px; padding:2px 7px; border-radius:4px;">📚 보조지표</span>
                                             <strong style="font-size:13px; color:var(--text-main);">${esc(primaryF.name || it.title)}</strong>
                                         </div>
-                                        <span style="font-size:11px; color:#94a3b8;">번들 ${fList.length}개${fnDeps > 0 ? ` (일반함수 ${fnDeps} 포함)` : ''}</span>
+                                        <span style="font-size:11px; color:#94a3b8;">큐레이션 번들</span>
                                     </div>
-                                    <pre style="margin:8px 0 0; padding:8px 10px; border-radius:7px; background:rgba(6,11,22,0.78); color:#cbd5e1; font-size:11px; font-family:Consolas,monospace; max-height:76px; overflow:hidden; white-space:pre-wrap;">${esc(snippet.slice(0, 220))}</pre>
+                                    <p style="margin:8px 0 0; color:var(--text-secondary); font-size:12px; line-height:1.5;">${esc(primaryF.desc || it.summary || '차트 스캐너에 원클릭으로 적용할 수 있는 보조지표입니다.')}</p>
                                 </div>
                                 <div class="al-vault-body">
                                     <h3 class="al-vault-title">${esc(it.title)}</h3>

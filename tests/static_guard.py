@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v132" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v133" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -876,8 +876,7 @@ def main():
     )
     check(
         "v132 Full-Site Master Stabilization & Option C Upgrades (P0/P1/P2 Fixes + Real-Stock Preview + Split MTF Custom Sync + Backend Security/SWR/RateLimit)",
-        "dajavata-static-v132" in sw_txt
-        and "resetAll" in cfv_js
+        "resetAll" in cfv_js
         and "preserveParams" in cfv_js
         and "formula_library.json?v=5" in cfv_js
         and "parsePinePlotCall" in cfe_js
@@ -895,9 +894,44 @@ def main():
         and "_check_rate_limit" in main_py
         and "_fetch_stock_briefing_uncached" in main_py
         and '@app.get("/api/chart/auto")' not in main_py
-        and "concurrency:" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "chart_formula_studio.js?v=10" in idx_html
-        and "chart_scanner.js?v=107" in idx_html,
+        and "concurrency:" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8"),
+    )
+    ut_py = (BACKEND / "update_themes.py").read_text(encoding="utf-8")
+    uq_py = (BACKEND / "update_quant_hub.py").read_text(encoding="utf-8")
+    unw_py = (BACKEND / "update_news_wire.py").read_text(encoding="utf-8")
+    umn_py = (BACKEND / "update_market_note.py").read_text(encoding="utf-8")
+    check(
+        "v133 Post-v132 Master Package & Curated Indicator Library (Batchers, Backend XSS/Dedup, Stealth Owner Mode, Clean View, Replay, Parallel Loader, SW Cache-First, SEO Guide)",
+        "dajavata-static-v133" in sw_txt
+        and "isVersionedAsset" in sw_txt
+        and "loadScriptsOrderedParallel" in idx_html
+        and "보조지표 도서관" in idx_html
+        and "chart_formula_studio.js?v=11" in idx_html
+        and "chart_scanner.js?v=108" in idx_html
+        and (DIST / "guide" / "formula-studio.html").is_file()
+        and "dajavata_owner_studio_v1" in cfs_js
+        and "closeAllModals" in cfs_js
+        and "cfs-lib-swatches" in cfs_js
+        and "cfs-vp-new" not in cfs_js
+        and "cfs-vault-code-preview" not in cfs_js
+        and "America/New_York" in cfe_js
+        and "compareSeriesData" in cs_js
+        and "state.replayCursor" not in cs_js
+        and "_splitMtfHollowApplied" in cs_js
+        and "oosInfo.status === 'is-warn'" in cs_js
+        and "fedRateAlignedPts" in qh_js
+        and "cryptoLeverage" in tr_js
+        and "_wlInFlight" in pro_js
+        and "prevVoteSnap" in (DIST / "market_note.js").read_text(encoding="utf-8")
+        and "if (existing && existing.loading) return;" in nw_js
+        and 'kst_now.strftime("%Y-%m-%d")' in ut_py
+        and "day1Pos" in ut_py
+        and "krIpoMonthsByYear" in uq_py
+        and "page={p_idx}&size=20" in uq_py
+        and "page={p_idx}&size=20" in umn_py
+        and "raw_xml_fname.split(\"/\")[-1]" in unw_py
+        and "_IMPORT_DEDUP_SET" in main_py
+        and "data:text/javascript" in main_py,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

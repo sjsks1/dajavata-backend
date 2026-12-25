@@ -4239,7 +4239,7 @@
             }
             if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '?') {
                 e.preventDefault();
-                toggleShortcutHelpModal();
+                openScannerShortcutsModal();
                 return;
             }
             if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/') {
@@ -8350,6 +8350,9 @@
                         bindSignalBacktestEvents(state.currentStock);
                     }
                 } catch (e) {}
+                try {
+                    if (state.splitMtfEnabled) scheduleSplitMtfOverlayRedraw();
+                } catch (e) {}
             };
             window.addEventListener('dajavata:formula-recomputed', refreshCfsPanels);
         }
@@ -9954,6 +9957,7 @@
                 priceLineVisible: false,
                 lastValueVisible: true
             });
+            state.compareSeriesData = scaledPoints.slice();
             state.compareSeries.setData(scaledPoints);
 
             const lastM = matched[matched.length - 1];
@@ -13544,7 +13548,7 @@
                 : '';
             const baseClr = isLight ? 'rgba(100,116,139,0.45)' : 'rgba(148,163,184,0.38)';
             const isClr = '#3b82f6';
-            const oosClr = oosInfo.status === 'warn' ? (isLight ? '#b45309' : '#f59e0b') : '#10b981';
+            const oosClr = (oosInfo.status === 'warn' || oosInfo.status === 'is-warn') ? (isLight ? '#b45309' : '#f59e0b') : '#10b981';
             const finalChainedRet = (combinedSeq[combinedSeq.length - 1].eq || 100) - 100;
             const finalClr = finalChainedRet >= 0 ? (isLight ? '#059669' : '#34d399') : (isLight ? '#dc2626' : '#f87171');
             const labelX = Math.max(pL + 22, Math.min(W - pR - 22, Number(splitX)));
@@ -14067,8 +14071,8 @@
             return;
         }
         const isOverseas = anyAlphabet(stock.code);
-        const maxEvalIdx = (state.replayMode && Number.isFinite(Number(state.replayCursor)))
-            ? Math.min(fullBars.length - 1, Math.max(0, Number(state.replayCursor)))
+        const maxEvalIdx = (state.replayMode && Number.isFinite(Number(state.replayIdx)))
+            ? Math.min(fullBars.length - 1, Math.max(0, Number(state.replayIdx)))
             : (fullBars.length - 1);
         const tIdxMap = buildCandleTimeIndexMap(fullBars, maxEvalIdx);
 
@@ -14078,7 +14082,8 @@
                 time: s.time,
                 price: s.price,
                 type: `[V2] ${s.badgeText || '시그널'}`,
-                desc: s.logic || '',
+                reason: s.logic || '',
+                badgeClass: Number(s.dir) < 0 ? 'bearish' : 'bullish',
                 _v2Dir: s.dir
             }))
             : [];
@@ -14165,7 +14170,7 @@
             return `
                 <tr class="cs-jumpable-row" data-jump-time="${escCsHtml(String(it.time))}" data-jump-price="${it._basePx}" title="클릭하여 차트에서 해당 신호 캔들로 즉시 이동">
                     <td style="font-size:11px; color:var(--cs-text-muted); font-family:monospace; white-space:nowrap;">${formatTimeDisplay(it.time)} <span style="opacity:.55;font-size:10px;">↗</span></td>
-                    <td><span class="cs-zone-tag ${it.badgeClass}">${it.type}</span></td>
+                    <td><span class="cs-zone-tag ${escCsHtml(it.badgeClass || (it._isSell ? 'bearish' : 'bullish'))}">${escCsHtml(it.type || '')}</span></td>
                     <td style="font-weight:700; white-space:nowrap;">${formatPrice(it._basePx, isOverseas)}</td>
                     <td style="font-size:11px; color:var(--cs-text-secondary);">${escCsHtml(it.reason || '')}</td>
                     <td>${fmtFwdCellHtml(it._fwd.r5)}</td>
@@ -14309,8 +14314,8 @@
         }
 
         const fullBars = state.currentCandles || [];
-        const maxEvalIdx = (state.replayMode && Number.isFinite(Number(state.replayCursor)))
-            ? Math.min(fullBars.length - 1, Math.max(0, Number(state.replayCursor)))
+        const maxEvalIdx = (state.replayMode && Number.isFinite(Number(state.replayIdx)))
+            ? Math.min(fullBars.length - 1, Math.max(0, Number(state.replayIdx)))
             : (fullBars.length - 1);
         const tIdxMap = buildCandleTimeIndexMap(fullBars, maxEvalIdx);
 
@@ -15306,14 +15311,6 @@
             if (e.key === 'Escape' && document.getElementById('cs-shortcuts-modal-overlay')) {
                 e.preventDefault();
                 closeScannerShortcutsModal();
-                return;
-            }
-            if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                const tag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
-                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) return;
-                if (!isScannerVisible()) return;
-                e.preventDefault();
-                openScannerShortcutsModal();
             }
         });
     }
@@ -15440,14 +15437,21 @@
         const bullZ = allZones.filter(z => String(z.type || '').includes('Bull') || String(z.type || '').includes('상승') || String(z.type || '').includes('지지')).length;
         const bearZ = Math.max(0, allZones.length - bullZ);
         const rsiVal = (state.currentRSIInfo && state.currentRSIInfo.latestRSI != null) ? state.currentRSIInfo.latestRSI : '-';
-        const tlRaw = Array.isArray(state._allTimelineSignals) ? state._allTimelineSignals : [];
+        const tlRawBase = Array.isArray(state._allTimelineSignals) ? state._allTimelineSignals : [];
+        const v2RawPng = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+            ? ((window.ChartQuantLabV2.getBottomAnalysisData().allSignals) || []).map(s => ({ time: s.time, price: s.price, _v2Dir: s.dir }))
+            : [];
+        const cfRawPng = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getTimelineSignals === 'function')
+            ? window.ChartFormulaStudio.getTimelineSignals()
+            : [];
+        const tlRaw = tlRawBase.concat(v2RawPng, cfRawPng);
         const fullBars = state.currentCandles || [];
         const maxIdx = Math.max(0, fullBars.length - 1);
         const tMap = buildCandleTimeIndexMap(fullBars, maxIdx);
         const tlEval = tlRaw.map(s => {
             const si = tMap.get(String(s.time));
             if (si === undefined) return null;
-            const isSell = String(s.type || '').includes('Sell') || String(s.type || '').includes('하락') || String(s.type || '').includes('BSL');
+            const isSell = (s._cfDir === -1) || (s._v2Dir === -1) || String(s.type || '').includes('Sell') || String(s.type || '').includes('하락') || String(s.type || '').includes('BSL');
             return { _fwd: computeCausalForwardStats(fullBars, maxIdx, si, Number(s.price || fullBars[si].close || 0), isSell) };
         }).filter(Boolean);
         const tlSum = summarizeForwardMetrics(tlEval);
@@ -15645,6 +15649,17 @@
             if (window.ChartQuantLab && typeof window.ChartQuantLab.closeModals === 'function') {
                 window.ChartQuantLab.closeModals();
             }
+            if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.closeAllModals === 'function') {
+                window.ChartFormulaStudio.closeAllModals();
+            }
+            closeScannerShortcutsModal();
+            ['cs-shortcut-modal', 'cs-alerts-modal'].forEach(mid => {
+                const el = document.getElementById(mid);
+                if (el) {
+                    if (typeof el._csModalClose === 'function') el._csModalClose();
+                    else el.remove();
+                }
+            });
             const scannerContainer = document.getElementById('chart-scanner-container');
             if (scannerContainer) {
                 scannerContainer.style.display = 'none';
@@ -15808,13 +15823,13 @@
                     ['showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib', 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap', 'showMl', 'showCipher', 'showMdiv', 'showAtrend', 'showNw'].forEach(k => {
                         allOff[k] = false;
                     });
-                    qlApi.applyPresetSnapshot(allOff);
+                    qlApi.applyPresetSnapshot(allOff, { persist: false });
                 }
                 if (ql2Api && typeof ql2Api.applyCustomKeys === 'function' && ql2Keys.length > 0) {
-                    ql2Api.applyCustomKeys([]);
+                    ql2Api.applyCustomKeys([], { persist: false });
                 }
                 if (cfvApi && typeof cfvApi.setHidden === 'function' && cfVisibleIds.length > 0) {
-                    cfVisibleIds.forEach(id => cfvApi.setHidden(id, true));
+                    cfVisibleIds.forEach(id => cfvApi.setHidden(id, true, { persist: false }));
                     if (cfsApi && typeof cfsApi.recomputeAllActive === 'function') cfsApi.recomputeAllActive();
                 }
                 refreshMarkersAndSeries();
@@ -15852,13 +15867,13 @@
                     if (lblMp) lblMp.classList.toggle('active', state.showMyPositionOverlay);
                 }
                 if (qlApi && typeof qlApi.applyPresetSnapshot === 'function' && snap.qlSnap) {
-                    qlApi.applyPresetSnapshot(snap.qlSnap);
+                    qlApi.applyPresetSnapshot(snap.qlSnap, { persist: false });
                 }
                 if (ql2Api && typeof ql2Api.applyCustomKeys === 'function' && Array.isArray(snap.ql2Keys) && snap.ql2Keys.length > 0) {
-                    ql2Api.applyCustomKeys(snap.ql2Keys);
+                    ql2Api.applyCustomKeys(snap.ql2Keys, { persist: false });
                 }
                 if (cfvApi && typeof cfvApi.setHidden === 'function' && Array.isArray(snap.cfVisibleIds) && snap.cfVisibleIds.length > 0) {
-                    snap.cfVisibleIds.forEach(id => cfvApi.setHidden(id, false));
+                    snap.cfVisibleIds.forEach(id => cfvApi.setHidden(id, false, { persist: false }));
                     if (cfsApi && typeof cfsApi.recomputeAllActive === 'function') cfsApi.recomputeAllActive();
                 }
                 refreshMarkersAndSeries();
@@ -16512,6 +16527,9 @@
             if (state.supportLineSeries && Array.isArray(state.currentSupportLineData) && state.currentSupportLineData.length >= 2) {
                 try { state.supportLineSeries.setData(state.currentSupportLineData); } catch (e) {}
             }
+            if (state.compareSeries && Array.isArray(state.compareSeriesData) && state.compareSeriesData.length >= 2) {
+                try { state.compareSeries.setData(state.compareSeriesData); } catch (e) {}
+            }
             if (state.stoplossLineSeries && state.currentStock && state.currentStock.stopPrice > 0) {
                 const t0 = full[0].time, t1 = full[full.length - 1].time;
                 if (String(t0) !== String(t1)) {
@@ -16555,6 +16573,13 @@
         const toTs = (t) => (typeof t === 'number' ? t : new Date(t).getTime());
         const lastTs = lastC ? toTs(lastC.time) : Infinity;
 
+        // Backward slider scrub: drop open paper position entered after the new cursor bar (prevents negative-time trade)
+        if (clamped < prevIdx && state.replayPaper && state.replayPaper.pos) {
+            const entTs = state.replayPaper.pos.entryTime ? toTs(state.replayPaper.pos.entryTime) : -Infinity;
+            if (entTs > lastTs) {
+                state.replayPaper.pos = null;
+            }
+        }
         // Forward step bracket SL/TP check across ALL intermediate bars (prevIdx + 1 .. clamped) with open-gap slippage
         if (clamped > prevIdx && state.replayPaper && state.replayPaper.pos) {
             for (let b = prevIdx + 1; b <= clamped; b++) {
@@ -16603,6 +16628,10 @@
         if (state.supportLineSeries) {
             const slicedSup = (state.currentSupportLineData || []).filter(pt => toTs(pt.time) <= lastTs);
             try { state.supportLineSeries.setData(slicedSup.length >= 2 ? slicedSup : []); } catch (e) {}
+        }
+        if (state.compareSeries && Array.isArray(state.compareSeriesData)) {
+            const slicedCmp = state.compareSeriesData.filter(pt => toTs(pt.time) <= lastTs);
+            try { state.compareSeries.setData(slicedCmp.length >= 2 ? slicedCmp : []); } catch (e) {}
         }
         if (state.stoplossLineSeries && state.currentStock && state.currentStock.stopPrice > 0 && slice.length >= 2) {
             const t0 = slice[0].time, t1 = lastC.time;
@@ -17527,15 +17556,19 @@
             const fromCf = lrCf ? Math.max(0, Math.floor(lrCf.from) - 2) : 0;
             const toCf = lrCf ? Math.min(candles.length - 1, Math.ceil(lrCf.to) + 2) : candles.length - 1;
             const hasSplitBC = actives.some(f => f.kind === 'barcolor');
-            try {
-                cs.applyOptions({
-                    upColor: hasSplitBC ? 'rgba(0,0,0,0)' : '#ef4444',
-                    downColor: hasSplitBC ? 'rgba(0,0,0,0)' : '#3b82f6',
-                    borderVisible: hasSplitBC,
-                    borderUpColor: '#ef4444',
-                    borderDownColor: '#3b82f6'
-                });
-            } catch (e) {}
+            if (state._splitMtfHollowSeries !== cs || state._splitMtfHollowApplied !== hasSplitBC) {
+                try {
+                    cs.applyOptions({
+                        upColor: hasSplitBC ? 'rgba(0,0,0,0)' : '#ef4444',
+                        downColor: hasSplitBC ? 'rgba(0,0,0,0)' : '#3b82f6',
+                        borderVisible: hasSplitBC,
+                        borderUpColor: '#ef4444',
+                        borderDownColor: '#3b82f6'
+                    });
+                    state._splitMtfHollowSeries = cs;
+                    state._splitMtfHollowApplied = hasSplitBC;
+                } catch (e) {}
+            }
             const dsKey = `split_${state.currentStock ? state.currentStock.code : ''}_${prefs.tfMode || 'auto'}`;
             let barSpan = 6;
             if (toCf > fromCf) {
@@ -17546,7 +17579,7 @@
             const bodyW = Math.max(2, Math.min(24, Math.round(barSpan * 0.66)));
             actives.forEach(f => {
                 if (f.kind === 'barcolor') {
-                    const res = cfE.evaluateFormula(f, candles, ufs, dsKey);
+                    const res = cfE.evaluateFormula(f, candles, ufs, dsKey, { isOverseas: isOv });
                     if (!res || !res.ok || !Array.isArray(res.rules)) return;
                     ctx.save();
                     for (let i = fromCf; i <= toCf; i++) {

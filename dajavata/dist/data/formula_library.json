@@ -187,13 +187,13 @@
     },
     {
       "id": "lib_sig_fn_momentum_bear",
-      "name": "모멘텀 채널 약세 돌파 (일반함수 호출)",
+      "name": "모멘텀 채널 하단 이탈 (복합 필터)",
       "kind": "signal",
       "side": "sell",
       "shape": "arrow",
       "color": "#2563eb",
-      "desc": "영웅문 일반함수 f_RM_Line · f_Channel_Bottom을 직접 호출해 모멘텀 하단 채널 이탈을 포착합니다 (설치 시 의존 일반함수 자동 포함).",
-      "tags": ["영웅문", "일반함수", "지표신호", "약세"],
+      "desc": "RSI 기반 MACD 모멘텀 라인이 최근 20봉 하단 지지 채널을 이탈할 때 약세 전환 신호를 포착합니다.",
+      "tags": ["영웅문", "지표신호", "모멘텀", "약세"],
       "params": { "RSI_Period": 14, "Short_Period": 12, "Long_Period": 26, "Lookback": 20, "Trend_Period": 20 },
       "code": "M = f_RM_Line(RSI_Period, Short_Period, Long_Period);\nCB = f_Channel_Bottom(RSI_Period, Short_Period, Long_Period, Lookback);\nTrendFilter = C < ma(C, Trend_Period);\ncrossdown(M, CB(1)) and TrendFilter"
     },

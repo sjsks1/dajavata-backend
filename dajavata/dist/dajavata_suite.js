@@ -1533,6 +1533,7 @@
 
         const allSets = normH.map(h => effSeriesMap[h.code]);
         if (effBenchRows && effBenchRows.length > 15) allSets.push(effBenchRows);
+        if (fxAppliedMode === 'exposed' && Array.isArray(fxRows) && fxRows.length > 0) allSets.push(fxRows);
 
         const startDate = allSets.reduce((mx, arr) => arr[0].time > mx ? arr[0].time : mx, '0000-00-00');
         const endDate = allSets.reduce((mn, arr) => arr[arr.length - 1].time < mn ? arr[arr.length - 1].time : mn, '9999-12-31');
@@ -3464,7 +3465,9 @@
     function renderAvgCalculator(el) {
         syncCalcFromStorage(false);
         saveCalcSuite();
-        const curTot = (Number(avgCalcState.curPrice) || 0) * (Number(avgCalcState.curQty) || 0);
+        const safeCurPx = Math.max(0, Number(avgCalcState.curPrice) || 0);
+        const safeCurQty = Math.max(0, Number(avgCalcState.curQty) || 0);
+        const curTot = safeCurPx * safeCurQty;
         let addQty = 0, addTot = 0;
         avgCalcState.stages.forEach(s => {
             const p = Math.max(0, Number(s.price) || 0);
@@ -3472,12 +3475,12 @@
             addQty += q;
             addTot += p * q;
         });
-        const finalQty = (Number(avgCalcState.curQty) || 0) + addQty;
+        const finalQty = safeCurQty + addQty;
         const finalTot = curTot + addTot;
         const newAvg = finalQty > 0 ? finalTot / finalQty : 0;
-        const lastBuyPx = avgCalcState.stages.filter(s => s.price > 0 && s.qty > 0).slice(-1)[0]?.price || avgCalcState.curPrice;
+        const lastBuyPx = avgCalcState.stages.filter(s => s.price > 0 && s.qty > 0).slice(-1)[0]?.price || safeCurPx;
         const needRecov = lastBuyPx > 0 ? ((newAvg / lastBuyPx) - 1) * 100 : 0;
-        const oldRecov = lastBuyPx > 0 ? ((avgCalcState.curPrice / lastBuyPx) - 1) * 100 : 0;
+        const oldRecov = lastBuyPx > 0 ? ((safeCurPx / lastBuyPx) - 1) * 100 : 0;
 
         // 역산기: 목표 평단가 도달 필요 추가매수 수량
         const tgt = Number(avgCalcState.targetAvg) || 0;
@@ -3947,7 +3950,7 @@
         const svgPrinClr = isLight ? '#1d4ed8' : '#60a5fa';
         const init = Math.max(0, Number(divCalcState.initMan) || 0) * 10000;
         const monthly = Math.max(0, Number(divCalcState.monthlyMan) || 0) * 10000;
-        const yld = Math.max(0, Number(divCalcState.divYield) || 0) / 100;
+        const yld = Math.max(0, Math.min(100, Number(divCalcState.divYield) || 0)) / 100;
         const grwPctClamped = Math.max(-50, Math.min(50, Number(divCalcState.priceGrowth) || 0));
         const grw = grwPctClamped / 100;
         const yrs = Math.max(1, Math.min(35, Math.round(Number(divCalcState.years) || 10)));

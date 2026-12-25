@@ -265,7 +265,7 @@
 
     async function init() {
         if (mem.ready) return mem.formulas;
-        loadMetaSync();
+        if (!mem.formulas.length) loadMetaSync();
         const db = await openIdb();
         if (db) {
             const rows = await new Promise((resolve) => {
@@ -277,7 +277,16 @@
                 } catch (e) { resolve([]); }
             });
             if (rows.length > 0) {
-                mem.formulas = rows.map(normalizeFormula).filter(Boolean)
+                // [v133] Merge IDB rows with any formulas mutated in-memory before init() resolved (prevents async race overwrite)
+                const mergedMap = new Map();
+                rows.map(normalizeFormula).filter(Boolean).forEach(r => mergedMap.set(r.id, r));
+                mem.formulas.forEach(cur => {
+                    const prev = mergedMap.get(cur.id);
+                    if (!prev || String(cur.updatedAt || '') >= String(prev.updatedAt || '')) {
+                        mergedMap.set(cur.id, cur);
+                    }
+                });
+                mem.formulas = Array.from(mergedMap.values())
                     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
             } else if (mem.formulas.length > 0) {
                 // Migrate shadow LS entries into IndexedDB
@@ -303,6 +312,17 @@
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
                 mem.library = items.map(normalizeFormula).filter(Boolean);
                 mem.libraryLoaded = true;
+                // [v133] Silently keep any installed official library indicators synced with latest curated logic/tips
+                let syncedAny = false;
+                mem.library.forEach(libItem => {
+                    if (mem.formulas.some(f => f.id === libItem.id) && hasLibraryUpdate(libItem.id)) {
+                        updateFromLibrary(libItem.id, { preserveParams: true });
+                        syncedAny = true;
+                    }
+                });
+                if (syncedAny && window.ChartFormulaEngine) {
+                    window.ChartFormulaEngine.clearCache();
+                }
             }
         } catch (e) {}
         return mem.library;
@@ -410,17 +430,18 @@
         return idx < 0;
     }
 
-    function setHidden(id, hide) {
+    function setHidden(id, hide, opts) {
         if (!mem.activeIds.includes(id)) return false;
         const wantHide = !!hide;
+        const persist = !opts || opts.persist !== false;
         const idx = mem.hiddenIds.indexOf(id);
         if (wantHide && idx < 0) {
             mem.hiddenIds.push(id);
-            saveMetaToLs();
+            if (persist) saveMetaToLs();
             emitVaultChange('hidden');
         } else if (!wantHide && idx >= 0) {
             mem.hiddenIds.splice(idx, 1);
-            saveMetaToLs();
+            if (persist) saveMetaToLs();
             emitVaultChange('hidden');
         }
         return wantHide;

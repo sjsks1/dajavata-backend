@@ -1,5 +1,5 @@
-/* DAJAVATA Lightweight PWA Service Worker (Network-First for Data & API) */
-const SW_CACHE = 'dajavata-static-v132';
+/* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First for HTML/Data/API) */
+const SW_CACHE = 'dajavata-static-v133';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
@@ -26,6 +26,25 @@ self.addEventListener('fetch', (event) => {
         url.pathname.includes('/data/') ||
         url.pathname.endsWith('.json')
     ) {
+        return;
+    }
+
+    // [v133] ?v= 버전 쿼리가 명시된 불변 정적 JS/CSS 자산은 Cache-First (재방문 시 0ms 로드),
+    // HTML 문서 및 비버전 파일은 항상 Network-First 유지
+    const isVersionedAsset = /\.(?:js|css)$/i.test(url.pathname) && url.searchParams.has('v');
+    if (isVersionedAsset) {
+        event.respondWith(
+            caches.match(req).then((hit) => {
+                if (hit) return hit;
+                return fetch(req).then((res) => {
+                    if (res && res.ok && res.type === 'basic') {
+                        const clone = res.clone();
+                        caches.open(SW_CACHE).then((c) => c.put(req, clone)).catch(() => {});
+                    }
+                    return res;
+                });
+            })
+        );
         return;
     }
 

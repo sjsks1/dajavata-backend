@@ -1455,12 +1455,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 4. AI 차트 스캐너 (?view=scanner&code=NVDA&tf=15m&preset=classic&cmp=005930)
             if (view === 'scanner') {
+                currentMode = 'scanner';
                 if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
                     await window.ensureChartScannerLoaded();
                 }
+                if (currentMode !== 'scanner') return true;
                 if (window.ChartScanner) {
                     const isPopState = isHandlingPopState;
-                    currentMode = 'scanner';
                     window.ChartScanner.show();
                     const codeParam = params.get('code') || params.get('symbol');
                     const tfParam = params.get('tf');
@@ -4582,10 +4583,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (pushHistory) {
             updateUrlState({ view: 'formula-vault', id: null, name: null, tab: null, action: null });
         }
-        setPageSeo('커스텀 수식 저장고', '영웅문 수식관리자 및 Pine 핵심 호환 커스텀 보조지표 · 신호검색 · 강세약세 · 일반함수 저장고');
+        setPageSeo('보조지표 도서관', '다자바타 큐레이션 커스텀 보조지표 · 캔들색칠 · 전략 및 패턴 신호 안내 및 원클릭 차트 적용');
         if (!(window.ChartScanner && window.ChartScanner.__loaded) && typeof window.ensureChartScannerLoaded === 'function') {
             await window.ensureChartScannerLoaded();
         }
+        if (currentMode !== 'formula-vault') return;
         if (fvBox && window.ChartFormulaStudio && typeof window.ChartFormulaStudio.renderVaultPage === 'function') {
             window.ChartFormulaStudio.renderVaultPage(fvBox);
         }

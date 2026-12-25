@@ -512,16 +512,16 @@ async def main():
         )
     else:
         print("Saving to JSON files...")
-        # [P3-08] RRG 실제 과거 거래일 좌표 5거래일 롤링 누적 (rrg_history.json)
-        rrg_date = kst_update_str[:10]
+        # [P3-08 / v133] RRG 실제 과거 거래일 좌표 5거래일 롤링 누적 (rrg_history.json)
+        rrg_date = kst_now.strftime("%Y-%m-%d")
         rrg_snap_themes = {}
         for th in final_themes:
             try:
                 nm = th.get('name')
                 if not nm:
                     continue
-                d1 = float(th.get('day1', 0) or 0)
-                d3 = float(th.get('day3', 0) or 0)
+                d1 = float(th.get('day1Pos', th.get('day1', 0)) or 0)
+                d3 = float(th.get('day3Pos', th.get('day3', 0)) or 0)
                 neg52 = float(th.get('neglect52', 50) or 50)
                 rsi_d = float(th.get('rsi_d', 0) or 0)
                 base_pos = 100.0 - neg52
@@ -544,7 +544,11 @@ async def main():
                     break
                 except Exception:
                     continue
-        hist_by_date = {str(d.get('date') or ''): d for d in prev_rrg_hist if isinstance(d, dict) and d.get('date')}
+        hist_by_date = {
+            str(d.get('date') or ''): d
+            for d in prev_rrg_hist
+            if isinstance(d, dict) and len(str(d.get('date') or '')) == 10 and str(d.get('date') or '')[4:5] == '-' and str(d.get('date') or '')[7:8] == '-'
+        }
         hist_by_date[rrg_date] = {'date': rrg_date, 'themes': rrg_snap_themes}
         sorted_dates = sorted(hist_by_date.keys())[-5:]
         rrg_history_payload = {

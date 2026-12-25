@@ -569,8 +569,16 @@ body.light-theme .quant-hub-container b[style*="#60a5fa"],
 body.light-theme .quant-hub-container button[style*="#60a5fa"] {
     color: #0369a1 !important;
 }
-body.light-theme .quant-hub-container span[style*="#c084fc"] {
-    color: #7e22ce !important;
+body.light-theme .quant-hub-container span[style*="#c084fc"],
+body.light-theme .quant-hub-container span[style*="#a78bfa"] {
+    color: #6d28d9 !important;
+}
+body.light-theme .quant-hub-container span[style*="#34d399"] {
+    color: #047857 !important;
+}
+body.light-theme .quant-hub-container span[style*="#fbbf24"],
+body.light-theme .quant-hub-container span[style*="#f59e0b"] {
+    color: #b45309 !important;
 }
 body.light-theme .qh-badge {
     background: #0284c7 !important;

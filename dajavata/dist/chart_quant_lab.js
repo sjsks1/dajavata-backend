@@ -11959,8 +11959,9 @@
                 top5ShowWvf: !!state.top5ShowWvf
             };
         },
-        applyPresetSnapshot(snap) {
+        applyPresetSnapshot(snap, opts) {
             if (!snap || typeof snap !== 'object') return;
+            const persist = !opts || opts.persist !== false;
             const boolKeys = [
                 'showVcp', 'showOneil', 'showStockbee', 'showScorecard', 'showAutoFib',
                 'showVolSr', 'showSmc', 'showKlc', 'showMtf', 'showAcp', 'showTop5', 'showClassic', 'showAvwap',
@@ -12002,7 +12003,7 @@
                 if (l) l.classList.toggle('active', !!state[key]);
                 if (state[key]) ensureComputed(key);
             });
-            savePrefs();
+            if (persist) savePrefs();
             renderSummaryBar();
             renderTop5OscPanel();
             renderClassicOscPanel();

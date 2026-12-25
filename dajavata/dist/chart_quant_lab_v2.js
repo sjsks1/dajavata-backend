@@ -2438,10 +2438,12 @@
                     resizer.classList.remove('dragging');
                     window.removeEventListener('pointermove', onMove);
                     window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onUp);
                     saveOscUiPrefs();
                 };
                 window.addEventListener('pointermove', onMove);
                 window.addEventListener('pointerup', onUp);
+                window.addEventListener('pointercancel', onUp);
             });
         }
 
@@ -2726,10 +2728,11 @@
         return ALL_ITEMS.filter(it => state.enabled[it.id]).map(it => it.id);
     }
 
-    function applyCustomKeys(keys) {
+    function applyCustomKeys(keys, opts) {
+        const persist = !opts || opts.persist !== false;
         const set = new Set(Array.isArray(keys) ? keys : []);
         Object.keys(DEFAULT_ENABLED).forEach(k => { state.enabled[k] = set.has(k); });
-        savePrefs();
+        if (persist) savePrefs();
         updatePackButtons();
         recomputeAll();
         triggerRedraw();

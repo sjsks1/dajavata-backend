@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 · 커스텀 오실레이터 가이드 | DAJAVATA(다자바타)</title>
+  <meta name="description" content="다자바타 보조지표 도서관에 수록된 46종 큐레이션 보조지표(MACD·VW-MACD·Bill Williams MFI 4색 캔들색칠, 래리 윌리엄스·코너스 전략신호, 10대 캔들패턴, 강세약세 배경음영)를 1클릭으로 AI 차트 스캐너에 적용하는 방법 안내.">
+  <link rel="canonical" href="https://dajavata.com/guide/formula-studio.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DAJAVATA">
+  <meta property="og:title" content="보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 가이드 | DAJAVATA(다자바타)">
+  <meta property="og:description" content="다자바타 보조지표 도서관에 수록된 46종 큐레이션 보조지표(4색 캔들색칠, 전략신호, 캔들패턴, 강세약세 음영)를 1클릭으로 차트 스캐너에 적용하는 가이드.">
+  <meta property="og:url" content="https://dajavata.com/guide/formula-studio.html">
+  <meta property="og:image" content="https://dajavata.com/og-image.png">
+  <meta name="theme-color" content="#0a0b10">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        "name": "보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 가이드 | DAJAVATA(다자바타)",
+        "description": "다자바타 보조지표 도서관에 수록된 46종 큐레이션 보조지표(캔들색칠, 전략신호, 캔들패턴, 오실레이터, 강세약세 음영)를 AI 차트 스캐너에 1클릭으로 적용하는 방법 안내.",
+        "url": "https://dajavata.com/guide/formula-studio.html",
+        "inLanguage": "ko-KR"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "DAJAVATA 메인", "item": "https://dajavata.com/" },
+          { "@type": "ListItem", "position": 2, "name": "기능 가이드", "item": "https://dajavata.com/guide/chart-scanner.html" },
+          { "@type": "ListItem", "position": 3, "name": "보조지표 도서관 가이드", "item": "https://dajavata.com/guide/formula-studio.html" }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "보조지표 도서관의 캔들 색칠 지표는 어떻게 읽나요?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "캔들 테두리와 꼬리는 기존 양봉(빨강)·음봉(파랑) 방향을 그대로 유지하고, 캔들 몸통 내부만 현재 지표의 모멘텀·거래량·힘의 상태에 맞는 색상으로 채워집니다. 차트 상단 범례의 색상 칩에 마우스를 올리거나 탭하면 해당 색상에 속한 캔들만 단독으로 강조해 확인할 수 있습니다."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "보조지표 도서관의 지표는 몇 개까지 동시에 차트에 띄울 수 있나요?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "최대 30개까지 동시에 활성화할 수 있으며, 통합 신호 타임라인(+5/+10/+20봉 사후 성과), 3년 백테스터, 바 리플레이(미래 봉 차단)와 자동으로 연동됩니다."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <style>
+    :root { --bg:#0a0b10; --surface:#111622; --border:rgba(148,163,184,0.18); --text:#e2e8f0; --strong:#ffffff; --muted:#94a3b8; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:'Pretendard Variable','Pretendard','Malgun Gothic',sans-serif; line-height:1.75; }
+    a { color:#60a5fa; text-decoration:none; } a:hover { text-decoration:underline; }
+    .topbar { position:sticky; top:0; z-index:40; background:rgba(10,11,16,0.92); backdrop-filter:blur(10px); border-bottom:1px solid var(--border); }
+    .topbar-inner { max-width:1020px; margin:0 auto; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .brand { font-weight:900; font-size:16px; color:var(--strong); letter-spacing:0.8px; }
+    .nav { display:flex; gap:10px; flex-wrap:wrap; font-size:13px; font-weight:600; }
+    .nav a { color:#cbd5e1; padding:4px 9px; border-radius:6px; }
+    .nav a:hover { background:rgba(59,130,246,0.16); color:#93c5fd; text-decoration:none; }
+    .container { max-width:920px; margin:0 auto; padding:30px 20px 64px; }
+    .card { background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:32px; }
+    .badge { display:inline-block; padding:3px 10px; border-radius:999px; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.34); color:#7dd3fc; font-size:12px; font-weight:700; }
+    h1 { margin:12px 0 10px; font-size:clamp(22px,3vw,29px); color:var(--strong); line-height:1.35; }
+    .lead { color:var(--muted); font-size:15px; margin:0 0 22px; padding-bottom:18px; border-bottom:1px solid var(--border); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin:20px 0; }
+    .mini { background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:10px; padding:16px; }
+    .mini strong { display:block; color:#7dd3fc; font-size:14.5px; margin-bottom:6px; }
+    .mini p { margin:0; font-size:13.8px; color:#cbd5e1; }
+    .cta-row { display:flex; gap:10px; flex-wrap:wrap; margin-top:26px; }
+    .btn { display:inline-block; padding:11px 20px; border-radius:9px; font-weight:800; font-size:14px; background:linear-gradient(135deg,#0284c7,#2563eb); color:#fff; }
+    .btn.sec { background:rgba(255,255,255,0.06); border:1px solid var(--border); color:#e2e8f0; }
+    .btn:hover { text-decoration:none; opacity:0.92; }
+    footer { border-top:1px solid var(--border); background:rgba(15,20,30,0.85); padding:22px 20px; font-size:12.5px; color:var(--muted); }
+    .footer-inner { max-width:920px; margin:0 auto; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .footer-links { display:flex; gap:12px; flex-wrap:wrap; }
+    @media (max-width:640px) { .card { padding:20px 16px; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">DAJAVATA</a>
+      <nav class="nav" aria-label="가이드 메뉴">
+        <a href="/">메인 홈</a>
+        <a href="/guide/chart-scanner.html">차트 스캐너</a>
+        <a href="/guide/formula-studio.html">보조지표 도서관</a>
+        <a href="/guide/accumulation.html">매집대·VPVR</a>
+        <a href="/guide/risk-calculator.html">리스크 계산기</a>
+        <a href="/guide/us-calendar.html">증시 캘린더</a>
+        <a href="/guide/etf-compare.html">ETF·RRG</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container">
+    <article class="card">
+      <span class="badge">FEATURE GUIDE · INDICATOR LIBRARY</span>
+      <h1>보조지표 도서관 — 46종 큐레이션 캔들색칠 · 전략·패턴 신호 가이드</h1>
+      <p class="lead">복잡한 수식 코딩 없이 다자바타가 검증·큐레이션한 44종 커스텀 보조지표(4색 캔들색칠, 래리 윌리엄스·코너스 전략신호, 10대 캔들패턴, 강세·약세 국면 음영, 하단 오실레이터)의 설명을 확인하고 1클릭으로 차트 스캐너에 바로 적용할 수 있습니다.</p>
+      <div class="grid">
+        <div class="mini"><strong>🕯️ 4색 캔들 색칠 &amp; 인터랙티브 범례</strong><p>MACD 오실레이터 4색, VW-MACD 거래량 가중 모멘텀(EVWMA), Bill Williams MFI 4국면 캔들을 속빈 캔들 모드와 결합해 양·음봉 방향과 모멘텀 강도를 동시에 시각화합니다.</p></div>
+        <div class="mini"><strong>⚔️ 전략신호 &amp; 10대 캔들 패턴 자동 포착</strong><p>상승/하락 장악형, 샛별·석별, 적삼병·흑삼병, 1-2-3-4 풀백, Oops!, SlingShot, Gilligan Island 등 핵심 패턴을 2D 겹침 방지 한글 배지로 차트에 바로 표시합니다.</p></div>
+        <div class="mini"><strong>🧪 백테스트 · 타임라인 · 리플레이 통합 연동</strong><p>도서관에서 적용한 신호 지표는 통합 신호 사후 성과 타임라인(+5/+10/+20봉·MFE), 3년 워크포워드 백테스터, 바 리플레이(미래 봉 차단)에 자동으로 통합됩니다.</p></div>
+      </div>
+      <div class="cta-row">
+        <a class="btn" href="/?view=formula-vault">📚 보조지표 도서관 열기 →</a>
+        <a class="btn sec" href="/?view=scanner&code=005930&tf=1D">AI 차트 스캐너 바로 보기</a>
+      </div>
+    </article>
+  </main>
+  <footer>
+    <div class="footer-inner">
+      <div>© 2026 DAJAVATA(다자바타) · 무료 · 무로그인 · Zero-PII 로컬 우선 금융 데이터 분석</div>
+      <div class="footer-links">
+        <a href="/about">사이트 소개</a>
+        <a href="/privacy">개인정보처리방침</a>
+        <a href="/terms">이용약관·면책</a>
+        <a href="/contact">문의하기</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
