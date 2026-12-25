@@ -513,13 +513,24 @@ async def main():
         )
     else:
         print("Saving to JSON files...")
-        # [P3-08 / v133 / v135 P1-15] RRG 실제 과거 거래일 좌표 5거래일 롤링 누적 (주말 실행일은 직전 금요일 영업일로 정규화)
+        # [P3-08 / v133 / v135 P1-15 / v136 P1-20] RRG 실제 과거 거래일 좌표 5거래일 롤링 누적
+        # 주말은 직전 금요일 정규화 + 네이버 KOSPI bizdate 우선 사용 + 직전 거래일과 시그니처 완전 동일 시 평일 공휴일 중복 프레임 차단
         rrg_biz_dt = kst_now
         if rrg_biz_dt.weekday() == 5:  # Saturday -> Friday
             rrg_biz_dt = rrg_biz_dt - datetime.timedelta(days=1)
         elif rrg_biz_dt.weekday() == 6:  # Sunday -> Friday
             rrg_biz_dt = rrg_biz_dt - datetime.timedelta(days=2)
         rrg_date = rrg_biz_dt.strftime("%Y-%m-%d")
+        try:
+            import requests as _req_bz
+            _bz_r = _req_bz.get("https://m.stock.naver.com/api/index/KOSPI/integration", headers={"User-Agent": "Mozilla/5.0"}, timeout=4)
+            if _bz_r.status_code == 200:
+                _bz_d = _bz_r.json() or {}
+                _dt_raw = str(((_bz_d.get("dealTrendInfo") or {}).get("bizdate")) or "").strip()
+                if len(_dt_raw) == 8 and _dt_raw.isdigit():
+                    rrg_date = f"{_dt_raw[:4]}-{_dt_raw[4:6]}-{_dt_raw[6:8]}"
+        except Exception:
+            pass
         rrg_snap_themes = {}
         for th in final_themes:
             try:
@@ -560,7 +571,21 @@ async def main():
             for d in prev_rrg_hist
             if isinstance(d, dict) and len(str(d.get('date') or '')) == 10 and str(d.get('date') or '')[4:5] == '-' and str(d.get('date') or '')[7:8] == '-'
         }
-        hist_by_date[rrg_date] = {'date': rrg_date, 'themes': rrg_snap_themes}
+        def _rrg_sig(th_map):
+            if not isinstance(th_map, dict):
+                return ()
+            return tuple((k, round(float((v or {}).get('d1') or 0), 2), round(float((v or {}).get('d3') or 0), 2)) for k, v in sorted(th_map.items())[:20])
+
+        latest_prev_date = max(hist_by_date.keys()) if hist_by_date else None
+        is_holiday_dup = bool(
+            latest_prev_date
+            and latest_prev_date != rrg_date
+            and _rrg_sig(hist_by_date[latest_prev_date].get('themes')) == _rrg_sig(rrg_snap_themes)
+        )
+        if not is_holiday_dup:
+            hist_by_date[rrg_date] = {'date': rrg_date, 'themes': rrg_snap_themes}
+        else:
+            print(f"[RRG] Holiday/unchanged snapshot guard: skipped duplicate {rrg_date} matching {latest_prev_date}")
         sorted_dates = sorted(hist_by_date.keys())[-5:]
         rrg_history_payload = {
             'updated_at': kst_update_str,

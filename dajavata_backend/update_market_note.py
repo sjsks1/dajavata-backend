@@ -484,15 +484,41 @@ def collect_sentiment_and_adr(existing_cache: Dict[str, Any]) -> Dict[str, Any]:
     kp_hist = list(prev_sent.get("kospiBreadthRaw") or [])
     kq_hist = list(prev_sent.get("kosdaqBreadthRaw") or [])
 
-    if len(kp_hist) < 20:
-        kp_sample = [
-            "005930.KS", "000660.KS", "373220.KS", "207940.KS", "005380.KS", "000270.KS",
-            "068270.KS", "105560.KS", "055550.KS", "035420.KS", "035720.KS", "005490.KS",
-            "028260.KS", "012330.KS", "032830.KS", "086790.KS", "003550.KS", "015760.KS",
-            "034020.KS", "012450.KS", "267260.KS", "009540.KS", "010140.KS", "066570.KS",
-        ]
-        kp_hist = _bootstrap_20d_breadth("KOSPI", kp_sample, kp_live)
-    elif kp_live.get("bizdate"):
+    kp_sample = [
+        "005930.KS", "000660.KS", "373220.KS", "207940.KS", "005380.KS", "000270.KS",
+        "068270.KS", "105560.KS", "055550.KS", "035420.KS", "035720.KS", "005490.KS",
+        "028260.KS", "012330.KS", "032830.KS", "086790.KS", "003550.KS", "015760.KS",
+        "034020.KS", "012450.KS", "267260.KS", "009540.KS", "010140.KS", "066570.KS",
+    ]
+    kq_sample = [
+        "196170.KQ", "247540.KQ", "086520.KQ", "028300.KQ", "277810.KQ", "214150.KQ",
+        "058470.KQ", "035900.KQ", "041510.KQ", "293490.KQ", "112040.KQ", "039030.KQ",
+        "005290.KQ", "095340.KQ", "145020.KQ", "068760.KQ", "257720.KQ", "067160.KQ",
+        "263750.KQ", "357780.KQ",
+    ]
+
+    def _has_multi_day_gap(hist_rows: List[Dict[str, Any]], live_biz: str) -> bool:
+        if not hist_rows or not live_biz:
+            return False
+        try:
+            last_dt = datetime.strptime(str(hist_rows[-1].get("date") or ""), "%Y-%m-%d").date()
+            live_dt = datetime.strptime(str(live_biz), "%Y-%m-%d").date()
+            # More than 4 calendar days (e.g. missing mid-week trading days) -> backfill proxy gap
+            return (live_dt - last_dt).days > 4
+        except Exception:
+            return False
+
+    # [v136 P1-19] Never overwrite ADR with pre-market 0/0 breadth, and backfill multi-day gaps cleanly
+    kp_live_valid = bool(kp_live.get("bizdate") and (int(kp_live.get("rise") or 0) + int(kp_live.get("fall") or 0)) > 0)
+    if len(kp_hist) < 20 or (kp_live_valid and _has_multi_day_gap(kp_hist, kp_live["bizdate"])):
+        boot_kp = _bootstrap_20d_breadth("KOSPI", kp_sample, kp_live if kp_live_valid else {})
+        by_dt = {str(r["date"]): r for r in boot_kp if r.get("date")}
+        for old_r in kp_hist:
+            if old_r.get("date") and (int(old_r.get("rise") or 0) + int(old_r.get("fall") or 0)) > 0:
+                if old_r.get("source") == "naver_official" or old_r["date"] not in by_dt:
+                    by_dt[str(old_r["date"])] = old_r
+        kp_hist = [by_dt[k] for k in sorted(by_dt.keys())][-60:]
+    elif kp_live_valid:
         kp_hist = [x for x in kp_hist if x.get("date") != kp_live["bizdate"]]
         kp_hist.append({
             "date": kp_live["bizdate"],
@@ -503,15 +529,16 @@ def collect_sentiment_and_adr(existing_cache: Dict[str, Any]) -> Dict[str, Any]:
         })
         kp_hist = kp_hist[-60:]
 
-    if len(kq_hist) < 20:
-        kq_sample = [
-            "196170.KQ", "247540.KQ", "086520.KQ", "028300.KQ", "277810.KQ", "214150.KQ",
-            "058470.KQ", "035900.KQ", "041510.KQ", "293490.KQ", "112040.KQ", "039030.KQ",
-            "005290.KQ", "095340.KQ", "145020.KQ", "068760.KQ", "257720.KQ", "067160.KQ",
-            "263750.KQ", "357780.KQ",
-        ]
-        kq_hist = _bootstrap_20d_breadth("KOSDAQ", kq_sample, kq_live)
-    elif kq_live.get("bizdate"):
+    kq_live_valid = bool(kq_live.get("bizdate") and (int(kq_live.get("rise") or 0) + int(kq_live.get("fall") or 0)) > 0)
+    if len(kq_hist) < 20 or (kq_live_valid and _has_multi_day_gap(kq_hist, kq_live["bizdate"])):
+        boot_kq = _bootstrap_20d_breadth("KOSDAQ", kq_sample, kq_live if kq_live_valid else {})
+        by_dt = {str(r["date"]): r for r in boot_kq if r.get("date")}
+        for old_r in kq_hist:
+            if old_r.get("date") and (int(old_r.get("rise") or 0) + int(old_r.get("fall") or 0)) > 0:
+                if old_r.get("source") == "naver_official" or old_r["date"] not in by_dt:
+                    by_dt[str(old_r["date"])] = old_r
+        kq_hist = [by_dt[k] for k in sorted(by_dt.keys())][-60:]
+    elif kq_live_valid:
         kq_hist = [x for x in kq_hist if x.get("date") != kq_live["bizdate"]]
         kq_hist.append({
             "date": kq_live["bizdate"],
@@ -1245,16 +1272,20 @@ def _fetch_fred_macro_regime() -> Dict[str, Any]:
                 txt = r.text
             else:
                 txt = _http_get(url, timeout=12)
-            rows = [ln.strip() for ln in txt.splitlines() if ln.strip() and "," in ln and not ln.endswith(",.") and not ln.startswith("observation_date")]
-            if not rows:
+            # [v136 P1-19] Walk backwards to find last two parseable finite floats (handles trailing blank/'.' lines)
+            parsed_rows = []
+            for ln in txt.splitlines():
+                ln_s = ln.strip()
+                if not ln_s or "," not in ln_s or ln_s.startswith("observation_date"):
+                    continue
+                d_part, v_part = ln_s.split(",", 1)
+                v_num = _to_float(v_part.strip(), None)
+                if v_num is not None and math.isfinite(v_num):
+                    parsed_rows.append((d_part.strip(), v_num))
+            if not parsed_rows:
                 continue
-            dt_s, v_s = rows[-1].split(",", 1)
-            val = _to_float(v_s, None)
-            if val is None:
-                continue
-            prev_val = None
-            if len(rows) >= 2:
-                prev_val = _to_float(rows[-2].split(",", 1)[1], None)
+            dt_s, val = parsed_rows[-1]
+            prev_val = parsed_rows[-2][1] if len(parsed_rows) >= 2 else None
             diff = round(val - prev_val, 3) if prev_val is not None else 0.0
 
             if kind == "yield":
@@ -1424,6 +1455,13 @@ def main() -> None:
         customs = fut_trade.result()
         macro_quant = fut_mq.result()
 
+    # [v136 P1-19] Restore missing kospiToday/kosdaqToday BEFORE valuation so tradingValueJo never zeroes out
+    prev_sent = existing.get("sentiment_adr") or {}
+    if not sentiment.get("kospiToday") and prev_sent.get("kospiToday"):
+        sentiment["kospiToday"] = prev_sent["kospiToday"]
+    if not sentiment.get("kosdaqToday") and prev_sent.get("kosdaqToday"):
+        sentiment["kosdaqToday"] = prev_sent["kosdaqToday"]
+
     valuation = collect_market_valuation_and_funds(
         sentiment.get("kospiToday") or {},
         sentiment.get("kosdaqToday") or {},
@@ -1457,11 +1495,6 @@ def main() -> None:
         valuation["kospi"] = prev_val["kospi"]
     if not (valuation.get("kosdaq") or {}).get("series") and (prev_val.get("kosdaq") or {}).get("series"):
         valuation["kosdaq"] = prev_val["kosdaq"]
-    prev_sent = existing.get("sentiment_adr") or {}
-    if not sentiment.get("kospiToday") and prev_sent.get("kospiToday"):
-        sentiment["kospiToday"] = prev_sent["kospiToday"]
-    if not sentiment.get("kosdaqToday") and prev_sent.get("kosdaqToday"):
-        sentiment["kosdaqToday"] = prev_sent["kosdaqToday"]
 
     payload = {
         "updated_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST"),

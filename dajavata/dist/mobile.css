@@ -1643,3 +1643,16 @@ body.light-theme .cs-mob-fs-title {
         white-space: nowrap;
     }
 }
+
+/* [v136 P2-14] Mobile comfortable touch targets for compact tag/preset/range pills */
+@media (max-width: 768px) {
+    .sb-tag-pill,
+    .nw-preset-chip,
+    .cs-range-btn {
+        min-height: 28px !important;
+        padding-top: 4px !important;
+        padding-bottom: 4px !important;
+        display: inline-flex;
+        align-items: center;
+    }
+}

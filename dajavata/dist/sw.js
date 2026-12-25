@@ -1,8 +1,13 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First for HTML/Data/API) */
-const SW_CACHE = 'dajavata-static-v135';
+const SW_CACHE = 'dajavata-static-v136';
 
 self.addEventListener('install', (event) => {
-    self.skipWaiting();
+    event.waitUntil(
+        caches.open(SW_CACHE)
+            .then((cache) => cache.addAll(['/', '/manifest.json']))
+            .catch(() => {})
+            .then(() => self.skipWaiting())
+    );
 });
 
 self.addEventListener('activate', (event) => {
@@ -40,7 +45,22 @@ self.addEventListener('fetch', (event) => {
                     .then((res) => {
                         if (res && res.ok && res.type === 'basic') {
                             const clone = res.clone();
-                            event.waitUntil(caches.open(SW_CACHE).then((c) => c.put(req, clone)).catch(() => {}));
+                            event.waitUntil(
+                                caches.open(SW_CACHE).then((c) =>
+                                    c.keys().then((existing) =>
+                                        Promise.all(
+                                            existing
+                                                .filter((k) => {
+                                                    try {
+                                                        const ku = new URL(k.url);
+                                                        return ku.pathname === url.pathname && ku.href !== req.url;
+                                                    } catch (e) { return false; }
+                                                })
+                                                .map((k) => c.delete(k))
+                                        )
+                                    ).then(() => c.put(req, clone))
+                                ).catch(() => {})
+                            );
                         }
                         return res;
                     })

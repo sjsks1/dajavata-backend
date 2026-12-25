@@ -4056,6 +4056,7 @@
             sma20,
             anchorChanges: anchorChanges.slice(-6),
             signals: signals.slice(-24),
+            allSignals: signals,
             allEntrySignals: entrySignals,
             activeTrade,
             lastClose,
@@ -10109,7 +10110,11 @@
             addEng('avwap', '⚓', '앵커드 VWAP');
             const bias = av.slopeNow === 'rising' && av.distPct >= 0 ? 'bull' : (av.slopeNow === 'falling' ? 'bear' : 'neutral');
             addLvl('avwap', '⚓', '섀넌 앵커드 VWAP', bias, `${av.slopeLabel} (${av.distPct >= 0 ? '+' : ''}${av.distPct.toFixed(2)}%)`, `지지 ${fmtPx(av.lastLowAvwap, isOv)}${av.lastHighAvwap > 0 ? ` / 고점 ${fmtPx(av.lastHighAvwap, isOv)}` : ''}`, av.isPinch ? '🔥 Pinch 수렴 압축(돌파 임박)' : `Higher-Low 기준 ${av.lowAnchor ? formatCandleTime(av.lowAnchor.time) : '-'}`);
-            (av.allEntrySignals || av.markers || []).slice(-8).forEach(s => addSig('avwap', '⚓', '앵커드 VWAP', s.idx, s.time, s.price, s.kind === 'stop' || s.kind === 'exit' ? -1 : 1, s.label || 'AVWAP 안착', '브라이언 섀넌 5단계 AVWAP 거래량·가격 타점'));
+            const avSigSrc = (av.allSignals && av.allSignals.length) ? av.allSignals : (av.signals || av.allEntrySignals || []);
+            avSigSrc.slice(-10).forEach(s => {
+                const isAvBear = s.dir === -1 || s.kind === 'fail_stop' || s.kind === 'close_exit' || s.kind === 'stop' || s.kind === 'exit';
+                addSig('avwap', '⚓', '앵커드 VWAP', s.idx, s.time, s.price, isAvBear ? -1 : 1, s.label || (isAvBear ? 'AVWAP 이탈' : 'AVWAP 안착'), '브라이언 섀넌 5단계 AVWAP 거래량·가격 타점');
+            });
         }
         if (state.showMl && state.ml) {
             const ml = state.ml;
@@ -10485,7 +10490,7 @@
         pushSet('avwap', isShort ? '⚓ 앵커드 VWAP 이탈' : '⚓ 섀넌 앵커드 VWAP', state.showAvwap, () => {
             const av = state.avwap || computeAnchoredVwap(candles);
             if (isShort) {
-                return ((av && (av.markers || av.allEntrySignals)) || []).filter(s => s.kind === 'stop' || s.kind === 'exit' || s.dir === -1).map(toIdx);
+                return ((av && (av.allSignals || av.signals || av.markers || [])) || []).filter(s => s.dir === -1 || s.kind === 'fail_stop' || s.kind === 'close_exit' || s.kind === 'stop' || s.kind === 'exit').map(toIdx);
             }
             return ((av && av.allEntrySignals) || []).map(toIdx);
         });
@@ -11277,6 +11282,7 @@
         allKeys.forEach((k) => { state[k] = false; });
         state.barCollapsed = false;
         state._urlPresetPreview = isPreview ? String(name || '') : '';
+        const isV2Preset = (name === 'v2_swing' || name === 'v2_orderflow');
         if (name === 'avwap') {
             state.showAvwap = true;
             state.avwapShowHigh = true;
@@ -11288,15 +11294,15 @@
             state.showAtrend = true;
         } else if (name === 'v2_swing') {
             if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
-                window.ChartQuantLabV2.applyCustomKeys(['weinstein', 'kalman', 'regime', 'turtle']);
+                window.ChartQuantLabV2.applyCustomKeys(['weinstein', 'kalman', 'regime', 'turtle'], { persist: !isPreview });
             }
         } else if (name === 'v2_orderflow') {
             if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
-                window.ChartQuantLabV2.applyCustomKeys(['cvd', 'pocket', 'tdseq', 'zscore']);
+                window.ChartQuantLabV2.applyCustomKeys(['cvd', 'pocket', 'tdseq', 'zscore'], { persist: !isPreview });
             }
         } else if (name === 'reset') {
             if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
-                window.ChartQuantLabV2.applyCustomKeys([]);
+                window.ChartQuantLabV2.applyCustomKeys([], { persist: !isPreview });
             }
         } else if (name === 'swing') {
             state.showVcp = true;
@@ -11326,6 +11332,10 @@
             state.showMtf = true;
             state.mtfRsiDiv = true;
             state.mtfMacdColor = true;
+        }
+        // [v136 P2-01] Clear V2 indicators when switching to any V1 preset (respecting preview isolation)
+        if (!isV2Preset && name !== 'reset' && window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
+            window.ChartQuantLabV2.applyCustomKeys([], { persist: !isPreview });
         }
         // [P1-13] URL ?preset= 공유 링크 미리보기 시 개인 localStorage 설정 덮어쓰기 차단
         if (!isPreview) {
@@ -12108,13 +12118,14 @@
                 };
             });
         });
-        safeCollect('smc', 'SMC 유동성 스윕', '🏛️', () => {
-            const sw = computeSmcSweepReversal(candles, { fullHistory: true });
+        const buildSmcSignals = (trainEnd) => {
+            const sw = computeSmcSweepReversal(candles, trainEnd > 0 ? { fullHistory: true, autoTrainEndIdx: trainEnd } : { fullHistory: true });
             const selList = (sw && sw.selected && (sw.selected.allSignals || sw.selected.signals)) || [];
             const aggList = (sw && sw.byMode && sw.byMode.aggressive && (sw.byMode.aggressive.allSignals || sw.byMode.aggressive.signals)) || [];
+            const maxEnd = trainEnd > 0 ? trainEnd : candles.length;
             const selValid = selList.filter(s => {
                 const ix = s.idx != null ? s.idx : idxByTime.get(String(s.time));
-                return Number.isFinite(ix) && ix >= 0 && ix + 10 < candles.length;
+                return Number.isFinite(ix) && ix >= 0 && ix + 10 < maxEnd;
             });
             const list = selValid.length >= 2 ? selList : (aggList.length ? aggList : selList);
             return list.map(s => {
@@ -12128,9 +12139,11 @@
                     label: `${isShort ? 'BSL 고점 스윕' : 'SSL 저점 스윕'}${s.score ? ` (${s.score}점)` : ''}`
                 };
             });
-        });
-        safeCollect('klc', '키레벨 합류존', '🎯', () => {
-            const kl = state.klc || computeKeyLevelConfluence(candles, tfMeta, state.isOverseas);
+        };
+        const buildKlcSignals = (trainEnd) => {
+            const kl = trainEnd > 0
+                ? computeKeyLevelConfluence(candles, tfMeta, state.isOverseas, { autoTrainEndIdx: trainEnd })
+                : (state.klc || computeKeyLevelConfluence(candles, tfMeta, state.isOverseas));
             const list = (kl && kl.selected && (kl.selected.allSignals || kl.selected.signals)) || [];
             return list.map(s => {
                 const ix = s.idx != null ? s.idx : idxByTime.get(String(s.time));
@@ -12143,7 +12156,9 @@
                     label: `KLC ${s.kind || '반응'} ${isShort ? '저항' : '지지'}${s.score ? ` (${s.score}점)` : ''}`
                 };
             });
-        });
+        };
+        safeCollect('smc', 'SMC 유동성 스윕', '🏛️', () => buildSmcSignals(0));
+        safeCollect('klc', '키레벨 합류존', '🎯', () => buildKlcSignals(0));
         safeCollect('supertrend', '슈퍼트렌드 추세전환', '⚡', () => {
             const t5 = state.top5 || computeTop5Pack(candles, state.top5StPreset, state.top5WvfPreset);
             const dirs = t5 && t5.st && t5.st.dir;
@@ -12196,8 +12211,8 @@
                 price: s.price,
                 label: s.label
             }));
-            const shorts = ((av && av.markers) || [])
-                .filter(s => s.kind === 'stop' || s.kind === 'exit' || s.dir === -1)
+            const shorts = ((av && (av.allSignals || av.signals || av.markers)) || [])
+                .filter(s => s.dir === -1 || s.kind === 'fail_stop' || s.kind === 'close_exit' || s.kind === 'stop' || s.kind === 'exit')
                 .map(s => ({
                     idx: s.idx != null ? s.idx : idxByTime.get(String(s.time)),
                     time: s.time,
@@ -12257,18 +12272,19 @@
                 }));
             });
         }
-        // [v134] Include Quant Lab V2 (11 causal engines) & Active Indicator Library signals in 3Y Backtest Modal
+        // [v134 / v136 P0-01] Include Quant Lab V2 (11 causal engines) & Active Indicator Library signals in 3Y Backtest Modal
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBacktestEntrySets === 'function') {
             ['long', 'short'].forEach(dMode => {
                 const dirNum = dMode === 'short' ? -1 : 1;
                 const sets = window.ChartQuantLabV2.getBacktestEntrySets('all', dMode) || [];
                 sets.forEach(sObj => {
                     if (!sObj || !Array.isArray(sObj.entries) || !sObj.entries.length) return;
-                    const eid = `v2_${sObj.id}`;
-                    let target = engineSpecs.find(x => x.id === eid);
+                    const rawId = String(sObj.id || '');
+                    const eid = rawId.startsWith('v2_') ? rawId : `v2_${rawId}`;
+                    let target = engines.find(x => x.id === eid);
                     if (!target) {
-                        target = { id: eid, name: sObj.name || sObj.id, icon: '🛰️', signals: [] };
-                        engineSpecs.push(target);
+                        target = { id: eid, name: sObj.name || rawId, icon: '🛰️', signals: [] };
+                        engines.push(target);
                     }
                     sObj.entries.forEach(i => {
                         if (Number.isInteger(i) && candles[i]) {
@@ -12284,11 +12300,12 @@
                 const sets = window.ChartFormulaStudio.getBacktestEntrySets('active', dMode) || [];
                 sets.forEach(sObj => {
                     if (!sObj || !Array.isArray(sObj.entries) || !sObj.entries.length) return;
-                    const eid = `cf_${sObj.id}`;
-                    let target = engineSpecs.find(x => x.id === eid);
+                    const rawId = String(sObj.id || '');
+                    const eid = rawId.startsWith('cf_') ? rawId : `cf_${rawId}`;
+                    let target = engines.find(x => x.id === eid);
                     if (!target) {
-                        target = { id: eid, name: sObj.name || sObj.id, icon: '📚', signals: [] };
-                        engineSpecs.push(target);
+                        target = { id: eid, name: sObj.name || rawId, icon: '📚', signals: [] };
+                        engines.push(target);
                     }
                     sObj.entries.forEach(i => {
                         if (Number.isInteger(i) && candles[i]) {
@@ -12303,14 +12320,116 @@
         let btDir = 'long';
         let includeCost = false;
         let showOos = false;
+        // [v136 U-02] Multi-Condition Regime Filter + ATR Trailing / Partial TP mode
+        let regimeFilter = 'none'; // 'none' | 'ema_bull' | 'ma150_up' | 'chop_trend'
+        let exitMode = 'fixed10';  // 'fixed10' | 'atr_trail'
         const roundTripCostPct = state.isOverseas ? 0.15 : 0.25;
         const oosSplitIdx = Math.floor(candles.length * 0.7);
+
+        // Precompute causal ATR(14), EMA(20/60), SMA(150), CHOP(14) for U-02 (0ms)
+        const _btCloses = candles.map(c => Number(c.close) || 0);
+        const _btAtr14 = new Array(candles.length).fill(0);
+        const _btEma20 = new Array(candles.length).fill(null);
+        const _btEma60 = new Array(candles.length).fill(null);
+        const _btSma150 = new Array(candles.length).fill(null);
+        const _btChop14 = new Array(candles.length).fill(50);
+        let _trSum = 0, _e20 = _btCloses[0] || 0, _e60 = _btCloses[0] || 0, _s150 = 0;
+        const _k20 = 2 / 21, _k60 = 2 / 61;
+        const _trs = new Array(candles.length).fill(0);
+        for (let i = 0; i < candles.length; i++) {
+            const h = Number(candles[i].high) || _btCloses[i];
+            const l = Number(candles[i].low) || _btCloses[i];
+            const pc = i > 0 ? _btCloses[i - 1] : _btCloses[i];
+            const tr = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+            _trs[i] = tr;
+            if (i < 14) { _trSum += tr; _btAtr14[i] = _trSum / (i + 1); }
+            else { _btAtr14[i] = (_btAtr14[i - 1] * 13 + tr) / 14; }
+            _e20 = i === 0 ? _btCloses[0] : (_btCloses[i] * _k20 + _e20 * (1 - _k20));
+            _e60 = i === 0 ? _btCloses[0] : (_btCloses[i] * _k60 + _e60 * (1 - _k60));
+            if (i >= 19) _btEma20[i] = _e20;
+            if (i >= 59) _btEma60[i] = _e60;
+            _s150 += _btCloses[i];
+            if (i >= 150) _s150 -= _btCloses[i - 150];
+            if (i >= 149) _btSma150[i] = _s150 / 150;
+            if (i >= 14) {
+                let sumTr = 0, hh = -Infinity, ll = Infinity;
+                for (let k = i - 13; k <= i; k++) {
+                    sumTr += _trs[k];
+                    if (candles[k].high > hh) hh = candles[k].high;
+                    if (candles[k].low < ll) ll = candles[k].low;
+                }
+                const rng = hh - ll;
+                _btChop14[i] = (rng > 1e-9 && sumTr > 0) ? Math.min(100, Math.max(0, 100 * Math.log10(sumTr / rng) / Math.log10(14))) : 50;
+            }
+        }
+        const passesRegimeFilter = (idx, dirNum) => {
+            if (regimeFilter === 'none') return true;
+            if (regimeFilter === 'ema_bull') {
+                if (_btEma20[idx] == null || _btEma60[idx] == null) return false;
+                return dirNum > 0 ? (_btEma20[idx] > _btEma60[idx]) : (_btEma20[idx] < _btEma60[idx]);
+            }
+            if (regimeFilter === 'ma150_up') {
+                if (_btSma150[idx] == null) return false;
+                const prev150 = _btSma150[Math.max(0, idx - 5)];
+                if (prev150 == null) return false;
+                return dirNum > 0 ? (_btCloses[idx] > _btSma150[idx] && _btSma150[idx] >= prev150) : (_btCloses[idx] < _btSma150[idx] && _btSma150[idx] <= prev150);
+            }
+            if (regimeFilter === 'chop_trend') {
+                return _btChop14[idx] < 50;
+            }
+            return true;
+        };
+        const simAtrTrailReturn = (startIdx, dirNum, feePct, maxEndIdx) => {
+            const entry = _btCloses[startIdx];
+            const atr = _btAtr14[startIdx] > 0 ? _btAtr14[startIdx] : entry * 0.02;
+            const riskDist = atr * 1.5;
+            let sl = dirNum > 0 ? (entry - riskDist) : (entry + riskDist);
+            const tp1 = dirNum > 0 ? (entry + riskDist * 1.5) : (entry - riskDist * 1.5);
+            const tp2 = dirNum > 0 ? (entry + atr * 3.0) : (entry - atr * 3.0);
+            let partialDone = false;
+            let partialPct = 0;
+            const limitEnd = Math.min(maxEndIdx, startIdx + 20);
+            let exitIdx = limitEnd;
+            let remPct = 0;
+            for (let k = startIdx + 1; k <= limitEnd; k++) {
+                const hi = Number(candles[k].high) || _btCloses[k];
+                const lo = Number(candles[k].low) || _btCloses[k];
+                const cl = _btCloses[k];
+                const hitSl = dirNum > 0 ? (lo <= sl) : (hi >= sl);
+                if (hitSl) {
+                    remPct = (((sl - entry) / entry) * 100 * dirNum);
+                    exitIdx = k;
+                    break;
+                }
+                if (!partialDone && (dirNum > 0 ? (hi >= tp1) : (lo <= tp1))) {
+                    partialDone = true;
+                    partialPct = (((tp1 - entry) / entry) * 100 * dirNum);
+                    sl = entry; // Move remaining 50% SL to break-even
+                }
+                if (dirNum > 0 ? (hi >= tp2) : (lo <= tp2)) {
+                    remPct = (((tp2 - entry) / entry) * 100 * dirNum);
+                    exitIdx = k;
+                    break;
+                }
+                // ATR Trailing stop after TP1
+                if (partialDone) {
+                    const trail = dirNum > 0 ? (cl - atr * 1.5) : (cl + atr * 1.5);
+                    if (dirNum > 0 && trail > sl) sl = trail;
+                    if (dirNum < 0 && trail < sl) sl = trail;
+                }
+                if (k === limitEnd) {
+                    remPct = (((cl - entry) / entry) * 100 * dirNum);
+                }
+            }
+            const blended = partialDone ? (0.5 * partialPct + 0.5 * remPct) : remPct;
+            return { ret: blended - feePct, exitIdx };
+        };
 
         const evalEngine = (eng, useNonOverlap, dirMode, applyCost) => {
             const wantDir = dirMode === 'short' ? -1 : 1;
             const feePct = applyCost ? roundTripCostPct : 0;
             const valid = eng.signals
-                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < candles.length && (s.dir === wantDir))
+                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < candles.length && (s.dir === wantDir) && passesRegimeFilter(s.idx, wantDir))
                 .sort((a, b) => a.idx - b.idx);
             const trades = [];
             let eq = 100;
@@ -12323,13 +12442,20 @@
                 if (useNonOverlap && s.idx < nextAllowedIdx) continue;
                 const entry = candles[s.idx].close;
                 if (!(entry > 0)) continue;
-                if (useNonOverlap) nextAllowedIdx = s.idx + 10;
                 const c5 = candles[s.idx + 5];
                 const c10 = candles[s.idx + 10];
                 const has20 = s.idx + 20 < candles.length;
                 const c20 = has20 ? candles[s.idx + 20] : null;
                 const r5 = (((c5.close - entry) / entry) * 100 * s.dir) - feePct;
-                const r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                let r10;
+                if (exitMode === 'atr_trail') {
+                    const sim = simAtrTrailReturn(s.idx, s.dir, feePct, candles.length - 1);
+                    r10 = sim.ret;
+                    if (useNonOverlap) nextAllowedIdx = sim.exitIdx;
+                } else {
+                    if (useNonOverlap) nextAllowedIdx = s.idx + 10;
+                    r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                }
                 const r20 = c20 ? ((((c20.close - entry) / entry) * 100 * s.dir) - feePct) : null;
                 let maxF = 0, maxA = 0;
                 const endI = s.idx + 10;
@@ -12351,11 +12477,9 @@
                 trades.push({ ...s, dateStr: tStr, entry, r5, r10, r20, mfe: maxF, mae: maxA });
             }
             const n = trades.length;
-            // Strict Walk-Forward 70/30 OOS Isolation:
-            // IS runs strictly within 0 .. oosSplitIdx - 1 (exitIdx = s.idx + 10 < oosSplitIdx),
-            // OOS runs strictly within oosSplitIdx .. candles.length - 1 with independent oosNextAllowedIdx = 0.
+            // Strict Walk-Forward 70/30 OOS Isolation
             const isValid = eng.signals
-                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < oosSplitIdx && (s.dir === wantDir))
+                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + 10 < oosSplitIdx && (s.dir === wantDir) && passesRegimeFilter(s.idx, wantDir))
                 .sort((a, b) => a.idx - b.idx);
             let isNextAllowedIdx = -1;
             let isCount = 0, isWins = 0, isEq = 100;
@@ -12365,16 +12489,23 @@
                 if (useNonOverlap && s.idx < isNextAllowedIdx) continue;
                 const entry = candles[s.idx].close;
                 if (!(entry > 0)) continue;
-                if (useNonOverlap) isNextAllowedIdx = s.idx + 10;
-                const c10 = candles[s.idx + 10];
-                const r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                let r10;
+                if (exitMode === 'atr_trail') {
+                    const sim = simAtrTrailReturn(s.idx, s.dir, feePct, oosSplitIdx - 1);
+                    r10 = sim.ret;
+                    if (useNonOverlap) isNextAllowedIdx = sim.exitIdx;
+                } else {
+                    if (useNonOverlap) isNextAllowedIdx = s.idx + 10;
+                    const c10 = candles[s.idx + 10];
+                    r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                }
                 isCount++;
                 if (r10 > 0) isWins++;
                 isEq *= (1 + Math.max(-99, r10) / 100);
                 isEqPts.push({ label: formatCandleTime(s.time), val: isEq });
             }
             const oosValid = eng.signals
-                .filter(s => Number.isFinite(s.idx) && s.idx >= oosSplitIdx && s.idx + 10 < candles.length && (s.dir === wantDir))
+                .filter(s => Number.isFinite(s.idx) && s.idx >= oosSplitIdx && s.idx + 10 < candles.length && (s.dir === wantDir) && passesRegimeFilter(s.idx, wantDir))
                 .sort((a, b) => a.idx - b.idx);
             let oosNextAllowedIdx = 0;
             let oosCount = 0, oosWins = 0, oosEq = isEq;
@@ -12384,9 +12515,16 @@
                 if (useNonOverlap && s.idx < oosNextAllowedIdx) continue;
                 const entry = candles[s.idx].close;
                 if (!(entry > 0)) continue;
-                if (useNonOverlap) oosNextAllowedIdx = s.idx + 10;
-                const c10 = candles[s.idx + 10];
-                const r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                let r10;
+                if (exitMode === 'atr_trail') {
+                    const sim = simAtrTrailReturn(s.idx, s.dir, feePct, candles.length - 1);
+                    r10 = sim.ret;
+                    if (useNonOverlap) oosNextAllowedIdx = sim.exitIdx;
+                } else {
+                    if (useNonOverlap) oosNextAllowedIdx = s.idx + 10;
+                    const c10 = candles[s.idx + 10];
+                    r10 = (((c10.close - entry) / entry) * 100 * s.dir) - feePct;
+                }
                 oosCount++;
                 if (r10 > 0) oosWins++;
                 oosEq *= (1 + Math.max(-99, r10) / 100);
@@ -12434,13 +12572,31 @@
             };
         };
 
-        const computeAllResults = () => engines
-            .map(eng => evalEngine(eng, nonOverlap, btDir, includeCost))
-            .sort((a, b) => {
-                const pa = a.count > 0 ? (Number.isFinite(a.pf) ? a.pf : 1e9) : -1;
-                const pb = b.count > 0 ? (Number.isFinite(b.pf) ? b.pf : 1e9) : -1;
-                return pb - pa;
-            });
+        // [v136 P1-05] Recompute SMC/KLC strictly on IS boundary when 70/30 OOS is enabled
+        const smcOosCache = { on: null, off: null };
+        const klcOosCache = { on: null, off: null };
+        const computeAllResults = () => {
+            const key = showOos ? 'on' : 'off';
+            const trainEnd = showOos ? oosSplitIdx : 0;
+            if (!smcOosCache[key]) {
+                try { smcOosCache[key] = buildSmcSignals(trainEnd); } catch (e) { smcOosCache[key] = []; }
+            }
+            if (!klcOosCache[key]) {
+                try { klcOosCache[key] = buildKlcSignals(trainEnd); } catch (e) { klcOosCache[key] = []; }
+            }
+            return engines
+                .map(eng => {
+                    const useEng = eng.id === 'smc'
+                        ? { ...eng, signals: smcOosCache[key] }
+                        : (eng.id === 'klc' ? { ...eng, signals: klcOosCache[key] } : eng);
+                    return evalEngine(useEng, nonOverlap, btDir, includeCost);
+                })
+                .sort((a, b) => {
+                    const pa = a.count > 0 ? (Number.isFinite(a.pf) ? a.pf : 1e9) : -1;
+                    const pb = b.count > 0 ? (Number.isFinite(b.pf) ? b.pf : 1e9) : -1;
+                    return pb - pa;
+                });
+        };
 
         let results = computeAllResults();
         let selectedId = (results.find(r => r.count > 0) || results[0]).id;
@@ -12580,10 +12736,20 @@
                                     <input type="checkbox" id="cql-bt-cost-chk" ${includeCost ? 'checked' : ''}>
                                     <span>💸 비용(${roundTripCostPct}%)</span>
                                 </label>
-                                <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#6d28d9' : '#c4b5fd'}; cursor:pointer; user-select:none;" title="전반 70%(IS)와 후반 30%(OOS) 구간의 승률 유지력 검증">
+                                <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#6d28d9' : '#c4b5fd'}; cursor:pointer; user-select:none;" title="전반 70%(IS)와 후반 30%(OOS) 구간의 승률 유지력 검증 (SMC/KLC IS 경계 엄격 분리)">
                                     <input type="checkbox" id="cql-bt-oos-chk" ${showOos ? 'checked' : ''}>
                                     <span>🧪 70/30 OOS</span>
                                 </label>
+                                <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#047857' : '#34d399'}; cursor:pointer; user-select:none;" title="1.5×ATR 손절 · +1.5R 50% 분할익절 후 본절 스탑 · 3×ATR 익절 및 ATR 트레일링">
+                                    <input type="checkbox" id="cql-bt-atr-trail-chk" ${exitMode === 'atr_trail' ? 'checked' : ''}>
+                                    <span>🎯 ATR 1.5×/3× 트레일링</span>
+                                </label>
+                                <select id="cql-bt-regime-sel" aria-label="레짐 필터 선택" style="padding:2px 7px; border-radius:6px; font-size:11px; font-weight:700; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.32)'}; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.8)'}; color:${isLight ? '#0f172a' : '#e2e8f0'};">
+                                    <option value="none" ${regimeFilter === 'none' ? 'selected' : ''}>🔗 결합 필터: 없음 (단독)</option>
+                                    <option value="ema_bull" ${regimeFilter === 'ema_bull' ? 'selected' : ''}>🔗 필터: EMA20/60 추세정배열</option>
+                                    <option value="ma150_up" ${regimeFilter === 'ma150_up' ? 'selected' : ''}>🔗 필터: 150MA 장기상승(S2)</option>
+                                    <option value="chop_trend" ${regimeFilter === 'chop_trend' ? 'selected' : ''}>🔗 필터: CHOP&lt;50 추세장</option>
+                                </select>
                             </div>
                         </div>
                         <button type="button" class="cql-close-btn" id="cql-bt-close" aria-label="닫기">✕</button>
@@ -12712,6 +12878,32 @@
             if (oosChk) {
                 oosChk.addEventListener('change', () => {
                     showOos = oosChk.checked;
+                    results = computeAllResults();
+                    if (!results.some(r => r.id === selectedId)) {
+                        selectedId = (results.find(r => r.count > 0) || results[0]).id;
+                    }
+                    renderBody();
+                });
+            }
+            const atrTrailChk = overlay.querySelector('#cql-bt-atr-trail-chk');
+            if (atrTrailChk) {
+                atrTrailChk.addEventListener('change', () => {
+                    exitMode = atrTrailChk.checked ? 'atr_trail' : 'fixed10';
+                    results = computeAllResults();
+                    if (!results.some(r => r.id === selectedId)) {
+                        selectedId = (results.find(r => r.count > 0) || results[0]).id;
+                    }
+                    renderBody();
+                });
+            }
+            const regimeSel = overlay.querySelector('#cql-bt-regime-sel');
+            if (regimeSel) {
+                regimeSel.addEventListener('change', () => {
+                    regimeFilter = regimeSel.value || 'none';
+                    results = computeAllResults();
+                    if (!results.some(r => r.id === selectedId && r.count > 0)) {
+                        selectedId = (results.find(r => r.count > 0) || results[0]).id;
+                    }
                     renderBody();
                 });
             }
@@ -13085,6 +13277,87 @@
                         `).join('')}
                     </div>
                 </div>` : ''}
+
+                ${(() => {
+                    // [v136 U-03] Multi-Timeframe Confluence Matrix (1D / 1W / 1M — 0 extra API calls)
+                    const aggBars = (src, mode) => {
+                        const map = new Map();
+                        src.forEach(b => {
+                            const s = formatCandleTime(b.time);
+                            if (!s || s.length < 10) return;
+                            const d = new Date(`${s.slice(0, 10)}T00:00:00Z`);
+                            if (isNaN(d.getTime())) return;
+                            let k = s.slice(0, 10);
+                            if (mode === '1W') {
+                                const day = d.getUTCDay();
+                                const diff = (day === 0 ? -6 : 1 - day);
+                                const mon = new Date(d.getTime() + diff * 86400000);
+                                k = mon.toISOString().slice(0, 10);
+                            } else if (mode === '1M') {
+                                k = s.slice(0, 7);
+                            }
+                            const prev = map.get(k);
+                            if (!prev) map.set(k, { open: b.open, high: b.high, low: b.low, close: b.close });
+                            else {
+                                if (b.high > prev.high) prev.high = b.high;
+                                if (b.low < prev.low) prev.low = b.low;
+                                prev.close = b.close;
+                            }
+                        });
+                        return Array.from(map.values());
+                    };
+                    const evalTfSnapshot = (bars, label) => {
+                        if (!bars || bars.length < 10) return { label, n: bars ? bars.length : 0, trend: 'neutral', mom: 'neutral', score: 0, text: '표본 부족' };
+                        const cl = bars.map(x => Number(x.close) || 0);
+                        const n = cl.length;
+                        const emaCalc = (p) => {
+                            const k = 2 / (p + 1);
+                            let e = cl[0];
+                            for (let i = 1; i < n; i++) e = cl[i] * k + e * (1 - k);
+                            return e;
+                        };
+                        const eFast = emaCalc(Math.min(20, Math.max(5, Math.floor(n * 0.25))));
+                        const eSlow = emaCalc(Math.min(60, Math.max(10, Math.floor(n * 0.5))));
+                        let gSum = 0, lSum = 0;
+                        const rP = Math.min(14, n - 1);
+                        for (let i = n - rP; i < n; i++) {
+                            const df = cl[i] - cl[i - 1];
+                            if (df > 0) gSum += df; else lSum += Math.abs(df);
+                        }
+                        const rsiVal = lSum === 0 ? 100 : (100 - 100 / (1 + (gSum / rP) / (lSum / rP)));
+                        const cur = cl[n - 1];
+                        const trend = (cur > eFast && eFast >= eSlow) ? 'bull' : ((cur < eFast && eFast <= eSlow) ? 'bear' : 'neutral');
+                        const mom = rsiVal >= 55 ? 'bull' : (rsiVal <= 45 ? 'bear' : 'neutral');
+                        const sc = (trend === 'bull' ? 1 : (trend === 'bear' ? -1 : 0)) + (mom === 'bull' ? 1 : (mom === 'bear' ? -1 : 0));
+                        const statusTxt = sc >= 2 ? '강세 정배열' : (sc <= -2 ? '약세 역배열' : (sc > 0 ? '완만 상승' : (sc < 0 ? '완만 약세' : '중립 횡보')));
+                        return { label, n, trend, mom, score: sc, rsiVal, statusTxt };
+                    };
+                    const isDailyLike = /^(1D|1W|1M|day)$/i.test(String(state.timeframe || '1D'));
+                    if (!isDailyLike || candles.length < 30) return '';
+                    const tfRows = [
+                        evalTfSnapshot(candles, '일봉 (1D)'),
+                        evalTfSnapshot(aggBars(candles, '1W'), '주봉 (1W)'),
+                        evalTfSnapshot(aggBars(candles, '1M'), '월봉 (1M)')
+                    ];
+                    const bullTfs = tfRows.filter(x => x.score > 0).length;
+                    const bearTfs = tfRows.filter(x => x.score < 0).length;
+                    const alignSummary = bullTfs === 3 ? '🔥 3/3 타임프레임 강세 정배열' : (bearTfs === 3 ? '❄️ 3/3 타임프레임 약세 역배열' : `⚖️ 상승 ${bullTfs} · 하락 ${bearTfs} (혼조/전환 구간)`);
+                    return `
+                    <div class="cql-cons-pillar-card" id="cql-mtf-confluence-matrix" style="margin-bottom:12px; border-color:rgba(16,185,129,0.35);">
+                        <div class="cql-cons-pillar-title" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                            <span>📐 일봉 · 주봉 · 월봉 3중 타임프레임 정배열 매트릭스</span>
+                            <span style="font-size:11.5px; font-weight:800; color:${bullTfs === 3 ? '#10b981' : (bearTfs === 3 ? '#ef4444' : '#38bdf8')};">${alignSummary}</span>
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin-top:6px;">
+                            ${tfRows.map(r => `
+                                <div class="cql-cons-pill bias-${r.score > 0 ? 'bull' : (r.score < 0 ? 'bear' : 'neutral')}" style="flex-direction:column; align-items:flex-start; gap:3px; padding:8px 10px;">
+                                    <span class="nm" style="font-weight:800;">${r.label} <small style="opacity:0.75;">(${r.n}봉)</small></span>
+                                    <span class="dt">${r.statusTxt} · RSI ${Number.isFinite(r.rsiVal) ? r.rsiVal.toFixed(1) : '-'}</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>`;
+                })()}
 
                 <div class="cql-cons-ladder-section">
                     <div class="cql-cons-ladder-head">

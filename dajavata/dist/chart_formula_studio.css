@@ -1184,6 +1184,26 @@ body.light-theme .cfs-btn.primary {
     color: #ffffff;
     border-color: #0369a1;
 }
+/* [v136 P1-09] Light-theme specificity parity for active buttons, primary mini-buttons & modal close */
+body.light-theme .cfs-btn.active {
+    background: #d1fae5;
+    border-color: #059669;
+    color: #065f46;
+}
+body.light-theme .cfs-mini-btn.primary {
+    background: #0284c7;
+    border-color: #0369a1;
+    color: #ffffff;
+}
+body.light-theme .cfs-modal-close {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+body.light-theme .cfs-modal-close:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
 body.light-theme .cfs-osc-wrap {
     background: #f8fafc;
     border-color: #cbd5e1;

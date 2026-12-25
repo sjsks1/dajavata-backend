@@ -960,10 +960,12 @@
         reg(['rmi'], (args) => {
             const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 300);
             const momP = clampPeriod(args[1] !== undefined ? args[1] : 5, 1, 100);
-            const gains = new Float64Array(N), losses = new Float64Array(N);
+            // [v136 P2-06] Fill leading warmup bars with NaN instead of 0 to prevent RMA seed bias
+            const gains = new Float64Array(N).fill(NaN), losses = new Float64Array(N).fill(NaN);
             for (let i = momP; i < N; i++) {
                 const d = C[i] - C[i - momP];
-                if (d > 0) gains[i] = d; else losses[i] = -d;
+                gains[i] = d > 0 ? d : 0;
+                losses[i] = d < 0 ? -d : 0;
             }
             const ag = calcRma(gains, p), al = calcRma(losses, p);
             const out = new Float64Array(N).fill(NaN);
@@ -1119,11 +1121,12 @@
             const p = clampPeriod(args[0] !== undefined ? args[0] : 14, 2, 300);
             const sdP = clampPeriod(args[1] !== undefined ? args[1] : 10, 2, 100);
             const sd = calcStdev(C, sdP);
-            const up = new Float64Array(N), dn = new Float64Array(N);
+            // [v136 P2-06] Fill leading warmup bars with NaN instead of 0 to prevent RMA seed bias
+            const up = new Float64Array(N).fill(NaN), dn = new Float64Array(N).fill(NaN);
             for (let i = 1; i < N; i++) {
-                const sv = Number.isFinite(sd[i]) ? sd[i] : 0;
-                if (C[i] > C[i - 1]) up[i] = sv;
-                else if (C[i] < C[i - 1]) dn[i] = sv;
+                if (!Number.isFinite(sd[i])) continue;
+                up[i] = C[i] > C[i - 1] ? sd[i] : 0;
+                dn[i] = C[i] < C[i - 1] ? sd[i] : 0;
             }
             const au = calcRma(up, p), ad = calcRma(dn, p);
             const out = new Float64Array(N).fill(NaN);

@@ -225,7 +225,14 @@
             return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
         }
         if (typeof t === 'number' && Number.isFinite(t)) {
-            const d = new Date(t * 1000);
+            // [v136 P2-05] Align dateKey with market timezone (America/New_York for US, Asia/Seoul for KR)
+            const ms = t > 1e12 ? t : t * 1000;
+            try {
+                const tz = state.isOverseas ? 'America/New_York' : 'Asia/Seoul';
+                const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+                if (/^\d{4}-\d{2}-\d{2}$/.test(parts)) return parts;
+            } catch (e) {}
+            const d = new Date(ms + (state.isOverseas ? -5 : 9) * 3600000);
             return d.toISOString().slice(0, 10);
         }
         return '';
@@ -646,17 +653,27 @@
 
     function computeWeinsteinMansfield(candles, isOverseas) {
         const n = candles.length;
-        if (n < 60) return null;
+        if (n < 20) return null;
         ensureBenchmarkLoaded(isOverseas);
 
-        // [v135 P1-04] Prefix-invariant fixed standard periods (150MA / 50MA / 200-bar Mansfield RS)
-        // Guarantees identical Stage 2/4 timestamps regardless of total loaded bar count (60 -> 62 -> 250 -> 740).
-        const closes = candles.map(c => num(c.close));
-        const ma150 = computeSMA(closes, 150);
-        const ma50 = computeSMA(closes, 50);
+        // [v135 P1-04 / v136 P1-07] Prefix-invariant canonical periods scaled by chart timeframe
+        // 1D: 150/50/200 · 1W: 30/10/52 (canonical Weinstein 30-week MA) · 1M: 12/4/24
+        const tfStr = String(state.tf || '1D');
+        const isIntradayTf = /^(?:\d+[mh]|minute)/i.test(tfStr);
+        const isWeeklyTf = tfStr === '1W' || tfStr === 'week';
+        const isMonthlyTf = tfStr === '1M' || tfStr === 'month' || tfStr === '1Y';
+        const longP = isMonthlyTf ? 12 : (isWeeklyTf ? 30 : 150);
+        const shortP = isMonthlyTf ? 4 : (isWeeklyTf ? 10 : 50);
+        const rsWin = isMonthlyTf ? 24 : (isWeeklyTf ? 52 : 200);
+        const slopeLookback = isMonthlyTf ? 2 : (isWeeklyTf ? 4 : 10);
+        const maLabel = isMonthlyTf ? '12개월선' : (isWeeklyTf ? '30주선' : '150일선');
 
-        // Build Mansfield RS against KOSPI(069500) / SPY if benchmark loaded
-        const benchMap = state.benchCache[isOverseas ? 'US' : 'KR'] || null;
+        const closes = candles.map(c => num(c.close));
+        const ma150 = computeSMA(closes, longP);
+        const ma50 = computeSMA(closes, shortP);
+
+        // Build Mansfield RS against KOSPI(069500) / SPY if benchmark loaded (daily/weekly/monthly only; intraday skips distorted daily-copy RS)
+        const benchMap = !isIntradayTf ? (state.benchCache[isOverseas ? 'US' : 'KR'] || null) : null;
         const mrs = new Array(n).fill(null);
         let hasBench = false;
         if (benchMap && benchMap.size >= 40) {
@@ -668,7 +685,8 @@
                 if (bv && bv > 0) lastB = bv;
                 if (lastB && closes[i] > 0) rawRatio[i] = closes[i] / lastB;
             }
-            const win = 200;
+            const win = rsWin;
+            const minRsCnt = isMonthlyTf ? 6 : (isWeeklyTf ? 15 : 30);
             let sum = 0, cnt = 0;
             const q = [];
             for (let i = 0; i < n; i++) {
@@ -679,7 +697,7 @@
                     const old = q.shift();
                     if (old !== null) { sum -= old; cnt--; }
                 }
-                if (rv !== null && cnt >= 30) {
+                if (rv !== null && cnt >= minRsCnt) {
                     const base = sum / cnt;
                     if (base > 0) {
                         mrs[i] = ((rv / base) - 1) * 100;
@@ -689,11 +707,11 @@
             }
         }
 
-        const stages = new Int8Array(n); // 1=Base, 2=Advance, 3=Top, 4=Decline
+        const stages = new Int8Array(n); // 0=Warmup, 1=Base, 2=Advance, 3=Top, 4=Decline
         const signals = [];
-        for (let i = 15; i < n; i++) {
+        for (let i = slopeLookback; i < n; i++) {
             const m150 = ma150[i];
-            const m150Prev = ma150[Math.max(0, i - 10)];
+            const m150Prev = ma150[Math.max(0, i - slopeLookback)];
             const m50 = ma50[i];
             if (m150 === null || m150Prev === null) continue;
             const slopePct = ((m150 - m150Prev) / m150Prev) * 100;
@@ -713,13 +731,13 @@
             stages[i] = stg;
 
             // Causal Stage 2 entry or Stage 4 exit
-            if (i > 20 && stg === 2 && stages[i - 1] !== 2 && rsPos) {
+            if (i > slopeLookback + 2 && stg === 2 && stages[i - 1] !== 2 && stages[i - 1] !== 0 && rsPos) {
                 signals.push({
                     idx: i, time: candles[i].time, price: c, dir: 1,
                     label: `Stage 2 진입${mrs[i] !== null ? ` (RS ${mrs[i] >= 0 ? '+' : ''}${mrs[i].toFixed(1)})` : ''}`,
                     engineId: 'v2_weinstein', engineName: '🧭 와인스타인·RS'
                 });
-            } else if (i > 20 && stg === 4 && stages[i - 1] !== 4) {
+            } else if (i > slopeLookback + 2 && stg === 4 && stages[i - 1] !== 4 && stages[i - 1] !== 0) {
                 signals.push({
                     idx: i, time: candles[i].time, price: c, dir: -1,
                     label: 'Stage 4 하락 진입',
@@ -728,12 +746,15 @@
             }
         }
 
-        const curStage = stages[n - 1] || 1;
+        // [v136 P1-07] Do NOT coerce warmup 0 to false Stage 1 on short histories / IPOs
+        const curStage = stages[n - 1] || 0;
         const curMrs = mrs[n - 1];
-        let stageStreak = 1;
-        for (let i = n - 2; i >= 0; i--) {
-            if (stages[i] === curStage) stageStreak++;
-            else break;
+        let stageStreak = curStage > 0 ? 1 : 0;
+        if (curStage > 0) {
+            for (let i = n - 2; i >= 0; i--) {
+                if (stages[i] === curStage) stageStreak++;
+                else break;
+            }
         }
         const curClose = closes[n - 1];
         const curMa150 = ma150[n - 1];
@@ -741,24 +762,26 @@
         const ma150DiffPct = (curMa150 && curMa150 > 0) ? ((curClose - curMa150) / curMa150) * 100 : null;
         const ma50DiffPct = (curMa50 && curMa50 > 0) ? ((curClose - curMa50) / curMa50) * 100 : null;
         const stageMeta = {
+            0: { short: '준비중', name: `${maLabel} 준비중`, guide: `와인스타인 4국면 판정에는 최소 ${longP}봉(일/주봉 권장) 이상이 필요합니다`, color: '#94a3b8' },
             1: { short: 'S1 바닥', name: 'Stage 1 바닥(매집)', guide: '장기선 횡보·에너지 응축 · 거래량 동반 S2 돌파 관찰', color: '#94a3b8' },
-            2: { short: 'S2 상승', name: 'Stage 2 상승(주도)', guide: '150일선 우상향·강세 추세 · 눌림목/돌파 추종 유리', color: '#34d399' },
+            2: { short: 'S2 상승', name: 'Stage 2 상승(주도)', guide: `${maLabel} 우상향·강세 추세 · 눌림목/돌파 추종 유리`, color: '#34d399' },
             3: { short: 'S3 고점', name: 'Stage 3 고점(분산)', guide: '상승 탄력 둔화·변동성 확대 · 지지 이탈 분할 경계', color: '#fbbf24' },
-            4: { short: 'S4 하락', name: 'Stage 4 하락(약세)', guide: '150일선 하향·약세 추세 · 바닥(S1) 전환 전 추격 주의', color: '#f87171' }
+            4: { short: 'S4 하락', name: 'Stage 4 하락(약세)', guide: `${maLabel} 하향·약세 추세 · 바닥(S1) 전환 전 추격 주의`, color: '#f87171' }
         };
-        const stgInfo = stageMeta[curStage] || stageMeta[1];
+        const stgInfo = stageMeta[curStage] || stageMeta[0];
         const maTxt = ma150DiffPct !== null
-            ? ` · 150MA ${ma150DiffPct >= 0 ? '+' : ''}${ma150DiffPct.toFixed(1)}%`
-            : ` · 150MA 준비중(${n}/150봉)`;
-        const rsTxt = curMrs !== null
-            ? ` · RS ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%`
-            : (hasBench ? '' : ' · RS 대기');
-        const detailText = `${stgInfo.name} (${stageStreak}봉째${maTxt}${rsTxt}) — ${stgInfo.guide}`;
+            ? ` · ${maLabel} ${ma150DiffPct >= 0 ? '+' : ''}${ma150DiffPct.toFixed(1)}%`
+            : ` · ${maLabel} 준비중(${n}/${longP}봉)`;
+        const rsTxt = isIntradayTf
+            ? ' · RS(일/주봉 전용)'
+            : (curMrs !== null ? ` · RS ${curMrs >= 0 ? '+' : ''}${curMrs.toFixed(1)}%` : (hasBench ? '' : ' · RS 대기'));
+        const streakLabel = curStage > 0 ? `${stageStreak}봉째` : `${n}/${longP}봉`;
+        const detailText = `${stgInfo.name} (${streakLabel}${maTxt}${rsTxt}) — ${stgInfo.guide}`;
         return {
             ma150, ma50, mrs, stages, signals, hasBench, rsAvailable: hasBench, curStage, curMrs,
             stageStreak, ma150DiffPct, ma50DiffPct, stageMeta, detailText,
             benchLabel: isOverseas ? 'SPY' : 'KOSPI(200)',
-            summary: `${stgInfo.name} (${stageStreak}봉${maTxt}${rsTxt})`,
+            summary: `${stgInfo.name} (${curStage > 0 ? `${stageStreak}봉` : `${n}/${longP}봉`}${maTxt}${rsTxt})`,
             bias: curStage === 2 ? 1 : (curStage === 4 ? -1 : 0)
         };
     }
@@ -1431,6 +1454,12 @@
         }
 
         ctx.save();
+        // [v136 P1-08] Clip all V2 overlays strictly to main plot area so lines/bands never bleed over right price axis or bottom time axis
+        const plotW = Math.max(80, W - 74);
+        const plotH = Math.max(40, H - 26);
+        ctx.beginPath();
+        ctx.rect(0, 0, plotW, plotH);
+        ctx.clip();
 
         // 1) #3 Weinstein Stage 1~4 top labeled ribbon (17px) & 150-day(30W) / 50-day(10W) MA
         if (R.weinstein) {
@@ -1692,7 +1721,8 @@
                 const y = candleSeries.priceToCoordinate(pt.price);
                 if (x == null || y == null) return;
                 const ty = pt.type === 'H' ? y - 10 : y + 15;
-                ctx.fillStyle = pt.forming ? '#fbbf24' : '#e0f2fe';
+                // [v136 P1-08] High-contrast light/dark theme colors for Elliott Wave labels
+                ctx.fillStyle = pt.forming ? (light ? '#b45309' : '#fbbf24') : (light ? '#0369a1' : '#e0f2fe');
                 ctx.fillText(pt.label + (pt.forming ? '?' : ''), x - 8, ty);
             });
         }
@@ -1738,7 +1768,7 @@
                     const y = candleSeries.priceToCoordinate(bc === 13 ? num(candles[i].low) : num(candles[i].high));
                     if (y != null) {
                         ctx.font = 'bold 12px Pretendard, sans-serif';
-                        ctx.fillStyle = '#facc15';
+                        ctx.fillStyle = light ? '#b45309' : '#facc15';
                         ctx.fillText('★13', x - 11, bc === 13 ? y + 27 : y - 19);
                     }
                 }
@@ -2310,6 +2340,8 @@
             cv.style.height = `${state.oscHeight}px`;
             const pill = wrap.querySelector(`[data-osc-range="${o.id}"]`);
             if (pill) pill.textContent = rangeLabel;
+            const tip = wrap.querySelector(`[data-osc-tip="${o.id}"]`);
+            if (tip) tip.style.display = 'none';
             drawOscCanvas(cv, o, -1);
         });
     }

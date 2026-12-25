@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>포지션 사이징 & 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)</title>
+  <title>포지션 사이징 &amp; 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)</title>
   <meta name="description" content="국내주식·미국주식·해외선물·크립토 전 자산군에서 왕복 수수료와 거래세를 포함한 1R 손실 한도 준수 수량, 손익분기 가격, 1호가 민감도를 자동 산출합니다.">
   <link rel="canonical" href="https://dajavata.com/guide/risk-calculator">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="DAJAVATA">
-  <meta property="og:title" content="포지션 사이징 & 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)">
+  <meta property="og:title" content="포지션 사이징 &amp; 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)">
   <meta property="og:description" content="국내주식·미국주식·해외선물·크립토 전 자산군에서 왕복 수수료와 거래세를 포함한 1R 손실 한도 준수 수량, 손익분기 가격, 1호가 민감도를 자동 산출합니다.">
   <meta property="og:url" content="https://dajavata.com/guide/risk-calculator">
   <meta property="og:image" content="https://dajavata.com/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"포지션 사이징 & 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)","description":"국내주식·미국주식·해외선물·크립토 전 자산군에서 왕복 수수료와 거래세를 포함한 1R 손실 한도 준수 수량, 손익분기 가격, 1호가 민감도를 자동 산출합니다.","url":"https://dajavata.com/guide/risk-calculator","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"1R 리스크 계산기","item":"https://dajavata.com/guide/risk-calculator"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"포지션 사이징 &amp; 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)","description":"국내주식·미국주식·해외선물·크립토 전 자산군에서 왕복 수수료와 거래세를 포함한 1R 손실 한도 준수 수량, 손익분기 가격, 1호가 민감도를 자동 산출합니다.","url":"https://dajavata.com/guide/risk-calculator","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"1R 리스크 계산기","item":"https://dajavata.com/guide/risk-calculator"}]}]}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>
@@ -58,7 +58,7 @@
         <a href="/guide/chart-scanner">차트 스캐너</a>
         <a href="/guide/formula-studio">보조지표 도서관</a>
         <a href="/guide/accumulation">매집대·VPVR</a>
-        <a href="/guide/risk-calculator">리스크 계산기</a>
+        <a href="/guide/risk-calculator" aria-current="page">리스크 계산기</a>
         <a href="/guide/us-calendar">증시 캘린더</a>
         <a href="/guide/etf-compare">ETF·RRG</a>
         <a href="/guide/portfolio-xray">포트폴리오 X-Ray</a>
@@ -68,11 +68,11 @@
   <main class="container">
     <article class="card">
       <span class="badge">FEATURE GUIDE · 1R RISK CALCULATOR</span>
-      <h1>포지션 사이징 & 1R 리스크 계산기 (수수료·세금·손익분기 포함)</h1>
+      <h1>포지션 사이징 &amp; 1R 리스크 계산기 (수수료·세금·손익분기 포함)</h1>
       <p class="lead">국내주식·미국주식·해외선물·크립토 전 자산군에서 왕복 수수료와 거래세를 포함한 1R 손실 한도 준수 수량, 손익분기 가격, 1호가 민감도를 자동 산출합니다.</p>
       <div class="grid">
         <div class="mini"><strong>비용 포함 1R 한도 내림 산정</strong><p>매수·매도 수수료와 거래세까지 포함해 실제 손절 시 1R 허용 손실금을 절대 초과하지 않도록 최대 진입 수량을 정밀 내림합니다.</p></div>
-        <div class="mini"><strong>비용 손익분기 가격 & 1호가 민감도</strong><p>수수료·세금을 상쇄하는 최소 손익분기 호가와 1틱(호가) 변동 시 예상 손익을 즉시 보여줍니다.</p></div>
+        <div class="mini"><strong>비용 손익분기 가격 &amp; 1호가 민감도</strong><p>수수료·세금을 상쇄하는 최소 손익분기 호가와 1틱(호가) 변동 시 예상 손익을 즉시 보여줍니다.</p></div>
         <div class="mini"><strong>차트 → 계산기 원클릭 연동</strong><p>AI 차트 스캐너와 종목 브리핑에서 진입·손절·목표가를 한 번에 넘기고 뒤로/앞으로가기에도 상태를 복원합니다.</p></div>
       </div>
       <div class="cta-row">

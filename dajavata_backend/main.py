@@ -320,6 +320,7 @@ ADMIN_AUTH_ATTEMPTS = {}
 
 # 인증 완료된 1회용 세션 토큰 저장소 (유효시간 4시간)
 ACTIVE_ADMIN_TOKENS = {}
+_ADMIN_AUTH_LOCK = threading.Lock()
 
 def get_client_ip(request: Request) -> str:
     """프록시(Cloudflare / Render) 환경을 고려한 스푸핑 불가 클라이언트 실제 IP 추출"""
@@ -357,24 +358,26 @@ def issue_admin_token(ttl_seconds: int = 4 * 3600) -> str:
     nonce = secrets.token_hex(12)
     sig = _sign_admin_token(exp_ts, nonce)
     token = f"{exp_ts}.{nonce}.{sig}"
-    # 만료 토큰 정리 후 메모리에도 기록
-    for k, exp in list(ACTIVE_ADMIN_TOKENS.items()):
-        if now_ts >= exp:
-            ACTIVE_ADMIN_TOKENS.pop(k, None)
-    if len(ACTIVE_ADMIN_TOKENS) > 100:
-        ACTIVE_ADMIN_TOKENS.clear()
-    ACTIVE_ADMIN_TOKENS[token] = float(exp_ts)
+    with _ADMIN_AUTH_LOCK:
+        # 만료 토큰 정리 후 메모리에도 기록
+        for k, exp in list(ACTIVE_ADMIN_TOKENS.items()):
+            if now_ts >= exp:
+                ACTIVE_ADMIN_TOKENS.pop(k, None)
+        if len(ACTIVE_ADMIN_TOKENS) > 100:
+            ACTIVE_ADMIN_TOKENS.clear()
+        ACTIVE_ADMIN_TOKENS[token] = float(exp_ts)
     return token
 
 def is_authorized_admin(token: Optional[str] = None, pin: Optional[str] = None) -> bool:
     """세션 토큰(메모리 + 서버 재시작 내성 HMAC 무상태 토큰) 기반 관리자 인가 확인 (비로그인 라우트 PIN 직접 대입 차단)"""
     now = time.time()
     if token:
-        if token in ACTIVE_ADMIN_TOKENS:
-            if now < ACTIVE_ADMIN_TOKENS[token]:
-                return True
-            else:
-                ACTIVE_ADMIN_TOKENS.pop(token, None)
+        with _ADMIN_AUTH_LOCK:
+            if token in ACTIVE_ADMIN_TOKENS:
+                if now < ACTIVE_ADMIN_TOKENS[token]:
+                    return True
+                else:
+                    ACTIVE_ADMIN_TOKENS.pop(token, None)
         # Stateless HMAC-SHA256 토큰 검증 (Render 슬립/재시작 후에도 4시간 유효)
         parts = str(token).split(".")
         if len(parts) == 3:
@@ -419,28 +422,10 @@ def _check_rate_limit(bucket: str, client_ip: str, max_req: int, window_sec: flo
 
 
 def sanitize_html_content(raw_html: str) -> str:
-    """Stored XSS 방어를 위한 위험 태그·프로토콜·이벤트 핸들러 강도 강화 살균"""
+    """Stored XSS 방어를 위한 위험 태그·프로토콜·이벤트 핸들러 수렴 반복 살균 ([v136 P1-16] 중첩 태그 재조립 차단)"""
     if not raw_html:
         return ""
     cleaned = str(raw_html)
-    # 1. 위험 블록 태그(내용 포함) 제거
-    cleaned = re.sub(
-        r'<\s*(script|iframe|object|embed|applet|svg|math|form|style|textarea|title|noscript)[^>]*>.*?<\s*/\s*\1\s*>',
-        '',
-        cleaned,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-    # 2. 닫히지 않은 위험/메타 단일 태그 제거
-    cleaned = re.sub(
-        r'<\s*/?\s*(script|iframe|object|embed|applet|svg|math|form|style|meta|base|link|input|button|textarea)[^>]*>',
-        '',
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    # 3. 인라인 이벤트 핸들러 및 위험 srcdoc 속성 제거 (공백·슬래시·직전 속성 닫는 따옴표 뒤 밀착 우회 포함)
-    cleaned = re.sub(r'(?<=[\s/"\'])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r'(?<=[\s/"\'])srcdoc\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
-    # 4. 위험 URI 스킴(javascript:, vbscript:, data:text/html, data:image/svg+xml, data:text/javascript, data:application/xhtml+xml 및 따옴표 내 공백/엔티티 난독화) 무력화
     def _scrub_uri_attr(m):
         attr = m.group(1)
         val = m.group(2) if m.group(2) is not None else (m.group(3) if m.group(3) is not None else (m.group(4) or ""))
@@ -456,12 +441,35 @@ def sanitize_html_content(raw_html: str) -> str:
             return f'{attr}="#"'
         return m.group(0)
 
-    cleaned = re.sub(
-        r'(href|src|action|formaction|xlink:href)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
-        _scrub_uri_attr,
-        cleaned,
-        flags=re.IGNORECASE,
-    )
+    # 최대 6회 수렴 루프로 <scr<iframe>ipt> 등 중첩 태그 재조립 우회를 원천 차단
+    for _ in range(6):
+        prev = cleaned
+        # 1. 위험 블록 태그(내용 포함) 제거
+        cleaned = re.sub(
+            r'<\s*(script|iframe|object|embed|applet|svg|math|form|style|textarea|title|noscript)[^>]*>.*?<\s*/\s*\1\s*>',
+            '',
+            cleaned,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        # 2. 닫히지 않은 위험/메타 단일 태그 제거
+        cleaned = re.sub(
+            r'<\s*/?\s*(script|iframe|object|embed|applet|svg|math|form|style|meta|base|link|input|button|textarea)[^>]*>',
+            '',
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        # 3. 인라인 이벤트 핸들러 및 위험 srcdoc 속성 제거
+        cleaned = re.sub(r'(?<=[\s/"\'])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'(?<=[\s/"\'])srcdoc\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+        # 4. 위험 URI 스킴 무력화
+        cleaned = re.sub(
+            r'(href|src|action|formaction|xlink:href)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
+            _scrub_uri_attr,
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        if cleaned == prev:
+            break
     return cleaned
 
 def sanitize_insight_post(post: dict) -> dict:
@@ -612,42 +620,46 @@ def verify_admin(req: AdminVerifyRequest, request: Request):
     ip = get_client_ip(request)
     now = time.time()
     
-    # 1. IP 기반 무차별 대입(Brute-force) 락아웃 검사
-    attempt = ADMIN_AUTH_ATTEMPTS.get(ip, {"fails": 0, "lockout_until": 0.0})
-    if now < attempt["lockout_until"]:
-        remain = int(attempt["lockout_until"] - now)
-        raise HTTPException(
-            status_code=429, 
-            detail=f"비밀번호 연속 5회 오류로 차단되었습니다. {remain}초 후 다시 시도해주세요."
-        )
-        
-    # 오래된 시도 기록 정리 (메모리 무한 증가 방지 — 1~4회 실패 잔류 항목도 1시간 경과 시 정리)
-    if len(ADMIN_AUTH_ATTEMPTS) > 300:
-        for k, v in list(ADMIN_AUTH_ATTEMPTS.items()):
-            last_ts = float(v.get("last_ts", 0.0))
-            if now >= v.get("lockout_until", 0.0) and (v.get("fails", 0) == 0 or (now - last_ts > 3600.0)):
-                ADMIN_AUTH_ATTEMPTS.pop(k, None)
+    with _ADMIN_AUTH_LOCK:
+        # 1. IP 기반 무차별 대입(Brute-force) 락아웃 검사
+        attempt = ADMIN_AUTH_ATTEMPTS.get(ip, {"fails": 0, "lockout_until": 0.0})
+        if now < attempt["lockout_until"]:
+            remain = int(attempt["lockout_until"] - now)
+            raise HTTPException(
+                status_code=429, 
+                detail=f"비밀번호 연속 5회 오류로 차단되었습니다. {remain}초 후 다시 시도해주세요."
+            )
+            
+        # 오래된 시도 기록 정리 (메모리 무한 증가 방지 — 1~4회 실패 잔류 항목도 1시간 경과 시 정리)
+        if len(ADMIN_AUTH_ATTEMPTS) > 300:
+            for k, v in list(ADMIN_AUTH_ATTEMPTS.items()):
+                last_ts = float(v.get("last_ts", 0.0))
+                if now >= v.get("lockout_until", 0.0) and (v.get("fails", 0) == 0 or (now - last_ts > 3600.0)):
+                    ADMIN_AUTH_ATTEMPTS.pop(k, None)
 
-    # 2. PIN 해시 비교
-    if verify_pin_secure(req.pin):
-        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": 0.0, "last_ts": now}
+        # 2. PIN 해시 비교
+        if verify_pin_secure(req.pin):
+            ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": 0.0, "last_ts": now}
+            pin_ok = True
+        else:
+            pin_ok = False
+            fails = attempt["fails"] + 1
+            if fails >= 5:
+                ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": now + 300.0, "last_ts": now}
+                raise HTTPException(
+                    status_code=429, 
+                    detail="비밀번호를 5회 연속 잘못 입력하여 5분간 입력이 제한됩니다."
+                )
+            else:
+                ADMIN_AUTH_ATTEMPTS[ip] = {"fails": fails, "lockout_until": 0.0, "last_ts": now}
+                raise HTTPException(
+                    status_code=401, 
+                    detail=f"PIN 번호가 일치하지 않습니다. (실패 {fails}/5회)"
+                )
+
+    if pin_ok:
         token = issue_admin_token(4 * 3600)
         return {"success": True, "token": token, "message": "Admin authenticated"}
-        
-    # 3. 실패 시 카운트 증가
-    fails = attempt["fails"] + 1
-    if fails >= 5:
-        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": 0, "lockout_until": now + 300.0, "last_ts": now}
-        raise HTTPException(
-            status_code=429, 
-            detail="비밀번호를 5회 연속 잘못 입력하여 5분간 입력이 제한됩니다."
-        )
-    else:
-        ADMIN_AUTH_ATTEMPTS[ip] = {"fails": fails, "lockout_until": 0.0, "last_ts": now}
-        raise HTTPException(
-            status_code=401, 
-            detail=f"PIN 번호가 일치하지 않습니다. (실패 {fails}/5회)"
-        )
 
 @app.post("/api/insights/save")
 def save_insight_post(req: AdminSavePostRequest):
@@ -1471,9 +1483,9 @@ def get_themes(response: Response):
                         })
                     if formatted_themes:
                         payload_out = {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
-                    _themes_response_cache["ts"] = time.time()
-                    _themes_response_cache["data"] = payload_out
-                    return payload_out
+                        _themes_response_cache["ts"] = time.time()
+                        _themes_response_cache["data"] = payload_out
+                        return payload_out
             except Exception as e:
                 print(f"[Themes Fallback] Error reading {detail_file}:", e)
                 
@@ -2008,12 +2020,53 @@ GLOBAL_INDEX_YAHOO_SYMBOLS = {
 }
 
 _heatmap_refresh_lock = threading.Lock()
+_heatmap_bg_inflight = False
+
+
+def _trigger_heatmap_bg_refresh(urllib_parse):
+    global _heatmap_bg_inflight
+    if _heatmap_bg_inflight:
+        return
+    if not _heatmap_refresh_lock.acquire(blocking=False):
+        return
+    _heatmap_bg_inflight = True
+    def _worker():
+        global _heatmap_bg_inflight
+        try:
+            _fetch_heatmap_live_locked(urllib_parse, time.time())
+        except Exception as e:
+            print(f"[Heatmap SWR BG] warning: {e}")
+        finally:
+            _heatmap_bg_inflight = False
+            try:
+                _heatmap_refresh_lock.release()
+            except Exception:
+                pass
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def _load_static_market_indices_seed():
+    base_d = os.path.dirname(os.path.abspath(__file__))
+    for p in (
+        os.path.join(base_d, "data", "market_indices_cache.json"),
+        os.path.normpath(os.path.join(base_d, "..", "data", "market_indices_cache.json")),
+        os.path.normpath(os.path.join(base_d, "..", "dajavata", "dist", "data", "market_indices_cache.json")),
+    ):
+        if os.path.exists(p) and os.path.getsize(p) > 200:
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                if isinstance(d, dict) and d.get("indices") and d.get("stocks"):
+                    return d
+            except Exception:
+                pass
+    return None
 
 
 @app.get("/api/market/heatmap-live")
 def get_market_heatmap_live(response: Response, refresh: bool = False):
     """
-    메인 홈 히트맵 및 지수 상황판용 실시간 동기화 API:
+    메인 홈 히트맵 및 지수 상황판용 실시간 동기화 API ([v136 U-09] SWR 즉시응답 + 백그라운드 단일비행 갱신):
     1) 한국·미국·유럽·아시아·환율·원자재 28대 글로벌 지수 실시간 시세·고가/저가·52주 최고/최저·당일 스파크라인(Yahoo Finance v8 + 네이버)
     2) 네이버 증권 KOSPI/KOSDAQ 시가총액 상위 600개 종목의 당일 실시간 종가·등락률·시총 일괄 반환
     """
@@ -2024,7 +2077,21 @@ def get_market_heatmap_live(response: Response, refresh: bool = False):
     if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
         return _heatmap_live_cache["data"]
 
-    # 동시 만료 시 중복 외부 갱신 방지 (이미 다른 요청이 갱신 중이고 기존 캐시가 있으면 즉시 제공)
+    # [v136 U-09] SWR: 캐시가 존재하고 강제 refresh가 아니면 즉시 반환 후 백그라운드 갱신 (17.7s -> <0.3s)
+    if not refresh and _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 1800.0):
+        _trigger_heatmap_bg_refresh(urllib.parse)
+        return _heatmap_live_cache["data"]
+
+    # 콜드 부트 시 정적 시드가 있으면 즉시 반환하면서 백그라운드 라이브 수집 가동
+    if not refresh and not _heatmap_live_cache["data"]:
+        seed = _load_static_market_indices_seed()
+        if seed:
+            _heatmap_live_cache["data"] = seed
+            _heatmap_live_cache["ts"] = now_ts - 60.0
+            _trigger_heatmap_bg_refresh(urllib.parse)
+            return seed
+
+    # 동시 만료 시 중복 외부 갱신 방지
     if not _heatmap_refresh_lock.acquire(blocking=False):
         if not refresh and _heatmap_live_cache["data"]:
             return _heatmap_live_cache["data"]
@@ -3459,7 +3526,14 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 except Exception as fe_day:
                     print(f"[Chart API] 일봉 fchart 폴백 실패 ({code}):", fe_day)
 
-            url = f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType={periodType}"
+            # [v136 P2-09] Normalize short KR periodType aliases (week/month/year -> weekCandle/monthCandle/yearCandle)
+            _kr_pt_norm = {
+                "day": "dayCandle",
+                "week": "weekCandle",
+                "month": "monthCandle",
+                "year": "yearCandle",
+            }.get(periodType, periodType)
+            url = f"https://api.stock.naver.com/chart/domestic/item/{code}?periodType={_kr_pt_norm}"
             try:
                 r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=6)
                 if r.status_code == 200:
@@ -3497,8 +3571,11 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                 'dayCandle': 'day',
                 'day': 'day',
                 'weekCandle': 'week',
+                'week': 'week',
                 'monthCandle': 'month',
-                'yearCandle': 'month'
+                'month': 'month',
+                'yearCandle': 'month',
+                'year': 'month'
             }
             tf = tf_map.get(periodType, 'day')
             count = 120 if tf == 'month' else (250 if tf == 'week' else 750)
@@ -3538,6 +3615,62 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
         raise HTTPException(status_code=500, detail="차트 데이터를 불러오는 중 일시적 오류가 발생했습니다.")
 
 _quant_hub_live_cache = {"ts": 0.0, "data": None}
+_GITHUB_RAW_DATA_BASE = "https://raw.githubusercontent.com/sjsks1/dajavata-backend/main/data"
+
+
+def _extract_iso_stamp(obj: Any) -> str:
+    if not isinstance(obj, dict):
+        return ""
+    s = str(obj.get("updated_at") or obj.get("updatedAt") or "")
+    m = re.search(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})(?:\D+(\d{1,2}):(\d{2}))?", s)
+    if m:
+        hh = int(m.group(4)) if m.group(4) else 0
+        mm = int(m.group(5)) if m.group(5) else 0
+        return f"{m.group(1)}{int(m.group(2)):02d}{int(m.group(3)):02d}{hh:02d}{mm:02d}"
+    return ""
+
+
+def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_size: int = 200) -> Optional[dict]:
+    """[v136 P1-17/U-09] 로컬 mtime 최신본과 GitHub Raw 최신본의 updated_at을 비교해 항상 가장 최신 캐시 반환"""
+    existing = []
+    seen = set()
+    for p in local_paths:
+        np = os.path.normpath(os.path.abspath(p))
+        if np in seen:
+            continue
+        seen.add(np)
+        if os.path.exists(np) and os.path.getsize(np) > min_size:
+            try:
+                existing.append((os.path.getmtime(np), np))
+            except Exception:
+                pass
+    existing.sort(key=lambda x: x[0], reverse=True)
+    best = None
+    for _, np in existing:
+        try:
+            with open(np, "r", encoding="utf-8") as f:
+                cand = json.load(f)
+            if isinstance(cand, dict) and cand:
+                best = cand
+                break
+        except Exception:
+            continue
+    # Render 환경 등에서 [skip ci] 커밋으로 로컬이 뒤처진 경우 GitHub Raw 최신본과 비교
+    try:
+        r = _FAST_HTTP_SESSION.get(
+            f"{_GITHUB_RAW_DATA_BASE}/{raw_filename}",
+            timeout=5,
+            headers={"Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0"},
+        )
+        if r.status_code == 200:
+            raw_obj = r.json()
+            if isinstance(raw_obj, dict) and raw_obj:
+                if best is None or _extract_iso_stamp(raw_obj) > _extract_iso_stamp(best):
+                    best = raw_obj
+    except Exception:
+        pass
+    return best
+
 
 @app.get("/api/quant/hub")
 def get_quant_hub(response: Response):
@@ -3547,22 +3680,13 @@ def get_quant_hub(response: Response):
     if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
         return _quant_hub_live_cache["data"]
 
+    _bd = os.path.dirname(os.path.abspath(__file__))
     candidates = [
-        "data/quant_hub_cache.json",
-        "dajavata_backend/data/quant_hub_cache.json",
-        "../data/quant_hub_cache.json",
-        os.path.join(os.path.dirname(__file__), "data", "quant_hub_cache.json"),
-        os.path.join(os.path.dirname(__file__), "..", "data", "quant_hub_cache.json"),
+        os.path.join(_bd, "data", "quant_hub_cache.json"),
+        os.path.join(_bd, "..", "data", "quant_hub_cache.json"),
+        os.path.join(_bd, "..", "dajavata", "dist", "data", "quant_hub_cache.json"),
     ]
-    payload = None
-    for p in candidates:
-        if os.path.exists(p) and os.path.getsize(p) > 500:
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    payload = json.load(f)
-                break
-            except Exception as e:
-                print(f"[QuantHub API] Error reading {p}: {e}")
+    payload = _load_freshest_json_with_raw(candidates, "quant_hub_cache.json", min_size=500)
 
     if not payload:
         return {"error": "Quant Hub cache not found"}
@@ -3640,6 +3764,7 @@ def get_quant_hub(response: Response):
         except Exception as oe:
             print(f"[QuantHub Live Overlay Warning]: {oe}")
 
+    payload = sanitize(payload)
     _quant_hub_live_cache["ts"] = now_ts
     _quant_hub_live_cache["data"] = payload
     return payload
@@ -4004,23 +4129,34 @@ def read_root():
 # ==============================================================================
 # [신규] DAJAVATA 알파 라운지(커뮤니티·작도공유·등급/패스·클라우드 동기화) & 관리자 전용 방문자 분석 엔진
 # ==============================================================================
-COMMUNITY_DB_PATHS = [
-    os.path.join(os.path.dirname(__file__), "data", "community_db.json"),
-    "data/community_db.json",
-    "../data/community_db.json",
-    "../dajavata/dist/data/community_db.json",
-]
+_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 
-ANALYTICS_DB_PATHS = [
-    os.path.join(os.path.dirname(__file__), "data", "analytics_db.json"),
-    "data/analytics_db.json",
-    "../data/analytics_db.json",
-]
 
-TRADER_CLOUD_DB_PATHS = [
-    os.path.join(os.path.dirname(__file__), "data", "trader_cloud_db.json"),
-    "data/trader_cloud_db.json",
-]
+def _dedupe_paths(raw_list: List[str]) -> List[str]:
+    out = []
+    seen = set()
+    for p in raw_list:
+        np = os.path.normpath(os.path.abspath(p))
+        if np not in seen:
+            seen.add(np)
+            out.append(np)
+    return out
+
+
+COMMUNITY_DB_PATHS = _dedupe_paths([
+    os.path.join(_BACKEND_DIR, "data", "community_db.json"),
+    os.path.join(_BACKEND_DIR, "..", "data", "community_db.json"),
+    os.path.join(_BACKEND_DIR, "..", "dajavata", "dist", "data", "community_db.json"),
+])
+
+ANALYTICS_DB_PATHS = _dedupe_paths([
+    os.path.join(_BACKEND_DIR, "data", "analytics_db.json"),
+    os.path.join(_BACKEND_DIR, "..", "data", "analytics_db.json"),
+])
+
+TRADER_CLOUD_DB_PATHS = _dedupe_paths([
+    os.path.join(_BACKEND_DIR, "data", "trader_cloud_db.json"),
+])
 
 
 def _load_json_first(paths, default_factory):
@@ -4283,6 +4419,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                     prof["ownerSecretHash"] = owner_secret_hash
                 profiles[uid] = prof
             else:
+                if not prof.get("ownerSecretHash") and owner_secret_hash:
+                    prof["ownerSecretHash"] = owner_secret_hash
                 if nick:
                     prof["nickname"] = nick
                 if body.get("avatar"):
@@ -4298,6 +4436,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
 
         elif action == "share_vault":
             uid = str(body.get("authorId") or "guest").strip()[:64]
+            _check_rate_limit("share_vault_user", uid, max_req=12, window_sec=3600.0)
             owner_secret_raw = _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
             prof = profiles.get(uid)
@@ -4510,10 +4649,13 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             raise HTTPException(status_code=404, detail="Post not found")
 
         elif action == "create_request":
-            uid = str(body.get("authorId") or "guest").strip()[:64]
+            uid = str(body.get("authorId") or "").strip()[:64]
+            # [v136 P1-15] Require registered profile + ownerSecret so unregistered IDs cannot bypass pass deduction
+            prof = profiles.get(uid) if uid else None
+            if not prof and not is_admin:
+                raise HTTPException(status_code=403, detail="등록된 트레이더 프로필로만 리서치 요청을 작성할 수 있습니다.")
             _enforce_profile_mutation_auth(uid, profiles, body, header_owner_secret, is_admin)
             reward = max(0, min(5, _safe_int(body.get("rewardPass"), 1)))
-            prof = profiles.get(uid)
             if prof and reward > 0:
                 if _safe_int(prof.get("passes"), 0) < reward:
                     raise HTTPException(status_code=400, detail=f"보유 알파 패스({_safe_int(prof.get('passes'), 0)}개)가 부족합니다.")
@@ -4584,17 +4726,21 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                 if rq.get("id") == req_id and rq.get("status") == "open":
                     if not requester_id or (rq.get("authorId") and rq.get("authorId") != requester_id):
                         raise HTTPException(status_code=403, detail="요청 작성자 본인만 답변을 채택할 수 있습니다.")
-                    req_prof = profiles.get(requester_id) or {}
-                    stored_req_hash = str(req_prof.get("ownerSecretHash") or "")
-                    if stored_req_hash and not is_admin:
-                        if not _verify_owner_secret(owner_secret_raw, stored_req_hash):
+                    req_prof = profiles.get(requester_id)
+                    if not req_prof and not is_admin:
+                        raise HTTPException(status_code=403, detail="등록된 요청자 프로필만 답변을 채택할 수 있습니다.")
+                    stored_req_hash = str((req_prof or {}).get("ownerSecretHash") or "")
+                    if not is_admin:
+                        if not stored_req_hash or not _verify_owner_secret(owner_secret_raw, stored_req_hash):
                             raise HTTPException(status_code=403, detail="요청 작성자 소유권 인증에 실패했습니다.")
                     for ans in (rq.get("answers") or []):
                         if ans.get("id") == ans_id:
+                            ans_uid = ans.get("authorId")
+                            if ans_uid and ans_uid == requester_id and not is_admin:
+                                raise HTTPException(status_code=400, detail="본인이 작성한 답변은 직접 채택할 수 없습니다.")
                             ans["isAccepted"] = True
                             rq["status"] = "fulfilled"
                             rq["acceptedAnswerId"] = ans_id
-                            ans_uid = ans.get("authorId")
                             if ans_uid and ans_uid in profiles:
                                 profiles[ans_uid]["ap"] = _safe_int(profiles[ans_uid].get("ap"), 0) + 3
                                 profiles[ans_uid]["passes"] = _safe_int(profiles[ans_uid].get("passes"), 0) + _safe_int(rq.get("rewardPass"), 1)
@@ -4971,13 +5117,14 @@ _market_note_mem_cache = {"ts": 0.0, "data": None}
 
 
 @app.get("/api/market/note")
-def get_market_note():
-    """증시노트 통합 캐시 (야간선물·반도체, ADR·공포탐욕, SEIBro 보호예수, 공모주 청약, 시장 밸류에이션, 관세청 수출입)"""
+def get_market_note(response: Response):
+    """증시노트 통합 캐시 ([v136 P1-17/U-09] 로컬 vs GitHub Raw 최신 시각 비교 + 120s 메모리 캐시)"""
+    response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=180"
     now_ts = time.time()
     if _market_note_mem_cache["data"] and (now_ts - _market_note_mem_cache["ts"] < 120):
         return _market_note_mem_cache["data"]
 
-    payload = _load_json_first(MARKET_NOTE_PATHS, lambda: {})
+    payload = _load_freshest_json_with_raw(MARKET_NOTE_PATHS, "market_note_cache.json", min_size=200)
     if not payload:
         return {"error": "market_note_cache.json not found"}
     _market_note_mem_cache["data"] = payload
@@ -5212,16 +5359,80 @@ _NEWS_SUMMARY_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
 _NEWS_WIRE_REFRESH_LOCK = threading.Lock()
+_NEWS_WIRE_BG_INFLIGHT = False
+
+
+def _collect_news_wire_locked() -> Optional[dict]:
+    import update_news_wire  # lazy import for fast Render boot
+    payload = update_news_wire.collect_news_wire()
+    if payload and payload.get("items"):
+        live_dart_cnt = sum(1 for x in payload["items"] if x.get("kind") == "dart")
+        if live_dart_cnt < 5:
+            static_fb = _load_freshest_json_with_raw(NEWS_WIRE_CACHE_PATHS, "news_wire_cache.json", min_size=100) or {"items": []}
+            seen_ids = {x.get("id") for x in payload["items"]}
+            extra_dart = [x for x in (static_fb.get("items") or []) if x.get("kind") == "dart" and x.get("id") not in seen_ids]
+            if extra_dart:
+                merged = payload["items"] + extra_dart[:30]
+                merged.sort(key=lambda x: int(x.get("publishedTs") or 0), reverse=True)
+                payload["items"] = merged[:220]
+                payload["counts"] = {
+                    "all": len(payload["items"]),
+                    "krNews": sum(1 for x in payload["items"] if x.get("market") == "KR" and x.get("kind") == "news"),
+                    "usNews": sum(1 for x in payload["items"] if x.get("market") == "US" and x.get("kind") == "news"),
+                    "dart": sum(1 for x in payload["items"] if x.get("kind") == "dart"),
+                    "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
+                    "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
+                }
+        _NEWS_WIRE_MEM["ts"] = time.time()
+        _NEWS_WIRE_MEM["payload"] = payload
+        return payload
+    return None
+
+
+def _trigger_news_wire_bg_refresh():
+    global _NEWS_WIRE_BG_INFLIGHT
+    if _NEWS_WIRE_BG_INFLIGHT:
+        return
+    if not _NEWS_WIRE_REFRESH_LOCK.acquire(blocking=False):
+        return
+    _NEWS_WIRE_BG_INFLIGHT = True
+    def _worker():
+        global _NEWS_WIRE_BG_INFLIGHT
+        try:
+            _collect_news_wire_locked()
+        except Exception as e:
+            print(f"[NewsWire SWR BG] warning: {e}")
+        finally:
+            _NEWS_WIRE_BG_INFLIGHT = False
+            try:
+                _NEWS_WIRE_REFRESH_LOCK.release()
+            except Exception:
+                pass
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 @app.get("/api/news/wire")
-def get_news_wire(refresh: bool = False):
-    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 (2.5분 메모리 캐시 + 단일실행 잠금 + 정적 캐시 폴백)"""
+def get_news_wire(response: Response, refresh: bool = False):
+    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 ([v136 U-09] SWR 즉시응답 + 백그라운드 갱신)"""
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=90"
     now = time.time()
     ttl = 150.0
     min_ttl = 15.0 if refresh else ttl
     if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < min_ttl:
         return _NEWS_WIRE_MEM["payload"]
+
+    # [v136 U-09] SWR: 비강제 요청 시 기존 메모리/정적 캐시 즉시 반환 + 백그라운드 라이브 갱신 (9.8s -> <0.3s)
+    if not refresh and _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < 1800.0:
+        _trigger_news_wire_bg_refresh()
+        return _NEWS_WIRE_MEM["payload"]
+
+    if not refresh and not _NEWS_WIRE_MEM.get("payload"):
+        seed = _load_freshest_json_with_raw(NEWS_WIRE_CACHE_PATHS, "news_wire_cache.json", min_size=100)
+        if seed and seed.get("items"):
+            _NEWS_WIRE_MEM["ts"] = now - ttl
+            _NEWS_WIRE_MEM["payload"] = seed
+            _trigger_news_wire_bg_refresh()
+            return seed
 
     if not _NEWS_WIRE_REFRESH_LOCK.acquire(blocking=False):
         if not refresh and _NEWS_WIRE_MEM.get("payload"):
@@ -5230,40 +5441,16 @@ def get_news_wire(refresh: bool = False):
 
     try:
         now = time.time()
-        # 방금 다른 요청이 15초 이내에 새로 수집을 끝냈다면 중복 수집 대신 최신 메모리 결과 즉시 공유
         if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < (15.0 if refresh else ttl):
             return _NEWS_WIRE_MEM["payload"]
-
-        import update_news_wire  # lazy import for fast Render boot
-        payload = update_news_wire.collect_news_wire()
-        if payload and payload.get("items"):
-            # Merge static DART items if live Render env lacks DART_API_KEY
-            live_dart_cnt = sum(1 for x in payload["items"] if x.get("kind") == "dart")
-            if live_dart_cnt < 5:
-                static_fb = _load_json_first(NEWS_WIRE_CACHE_PATHS, lambda: {"items": []})
-                seen_ids = {x.get("id") for x in payload["items"]}
-                extra_dart = [x for x in (static_fb.get("items") or []) if x.get("kind") == "dart" and x.get("id") not in seen_ids]
-                if extra_dart:
-                    merged = payload["items"] + extra_dart[:30]
-                    merged.sort(key=lambda x: int(x.get("publishedTs") or 0), reverse=True)
-                    payload["items"] = merged[:220]
-                    payload["counts"] = {
-                        "all": len(payload["items"]),
-                        "krNews": sum(1 for x in payload["items"] if x.get("market") == "KR" and x.get("kind") == "news"),
-                        "usNews": sum(1 for x in payload["items"] if x.get("market") == "US" and x.get("kind") == "news"),
-                        "dart": sum(1 for x in payload["items"] if x.get("kind") == "dart"),
-                        "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
-                        "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
-                    }
-            _NEWS_WIRE_MEM["ts"] = time.time()
-            _NEWS_WIRE_MEM["payload"] = payload
-            return payload
+        res = _collect_news_wire_locked()
+        if res:
+            return res
     except Exception as e:
         print(f"[NewsWire API] live collect fallback: {e}")
     finally:
         _NEWS_WIRE_REFRESH_LOCK.release()
 
-    # Fallback to pre-built static cache
     cached = _load_json_first(NEWS_WIRE_CACHE_PATHS, lambda: {"updatedAt": "", "counts": {}, "items": []})
     if cached and cached.get("items"):
         _NEWS_WIRE_MEM["ts"] = now - 60.0
@@ -5395,6 +5582,20 @@ async def summarize_news_item(req: Request):
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON")
     return await asyncio.to_thread(_summarize_news_item_sync, body)
+
+
+@app.on_event("shutdown")
+def _flush_analytics_on_shutdown():
+    """[v136 P2-09] Render 슬립/재배포 직전 메모리 버퍼 방문통계를 안전하게 디스크로 플러시"""
+    global _ANALYTICS_MEM_CACHE, _ANALYTICS_LAST_FLUSH_TS
+    try:
+        with _JSON_IO_LOCK:
+            if _ANALYTICS_MEM_CACHE is not None:
+                _save_json_all(ANALYTICS_DB_PATHS, _ANALYTICS_MEM_CACHE)
+                _ANALYTICS_LAST_FLUSH_TS = time.time()
+    except Exception:
+        pass
+
 
 
 

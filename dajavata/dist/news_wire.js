@@ -31,6 +31,7 @@
         liveRefreshing: false,
         activeTab: 'all',          // all | kr | us | disc | watch | saved
         discSub: 'all',            // all | dart | sec_8k | sec_form4
+        materialityFilter: 'all',  // [v136 U-08b] all | earnings | dilution | shareholder | insider
         highOnly: false,
         dedupeEnabled: true,
         autoSyncHoldings: true,
@@ -473,6 +474,16 @@
         return matchesManualWatchlist(item) || matchesSyncedPortfolio(item, syncedTerms);
     }
 
+    function classifyMaterialityTags(item) {
+        const hay = `${item.title || ''} ${item.titleOrig || ''} ${item.summary || ''} ${item.badge || ''}`;
+        const tags = [];
+        if (/(실적|잠정실적|영업이익|매출|어닝|서프라이즈|수주|공급계약|단일판매|계약체결|earnings|guidance|revenue|contract|order)/i.test(hay)) tags.push('earnings');
+        if (/(유상증자|유증|전환사채|신주인수권|CB|BW|EB|감자|관리종목|상장폐지|투자주의|거래정지|dilution|offering|bankruptcy)/i.test(hay)) tags.push('dilution');
+        if (/(자사주|자기주식|소각|배당|현금배당|중간배당|무상증자|액면분할|밸류업|buyback|repurchase|dividend|split)/i.test(hay)) tags.push('shareholder');
+        if (item.kind === 'sec_form4' || /(Form 4|내부자|임원|최대주주|대량보유|5%보고|insider|chief executive|director)/i.test(hay)) tags.push('insider');
+        return tags;
+    }
+
     function getFilteredItems() {
         const q = (state.searchQuery || '').trim().toLowerCase();
         const sourceList = state.activeTab === 'saved' ? state.bookmarks : state.items;
@@ -487,6 +498,10 @@
                 } else if (state.discSub !== 'all' && item.kind !== state.discSub) return false;
             }
             if (state.activeTab === 'watch' && !matchesWatchlist(item, syncedTerms)) return false;
+            if (state.materialityFilter && state.materialityFilter !== 'all') {
+                const mTags = classifyMaterialityTags(item);
+                if (!mTags.includes(state.materialityFilter)) return false;
+            }
             if (state.highOnly && item.importance !== 'high') return false;
             if (q) {
                 const hay = (
@@ -947,6 +962,10 @@
                 <div class="nw-card-footer">
                     <div class="nw-tickers">${tickersHtml}</div>
                     <div class="nw-actions">
+                        ${item.tickers && item.tickers.length ? `
+                            <button type="button" class="nw-bm-btn" data-nw-ks-code="${esc(item.tickers[0].code)}" data-nw-ks-name="${esc(item.tickers[0].name || item.tickers[0].code)}" title="종목 투자 논리·킬스위치 모달 열기">🛡️ 킬스위치</button>
+                            <button type="button" class="nw-bm-btn" data-nw-calc-code="${esc(item.tickers[0].code)}" data-nw-calc-name="${esc(item.tickers[0].name || item.tickers[0].code)}" data-nw-calc-mkt="${esc(item.tickers[0].market || item.market || 'KR')}" title="이 종목으로 리스크 계산기 열기">📐 계산기</button>
+                        ` : ''}
                         ${state.activeTab === 'saved' && item.tickers && item.tickers.length ? `
                             <button type="button" class="nw-memo-clip-btn" data-nw-add-memo="${esc(item.id)}" title="이 속보의 날짜와 제목 요약을 해당 종목 로컬 메모에 1줄 추가">
                                 📝 종목 메모에 추가
@@ -1219,6 +1238,15 @@
                     </div>
                 </section>
 
+                <section class="nw-mat-filter-bar" id="nw-mat-filter-bar" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:-4px 0 10px; padding:6px 10px; border-radius:9px; background:rgba(30,41,59,0.42); border:1px solid rgba(148,163,184,0.16); font-size:11.5px;">
+                    <span style="color:#94a3b8; font-weight:700; margin-right:4px;">🏷️ 핵심 공시·재료 필터:</span>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'all' ? ' active' : ''}" data-nw-mat="all">전체</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'earnings' ? ' active' : ''}" data-nw-mat="earnings">💰 실적·수주</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'dilution' ? ' active' : ''}" data-nw-mat="dilution">⚠️ 유증·CB·감자</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'shareholder' ? ' active' : ''}" data-nw-mat="shareholder">🏛️ 자사주·배당</button>
+                    <button type="button" class="nw-preset-chip${state.materialityFilter === 'insider' ? ' active' : ''}" data-nw-mat="insider">👤 내부자 Form 4</button>
+                </section>
+
                 ${state.activeTab === 'disc' ? `
                     <div class="nw-subfilters">
                         <button type="button" class="nw-sub-btn${state.discSub === 'all' ? ' active' : ''}" data-nw-disc="all">전체 공시 (${discCnt})</button>
@@ -1381,6 +1409,34 @@
                     }
                 } catch (err) {}
                 render();
+                return;
+            }
+            const matBtn = e.target.closest('[data-nw-mat]');
+            if (matBtn) {
+                state.materialityFilter = matBtn.getAttribute('data-nw-mat') || 'all';
+                state.visibleLimit = INITIAL_VISIBLE;
+                render();
+                return;
+            }
+            const ksBtn = e.target.closest('[data-nw-ks-code]');
+            if (ksBtn) {
+                const c = ksBtn.getAttribute('data-nw-ks-code');
+                const n = ksBtn.getAttribute('data-nw-ks-name') || c;
+                if (c && window.DajavataPro && typeof window.DajavataPro.openThesisModal === 'function') {
+                    window.DajavataPro.openThesisModal(c, n);
+                } else if (c && typeof window.openStockBriefingModal === 'function') {
+                    window.openStockBriefingModal({ code: c, name: n });
+                }
+                return;
+            }
+            const calcBtn = e.target.closest('[data-nw-calc-code]');
+            if (calcBtn) {
+                const c = calcBtn.getAttribute('data-nw-calc-code');
+                const n = calcBtn.getAttribute('data-nw-calc-name') || c;
+                const m = calcBtn.getAttribute('data-nw-calc-mkt') || 'KR';
+                if (c && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                    window.TraderRoom.navigate('trader-calc', { code: c, stockName: n, assetType: m === 'US' ? 'us' : 'krx' });
+                }
                 return;
             }
             const discBtn = e.target.closest('[data-nw-disc]');

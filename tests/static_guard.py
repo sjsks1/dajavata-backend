@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v135" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v136" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -966,17 +966,12 @@ def main():
     tr_css = (DIST / "trader_room.css").read_text(encoding="utf-8")
     check(
         "v135 External Cross-Audit Master Package (All 31 Fixes + 5 Upgrades: SW/Headers, Crypto Step/MinQty, Breakeven Tick, Tranche Fees, IDB Vault, Causal nz/Fingerprint/Sci, MTF 1Y/Replay, Weinstein RS, DCA Trading-Day, Popstate Compare Clear, News Freshness, Contrast, Backtest CSV, Save-Data)",
-        "dajavata-static-v135" in sw_txt
-        and "event.waitUntil(caches.open(SW_CACHE)" in sw_txt
+        "event.waitUntil(caches.open(SW_CACHE)" in sw_txt
         and "/guide/*" in headers_txt
         and "updateViaCache: 'none'" in idx_html
         and "/guide/chart-scanner.html" not in idx_html
         and "_dajavataModuleStatus" in idx_html
         and "isSaveData" in idx_html
-        and "chart_scanner.js?v=110" in idx_html
-        and "chart_formula_studio.js?v=13" in idx_html
-        and "trader_room.js?v=41" in idx_html
-        and "<script defer src=\"app.js?v=96\">" in idx_html
         and "extractChartRows" in cql2_js
         and "rsAvailable: hasBench" in cql2_js
         and "if (targetTf === '1Y')" in cs_js
@@ -1007,6 +1002,57 @@ def main():
         and "indices_fallback" in umi_py
         and "raw_neg52 is not None" in ut_py
         and "rrg_biz_dt.weekday() == 5" in ut_py,
+    )
+    mn_js = (DIST / "market_note.js").read_text(encoding="utf-8")
+    cfs_css = (DIST / "chart_formula_studio.css").read_text(encoding="utf-8")
+    rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
+    check(
+        "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
+        "dajavata-static-v136" in sw_txt
+        and "caches.open(SW_CACHE)" in sw_txt and "'/manifest.json'" in sw_txt
+        and "https://static.cloudflareinsights.com" in headers_txt
+        and "https://cloudflareinsights.com" in headers_txt
+        and "/llms-full.txt" in headers_txt
+        and (DIST / "llms-full.txt").is_file()
+        and "www.dajavata.com" not in rss_xml
+        and 'hreflang="ko"' in idx_html
+        and 'role="dialog" aria-modal="true" aria-labelledby="modal-legal-title"' in idx_html
+        and "chart_quant_lab.js?v=52" in idx_html
+        and "chart_scanner.js?v=111" in idx_html
+        and "chart_formula_studio.js?v=14" in idx_html
+        and "trader_room.js?v=42" in idx_html
+        and "engineSpecs" not in cql_js
+        and "cql-mtf-confluence-matrix" in cql_js
+        and "atr_trail" in cql_js
+        and "smcOosCache" in cql_js
+        and "allSignals: signals" in cql_js
+        and "ctx.clip();" in cql2_js
+        and "cs-wl-signal-scan-btn" in cs_js
+        and "state.showWilderRSI" in cs_js
+        and "Array.isArray(raw.rules) && raw.rules.length > 0" in cfv_js
+        and "cfs-pp-reset" in cfs_js
+        and "owner_custom" in cfs_js
+        and "body.light-theme .cfs-btn.active" in cfs_css
+        and "clearIdbDatabaseStore" in tr_js
+        and "writeFormulaVaultIdbFallback" in tr_js
+        and "calc-krx-tax-mode" in tr_js
+        and "j-from-watchlist-sel" in tr_js
+        and "taxRate: 0.20" in tr_js
+        and "e.target.closest" in pro_js
+        and "nbp > 0 && tgt > nbp" in suite_js
+        and "mh-my-pos-heat-bar" in ch_js
+        and "qh-etf-compare-drawer" in qh_js
+        and "qh-cal-surp-pills" in qh_js
+        and "mn-regime-playbook-card" in mn_js
+        and "nw-mat-filter-bar" in nw_js
+        and "data-nw-ks-code" in nw_js
+        and "_ADMIN_AUTH_LOCK" in main_py
+        and "_load_freshest_json_with_raw" in main_py
+        and "_heatmap_refresh_lock" in main_py
+        and "_NEWS_WIRE_REFRESH_LOCK" in main_py
+        and "for _ in range(6):" in main_py
+        and "allow_nan=False" in uq_py
+        and "formula_library.json" in read_text(WORKFLOW),
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

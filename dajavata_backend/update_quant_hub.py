@@ -262,7 +262,7 @@ def build_kr_rising_and_promising(all_stocks, theme_details):
         })
 
     kr_rising = {
-        "asOf": datetime.datetime.now().strftime("%Y-%m-%d"),
+        "asOf": datetime.datetime.now(KST).strftime("%Y-%m-%d"),
         "universe": len(universe),
         "counts": {k: len(v) for k, v in signal_lists.items()},
         "top": kr_top_picks,
@@ -1328,13 +1328,18 @@ def main():
         {"y": 2021, "n": 135}, {"y": 2022, "n": 115}, {"y": 2023, "n": 128},
         {"y": 2024, "n": 116}, {"y": 2025, "n": 109}, {"y": 2026, "n": kr_ipo_total_2026}
     ]
+    # [v136 P1-18] Dynamically compute 2026 IPO proceeds instead of static hardcode
+    proc_2026 = kr_ipo_proceeds_by_year.get("2026") or {}
+    co_2026 = round(float(proc_2026.get("co") or 0.0), 2)
+    spac_2026 = round(float(proc_2026.get("spac") or 0.0), 2)
     kr_ipo_proceeds_list = [
         {"y": 2015, "co": 4.2, "spac": 0.4}, {"y": 2016, "co": 6.4, "spac": 0.3},
         {"y": 2017, "co": 7.8, "spac": 0.4}, {"y": 2018, "co": 2.9, "spac": 0.3},
         {"y": 2019, "co": 3.5, "spac": 0.4}, {"y": 2020, "co": 5.9, "spac": 0.5},
         {"y": 2021, "co": 20.4, "spac": 0.8}, {"y": 2022, "co": 16.1, "spac": 0.7},
         {"y": 2023, "co": 3.9, "spac": 0.6}, {"y": 2024, "co": 4.5, "spac": 0.5},
-        {"y": 2025, "co": 5.2, "spac": 0.5}, {"y": 2026, "co": 5.3, "spac": 0.4}
+        {"y": 2025, "co": 5.2, "spac": 0.5},
+        {"y": 2026, "co": co_2026 if co_2026 > 0 else 5.3, "spac": spac_2026 if spac_2026 > 0 else 0.4}
     ]
     if cur_year_int > 2026:
         for y_extra in range(2027, cur_year_int + 1):
@@ -1358,20 +1363,27 @@ def main():
         spx_monthly.append([spx_raw[-1][0], spx_raw[-1][1]])
 
     # Build Net Liquidity series: Fed Assets (walcl, $M) - TGA (tga, $M) - RRP (rrp, $B) in $Trillions
-    walcl_list = (liq_raw.get("walcl") or [])[-80:]
-    tga_rows = [x for x in (liq_raw.get("tga") or []) if isinstance(x, list) and len(x) >= 2]
-    tga_map = {x[0]: float(x[1]) for x in tga_rows}
-    rrp_list = (liq_raw.get("rrp") or [])[-120:]
+    # [v136 P1-18] Chronological date-aligned join for both TGA & ON RRP (fixes subtracting today's single RRP from 80 historical weeks)
+    walcl_list = [x for x in (liq_raw.get("walcl") or []) if isinstance(x, list) and len(x) >= 2][-80:]
+    tga_rows = sorted([x for x in (liq_raw.get("tga") or []) if isinstance(x, list) and len(x) >= 2], key=lambda x: str(x[0]))
+    rrp_all_rows = sorted([x for x in (liq_raw.get("rrp") or []) if isinstance(x, list) and len(x) >= 2], key=lambda x: str(x[0]))
+    rrp_list = rrp_all_rows[-120:]
     vix_list = (liq_raw.get("vix") or [])[-120:]
     net_liq_series = []
-    last_rrp = float(rrp_list[-1][1]) if rrp_list else 0.2
-    last_tga = float(tga_rows[-1][1]) if tga_rows else 750000.0
+    t_idx = 0
+    r_idx = 0
+    cur_tga = float(tga_rows[0][1]) if tga_rows else 750000.0
+    cur_rrp = float(rrp_all_rows[0][1]) if rrp_all_rows else 0.2
     for dt_w, w_val in walcl_list:
-        if dt_w in tga_map:
-            last_tga = tga_map[dt_w]
-        t_val = last_tga
-        net_t = round((float(w_val) / 1e6) - (float(t_val) / 1e6) - (float(last_rrp) / 1e3), 3)
-        net_liq_series.append([dt_w, net_t, round(float(w_val) / 1e6, 2), round(float(t_val) / 1e6, 2)])
+        dt_s = str(dt_w)
+        while t_idx < len(tga_rows) and str(tga_rows[t_idx][0]) <= dt_s:
+            cur_tga = float(tga_rows[t_idx][1])
+            t_idx += 1
+        while r_idx < len(rrp_all_rows) and str(rrp_all_rows[r_idx][0]) <= dt_s:
+            cur_rrp = float(rrp_all_rows[r_idx][1])
+            r_idx += 1
+        net_t = round((float(w_val) / 1e6) - (cur_tga / 1e6) - (cur_rrp / 1e3), 3)
+        net_liq_series.append([dt_s, net_t, round(float(w_val) / 1e6, 2), round(cur_tga / 1e6, 2)])
 
     # Trim macro time-series for compact fast loading while supporting all 10 Money Flow charts
     comp_obj = ipo_stats.get("companies") or {}
@@ -1882,6 +1894,29 @@ def main():
             cur_cot[sym_k] = p_rows
     payload["money_flow"]["cot"] = cur_cot
 
+    # [v136 P1-18] Preserve previous KR sections on transient upstream failure (matching US safeguards)
+    prev_rising_kr_top = ((prev_cache.get("rising") or {}).get("kr") or {}).get("top") or []
+    cur_rising_kr_top = (payload["rising"].get("kr") or {}).get("top") or []
+    if (not cur_rising_kr_top or _dropped_too_much(len(cur_rising_kr_top), len(prev_rising_kr_top), 10)) and prev_rising_kr_top:
+        payload["rising"]["kr"] = prev_cache["rising"]["kr"]
+
+    for kr_sec, min_b in (("promising", 10), ("market_view", 10), ("peer", 5), ("etf_finder", 10), ("guru", 2)):
+        prev_kr_v = (prev_cache.get(kr_sec) or {}).get("kr") or []
+        cur_kr_v = (payload.get(kr_sec) or {}).get("kr") or []
+        if (not cur_kr_v or (isinstance(prev_kr_v, list) and _dropped_too_much(len(cur_kr_v), len(prev_kr_v), min_b))) and prev_kr_v:
+            payload[kr_sec]["kr"] = prev_kr_v
+
+    def _clean_nan_rec(obj):
+        if isinstance(obj, float):
+            return 0.0 if (math.isnan(obj) or math.isinf(obj)) else obj
+        if isinstance(obj, dict):
+            return {k: _clean_nan_rec(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_clean_nan_rec(v) for v in obj]
+        return obj
+
+    payload = _clean_nan_rec(payload)
+
     # Save and sync to all 3 data directories atomically (Rule #1.4 in AGENTS.md)
     target_dirs = [
         os.path.join(BASE_DIR, "data"),
@@ -1893,7 +1928,7 @@ def main():
         out_file = os.path.join(d, "quant_hub_cache.json")
         tmp_file = out_file + ".tmp"
         with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
+            json.dump(payload, f, ensure_ascii=False, allow_nan=False)
         os.replace(tmp_file, out_file)
         size_kb = os.path.getsize(out_file) / 1024
         print(f"Saved: {out_file} ({size_kb:.1f} KB)")

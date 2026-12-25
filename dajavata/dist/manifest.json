@@ -29,10 +29,10 @@
       "url": "/?view=scanner"
     },
     {
-      "name": "수학 자료실 (MATH)",
-      "short_name": "수학 자료실",
-      "description": "핵심 수학 개념, 공식 유도 및 퀀트 수리 아카이브",
-      "url": "/math/"
+      "name": "글로벌 퀀트 허브 (QUANT)",
+      "short_name": "퀀트 허브",
+      "description": "한·미 급등 초입 포착, ETF 파인더, 증시 캘린더 및 머니 플로우",
+      "url": "/?view=quant&tab=quant-rising"
     }
   ],
   "icons": [

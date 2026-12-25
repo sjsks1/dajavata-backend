@@ -1183,8 +1183,8 @@
                     <button type="button" class="al-pill-btn ${state.vaultMarket === 'US' ? 'active' : ''}" data-vault-mkt="US">🇺🇸 미국주식</button>
                 </div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                    <input type="text" id="al-vault-search" class="al-search-input" placeholder="종목명, 티커, 작도 기법(ICT/피보나치) 검색..." value="${esc(state.vaultSearch)}">
-                    <select id="al-vault-sort" class="al-search-input" style="min-width:140px;">
+                    <input type="text" id="al-vault-search" class="al-search-input" aria-label="알파 볼트 종목 및 작도 검색" placeholder="종목명, 티커, 작도 기법(ICT/피보나치) 검색..." value="${esc(state.vaultSearch)}">
+                    <select id="al-vault-sort" class="al-search-input" aria-label="알파 볼트 정렬 기준" style="min-width:140px;">
                         <option value="imports" ${state.vaultSort === 'imports' ? 'selected' : ''}>많이 적용한 순</option>
                         <option value="likes" ${state.vaultSort === 'likes' ? 'selected' : ''}>추천 많은 순</option>
                         <option value="latest" ${state.vaultSort === 'latest' ? 'selected' : ''}>최신 등록 순</option>
@@ -2705,7 +2705,7 @@
 
     // 외부 공개 API
     window.CommunityHub = {
-        navigate(tabAction) {
+        navigate(tabAction, opts = {}) {
             state.currentTab = tabAction || 'community-vault';
 
             const defaultView = document.getElementById('default-view-container');
@@ -2734,6 +2734,23 @@
             document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
             const activeLi = document.querySelector(`.menu-section li[data-action="${state.currentTab}"]`);
             if (activeLi) activeLi.classList.add('active');
+
+            if (typeof window.closeMobileSidebarDrawer === 'function') {
+                try { window.closeMobileSidebarDrawer(); } catch (e) {}
+            } else {
+                const sb = document.querySelector('.sidebar');
+                const bd = document.getElementById('mobile-sidebar-backdrop');
+                if (sb) sb.classList.remove('mobile-open');
+                if (bd) bd.classList.remove('active');
+            }
+            if (!opts || !opts.skipUrlPush) {
+                try {
+                    const nextUrl = `?view=community&tab=${encodeURIComponent(state.currentTab)}`;
+                    if (window.location.search !== nextUrl) {
+                        window.history.pushState({ view: 'community', tab: state.currentTab }, '', window.location.pathname + nextUrl);
+                    }
+                } catch (e) {}
+            }
 
             trackVisitorActivity('알파 라운지 (' + state.currentTab.replace('community-', '') + ')');
             render();
@@ -4624,7 +4641,14 @@
                 } catch (e) {}
                 try {
                     const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
-                    if (tdb && Array.isArray(tdb.plans)) tdb.plans.forEach(p => { if (p.stockCode) mySet.add(String(p.stockCode).toUpperCase()); if (p.stockName) mySet.add(String(p.stockName).toUpperCase()); });
+                    if (tdb && Array.isArray(tdb.plans)) {
+                        tdb.plans.forEach(p => {
+                            if (!p || p.isSample === true || p.id === 'plan-sample-1') return;
+                            if (p.status && p.status !== '진행중' && p.status !== '초안') return;
+                            if (p.stockCode) mySet.add(String(p.stockCode).toUpperCase());
+                            if (p.stockName) mySet.add(String(p.stockName).toUpperCase());
+                        });
+                    }
                 } catch (e) {}
                 try {
                     const nw = JSON.parse(localStorage.getItem('dajavata_news_watch_v1') || '[]');
@@ -5142,12 +5166,75 @@
         pills.push(`<button type="button" class="mh-mp-pill${d7Lock > 0 ? ' warn' : ''}" data-mp-act="lockup">🚨 D-7 의무보유 해제 <b>${d7Lock}건</b>${d7High > 0 ? ` (5%↑ ${d7High})` : ''}</button>`);
         pills.push(`<button type="button" class="mh-mp-pill streak" data-mp-act="routine">🔥 연속 마켓체크 <b>${streak}일</b> · 1분 루틴 →</button>`);
 
+        // [v136 U-06] Conditional 1-line My Positions & Portfolio Heat Strip (0px for new visitors)
+        let myPosHtml = '';
+        try {
+            const wlRaw = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+            const wlArr = Array.isArray(wlRaw) ? wlRaw : [];
+            const activeHoldings = wlArr.filter(w => w && (Number(w.qty || 0) > 0 || Number(w.stopPrice || 0) > 0 || Number(w.targetPrice || 0) > 0));
+            if (activeHoldings.length > 0) {
+                const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+                const prof = (tdb && tdb.profile) || {};
+                const fx = (window.TraderRoom && typeof window.TraderRoom.getLiveUsdKrw === 'function') ? Number(window.TraderRoom.getLiveUsdKrw()) || 1400 : 1400;
+                const capKrw = (Number(prof.accountBalance) || 10000000) + (Number(prof.usdAccountBalance) || 0) * fx;
+                const maxHeatPct = Number(prof.maxHeatPct) || 5.0;
+                let openRiskKrw = 0, heldCnt = 0;
+                const chips = [];
+                activeHoldings.forEach((w) => {
+                    const code = String(w.code || '').trim().toUpperCase();
+                    const isUs = /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code) && !/^[0-9][0-9A-Z]{5}$/.test(code);
+                    const qty = Number(w.qty || 0);
+                    const avg = Number(w.avgPrice || 0);
+                    const sl = Number(w.stopPrice || 0);
+                    const tp = Number(w.targetPrice || 0);
+                    const liveQ = window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function' ? window.DajavataLiveQuotes.getStockQuote(code) : null;
+                    const px = (liveQ && Number(liveQ.price) > 0) ? Number(liveQ.price) : Number(w.lastPrice || avg || 0);
+                    if (qty > 0 && avg > 0) {
+                        heldCnt++;
+                        const isShort = w.direction === 'Short';
+                        if (isShort && sl > avg) openRiskKrw += (sl - avg) * qty * (isUs ? fx : 1);
+                        else if (!isShort && sl > 0 && sl < avg) openRiskKrw += (avg - sl) * qty * (isUs ? fx : 1);
+                    }
+                    if (chips.length < 4) {
+                        const pnlPct = (avg > 0 && px > 0) ? (((w.direction === 'Short' ? (avg - px) : (px - avg)) / avg) * 100) : null;
+                        const hitSl = sl > 0 && px > 0 && (w.direction === 'Short' ? px >= sl : px <= sl);
+                        const hitTp = tp > 0 && px > 0 && (w.direction === 'Short' ? px <= tp : px >= tp);
+                        const flag = hitSl ? '🚨SL' : (hitTp ? '🎯TP' : '');
+                        const pctTxt = pnlPct != null ? ` ${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%` : '';
+                        const cls = hitSl ? 'warn' : (pnlPct != null && pnlPct >= 0 ? 'streak' : '');
+                        chips.push(`<button type="button" class="mh-mp-pill ${cls}" data-mh-pos-code="${esc(code)}" data-mh-pos-name="${esc(w.name || code)}">${flag ? flag + ' ' : ''}${esc(w.name || code)}<b>${pctTxt}</b></button>`);
+                    }
+                });
+                const heatPct = capKrw > 0 ? (openRiskKrw / capKrw) * 100 : 0;
+                const heatWarn = heatPct > maxHeatPct;
+                myPosHtml = `
+                    <div id="mh-my-pos-heat-bar" class="mh-macro-pulse-bar" style="margin-top:6px; border-color:${heatWarn ? 'rgba(244,63,94,0.45)' : 'rgba(56,189,248,0.28)'};">
+                        <button type="button" class="mh-mp-pill ${heatWarn ? 'warn' : ''}" data-mp-act="watchlist" title="실시간 워치리스트 · Portfolio Heat 상세 보기">
+                            📌 내 포지션 <b>${heldCnt || activeHoldings.length}종목</b> · Heat <b>${heatPct.toFixed(2)}%</b> / ${maxHeatPct.toFixed(1)}%
+                        </button>
+                        ${chips.join('')}
+                        <button type="button" class="mh-mp-pill" data-mp-act="watchlist">워치리스트 전체 →</button>
+                    </div>
+                `;
+            }
+        } catch (e) {}
+
         slot.style.display = 'block';
-        slot.innerHTML = `<div class="mh-macro-pulse-bar">${pills.join('')}</div>`;
+        slot.innerHTML = `<div class="mh-macro-pulse-bar">${pills.join('')}</div>${myPosHtml}`;
+        slot.querySelectorAll('[data-mh-pos-code]').forEach(b => {
+            b.addEventListener('click', () => {
+                const c = b.getAttribute('data-mh-pos-code');
+                const n = b.getAttribute('data-mh-pos-name') || c;
+                if (c && typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(c, n);
+            });
+        });
         slot.querySelectorAll('[data-mp-act]').forEach(b => {
             b.addEventListener('click', () => {
                 const a = b.getAttribute('data-mp-act');
-                if (a === 'routine') {
+                if (a === 'watchlist') {
+                    if (window.DajavataPro && typeof window.DajavataPro.navigate === 'function') window.DajavataPro.navigate('pro-watchlist');
+                    else if (window.TraderRoom) window.TraderRoom.navigate('trader-today');
+                } else if (a === 'routine') {
                     const rt = document.getElementById('dj-routine-desk-mount');
                     if (rt && rt.offsetParent !== null) rt.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     else if (window.TraderRoom) window.TraderRoom.navigate('trader-today');

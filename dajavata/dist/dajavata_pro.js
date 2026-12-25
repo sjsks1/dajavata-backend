@@ -1797,7 +1797,8 @@
         try {
             const tdb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
             (Array.isArray(tdb.plans) ? tdb.plans : []).forEach(pl => {
-                if (!pl || (pl.status && pl.status !== '진행중' && pl.status !== '초안' && pl.status !== '대기' && pl.status !== '관찰중')) return;
+                if (!pl || pl.isSample === true || pl.id === 'plan-sample-1') return;
+                if (pl.status && pl.status !== '진행중' && pl.status !== '초안' && pl.status !== '대기' && pl.status !== '관찰중') return;
                 if (pl.stockCode || pl.code) regStock(pl.stockCode || pl.code, pl.stockName || pl.name, pl.entryPrice);
             });
         } catch (e) {}
@@ -2204,7 +2205,7 @@
             capKrw = (Number(prof.accountBalance) || 0) + (Number(prof.usdAccountBalance) || 0) * fx;
             maxHeatPct = Number(prof.maxHeatPct) || 5.0;
             const plans = Array.isArray(tdb.plans) ? tdb.plans : [];
-            openPlans = plans.filter(p => p && (p.status === '진행중' || p.status === '초안')).length;
+            openPlans = plans.filter(p => p && !p.isSample && p.id !== 'plan-sample-1' && (p.status === '진행중' || p.status === '초안')).length;
             const journal = (Array.isArray(tdb.journal) ? tdb.journal : [])
                 .filter(j => j && !j.isSample && j.id !== 'journal-sample-1' && j.status !== 'snapshot' && Number(j.shares || 0) > 0 && String(j.exitDate || '').trim() !== '')
                 .slice()
@@ -2838,10 +2839,12 @@
                     cmdkActiveIdx = Number(row.getAttribute('data-cmdk-idx'));
                     highlightCmdkRow();
                 });
-                row.addEventListener('click', () => {
+                row.addEventListener('click', (e) => {
                     const idx = Number(row.getAttribute('data-cmdk-idx'));
                     const item = cmdkFlatItems[idx];
-                    if (item) executeCmdkItem(item);
+                    const subBtn = e && e.target && e.target.closest ? e.target.closest('.pro-cmdk-act-btn') : null;
+                    const subAct = subBtn ? (subBtn.getAttribute('data-sub') || 'default') : 'default';
+                    if (item) executeCmdkItem(item, subAct);
                 });
             });
             return;
@@ -3374,62 +3377,62 @@
                 <div class="pro-filter-grid">
                     <div class="pro-filter-field">
                         <label>종목명 / ${isUsMkt ? '티커' : '종목코드'} 검색</label>
-                        <input type="text" class="pro-input" data-sf="query" value="${esc(f.query)}" placeholder="${isUsMkt ? '예: NVDA, Apple, TSLA' : '예: 삼성, 반도체, 005930'}">
+                        <input type="text" class="pro-input" data-sf="query" aria-label="종목명 또는 코드 검색" value="${esc(f.query)}" placeholder="${isUsMkt ? '예: NVDA, Apple, TSLA' : '예: 삼성, 반도체, 005930'}">
                     </div>
                     <div class="pro-filter-field">
                         <label>${isUsMkt ? '시가총액 ($M, 백만달러)' : '시가총액 (억 원)'}</label>
                         <div class="pro-range-row">
-                            <input type="number" class="pro-input" data-sf="minMarcapEok" value="${esc(f.minMarcapEok)}" placeholder="${isUsMkt ? '최소(예: 1000=$1B)' : '최소(예: 1000)'}">
+                            <input type="number" class="pro-input" data-sf="minMarcapEok" aria-label="최소 시가총액" value="${esc(f.minMarcapEok)}" placeholder="${isUsMkt ? '최소(예: 1000=$1B)' : '최소(예: 1000)'}">
                             <span>~</span>
-                            <input type="number" class="pro-input" data-sf="maxMarcapEok" value="${esc(f.maxMarcapEok)}" placeholder="최대">
+                            <input type="number" class="pro-input" data-sf="maxMarcapEok" aria-label="최대 시가총액" value="${esc(f.maxMarcapEok)}" placeholder="최대">
                         </div>
                     </div>
                     <div class="pro-filter-field">
                         <label>당일 등락률 (%)</label>
                         <div class="pro-range-row">
-                            <input type="number" step="0.5" class="pro-input" data-sf="minDay1" value="${esc(f.minDay1)}" placeholder="최소">
+                            <input type="number" step="0.5" class="pro-input" data-sf="minDay1" aria-label="최소 당일 등락률" value="${esc(f.minDay1)}" placeholder="최소">
                             <span>~</span>
-                            <input type="number" step="0.5" class="pro-input" data-sf="maxDay1" value="${esc(f.maxDay1)}" placeholder="최대">
+                            <input type="number" step="0.5" class="pro-input" data-sf="maxDay1" aria-label="최대 당일 등락률" value="${esc(f.maxDay1)}" placeholder="최대">
                         </div>
                     </div>
                     <div class="pro-filter-field">
                         <label>${isUsMkt ? '1M / 반등 모멘텀 (%)' : '3일 합산 등락률 (%)'}</label>
                         <div class="pro-range-row">
-                            <input type="number" step="0.5" class="pro-input" data-sf="minDay3" value="${esc(f.minDay3)}" placeholder="최소">
+                            <input type="number" step="0.5" class="pro-input" data-sf="minDay3" aria-label="최소 3일 등락률" value="${esc(f.minDay3)}" placeholder="최소">
                             <span>~</span>
-                            <input type="number" step="0.5" class="pro-input" data-sf="maxDay3" value="${esc(f.maxDay3)}" placeholder="최대">
+                            <input type="number" step="0.5" class="pro-input" data-sf="maxDay3" aria-label="최대 3일 등락률" value="${esc(f.maxDay3)}" placeholder="최대">
                         </div>
                     </div>
                     <div class="pro-filter-field">
                         <label>PER (배, 적자 제외 시 최소 1)</label>
                         <div class="pro-range-row">
-                            <input type="number" step="0.5" class="pro-input" data-sf="minPer" value="${esc(f.minPer)}" placeholder="최소(예: 1)">
+                            <input type="number" step="0.5" class="pro-input" data-sf="minPer" aria-label="최소 PER" value="${esc(f.minPer)}" placeholder="최소(예: 1)">
                             <span>~</span>
-                            <input type="number" step="0.5" class="pro-input" data-sf="maxPer" value="${esc(f.maxPer)}" placeholder="최대(예: 15)">
+                            <input type="number" step="0.5" class="pro-input" data-sf="maxPer" aria-label="최대 PER" value="${esc(f.maxPer)}" placeholder="최대(예: 15)">
                         </div>
                     </div>
                     <div class="pro-filter-field">
                         <label>PBR (배)</label>
                         <div class="pro-range-row">
-                            <input type="number" step="0.1" class="pro-input" data-sf="minPbr" value="${esc(f.minPbr)}" placeholder="최소(예: 0.2)">
+                            <input type="number" step="0.1" class="pro-input" data-sf="minPbr" aria-label="최소 PBR" value="${esc(f.minPbr)}" placeholder="최소(예: 0.2)">
                             <span>~</span>
-                            <input type="number" step="0.1" class="pro-input" data-sf="maxPbr" value="${esc(f.maxPbr)}" placeholder="최대(예: 1.0)">
+                            <input type="number" step="0.1" class="pro-input" data-sf="maxPbr" aria-label="최대 PBR" value="${esc(f.maxPbr)}" placeholder="최대(예: 1.0)">
                         </div>
                     </div>
                     <div class="pro-filter-field">
                         <label>52주 고점 대비 낙폭 (% 음수)</label>
                         <div class="pro-range-row">
-                            <input type="number" step="1" class="pro-input" data-sf="minOffHigh52" value="${esc(f.minOffHigh52)}" placeholder="최소(예: -50)">
+                            <input type="number" step="1" class="pro-input" data-sf="minOffHigh52" aria-label="최소 52주 고점 대비 낙폭" value="${esc(f.minOffHigh52)}" placeholder="최소(예: -50)">
                             <span>~</span>
-                            <input type="number" step="1" class="pro-input" data-sf="maxOffHigh52" value="${esc(f.maxOffHigh52)}" placeholder="최대(예: -15)">
+                            <input type="number" step="1" class="pro-input" data-sf="maxOffHigh52" aria-label="최대 52주 고점 대비 낙폭" value="${esc(f.maxOffHigh52)}" placeholder="최대(예: -15)">
                         </div>
                     </div>
                     <div class="pro-filter-field">
                         <label>${isUsMkt ? '고점 대비 낙폭지수 (0~100)' : '52주 바닥권 소외지수 (0~100)'}</label>
                         <div class="pro-range-row">
-                            <input type="number" step="5" class="pro-input" data-sf="minNeglect52" value="${esc(f.minNeglect52)}" placeholder="최소">
+                            <input type="number" step="5" class="pro-input" data-sf="minNeglect52" aria-label="최소 소외지수" value="${esc(f.minNeglect52)}" placeholder="최소">
                             <span>~</span>
-                            <input type="number" step="5" class="pro-input" data-sf="maxNeglect52" value="${esc(f.maxNeglect52)}" placeholder="최대">
+                            <input type="number" step="5" class="pro-input" data-sf="maxNeglect52" aria-label="최대 소외지수" value="${esc(f.maxNeglect52)}" placeholder="최대">
                         </div>
                     </div>
                 </div>

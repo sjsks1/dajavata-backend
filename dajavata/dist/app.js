@@ -5195,7 +5195,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div id="sb-local-memo-bar" class="sb-local-memo-bar">
                         <div class="sb-memo-row">
                             <span class="sb-memo-lbl">📝 내 종목 메모</span>
-                            <input type="text" id="sb-memo-input" class="sb-memo-input" maxlength="140" placeholder="진입 조건·손절 메모·핵심 모멘텀 한 줄 기록 (자동 저장)..." autocomplete="off">
+                            <input type="text" id="sb-memo-input" class="sb-memo-input" aria-label="내 종목 한 줄 메모" maxlength="140" placeholder="진입 조건·손절 메모·핵심 모멘텀 한 줄 기록 (자동 저장)..." autocomplete="off">
                             <span id="sb-memo-saved" class="sb-memo-saved"></span>
                         </div>
                         <div class="sb-tag-row" id="sb-tag-row">

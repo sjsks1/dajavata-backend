@@ -144,7 +144,8 @@
             });
             const plans = (tdb && Array.isArray(tdb.plans)) ? tdb.plans : [];
             plans.forEach(pl => {
-                if (!pl || (pl.status && pl.status !== '진행중' && pl.status !== '초안' && pl.status !== '대기' && pl.status !== '관찰중')) return;
+                if (!pl || pl.isSample === true || pl.id === 'plan-sample-1') return;
+                if (pl.status && pl.status !== '진행중' && pl.status !== '초안' && pl.status !== '대기' && pl.status !== '관찰중') return;
                 const code = String(pl.stockCode || pl.code || '').trim();
                 const name = String(pl.stockName || pl.name || code).trim();
                 const key = (code || name).toUpperCase();
@@ -3526,7 +3527,7 @@
         let reqSharesText = '목표 평단가는 현재 평단가와 추가매수가 사이여야 합니다.';
         const isUsdLike = avgCalcState.currency === 'USD';
         const fmtAvgPx = (v) => isUsdLike ? `$${fmtNum(v, 2)}` : `${fmtNum(Math.round(v))}원`;
-        if (tgt > nbp && tgt < avgCalcState.curPrice && avgCalcState.curQty > 0) {
+        if (nbp > 0 && tgt > nbp && tgt < avgCalcState.curPrice && avgCalcState.curQty > 0) {
             const reqQty = isUsdLike
                 ? Number(((avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp)).toFixed(2))
                 : Math.ceil((avgCalcState.curQty * (avgCalcState.curPrice - tgt)) / (tgt - nbp));
@@ -3653,8 +3654,10 @@
                 const avg = Number(w.avgPrice || 0);
                 const last = Number(w.lastPrice || 0);
                 const qty = Number(w.qty || 0);
-                if (isUs && qty > 0 && avg > 0 && last > 0 && last < avg) {
-                    const lossUsd = (last - avg) * qty; // negative
+                const isShort = w.direction === 'Short';
+                const unrealizedUsd = isShort ? ((avg - last) * qty) : ((last - avg) * qty);
+                if (isUs && qty > 0 && avg > 0 && last > 0 && unrealizedUsd < 0) {
+                    const lossUsd = unrealizedUsd; // negative
                     const lossKrw = Math.round(Math.abs(lossUsd) * fx);
                     out.push({
                         code,

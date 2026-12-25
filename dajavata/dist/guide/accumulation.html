@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>외국인·기관 추정 매집 가격대 & 미국 대량거래 VPVR | DAJAVATA(다자바타)</title>
+  <title>외국인·기관 추정 매집 가격대 &amp; 미국 대량거래 VPVR | DAJAVATA(다자바타)</title>
   <meta name="description" content="KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.">
   <link rel="canonical" href="https://dajavata.com/guide/accumulation">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="DAJAVATA">
-  <meta property="og:title" content="외국인·기관 추정 매집 가격대 & 미국 대량거래 VPVR | DAJAVATA(다자바타)">
+  <meta property="og:title" content="외국인·기관 추정 매집 가격대 &amp; 미국 대량거래 VPVR | DAJAVATA(다자바타)">
   <meta property="og:description" content="KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.">
   <meta property="og:url" content="https://dajavata.com/guide/accumulation">
   <meta property="og:image" content="https://dajavata.com/og-image.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#0a0b10">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"외국인·기관 추정 매집 가격대 & 미국 대량거래 VPVR | DAJAVATA(다자바타)","description":"KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.","url":"https://dajavata.com/guide/accumulation","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"매집대·VPVR","item":"https://dajavata.com/guide/accumulation"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","name":"외국인·기관 추정 매집 가격대 &amp; 미국 대량거래 VPVR | DAJAVATA(다자바타)","description":"KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.","url":"https://dajavata.com/guide/accumulation","inLanguage":"ko-KR"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"DAJAVATA 메인","item":"https://dajavata.com/"},{"@type":"ListItem","position":2,"name":"기능 가이드","item":"https://dajavata.com/guide/"},{"@type":"ListItem","position":3,"name":"매집대·VPVR","item":"https://dajavata.com/guide/accumulation"}]}]}</script>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <style>
@@ -57,7 +57,7 @@
         <a href="/guide/">전체 가이드</a>
         <a href="/guide/chart-scanner">차트 스캐너</a>
         <a href="/guide/formula-studio">보조지표 도서관</a>
-        <a href="/guide/accumulation">매집대·VPVR</a>
+        <a href="/guide/accumulation" aria-current="page">매집대·VPVR</a>
         <a href="/guide/risk-calculator">리스크 계산기</a>
         <a href="/guide/us-calendar">증시 캘린더</a>
         <a href="/guide/etf-compare">ETF·RRG</a>
@@ -68,11 +68,11 @@
   <main class="container">
     <article class="card">
       <span class="badge">FEATURE GUIDE · INVESTOR ACCUMULATION</span>
-      <h1>외국인·기관 추정 매집 가격대 & 미국 대량거래 VPVR</h1>
+      <h1>외국인·기관 추정 매집 가격대 &amp; 미국 대량거래 VPVR</h1>
       <p class="lead">KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.</p>
       <div class="grid">
         <div class="mini"><strong>KRX 외국인·기관 추정 평단가</strong><p>최근 거래일 순매수 수량과 OHLC 체결 구간을 결합해 외국인·기관의 핵심 매집 구간과 현재가 괴리율을 시각화합니다.</p></div>
-        <div class="mini"><strong>미국주식 VPVR & Anchor VWAP</strong><p>주체별 공시가 없는 미국 종목은 로드된 실제 캔들 거래량 분포(VPVR)와 핵심 매물대(Value Area)로 대체 분석합니다.</p></div>
+        <div class="mini"><strong>미국주식 VPVR &amp; Anchor VWAP</strong><p>주체별 공시가 없는 미국 종목은 로드된 실제 캔들 거래량 분포(VPVR)와 핵심 매물대(Value Area)로 대체 분석합니다.</p></div>
         <div class="mini"><strong>실측 vs 후보 투명 분리</strong><p>가격 모멘텀 후보와 실제 외인·기관 순매수 실측 확인 데이터를 명확히 구분해 표기합니다.</p></div>
       </div>
       <div class="cta-row">

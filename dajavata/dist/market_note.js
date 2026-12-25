@@ -800,7 +800,52 @@
             `;
         }).join('');
 
+        // [v136 U-08a] Deterministic Pre-Market Regime & 1R Sizing Playbook Card
+        const mqp = (state.data && state.data.macro_quant_pulse) || {};
+        const vixTerm = mqp.vixTerm || {};
+        const vixRatio = Number(vixTerm.ratio);
+        const semiAvgNum = Number(ob.semiAvgPct || 0);
+        const krScoreNum = Number((kr && kr.score) != null ? kr.score : 50);
+        let regimePts = 0;
+        const regimeReasons = [];
+        if (Number.isFinite(vixRatio)) {
+            if (vixRatio >= 1.0) { regimePts -= 2; regimeReasons.push(`VIX 백워데이션(${vixRatio.toFixed(2)})`); }
+            else if (vixRatio <= 0.88) { regimePts += 1; regimeReasons.push(`VIX 안정 콘탱고(${vixRatio.toFixed(2)})`); }
+        }
+        if (kpAdr >= 120 || kqAdr >= 120) { regimePts -= 1; regimeReasons.push(`ADR 과열(${kpAdr.toFixed(0)}%)`); }
+        else if (kpAdr > 0 && kpAdr <= 75) { regimePts += 1; regimeReasons.push(`ADR 침체·반등권(${kpAdr.toFixed(0)}%)`); }
+        if (semiAvgNum >= 1.5) { regimePts += 1; regimeReasons.push(`반도체 강세(${fmtChg(semiAvgNum)})`); }
+        else if (semiAvgNum <= -1.5) { regimePts -= 1; regimeReasons.push(`반도체 약세(${fmtChg(semiAvgNum)})`); }
+        if (krScoreNum <= 25) { regimePts -= 1; regimeReasons.push(`공포 국면(${krScoreNum}점)`); }
+        else if (krScoreNum >= 55 && krScoreNum <= 75) { regimePts += 1; regimeReasons.push(`건전 탐욕(${krScoreNum}점)`); }
+        const regimeCfg = regimePts <= -2
+            ? { badge: '🔴 방어 레짐 · 0.5R 축소 권장', riskPct: 0.5, border: 'rgba(244,63,94,0.45)', bg: 'rgba(244,63,94,0.10)', guide: '변동성 확대·과열 구간입니다. 신규 돌파 추격을 자제하고 1회 리스크를 절반(0.5R)으로 축소하세요.' }
+            : (regimePts >= 1
+                ? { badge: '🟢 정상·우호 레짐 · 1.0R 표준 운용', riskPct: 1.0, border: 'rgba(16,185,129,0.45)', bg: 'rgba(16,185,129,0.10)', guide: '변동성 구조와 반도체·심리 지표가 우호적입니다. 계획된 주도주 돌파/눌림 타점에 표준 1.0R 운용이 가능합니다.' }
+                : { badge: '🟡 중립·선별 레짐 · 0.75R 권장', riskPct: 0.75, border: 'rgba(245,158,11,0.45)', bg: 'rgba(245,158,11,0.10)', guide: '혼조·방향성 탐색 구간입니다. 확실한 A급 주도주만 선별 진입하고 0.75R 비중으로 방어력을 유지하세요.' });
+
+        const playbookHtml = `
+            <div class="mn-panel" id="mn-regime-playbook-card" style="margin-bottom:14px; border-color:${regimeCfg.border}; background:${regimeCfg.bg};">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                    <div style="flex:1; min-width:240px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+                            <span style="font-size:13.5px; font-weight:900;">🧭 장전 레짐 &amp; 1R 사이징 플레이북</span>
+                            <span class="mn-badge-risk" style="border:1px solid ${regimeCfg.border}; font-weight:800;">${regimeCfg.badge}</span>
+                        </div>
+                        <div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
+                            ${esc(regimeCfg.guide)}
+                            ${regimeReasons.length ? ` <span style="opacity:0.85;">(${esc(regimeReasons.join(' · '))})</span>` : ''}
+                        </div>
+                    </div>
+                    <button type="button" class="mn-pill-btn active" data-mn-open-calc-risk="${regimeCfg.riskPct}" style="padding:8px 14px; font-weight:800; white-space:nowrap;">
+                        📐 권장 ${regimeCfg.riskPct}R로 리스크 계산기 열기 →
+                    </button>
+                </div>
+            </div>
+        `;
+
         return `
+            ${playbookHtml}
             <div class="mn-split-terminal">
                 <div class="mn-panel">
                     <h3>
@@ -1228,6 +1273,7 @@
             if (tdb && Array.isArray(tdb.plans)) {
                 tdb.plans.forEach(pl => {
                     if (!pl || typeof pl !== 'object') return;
+                    if (pl.id === 'plan-sample-1' || pl.isSample === true) return;
                     if (!pl.status || pl.status === '진행중' || pl.status === '초안') {
                         addItem(pl.code || pl.symbol || pl.stockCode, pl.stockName || pl.name);
                     }
@@ -1753,6 +1799,14 @@
             `;
 
             root.addEventListener('click', (ev) => {
+                const riskCalcBtn = ev.target.closest('[data-mn-open-calc-risk]');
+                if (riskCalcBtn) {
+                    const rVal = parseFloat(riskCalcBtn.getAttribute('data-mn-open-calc-risk')) || 1.0;
+                    if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        window.TraderRoom.navigate('trader-calc', { riskValue: rVal });
+                    }
+                    return;
+                }
                 const deskEl = ev.target.closest('[data-mn-desk]');
                 if (deskEl) {
                     const did = deskEl.getAttribute('data-mn-desk');

@@ -668,9 +668,9 @@
       "tags": ["캔들색칠", "영웅문", "BWMFI", "거래량"],
       "params": {},
       "rules": [
-        { "name": "추세 가속 · Green (효율↑·거래량↑)", "color": "#10b981", "tip": "거래량과 가격 변동폭이 동시에 확장 · 현재 방향 추세가 이어질 확률이 높습니다.", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB > B(1) and V > V(1)" },
-        { "name": "변곡 응축 · Squat (효율↓·거래량↑)", "color": "#f59e0b", "tip": "거래량은 늘었는데 몸통은 압축 · 매수/매도 정면충돌로 곧 강한 방향 폭발·변곡 임박!", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB < B(1) and V > V(1)" },
-        { "name": "속임수 주의 · Fake (효율↑·거래량↓)", "color": "#38bdf8", "tip": "거래량 뒷받침 없이 가격만 출렁임 · 추격 매수 주의(단기 속임수 경계).", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB > B(1) and V < V(1)" },
+        { "name": "추세 가속 · Green (효율↑·거래량↑)", "color": "#10b981", "tip": "거래량과 가격 변동폭이 동시에 확장 · 현재 방향 추세가 이어질 확률이 높습니다.", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB >= B(1) and V >= V(1)" },
+        { "name": "변곡 응축 · Squat (효율↓·거래량↑)", "color": "#f59e0b", "tip": "거래량은 늘었는데 몸통은 압축 · 매수/매도 정면충돌로 곧 강한 방향 폭발·변곡 임박!", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB < B(1) and V >= V(1)" },
+        { "name": "속임수 주의 · Fake (효율↑·거래량↓)", "color": "#38bdf8", "tip": "거래량 뒷받침 없이 가격만 출렁임 · 추격 매수 주의(단기 속임수 경계).", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB >= B(1) and V < V(1)" },
         { "name": "관망 휴지기 · Fade (효율↓·거래량↓)", "color": "#64748b", "tip": "거래량과 변동폭이 함께 감소 · 시장 관심 저하 및 에너지 소강 상태.", "enabled": true, "code": "B = (H - L) / max(V, 1) * 1000000;\nB < B(1) and V < V(1)" }
       ]
     }

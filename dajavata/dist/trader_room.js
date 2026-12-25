@@ -804,6 +804,7 @@
             entryPrice: hasValidEntry ? entryNum : '',
             stopPrice: hasValidStop ? stopNum : '',
             targetPrice: hasValidTarget ? targetNum : '',
+            riskValue: (Number.isFinite(Number(p.riskValue)) && Number(p.riskValue) > 0) ? Number(p.riskValue) : '',
             isExternalHandoff,
             hasValidExternalPrices: hasValidEntry && hasValidStop,
         };
@@ -817,7 +818,7 @@
             defaultRiskPercent: 1.0,  // 거래당 1R = 1% (10만원)
             maxHeatPct: 5.0,          // 최대 Portfolio Heat 한도 (%)
             dailyLossLimitR: 2.0,     // 일일 최대 손실 한도 (R)
-            taxRate: 0.18,            // 국내 주식 거래세 0.18%
+            taxRate: 0.20,            // 2026 국내 주식 거래세 0.20% (ETF 0.00%)
             feeRate: 0.015,           // 증권사 위탁수수료 0.015%
             nextFocusTask: "손절 원칙 엄수 및 1회 거래당 1R(10만원) 리스크 한도 준수하기"
         },
@@ -975,6 +976,7 @@
             { key: 'dajavata_visit_streak_v1', label: '연속 방문 스트릭 기록', type: 'json' },
             { key: 'dajavata_thesis_checks_v1', label: '종목별 투자 논리 · 킬스위치 규칙', type: 'json' },
             { key: 'dajavata_theme_cap_v1', label: '테마 집중도 한도 설정', type: 'raw' },
+            { key: 'dajavata_ind_bar_collapsed_v1', label: '차트 보조지표 바 접기 설정', type: 'raw' },
             { key: 'dajavata_formula_vault_v1', label: '커스텀 수식 스튜디오 저장고 (IndexedDB)', type: 'json' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
@@ -1013,7 +1015,23 @@
                     if (type === 'raw') {
                         stores[key] = raw;
                     } else {
-                        try { stores[key] = JSON.parse(raw); } catch (e) { stores[key] = raw; }
+                        try {
+                            const parsed = JSON.parse(raw);
+                            if (key === 'dajavata_formula_vault_v1' && Array.isArray(parsed)) {
+                                let meta = {};
+                                try { meta = JSON.parse(localStorage.getItem('dajavata_formula_meta_v1') || '{}') || {}; } catch (em) {}
+                                stores[key] = {
+                                    schema: 'dajavata_formula_vault_v1',
+                                    formulas: parsed,
+                                    activeIds: Array.isArray(meta.activeIds) ? meta.activeIds : [],
+                                    hiddenIds: Array.isArray(meta.hiddenIds) ? meta.hiddenIds : [],
+                                    favorites: Array.isArray(meta.favorites) ? meta.favorites : [],
+                                    ui: (meta.ui && typeof meta.ui === 'object') ? meta.ui : {}
+                                };
+                            } else {
+                                stores[key] = parsed;
+                            }
+                        } catch (e) { stores[key] = raw; }
                     }
                 } catch (e) {}
             });
@@ -1096,6 +1114,9 @@
                     } else if (k === 'dajavata_formula_vault_v1' && window.ChartFormulaVault) {
                         const fRes = window.ChartFormulaVault.importAllSync(val, { merge: false });
                         if (fRes && fRes.ok === false) throw new Error(fRes.error || '손상된 수식 보관함 데이터');
+                    } else if (k === 'dajavata_formula_vault_v1') {
+                        const parsedF = typeof val === 'string' ? JSON.parse(val) : val;
+                        this.writeFormulaVaultIdbFallback(parsedF);
                     } else if (spec.type === 'raw') {
                         let rawStr = typeof val === 'string' ? val : String(val);
                         // v2 호환: raw 값이 JSON 문자열로 이중 따옴표 저장된 경우 안전 언래핑
@@ -1149,6 +1170,19 @@
             this.WORKSPACE_VAULT_KEYS.forEach(({ key }) => {
                 if (!snapshotKeySet.has(key)) {
                     try { localStorage.removeItem(key); } catch (e) {}
+                    if (key === 'dajavata_user_drawings_v1') {
+                        if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.importAll === 'function') {
+                            try { window.DajavataDrawingsVault.importAll({ _schema: 'dajavata_drawings_v2', order: [], items: {} }, { merge: false }); } catch (e) {}
+                        }
+                        this.clearIdbDatabaseStore('dajavata_drawings_idb_v1', 'drawings');
+                    }
+                    if (key === 'dajavata_formula_vault_v1') {
+                        try { localStorage.removeItem('dajavata_formula_meta_v1'); } catch (e) {}
+                        if (window.ChartFormulaVault && typeof window.ChartFormulaVault.resetAll === 'function') {
+                            try { window.ChartFormulaVault.resetAll(); } catch (e) {}
+                        }
+                        this.clearIdbDatabaseStore('dajavata_formula_vault_idb_v1', 'formulas');
+                    }
                 }
             });
             const applied = this.applySelectedStores(latest.stores, keys);
@@ -1161,6 +1195,71 @@
                 alert(`⚠️ 일부 모듈(${applied.length}/${keys.length})만 롤백되었습니다. 추가 복구 시도를 위해 직전 스냅샷은 삭제하지 않고 유지했습니다.`);
             }
             if (onSuccess) onSuccess();
+        },
+        clearIdbDatabaseStore(dbName, storeName) {
+            return new Promise((resolve) => {
+                if (typeof indexedDB === 'undefined') { resolve(false); return; }
+                let settled = false;
+                const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+                try {
+                    const req = indexedDB.open(dbName, 1);
+                    req.onupgradeneeded = () => {};
+                    req.onerror = () => done(false);
+                    req.onsuccess = () => {
+                        const db = req.result;
+                        try {
+                            if (!db.objectStoreNames.contains(storeName)) { db.close(); done(true); return; }
+                            const tx = db.transaction(storeName, 'readwrite');
+                            tx.objectStore(storeName).clear();
+                            tx.oncomplete = () => { try { db.close(); } catch (e) {} done(true); };
+                            tx.onerror = () => { try { db.close(); } catch (e) {} done(false); };
+                        } catch (e) { try { db.close(); } catch (e2) {} done(false); }
+                    };
+                } catch (e) { done(false); }
+            });
+        },
+        writeFormulaVaultIdbFallback(payload) {
+            const obj = (payload && typeof payload === 'object') ? payload : {};
+            const formulas = Array.isArray(obj) ? obj : (Array.isArray(obj.formulas) ? obj.formulas : []);
+            const meta = {
+                activeIds: Array.isArray(obj.activeIds) ? obj.activeIds : [],
+                hiddenIds: Array.isArray(obj.hiddenIds) ? obj.hiddenIds : [],
+                favorites: Array.isArray(obj.favorites) ? obj.favorites : [],
+                ui: (obj.ui && typeof obj.ui === 'object') ? obj.ui : {}
+            };
+            try { localStorage.setItem('dajavata_formula_meta_v1', JSON.stringify(meta)); } catch (e) {}
+            try {
+                const rawJson = JSON.stringify(formulas);
+                if (rawJson.length <= 450000) localStorage.setItem('dajavata_formula_vault_v1', rawJson);
+                else localStorage.removeItem('dajavata_formula_vault_v1');
+            } catch (e) {}
+            if (typeof indexedDB === 'undefined') return Promise.resolve(false);
+            return new Promise((resolve) => {
+                let settled = false;
+                const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+                try {
+                    const req = indexedDB.open('dajavata_formula_vault_idb_v1', 1);
+                    req.onupgradeneeded = () => {
+                        const db = req.result;
+                        if (!db.objectStoreNames.contains('formulas')) {
+                            db.createObjectStore('formulas', { keyPath: 'id' });
+                        }
+                    };
+                    req.onerror = () => done(false);
+                    req.onsuccess = () => {
+                        const db = req.result;
+                        try {
+                            if (!db.objectStoreNames.contains('formulas')) { db.close(); done(false); return; }
+                            const tx = db.transaction('formulas', 'readwrite');
+                            const st = tx.objectStore('formulas');
+                            st.clear();
+                            formulas.forEach((f) => { if (f && f.id) st.put(f); });
+                            tx.oncomplete = () => { try { db.close(); } catch (e) {} done(true); };
+                            tx.onerror = () => { try { db.close(); } catch (e) {} done(false); };
+                        } catch (e) { try { db.close(); } catch (e2) {} done(false); }
+                    };
+                } catch (e) { done(false); }
+            });
         },
         readFormulaVaultIdbFallback() {
             // [v135 P1-13] Read IndexedDB formula store directly when ChartFormulaVault is not yet loaded and >450KB shadow was cleared
@@ -1777,9 +1876,14 @@
             const lossPerUnit = priceDiff * multiplier;
             if (lossPerUnit <= 0) return null;
 
-            // [P0-05] 비용 포함 시 단위당 예상 손실 + 역검산 기반 최대 수량 내림(Floor) 산정
+            // [P0-05 / v136 P1-12 + U-05] 비용 포함 시 단위당 예상 손실 + 2026 KRX 거래세(일반 0.20% / ETF 0.00%) + 증권사 수수료율 반영
             const customFeePctRaw = parseFloat(params.customFeePct);
             const customFeeRate = (Number.isFinite(customFeePctRaw) && customFeePctRaw >= 0) ? (customFeePctRaw / 100) : 0.001;
+            const krxIsEtf = !!params.krxIsEtf;
+            const krxFeePctRaw = parseFloat(params.krxFeePct);
+            const krxBuyFeeRate = (Number.isFinite(krxFeePctRaw) && krxFeePctRaw >= 0) ? (krxFeePctRaw / 100) : 0.00015;
+            const krxSellTaxRate = krxIsEtf ? 0 : 0.0020; // 2026년 코스피·코스닥 증권거래세 0.20% (국내상장 ETF 0.00%)
+            const krxSellTotalRate = krxBuyFeeRate + krxSellTaxRate;
 
             const calcStopLossForQty = (q) => {
                 if (!(q > 0)) return 0;
@@ -1787,7 +1891,7 @@
                 if (!includeFees) return baseLoss;
                 const qNotional = q * entryPrice * multiplier;
                 if (assetType === 'krx') {
-                    return baseLoss + (qNotional * 0.00015) + (q * stopLoss * multiplier * 0.00195);
+                    return baseLoss + (qNotional * krxBuyFeeRate) + (q * stopLoss * multiplier * krxSellTotalRate);
                 }
                 if (assetType === 'futures') {
                     return baseLoss + (q * 4.5);
@@ -1808,7 +1912,7 @@
             let rawMaxQty = allowedRisk / lossPerUnit;
             if (includeFees) {
                 if (assetType === 'krx') {
-                    effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * 0.00015) + (stopLoss * multiplier * 0.00195);
+                    effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * krxBuyFeeRate) + (stopLoss * multiplier * krxSellTotalRate);
                     rawMaxQty = allowedRisk / effectiveRiskPerUnit;
                 } else if (assetType === 'futures') {
                     effectiveRiskPerUnit = lossPerUnit + 4.5;
@@ -1921,10 +2025,10 @@
 
             if (includeFees && qty > 0) {
                 if (assetType === 'krx') {
-                    // 매수 0.015% + 매도 0.195% (거래세 0.18% + 수수료 0.015%)
-                    const buyFee = notionalValue * 0.00015;
-                    const targetSellFee = (qty * (targetPrice || entryPrice)) * 0.00195;
-                    const stopSellFee = (qty * stopLoss) * 0.00195;
+                    // 2026 매수 수수료(기본 0.015%) + 매도(거래세 일반 0.20%/ETF 0.00% + 수수료)
+                    const buyFee = notionalValue * krxBuyFeeRate;
+                    const targetSellFee = (qty * (targetPrice || entryPrice)) * krxSellTotalRate;
+                    const stopSellFee = (qty * stopLoss) * krxSellTotalRate;
                     feeCost = buyFee + targetSellFee;
                     stopFeeCost = buyFee + stopSellFee;
                     // [P1-04] 비용 차감 후 음수 순손익을 0으로 클램프하지 않고 정직하게 보존
@@ -2943,7 +3047,7 @@
                 <div class="tw-modal">
                     <div class="tw-modal-header">
                         <h3><i class="ph ph-hand-palm" style="color:var(--pos);"></i> 뇌동 방지 비진입 기록</h3>
-                        <button class="tw-icon-btn btn-close-modal"><i class="ph ph-x"></i></button>
+                        <button type="button" class="tw-icon-btn btn-close-modal" aria-label="닫기"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="tw-modal-body">
                         <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">
@@ -3478,6 +3582,7 @@
                         }
                     }
                     const isKospi = passedMarket.includes('KOSPI');
+                    const isKrEtfDefault = /ETF|KODEX|TIGER|ACE|RISE|SOL|PLUS|HANARO|TIMEFOLIO/i.test(`${passedName} ${passedMarket}`);
                     dynamicFields.innerHTML = `
                         <div class="tw-input-grid-2">
                             <div class="tw-form-group">
@@ -3500,8 +3605,30 @@
                                 <div id="calc-stock-autocomplete" class="tw-stock-autocomplete-dropdown" style="display:none;"></div>
                             </div>
                         </div>
+                        <div class="tw-input-grid-2" style="margin-top:8px;">
+                            <div class="tw-form-group">
+                                <label>2026 거래세 유형 (일반 vs ETF)</label>
+                                <div class="tw-input-wrapper">
+                                    <select id="calc-krx-tax-mode">
+                                        <option value="stock" ${!isKrEtfDefault ? 'selected' : ''}>KRX 일반주식 (매도 거래세 0.20%)</option>
+                                        <option value="etf" ${isKrEtfDefault ? 'selected' : ''}>국내상장 ETF/ETN (거래세 0.00% 비과세)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="tw-form-group">
+                                <label>증권사 위탁수수료 (편도)</label>
+                                <div class="tw-input-wrapper">
+                                    <select id="calc-krx-fee-preset">
+                                        <option value="0.015" selected>표준 온라인 (0.015%)</option>
+                                        <option value="0.004">우대·유관기관 제비용 (0.004%)</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
                     `;
-                    feeLabel.textContent = "국내 주식 세금(0.18%) 및 위탁수수료(0.015%) 실질 손익 반영";
+                    feeLabel.textContent = isKrEtfDefault
+                        ? "국내상장 ETF 거래세 비과세(0.00%) · 위탁수수료(0.015%) 실질 손익 반영"
+                        : "2026 국내주식 거래세(0.20%) 및 위탁수수료(0.015%) 실질 손익 반영";
                     capitalUnit.textContent = "원";
                     unitEntry.textContent = "원";
                     unitStop.textContent = "원";
@@ -4039,7 +4166,7 @@
                     inp.addEventListener('input', recalc);
                     inp.addEventListener('change', recalc);
                 });
-                const dynamicSelects = container.querySelectorAll('#calc-market, #calc-us-fractional, #calc-crypto-lev');
+                const dynamicSelects = container.querySelectorAll('#calc-market, #calc-us-fractional, #calc-crypto-lev, #calc-krx-tax-mode, #calc-krx-fee-preset');
                 dynamicSelects.forEach(sel => {
                     sel.addEventListener('change', recalc);
                 });
@@ -4150,6 +4277,15 @@
                     badgeTargetTicks.textContent = `기대폭: 0`;
                 }
 
+                const krxTaxModeVal = container.querySelector('#calc-krx-tax-mode')?.value || 'stock';
+                const krxFeePctVal = parseFloat(container.querySelector('#calc-krx-fee-preset')?.value);
+                if (currentAsset === 'krx' && feeLabel) {
+                    const fPctTxt = Number.isFinite(krxFeePctVal) ? krxFeePctVal.toFixed(3) : '0.015';
+                    feeLabel.textContent = krxTaxModeVal === 'etf'
+                        ? `국내상장 ETF 거래세 비과세(0.00%) · 위탁수수료(${fPctTxt}%) 실질 손익 반영`
+                        : `2026 국내주식 거래세(0.20%) 및 위탁수수료(${fPctTxt}%) 실질 손익 반영`;
+                }
+
                 const params = {
                     assetType: currentAsset,
                     capital: capitalInput.value,
@@ -4160,6 +4296,8 @@
                     targetPrice: targetInput.value,
                     direction: currentDirection,
                     includeFees: feeCheck.checked,
+                    krxIsEtf: krxTaxModeVal === 'etf',
+                    krxFeePct: Number.isFinite(krxFeePctVal) ? krxFeePctVal : 0.015,
                     futuresSymbol: container.querySelector('#calc-futures-symbol')?.value || 'NQ',
                     cryptoSymbol: container.querySelector('#calc-crypto-symbol')?.value || 'BTCUSDT',
                     cryptoLeverage: parseFloat(container.querySelector('#calc-crypto-lev')?.value) || 1,
@@ -4354,10 +4492,12 @@
                         // [v135 P1-09] Include fees consistently in 3-tranche blended risk & R:R when includeFees is active
                         const customFeePctVal = parseFloat(params.customFeePct);
                         const customFeeRt = (Number.isFinite(customFeePctVal) && customFeePctVal >= 0) ? (customFeePctVal / 100) : 0.001;
+                        const krxBuyRt = (Number.isFinite(parseFloat(params.krxFeePct)) ? parseFloat(params.krxFeePct) : 0.015) / 100;
+                        const krxSellRt = krxBuyRt + (params.krxIsEtf ? 0 : 0.0020);
                         const calcBlendedRoundTripFee = (qUse, avgIn, pxOut) => {
                             if (!params.includeFees || !(qUse > 0)) return 0;
                             const inNotional = qUse * avgIn * res.multiplier;
-                            if (currentAsset === 'krx') return (inNotional * 0.00015) + (qUse * pxOut * res.multiplier * 0.00195);
+                            if (currentAsset === 'krx') return (inNotional * krxBuyRt) + (qUse * pxOut * res.multiplier * krxSellRt);
                             if (currentAsset === 'futures') return qUse * 4.5;
                             if (currentAsset === 'us') return Math.max(1, inNotional * 0.0005);
                             if (currentAsset === 'crypto') return inNotional * 0.0008;
@@ -4497,6 +4637,7 @@
                                 targetPrice: parseFloat(targetInput.value) || 0,
                                 shares: res.qty,
                                 unitName: res.unitName,
+                                pointValue: res.multiplier || 1,
                                 capital: parseFloat(capitalInput.value),
                                 riskAmount: res.allowedRisk,
                                 totalAmount: res.notionalValue,
@@ -4527,6 +4668,13 @@
             }
 
             // AI 차트 스캐너 등 외부에서 전달된 타점 파라미터가 있다면 우선 주입
+            if (initialParams.riskValue !== '' && initialParams.riskValue !== undefined && Number(initialParams.riskValue) > 0) {
+                riskMode = 'percent';
+                riskValInput.value = String(initialParams.riskValue);
+                container.querySelectorAll('.tw-risk-pill').forEach(p => {
+                    p.classList.toggle('active', p.getAttribute('data-val') === String(initialParams.riskValue));
+                });
+            }
             if (initialParams.entryPrice !== '' && initialParams.entryPrice !== undefined) entryInput.value = initialParams.entryPrice;
             else entryInput.value = "";
             if (initialParams.stopPrice !== '' && initialParams.stopPrice !== undefined) stopInput.value = initialParams.stopPrice;
@@ -4897,6 +5045,7 @@
                                 <label>목표 손익비 (RR)</label>
                                 <div class="tw-input-wrapper">
                                     <input type="number" id="plan-calc-rr" step="0.1" value="${calcData ? formatNumber(calcData.rrRatio, 1) : '2.0'}">
+                                    <input type="hidden" id="plan-calc-point-value" value="${calcData && calcData.pointValue ? calcData.pointValue : 1}">
                                 </div>
                             </div>
                         </div>
@@ -5086,11 +5235,13 @@
                         { label: "1R 리스크 한도 준수", checked: container.querySelector('#chk-rule-3').checked },
                         { label: "충동 배제 타점", checked: container.querySelector('#chk-rule-4').checked }
                     ],
+                    pointValue: parseFloat(container.querySelector('#plan-calc-point-value')?.value) || 1,
                     riskCalc: {
                         entryPrice: parseFloat(container.querySelector('#plan-calc-entry').value) || 0,
                         stopLoss: parseFloat(container.querySelector('#plan-calc-stop').value) || 0,
                         targetPrice: parseFloat(container.querySelector('#plan-calc-target').value) || 0,
                         shares: parseFloat(container.querySelector('#plan-calc-shares').value) || 0,
+                        pointValue: parseFloat(container.querySelector('#plan-calc-point-value')?.value) || 1,
                         rrRatio: parseFloat(container.querySelector('#plan-calc-rr').value) || 0
                     }
                 };
@@ -6079,15 +6230,24 @@
                     : null));
             const plannedShares = Number((matchedPlan && matchedPlan.riskCalc && matchedPlan.riskCalc.shares) || (matchedPlan && matchedPlan.shares) || 0);
             let matchedWl = null;
+            let activeWlHoldings = [];
             if (!isEdit) {
                 try {
                     const wlArr = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
-                    if (Array.isArray(wlArr) && (planCodeNorm || planNameNorm)) {
-                        matchedWl = wlArr.find(w => Number(w.qty || 0) > 0
-                            && ((planCodeNorm && String(w.code || '').toUpperCase() === planCodeNorm) || (planNameNorm && w.name === planNameNorm))) || null;
+                    if (Array.isArray(wlArr)) {
+                        activeWlHoldings = wlArr.filter(w => w && Number(w.qty || 0) > 0);
+                        if (planCodeNorm || planNameNorm) {
+                            matchedWl = activeWlHoldings.find(w =>
+                                (planCodeNorm && String(w.code || '').toUpperCase() === planCodeNorm) || (planNameNorm && w.name === planNameNorm)) || null;
+                        }
                     }
                 } catch (e) {}
             }
+            const srcCodeUpper = String((src && (src.stockCode || src.code)) || '').trim().toUpperCase();
+            const inferredPointVal = Number(
+                (src && (src.pointValue || (src.riskCalc && src.riskCalc.pointValue)))
+                || (srcCodeUpper && FUTURES_SPECS[srcCodeUpper] ? FUTURES_SPECS[srcCodeUpper].pointValue : 1)
+            ) || 1;
             const initRule = isEdit ? (editTrade.ruleCompliance || 'Yes') : 'Yes';
             const srcMarket = src ? (src.market || '') : '';
             const srcEntryPx = isEdit ? editTrade.entryPrice : (plan && plan.riskCalc ? (plan.riskCalc.entryPrice || '') : (plan && plan.entryPrice ? plan.entryPrice : ''));
@@ -6110,6 +6270,22 @@
                     <div class="tw-calc-handoff-banner ok" style="margin-bottom:14px;">
                         <span class="tw-ch-badge">📸 스냅샷 전환 모드</span>
                         <span class="tw-ch-summary">수량(&gt; 0)과 청산일자를 저장하면 <strong>📸 차트 스냅샷</strong> 배지가 해제되고 누적 R·승률·몬테카를로 통계에 반영됩니다.</span>
+                    </div>
+                ` : ''}
+
+                ${(!isEdit && activeWlHoldings.length > 0) ? `
+                    <div class="tw-calc-handoff-banner ok" style="margin-bottom:14px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                        <span class="tw-ch-badge">⭐ 워치리스트 → 청산 일지 1클릭 연동</span>
+                        <select id="j-from-watchlist-sel" aria-label="보유 워치리스트에서 청산 불러오기" style="flex:1; min-width:220px; max-width:440px; padding:7px 10px; border-radius:8px; border:1px solid rgba(56,189,248,0.4); background:rgba(15,23,42,0.75); color:#f8fafc; font-size:12.5px; font-weight:700;">
+                            <option value="">⭐ 보유 워치리스트에서 청산 불러오기 (${activeWlHoldings.length}종목)...</option>
+                            ${activeWlHoldings.map((w, idx) => {
+                                const liveQ = getLiveBusQuote(w.code);
+                                const curPx = (liveQ && liveQ.price) || Number(w.lastPrice || w.avgPrice || 0);
+                                const unit = isUsStockSafe(w) ? '$' : '원';
+                                const pxStr = curPx > 0 ? (unit === '$' ? `$${curPx.toFixed(2)}` : `${Math.round(curPx).toLocaleString()}원`) : '-';
+                                return `<option value="${idx}">${escHtml(w.name || w.code)} (${escHtml(w.code)}) · 보유 ${Number(w.qty).toLocaleString()}주 · 현재가 ${pxStr}</option>`;
+                            }).join('')}
+                        </select>
                     </div>
                 ` : ''}
 
@@ -6188,7 +6364,7 @@
                         <div class="tw-form-group">
                             <label>선물 승수 (선물 거래 시 1pt=$)</label>
                             <div class="tw-input-wrapper">
-                                <input type="number" step="any" id="j-multiplier" value="${src && src.pointValue ? src.pointValue : 1}" min="0.01" placeholder="주식=1, MNQ=2, NQ=20">
+                                <input type="number" step="any" id="j-multiplier" value="${inferredPointVal}" min="0.01" placeholder="주식=1, MNQ=2, NQ=20">
                             </div>
                         </div>
                         <div class="tw-form-group">
@@ -6263,23 +6439,19 @@
                         <textarea class="tw-note-textarea" id="j-notes" placeholder="진입 및 청산 과정에서의 심리 상태, 개선점 등을 기록하세요...">${escHtml(isEdit ? (editTrade.notes || '') : '')}</textarea>
                     </div>
 
-                    ${(matchedPlan || matchedWl) ? `
-                        <div class="tw-lifecycle-box" id="j-lifecycle-box">
-                            <div class="tw-lifecycle-title"><i class="ph-fill ph-arrows-clockwise"></i> 트레이딩 루프 자동 연동</div>
-                            ${matchedPlan ? `
-                                <label class="tw-lifecycle-chk">
-                                    <input type="checkbox" id="j-auto-complete-plan" data-plan-id="${escHtml(matchedPlan.id)}" ${initAutoCompleteChecked ? 'checked' : ''}>
-                                    <span>연결 시나리오 <strong>[${escHtml(matchedPlan.stockName)}]</strong> 상태를 <b>'완료'</b>로 자동 전환${plannedShares > 0 ? ` <small style="color:var(--text-muted);">(계획 ${plannedShares.toLocaleString()}주 이상 전량 청산 시 자동 체크)</small>` : ''}</span>
-                                </label>
-                            ` : ''}
-                            ${matchedWl ? `
-                                <label class="tw-lifecycle-chk">
-                                    <input type="checkbox" id="j-auto-deduct-watchlist" data-wl-code="${escHtml(matchedWl.code)}" checked>
-                                    <span>워치리스트 <strong>[${escHtml(matchedWl.name || matchedWl.code)}]</strong> 보유 수량(현재 ${Number(matchedWl.qty).toLocaleString()}주)에서 청산 수량 자동 차감 (분할/전량 청산)</span>
-                                </label>
-                            ` : ''}
-                        </div>
-                    ` : ''}
+                    <div class="tw-lifecycle-box" id="j-lifecycle-box" style="${(matchedPlan || matchedWl) ? '' : 'display:none;'}">
+                        <div class="tw-lifecycle-title"><i class="ph-fill ph-arrows-clockwise"></i> 트레이딩 루프 자동 연동</div>
+                        ${matchedPlan ? `
+                            <label class="tw-lifecycle-chk">
+                                <input type="checkbox" id="j-auto-complete-plan" data-plan-id="${escHtml(matchedPlan.id)}" ${initAutoCompleteChecked ? 'checked' : ''}>
+                                <span>연결 시나리오 <strong>[${escHtml(matchedPlan.stockName)}]</strong> 상태를 <b>'완료'</b>로 자동 전환${plannedShares > 0 ? ` <small style="color:var(--text-muted);">(계획 ${plannedShares.toLocaleString()}주 이상 전량 청산 시 자동 체크)</small>` : ''}</span>
+                            </label>
+                        ` : ''}
+                        <label class="tw-lifecycle-chk" id="j-auto-deduct-wl-row" style="${matchedWl ? '' : 'display:none;'}">
+                            <input type="checkbox" id="j-auto-deduct-watchlist" data-wl-code="${escHtml(matchedWl ? matchedWl.code : '')}" ${matchedWl ? 'checked' : ''}>
+                            <span id="j-auto-deduct-wl-label">${matchedWl ? `워치리스트 <strong>[${escHtml(matchedWl.name || matchedWl.code)}]</strong> 보유 수량(현재 ${Number(matchedWl.qty).toLocaleString()}주)에서 청산 수량 자동 차감 (분할/전량 청산)` : ''}</span>
+                        </label>
+                    </div>
 
                     <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:24px; padding-top:16px; border-top:1px solid rgba(255,255,255,0.08);">
                         <button class="tw-btn tw-btn-secondary" id="btn-cancel-journal">취소</button>
@@ -6329,7 +6501,7 @@
                 const xp = parseFloat(container.querySelector('#j-exit-price')?.value) || 0;
                 const sh = parseFloat(container.querySelector('#j-shares')?.value) || 0;
                 const multIn = parseFloat(container.querySelector('#j-multiplier')?.value);
-                const mult = (marketVal === 'CME Futures' && Number.isFinite(multIn) && multIn > 0) ? multIn : 1;
+                const mult = ((marketVal === 'CME Futures' || marketVal === 'Custom') && Number.isFinite(multIn) && multIn > 0) ? multIn : 1;
 
                 if (autoCompleteChkEl && !userToggledAutoComplete && plannedShares > 0) {
                     autoCompleteChkEl.checked = sh >= plannedShares;
@@ -6395,7 +6567,7 @@
                 const ep = parseFloat(container.querySelector('#j-entry-price')?.value) || 0;
                 const sl = parseFloat(container.querySelector('#j-stop-loss')?.value) || 0;
                 const multIn = parseFloat(container.querySelector('#j-multiplier')?.value);
-                const mult = (marketVal === 'CME Futures' && Number.isFinite(multIn) && multIn > 0) ? multIn : 1;
+                const mult = ((marketVal === 'CME Futures' || marketVal === 'Custom') && Number.isFinite(multIn) && multIn > 0) ? multIn : 1;
                 const legs = [1, 2, 3].map(n => ({
                     p: parseFloat(container.querySelector(`#j-so-p${n}`)?.value) || 0,
                     q: parseFloat(container.querySelector(`#j-so-q${n}`)?.value) || 0
@@ -6491,6 +6663,44 @@
                     showTraderToast(`✅ 분할 청산 가중평균(${lastScaleOut.avgExit}) · 총 ${lastScaleOut.totalQty} 적용 완료`);
                 });
             }
+            const wlPickSel = container.querySelector('#j-from-watchlist-sel');
+            if (wlPickSel) {
+                wlPickSel.addEventListener('change', () => {
+                    const idx = Number(wlPickSel.value);
+                    if (!Number.isInteger(idx) || idx < 0 || !activeWlHoldings[idx]) return;
+                    const w = activeWlHoldings[idx];
+                    const code = String(w.code || '').trim().toUpperCase();
+                    const isUs = isUsStockSafe(w);
+                    const liveQ = getLiveBusQuote(code);
+                    const livePx = (liveQ && liveQ.price) || Number(w.lastPrice || w.avgPrice || 0);
+                    const avgPx = Number(w.avgPrice || livePx || 0);
+                    const slPx = Number(w.stopPrice || 0) || (avgPx > 0 ? (w.direction === 'Short' ? Number((avgPx * 1.04).toFixed(isUs ? 2 : 0)) : Number((avgPx * 0.96).toFixed(isUs ? 2 : 0))) : 0);
+                    const setVal = (sel, val) => { const el = container.querySelector(sel); if (el && val !== '' && val !== null && val !== undefined) el.value = String(val); };
+                    setVal('#j-stock-name', w.name || code);
+                    setVal('#j-stock-code', code);
+                    setVal('#j-market', isUs ? 'US Equity' : (resolveTraderKrMarket(w) === 'KOSDAQ' ? 'KOSDAQ' : 'KOSPI'));
+                    if (avgPx > 0) setVal('#j-entry-price', avgPx);
+                    if (slPx > 0) setVal('#j-stop-loss', slPx);
+                    if (livePx > 0) setVal('#j-exit-price', livePx);
+                    if (Number(w.qty || 0) > 0) setVal('#j-shares', Number(w.qty));
+                    if (FUTURES_SPECS[code]) {
+                        setVal('#j-market', 'CME Futures');
+                        setVal('#j-multiplier', FUTURES_SPECS[code].pointValue);
+                    }
+                    const lcBox = container.querySelector('#j-lifecycle-box');
+                    const wlRow = container.querySelector('#j-auto-deduct-wl-row');
+                    const wlChk = container.querySelector('#j-auto-deduct-watchlist');
+                    const wlLbl = container.querySelector('#j-auto-deduct-wl-label');
+                    if (lcBox) lcBox.style.display = '';
+                    if (wlRow) wlRow.style.display = '';
+                    if (wlChk) { wlChk.setAttribute('data-wl-code', code); wlChk.checked = true; }
+                    if (wlLbl) wlLbl.innerHTML = `워치리스트 <strong>[${escHtml(w.name || code)}]</strong> 보유 수량(현재 ${Number(w.qty).toLocaleString()}주)에서 청산 수량 자동 차감 (분할/전량 청산)`;
+                    updateDualRPreview();
+                    updateScaleOutCalc();
+                    showTraderToast(`⭐ [${w.name || code}] 보유 포지션 불러오기 완료`);
+                });
+            }
+
             updateDualRPreview();
             updateScaleOutCalc();
 
@@ -6507,7 +6717,7 @@
                 const exitPrice = parseFloat(container.querySelector('#j-exit-price').value) || 0;
                 const shares = parseFloat(container.querySelector('#j-shares').value) || 0;
                 const multInput = container.querySelector('#j-multiplier') ? parseFloat(container.querySelector('#j-multiplier').value) : 1;
-                const pointMultiplier = (marketVal === 'CME Futures' && Number.isFinite(multInput) && multInput > 0) ? multInput : 1;
+                const pointMultiplier = ((marketVal === 'CME Futures' || marketVal === 'Custom') && Number.isFinite(multInput) && multInput > 0) ? multInput : 1;
 
                 if (!stockName || entryPrice <= 0 || stopLoss <= 0 || exitPrice <= 0 || shares <= 0) {
                     alert("모든 필수 가격(매수가, 손절가, 청산가)과 수량을 올바르게 입력해주세요.");
@@ -6643,7 +6853,7 @@
                 <div class="tw-modal">
                     <div class="tw-modal-header">
                         <h3><i class="ph ph-note-pencil" style="color:var(--pos);"></i> 매매 복기: ${escHtml(trade.stockName)}</h3>
-                        <button class="tw-icon-btn btn-close-modal"><i class="ph ph-x"></i></button>
+                        <button type="button" class="tw-icon-btn btn-close-modal" aria-label="닫기"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="tw-modal-body">
                         <div class="tw-calc-result-row">
@@ -6983,7 +7193,7 @@
                                 당일 총 ${trades.length}건 | 실현 손익: <span class="${isWin ? 'pos' : 'neg'}"><strong>${escHtml(ds.pnlText)}</strong> (${dayNetR >= 0 ? '+' : ''}${formatNumber(dayNetR, 2)}R)</span>
                             </div>
                         </div>
-                        <button class="tw-icon-btn btn-close-modal"><i class="ph ph-x"></i></button>
+                        <button type="button" class="tw-icon-btn btn-close-modal" aria-label="닫기"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="tw-modal-body" style="max-height:60vh; overflow-y:auto;">
                         <div style="display:flex; flex-direction:column; gap:12px;">
@@ -7084,7 +7294,7 @@
                 <div class="tw-modal" style="max-width: 440px;">
                     <div class="tw-modal-header">
                         <h3><i class="ph ph-calendar-plus" style="color:var(--pos);"></i> ${dateKey}</h3>
-                        <button class="tw-icon-btn btn-close-modal"><i class="ph ph-x"></i></button>
+                        <button type="button" class="tw-icon-btn btn-close-modal" aria-label="닫기"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="tw-modal-body" style="text-align:center; padding:24px 16px;">
                         <p style="color:#cbd5e1; font-size:13px; line-height:1.6; margin-bottom:20px;">
@@ -7604,23 +7814,22 @@
                     <div style="margin-top:16px; border-top:1px solid rgba(148,163,184,0.16); padding-top:12px;">
                         <div style="font-size:12.5px; font-weight:800; margin-bottom:8px;">📦 전체 워크스페이스 모듈별 저장 현황 (Vault v3 · ${Storage.WORKSPACE_VAULT_KEYS.length}개 저장소)</div>
                         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:6px;">
-                            ${Storage.WORKSPACE_VAULT_KEYS.map((spec) => {
-                                let raw = '';
-                                let cntTxt = '비어있음';
-                                try {
-                                    raw = localStorage.getItem(spec.key) || '';
-                                    if (raw) {
-                                        if (spec.type === 'raw') {
-                                            cntTxt = Storage.describeStoreValue(spec, raw);
-                                        } else {
-                                            const parsed = JSON.parse(raw);
-                                            cntTxt = Storage.describeStoreValue(spec, parsed);
+                            ${(() => {
+                                const liveStores = Storage.collectWorkspaceStores();
+                                return Storage.WORKSPACE_VAULT_KEYS.map((spec) => {
+                                    let cntTxt = '비어있음';
+                                    let kb = '0 KB';
+                                    try {
+                                        if (Object.prototype.hasOwnProperty.call(liveStores, spec.key)) {
+                                            const val = liveStores[spec.key];
+                                            cntTxt = Storage.describeStoreValue(spec, val);
+                                            const serialized = typeof val === 'string' ? val : JSON.stringify(val);
+                                            kb = serialized ? (new Blob([serialized]).size / 1024).toFixed(1) + ' KB' : '0 KB';
                                         }
-                                    }
-                                } catch (e) { cntTxt = raw ? '저장됨' : '비어있음'; }
-                                const kb = raw ? (new Blob([raw]).size / 1024).toFixed(1) + ' KB' : '0 KB';
-                                return `<div style="display:flex; justify-content:space-between; gap:8px; font-size:11.5px; padding:6px 9px; border-radius:7px; border:1px solid rgba(148,163,184,0.16);"><span>${escHtml(spec.label)}</span><span style="font-family:monospace; color:var(--text-muted); white-space:nowrap;">${escHtml(cntTxt)} · ${kb}</span></div>`;
-                            }).join('')}
+                                    } catch (e) { cntTxt = '저장됨'; }
+                                    return `<div data-vault-stat-key="${escHtml(spec.key)}" style="display:flex; justify-content:space-between; gap:8px; font-size:11.5px; padding:6px 9px; border-radius:7px; border:1px solid rgba(148,163,184,0.16);"><span>${escHtml(spec.label)}</span><span class="tw-vault-stat-val" style="font-family:monospace; color:var(--text-muted); white-space:nowrap;">${escHtml(cntTxt)} · ${kb}</span></div>`;
+                                }).join('');
+                            })()}
                         </div>
                     </div>
 
@@ -7694,6 +7903,20 @@
                 </div>
             `;
 
+            // [v136 P1-11] Hydrate IDB-only formula vault stat cell asynchronously when ChartFormulaVault is unloaded
+            if (!window.ChartFormulaVault) {
+                const fStatCell = container.querySelector('[data-vault-stat-key="dajavata_formula_vault_v1"] .tw-vault-stat-val');
+                if (fStatCell && fStatCell.textContent.includes('비어있음')) {
+                    Storage.readFormulaVaultIdbFallback().then((idbObj) => {
+                        if (!idbObj) return;
+                        const spec = Storage.WORKSPACE_VAULT_KEYS.find(s => s.key === 'dajavata_formula_vault_v1');
+                        const txt = Storage.describeStoreValue(spec, idbObj);
+                        const kb = (new Blob([JSON.stringify(idbObj)]).size / 1024).toFixed(1) + ' KB';
+                        fStatCell.textContent = `${txt} · ${kb}`;
+                    }).catch(() => {});
+                }
+            }
+
             const vRpSaveBtn = container.querySelector('#vault-rp-save-btn');
             hydrateFxRateAsync((meta) => refreshRiskProfileFxBadges(container, meta));
             if (vRpSaveBtn) {
@@ -7758,15 +7981,24 @@
 
             const resetWsBtn = container.querySelector('#btn-reset-workspace-all');
             if (resetWsBtn) {
-                resetWsBtn.addEventListener('click', () => {
+                resetWsBtn.addEventListener('click', async () => {
                     if (confirm("경고: 매매일지·워치리스트·차트 작도·조건검색식·X-Ray·계산기·루틴 설정 등 전체 워크스페이스 데이터를 모두 삭제하시겠습니까?")) {
                         Storage.WORKSPACE_VAULT_KEYS.forEach(({ key }) => {
                             try { localStorage.removeItem(key); } catch (e) {}
                         });
                         try { localStorage.removeItem('dajavata_formula_meta_v1'); } catch (e) {}
+                        if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.importAll === 'function') {
+                            try { await window.DajavataDrawingsVault.importAll({ _schema: 'dajavata_drawings_v2', order: [], items: {} }, { merge: false }); } catch (e) {}
+                        }
                         if (window.ChartFormulaVault && typeof window.ChartFormulaVault.resetAll === 'function') {
                             try { window.ChartFormulaVault.resetAll(); } catch (e) {}
                         }
+                        try {
+                            await Promise.all([
+                                Storage.clearIdbDatabaseStore('dajavata_drawings_idb_v1', 'drawings'),
+                                Storage.clearIdbDatabaseStore('dajavata_formula_vault_idb_v1', 'formulas')
+                            ]);
+                        } catch (e) {}
                         if (window.DajavataSuite && typeof window.DajavataSuite.reloadFromStorage === 'function') {
                             window.DajavataSuite.reloadFromStorage();
                         }

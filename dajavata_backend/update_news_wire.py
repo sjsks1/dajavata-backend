@@ -1220,6 +1220,59 @@ def save_news_wire_cache(payload: Dict[str, Any]) -> None:
         print("[NewsWire] Safeguard triggered: 0 items collected, preserving existing cache.")
         return
 
+    target_dirs = [
+        os.path.join(BASE_DIR, "data"),
+        os.path.join(BASE_DIR, "dajavata_backend", "data"),
+        os.path.join(BASE_DIR, "dajavata", "dist", "data"),
+    ]
+
+    # [v136 P1-20] Per-(market, kind) channel safeguard: preserve prior channel items (<=48h) if one upstream channel fails
+    prev_items = []
+    for d in target_dirs:
+        cand = os.path.join(d, "news_wire_cache.json")
+        if os.path.exists(cand) and os.path.getsize(cand) > 100:
+            try:
+                with open(cand, "r", encoding="utf-8") as f:
+                    prev_obj = json.load(f)
+                if isinstance(prev_obj, dict) and isinstance(prev_obj.get("items"), list):
+                    prev_items = prev_obj["items"]
+                    break
+            except Exception:
+                pass
+    if prev_items:
+        cur_items = list(payload.get("items") or [])
+        cur_channels = {(str(x.get("market") or ""), str(x.get("kind") or "")) for x in cur_items if isinstance(x, dict)}
+        seen_ids = {x.get("id") for x in cur_items if isinstance(x, dict) and x.get("id")}
+        cutoff_ts = int(time.time()) - 48 * 3600
+        preserved = []
+        for ch_key in (("KR", "news"), ("US", "news"), ("KR", "dart"), ("US", "sec_8k"), ("US", "sec_form4")):
+            if ch_key not in cur_channels:
+                ch_prev = [
+                    x for x in prev_items
+                    if isinstance(x, dict)
+                    and (str(x.get("market") or ""), str(x.get("kind") or "")) == ch_key
+                    and int(x.get("publishedTs") or 0) >= cutoff_ts
+                    and x.get("id") not in seen_ids
+                ][:30]
+                if ch_prev:
+                    preserved.extend(ch_prev)
+                    for x in ch_prev:
+                        if x.get("id"):
+                            seen_ids.add(x["id"])
+                    print(f"[NewsWire] Channel safeguard preserved {len(ch_prev)} items for {ch_key}")
+        if preserved:
+            merged = cur_items + preserved
+            merged.sort(key=lambda x: int(x.get("publishedTs") or 0), reverse=True)
+            payload["items"] = merged[:220]
+            payload["counts"] = {
+                "all": len(payload["items"]),
+                "krNews": sum(1 for x in payload["items"] if x.get("market") == "KR" and x.get("kind") == "news"),
+                "usNews": sum(1 for x in payload["items"] if x.get("market") == "US" and x.get("kind") == "news"),
+                "dart": sum(1 for x in payload["items"] if x.get("kind") == "dart"),
+                "sec": sum(1 for x in payload["items"] if x.get("kind") in ("sec_8k", "sec_form4")),
+                "high": sum(1 for x in payload["items"] if x.get("importance") == "high"),
+            }
+
     all_items = payload.get("items") or []
     highs = [x for x in all_items if x.get("importance") == "high"][:8]
     picked = highs if len(highs) >= 3 else all_items[:8]
@@ -1240,11 +1293,6 @@ def save_news_wire_cache(payload: Dict[str, Any]) -> None:
         ],
     }
 
-    target_dirs = [
-        os.path.join(BASE_DIR, "data"),
-        os.path.join(BASE_DIR, "dajavata_backend", "data"),
-        os.path.join(BASE_DIR, "dajavata", "dist", "data"),
-    ]
     for d in target_dirs:
         if not os.path.exists(os.path.dirname(d)) and d != os.path.join(BASE_DIR, "data"):
             continue

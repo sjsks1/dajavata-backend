@@ -683,6 +683,7 @@
             if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
             const hasName = typeof raw.name === 'string' && raw.name.trim().length > 0;
             const hasCode = (Array.isArray(raw.plots) && raw.plots.length > 0)
+                || (Array.isArray(raw.rules) && raw.rules.length > 0)
                 || (Array.isArray(raw.barColorRules) && raw.barColorRules.length > 0)
                 || (Array.isArray(raw.conditions) && raw.conditions.length > 0)
                 || (typeof raw.signalCode === 'string' && raw.signalCode.trim().length > 0)
