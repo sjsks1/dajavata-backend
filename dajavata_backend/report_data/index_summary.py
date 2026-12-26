@@ -50,6 +50,27 @@ def get_index_summary():
             }
         except Exception as e:
             print(f"Error fetching {symbol}: {e}")
+
+    # [v165 P2-08] Overlay official Naver Hana Bank FX_USDKRW for single-source USD/KRW parity
+    try:
+        import requests
+        r_fx = requests.get("https://m.stock.naver.com/front-api/marketIndex/productDetail?category=exchange&reutersCode=FX_USDKRW", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
+        if r_fx.status_code == 200:
+            fx_res = (r_fx.json() or {}).get("result") or {}
+            fx_close = float(str(fx_res.get("closePrice") or "0").replace(",", ""))
+            fx_chg = float(str(fx_res.get("fluctuations") or "0").replace(",", ""))
+            fx_pct = float(str(fx_res.get("fluctuationsRatio") or "0").replace(",", ""))
+            if fx_close > 500:
+                prev_list = (results.get("USD_KRW") or {}).get("recent_prices") or [fx_close]
+                results["USD_KRW"] = {
+                    "close": fx_close,
+                    "change_val": fx_chg,
+                    "change_rate": fx_pct,
+                    "volume": 0,
+                    "recent_prices": prev_list[:-1] + [fx_close] if len(prev_list) >= 2 else [fx_close],
+                }
+    except Exception:
+        pass
             
     return results
 

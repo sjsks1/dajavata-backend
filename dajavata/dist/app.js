@@ -1382,8 +1382,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             }
 
-            // 2-1. 특정 기업개요 및 차트분석 글 단독 조회 (?view=company-detail&id=xxx)
-            if (view === 'company-detail' && id) {
+            // 2-1. 특정 기업개요 및 차트분석 글 단독 조회 (?view=company-detail&id=xxx 또는 ?view=company&id=xxx)
+            if ((view === 'company-detail' || view === 'company') && id) {
                 currentMode = 'company';
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
@@ -1433,8 +1433,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             }
 
-            // 2-3. 특정 학습 자료 글 단독 조회 (?view=learning-detail&id=xxx)
-            if (view === 'learning-detail' && id) {
+            // 2-3. 특정 학습 자료 글 단독 조회 (?view=learning-detail&id=xxx 또는 ?view=learning&id=xxx)
+            if ((view === 'learning-detail' || view === 'learning') && id) {
                 currentMode = 'learning';
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
@@ -1475,8 +1475,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 return true;
             }
 
-            // 2-5. 특정 투자 서재 · 북리뷰 단독 조회 (?view=books-detail&id=xxx, 구 math-detail 하위호환)
-            if ((view === 'books-detail' || view === 'math-detail') && id) {
+            // 2-5. 특정 투자 서재 · 북리뷰 단독 조회 (?view=books-detail&id=xxx 또는 ?view=books&id=xxx, 구 math 하위호환)
+            if ((view === 'books-detail' || view === 'math-detail' || view === 'books' || view === 'math') && id) {
                 currentMode = 'books';
                 showDefaultView();
                 document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));
@@ -2045,8 +2045,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 검색창 이벤트
     if (searchInput) {
+        let _searchPrevMode = null;
         searchInput.addEventListener('input', async () => {
+            const qNow = searchInput.value.trim();
+            if (qNow && !_searchPrevMode) _searchPrevMode = currentMode;
+            if (!qNow && _searchPrevMode === 'home') {
+                _searchPrevMode = null;
+                if (typeof showMainHomeView === 'function') { showMainHomeView(false); return; }
+            }
             showDefaultView(false);
+            if (qNow) {
+                if (headerTitle) headerTitle.textContent = '통합 검색';
+                if (themeBadge) themeBadge.textContent = '검색 결과';
+            } else {
+                _searchPrevMode = null;
+            }
             currentPage = 1;
 
             // 아직 전체 종목 데이터가 없으면, 로딩 중임을 표시하고 완료될 때까지 기다렸다가 검색
@@ -2889,11 +2902,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     try { bpAll = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}') || {}; } catch (e) {}
                     const booksMap = new Map((window.allBookPosts || []).map(b => [String(b.id), b]));
                     const rules = Object.entries(bpAll)
-                        .filter(([, v]) => v && String(v.memo || '').trim().length > 0)
+                        .filter(([, v]) => v && String(v.memo || v.note || '').trim().length > 0)
                         .map(([id, v]) => {
                             const b = booksMap.get(String(id));
                             const title = (b && ((b.book_meta && b.book_meta.bookTitle) || b.title)) || `도서 #${id}`;
-                            return { id, title, memo: String(v.memo).trim(), rating: Number(v.rating || 0) };
+                            return { id, title, memo: String(v.memo || v.note).trim(), rating: Number(v.rating || 0) };
                         });
                     drawerEl.innerHTML = `
                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
@@ -2944,6 +2957,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                     }
                                 });
                                 localStorage.setItem(DB_KEY, JSON.stringify(db));
+                                try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev) {}
                                 pinAll.textContent = `✅ ${added}건 고정됨`;
                             } catch (e) {}
                         });
@@ -4423,7 +4437,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         const db = JSON.parse(localStorage.getItem(dbKey) || '{}') || {};
                         if (!Array.isArray(db.focusList)) db.focusList = [];
                         const bTitle = (post.book_meta && post.book_meta.bookTitle) || post.title || '투자 서재';
-                        db.focusList.unshift({ id: Date.now(), text: `[북리뷰 원칙 · ${bTitle}] ${txt}`, done: false });
+                        const entryTxt = `[북리뷰 원칙 · ${bTitle}] ${txt}`;
+                        if (!db.focusList.some(c => c && String(c.text || '').trim() === entryTxt)) {
+                            db.focusList.unshift({ id: Date.now(), text: entryTxt, done: false });
+                        }
                         localStorage.setItem(dbKey, JSON.stringify(db));
                         try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (e) {}
                         showToast('📌 트레이더 룸 오늘의 매매 체크리스트에 고정되었습니다!');
@@ -4785,6 +4802,7 @@ document.addEventListener('DOMContentLoaded', () => {
     bindDefaultViewAriaSync();
 
     function showDefaultView(isHome = false) {
+        if (typeof window._dajavataBumpNavSeq === 'function') window._dajavataBumpNavSeq();
         bindDefaultViewAriaSync();
         const defaultView = document.getElementById('default-view-container');
         const mainHomeBox = document.getElementById('main-home-dashboard');
@@ -5217,6 +5235,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function showFormulaVaultView(pushHistory = true) {
         window._dajavataUserNavigated = true;
+        if (typeof window._dajavataBumpNavSeq === 'function') window._dajavataBumpNavSeq();
         currentMode = 'formula-vault';
         if (typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
         if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
@@ -5361,7 +5380,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // =============================================================
     const legalModal = document.getElementById('dajavata-legal-modal');
     const modalCloseBtn = document.getElementById('modal-close-btn');
-    const footerLinkBtns = document.querySelectorAll('.footer-link-btn');
+    const footerLinkBtns = document.querySelectorAll('.footer-link-btn[data-legal]');
     const modalTabBtns = document.querySelectorAll('.modal-tab-btn');
     const modalPanes = document.querySelectorAll('.modal-tab-pane');
     const footerThemeToggle = document.getElementById('footer-theme-toggle');
@@ -5403,8 +5422,9 @@ document.addEventListener('DOMContentLoaded', () => {
     footerLinkBtns.forEach(btn => {
         btn.addEventListener('click', (e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
             const tabId = btn.getAttribute('data-legal');
+            if (!tabId) return;
+            e.preventDefault();
             openLegalModal(tabId);
         });
     });
@@ -5470,6 +5490,9 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('dajavata:vault-restored', () => {
         applySavedThemePreference();
     });
+    window.addEventListener('dajavata:translate-failed', () => {
+        if (typeof showToast === 'function') showToast('⚠️ 번역 스크립트 로드에 실패했습니다(광고차단기/네트워크 확인). 한국어로 유지됩니다.');
+    });
 
     // =========================================================================
     // [v164 E-05] 로컬 성능 진단 미니 배지 (Opt-in · 100% 브라우저 내 측정 · 외부 전송 0건)
@@ -5529,10 +5552,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Passive view switch observer (measures local paint time after sidebar/nav click)
         document.addEventListener('click', (ev) => {
-            const navEl = ev.target && ev.target.closest ? ev.target.closest('[data-view], .nav-item, .mobile-bnav-btn') : null;
+            const navEl = ev.target && ev.target.closest ? ev.target.closest('.menu-group li[data-action], [data-view], .nav-item, .mobile-bnav-btn') : null;
             if (!navEl) return;
             const t0 = performance.now();
-            const lbl = navEl.getAttribute('data-view') || navEl.getAttribute('data-bnav') || (navEl.textContent || '').trim().slice(0, 18) || 'view';
+            const lbl = navEl.getAttribute('data-action') || navEl.getAttribute('data-view') || navEl.getAttribute('data-bnav') || (navEl.textContent || '').trim().slice(0, 18) || 'view';
             requestAnimationFrame(() => {
                 requestAnimationFrame(() => recordViewTiming(lbl, performance.now() - t0));
             });
@@ -5560,7 +5583,8 @@ document.addEventListener('DOMContentLoaded', () => {
             popEl.id = 'dj-local-perf-popover';
             popEl.setAttribute('role', 'dialog');
             popEl.setAttribute('aria-label', '로컬 성능 진단');
-            popEl.style.cssText = `position:fixed; right:16px; bottom:46px; z-index:9650; width:min(92vw, 340px); padding:12px 14px; border-radius:12px; font-size:12px; line-height:1.5; box-shadow:0 14px 36px rgba(2,6,23,0.45); border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.32)'}; background:${isLight ? '#ffffff' : '#0f172a'}; color:${isLight ? '#0f172a' : '#e2e8f0'};`;
+            const popBottom = window.innerWidth <= 768 ? 'calc(68px + env(safe-area-inset-bottom, 0px))' : '46px';
+            popEl.style.cssText = `position:fixed; right:16px; bottom:${popBottom}; z-index:9650; width:min(92vw, 340px); padding:12px 14px; border-radius:12px; font-size:12px; line-height:1.5; box-shadow:0 14px 36px rgba(2,6,23,0.45); border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.32)'}; background:${isLight ? '#ffffff' : '#0f172a'}; color:${isLight ? '#0f172a' : '#e2e8f0'};`;
             const muted = isLight ? '#475569' : '#94a3b8';
             const accent = isLight ? '#0369a1' : '#38bdf8';
             popEl.innerHTML = `

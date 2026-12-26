@@ -447,17 +447,20 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
             pass
         return ""
 
-    CHUNK = 10
+    CHUNK = 6
     chunks = [missing_idx[start:start + CHUNK] for start in range(0, len(missing_idx), CHUNK)]
 
     def _run_chunk(idxs: List[int]) -> List[Tuple[int, str]]:
         res_pairs: List[Tuple[int, str]] = []
-        # [v161 P1-25] Use numbered delimiters [0] ... so Google Translate preserves item alignment
+        # [v161 P1-25 / v165 P1-17] Pace requests & use numbered delimiters [0] ... to avoid Google 429 bursts
         batch_lines = [f"[{k}] {texts[i].replace(chr(10), ' ').strip()}" for k, i in enumerate(idxs)]
         joined = "\n".join(batch_lines)
         matched_map: Dict[int, str] = {}
         try:
             translated_full = _call_translate(joined)
+            if not translated_full or not re.search(r"[가-힣]", translated_full):
+                time.sleep(0.35)
+                translated_full = _call_translate(joined)
             if translated_full:
                 for ln in translated_full.split("\n"):
                     m_num = re.match(r"^\s*\[\s*(\d+)\s*\]\s*(.+)$", ln.strip())
@@ -473,20 +476,18 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
                         for idx_pos, ko_text in zip(idxs, raw_lines):
                             if idx_pos not in matched_map and ko_text:
                                 matched_map[idx_pos] = ko_text
-            # Single-item retry for any headline still missing Korean translation
+            # Paced single-item retry for any headline still missing Korean translation (max_workers=2 prevents 429 cascade)
             unresolved = [idx_pos for idx_pos in idxs if idx_pos not in matched_map or not re.search(r"[가-힣]", matched_map[idx_pos])]
-            if unresolved:
-                with ThreadPoolExecutor(max_workers=4) as ex_fb:
-                    futs = {ex_fb.submit(_call_translate, texts[idx_pos].strip()): idx_pos for idx_pos in unresolved}
-                    for fut, idx_pos in futs.items():
-                        try:
-                            ko1 = (fut.result() or "").strip()
-                            if ko1:
-                                matched_map[idx_pos] = ko1
-                        except Exception:
-                            pass
+            for idx_pos in unresolved:
+                try:
+                    time.sleep(0.2)
+                    ko1 = (_call_translate(texts[idx_pos].strip()) or "").strip()
+                    if ko1 and re.search(r"[가-힣]", ko1):
+                        matched_map[idx_pos] = ko1
+                except Exception:
+                    pass
             for idx_pos in idxs:
-                if idx_pos in matched_map:
+                if idx_pos in matched_map and re.search(r"[가-힣]", matched_map[idx_pos]):
                     res_pairs.append((idx_pos, matched_map[idx_pos]))
         except Exception as e:
             print(f"[Translate] batch error: {e}")
@@ -494,7 +495,7 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
 
     try:
         if chunks:
-            with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex_tr:
+            with ThreadPoolExecutor(max_workers=min(2, len(chunks))) as ex_tr:
                 for pairs in ex_tr.map(_run_chunk, chunks):
                     with _NW_CACHE_LOCK:
                         for idx_pos, ko_text in pairs:
@@ -699,7 +700,12 @@ def fetch_naver_disclosure_fallback() -> List[Dict[str, Any]]:
                         continue
                     src_el = item.find("source")
                     source_name = (src_el.text or "").strip() if src_el is not None else "공시속보"
+                    # [v165 P1-17] Exclude blog/opinion platforms & require real disclosure keyword in title
+                    if any(bp in source_name for bp in ("브런치", "티스토리", "블로그", "brunch", "tistory")):
+                        continue
                     title = raw_title.rsplit(f" - {source_name}", 1)[0].strip() if (source_name and f" - {source_name}" in raw_title) else raw_title
+                    if not any(dk in title for dk in ("공시", "단일판매", "공급계약", "유상증자", "무상증자", "자기주식", "잠정실적", "전환사채", "배당", "공개매수", "합병", "분할")):
+                        continue
                     link = _safe_url((item.findtext("link") or "").strip())
                     pub_raw = (item.findtext("pubDate") or "").strip()
                     try:
@@ -736,7 +742,8 @@ def fetch_kr_dart_disclosures() -> List[Dict[str, Any]]:
     results: List[Dict[str, Any]] = []
     if api_key:
         now_kst = datetime.now(KST)
-        bgn_de = (now_kst - timedelta(days=3)).strftime("%Y%m%d")
+        # [v165 P1-17] 5-day OpenDART lookback survives 3-4 day holiday weekends without falling back to noisy RSS
+        bgn_de = (now_kst - timedelta(days=5)).strftime("%Y%m%d")
         today_ymd = now_kst.strftime("%Y%m%d")
         for corp_cls, market_label in [("Y", "KOSPI"), ("K", "KOSDAQ")]:
             try:

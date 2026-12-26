@@ -73,7 +73,7 @@ def get_large_cap_heatmap(top_n=15):
         for _, row in df_kospi.iterrows():
             name = str(row['종목명']).strip()
             code = name_to_code.get(name) or str(row.get('종목코드', '')).zfill(6)
-            close = float(row['현재가'])
+            close = float(str(row['현재가']).replace(',', '').strip())
             
             # 등락률 파싱 (예: "+1.17%")
             rate_str = str(row['등락률']).replace('%', '').replace('+', '').strip()

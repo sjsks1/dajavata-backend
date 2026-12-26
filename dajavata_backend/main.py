@@ -294,10 +294,17 @@ def _cache_set(cache_dict: dict, key, val, max_size: int, ttl_sec: float = 0.0):
     _prune_ttl_cache(cache_dict, max_size=max_size, ttl_sec=ttl_sec)
 
 
+_RAW_JSON_ETAG_META = {}  # [v165 P1-13] Lightweight ETag metadata (cap=12, <2KB) separate from heavy payload dicts
+
 def _set_raw_etag_cache(key: str, ts_val: float, etag_val: str, data_val):
-    """[v153 P0-07 / U-04] Lock-protected hard-capped ETag cache (cap=3 on Render 512MB, 4 locally)."""
+    """[v153 P0-07 / U-04 / v165 P1-13] Lock-protected hard-capped ETag cache (cap=3 on Render 512MB, 4 locally) + 12-slot lightweight ETag metadata."""
     cap = 3 if os.getenv("RENDER") else 4
     with _MEM_CACHE_LOCK:
+        _RAW_JSON_ETAG_META[key] = {"ts": ts_val, "etag": etag_val or ""}
+        if len(_RAW_JSON_ETAG_META) > 12:
+            old_m = sorted(_RAW_JSON_ETAG_META.items(), key=lambda kv: float((kv[1] or {}).get("ts", 0.0)))[:len(_RAW_JSON_ETAG_META) - 12]
+            for mk, _ in old_m:
+                _RAW_JSON_ETAG_META.pop(mk, None)
         _RAW_JSON_ETAG_CACHE[key] = {"ts": ts_val, "etag": etag_val or "", "data": data_val}
         if len(_RAW_JSON_ETAG_CACHE) > cap:
             oldest = sorted(_RAW_JSON_ETAG_CACHE.items(), key=lambda kv: float((kv[1] or {}).get("ts", 0.0)))[:len(_RAW_JSON_ETAG_CACHE) - cap]
@@ -2254,17 +2261,19 @@ def get_stocks_realtime(request: Request, codes: str):
     chunks = [to_fetch[i:i + 20] for i in range(0, len(to_fetch), 20)]
     if len(chunks) == 1:
         fetched = _fetch_kr_chunk(chunks[0])
-        for k, v in fetched.items():
-            realtime_map[k] = v
-            _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
+        with _MEM_CACHE_LOCK:
+            for k, v in fetched.items():
+                realtime_map[k] = v
+                _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
     else:
         with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex:
             for chunk_res in ex.map(_fetch_kr_chunk, chunks):
-                for k, v in chunk_res.items():
-                    realtime_map[k] = v
-                    _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
+                with _MEM_CACHE_LOCK:
+                    for k, v in chunk_res.items():
+                        realtime_map[k] = v
+                        _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
 
-    _prune_ttl_cache(_kr_realtime_cache, max_size=1500 if os.getenv("RENDER") else 2500, ttl_sec=_KR_REALTIME_TTL_SEC * 3)
+    _prune_ttl_cache(_kr_realtime_cache, max_size=1200 if os.getenv("RENDER") else 2500, ttl_sec=_KR_REALTIME_TTL_SEC * 3)
 
     return {"realtime": realtime_map}
 
@@ -2390,9 +2399,10 @@ def get_us_stocks_realtime(request: Request, codes: str):
             spark_chunks = [to_fetch[i:i + 20] for i in range(0, len(to_fetch), 20)]
             with ThreadPoolExecutor(max_workers=min(4, len(spark_chunks))) as ex_spark:
                 for batch_res in ex_spark.map(_fetch_spark_batch, spark_chunks):
-                    for sym, info in batch_res.items():
-                        _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
-                        out_map[sym] = info
+                    with _MEM_CACHE_LOCK:
+                        for sym, info in batch_res.items():
+                            _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
+                            out_map[sym] = info
 
             # 2차: Spark에서 누락된 소수 종목(최대 12개)만 개별 chart API로 보강
             missing = [c for c in to_fetch if c not in out_map][:12]
@@ -2400,9 +2410,10 @@ def get_us_stocks_realtime(request: Request, codes: str):
                 with ThreadPoolExecutor(max_workers=min(6, len(missing))) as ex_us:
                     for sym, info in ex_us.map(_fetch_one_us, missing):
                         if info:
-                            _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
+                            with _MEM_CACHE_LOCK:
+                                _us_realtime_cache[sym] = {"ts": now_ts, "data": info}
                             out_map[sym] = info
-            _prune_ttl_cache(_us_realtime_cache, max_size=1500, ttl_sec=300)
+            _prune_ttl_cache(_us_realtime_cache, max_size=600 if os.getenv("RENDER") else 1500, ttl_sec=300)
         except Exception as e:
             print(f"[US Realtime API Error]: {e}")
 
@@ -3285,8 +3296,7 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                 }
 
         result["news"] = news_list
-        _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
-        _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=1800)
+        _cache_set(_stock_briefing_cache, clean_code, {"ts": now_ts, "data": result}, max_size=120 if os.getenv("RENDER") else 300, ttl_sec=1800)
         return result
 
     def _kr_basic():
@@ -3564,8 +3574,7 @@ def get_stock_investor_flow(request: Request, code: str, days: int = 240):
         "flows": flows_sorted,
     }
     if flows_sorted:
-        _investor_flow_cache[clean_code] = {"ts": now_ts, "data": payload}
-        _prune_ttl_cache(_investor_flow_cache, max_size=300, ttl_sec=900)
+        _cache_set(_investor_flow_cache, clean_code, {"ts": now_ts, "data": payload}, max_size=80 if os.getenv("RENDER") else 300, ttl_sec=900)
     return {**payload, "flows": flows_sorted[-target_days:]}
 
 _stock_chart_cache = {}  # key: f"{clean_code}:{periodType}" -> {"ts": float, "data": dict}
@@ -3629,7 +3638,7 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle"):
                     try:
                         res = _fetch_stock_chart_uncached(clean_code, periodType)
                         if isinstance(res, dict) and res.get("priceInfos"):
-                            _stock_chart_cache[clean_key] = {"ts": time.time(), "data": res}
+                            _cache_set(_stock_chart_cache, clean_key, {"ts": time.time(), "data": res}, max_size=180 if os.getenv("RENDER") else 400, ttl_sec=3600)
                     except Exception:
                         pass
                     finally:
@@ -4758,8 +4767,7 @@ def get_us_guru_holdings(request: Request, cik: str):
         r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=8)
         if r.status_code == 200:
             payload = r.json()
-            _guru_holdings_cache[clean_cik] = {"ts": now_ts, "data": payload}
-            _prune_ttl_cache(_guru_holdings_cache, max_size=120, ttl_sec=1800)
+            _cache_set(_guru_holdings_cache, clean_cik, {"ts": now_ts, "data": payload}, max_size=40 if os.getenv("RENDER") else 120, ttl_sec=1800)
             return payload
     except Exception as e:
         print(f"[QuantHub Guru API Error] {clean_cik}: {e}")
@@ -4787,8 +4795,7 @@ def get_us_peer_summary(request: Request, symbol: str):
         if r2.status_code == 200:
             res_data["stats"] = r2.json()
         if res_data["peer"] or res_data["stats"]:
-            _peer_summary_cache[sym] = {"ts": now_ts, "data": res_data}
-            _prune_ttl_cache(_peer_summary_cache, max_size=120, ttl_sec=1800)
+            _cache_set(_peer_summary_cache, sym, {"ts": now_ts, "data": res_data}, max_size=50 if os.getenv("RENDER") else 120, ttl_sec=1800)
     except Exception as e:
         print(f"[QuantHub Peer API Error] {sym}: {e}")
     return res_data
@@ -5065,10 +5072,9 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
         "dividends": compact_dividends,
         "economic": deduped_economic
     }
-    # [v138 P1-05] Never cache completely empty upstream failure responses
+    # [v138 P1-05 / v165 P1-13] Thread-safe insert + Render 10-month cap (prevents ~50MB bloat on 512MB Render)
     if any((data["earnings"], data["ipos"], data["splits"], data["dividends"], data["economic"])):
-        _calendar_month_cache[ym_key] = {"ts": time.time(), "data": data}
-        _prune_ttl_cache(_calendar_month_cache, max_size=36, ttl_sec=7200)
+        _cache_set(_calendar_month_cache, ym_key, {"ts": time.time(), "data": data}, max_size=10 if os.getenv("RENDER") else 36, ttl_sec=7200)
     return data
 
 
@@ -5272,6 +5278,8 @@ def _save_community_db(payload):
             except Exception:
                 pass
         _COMMUNITY_DB_MEM_CACHE = payload
+        _COMMUNITY_READ_SNAP["ts"] = 0.0
+        _COMMUNITY_READ_SNAP["data"] = None
 
 
 def _recompute_user_tiers(profiles_map: dict):
@@ -5299,18 +5307,37 @@ def _recompute_user_tiers(profiles_map: dict):
             profiles_map[uid]["tier"] = 5
 
 
+_COMMUNITY_READ_SNAP = {"ts": 0.0, "data": None}
+
+
 @app.get("/api/community/data")
 def get_community_data(request: Request, user_id: Optional[str] = None, is_admin: Optional[bool] = False):
+    _check_rate_limit("community_read", get_client_ip(request), max_req=40, window_sec=60.0)
     import copy as _copy
-    with _JSON_IO_LOCK:
-        db = _load_community_db_cached()
-        profiles = _copy.deepcopy(db.get("profiles") or {})
-        _recompute_user_tiers(profiles)
-        vault_items = _copy.deepcopy(db.get("vaultItems") or [])
-        lounge_posts = _copy.deepcopy(db.get("loungePosts") or [])
-        research_requests = _copy.deepcopy(db.get("researchRequests") or [])
-        raw_tickets = _copy.deepcopy(db.get("supportTickets") or [])
-        updated_at = db.get("updated_at")
+    now_ts = time.time()
+    # [v165 P1-14] 5s read-only snapshot cache avoids 5x copy.deepcopy under _JSON_IO_LOCK on every request
+    snap = _COMMUNITY_READ_SNAP.get("data")
+    if not snap or (now_ts - float(_COMMUNITY_READ_SNAP.get("ts") or 0.0) > 5.0):
+        with _JSON_IO_LOCK:
+            db = _load_community_db_cached()
+            profiles = _copy.deepcopy(db.get("profiles") or {})
+            _recompute_user_tiers(profiles)
+            snap = {
+                "profiles": profiles,
+                "vaultItems": _copy.deepcopy(db.get("vaultItems") or []),
+                "loungePosts": _copy.deepcopy(db.get("loungePosts") or []),
+                "researchRequests": _copy.deepcopy(db.get("researchRequests") or []),
+                "supportTickets": _copy.deepcopy(db.get("supportTickets") or []),
+                "updated_at": db.get("updated_at"),
+            }
+            _COMMUNITY_READ_SNAP["ts"] = now_ts
+            _COMMUNITY_READ_SNAP["data"] = snap
+    profiles = snap["profiles"]
+    vault_items = snap["vaultItems"]
+    lounge_posts = snap["loungePosts"]
+    research_requests = snap["researchRequests"]
+    raw_tickets = snap["supportTickets"]
+    updated_at = snap["updated_at"]
 
     # [v140 P0-08] 관리자 토큰은 오직 X-Admin-Token 헤더로만 수용 (URL 쿼리 노출 차단)
     hdr_token = request.headers.get("x-admin-token") or ""
@@ -5469,6 +5496,18 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
             prof = profiles.get(uid)
             if not prof:
+                # [v165 P1-14] Require owner_secret_hash and enforce 2,000-profile cap on new profile auto-creation
+                if not owner_secret_hash and not is_admin:
+                    raise HTTPException(status_code=403, detail="유효한 기기 소유권 키가 필요합니다.")
+                if len(profiles) >= 2000:
+                    evict_cands = [
+                        (k, str(v.get("lastRefillDate") or v.get("joined_at") or ""))
+                        for k, v in profiles.items()
+                        if isinstance(v, dict) and int(v.get("tier") or 1) <= 1 and int(v.get("ap") or 0) <= 5
+                    ]
+                    evict_cands.sort(key=lambda kv: kv[1])
+                    for old_k, _ in evict_cands[:max(1, len(profiles) - 1950)]:
+                        profiles.pop(old_k, None)
                 prof = {
                     "id": uid,
                     "nickname": sanitize_html_content(str(body.get("authorNick") or "트레이더"))[:24],
@@ -6126,6 +6165,7 @@ def _admin_analytics_summary_sync(body: dict) -> dict:
 @app.post("/api/analytics/admin-summary")
 async def get_admin_analytics_summary(req: Request):
     """오직 관리자(세션 토큰 인증 완료자)만 조회할 수 있는 방문자 수 & 유입 경로 대시보드 API"""
+    _check_rate_limit("admin_analytics", get_client_ip(req), max_req=20, window_sec=60.0)
     try:
         body = await req.json()
     except Exception:
@@ -6174,21 +6214,35 @@ def get_market_note(request: Request, response: Response):
     return payload
 
 
+_KRX_HOLIDAYS_2026_2027 = frozenset({
+    "2026-12-25", "2026-12-31",
+    "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+    "2027-03-01", "2027-05-05", "2027-05-13", "2027-06-06",
+    "2027-08-15", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
+    "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27", "2027-12-31",
+})
+_LS_SETTLE_LAST_FETCH_TS = 0.0
+
+
 def _get_next_krx_target_date(kst_now: datetime.datetime) -> tuple[str, bool]:
-    """Return (target_trading_date_YYYY_MM_DD, is_open_for_voting). Voting closes 23:30 KST before trading day."""
+    """Return (target_trading_date_YYYY_MM_DD, is_open_for_voting). Voting closes 23:30 KST before trading day (skips weekends & KRX holidays)."""
     d = kst_now.date()
     hm = kst_now.hour * 60 + kst_now.minute
-    # Before 23:30 KST on Sun..Thu -> target is next weekday; after 23:30 -> voting rolls to following weekday
     cand = d + datetime.timedelta(days=1)
     if hm >= 23 * 60 + 30:
         cand = cand + datetime.timedelta(days=1)
-    while cand.weekday() >= 5:  # skip Sat(5)/Sun(6)
+    while cand.weekday() >= 5 or cand.strftime("%Y-%m-%d") in _KRX_HOLIDAYS_2026_2027:
         cand = cand + datetime.timedelta(days=1)
     return cand.strftime("%Y-%m-%d"), True
 
 
 def _fetch_kospi_settlement_price_map() -> dict:
-    """외부 HTTP(네이버 KOSPI 일별 등락률) 조회 — 반드시 전역 파일 락 바깥에서 호출."""
+    """외부 HTTP(네이버 KOSPI 일별 등락률) 조회 — 15분 쿨다운 적용, 반드시 전역 파일 락 바깥에서 호출."""
+    global _LS_SETTLE_LAST_FETCH_TS
+    now_ts = time.time()
+    if now_ts - _LS_SETTLE_LAST_FETCH_TS < 900.0:
+        return {}
+    _LS_SETTLE_LAST_FETCH_TS = now_ts
     price_map = {}
     try:
         r = _FAST_HTTP_SESSION.get("https://m.stock.naver.com/api/index/KOSPI/price?pageSize=30&page=1", headers={"User-Agent": "Mozilla/5.0"}, timeout=6)
@@ -6229,10 +6283,11 @@ def _settle_past_long_short_sessions(db: dict, price_map: dict = None) -> bool:
     if not price_map:
         return False
     changed = False
+    cutoff_holiday_ymd = (now_kst().date() - datetime.timedelta(days=7)).strftime("%Y-%m-%d")
     for dt in unsettled_dates:
+        sess = sessions[dt]
         if dt in price_map:
             chg = price_map[dt]
-            sess = sessions[dt]
             actual = "long" if chg > 0 else ("short" if chg < 0 else "flat")
             lc = int(sess.get("longCount", 0))
             sc = int(sess.get("shortCount", 0))
@@ -6243,17 +6298,23 @@ def _settle_past_long_short_sessions(db: dict, price_map: dict = None) -> bool:
             sess["hit"] = (majority == actual) if (majority in ("long", "short") and actual in ("long", "short")) else None
             sess["settled"] = True
             changed = True
+        elif dt in _KRX_HOLIDAYS_2026_2027 or dt <= cutoff_holiday_ymd:
+            sess["actual"] = "holiday"
+            sess["hit"] = None
+            sess["settled"] = True
+            changed = True
     return changed
 
 
 def _save_long_short_db_safe(db: dict) -> bool:
-    """공개 dist/data 경로에는 voter 해시를 제거한 집계본만 저장."""
+    """공개 dist/data 경로에는 voter 해시와 _ipHashes를 모두 제거한 집계본만 저장 ([v165 P0-2])."""
     ok_any = False
     public_db = {"sessions": {}}
     for dt, sess in (db.get("sessions") or {}).items():
         if isinstance(sess, dict):
             pub_s = dict(sess)
             pub_s.pop("voters", None)
+            pub_s.pop("_ipHashes", None)
             public_db["sessions"][dt] = pub_s
     for p in LONG_SHORT_DB_PATHS:
         try:
@@ -6490,7 +6551,10 @@ def get_news_wire(request: Request, response: Response, refresh: bool = False):
         return {**_NEWS_WIRE_MEM["payload"], "warming": True}
 
     if not refresh and not _NEWS_WIRE_MEM.get("payload"):
-        seed = _load_freshest_json_with_raw(NEWS_WIRE_CACHE_PATHS, "news_wire_cache.json", min_size=100)
+        # [v165 P3-04] Serve local disk seed immediately on cold boot without blocking on GitHub Raw
+        seed = _load_json_first(NEWS_WIRE_CACHE_PATHS, lambda: None)
+        if not (isinstance(seed, dict) and seed.get("items")):
+            seed = _load_freshest_json_with_raw(NEWS_WIRE_CACHE_PATHS, "news_wire_cache.json", min_size=100)
         if seed and seed.get("items"):
             _NEWS_WIRE_MEM["ts"] = now - ttl
             _NEWS_WIRE_MEM["payload"] = seed

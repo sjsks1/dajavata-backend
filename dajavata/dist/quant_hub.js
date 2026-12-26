@@ -2278,9 +2278,15 @@
 
         // 1) 아직 캐시에 없는 연/월이면 백그라운드 자동 로드 (실패 상태면 사용자가 재시도 버튼으로 호출)
         // 2) 캐시에 있더라도 과거 날짜(date < todayStr)의 주요 실적(epsAct==null) 또는 주요 거시지표(actual==null)가 미반영된 상태면 딱 1회만 실시간 갱신 호출
+        const US_MARKET_HOLIDAYS_2026_2027 = new Set([
+            '2026-12-25',
+            '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31',
+            '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24'
+        ]);
         const isUsFixedHoliday = (ds) => {
-            const md = String(ds || '').slice(5, 10);
-            return md === '12-25' || md === '01-01' || md === '06-19' || md === '07-04';
+            const full = String(ds || '').slice(0, 10);
+            const md = full.slice(5, 10);
+            return US_MARKET_HOLIDAYS_2026_2027.has(full) || md === '12-25' || md === '01-01' || md === '06-19' || md === '07-04';
         };
         if (mkt === 'US' && !state.calLoadingMonth) {
             if (!usMonthObj && !state.calDynamicMonths[ym] && !state.calErrorMonths[ym]) {
@@ -2702,22 +2708,28 @@
             <!-- 4.5. [v162 U-13] 이번 주 내 관심종목 일정 스트립 (향후 7일 · 0-API) -->
             ${(() => {
                 try {
-                    const watchCodes = new Set();
-                    // [v163 CAL-01] Read real WATCHLIST_KEY ('dajavata_watchlist_v1')
-                    const wlRaw = localStorage.getItem('dajavata_watchlist_v1');
-                    const wlArr = wlRaw ? JSON.parse(wlRaw) : [];
-                    if (Array.isArray(wlArr)) wlArr.forEach(w => { if (w && w.code) watchCodes.add(String(w.code).toUpperCase()); });
-                    const trRaw = localStorage.getItem('dajavata_trader_db_v1');
-                    const trDb = trRaw ? JSON.parse(trRaw) : null;
-                    if (trDb && Array.isArray(trDb.plans)) trDb.plans.forEach(p => { if (p && !p.isSample && p.stockCode) watchCodes.add(String(p.stockCode).toUpperCase()); });
-                    if (watchCodes.size === 0) return '';
+                    // [v163 CAL-01 / v165 P2-04] Cross-month (todayYm -> end7Ym) 7-day watchlist catalyst strip using unified myTickerSet/isMyEv
                     const todayMs = new Date(`${todayStr}T00:00:00+09:00`).getTime();
                     const end7Ms = todayMs + 7 * 86400000;
-                    const myHits = (rawList || []).filter(ev => {
-                        const cd = String(ev && ev.code || '').toUpperCase();
-                        if (!cd || !watchCodes.has(cd) || !ev.date) return false;
+                    const end7Ym = new Date(end7Ms + 9 * 3600000).toISOString().slice(0, 7);
+                    const weekCandidates = [...(rawList || [])];
+                    if (end7Ym && end7Ym !== ym) {
+                        const nextMonthData = (mkt === 'US')
+                            ? (monthsMap[end7Ym] || state.calDynamicMonths[end7Ym])
+                            : (typeof buildKrCalendarForMonth === 'function' ? buildKrCalendarForMonth(end7Ym) : null);
+                        if (nextMonthData && Array.isArray(nextMonthData[state.calCategory])) {
+                            weekCandidates.push(...nextMonthData[state.calCategory]);
+                        }
+                    }
+                    const seenWeekKey = new Set();
+                    const myHits = weekCandidates.filter(ev => {
+                        if (!ev || !ev.date || !isMyEv(ev)) return false;
                         const evMs = new Date(`${String(ev.date).slice(0, 10)}T00:00:00+09:00`).getTime();
-                        return Number.isFinite(evMs) && evMs >= todayMs && evMs <= end7Ms;
+                        if (!Number.isFinite(evMs) || evMs < todayMs || evMs > end7Ms) return false;
+                        const dk = `${String(ev.date).slice(0, 10)}|${String(ev.code || ev.name || '').toUpperCase()}`;
+                        if (seenWeekKey.has(dk)) return false;
+                        seenWeekKey.add(dk);
+                        return true;
                     }).slice(0, 8);
                     if (!myHits.length) return '';
                     return `
@@ -3248,7 +3260,9 @@
 
         // 2. 월별 IPO 상장 추이 (Jan ~ Dec, 2026~2027+ 동적 해넘이 대응 — v163 YR-03 연도-데이터 쌍 정합)
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        const targetYearStr = String(mf.krIpoCurrentYear || (ipoYears[ipoYears.length - 1]?.y) || 2026);
+        const targetYearStr = mkt === 'KR'
+            ? String(mf.krIpoCurrentYear || (ipoYears[ipoYears.length - 1]?.y) || 2026)
+            : String((ipoYears[ipoYears.length - 1]?.y) || 2026);
         const usMonthsMap = incFunds ? (mf.ipoMonthsAll || mf.ipoMonths || {}) : (mf.ipoMonths || {});
         const krMonthsMap = mf.krIpoMonthsByYear || {};
         let curYearStr = targetYearStr;
@@ -3375,8 +3389,8 @@
             <div class="qh-table-card" style="padding:14px 18px; margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
                 <div style="font-size:14px; font-weight:700; color:var(--text-main);">
                     ${mkt === 'KR'
-                ? `🇰🇷 한국 거래소(KOSPI·KOSDAQ) 신규 상장(IPO) 총 <span style="color:#60a5fa;">${totalIpoCount.toLocaleString()}개사</span> (2015–2026) · 최다 상장: <span style="color:#fbbf24;">${peakYearObj.y}년 (${peakYearObj.n}개사)</span>`
-                : `🇺🇸 미국 거래소(NYSE·Nasdaq·AMEX) 신규 상장 총 <span style="color:#60a5fa;">${Number(totalIpoCount).toLocaleString()}개사</span> (2005–2026) · 피크: <span style="color:#fbbf24;">${peakYearObj.y}년 (${peakYearObj.n}개사)</span> · 최저: 2008년 (56개사)`}
+                ? `🇰🇷 한국 거래소(KOSPI·KOSDAQ) 신규 상장(IPO) 총 <span style="color:#60a5fa;">${totalIpoCount.toLocaleString()}개사</span> (2015–${curYearStr}) · 최다 상장: <span style="color:#fbbf24;">${peakYearObj.y}년 (${peakYearObj.n}개사)</span>`
+                : `🇺🇸 미국 거래소(NYSE·Nasdaq·AMEX) 신규 상장 총 <span style="color:#60a5fa;">${Number(totalIpoCount).toLocaleString()}개사</span> (2005–${curYearStr}) · 피크: <span style="color:#fbbf24;">${peakYearObj.y}년 (${peakYearObj.n}개사)</span> · 최저: 2008년 (56개사)`}
                 </div>
                 ${mkt === 'US' ? `
                     <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; font-weight:700; user-select:none;">
@@ -3408,7 +3422,7 @@
                 <div class="qh-kpi-card">
                     <span class="qh-kpi-label">${mkt === 'KR' ? '코스피 20일 변동성 (HV20) & 연간 IPO' : '공포지수(VIX) & 누적 IPO'}</span>
                     <span class="qh-kpi-val">${mkt === 'KR' ? `HV20 ${esc(krMacro.krVol20d || krMacro.vkospi || '-')}` : `VIX ${Number(latestVix[1] || 16.9).toFixed(2)}`}</span>
-                    <span class="qh-kpi-sub">${mkt === 'KR' ? `KOSPI 20거래일 연율화 실현변동성 · 12개년 ${totalIpoCount}개사 상장` : `2005~${curYearStr} 총 ${Number(totalIpoCount).toLocaleString()}개사 상장`}</span>
+                    <span class="qh-kpi-sub">${mkt === 'KR' ? `KOSPI 20거래일 연율화 실현변동성 · ${ipoYears.length}개년 ${totalIpoCount}개사 상장` : `2005~${curYearStr} 총 ${Number(totalIpoCount).toLocaleString()}개사 상장`}</span>
                 </div>
             </div>
 

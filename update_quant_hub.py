@@ -1100,7 +1100,7 @@ def main():
             "name": g.get("name"),
             "categories": g.get("categories", []),
             "category_ids": g.get("category_ids", []),
-            "quarter": ov.get("q") or f"{datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).year}-Q{max(1, ((datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).month - 1) // 3))}",
+            "quarter": ov.get("q") or (lambda _nq: f"{_nq.year - 1}-Q4" if _nq.month <= 3 else f"{_nq.year}-Q{(_nq.month - 1) // 3}")(datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))),
             "filed": ov.get("f", ""),
             "aum": aum,
             "count": ov.get("n", 0),
@@ -1582,19 +1582,28 @@ def main():
 
     # [LIVE 4 / v140 P0-09] 네이버 증권 증시자금동향 공식 JSON API(/api/domestic/market/trendDeposit?size=60) 60거래일 완전 수집
     kr_deposit_series = []
+    prev_mf_full = (load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}
     try:
         nav_dep_headers = {
             **HEADERS,
             "Referer": "https://stock.naver.com/market/stock/kr/deposit",
         }
+        # [v165 P1-16] Paginate trendDeposit (page=1..3, 20/page) & merge with prior cached dates for full 60d history
         dep_by_date = {}
-        dep_resp = requests.get(
-            "https://stock.naver.com/api/domestic/market/trendDeposit?size=60",
-            headers=nav_dep_headers,
-            timeout=10,
-        )
-        if dep_resp.status_code == 200:
+        for prev_row in (prev_mf_full.get("krDepositSeries") or []):
+            if isinstance(prev_row, list) and len(prev_row) >= 3 and prev_row[0]:
+                dep_by_date[str(prev_row[0])] = prev_row[:3]
+        for pg in (1, 2, 3):
+            dep_resp = requests.get(
+                f"https://stock.naver.com/api/domestic/market/trendDeposit?page={pg}&pageSize=20",
+                headers=nav_dep_headers,
+                timeout=10,
+            )
+            if dep_resp.status_code != 200:
+                break
             dep_items = (dep_resp.json() or {}).get("content") or []
+            if not dep_items:
+                break
             for item in dep_items:
                 b_dt = str(item.get("bizdate") or "").strip()
                 if len(b_dt) == 8:
@@ -1602,14 +1611,13 @@ def main():
                 # 네이버 API 단위는 억 원 -> 10,000으로 나누어 '조 원' 단위로 변환
                 c_dep_jo = round(float(item.get("customerDeposit") or 0) / 10000.0, 2)
                 c_loan_jo = round(float(item.get("creditLoan") or 0) / 10000.0, 2)
-                if b_dt and c_dep_jo > 0 and b_dt not in dep_by_date:
+                if b_dt and c_dep_jo > 0:
                     dep_by_date[b_dt] = [b_dt, c_dep_jo, c_loan_jo]
         kr_deposit_series = [dep_by_date[k] for k in sorted(dep_by_date.keys())][-60:]
     except Exception as dep_e:
         print(f"  [WARN] Naver trendDeposit API fetch warning: {dep_e}")
 
     # 한국 M2 광의통화 실측 시계열 (FRED 공식 MABMM301KRM189S 실데이터 우선, 실패 시 직전 정상 캐시 보존 — 선형 합성 제거)
-    prev_mf_full = (load_local_json("data/quant_hub_cache.json", default={}) or {}).get("money_flow") or {}
     if not kr_deposit_series and prev_mf_full.get("krDepositSeries"):
         kr_deposit_series = prev_mf_full["krDepositSeries"]
     kr_m2_series = fetch_kr_m2_from_fred(prev_mf_full.get("krM2Series"))

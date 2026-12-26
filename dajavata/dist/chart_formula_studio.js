@@ -1020,9 +1020,10 @@
                     const mults = count === 5 ? [0.6, 0.8, 1.0, 1.25, 1.5] : [0.5, 0.7, 0.85, 1.0, 1.15, 1.35, 1.6];
                     const vals = mults.map(m => {
                         const v = b * m;
-                        return isInt ? Math.max(1, Math.round(v)) : Number(v.toFixed(2));
+                        if (isInt) return b < 0 ? Math.min(-1, Math.round(v)) : Math.max(1, Math.round(v));
+                        return Number(v.toFixed(2));
                     });
-                    return Array.from(new Set(vals));
+                    return Array.from(new Set(vals)).sort((a, c) => a - c);
                 };
                 const v1List = makeSteps(curP[k1], k2 ? 5 : 7);
                 const v2List = k2 ? makeSteps(curP[k2], 5) : [null];
@@ -1033,10 +1034,11 @@
                     const testF = { ...formula, params: pObj };
                     const res = eng.evaluateFormula(testF, cArr, userFns, null, { isOverseas: !!state.isOverseas });
                     if (!res) return { n: 0, isAvg: 0, oosAvg: 0 };
+                    const sellOnly = formula.kind !== 'signal' && !formula.buySignalCode && !!formula.sellSignalCode;
                     const idxs = formula.kind === 'signal'
                         ? (Array.isArray(res.indices) ? res.indices : [])
-                        : (Array.isArray(res.buyIndices) ? res.buyIndices : []);
-                    const dirSign = (formula.kind === 'signal' && (res.side || formula.side) === 'sell') ? -1 : 1;
+                        : (sellOnly ? (Array.isArray(res.sellIndices) ? res.sellIndices : []) : (Array.isArray(res.buyIndices) ? res.buyIndices : []));
+                    const dirSign = ((formula.kind === 'signal' && (res.side || formula.side) === 'sell') || sellOnly) ? -1 : 1;
                     let isSum = 0, isN = 0, oosSum = 0, oosN = 0, boundaryExcl = 0;
                     idxs.forEach(i => {
                         if (i < 0 || i > maxEval) return;
@@ -1069,7 +1071,7 @@
                     if (typeof t === 'string') return t;
                     if (typeof t === 'number') {
                         const d = new Date((t > 1e11 ? t : t * 1000) + 9 * 3600 * 1000);
-                        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+                        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} KST`;
                     }
                     if (typeof t === 'object' && t.year) return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
                     return String(t);

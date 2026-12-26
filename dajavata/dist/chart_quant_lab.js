@@ -10958,7 +10958,7 @@
                     <div style="display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap;">
                         <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:#94a3b8;" title="시드를 입력하면 동일 조건에서 100% 동일한 3,000경로 결과를 재현합니다 (MC-v2 Mulberry32)">
                             <span>🎲 시드</span>
-                            <input type="text" id="cql-tm-seed-input" placeholder="랜덤(선택)" maxlength="24" style="width:92px; padding:3px 6px; border-radius:6px; border:1px solid rgba(148,163,184,0.3); background:rgba(15,23,42,0.7); color:#e2e8f0; font-size:11.5px;">
+                            <input type="text" id="cql-tm-seed-input" class="cql-tm-seed-inp" placeholder="랜덤(선택)" maxlength="24">
                         </label>
                         <label style="display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#94a3b8; cursor:pointer;">
                             <input type="checkbox" id="cql-tm-gap-slip" checked>

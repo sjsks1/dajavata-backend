@@ -666,7 +666,7 @@
     display: flex;
     justify-content: space-around;
     font-size: 9.5px;
-    color: #64748b;
+    color: #94a3b8;
     margin-top: 2px;
 }
 
@@ -675,10 +675,14 @@
     flex-direction: column;
     justify-content: space-between;
     font-size: 9.5px;
-    color: #64748b;
+    color: #94a3b8;
     text-align: right;
     min-width: 44px;
     padding-bottom: 12px;
+}
+body.light-theme .mh-idx-time-ticks,
+body.light-theme .mh-idx-yaxis {
+    color: #475569;
 }
 
 .mh-idx-meta-table {
@@ -1094,7 +1098,8 @@ body.light-theme .mh-sec-header .mh-sync-badge,
 body.light-theme .mh-sec-header span[style*="#34d399"] { color: #047857 !important; background: #ecfdf5 !important; border-color: #34d399 !important; }
 body.light-theme .al-pill-group { background: #f1f5f9; border-color: #cbd5e1; }
 body.light-theme .al-pill-btn { color: #334155; }
-body.light-theme .al-pill-btn.active { background: #0284c7; color: #ffffff !important; border-color: #0284c7; }
+body.light-theme .al-pill-btn.active { background: #0369a1; color: #ffffff !important; border-color: #0369a1; }
+body.light-theme .mh-bc-dn { color: #0369a1 !important; }
 body.light-theme #mh-btn-live-refresh { background: #f0f9ff; color: #0369a1; border-color: #7dd3fc !important; }
 body.light-theme .mh-daily-ai-banner { background: linear-gradient(135deg, #ffffff, #f0f9ff); border-color: #93c5fd; }
 body.light-theme .mh-daily-ai-badge { background: #e0f2fe !important; color: #0369a1 !important; border-color: #7dd3fc !important; }
@@ -1107,6 +1112,12 @@ body.light-theme .mh-idx-mini-cell { background: #f8fafc; border-color: #e2e8f0;
 body.light-theme .mh-idx-mini-cell span[style*="#e2e8f0"],
 body.light-theme .mh-idx-mini-cell div[style*="#f8fafc"] { color: #0f172a !important; }
 body.light-theme .mh-idx-mini-cell span[style*="#94a3b8"] { color: #475569 !important; }
+body.light-theme .mh-idx-mini-cell div[style*="#f43f5e"],
+body.light-theme .mh-idx-mini-cell span[style*="#f43f5e"] { color: #be123c !important; }
+body.light-theme .mh-idx-mini-cell div[style*="#38bdf8"],
+body.light-theme .mh-idx-mini-cell span[style*="#38bdf8"] { color: #0369a1 !important; }
+body.light-theme .mh-idx-mini-cell div[style*="#64748b"],
+body.light-theme .mh-idx-mini-cell span[style*="#64748b"] { color: #475569 !important; }
 body.light-theme .mh-idx-card span[style*="#94a3b8"],
 body.light-theme .mh-idx-meta-line span { color: #475569 !important; }
 body.light-theme .mh-idx-name-row,

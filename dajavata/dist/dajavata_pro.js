@@ -4202,7 +4202,7 @@
 
             const scInfo = scoreByCode.get(String(it.code).toUpperCase());
             const scCellHtml = scInfo
-                ? `<div style="font-weight:800; font-size:12px;">${scInfo.total}점 <span style="opacity:0.8;">(${scInfo.grade})</span></div><div style="font-size:10.5px; color:${scInfo.passCount >= 3 ? '#10b981' : '#94a3b8'};">대가 ${scInfo.passCount}/4</div>`
+                ? `<div style="font-weight:800; font-size:12px;">${scInfo.total}점 <span style="opacity:0.8;">(${scInfo.grade})</span></div><div class="pro-wl-sc-masters ${scInfo.passCount >= 3 ? 'is-pass' : ''}">대가 ${scInfo.passCount}/4</div>`
                 : '-';
 
             const isEditing = proState.editingWatchCode === it.code;

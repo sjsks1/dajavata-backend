@@ -280,11 +280,44 @@ body.light-theme .mh-legend-chip {
 body.light-theme #mn-regime-playbook-card,
 body.light-theme #mn-regime-playbook-card span,
 body.light-theme #mn-regime-playbook-card div {
-    color: #334155;
+    color: #334155 !important;
 }
 
 body.light-theme #mn-regime-playbook-card strong {
-    color: #0f172a;
+    color: #0f172a !important;
+}
+body:not(.light-theme) #mn-regime-playbook-card .mn-playbook-guide,
+body:not(.light-theme) #mn-regime-playbook-card .mn-playbook-reasons {
+    color: #cbd5e1;
+}
+body.light-theme .mn-pill-btn:not(.active) {
+    color: #334155 !important;
+    background: rgba(255, 255, 255, 0.82) !important;
+    border-color: #cbd5e1 !important;
+}
+body.light-theme .mn-disclaimer {
+    color: #475569 !important;
+}
+body.light-theme .mn-mq-odd-top strong {
+    color: #047857 !important;
+}
+.mn-provenance-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    align-items: center;
+    font-size: 11.5px;
+    padding: 6px 10px;
+    margin: 6px 0 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(148, 163, 184, 0.08);
+    color: #cbd5e1;
+}
+body.light-theme .mn-provenance-bar {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #334155;
 }
 
 /* Dark theme Chart Scanner & Home sub-label legibility (>= 5.5:1) */
@@ -703,3 +736,122 @@ body:not(.light-theme) .pro-kpi-sub {
 /* [v162 U-14] Books Principles Drawer Chip */
 .book-pref-chip.is-drawer { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
 body.light-theme .book-pref-chip.is-drawer { background: #fef3c7; color: #92400e; }
+
+/* [v165 P1-12 & P2-06] Complete WCAG AA Contrast Sweep (71 -> ~0 nodes, Dark & Light live toggle safe) */
+body.light-theme button[data-rising-sig].active > .qh-count,
+body.light-theme .qh-pill.active > .qh-count {
+    color: #0c4a6e !important;
+    background-color: rgba(2, 132, 199, 0.16) !important;
+    opacity: 1 !important;
+}
+body.light-theme .tw-focus-item.done,
+body.light-theme .tw-focus-item.done span {
+    opacity: 1 !important;
+    color: #475569 !important;
+}
+body:not(.light-theme) .cs-legend-top-row > div:nth-child(2) > span {
+    color: #94a3b8 !important;
+}
+body.light-theme #cs-filtered-meta-wrap > span {
+    opacity: 1 !important;
+    color: #475569 !important;
+}
+body.light-theme .cs-card-value-big {
+    color: #0f172a !important;
+}
+body.light-theme .cs-card-value-big[style*="#38bdf8"] { color: #0369a1 !important; }
+body.light-theme .cs-card-value-big[style*="#10b981"] { color: #047857 !important; }
+body.light-theme .cs-card-value-big[style*="#f59e0b"],
+body.light-theme .cs-card-value-big[style*="#fbbf24"] { color: #b45309 !important; }
+body.light-theme .cs-card-value-big[style*="#f87171"],
+body.light-theme .cs-card-value-big[style*="#ef4444"] { color: #be123c !important; }
+body.light-theme #cs-btn-brief-enable-accum {
+    color: #0369a1 !important;
+    background: #e0f2fe !important;
+    border-color: #0284c7 !important;
+}
+body.light-theme [data-bt-dir]:not(.active),
+body.light-theme [data-bt-preset]:not(.active),
+body.light-theme [data-bt-qlmode]:not(.active) {
+    color: #1e293b !important;
+    background: #f1f5f9 !important;
+    border-color: #cbd5e1 !important;
+}
+body.light-theme [data-bt-dir].active,
+body.light-theme [data-bt-preset].active,
+body.light-theme [data-bt-qlmode].active {
+    color: #ffffff !important;
+    background: #0369a1 !important;
+    border-color: #0369a1 !important;
+}
+body.light-theme [data-bt-card-key] {
+    background: #ffffff !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+}
+body.light-theme [data-bt-card-key] span,
+body.light-theme [data-bt-card-key] div {
+    color: #334155 !important;
+}
+body.light-theme .mh-legend-chip[style*="#e92928"] {
+    background-color: #c81e1e !important;
+}
+body.light-theme .mh-tm-marcap,
+body.light-theme .mh-treemap-tile small,
+body.light-theme [data-tm-code] > span {
+    opacity: 1 !important;
+}
+/* Vault v3 IDB/Local badges & receipt WCAG AA tokens */
+.tw-vdiff-med {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+    margin-left: 6px;
+}
+.tw-vdiff-med.is-idb {
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+}
+body.light-theme .tw-vdiff-med.is-idb {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: #7dd3fc;
+}
+.tw-vdiff-med.is-ls {
+    background: rgba(148, 163, 184, 0.14);
+    color: #cbd5e1;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+}
+body.light-theme .tw-vdiff-med.is-ls {
+    background: #f1f5f9;
+    color: #475569;
+    border-color: #cbd5e1;
+}
+.tw-vdiff-receipt {
+    padding: 10px 12px;
+    border-radius: 10px;
+    margin-bottom: 10px;
+}
+.tw-vdiff-receipt.is-ok {
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.08);
+}
+.tw-vdiff-receipt.has-warn {
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.08);
+}
+.tw-vdiff-status.is-ok { color: #34d399; }
+.tw-vdiff-status.is-fail { color: #fbbf24; }
+body.light-theme .tw-vdiff-status.is-ok { color: #047857; }
+body.light-theme .tw-vdiff-status.is-fail { color: #b45309; }
+/* Watchlist 4-Masters & Snapshot Studio subtitle WCAG AA */
+.pro-wl-sc-masters { font-size: 10.5px; color: #94a3b8; }
+.pro-wl-sc-masters.is-pass { color: #34d399; }
+body.light-theme .pro-wl-sc-masters { color: #475569; }
+body.light-theme .pro-wl-sc-masters.is-pass { color: #047857; }
+.dj-snap-sub { color: #94a3b8; }
+body.light-theme .dj-snap-sub { color: #475569; }
+body.light-theme .cql-osc-header b[style*="#fbbf24"],
+body.light-theme .cql-osc-drawer b[style*="#fbbf24"] { color: #b45309 !important; }

@@ -1143,6 +1143,20 @@
                 return [];
             }
         },
+        // [v165 P0-1] Async full-store collector (localStorage + Drawings IDB + Formula Vault IDB)
+        async collectAllStores() {
+            if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.ready === 'function') {
+                try { await window.DajavataDrawingsVault.ready(); } catch (e) {}
+            }
+            const stores = this.collectWorkspaceStores();
+            if (!stores['dajavata_formula_vault_v1'] && !window.ChartFormulaVault) {
+                try {
+                    const idbF = await this.readFormulaVaultIdbFallback();
+                    if (idbF) stores['dajavata_formula_vault_v1'] = this.redactFormulaVaultForVisitor(idbF);
+                } catch (e) {}
+            }
+            return stores;
+        },
         async saveRollbackSnapshot(reason = '복원 전 자동 백업', preloadedStores = null) {
             try {
                 if (!preloadedStores && window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.ready === 'function') {
@@ -1187,6 +1201,7 @@
                 try {
                     localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify(trimmed));
                 } catch (e) {
+                    try { localStorage.removeItem(this.ROLLBACK_KEY); } catch (er) {}
                     localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify([snap]));
                 }
                 return true;
@@ -1506,8 +1521,8 @@
                                 const isDiff = curTxt !== bakTxt;
                                 const isIdbStore = (spec.key === 'dajavata_user_drawings_v1' || spec.key === 'dajavata_formula_vault_v1');
                                 const mediumTag = isIdbStore
-                                    ? '<span class="tw-vdiff-med is-idb" style="font-size:10px; font-weight:800; padding:1px 5px; border-radius:4px; margin-left:6px; background:rgba(56,189,248,0.16); color:#0284c7; border:1px solid rgba(56,189,248,0.35);">IDB</span>'
-                                    : '<span class="tw-vdiff-med is-ls" style="font-size:10px; font-weight:700; padding:1px 5px; border-radius:4px; margin-left:6px; background:rgba(148,163,184,0.14); color:var(--text-muted); border:1px solid rgba(148,163,184,0.28);">Local</span>';
+                                    ? '<span class="tw-vdiff-med is-idb">IDB</span>'
+                                    : '<span class="tw-vdiff-med is-ls">Local</span>';
                                 return `
                                     <label class="tw-vdiff-row ${isDiff ? 'changed' : ''}">
                                         <input type="checkbox" class="tw-vdiff-chk" value="${escTwHtml(spec.key)}" checked>
@@ -1555,71 +1570,89 @@
                 if (!snapOk && !confirm('⚠️ 브라우저 저장 공간이 부족하여 복원 직전 롤백 스냅샷을 저장하지 못했습니다.\n스냅샷 없이 선택한 모듈 복원을 계속 진행할까요?')) {
                     return;
                 }
+                let restoreInFlight = false;
+                const cumulativeMap = new Map();
                 const runRestoreAndReceipt = async (keysToRestore) => {
-                    const applied = await this.applySelectedStores(candidateStores, keysToRestore);
-                    const failedKeys = keysToRestore.filter(k => !applied.includes(k));
-                    const postStores = await this.collectAllStores();
-                    const receiptRows = keysToRestore.map(k => {
-                        const sp = availableSpecs.find(s => s.key === k) || { key: k, label: k };
-                        const ok = applied.includes(k);
-                        const isIdb = (k === 'dajavata_user_drawings_v1' || k === 'dajavata_formula_vault_v1');
-                        const postTxt = this.describeStoreValue(sp, postStores[k]);
-                        return { key: k, label: sp.label, medium: isIdb ? 'IDB' : 'Local', ok, postTxt };
-                    });
-                    window.DajavataVaultReceiptLast = {
-                        at: new Date().toISOString(),
-                        requested: keysToRestore.length,
-                        applied: applied.length,
-                        failedKeys,
-                        snapOk,
-                        rows: receiptRows
-                    };
-                    if (onSuccess) onSuccess();
-                    const bodyEl = modal.querySelector('.tw-modal-body');
-                    const footerEl = modal.querySelector('.tw-modal-footer');
-                    const snapNote = snapOk
-                        ? '🛡️ 직전 상태는 롤백 슬롯에 안전하게 보관되었습니다.'
-                        : '⚠️ 저장공간 부족으로 직전 롤백 스냅샷은 생략되었습니다.';
-                    if (bodyEl) {
-                        bodyEl.innerHTML = `
-                            <div id="tw-vdiff-receipt" style="padding:10px 12px; border-radius:10px; border:1px solid ${failedKeys.length ? 'rgba(245,158,11,0.45)' : 'rgba(16,185,129,0.45)'}; background:${failedKeys.length ? 'rgba(245,158,11,0.08)' : 'rgba(16,185,129,0.08)'}; margin-bottom:10px;">
-                                <div style="font-weight:800; font-size:13.5px; margin-bottom:4px;">
-                                    ${failedKeys.length ? `⚠️ 복원 검증 영수증: ${applied.length}/${keysToRestore.length}개 성공 · ${failedKeys.length}개 보존/실패` : `✅ 복원 검증 영수증: ${applied.length}/${keysToRestore.length}개 모듈 재조회 확인 완료`}
+                    if (restoreInFlight) return;
+                    restoreInFlight = true;
+                    const confirmBtn = modal.querySelector('#btn-vdiff-confirm');
+                    const retryBtn = modal.querySelector('#btn-vdiff-retry-failed');
+                    if (confirmBtn) confirmBtn.disabled = true;
+                    if (retryBtn) retryBtn.disabled = true;
+                    try {
+                        const applied = await this.applySelectedStores(candidateStores, keysToRestore);
+                        const postStores = await this.collectAllStores();
+                        keysToRestore.forEach(k => {
+                            const sp = availableSpecs.find(s => s.key === k) || { key: k, label: k };
+                            const ok = applied.includes(k);
+                            const isIdb = (k === 'dajavata_user_drawings_v1' || k === 'dajavata_formula_vault_v1');
+                            const postTxt = this.describeStoreValue(sp, postStores[k]);
+                            cumulativeMap.set(k, { key: k, label: sp.label, medium: isIdb ? 'IDB' : 'Local', ok, postTxt });
+                        });
+                        const receiptRows = selectedKeys.map(k => cumulativeMap.get(k)).filter(Boolean);
+                        const totalApplied = receiptRows.filter(r => r.ok).length;
+                        const failedKeys = receiptRows.filter(r => !r.ok).map(r => r.key);
+                        window.DajavataVaultReceiptLast = {
+                            at: new Date().toISOString(),
+                            requested: receiptRows.length,
+                            applied: totalApplied,
+                            failedKeys,
+                            snapOk,
+                            rows: receiptRows
+                        };
+                        if (onSuccess) onSuccess();
+                        const bodyEl = modal.querySelector('.tw-modal-body');
+                        const footerEl = modal.querySelector('.tw-modal-footer');
+                        const snapNote = snapOk
+                            ? '🛡️ 직전 상태는 롤백 슬롯에 안전하게 보관되었습니다.'
+                            : '⚠️ 저장공간 부족으로 직전 롤백 스냅샷은 생략되었습니다.';
+                        if (bodyEl) {
+                            bodyEl.innerHTML = `
+                                <div id="tw-vdiff-receipt" class="tw-vdiff-receipt ${failedKeys.length ? 'has-warn' : 'is-ok'}">
+                                    <div style="font-weight:800; font-size:13.5px; margin-bottom:4px;">
+                                        ${failedKeys.length ? `⚠️ 복원 검증 영수증: ${totalApplied}/${receiptRows.length}개 성공 · ${failedKeys.length}개 보존/실패` : `✅ 복원 검증 영수증: ${totalApplied}/${receiptRows.length}개 모듈 재조회 확인 완료`}
+                                    </div>
+                                    <div style="font-size:11.5px; color:var(--text-muted);">${escTwHtml(snapNote)}</div>
                                 </div>
-                                <div style="font-size:11.5px; color:var(--text-muted);">${escTwHtml(snapNote)}</div>
-                            </div>
-                            <table style="min-width:0 !important; width:100% !important; border-collapse:collapse; font-size:12px;">
-                                <thead>
-                                    <tr style="border-bottom:1px solid rgba(148,163,184,0.24); text-align:left;">
-                                        <th style="padding:6px;">모듈</th>
-                                        <th style="padding:6px;">매체</th>
-                                        <th style="padding:6px;">결과</th>
-                                        <th style="padding:6px; text-align:right;">복원 후 재조회</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    ${receiptRows.map(r => `
-                                        <tr style="border-bottom:1px solid rgba(148,163,184,0.12);">
-                                            <td style="padding:6px; font-weight:700;">${escTwHtml(r.label)}</td>
-                                            <td style="padding:6px; font-family:monospace; font-size:11px;">${r.medium}</td>
-                                            <td style="padding:6px; font-weight:700; color:${r.ok ? '#10b981' : '#d97706'};">${r.ok ? '✅ 완료' : '⚠️ 실패(기존 보존)'}</td>
-                                            <td style="padding:6px; text-align:right; font-family:monospace;">${escTwHtml(r.postTxt)}</td>
+                                <table style="min-width:0 !important; width:100% !important; border-collapse:collapse; font-size:12px;">
+                                    <thead>
+                                        <tr style="border-bottom:1px solid rgba(148,163,184,0.24); text-align:left;">
+                                            <th style="padding:6px;">모듈</th>
+                                            <th style="padding:6px;">매체</th>
+                                            <th style="padding:6px;">결과</th>
+                                            <th style="padding:6px; text-align:right;">복원 후 재조회</th>
                                         </tr>
-                                    `).join('')}
-                                </tbody>
-                            </table>
-                        `;
-                    }
-                    if (footerEl) {
-                        footerEl.innerHTML = `
-                            <span style="font-size:11.5px; color:var(--text-muted);">복원 직후 실제 저장소를 재조회해 검증한 영수증입니다.</span>
-                            <div style="display:flex; gap:8px;">
-                                ${failedKeys.length ? '<button type="button" class="tw-btn tw-btn-secondary" id="btn-vdiff-retry-failed">🔄 실패 항목만 재시도</button>' : ''}
-                                <button type="button" class="tw-btn tw-btn-primary btn-close-modal">확인 · 닫기</button>
-                            </div>
-                        `;
-                        footerEl.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', close));
-                        footerEl.querySelector('#btn-vdiff-retry-failed')?.addEventListener('click', () => runRestoreAndReceipt(failedKeys));
+                                    </thead>
+                                    <tbody>
+                                        ${receiptRows.map(r => `
+                                            <tr style="border-bottom:1px solid rgba(148,163,184,0.12);">
+                                                <td style="padding:6px; font-weight:700;">${escTwHtml(r.label)}</td>
+                                                <td style="padding:6px; font-family:monospace; font-size:11px;">${r.medium}</td>
+                                                <td class="tw-vdiff-status ${r.ok ? 'is-ok' : 'is-fail'}" style="padding:6px; font-weight:700;">${r.ok ? '✅ 완료' : '⚠️ 실패(기존 보존)'}</td>
+                                                <td style="padding:6px; text-align:right; font-family:monospace;">${escTwHtml(r.postTxt)}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            `;
+                        }
+                        if (footerEl) {
+                            footerEl.innerHTML = `
+                                <span style="font-size:11.5px; color:var(--text-muted);">복원 직후 실제 저장소를 재조회해 검증한 영수증입니다.</span>
+                                <div style="display:flex; gap:8px;">
+                                    ${failedKeys.length ? '<button type="button" class="tw-btn tw-btn-secondary" id="btn-vdiff-retry-failed">🔄 실패 항목만 재시도</button>' : ''}
+                                    <button type="button" class="tw-btn tw-btn-primary btn-close-modal">확인 · 닫기</button>
+                                </div>
+                            `;
+                            footerEl.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', close));
+                            footerEl.querySelector('#btn-vdiff-retry-failed')?.addEventListener('click', () => runRestoreAndReceipt(failedKeys));
+                        }
+                    } finally {
+                        restoreInFlight = false;
+                        const c2 = modal.querySelector('#btn-vdiff-confirm');
+                        const r2 = modal.querySelector('#btn-vdiff-retry-failed');
+                        if (c2) c2.disabled = false;
+                        if (r2) r2.disabled = false;
                     }
                 };
                 await runRestoreAndReceipt(selectedKeys);
@@ -2907,7 +2940,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-shield-check"></i> DAJAVATA TRADING ROOM</div>
-                        <h1>${getGreeting()}</h1>
+                        <h2 class="tw-calc-h2">${getGreeting()}</h2>
                         <p class="tw-desc">"계획하고, 리스크를 통제하고, 차분하게 복기하세요."</p>
                     </div>
                     <div class="tw-header-right">
@@ -4845,10 +4878,15 @@
                     })()}
 
                     ${(() => {
-                        // [v154 Track A] Causal GARCH(1,1) Volatility Regime & Stop-Distance Diagnostic
-                        if (!selectedStockCode || !(entryVal > 0)) return '';
+                        // [v154 Track A / v165 P1-03] Causal GARCH(1,1) Volatility Regime (supports typed US tickers)
+                        let gSymRaw = selectedStockCode;
+                        if (!gSymRaw && currentAsset === 'us') {
+                            const typedUs = (container.querySelector('#calc-item-name')?.value || '').trim();
+                            if (/^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(typedUs)) gSymRaw = typedUs.toUpperCase();
+                        }
+                        if (!gSymRaw || !(entryVal > 0)) return '';
                         const gCache = window._twGarchVolCache || (window._twGarchVolCache = {});
-                        const gKey = String(selectedStockCode).toUpperCase();
+                        const gKey = String(gSymRaw).toUpperCase();
                         let cached = gCache[gKey];
                         if (cached && cached.unavailable && cached.ts && (Date.now() - cached.ts > 60000)) {
                             delete gCache[gKey];
@@ -5089,7 +5127,10 @@
                                 : (p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000);
                             finalStop = Math.max(tick, (isShortDir ? Math.ceil(p / tick) : Math.floor(p / tick)) * tick);
                         } else {
-                            finalStop = Number(rawStop.toFixed(rawStop < 1 ? 4 : 2));
+                            const activeTick = (typeof getActiveTickSize === 'function' ? Number(getActiveTickSize()) : 0) || (rawStop < 1 ? 0.0001 : 0.01);
+                            const tickDec = (typeof getTickDecimals === 'function' ? getTickDecimals(activeTick) : (rawStop < 1 ? 4 : 2));
+                            const snapped = (isShortDir ? Math.ceil(rawStop / activeTick) : Math.floor(rawStop / activeTick)) * activeTick;
+                            finalStop = Number(Math.max(activeTick, snapped).toFixed(Math.min(8, Math.max(0, tickDec))));
                         }
                         stopEl.value = String(finalStop);
                         stopEl.dispatchEvent(new Event('input', { bubbles: true }));
@@ -5105,11 +5146,15 @@
                         if (!(curR > 0)) return;
                         const factor = annVol > 25 ? Math.max(0.35, Math.min(0.85, 25 / annVol)) : 0.75;
                         const scaled = curR * factor;
-                        const isPctMode = (params && params.riskType === 'percent');
+                        // [v165 P1-03] Real key on params is riskMode ('percent' | 'fixed'), NOT riskType
+                        const isPctMode = (params && params.riskMode === 'percent');
                         const nextR = isPctMode
                             ? Math.min(curR, Math.max(0.05, Number(scaled.toFixed(2))))
                             : Math.min(curR, Math.max(1, Math.round(scaled)));
                         riskEl.value = String(nextR);
+                        container.querySelectorAll('.tw-risk-pill').forEach(p => {
+                            p.classList.toggle('active', Number(p.dataset.val) === nextR);
+                        });
                         riskEl.dispatchEvent(new Event('input', { bubbles: true }));
                     });
                 }
@@ -5325,7 +5370,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-notepad"></i> TRADE PLAN</div>
-                        <h1>매매 시나리오 수립</h1>
+                        <h2 class="tw-calc-h2">매매 시나리오 수립</h2>
                         <p class="tw-desc">"시나리오와 무효화(손절) 기준을 정하고, 실행 전 계획을 먼저 잠그세요."</p>
                     </div>
                     <div class="tw-header-right">
@@ -5439,7 +5484,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-arrow-left"></i> <a href="#" id="link-back-plans" style="color:inherit; text-decoration:none;">시나리오 목록으로</a></div>
-                        <h1>새 매매 시나리오 수립</h1>
+                        <h2 class="tw-calc-h2">새 매매 시나리오 수립</h2>
                         <p class="tw-desc">"감정을 배제하고 진입 조건과 무효화 기준을 먼저 문서화하세요."</p>
                     </div>
                 </div>
@@ -5799,7 +5844,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-arrow-left"></i> <a href="#" id="link-back-plans" style="color:inherit; text-decoration:none;">시나리오 목록으로</a></div>
-                        <h1>${escHtml(plan.stockName)} 매매 시나리오 상세 (${escHtml(plan.version || 'v1')})</h1>
+                        <h2 class="tw-calc-h2">${escHtml(plan.stockName)} 매매 시나리오 상세 (${escHtml(plan.version || 'v1')})</h2>
                         <p class="tw-desc">작성일시: ${new Date(plan.createdAt).toLocaleString()} | 상태: <strong style="color:#fff;">${escHtml(plan.status)}</strong></p>
                     </div>
                     <div class="tw-header-right" style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -5930,7 +5975,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-book-open"></i> JOURNAL & REVIEW</div>
-                        <h1>매매일지 & 복기노트</h1>
+                        <h2 class="tw-calc-h2">매매일지 & 복기노트</h2>
                         <p class="tw-desc">"솔직하게 기록하고, 차분하게 복기해야 비로소 성장합니다." <span style="font-size:11.5px; color:var(--text-muted);">(거래일 기본값: KST · 예시 및 차트 스냅샷은 성과 통계에서 자동 제외)</span></p>
                     </div>
                     <div class="tw-header-right" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -6798,7 +6843,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-arrow-left"></i> <a href="#" id="link-back-journal" style="color:inherit; text-decoration:none;">매매일지 목록으로</a></div>
-                        <h1>${isPromotingSnapshot ? `스냅샷 → 완료 매매 전환: ${escHtml(editTrade.stockName)}` : (isEdit ? `매매일지 수정: ${escHtml(editTrade.stockName)}` : '실전 매매 기록 등록')}</h1>
+                        <h2 class="tw-calc-h2">${isPromotingSnapshot ? `스냅샷 → 완료 매매 전환: ${escHtml(editTrade.stockName)}` : (isEdit ? `매매일지 수정: ${escHtml(editTrade.stockName)}` : '실전 매매 기록 등록')}</h2>
                         <p class="tw-desc">${isPromotingSnapshot ? '실제 체결 수량과 청산가·청산일을 입력하고 저장하면 스냅샷 상태가 해제되어 성과 통계에 정식 반영됩니다.' : (isEdit ? '체결 가격·손절가·수량·메모를 수정하면 실현손익과 R값이 자동으로 재계산됩니다.' : '체결된 거래의 매수가, 손절가, 청산가를 솔직하게 기록하세요.')}</p>
                     </div>
                 </div>
@@ -7904,7 +7949,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-chart-line-up"></i> PERFORMANCE & AUDIT</div>
-                        <h1>매매 원칙 & 성과 분석실</h1>
+                        <h2 class="tw-calc-h2">매매 원칙 & 성과 분석실</h2>
                         <p class="tw-desc">"단순 손익을 넘어, 원칙 준수율과 기대값을 과학적으로 분석합니다."</p>
                     </div>
                     <div class="tw-header-right">
@@ -8378,7 +8423,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-hard-drive"></i> DATA VAULT</div>
-                        <h1>데이터 보관함 & 백업 설정</h1>
+                        <h2 class="tw-calc-h2">데이터 보관함 & 백업 설정</h2>
                         <p class="tw-desc">"기록은 오직 고객님의 브라우저 내부에만 안전하게 저장됩니다."</p>
                     </div>
                 </div>

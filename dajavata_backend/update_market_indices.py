@@ -82,6 +82,20 @@ def fetch_yahoo_index(item_pair):
             if price <= 0:
                 continue
             prev = float(m.get("chartPreviousClose") or m.get("previousClose") or (closes[0] if closes else price))
+            # [v165 P1-16] On weekends/holidays Yahoo sets previousClose == regularMarketPrice for futures/rates -> fetch 5d daily last-2-closes
+            if prev > 0 and abs(price - prev) < 1e-6 and ("=F" in sym or sym in ("^TNX", "^VIX", "DX-Y.NYB")):
+                try:
+                    r5 = requests.get(f"https://{host}/v8/finance/chart/{enc}?interval=1d&range=5d", headers={"User-Agent": HEADERS["User-Agent"]}, timeout=4)
+                    if r5.status_code == 200:
+                        res5 = (r5.json().get("chart") or {}).get("result") or []
+                        if res5:
+                            dc = [float(x) for x in (((res5[0].get("indicators") or {}).get("quote") or [{}])[0].get("close") or []) if x is not None and float(x) > 0]
+                            for c_prev in reversed(dc[:-1]):
+                                if abs(price - c_prev) > 1e-6:
+                                    prev = c_prev
+                                    break
+                except Exception:
+                    pass
             chg = round(price - prev, 2)
             chg_pct = round((chg / prev) * 100, 2) if prev else 0.0
             day_high = float(m.get("regularMarketDayHigh") or (max(highs) if highs else price))
@@ -419,7 +433,7 @@ def build_daily_briefing(payload, base_dir):
             "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
             "2027-03-01", "2027-05-05", "2027-05-13", "2027-06-06",
             "2027-08-15", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
-            "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-31",
+            "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-27", "2027-12-31",
         }
         brief_dt = datetime.datetime.now(KST)
         try:

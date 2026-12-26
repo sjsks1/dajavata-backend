@@ -1395,6 +1395,11 @@
         margin-bottom: 14px !important;
     }
 
+    #cql-tm-seed-input,
+    .cs-split-cmp-inp {
+        font-size: 16px !important;
+    }
+
     .tw-market-tab-btn {
         min-width: 108px !important;
         flex: 1 0 auto;

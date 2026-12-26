@@ -1508,6 +1508,7 @@
                 if (nextTab === state.activeTab) return;
                 state.activeTab = nextTab;
                 state.visibleLimit = INITIAL_VISIBLE;
+                state.focusedIdx = -1;
                 try {
                     const url = new URL(window.location.href);
                     const curView = url.searchParams.get('view');
@@ -1523,6 +1524,7 @@
             if (matBtn) {
                 state.materialityFilter = matBtn.getAttribute('data-nw-mat') || 'all';
                 state.visibleLimit = INITIAL_VISIBLE;
+                state.focusedIdx = -1;
                 render();
                 return;
             }
@@ -1550,12 +1552,12 @@
             const planBtn = e.target.closest('[data-nw-plan-id]');
             if (planBtn) {
                 const pid = planBtn.getAttribute('data-nw-plan-id');
-                const found = state.items.find(x => String(x.id) === String(pid));
+                const found = state.items.find(x => String(x.id) === String(pid)) || (state.bookmarks || []).find(x => String(x.id) === String(pid));
                 if (found) {
                     try {
                         const DB_KEY = 'dajavata_trader_db_v1';
                         const raw = localStorage.getItem(DB_KEY);
-                        const db = raw ? JSON.parse(raw) : { riskProfile: {}, plans: [], journals: [], skips: [], checklist: [] };
+                        const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [] };
                         if (!Array.isArray(db.plans)) db.plans = [];
                         const tk = (found.tickers && found.tickers[0]) || { code: '', name: found.source || '속보' };
                         const kstDay = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
@@ -1583,6 +1585,7 @@
                             });
                         }
                         localStorage.setItem(DB_KEY, JSON.stringify(db));
+                        try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev) {}
                         planBtn.textContent = '✅ 시나리오 첨부됨';
                         planBtn.disabled = true;
                     } catch (err) {}
@@ -1866,6 +1869,9 @@
                 const tab = sp.get('tab') || 'all';
                 const qParam = sp.get('q') || null;
                 setTimeout(() => {
+                    if (window._dajavataUserNavigated) return;
+                    const curV = (new URLSearchParams(window.location.search).get('view') || '').toLowerCase();
+                    if (curV !== 'news-wire' && curV !== 'news') return;
                     if (state.hasInitializedFeed || state.loading || state.liveRefreshing) return;
                     window.NewsWire.open(tab, false, qParam);
                 }, 60);

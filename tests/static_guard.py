@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v164" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v165" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -924,8 +924,8 @@ def main():
         and 'rrg_biz_dt.strftime("%Y-%m-%d")' in ut_py
         and "day1Pos" in ut_py
         and "krIpoMonthsByYear" in uq_py
-        and "trendDeposit?size=60" in uq_py
-        and "trendDeposit?size=60" in umn_py
+        and "trendDeposit?page=" in uq_py
+        and "trendDeposit?page=" in umn_py
         and "raw_xml_fname.split(\"/\")[-1]" in unw_py
         and "_IMPORT_DEDUP_SET" in main_py
         and "data:image/(?:png|jpe?g|gif|webp);base64," in main_py,
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v164" in sw_txt
+        "dajavata-static-v165" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1101,7 +1101,7 @@ def main():
         and "Content-Security-Policy:" in headers_txt
         and "Content-Security-Policy-Report-Only:" not in headers_txt
         and "Cross-Origin-Opener-Policy:" in headers_txt
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     # [v138] Python AST undefined-global check across core backend scripts (catches NameError like undefined KST at test time)
@@ -1327,12 +1327,11 @@ def main():
         and (BACKEND / "data" / "books_db.json").is_file()
         and (DIST / "data" / "books_db.json").is_file()
         and "/books/*" in headers_txt
-        and "https://dajavata.com/books/" in llms_txt
         and "투자 서재 · 북리뷰" in books_idx_txt
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1366,8 +1365,8 @@ def main():
         and "mh-onboard-bar" in ch_js
         and "dajavata:fx-updated" in tr_js
         and "dajavata:fx-updated" in suite_js
-        and "trendDeposit?size=60" in uq_py
-        and "trendDeposit?size=60" in read_text(BACKEND / "update_market_note.py")
+        and "trendDeposit?page=" in uq_py
+        and "trendDeposit?page=" in read_text(BACKEND / "update_market_note.py")
         and "_slice_quant_hub_payload" in main_py
         and "non_blocking: bool = False" in main_py
         and 'periodType in ("dayCandle", "day")' in main_py
@@ -1402,7 +1401,7 @@ def main():
         and "dajavata_scorecard.js?v=" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v164" in sw_txt
+        and "dajavata-static-v165" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1482,7 +1481,7 @@ def main():
         and "chart_formula_engine.js?v=" in idx_html
         and "chart_formula_vault.js?v=" in idx_html
         and "chart_formula_studio.js?v=" in idx_html
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     check(
@@ -1504,7 +1503,7 @@ def main():
         and "resolveDynamicPlotName" in cfs_js
         and "resolveDynamicFormulaName" in cfs_js
         and "syncPopDynamicLabels" in cfs_js
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     cql3_path = DIST / "chart_quant_lab_v3.js"
@@ -1552,7 +1551,7 @@ def main():
         and "/chart_quant_lab_v3.js" in headers_txt
         and "dajavata_chart_quant_lab_v3" in tr_js
         and "formula_library.json?v=8" in cfv_js
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     check(
@@ -1621,7 +1620,7 @@ def main():
         and "book-reading-tracker" in app_js
         and "mh-portfolio-triage-strip" in ch_js
         and "rawTrim.startsWith('>')" in pro_js
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     # [v149] External Cross-Audit 37-Bug Fix & 5-Upgrade Master Package (S1, S2, A1, A2, B1)
@@ -1726,7 +1725,7 @@ def main():
         and "update_llms_full_and_rss" in gen_seo_py
         and "class=\"pill-link\" href=\"/briefing/\"" in gen_seo_py
         and "periodFallback" in main_py
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     # [v153] Option C Full Master Package (46 Audited Bugs Fixed + 12 Zero-Regression Upgrades U-01..U-12 + 264 Permanent Theme SEO)
@@ -1788,7 +1787,7 @@ def main():
         and "mimeOk" in sw_txt
         and "form-action 'self'" in hdr_txt
         and "lxml" in req_txt
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     v154_css = (DIST / "design_tokens_v154.css").read_text(encoding="utf-8")
@@ -1804,9 +1803,9 @@ def main():
         and "DajavataFloating" in fl_js
         and "DajavataFloating.positionPopover" in cfs_js
         and "tabular-nums" in v154_css
-        and "design_tokens_v154.css?v=8" in idx_html
+        and "design_tokens_v154.css?v=9" in idx_html
         and "vendor/dajavata-floating.min.js?v=1" in idx_html
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     check(
@@ -1817,7 +1816,7 @@ def main():
         and (ROOT / "tests" / "layout_regression_gate.py").exists()
         and "nw-ticker-chart-btn" in v154_css
         and "cs-theme-badge" in v154_css
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     vis_js = (DIST / "dajavata_visual_v157.js").read_text(encoding="utf-8")
@@ -1836,8 +1835,8 @@ def main():
         and "data-uplot-series" in ch_js
         and "DajavataFloating.positionPopover" in cs_js
         and "DajavataFloating.positionPopover" in sc_js
-        and "dajavata_visual_v157.js?v=4" in idx_html
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata_visual_v157.js?v=5" in idx_html
+        and "dajavata-static-v165" in sw_txt,
     )
 
     check(
@@ -1857,10 +1856,10 @@ def main():
         and "dj-sc-masters-grid" in sc_js
         and "sb-quant-intel-strip" in v154_css
         and "dj-sc-masters-card" in v154_css
-        and "dajavata_suite.js?v=39" in idx_html
+        and "dajavata_suite.js?v=40" in idx_html
         and "dajavata_scorecard.js?v=11" in idx_html
-        and "app.js?v=115" in idx_html
-        and "dajavata-static-v164" in sw_txt,
+        and "app.js?v=116" in idx_html
+        and "dajavata-static-v165" in sw_txt,
     )
 
     check(
@@ -1870,11 +1869,11 @@ def main():
         and "savePersistedAlertStates" not in pro_js
         and "Math.max(2, barSpan), cssH)" in mc_js
         and "visible: true,\n                        borderColor: tOpts.timeScale.borderColor," in cs_js
-        and "market_note.js?v=33" in idx_html
-        and "chart_scanner.js?v=130" in idx_html
-        and "chart_multichart.js?v=13" in idx_html
-        and "dajavata_pro.js?v=41" in idx_html
-        and "dajavata-static-v164" in sw_txt,
+        and "market_note.js?v=34" in idx_html
+        and "chart_scanner.js?v=131" in idx_html
+        and "chart_multichart.js?v=14" in idx_html
+        and "dajavata_pro.js?v=42" in idx_html
+        and "dajavata-static-v165" in sw_txt,
     )
 
     check(
@@ -1910,7 +1909,7 @@ def main():
         and "candles.length >= 15 ? 18 : 10" in sc_js
         and 'id="dj-sc-pop-masters-grid"' in sc_js
         and "calc(100vw - 24px)" in sc_css
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     cfs_js = read_text(DIST / "chart_formula_studio.js")
@@ -1955,7 +1954,7 @@ def main():
         and read_text(BACKEND / "update_market_note.py") == read_text(ROOT / "update_market_note.py")
         and "html_escape" in read_text(BACKEND / "daily_market_report.py")
         and "PLUS 우주항공&UAM" in read_text(BACKEND / "report_data" / "theme_etf.py")
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     check(
@@ -1982,7 +1981,7 @@ def main():
         and "qh-guru-overlap-strip" in qh_js
         and "qh-cal-my-week-strip" in qh_js
         and "books-principles-drawer-btn" in app_js
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     qh_css = read_text(DIST / "quant_hub.css")
@@ -2031,7 +2030,7 @@ def main():
         and "background: #0369a1 !important;" in qh_css
         and "krx_holidays" in read_text(BACKEND / "update_market_indices.py")
         and read_text(BACKEND / "fdr_fallback.py") == read_text(ROOT / "fdr_fallback.py")
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
     )
 
     check(
@@ -2054,7 +2053,49 @@ def main():
         and "footer-perf-btn" in idx_html
         and "dj-local-perf-popover" in app_js
         and "DajavataPerfDiag" in app_js
-        and "dajavata-static-v164" in sw_txt,
+        and "dajavata-static-v165" in sw_txt,
+    )
+
+    check(
+        "v165 Post-v164 Deep Audit Option A Stage 1 (All 33 Confirmed Bugs Fixed: P0 2 + P1 17 + P2 10 + P3 4)",
+        # P0-1 & P0-2
+        "async collectAllStores()" in tr_js
+        and 'pub_s.pop("_ipHashes", None)' in main_py
+        # P1-01..P1-08
+        and ".footer-link-btn[data-legal]" in app_js
+        and ".menu-group li[data-action]" in app_js
+        and "state.replayIndex" not in cs_js
+        and "auditSnap = null" in cs_js
+        and "params.riskMode === 'percent'" in tr_js
+        and "params.riskType" not in tr_js
+        and "Math.max(0, v2) * 252" not in suite_js
+        and "drawRoundRect(ctx, 44, 508, 1112, 44, 12);" in suite_js
+        and "expandTileToMainScanner" in mc_js
+        and "ChartQuantLabV3.applyCustomKeys" in mc_js
+        and "compareMatchedRaw" in cs_js
+        and "_endDay" in cs_js
+        and "grid-template-columns: minmax(0, 1fr) 340px;" in tr_css
+        # P1-09..P1-17
+        and "function syncProvenanceUi()" in mn_js
+        and "US_HOLIDAYS_2026_2027" in ch_js
+        and "'2027-12-27'" in ch_js
+        and "US_MARKET_HOLIDAYS_2026_2027" in qh_js
+        and "--pos: #be123c;" in style_css
+        and "_RAW_JSON_ETAG_META" in main_py
+        and "_COMMUNITY_READ_SNAP" in main_py
+        and "_KRX_HOLIDAYS_2026_2027" in main_py
+        and "trendDeposit?page=" in read_text(BACKEND / "update_quant_hub.py")
+        and "trendDeposit?page=" in read_text(BACKEND / "update_market_note.py")
+        and "timedelta(days=5)" in read_text(BACKEND / "update_news_wire.py")
+        # P2/P3 & Mirror Parity & SEO Choice 1
+        and "<h1" not in tr_js
+        and "smaFallback" in cfe_js
+        and "46종 큐레이션 보조지표" not in read_text(DIST / "rss.xml")
+        and "https://dajavata.com/books/" not in read_text(DIST / "llms.txt")
+        and read_text(BACKEND / "update_quant_hub.py") == read_text(ROOT / "update_quant_hub.py")
+        and read_text(BACKEND / "update_market_note.py") == read_text(ROOT / "update_market_note.py")
+        and read_text(BACKEND / "update_news_wire.py") == read_text(ROOT / "update_news_wire.py")
+        and "dajavata-static-v165" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

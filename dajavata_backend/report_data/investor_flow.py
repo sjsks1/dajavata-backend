@@ -13,7 +13,27 @@ def get_investor_flow():
     # 오늘 날짜 (KST 기준 — GitHub Actions UTC 오차 방지)
     today_str = datetime.now(timezone(timedelta(hours=9))).strftime('%Y%m%d')
     
+    def fetch_flow_api(idx_code):
+        """[v165 P2-08] Official Naver JSON integration API (holiday-safe latest bizdate)."""
+        try:
+            r = requests.get(f'https://m.stock.naver.com/api/index/{idx_code}/integration', headers=headers, timeout=10)
+            if r.status_code == 200:
+                d = (r.json() or {}).get('dealTrendInfo') or {}
+                if d:
+                    p = int(str(d.get('personalValue') or '0').replace(',', '').replace('+', ''))
+                    f = int(str(d.get('foreignValue') or '0').replace(',', '').replace('+', ''))
+                    i = int(str(d.get('institutionalValue') or '0').replace(',', '').replace('+', ''))
+                    if any((p, f, i)):
+                        return p, f, i
+        except Exception:
+            pass
+        return None
+
     def fetch_flow(sosok):
+        idx_code = 'KOSPI' if sosok == '01' else 'KOSDAQ'
+        api_res = fetch_flow_api(idx_code)
+        if api_res is not None:
+            return api_res
         url = f'https://finance.naver.com/sise/investorDealTrendDay.naver?bizdate={today_str}&sosok={sosok}&page=1'
         res = requests.get(url, headers=headers, timeout=15)
         res.encoding = 'euc-kr'

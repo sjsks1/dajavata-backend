@@ -2705,7 +2705,8 @@
                                         ret += w[i] * annRets[i];
                                         for (let j = 0; j < nA; j++) v2 += w[i] * w[j] * (cov[i][j] || 0);
                                     }
-                                    return { vol: Math.sqrt(Math.max(0, v2) * 252) * 100, ret };
+                                    // [v165 P1-04] cov[i][j] is ALREADY annualized — never multiply by 252 a second time!
+                                    return { vol: Math.sqrt(Math.max(0, v2)) * 100, ret };
                                 };
                                 let sd = 0x9E3779B9 ^ (nA * 97);
                                 const rnd = () => { sd = (sd + 0x6D2B79F5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -2751,14 +2752,26 @@
                                             <line x1="${pL}" y1="${pT}" x2="${pL}" y2="${H - pB}" stroke="${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.28)'}" stroke-width="1"/>
                                             ${cloud.map(p => `<circle cx="${xOf(p.vol).toFixed(1)}" cy="${yOf(p.ret).toFixed(1)}" r="2" fill="${isLightMode ? 'rgba(99,102,241,0.22)' : 'rgba(148,163,184,0.26)'}"/>`).join('')}
                                             ${envPath ? `<path d="${envPath}" fill="none" stroke="${isLightMode ? '#0284c7' : '#38bdf8'}" stroke-width="2" stroke-dasharray="4 3"/>` : ''}
-                                            ${markers.map(m => `
+                                            ${(() => {
+                                                const placed = [];
+                                                return markers.map(m => {
+                                                    const mx = xOf(m.vol);
+                                                    const my = yOf(m.ret);
+                                                    const flipLeft = mx > (W - pR - 56);
+                                                    let dy = 3;
+                                                    placed.forEach(pr => {
+                                                        if (Math.hypot(pr.x - mx, pr.y - my) < 16) dy = pr.dy > 0 ? -9 : 12;
+                                                    });
+                                                    placed.push({ x: mx, y: my, dy });
+                                                    return `
                                                 <g>
-                                                    <circle cx="${xOf(m.vol).toFixed(1)}" cy="${yOf(m.ret).toFixed(1)}" r="5.5" fill="${m.color}" stroke="${isLightMode ? '#ffffff' : '#0f172a'}" stroke-width="1.8">
+                                                    <circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="5.5" fill="${m.color}" stroke="${isLightMode ? '#ffffff' : '#0f172a'}" stroke-width="1.8">
                                                         <title>${m.label}: 변동성 ${m.vol.toFixed(1)}% / 연수익 ${m.ret.toFixed(1)}%</title>
                                                     </circle>
-                                                    <text x="${(xOf(m.vol) + 7).toFixed(1)}" y="${(yOf(m.ret) + 3).toFixed(1)}" font-size="10.5" font-weight="800" fill="${isLightMode ? '#0f172a' : '#f8fafc'}">${m.label}</text>
-                                                </g>
-                                            `).join('')}
+                                                    <text x="${(flipLeft ? mx - 7 : mx + 7).toFixed(1)}" y="${(my + dy).toFixed(1)}" text-anchor="${flipLeft ? 'end' : 'start'}" font-size="10.5" font-weight="800" fill="${isLightMode ? '#0f172a' : '#f8fafc'}">${m.label}</text>
+                                                </g>`;
+                                                }).join('');
+                                            })()}
                                             <text x="${W / 2}" y="${H - 5}" text-anchor="middle" font-size="10" fill="${isLightMode ? '#475569' : '#94a3b8'}">연환산 변동성 (위험 %)</text>
                                             <text x="12" y="${H / 2}" text-anchor="middle" font-size="10" fill="${isLightMode ? '#475569' : '#94a3b8'}" transform="rotate(-90 12 ${H / 2})">기대 연수익 (%)</text>
                                         </svg>
@@ -2859,7 +2872,7 @@
                                                         <td class="right">${r.isUs ? `$${r.nativePx.toFixed(2)}` : `${fmtNum(Math.round(r.nativePx))}원`}</td>
                                                         <td class="right">${r.targetPct.toFixed(0)}%</td>
                                                         <td class="right" style="font-weight:800; color:${isLightMode ? '#047857' : '#34d399'};">${fmtNum(r.shares)}주</td>
-                                                        <td class="right" style="font-weight:800; color:${r.diffSh > 0 ? (isLightMode ? '#047857' : '#34d399') : (r.diffSh < 0 ? (isLightMode ? '#be123c' : '#f87171') : (isLightMode ? '#64748b' : '#94a3b8'))};">${r.diffSh > 0 ? `+${fmtNum(r.diffSh)}주 매수` : (r.diffSh < 0 ? `${fmtNum(r.diffSh)}주 매도` : '유지')}<div style="font-size:10px; font-weight:600; opacity:0.75;">${r.isRealQty ? `실보유 ${fmtNum(r.curSh)}주` : `모의 ${fmtNum(r.curSh)}주`}</div></td>
+                                                        <td class="right" style="font-weight:800; color:${r.diffSh > 0 ? (isLightMode ? '#047857' : '#34d399') : (r.diffSh < 0 ? (isLightMode ? '#be123c' : '#f87171') : (isLightMode ? '#475569' : '#94a3b8'))};">${r.diffSh > 0 ? `+${fmtNum(r.diffSh)}주 매수` : (r.diffSh < 0 ? `${fmtNum(r.diffSh)}주 매도` : '유지')}<div style="font-size:10px; font-weight:600; color:${isLightMode ? '#475569' : '#94a3b8'};">${r.isRealQty ? `실보유 ${fmtNum(r.curSh)}주` : `모의 ${fmtNum(r.curSh)}주`}</div></td>
                                                         <td class="right">${fmtNum(Math.round(r.spentKrw))}원</td>
                                                         <td class="right">${r.actualPct.toFixed(1)}%</td>
                                                     </tr>
@@ -2886,24 +2899,34 @@
                                                         <th class="right">통화 · 환율</th>
                                                         <th class="right">목표 배정액</th>
                                                         <th class="right">실투입액</th>
-                                                        <th class="right">단주 절사 잔액</th>
+                                                        <th class="right">목표 대비 과부족 (±잔액)</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
                                                     ${rebalRows.map(r => {
-                                                        const targetKrw = budgetKrw * (r.targetPct / 100);
-                                                        const fracRem = Math.round(targetKrw - r.spentKrw);
+                                                        const roundTarget = Math.round(budgetKrw * (r.targetPct / 100));
+                                                        const roundSpent = Math.round(r.spentKrw);
+                                                        const fracRem = roundTarget - roundSpent;
+                                                        const remLabel = fracRem < 0
+                                                            ? `<span style="color:${isLightMode ? '#b45309' : '#fbbf24'};">${fmtNum(fracRem)}원 <small>(단주보정)</small></span>`
+                                                            : `+${fmtNum(fracRem)}원`;
                                                         return `
                                                             <tr>
                                                                 <td style="font-weight:700;">${esc(r.name)} <span style="opacity:0.7;">${esc(r.code)}</span></td>
                                                                 <td>${r.isRealQty ? `<span style="font-weight:700; color:${isLightMode ? '#047857' : '#34d399'};">실보유 ${fmtNum(r.curSh)}주</span>` : `<span style="color:${isLightMode ? '#475569' : '#94a3b8'};">예산 모의 ${fmtNum(r.curSh)}주</span>`}</td>
                                                                 <td class="right" style="font-family:monospace;">${r.isUs ? `USD · ${fmtNum(Math.round(alloc.fx))}원` : 'KRW · 1원'}</td>
-                                                                <td class="right" style="font-family:monospace;">${fmtNum(Math.round(targetKrw))}원</td>
-                                                                <td class="right" style="font-family:monospace;">${fmtNum(Math.round(r.spentKrw))}원</td>
-                                                                <td class="right" style="font-family:monospace;">${fracRem >= 0 ? `+${fmtNum(fracRem)}원` : `${fmtNum(fracRem)}원`}</td>
+                                                                <td class="right" style="font-family:monospace;">${fmtNum(roundTarget)}원</td>
+                                                                <td class="right" style="font-family:monospace;">${fmtNum(roundSpent)}원</td>
+                                                                <td class="right" style="font-family:monospace;">${remLabel}</td>
                                                             </tr>
                                                         `;
                                                     }).join('')}
+                                                    <tr style="border-top:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.28)'}; font-weight:800;">
+                                                        <td colspan="3">합계 검산 (Σ실투입 + 잔여현금 = 총 예산)</td>
+                                                        <td class="right" style="font-family:monospace;">${fmtNum(Math.round(budgetKrw))}원</td>
+                                                        <td class="right" style="font-family:monospace;">${fmtNum(Math.round(alloc.totalSpentKrw))}원</td>
+                                                        <td class="right" style="font-family:monospace;">잔여 ${fmtNum(Math.round(alloc.leftoverKrw))}원</td>
+                                                    </tr>
                                                 </tbody>
                                             </table>
                                         </div>
@@ -4163,9 +4186,9 @@
             const gCol = gradeColors[sc.grade] || '#38bdf8';
             drawCardBaseFrame(ctx, W, H, '5-AXIS QUANT SCORECARD', `${sc.name || sc.code} (${sc.code || ''}) 100점 정량 진단`, `종합 ${sc.total}/100점 · ${sc.grade}등급 (0-LLM 순수 수학 정량 스코어)`);
 
-            // Left Pentagon Radar (cx=240, cy=362, r=138)
-            const cx = 240, cy = 362, r = 132;
-            drawRoundRect(ctx, 44, 174, 392, 370, 16);
+            // [v165 P1-05] Compact radar & 5-axis panel height (326px) so 4-Masters strip sits cleanly at y=508..552 (14px above footer divider y=566)
+            const cx = 240, cy = 337, r = 114;
+            drawRoundRect(ctx, 44, 174, 392, 326, 16);
             ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
             ctx.fill();
             ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(56, 189, 248, 0.35)';
@@ -4222,50 +4245,50 @@
             ctx.textAlign = 'left';
 
             // Right 5-Axis Bars
-            drawRoundRect(ctx, 458, 174, 698, 370, 16);
+            drawRoundRect(ctx, 458, 174, 698, 326, 16);
             ctx.fillStyle = isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
             ctx.fill();
             ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148, 163, 184, 0.22)';
             ctx.stroke();
             axes.forEach((ax, i) => {
-                const y = 210 + i * 66;
+                const y = 204 + i * 58;
                 ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
-                ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.font = '800 15.5px Pretendard, "Malgun Gothic", sans-serif';
                 ctx.fillText(String(ax.label || ''), 482, y);
                 ctx.textAlign = 'right';
                 ctx.fillStyle = ax.color || gCol;
                 ctx.fillText(`${ax.score} / 20`, 1130, y);
                 ctx.textAlign = 'left';
-                drawRoundRect(ctx, 482, y + 10, 648, 12, 6);
+                drawRoundRect(ctx, 482, y + 9, 648, 11, 5.5);
                 ctx.fillStyle = isLight ? '#e2e8f0' : 'rgba(148,163,184,0.16)';
                 ctx.fill();
                 const fw = Math.max(8, (Math.max(0, Math.min(20, Number(ax.score) || 0)) / 20) * 648);
-                drawRoundRect(ctx, 482, y + 10, fw, 12, 6);
+                drawRoundRect(ctx, 482, y + 9, fw, 11, 5.5);
                 ctx.fillStyle = ax.color || gCol;
                 ctx.fill();
                 ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
-                ctx.font = '600 12.5px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(fitCanvasEllipsis(ctx, String(ax.reason || ''), 648), 482, y + 38, 648);
+                ctx.font = '600 12px Pretendard, "Malgun Gothic", sans-serif';
+                ctx.fillText(fitCanvasEllipsis(ctx, String(ax.reason || ''), 648), 482, y + 34, 648);
             });
-            // [v162 U-09] Render 4-Masters Quantitative Checklist strip on Scorecard PNG
+            // [v162 U-09 / v165 P1-05] Render 4-Masters Quantitative Checklist strip cleanly ABOVE watermark footer (y=508..552)
             try {
                 const ms = (window.DajavataScorecard && typeof window.DajavataScorecard.evaluateMastersSummary === 'function')
                     ? window.DajavataScorecard.evaluateMastersSummary(sc)
                     : null;
                 if (ms && Array.isArray(ms.items) && ms.items.length === 4) {
-                    drawRoundRect(ctx, 44, 554, 1112, 46, 12);
+                    drawRoundRect(ctx, 44, 508, 1112, 44, 12);
                     ctx.fillStyle = isLight ? '#f8fafc' : 'rgba(15, 23, 42, 0.9)';
                     ctx.fill();
                     ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(56, 189, 248, 0.3)';
                     ctx.stroke();
                     ctx.fillStyle = isLight ? '#0369a1' : '#7dd3fc';
                     ctx.font = '800 14px Pretendard, "Malgun Gothic", sans-serif';
-                    ctx.fillText(`🏛️ 4대 대가 체크 (${ms.passCount}/4 통과)`, 62, 582);
+                    ctx.fillText(`🏛️ 4대 대가 체크 (${ms.passCount}/4 통과)`, 62, 535);
                     ms.items.forEach((m, idx) => {
                         const mx = 278 + idx * 218;
                         ctx.fillStyle = m.tone === 'pass' ? (isLight ? '#047857' : '#34d399') : (m.tone === 'mid' ? (isLight ? '#92400e' : '#fbbf24') : (isLight ? '#be123c' : '#f87171'));
                         ctx.font = '700 13.5px Pretendard, "Malgun Gothic", sans-serif';
-                        ctx.fillText(`${m.shortName} ${m.badge} (${m.score})`, mx, 582);
+                        ctx.fillText(`${m.shortName} ${m.badge} (${m.score})`, mx, 535);
                     });
                 }
             } catch (e) {}
@@ -4595,7 +4618,7 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
                     <div>
                         <strong style="font-size:16px;">📸 DAJAVATA 브리핑 카드 스튜디오 (2400×1260 2× HiDPI PNG)</strong>
-                        <div style="font-size:12px; color:#94a3b8; margin-top:2px;">카톡방·블로그·X·텔레그램에 바로 붙여넣거나 저장해 공유하세요.</div>
+                        <div class="dj-snap-sub" style="font-size:12px; margin-top:2px;">카톡방·블로그·X·텔레그램에 바로 붙여넣거나 저장해 공유하세요.</div>
                     </div>
                     <button type="button" class="dj-btn-secondary" id="dj-snap-close">닫기 (ESC)</button>
                 </div>

@@ -434,7 +434,7 @@ def run_suite(base_url: str) -> int:
             }"""
         )
         record("Chart Scanner loaded cleanly with v163 bundle", bool(cs_ok))
-        # E-05: Opt-in local performance diagnostics popover opens & closes cleanly
+        # E-05 & P1-01: Opt-in local performance diagnostics popover opens & closes cleanly WITHOUT triggering Legal Modal!
         e05_res = page.evaluate(
             r"""async () => {
                 const btn = document.getElementById('footer-perf-btn');
@@ -442,20 +442,44 @@ def run_suite(base_url: str) -> int:
                 btn.click();
                 await new Promise(r => setTimeout(r, 150));
                 const pop = document.getElementById('dj-local-perf-popover');
+                const legalModal = document.getElementById('dajavata-legal-modal');
+                const legalOpened = !!(legalModal && (legalModal.classList.contains('active') || legalModal.style.display === 'flex'));
                 const openText = pop ? (pop.textContent || '') : '';
                 const hasPrivacy = openText.includes('외부 서버 전송 0건') && openText.includes('DOM 노드');
                 const closeBtn = document.getElementById('dj-perf-close');
                 if (closeBtn) closeBtn.click();
                 await new Promise(r => setTimeout(r, 100));
                 const closed = !document.getElementById('dj-local-perf-popover');
-                return { foundBtn: true, opened: !!pop, hasPrivacy, closed };
+                return { foundBtn: true, opened: !!pop, legalOpened, hasPrivacy, closed };
             }"""
         )
         record(
-            "E-05 Opt-in local performance diagnostics popover (0% external telemetry)",
-            bool(e05_res.get("opened")) and bool(e05_res.get("hasPrivacy")) and bool(e05_res.get("closed")),
+            "E-05 & P1-01 Opt-in local perf popover (0% telemetry & zero Legal Modal collision)",
+            bool(e05_res.get("opened")) and (not e05_res.get("legalOpened")) and bool(e05_res.get("hasPrivacy")) and bool(e05_res.get("closed")),
             str(e05_res),
         )
+        harvest_csp()
+
+        # P2-01 & P1-08: Trader Room Today Dashboard single <h1> + Mobile 360px zero clipping of .tw-dashboard-main
+        page.set_viewport_size({"width": 360, "height": 800})
+        page.goto(f"{base_url}/?view=trader", wait_until="domcontentloaded", timeout=30000)
+        attach_csp_listener()
+        page.wait_for_selector(".tw-dashboard-main", timeout=15000)
+        page.wait_for_timeout(800)
+        tr_mob = page.evaluate(
+            r"""() => {
+                const h1 = document.querySelectorAll('h1').length;
+                const main = document.querySelector('.tw-dashboard-main');
+                const rect = main ? main.getBoundingClientRect() : null;
+                return { h1, mainWidth: rect ? Math.round(rect.width) : 0, mainRight: rect ? Math.round(rect.right) : 0, iw: window.innerWidth };
+            }"""
+        )
+        record(
+            "P2-01 & P1-08 Trader Room Today single <h1> + Mobile 360px zero card clipping",
+            tr_mob.get("h1") == 1 and tr_mob.get("mainRight", 999) <= tr_mob.get("iw", 360) + 4,
+            str(tr_mob),
+        )
+        page.set_viewport_size({"width": 1440, "height": 900})
         harvest_csp()
 
         # ------------------------------------------------------------------

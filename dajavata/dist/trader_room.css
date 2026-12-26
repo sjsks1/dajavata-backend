@@ -331,11 +331,18 @@
     margin-top: 4px;
 }
 
-/* 2-Column Dashboard Layout */
+/* 2-Column Dashboard Layout ([v165 P1-08] minmax(0, 1fr) prevents 575px mobile grid expansion/clipping) */
 .tw-dashboard-split {
     display: grid;
-    grid-template-columns: 1fr 340px;
+    grid-template-columns: minmax(0, 1fr) 340px;
     gap: 24px;
+}
+.tw-dashboard-split > *,
+.tw-calc-grid > *,
+.tw-section-card {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
 }
 
 /* Cards & Sections */
@@ -1313,10 +1320,10 @@ body.light-theme .tw-market-tab-btn.active .sub {
         gap: 16px;
     }
     .tw-dashboard-split {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
     .tw-calc-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
     .tw-analytics-grid-6 {
         grid-template-columns: repeat(3, 1fr);

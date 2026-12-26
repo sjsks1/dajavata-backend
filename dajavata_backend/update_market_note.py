@@ -167,6 +167,19 @@ def _fetch_yahoo_single_1d_fallback(sym: str, name: str, group: str, unit: str =
                 continue
             price = _to_float(meta.get("regularMarketPrice"), closes[-1])
             prev = _to_float(meta.get("previousClose") or meta.get("regularMarketPreviousClose"), 0.0)
+            # [v165 P1-16] On weekends Yahoo returns previousClose == regularMarketPrice -> use range=5d&interval=1d prior close
+            if prev <= 0 or abs(price - prev) < 1e-6:
+                try:
+                    raw_d = json.loads(_http_get(f"https://{host}/v8/finance/chart/{enc}?range=5d&interval=1d", timeout=8))
+                    res_d = (raw_d.get("chart", {}).get("result") or [None])[0]
+                    if res_d:
+                        d_closes = [float(c) for c in ((res_d.get("indicators", {}).get("quote") or [{}])[0].get("close") or []) if c is not None and math.isfinite(float(c)) and float(c) > 0]
+                        for c_prev in reversed(d_closes[:-1]):
+                            if abs(price - c_prev) > 1e-6:
+                                prev = c_prev
+                                break
+                except Exception:
+                    pass
             if prev <= 0:
                 # Use ~24h prior bar as 1-day ref if previousClose absent
                 prev = closes[max(0, len(closes) - 24)]
@@ -942,7 +955,7 @@ def collect_ipo_subscription() -> Dict[str, Any]:
                         rd = datetime.strptime(r_s, "%Y-%m-%d").date()
                         delta = (rd - td).days
                         if 300 <= delta <= 370:
-                            bumped = td.replace(year=td.year + 1)
+                            bumped = _add_months_safe(td, 12)
                             return bumped.strftime("%Y-%m-%d")
                         if delta > 30:
                             return ""
@@ -1114,31 +1127,45 @@ def collect_market_valuation_and_funds(kp_today: Dict[str, Any], kq_today: Dict[
     kp_band = _build_band_series(kp_m, agg["KOSPI"]["per"], agg["KOSPI"]["pbr"], agg["KOSPI"]["marcapJo"])
     kq_band = _build_band_series(kq_m, agg["KOSDAQ"]["per"], agg["KOSDAQ"]["pbr"], agg["KOSDAQ"]["marcapJo"])
 
-    # 3. [v140 P0-09] Naver trendDeposit (size=60 single fetch): customerDeposit, creditLoan, stock/bond/mixing funds
+    # 3. [v140 P0-09 / v165 P1-16] Naver trendDeposit paginated (page=1..3, 20 rows/page) + merge prior cached dates for full 60d history
     deposit_series = []
     try:
         dep_by_date: Dict[str, Dict[str, Any]] = {}
-        dep_raw = json.loads(
-            _http_get(
-                "https://stock.naver.com/api/domestic/market/trendDeposit?size=60",
-                extra_headers={"Referer": "https://stock.naver.com/market/stock/kr/deposit"},
-                timeout=12,
-            )
-        )
-        rows_p = dep_raw.get("content") or []
-        for row in rows_p:
-            bd = str(row.get("bizdate") or "")
-            if len(bd) != 8:
-                continue
-            iso_d = f"{bd[:4]}-{bd[4:6]}-{bd[6:8]}"
-            if iso_d not in dep_by_date:
-                dep_by_date[iso_d] = {
-                    "date": iso_d,
-                    "depositJo": round(_to_float(row.get("customerDeposit")) / 10000.0, 2),
-                    "creditJo": round(_to_float(row.get("creditLoan")) / 10000.0, 2),
-                    "stockFundJo": round(_to_float(row.get("beneficiaryCertificateStock")) / 10000.0, 2),
-                    "bondFundJo": round(_to_float(row.get("beneficiaryCertificateBond")) / 10000.0, 2),
-                }
+        try:
+            prev_mn_p = os.path.join(os.path.dirname(__file__), "data", "market_note_cache.json")
+            if os.path.exists(prev_mn_p):
+                prev_mn_j = json.loads(open(prev_mn_p, encoding="utf-8").read())
+                for pr in ((prev_mn_j.get("market_valuation") or {}).get("fundFlows60d") or []):
+                    if isinstance(pr, dict) and pr.get("date"):
+                        dep_by_date[str(pr["date"])] = pr
+        except Exception:
+            pass
+        for pg in (1, 2, 3):
+            try:
+                dep_raw = json.loads(
+                    _http_get(
+                        f"https://stock.naver.com/api/domestic/market/trendDeposit?page={pg}&pageSize=20",
+                        extra_headers={"Referer": "https://stock.naver.com/market/stock/kr/deposit"},
+                        timeout=12,
+                    )
+                )
+                rows_p = dep_raw.get("content") or []
+                if not rows_p:
+                    break
+                for row in rows_p:
+                    bd = str(row.get("bizdate") or "")
+                    if len(bd) != 8:
+                        continue
+                    iso_d = f"{bd[:4]}-{bd[4:6]}-{bd[6:8]}"
+                    dep_by_date[iso_d] = {
+                        "date": iso_d,
+                        "depositJo": round(_to_float(row.get("customerDeposit")) / 10000.0, 2),
+                        "creditJo": round(_to_float(row.get("creditLoan")) / 10000.0, 2),
+                        "stockFundJo": round(_to_float(row.get("beneficiaryCertificateStock")) / 10000.0, 2),
+                        "bondFundJo": round(_to_float(row.get("beneficiaryCertificateBond")) / 10000.0, 2),
+                    }
+            except Exception:
+                break
         deposit_series = [dep_by_date[k] for k in sorted(dep_by_date.keys())][-60:]
     except Exception as exc:
         print(f"[WARN] Naver deposit series failed: {exc}")

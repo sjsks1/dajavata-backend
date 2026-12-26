@@ -2967,15 +2967,20 @@
         }
     }
 
-    // [v163 YR-01] Official KRX Holidays & New-Year Delayed Open (10:00 KST) Calendar
+    // [v163 YR-01 / v165 P1-10] Official KRX & US Holidays + New-Year/CSAT Delayed Open (10:00 KST) Calendar
     const KRX_HOLIDAYS_2026_2027 = new Set([
         '2026-12-25', '2026-12-31',
         '2027-01-01', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09',
         '2027-03-01', '2027-05-05', '2027-05-13', '2027-06-06',
         '2027-08-15', '2027-08-16', '2027-09-14', '2027-09-15', '2027-09-16',
-        '2027-10-03', '2027-10-04', '2027-10-09', '2027-10-11', '2027-12-25', '2027-12-31'
+        '2027-10-03', '2027-10-04', '2027-10-09', '2027-10-11', '2027-12-25', '2027-12-27', '2027-12-31'
     ]);
-    const KRX_DELAYED_OPEN_10AM = new Set(['2027-01-04']);
+    const KRX_DELAYED_OPEN_10AM = new Set(['2027-01-04', '2027-11-18']);
+    const US_HOLIDAYS_2026_2027 = new Set([
+        '2026-12-25',
+        '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31',
+        '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24'
+    ]);
 
     function getLiveMarketStatus(mktType, apiStatus) {
         // 주의: 과거 장중에 저장된 정적 스냅샷의 apiStatus='OPEN'이 장마감 이후까지 남아 '장중·실시간'으로 오표기되지 않도록
@@ -3008,8 +3013,9 @@
         }
 
         if (mktType === 'US') {
-            // 미국 동부시간(America/New_York) 기준: 서머타임(EDT)과 동절기(EST)를 브라우저가 자동 변환
+            // 미국 동부시간(America/New_York) 기준: 서머타임(EDT)과 동절기(EST)를 브라우저가 자동 변환 + NYSE/NASDAQ 공식 공휴일 반영
             const t = getTzParts('America/New_York');
+            if (t.ymd && US_HOLIDAYS_2026_2027.has(t.ymd)) return { label: '장마감 (휴장일)', color: closedColor, dot: closedDot, isOpen: false };
             if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
             if (t.mins >= 570 && t.mins < 960) { // 09:30 ~ 16:00 ET (한국시간 밤 22:30/23:30 ~ 새벽 05:00/06:00)
                 return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };

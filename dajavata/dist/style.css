@@ -868,7 +868,7 @@ tbody tr:hover td {
     margin: 14px 0;
 }
 
-/* 라이트 테마 변수 대응 */
+/* 라이트 테마 변수 대응 ([v165 P1-12] WCAG AA >= 4.5:1 calibrated pos/neg/muted) */
 [data-theme="light"], body.light-theme {
     color-scheme: light;
     --bg-dark: #f8fafc;
@@ -876,7 +876,9 @@ tbody tr:hover td {
     --bg-card-hover: #f1f5f9;
     --bg-sidebar: #ffffff;
     --text-main: #0f172a;
-    --text-muted: #64748b;
+    --text-muted: #475569;
+    --pos: #be123c;
+    --neg: #0369a1;
     --border: rgba(0, 0, 0, 0.08);
     --border-light: rgba(0, 0, 0, 0.12);
 }

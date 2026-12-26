@@ -897,8 +897,10 @@
             for (let i = 0; i < N; i++) pv[i] = s[i] * V[i];
             const spv = calcSum(pv, p);
             const sv = calcSum(V, p);
+            const smaFallback = calcSma(s, p);
             const out = new Float64Array(N);
-            for (let i = 0; i < N; i++) out[i] = sv[i] > 0 ? spv[i] / sv[i] : NaN;
+            // [v165 P3-01] Guard KRX V===0 trading-halt windows with SMA fallback (bit-identical when sv > 0)
+            for (let i = 0; i < N; i++) out[i] = sv[i] > 0 ? spv[i] / sv[i] : smaFallback[i];
             return out;
         });
         reg(['kama'], (args) => {

@@ -293,10 +293,10 @@
                 fsBar.innerHTML = `
                     <span class="cs-mob-fs-title" id="cs-mob-fs-title">차트 전체화면</span>
                     <div class="cs-mob-fs-actions">
-                        <button type="button" class="cs-mctrl-btn" data-mact="zoom-out">－</button>
-                        <button type="button" class="cs-mctrl-btn" data-mact="zoom-in">＋</button>
-                        <button type="button" class="cs-mctrl-btn" data-mact="fit">⟲</button>
-                        <button type="button" class="cs-mctrl-btn" data-mact="clean">👁️</button>
+                        <button type="button" class="cs-mctrl-btn" data-mact="zoom-out" aria-label="차트 축소">－</button>
+                        <button type="button" class="cs-mctrl-btn" data-mact="zoom-in" aria-label="차트 확대">＋</button>
+                        <button type="button" class="cs-mctrl-btn" data-mact="fit" aria-label="차트 맞춤">⟲</button>
+                        <button type="button" class="cs-mctrl-btn" data-mact="clean" aria-label="깔끔 차트 토글">👁️</button>
                         <button type="button" class="cs-mctrl-btn danger" data-mact="exit-fs">✕ 닫기</button>
                     </div>
                 `;

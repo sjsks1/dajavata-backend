@@ -223,8 +223,9 @@
                         tip.textContent = `${fmtV} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
                         tip.style.display = 'block';
                         const cx = Number(u.cursor.left) || 0;
-                        tip.style.left = cx > rectW * 0.55 ? '4px' : 'auto';
-                        tip.style.right = cx > rectW * 0.55 ? 'auto' : '4px';
+                        const curW = (u && u.width) || rectW;
+                        tip.style.left = cx > curW * 0.55 ? '4px' : 'auto';
+                        tip.style.right = cx > curW * 0.55 ? 'auto' : '4px';
                     }]
                 }
             };
@@ -476,7 +477,14 @@
             if (highlightNotes) {
                 try {
                     const notes = JSON.parse(localStorage.getItem('dajavata_stock_notes_v1') || '{}');
-                    if (notes && typeof notes === 'object') Object.keys(notes).forEach(k => myCodeSet.add(String(k).toUpperCase()));
+                    if (notes && typeof notes === 'object') {
+                        Object.entries(notes).forEach(([k, v]) => {
+                            const hasMemo = v && typeof v === 'object'
+                                ? (String(v.memo || v.note || '').trim().length > 0 || (Array.isArray(v.tags) && v.tags.length > 0))
+                                : String(v || '').trim().length > 0;
+                            if (hasMemo) myCodeSet.add(String(k).toUpperCase());
+                        });
+                    }
                 } catch (e) {}
             }
             const hasMineFilter = highlightMine || highlightNotes;

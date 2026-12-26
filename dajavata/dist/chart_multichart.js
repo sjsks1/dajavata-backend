@@ -500,6 +500,7 @@
                 : /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(code || '').trim());
             const candles = parseChartApiCandles(json, cleanTf, isUsCode);
             if (candles.length < 3) throw new Error('Empty candles');
+            if (candleCache.size >= 120) candleCache.delete(candleCache.keys().next().value);
             candleCache.set(key, { ts: Date.now(), candles });
             return candles;
         } finally {
@@ -2116,10 +2117,18 @@
                             if (!sib || !sib.chart || !targetSeries) return;
                             try {
                                 if (t != null && Array.isArray(sib.candles) && sib.candles.length) {
-                                    const toNum = (x) => (typeof x === 'number' ? x : Date.parse(`${String(x).slice(0, 10)}T00:00:00Z`) / 1000);
-                                    const targetNum = toNum(t);
-                                    const sibMin = toNum(sib.candles[0].time);
-                                    const sibMax = toNum(sib.candles[sib.candles.length - 1].time);
+                                    const toNum = (x, isEndOfDay = false) => {
+                                        if (typeof x === 'number') return x;
+                                        if (x && typeof x === 'object' && x.year) {
+                                            const ds = `${x.year}-${String(x.month).padStart(2, '0')}-${String(x.day).padStart(2, '0')}`;
+                                            return Date.parse(`${ds}T${isEndOfDay ? '23:59:59' : '00:00:00'}Z`) / 1000;
+                                        }
+                                        return Date.parse(`${String(x).slice(0, 10)}T${isEndOfDay ? '23:59:59' : '00:00:00'}Z`) / 1000;
+                                    };
+                                    const sibIsIntra = typeof sib.candles[0].time === 'number';
+                                    const targetNum = toNum(t, sibIsIntra && typeof t !== 'number');
+                                    const sibMin = toNum(sib.candles[0].time, false);
+                                    const sibMax = toNum(sib.candles[sib.candles.length - 1].time, sibIsIntra ? false : true);
                                     if (!Number.isFinite(targetNum) || targetNum < sibMin || targetNum > sibMax) {
                                         if (typeof sib.chart.clearCrosshairPosition === 'function') sib.chart.clearCrosshairPosition();
                                         return;
@@ -2597,10 +2606,7 @@
         });
         const jumpBtn = panel.querySelector('#cs-mc-an-jump');
         if (jumpBtn) jumpBtn.addEventListener('click', () => {
-            close();
-            if (window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
-                window.ChartScanner.selectStock(item.code, item.name);
-            }
+            expandTileToMainScanner(slotIdx);
         });
         const closeBtn = panel.querySelector('#cs-mc-an-close');
         if (closeBtn) closeBtn.addEventListener('click', () => {
@@ -3196,6 +3202,10 @@
         const item = state.tickers[slotIdx];
         clearTileCompareSeries(slotIdx);
         const cmp = item && item.compare;
+        if (cmp && cmp.code && item && item.code && String(cmp.code).toUpperCase() === String(item.code).toUpperCase()) {
+            item.compare = null;
+            return;
+        }
         if (!cmp || !cmp.code) return;
 
         const tileEl = document.querySelector(`.cs-mc-tile[data-mc-slot="${slotIdx}"]`);
@@ -3850,36 +3860,7 @@
             const swBtn = tileEl.querySelector('[data-mc-swap]');
             if (swBtn) swBtn.addEventListener('click', () => openSwapPopover(tileEl, idx));
             const exBtn = tileEl.querySelector('[data-mc-expand]');
-            if (exBtn) exBtn.addEventListener('click', () => {
-                const it = state.tickers[idx];
-                const tileTf = normalizeTf(it && it.tf, state.timeframe);
-                const tileInd = getTileIndicators(idx);
-                close();
-                if (it && window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
-                    // [v162 U-02 / v163 MTF-02] Map MultiChart TF codes -> Scanner TF codes (strict 1m vs 1M) + V1/V3 indicators
-                    const MC_TO_SCANNER_TF = {
-                        minute1: '1m', minute3: '3m', minute5: '5m', minute10: '10m',
-                        minute15: '15m', minute30: '30m', minute45: '45m', minute60: '1h',
-                        '2h': '2h', '4h': '4h', '8h': '8h',
-                        dayCandle: '1D', weekCandle: '1W', monthCandle: '1M', yearCandle: '1Y'
-                    };
-                    const scannerTf = MC_TO_SCANNER_TF[tileTf] || tileTf;
-                    const qlMap = { bb: 'classic', supertrend: 'supertrend', ichimoku: 'classic', avwap: 'avwap', nwKernel: 'nw', alphaTrend: 'alphatrend', vcp: 'vcp', vsr: 'vsr', autofib: 'autofib', vrvp: 'vrvp' };
-                    const qlKeys = Object.keys(qlMap).filter(k => !!tileInd[k]).map(k => qlMap[k]);
-                    if (qlKeys.length && typeof window.ChartScanner.applyQuantKeys === 'function') {
-                        try { window.ChartScanner.applyQuantKeys(Array.from(new Set(qlKeys)).join(',')); } catch (e) {}
-                    }
-                    const v3Keys = [];
-                    if (tileInd.v3StAi) v3Keys.push('st_ai');
-                    if (tileInd.v3Ssl) v3Keys.push('ssl_hybrid');
-                    if (v3Keys.length && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyKeys === 'function') {
-                        try { window.ChartQuantLabV3.applyKeys(v3Keys); } catch (e) {}
-                    } else if (v3Keys.length && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.setEnabled === 'function') {
-                        v3Keys.forEach(vk => { try { window.ChartQuantLabV3.setEnabled(vk, true); } catch (e) {} });
-                    }
-                    window.ChartScanner.selectStock(it.code, it.name, { tfOverride: scannerTf });
-                }
-            });
+            if (exBtn) exBtn.addEventListener('click', () => expandTileToMainScanner(idx));
         });
 
         bindMultiChartResizer(ov);
@@ -3894,6 +3875,38 @@
         };
         const concurrency = Math.min(4, activeTickers.length);
         for (let w = 0; w < concurrency; w++) worker();
+    }
+
+    function expandTileToMainScanner(slotIdx) {
+        const it = state.tickers[slotIdx];
+        const tileTf = normalizeTf(it && it.tf, state.timeframe);
+        const tileInd = getTileIndicators(slotIdx);
+        close();
+        if (it && window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
+            // [v162 U-02 / v163 MTF-02 / v165 P1-06] Unified expand preserving exact TF + V1 + V3 (applyCustomKeys)
+            const MC_TO_SCANNER_TF = {
+                minute1: '1m', minute3: '3m', minute5: '5m', minute10: '10m',
+                minute15: '15m', minute30: '30m', minute45: '45m', minute60: '1h',
+                '2h': '2h', '4h': '4h', '8h': '8h',
+                dayCandle: '1D', weekCandle: '1W', monthCandle: '1M', yearCandle: '1Y'
+            };
+            const scannerTf = MC_TO_SCANNER_TF[tileTf] || tileTf;
+            const qlMap = { bb: 'classic', supertrend: 'supertrend', ichimoku: 'classic', avwap: 'avwap', nwKernel: 'nw', alphaTrend: 'alphatrend', vcp: 'vcp', vsr: 'vsr', autofib: 'autofib', vrvp: 'vrvp' };
+            const qlKeys = Object.keys(qlMap).filter(k => !!tileInd[k]).map(k => qlMap[k]);
+            if (qlKeys.length && typeof window.ChartScanner.applyQuantKeys === 'function') {
+                try { window.ChartScanner.applyQuantKeys(Array.from(new Set(qlKeys)).join(',')); } catch (e) {}
+            }
+            const v3Keys = [];
+            if (tileInd.v3StAi) v3Keys.push('st_ai');
+            if (tileInd.v3Ssl) v3Keys.push('ssl_hybrid');
+            if (v3Keys.length && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') {
+                try {
+                    const prevV3 = typeof window.ChartQuantLabV3.getActiveKeys === 'function' ? window.ChartQuantLabV3.getActiveKeys() : [];
+                    window.ChartQuantLabV3.applyCustomKeys(Array.from(new Set([...(Array.isArray(prevV3) ? prevV3 : []), ...v3Keys])));
+                } catch (e) {}
+            }
+            window.ChartScanner.selectStock(it.code, it.name, { tfOverride: scannerTf });
+        }
     }
 
     function open(opts = {}) {

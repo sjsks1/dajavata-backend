@@ -5491,6 +5491,7 @@
                     if (res && res.ok) {
                         const data = await res.json();
                         if (data && Array.isArray(data.flows)) {
+                            if (investorFlowMemCache.size >= 120) investorFlowMemCache.delete(investorFlowMemCache.keys().next().value);
                             investorFlowMemCache.set(cleanCode, { ts: now, data });
                             return data;
                         }
@@ -5781,7 +5782,10 @@
                     dMap.set(c.time, c);
                 }
             });
-            if (dMap.size > 0) dailyOhlcCacheByCode.set(codeKey, dMap);
+            if (dMap.size > 0) {
+                if (dailyOhlcCacheByCode.size >= 120) dailyOhlcCacheByCode.delete(dailyOhlcCacheByCode.keys().next().value);
+                dailyOhlcCacheByCode.set(codeKey, dMap);
+            }
         }
         const ohlcByDate = dailyOhlcCacheByCode.get(codeKey) || new Map();
 
@@ -10064,6 +10068,8 @@
                 return;
             }
 
+            // [v165 P1-07] Preserve raw matched rows for causal Bar Replay re-anchoring (zero prev_close future leak)
+            state.compareMatchedRaw = matched.slice();
             // [P3-07 / v136 P2-03] 비교 기준 확장: abs(첫 봉 기준), prev_close(직전 종가 정렬), daily_norm(일간 정규화 수익률 누적)
             const cmpBasis = state.compareBasis || 'abs';
             const anchorIdx = (cmpBasis === 'prev_close' && matched.length >= 2) ? (matched.length - 2) : 0;
@@ -16972,7 +16978,13 @@
                 const maxReplayTs = (() => {
                     const lastS = slice[slice.length - 1];
                     const t = lastS && lastS.time;
-                    return typeof t === 'number' ? t : Date.parse(`${String(t || '').slice(0, 10)}T23:59:59Z`) / 1000;
+                    if (typeof t === 'number') {
+                        // Intraday replay: cap daily compare rows strictly BEFORE current trading day (prevents matching today's 15:30 close at 10:00 AM)
+                        const ms = t > 1e12 ? t : t * 1000;
+                        const kstDay = new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+                        return (Date.parse(`${kstDay}T00:00:00Z`) / 1000) - 1;
+                    }
+                    return Date.parse(`${String(t || '').slice(0, 10)}T23:59:59Z`) / 1000;
                 })();
                 renderSplitMtfCompareFromRows(higherCandles, maxReplayTs);
             }
@@ -17028,7 +17040,7 @@
         return pct;
     }
 
-    function openReplaySessionReport(pp, stock) {
+    function openReplaySessionReport(pp, stock, auditSnap = null) {
         if (!pp || !(pp.trades > 0)) return;
         const old = document.getElementById('cs-replay-report-modal');
         if (old) {
@@ -17069,9 +17081,11 @@
                     </div>
                 ` : ''}
                 ${(() => {
-                    const rpSliceLen = Math.max(0, Number(state.replayIndex || 0) + 1);
-                    const rpFullLen = Array.isArray(state.replayFullCandles) ? state.replayFullCandles.length : (state.candles ? state.candles.length : 0);
-                    const lastRpBar = (Array.isArray(state.replayFullCandles) && state.replayFullCandles[Math.min(rpSliceLen - 1, rpFullLen - 1)]) || (state.candles && state.candles[state.candles.length - 1]) || null;
+                    // [v165 P1-02] Use immutable auditSnap captured BEFORE stopBarReplay resets state (real keys: replayIdx / currentCandles)
+                    const fallbackFull = Array.isArray(state.replayFullCandles) ? state.replayFullCandles : (Array.isArray(state.currentCandles) ? state.currentCandles : []);
+                    const rpFullLen = auditSnap ? auditSnap.fullLen : fallbackFull.length;
+                    const rpSliceLen = auditSnap ? auditSnap.sliceLen : Math.min(rpFullLen, Math.max(1, Number(state.replayIdx || 0) + 1));
+                    const lastRpTime = auditSnap ? auditSnap.lastBarTime : (fallbackFull[Math.max(0, rpSliceLen - 1)] && fallbackFull[Math.max(0, rpSliceLen - 1)].time);
                     const fmtRpTs = (t) => {
                         if (!t) return '-';
                         if (typeof t === 'string') return t;
@@ -17082,19 +17096,19 @@
                         if (typeof t === 'object' && t.year) return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
                         return String(t);
                     };
-                    const splitOn = !!state.splitMtfEnabled;
-                    const splitBars = Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0;
-                    const splitCmpOn = !!(state.splitMtfCompare && state.splitMtfCompare.code);
-                    const cmpRawCnt = Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0;
+                    const splitOn = auditSnap ? auditSnap.splitOn : !!state.splitMtfEnabled;
+                    const splitBars = auditSnap ? auditSnap.splitBars : (Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0);
+                    const cmpName = auditSnap ? auditSnap.cmpName : (state.splitMtfCompare && (state.splitMtfCompare.name || state.splitMtfCompare.code)) || '';
+                    const cmpRawCnt = auditSnap ? auditSnap.cmpRawCnt : (Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0);
                     return `
                         <details id="cs-rprep-audit-panel" style="margin-top:10px; padding:8px 10px; border-radius:8px; border:1px solid rgba(148,163,184,0.22); font-size:11.5px;">
                             <summary style="cursor:pointer; font-weight:700; user-select:none;">🔍 검증 시점 확인창 (주기별 마지막 확정 시각 · 비교 표본 · 인과성)</summary>
                             <table style="min-width:0 !important; width:100% !important; margin-top:8px; border-collapse:collapse; font-size:11px;">
                                 <tbody>
-                                    <tr><td style="padding:4px 6px; opacity:0.75;">기본 차트 시점</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${escCsHtml(fmtRpTs(lastRpBar && lastRpBar.time))} (${rpSliceLen}/${rpFullLen}봉)</td></tr>
-                                    <tr><td style="padding:4px 6px; opacity:0.75;">2분할 MTF 연동</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${splitOn ? `활성 (${splitBars}봉 · 미래참조 0건)` : '미사용'}</td></tr>
-                                    <tr><td style="padding:4px 6px; opacity:0.75;">비교 오버레이 표본</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${splitCmpOn ? `${escCsHtml(state.splitMtfCompare.name || state.splitMtfCompare.code)} (원본 ${cmpRawCnt}봉 · 리플레이 상한 절단)` : '미사용'}</td></tr>
-                                    <tr><td style="padding:4px 6px; opacity:0.75;">체결·통계 분리</td><td style="padding:4px 6px; text-align:right;">리플레이 시점 종가 체결 · 실매매 통계 미혼입</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.82;">기본 차트 시점</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${escCsHtml(fmtRpTs(lastRpTime))} (${rpSliceLen}/${rpFullLen}봉)</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.82;">2분할 MTF 연동</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${splitOn ? `활성 (${splitBars}봉 · 미래참조 0건)` : '미사용'}</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.82;">비교 오버레이 표본</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${cmpName ? `${escCsHtml(cmpName)} (원본 ${cmpRawCnt}봉 · 리플레이 상한 절단)` : '미사용'}</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.82;">체결·통계 분리</td><td style="padding:4px 6px; text-align:right;">리플레이 시점 종가 체결 · 실매매 통계 미혼입</td></tr>
                                 </tbody>
                             </table>
                         </details>
@@ -17214,6 +17228,15 @@
         const full = state.replayFullCandles;
         const paperSnap = state.replayPaper ? { ...state.replayPaper, history: [...(state.replayPaper.history || [])] } : null;
         const stSnap = state.currentStock;
+        const auditSnap = {
+            fullLen: Array.isArray(full) ? full.length : (Array.isArray(state.currentCandles) ? state.currentCandles.length : 0),
+            sliceLen: Array.isArray(full) ? Math.min(full.length, Math.max(1, Number(state.replayIdx || 0) + 1)) : 0,
+            lastBarTime: (Array.isArray(full) && full[state.replayIdx]) ? full[state.replayIdx].time : null,
+            splitOn: !!state.splitMtfEnabled,
+            splitBars: Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0,
+            cmpName: (state.splitMtfCompare && state.splitMtfCompare.code) ? (state.splitMtfCompare.name || state.splitMtfCompare.code) : '',
+            cmpRawCnt: Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0
+        };
         if (showReport && paperSnap && paperSnap.pos && Array.isArray(full) && full[state.replayIdx]) {
             const curC = full[state.replayIdx];
             recordReplayTrade(paperSnap.pos.side, paperSnap.pos.entry, curC.close, '종료 시가 청산', String(curC.time || ''));
@@ -17270,7 +17293,7 @@
             refreshBacktestPanelOnce();
         }
         if (showReport && paperSnap && paperSnap.trades > 0) {
-            openReplaySessionReport(paperSnap, stSnap);
+            openReplaySessionReport(paperSnap, stSnap, auditSnap);
         }
     }
     function applyReplayStep(idx) {
@@ -17343,7 +17366,19 @@
             try { state.supportLineSeries.setData(slicedSup.length >= 2 ? slicedSup : []); } catch (e) {}
         }
         if (state.compareSeries && Array.isArray(state.compareSeriesData)) {
-            const slicedCmp = state.compareSeriesData.filter(pt => toTs(pt.time) <= lastTs);
+            let slicedCmp;
+            if ((state.compareBasis || 'abs') === 'prev_close' && Array.isArray(state.compareMatchedRaw) && state.compareMatchedRaw.length >= 2) {
+                const subRaw = state.compareMatchedRaw.filter(m => toTs(m.time) <= lastTs);
+                if (subRaw.length >= 2) {
+                    const aIdx = subRaw.length - 2;
+                    const ratio = subRaw[aIdx].stockClose / subRaw[aIdx].compClose;
+                    slicedCmp = subRaw.map(m => ({ time: m.time, value: Number((m.compClose * ratio).toFixed(2)) }));
+                } else {
+                    slicedCmp = [];
+                }
+            } else {
+                slicedCmp = state.compareSeriesData.filter(pt => toTs(pt.time) <= lastTs);
+            }
             try { state.compareSeries.setData(slicedCmp.length >= 2 ? slicedCmp : []); } catch (e) {}
         }
         if (state.stoplossLineSeries) {
@@ -17379,7 +17414,15 @@
                 }
                 if (state.replayPaper.trades > 0) {
                     state.replayPaper._reportShown = true;
-                    openReplaySessionReport(state.replayPaper, state.currentStock);
+                    openReplaySessionReport(state.replayPaper, state.currentStock, {
+                        fullLen: full.length,
+                        sliceLen: slice.length,
+                        lastBarTime: lastC && lastC.time,
+                        splitOn: !!state.splitMtfEnabled,
+                        splitBars: Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0,
+                        cmpName: (state.splitMtfCompare && state.splitMtfCompare.code) ? (state.splitMtfCompare.name || state.splitMtfCompare.code) : '',
+                        cmpRawCnt: Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0
+                    });
                 }
             }
         }
@@ -17699,10 +17742,14 @@
         };
         candles.forEach(c => {
             const k = getKey(c.time);
+            const barDay = typeof c.time === 'string'
+                ? c.time.slice(0, 10)
+                : (typeof c.time === 'number' ? new Date((c.time > 1e12 ? c.time : c.time * 1000) + 9 * 3600000).toISOString().slice(0, 10) : k);
             const ex = groups.get(k);
             if (!ex) {
-                groups.set(k, { time: k, open: c.open, high: c.high, low: c.low, close: c.close, volume: Number(c.volume) || 0 });
+                groups.set(k, { time: k, _endDay: barDay, open: c.open, high: c.high, low: c.low, close: c.close, volume: Number(c.volume) || 0 });
             } else {
+                ex._endDay = barDay;
                 if (c.high > ex.high) ex.high = c.high;
                 if (c.low < ex.low) ex.low = c.low;
                 ex.close = c.close;
@@ -18412,6 +18459,10 @@
             state._splitOverlayRaf = null;
         }
         destroySplitMtfIndicatorsOnly();
+        if (state.splitMtfCompareSeries && state.splitMtfChart) {
+            try { state.splitMtfChart.removeSeries(state.splitMtfCompareSeries); } catch (e) {}
+        }
+        state.splitMtfCompareSeries = null;
         if (state.splitMtfChart) {
             try { state.splitMtfChart.remove(); } catch (e) {}
             state.splitMtfChart = null;
@@ -18419,10 +18470,6 @@
         state.splitMtfSeries = null;
         state.splitMtfCandles = [];
         state.splitMtfCompareRawRows = null;
-        if (state.splitMtfCompareSeries && state.splitMtfChart) {
-            try { state.splitMtfChart.removeSeries(state.splitMtfCompareSeries); } catch (e) {}
-            state.splitMtfCompareSeries = null;
-        }
         state.splitMtfPriceLines = [];
         state._splitMtfHorizSig = '';
         const box = document.getElementById('cs-split-mtf-chart');
@@ -19070,7 +19117,7 @@
                         <div style="display:flex; flex-wrap:wrap; gap:4px; margin:6px 0;">
                             ${presets.map(p => `<button type="button" class="cs-split-mtf-mini-btn${cur && cur.code === p.code ? ' active' : ''}" data-split-cmp-code="${p.code}" data-split-cmp-name="${p.name}">${p.name}</button>`).join('')}
                         </div>
-                        <input type="text" id="cs-split-cmp-inp" placeholder="종목명·티커 검색 (예: 삼성전자, NVDA)..." autocomplete="off" style="width:100%; box-sizing:border-box; padding:5px 8px; border-radius:6px; border:1px solid rgba(148,163,184,0.35); background:rgba(15,23,42,0.8); color:#f8fafc; font-size:11.5px;">
+                        <input type="text" id="cs-split-cmp-inp" class="cs-split-cmp-inp" placeholder="종목명·티커 검색 (예: 삼성전자, NVDA)..." autocomplete="off">
                         <div id="cs-split-cmp-list" style="display:flex; flex-direction:column; gap:3px; margin-top:6px; max-height:170px; overflow-y:auto;"></div>
                     </div>
                 `;
@@ -19424,17 +19471,19 @@
             return;
         }
         const toEpoch = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
-        const capTs = Number.isFinite(maxEpochCap) ? maxEpochCap : toEpoch(baseCandles[baseCandles.length - 1].time);
+        const lastEndTs = toEpoch(baseCandles[baseCandles.length - 1]._endDay || baseCandles[baseCandles.length - 1].time);
+        const capTs = Number.isFinite(maxEpochCap) ? maxEpochCap : lastEndTs;
         const cmpRows = allRows.filter(x => x.tk <= capTs);
         if (cmpRows.length < 4) return;
 
         let ci = 0;
         const matched = [];
         for (let i = 0; i < baseCandles.length; i++) {
-            const bt = toEpoch(baseCandles[i].time);
-            if (bt > capTs) break;
-            while (ci + 1 < cmpRows.length && cmpRows[ci + 1].tk <= bt) ci++;
-            if (cmpRows[ci].tk <= bt) {
+            const btStart = toEpoch(baseCandles[i].time);
+            if (btStart > capTs) break;
+            const btMatch = Math.min(capTs, toEpoch(baseCandles[i]._endDay || baseCandles[i].time));
+            while (ci + 1 < cmpRows.length && cmpRows[ci + 1].tk <= btMatch) ci++;
+            if (cmpRows[ci].tk <= btMatch) {
                 matched.push({ time: baseCandles[i].time, baseClose: baseCandles[i].close, cmpClose: cmpRows[ci].close });
             }
         }
@@ -19458,7 +19507,7 @@
         if (legEl) {
             const chip = document.createElement('span');
             chip.className = 'cs-split-leg-chip cs-split-cmp-chip';
-            chip.style.cssText = 'color:#fbbf24; border-color:rgba(245,158,11,0.45); background:rgba(245,158,11,0.14);';
+            chip.style.cssText = '';
             chip.textContent = `⚔️ vs ${String(cmp.name || cmp.code).slice(0, 8)} (${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)`;
             legEl.appendChild(chip);
         }
@@ -19476,7 +19525,11 @@
         if (legEl) legEl.querySelectorAll('.cs-split-cmp-chip').forEach(el => el.remove());
 
         const cmp = state.splitMtfCompare;
-        if (!cmp || !cmp.code || !state.splitMtfChart || !Array.isArray(state.splitMtfCandles) || state.splitMtfCandles.length < 4) {
+        const curMainCode = state.currentStock ? String(state.currentStock.code || '').toUpperCase() : '';
+        if (cmp && cmp.code && curMainCode && String(cmp.code).toUpperCase() === curMainCode) {
+            state.splitMtfCompare = null;
+        }
+        if (!state.splitMtfCompare || !state.splitMtfCompare.code || !state.splitMtfChart || !Array.isArray(state.splitMtfCandles) || state.splitMtfCandles.length < 4) {
             state.splitMtfCompareRawRows = null;
             if (cmpBtn) { cmpBtn.classList.remove('active'); cmpBtn.textContent = '⚔️ 비교'; }
             return;

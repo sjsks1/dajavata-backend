@@ -329,8 +329,8 @@
                     const act = document.activeElement;
                     const typingInEvents = state.activeDesk === 'events' && act && root.contains(act) && (act.tagName === 'INPUT' || act.tagName === 'TEXTAREA');
                     if (typingInEvents) {
-                        const badge = document.getElementById('mn-updated-badge');
-                        if (badge) badge.textContent = state.data.updated_at;
+                        syncProvenanceUi();
+                        updatePulseStrip();
                     } else {
                         renderActiveDeskBody();
                     }
@@ -837,9 +837,9 @@
                             <span style="font-size:13.5px; font-weight:900;">🧭 장전 레짐 &amp; 1R 사이징 플레이북</span>
                             <span class="mn-badge-risk" style="border:1px solid ${regimeCfg.border}; font-weight:800;">${regimeCfg.badge}</span>
                         </div>
-                        <div style="font-size:12px; color:var(--text-muted); line-height:1.5;">
+                        <div class="mn-playbook-guide" style="font-size:12px; line-height:1.5;">
                             ${esc(regimeCfg.guide)}
-                            ${regimeReasons.length ? ` <span style="opacity:0.85;">(${esc(regimeReasons.join(' · '))})</span>` : ''}
+                            ${regimeReasons.length ? ` <span class="mn-playbook-reasons">(${esc(regimeReasons.join(' · '))})</span>` : ''}
                         </div>
                     </div>
                     <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
@@ -2053,13 +2053,8 @@
         return { basisDate, collectedAt: rawUpdated || '수집 시각 미수신', missing };
     }
 
-    function renderActiveDeskBody() {
-        const body = document.getElementById('mn-body-root');
-        if (!body) return;
-        if (!state.data) {
-            body.innerHTML = '<div class="mn-panel" style="text-align:center; padding:36px;">실시간 공식 데이터를 동기화하는 중입니다...</div>';
-            return;
-        }
+    function syncProvenanceUi() {
+        if (!state.data) return;
         const prov = resolvePulseProvenance(state.data);
         const badge = document.getElementById('mn-updated-badge');
         if (badge) {
@@ -2075,6 +2070,16 @@
                 : '전 핵심 피드 정상 수신 (미수신 항목 없음 · 실제 0값과 분리 표기)';
             provBar.innerHTML = `<span>📅 시장 기준일: <b>${esc(prov.basisDate)}</b></span><span>🕒 최종 수집: <b>${esc(prov.collectedAt)}</b></span><span>${prov.missing.length ? '⚠️' : '✅'} ${esc(statusText)}</span>`;
         }
+    }
+
+    function renderActiveDeskBody() {
+        const body = document.getElementById('mn-body-root');
+        if (!body) return;
+        if (!state.data) {
+            body.innerHTML = '<div class="mn-panel" style="text-align:center; padding:36px;">실시간 공식 데이터를 동기화하는 중입니다...</div>';
+            return;
+        }
+        syncProvenanceUi();
         updatePulseStrip();
 
         if (state.activeDesk === 'pulse') body.innerHTML = renderPulseDesk();
@@ -2237,7 +2242,7 @@
                         <span id="mn-updated-badge" class="mn-updated-badge">데이터 동기화 중...</span>
                     </div>
                     <div class="mn-pulse-strip" id="mn-pulse-strip"></div>
-                    <div id="mn-data-provenance-bar" style="display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; font-size:11.5px; padding:6px 10px; margin:6px 0 8px; border-radius:8px; border:1px solid rgba(148,163,184,0.2); background:rgba(148,163,184,0.06); color:var(--text-muted);"></div>
+                    <div id="mn-data-provenance-bar" class="mn-provenance-bar"></div>
                     <div class="mn-desk-tabs" id="mn-tabs-bar">
                         ${desks.map(d => `<button type="button" class="mn-tab-btn ${state.activeDesk === d.id ? 'active' : ''}" data-mn-desk="${d.id}">${d.label}</button>`).join('')}
                     </div>
@@ -2515,6 +2520,9 @@
             if (v === 'market-note' || v === 'market-intel') {
                 const tab = sp.get('tab') || 'pulse';
                 setTimeout(() => {
+                    if (window._dajavataUserNavigated) return;
+                    const curV = (new URLSearchParams(window.location.search).get('view') || '').toLowerCase();
+                    if (curV !== 'market-note' && curV !== 'market-intel') return;
                     const el = document.getElementById('market-note-container');
                     if (el && el.style.display === 'flex' && el.dataset.initialized === '1') return;
                     window.MarketNote.open(tab, false);
