@@ -64,14 +64,25 @@ jobs:
       - name: Sync public data caches to all directories (whitelist only — never expose private DBs)
         run: |
           mkdir -p data dajavata/dist/data dajavata_backend/data
-          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json briefing_archive.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
-          for f in $PUBLIC_FILES; do
+          PIPELINE_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json briefing_archive.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json"
+          for f in $PIPELINE_FILES; do
             if [ -f "dajavata_backend/data/$f" ]; then
               cp "dajavata_backend/data/$f" "data/$f"
               cp "dajavata_backend/data/$f" "dajavata/dist/data/$f"
             elif [ -f "dajavata/dist/data/$f" ]; then
               cp "dajavata/dist/data/$f" "data/$f"
               cp "dajavata/dist/data/$f" "dajavata_backend/data/$f"
+            fi
+          done
+          # [v153 P2-16] CMS DBs: preserve newest file instead of blindly overwriting dist with backend copy
+          CMS_FILES="formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
+          for f in $CMS_FILES; do
+            if [ -f "dajavata/dist/data/$f" ]; then
+              cp "dajavata/dist/data/$f" "data/$f"
+              cp "dajavata/dist/data/$f" "dajavata_backend/data/$f"
+            elif [ -f "dajavata_backend/data/$f" ]; then
+              cp "dajavata_backend/data/$f" "data/$f"
+              cp "dajavata_backend/data/$f" "dajavata/dist/data/$f"
             fi
           done
           rm -f dajavata/dist/data/analytics_db.json dajavata/dist/data/trader_cloud_db.json
@@ -115,7 +126,28 @@ jobs:
           if llms_p.exists():
               for tid in re.findall(r"https://dajavata\.com/themes/theme-(\d+)", llms_p.read_text(encoding="utf-8")):
                   assert (dist / "themes" / f"theme-{tid}.html").is_file(), f"Broken 404 theme link in llms-full.txt: theme-{tid}"
-          print("[CI Smoke Gate] Backend AST, split JSONs, RSS XML & llms-full links OK")
+          # [v153 U-02] Verify sitemap.xml has >=50 URLs and 0 broken local static targets
+          sm_p = dist / "sitemap.xml"
+          if sm_p.exists():
+              sm_root = ET.fromstring(sm_p.read_text(encoding="utf-8"))
+              ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
+              sm_locs = [el.text.strip() for el in sm_root.findall(".//sm:loc", ns) if el.text]
+              assert len(sm_locs) >= 50, f"sitemap.xml shrank unexpectedly: {len(sm_locs)}"
+              for u in sm_locs:
+                  if u.startswith("https://dajavata.com/themes/theme-"):
+                      tid = u.rsplit("/theme-", 1)[-1]
+                      assert (dist / "themes" / f"theme-{tid}.html").is_file(), f"Broken sitemap theme: {u}"
+          # [v153] Core indices & market_note integrity checks
+          mi_p = dist / "data" / "market_indices_cache.json"
+          if mi_p.exists():
+              mi_idx = (json.loads(mi_p.read_text(encoding="utf-8")).get("indices") or {})
+              for ck in ("KOSPI", "KOSDAQ", "USDKRW"):
+                  assert ck in mi_idx, f"Missing core index {ck}"
+          mn_p = dist / "data" / "market_note_cache.json"
+          if mn_p.exists():
+              mn_obj = json.loads(mn_p.read_text(encoding="utf-8"))
+              assert len((mn_obj.get("overnight_board") or {}).get("items") or []) >= 5, "overnight_board too small"
+          print("[CI Smoke Gate] Backend AST, split JSONs, sitemap 0-404, RSS XML & llms-full links OK")
           PY
 
       - name: Commit and push if changed

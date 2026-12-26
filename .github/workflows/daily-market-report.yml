@@ -30,13 +30,6 @@ jobs:
         pip install aiohttp requests beautifulsoup4 lxml pandas finance-datareader python-dotenv playwright
         playwright install chromium
         
-    - name: Run Theme Scraper
-      run: python dajavata_backend/update_themes.py
-      env:
-        SKIP_SUB_HOOKS: "1"
-        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        
     - name: Run Daily Market Report
       run: python dajavata_backend/daily_market_report.py
       env:
