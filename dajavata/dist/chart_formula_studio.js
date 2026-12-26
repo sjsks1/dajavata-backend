@@ -276,19 +276,27 @@
     function applySinglePassParamReplacements(text, changes) {
         const s = String(text || '');
         if (!s || !changes.length) return s;
-        // Single-pass alternation prevents A->B then B->C cascading overwrites
+        // Single-pass alternation prevents A->B then B->C cascading overwrites ([v150 P1-09] allow % params like OTT Pct)
         const map = new Map();
+        const pctAllowed = new Set();
         const toks = [];
         changes.forEach(ch => {
             const ds = fmtParamLabelNum(ch.dv);
             if (!ds || map.has(ds)) return;
             map.set(ds, fmtParamLabelNum(ch.cv));
+            const kLow = String(ch.key || '').toLowerCase();
+            if (kLow === 'pct' || kLow.endsWith('pct') || kLow.includes('rate') || kLow.includes('ratio')) pctAllowed.add(ds);
             toks.push(ds.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
         });
         if (!toks.length) return s;
         toks.sort((a, b) => b.length - a.length);
-        const rx = new RegExp(`(?<![0-9A-Za-z_.])(${toks.join('|')})(?![0-9.%A-Za-z_]|\\s*(?:%|단계|차|단|년|스팬))`, 'g');
-        return s.replace(rx, (m, g1) => (map.has(g1) ? map.get(g1) : m));
+        const rx = new RegExp(`(?<![0-9A-Za-z_.])(${toks.join('|')})(?![0-9.A-Za-z_]|\\s*(?:단계|차|단|년|스팬))`, 'g');
+        return s.replace(rx, (m, g1, offset, full) => {
+            if (!map.has(g1)) return m;
+            const after = full.slice(offset + m.length);
+            if (after.startsWith('%') && !pctAllowed.has(g1)) return m;
+            return map.get(g1);
+        });
     }
 
     function resolveDynamicFormulaName(formula, effParams) {
@@ -868,7 +876,7 @@
                 scheduleLivePreview();
             });
         }
-        pop.querySelectorAll('input[data-pp-key], .cfs-st-en, .cfs-st-col, .cfs-st-neg, .cfs-st-width, #cfs-st-fill-en, #cfs-st-fill-up, #cfs-st-fill-dn, #cfs-st-sh-bull, #cfs-st-sh-bear, #cfs-st-sig-col, #cfs-st-sig-shape, .cfs-st-ren, .cfs-st-rcol').forEach(el => {
+        pop.querySelectorAll('input[data-pp-key], .cfs-st-en, .cfs-st-col, .cfs-st-neg, .cfs-st-width, #cfs-st-fill-en, #cfs-st-fill-up, #cfs-st-fill-dn, #cfs-st-embsig-en, #cfs-st-embsig-buy, #cfs-st-embsig-sell, #cfs-st-sh-bull, #cfs-st-sh-bear, #cfs-st-sig-col, #cfs-st-sig-shape, .cfs-st-ren, .cfs-st-rcol').forEach(el => {
             el.addEventListener('input', scheduleLivePreview);
             el.addEventListener('change', scheduleLivePreview);
         });
@@ -2118,10 +2126,11 @@
             ctx.restore();
         });
 
-        // Plots (plus optional single or multi between-plot cloud fill)
+        // Plots (plus optional single or multi between-plot cloud fill; [v150 P2-04] respect fill.enabled === false)
+        const mainFillOn = !(ef.fill && ef.fill.enabled === false);
         const oscFillList = [];
         if (ef.fill && ef.fill.enabled) oscFillList.push(ef.fill);
-        if (Array.isArray(ef.extraFills) && ef.extraFills.length) {
+        if (mainFillOn && Array.isArray(ef.extraFills) && ef.extraFills.length) {
             ef.extraFills.forEach(efl => { if (efl && efl.enabled !== false) oscFillList.push(efl); });
         }
         oscFillList.forEach(fl => {

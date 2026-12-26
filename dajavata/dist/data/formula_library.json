@@ -2698,7 +2698,7 @@
         },
         {
           "name": "횡보 소음 데드존",
-          "code": "rma(tr(), 100) * DZ_Mult",
+          "code": "atr(50) * DZ_Mult",
           "style": "dashed",
           "color": "#a78bfa",
           "width": 1.6,
@@ -2719,8 +2719,8 @@
         "upColor": "rgba(239,68,68,0.14)",
         "downColor": "rgba(59,130,246,0.14)"
       },
-      "buySignalCode": "m = eavg(C, Fast) - eavg(C, Slow); t = (m - m(1)) * Sens; ex = bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K); dz = rma(tr(), 100) * DZ_Mult; gate = max(ex, dz); t > gate and t(1) <= gate(1)",
-      "sellSignalCode": "m = eavg(C, Fast) - eavg(C, Slow); t = (m - m(1)) * Sens; ex = bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K); dz = rma(tr(), 100) * DZ_Mult; gate = max(ex, dz); (-t) > gate and (-t(1)) <= gate(1)",
+      "buySignalCode": "m = eavg(C, Fast) - eavg(C, Slow); t = (m - m(1)) * Sens; ex = bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K); dz = atr(50) * DZ_Mult; gate = max(ex, dz); t > gate and t(1) <= gate(1)",
+      "sellSignalCode": "m = eavg(C, Fast) - eavg(C, Slow); t = (m - m(1)) * Sens; ex = bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K); dz = atr(50) * DZ_Mult; gate = max(ex, dz); (-t) > gate and (-t(1)) <= gate(1)",
       "buyLabel": "폭발 돌파",
       "sellLabel": "하락 폭발"
     },

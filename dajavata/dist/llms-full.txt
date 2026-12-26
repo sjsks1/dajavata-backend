@@ -6,8 +6,8 @@
 - [외국인·기관 추정 매집 가격대 & 미국 대량거래 VPVR | DAJAVATA(다자바타)](https://dajavata.com/guide/accumulation): KRX 일별 외국인·기관 순매수 기반 Running Inventory 추정 평단가와 미국 종목 거래량 가중 매물대(VPVR) 분석 가이드.
 - [AI 차트 스캐너 — ICT·SMC 8대 구름대 & 37대 퀀트 엔진(V1 18 + V2 15 + V3 4) | DAJAVATA(다자바타)](https://dajavata.com/guide/chart-scanner): 국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 ICT FVG·오더블록·BPR, 37대 퀀트 엔진(V1 18 + V2 트레이딩뷰 TOP 15 5대 팩), 2분할 MTF 4단계, 바 리플레이와 과거 모의 백테스트를 무료로 활용하는 방법 안내.
 - [한·미 ETF 비교 스크리너 & RRG 섹터 로테이션 레이더 | DAJAVATA(다자바타)](https://dajavata.com/guide/etf-compare): 국내·미국 대표 ETF 비교, 동종 피어 밸류에이션, 그리고 시장 중앙값 대비 4사분면 RRG(선도·개선·약화·침체) 테마 로테이션 분석 안내.
-- [보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 · 커스텀 오실레이터 가이드 | DAJAVATA(다자바타)](https://dajavata.com/guide/formula-studio): 다자바타 보조지표 도서관에 수록된 46종 큐레이션 보조지표(MACD·VW-MACD·Bill Williams MFI 4색 캔들색칠, 래리 윌리엄스·코너스 전략신호, 10대 캔들패턴, 강세약세 배경음영)를 1클릭으로 AI 차트 스캐너에 적용하는 방법 안내.
-- [기능 가이드 허브 — AI 차트 스캐너 · 보조지표 도서관 · 퀀트 허브 · 트레이더 룸 | DAJAVATA(다자바타)](https://dajavata.com/guide/): 다자바타(DAJAVATA) 7대 핵심 기능 가이드 모음: AI 차트 스캐너(37대 퀀트 엔진), 보조지표 도서관(46종), 외인·기관 매집대 & VPVR, 1R 리스크 계산기, 한·미 증시 일정 캘린더, ETF & RRG 레이더, 포트폴리오 X-Ray.
+- [보조지표 도서관 — 캔들색칠 · 전략·패턴 신호 · 커스텀 오실레이터 가이드 | DAJAVATA(다자바타)](https://dajavata.com/guide/formula-studio): 다자바타 보조지표 도서관에 수록된 80종 큐레이션 보조지표(MACD·VW-MACD·Bill Williams MFI 4색 캔들색칠, 래리 윌리엄스·코너스 전략신호, 10대 캔들패턴, 강세약세 배경음영)를 1클릭으로 AI 차트 스캐너에 적용하는 방법 안내.
+- [기능 가이드 허브 — AI 차트 스캐너 · 보조지표 도서관 · 퀀트 허브 · 트레이더 룸 | DAJAVATA(다자바타)](https://dajavata.com/guide/): 다자바타(DAJAVATA) 7대 핵심 기능 가이드 모음: AI 차트 스캐너(37대 퀀트 엔진), 보조지표 도서관(80종), 외인·기관 매집대 & VPVR, 1R 리스크 계산기, 한·미 증시 일정 캘린더, ETF & RRG 레이더, 포트폴리오 X-Ray.
 - [포트폴리오 X-Ray — 상관관계 · 환노출/환헤지 · 적립식 백테스트 | DAJAVATA(다자바타)](https://dajavata.com/guide/portfolio-xray): 보유 종목의 실제 일봉 수익률 기반 상관관계 히트맵, 최대낙폭(MDD), 원/달러 환노출 vs 환헤지 비교, 숨은 테마 중복도 점검을 무료·무로그인으로 실행합니다.
 - [포지션 사이징 & 1R 리스크 계산기 (수수료·세금·손익분기 포함) | DAJAVATA(다자바타)](https://dajavata.com/guide/risk-calculator): 국내주식·미국주식·해외선물·크립토 전 자산군에서 왕복 수수료와 거래세를 포함한 1R 손실 한도 준수 수량, 손익분기 가격, 1호가 민감도를 자동 산출합니다.
 - [미국·국내 증시 일정 캘린더 (실적 · 배당 · IPO · 액면분할 · FOMC) | DAJAVATA(다자바타)](https://dajavata.com/guide/us-calendar): 미국 및 국내 증시의 실적 발표(EPS 예상/실제), 배당락, IPO, 액면분할, FOMC·CPI 거시경제 일정을 월간 달력으로 조회하고 .ics 캘린더로 내보내는 가이드.
@@ -41,3 +41,19 @@
 - [개인정보처리방침 (Local-First · Zero-PII)](https://dajavata.com/privacy)
 - [이용약관 및 투자 면책 고지](https://dajavata.com/terms)
 - [고객 지원 및 FAQ](https://dajavata.com/contact)
+
+<!-- AUTO-LIVE-INDEX-START -->
+## 실시간 자동 갱신 시황 & 주도 테마 스냅샷 (2026-12-26)
+- [최신 데일리 증시 시황 브리핑](https://dajavata.com/briefing/2026-12-26)
+- [국내 증시 주도 테마 TOP 50 허브](https://dajavata.com/themes/)
+- [창투사 관련주·대장주 (+8.15%)](https://dajavata.com/themes/theme-119)
+- [2026 하반기 신규상장 관련주·대장주 (+6.90%)](https://dajavata.com/themes/theme-615)
+- [야놀자(Yanolja) 관련주·대장주 (+5.05%)](https://dajavata.com/themes/theme-483)
+- [재택근무/스마트워크 관련주·대장주 (+4.34%)](https://dajavata.com/themes/theme-435)
+- [마켓컬리(kurly) 관련주·대장주 (+4.05%)](https://dajavata.com/themes/theme-481)
+- [스마트카(SMART CAR) 관련주·대장주 (+3.97%)](https://dajavata.com/themes/theme-332)
+- [AI 챗봇(챗GPT 등) 관련주·대장주 (+3.25%)](https://dajavata.com/themes/theme-529)
+- [탈 플라스틱(친환경/생분해성 등) 관련주·대장주 (+3.05%)](https://dajavata.com/themes/theme-581)
+- [지능형로봇/인공지능(AI) 관련주·대장주 (+3.05%)](https://dajavata.com/themes/theme-99)
+- [SI(시스템통합) 관련주·대장주 (+2.94%)](https://dajavata.com/themes/theme-17)
+<!-- AUTO-LIVE-INDEX-END -->

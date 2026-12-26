@@ -115,11 +115,11 @@
             flowNotes.push('수급 데이터 확인 중 (중립)');
         }
 
-        // 3. 밸류·컨센서스 (0..20)
+        // 3. 밸류·컨센서스 (0..20) — [v150 P1-14] normalize uppercase/lowercase PER/PBR keys
         let valScore = 10;
         const valNotes = [];
-        const per = Number(st.PER);
-        const pbr = Number(st.PBR);
+        const per = Number(st.PER ?? st.per ?? st.pe);
+        const pbr = Number(st.PBR ?? st.pbr ?? st.pb);
         let hasValData = false;
         let vs = 10;
         if (Number.isFinite(per) && per > 0) {
@@ -158,10 +158,12 @@
         Object.keys(details).forEach(tName => {
             const arr = details[tName];
             if (!Array.isArray(arr)) return;
-            const idx = arr.findIndex(x => x && String(x.code || '').toUpperCase() === code);
+            // [v150 P1-14] Sort descending by day1 matching app.js renderThemeLeadership so 1위 대장주 agrees 100%
+            const sortedArr = arr.slice().sort((a, b) => (Number(b && b.day1) || 0) - (Number(a && a.day1) || 0));
+            const idx = sortedArr.findIndex(x => x && String(x.code || '').toUpperCase() === code);
             if (idx >= 0) {
                 const rank = idx + 1;
-                const avg = arr.slice(0, 8).reduce((s, x) => s + (Number(x.day1) || 0), 0) / Math.max(1, Math.min(8, arr.length));
+                const avg = sortedArr.slice(0, 8).reduce((s, x) => s + (Number(x.day1) || 0), 0) / Math.max(1, Math.min(8, sortedArr.length));
                 if (rank < bestRank || (rank === bestRank && avg > bestAvg)) {
                     bestRank = rank; bestThemeName = tName; bestAvg = avg;
                 }
@@ -220,11 +222,11 @@
             total,
             grade,
             axes: [
-                { key: 'trend', label: '① 추세·모멘텀', score: trendScore, color: '#38bdf8', reason: trendNotes.join(' · ') },
-                { key: 'flow', label: '② 수급·스마트머니', score: flowScore, color: '#10b981', reason: flowNotes.join(' · ') },
-                { key: 'value', label: '③ 밸류·컨센서스', score: valScore, color: '#f59e0b', reason: valNotes.join(' · ') },
-                { key: 'lead', label: '④ 테마·섹터 주도력', score: leadScore, color: '#a855f7', reason: leadNotes.join(' · ') },
-                { key: 'risk', label: '⑤ 리스크·변동성 위생', score: riskScore, color: '#f43f5e', reason: riskNotes.join(' · ') }
+                { key: 'trend', short: '추세', label: '① 추세·모멘텀', score: trendScore, color: '#38bdf8', reason: trendNotes.join(' · ') },
+                { key: 'flow', short: '수급', label: '② 수급·스마트머니', score: flowScore, color: '#10b981', reason: flowNotes.join(' · ') },
+                { key: 'value', short: '밸류', label: '③ 밸류·컨센서스', score: valScore, color: '#f59e0b', reason: valNotes.join(' · ') },
+                { key: 'lead', short: '주도력', label: '④ 테마·섹터 주도력', score: leadScore, color: '#a855f7', reason: leadNotes.join(' · ') },
+                { key: 'risk', short: '위생', label: '⑤ 리스크·변동성 위생', score: riskScore, color: '#f43f5e', reason: riskNotes.join(' · ') }
             ]
         };
     }
@@ -266,14 +268,16 @@
         `;
     }
 
-    function buildCardHtml(res) {
+    function buildCardHtml(res, opts = {}) {
+        const isPop = !!(opts && opts.isPopover);
+        const totalIdAttr = isPop ? '' : ' id="sb-scorecard-total"';
         return `
             <div class="dj-sc-card" data-sc-code="${esc(res.code)}" data-sc-total="${res.total}" data-sc-grade="${res.grade}">
                 <div class="dj-sc-head">
                     <span class="dj-sc-title">🏆 DAJAVATA 5축 100점 스코어카드 <span style="font-size:11px; color:#94a3b8; font-weight:600;">(0-LLM 정량 산출)</span></span>
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                         <button type="button" class="dj-sc-snap-btn" data-sc-snap-btn="1" title="5축 100점 스코어카드를 2x 고해상도 PNG 이미지로 저장·복사" style="padding:3px 9px; border-radius:6px; border:1px solid rgba(56,189,248,0.45); background:rgba(14,165,233,0.16); color:#7dd3fc; font-size:11px; font-weight:800; cursor:pointer; font-family:inherit;">📸 카드 저장</button>
-                        <span class="dj-sc-grade grade-${res.grade}" id="sb-scorecard-total">${res.total} / 100 · ${res.grade}등급</span>
+                        <span class="dj-sc-grade grade-${res.grade}"${totalIdAttr}>${res.total} / 100 · ${res.grade}등급</span>
                     </div>
                 </div>
                 <div class="dj-sc-body">
@@ -341,13 +345,14 @@
         bd.className = 'dj-sc-popover-backdrop';
         bd.setAttribute('role', 'dialog');
         bd.setAttribute('aria-modal', 'true');
+        bd.setAttribute('aria-labelledby', 'dj-sc-pop-title');
         bd.innerHTML = `
             <div class="dj-sc-popover-box" tabindex="-1">
                 <div class="dj-sc-popover-hdr">
-                    <strong class="dj-sc-popover-title">${esc(res.name)} (${esc(res.code)}) 5축 정량 진단</strong>
+                    <strong class="dj-sc-popover-title" id="dj-sc-pop-title">${esc(res.name)} (${esc(res.code)}) 5축 정량 진단</strong>
                     <button type="button" id="dj-sc-pop-close" class="dj-sc-popover-close">닫기 ✕</button>
                 </div>
-                ${buildCardHtml(res)}
+                ${buildCardHtml(res, { isPopover: true })}
             </div>
         `;
         document.body.appendChild(bd);

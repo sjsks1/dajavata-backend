@@ -3205,15 +3205,20 @@
                 }
                 if (livePx > 0) {
                     const isOv = initialParams.assetType === 'us';
-                    const snapTick = (v) => {
+                    const isInitEtf = !isOv && /\b(KODEX|TIGER|ACE|RISE|SOL|PLUS|HANARO|TIMEFOLIO|ARIRANG|KOSEF|KBSTAR|KOACT|WON|1Q|ETF|ETN)\b|ETF|ETN/i.test(`${initialParams.stockName || ''} ${initialParams.market || ''}`);
+                    const snapTick = (v, m = 'nearest') => {
                         if (isOv) return Number(v.toFixed(2));
-                        if (typeof snapToKrxTick === 'function') return snapToKrxTick(v);
-                        return Math.round(v);
+                        const u = isInitEtf
+                            ? (v < 2000 ? 1 : 5)
+                            : (v < 2000 ? 1 : (v < 5000 ? 5 : (v < 20000 ? 10 : (v < 50000 ? 50 : (v < 200000 ? 100 : (v < 500000 ? 500 : 1000))))));
+                        if (m === 'floor') return Math.floor(v / u) * u;
+                        if (m === 'ceil') return Math.ceil(v / u) * u;
+                        return Math.round(v / u) * u;
                     };
                     const isShort = initialParams.direction === 'Short';
-                    initialParams.entryPrice = isOv ? Number(livePx.toFixed(2)) : Math.round(livePx);
-                    initialParams.stopPrice = snapTick(livePx * (isShort ? 1.04 : 0.96));
-                    initialParams.targetPrice = snapTick(livePx * (isShort ? 0.92 : 1.08));
+                    initialParams.entryPrice = snapTick(livePx, 'nearest');
+                    initialParams.stopPrice = snapTick(livePx * (isShort ? 1.04 : 0.96), isShort ? 'ceil' : 'floor');
+                    initialParams.targetPrice = snapTick(livePx * (isShort ? 0.92 : 1.08), isShort ? 'floor' : 'ceil');
                     initialParams.hasValidExternalPrices = true;
                     autoHydratedFromLive = true;
                 }
@@ -3537,10 +3542,15 @@
             const btnSnapKrxTicks = container.querySelector('#btn-snap-krx-ticks');
             const labelShortBtn = container.querySelector('#label-short-btn');
 
-            const snapToKrxTick = (px, mode = 'nearest') => {
+            const snapToKrxTick = (px, mode = 'nearest', isEtfOverride = null) => {
                 const v = Number(px);
                 if (!Number.isFinite(v) || v <= 0) return v;
-                const u = v < 2000 ? 1 : (v < 5000 ? 5 : (v < 20000 ? 10 : (v < 50000 ? 50 : (v < 200000 ? 100 : (v < 500000 ? 500 : 1000)))));
+                const isEtfMode = isEtfOverride !== null
+                    ? !!isEtfOverride
+                    : (container.querySelector('#calc-krx-tax-mode')?.value === 'etf');
+                const u = isEtfMode
+                    ? (v < 2000 ? 1 : 5)
+                    : (v < 2000 ? 1 : (v < 5000 ? 5 : (v < 20000 ? 10 : (v < 50000 ? 50 : (v < 200000 ? 100 : (v < 500000 ? 500 : 1000))))));
                 if (mode === 'floor') return Math.floor(v / u) * u;
                 if (mode === 'ceil') return Math.ceil(v / u) * u;
                 return Math.round(v / u) * u;
@@ -3548,12 +3558,13 @@
             if (btnSnapKrxTicks) {
                 btnSnapKrxTicks.addEventListener('click', () => {
                     if (currentAsset !== 'krx') return;
+                    const isEtfMode = container.querySelector('#calc-krx-tax-mode')?.value === 'etf';
                     const eV = parseFloat(entryInput?.value);
                     const sV = parseFloat(stopInput?.value);
                     const tV = parseFloat(targetInput?.value);
-                    if (Number.isFinite(eV) && eV > 0) entryInput.value = snapToKrxTick(eV, 'nearest');
-                    if (Number.isFinite(sV) && sV > 0) stopInput.value = snapToKrxTick(sV, 'floor');
-                    if (Number.isFinite(tV) && tV > 0) targetInput.value = snapToKrxTick(tV, 'ceil');
+                    if (Number.isFinite(eV) && eV > 0) entryInput.value = snapToKrxTick(eV, 'nearest', isEtfMode);
+                    if (Number.isFinite(sV) && sV > 0) stopInput.value = snapToKrxTick(sV, 'floor', isEtfMode);
+                    if (Number.isFinite(tV) && tV > 0) targetInput.value = snapToKrxTick(tV, 'ceil', isEtfMode);
                     recalc();
                 });
             }
@@ -4090,25 +4101,30 @@
                             if (rm === 'KOSPI' || rm === 'KOSDAQ') marketSelect.value = rm;
                         }
                     }
-                    // [v138 P1-08] Auto-toggle KRX ETF 0% tax mode when an ETF/ETN is selected from autocomplete
+                    // [v138 P1-08 / v150 U-07] Auto-toggle KRX ETF 0% tax + 5원 tick & live price hydration
                     const krxTaxSel = container.querySelector('#calc-krx-tax-mode');
+                    let isKrEtfSel = false;
                     if (krxTaxSel && !isOverseas) {
-                        const isKrEtfSel = /\b(KODEX|TIGER|ACE|RISE|SOL|PLUS|HANARO|TIMEFOLIO|ARIRANG|KOSEF|KBSTAR|KOACT|WON|1Q|ETF|ETN)\b|ETF|ETN/i.test(`${stock.name || ''} ${stock.market || ''}`);
+                        isKrEtfSel = /\b(KODEX|TIGER|ACE|RISE|SOL|PLUS|HANARO|TIMEFOLIO|ARIRANG|KOSEF|KBSTAR|KOACT|WON|1Q|ETF|ETN)\b|ETF|ETN/i.test(`${stock.name || ''} ${stock.market || ''}`);
+                        const wasEtf = krxTaxSel.value === 'etf';
                         krxTaxSel.value = isKrEtfSel ? 'etf' : 'stock';
                         if (feeLabel) {
                             feeLabel.textContent = isKrEtfSel
                                 ? "국내상장 ETF 거래세 비과세(0.00%) · 위탁수수료(0.015%) 실질 손익 반영"
                                 : "2026 국내주식 거래세(0.20%) 및 위탁수수료(0.015%) 실질 손익 반영";
                         }
+                        if (isKrEtfSel && !wasEtf && typeof window.showToast === 'function') {
+                            window.showToast('📌 국내 ETF 감지: 거래세 0% · 5원 호가 단위가 자동 적용되었습니다.');
+                        }
                     }
 
-                    // 당일 현재가 기준 3단계 가격 자동 주입 (롱/숏 방향에 맞게 손절·목표 자동 배치)
+                    // 당일 현재가 기준 3단계 가격 자동 주입 (롱/숏 방향에 맞게 손절·목표 자동 배치 + KRX/ETF 호가 스냅)
                     const liveBus = getLiveBusQuote(stock.code);
                     const livePrice = (liveBus && liveBus.price !== null)
                         ? liveBus.price
                         : parseFloat(stock.current_price || stock.price || 0);
                     if (livePrice > 0) {
-                        entryInput.value = livePrice;
+                        entryInput.value = isOverseas ? parseFloat(livePrice.toFixed(2)) : snapToKrxTick(livePrice, 'nearest', isKrEtfSel);
                         const isShortDir = currentDirection === 'Short';
                         const stopMult = isShortDir ? 1.04 : 0.96;
                         const tgtMult = isShortDir ? 0.92 : 1.08;
@@ -4116,8 +4132,8 @@
                             stopInput.value = parseFloat((livePrice * stopMult).toFixed(2));
                             targetInput.value = parseFloat((livePrice * tgtMult).toFixed(2));
                         } else {
-                            stopInput.value = Math.round(livePrice * stopMult);
-                            targetInput.value = Math.round(livePrice * tgtMult);
+                            stopInput.value = snapToKrxTick(livePrice * stopMult, isShortDir ? 'ceil' : 'floor', isKrEtfSel);
+                            targetInput.value = snapToKrxTick(livePrice * tgtMult, isShortDir ? 'floor' : 'ceil', isKrEtfSel);
                         }
                     }
 
@@ -4290,7 +4306,10 @@
                 }
                 const dynamicInputs = container.querySelectorAll('#calc-item-name, #calc-custom-name, #calc-custom-mult, #calc-custom-tick');
                 dynamicInputs.forEach(inp => {
-                    inp.addEventListener('input', recalc);
+                    inp.addEventListener('input', () => {
+                        if (inp.id === 'calc-item-name') selectedStockCode = '';
+                        recalc();
+                    });
                     inp.addEventListener('change', recalc);
                 });
                 const dynamicSelects = container.querySelectorAll('#calc-market, #calc-us-fractional, #calc-crypto-lev, #calc-krx-tax-mode, #calc-krx-fee-preset');
@@ -4302,13 +4321,14 @@
                 setupStockAutocomplete();
             };
 
-            // 자산 탭 클릭 이벤트 (자산군 변경 시 해당 시장에 맞는 샘플 가격으로 똑똑하게 갱신)
+            // 자산 탭 클릭 이벤트 (자산군 변경 시 해당 시장에 맞는 샘플 가격으로 똑똑하게 갱신 + [v150 P1-11] selectedStockCode 초기화)
             container.querySelectorAll('.tw-market-tab-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
                     container.querySelectorAll('.tw-market-tab-btn').forEach(b => b.classList.remove('active'));
                     btn.classList.add('active');
                     const oldAsset = currentAsset;
                     currentAsset = btn.getAttribute('data-asset');
+                    if (oldAsset !== currentAsset) selectedStockCode = '';
                     renderDynamicFields(currentAsset, oldAsset !== currentAsset, oldAsset);
                 });
             });
@@ -4927,10 +4947,11 @@
                 });
             }
 
-            // 초기화 버튼 이벤트
+            // 초기화 버튼 이벤트 ([v150 P1-11] selectedStockCode 초기화 포함)
             const resetBtn = container.querySelector('#btn-reset-calc');
             if (resetBtn) {
                 resetBtn.addEventListener('click', () => {
+                    selectedStockCode = '';
                     const itemName = container.querySelector('#calc-item-name');
                     if (itemName) itemName.value = "";
                     entryInput.value = "";
@@ -8321,6 +8342,29 @@
         },
 
         navigate(viewAction, params = {}, navOptions = {}) {
+            // [v150 P1-13] Cold deep-link (?view=trader&tab=trader-calc&code=XXX) auto-hydration when params is empty
+            if (viewAction === 'trader-calc' && (!params || (!params.code && !params.symbol && !params.stockName && !params.entryPrice))) {
+                try {
+                    const spUrl = new URLSearchParams(window.location.search);
+                    const urlCode = (spUrl.get('code') || '').trim().toUpperCase();
+                    if (urlCode) {
+                        const restored = this.resolveCalcHandoff(window.history.state, urlCode);
+                        if (restored && (restored.code || restored.symbol || restored.stockName)) {
+                            params = { ...restored, ...params };
+                        } else {
+                            const meta = typeof window.dajavataResolveStockMeta === 'function' ? window.dajavataResolveStockMeta(urlCode) : null;
+                            params = {
+                                code: urlCode,
+                                stockName: (meta && meta.name) || urlCode,
+                                market: (meta && meta.market) || '',
+                                entryPrice: (meta && meta.price > 0) ? meta.price : undefined,
+                                isExternalHandoff: true,
+                                source: 'URL 딥링크'
+                            };
+                        }
+                    }
+                } catch (e) {}
+            }
             this.currentView = viewAction;
             const handoffInfo = (viewAction === 'trader-calc') ? this._saveCalcHandoff(params) : null;
 

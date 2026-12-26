@@ -365,10 +365,10 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
 
       <h2>📚 후속 분석 · 시황 브리핑 &amp; 핵심 가이드</h2>
       <div class="pill-links">
-        <a href="/briefing/">데일리 증시 시황 브리핑 아카이브</a>
-        <a href="/guide/chart-scanner">37대 퀀트 엔진 AI 차트 스캐너 가이드</a>
-        <a href="/guide/accumulation">외인·기관 추정 매집가 &amp; VPVR 가이드</a>
-        <a href="/guide/etf-compare">한·미 ETF 비교 &amp; RRG 자금순환 레이더</a>
+        <a class="pill-link" href="/briefing/">데일리 증시 시황 브리핑 아카이브</a>
+        <a class="pill-link" href="/guide/chart-scanner">37대 퀀트 엔진 AI 차트 스캐너 가이드</a>
+        <a class="pill-link" href="/guide/accumulation">외인·기관 추정 매집가 &amp; VPVR 가이드</a>
+        <a class="pill-link" href="/guide/etf-compare">한·미 ETF 비교 &amp; RRG 자금순환 레이더</a>
       </div>
 
       <div class="disclaimer">
@@ -513,6 +513,11 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
             "day3": round(_theme_pct(t, "day3Pos", "day3"), 2),
             "leader": leader,
         })
+
+    # [v150 P2-12] Empty-data guard: never write an empty briefing entry or overwrite valid archive when both sources failed
+    if not key_indices and not top_themes_compact:
+        print("[SEO][WARN] Both market_indices_cache and theme_cache empty; skipping briefing overwrite.")
+        return []
 
     entry = {
         "ymd": snap_ymd,
@@ -773,6 +778,67 @@ def update_llms_txt() -> None:
         print("[SEO] Updated llms.txt with /themes/ and /briefing/ hubs.")
 
 
+def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list) -> None:
+    """[v150 U-10] Auto-refresh llms-full.txt live index section & rss.xml latest briefing entry."""
+    llms_full = DIST / "llms-full.txt"
+    if llms_full.is_file():
+        try:
+            txt = llms_full.read_text(encoding="utf-8")
+            top_th = sorted(
+                [t for t in (themes_raw or []) if isinstance(t, dict) and t.get("name") and t.get("theme_id")],
+                key=lambda t: -safe_float(t.get("day1Pos", t.get("day1", 0.0))),
+            )[:10]
+            latest_brief_url = next((u[0] for u in (brief_urls or []) if re.search(r"/briefing/20\d{2}-\d{2}-\d{2}$", u[0])), f"{SITE_ORIGIN}/briefing/")
+            block_lines = [
+                "<!-- AUTO-LIVE-INDEX-START -->",
+                f"## 실시간 자동 갱신 시황 & 주도 테마 스냅샷 ({today_ymd})",
+                f"- [최신 데일리 증시 시황 브리핑]({latest_brief_url})",
+                f"- [국내 증시 주도 테마 TOP 50 허브]({SITE_ORIGIN}/themes/)",
+            ]
+            for t in top_th:
+                tid = str(t.get("theme_id")).strip()
+                nm = str(t.get("name")).strip()
+                d1 = safe_float(t.get("day1Pos", t.get("day1", 0.0)))
+                block_lines.append(f"- [{nm} 관련주·대장주 ({d1:+.2f}%)]({SITE_ORIGIN}/themes/theme-{tid})")
+            block_lines.append("<!-- AUTO-LIVE-INDEX-END -->")
+            block = "\n".join(block_lines) + "\n"
+            if "<!-- AUTO-LIVE-INDEX-START -->" in txt and "<!-- AUTO-LIVE-INDEX-END -->" in txt:
+                new_txt = re.sub(r"<!-- AUTO-LIVE-INDEX-START -->.*?<!-- AUTO-LIVE-INDEX-END -->\n?", block, txt, flags=re.S)
+            else:
+                new_txt = txt.rstrip() + "\n\n" + block
+            if new_txt != txt:
+                llms_full.write_text(new_txt, encoding="utf-8")
+                print("[SEO] Updated llms-full.txt live index section.")
+        except Exception as e:
+            print(f"[SEO][WARN] llms-full.txt update skipped: {e}")
+
+    rss_path = DIST / "rss.xml"
+    if rss_path.is_file() and brief_urls:
+        try:
+            latest_brief_url = next((u[0] for u in brief_urls if re.search(r"/briefing/20\d{2}-\d{2}-\d{2}$", u[0])), "")
+            if latest_brief_url:
+                rss_txt = rss_path.read_text(encoding="utf-8")
+                if latest_brief_url not in rss_txt:
+                    pub_rfc = kst_now().strftime("%a, %d %b %Y %H:%M:%S +0900")
+                    item_xml = (
+                        "    <item>\n"
+                        f"      <title>{esc(today_ymd)} 국내·글로벌 증시 데일리 시황 브리핑</title>\n"
+                        f"      <link>{esc(latest_brief_url)}</link>\n"
+                        f"      <guid isPermaLink=\"true\">{esc(latest_brief_url)}</guid>\n"
+                        f"      <pubDate>{pub_rfc}</pubDate>\n"
+                        f"      <description>{esc(today_ymd)} 코스피·코스닥·나스닥·S&amp;P500·원달러 환율 및 당일 주도 테마 TOP 10 자동 리포트</description>\n"
+                        "    </item>\n"
+                    )
+                    anchor = "<item>"
+                    idx = rss_txt.find(anchor)
+                    if idx != -1:
+                        rss_txt = rss_txt[:idx] + item_xml + "    " + rss_txt[idx:]
+                        rss_path.write_text(rss_txt, encoding="utf-8")
+                        print(f"[SEO] Prepended {latest_brief_url} to rss.xml.")
+        except Exception as e:
+            print(f"[SEO][WARN] rss.xml update skipped: {e}")
+
+
 def main():
     today_ymd = kst_now().strftime("%Y-%m-%d")
     themes_raw = load_json(DATA_DIR / "theme_cache.json", [])
@@ -786,6 +852,7 @@ def main():
     brief_urls = generate_briefing_pages(today_ymd, themes_raw, details_map, indices_raw, daily_brief)
     total = update_sitemap(theme_urls, brief_urls, today_ymd)
     update_llms_txt()
+    update_llms_full_and_rss(today_ymd, themes_raw, brief_urls)
     print(f"[SEO] Complete. Total indexed URLs in sitemap.xml: {total}")
 
 

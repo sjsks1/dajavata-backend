@@ -1760,7 +1760,7 @@
             const url = new URL(window.location.href);
             url.search = '';
             url.searchParams.set('view', 'market-note');
-            const tabParam = (deskId === 'events' && state.eventsSub === 'lockup') ? 'lockup' : deskId;
+            const tabParam = (deskId === 'events' && (state.eventsSub === 'lockup' || state.eventsSub === 'ipo')) ? state.eventsSub : deskId;
             url.searchParams.set('tab', tabParam);
             window.history.replaceState({ view: 'market-note', tab: tabParam }, '', url.toString());
         } catch (e) {}

@@ -2750,9 +2750,9 @@
                 try { window.closeMobileSidebarDrawer(); } catch (e) {}
             } else {
                 const sb = document.querySelector('.sidebar');
-                const bd = document.getElementById('mobile-sidebar-backdrop');
+                const bd = document.getElementById('sidebar-overlay');
                 if (sb) sb.classList.remove('mobile-open');
-                if (bd) bd.classList.remove('active');
+                if (bd) bd.classList.remove('visible');
             }
             if (!opts || !opts.skipUrlPush) {
                 try {
@@ -5426,7 +5426,10 @@
                     const c = String(w.code).trim().toUpperCase();
                     codeNameMap.set(c, w.name || c);
                     const stRef = stockLookup.get(c);
-                    const px = Number((stRef && stRef.current_price) || w.lastPrice || 0);
+                    // [v150 P1-19 / U-01] Pull live quote from DajavataLiveQuotes first so US & live KR prices never contradict
+                    const liveQ = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function')
+                        ? window.DajavataLiveQuotes.getStockQuote(c) : null;
+                    const px = Number((liveQ && liveQ.price > 0 ? liveQ.price : 0) || (stRef && stRef.current_price) || w.lastPrice || 0);
                     if (px > 0 && w.stopPrice > 0 && (w.direction === 'Short' ? px >= w.stopPrice : px <= w.stopPrice)) slHits.push(w.name || c);
                     if (px > 0 && w.targetPrice > 0 && (w.direction === 'Short' ? px <= w.targetPrice : px >= w.targetPrice)) tpHits.push(w.name || c);
                 });
@@ -5447,7 +5450,10 @@
             const lockupDetails = [];
             let lockupLoaded = false;
             codeNameMap.forEach((nm, c) => {
-                const stObj = stockLookup.get(c) || { code: c, name: nm };
+                const liveQ = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function')
+                    ? window.DajavataLiveQuotes.getStockQuote(c) : null;
+                const baseObj = stockLookup.get(c) || { code: c, name: nm };
+                const stObj = (liveQ && liveQ.price > 0) ? { ...baseObj, current_price: liveQ.price } : baseObj;
                 if (window.DajavataPro && typeof window.DajavataPro.getUnifiedAlertsForCode === 'function') {
                     const ua = window.DajavataPro.getUnifiedAlertsForCode(c, stObj, 14);
                     if (ua.killSwitch && ua.killSwitch.triggeredCount > 0) {
@@ -5464,27 +5470,85 @@
             });
             const ksCnt = ksDetails.reduce((a, b) => a + b.cnt, 0);
             const lockupCnt = lockupDetails.length;
-            const isLight = document.body.classList.contains('light-theme');
+            const triageItems = (typeof window.dajavataBuildMorningTriageItems === 'function')
+                ? (window.dajavataBuildMorningTriageItems() || []) : [];
+            const hasAlert = ksCnt > 0 || slHits.length > 0;
+            // [v150 P1-19 / U-01] CSS-class-driven theme-aware Unified Portfolio Command Strip (replaces broken inline isLight + empty <details>)
             slot.innerHTML = `
-                <details id="mh-portfolio-triage-strip" open style="margin-bottom:14px; border-radius:12px; border:1px solid ${ksCnt || slHits.length ? 'rgba(239,68,68,0.45)' : 'rgba(56,189,248,0.34)'}; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.72)'}; padding:10px 14px;">
-                    <summary style="cursor:pointer; list-style:none; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                            <strong style="font-size:13px; color:${isLight ? '#0f172a' : '#f8fafc'};">☀️ 내 포트폴리오 모닝 트리아지</strong>
-                            <span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(56,189,248,0.16); color:${isLight ? '#0369a1' : '#38bdf8'};">추적 ${codeNameMap.size}종목</span>
-                            ${ksCnt > 0 ? `<button type="button" data-mh-triage-ks="${esc(ksDetails[0].code)}" style="cursor:pointer; font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(239,68,68,0.18); color:${isLight ? '#b91c1c' : '#f87171'}; border:1px solid rgba(239,68,68,0.4);" title="클릭해 킬스위치 발동 종목(${esc(ksDetails.map(x => x.name).join(', '))}) 점검">🚨 킬스위치 ${ksCnt}건 (${esc(ksDetails[0].name)})</button>` : ''}
-                            ${slHits.length > 0 ? `<span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(239,68,68,0.18); color:${isLight ? '#b91c1c' : '#f87171'};">⚠️ 손절가 터치 ${slHits.length}종목</span>` : ''}
-                            ${tpHits.length > 0 ? `<span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(16,185,129,0.18); color:${isLight ? '#047857' : '#34d399'};">🎯 목표가 도달 ${tpHits.length}종목</span>` : ''}
-                            ${lockupCnt > 0 ? `<button type="button" data-mh-triage-act="lockup" style="cursor:pointer; font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(245,158,11,0.18); color:${isLight ? '#b45309' : '#fbbf24'}; border:1px solid rgba(245,158,11,0.4);" title="클릭해 의무보유 해제 레이더 열기">🔓 D-${lockupDetails[0].dDiff} 의무보유 ${lockupCnt}건 (${esc(lockupDetails[0].name)})</button>` : (!lockupLoaded ? `<span style="font-size:11px; color:${isLight ? '#475569' : '#94a3b8'};">⏳ 의무보유 일정 확인중</span>` : '')}
-                            ${!ksCnt && !slHits.length && !tpHits.length && !lockupCnt && lockupLoaded ? `<span style="font-size:11.5px; color:${isLight ? '#047857' : '#10b981'}; font-weight:700;">🟢 특이 경보 없음 · 정상 관측 중</span>` : ''}
+                <div id="mh-portfolio-triage-strip" class="mh-cmd-strip ${hasAlert ? 'is-alert' : ''}">
+                    <div class="mh-cmd-strip-head">
+                        <div class="mh-cmd-strip-badges">
+                            <strong class="mh-cmd-strip-title">☀️ 내 포트폴리오 모닝 트리아지</strong>
+                            <span class="mh-cmd-chip is-info">추적 ${codeNameMap.size}종목</span>
+                            ${ksCnt > 0 ? `<button type="button" class="mh-cmd-chip is-danger" data-mh-triage-ks="${esc(ksDetails[0].code)}" title="클릭해 킬스위치 발동 종목(${esc(ksDetails.map(x => x.name).join(', '))}) 점검">🚨 킬스위치 ${ksCnt}건 (${esc(ksDetails[0].name)})</button>` : ''}
+                            ${slHits.length > 0 ? `<span class="mh-cmd-chip is-danger">⚠️ 손절가 터치 ${slHits.length}종목</span>` : ''}
+                            ${tpHits.length > 0 ? `<span class="mh-cmd-chip is-ok">🎯 목표가 도달 ${tpHits.length}종목</span>` : ''}
+                            ${lockupCnt > 0 ? `<button type="button" class="mh-cmd-chip is-warn" data-mh-triage-act="lockup" title="클릭해 의무보유 해제 레이더 열기">🔓 D-${lockupDetails[0].dDiff} 의무보유 ${lockupCnt}건 (${esc(lockupDetails[0].name)})</button>` : (!lockupLoaded ? `<span class="mh-cmd-chip is-muted">⏳ 의무보유 일정 확인중</span>` : '')}
+                            ${!ksCnt && !slHits.length && !tpHits.length && !lockupCnt && lockupLoaded ? `<span class="mh-cmd-chip is-ok">🟢 특이 경보 없음 · 정상 관측 중</span>` : ''}
                         </div>
-                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <div class="mh-cmd-strip-actions">
+                            ${triageItems.length > 0 ? `<button type="button" class="al-pill-btn" id="mh-cmd-toggle-queue" style="padding:3px 9px; font-size:11px;">🎯 점검 큐 (${triageItems.length}) ${mhTriageCollapsed ? '▼' : '▲'}</button>` : ''}
                             <button type="button" class="al-pill-btn" data-mh-triage-act="wl" style="padding:3px 9px; font-size:11px;">🔔 워치리스트</button>
                             <button type="button" class="al-pill-btn" data-mh-triage-act="news" style="padding:3px 9px; font-size:11px;">⚡ 내 종목 공시·속보</button>
                             <button type="button" class="al-pill-btn" data-mh-triage-act="xray" style="padding:3px 9px; font-size:11px;">🧬 X-Ray</button>
                         </div>
-                    </summary>
-                </details>
+                    </div>
+                    ${triageItems.length > 0 && !mhTriageCollapsed ? `
+                        <div class="mh-triage-list" style="margin-top:8px;">
+                            ${triageItems.slice(0, 5).map(ti => `
+                                <div class="mh-triage-row tone-${esc(ti.tone || 'info')}">
+                                    <div class="mh-triage-main">
+                                        <span class="mh-triage-badge tone-${esc(ti.tone || 'info')}">${esc(ti.badge)}</span>
+                                        <strong class="mh-triage-stock">${esc(ti.name)}</strong>
+                                        <span class="mh-triage-detail">${esc(ti.detail)}</span>
+                                    </div>
+                                    <div class="mh-triage-actions">
+                                        <button type="button" class="mh-triage-act" data-mh-tri-act="brief" data-mh-tri-code="${esc(ti.code)}" data-mh-tri-name="${esc(ti.name)}">브리핑</button>
+                                        <button type="button" class="mh-triage-act" data-mh-tri-act="chart" data-mh-tri-code="${esc(ti.code)}" data-mh-tri-name="${esc(ti.name)}">차트</button>
+                                        <button type="button" class="mh-triage-act" data-mh-tri-act="journal" data-mh-tri-code="${esc(ti.code)}" data-mh-tri-name="${esc(ti.name)}">일지</button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    ` : ''}
+                </div>
             `;
+            const qToggle = slot.querySelector('#mh-cmd-toggle-queue');
+            if (qToggle) {
+                qToggle.addEventListener('click', () => {
+                    mhTriageCollapsed = !mhTriageCollapsed;
+                    renderMainHomePortfolioTriageStrip();
+                });
+            }
+            slot.querySelectorAll('[data-mh-tri-act]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const act = btn.getAttribute('data-mh-tri-act');
+                    const cd = btn.getAttribute('data-mh-tri-code') || '';
+                    const nm = btn.getAttribute('data-mh-tri-name') || cd;
+                    if (!cd) return;
+                    const meta = typeof window.dajavataResolveStockMeta === 'function' ? window.dajavataResolveStockMeta(cd) : null;
+                    if (act === 'brief') {
+                        const found = (Array.isArray(window.allStocks) && window.allStocks.find(s => s && String(s.code).toUpperCase() === cd.toUpperCase()))
+                            || { code: cd, name: nm, isOverseas: isUsSafe(cd), market: (meta && meta.market) || (isUsSafe(cd) ? 'US MARKET' : 'KRX') };
+                        if (typeof window.openStockBriefingModal === 'function') window.openStockBriefingModal(found);
+                        else if (typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(cd, nm);
+                    } else if (act === 'chart') {
+                        if (typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(cd, nm);
+                    } else if (act === 'journal') {
+                        if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                            window.TraderRoom.navigate('trader-journal', {
+                                action: 'newFromPlan',
+                                plan: {
+                                    stockCode: cd,
+                                    stockName: nm,
+                                    market: (meta && meta.market) || (isUsSafe(cd) ? 'US Equity' : 'KOSPI'),
+                                    setup: '모닝 트리아지 점검'
+                                }
+                            });
+                        }
+                    }
+                });
+            });
             slot.querySelectorAll('[data-mh-triage-act]').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     e.preventDefault();
@@ -5545,6 +5609,13 @@
     function renderMainHomeMorningTriage() {
         const slot = document.getElementById('mh-morning-triage-slot');
         if (!slot) return;
+        // [v150 U-01] When Unified Portfolio Command Strip is mounted, keep queue embedded there to prevent duplicate bars
+        if (document.getElementById('mh-portfolio-triage-strip')) {
+            slot.style.display = 'none';
+            slot.innerHTML = '';
+            renderMainHomePortfolioTriageStrip();
+            return;
+        }
         const items = (typeof window.dajavataBuildMorningTriageItems === 'function')
             ? window.dajavataBuildMorningTriageItems()
             : [];
@@ -5605,12 +5676,13 @@
                     if (typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(cd, nm);
                 } else if (act === 'journal') {
                     if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                        const meta = typeof window.dajavataResolveStockMeta === 'function' ? window.dajavataResolveStockMeta(cd) : null;
                         window.TraderRoom.navigate('trader-journal', {
                             action: 'newFromPlan',
                             plan: {
                                 stockCode: cd,
                                 stockName: nm,
-                                market: isUsSafe(cd) ? 'US Equity' : 'KOSPI',
+                                market: (meta && meta.market) || (isUsSafe(cd) ? 'US Equity' : 'KOSPI'),
                                 setup: '모닝 트리아지 점검'
                             }
                         });
@@ -5861,8 +5933,11 @@
 
         try {
             const params = new URLSearchParams(window.location.search);
-            if (params.get('view') === 'community') {
-                window.CommunityHub.navigate(params.get('tab') || 'community-vault');
+            if (params.get('view') === 'community' && !window._dajavataUserNavigated) {
+                const box = document.getElementById('community-hub-container');
+                if (!box || box.style.display === 'none') {
+                    window.CommunityHub.navigate(params.get('tab') || 'community-vault', { skipUrlPush: true });
+                }
             }
         } catch (e) {}
     });

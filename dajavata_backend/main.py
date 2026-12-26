@@ -1536,13 +1536,17 @@ def _trigger_themes_bg_refresh(raw_themes_snapshot: list, kst_dt: datetime.datet
                         if not t.get("theme_id") and live_map[t_name]["code"]:
                             t["theme_id"] = live_map[t_name]["code"]
                 items.sort(key=lambda x: x.get("day1Pos") if x.get("day1Pos") is not None else -999, reverse=True)
-                # [v138 P2-05] Only advance effective timestamp when live_map actually succeeded
+                # [v138 P2-05 / v150 P1-21] Only advance effective timestamp when live_map actually succeeded & refresh ETag seed
                 eff_dt = get_effective_kst_slot(kst_dt)
-                _themes_response_cache["data"] = _format_themes_payload(items, eff_dt)
+                live_payload = _format_themes_payload(items, eff_dt)
+                _themes_response_cache["data"] = live_payload
+                _themes_response_cache["etag_seed"] = _themes_payload_etag_seed(live_payload)
                 _themes_response_cache["ts"] = time.time()
             else:
                 # Honest timestamp on live fetch failure (retryable after 60s, never fake slot time)
-                _themes_response_cache["data"] = _format_themes_payload(items, kst_dt)
+                fb_payload = _format_themes_payload(items, kst_dt)
+                _themes_response_cache["data"] = fb_payload
+                _themes_response_cache["etag_seed"] = _themes_payload_etag_seed(fb_payload)
                 _themes_response_cache["ts"] = time.time() - 15.0
         except Exception as e:
             print(f"[Themes SWR BG] warning: {e}")
@@ -1648,6 +1652,13 @@ def get_themes(request: Request, response: Response):
                     int(m_upd.group(1)), int(m_upd.group(2)), int(m_upd.group(3)),
                     int(m_upd.group(4)), int(m_upd.group(5)), tzinfo=kst_tz
                 )
+            else:
+                # [v150 P1-22] Also parse update_themes.py's "%m.%d %H:%M" format (with Jan-1 year-roll guard)
+                m_short = re.match(r"^(\d{1,2})\.(\d{1,2})\s+(\d{2}):(\d{2})", raw_upd)
+                if m_short:
+                    mm, dd, hh, mi = int(m_short.group(1)), int(m_short.group(2)), int(m_short.group(3)), int(m_short.group(4))
+                    yr = seed_dt.year - (1 if (mm > seed_dt.month and seed_dt.month <= 2) else 0)
+                    seed_dt = datetime.datetime(yr, mm, dd, hh, mi, tzinfo=kst_tz)
         except Exception:
             pass
         seed_payload = _format_themes_payload(raw_list_seed, seed_dt)
@@ -1995,32 +2006,60 @@ def get_stocks_fundamentals(response: Response):
     existing_stock_files.sort(key=lambda x: os.path.getmtime(x), reverse=True)
     file_path = existing_stock_files[0] if existing_stock_files else None
 
-    if file_path:
+    # [v150 P1-24] Check GitHub Raw with 10-min ETag cooldown so Render [skip ci] gets fresh non-price fundamentals
+    raw_stocks_data = None
+    try:
+        raw_entry = _RAW_JSON_ETAG_CACHE.get("all_stocks.json")
+        if raw_entry and (now - float(raw_entry.get("ts") or 0) < 600.0):
+            raw_stocks_data = raw_entry.get("data")
+        else:
+            hdrs = {"User-Agent": "DAJAVATA-Backend/1.0"}
+            if raw_entry and raw_entry.get("etag"):
+                hdrs["If-None-Match"] = raw_entry["etag"]
+            rr = _FAST_HTTP_SESSION.get(f"{_GITHUB_RAW_DATA_BASE}/all_stocks.json", headers=hdrs, timeout=4)
+            if rr.status_code == 304 and raw_entry:
+                raw_entry["ts"] = now
+                raw_stocks_data = raw_entry.get("data")
+            elif rr.status_code == 200:
+                parsed_st = rr.json()
+                if isinstance(parsed_st, list) and len(parsed_st) > 50:
+                    _RAW_JSON_ETAG_CACHE["all_stocks.json"] = {"ts": now, "etag": rr.headers.get("ETag") or "", "data": parsed_st}
+                    raw_stocks_data = parsed_st
+    except Exception:
+        if _RAW_JSON_ETAG_CACHE.get("all_stocks.json"):
+            raw_stocks_data = _RAW_JSON_ETAG_CACHE["all_stocks.json"].get("data")
+
+    if raw_stocks_data or file_path:
         try:
-            mtime = os.path.getmtime(file_path)
-            kst_dt = datetime.datetime.fromtimestamp(mtime, tz=datetime.timezone(datetime.timedelta(hours=9)))
-            effective_dt = get_effective_kst_slot(kst_dt)
-            update_str = effective_dt.strftime("%m.%d %H:%M")
-            updated_iso = effective_dt.strftime("%Y-%m-%d %H:%M:%S")
+            if raw_stocks_data:
+                data = [dict(s) for s in raw_stocks_data if isinstance(s, dict)]
+                kst_dt = now_kst()
+            else:
+                mtime = os.path.getmtime(file_path)
+                kst_dt = datetime.datetime.fromtimestamp(mtime, tz=datetime.timezone(datetime.timedelta(hours=9)))
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
 
-            with open(file_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-
-            # 국내 전 종목 실시간 시세·등락률·시가총액 비차단 오버레이 ([v140 P1-12])
+            # 국내 전 종목 실시간 시세·등락률·시가총액 비차단 오버레이 ([v140 P1-12 / v150 P1-24])
             live_map = get_live_krx_market_map(non_blocking=True)
             if live_map:
                 now_k = now_kst()
                 update_str = now_k.strftime("%m.%d %H:%M")
                 updated_iso = now_k.strftime("%Y-%m-%d %H:%M:%S")
                 _overlay_live_krx_on_stock_list(data, live_map, update_str)
+                result = {"stocks": sanitize(data), "updated_at": updated_iso}
+                _live_fundamentals_cache = result
+                _live_fundamentals_time = now
+                return result
             else:
+                # Do NOT cache un-overlaid cold-boot disk prices for 60s or stamp a fake future slot
+                honest_upd = kst_dt.strftime("%m.%d %H:%M")
+                honest_iso = kst_dt.strftime("%Y-%m-%d %H:%M:%S")
                 for s in data:
-                    s["update"] = update_str
-            
-            result = {"stocks": sanitize(data), "updated_at": updated_iso}
-            _live_fundamentals_cache = result
-            _live_fundamentals_time = now
-            return result
+                    if not s.get("update"):
+                        s["update"] = honest_upd
+                response.headers["Cache-Control"] = "no-store"
+                return {"stocks": sanitize(data), "updated_at": honest_iso, "warming": True}
         except Exception as e:
             print(f"[Fundamentals] Error reading {file_path}:", e)
 
@@ -2383,9 +2422,9 @@ def _load_static_market_indices_seed():
 
 
 @app.get("/api/market/heatmap-live")
-def get_market_heatmap_live(response: Response, refresh: bool = False):
+def get_market_heatmap_live(request: Request, response: Response, refresh: bool = False):
     """
-    메인 홈 히트맵 및 지수 상황판용 실시간 동기화 API ([v136 U-09] SWR 즉시응답 + 백그라운드 단일비행 갱신):
+    메인 홈 히트맵 및 지수 상황판용 실시간 동기화 API ([v136 U-09 / v150 U-09 ETag/304] SWR 즉시응답 + 백그라운드 단일비행 갱신):
     1) 한국·미국·유럽·아시아·환율·원자재 28대 글로벌 지수 실시간 시세·고가/저가·52주 최고/최저·당일 스파크라인(Yahoo Finance v8 + 네이버)
     2) 네이버 증권 KOSPI/KOSDAQ 시가총액 상위 600개 종목의 당일 실시간 종가·등락률·시총 일괄 반환
     """
@@ -2394,7 +2433,12 @@ def get_market_heatmap_live(response: Response, refresh: bool = False):
     now_ts = time.time()
     min_ttl = 20.0 if refresh else 45.0
     if _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < min_ttl):
-        return _heatmap_live_cache["data"]
+        hm_data = _heatmap_live_cache["data"]
+        tag_seed = f"heatmap:{hm_data.get('updated_at', '')}:{len(hm_data.get('indices') or {})}:{len(hm_data.get('stocks') or {})}:{int(_heatmap_live_cache['ts'])}"
+        not_mod = _match_etag_304(request, response, tag_seed)
+        if not_mod is not None:
+            return not_mod
+        return hm_data
 
     # [v136 U-09 / v136.1] SWR: 캐시가 존재하고 강제 refresh가 아니면 즉시 반환 후 백그라운드 갱신 (warming=True로 프론트 자동 재조회 유도)
     if not refresh and _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 1800.0):
@@ -3631,7 +3675,13 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                         if priceInfos:
                             if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
                                 priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
-                            return {"priceInfos": priceInfos[-800:], "isCloseOnly": not has_real_hl, "actualPeriod": periodType}
+                            is_intra_req = _parse_intraday_spec(periodType) is not None
+                            return {
+                                "priceInfos": priceInfos[-800:],
+                                "isCloseOnly": not has_real_hl,
+                                "actualPeriod": "dayCandle" if is_intra_req else periodType,
+                                "periodFallback": is_intra_req,
+                            }
             except Exception:
                 pass
             
@@ -3658,7 +3708,12 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                         })
                     if periodType in ("weekCandle", "week", "monthCandle", "month", "yearCandle", "year"):
                         priceInfos = _resample_daily_period(priceInfos, periodType, vol_key="volume", price_digits=4)
-                    return {"priceInfos": priceInfos[-800:], "actualPeriod": periodType}
+                    is_intra_req = _parse_intraday_spec(periodType) is not None
+                    return {
+                        "priceInfos": priceInfos[-800:],
+                        "actualPeriod": "dayCandle" if is_intra_req else periodType,
+                        "periodFallback": is_intra_req,
+                    }
             except Exception as fe:
                 print(f"[Chart API] FDR 해외 주식 조회 실패 ({ticker}):", fe)
         else:
@@ -3934,7 +3989,12 @@ def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
                             })
                         if periodType in ("yearCandle", "year"):
                             priceInfos = _aggregate_annual_candles(priceInfos, vol_key="accumulatedTradingVolume", price_digits=2)
-                        return {"priceInfos": priceInfos}
+                        is_kr_intra_fb = kr_intra_spec is not None
+                        return {
+                            "priceInfos": priceInfos,
+                            "actualPeriod": "dayCandle" if is_kr_intra_fb else periodType,
+                            "periodFallback": is_kr_intra_fb,
+                        }
             except Exception as fe:
                 print(f"[Chart API] fchart 폴백 실패 ({code}):", fe)
 
@@ -4209,12 +4269,17 @@ def _trigger_quant_hub_bg_refresh(candidates: List[str]):
 
 
 @app.get("/api/quant/hub")
-def get_quant_hub(response: Response, market: Optional[str] = None):
-    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 ([v138 P1-02 / v140 ?market=kr|us|calendar 경량 분할])"""
+def get_quant_hub(request: Request, response: Response, market: Optional[str] = None):
+    """국내+미국 8대 퀀트·마켓 인텔리전스 통합 캐시 ([v138 P1-02 / v140 ?market=kr|us|calendar 경량 분할 / v150 U-09 ETag])"""
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now_ts = time.time()
     if _quant_hub_live_cache["data"] and (now_ts - _quant_hub_live_cache["ts"] < 60):
-        return _slice_quant_hub_payload(_quant_hub_live_cache["data"], market)
+        qh_data = _quant_hub_live_cache["data"]
+        tag_seed = f"quanthub:{market or 'all'}:{qh_data.get('updated_at', '')}:{int(_quant_hub_live_cache['ts'])}"
+        not_mod = _match_etag_304(request, response, tag_seed)
+        if not_mod is not None:
+            return not_mod
+        return _slice_quant_hub_payload(qh_data, market)
 
     _bd = os.path.dirname(os.path.abspath(__file__))
     candidates = [
@@ -4300,7 +4365,7 @@ def get_quant_calendar_month(request: Request, year: int = None, month: int = No
     if cached and (time.time() - cached["ts"] < cache_ttl):
         return cached["data"]
 
-    _check_rate_limit("quant_calendar", get_client_ip(request), max_requests=20, window_sec=60.0)
+    _check_rate_limit("quant_calendar", get_client_ip(request), max_req=20, window_sec=60.0)
     cal_lock = _get_chart_key_lock(f"cal:{ym_key}")
     with cal_lock:
         cached = _calendar_month_cache.get(ym_key)
@@ -5607,18 +5672,27 @@ _market_note_mem_cache = {"ts": 0.0, "data": None}
 
 
 @app.get("/api/market/note")
-def get_market_note(response: Response):
-    """증시노트 통합 캐시 ([v136 P1-17/U-09] 로컬 vs GitHub Raw 최신 시각 비교 + 120s 메모리 캐시)"""
+def get_market_note(request: Request, response: Response):
+    """증시노트 통합 캐시 ([v136 P1-17/U-09 / v150 U-09 ETag] 로컬 vs GitHub Raw 최신 시각 비교 + 120s 메모리 캐시)"""
     response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=180"
     now_ts = time.time()
     if _market_note_mem_cache["data"] and (now_ts - _market_note_mem_cache["ts"] < 120):
-        return _market_note_mem_cache["data"]
+        mn_data = _market_note_mem_cache["data"]
+        tag_seed = f"marketnote:{mn_data.get('updated_at', '')}:{int(_market_note_mem_cache['ts'])}"
+        not_mod = _match_etag_304(request, response, tag_seed)
+        if not_mod is not None:
+            return not_mod
+        return mn_data
 
     payload = _load_freshest_json_with_raw(MARKET_NOTE_PATHS, "market_note_cache.json", min_size=200)
     if not payload:
         return {"error": "market_note_cache.json not found"}
     _market_note_mem_cache["data"] = payload
     _market_note_mem_cache["ts"] = now_ts
+    tag_seed = f"marketnote:{payload.get('updated_at', '')}:{int(now_ts)}"
+    not_mod = _match_etag_304(request, response, tag_seed)
+    if not_mod is not None:
+        return not_mod
     return payload
 
 
@@ -5897,14 +5971,19 @@ def _trigger_news_wire_bg_refresh():
 
 
 @app.get("/api/news/wire")
-def get_news_wire(response: Response, refresh: bool = False):
-    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 ([v136 U-09 / v138 P1-03] SWR 즉시응답 + warming 플래그)"""
+def get_news_wire(request: Request, response: Response, refresh: bool = False):
+    """실시간 국내/미국 속보 + DART/SEC EDGAR 공시 통합 피드 ([v136 U-09 / v138 P1-03 / v150 U-09 ETag] SWR 즉시응답 + warming 플래그)"""
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=90"
     now = time.time()
     ttl = 150.0
     min_ttl = 15.0 if refresh else ttl
     if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < min_ttl:
-        return _NEWS_WIRE_MEM["payload"]
+        nw_data = _NEWS_WIRE_MEM["payload"]
+        tag_seed = f"newswire:{nw_data.get('updated_at', '')}:{len(nw_data.get('items') or [])}:{int(float(_NEWS_WIRE_MEM.get('ts') or 0))}"
+        not_mod = _match_etag_304(request, response, tag_seed)
+        if not_mod is not None:
+            return not_mod
+        return nw_data
 
     # [v136 U-09 / v138 P1-03] SWR: 비강제 요청 시 기존 메모리/정적 캐시 즉시 반환 + warming=True & no-store
     if not refresh and _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < 1800.0:

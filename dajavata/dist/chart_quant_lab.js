@@ -2675,9 +2675,9 @@
         }
         const macdLatestCross = macdCrosses.length ? macdCrosses[macdCrosses.length - 1] : null;
 
-        // 4) Panel 4: RTI (Relative Trend Index, 20-bar statistical range position 0..100 + SMA 9)
+        // 4) Panel 4: RTI (Relative Trend Index, fixed causal 20-bar range position 0..100 + SMA 9)
         const rtiRaw = new Array(n).fill(null);
-        const rtiLen = Math.min(20, Math.max(10, Math.floor(n / 3)));
+        const rtiLen = 20;
         for (let i = rtiLen - 1; i < n; i++) {
             let hi = -Infinity, lo = Infinity, sum = 0;
             for (let j = i - rtiLen + 1; j <= i; j++) {
@@ -2697,9 +2697,9 @@
         const rti = computeEmaSeries(rtiRaw, 3);
         const rtiSig = computeSmaSeries(rti, 9);
 
-        // 5) Panel 5: ASI (Adaptive Strength / Return Z-Score Index, +8/-8 bands + EMA 9)
+        // 5) Panel 5: ASI (Adaptive Strength / Return Z-Score Index, fixed causal retLen=10 + EMA 9)
         const asiRaw = new Array(n).fill(null);
-        const retLen = Math.min(10, Math.max(5, Math.floor(n / 6)));
+        const retLen = 10;
         const rets = new Array(n).fill(null);
         for (let i = retLen; i < n; i++) {
             if (closes[i - retLen] > 0) rets[i] = ((closes[i] - closes[i - retLen]) / closes[i - retLen]) * 100;
@@ -2723,10 +2723,10 @@
         const asi = computeEmaSeries(asiRaw, 3);
         const asiSig = computeEmaSeries(asi, 9);
 
-        // 6) Panel 6: Range Oscillator (Deviation from 20-bar mid / 2xATR, +100/-100 bands)
-        const htfAtr = computeAtrSeries(htfCandles, Math.min(14, Math.max(5, Math.floor(n / 4))));
+        // 6) Panel 6: Range Oscillator (Fixed causal ATR14 & 20-bar mid -> 0% length drift)
+        const htfAtr = computeAtrSeries(htfCandles, 14);
         const rangeOsc = new Array(n).fill(null);
-        const roLen = Math.min(20, Math.max(10, Math.floor(n / 3)));
+        const roLen = 20;
         for (let i = roLen - 1; i < n; i++) {
             let sum = 0;
             for (let j = i - roLen + 1; j <= i; j++) sum += closes[j];
@@ -10464,7 +10464,7 @@
         });
         pushSet('vsr', isShort ? '🧱 볼륨 저항 리테스트' : '🧱 볼륨 지지 리테스트', state.showVolSr, () => {
             const v = state.volSr || computeVolumeSr(candles);
-            return ((v && v.diamonds) || []).filter(d => isShort ? d.kind === 'res' : d.kind === 'sup').map(toIdx);
+            return ((v && (v.allDiamonds || v.diamonds)) || []).filter(d => isShort ? d.kind === 'res' : d.kind === 'sup').map(toIdx);
         });
         const oosSplitIdx = (btCtx && Number.isFinite(Number(btCtx.oosSplitIdx)) && Number(btCtx.oosSplitIdx) > 0)
             ? Math.floor(Number(btCtx.oosSplitIdx))
@@ -10478,9 +10478,7 @@
             }).map(toIdx);
         });
         pushSet('klc', isShort ? '🎯 키레벨 합류존 저항' : '🎯 키레벨 합류존 지지', state.showKlc, () => {
-            const kl = oosSplitIdx
-                ? computeKeyLevelConfluence(candles, tfMeta, state.isOverseas, { autoTrainEndIdx: oosSplitIdx })
-                : (state.klc || computeKeyLevelConfluence(candles, tfMeta, state.isOverseas));
+            const kl = computeKeyLevelConfluence(candles, tfMeta, state.isOverseas, { fullHistory: true, autoTrainEndIdx: oosSplitIdx || 0 });
             const list = (kl && kl.selected && (kl.selected.allSignals || kl.selected.signals)) || [];
             return list.filter(s => {
                 const sh = s.dir === 'short' || s.dir === 'bear' || s.side === 'short';
@@ -12918,7 +12916,8 @@
             ctx.fillStyle = useOosTwoTone ? (isLight ? '#1d4ed8' : '#93c5fd') : lineClr;
             ctx.font = 'bold 11px Pretendard, sans-serif';
             const expTxt = res.count ? ` · 기대값 ${res.expectancyPct >= 0 ? '+' : ''}${res.expectancyPct.toFixed(2)}%` : '';
-            let titleTxt = `${res.icon} ${res.name} · 10봉 누적 ${dispFinalEq >= 0 ? '+' : ''}${dispFinalEq.toFixed(1)}%${expTxt} (${res.count}회)`;
+            const eqLbl = exitMode === 'atr_trail' ? '트레일 누적' : '10봉 누적';
+            let titleTxt = `${res.icon} ${res.name} · ${eqLbl} ${dispFinalEq >= 0 ? '+' : ''}${dispFinalEq.toFixed(1)}%${expTxt} (${res.count}회)`;
             const maxTxtW = Math.max(120, w - padL - padR - 8);
             while (titleTxt.length > 10 && ctx.measureText(titleTxt).width > maxTxtW) {
                 titleTxt = titleTxt.slice(0, -2) + '…';
@@ -12944,14 +12943,14 @@
                         <div>
                             <h3 style="margin:0; font-size:16px;">📈 3년 원클릭 18대 신호 백테스트 스코어카드 — ${esc(st.name)} (${esc(st.code)})</h3>
                             <div style="font-size:11.5px; color:${isLight ? '#475569' : '#94a3b8'}; margin-top:3px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px;">
-                                <span>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · 완전 10봉 윈도우 진입 → 5/10/20봉 보유 시뮬레이션 (${includeCost ? `왕복 비용 ${roundTripCostPct}% 차감 반영` : '수수료 미포함 참고 통계'})</span>
+                                <span>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) 기준 · ${exitMode === 'atr_trail' ? '완전 20봉 윈도우 진입 → ATR 트레일링 청산 시뮬레이션' : '완전 10봉 윈도우 진입 → 5/10/20봉 보유 시뮬레이션'} (${includeCost ? `왕복 비용 ${roundTripCostPct}% 차감 반영` : '수수료 미포함 참고 통계'})</span>
                                 <span style="display:inline-flex; align-items:center; gap:4px;">
                                     <button type="button" data-bt-dir="long" style="${dirBtnStyle('long')}">롱(매수)</button>
                                     <button type="button" data-bt-dir="short" style="${dirBtnStyle('short')}">숏(매도)</button>
                                 </span>
                                 <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#0369a1' : '#7dd3fc'}; cursor:pointer; user-select:none;">
                                     <input type="checkbox" id="cql-bt-nonoverlap" ${nonOverlap ? 'checked' : ''}>
-                                    <span>비중첩 10봉 포지션</span>
+                                    <span>${exitMode === 'atr_trail' ? '비중첩 트레일 포지션' : '비중첩 10봉 포지션'}</span>
                                 </label>
                                 <label style="display:inline-flex; align-items:center; gap:5px; font-weight:700; color:${isLight ? '#b45309' : '#fbbf24'}; cursor:pointer; user-select:none;" title="거래당 왕복 수수료·슬리피지(${roundTripCostPct}%)를 수익률에서 차감">
                                     <input type="checkbox" id="cql-bt-cost-chk" ${includeCost ? 'checked' : ''}>
@@ -12977,9 +12976,10 @@
                                     <option value="cipher_buy" ${confirmFilter === 'cipher_buy' ? 'selected' : ''}>➕ ±2봉 웨이브-사이퍼 확인</option>
                                     <option value="ml_buy" ${confirmFilter === 'ml_buy' ? 'selected' : ''}>➕ ±2봉 로렌츠 ML 확인</option>
                                     <option value="active_lib_sig" ${confirmFilter === 'active_lib_sig' ? 'selected' : ''}>➕ ±2봉 활성 도서관 신호 확인</option>
-                                    ${engines.filter(e => e && Array.isArray(e.signals) && e.signals.length >= 2).map(e => `<option value="eng:${esc(e.id)}" ${confirmFilter === `eng:${e.id}` ? 'selected' : ''}>➕ ±2봉 ${esc(e.name)}</option>`).join('')}
+                                    ${results.filter(e => e && e.count >= 2).map(e => `<option value="eng:${esc(e.id)}" ${confirmFilter === `eng:${e.id}` ? 'selected' : ''}>➕ ±2봉 ${esc(e.name)}</option>`).join('')}
                                 </select>
                                 <button type="button" id="cql-bt-sens-btn" style="padding:2px 8px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer; border:1px solid ${isLight ? '#a78bfa' : 'rgba(167,139,250,0.45)'}; background:${isLight ? '#f5f3ff' : 'rgba(139,92,246,0.16)'}; color:${isLight ? '#5b21b6' : '#ddd6fe'};" title="선택한 엔진의 손절(SL 1.0~2.0×ATR) × 익절(TP 2.0~4.0×ATR) 5×5 민감도 히트맵으로 과최적화 여부를 즉시 진단">🔬 5×5 민감도 히트맵</button>
+                                <button type="button" id="cql-bt-apply-combo-btn" style="padding:2px 8px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer; border:1px solid ${isLight ? '#059669' : 'rgba(16,185,129,0.45)'}; background:${isLight ? '#ecfdf5' : 'rgba(16,185,129,0.16)'}; color:${isLight ? '#065f46' : '#6ee7b7'};" title="선택한 우승 엔진(및 결합 B엔진)을 현재 라이브 차트에 즉시 활성화하고 사용자 프리셋으로 저장합니다">📌 이 조합 차트 적용·프리셋 저장</button>
                             </div>
                             <div id="cql-bt-sens-slot" style="display:none; margin-top:8px;"></div>
                         </div>
@@ -13166,6 +13166,69 @@
                 });
             }
             const sensBtn = overlay.querySelector('#cql-bt-sens-btn');
+            const applyComboBtn = overlay.querySelector('#cql-bt-apply-combo-btn');
+            if (applyComboBtn) {
+                applyComboBtn.addEventListener('click', () => {
+                    const targetRes = results.find(r => r.id === selectedId) || results[0];
+                    if (!targetRes) return;
+                    const v1Map = {
+                        autofib: 'showAutoFib', vsr: 'showVolSr', smc: 'showSmc', klc: 'showKlc',
+                        oneil: 'showOneil', stockbee: 'showStockbee', vcp: 'showVcp', score: 'showScorecard',
+                        mtf: 'showMtf', acp: 'showAcp', top5: 'showTop5', classic: 'showClassic',
+                        avwap: 'showAvwap', ml: 'showMl', cipher: 'showCipher', mdiv: 'showMdiv',
+                        atrend: 'showAtrend', nw: 'showNw'
+                    };
+                    const activateEngineId = (eid) => {
+                        if (!eid) return;
+                        if (v1Map[eid]) {
+                            state[v1Map[eid]] = true;
+                        } else if (eid.startsWith('v2_') && window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function' && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
+                            const k = eid.slice(3);
+                            const curK = window.ChartQuantLabV2.getActiveKeys();
+                            if (!curK.includes(k)) window.ChartQuantLabV2.applyCustomKeys(curK.concat([k]), { persist: true });
+                        } else if (eid.startsWith('v3_') && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getActiveKeys === 'function' && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') {
+                            const k = eid.slice(3);
+                            const curK = window.ChartQuantLabV3.getActiveKeys();
+                            if (!curK.includes(k)) window.ChartQuantLabV3.applyCustomKeys(curK.concat([k]), { persist: true });
+                        } else if (eid.startsWith('cf_') && window.ChartFormulaVault && typeof window.ChartFormulaVault.setActive === 'function') {
+                            window.ChartFormulaVault.setActive(eid.slice(3), true);
+                        }
+                    };
+                    activateEngineId(targetRes.id);
+                    let comboName = targetRes.name;
+                    if (confirmFilter && confirmFilter.startsWith('eng:')) {
+                        const bId = confirmFilter.slice(4);
+                        if (bId && bId !== targetRes.id) {
+                            activateEngineId(bId);
+                            const bObj = results.find(r => r.id === bId);
+                            if (bObj) comboName += ` + ${bObj.name}`;
+                        }
+                    } else if (confirmFilter === 'cipher_buy') { state.showCipher = true; comboName += ' + 사이퍼B'; }
+                    else if (confirmFilter === 'ml_buy') { state.showMl = true; comboName += ' + 로렌츠ML'; }
+                    else if (confirmFilter === 'pocket_pivot') { state.showOneil = true; comboName += ' + 오닐'; }
+                    try {
+                        savePrefs();
+                        recomputeAll();
+                        renderBar();
+                        renderChartOverlays();
+                        const rawP = localStorage.getItem('dajavata_ql_user_presets_v1');
+                        const listP = rawP ? JSON.parse(rawP) : [];
+                        const arrP = Array.isArray(listP) ? listP : [];
+                        const presetEntry = {
+                            id: `bt_${Date.now()}`,
+                            name: `🏆 ${comboName}`.slice(0, 28),
+                            snapshot: window.ChartQuantLab.exportPresetSnapshot(),
+                            v2Keys: window.ChartQuantLabV2 && window.ChartQuantLabV2.getActiveKeys ? window.ChartQuantLabV2.getActiveKeys() : [],
+                            v3Keys: window.ChartQuantLabV3 && window.ChartQuantLabV3.getActiveKeys ? window.ChartQuantLabV3.getActiveKeys() : [],
+                            createdAt: new Date().toISOString()
+                        };
+                        arrP.unshift(presetEntry);
+                        localStorage.setItem('dajavata_ql_user_presets_v1', JSON.stringify(arrP.slice(0, 12)));
+                    } catch (e) {}
+                    applyComboBtn.textContent = '✓ 차트 적용 & 프리셋 저장 완료';
+                    applyComboBtn.disabled = true;
+                });
+            }
             const sensSlot = overlay.querySelector('#cql-bt-sens-slot');
             if (sensBtn && sensSlot) {
                 sensBtn.addEventListener('click', () => {
@@ -13564,8 +13627,8 @@
             <div class="cql-modal cql-cons-modal" style="width:min(94vw, 960px); max-width:100%; max-height:90vh; overflow-y:auto; padding:18px 20px; box-sizing:border-box;">
                 <div class="cql-modal-head">
                     <div>
-                        <h3>🧠 33대 엔진 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${esc(st.name)} (${esc(st.code)})</h3>
-                        <p>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) · 현재가 <b>${fmtPx(lastClose, isOv)}</b> · V1 18종 + V2 활성 ${v2ConsLevels.length}종 즉시 집계</p>
+                        <h3>🧠 37대 엔진 + 도서관 컨센서스 레이더 &amp; 통합 S/R 매그넷 래더 — ${esc(st.name)} (${esc(st.code)})</h3>
+                        <p>현재 차트 ${candles.length}봉(${esc(state.timeframe)}) · 현재가 <b>${fmtPx(lastClose, isOv)}</b> · V1 18종 + V2 활성 ${v2ConsLevels.length}종 + V3/도서관 즉시 집계</p>
                     </div>
                     <button type="button" class="cql-close-btn" id="cql-cons-close" aria-label="닫기">✕</button>
                 </div>
@@ -13720,9 +13783,31 @@
                     </div>`;
                 })()}
 
+                ${(() => {
+                    // [v150 U-03] Integrate Quant Lab V3 (4 engines) + active Formula Library indicators into Consensus Radar
+                    const v3List = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBottomAnalysisData === 'function')
+                        ? ((window.ChartQuantLabV3.getBottomAnalysisData().levels) || []) : [];
+                    const cfsList = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBottomAnalysisData === 'function')
+                        ? ((window.ChartFormulaStudio.getBottomAnalysisData().levels) || []) : [];
+                    if (!v3List.length && !cfsList.length) return '';
+                    return `
+                <div class="cql-cons-pillar-card" style="margin-bottom:12px; border-color:rgba(167,139,250,0.38);">
+                    <div class="cql-cons-pillar-title">🧠 Quant Lab V3 (${v3List.length}종) &amp; 활성 보조지표 도서관 (${cfsList.length}종)</div>
+                    <div class="cql-cons-pills">
+                        ${v3List.concat(cfsList).slice(0, 12).map(lv => `
+                            <div class="cql-cons-pill bias-${lv.bias === 'bull' ? 'bull' : (lv.bias === 'bear' ? 'bear' : 'neutral')}">
+                                <span class="nm">${lv.icon || '✨'} ${esc(lv.name)}</span>
+                                <span class="dt">${esc(lv.keyLevelsText || lv.status || '')}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>`;
+                })()}
+
                 <div class="cql-cons-ladder-section">
-                    <div class="cql-cons-ladder-head">
+                    <div class="cql-cons-ladder-head" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
                         <strong>🧲 통합 지지·저항 매그넷 래더 (AVWAP · Vol S/R · KLC · AutoFib · SuperTrend · AlphaTrend · Chandelier · NW Kernel · ICT OB/FVG · 1.2% 합류 클러스터)</strong>
+                        <button type="button" class="cql-cons-micro-btn" id="cql-cons-batch-plot" title="상위 3개 합류 지지·저항 가격대를 메인 차트에 한 번에 수평선으로 작도">🧲 상위 3개 합류 S/R 일괄 작도</button>
                     </div>
                     <div class="cql-cons-ladder">
                         ${resClusters.length ? resClusters.map((c, i) => renderClusterRow(c, false, i)).join('') : '<div class="cql-cons-empty">상단 ±35% 이내 탐지된 저항 매물대 없음</div>'}
@@ -13736,13 +13821,33 @@
                 </div>
 
                 <div class="cql-tm-footer">
-                    <span class="cql-disclaimer">※ 33대 엔진(V1 18 + V2 15)의 객관적 관찰 지표와 가격대를 한눈에 집계한 참고 화면이며, 최종 진입·손절 결정은 본인의 리스크 원칙에 따릅니다.</span>
+                    <span class="cql-disclaimer">※ 37대 엔진(V1 18 + V2 15 + V3 4) 및 활성 도서관 지표의 객관적 관찰 가격대를 한눈에 집계한 참고 화면이며, 최종 진입·손절 결정은 본인의 리스크 원칙에 따릅니다.</span>
                 </div>
             </div>
         `;
 
         overlay.querySelector('#cql-cons-close').addEventListener('click', closeAllModals);
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });
+        const batchPlotBtn = overlay.querySelector('#cql-cons-batch-plot');
+        if (batchPlotBtn) {
+            batchPlotBtn.addEventListener('click', () => {
+                if (!(window.ChartScanner && typeof window.ChartScanner.addHorizontalLevel === 'function')) return;
+                const topConfs = []
+                    .concat(supClusters.map(c => ({ ...c, _isSup: true })), resClusters.map(c => ({ ...c, _isSup: false })))
+                    .sort((a, b) => (b.engines.size - a.engines.size) || (Math.abs(a.distPct) - Math.abs(b.distPct)))
+                    .slice(0, 3);
+                topConfs.forEach(cl => {
+                    const engCnt = cl.engines.size;
+                    window.ChartScanner.addHorizontalLevel(
+                        roundPx(cl.avgPrice),
+                        `${engCnt}중 합류 ${cl._isSup ? '지지' : '저항'}`,
+                        cl._isSup ? '#10b981' : '#f43f5e'
+                    );
+                });
+                batchPlotBtn.textContent = `✓ ${topConfs.length}개 합류선 작도 완료`;
+                batchPlotBtn.disabled = true;
+            });
+        }
         overlay.querySelectorAll('.cql-cons-stop-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 const stopVal = Number(btn.getAttribute('data-cons-stop'));
@@ -13827,12 +13932,13 @@
             if (window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') {
                 window.ChartQuantLab.syncCrosshairTime(bar.time);
             }
-            if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') {
-                window.ChartQuantLabV2.syncCrosshairTime(bar.time);
-            }
-            if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.syncCrosshairTime === 'function') {
-                window.ChartFormulaStudio.syncCrosshairTime(bar.time);
-            }
+            // [v150 P0-03] Also broadcast V1/MTF/TV oscillator hover to main chart & sibling panels
+            try { window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', { detail: { time: bar.time, source: 'v1' } })); } catch (e) {}
         }, { passive: true });
+        document.addEventListener('pointerleave', (e) => {
+            const cv = e.target && typeof e.target.closest === 'function' ? e.target.closest('canvas.cql-mtf-canvas, canvas.cql-tv-osc-canvas') : null;
+            if (!cv) return;
+            try { window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', { detail: { time: null, source: 'v1' } })); } catch (err) {}
+        }, true);
     }
 })();

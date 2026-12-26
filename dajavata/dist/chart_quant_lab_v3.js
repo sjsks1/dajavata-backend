@@ -419,6 +419,7 @@
                     for (let j = pIdx; j < i; j++) {
                         upperArr[j] = ph - upSlope * (j - pIdx);
                         upperParArr[j] = upperArr[j] - atr[pIdx] * 1.8;
+                        upperBroken[j] = 0;
                     }
                 }
                 if (isPl) {
@@ -430,6 +431,7 @@
                     for (let j = pIdx; j < i; j++) {
                         lowerArr[j] = pl + dnSlope * (j - pIdx);
                         lowerParArr[j] = lowerArr[j] + atr[pIdx] * 1.8;
+                        lowerBroken[j] = 0;
                     }
                 }
             }
@@ -581,6 +583,14 @@
                     const lastCont = contMarkers.length ? contMarkers[contMarkers.length - 1] : null;
                     if (!lastCont || i - lastCont.idx >= 5) {
                         contMarkers.push({ idx: i, time: candles[i].time, price: highs[i], dir: -1 });
+                        signals.push({
+                            idx: i,
+                            time: candles[i].time,
+                            price: c,
+                            dir: -1,
+                            engineId: 'v3_ssl_hybrid',
+                            label: 'SSL 숏눌림'
+                        });
                     }
                 }
                 // Exit Arrows

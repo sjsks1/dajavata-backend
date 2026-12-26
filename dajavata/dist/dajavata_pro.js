@@ -1804,9 +1804,12 @@
         } catch (e) {}
         try {
             const xr = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
-            (Array.isArray(xr.holdings) ? xr.holdings : []).forEach(h => {
-                if (h && (h.code || h.symbol)) regStock(h.code || h.symbol, h.name, 0);
-            });
+            // [v150 P2-09] Ignore unedited default X-Ray presets
+            if (xr && xr.userEdited === true && Array.isArray(xr.holdings)) {
+                xr.holdings.forEach(h => {
+                    if (h && (h.code || h.symbol)) regStock(h.code || h.symbol, h.name, 0);
+                });
+            }
         } catch (e) {}
 
         // Enrich names from global allStocks / usPool
@@ -4334,7 +4337,9 @@
                 const it = list.find(x => x.code === cd);
                 if (!it || !window.TraderRoom || typeof window.TraderRoom.navigate !== 'function') return;
                 const isUs = isUsStockCode(cd);
-                const resolvedKrMkt = isUs ? 'US Equity' : ((typeof resolveKrMarket === 'function' ? resolveKrMarket({ code: cd, name: it.name }) : '') || 'KOSPI');
+                const resolvedKrMkt = isUs
+                    ? 'US Equity'
+                    : (((typeof window.dajavataResolveStockMeta === 'function' ? window.dajavataResolveStockMeta(cd)?.market : '') || ((Array.isArray(window.allStocks) && window.allStocks.find(s => s && String(s.code || '').toUpperCase() === cd)) || {}).market) || 'KOSPI');
                 window.TraderRoom.navigate('trader-journal', {
                     action: 'newFromPlan',
                     plan: {

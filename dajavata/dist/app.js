@@ -2305,7 +2305,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
                 
-            // [v140 P0-02 / v148 P0-01] 투자 서재 모드에서는 도서 제목·저자·한줄통찰 검색도 우선 지원
+            // [v140 P0-02 / v148 P0-01 / v150 P1-12] 투자 서재 모드에서는 도서 검색 우선, 0건이면 주식/테마 폴백 후 없으면 빈 상태 표시
+            let bookMatched = false;
             if ((currentMode === 'books' || currentMode === 'math') && Array.isArray(window.allBookPosts)) {
                 const bookResults = window.allBookPosts.filter(p => {
                     const bm = (p && p.book_meta) || {};
@@ -2315,9 +2316,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (bookResults.length > 0) {
                     filteredList = bookResults;
                     displayMode = 'books';
+                    bookMatched = true;
                 }
             }
-            if (displayMode !== 'books') {
+            if (!bookMatched) {
                 if (themeResults.length > 0 && stockResults.length === 0) {
                     filteredList = themeResults;
                     displayMode = 'themes';
@@ -2771,6 +2773,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 { key: 'realestate', icon: '🏠', label: '부동산' },
                 { key: 'mindset', icon: '🧠', label: '마인드·심리' }
             ];
+            const bookPrefsSummaryHtml = (() => {
+                // [v150 U-08] Personal Reading Tracker Summary Bar (0-LLM, localStorage dajavata_books_prefs_v1)
+                try {
+                    const bpAll = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}') || {};
+                    const vals = Object.values(bpAll).filter(v => v && typeof v === 'object');
+                    const doneCnt = vals.filter(v => v.status === 'done').length;
+                    const readingCnt = vals.filter(v => v.status === 'reading').length;
+                    const noteCnt = vals.filter(v => typeof v.note === 'string' && v.note.trim().length > 0).length;
+                    if (!doneCnt && !readingCnt && !noteCnt) return '';
+                    return `<div id="books-reading-summary-bar" style="margin-top:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
+                        <strong style="color:var(--text-main);">📌 내 독서 현황</strong>
+                        <span style="padding:2px 8px; border-radius:999px; background:rgba(16,185,129,0.16); color:#34d399; font-weight:800;">✅ 완독 ${doneCnt}권</span>
+                        <span style="padding:2px 8px; border-radius:999px; background:rgba(56,189,248,0.16); color:#38bdf8; font-weight:800;">📖 읽는 중 ${readingCnt}권</span>
+                        <span style="padding:2px 8px; border-radius:999px; background:rgba(167,139,250,0.16); color:#c4b5fd; font-weight:800;">📝 내 매매 원칙 ${noteCnt}개</span>
+                    </div>`;
+                } catch (e) { return ''; }
+            })();
             filterRow.innerHTML = `<td colspan="10" style="padding: 12px 10px 4px; border-bottom: none;">
                 <div class="book-filter-bar" role="tablist" aria-label="투자 서재 분야 필터">
                     ${filterDefs.map(f => `
@@ -2780,6 +2799,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         </button>
                     `).join('')}
                 </div>
+                ${bookPrefsSummaryHtml}
             </td>`;
             tbody.appendChild(filterRow);
             filterRow.querySelectorAll('.book-filter-pill').forEach(btn => {
@@ -7542,16 +7562,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 activeDaCtx.frnNet = frnSum;
                 activeDaCtx.orgNet = orgSum;
-                window._lastBriefingApiData = briefingData;
-                renderBriefingDevilsAdvocate(stock, sessionId);
-                if (window.DajavataScorecard && typeof window.DajavataScorecard.renderInto === 'function') {
-                    window.DajavataScorecard.renderInto(document.getElementById('sb-scorecard-slot'), stock, {
-                        candles: activeCandles,
-                        briefingData,
-                        daCtx: activeDaCtx
-                    });
-                }
-
                 if (flowBadge) {
                     if (frnSum === 0 && orgSum === 0) {
                         flowBadge.textContent = '⏸️ 수급 중립 (거래 없음)';
@@ -7570,6 +7580,17 @@ document.addEventListener('DOMContentLoaded', () => {
                         flowBadge.style.color = '#f87171';
                     }
                 }
+            }
+
+            // [v150 P1-14] Always update briefing cache & 5-axis Scorecard (even when dealTrends=[] on US stocks)
+            window._lastBriefingApiData = briefingData;
+            renderBriefingDevilsAdvocate(stock, sessionId);
+            if (window.DajavataScorecard && typeof window.DajavataScorecard.renderInto === 'function') {
+                window.DajavataScorecard.renderInto(document.getElementById('sb-scorecard-slot'), stock, {
+                    candles: activeCandles,
+                    briefingData,
+                    daCtx: activeDaCtx
+                });
             }
 
             // 증권사 리포트 렌더링
@@ -7915,3 +7936,39 @@ document.addEventListener('DOMContentLoaded', () => {
     // 언어 전환기 초기화 실행
     initLanguageSwitcher();
 });
+
+// [v150 U-09] Shared Single Source of Truth for normalized stock metadata across all modules
+window.dajavataResolveStockMeta = function (stockOrCode) {
+    const isObj = stockOrCode && typeof stockOrCode === 'object';
+    const rawCode = isObj ? (stockOrCode.code || stockOrCode.symbol || stockOrCode.ticker || '') : String(stockOrCode || '');
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) return null;
+    const isUs = (typeof window.dajavataIsUsStock === 'function')
+        ? window.dajavataIsUsStock(isObj ? stockOrCode : code)
+        : (/^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(code) && !/^[0-9][0-9A-Z]{5}$/.test(code));
+    const krRow = Array.isArray(window.allStocks) ? window.allStocks.find(s => s && String(s.code || '').toUpperCase() === code) : null;
+    const liveQ = (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getStockQuote === 'function')
+        ? window.DajavataLiveQuotes.getStockQuote(code) : null;
+    const base = isObj ? stockOrCode : {};
+    const price = Number(
+        (liveQ && liveQ.price > 0 ? liveQ.price : 0)
+        || base.current_price || base.price
+        || (krRow && (krRow.current_price || krRow.price))
+        || 0
+    );
+    const day1Raw = (liveQ && Number.isFinite(Number(liveQ.day1))) ? Number(liveQ.day1)
+        : (base.day1 != null ? Number(base.day1) : (krRow && krRow.day1 != null ? Number(krRow.day1) : null));
+    const perRaw = base.PER ?? base.per ?? base.pe ?? (krRow && (krRow.PER ?? krRow.per));
+    const pbrRaw = base.PBR ?? base.pbr ?? base.pb ?? (krRow && (krRow.PBR ?? krRow.pbr));
+    return {
+        code,
+        name: String(base.name || (krRow && krRow.name) || code),
+        isUs: !!isUs,
+        market: String(base.market || (krRow && krRow.market) || (isUs ? 'US Equity' : 'KOSPI')),
+        price: Number.isFinite(price) && price > 0 ? price : 0,
+        day1: Number.isFinite(day1Raw) ? day1Raw : null,
+        per: perRaw != null && Number.isFinite(Number(perRaw)) ? Number(perRaw) : null,
+        pbr: pbrRaw != null && Number.isFinite(Number(pbrRaw)) ? Number(pbrRaw) : null,
+        marcap: base.marcap || base.marketCap || (krRow && krRow.marcap) || null
+    };
+};

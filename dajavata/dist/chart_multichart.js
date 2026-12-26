@@ -443,7 +443,7 @@
         state.instances = [];
     }
 
-    function parseChartApiCandles(raw, tf) {
+    function parseChartApiCandles(raw, tf, isUsStock) {
         const arr = (raw && (raw.priceInfos || raw.candles || raw.data)) || (Array.isArray(raw) ? raw : []);
         const isIntra = isIntradayTf(tf);
         const out = [];
@@ -463,7 +463,9 @@
                 if (isIntra && rawDt.length >= 12) {
                     const y = Number(rawDt.slice(0, 4)), mo = Number(rawDt.slice(4, 6)) - 1, d = Number(rawDt.slice(6, 8));
                     const hh = Number(rawDt.slice(8, 10)), mm = Number(rawDt.slice(10, 12));
-                    tVal = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000);
+                    // [v150 P1-05] Store true UTC epoch seconds (KR localDateTime is KST=UTC+9, US is UTC)
+                    const utcOffsetSec = isUsStock ? 0 : (9 * 3600);
+                    tVal = Math.floor(Date.UTC(y, mo, d, hh, mm) / 1000) - utcOffsetSec;
                 } else if (rawDt.length >= 8) {
                     tVal = `${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)}`;
                 }
@@ -493,7 +495,10 @@
             const res = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const json = await res.json();
-            const candles = parseChartApiCandles(json, cleanTf);
+            const isUsCode = (typeof window.dajavataIsUsStock === 'function')
+                ? window.dajavataIsUsStock(code)
+                : /^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(String(code || '').trim());
+            const candles = parseChartApiCandles(json, cleanTf, isUsCode);
             if (candles.length < 3) throw new Error('Empty candles');
             candleCache.set(key, { ts: Date.now(), candles });
             return candles;
@@ -1727,6 +1732,42 @@
         }
 
         // Group 3: Bands / Trend / Channel
+        if (ind.v3StAi && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSuperTrendAI === 'function') {
+            activeNames.push('AI 슈퍼트렌드');
+            const pts = window.ChartQuantLabV3.computeSplitSuperTrendAI(candles) || [];
+            const timeToIdx = new Map(candles.map((c, idx) => [String(c.time), idx]));
+            for (let k = 1; k < pts.length; k++) {
+                if (pts[k].dir !== pts[k - 1].dir) {
+                    const ci = timeToIdx.get(String(pts[k].time));
+                    if (ci != null) {
+                        allSignals.push({
+                            idx: ci, time: pts[k].time,
+                            type: pts[k].dir === 1 ? 'Buy' : 'Sell',
+                            source: 'AI 슈퍼트렌드',
+                            reason: pts[k].dir === 1 ? 'K-Means AI 슈퍼트렌드 상승 전환' : 'K-Means AI 슈퍼트렌드 하락 전환',
+                            price: candles[ci].close
+                        });
+                    }
+                }
+            }
+        }
+        if (ind.v3Ssl && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSSLHybrid === 'function') {
+            activeNames.push('SSL 하이브리드');
+            const ssl = window.ChartQuantLabV3.computeSplitSSLHybrid(candles);
+            const mid = (ssl && ssl.mid) || [];
+            const timeToIdx = new Map(candles.map((c, idx) => [String(c.time), idx]));
+            for (let k = 1; k < mid.length; k++) {
+                const ci = timeToIdx.get(String(mid[k].time));
+                const pi = timeToIdx.get(String(mid[k - 1].time));
+                if (ci != null && pi != null && mid[k].value > 0 && mid[k - 1].value > 0) {
+                    if (candles[pi].close <= mid[k - 1].value && candles[ci].close > mid[k].value) {
+                        allSignals.push({ idx: ci, time: candles[ci].time, type: 'Buy', source: 'SSL 하이브리드', reason: 'SSL 베이스라인 상향 돌파', price: candles[ci].close });
+                    } else if (candles[pi].close >= mid[k - 1].value && candles[ci].close < mid[k].value) {
+                        allSignals.push({ idx: ci, time: candles[ci].time, type: 'Sell', source: 'SSL 하이브리드', reason: 'SSL 베이스라인 하향 이탈', price: candles[ci].close });
+                    }
+                }
+            }
+        }
         if (ind.bb) {
             const bb = calcBollinger(candles, 20, 2);
             addLine(bb.upper, 'rgba(96, 165, 250, 0.8)', 1.15);
@@ -1816,14 +1857,14 @@
                 text: s.type === 'Buy' ? 'Div↑' : 'Div↓'
             }));
         }
-        // [v148 U-02] Quant Lab V3 engines mirrored cleanly into Multi-Chart tiles
+        // [v148 U-02 / v150 P1-03] Quant Lab V3 engines with whitespace { time } breaks (prevents diagonal flip chords)
         if (ind.v3StAi && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSuperTrendAI === 'function') {
             const pts = window.ChartQuantLabV3.computeSplitSuperTrendAI(candles);
             if (pts && pts.length) {
-                const bull = pts.filter(p => p.dir === 1).map(p => ({ time: p.time, value: p.value }));
-                const bear = pts.filter(p => p.dir !== 1).map(p => ({ time: p.time, value: p.value }));
-                if (bull.length) addLine(bull, '#10b981', 1.8);
-                if (bear.length) addLine(bear, '#f43f5e', 1.8);
+                const bull = pts.map(p => (p.dir === 1 ? { time: p.time, value: p.value } : { time: p.time }));
+                const bear = pts.map(p => (p.dir !== 1 ? { time: p.time, value: p.value } : { time: p.time }));
+                if (bull.some(p => p.value != null)) addLine(bull, '#10b981', 1.8);
+                if (bear.some(p => p.value != null)) addLine(bear, '#f43f5e', 1.8);
             }
         }
         if (ind.v3Ssl && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSSLHybrid === 'function') {
@@ -2032,7 +2073,8 @@
     // =========================================================================
     function formatBarTime(t) {
         if (typeof t === 'number') {
-            const d = new Date(t * 1000);
+            // [v150 P1-05] Deterministic KST formatting matching main Chart Scanner
+            const d = new Date((t > 1e12 ? t : t * 1000) + 9 * 3600 * 1000);
             const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
             const dd = String(d.getUTCDate()).padStart(2, '0');
             const hh = String(d.getUTCHours()).padStart(2, '0');
@@ -2086,6 +2128,42 @@
         if (ind.squeeze) {
             activeNames.push('스퀴즈');
             calcSqueezeMomentum(candles, 20).signals.forEach(s => allSignals.push(s));
+        }
+        if (ind.v3StAi && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSuperTrendAI === 'function') {
+            activeNames.push('AI 슈퍼트렌드');
+            const pts = window.ChartQuantLabV3.computeSplitSuperTrendAI(candles) || [];
+            const timeToIdx = new Map(candles.map((c, idx) => [String(c.time), idx]));
+            for (let k = 1; k < pts.length; k++) {
+                if (pts[k].dir !== pts[k - 1].dir) {
+                    const ci = timeToIdx.get(String(pts[k].time));
+                    if (ci != null) {
+                        allSignals.push({
+                            idx: ci, time: pts[k].time,
+                            type: pts[k].dir === 1 ? 'Buy' : 'Sell',
+                            source: 'AI 슈퍼트렌드',
+                            reason: pts[k].dir === 1 ? 'K-Means AI 슈퍼트렌드 상승 전환' : 'K-Means AI 슈퍼트렌드 하락 전환',
+                            price: candles[ci].close
+                        });
+                    }
+                }
+            }
+        }
+        if (ind.v3Ssl && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSSLHybrid === 'function') {
+            activeNames.push('SSL 하이브리드');
+            const ssl = window.ChartQuantLabV3.computeSplitSSLHybrid(candles);
+            const mid = (ssl && ssl.mid) || [];
+            const timeToIdx = new Map(candles.map((c, idx) => [String(c.time), idx]));
+            for (let k = 1; k < mid.length; k++) {
+                const ci = timeToIdx.get(String(mid[k].time));
+                const pi = timeToIdx.get(String(mid[k - 1].time));
+                if (ci != null && pi != null && mid[k].value > 0 && mid[k - 1].value > 0) {
+                    if (candles[pi].close <= mid[k - 1].value && candles[ci].close > mid[k].value) {
+                        allSignals.push({ idx: ci, time: candles[ci].time, type: 'Buy', source: 'SSL 하이브리드', reason: 'SSL 베이스라인 상향 돌파', price: candles[ci].close });
+                    } else if (candles[pi].close >= mid[k - 1].value && candles[ci].close < mid[k].value) {
+                        allSignals.push({ idx: ci, time: candles[ci].time, type: 'Sell', source: 'SSL 하이브리드', reason: 'SSL 베이스라인 하향 이탈', price: candles[ci].close });
+                    }
+                }
+            }
         }
         if (ind.bb) {
             activeNames.push('볼린저밴드');
@@ -3096,6 +3174,8 @@
                         <div class="cs-mc-bulk-list" id="cs-mc-bulk-stock-list" style="display:none;"></div>
                     </div>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-ind" title="4·6분할 차트 전체에 보조지표 일괄 적용 (${ALL_IND_KEYS.length}종)">📊 지표 (${globalIndCnt})</button>
+                    <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-sig-sort" title="최근 3봉 내 매수/매도 신호가 발생한 종목을 좌상단으로 자동 우선 정렬합니다">🔥 신호 우선정렬</button>
+                    <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-board-png" title="현재 4·6분할 워치보드 전체를 1장의 고해상도 PNG 브리핑 이미지로 저장합니다">📸 보드 PNG</button>
                     <div class="cs-mc-seg" role="group" aria-label="차트 높이 프리셋">
                         <span class="cs-mc-seg-label">높이</span>
                         ${HEIGHT_PRESETS.map(p => `<button type="button" class="cs-mc-btn${Math.abs(state.tileHeight - p.h) <= 12 ? ' active' : ''}" data-mc-height="${p.h}" title="타일 차트 높이 ${p.h}px">${p.l}</button>`).join('')}
@@ -3183,6 +3263,92 @@
         }));
         const indBtn = ov.querySelector('#cs-mc-btn-ind');
         if (indBtn) indBtn.addEventListener('click', (e) => { e.stopPropagation(); openIndicatorPopover(indBtn, null); });
+        // [v150 U-04] Signal-Priority Sort (bubble tiles with recent 3-bar signals to top-left)
+        const sigSortBtn = ov.querySelector('#cs-mc-btn-sig-sort');
+        if (sigSortBtn) {
+            sigSortBtn.addEventListener('click', () => {
+                const activeCount = state.layout;
+                const scored = state.tickers.slice(0, activeCount).map((t, idx) => {
+                    const inst = chartInstances[idx];
+                    let score = 0;
+                    if (inst && Array.isArray(inst.candles) && inst.candles.length >= 20) {
+                        const res = computeTileSignalsAndBacktest(inst.candles, getTileIndicators(idx), normalizeTf(t.tf, state.timeframe));
+                        const minRecentIdx = Math.max(0, inst.candles.length - 4);
+                        const recentSigs = (res && Array.isArray(res.signals)) ? res.signals.filter(s => s.idx >= minRecentIdx) : [];
+                        score = recentSigs.length * 10 + (recentSigs.some(s => s.type === 'Buy') ? 5 : 0);
+                    }
+                    return { t, idx, score };
+                });
+                scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+                state.tickers = scored.map(x => x.t).concat(state.tickers.slice(activeCount));
+                savePrefs();
+                renderGrid();
+            });
+        }
+        // [v150 U-04] Watchboard Full 4/6-Split Composite PNG Snapshot
+        const boardPngBtn = ov.querySelector('#cs-mc-btn-board-png');
+        if (boardPngBtn) {
+            boardPngBtn.addEventListener('click', () => {
+                try {
+                    const cols = state.layout === 6 ? 3 : 2;
+                    const rows = 2;
+                    const cellW = 720, cellH = 420, pad = 20, hdrH = 62;
+                    const W = cols * cellW + (cols + 1) * pad;
+                    const H = hdrH + rows * cellH + (rows + 1) * pad;
+                    const outCv = document.createElement('canvas');
+                    outCv.width = W;
+                    outCv.height = H;
+                    const ctx = outCv.getContext('2d');
+                    const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+                    ctx.fillStyle = isLight ? '#f8fafc' : '#090e1a';
+                    ctx.fillRect(0, 0, W, H);
+                    ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+                    ctx.font = 'bold 22px Pretendard, system-ui, sans-serif';
+                    ctx.fillText(`DAJAVATA ${state.layout}분할 멀티차트 워치보드 스냅샷`, pad, 38);
+                    ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
+                    ctx.font = '13px ui-monospace, monospace';
+                    ctx.textAlign = 'right';
+                    ctx.fillText(new Date().toLocaleString('ko-KR'), W - pad, 38);
+                    ctx.textAlign = 'left';
+
+                    const tileEls = Array.from(ov.querySelectorAll('.cs-mc-tile')).slice(0, state.layout);
+                    tileEls.forEach((tileEl, idx) => {
+                        const r = Math.floor(idx / cols), c = idx % cols;
+                        const x = pad + c * (cellW + pad);
+                        const y = hdrH + pad + r * (cellH + pad);
+                        ctx.fillStyle = isLight ? '#ffffff' : '#0f172a';
+                        ctx.fillRect(x, y, cellW, cellH);
+                        ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148,163,184,0.28)';
+                        ctx.lineWidth = 1.5;
+                        ctx.strokeRect(x, y, cellW, cellH);
+                        const nm = (tileEl.querySelector('.cs-mc-tile-name') || {}).textContent || '';
+                        const cd = (tileEl.querySelector('.cs-mc-tile-code') || {}).textContent || '';
+                        const tf = (tileEl.querySelector('.cs-mc-tf-pill') || {}).textContent || '';
+                        const px = (tileEl.querySelector('.cs-mc-tile-price') || {}).textContent || '';
+                        const chg = (tileEl.querySelector('.cs-mc-tile-chg') || {}).textContent || '';
+                        ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+                        ctx.font = 'bold 16px Pretendard, sans-serif';
+                        ctx.fillText(`${nm} (${cd}) · ${tf}`, x + 14, y + 26);
+                        ctx.textAlign = 'right';
+                        ctx.fillStyle = chg.startsWith('+') ? '#ef4444' : (chg.startsWith('-') ? '#3b82f6' : (isLight ? '#475569' : '#cbd5e1'));
+                        ctx.fillText(`${px} ${chg}`, x + cellW - 14, y + 26);
+                        ctx.textAlign = 'left';
+                        const cvs = tileEl.querySelectorAll('.cs-mc-chart-box canvas');
+                        cvs.forEach(srcCv => {
+                            if (srcCv.width > 0 && srcCv.height > 0) {
+                                try { ctx.drawImage(srcCv, x + 8, y + 40, cellW - 16, cellH - 48); } catch (e) {}
+                            }
+                        });
+                    });
+                    const link = document.createElement('a');
+                    link.download = `dajavata_multichart_${state.layout}split_${new Date().toISOString().slice(0, 10)}.png`;
+                    link.href = outCv.toDataURL('image/png');
+                    link.click();
+                } catch (err) {
+                    console.warn('MultiChart PNG export failed:', err);
+                }
+            });
+        }
         const closeBtn = ov.querySelector('#cs-mc-btn-close');
         if (closeBtn) closeBtn.addEventListener('click', close);
 

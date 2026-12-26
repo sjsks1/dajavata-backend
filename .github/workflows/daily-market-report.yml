@@ -1,0 +1,38 @@
+name: Daily Market Report (KR)
+
+on:
+  schedule:
+    # 15:50 KST is 06:50 UTC (Runs every weekday at 15:50)
+    - cron: '50 6 * * 1-5'
+  workflow_dispatch: # 수동 실행 허용
+
+jobs:
+  run-report:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install aiohttp requests beautifulsoup4 lxml pandas finance-datareader python-dotenv playwright
+        playwright install chromium
+        
+    - name: Run Theme Scraper
+      run: python dajavata_backend/update_themes.py
+      env:
+        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        
+    - name: Run Daily Market Report
+      run: python dajavata_backend/daily_market_report.py
+      env:
+        TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

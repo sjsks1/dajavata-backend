@@ -1748,6 +1748,57 @@ body.light-theme .mh-tm-search-clear {
     }
 }
 
+/* [v150 P1-19 / U-01] Theme-aware Unified Portfolio Command Strip */
+.mh-cmd-strip {
+    margin-bottom: 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(56, 189, 248, 0.34);
+    background: rgba(15, 23, 42, 0.74);
+    padding: 10px 14px;
+}
+.mh-cmd-strip.is-alert { border-color: rgba(239, 68, 68, 0.48); }
+.mh-cmd-strip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.mh-cmd-strip-badges, .mh-cmd-strip-actions {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+}
+.mh-cmd-strip-title { font-size: 13px; color: #f8fafc; }
+.mh-cmd-chip {
+    font-size: 11.5px;
+    font-weight: 800;
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font-family: inherit;
+}
+button.mh-cmd-chip { cursor: pointer; }
+.mh-cmd-chip.is-info { background: rgba(56, 189, 248, 0.16); color: #38bdf8; }
+.mh-cmd-chip.is-danger { background: rgba(239, 68, 68, 0.18); color: #f87171; border-color: rgba(239, 68, 68, 0.4); }
+.mh-cmd-chip.is-ok { background: rgba(16, 185, 129, 0.18); color: #34d399; }
+.mh-cmd-chip.is-warn { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border-color: rgba(245, 158, 11, 0.4); }
+.mh-cmd-chip.is-muted { color: #94a3b8; font-weight: 600; }
+
+body.light-theme .mh-cmd-strip {
+    background: #f8fafc;
+    border-color: rgba(2, 132, 199, 0.34);
+}
+body.light-theme .mh-cmd-strip.is-alert { border-color: rgba(220, 38, 38, 0.45); }
+body.light-theme .mh-cmd-strip-title { color: #0f172a; }
+body.light-theme .mh-cmd-chip.is-info { background: #e0f2fe; color: #0369a1; }
+body.light-theme .mh-cmd-chip.is-danger { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+body.light-theme .mh-cmd-chip.is-ok { background: #dcfce7; color: #047857; }
+body.light-theme .mh-cmd-chip.is-warn { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+body.light-theme .mh-cmd-chip.is-muted { color: #475569; }
+
+
 /* [v135 P1-17] Live Dark <-> Light Theme WCAG AA Contrast Override for Market Status Badges */
 body.light-theme .mh-mkt-status-badge.is-open { color: #047857 !important; }
 body.light-theme .mh-mkt-status-badge.is-warn { color: #b45309 !important; }

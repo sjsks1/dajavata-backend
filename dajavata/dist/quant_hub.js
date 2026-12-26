@@ -831,6 +831,7 @@
                 (localParsed.money_flow.krDepositSeries && localParsed.money_flow.krDepositSeries.length)
             ));
             if (localParsed && hasFullMf) {
+                _loadedSlices.add('kr'); _loadedSlices.add('us'); _loadedSlices.add('calendar');
                 return finalizeCache(localParsed);
             }
 
@@ -851,12 +852,14 @@
                     if (mf1.ipoLatest && mf1.ipoLatest.length > (mf0.ipoLatest || []).length) mf0.ipoLatest = mf1.ipoLatest;
                     if (mf1.ipoLatestAll && mf1.ipoLatestAll.length > (mf0.ipoLatestAll || []).length) mf0.ipoLatestAll = mf1.ipoLatestAll;
                 }
+                _loadedSlices.add('kr'); _loadedSlices.add('us'); _loadedSlices.add('calendar');
                 return finalizeCache(chosen);
             }
 
             for (let i = 2; i < urls.length; i++) {
                 const parsed = await fetchCandidate(urls[i], 4500);
                 if (parsed) {
+                    _loadedSlices.add('kr'); _loadedSlices.add('us'); _loadedSlices.add('calendar');
                     return finalizeCache(parsed);
                 }
             }
@@ -4340,9 +4343,9 @@
                 try { window.closeMobileSidebarDrawer(); } catch (e) {}
             } else {
                 const sb = document.querySelector('.sidebar');
-                const bd = document.getElementById('mobile-sidebar-backdrop');
+                const bd = document.getElementById('sidebar-overlay');
                 if (sb) sb.classList.remove('mobile-open');
-                if (bd) bd.classList.remove('active');
+                if (bd) bd.classList.remove('visible');
             }
             if (!opts || !opts.skipUrlPush) {
                 try {

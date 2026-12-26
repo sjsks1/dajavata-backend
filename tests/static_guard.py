@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v149" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v150" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -934,7 +934,7 @@ def main():
     check(
         "v134 Post-v133 Full Master Package (Zero Calendar Recursion, Backend List+Pooling+SVG Block, True Neglect52, Scanner Cache+HiDPI+Backtest V2/CF, RRG Breakouts, KR Calendar SEIBro/IPO, 6J Precision, Guide Hub)",
         "ignoreSearch: true" in sw_txt
-        and "_loadedUrls" in idx_html
+        and "_urlPromises" in idx_html
         and (DIST / "guide" / "index.html").is_file()
         and "Content-Security-Policy-Report-Only" in read_text(DIST / "_headers")
         and bool(m_cal_render) and "render();" not in m_cal_render.group(0)
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v149" in sw_txt
+        "dajavata-static-v150" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1286,7 +1286,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v149" in sw_txt,
+        and "dajavata-static-v150" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1356,7 +1356,7 @@ def main():
         and "dajavata_scorecard.js?v=" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v149" in sw_txt
+        and "dajavata-static-v150" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1436,7 +1436,7 @@ def main():
         and "chart_formula_engine.js?v=" in idx_html
         and "chart_formula_vault.js?v=" in idx_html
         and "chart_formula_studio.js?v=" in idx_html
-        and "dajavata-static-v149" in sw_txt,
+        and "dajavata-static-v150" in sw_txt,
     )
 
     check(
@@ -1458,7 +1458,7 @@ def main():
         and "resolveDynamicPlotName" in cfs_js
         and "resolveDynamicFormulaName" in cfs_js
         and "syncPopDynamicLabels" in cfs_js
-        and "dajavata-static-v149" in sw_txt,
+        and "dajavata-static-v150" in sw_txt,
     )
 
     cql3_path = DIST / "chart_quant_lab_v3.js"
@@ -1506,7 +1506,7 @@ def main():
         and "/chart_quant_lab_v3.js" in headers_txt
         and "dajavata_chart_quant_lab_v3" in tr_js
         and "formula_library.json?v=8" in cfv_js
-        and "dajavata-static-v149" in sw_txt,
+        and "dajavata-static-v150" in sw_txt,
     )
 
     check(
@@ -1575,7 +1575,7 @@ def main():
         and "book-reading-tracker" in app_js
         and "mh-portfolio-triage-strip" in ch_js
         and "rawTrim.startsWith('>')" in pro_js
-        and "dajavata-static-v149" in sw_txt,
+        and "dajavata-static-v150" in sw_txt,
     )
 
     # [v149] External Cross-Audit 37-Bug Fix & 5-Upgrade Master Package (S1, S2, A1, A2, B1)
@@ -1622,8 +1622,65 @@ def main():
         and "replace_themes" in gen_seo_py
         and "written_files" in gen_seo_py
         and "SEO_OK=1" in wf_yml
-        and "LATEST_BRIEF" in wf_yml
-        and "dajavata-static-v149" in sw_txt,
+        and "LATEST_BRIEF" in wf_yml,
+    )
+
+    # [v150] Post-v149 41-Bug Master Fix (P0 4 + P1 24 + P2 13) & 10 Zero-Cost Upgrades (U-01~U-10)
+    daily_wf_yml = (ROOT / ".github" / "workflows" / "daily-market-report.yml").read_text(encoding="utf-8")
+    tvl_js = (DIST / "chart_tv_legends.js").read_text(encoding="utf-8")
+    mc_js = (DIST / "chart_multichart.js").read_text(encoding="utf-8")
+    ch_css = (DIST / "community_hub.css").read_text(encoding="utf-8")
+    mn_js = (DIST / "market_note.js").read_text(encoding="utf-8")
+    # AST guard: verify EVERY _check_rate_limit call in main.py uses valid kwargs (prevents max_requests typo forever)
+    rl_kwargs_ok = True
+    try:
+        main_ast = ast.parse(main_py)
+        for node in ast.walk(main_ast):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_check_rate_limit":
+                for kw in node.keywords:
+                    if kw.arg not in ("bucket", "client_ip", "max_req", "window_sec"):
+                        rl_kwargs_ok = False
+    except Exception:
+        rl_kwargs_ok = False
+    check(
+        "v150 Post-v149 41-Bug Master Fix (P0 4 + P1 24 + P2 13) & 10 Zero-Cost Upgrades (U-01~U-10)",
+        # P0 4 checks
+        rl_kwargs_ok
+        and "max_requests=" not in main_py
+        and "aiohttp" in daily_wf_yml
+        and "state.chartInstance && state.candlestickSeries" in cs_js
+        and "_syncingOscXhair" in cs_js
+        and "recordReplayTrade(p.side, p.entry, lastC.close, '종료 자동 청산'" in cs_js
+        # Track 1 & 2 & 3 checks
+        and "const keepVisual = !cur.userStyled;" in cfv_js
+        and "styleOverrides" in cfv_js
+        and "getOscCanvasTargetHeight" in cql2_js
+        and "SSL 숏눌림" in cql3_js
+        and "upperBroken[j] = 0;" in cql3_js
+        and "const startI = 28;" in tvl_js
+        and "cumVolBars[i]" in tvl_js
+        and "cql-bt-apply-combo-btn" in cql_js
+        and "cql-cons-batch-plot" in cql_js
+        and "cs-mc-btn-sig-sort" in mc_js
+        and "cs-mc-btn-board-png" in mc_js
+        and "let bookMatched = false;" in app_js
+        and "window.dajavataResolveStockMeta" in app_js
+        and "books-reading-summary-bar" in app_js
+        and "short: '추세'" in sc_js
+        and "aria-labelledby" in sc_js
+        and "if (oldAsset !== currentAsset) selectedStockCode = '';" in tr_js
+        and "dj-xr-ab-delta" in suite_js
+        and "dj-routine-book-principle" in suite_js
+        and ".mh-cmd-strip" in ch_css
+        and "mh-cmd-toggle-queue" in ch_js
+        and "state.eventsSub === 'ipo'" in mn_js
+        and "loadSingleUrl" in idx_html
+        and "'focusin'" in idx_html
+        # Track 4 Backend/CI/SEO checks
+        and "update_llms_full_and_rss" in gen_seo_py
+        and "class=\"pill-link\" href=\"/briefing/\"" in gen_seo_py
+        and "periodFallback" in main_py
+        and "dajavata-static-v150" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

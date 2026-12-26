@@ -600,6 +600,8 @@
         const src = mem.library.find(x => x.id === libId);
         const cur = mem.formulas.find(x => x.id === libId);
         if (!src || !cur) return false;
+        // [v150 P1-01] When visitor customized styles (userStyled), ignore purely visual overrides so reload never loops IDB re-saves
+        const keepVisual = !cur.userStyled;
         const sig = (f) => JSON.stringify({
             kind: f.kind,
             scale: f.scale || '',
@@ -607,10 +609,10 @@
             code: f.code || '',
             bullCode: f.bullCode || '',
             bearCode: f.bearCode || '',
-            bullColor: f.bullColor || '',
-            bearColor: f.bearColor || '',
-            fill: f.fill || null,
-            extraFills: f.extraFills || [],
+            bullColor: keepVisual ? (f.bullColor || '') : '',
+            bearColor: keepVisual ? (f.bearColor || '') : '',
+            fill: keepVisual ? (f.fill || null) : (f.fill ? { plotA: f.fill.plotA, plotB: f.fill.plotB } : null),
+            extraFills: (f.extraFills || []).map(ef => ({ plotA: ef.plotA, plotB: ef.plotB })),
             baselines: f.baselines || [],
             buySignalCode: f.buySignalCode || '',
             sellSignalCode: f.sellSignalCode || '',
@@ -618,8 +620,12 @@
             sellLabel: f.sellLabel || '',
             argNames: f.argNames || [],
             paramKeys: Object.keys(f.params || {}).sort(),
-            plots: (f.plots || []).map(p => ({ n: p.name, c: p.code, col: p.color, nc: p.negColor || '', st: p.style, w: p.width })),
-            rules: (f.rules || []).map(r => ({ n: r.name, c: r.code, col: r.color, t: r.tip || '' }))
+            plots: (f.plots || []).map(p => keepVisual
+                ? ({ n: p.name, c: p.code, col: p.color, nc: p.negColor || '', st: p.style, w: p.width })
+                : ({ n: p.name, c: p.code })),
+            rules: (f.rules || []).map(r => keepVisual
+                ? ({ n: r.name, c: r.code, col: r.color, t: r.tip || '' })
+                : ({ n: r.name, c: r.code, t: r.tip || '' }))
         });
         return sig(src) !== sig(cur);
     }
@@ -666,6 +672,9 @@
                     return { ...p, color: prevP.color || p.color, negColor: prevP.negColor !== undefined ? prevP.negColor : p.negColor, style: prevP.style || p.style, width: prevP.width || p.width, enabled: prevP.enabled !== false };
                 });
                 if (curItem.fill && copy.fill) copy.fill = { ...copy.fill, enabled: !!curItem.fill.enabled, upColor: curItem.fill.upColor || copy.fill.upColor, downColor: curItem.fill.downColor || copy.fill.downColor };
+                if (typeof curItem.showSignals === 'boolean') copy.showSignals = curItem.showSignals;
+                if (curItem.buyColor) copy.buyColor = curItem.buyColor;
+                if (curItem.sellColor) copy.sellColor = curItem.sellColor;
             } else if (copy.kind === 'shading') {
                 copy.bullColor = curItem.bullColor || copy.bullColor;
                 copy.bearColor = curItem.bearColor || copy.bearColor;
@@ -762,8 +771,33 @@
                 || (typeof raw.body === 'string' && raw.body.trim().length > 0);
             return hasName || hasCode;
         };
+        const applyStyleOverrides = (copy, ov) => {
+            if (!ov || typeof ov !== 'object') return;
+            copy.userStyled = true;
+            if (copy.kind === 'indicator' && Array.isArray(copy.plots) && Array.isArray(ov.plots)) {
+                copy.plots = copy.plots.map((p, idx) => {
+                    const s = ov.plots[idx];
+                    if (!s) return p;
+                    return { ...p, color: s.color || p.color, negColor: s.negColor !== undefined ? s.negColor : p.negColor, style: s.style || p.style, width: s.width || p.width, enabled: s.enabled !== false };
+                });
+                if (ov.fill && copy.fill) copy.fill = { ...copy.fill, enabled: !!ov.fill.enabled, upColor: ov.fill.upColor || copy.fill.upColor, downColor: ov.fill.downColor || copy.fill.downColor };
+                if (typeof ov.showSignals === 'boolean') copy.showSignals = ov.showSignals;
+                if (ov.buyColor) copy.buyColor = ov.buyColor;
+                if (ov.sellColor) copy.sellColor = ov.sellColor;
+            } else if (copy.kind === 'shading') {
+                if (ov.bullColor) copy.bullColor = ov.bullColor;
+                if (ov.bearColor) copy.bearColor = ov.bearColor;
+                if (Number.isFinite(ov.alpha)) copy.alpha = ov.alpha;
+            } else if (copy.kind === 'signal') {
+                if (ov.color) copy.color = ov.color;
+                if (ov.shape) copy.shape = ov.shape;
+            } else if (copy.kind === 'barcolor' && Array.isArray(copy.rules) && Array.isArray(ov.rules)) {
+                copy.rules = copy.rules.map((r, idx) => ov.rules[idx] ? { ...r, color: ov.rules[idx].color || r.color, enabled: ov.rules[idx].enabled !== false } : r);
+                if (Number.isFinite(ov.alpha)) copy.alpha = ov.alpha;
+            }
+        };
         const hydrateEntry = (raw) => {
-            // [v138 P1-01] Re-hydrate redacted libraryRef entries from official library while preserving user-tuned numeric params
+            // [v138 P1-01 / v150 P1-01] Re-hydrate redacted libraryRef entries while preserving visitor params & safe styleOverrides
             if (raw && raw.libraryRef && raw.id) {
                 const libSrc = mem.library.find(x => x && x.id === raw.id) || mem.formulas.find(x => x && x.id === raw.id);
                 if (libSrc) {
@@ -771,6 +805,7 @@
                     if (raw.params && typeof raw.params === 'object') {
                         copy.params = { ...(libSrc.params || {}), ...raw.params };
                     }
+                    if (raw.styleOverrides) applyStyleOverrides(copy, raw.styleOverrides);
                     return normalizeFormula(copy);
                 }
                 return null;
@@ -897,13 +932,33 @@
                 if (!f || !f.id) return null;
                 const isOfficial = libIds.has(f.id) || String(f.id).startsWith('lib_') || f.source === 'library';
                 if (isOfficial) {
-                    return {
+                    const entry = {
                         id: f.id,
                         name: f.name,
                         kind: f.kind,
                         libraryRef: true,
                         params: (f.params && typeof f.params === 'object') ? cloneDeep(f.params) : {}
                     };
+                    // [v150 P1-01] Preserve visitor visual style overrides without leaking any raw formula code
+                    if (f.userStyled) {
+                        const ov = {};
+                        if (f.kind === 'indicator') {
+                            ov.plots = (f.plots || []).map(p => ({ color: p.color, negColor: p.negColor || '', style: p.style, width: p.width, enabled: p.enabled !== false }));
+                            if (f.fill) ov.fill = { enabled: !!f.fill.enabled, upColor: f.fill.upColor, downColor: f.fill.downColor };
+                            if (typeof f.showSignals === 'boolean') ov.showSignals = f.showSignals;
+                            if (f.buyColor) ov.buyColor = f.buyColor;
+                            if (f.sellColor) ov.sellColor = f.sellColor;
+                        } else if (f.kind === 'shading') {
+                            ov.bullColor = f.bullColor; ov.bearColor = f.bearColor; ov.alpha = f.alpha;
+                        } else if (f.kind === 'signal') {
+                            ov.color = f.color; ov.shape = f.shape;
+                        } else if (f.kind === 'barcolor') {
+                            ov.rules = (f.rules || []).map(r => ({ color: r.color, enabled: r.enabled !== false }));
+                            ov.alpha = f.alpha;
+                        }
+                        entry.styleOverrides = ov;
+                    }
+                    return entry;
                 }
                 return {
                     id: f.id,

@@ -340,10 +340,10 @@
         const signals = [];
         let curDir = 0;
 
-        // Pre-allocate small k-neighbor buffers for zero GC overhead
+        // Pre-allocate small k-neighbor buffers for zero GC overhead ([v150 P1-08] fixed causal startI=28 -> 0% length drift)
         const topDist = new Float64Array(kNeighbors);
         const topLab = new Int8Array(kNeighbors);
-        const startI = Math.max(28, n - 480);
+        const startI = 28;
 
         for (let i = startI; i < n; i++) {
             let filled = 0;
@@ -534,17 +534,17 @@
             const o = Number(c.open) || 0, cl = Number(c.close) || 0;
             return h > l ? Math.max(-60, Math.min(60, ((cl - o) / (h - l)) * 60)) : 0;
         });
-        const mfSma = computeSma(rawMf, Math.min(60, Math.max(14, Math.floor(n / 3))));
+        const mfSma = computeSma(rawMf, 60);
         const mfCloud = mfSma.map(v => (v != null ? v - 2.5 : 0));
 
-        // 3) Mihkel00 QQE MOD (RSI 6, Smooth 5, BB 50 x 0.35 gray deadband)
+        // 3) Mihkel00 QQE MOD (RSI 6, Smooth 5, BB 50 x 0.35 gray deadband — fixed causal bbLen=50)
         const rsi6 = computeRsi(closes, 6);
         const rsiMa = computeEma(rsi6, 5);
         const qqeZero = rsiMa.map(v => (v != null ? v - 50 : 0));
-        const bbMid = computeSma(qqeZero, Math.min(50, Math.max(14, Math.floor(n / 3))));
+        const bbLen = 50;
+        const bbMid = computeSma(qqeZero, bbLen);
         const bbUp = new Array(n).fill(3);
         const bbLo = new Array(n).fill(-3);
-        const bbLen = 50;
         for (let i = bbLen - 1; i < n; i++) {
             const mu = bbMid[i] || 0;
             let sq = 0;
@@ -670,14 +670,16 @@
 
         const fmtTvDate = (t, compact = true) => {
             if (typeof t === 'number' && Number.isFinite(t)) {
-                const d = new Date(t > 1e12 ? t : t * 1000);
-                const yy = String(d.getFullYear()).slice(-2);
-                const mm = String(d.getMonth() + 1).padStart(2, '0');
-                const dd = String(d.getDate()).padStart(2, '0');
-                const hh = String(d.getHours()).padStart(2, '0');
-                const mi = String(d.getMinutes()).padStart(2, '0');
-                if (hh !== '00' || mi !== '00') return compact ? `${mm}.${dd} ${hh}:${mi}` : `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`;
-                return compact ? `${yy}.${mm}.${dd}` : `${d.getFullYear()}-${mm}-${dd}`;
+                // [v150 P2-03] Deterministic KST formatting matching chart_scanner.js
+                const d = new Date((t > 1e12 ? t : t * 1000) + 9 * 3600 * 1000);
+                const yr = d.getUTCFullYear();
+                const yy = String(yr).slice(-2);
+                const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+                const dd = String(d.getUTCDate()).padStart(2, '0');
+                const hh = String(d.getUTCHours()).padStart(2, '0');
+                const mi = String(d.getUTCMinutes()).padStart(2, '0');
+                if (hh !== '00' || mi !== '00') return compact ? `${mm}.${dd} ${hh}:${mi}` : `${yr}-${mm}-${dd} ${hh}:${mi}`;
+                return compact ? `${yy}.${mm}.${dd}` : `${yr}-${mm}-${dd}`;
             }
             if (t && typeof t === 'object' && t.year && t.month && t.day) {
                 const mm = String(t.month).padStart(2, '0'), dd = String(t.day).padStart(2, '0');
@@ -1185,11 +1187,13 @@
         const mfi14 = computeMfi(candles, 14);
         const rsi14 = computeRsi(closes, 14);
         let volBars = 0;
+        const cumVolBars = new Int32Array(n);
         const volSum14 = new Float64Array(n);
         let rollingVol14 = 0;
         for (let i = 0; i < n; i++) {
             const v = Number(candles[i].volume) > 0 ? Number(candles[i].volume) : 0;
             if (v > 0) volBars++;
+            cumVolBars[i] = volBars;
             rollingVol14 += v;
             if (i >= 14) {
                 const oldV = Number(candles[i - 14].volume) > 0 ? Number(candles[i - 14].volume) : 0;
@@ -1197,9 +1201,8 @@
             }
             volSum14[i] = rollingVol14;
         }
-        const hasReliableVol = volBars >= n * 0.5;
 
-        // 1) AlphaTrend (KivancOzbilgic, coeff=1.0, period=14)
+        // 1) AlphaTrend (KivancOzbilgic, coeff=1.0, period=14 — prefix-causal volume reliability check)
         const alpha = new Array(n).fill(null);
         const alphaSignals = [];
         let atDir = 0;
@@ -1208,7 +1211,8 @@
             const upT = lows[i] - atr * 1.0;
             const dnT = highs[i] + atr * 1.0;
             const prev = alpha[i - 1] != null ? alpha[i - 1] : closes[i];
-            const useMfi = hasReliableVol && volSum14[i] > 0 && mfi14[i] != null;
+            const hasReliableVolBar = cumVolBars[i] >= (i + 1) * 0.5;
+            const useMfi = hasReliableVolBar && volSum14[i] > 0 && mfi14[i] != null;
             const mom = useMfi ? mfi14[i] : (rsi14[i] != null ? rsi14[i] : 50);
             alpha[i] = mom >= 50 ? Math.max(upT, prev) : Math.min(dnT, prev);
             if (i >= 17 && alpha[i - 2] != null && alpha[i - 3] != null) {

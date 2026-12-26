@@ -7897,12 +7897,22 @@
             if (!(capKrw > 0)) return '';
             const st = state.currentStock;
             const isOv = st ? isOverseasStock(st.code, st.market) : false;
-            const fx = 1380;
+            const fx = Number(
+                (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.getFxRate === 'function' && window.DajavataLiveQuotes.getFxRate())
+                || (window._dajavataLiveFxRate)
+                || (tdb && tdb.profile && (tdb.profile.exchangeRate || tdb.profile.usdKrwRate))
+                || 1380
+            );
             const riskBudget = isOv ? (capKrw * (riskPct / 100)) / fx : (capKrw * (riskPct / 100));
-            const qty = Math.floor(riskBudget / Math.abs(entryP - stopP));
+            const riskDist = Math.abs(entryP - stopP);
+            const qty = Math.floor(riskBudget / riskDist);
             if (!(qty > 0)) return '';
-            if (isOv) return ` · 권장 ${qty}주 ($${Math.round(qty * entryP).toLocaleString()})`;
-            return ` · 권장 ${qty.toLocaleString()}주 (${Math.round((qty * entryP) / 10000).toLocaleString()}만)`;
+            const isShortPos = stopP > entryP;
+            const tp1Px = isShortPos ? (entryP - riskDist * 1.5) : (entryP + riskDist * 1.5);
+            const tp2Px = isShortPos ? (entryP - riskDist * 3.0) : (entryP + riskDist * 3.0);
+            const fmtS = (v) => isOv ? `$${v.toFixed(2)}` : `${Math.round(v).toLocaleString()}`;
+            if (isOv) return ` · 권장 ${qty}주 ($${Math.round(qty * entryP).toLocaleString()}) · TP1 ${fmtS(tp1Px)} / TP2 ${fmtS(tp2Px)}`;
+            return ` · 권장 ${qty.toLocaleString()}주 (${Math.round((qty * entryP) / 10000).toLocaleString()}만) · TP1 ${fmtS(tp1Px)} / TP2 ${fmtS(tp2Px)}`;
         } catch (e) { return ''; }
     }
 
@@ -15298,6 +15308,7 @@
 
             // 하위 오실레이터 패널(MTF · Top5 · 클래식 · TV레전드) 실시간 십자선 동기화 + Alt+A 호버 가격 추적 + 2분할 MTF 동기화
             chart.subscribeCrosshairMove((param) => {
+                if (state._syncingOscXhair) return;
                 if (param && param.point && state.candlestickSeries) {
                     try {
                         const px = state.candlestickSeries.coordinateToPrice(param.point.y);
@@ -15850,8 +15861,8 @@
             : (hasCfsPng ? String(cfsCompactPng.names[0] || cfsCompactPng.summaryLine).slice(0, 22) : String(stock.theme || '대표 종목').split('/')[0].slice(0, 14));
         const kpi4Sub = hasV2Png && hasCfsPng
             ? String(cfsCompactPng.summaryLine).slice(0, 34)
-            : (v2OnlyPng.length > 1
-                ? String(v2OnlyPng[1]).slice(0, 34)
+            : (v23Png.length > 1
+                ? String(v23Png[1]).slice(0, 34)
                 : (hasCfsPng && cfsCompactPng.lines && cfsCompactPng.lines.length
                     ? String(cfsCompactPng.lines[0]).slice(0, 34)
                     : `${dsMeta.provider || (isOv ? 'US API' : 'KRX API')} · MFE ${tlSum.avgMfe !== null ? `+${tlSum.avgMfe.toFixed(1)}%` : '-'}`));
@@ -17156,11 +17167,7 @@
             if (state.replayPaper && !state.replayPaper._reportShown && clamped > prevIdx) {
                 if (state.replayPaper.pos && Number.isFinite(lastC.close) && lastC.close > 0) {
                     const p = state.replayPaper.pos;
-                    const pnlPct = p.side === 'short' ? ((p.entry - lastC.close) / p.entry) * 100 : ((lastC.close - p.entry) / p.entry) * 100;
-                    state.replayPaper.trades = (state.replayPaper.trades || 0) + 1;
-                    if (pnlPct > 0) state.replayPaper.wins = (state.replayPaper.wins || 0) + 1;
-                    state.replayPaper.cumPct = (state.replayPaper.cumPct || 0) + pnlPct;
-                    state.replayPaper.pos = null;
+                    recordReplayTrade(p.side, p.entry, lastC.close, '종료 자동 청산', String(lastC.time || ''));
                 }
                 if (state.replayPaper.trades > 0) {
                     state.replayPaper._reportShown = true;
@@ -19538,13 +19545,18 @@
                 const tVal = det.time != null ? det.time : null;
                 const src = String(det.source || '');
                 try {
-                    if (state.chart && state.candlestickSeries) {
-                        if (tVal != null && typeof state.chart.setCrosshairPosition === 'function') {
-                            const ds = state.currentDataset && state.currentDataset.candles;
-                            const hit = Array.isArray(ds) ? ds.find(c => String(c.time) === String(tVal)) : null;
-                            if (hit) state.chart.setCrosshairPosition(Number(hit.close) || 0, hit.time, state.candlestickSeries);
-                        } else if (tVal == null && typeof state.chart.clearCrosshairPosition === 'function') {
-                            state.chart.clearCrosshairPosition();
+                    if (state.chartInstance && state.candlestickSeries) {
+                        state._syncingOscXhair = true;
+                        try {
+                            if (tVal != null && typeof state.chartInstance.setCrosshairPosition === 'function') {
+                                const ds = state.currentCandles;
+                                const hit = Array.isArray(ds) ? ds.find(c => String(c.time) === String(tVal)) : null;
+                                if (hit) state.chartInstance.setCrosshairPosition(Number(hit.close) || 0, hit.time, state.candlestickSeries);
+                            } else if (tVal == null && typeof state.chartInstance.clearCrosshairPosition === 'function') {
+                                state.chartInstance.clearCrosshairPosition();
+                            }
+                        } finally {
+                            state._syncingOscXhair = false;
                         }
                     }
                 } catch (e) {}

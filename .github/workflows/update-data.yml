@@ -75,31 +75,56 @@ jobs:
             fi
           done
           rm -f dajavata/dist/data/analytics_db.json dajavata/dist/data/trader_cloud_db.json
-          # [v149 P1-25] Only stage SEO outputs when generate_seo_pages.py exits 0
+          # [v149 P1-25 / v150 P1-23] Only stage SEO outputs when generate_seo_pages.py exits 0; fully rollback untracked files on failure
           if python dajavata_backend/generate_seo_pages.py; then
             echo "SEO_OK=1" >> "$GITHUB_ENV"
           else
             echo "::warning::generate_seo_pages.py failed; preserving existing published SEO bundle"
-            git checkout -- dajavata/dist/themes dajavata/dist/briefing dajavata/dist/sitemap.xml dajavata/dist/llms.txt 2>/dev/null || true
+            git checkout -- dajavata/dist/themes dajavata/dist/briefing dajavata/dist/sitemap.xml dajavata/dist/llms.txt dajavata/dist/llms-full.txt dajavata/dist/rss.xml data/briefing_archive.json dajavata_backend/data/briefing_archive.json dajavata/dist/data/briefing_archive.json 2>/dev/null || true
+            git clean -fd -- dajavata/dist/themes dajavata/dist/briefing 2>/dev/null || true
             echo "SEO_OK=0" >> "$GITHUB_ENV"
           fi
+
+      - name: Smoke-validate backend AST & staged JSON integrity (v150 U-10)
+        run: |
+          python - << 'PY'
+          import ast, json, pathlib
+          root = pathlib.Path(".")
+          main_src = (root / "dajavata_backend" / "main.py").read_text(encoding="utf-8")
+          tree = ast.parse(main_src)
+          # Verify every _check_rate_limit call uses valid keyword arguments (prevents max_requests typo)
+          for node in ast.walk(tree):
+              if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_check_rate_limit":
+                  for kw in node.keywords:
+                      assert kw.arg in ("bucket", "client_ip", "max_req", "window_sec"), f"Invalid _check_rate_limit kwarg: {kw.arg}"
+          for fname in ("theme_cache.json", "all_stocks.json", "market_indices_cache.json", "quant_hub_cache.json"):
+              p = root / "dajavata" / "dist" / "data" / fname
+              if p.exists():
+                  data = json.loads(p.read_text(encoding="utf-8"))
+                  assert data, f"Empty JSON file: {p}"
+          print("[CI Smoke Gate] Backend AST & JSON integrity OK")
+          PY
 
       - name: Commit and push if changed
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json briefing_archive.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
+          PUBLIC_FILES="theme_cache.json all_stocks.json theme_details.json rrg_history.json market_indices_cache.json daily_briefing.json quant_hub_cache.json quant_hub_kr.json quant_hub_us.json quant_hub_calendar.json market_note_cache.json news_wire_cache.json news_ticker.json us_candles.json formula_library.json insights_db.json company_db.json learning_db.json books_db.json math_db.json"
           for f in $PUBLIC_FILES; do
             [ -f "data/$f" ] && git add "data/$f" || true
             [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true
             [ -f "dajavata/dist/data/$f" ] && git add "dajavata/dist/data/$f" || true
           done
           if [ "${SEO_OK:-0}" = "1" ]; then
+            for bp in "data/briefing_archive.json" "dajavata_backend/data/briefing_archive.json" "dajavata/dist/data/briefing_archive.json"; do
+              [ -f "$bp" ] && git add "$bp" || true
+            done
             [ -d "dajavata/dist/themes" ] && git add "dajavata/dist/themes" || true
             [ -d "dajavata/dist/briefing" ] && git add "dajavata/dist/briefing" || true
             [ -f "dajavata/dist/sitemap.xml" ] && git add "dajavata/dist/sitemap.xml" || true
             [ -f "dajavata/dist/llms.txt" ] && git add "dajavata/dist/llms.txt" || true
             [ -f "dajavata/dist/llms-full.txt" ] && git add "dajavata/dist/llms-full.txt" || true
+            [ -f "dajavata/dist/rss.xml" ] && git add "dajavata/dist/rss.xml" || true
           fi
           if ! git diff --staged --quiet; then
             git commit -m "Auto-update theme data [skip ci]"
@@ -113,7 +138,7 @@ jobs:
           fi
 
       - name: Ping IndexNow (batch POST verified published URLs only)
-        if: env.DATA_CHANGED == '1'
+        if: env.DATA_CHANGED == '1' && env.SEO_OK == '1'
         run: |
           # [v149 P2-10 / B1] Only ping actual existing briefing HTML date (never fabricate holiday/unwritten TODAY_YMD)
           LATEST_BRIEF=$(ls -1 dajavata/dist/briefing/20*.html 2>/dev/null | sort | tail -n 1 | sed 's#.*/##; s#\.html$##' || true)

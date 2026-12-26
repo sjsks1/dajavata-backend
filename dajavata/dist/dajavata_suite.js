@@ -924,7 +924,22 @@
                         </div>
                     </div>
 
-                    ${prefs.collapsed ? '' : `${routineTriageHtml}${routineEventRiskBannerHtml}
+                    ${prefs.collapsed ? '' : `${routineTriageHtml}${routineEventRiskBannerHtml}${(() => {
+                        // [v150 U-08] Surface 1 rotating user-authored book trading principle from Books Archive (0-LLM)
+                        try {
+                            const rawBp = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}');
+                            const entries = Object.entries(rawBp || {}).filter(([, v]) => v && typeof v.note === 'string' && v.note.trim().length >= 3);
+                            if (!entries.length) return '';
+                            const dayIdx = Math.floor(Date.now() / 86400000) % entries.length;
+                            const [postId, rec] = entries[dayIdx];
+                            const bookPost = Array.isArray(window.allBookPosts) ? window.allBookPosts.find(p => p && String(p.id) === String(postId)) : null;
+                            const bookTitle = (bookPost && ((bookPost.book_meta && bookPost.book_meta.bookTitle) || bookPost.title)) || '내 투자 서재';
+                            return `<div id="dj-routine-book-principle" style="margin:0 0 10px; padding:8px 12px; border-radius:9px; border:1px solid rgba(167,139,250,0.35); background:rgba(139,92,246,0.10); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
+                                <span>📖 <strong>오늘의 내 서재 원칙</strong> <em style="opacity:0.8;">(${esc(bookTitle)})</em> — ${esc(rec.note.trim().slice(0, 110))}</span>
+                                <span style="font-size:11px; opacity:0.75;">저장 원칙 ${entries.length}개</span>
+                            </div>`;
+                        } catch (e) { return ''; }
+                    })()}
                     <div class="dj-routine-grid">
                         <!-- 1. 글로벌·시장 심리 (한·미 통합 / 국장 / 미장 자율 전환) -->
                         <div class="dj-rbox">
@@ -2053,13 +2068,29 @@
             const origList = Array.isArray(cs.savedBackup && cs.savedBackup.holdings) ? cs.savedBackup.holdings : [];
             const origCodes = new Set(origList.map(h => String(h.code || '').toUpperCase()));
             const overlap = xrayState.holdings.filter(h => origCodes.has(String(h.code || '').toUpperCase())).map(h => h.name || h.code);
-            const origUsW = origList.filter(h => !/^\d{6}$/.test(String(h.code || ''))).reduce((a, b) => a + (Number(b.weight) || 0), 0);
-            const curUsW = xrayState.holdings.filter(h => !/^\d{6}$/.test(String(h.code || ''))).reduce((a, b) => a + (Number(b.weight) || 0), 0);
+            // [v150 P1-20] Use isUsStockSafe instead of !/^\d{6}$/ so alphanumeric KRX codes aren't misclassified as US
+            const origUsW = origList.filter(h => isUsStockSafe(h.code)).reduce((a, b) => a + (Number(b.weight) || 0), 0);
+            const curUsW = xrayState.holdings.filter(h => isUsStockSafe(h.code)).reduce((a, b) => a + (Number(b.weight) || 0), 0);
+            // [v150 U-06] What-If A/B Performance Delta pills against cached baseline KPIs
+            const bk = xrayState.baselineKpis;
+            let deltaHtml = '';
+            if (bk && res && Number.isFinite(res.cagr) && Number.isFinite(res.maxDD)) {
+                const dCagr = res.cagr - bk.cagr;
+                const dMdd = res.maxDD - bk.maxDD; // less negative = improvement
+                const dSharpe = (res.arithSharpe || 0) - (bk.sharpe || 0);
+                const pill = (lbl, val, suffix, good) => `<span style="padding:1px 7px; border-radius:999px; font-size:11px; font-weight:800; background:${good ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.16)'}; color:${good ? (isLightMode ? '#047857' : '#34d399') : (isLightMode ? '#b91c1c' : '#f87171')};">${lbl} ${val >= 0 ? '+' : ''}${val.toFixed(2)}${suffix}</span>`;
+                deltaHtml = `<div id="dj-xr-ab-delta" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+                    ${pill('CAGR', dCagr, '%p', dCagr >= 0)}
+                    ${pill('MDD', dMdd, '%p', dMdd >= 0)}
+                    ${pill('Sharpe', dSharpe, '', dSharpe >= 0)}
+                </div>`;
+            }
             return `
                 <div id="dj-xr-compare-banner" style="margin:0 0 12px; padding:10px 14px; border-radius:10px; border:1px solid rgba(56,189,248,0.45); background:${isLightMode ? '#eff6ff' : 'rgba(14,165,233,0.12)'}; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
                     <div style="font-size:12px; color:${isLightMode ? '#0f172a' : '#e0f2fe'}; line-height:1.5;">
                         <strong>🧪 임시 비교 세션:</strong> <b>${esc(cs.label || '퀀트 허브 비교')}</b> (원본 보유 포트폴리오는 안전하게 보존 중)
                         ${origList.length ? `<div style="font-size:11px; color:${isLightMode ? '#475569' : '#94a3b8'}; margin-top:2px;">기존 보유 대비 중복 ${overlap.length}종목${overlap.length ? `(${esc(overlap.slice(0, 3).join(', '))})` : ''} · 미국 비중 ${Math.round(origUsW)}% → ${Math.round(curUsW)}%</div>` : ''}
+                        ${deltaHtml}
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
                         <button type="button" class="dj-btn-primary" id="dj-xr-compare-commit" style="padding:5px 11px; font-size:11.5px;">💾 내 포트폴리오로 저장 적용</button>
@@ -2574,9 +2605,10 @@
             `}
         `;
 
-        // 이벤트 바인딩
+        // 이벤트 바인딩 ([v150 P1-20] Clear stale compareSession when user explicitly selects a preset)
         targetEl.querySelectorAll('[data-xray-preset]').forEach(btn => {
             btn.addEventListener('click', () => {
+                xrayState.compareSession = null;
                 const p = btn.getAttribute('data-xray-preset');
                 if (p === 'watchlist_val') {
                     try {
@@ -2757,13 +2789,19 @@
                 if (bak && Array.isArray(bak.holdings)) {
                     xrayState.holdings = bak.holdings.map(h => ({ ...h }));
                     xrayState.userEdited = !!bak.userEdited;
+                    if (bak.days != null) xrayState.days = bak.days;
+                    if (bak.initialMan != null) xrayState.initialMan = bak.initialMan;
+                    if (bak.monthlyMan != null) xrayState.monthlyMan = bak.monthlyMan;
+                    if (bak.rebalance != null) xrayState.rebalance = bak.rebalance;
+                    if (bak.benchmark != null) xrayState.benchmark = bak.benchmark;
+                    if (bak.fxMode != null) xrayState.fxMode = bak.fxMode;
                 } else {
                     syncXRayFromStorage(true);
                 }
                 xrayState.result = null;
                 xrayState.error = '';
                 renderPortfolioXRay(targetEl);
-                if (typeof window.showToast === 'function') window.showToast('↩️ 기존 보유 포트폴리오로 안전하게 복귀했습니다.');
+                if (typeof window.showToast === 'function') window.showToast('↩️ 기존 보유 포트폴리오 및 설정으로 안전하게 복귀했습니다.');
             });
         }
 
@@ -2820,6 +2858,14 @@
                     const map = {};
                     fetched.forEach(([c, rows]) => { if (rows) map[c] = rows; });
                     xrayState.result = runBacktestMath(map, clean, map[xrayState.benchmark] || null, xrayState, fxRows);
+                    // [v150 U-06] Cache baseline KPIs whenever non-compare run finishes for instant A/B delta comparison
+                    if (!xrayState.compareSession && xrayState.result && Number.isFinite(xrayState.result.cagr)) {
+                        xrayState.baselineKpis = {
+                            cagr: xrayState.result.cagr,
+                            maxDD: xrayState.result.maxDD,
+                            sharpe: xrayState.result.arithSharpe || 0
+                        };
+                    }
                 } catch (err) {
                     xrayState.error = `분석 오류: ${err && err.message ? err.message : '시세 조회에 실패했습니다.'}`;
                 } finally {
@@ -3865,6 +3911,7 @@
     }
 
     function reloadFromStorage() {
+        xrayState.compareSession = null;
         syncXRayFromStorage(true);
         syncCalcFromStorage(true);
     }
@@ -4622,12 +4669,15 @@
     function openXrayWithHoldings(rawHoldings, label = '') {
         try {
             const cleaned = (Array.isArray(rawHoldings) ? rawHoldings : [])
-                .map(h => ({
-                    code: String(h.code || h.ticker || h.symbol || '').trim().toUpperCase(),
-                    name: String(h.name || h.code || h.ticker || '').trim(),
-                    weight: Number(h.weight || 0),
-                    isUs: h.isUs != null ? Boolean(h.isUs) : !/^\d{6}$/.test(String(h.code || h.ticker || h.symbol || '').trim())
-                }))
+                .map(h => {
+                    const code = String(h.code || h.ticker || h.symbol || '').trim().toUpperCase();
+                    return {
+                        code,
+                        name: String(h.name || code).trim(),
+                        weight: Number(h.weight || 0),
+                        isUs: h.isUs != null ? Boolean(h.isUs) : isUsStockSafe(code)
+                    };
+                })
                 .filter(h => h.code);
             if (!cleaned.length) return false;
             const normalized = normalizeWeightsTo100(cleaned);
@@ -4637,7 +4687,13 @@
                     label: label || '비교 포트폴리오',
                     savedBackup: {
                         holdings: xrayState.holdings.map(h => ({ ...h })),
-                        userEdited: !!xrayState.userEdited
+                        userEdited: !!xrayState.userEdited,
+                        days: xrayState.days,
+                        initialMan: xrayState.initialMan,
+                        monthlyMan: xrayState.monthlyMan,
+                        rebalance: xrayState.rebalance,
+                        benchmark: xrayState.benchmark,
+                        fxMode: xrayState.fxMode
                     }
                 };
             } else {

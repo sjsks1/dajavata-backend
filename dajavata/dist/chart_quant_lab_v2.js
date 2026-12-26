@@ -241,17 +241,19 @@
     function formatCandleTime(t, compact = false) {
         const isIntraday = typeof state.tf === 'string' && /^(?:\d+[mh]|minute)/.test(state.tf);
         if (typeof t === 'number' && Number.isFinite(t)) {
-            const ms = t > 1e12 ? t : t * 1000;
+            // [v150 P2-03] Deterministic KST formatting matching chart_scanner.js
+            const ms = (t > 1e12 ? t : t * 1000) + 9 * 3600 * 1000;
             const d = new Date(ms);
-            const yy = String(d.getFullYear()).slice(-2);
-            const mm = String(d.getMonth() + 1).padStart(2, '0');
-            const dd = String(d.getDate()).padStart(2, '0');
+            const yr = d.getUTCFullYear();
+            const yy = String(yr).slice(-2);
+            const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+            const dd = String(d.getUTCDate()).padStart(2, '0');
             if (isIntraday) {
-                const hh = String(d.getHours()).padStart(2, '0');
-                const mi = String(d.getMinutes()).padStart(2, '0');
-                return compact ? `${mm}.${dd} ${hh}:${mi}` : `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`;
+                const hh = String(d.getUTCHours()).padStart(2, '0');
+                const mi = String(d.getUTCMinutes()).padStart(2, '0');
+                return compact ? `${mm}.${dd} ${hh}:${mi}` : `${yr}-${mm}-${dd} ${hh}:${mi}`;
             }
-            return compact ? `${yy}.${mm}.${dd}` : `${d.getFullYear()}-${mm}-${dd}`;
+            return compact ? `${yy}.${mm}.${dd}` : `${yr}-${mm}-${dd}`;
         }
         const dk = dateKey(t);
         if (!dk) return '';
@@ -2035,6 +2037,12 @@
         return activeOsc;
     }
 
+    function getOscCanvasTargetHeight(cv) {
+        const baseH = Math.max(95, Math.round(state.oscHeight || 165));
+        const card = cv && typeof cv.closest === 'function' ? cv.closest('.cql-v2-osc-card') : null;
+        return (card && card.classList.contains('is-expanded')) ? Math.max(300, baseH + 135) : baseH;
+    }
+
     function drawOscCanvas(cv, o, hoverRelIdx = -1) {
         if (!cv || !o || !state.candles.length) return;
         const candles = state.candles;
@@ -2044,7 +2052,7 @@
         const valid = slice.filter(v => v !== null && Number.isFinite(v));
 
         const cssW = Math.max(240, Math.round(cv.clientWidth || 520));
-        const cssH = Math.max(95, Math.round(state.oscHeight || 165));
+        const cssH = getOscCanvasTargetHeight(cv);
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
             cv.width = Math.round(cssW * dpr);
@@ -2359,7 +2367,7 @@
         activeOsc.forEach(o => {
             const cv = wrap.querySelector(`canvas[data-osc-id="${o.id}"]`);
             if (!cv) return;
-            cv.style.height = `${state.oscHeight}px`;
+            cv.style.height = `${getOscCanvasTargetHeight(cv)}px`;
             const pill = wrap.querySelector(`[data-osc-range="${o.id}"]`);
             if (pill) pill.textContent = rangeLabel;
             const tip = wrap.querySelector(`[data-osc-tip="${o.id}"]`);

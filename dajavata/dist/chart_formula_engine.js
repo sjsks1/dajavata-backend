@@ -2620,6 +2620,17 @@
                 if (r.hasLookahead) hasLookahead = true;
                 if (r.warnings && r.warnings.length) r.warnings.forEach(w => { if (!warnings.includes(w)) warnings.push(w); });
             }
+            // [v150 P2-05] Also validate embedded buySignalCode / sellSignalCode on indicator formulas
+            if (String(formula.buySignalCode || '').trim()) {
+                const rb = validateExpression(formula.buySignalCode, params, userFuncsList, 'osc');
+                if (!rb.ok) return { ok: false, error: `[내장 매수신호] ${rb.error}`, line: rb.line };
+                if (rb.hasLookahead) hasLookahead = true;
+            }
+            if (String(formula.sellSignalCode || '').trim()) {
+                const rs = validateExpression(formula.sellSignalCode, params, userFuncsList, 'osc');
+                if (!rs.ok) return { ok: false, error: `[내장 매도신호] ${rs.error}`, line: rs.line };
+                if (rs.hasLookahead) hasLookahead = true;
+            }
             return { ok: true, hasLookahead, warnings, plotCount: nonEmpty.length };
         }
         if (formula.kind === 'signal') {
@@ -2714,7 +2725,7 @@
         const fVer = formula.updatedAt || formula.id || '';
         const pStr = JSON.stringify(formula.params || {});
         const codeStr = formula.kind === 'indicator'
-            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.negColor || ''}:${p.width || ''}:${p.code || ''}` : '')).join('|') + `|BS:${formula.buySignalCode || ''}|SS:${formula.sellSignalCode || ''}`
+            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.negColor || ''}:${p.width || ''}:${p.code || ''}` : '')).join('|') + `|BS:${formula.buySignalCode || ''}|SS:${formula.sellSignalCode || ''}|BL:${formula.buyLabel || ''}|SL:${formula.sellLabel || ''}`
             : (formula.kind === 'barcolor'
                 ? `${formula.alpha || 0.9}|` + (formula.rules || []).map(r => (r && r.enabled !== false ? `${r.name || ''}:${r.color || ''}:${r.tip || ''}:${r.code || ''}` : '')).join('|')
                 : (formula.kind === 'shading'
