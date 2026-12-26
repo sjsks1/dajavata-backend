@@ -777,7 +777,7 @@ def update_llms_txt() -> None:
     additions = [
         (
             "https://dajavata.com/themes/",
-            "- [국내 증시 주도 테마 TOP 50 아카이브 (Static HTML)](https://dajavata.com/themes/): 코스피·코스닥 핵심 주도 테마 50종의 1일·3일 수급, 대장주, 구성 종목 PER/PBR 및 AI 차트 바로가기",
+            "- [국내 증시 전체 주도 테마 아카이브 (Static HTML)](https://dajavata.com/themes/): 코스피·코스닥 전체 264+ 주도 테마의 1일·3일 수급, 대장주, 구성 종목 PER/PBR 및 AI 차트 바로가기",
         ),
         (
             "https://dajavata.com/briefing/",
@@ -865,10 +865,10 @@ def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list)
                         f"      <description>{esc(brief_ymd)} 코스피·코스닥·나스닥·S&amp;P500·원달러 환율 및 당일 주도 테마 TOP 10 자동 리포트</description>\n"
                         "    </item>\n"
                     )
-                    anchor = "<item>"
-                    idx = rss_txt.find(anchor)
-                    if idx != -1:
-                        rss_txt = rss_txt[:idx] + item_xml + "    " + rss_txt[idx:]
+                    m_anchor = re.search(r"^[ \t]*<item>", rss_txt, flags=re.M)
+                    if m_anchor:
+                        idx = m_anchor.start()
+                        rss_txt = rss_txt[:idx] + item_xml + rss_txt[idx:]
                         changed = True
                 # Prune /briefing/ items beyond latest 14 to prevent unbounded rss.xml growth
                 brief_seen = 0

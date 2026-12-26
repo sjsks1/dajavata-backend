@@ -1166,23 +1166,6 @@ def is_valid_num(val):
     except Exception:
         return False
 
-def setup_korean_font():
-    import matplotlib.pyplot as plt
-    import matplotlib.font_manager as fm
-    font_names = ['Malgun Gothic', '맑은 고딕', 'NanumGothic', '나눔고딕', 'AppleGothic', 'DejaVu Sans']
-    system_fonts = [f.name for f in fm.fontManager.ttflist]
-    selected_font = None
-    for name in font_names:
-        if name in system_fonts:
-            selected_font = name
-            break
-    if selected_font:
-        plt.rc('font', family=selected_font)
-    else:
-        plt.rc('font', family='sans-serif')
-    plt.rc('axes', unicode_minus=False)
-    return selected_font
-
 def fetch_stock_data(symbol: str, count: int = 300):
     import pandas as pd
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={symbol}&timeframe=day&count={count}&requestType=0"

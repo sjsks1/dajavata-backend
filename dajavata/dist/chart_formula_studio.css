@@ -1041,6 +1041,7 @@ body.light-theme .cfs-vault-code-preview {
 
 /* Custom Lower Oscillator Drawer (reuses V2 2x2 grid language) */
 .cfs-osc-wrap {
+    flex-shrink: 0;
     margin-top: 10px;
     border-radius: 10px;
     border: 1px solid rgba(56, 189, 248, 0.28);

@@ -7,8 +7,6 @@ numpy
 requests
 beautifulsoup4
 lxml
-matplotlib
 finance-datareader
 python-dotenv
-notion-client
 aiohttp

@@ -1653,15 +1653,39 @@ body.light-theme .cs-mob-fs-title {
     }
 }
 
-/* [v136 P2-14] Mobile comfortable touch targets for compact tag/preset/range pills */
+/* [v136 P2-14 / v161 P2] Mobile comfortable touch targets (28px+) & horizontal table swipe hint */
 @media (max-width: 768px) {
     .sb-tag-pill,
     .nw-preset-chip,
-    .cs-range-btn {
+    .cs-range-btn,
+    .book-filter-pill,
+    .book-pref-chip,
+    .cfs-chip-btn,
+    .nw-chip-x,
+    .pro-tag-x,
+    .tw-chip-del {
         min-height: 28px !important;
+        min-width: 28px;
         padding-top: 4px !important;
         padding-bottom: 4px !important;
         display: inline-flex;
         align-items: center;
+        justify-content: center;
+    }
+
+    .tw-table-wrap::before,
+    .dj-table-wrap::before {
+        content: "← 좌우로 밀어 전체 컬럼 확인 →";
+        display: block;
+        font-size: 11px;
+        font-weight: 700;
+        color: #94a3b8;
+        padding: 4px 8px;
+        text-align: right;
+    }
+
+    body.light-theme .tw-table-wrap::before,
+    body.light-theme .dj-table-wrap::before {
+        color: #475569;
     }
 }

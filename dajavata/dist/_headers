@@ -113,6 +113,12 @@
 /dajavata_scorecard.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/dajavata_visual_v157.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/vendor/*
+  Cache-Control: public, max-age=604800, immutable
+
 /favicon.svg
   Cache-Control: public, max-age=604800
 

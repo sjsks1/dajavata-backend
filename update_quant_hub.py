@@ -533,51 +533,66 @@ def fetch_us_calendar_for_month(year: int, month: int):
     m_start = f"{year:04d}-{month:02d}-01"
     m_end = f"{year:04d}-{month:02d}-{last_day:02d}"
 
-    earn_raw = fetch_json(f"https://goodstock123.com/api/fundamentals/calendar-earnings?from={m_start}&to={m_end}&v=2", timeout=10, default={}) or {}
-    ipo_raw = fetch_json(f"https://goodstock123.com/api/fundamentals/calendar-ipos?from={m_start}&to={m_end}&v=1", timeout=8, default={}) or {}
-    split_raw = fetch_json(f"https://goodstock123.com/api/fundamentals/calendar-splits?board=1&from={m_start}&to={m_end}&v=1", timeout=8, default={}) or {}
-    div_raw = fetch_json(f"https://goodstock123.com/api/fundamentals/calendar-dividends?board=1&from={m_start}&to={m_end}&v=2", timeout=10, default={}) or {}
-    econ_raw = fetch_json(f"https://goodstock123.com/api/fundamentals/calendar-economic?from={m_start}&to={m_end}&v=1", timeout=8, default={}) or {}
-    tv_econ_rows = []
-    try:
-        tv_url = (
-            f"https://economic-calendar.tradingview.com/events"
-            f"?from={m_start}T00:00:00.000Z&to={m_end}T23:59:59.000Z&countries=US"
-        )
-        tv_resp = requests.get(
-            tv_url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Origin": "https://www.tradingview.com",
-                "Referer": "https://www.tradingview.com/",
-            },
-            timeout=10,
-        )
-        if tv_resp.status_code == 200:
-            tv_econ_rows = tv_resp.json().get("result") or []
-    except Exception:
-        tv_econ_rows = []
-    fx_econ_rows = []
-    try:
-        fx_url = (
-            f"https://calendar-api.fxstreet.com/en/api/v1/eventDates/"
-            f"{m_start}T00:00:00Z/{m_end}T23:59:59Z"
-            f"?&volatilities=NONE&volatilities=LOW&volatilities=MEDIUM&volatilities=HIGH&countries=US"
-        )
-        fx_resp = requests.get(
-            fx_url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Origin": "https://www.fxstreet.com",
-                "Referer": "https://www.fxstreet.com/",
-            },
-            timeout=10,
-        )
-        if fx_resp.status_code == 200:
-            data_fx = fx_resp.json()
-            fx_econ_rows = data_fx if isinstance(data_fx, list) else []
-    except Exception:
-        fx_econ_rows = []
+    def _fetch_tv_econ():
+        try:
+            tv_url = (
+                f"https://economic-calendar.tradingview.com/events"
+                f"?from={m_start}T00:00:00.000Z&to={m_end}T23:59:59.000Z&countries=US"
+            )
+            tv_resp = requests.get(
+                tv_url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Origin": "https://www.tradingview.com",
+                    "Referer": "https://www.tradingview.com/",
+                },
+                timeout=10,
+            )
+            if tv_resp.status_code == 200:
+                return tv_resp.json().get("result") or []
+        except Exception:
+            pass
+        return []
+
+    def _fetch_fx_econ():
+        try:
+            fx_url = (
+                f"https://calendar-api.fxstreet.com/en/api/v1/eventDates/"
+                f"{m_start}T00:00:00Z/{m_end}T23:59:59Z"
+                f"?&volatilities=NONE&volatilities=LOW&volatilities=MEDIUM&volatilities=HIGH&countries=US"
+            )
+            fx_resp = requests.get(
+                fx_url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Origin": "https://www.fxstreet.com",
+                    "Referer": "https://www.fxstreet.com/",
+                },
+                timeout=10,
+            )
+            if fx_resp.status_code == 200:
+                data_fx = fx_resp.json()
+                return data_fx if isinstance(data_fx, list) else []
+        except Exception:
+            pass
+        return []
+
+    # [v161 U-15] Parallelize all 7 monthly calendar HTTP calls (cuts CI runtime ~45-60s)
+    with ThreadPoolExecutor(max_workers=7) as cal_ex:
+        f_earn = cal_ex.submit(fetch_json, f"https://goodstock123.com/api/fundamentals/calendar-earnings?from={m_start}&to={m_end}&v=2", 10, {})
+        f_ipo = cal_ex.submit(fetch_json, f"https://goodstock123.com/api/fundamentals/calendar-ipos?from={m_start}&to={m_end}&v=1", 8, {})
+        f_split = cal_ex.submit(fetch_json, f"https://goodstock123.com/api/fundamentals/calendar-splits?board=1&from={m_start}&to={m_end}&v=1", 8, {})
+        f_div = cal_ex.submit(fetch_json, f"https://goodstock123.com/api/fundamentals/calendar-dividends?board=1&from={m_start}&to={m_end}&v=2", 10, {})
+        f_econ = cal_ex.submit(fetch_json, f"https://goodstock123.com/api/fundamentals/calendar-economic?from={m_start}&to={m_end}&v=1", 8, {})
+        f_tv = cal_ex.submit(_fetch_tv_econ)
+        f_fx = cal_ex.submit(_fetch_fx_econ)
+        earn_raw = f_earn.result() or {}
+        ipo_raw = f_ipo.result() or {}
+        split_raw = f_split.result() or {}
+        div_raw = f_div.result() or {}
+        econ_raw = f_econ.result() or {}
+        tv_econ_rows = f_tv.result() or []
+        fx_econ_rows = f_fx.result() or []
 
     # 1. Earnings: 일자별로 그룹핑하여 Key 종목 100% 보존 + 일반 종목 일자별 상위 25개 보존 (월말 누락 원천 방지)
     earn_by_date = {}
@@ -703,7 +718,7 @@ def fetch_us_calendar_for_month(year: int, month: int):
 
     # 1) 공휴일 조기발표·이전치 수정(Revision) 유령 필터 (±4일 내 동일 이벤트 actual 완료 시 actual=None 구 슬롯 제거)
     # 2) 후행 유령 필터(1~4일) + 3) 선행/인접 유령 필터(±3일 내 정상 행이 있는 actual=None & previous=None 임시 행 제거)
-    today_ord = (datetime.datetime.utcnow() + datetime.timedelta(hours=9)).date().toordinal()
+    today_ord = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date().toordinal()
     released_ev_days = {}
     released_ev_prev = {}
     solid_ev_days = {}
@@ -1085,7 +1100,7 @@ def main():
             "name": g.get("name"),
             "categories": g.get("categories", []),
             "category_ids": g.get("category_ids", []),
-            "quarter": ov.get("q", "2026-06-30"),
+            "quarter": ov.get("q") or f"{datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).year}-Q{max(1, ((datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).month - 1) // 3))}",
             "filed": ov.get("f", ""),
             "aum": aum,
             "count": ov.get("n", 0),

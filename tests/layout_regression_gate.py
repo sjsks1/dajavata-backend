@@ -90,6 +90,21 @@ def main():
                             errors.append(f"[{pname} {vpath}] 6개월 signature green lost: {m['rangeBg']}")
                         if m["chartH"] < 250:
                             errors.append(f"[{pname} {vpath}] Chart wrapper collapsed: {m['chartH']}px")
+                        # [v161] Also verify QHD top header NEVER wraps even when Compare Overlay is active
+                        cmp_wrapped = page.evaluate("""() => {
+                            const sel = document.getElementById('cs-compare-select');
+                            const badge = document.getElementById('cs-compare-alpha-badge');
+                            if (sel) sel.value = 'KOSPI';
+                            if (badge) { badge.style.display = 'inline-flex'; badge.textContent = 'RS Alpha +760.9%p · 상관 0.56'; }
+                            const t = document.querySelector('.cs-title-wrap')?.getBoundingClientRect();
+                            const c = document.querySelector('.cs-controls-right')?.getBoundingClientRect();
+                            const wrapped = !!(t && c && c.top > t.top + 10);
+                            if (sel) sel.value = '';
+                            if (badge) { badge.style.display = 'none'; badge.textContent = ''; }
+                            return wrapped;
+                        }""")
+                        if cmp_wrapped:
+                            errors.append(f"[{pname} {vpath}] Chart Scanner top header WRAPPED when Compare Overlay active!")
 
                     # 3. Light theme footer & emerald active range check
                     if pname == "hd-1440-light" and vpath == "/":

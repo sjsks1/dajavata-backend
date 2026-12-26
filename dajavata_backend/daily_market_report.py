@@ -1,5 +1,6 @@
 import os
 import asyncio
+from html import escape as html_escape
 from playwright.async_api import async_playwright
 import requests
 from dotenv import load_dotenv
@@ -120,7 +121,7 @@ async def generate_theme_etf_card(browser=None):
         
     boxes = ""
     for item in data:
-        name = item.get('etf_name', item.get('theme', ''))
+        name = html_escape(str(item.get('etf_name', item.get('theme', ''))))
         rate = item.get('change_rate', 0)
         color = format_color(rate)
         sign = "+" if rate > 0 else ""
@@ -145,7 +146,7 @@ async def generate_large_cap_card(browser=None):
         
     boxes = ""
     for item in data:
-        name = item.get('name', '')
+        name = html_escape(str(item.get('name', '')))
         rate = item.get('change_rate', 0)
         
         # Heatmap color logic
@@ -169,7 +170,7 @@ async def generate_large_cap_card(browser=None):
     issues_html = ""
     for item in issues:
         issues_html += f'''
-        <div class="issue-item"><span class="issue-stock">{item['stock']}:</span> {item['issue']}</div>
+        <div class="issue-item"><span class="issue-stock">{html_escape(str(item.get('stock', '')))}:</span> {html_escape(str(item.get('issue', '')))}</div>
         '''
         
     html = html.replace('{LARGECAP_BOXES}', boxes)
@@ -190,9 +191,9 @@ async def generate_sector_card(browser=None):
         sign = "+" if rate > 0 else ""
         boxes += f'''
         <div class="box">
-            <div class="box-title">{item['sector']}</div>
+            <div class="box-title">{html_escape(str(item.get('sector', '')))}</div>
             <div class="box-change {format_color(rate)}">{sign}{rate:.2f}%</div>
-            <div class="box-stocks">{item['rep_stocks']}</div>
+            <div class="box-stocks">{html_escape(str(item.get('rep_stocks', '')))}</div>
         </div>
         '''
         
@@ -212,10 +213,10 @@ async def generate_calendar_card(browser=None):
         list_html += f'''
         <div class="list-item">
             <div class="item-header">
-                <span class="item-time">{item['time']}</span>
-                <span class="item-event">{item['event']}</span>
+                <span class="item-time">{html_escape(str(item.get('time', '')))}</span>
+                <span class="item-event">{html_escape(str(item.get('event', '')))}</span>
             </div>
-            <div class="item-impact">{item['impact']}</div>
+            <div class="item-impact">{html_escape(str(item.get('impact', '')))}</div>
         </div>
         '''
         

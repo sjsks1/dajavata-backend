@@ -16,7 +16,9 @@
     const OSC_UI_KEY = 'dajavata_chart_quant_lab_v2_ui';
     const API_BASE = (typeof window.API_BASE === 'string' && window.API_BASE)
         ? window.API_BASE
-        : 'https://dajavata-backend.onrender.com';
+        : ((typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1'))
+            ? 'http://localhost:8001'
+            : 'https://dajavata-backend.onrender.com');
 
     const PACKS = [
         {
@@ -312,7 +314,7 @@
         const sym = isOverseas ? 'SPY' : '069500'; // KODEX 200 (KRX) / SPY (US)
         state.benchInFlight[key] = true;
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const tid = ctrl ? setTimeout(() => ctrl.abort(), 10000) : null;
+        const tid = ctrl ? setTimeout(() => ctrl.abort(), 28000) : null;
         fetch(`${API_BASE}/api/chart/${encodeURIComponent(sym)}?periodType=dayCandle&timeframe=dayCandle`, ctrl ? { signal: ctrl.signal } : {})
             .then(r => (r.ok ? r.json() : null))
             .then(data => {
@@ -1268,7 +1270,7 @@
 
     function computeDonchianTurtle(candles) {
         const n = candles.length;
-        if (n < 56) return null;
+        if (n < 21) return null;
         const atr20 = computeATR(candles, 20);
         const hi20 = new Array(n).fill(null);
         const lo20 = new Array(n).fill(null);
@@ -1597,10 +1599,11 @@
                     ctx.strokeStyle = col;
                     ctx.lineWidth = 1.1;
                     ctx.setLineDash([4, 3]);
-                    ctx.beginPath(); ctx.moveTo(xStart, y); ctx.lineTo(W - 72, y); ctx.stroke();
+                    const plotRightW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : (W - 72);
+                    ctx.beginPath(); ctx.moveTo(xStart, y); ctx.lineTo(plotRightW, y); ctx.stroke();
                     ctx.fillStyle = col;
                     ctx.font = 'bold 10px Pretendard, sans-serif';
-                    ctx.fillText(lbl, Math.max(xStart + 4, W - 185), y - 3);
+                    ctx.fillText(lbl, Math.max(xStart + 4, plotRightW - 115), y - 3);
                     ctx.restore();
                 };
                 drawGuide(lb.add1, '+0.5N 피라미딩', '#34d399');
@@ -1629,7 +1632,8 @@
                 ctx.strokeStyle = lv.dir > 0 ? 'rgba(16,185,129,0.55)' : 'rgba(244,63,94,0.55)';
                 ctx.setLineDash([3, 3]);
                 ctx.lineWidth = 1.1;
-                ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W - 72, y); ctx.stroke();
+                const plotRightW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : (W - 72);
+                ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(plotRightW, y); ctx.stroke();
                 ctx.restore();
             });
         }
@@ -1686,8 +1690,9 @@
                 ctx.setLineDash([5, 4]);
                 ctx.lineWidth = 1.2;
                 ctx.beginPath();
-                ctx.moveTo(x0, ySup); ctx.lineTo(W - 72, ySup);
-                ctx.moveTo(x0, yRes); ctx.lineTo(W - 72, yRes);
+                const plotRightW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : (W - 72);
+                ctx.moveTo(x0, ySup); ctx.lineTo(plotRightW, ySup);
+                ctx.moveTo(x0, yRes); ctx.lineTo(plotRightW, yRes);
                 ctx.stroke();
                 ctx.restore();
             }

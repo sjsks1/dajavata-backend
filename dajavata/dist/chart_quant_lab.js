@@ -13515,21 +13515,24 @@
             pushItem('levels', '📈', '커널 회귀 밴드', b, `${nwRes.posLabel}`);
         }
 
-        const v2ConsLevels = [
-            ...((window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
-                ? ((window.ChartQuantLabV2.getBottomAnalysisData().levels) || [])
-                : []),
-            ...((window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBottomAnalysisData === 'function')
-                ? ((window.ChartQuantLabV3.getBottomAnalysisData().levels) || [])
-                : [])
-        ];
-        const v2BullCnt = v2ConsLevels.filter(lv => lv.bias === 'bull').length;
-        const v2BearCnt = v2ConsLevels.filter(lv => lv.bias === 'bear').length;
-        const v2NeutCnt = v2ConsLevels.length - v2BullCnt - v2BearCnt;
-        const bullCnt = items.filter(x => x.bias === 'bull').length + v2BullCnt;
-        const neutCnt = items.filter(x => x.bias === 'neutral').length + v2NeutCnt;
-        const bearCnt = items.filter(x => x.bias === 'bear').length + v2BearCnt;
-        const totalCnt = Math.max(1, items.length + v2ConsLevels.length);
+        // [v161 P1-08] Keep V2 strictly V2-only (prevent V3 double-render) and include V3 + active Formula Library in top gauge
+        const v2ConsLevels = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+            ? ((window.ChartQuantLabV2.getBottomAnalysisData().levels) || [])
+            : [];
+        const v3ConsLevels = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBottomAnalysisData === 'function')
+            ? ((window.ChartQuantLabV3.getBottomAnalysisData().levels) || [])
+            : [];
+        const cfsConsLevels = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBottomAnalysisData === 'function')
+            ? ((window.ChartFormulaStudio.getBottomAnalysisData().levels) || [])
+            : [];
+        const extConsAll = [...v2ConsLevels, ...v3ConsLevels, ...cfsConsLevels];
+        const extBullCnt = extConsAll.filter(lv => lv && lv.bias === 'bull').length;
+        const extBearCnt = extConsAll.filter(lv => lv && lv.bias === 'bear').length;
+        const extNeutCnt = extConsAll.length - extBullCnt - extBearCnt;
+        const bullCnt = items.filter(x => x.bias === 'bull').length + extBullCnt;
+        const neutCnt = items.filter(x => x.bias === 'neutral').length + extNeutCnt;
+        const bearCnt = items.filter(x => x.bias === 'bear').length + extBearCnt;
+        const totalCnt = Math.max(1, items.length + extConsAll.length);
         const bullPct = (bullCnt / totalCnt) * 100;
         const neutPct = (neutCnt / totalCnt) * 100;
         const bearPct = (bearCnt / totalCnt) * 100;

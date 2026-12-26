@@ -56,6 +56,14 @@ def get_large_cap_heatmap(top_n=15):
         url = 'https://finance.naver.com/sise/sise_market_sum.naver'
         res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=15)
         res.encoding = 'euc-kr'
+        soup_cap = BeautifulSoup(res.text, 'html.parser')
+        name_to_code = {}
+        for a_tag in soup_cap.select('table.type_2 a.tltle[href*="code="]'):
+            href = a_tag.get('href', '')
+            if 'code=' in href:
+                c_val = href.split('code=')[-1].split('&')[0].strip()
+                if c_val:
+                    name_to_code[a_tag.get_text(strip=True)] = c_val
         dfs = pd.read_html(io.StringIO(res.text))
         
         # 종목명 기준 유효한 데이터만 필터링
@@ -63,8 +71,8 @@ def get_large_cap_heatmap(top_n=15):
         
         results = []
         for _, row in df_kospi.iterrows():
-            code = str(row.get('종목코드', '')).zfill(6) # 코드값이 숫자로 파싱되었을 경우 대비
-            name = row['종목명']
+            name = str(row['종목명']).strip()
+            code = name_to_code.get(name) or str(row.get('종목코드', '')).zfill(6)
             close = float(row['현재가'])
             
             # 등락률 파싱 (예: "+1.17%")

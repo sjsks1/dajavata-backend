@@ -1,12 +1,14 @@
 import FinanceDataReader as fdr
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+KST = timezone(timedelta(hours=9))
 
 def get_index_summary():
     """
     KOSPI, KOSDAQ, 환율 종가 및 등락률, 최근 20일 시세 데이터를 반환합니다.
     """
-    end_date = datetime.today()
+    end_date = datetime.now(KST)
     start_date = end_date - timedelta(days=60) # 주말 포함 넉넉히 60일 (거래일 기준 20일 확보 위해)
     
     start_str = start_date.strftime('%Y-%m-%d')

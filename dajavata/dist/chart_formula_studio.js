@@ -456,14 +456,32 @@
         }
     }
 
-    function onCandlesLoaded(candles, stock, isOverseas, tf) {
+    function onCandlesLoaded(candles, stock, isOverseas, tf, opts) {
+        const isReplayTick = !!(opts && opts.isReplayTick);
         state.candles = Array.isArray(candles) ? candles : [];
         state.stock = stock || null;
         state.isOverseas = !!isOverseas;
         state.tf = tf || '1D';
         state.datasetKey = `${stock ? stock.code : ''}|${state.tf}`;
-        state.visibleRange = null;
-        recomputeAllActive();
+        if (!isReplayTick) {
+            state.visibleRange = null;
+            recomputeAllActive();
+            return;
+        }
+        // [v161 P1-13] Fast canvas-only recompute on Bar Replay tick (no full toolbar/ribbon/osc innerHTML rebuild)
+        const V = window.ChartFormulaVault;
+        const E = window.ChartFormulaEngine;
+        if (!V || !E || !state.candles.length) return;
+        const ufs = V.getUserFunctions();
+        V.getActiveFormulas().forEach(f => {
+            if (!V.isHidden(f.id)) {
+                const ef = getEffectiveFormula(f);
+                state.results.set(f.id, E.evaluateFormula(ef, state.candles, ufs, `${state.datasetKey}|rp${state.candles.length}`, { isOverseas: state.isOverseas }));
+            }
+        });
+        if (document.getElementById('cfs-osc-wrap')?.classList.contains('is-visible')) {
+            scheduleOscRedraw();
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -1746,6 +1764,12 @@
         const toIdx = lr ? Math.min(N - 1, Math.ceil(lr.to) + 2) : N - 1;
         const hPx = ctx.canvas.clientHeight || ctx.canvas.height || 600;
         const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, (ctx.canvas.clientWidth || ctx.canvas.width) - 72);
+        const plotH = Math.max(40, hPx - 26);
+        // [v161 P1-09] Clip background shading & barcolors strictly inside plot area (never bleed over price/time axes)
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, plotW, plotH);
+        ctx.clip();
 
         let barSpan = 6;
         if (toIdx > fromIdx) {
@@ -1832,6 +1856,7 @@
                 ctx.restore();
             });
         }
+        ctx.restore();
     }
 
     function drawBetweenPlotsFill(ctx, arrA, arrB, fromIdx, toIdx, xOf, yOf, upColor, downColor) {
@@ -1888,6 +1913,11 @@
 
         const plotW = (typeof ts.width === 'function' && ts.width() > 60) ? ts.width() : Math.max(80, (ctx.canvas.clientWidth || ctx.canvas.width) - 72);
         const canvasH = ctx.canvas.clientHeight || ctx.canvas.height || 520;
+        // [v161 P1-09] Clip overlay lines & clouds strictly inside plot area
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, plotW, Math.max(40, canvasH - 26));
+        ctx.clip();
 
         // Sync lower custom oscillator range smoothly via rAF coalesce if visible range shifted
         const ui = V.getUiPrefs();
@@ -2100,6 +2130,7 @@
             });
             ctx.restore();
         }
+        ctx.restore();
     }
 
     // ------------------------------------------------------------------------

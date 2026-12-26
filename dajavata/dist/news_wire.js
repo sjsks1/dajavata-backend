@@ -1148,7 +1148,7 @@
                 <section class="nw-header">
                     <div class="nw-title-wrap">
                         <div class="nw-title-row">
-                            <h1 class="nw-title">⚡ 실시간 속보 · 공시 와이어</h1>
+                            <h2 class="nw-title">⚡ 실시간 속보 · 공시 와이어</h2>
                             <span class="nw-live-pill"><span class="nw-live-dot"></span>LIVE</span>
                         </div>
                         <p class="nw-subtitle">

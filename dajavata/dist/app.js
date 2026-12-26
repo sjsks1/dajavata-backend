@@ -2837,19 +2837,12 @@ document.addEventListener('DOMContentLoaded', () => {
                         return txt.trim().length > 0;
                     }).length;
                     if (!doneCnt && !readingCnt && !noteCnt && activePrefFilter === 'all') return '';
-                    const isLight = !!(document.body && document.body.classList.contains('light-theme'));
-                    const chipStyle = (key, darkBg, darkCol, lightBg, lightCol) => {
-                        const act = activePrefFilter === key;
-                        const bg = isLight ? lightBg : darkBg;
-                        const col = isLight ? lightCol : darkCol;
-                        return `padding:3px 9px; border-radius:999px; background:${bg}; color:${col}; font-weight:800; font-size:11.5px; cursor:pointer; border:1px solid ${act ? col : 'transparent'};`;
-                    };
-                    return `<div id="books-reading-summary-bar" style="margin-top:8px; display:flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
+                    return `<div id="books-reading-summary-bar" class="books-reading-summary-bar">
                         <strong style="color:var(--text-main);">📌 내 독서 현황</strong>
-                        <button type="button" data-book-pref-filter="done" style="${chipStyle('done', 'rgba(16,185,129,0.16)', '#34d399', '#d1fae5', '#047857')}">✅ 완독 ${doneCnt}권</button>
-                        <button type="button" data-book-pref-filter="reading" style="${chipStyle('reading', 'rgba(56,189,248,0.16)', '#38bdf8', '#e0f2fe', '#0369a1')}">📖 읽는 중 ${readingCnt}권</button>
-                        <button type="button" data-book-pref-filter="memo" style="${chipStyle('memo', 'rgba(167,139,250,0.18)', '#c4b5fd', '#ede9fe', '#6d28d9')}">📝 내 매매 원칙 ${noteCnt}개</button>
-                        ${activePrefFilter !== 'all' ? `<button type="button" data-book-pref-filter="all" style="padding:3px 8px; border-radius:999px; background:transparent; border:1px solid var(--border); color:var(--text-muted); font-size:11px; cursor:pointer;">✕ 필터 해제</button>` : ''}
+                        <button type="button" class="book-pref-chip is-done${activePrefFilter === 'done' ? ' is-active' : ''}" data-book-pref-filter="done">✅ 완독 ${doneCnt}권</button>
+                        <button type="button" class="book-pref-chip is-reading${activePrefFilter === 'reading' ? ' is-active' : ''}" data-book-pref-filter="reading">📖 읽는 중 ${readingCnt}권</button>
+                        <button type="button" class="book-pref-chip is-memo${activePrefFilter === 'memo' ? ' is-active' : ''}" data-book-pref-filter="memo">📝 내 매매 원칙 ${noteCnt}개</button>
+                        ${activePrefFilter !== 'all' ? `<button type="button" class="book-pref-chip is-clear" data-book-pref-filter="all">✕ 필터 해제</button>` : ''}
                     </div>`;
                 } catch (e) { return ''; }
             })();
@@ -2904,7 +2897,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else {
                     emptyTr.innerHTML = `<td colspan="10" style="padding: 32px 20px; text-align:center;">
                         <div style="color:var(--text-muted); font-size:14px; margin-bottom:12px;">선택한 분야에 등록된 북리뷰가 아직 없습니다.</div>
-                        <button type="button" id="books-reset-cat-btn" style="padding:7px 16px; border-radius:8px; background:rgba(245,158,11,0.16); border:1px solid rgba(245,158,11,0.45); color:#fcd34d; font-weight:700; cursor:pointer; font-family:inherit;">전체 북리뷰 보기</button>
+                        <button type="button" id="books-reset-cat-btn" class="book-read-btn" style="padding:7px 16px; border-radius:8px; font-weight:700; cursor:pointer; font-family:inherit;">전체 북리뷰 보기</button>
                     </td>`;
                 }
                 tbody.appendChild(emptyTr);
@@ -2941,9 +2934,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     myBookPref = bpAll && bpAll[String(post.id)] ? bpAll[String(post.id)] : null;
                 } catch (e) {}
                 const myStatusBadge = myBookPref && myBookPref.status === 'done'
-                    ? `<span style="font-size:11px; font-weight:800; padding:2px 7px; border-radius:999px; background:rgba(16,185,129,0.16); color:#34d399; border:1px solid rgba(16,185,129,0.35);">✅ 완독${myBookPref.rating ? ` ★${myBookPref.rating}` : ''}</span>`
+                    ? `<span class="book-status-badge is-done">✅ 완독${myBookPref.rating ? ` ★${myBookPref.rating}` : ''}</span>`
                     : (myBookPref && myBookPref.status === 'reading'
-                        ? `<span style="font-size:11px; font-weight:800; padding:2px 7px; border-radius:999px; background:rgba(56,189,248,0.16); color:#38bdf8; border:1px solid rgba(56,189,248,0.35);">📖 읽는 중${myBookPref.rating ? ` ★${myBookPref.rating}` : ''}</span>`
+                        ? `<span class="book-status-badge is-reading">📖 읽는 중${myBookPref.rating ? ` ★${myBookPref.rating}` : ''}</span>`
                         : '');
 
                 tr.innerHTML = `
@@ -2958,7 +2951,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <h3 style="margin-top: 0; margin-bottom: 8px; color: var(--text-main); font-size: 1.18rem;"><a href="/books/${encodeURIComponent(post.id)}" class="book-title-link" data-id="${escapeHtml(post.id)}" style="color:inherit; text-decoration:none;">${escapeHtml(post.title || '')}</a>${buildReadStatusPillHtml(post.id)}</h3>
                         <div class="book-preview-snippet" style="line-height: 1.65; color: var(--text-muted); font-size: 0.94rem;">${formattedContent}</div>
                         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px;">
-                            <button class="read-book-btn" data-id="${escapeHtml(post.id)}" style="background: rgba(245,158,11,0.14); border: 1px solid rgba(245,158,11,0.45); color: #fcd34d; padding: 6px 16px; border-radius: 6px; cursor: pointer; font-weight: 700;">서평 자세히 읽기</button>
+                            <button class="read-book-btn book-read-btn" data-id="${escapeHtml(post.id)}">서평 자세히 읽기</button>
                             ${toolMeta ? `<button type="button" class="book-tool-cta" data-book-tool="${escapeHtml(bm.linkedTool)}"><i class="ph ${toolMeta.icon}"></i> ${toolMeta.label}</button>` : ''}
                             ${adminBtnsHtml}
                         </div>
@@ -4204,7 +4197,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <span class="book-cat-badge ${catInfo.cls}" style="margin-left:6px;">${catInfo.icon} 투자 서재 · ${catInfo.label}</span>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                            <button id="snap-book-card-btn" type="button" style="background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.42); color:#7dd3fc; padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;" title="이 북리뷰의 핵심 통찰을 2x 고해상도 PNG 카드로 저장·공유">
+                            <button id="snap-book-card-btn" type="button" class="book-snap-btn" title="이 북리뷰의 핵심 통찰을 2x 고해상도 PNG 카드로 저장·공유">
                                 📸 북리뷰 카드
                             </button>
                             <button id="copy-book-link-btn" style="background:rgba(255,255,255,0.06); border:1px solid var(--border); color:var(--text-main); padding:4px 12px; border-radius:6px; cursor:pointer; font-size:12px; display:inline-flex; align-items:center; gap:5px; transition:all 0.2s ease;">
@@ -4249,9 +4242,9 @@ document.addEventListener('DOMContentLoaded', () => {
                                 </div>
                                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                                     <input type="text" id="book-pref-memo-inp" value="${escapeHtml(pref.memo || '')}" maxlength="160" placeholder="이 책에서 내 매매에 바로 적용할 1줄 원칙을 적어두세요 (브라우저 자동 저장)..." style="flex:1; min-width:200px; padding:6px 10px; border-radius:7px; border:1px solid var(--border); background:var(--bg-card); color:var(--text-main); font-size:12px;">
-                                    <button type="button" id="book-pref-pin-checklist" title="작성한 1줄 원칙을 트레이더 룸 오늘의 매매 체크리스트에 고정" style="padding:6px 11px; border-radius:7px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.14); color:#f59e0b; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap;">📌 매매 체크리스트 고정</button>
-                                    <button type="button" id="book-pref-exec-btn" data-bexec="${defExec.act}" style="padding:6px 12px; border-radius:7px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#10b981; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap;">${defExec.lbl} →</button>
-                                    <button type="button" id="book-pref-xray-btn" style="padding:6px 11px; border-radius:7px; border:1px solid rgba(139,92,246,0.4); background:rgba(139,92,246,0.12); color:#a78bfa; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap;">🧬 X-Ray 백테스트</button>
+                                    <button type="button" id="book-pref-pin-checklist" class="book-pin-btn" title="작성한 1줄 원칙을 트레이더 룸 오늘의 매매 체크리스트에 고정">📌 매매 체크리스트 고정</button>
+                                    <button type="button" id="book-pref-exec-btn" class="book-exec-btn" data-bexec="${defExec.act}">${defExec.lbl} →</button>
+                                    <button type="button" id="book-pref-xray-btn" class="book-xray-btn">🧬 X-Ray 백테스트</button>
                                     ${relTickers.map(tk => `<button type="button" class="book-pref-ticker-btn" data-bticker="${escapeHtml(tk)}" style="padding:5px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-card); color:var(--text-main); font-size:11.5px; font-weight:700; cursor:pointer;">📈 ${escapeHtml(tk)}</button>`).join('')}
                                 </div>
                             </div>
@@ -4264,8 +4257,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         ${formattedContent}
                     </div>
 
-                    <div class="insight-disclaimer-card" style="background:rgba(245,158,11,0.06); border-color:rgba(245,158,11,0.28);">
-                        <div class="insight-disclaimer-header" style="color:#fcd34d;">
+                    <div class="insight-disclaimer-card book-disclaimer-card">
+                        <div class="insight-disclaimer-header book-disclaimer-hdr">
                             <i class="ph-bold ph-books"></i> 투자 서재 · 북리뷰 안내 및 면책 고지
                         </div>
                         <p class="insight-disclaimer-text">

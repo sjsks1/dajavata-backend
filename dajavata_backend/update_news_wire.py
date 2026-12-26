@@ -385,6 +385,7 @@ def _preload_translate_cache_from_static() -> None:
     for p in [
         os.path.join(BASE_DIR, "data", "news_wire_cache.json"),
         os.path.join(BASE_DIR, "dajavata_backend", "data", "news_wire_cache.json"),
+        os.path.join(BASE_DIR, "dajavata", "dist", "data", "news_wire_cache.json"),
         os.path.join(SCRIPT_DIR, "data", "news_wire_cache.json"),
     ]:
         if not os.path.exists(p):
@@ -418,12 +419,15 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
         else:
             missing_idx.append(i)
 
+    tr_sess = requests.Session()
+    tr_sess.headers.update(HEADERS)
+
     def _call_translate(text_payload: str) -> str:
         enc = urllib.parse.quote(text_payload)
         # 1) Primary: clients5 dict-chrome-ex (works reliably even on cloud IPs)
         try:
             u1 = f"https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=ko&q={enc}"
-            r1 = requests.get(u1, headers=HEADERS, timeout=6)
+            r1 = tr_sess.get(u1, timeout=6)
             if r1.ok:
                 j1 = r1.json()
                 if isinstance(j1, list) and j1 and isinstance(j1[0], str):
@@ -435,7 +439,7 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
         # 2) Secondary: translate.googleapis.com gtx
         try:
             u2 = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ko&dt=t&q={enc}"
-            r2 = requests.get(u2, headers=HEADERS, timeout=6)
+            r2 = tr_sess.get(u2, timeout=6)
             if r2.ok:
                 arr = r2.json()
                 return "".join(seg[0] for seg in (arr[0] or []) if seg and seg[0])
@@ -448,38 +452,62 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
 
     def _run_chunk(idxs: List[int]) -> List[Tuple[int, str]]:
         res_pairs: List[Tuple[int, str]] = []
-        batch_lines = [texts[i].replace("\n", " ").strip() for i in idxs]
+        # [v161 P1-25] Use numbered delimiters [0] ... so Google Translate preserves item alignment
+        batch_lines = [f"[{k}] {texts[i].replace(chr(10), ' ').strip()}" for k, i in enumerate(idxs)]
         joined = "\n".join(batch_lines)
+        matched_map: Dict[int, str] = {}
         try:
             translated_full = _call_translate(joined)
-            lines = [ln.strip() for ln in translated_full.split("\n") if ln.strip()]
-            if len(lines) == len(idxs):
-                for idx_pos, ko_text in zip(idxs, lines):
-                    res_pairs.append((idx_pos, ko_text))
-            elif translated_full:
+            if translated_full:
+                for ln in translated_full.split("\n"):
+                    m_num = re.match(r"^\s*\[\s*(\d+)\s*\]\s*(.+)$", ln.strip())
+                    if m_num:
+                        k_num = int(m_num.group(1))
+                        ko_val = m_num.group(2).strip()
+                        if 0 <= k_num < len(idxs) and ko_val:
+                            matched_map[idxs[k_num]] = ko_val
+                # Fallback if delimiter stripped cleanly into exact line count
+                if len(matched_map) < len(idxs):
+                    raw_lines = [re.sub(r"^\s*\[\s*\d+\s*\]\s*", "", ln.strip()) for ln in translated_full.split("\n") if ln.strip()]
+                    if len(raw_lines) == len(idxs):
+                        for idx_pos, ko_text in zip(idxs, raw_lines):
+                            if idx_pos not in matched_map and ko_text:
+                                matched_map[idx_pos] = ko_text
+            # Single-item retry for any headline still missing Korean translation
+            unresolved = [idx_pos for idx_pos in idxs if idx_pos not in matched_map or not re.search(r"[가-힣]", matched_map[idx_pos])]
+            if unresolved:
                 with ThreadPoolExecutor(max_workers=4) as ex_fb:
-                    futs = {ex_fb.submit(_call_translate, texts[idx_pos].strip()): idx_pos for idx_pos in idxs}
+                    futs = {ex_fb.submit(_call_translate, texts[idx_pos].strip()): idx_pos for idx_pos in unresolved}
                     for fut, idx_pos in futs.items():
                         try:
                             ko1 = (fut.result() or "").strip()
                             if ko1:
-                                res_pairs.append((idx_pos, ko1))
+                                matched_map[idx_pos] = ko1
                         except Exception:
                             pass
+            for idx_pos in idxs:
+                if idx_pos in matched_map:
+                    res_pairs.append((idx_pos, matched_map[idx_pos]))
         except Exception as e:
             print(f"[Translate] batch error: {e}")
         return res_pairs
 
-    if chunks:
-        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex_tr:
-            for pairs in ex_tr.map(_run_chunk, chunks):
-                with _NW_CACHE_LOCK:
-                    for idx_pos, ko_text in pairs:
-                        if len(_TRANSLATE_CACHE) >= 2000:
-                            for old_k in list(_TRANSLATE_CACHE.keys())[:400]:
-                                _TRANSLATE_CACHE.pop(old_k, None)
-                        _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
-                        out[idx_pos] = ko_text
+    try:
+        if chunks:
+            with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex_tr:
+                for pairs in ex_tr.map(_run_chunk, chunks):
+                    with _NW_CACHE_LOCK:
+                        for idx_pos, ko_text in pairs:
+                            if len(_TRANSLATE_CACHE) >= 2000:
+                                for old_k in list(_TRANSLATE_CACHE.keys())[:400]:
+                                    _TRANSLATE_CACHE.pop(old_k, None)
+                            _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
+                            out[idx_pos] = ko_text
+    finally:
+        try:
+            tr_sess.close()
+        except Exception:
+            pass
     return out
 
 

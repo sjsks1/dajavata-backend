@@ -14,7 +14,7 @@
 - [기술적 분석 학습 아카데미](https://dajavata.com/learning/): 인터랙티브 3D 아이소메트릭 계측기 도해 포함 실전 차트·수급 학습 가이드
 - [투자 아카이브 · 투자 서재 · 북리뷰](https://dajavata.com/books/): 주식·경제·거시·부동산·투자심리 핵심 서적의 실전 서평, 별점, 한 줄 통찰 및 다자바타 도구 연계 아카이브
 - [데일리 증시 시황 브리핑 아카이브 (Static HTML)](https://dajavata.com/briefing/): 최근 14거래일 국내·글로벌 주요 지수 및 당일 주도 테마 TOP 10 일별 자동 리포트
-- [국내 증시 주도 테마 TOP 50 아카이브 (Static HTML)](https://dajavata.com/themes/): 코스피·코스닥 핵심 주도 테마 50종의 1일·3일 수급, 대장주, 구성 종목 PER/PBR 및 AI 차트 바로가기
+- [국내 증시 전체 주도 테마 아카이브 (Static HTML)](https://dajavata.com/themes/): 코스피·코스닥 전체 264+ 주도 테마의 1일·3일 수급, 대장주, 구성 종목 PER/PBR 및 AI 차트 바로가기
 
 ## 대표 기능 가이드 (Static HTML)
 - [DAJAVATA 기능 가이드 허브](https://dajavata.com/guide/)

@@ -773,10 +773,11 @@
         if (n < 2) return out;
         const step = Math.max(0.001, toScalar(stepVal, 0.02));
         const maxAf = Math.max(step, toScalar(maxVal, 0.2));
-        let isLong = H[1] >= H[0];
+        // [v161 P2] Strictly causal bar-0 SAR initialization (zero bar-1 lookahead)
+        let isLong = true;
         let af = step;
-        let ep = isLong ? H[1] : L[1];
-        let sar = isLong ? L[0] : H[0];
+        let ep = H[0];
+        let sar = L[0];
         out[0] = sar;
         for (let i = 1; i < n; i++) {
             sar = sar + af * (ep - sar);

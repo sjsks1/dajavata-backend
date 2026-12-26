@@ -971,3 +971,64 @@ body.light-theme .cs-mc-swap-mtf-btn {
         width: auto;
     }
 }
+
+
+/* [v161] Per-Tile Compare Overlay Button, Popover & RS Badge */
+.cs-mc-cmp-btn.is-active {
+    background: rgba(245, 158, 11, 0.22) !important;
+    color: #fbbf24 !important;
+    border-color: rgba(245, 158, 11, 0.55) !important;
+}
+body.light-theme .cs-mc-cmp-btn.is-active {
+    background: #fef3c7 !important;
+    color: #b45309 !important;
+    border-color: #f59e0b !important;
+}
+.cs-mc-cmp-pop {
+    position: absolute;
+    top: 38px;
+    right: 8px;
+    z-index: 60;
+    width: 288px;
+    max-width: calc(100% - 16px);
+    background: #0f172a;
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    border-radius: 10px;
+    padding: 9px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+body.light-theme .cs-mc-cmp-pop {
+    background: #ffffff;
+    border-color: #f59e0b;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+}
+.cs-mc-cmp-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+.cs-mc-cmp-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.cs-mc-cmp-badge {
+    font-size: 10.5px;
+    font-weight: 800;
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-radius: 5px;
+    padding: 1px 6px;
+    white-space: nowrap;
+}
+body.light-theme .cs-mc-cmp-badge {
+    color: #b45309;
+    background: #fffbeb;
+    border-color: #f59e0b;
+}

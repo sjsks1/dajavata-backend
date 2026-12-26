@@ -60,7 +60,8 @@
     letter-spacing: 0.5px;
 }
 
-.qh-title-row h1 {
+.qh-title-row h1,
+.qh-title-row .qh-page-title {
     font-size: 20px;
     font-weight: 800;
     margin: 0;

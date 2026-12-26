@@ -489,7 +489,7 @@
         }
         const url = `${API_BASE}/api/chart/${encodeURIComponent(code)}?periodType=${encodeURIComponent(cleanTf)}`;
         const ctrl = new AbortController();
-        const tm = setTimeout(() => ctrl.abort(), 16000);
+        const tm = setTimeout(() => ctrl.abort(), 28000);
         if (signal) signal.addEventListener('abort', () => ctrl.abort(), { once: true });
         try {
             const res = await fetch(url, { cache: 'no-cache', signal: ctrl.signal });
@@ -2086,7 +2086,12 @@
                 let badgeEl = metaEl.querySelector('.cs-mc-sig-badge');
                 try {
                     const slotTf = normalizeTf(state.tickers[slotIdx] && state.tickers[slotIdx].tf, state.timeframe);
-                    const sigRes = computeTileSignalsAndBacktest(candles, ind, slotTf);
+                    const indMask = ALL_IND_KEYS.filter(k => !!ind[k]).join(',');
+                    const lastC = candles[candles.length - 1];
+                    const sigKey = `${inst.code}|${slotTf}|${candles.length}|${lastC ? lastC.close : 0}|${indMask}`;
+                    const sigRes = (inst._sigCacheKey === sigKey && inst._sigCacheRes)
+                        ? inst._sigCacheRes
+                        : (inst._sigCacheKey = sigKey, inst._sigCacheRes = computeTileSignalsAndBacktest(candles, ind, slotTf));
                     const minIdx = Math.max(0, candles.length - 4);
                     const recent = (sigRes && Array.isArray(sigRes.signals))
                         ? sigRes.signals.filter(s => s.idx >= minIdx).sort((a, b) => b.idx - a.idx)
@@ -2538,12 +2543,29 @@
     // =========================================================================
     function formatPx(px, isUs) {
         if (!(px > 0)) return '-';
-        if (isUs) return `$${px.toFixed(2)}`;
+        if (isUs) return px < 1 ? `$${px.toFixed(4)}` : `$${px.toFixed(2)}`;
         return `${new Intl.NumberFormat('ko-KR').format(Math.round(px))}원`;
+    }
+
+    // [v161 P1-07] KST (+9h) intraday axis & crosshair formatter matching tile header readout
+    function fmtKstEpoch(time, shortTick) {
+        if (typeof time === 'number' && Number.isFinite(time)) {
+            const kst = new Date(time * 1000 + 9 * 3600 * 1000);
+            const mo = String(kst.getUTCMonth() + 1).padStart(2, '0');
+            const dd = String(kst.getUTCDate()).padStart(2, '0');
+            const hh = String(kst.getUTCHours()).padStart(2, '0');
+            const mi = String(kst.getUTCMinutes()).padStart(2, '0');
+            return shortTick ? `${mo}/${dd} ${hh}:${mi}` : `${kst.getUTCFullYear()}-${mo}-${dd} ${hh}:${mi}`;
+        }
+        if (time && typeof time === 'object' && time.year) {
+            return `${time.year}-${String(time.month).padStart(2, '0')}-${String(time.day).padStart(2, '0')}`;
+        }
+        return String(time || '');
     }
 
     function getThemeChartOpts(tileTf) {
         const isLight = document.body && document.body.classList.contains('light-theme');
+        const intra = isIntradayTf(tileTf);
         return {
             layout: {
                 background: { type: 'solid', color: isLight ? '#ffffff' : '#0b101b' },
@@ -2554,8 +2576,14 @@
                 vertLines: { color: isLight ? 'rgba(15,23,42,0.06)' : 'rgba(148,163,184,0.08)' },
                 horzLines: { color: isLight ? 'rgba(15,23,42,0.06)' : 'rgba(148,163,184,0.08)' }
             },
+            localization: intra ? { timeFormatter: (t) => fmtKstEpoch(t, false) } : undefined,
             rightPriceScale: { borderColor: isLight ? '#cbd5e1' : 'rgba(148,163,184,0.18)' },
-            timeScale: { borderColor: isLight ? '#cbd5e1' : 'rgba(148,163,184,0.18)', timeVisible: isIntradayTf(tileTf) },
+            timeScale: {
+                borderColor: isLight ? '#cbd5e1' : 'rgba(148,163,184,0.18)',
+                timeVisible: intra,
+                secondsVisible: false,
+                ...(intra ? { tickMarkFormatter: (t) => fmtKstEpoch(t, true) } : {})
+            },
             crosshair: { mode: 0 },
             handleScroll: { mouseWheel: true, pressedMouseMove: true },
             handleScale: { mouseWheel: true, pinch: true }
@@ -2749,13 +2777,20 @@
         return next;
     }
 
+    let _activePopCleanup = null;
+    function cleanupActivePopovers() {
+        if (typeof _activePopCleanup === 'function') {
+            try { _activePopCleanup(); } catch (e) {}
+            _activePopCleanup = null;
+        }
+        document.querySelectorAll('.cs-mc-ind-pop, .cs-mc-swap-pop, .cs-mc-cmp-pop').forEach(el => el.remove());
+    }
+
     function openIndicatorPopover(anchorEl, slotIdx) {
         const prev = document.querySelector('.cs-mc-ind-pop');
-        if (prev) {
-            const sameTarget = prev.getAttribute('data-ind-slot') === String(slotIdx == null ? 'global' : slotIdx);
-            prev.remove();
-            if (sameTarget) return;
-        }
+        const sameTarget = prev && prev.getAttribute('data-ind-slot') === String(slotIdx == null ? 'global' : slotIdx);
+        cleanupActivePopovers();
+        if (sameTarget) return;
         const isGlobal = slotIdx == null;
         const currentInd = isGlobal ? { ...state.indicators } : getTileIndicators(slotIdx);
         const host = isGlobal ? document.getElementById('cs-multichart-overlay') : anchorEl.closest('.cs-mc-tile');
@@ -2802,14 +2837,18 @@
         host.appendChild(pop);
 
         pop.addEventListener('click', (e) => e.stopPropagation());
+        let docTimer = null;
         const closePop = () => {
+            if (docTimer) { clearTimeout(docTimer); docTimer = null; }
             pop.remove();
             document.removeEventListener('click', onDocClick, true);
+            if (_activePopCleanup === closePop) _activePopCleanup = null;
         };
         const onDocClick = (e) => {
             if (!pop.contains(e.target) && !anchorEl.contains(e.target)) closePop();
         };
-        setTimeout(() => document.addEventListener('click', onDocClick, true), 10);
+        _activePopCleanup = closePop;
+        docTimer = setTimeout(() => { docTimer = null; document.addEventListener('click', onDocClick, true); }, 10);
 
         const closeBtn = pop.querySelector('[data-mc-ind-close]');
         if (closeBtn) closeBtn.addEventListener('click', closePop);
@@ -2964,8 +3003,7 @@
     }
 
     function openSwapPopover(tileEl, slotIdx) {
-        const prev = document.querySelector('.cs-mc-swap-pop');
-        if (prev) prev.remove();
+        cleanupActivePopovers();
         const pop = document.createElement('div');
         pop.className = 'cs-mc-swap-pop';
         pop.innerHTML = `
@@ -3031,16 +3069,233 @@
             closeSwapPop();
             refreshSingleTile(tileEl, slotIdx);
         });
+        let swapDocTimer = null;
         function closeSwapPop() {
+            if (swapDocTimer) { clearTimeout(swapDocTimer); swapDocTimer = null; }
             if (pop.parentNode) pop.remove();
             document.removeEventListener('click', onDocClick, true);
+            if (_activePopCleanup === closeSwapPop) _activePopCleanup = null;
         }
         const onDocClick = (e) => {
             if (!pop.contains(e.target) && !e.target.closest('[data-mc-swap]')) {
                 closeSwapPop();
             }
         };
-        setTimeout(() => document.addEventListener('click', onDocClick, true), 10);
+        _activePopCleanup = closeSwapPop;
+        swapDocTimer = setTimeout(() => { swapDocTimer = null; document.addEventListener('click', onDocClick, true); }, 10);
+    }
+
+    // [v161] Per-Tile & Bulk Compare Overlay Popover + Causal Normalized Overlay Engine for 4/6-Split MultiChart
+    const MC_COMPARE_PRESETS = [
+        { code: 'KOSPI', name: 'KOSPI' },
+        { code: 'KOSDAQ', name: 'KOSDAQ' },
+        { code: 'NASDAQ', name: 'NASDAQ' },
+        { code: 'SP500', name: 'S&P500' },
+        { code: 'SOX', name: 'SOX' },
+        { code: '005930', name: '삼성전자' },
+        { code: '000660', name: 'SK하이닉스' },
+        { code: 'NVDA', name: 'NVDA' },
+    ];
+
+    function clearTileCompareSeries(slotIdx) {
+        const inst = state.instances[slotIdx];
+        if (inst && inst.compareSeries && inst.chart) {
+            try { inst.chart.removeSeries(inst.compareSeries); } catch (e) {}
+            inst.compareSeries = null;
+        }
+        const tileEl = document.querySelector(`.cs-mc-tile[data-mc-slot="${slotIdx}"]`);
+        if (tileEl) {
+            const cmpBadge = tileEl.querySelector('.cs-mc-cmp-badge');
+            if (cmpBadge) cmpBadge.remove();
+            const cmpBtn = tileEl.querySelector('[data-mc-cmp]');
+            if (cmpBtn) {
+                cmpBtn.classList.remove('is-active');
+                cmpBtn.textContent = '⚔️ 비교';
+                cmpBtn.title = '이 분할 차트에 비교 오버레이 적용';
+            }
+        }
+    }
+
+    async function applyTileCompareOverlay(slotIdx) {
+        const inst = state.instances[slotIdx];
+        const item = state.tickers[slotIdx];
+        clearTileCompareSeries(slotIdx);
+        const cmp = item && item.compare;
+        if (!cmp || !cmp.code) return;
+
+        const tileEl = document.querySelector(`.cs-mc-tile[data-mc-slot="${slotIdx}"]`);
+        const cmpBtn = tileEl && tileEl.querySelector('[data-mc-cmp]');
+        if (cmpBtn) {
+            cmpBtn.classList.add('is-active');
+            cmpBtn.textContent = `⚔️ ${String(cmp.name || cmp.code).slice(0, 6)}`;
+            cmpBtn.title = `비교 중: ${cmp.name} (${cmp.code}) · 클릭하여 변경/해제`;
+        }
+        if (!inst || !inst.chart || !Array.isArray(inst.candles) || inst.candles.length < 5) return;
+
+        const reqToken = Date.now() + Math.random();
+        inst._cmpReqToken = reqToken;
+        try {
+            const cmpCandles = await fetchTileCandles(cmp.code, inst.tileTf, inst.abort ? inst.abort.signal : undefined);
+            if (!state.open || state.instances[slotIdx] !== inst || inst._cmpReqToken !== reqToken) return;
+            if (!Array.isArray(cmpCandles) || cmpCandles.length < 5) return;
+
+            const toNumKey = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
+            const base = inst.candles;
+            const cSorted = cmpCandles.map(c => ({ tk: toNumKey(c.time), close: Number(c.close) })).filter(x => Number.isFinite(x.tk) && x.close > 0);
+            if (cSorted.length < 5) return;
+
+            let ci = 0;
+            const matched = [];
+            for (let i = 0; i < base.length; i++) {
+                const bt = toNumKey(base[i].time);
+                while (ci + 1 < cSorted.length && cSorted[ci + 1].tk <= bt) ci++;
+                if (cSorted[ci].tk <= bt) {
+                    matched.push({ time: base[i].time, baseClose: base[i].close, cmpClose: cSorted[ci].close });
+                }
+            }
+            if (matched.length < 4) return;
+            const b0 = matched[0].baseClose;
+            const c0 = matched[0].cmpClose;
+            if (!(b0 > 0) || !(c0 > 0)) return;
+
+            const normPts = matched.map(m => ({ time: m.time, value: (m.cmpClose / c0) * b0 }));
+            const LWC = window.LightweightCharts;
+            const ser = inst.chart.addLineSeries({
+                color: '#f59e0b',
+                lineWidth: 1.8,
+                lineStyle: LWC ? LWC.LineStyle.Dashed : 2,
+                priceLineVisible: false,
+                lastValueVisible: true,
+                title: `vs ${String(cmp.name || cmp.code).slice(0, 8)}`
+            });
+            ser.setData(normPts);
+            inst.compareSeries = ser;
+
+            const lastM = matched[matched.length - 1];
+            const bRet = ((lastM.baseClose / b0) - 1) * 100;
+            const cRet = ((lastM.cmpClose / c0) - 1) * 100;
+            const alpha = bRet - cRet;
+            const metaEl = tileEl && tileEl.querySelector('.cs-mc-tile-meta');
+            if (metaEl) {
+                let bEl = metaEl.querySelector('.cs-mc-cmp-badge');
+                if (!bEl) {
+                    bEl = document.createElement('span');
+                    bEl.className = 'cs-mc-cmp-badge';
+                    metaEl.appendChild(bEl);
+                }
+                bEl.textContent = `⚔️ vs ${String(cmp.name || cmp.code).slice(0, 8)} (${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)`;
+                bEl.title = `기간수익률: ${item.name} ${bRet >= 0 ? '+' : ''}${bRet.toFixed(1)}% vs ${cmp.name} ${cRet >= 0 ? '+' : ''}${cRet.toFixed(1)}% (RS Alpha ${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)`;
+            }
+        } catch (e) {}
+    }
+
+    function openComparePopover(tileEl, slotIdx) {
+        const prev = document.querySelector('.cs-mc-cmp-pop');
+        const same = prev && prev.getAttribute('data-cmp-slot') === String(slotIdx);
+        cleanupActivePopovers();
+        if (same) return;
+
+        const curCmp = state.tickers[slotIdx] && state.tickers[slotIdx].compare;
+        const pop = document.createElement('div');
+        pop.className = 'cs-mc-cmp-pop';
+        pop.setAttribute('data-cmp-slot', String(slotIdx));
+        pop.innerHTML = `
+            <div class="cs-mc-ind-pop-head">
+                <span>⚔️ 타일 #${slotIdx + 1} 비교 오버레이</span>
+                <button type="button" class="cs-mc-mini-btn" data-mc-cmp-close>✕</button>
+            </div>
+            <div class="cs-mc-cmp-presets">
+                ${MC_COMPARE_PRESETS.map(p => `<button type="button" class="cs-mc-mini-btn${curCmp && curCmp.code === p.code ? ' active' : ''}" data-cmp-pick="${esc(p.code)}" data-cmp-name="${esc(p.name)}">${esc(p.name)}</button>`).join('')}
+            </div>
+            <input type="text" class="cs-mc-swap-inp" placeholder="비교 종목 검색 (예: 삼성전자, NVDA, KOSPI)..." autocomplete="off">
+            <div class="cs-mc-swap-list"></div>
+            <div class="cs-mc-cmp-foot">
+                ${curCmp ? `<button type="button" class="cs-mc-mini-btn" data-cmp-clear="one">✕ 이 타일 비교 해제</button>` : ''}
+                <button type="button" class="cs-mc-mini-btn" data-cmp-clear="all">전체 비교 해제</button>
+            </div>
+        `;
+        tileEl.appendChild(pop);
+
+        const inp = pop.querySelector('.cs-mc-swap-inp');
+        const listEl = pop.querySelector('.cs-mc-swap-list');
+        const renderSearch = (q) => {
+            const term = String(q || '').trim().toLowerCase();
+            const pool = getSearchPool();
+            let hits = term
+                ? pool.filter(x => x.name.toLowerCase().includes(term) || x.code.toLowerCase().includes(term)).slice(0, 12)
+                : [...MC_COMPARE_PRESETS.slice(0, 4), ...PRESET_KR_TOP6.slice(0, 2), ...PRESET_US_TOP6.slice(0, 2)];
+            if (term && !hits.length && /^[a-z0-9.\-^]{1,12}$/i.test(term)) {
+                hits = [{ code: term.toUpperCase(), name: term.toUpperCase() }];
+            }
+            listEl.innerHTML = hits.map(x => `
+                <div class="cs-mc-swap-row">
+                    <button type="button" class="cs-mc-swap-item" data-cmp-pick="${esc(x.code)}" data-cmp-name="${esc(x.name)}">
+                        <span>${esc(x.name)}</span>
+                        <span style="color:#64748b; font-family:monospace;">${esc(x.code)}</span>
+                    </button>
+                    <button type="button" class="cs-mc-swap-all-btn" data-cmp-all="${esc(x.code)}" data-cmp-name="${esc(x.name)}" title="현재 ${state.layout}분할 모든 타일에 일괄 비교 적용">전체</button>
+                </div>
+            `).join('') || '<div style="padding:8px; font-size:11px; color:#94a3b8;">일치하는 종목이 없습니다</div>';
+        };
+        renderSearch('');
+        if (inp) {
+            inp.addEventListener('input', () => renderSearch(inp.value));
+            inp.focus();
+        }
+
+        let cmpDocTimer = null;
+        const closeCmpPop = () => {
+            if (cmpDocTimer) { clearTimeout(cmpDocTimer); cmpDocTimer = null; }
+            if (pop.parentNode) pop.remove();
+            document.removeEventListener('click', onDocClick, true);
+            if (_activePopCleanup === closeCmpPop) _activePopCleanup = null;
+        };
+        const onDocClick = (e) => {
+            if (!pop.contains(e.target) && !e.target.closest('[data-mc-cmp]')) closeCmpPop();
+        };
+        _activePopCleanup = closeCmpPop;
+        cmpDocTimer = setTimeout(() => { cmpDocTimer = null; document.addEventListener('click', onDocClick, true); }, 10);
+
+        pop.addEventListener('click', (e) => {
+            if (e.target.closest('[data-mc-cmp-close]')) { closeCmpPop(); return; }
+            const clr = e.target.closest('[data-cmp-clear]');
+            if (clr) {
+                const mode = clr.getAttribute('data-cmp-clear');
+                if (mode === 'all') {
+                    for (let i = 0; i < state.tickers.length; i++) {
+                        if (state.tickers[i]) state.tickers[i].compare = null;
+                        clearTileCompareSeries(i);
+                    }
+                } else {
+                    if (state.tickers[slotIdx]) state.tickers[slotIdx].compare = null;
+                    clearTileCompareSeries(slotIdx);
+                }
+                savePrefs();
+                closeCmpPop();
+                return;
+            }
+            const allBtn = e.target.closest('[data-cmp-all]');
+            if (allBtn) {
+                const cmpObj = { code: allBtn.getAttribute('data-cmp-all'), name: allBtn.getAttribute('data-cmp-name') };
+                for (let i = 0; i < state.layout; i++) {
+                    if (state.tickers[i]) {
+                        state.tickers[i].compare = { ...cmpObj };
+                        applyTileCompareOverlay(i);
+                    }
+                }
+                savePrefs();
+                closeCmpPop();
+                return;
+            }
+            const pickBtn = e.target.closest('[data-cmp-pick]');
+            if (pickBtn) {
+                const cmpObj = { code: pickBtn.getAttribute('data-cmp-pick'), name: pickBtn.getAttribute('data-cmp-name') };
+                if (state.tickers[slotIdx]) state.tickers[slotIdx].compare = cmpObj;
+                savePrefs();
+                closeCmpPop();
+                applyTileCompareOverlay(slotIdx);
+            }
+        });
     }
 
     function updateTileHeaderDom(tileEl, item) {
@@ -3147,10 +3402,16 @@
             const cSeries = chart.addCandlestickSeries({
                 upColor: '#ef4444', downColor: '#3b82f6',
                 borderUpColor: '#ef4444', borderDownColor: '#3b82f6',
-                wickUpColor: '#ef4444', wickDownColor: '#3b82f6'
+                wickUpColor: '#ef4444', wickDownColor: '#3b82f6',
+                priceFormat: isUs
+                    ? (last.close < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
+                    : { type: 'price', precision: 0, minMove: 1 }
             });
             cSeries.setData(candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
             rec.cSeries = cSeries;
+            if (item && item.compare && item.compare.code) {
+                applyTileCompareOverlay(slotIdx);
+            }
 
             const ovCv = document.createElement('canvas');
             ovCv.className = 'cs-mc-ov-canvas';
@@ -3213,7 +3474,8 @@
             code: String(it.code).trim().toUpperCase(),
             name: String(it.name || it.code),
             tf: normalizeTf(it.tf, state.timeframe),
-            indOverride: it.indOverride || null
+            indOverride: it.indOverride || null,
+            compare: (it.compare && it.compare.code) ? { code: String(it.compare.code).toUpperCase(), name: String(it.compare.name || it.compare.code) } : null
         }));
         const activeTickers = state.tickers.slice(0, state.layout);
         const uniformTf = getUniformActiveTf();
@@ -3281,6 +3543,7 @@
                                     ${TF_OPTIONS.map(opt => `<option value="${opt.k}"${opt.k === tf ? ' selected' : ''}>${opt.l}</option>`).join('')}
                                 </select>
                                 <button type="button" class="cs-mc-mini-btn${isCustomInd ? ' is-custom' : ''}" data-mc-tile-ind="${idx}" title="이 타일만의 보조지표 개별 설정 (${ALL_IND_KEYS.length}종)">⚙ ${countActiveIndicators(tileInd)}</button>
+                                <button type="button" class="cs-mc-mini-btn cs-mc-cmp-btn${it.compare ? ' is-active' : ''}" data-mc-cmp="${idx}" title="${it.compare ? `비교 중: ${esc(it.compare.name)} · 클릭하여 변경/해제` : '이 분할 차트에 비교 오버레이 적용'}">⚔️ ${it.compare ? esc(String(it.compare.name || it.compare.code).slice(0, 6)) : '비교'}</button>
                                 <button type="button" class="cs-mc-mini-btn cs-mc-an-btn" data-mc-analyze="${idx}" title="이 타일의 주기·지표 기준 타점 신호 및 0% 미래참조 백테스트 보기">🎯 분석</button>
                                 <button type="button" class="cs-mc-mini-btn" data-mc-swap="${idx}" title="이 타일의 종목 변경">⇄ 교체</button>
                                 <button type="button" class="cs-mc-mini-btn" data-mc-expand="${idx}" title="단일 AI 차트 스캐너에서 33대 지표로 확대 분석">🔍 확대 ↗</button>
@@ -3347,7 +3610,12 @@
                     }
                     return { t, idx, score };
                 });
+                const trackedOrigIdx = state.analyzedSlot;
                 scored.sort((a, b) => (b.score - a.score) || (a.idx - b.idx));
+                if (trackedOrigIdx != null) {
+                    const nextIdx = scored.findIndex(x => x.idx === trackedOrigIdx);
+                    state.analyzedSlot = nextIdx >= 0 ? nextIdx : null;
+                }
                 state.tickers = scored.map(x => x.t).concat(state.tickers.slice(activeCount));
                 savePrefs();
                 renderGrid();
@@ -3402,18 +3670,39 @@
                         ctx.fillText(`${px} ${chg}`, x + cellW - 14, y + 26);
                         ctx.textAlign = 'left';
                         const chartBox = tileEl.querySelector('.cs-mc-chart-box');
+                        const subStack = tileEl.querySelector('.cs-mc-sub-stack');
+                        const subVis = subStack && subStack.style.display !== 'none' && subStack.querySelectorAll('canvas').length > 0;
+                        const totalAvailH = cellH - 48;
+                        const mainDestH = subVis ? Math.round(totalAvailH * 0.72) : totalAvailH;
                         if (chartBox) {
                             const boxRect = chartBox.getBoundingClientRect();
                             const destW = cellW - 16;
-                            const destH = cellH - 48;
                             const sx = destW / Math.max(1, boxRect.width);
-                            const sy = destH / Math.max(1, boxRect.height);
+                            const sy = mainDestH / Math.max(1, boxRect.height);
                             chartBox.querySelectorAll('canvas').forEach(srcCv => {
                                 if (srcCv.width > 0 && srcCv.height > 0) {
                                     const cr = srcCv.getBoundingClientRect();
                                     if (cr.width <= 0 || cr.height <= 0) return;
                                     const dx = x + 8 + (cr.left - boxRect.left) * sx;
                                     const dy = y + 40 + (cr.top - boxRect.top) * sy;
+                                    const dw = cr.width * sx;
+                                    const dh = cr.height * sy;
+                                    try { ctx.drawImage(srcCv, dx, dy, dw, dh); } catch (e) {}
+                                }
+                            });
+                        }
+                        if (subVis && subStack) {
+                            const subRect = subStack.getBoundingClientRect();
+                            const destW = cellW - 16;
+                            const subDestH = totalAvailH - mainDestH - 4;
+                            const sx = destW / Math.max(1, subRect.width);
+                            const sy = subDestH / Math.max(1, subRect.height);
+                            subStack.querySelectorAll('canvas').forEach(srcCv => {
+                                if (srcCv.width > 0 && srcCv.height > 0) {
+                                    const cr = srcCv.getBoundingClientRect();
+                                    if (cr.width <= 0 || cr.height <= 0) return;
+                                    const dx = x + 8 + (cr.left - subRect.left) * sx;
+                                    const dy = y + 40 + mainDestH + 4 + (cr.top - subRect.top) * sy;
                                     const dw = cr.width * sx;
                                     const dh = cr.height * sy;
                                     try { ctx.drawImage(srcCv, dx, dy, dw, dh); } catch (e) {}
@@ -3449,6 +3738,10 @@
             const tileIndBtn = tileEl.querySelector('[data-mc-tile-ind]');
             if (tileIndBtn) {
                 tileIndBtn.addEventListener('click', (e) => { e.stopPropagation(); openIndicatorPopover(tileIndBtn, idx); });
+            }
+            const cmpBtn = tileEl.querySelector('[data-mc-cmp]');
+            if (cmpBtn) {
+                cmpBtn.addEventListener('click', (e) => { e.stopPropagation(); openComparePopover(tileEl, idx); });
             }
             const anBtn = tileEl.querySelector('[data-mc-analyze]');
             if (anBtn) {
@@ -3516,7 +3809,7 @@
         state.analyzedSlot = null;
         state.renderSeq++;
         disposeInstances();
-        document.querySelectorAll('.cs-mc-ind-pop, .cs-mc-swap-pop').forEach(el => el.remove());
+        cleanupActivePopovers();
         const ov = document.getElementById('cs-multichart-overlay');
         if (ov) {
             ov.classList.remove('is-open');
@@ -3556,6 +3849,18 @@
         new MutationObserver(() => { if (state.open) refreshTheme(); })
             .observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
+    // [v161 P2] Live-refresh MultiChart tiles when custom formulas change
+    const onFormulaChange = () => {
+        if (!state.open) return;
+        for (let i = 0; i < state.layout; i++) {
+            const ind = getTileIndicators(i);
+            if (ind && ind.customFormulas && state.instances[i] && state.instances[i].candles) {
+                applyTileIndicators(i);
+            }
+        }
+    };
+    window.addEventListener('dajavata:formula-recomputed', onFormulaChange);
+    window.addEventListener('dajavata:formula-vault-changed', onFormulaChange);
 
     window.ChartMultiChart = {
         VERSION: '1.4.0',

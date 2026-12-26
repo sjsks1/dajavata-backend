@@ -1,12 +1,14 @@
 import FinanceDataReader as fdr
 import pandas as pd
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+KST = timezone(timedelta(hours=9))
 
 THEME_ETF_MAP = {
     "2차전지": {"ticker": "305540", "name": "TIGER 2차전지테마"},
     "반도체": {"ticker": "091160", "name": "KODEX 반도체"},
     "의료AI/로봇": {"ticker": "447770", "name": "TIGER 글로벌의료AI"},
-    "우주항공": {"ticker": "439250", "name": "ARIRANG 우주항공&UAM"},
+    "우주항공": {"ticker": "439250", "name": "PLUS 우주항공&UAM"},
     "바이오/제약": {"ticker": "143860", "name": "TIGER 헬스케어"},
     "IT": {"ticker": "139260", "name": "TIGER IT"},
     "자동차": {"ticker": "091180", "name": "KODEX 자동차"},
@@ -22,7 +24,7 @@ def get_theme_etf_flows():
     """
     주요 테마별 ETF의 당일 등락률을 조회합니다.
     """
-    end_date = datetime.today()
+    end_date = datetime.now(KST)
     start_date = end_date - timedelta(days=10) # 10일치 (전일비 계산용)
     start_str = start_date.strftime('%Y-%m-%d')
     end_str = end_date.strftime('%Y-%m-%d')

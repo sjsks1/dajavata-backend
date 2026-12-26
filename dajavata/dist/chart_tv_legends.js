@@ -668,9 +668,10 @@
         if (gridEl) gridEl.style.display = collapsed ? 'none' : '';
         if (foldBtn) foldBtn.textContent = collapsed ? '▼ 펼치기' : '▲ 접기';
 
+        const isIntraSeries = Array.isArray(candles) && candles.length >= 2 && typeof candles[0].time === 'number' && typeof candles[1].time === 'number' && Math.abs(candles[1].time - candles[0].time) < 43200;
         const fmtTvDate = (t, compact = true) => {
             if (typeof t === 'number' && Number.isFinite(t)) {
-                // [v150 P2-03] Deterministic KST formatting matching chart_scanner.js
+                // [v150 P2-03 / v161 P2] Deterministic KST formatting; gate HH:MM on isIntraSeries (never drop 00:00 KST)
                 const d = new Date((t > 1e12 ? t : t * 1000) + 9 * 3600 * 1000);
                 const yr = d.getUTCFullYear();
                 const yy = String(yr).slice(-2);
@@ -678,7 +679,7 @@
                 const dd = String(d.getUTCDate()).padStart(2, '0');
                 const hh = String(d.getUTCHours()).padStart(2, '0');
                 const mi = String(d.getUTCMinutes()).padStart(2, '0');
-                if (hh !== '00' || mi !== '00') return compact ? `${mm}.${dd} ${hh}:${mi}` : `${yr}-${mm}-${dd} ${hh}:${mi}`;
+                if (isIntraSeries || hh !== '00' || mi !== '00') return compact ? `${mm}.${dd} ${hh}:${mi}` : `${yr}-${mm}-${dd} ${hh}:${mi}`;
                 return compact ? `${yy}.${mm}.${dd}` : `${yr}-${mm}-${dd}`;
             }
             if (t && typeof t === 'object' && t.year && t.month && t.day) {

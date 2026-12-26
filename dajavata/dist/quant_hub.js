@@ -557,7 +557,7 @@
             if (applyPriceMap(pmap)) {
                 const box = document.getElementById('quant-hub-container');
                 if (box && box.style.display !== 'none' && state.market === 'KR') {
-                    render();
+                    if (!shouldDeferAsyncRender(box)) render();
                 }
             }
         } catch (e) { }
@@ -657,7 +657,7 @@
             if (updated) {
                 const box = document.getElementById('quant-hub-container');
                 if (box && box.style.display !== 'none' && state.market === 'US') {
-                    render();
+                    if (!shouldDeferAsyncRender(box)) render();
                 }
             }
         } catch (e) { }
@@ -666,11 +666,36 @@
         }
     }
 
+    // [v161 P2] 비동기 시세 동기화 시 검색창·입력창 포커스(한글 IME 조합 포함) 탈취 방지
+    function shouldDeferAsyncRender(container) {
+        try {
+            const ae = document.activeElement;
+            if (!ae || !container || !container.contains(ae)) return false;
+            const tag = String(ae.tagName || '').toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ae.isContentEditable) {
+                state._pendingLiveRender = true;
+                if (!ae._qhBlurFlushBound) {
+                    ae._qhBlurFlushBound = true;
+                    ae.addEventListener('blur', () => {
+                        ae._qhBlurFlushBound = false;
+                        if (state._pendingLiveRender) {
+                            state._pendingLiveRender = false;
+                            const c = document.getElementById('quant-hub-container');
+                            if (c && c.style.display !== 'none') render();
+                        }
+                    }, { once: true });
+                }
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
     // 데이터 로드 (동일 출처 경량 분할 캐시 우선 + 인플라이트 중복 방지 + 통합 캐시 자동 폴백)
     async function ensureDataLoaded() {
         const _ls = state._loadedSlices || (state._loadedSlices = new Set());
         const _activeMktKey = state.market === 'US' ? 'us' : 'kr';
-        const _needCal = state.currentTab === 'quant-calendar';
+        const _needCal = state.currentTab === 'quant-calendar' && state.market === 'US';
         const _hasNeededSlice = !!(state.cache && _ls.has(_activeMktKey) && (!_needCal || _ls.has('calendar')));
         if (_hasNeededSlice) {
             syncKrQuantWithLatestStocks(state.cache);
@@ -748,7 +773,8 @@
             ];
             for (const u of cands) {
                 const ctrl = new AbortController();
-                const tid = setTimeout(() => ctrl.abort(), 3500);
+                const isApiFallback = u.startsWith(API_BASE);
+                const tid = setTimeout(() => ctrl.abort(), isApiFallback ? 25000 : 3800);
                 try {
                     const res = await fetch(u, { cache: 'no-cache', signal: ctrl.signal });
                     if (res.ok) {
@@ -763,10 +789,10 @@
             return null;
         };
 
-        // [v140 Upgrade 1] 경량 분할 캐시(KR 1.15MB / US 746KB / Calendar 724KB) 우선 로드 -> 실패 시 통합 2.6MB 폴백
+        // [v140 Upgrade 1 / v161 P2] 경량 분할 캐시(KR 1.15MB / US 746KB / US Calendar 724KB) 우선 로드 -> 실패 시 통합 2.6MB 폴백
         const _loadedSlices = state._loadedSlices || (state._loadedSlices = new Set());
         const needSlices = [state.market === 'US' ? 'us' : 'kr'];
-        if (state.currentTab === 'quant-calendar') needSlices.push('calendar');
+        if (state.currentTab === 'quant-calendar' && state.market === 'US') needSlices.push('calendar');
 
         // 통합 싱글톤 캐시가 이미 준비/진행 중이면 재사용 (중복 다운로드 방지)
         if (window._dajavataQuantHubCache && window._dajavataQuantHubCache.rising && window._dajavataQuantHubCache.rising.kr && window._dajavataQuantHubCache.rising.us && window._dajavataQuantHubCache.calendar) {
@@ -788,8 +814,9 @@
                     }
                 });
                 const activeMktKey = state.market === 'US' ? 'us' : 'kr';
+                const needCalSlice = state.currentTab === 'quant-calendar' && state.market === 'US';
                 const hasActiveSlice = !!(merged.rising && merged.rising[activeMktKey])
-                    && (state.currentTab !== 'quant-calendar' || !!(merged.calendar && Object.keys(merged.calendar).length > 0));
+                    && (!needCalSlice || !!(merged.calendar && Object.keys(merged.calendar).length > 0));
                 if (gotAny && hasActiveSlice) {
                     return finalizeCache(merged);
                 }
@@ -838,7 +865,8 @@
             }
 
             for (let i = 2; i < urls.length; i++) {
-                const parsed = await fetchCandidate(urls[i], 4500);
+                const u = urls[i];
+                const parsed = await fetchCandidate(u, u.startsWith(API_BASE) ? 25000 : 4500);
                 if (parsed) {
                     _loadedSlices.add('kr'); _loadedSlices.add('us'); _loadedSlices.add('calendar');
                     return finalizeCache(parsed);
@@ -878,7 +906,7 @@
                 <div class="qh-title-area">
                     <div class="qh-title-row">
                         <span class="qh-badge">${esc(meta.badge)}</span>
-                        <h1>${esc(meta.title)}</h1>
+                        <h2 class="qh-page-title">${esc(meta.title)}</h2>
                     </div>
                     <p class="qh-subtitle">${esc(meta.sub)} · <span style="opacity:0.8;">업데이트: ${esc(updatedStr)}</span></p>
                 </div>
@@ -3631,7 +3659,7 @@
 
         const _lsRender = state._loadedSlices || (state._loadedSlices = new Set());
         const _activeMktKeyR = state.market === 'US' ? 'us' : 'kr';
-        const _needSliceR = !state.cache || !_lsRender.has(_activeMktKeyR) || (state.currentTab === 'quant-calendar' && !_lsRender.has('calendar'));
+        const _needSliceR = !state.cache || !_lsRender.has(_activeMktKeyR) || (state.currentTab === 'quant-calendar' && state.market === 'US' && !_lsRender.has('calendar'));
         if (_needSliceR) {
             if (!state.cache) {
                 container.innerHTML = `
@@ -4400,6 +4428,7 @@
         },
 
         navigate(tabAction, opts = {}) {
+            window.QuantHub._navigatedOnce = true;
             state.currentTab = tabAction || 'quant-rising';
             if (opts && (opts.market === 'KR' || opts.market === 'US')) {
                 state.market = opts.market;
@@ -4412,15 +4441,18 @@
             const communityContainer = document.getElementById('community-hub-container');
             const proContainer = document.getElementById('pro-workspace-container');
             const marketNoteContainer = document.getElementById('market-note-container');
+            const formulaVaultContainer = document.getElementById('formula-vault-container');
 
             if (!quantHubContainer) return;
 
             if (defaultView) defaultView.style.display = 'none';
             if (traderWorkspace) traderWorkspace.style.display = 'none';
-            if (scannerContainer) scannerContainer.style.display = 'none';
+            if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+            else if (scannerContainer) scannerContainer.style.display = 'none';
             if (communityContainer) communityContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
             if (marketNoteContainer) marketNoteContainer.style.display = 'none';
+            if (formulaVaultContainer) formulaVaultContainer.style.display = 'none';
             if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
             else {
                 const nwEl = document.getElementById('news-wire-container');
@@ -4457,6 +4489,7 @@
     // URL 딥링크(?view=quant&tab=...&market=... 또는 ?view=quant-*)로 직접 진입하거나 지연 로드되었을 때 안전 초기화
     const _bootQuantHubDeepLink = () => {
         try {
+            if (window.QuantHub && window.QuantHub._navigatedOnce) return;
             const params = new URLSearchParams(window.location.search);
             const v = params.get('view');
             if (v === 'quant' || (v && v.startsWith('quant-'))) {

@@ -270,6 +270,11 @@ def collect_overnight_board() -> Dict[str, Any]:
         parsed = _parse_spark_item(sym, raw, name, group, unit)
         if not parsed:
             parsed = _fetch_yahoo_single_1d_fallback(sym, name, group, unit)
+        elif group == "futures" and abs(_to_float(parsed.get("changePct"), 0.0)) < 1e-6:
+            # [v161 P1-25] Weekend futures spark often returns flat 0.0%; check 5d close-to-close fallback
+            fb = _fetch_yahoo_single_1d_fallback(sym, name, group, unit)
+            if fb and abs(_to_float(fb.get("changePct"), 0.0)) >= 1e-6:
+                parsed = fb
         if sym == "KRW=X" and hana_fx:
             if parsed:
                 parsed["price"] = hana_fx["price"]
@@ -498,21 +503,34 @@ def collect_sentiment_and_adr(existing_cache: Dict[str, Any]) -> Dict[str, Any]:
     ]
 
     def _has_multi_day_gap(hist_rows: List[Dict[str, Any]], live_biz: str) -> bool:
-        if not hist_rows or not live_biz:
+        if not hist_rows:
             return False
-        try:
-            last_dt = datetime.strptime(str(hist_rows[-1].get("date") or ""), "%Y-%m-%d").date()
-            live_dt = datetime.strptime(str(live_biz), "%Y-%m-%d").date()
-            if live_dt <= last_dt:
-                return False
-            # [v138 P2-07] Count intervening weekdays instead of calendar days (>1 missing weekday -> backfill)
-            cur = last_dt + timedelta(days=1)
-            biz_days = 0
-            while cur < live_dt:
+        def _count_missing_weekdays(d1, d2) -> int:
+            if d2 <= d1:
+                return 0
+            cur = d1 + timedelta(days=1)
+            biz = 0
+            while cur < d2:
                 if cur.weekday() < 5:
-                    biz_days += 1
+                    biz += 1
                 cur += timedelta(days=1)
-            return biz_days > 1
+            return biz
+        try:
+            # [v161 P1-25] Check internal gaps within the recent 20-row ADR window (e.g. 12/11~12/17)
+            recent = hist_rows[-20:]
+            parsed_dts = []
+            for r in recent:
+                ds = str(r.get("date") or "")[:10]
+                if len(ds) == 10:
+                    parsed_dts.append(datetime.strptime(ds, "%Y-%m-%d").date())
+            for prev_d, next_d in zip(parsed_dts, parsed_dts[1:]):
+                if _count_missing_weekdays(prev_d, next_d) > 2:
+                    return True
+            if live_biz and parsed_dts:
+                live_dt = datetime.strptime(str(live_biz), "%Y-%m-%d").date()
+                if _count_missing_weekdays(parsed_dts[-1], live_dt) > 1:
+                    return True
+            return False
         except Exception:
             return False
 
@@ -710,7 +728,7 @@ def _build_upcoming_ipo_lockup_estimates(now_dt: datetime) -> List[Dict[str, Any
             cd = str(row.get("itemcode") or row.get("itemCode") or row.get("code") or "").strip()
             sosok = str(row.get("sosok") or "")
             mkt = str(row.get("marketType") or row.get("market") or ("KOSPI" if sosok == "0" else "KOSDAQ")).strip()
-            if nm and len(ld) == 10 and "스팩" not in nm and not re.search(r"^(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|PLUS|TIMEFOLIO|KIWOOM|1Q|WON|ETN)\b", nm, re.I):
+            if nm and len(ld) == 10 and "스팩" not in nm and "기업인수목적" not in nm and not re.search(r"^(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|ARIRANG|KOSEF|PLUS|TIMEFOLIO|TIME|KIWOOM|1Q|WON|KoAct|UNICORN|ETN)\b", nm, re.I):
                 raw_ipos.append({"code": cd, "name": nm, "market": mkt, "listedDate": ld})
     except Exception:
         pass
@@ -729,7 +747,7 @@ def _build_upcoming_ipo_lockup_estimates(now_dt: datetime) -> List[Dict[str, Any
                         nm = str(r.get("company") or r.get("name") or "").strip()
                         cd = str(r.get("symbol") or r.get("code") or "").strip()
                         mkt = str(r.get("exchange") or r.get("market") or "KOSDAQ").strip()
-                        if nm and len(ld) == 10 and "스팩" not in nm:
+                        if nm and len(ld) == 10 and "스팩" not in nm and "기업인수목적" not in nm and not re.search(r"^(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|ARIRANG|KOSEF|PLUS|TIMEFOLIO|TIME|KIWOOM|1Q|WON|KoAct|UNICORN|ETN)\b", nm, re.I):
                             raw_ipos.append({"code": cd, "name": nm, "market": mkt, "listedDate": ld})
                     if raw_ipos:
                         break
@@ -826,6 +844,7 @@ def collect_lockup_schedule() -> Dict[str, Any]:
             timeout=15,
         )
         root = ET.fromstring(resp)
+        seen_seibro = set()
         for data_el in root.findall(".//data"):
             res = data_el.find("result")
             if res is None:
@@ -844,6 +863,10 @@ def collect_lockup_schedule() -> Dict[str, Any]:
             reason = _gv("DUTY_SAFEDP_RACD") or "-"
             if not name or len(rel_dt) != 8 or rel_qty <= 0:
                 continue
+            dedupe_key = (rel_dt, code or name, rel_qty, reason)
+            if dedupe_key in seen_seibro:
+                continue
+            seen_seibro.add(dedupe_key)
             ratio = round((rel_qty / issu_qty) * 100.0, 2) if issu_qty > 0 else 0.0
             items.append({
                 "date": f"{rel_dt[:4]}-{rel_dt[4:6]}-{rel_dt[6:8]}",
@@ -1033,7 +1056,7 @@ def collect_market_valuation_and_funds(kp_today: Dict[str, Any], kq_today: Dict[
                         continue
                     # ETF/ETN/스팩/리츠 등 비상장 보통주 외 종목은 시장 PER/PBR/시총 합산 왜곡 방지를 위해 제외
                     st_name = str(st.get("name") or "")
-                    if re.search(r"(?:^|\s)(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|ARIRANG|KOSEF|PLUS|TIMEFOLIO|KIWOOM|ETN)\b|스팩\d*호", st_name, re.I):
+                    if re.search(r"(?:^|\s)(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|ARIRANG|KOSEF|PLUS|TIMEFOLIO|TIME|KIWOOM|1Q|WON|KoAct|UNICORN|ETN)\b|스팩\d*호|기업인수목적", st_name, re.I):
                         continue
                     # all_stocks.json의 marcap은 항상 원(KRW) 단위 -> 무조건 1e8으로 나누어 '억 원'으로 변환 (100억 미만 소형주 폭증 버그 영구 차단)
                     mc_eok = mc / 1e8
@@ -1520,11 +1543,12 @@ def _fetch_kalshi_macro_odds() -> Dict[str, Any]:
                 return None
             # Prefer the event with meaningful active probability or upcoming close
             chosen = evs[0]
-            if series == "KXRECSSNBER" and len(evs) >= 2:
-                # If current-year recession is already ~1%, prefer next year's active recession market
-                m0 = (evs[0].get("markets") or [{}])[0]
-                p0 = _to_float(m0.get("last_price_dollars"), 0.0)
-                if p0 <= 0.02 or p0 >= 0.98:
+            if series in ("KXRECSSNBER", "KXCPIYOY", "KXGDP") and len(evs) >= 2:
+                # [v161 P2] Skip already-settled events where all buckets are <=2% or >=98%
+                m0_list = evs[0].get("markets") or []
+                probs0 = [_to_float(m.get("last_price_dollars"), None) for m in m0_list]
+                probs0 = [p for p in probs0 if p is not None]
+                if probs0 and all(p <= 0.02 or p >= 0.98 for p in probs0):
                     chosen = evs[1]
 
             mkts = chosen.get("markets") or []

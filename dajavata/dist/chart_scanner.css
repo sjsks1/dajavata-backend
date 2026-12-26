@@ -3190,6 +3190,8 @@ body.light-theme .cql-quick-preset-sel option {
     font-weight: 700;
     cursor: pointer;
     outline: none;
+    max-width: 152px;
+    text-overflow: ellipsis;
     font-family: inherit;
 }
 .cs-compare-select option { background: #0f172a; color: #f8fafc; }
@@ -3929,6 +3931,7 @@ body.light-theme .cs-split-mtf-btn.active {
 #cs-chart-wrapper.cs-split-active .cs-chart-canvas-box {
     flex: 0 0 var(--split-mtf-main-pct, 62%);
     max-width: var(--split-mtf-main-pct, 62%);
+    overflow: hidden;
 }
 .cs-split-mtf-resizer {
     display: none;
@@ -3954,6 +3957,7 @@ body.light-theme .cs-split-mtf-btn.active {
     display: flex;
     flex-direction: column;
     position: relative;
+    z-index: 6;
     border-left: 1px solid rgba(56, 189, 248, 0.3);
     background: #0b0f19;
 }
@@ -6462,6 +6466,7 @@ body.light-theme .cs-kbd {
 }
 .cql-v2-osc-wrap {
     margin-top: 8px;
+    flex-shrink: 0;
     padding: 8px 10px 4px;
     border-radius: 10px;
     background: rgba(15, 23, 42, 0.82);
@@ -6978,4 +6983,10 @@ body.light-theme .cql-cons-micro-btn.is-alert {
     background: #fef3c7;
     color: #92400e;
     border-color: #d97706;
+}
+
+
+/* [v161 P1-18] Light theme drawing toolbar caret visibility */
+body.light-theme .cs-draw-caret {
+    border-bottom-color: rgba(15, 23, 42, 0.52) !important;
 }

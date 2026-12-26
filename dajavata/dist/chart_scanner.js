@@ -2531,7 +2531,6 @@
                                         <option value="prev_close">비교: 직전종가</option>
                                         <option value="daily_norm">비교: 일간정규화</option>
                                     </select>
-                                    <span id="cs-compare-alpha-badge" class="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 7px; border-radius:5px; font-family:monospace;"></span>
                                     <button type="button" class="cs-ind-btn cs-split-mtf-btn" id="cs-btn-split-mtf" title="데스크톱 전용: 추가 API 없이 상위 타임프레임(일봉→주봉 / 분봉→일봉) 2분할 동기화 차트">◫ 2분할 MTF</button>
                                     <button type="button" class="cs-ind-btn" id="cs-btn-multichart" title="관심종목·주도테마 4분할(2×2) / 6분할(3×2) 실시간 멀티차트 (Shift+클릭: 현재 종목 4분할 MTF 직행)">📺 4·6분할</button>
                                     <button type="button" class="cs-sc-pill-btn" id="cs-btn-scorecard-pill" title="DAJAVATA 0-LLM 5축 100점 정량 스코어카드 상세 보기">🏆 5축 진단</button>
@@ -2628,7 +2627,8 @@
                             <!-- 종목 헤더 동적 렌더링 -->
                         </div>
 
-                        <!-- 1:1 펀더멘털 & 상대강도 대결 비교 바 (비교 오버레이 활성화 시 자동 노출) -->
+                        <!-- 1:1 펀더멘털 & 상대강도 대결 비교 바 (비교 오버레이 활성화 시 자동 노출 · 상단 헤더 밀림 원천 차단) -->
+                        <span id="cs-compare-alpha-badge" class="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 9px; border-radius:6px; font-family:monospace; margin-bottom:4px; width:fit-content;"></span>
                         <div id="cs-compare-duel-bar" class="cs-compare-duel-bar" style="display:none;"></div>
 
                         <!-- 차트 범례 및 지표 토글 바 (app3.py 연동) -->
@@ -3141,12 +3141,14 @@
                                         <span class="cs-split-mtf-title" id="cs-split-mtf-title">◫ 주봉(1W)</span>
                                     </span>
                                     <span class="cs-split-mtf-head-right">
+                                        <button type="button" class="cs-split-mtf-mini-btn" id="cs-split-mtf-cmp-btn" aria-expanded="false" title="2분할 상위봉 차트 전용 비교 오버레이">⚔️ 비교</button>
                                         <button type="button" class="cs-split-mtf-mini-btn" id="cs-split-mtf-ind-btn" aria-expanded="false" title="2분할 차트 전용 지표 선택 (ICT·BB·슈퍼트렌드·VRVP·피보나치·퀀트랩 4종·RSI)">📊 지표</button>
                                         <button type="button" class="cs-split-mtf-mini-btn" id="cs-split-mtf-log-btn" title="2분할 차트 로그 스케일 전환">L</button>
                                         <button type="button" class="cs-split-mtf-close" id="cs-split-mtf-close" aria-label="2분할 MTF 닫기">✕</button>
                                     </span>
                                 </div>
                                 <div class="cs-split-mtf-ind-pop" id="cs-split-mtf-ind-pop" style="display:none;" role="dialog" aria-label="2분할 MTF 지표 설정"></div>
+                                <div class="cs-split-mtf-ind-pop" id="cs-split-mtf-cmp-pop" style="display:none;" role="dialog" aria-label="2분할 MTF 비교 오버레이"></div>
                                 <div class="cs-split-mtf-chart-wrap" id="cs-split-mtf-chart-wrap">
                                     <div class="cs-split-mtf-legend" id="cs-split-mtf-legend"></div>
                                     <div class="cs-split-mtf-chart" id="cs-split-mtf-chart"></div>
@@ -9518,7 +9520,7 @@
         if (BENCHMARK_SET.has(qUp) || qUp.startsWith('^')) {
             return { code: qUp, label: qUp };
         }
-        if (/^\d{6}$/.test(qUp)) {
+        if (/^[0-9][0-9A-Z]{5}$/.test(qUp)) {
             const pool = (Array.isArray(window.allStocks) && window.allStocks.length) ? window.allStocks : (state.universeStocks || []);
             const found = pool.find(s => s && String(s.code).toUpperCase() === qUp);
             return { code: qUp, label: found ? `${found.name} (${qUp})` : qUp };
@@ -9944,7 +9946,7 @@
                 badge.textContent = `⏳ ${niceLabel} 비교 로딩 중...`;
             }
             const ctrl = new AbortController();
-            const tid = setTimeout(() => ctrl.abort(), 16000);
+            const tid = setTimeout(() => ctrl.abort(), 28000);
             const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(compareSym)}?periodType=${periodType}`, { signal: ctrl.signal });
             clearTimeout(tid);
             if (myCompareSeq !== compareReqSeq) return;
@@ -10121,7 +10123,7 @@
             const maxLagLabel = maxLagSec === 0 ? '0분(정확 일치)' : (maxLagSec >= 86400 ? `${Math.round(maxLagSec / 86400)}일` : `${Math.round(maxLagSec / 60)}분`);
             const basisTag = cmpBasis === 'prev_close' ? ' [직전종가]' : (cmpBasis === 'daily_norm' ? ' [일간정규화]' : '');
             if (badge) {
-                badge.style.display = 'inline-block';
+                badge.style.display = 'none';
                 badge.className = `cs-compare-alpha-badge ${alpha >= 0 ? 'is-up' : 'is-down'}`;
                 badge.style.background = '';
                 badge.style.color = '';
@@ -15306,12 +15308,16 @@
 
             state.chartInstance = chart;
 
+            const lastMainPx = (dataset.candles && dataset.candles.length) ? Number(dataset.candles[dataset.candles.length - 1].close || 0) : 0;
             const candlestickSeries = chart.addCandlestickSeries({
                 upColor: '#ef4444',
                 downColor: '#3b82f6',
                 borderVisible: false,
                 wickUpColor: '#ef4444',
-                wickDownColor: '#3b82f6'
+                wickDownColor: '#3b82f6',
+                priceFormat: isOverseas
+                    ? (lastMainPx > 0 && lastMainPx < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
+                    : { type: 'price', precision: 0, minMove: 1 }
             });
 
             candlestickSeries.setData(dataset.candles);
@@ -17211,7 +17217,7 @@
             window.ChartQuantLabV3.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta, { isReplayTick: true });
         }
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function' && state.currentStock) {
-            window.ChartFormulaStudio.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
+            window.ChartFormulaStudio.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, { isReplayTick: true });
         }
         refreshMarkersAndSeries();
         redrawDrawings();
@@ -17911,6 +17917,14 @@
                     }
                 } else {
                     higherCandles = aggregateToHigherTfCandles(sourceCandles, '1D');
+                    if (!isReplay && state.currentStock && state._splitBg1dCode !== code && typeof fetchLiveChartDataset === 'function') {
+                        state._splitBg1dCode = code;
+                        fetchLiveChartDataset(state.currentStock, '1D').then(ds1d => {
+                            if (ds1d && Array.isArray(ds1d.candles) && ds1d.candles.length >= 10 && state.splitMtfEnabled && state.currentStock && state.currentStock.code === code) {
+                                renderSplitMtfChart();
+                            }
+                        }).catch(() => {});
+                    }
                 }
             }
         } else {
@@ -18261,6 +18275,10 @@
         }
         state.splitMtfSeries = null;
         state.splitMtfCandles = [];
+        if (state.splitMtfCompareSeries && state.splitMtfChart) {
+            try { state.splitMtfChart.removeSeries(state.splitMtfCompareSeries); } catch (e) {}
+            state.splitMtfCompareSeries = null;
+        }
         state.splitMtfPriceLines = [];
         state._splitMtfHorizSig = '';
         const box = document.getElementById('cs-split-mtf-chart');
@@ -18878,8 +18896,103 @@
                         pEl.style.display = 'none';
                         if (bEl) bEl.setAttribute('aria-expanded', 'false');
                     }
+                    const cpEl = document.getElementById('cs-split-mtf-cmp-pop');
+                    const cbEl = document.getElementById('cs-split-mtf-cmp-btn');
+                    if (cpEl && cpEl.style.display !== 'none') {
+                        cpEl.style.display = 'none';
+                        if (cbEl) cbEl.setAttribute('aria-expanded', 'false');
+                    }
                 });
             }
+        }
+        // [v161] 2-Split MTF dedicated Compare Overlay button & popover
+        const splitCmpBtn = container.querySelector('#cs-split-mtf-cmp-btn');
+        const splitCmpPop = container.querySelector('#cs-split-mtf-cmp-pop');
+        if (splitCmpBtn && splitCmpPop) {
+            const renderSplitCmpPop = () => {
+                const presets = [
+                    { code: 'KOSPI', name: 'KOSPI' }, { code: 'KOSDAQ', name: 'KOSDAQ' },
+                    { code: 'NASDAQ', name: 'NASDAQ' }, { code: 'SP500', name: 'S&P500' },
+                    { code: 'SOX', name: 'SOX' }, { code: '005930', name: '삼성전자' },
+                    { code: '000660', name: 'SK하이닉스' }, { code: 'NVDA', name: 'NVDA' }
+                ];
+                const cur = state.splitMtfCompare;
+                splitCmpPop.innerHTML = `
+                    <div class="cs-split-pop-sec">
+                        <div class="cs-split-pop-title" style="display:flex; justify-content:space-between; align-items:center;">
+                            <span>⚔️ 2분할 상위봉 비교 오버레이</span>
+                            ${cur ? '<button type="button" class="cs-split-mtf-mini-btn" id="cs-split-cmp-clear">✕ 해제</button>' : ''}
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; gap:4px; margin:6px 0;">
+                            ${presets.map(p => `<button type="button" class="cs-split-mtf-mini-btn${cur && cur.code === p.code ? ' active' : ''}" data-split-cmp-code="${p.code}" data-split-cmp-name="${p.name}">${p.name}</button>`).join('')}
+                        </div>
+                        <input type="text" id="cs-split-cmp-inp" placeholder="종목명·티커 검색 (예: 삼성전자, NVDA)..." autocomplete="off" style="width:100%; box-sizing:border-box; padding:5px 8px; border-radius:6px; border:1px solid rgba(148,163,184,0.35); background:rgba(15,23,42,0.8); color:#f8fafc; font-size:11.5px;">
+                        <div id="cs-split-cmp-list" style="display:flex; flex-direction:column; gap:3px; margin-top:6px; max-height:170px; overflow-y:auto;"></div>
+                    </div>
+                `;
+                const inp = splitCmpPop.querySelector('#cs-split-cmp-inp');
+                const listEl = splitCmpPop.querySelector('#cs-split-cmp-list');
+                const drawMatches = (q) => {
+                    const term = String(q || '').trim().toLowerCase();
+                    const pool = [
+                        ...(Array.isArray(window.allStocks) ? window.allStocks : []),
+                        ...(Array.isArray(state.overseasUniverse) && state.overseasUniverse.length ? state.overseasUniverse : OVERSEAS_STOCKS)
+                    ];
+                    const seen = new Set();
+                    const hits = [];
+                    for (let i = 0; i < pool.length && hits.length < 10; i++) {
+                        const s = pool[i];
+                        if (!s || !s.code) continue;
+                        const cd = String(s.code).toUpperCase();
+                        if (seen.has(cd)) continue;
+                        const nm = String(s.name || cd);
+                        if (!term || nm.toLowerCase().includes(term) || cd.toLowerCase().includes(term)) {
+                            seen.add(cd);
+                            hits.push({ code: cd, name: nm });
+                        }
+                    }
+                    if (term && !hits.length && /^[a-z0-9.\-^]{1,12}$/i.test(term)) {
+                        hits.push({ code: term.toUpperCase(), name: term.toUpperCase() });
+                    }
+                    listEl.innerHTML = hits.map(x => `<button type="button" class="cs-split-mtf-mini-btn" style="justify-content:space-between; display:flex; width:100%; text-align:left;" data-split-cmp-code="${escCsHtml(x.code)}" data-split-cmp-name="${escCsHtml(x.name)}"><span>${escCsHtml(x.name)}</span><span style="opacity:0.65; font-family:monospace;">${escCsHtml(x.code)}</span></button>`).join('');
+                };
+                drawMatches('');
+                if (inp) { inp.addEventListener('input', () => drawMatches(inp.value)); inp.focus(); }
+            };
+            splitCmpBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const indPopEl = document.getElementById('cs-split-mtf-ind-pop');
+                if (indPopEl) indPopEl.style.display = 'none';
+                const isOpen = splitCmpPop.style.display !== 'none';
+                if (isOpen) {
+                    splitCmpPop.style.display = 'none';
+                    splitCmpBtn.setAttribute('aria-expanded', 'false');
+                } else {
+                    renderSplitCmpPop();
+                    splitCmpPop.style.display = 'block';
+                    splitCmpBtn.setAttribute('aria-expanded', 'true');
+                }
+            });
+            splitCmpPop.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (e.target.closest('#cs-split-cmp-clear')) {
+                    state.splitMtfCompare = null;
+                    splitCmpPop.style.display = 'none';
+                    splitCmpBtn.setAttribute('aria-expanded', 'false');
+                    applySplitMtfCompareOverlay();
+                    return;
+                }
+                const pick = e.target.closest('[data-split-cmp-code]');
+                if (pick) {
+                    state.splitMtfCompare = {
+                        code: pick.getAttribute('data-split-cmp-code'),
+                        name: pick.getAttribute('data-split-cmp-name') || pick.getAttribute('data-split-cmp-code')
+                    };
+                    splitCmpPop.style.display = 'none';
+                    splitCmpBtn.setAttribute('aria-expanded', 'false');
+                    applySplitMtfCompareOverlay();
+                }
+            });
         }
         const logBtn = container.querySelector('#cs-split-mtf-log-btn');
         if (logBtn) {
@@ -19154,6 +19267,84 @@
         }
     }
 
+    async function applySplitMtfCompareOverlay() {
+        const cmpBtn = document.getElementById('cs-split-mtf-cmp-btn');
+        if (state.splitMtfCompareSeries && state.splitMtfChart) {
+            try { state.splitMtfChart.removeSeries(state.splitMtfCompareSeries); } catch (e) {}
+            state.splitMtfCompareSeries = null;
+        }
+        const legEl = document.getElementById('cs-split-mtf-legend');
+        if (legEl) legEl.querySelectorAll('.cs-split-cmp-chip').forEach(el => el.remove());
+
+        const cmp = state.splitMtfCompare;
+        if (!cmp || !cmp.code || !state.splitMtfChart || !Array.isArray(state.splitMtfCandles) || state.splitMtfCandles.length < 4) {
+            if (cmpBtn) { cmpBtn.classList.remove('active'); cmpBtn.textContent = '⚔️ 비교'; }
+            return;
+        }
+        if (cmpBtn) {
+            cmpBtn.classList.add('active');
+            cmpBtn.textContent = `⚔️ ${String(cmp.name || cmp.code).slice(0, 6)}`;
+        }
+        const mySeq = (state._splitCmpSeq = (state._splitCmpSeq || 0) + 1);
+        try {
+            const isLocal = (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+            const apiHost = (window.DAJAVATA_API_BASE || (isLocal ? 'http://localhost:8001' : 'https://dajavata-backend.onrender.com')).replace(/\/+$/, '');
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 28000);
+            const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(cmp.code)}?periodType=dayCandle`, { signal: ctrl.signal });
+            clearTimeout(tid);
+            if (mySeq !== state._splitCmpSeq || !state.splitMtfEnabled || !state.splitMtfChart) return;
+            if (!res.ok) return;
+            const json = await res.json();
+            const raw = (json && (json.priceInfos || json.candles)) || [];
+            if (!Array.isArray(raw) || raw.length < 5) return;
+
+            const toEpoch = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
+            const cmpRows = raw.map(r => {
+                const rawDt = String(r.localDate || r.date || r.time || '').replace(/\D/g, '');
+                const iso = rawDt.length >= 8 ? `${rawDt.slice(0, 4)}-${rawDt.slice(4, 6)}-${rawDt.slice(6, 8)}` : String(r.time || '');
+                const px = Number(r.closePrice ?? r.close ?? r.c ?? 0);
+                return { tk: toEpoch(iso), close: px };
+            }).filter(x => Number.isFinite(x.tk) && x.close > 0).sort((a, b) => a.tk - b.tk);
+            if (cmpRows.length < 4) return;
+
+            const base = state.splitMtfCandles;
+            let ci = 0;
+            const matched = [];
+            for (let i = 0; i < base.length; i++) {
+                const bt = toEpoch(base[i].time);
+                while (ci + 1 < cmpRows.length && cmpRows[ci + 1].tk <= bt) ci++;
+                if (cmpRows[ci].tk <= bt) {
+                    matched.push({ time: base[i].time, baseClose: base[i].close, cmpClose: cmpRows[ci].close });
+                }
+            }
+            if (matched.length < 4) return;
+            const b0 = matched[0].baseClose, c0 = matched[0].cmpClose;
+            if (!(b0 > 0) || !(c0 > 0)) return;
+            const pts = matched.map(m => ({ time: m.time, value: (m.cmpClose / c0) * b0 }));
+            const ser = state.splitMtfChart.addLineSeries({
+                color: '#f59e0b',
+                lineWidth: 1.9,
+                lineStyle: LightweightCharts.LineStyle.Dashed,
+                priceLineVisible: false,
+                lastValueVisible: true,
+                title: `vs ${String(cmp.name || cmp.code).slice(0, 8)}`
+            });
+            ser.setData(pts);
+            state.splitMtfCompareSeries = ser;
+
+            const lastM = matched[matched.length - 1];
+            const alpha = ((lastM.baseClose / b0) - 1) * 100 - ((lastM.cmpClose / c0) - 1) * 100;
+            if (legEl) {
+                const chip = document.createElement('span');
+                chip.className = 'cs-split-leg-chip cs-split-cmp-chip';
+                chip.style.cssText = 'color:#fbbf24; border-color:rgba(245,158,11,0.45); background:rgba(245,158,11,0.14);';
+                chip.textContent = `⚔️ vs ${String(cmp.name || cmp.code).slice(0, 8)} (${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)`;
+                legEl.appendChild(chip);
+            }
+        } catch (e) {}
+    }
+
     function renderSplitMtfChart() {
         destroySplitMtfChart();
         if (!state.splitMtfEnabled) return;
@@ -19188,12 +19379,17 @@
             },
             timeScale: { borderColor: themeOpts.timeScale.borderColor, timeVisible: false }
         });
+        const isSplitUs = !!(state.currentStock && isUsStockSafe(state.currentStock));
+        const lastSplitPx = higherCandles.length ? Number(higherCandles[higherCandles.length - 1].close || 0) : 0;
         const cs = ch.addCandlestickSeries({
             upColor: '#ef4444',
             downColor: '#3b82f6',
             borderVisible: false,
             wickUpColor: '#ef4444',
-            wickDownColor: '#3b82f6'
+            wickDownColor: '#3b82f6',
+            priceFormat: isSplitUs
+                ? (lastSplitPx > 0 && lastSplitPx < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
+                : { type: 'price', precision: 0, minMove: 1 }
         });
         cs.setData(higherCandles);
 
@@ -19202,6 +19398,7 @@
         state.splitMtfSeries = cs;
 
         applySplitMtfIndicatorsOnCandles(higherCandles, false);
+        applySplitMtfCompareOverlay();
 
         if (state.replayMode && Array.isArray(state.currentCandles) && state.currentCandles.length >= 2) {
             syncSplitMtfForReplaySlice(state.currentCandles);
@@ -19425,7 +19622,7 @@
                     }, 80);
                 }
             } else {
-                const isKR = /^\d{6}$/.test(code);
+                const isKR = /^[0-9][0-9A-Z]{5}$/.test(String(code || '').toUpperCase());
                 const url = isKR
                     ? `https://finance.naver.com/item/main.naver?code=${code}`
                     : `https://finance.yahoo.com/quote/${code}`;
