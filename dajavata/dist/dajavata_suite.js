@@ -1652,6 +1652,7 @@
                 const doRebal = (opts.rebalance === 'quarterly' && monthStep % 3 === 0)
                     || (opts.rebalance === 'semiannual' && monthStep % 6 === 0);
                 if (doRebal) {
+                    // [v153 P2-10] Avoid rebalancing holiday-closed markets on forward-filled prices: hold target delta in pending cash until real trading day
                     const curValReb = normH.reduce((s, h) => s + shares[h.code] * pxByCode[h.code][i] + pendingDcaCash[h.code], 0);
                     normH.forEach(h => {
                         const targetVal = curValReb * h.w;
@@ -1660,8 +1661,14 @@
                             shares[h.code] = targetVal / realPx;
                             pendingDcaCash[h.code] = 0;
                         } else {
-                            shares[h.code] = targetVal / pxByCode[h.code][i];
-                            pendingDcaCash[h.code] = 0;
+                            const curHoldVal = shares[h.code] * pxByCode[h.code][i];
+                            const diffCash = targetVal - curHoldVal;
+                            if (diffCash >= 0) {
+                                pendingDcaCash[h.code] = diffCash;
+                            } else {
+                                // Only trim excess shares when market is open on a real trading day; keep pending cash >= 0
+                                pendingDcaCash[h.code] = 0;
+                            }
                         }
                     });
                 }
@@ -3107,7 +3114,7 @@
             ctx.fillText(`🏆 최고 수익 셋업: ${payload.bestSetup || '데이터 축적 중'}   |   🔒 계좌 금액 미노출 R-Only 프라이버시 모드`, 44, 574, W - 88);
             ctx.fillStyle = isLight ? '#475569' : '#64748b';
             ctx.font = '600 14px Pretendard, "Malgun Gothic", sans-serif';
-            ctx.fillText('www.dajavata.com · Local-First Zero-PII Quant Trading Desk', 44, 602);
+            ctx.fillText('https://dajavata.com · Local-First Zero-PII Quant Trading Desk', 44, 602);
             return { canvas, filename: `dajavata_ronly_report_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
         }
         return renderSnapshotCanvasCore(canvas, ctx, W, H, mode, payload);
@@ -3302,7 +3309,7 @@
                 ctx.fillText(c.lbl, cx + 18, cy + 36, cw - 36);
                 ctx.fillStyle = c.col;
                 ctx.font = '900 24px Pretendard, "Malgun Gothic", sans-serif';
-                ctx.fillText(c.val, cx + 18, cy + 86, 200);
+                ctx.fillText(c.val, cx + 18, cy + 86, cw - 36);
             });
 
             // 종목별 성과 요약 바
@@ -3313,7 +3320,7 @@
             ctx.stroke();
             ctx.fillStyle = isLight ? '#0f172a' : '#e2e8f0';
             ctx.font = '800 16px Pretendard, "Malgun Gothic", sans-serif';
-            ctx.fillText('📋 종목별 비중 · 기간 수익률 · 개별 MDD', 68, 364);
+            ctx.fillText(`📋 종목별 비중 · 기간 수익률 · 개별 MDD${r.assetStats.length > 5 ? ` (상위 5 / 총 ${r.assetStats.length}종목 · 외 ${r.assetStats.length - 5}종목)` : ''}`, 68, 364);
             r.assetStats.slice(0, 5).forEach((a, i) => {
                 const y = 398 + i * 28;
                 ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
@@ -3510,10 +3517,10 @@
             ctx.setLineDash([]);
 
             ctx.font = '800 13px Pretendard, "Malgun Gothic", sans-serif';
-            ctx.fillStyle = '#38bdf8'; ctx.fillText('개선 (Improving)', gx + 14, gy + 24);
-            ctx.fillStyle = '#34d399'; ctx.fillText('선도 (Leading)', mx + 14, gy + 24);
-            ctx.fillStyle = '#f87171'; ctx.fillText('침체 (Lagging)', gx + 14, gy + gh - 12);
-            ctx.fillStyle = '#fbbf24'; ctx.fillText('약화 (Weakening)', mx + 14, gy + gh - 12);
+            ctx.fillStyle = isLight ? '#0284c7' : '#38bdf8'; ctx.fillText('개선 (Improving)', gx + 14, gy + 24);
+            ctx.fillStyle = isLight ? '#047857' : '#34d399'; ctx.fillText('선도 (Leading)', mx + 14, gy + 24);
+            ctx.fillStyle = isLight ? '#dc2626' : '#f87171'; ctx.fillText('침체 (Lagging)', gx + 14, gy + gh - 12);
+            ctx.fillStyle = isLight ? '#b45309' : '#fbbf24'; ctx.fillText('약화 (Weakening)', mx + 14, gy + gh - 12);
 
             const parseThemeNum = (v) => {
                 if (typeof v === 'boolean' || v == null) return NaN;
@@ -3532,6 +3539,11 @@
             const topPts = pts.slice(0, 28);
             const maxX = Math.max(4, ...topPts.map(p => Math.abs(p.d3)));
             const maxY = Math.max(3, ...topPts.map(p => Math.abs(p.mom)));
+            // [v153 P2-03] Clip RRG plot region & flip right-edge labels so Korean theme names never bleed into right panel
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(gx + 2, gy + 2, gw - 4, gh - 4);
+            ctx.clip();
             topPts.forEach((p, idx) => {
                 const px = mx + (p.d3 / maxX) * (gw * 0.42);
                 const py = my - (p.mom / maxY) * (gh * 0.40);
@@ -3539,11 +3551,15 @@
                 ctx.beginPath(); ctx.arc(px, py, idx < 8 ? 6.5 : 4.5, 0, Math.PI * 2);
                 ctx.fillStyle = col; ctx.fill();
                 if (idx < 8) {
+                    const flipLeft = px > (mx + gw * 0.22);
                     ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
                     ctx.font = '700 11px Pretendard, "Malgun Gothic", sans-serif';
-                    ctx.fillText(p.name.slice(0, 10), px + 8, py + 4);
+                    ctx.textAlign = flipLeft ? 'right' : 'left';
+                    ctx.fillText(p.name.slice(0, 10), flipLeft ? px - 9 : px + 8, py + 4);
                 }
             });
+            ctx.textAlign = 'left';
+            ctx.restore();
 
             // Right Top Leading & Improving List
             drawRoundRect(ctx, 706, 174, 450, 370, 16);

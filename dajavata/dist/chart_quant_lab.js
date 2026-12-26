@@ -13174,7 +13174,7 @@
                     const v1Map = {
                         autofib: 'showAutoFib', vsr: 'showVolSr', smc: 'showSmc', klc: 'showKlc',
                         oneil: 'showOneil', stockbee: 'showStockbee', vcp: 'showVcp', score: 'showScorecard',
-                        mtf: 'showMtf', acp: 'showAcp', top5: 'showTop5', classic: 'showClassic',
+                        mtf: 'showMtf', acp: 'showAcp', top5: 'showTop5', supertrend: 'showTop5', classic: 'showClassic',
                         avwap: 'showAvwap', ml: 'showMl', cipher: 'showCipher', mdiv: 'showMdiv',
                         atrend: 'showAtrend', nw: 'showNw'
                     };
@@ -13191,7 +13191,14 @@
                             const curK = window.ChartQuantLabV3.getActiveKeys();
                             if (!curK.includes(k)) window.ChartQuantLabV3.applyCustomKeys(curK.concat([k]), { persist: true });
                         } else if (eid.startsWith('cf_') && window.ChartFormulaVault && typeof window.ChartFormulaVault.setActive === 'function') {
-                            window.ChartFormulaVault.setActive(eid.slice(3), true);
+                            const rawFid = eid.slice(3);
+                            const normFid = (typeof window.ChartFormulaVault.getById === 'function' && window.ChartFormulaVault.getById(rawFid))
+                                ? rawFid
+                                : rawFid.replace(/_[bs]$/, '');
+                            if (typeof window.ChartFormulaVault.getById === 'function' && !window.ChartFormulaVault.getById(normFid) && typeof window.ChartFormulaVault.installFromLibrary === 'function') {
+                                window.ChartFormulaVault.installFromLibrary(normFid, false);
+                            }
+                            window.ChartFormulaVault.setActive(normFid, true);
                         }
                     };
                     activateEngineId(targetRes.id);
@@ -13207,24 +13214,46 @@
                     else if (confirmFilter === 'ml_buy') { state.showMl = true; comboName += ' + 로렌츠ML'; }
                     else if (confirmFilter === 'pocket_pivot') { state.showOneil = true; comboName += ' + 오닐'; }
                     try {
-                        savePrefs();
-                        recomputeAll();
-                        renderBar();
-                        renderChartOverlays();
+                        // [v153 P0-04] Apply via real QuantLab/FormulaStudio pipeline & write exact scanner preset schema
+                        const snapQl = window.ChartQuantLab.exportPresetSnapshot();
+                        if (typeof window.ChartQuantLab.applyPresetSnapshot === 'function') {
+                            window.ChartQuantLab.applyPresetSnapshot(snapQl);
+                        } else {
+                            savePrefs();
+                        }
+                        if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.recomputeAllActive === 'function') {
+                            window.ChartFormulaStudio.recomputeAllActive();
+                        }
+                        if (typeof state.redrawCallback === 'function') {
+                            requestAnimationFrame(() => { try { state.redrawCallback(); } catch (e) {} });
+                        }
+                        const cfV = window.ChartFormulaVault;
+                        const cfActiveIds = (cfV && typeof cfV.getActiveIds === 'function') ? cfV.getActiveIds() : [];
+                        const cfParamsById = {};
+                        if (cfV && typeof cfV.getById === 'function') {
+                            cfActiveIds.forEach(fid => {
+                                const fObj = cfV.getById(fid);
+                                if (fObj && fObj.params) cfParamsById[fid] = { ...fObj.params };
+                            });
+                        }
                         const rawP = localStorage.getItem('dajavata_ql_user_presets_v1');
                         const listP = rawP ? JSON.parse(rawP) : [];
                         const arrP = Array.isArray(listP) ? listP : [];
                         const presetEntry = {
                             id: `bt_${Date.now()}`,
                             name: `🏆 ${comboName}`.slice(0, 28),
-                            snapshot: window.ChartQuantLab.exportPresetSnapshot(),
-                            v2Keys: window.ChartQuantLabV2 && window.ChartQuantLabV2.getActiveKeys ? window.ChartQuantLabV2.getActiveKeys() : [],
-                            v3Keys: window.ChartQuantLabV3 && window.ChartQuantLabV3.getActiveKeys ? window.ChartQuantLabV3.getActiveKeys() : [],
+                            ql: snapQl,
+                            ql2: window.ChartQuantLabV2 && window.ChartQuantLabV2.getActiveKeys ? window.ChartQuantLabV2.getActiveKeys() : [],
+                            ql3: window.ChartQuantLabV3 && window.ChartQuantLabV3.getActiveKeys ? window.ChartQuantLabV3.getActiveKeys() : [],
+                            cfActiveIds,
+                            cfParamsById,
+                            hollowCandles: !!(cfV && typeof cfV.getUiPrefs === 'function' && cfV.getUiPrefs().hollowCandles),
                             createdAt: new Date().toISOString()
                         };
                         arrP.unshift(presetEntry);
-                        localStorage.setItem('dajavata_ql_user_presets_v1', JSON.stringify(arrP.slice(0, 12)));
-                    } catch (e) {}
+                        localStorage.setItem('dajavata_ql_user_presets_v1', JSON.stringify(arrP.slice(0, 8)));
+                        window.dispatchEvent(new CustomEvent('dajavata:user-presets-changed', { detail: { id: presetEntry.id } }));
+                    } catch (e) { console.warn('[Backtest Apply Preset]', e); }
                     applyComboBtn.textContent = '✓ 차트 적용 & 프리셋 저장 완료';
                     applyComboBtn.disabled = true;
                 });

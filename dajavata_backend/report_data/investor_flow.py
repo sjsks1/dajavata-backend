@@ -1,7 +1,7 @@
 import requests
 from bs4 import BeautifulSoup
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 def get_investor_flow():
     """
@@ -10,12 +10,13 @@ def get_investor_flow():
     flow_data = {'KOSPI': {}, 'KOSDAQ': {}}
     headers = {'User-Agent': 'Mozilla/5.0'}
     
-    # 오늘 날짜
-    today_str = datetime.today().strftime('%Y%m%d')
+    # 오늘 날짜 (KST 기준 — GitHub Actions UTC 오차 방지)
+    today_str = datetime.now(timezone(timedelta(hours=9))).strftime('%Y%m%d')
     
     def fetch_flow(sosok):
         url = f'https://finance.naver.com/sise/investorDealTrendDay.naver?bizdate={today_str}&sosok={sosok}&page=1'
         res = requests.get(url, headers=headers, timeout=15)
+        res.encoding = 'euc-kr'
         soup = BeautifulSoup(res.text, 'html.parser')
         tables = soup.find_all('table')
         if not tables:

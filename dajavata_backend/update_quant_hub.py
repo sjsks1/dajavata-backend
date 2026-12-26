@@ -1460,7 +1460,7 @@ def main():
         try:
             r_nq = requests.get(f"https://api.nasdaq.com/api/ipo/calendar?date={ym_q}", headers=nq_headers, timeout=7)
             if r_nq.status_code == 200:
-                return ((r_nq.json() or {}).get("data") or {}).get("priced", {}).get("rows") or []
+                return (((r_nq.json() or {}).get("data") or {}).get("priced") or {}).get("rows") or []
         except Exception:
             pass
         return []
@@ -1900,32 +1900,41 @@ def main():
         payload["guru"]["us"] = prev_cache["guru"]["us"]
 
     prev_cal = prev_cache.get("calendar") or {}
+    cur_ym_cal = str(payload["calendar"].get("month") or "")
+    prev_ym_cal = str(prev_cal.get("month") or "")
     prev_cal_earn = prev_cal.get("us_earnings") or []
     cur_cal_earn = payload["calendar"].get("us_earnings") or []
-    if (not cur_cal_earn or _dropped_too_much(len(cur_cal_earn), len(prev_cal_earn), 10)) and prev_cal_earn:
+    if prev_cal_earn and (not cur_cal_earn or (cur_ym_cal == prev_ym_cal and _dropped_too_much(len(cur_cal_earn), len(prev_cal_earn), 10))):
         payload["calendar"]["us_earnings"] = prev_cal_earn
 
     cur_months = payload["calendar"].get("months") or {}
     prev_months = prev_cal.get("months") or {}
-    total_cal_events = sum(
-        sum(len(v) for v in m.values() if isinstance(v, list))
-        for m in cur_months.values() if isinstance(m, dict)
-    )
-    prev_total_cal_events = sum(
-        sum(len(v) for v in m.values() if isinstance(v, list))
-        for m in prev_months.values() if isinstance(m, dict)
-    )
-    if (total_cal_events == 0 or _dropped_too_much(total_cal_events, prev_total_cal_events, 30)) and prev_months:
-        payload["calendar"]["months"] = prev_months
+    if prev_months:
+        # [v153 P1-19] Guard months per ym key so month rollover never overwrites new months with prior month
+        for ym_k, m_val in list(cur_months.items()):
+            if ym_k in prev_months and isinstance(m_val, dict) and isinstance(prev_months[ym_k], dict):
+                cur_n_m = sum(len(v) for v in m_val.values() if isinstance(v, list))
+                prev_n_m = sum(len(v) for v in prev_months[ym_k].values() if isinstance(v, list))
+                if (cur_n_m == 0 or _dropped_too_much(cur_n_m, prev_n_m, 15)) and prev_n_m > 0:
+                    cur_months[ym_k] = prev_months[ym_k]
+        if not cur_months:
+            payload["calendar"]["months"] = prev_months
 
     prev_mf = prev_cache.get("money_flow") or {}
-    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "fedRate", "treasuryYields"):
+    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "fedRate", "treasuryYields", "vixSeries", "rrpSeries", "spxSeries"):
         cur_v = payload["money_flow"].get(mf_key)
         prev_v = prev_mf.get(mf_key)
         cur_n = len(cur_v) if isinstance(cur_v, (list, dict)) else (1 if cur_v else 0)
         prev_n = len(prev_v) if isinstance(prev_v, (list, dict)) else (1 if prev_v else 0)
         if (not cur_v or _dropped_too_much(cur_n, prev_n, 10)) and prev_v:
             payload["money_flow"][mf_key] = prev_v
+    # [v153 P1-19] Recompute krMacroSummary.fedRate after prev_mf restoration
+    restored_ff = payload["money_flow"].get("fedRate") or []
+    if restored_ff and isinstance(payload["money_flow"].get("krMacroSummary"), dict):
+        try:
+            payload["money_flow"]["krMacroSummary"]["fedRate"] = f"{restored_ff[-1][1]}%"
+        except Exception:
+            pass
 
     # [v134 P1-14] CFTC COT 4개 지수 선물(ES/NQ/YM/QR) 심볼별 개별 보존 가드
     prev_cot = prev_mf.get("cot") if isinstance(prev_mf.get("cot"), dict) else {}

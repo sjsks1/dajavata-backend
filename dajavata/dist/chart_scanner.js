@@ -2447,7 +2447,7 @@
                                 다자바타 시그널 랩
                             </h1>
                             <span class="cs-title-badge">AI 실시간 차트 스캐너 & ICT 엔진</span>
-                            <p class="cs-subtitle">국내 전종목 · 미국 1,740+ 검색 DB (전체 티커 직접 조회 지원) · 스마트 머니 8대 구름대 작도</p>
+                            <p class="cs-subtitle">국내 전종목 · 미국 6,000+ 검색 DB (전체 티커 직접 조회 지원) · 스마트 머니 8대 구름대 작도</p>
                         </div>
 
                         <!-- 15대 타임프레임 툴바 -->
@@ -2533,7 +2533,8 @@
                                     </select>
                                     <span id="cs-compare-alpha-badge" class="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 7px; border-radius:5px; font-family:monospace;"></span>
                                     <button type="button" class="cs-ind-btn cs-split-mtf-btn" id="cs-btn-split-mtf" title="데스크톱 전용: 추가 API 없이 상위 타임프레임(일봉→주봉 / 분봉→일봉) 2분할 동기화 차트">◫ 2분할 MTF</button>
-                                    <button type="button" class="cs-ind-btn" id="cs-btn-multichart" title="관심종목·주도테마 4분할(2×2) / 6분할(3×2) 실시간 멀티차트 워치보드">📺 4·6분할</button>
+                                    <button type="button" class="cs-ind-btn" id="cs-btn-multichart" title="관심종목·주도테마 4분할(2×2) / 6분할(3×2) 실시간 멀티차트 (Shift+클릭: 현재 종목 4분할 MTF 직행)">📺 4·6분할</button>
+                                    <button type="button" class="cs-ind-btn" id="cs-btn-multichart-mtf" title="현재 종목 1시간·4시간·일봉·주봉 4분할 멀티 타임프레임(MTF) 즉시 열기">📐 4MTF</button>
                                     <button type="button" class="cs-sc-pill-btn" id="cs-btn-scorecard-pill" title="DAJAVATA 0-LLM 5축 100점 정량 스코어카드 상세 보기">🏆 5축 진단</button>
                                     <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 1200x630 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
                                     <button type="button" class="cs-share-link-btn" id="cs-btn-share-link" title="현재 종목·타임프레임·프리셋 상태로 바로 열리는 차트 딥링크 URL 복사">🔗 링크</button>
@@ -2588,7 +2589,7 @@
                         <div class="cs-stock-search-wrap">
                             <div class="cs-search-input-box">
                                 <i class="ph ph-magnifying-glass"></i>
-                                <input type="text" id="cs-search-input" placeholder="국내 전종목 · 미국 1,740+ 검색 DB (전체 티커 직접 조회 지원)">
+                                <input type="text" id="cs-search-input" placeholder="국내 전종목 · 미국 6,000+ 검색 DB (전체 티커 직접 조회 지원)">
                             </div>
                             <div class="cs-stock-filter-meta">
                                 <span id="cs-filtered-meta-wrap" title="현재 필터에 해당하는 선별 종목 수와 화면 렌더링 행수">포착 종목 <strong id="cs-filtered-count">0</strong>개</span>
@@ -8319,10 +8320,25 @@
         // ◫ 데스크톱 전용 제로-API 2분할 MTF 동기화 차트 토글
         const multiChartBtn = container.querySelector('#cs-btn-multichart');
         if (multiChartBtn) {
-            multiChartBtn.addEventListener('click', () => {
+            multiChartBtn.addEventListener('click', (ev) => {
                 if (state.splitMtfEnabled) toggleSplitMtfView(false);
+                if (state.replayMode) stopBarReplay(false);
+                if (ev && ev.shiftKey && window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
+                    window.ChartMultiChart.open({ source: 'mtf', layout: 4 });
+                    return;
+                }
                 if (window.ChartMultiChart && typeof window.ChartMultiChart.toggle === 'function') {
                     window.ChartMultiChart.toggle();
+                }
+            });
+        }
+        const multiChartMtfBtn = container.querySelector('#cs-btn-multichart-mtf');
+        if (multiChartMtfBtn) {
+            multiChartMtfBtn.addEventListener('click', () => {
+                if (state.splitMtfEnabled) toggleSplitMtfView(false);
+                if (state.replayMode) stopBarReplay(false);
+                if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
+                    window.ChartMultiChart.open({ source: 'mtf', layout: 4 });
                 }
             });
         }
@@ -8349,12 +8365,21 @@
         if (replayBtn) {
             replayBtn.addEventListener('click', () => {
                 if (state.replayMode) stopBarReplay();
-                else startBarReplay();
+                else {
+                    if (window.ChartMultiChart && typeof window.ChartMultiChart.isOpen === 'function' && window.ChartMultiChart.isOpen()) {
+                        try { window.ChartMultiChart.close(); } catch (e) {}
+                    }
+                    startBarReplay();
+                }
             });
         }
 
         // ⭐ 내 지표 프리셋 저장 & 커스텀 프리셋 드롭다운 동기화
         refreshUserPresetOptions();
+        if (!window._csUserPresetsEvtBound) {
+            window._csUserPresetsEvtBound = true;
+            window.addEventListener('dajavata:user-presets-changed', () => { try { refreshUserPresetOptions(); } catch (e) {} });
+        }
         const savePresetBtn = container.querySelector('#cs-btn-save-ql-preset');
         if (savePresetBtn) {
             savePresetBtn.addEventListener('click', () => saveCurrentUserPreset());
@@ -8424,6 +8449,11 @@
         if (!window._csCfsChangeListenerBound) {
             window._csCfsChangeListenerBound = true;
             const refreshCfsPanels = () => {
+                // [v153 P1-05] Never re-run full backtest/DOM rewrite on every Bar Replay tick
+                if (state.replayMode) {
+                    try { if (state.splitMtfEnabled) scheduleSplitMtfOverlayRedraw(); } catch (e) {}
+                    return;
+                }
                 try { renderQuantLabBottomTables(); } catch (e) {}
                 try { if (state.currentStock) renderSignalTimelineCard(state.currentStock); } catch (e) {}
                 try {
@@ -8442,6 +8472,7 @@
         if (!window._csQl2ChangeListenerBound) {
             window._csQl2ChangeListenerBound = true;
             const refreshQlPackPanels = () => {
+                if (state.replayMode) return;
                 try { renderQuantLabBottomTables(); } catch (e) {}
                 try { if (state.currentStock) renderSignalTimelineCard(state.currentStock); } catch (e) {}
                 try {
@@ -11805,6 +11836,10 @@
         state.lastCompareLabel = '';
         closeMyPosPopover();
         if (state.replayMode) stopBarReplay();
+        // [v153 P1-06] Close MultiChart overlay cleanly when selecting a stock in single-chart mode
+        if (!opts?.keepMultiChart && window.ChartMultiChart && typeof window.ChartMultiChart.isOpen === 'function' && window.ChartMultiChart.isOpen()) {
+            try { window.ChartMultiChart.close(); } catch (e) {}
+        }
         const mySeq = ++selectStockSeq;
         // [P1-08] 종목 전환 시 진행 중인 비교 오버레이 비동기 응답 즉시 무효화
         compareReqSeq++;
@@ -15978,6 +16013,7 @@
             const communityContainer = document.getElementById('community-hub-container');
             const proContainer = document.getElementById('pro-workspace-container');
             const marketNoteContainer = document.getElementById('market-note-container');
+            const formulaVaultContainer = document.getElementById('formula-vault-container');
 
             if (!scannerContainer) return;
 
@@ -15987,6 +16023,7 @@
             if (communityContainer) communityContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
             if (marketNoteContainer) marketNoteContainer.style.display = 'none';
+            if (formulaVaultContainer) formulaVaultContainer.style.display = 'none';
             if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
             else {
                 const nwEl = document.getElementById('news-wire-container');
@@ -19195,6 +19232,9 @@
             return false;
         }
         const next = typeof force === 'boolean' ? force : !state.splitMtfEnabled;
+        if (next && window.ChartMultiChart && typeof window.ChartMultiChart.isOpen === 'function' && window.ChartMultiChart.isOpen()) {
+            try { window.ChartMultiChart.close(); } catch (e) {}
+        }
         state.splitMtfEnabled = next;
         const wrap = document.getElementById('cs-chart-wrapper');
         const pane = document.getElementById('cs-split-mtf-pane');

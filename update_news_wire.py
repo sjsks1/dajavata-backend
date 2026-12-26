@@ -12,6 +12,7 @@ import re
 import json
 import html
 import time
+import threading
 import hashlib
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -32,6 +33,7 @@ except Exception:
     pass
 
 KST = timezone(timedelta(hours=9))
+_NW_CACHE_LOCK = threading.Lock()
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BASE_DIR = os.path.dirname(SCRIPT_DIR) if os.path.basename(SCRIPT_DIR) == "dajavata_backend" else SCRIPT_DIR
 
@@ -230,8 +232,9 @@ def _load_kr_universe() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, 
                 continue
             for item in data:
                 name = str(item.get("name") or "").strip()
-                code = str(item.get("code") or "").strip().zfill(6)
-                if not name or len(name) < 2 or not code.isdigit():
+                raw_code = str(item.get("code") or "").strip().upper()
+                code = raw_code.zfill(6) if raw_code.isdigit() else raw_code
+                if not name or len(name) < 2 or not re.fullmatch(r"[0-9][0-9A-Z]{5}", code):
                     continue
                 is_etf = any(k in name for k in ("TIGER", "KODEX", "KBSTAR", "RISE", "ACE", "SOL", "ARIRANG", "PLUS", "HANARO", "ETN", "스팩", "우B"))
                 info = {"code": code, "name": name, "market": "KR"}
@@ -470,12 +473,13 @@ def translate_en_to_ko_batch(texts: List[str]) -> List[str]:
     if chunks:
         with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex_tr:
             for pairs in ex_tr.map(_run_chunk, chunks):
-                for idx_pos, ko_text in pairs:
-                    if len(_TRANSLATE_CACHE) >= 2000:
-                        for old_k in list(_TRANSLATE_CACHE.keys())[:400]:
-                            _TRANSLATE_CACHE.pop(old_k, None)
-                    _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
-                    out[idx_pos] = ko_text
+                with _NW_CACHE_LOCK:
+                    for idx_pos, ko_text in pairs:
+                        if len(_TRANSLATE_CACHE) >= 2000:
+                            for old_k in list(_TRANSLATE_CACHE.keys())[:400]:
+                                _TRANSLATE_CACHE.pop(old_k, None)
+                        _TRANSLATE_CACHE[texts[idx_pos].strip()] = ko_text
+                        out[idx_pos] = ko_text
     return out
 
 
@@ -759,7 +763,7 @@ def fetch_kr_dart_disclosures() -> List[Dict[str, Any]]:
                         "tickers": tickers,
                     })
             except Exception as e:
-                print(f"[OpenDART] error ({corp_cls}): {e}")
+                print(f"[OpenDART] error ({corp_cls}): {type(e).__name__}")
 
     # Always supplement or fall back with Naver 공시·메모 if OpenDART returned few/no items
     if len(results) < 12:
@@ -961,9 +965,10 @@ def _enrich_sec_form4_xml(item: Dict[str, Any]) -> None:
                 "sell_shares": sell_shares,
                 "sell_usd": sell_usd,
             }
-            if len(_FORM4_XML_CACHE) > 400:
-                _FORM4_XML_CACHE.clear()
-            _FORM4_XML_CACHE[hit_url or xml_urls[0]] = parsed
+            with _NW_CACHE_LOCK:
+                if len(_FORM4_XML_CACHE) > 400:
+                    _FORM4_XML_CACHE.clear()
+                _FORM4_XML_CACHE[hit_url or xml_urls[0]] = parsed
 
         role = parsed["role"]
         buy_shares = parsed["buy_shares"]
@@ -1311,7 +1316,7 @@ def save_news_wire_cache(payload: Dict[str, Any]) -> None:
         out_path = os.path.join(d, "news_wire_cache.json")
         tmp_path = out_path + ".tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False)
+            json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
         os.replace(tmp_path, out_path)
         kb = os.path.getsize(out_path) / 1024.0
         print(f"[NewsWire] Saved {out_path} ({kb:.1f} KB, {len(payload['items'])} items)")
@@ -1319,7 +1324,7 @@ def save_news_wire_cache(payload: Dict[str, Any]) -> None:
         tick_path = os.path.join(d, "news_ticker.json")
         tick_tmp = tick_path + ".tmp"
         with open(tick_tmp, "w", encoding="utf-8") as f:
-            json.dump(ticker_payload, f, ensure_ascii=False)
+            json.dump(ticker_payload, f, ensure_ascii=False, separators=(",", ":"))
         os.replace(tick_tmp, tick_path)
         tkb = os.path.getsize(tick_path) / 1024.0
         print(f"[NewsWire] Saved {tick_path} ({tkb:.1f} KB, {len(ticker_payload['items'])} ticker items)")

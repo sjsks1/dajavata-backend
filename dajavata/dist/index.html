@@ -158,14 +158,14 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/bold/style.css" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.2/src/fill/style.css" />
     <!-- Styles (Core Home/Mobile synchronous; Off-screen modules non-blocking -240KB on first paint, deep-link promoted immediately) -->
-    <link rel="stylesheet" href="style.css?v=27">
-    <link rel="stylesheet" href="community_hub.css?v=23">
+    <link rel="stylesheet" href="style.css?v=28">
+    <link rel="stylesheet" href="community_hub.css?v=24">
     <link rel="stylesheet" href="dajavata_pro.css?v=11">
-    <link rel="stylesheet" href="mobile.css?v=11">
+    <link rel="stylesheet" href="mobile.css?v=12">
     <link rel="stylesheet" href="dajavata_suite.css?v=9">
-    <link rel="stylesheet" href="dajavata_scorecard.css?v=3">
+    <link rel="stylesheet" href="dajavata_scorecard.css?v=4">
     <link rel="stylesheet" href="trader_room.css?v=21" media="print" onload="this.media='all'" data-view-css="trader">
-    <link rel="stylesheet" href="chart_scanner.css?v=58" media="print" onload="this.media='all'" data-view-css="scanner">
+    <link rel="stylesheet" href="chart_scanner.css?v=59" media="print" onload="this.media='all'" data-view-css="scanner">
     <link rel="stylesheet" href="chart_formula_studio.css?v=14" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
     <link rel="stylesheet" href="chart_multichart.css?v=7" media="print" onload="this.media='all'" data-view-css="scanner-mc">
     <link rel="stylesheet" href="quant_hub.css?v=11" media="print" onload="this.media='all'" data-view-css="quant">
@@ -178,7 +178,7 @@
                 var v = (sp.get('view') || '').toLowerCase();
                 var target = '';
                 if (v === 'scanner' || v === 'formula-vault' || sp.get('preset') || sp.get('ql')) target = 'scanner';
-                else if (v === 'trader') target = 'trader';
+                else if (v === 'trader' || v === 'trader-room' || v.indexOf('trader-') === 0) target = 'trader';
                 else if (v === 'quant' || v.indexOf('quant-') === 0) target = 'quant';
                 else if (v === 'market-note' || v === 'market-intel') target = 'market-note';
                 else if (v === 'news-wire' || v === 'news') target = 'news-wire';
@@ -197,8 +197,9 @@
     </script>
     <noscript>
         <link rel="stylesheet" href="trader_room.css?v=21">
-        <link rel="stylesheet" href="chart_scanner.css?v=58">
+        <link rel="stylesheet" href="chart_scanner.css?v=59">
         <link rel="stylesheet" href="chart_formula_studio.css?v=14">
+        <link rel="stylesheet" href="chart_multichart.css?v=7">
         <link rel="stylesheet" href="quant_hub.css?v=11">
         <link rel="stylesheet" href="market_note.css?v=12">
         <link rel="stylesheet" href="news_wire.css?v=9">
@@ -247,7 +248,7 @@
         <noscript>
             <section style="max-width:960px;margin:24px auto;padding:20px;background:#111827;color:#f8fafc;border-radius:12px;line-height:1.7;">
                 <h2>DAJAVATA(다자바타) — 국내·미국 증시 수급 · 무료 AI 차트 스캐너 · 글로벌 퀀트 허브</h2>
-                <p>국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 실시간 테마 수급, 업종·섹터 시가총액 히트맵, 15개 타임프레임·37대 차트 퀀트 랩 엔진(V1 18 + V2 15 + V3 4: ICT·SMC·VCP·자동 피보나치·볼륨 S/R·MTF 매트릭스·오토 패턴·슈퍼트렌드·일목구름·로렌츠 ML·웨이브 사이퍼B·커널 회귀 밴드·CVD·TPO·칼만·가우시안 등), 보조지표 도서관 46종, 글로벌 퀀트 8대 모듈, 로컬 퍼스트 트레이더 룸을 로그인·유료 결제 없이 무료로 제공합니다. 대화형 차트와 대시보드를 이용하려면 JavaScript를 활성화해 주세요.</p>
+                <p>국내 코스피·코스닥 4,200+ 및 미국 6,000+ 전 종목의 실시간 테마 수급, 업종·섹터 시가총액 히트맵, 15개 타임프레임·37대 차트 퀀트 랩 엔진(V1 18 + V2 15 + V3 4: ICT·SMC·VCP·자동 피보나치·볼륨 S/R·MTF 매트릭스·오토 패턴·슈퍼트렌드·일목구름·로렌츠 ML·웨이브 사이퍼B·커널 회귀 밴드·CVD·TPO·칼만·가우시안 등), 보조지표 도서관 80종, 글로벌 퀀트 8대 모듈, 로컬 퍼스트 트레이더 룸을 로그인·유료 결제 없이 무료로 제공합니다. 대화형 차트와 대시보드를 이용하려면 JavaScript를 활성화해 주세요.</p>
                 <nav aria-label="DAJAVATA 정적 콘텐츠 아카이브" style="margin-top:14px;">
                     <h3>기업개요 및 심층 차트분석 리포트</h3>
                     <ul>
@@ -547,7 +548,7 @@
             <!-- 글로벌 하단 푸터 바 (Image 4 스타일) -->
             <footer class="dajavata-global-footer" data-nosnippet>
                 <div class="footer-left">
-                    <span class="footer-copy">© 2026 DAJAVATA · 자동 수집·재배포 금지</span>
+                    <span class="footer-copy">© <span id="footer-copy-year">2026</span> DAJAVATA · 자동 수집·재배포 금지</span>
                 </div>
                 <div class="footer-right">
                     <a href="/about" class="footer-static-link" style="color:inherit; text-decoration:none; font-size:11.5px;">사이트 소개</a>
@@ -820,14 +821,14 @@
                     .then(function () {
                         return loadScriptsOrderedParallel([
                             'chart_tv_legends.js?v=9',
-                            'chart_quant_lab.js?v=58',
-                            'chart_quant_lab_v2.js?v=18',
+                            'chart_quant_lab.js?v=59',
+                            'chart_quant_lab_v2.js?v=19',
                             'chart_quant_lab_v3.js?v=6',
                             'chart_formula_engine.js?v=16',
-                            'chart_formula_vault.js?v=19',
-                            'chart_formula_studio.js?v=26',
-                            'chart_multichart.js?v=8',
-                            'chart_scanner.js?v=121'
+                            'chart_formula_vault.js?v=20',
+                            'chart_formula_studio.js?v=27',
+                            'chart_multichart.js?v=9',
+                            'chart_scanner.js?v=122'
                         ]);
                     })
                     .then(function () {
@@ -870,9 +871,21 @@
                             isMounted: false
                         };
                     },
-                    show: function () { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.show && cs.show(); }); },
+                    show: function () {
+                        var seq = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : 0;
+                        return window.ensureChartScannerLoaded().then(function (cs) {
+                            if (seq && window._dajavataNavSeq && seq !== window._dajavataNavSeq) return;
+                            return cs && cs.show && cs.show();
+                        }).catch(function () { if (typeof showLazyLoadRetryToast === 'function') showLazyLoadRetryToast('AI 차트 스캐너'); });
+                    },
                     hide: function () { if (window.ChartScanner && window.ChartScanner.__loaded && window.ChartScanner.hide) window.ChartScanner.hide(); },
-                    selectStock: function (code, name, opts) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.selectStock && cs.selectStock(code, name, opts); }); },
+                    selectStock: function (code, name, opts) {
+                        var seq = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : 0;
+                        return window.ensureChartScannerLoaded().then(function (cs) {
+                            if (seq && window._dajavataNavSeq && seq !== window._dajavataNavSeq) return;
+                            return cs && cs.selectStock && cs.selectStock(code, name, opts);
+                        }).catch(function () { if (typeof showLazyLoadRetryToast === 'function') showLazyLoadRetryToast('AI 차트 스캐너'); });
+                    },
                     setTimeframe: function (tf, reload) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.setTimeframe && cs.setTimeframe(tf, reload); }); },
                     applyCompare: function (sym, lbl) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.applyCompare && cs.applyCompare(sym, lbl); }); },
                     setInvertScale: function (en) { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.setInvertScale && cs.setInvertScale(en); }); },
@@ -886,25 +899,77 @@
                     resetMobileFit: function () { return window.ensureChartScannerLoaded().then(function (cs) { return cs && cs.resetMobileFit && cs.resetMobileFit(); }); }
                 };
             }
+            // [v153 P1-08 / U-01] Monotonic nav sequence to prevent fast-click view-hijack + shared market_note_cache single-flight bus
+            window._dajavataNavSeq = window._dajavataNavSeq || 0;
+            window._dajavataBumpNavSeq = function () { return ++window._dajavataNavSeq; };
+            window.DajavataMarketNoteBus = window.DajavataMarketNoteBus || (function () {
+                var inflight = null;
+                return {
+                    getOrFetch: function (timeoutMs) {
+                        if (window._dajavataMarketNoteCache) return Promise.resolve(window._dajavataMarketNoteCache);
+                        if (inflight) return inflight;
+                        var cb = Math.floor(Date.now() / 300000);
+                        var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+                        var tid = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, timeoutMs || 5500) : null;
+                        inflight = fetch('data/market_note_cache.json?t=' + cb, { cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined })
+                            .then(function (r) { return (r && r.ok) ? r.json() : null; })
+                            .then(function (d) {
+                                if (d && typeof d === 'object') window._dajavataMarketNoteCache = d;
+                                return d;
+                            })
+                            .catch(function () { return null; })
+                            .finally(function () {
+                                if (tid) clearTimeout(tid);
+                                inflight = null;
+                            });
+                        return inflight;
+                    }
+                };
+            })();
+            function showLazyLoadRetryToast(label) {
+                try {
+                    var el = document.getElementById('dajavata-lazy-err-toast');
+                    if (!el) {
+                        el = document.createElement('div');
+                        el.id = 'dajavata-lazy-err-toast';
+                        el.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:25000;background:#1e293b;color:#f8fafc;border:1px solid #f59e0b;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,0.4);';
+                        document.body.appendChild(el);
+                    }
+                    el.textContent = '⚠️ ' + label + ' 모듈 로드에 실패했습니다. 네트워크 확인 후 다시 클릭해 주세요.';
+                    el.style.display = 'block';
+                    clearTimeout(el._t);
+                    el._t = setTimeout(function () { el.style.display = 'none'; }, 4200);
+                } catch (e) {}
+            }
             if (!window.openInDajavataScanner) {
-                window.openInDajavataScanner = function (code, name, opts) {
+                var _openScannerStub = function (code, name, opts) {
+                    var seq = window._dajavataBumpNavSeq();
                     return window.ensureChartScannerLoaded().then(function () {
-                        if (typeof window.openInDajavataScanner === 'function' && !window.openInDajavataScanner.__isStub) {
+                        if (seq !== window._dajavataNavSeq) return;
+                        if (typeof window.openInDajavataScanner === 'function' && !window.openInDajavataScanner.__isStub && window.openInDajavataScanner !== _openScannerStub) {
                             return window.openInDajavataScanner(code, name, opts);
                         }
                         if (window.ChartScanner && window.ChartScanner.__loaded) {
                             window.ChartScanner.show();
                             return window.ChartScanner.selectStock(code, name, opts);
                         }
-                    });
+                    }).catch(function () { showLazyLoadRetryToast('AI 차트 스캐너'); });
                 };
-                window.openInDajavataScanner.__isStub = true;
+                _openScannerStub.__isStub = true;
+                window.openInDajavataScanner = _openScannerStub;
             }
-            // [v140 Upgrade 1] Non-Home 5-Module Safe Lazy Loader (-1.19MB / -58% initial JS parse on Main Home, 0ms deep-link & hover prefetch)
+            // [v140 Upgrade 1 / v153 P1-08] Non-Home 5-Module Safe Lazy Loader (with parse-failure guard & nav-seq race protection)
             var _modPromises = {};
-            function loadModuleOnce(key, urls) {
+            function loadModuleOnce(key, urls, checkRealFn) {
                 if (_modPromises[key]) return _modPromises[key];
-                _modPromises[key] = loadScriptsOrderedParallel(urls).catch(function (err) {
+                _modPromises[key] = loadScriptsOrderedParallel(urls).then(function () {
+                    var mod = checkRealFn();
+                    if (!mod || mod.__isStub) {
+                        delete _modPromises[key];
+                        throw new Error('Module init failed: ' + key);
+                    }
+                    return mod;
+                }).catch(function (err) {
                     delete _modPromises[key];
                     throw err;
                 });
@@ -912,23 +977,23 @@
             }
             window.ensureSuiteLoaded = function () {
                 if (window.DajavataSuite && !window.DajavataSuite.__isStub) return Promise.resolve(window.DajavataSuite);
-                return loadModuleOnce('suite', ['dajavata_suite.js?v=32']).then(function () { return window.DajavataSuite; });
+                return loadModuleOnce('suite', ['dajavata_suite.js?v=33'], function () { return window.DajavataSuite; });
             };
             window.ensureTraderRoomLoaded = function () {
                 if (window.TraderRoom && !window.TraderRoom.__isStub) return Promise.resolve(window.TraderRoom);
-                return loadModuleOnce('trader', ['dajavata_suite.js?v=32', 'trader_room.js?v=48']).then(function () { return window.TraderRoom; });
+                return loadModuleOnce('trader', ['dajavata_suite.js?v=33', 'trader_room.js?v=49'], function () { return window.TraderRoom; });
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=50']).then(function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=51'], function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=28']).then(function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=29'], function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
-                return loadModuleOnce('newsWire', ['news_wire.js?v=25']).then(function () { return window.NewsWire; });
+                return loadModuleOnce('newsWire', ['news_wire.js?v=26'], function () { return window.NewsWire; });
             };
             if (!window.TraderRoom) {
                 window.TraderRoom = {
@@ -941,17 +1006,35 @@
                         } catch (e) {}
                         return 1380;
                     },
-                    navigate: function (v, p, o) { return window.ensureTraderRoomLoaded().then(function (m) { return m && !m.__isStub && m.navigate && m.navigate(v, p, o); }); },
+                    navigate: function (v, p, o) {
+                        var seq = window._dajavataBumpNavSeq();
+                        return window.ensureTraderRoomLoaded().then(function (m) {
+                            if (seq !== window._dajavataNavSeq) return;
+                            return m && !m.__isStub && m.navigate && m.navigate(v, p, o);
+                        }).catch(function () { showLazyLoadRetryToast('트레이더 룸'); });
+                    },
                     hide: function () { if (window.TraderRoom && !window.TraderRoom.__isStub && window.TraderRoom.hide) window.TraderRoom.hide(); },
-                    openCalculatorWithStock: function (s) { return window.ensureTraderRoomLoaded().then(function (m) { return m && !m.__isStub && m.openCalculatorWithStock && m.openCalculatorWithStock(s); }); },
+                    openCalculatorWithStock: function (s) {
+                        var seq = window._dajavataBumpNavSeq();
+                        return window.ensureTraderRoomLoaded().then(function (m) {
+                            if (seq !== window._dajavataNavSeq) return;
+                            return m && !m.__isStub && m.openCalculatorWithStock && m.openCalculatorWithStock(s);
+                        }).catch(function () { showLazyLoadRetryToast('리스크 계산기'); });
+                    },
                     checkBackupReminder: function () { if (window.TraderRoom && !window.TraderRoom.__isStub && window.TraderRoom.checkBackupReminder) window.TraderRoom.checkBackupReminder(); },
-                    exportWorkspaceV2: function () { return window.ensureTraderRoomLoaded().then(function (m) { return m && !m.__isStub && m.exportWorkspaceV2 && m.exportWorkspaceV2(); }); }
+                    exportWorkspaceV2: function () { return window.ensureTraderRoomLoaded().then(function (m) { return m && !m.__isStub && m.exportWorkspaceV2 && m.exportWorkspaceV2(); }).catch(function () { showLazyLoadRetryToast('트레이더 금고'); }); }
                 };
             }
             if (!window.QuantHub) {
                 window.QuantHub = {
                     __isStub: true,
-                    navigate: function (tab, opts) { return window.ensureQuantHubLoaded().then(function (m) { return m && !m.__isStub && m.navigate && m.navigate(tab, opts); }); },
+                    navigate: function (tab, opts) {
+                        var seq = window._dajavataBumpNavSeq();
+                        return window.ensureQuantHubLoaded().then(function (m) {
+                            if (seq !== window._dajavataNavSeq) return;
+                            return m && !m.__isStub && m.navigate && m.navigate(tab, opts);
+                        }).catch(function () { showLazyLoadRetryToast('글로벌 퀀트 허브'); });
+                    },
                     hide: function () { if (window.QuantHub && !window.QuantHub.__isStub && window.QuantHub.hide) window.QuantHub.hide(); }
                 };
             }
@@ -959,24 +1042,36 @@
                 window.DajavataSuite = {
                     __isStub: true,
                     getLiveUsdKrw: function () { return window.TraderRoom.getLiveUsdKrw(); },
-                    openSnapshotModal: function (mode, payload) { return window.ensureSuiteLoaded().then(function (m) { return m && !m.__isStub && m.openSnapshotModal && m.openSnapshotModal(mode, payload); }); },
-                    openXrayWithHoldings: function (h, lbl) { return window.ensureTraderRoomLoaded().then(function () { return window.ensureSuiteLoaded(); }).then(function (m) { return m && !m.__isStub && m.openXrayWithHoldings && m.openXrayWithHoldings(h, lbl); }); },
-                    mountRoutineDesk: function (el) { return window.ensureSuiteLoaded().then(function (m) { return m && !m.__isStub && m.mountRoutineDesk && m.mountRoutineDesk(el); }); },
-                    attachAnalyticsXRayTabs: function (el) { return window.ensureSuiteLoaded().then(function (m) { return m && !m.__isStub && m.attachAnalyticsXRayTabs && m.attachAnalyticsXRayTabs(el); }); },
-                    attachCalculatorSuiteTabs: function (el) { return window.ensureSuiteLoaded().then(function (m) { return m && !m.__isStub && m.attachCalculatorSuiteTabs && m.attachCalculatorSuiteTabs(el); }); }
+                    openSnapshotModal: function (mode, payload) { return window.ensureSuiteLoaded().then(function (m) { return m && !m.__isStub && m.openSnapshotModal && m.openSnapshotModal(mode, payload); }).catch(function () { showLazyLoadRetryToast('스냅샷 카드'); }); },
+                    openXrayWithHoldings: function (h, lbl) { return window.ensureTraderRoomLoaded().then(function () { return window.ensureSuiteLoaded(); }).then(function (m) { return m && !m.__isStub && m.openXrayWithHoldings && m.openXrayWithHoldings(h, lbl); }).catch(function () { showLazyLoadRetryToast('포트폴리오 X-Ray'); }); },
+                    mountRoutineDesk: function (el) { return window.ensureSuiteLoaded().then(function (m) { return m && !m.__isStub && m.mountRoutineDesk && m.mountRoutineDesk(el); }).catch(function () {}); },
+                    attachAnalyticsXRayTabs: function (el) { return window.ensureSuiteLoaded().then(function (m) { return m && !m.__isStub && m.attachAnalyticsXRayTabs && m.attachAnalyticsXRayTabs(el); }).catch(function () {}); },
+                    attachCalculatorSuiteTabs: function (el) { return window.ensureSuiteLoaded().then(function (m) { return m && !m.__isStub && m.attachCalculatorSuiteTabs && m.attachCalculatorSuiteTabs(el); }).catch(function () {}); }
                 };
             }
             if (!window.MarketNote) {
                 window.MarketNote = {
                     __isStub: true,
-                    open: function (tab, push) { return window.ensureMarketNoteLoaded().then(function (m) { return m && !m.__isStub && m.open && m.open(tab, push); }); },
+                    open: function (tab, push) {
+                        var seq = window._dajavataBumpNavSeq();
+                        return window.ensureMarketNoteLoaded().then(function (m) {
+                            if (seq !== window._dajavataNavSeq) return;
+                            return m && !m.__isStub && m.open && m.open(tab, push);
+                        }).catch(function () { showLazyLoadRetryToast('마켓 인텔리전스'); });
+                    },
                     hide: function () { if (window.MarketNote && !window.MarketNote.__isStub && window.MarketNote.hide) window.MarketNote.hide(); }
                 };
             }
             if (!window.NewsWire) {
                 window.NewsWire = {
                     __isStub: true,
-                    open: function (tab, push, q) { return window.ensureNewsWireLoaded().then(function (m) { return m && !m.__isStub && m.open && m.open(tab, push, q); }); },
+                    open: function (tab, push, q) {
+                        var seq = window._dajavataBumpNavSeq();
+                        return window.ensureNewsWireLoaded().then(function (m) {
+                            if (seq !== window._dajavataNavSeq) return;
+                            return m && !m.__isStub && m.open && m.open(tab, push, q);
+                        }).catch(function () { showLazyLoadRetryToast('실시간 속보'); });
+                    },
                     hide: function () { if (window.NewsWire && !window.NewsWire.__isStub && window.NewsWire.hide) window.NewsWire.hide(); }
                 };
             }
@@ -1037,11 +1132,11 @@
             } catch (e) {}
         })();
     </script>
-    <script defer src="dajavata_scorecard.js?v=6"></script>
-    <script defer src="community_hub.js?v=70"></script>
-    <script defer src="app.js?v=108"></script>
-    <script defer src="dajavata_pro.js?v=37"></script>
-    <script defer src="mobile_ux.js?v=11"></script>
+    <script defer src="dajavata_scorecard.js?v=7"></script>
+    <script defer src="community_hub.js?v=71"></script>
+    <script defer src="app.js?v=109"></script>
+    <script defer src="dajavata_pro.js?v=38"></script>
+    <script defer src="mobile_ux.js?v=12"></script>
 
     <!-- PWA Service Worker (정적 파일 경량 캐싱 · API/JSON은 항상 Network-First) -->
     <script>
@@ -1080,8 +1175,19 @@
             s.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
             s.async = true;
             s.defer = true;
+            s.onerror = function () {
+                window._dajavataTranslateLoading = false;
+                try { s.remove(); } catch (e) {}
+            };
             document.body.appendChild(s);
         };
+        try {
+            var _fyEl = document.getElementById('footer-copy-year');
+            if (_fyEl) {
+                var _cy = new Date().getFullYear();
+                if (_cy > 2026) _fyEl.textContent = '2026–' + _cy;
+            }
+        } catch (e) {}
     </script>
 </body>
 

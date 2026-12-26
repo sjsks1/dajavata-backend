@@ -390,9 +390,19 @@ def build_daily_briefing(payload, base_dir):
     )
     bullets = [f"🔥 {t['name']} {t['day1']:+.2f}%" for t in top_themes[:4]]
     now_str = payload.get("updated_at") or datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    # [v153 P1-22] Roll weekend briefing date back to Friday so Sat/Sun runs never pollute rolling 14-day trading archive
+    brief_dt = datetime.datetime.now(KST)
+    try:
+        brief_dt = datetime.datetime.strptime(now_str[:10], "%Y-%m-%d").replace(tzinfo=KST)
+    except Exception:
+        pass
+    if brief_dt.weekday() == 5:
+        brief_dt -= datetime.timedelta(days=1)
+    elif brief_dt.weekday() == 6:
+        brief_dt -= datetime.timedelta(days=2)
     return {
         "available": True,
-        "date": now_str[:10],
+        "date": brief_dt.strftime("%Y-%m-%d"),
         "updated_at": now_str[11:16] + " KST",
         "headline": headline,
         "summary": summary,
@@ -456,6 +466,11 @@ def _sanitize_market_indices_payload(payload, prev_payload=None):
             print(f"[MarketIndices][QualityGuard] indices 급감({len(prev_indices)}->{len(clean_indices)}), 직전 정상 indices 보존")
             clean_indices = prev_indices
             indices_fallback = True
+    elif prev_indices:
+        # [v153 P2-13] Preserve individual core benchmarks if transiently missing while other indices succeeded
+        for core_k in ("KOSPI", "KOSDAQ", "NASDAQ", "SP500", "USDKRW"):
+            if core_k not in clean_indices and core_k in prev_indices:
+                clean_indices[core_k] = prev_indices[core_k]
     if len(clean_stocks) < 20 or (len(prev_stocks) >= 100 and len(clean_stocks) < int(len(prev_stocks) * 0.7)):
         if prev_stocks:
             print(f"[MarketIndices][QualityGuard] stocks 급감({len(prev_stocks)}->{len(clean_stocks)}), 직전 정상 stocks 보존")

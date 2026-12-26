@@ -295,20 +295,32 @@
                 if (Array.isArray(parsed)) {
                     mem.formulas = parsed.map(normalizeFormula).filter(Boolean);
                 } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.formulas)) {
-                    // Vault v3 pre-load restore object support (when TraderRoom restored before ChartFormulaVault loaded)
-                    mem.formulas = parsed.formulas.map(normalizeFormula).filter(Boolean);
-                    if (Array.isArray(parsed.activeIds)) mem.activeIds = parsed.activeIds.filter(Boolean);
-                    if (Array.isArray(parsed.hiddenIds)) mem.hiddenIds = parsed.hiddenIds.filter(Boolean);
-                    if (Array.isArray(parsed.favorites)) mem.favorites = parsed.favorites.filter(Boolean);
-                    if (parsed.ui && typeof parsed.ui === 'object') mem.ui = { ...mem.ui, ...parsed.ui };
+                    // [v153 P2-07] Preserve Vault v3 pre-load visitor bundle (including styleOverrides) for importBundle() in init()
+                    const hasLibRefs = parsed.formulas.some(f => f && (f.libraryRef || f.styleOverrides));
+                    if (hasLibRefs) {
+                        mem._pendingVaultV3Bundle = parsed;
+                        if (Array.isArray(parsed.activeIds)) mem.activeIds = parsed.activeIds.filter(Boolean);
+                        if (Array.isArray(parsed.hiddenIds)) mem.hiddenIds = parsed.hiddenIds.filter(Boolean);
+                        if (Array.isArray(parsed.favorites)) mem.favorites = parsed.favorites.filter(Boolean);
+                        if (parsed.ui && typeof parsed.ui === 'object') mem.ui = { ...mem.ui, ...parsed.ui };
+                    } else {
+                        mem.formulas = parsed.formulas.map(normalizeFormula).filter(Boolean);
+                        if (Array.isArray(parsed.activeIds)) mem.activeIds = parsed.activeIds.filter(Boolean);
+                        if (Array.isArray(parsed.hiddenIds)) mem.hiddenIds = parsed.hiddenIds.filter(Boolean);
+                        if (Array.isArray(parsed.favorites)) mem.favorites = parsed.favorites.filter(Boolean);
+                        if (parsed.ui && typeof parsed.ui === 'object') mem.ui = { ...mem.ui, ...parsed.ui };
+                    }
                 }
             }
         } catch (e) {}
     }
 
+    let _initPromise = null;
     async function init() {
         if (mem.ready) return mem.formulas;
-        if (!mem.formulas.length) loadMetaSync();
+        if (_initPromise) return _initPromise;
+        _initPromise = (async () => {
+        if (!mem.formulas.length && !mem._pendingVaultV3Bundle) loadMetaSync();
         const db = await openIdb();
         if (db) {
             const rows = await new Promise((resolve) => {
@@ -340,6 +352,14 @@
                 await replaceAllInIdb(mem.formulas);
             }
         }
+        if (mem._pendingVaultV3Bundle) {
+            const pendingB = mem._pendingVaultV3Bundle;
+            mem._pendingVaultV3Bundle = null;
+            try {
+                await loadOfficialLibrary();
+                importBundle(pendingB, { merge: false });
+            } catch (e) {}
+        }
         // Clean dangling activeIds
         const validSet = new Set(mem.formulas.map(f => f.id));
         mem.activeIds = mem.activeIds.filter(id => validSet.has(id));
@@ -348,6 +368,12 @@
         saveMetaToLs();
         emitVaultChange('init');
         return mem.formulas;
+        })();
+        try {
+            return await _initPromise;
+        } finally {
+            if (!mem.ready) _initPromise = null;
+        }
     }
 
     async function loadOfficialLibrary() {
@@ -565,7 +591,7 @@
             while (queue.length) {
                 const cur = queue.shift();
                 const codeBlob = cur.kind === 'indicator'
-                    ? (cur.plots || []).map(p => p.code || '').join('\n')
+                    ? `${(cur.plots || []).map(p => p.code || '').join('\n')}\n${cur.buySignalCode || ''}\n${cur.sellSignalCode || ''}`
                     : (cur.kind === 'barcolor'
                         ? (cur.rules || []).map(r => r.code || '').join('\n')
                         : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));
@@ -640,7 +666,7 @@
             while (queue.length) {
                 const cur = queue.shift();
                 const codeBlob = cur.kind === 'indicator'
-                    ? (cur.plots || []).map(p => p.code || '').join('\n')
+                    ? `${(cur.plots || []).map(p => p.code || '').join('\n')}\n${cur.buySignalCode || ''}\n${cur.sellSignalCode || ''}`
                     : (cur.kind === 'barcolor'
                         ? (cur.rules || []).map(r => r.code || '').join('\n')
                         : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));
@@ -717,7 +743,7 @@
         while (queue.length && window.ChartFormulaEngine) {
             const cur = queue.shift();
             const codeBlob = cur.kind === 'indicator'
-                ? (cur.plots || []).map(p => p.code || '').join('\n')
+                ? `${(cur.plots || []).map(p => p.code || '').join('\n')}\n${cur.buySignalCode || ''}\n${cur.sellSignalCode || ''}`
                 : (cur.kind === 'barcolor'
                     ? (cur.rules || []).map(r => r.code || '').join('\n')
                     : (cur.kind === 'shading' ? `${cur.bullCode || ''}\n${cur.bearCode || ''}` : (cur.code || '')));

@@ -381,11 +381,12 @@
         background: #f1f5f9;
     }
 
-    /* 워치리스트 인라인 수정 입력창 모바일 최소 폭 보강 */
+    /* 워치리스트 인라인 수정 입력창 모바일 최소 폭 보강 ([v153 P1-18] iOS 16px 자동줌 방지 유지) */
     .pro-table input[type="number"],
     .pro-table input[type="text"] {
-        min-width: 74px;
-        font-size: 13px !important;
+        min-width: 78px;
+        padding: 4px 6px;
+        font-size: 16px !important;
     }
 
     .table-container.is-article-view,

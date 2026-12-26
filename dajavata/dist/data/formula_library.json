@@ -2722,7 +2722,14 @@
       "buySignalCode": "m = eavg(C, Fast) - eavg(C, Slow); t = (m - m(1)) * Sens; ex = bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K); dz = atr(50) * DZ_Mult; gate = max(ex, dz); t > gate and t(1) <= gate(1)",
       "sellSignalCode": "m = eavg(C, Fast) - eavg(C, Slow); t = (m - m(1)) * Sens; ex = bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K); dz = atr(50) * DZ_Mult; gate = max(ex, dz); (-t) > gate and (-t(1)) <= gate(1)",
       "buyLabel": "폭발 돌파",
-      "sellLabel": "하락 폭발"
+      "sellLabel": "하락 폭발",
+      "tags": [
+        "트레이딩뷰",
+        "변동성",
+        "폭발",
+        "모멘텀",
+        "오실레이터"
+      ]
     },
     {
       "id": "lib_tv_zlema_signals",
@@ -2772,7 +2779,14 @@
       "buySignalCode": "z = zlema(C, Len); v = highest(atr(20), Len) * Mult; crossup(C, z + v) or (C > z and C(1) <= z(1) and z > z(3))",
       "sellSignalCode": "z = zlema(C, Len); v = highest(atr(20), Len) * Mult; crossdown(C, z - v)",
       "buyLabel": "저지연 매수",
-      "sellLabel": "저지연 매도"
+      "sellLabel": "저지연 매도",
+      "tags": [
+        "트레이딩뷰",
+        "추세",
+        "이동평균",
+        "저지연",
+        "돌파"
+      ]
     },
     {
       "id": "lib_tv_ott_tracker",
@@ -2814,7 +2828,14 @@
       "buySignalCode": "crossup(varma(C, Len), ott(C, Len, Pct))",
       "sellSignalCode": "crossdown(varma(C, Len), ott(C, Len, Pct))",
       "buyLabel": "추적 매수",
-      "sellLabel": "추적 청산"
+      "sellLabel": "추적 청산",
+      "tags": [
+        "트레이딩뷰",
+        "추세",
+        "트레일링",
+        "시그널",
+        "스윙"
+      ]
     },
     {
       "id": "lib_tv_range_filter",
@@ -2864,7 +2885,14 @@
       "buySignalCode": "d = rangeFilterDir(C, Len, Mult); d == 1 and d(1) != 1 and C > rangeFilter(C, Len, Mult)",
       "sellSignalCode": "d = rangeFilterDir(C, Len, Mult); d == -1 and d(1) != -1 and C < rangeFilter(C, Len, Mult)",
       "buyLabel": "필터 돌파",
-      "sellLabel": "필터 이탈"
+      "sellLabel": "필터 이탈",
+      "tags": [
+        "트레이딩뷰",
+        "횡보필터",
+        "추세",
+        "돌파",
+        "노이즈제거"
+      ]
     },
     {
       "id": "lib_tv_mama_fama",
@@ -2906,7 +2934,14 @@
       "buySignalCode": "crossup(mama(FastLimit, SlowLimit), fama(FastLimit, SlowLimit))",
       "sellSignalCode": "crossdown(mama(FastLimit, SlowLimit), fama(FastLimit, SlowLimit))",
       "buyLabel": "위상 골든",
-      "sellLabel": "위상 데드"
+      "sellLabel": "위상 데드",
+      "tags": [
+        "트레이딩뷰",
+        "적응형",
+        "이평선",
+        "엘러스",
+        "추세"
+      ]
     },
     {
       "id": "lib_tv_connors_rsi",
@@ -2965,7 +3000,14 @@
       "buySignalCode": "v = crsi(RSI_P, Streak_P, Rank_P); v < 12 and v(1) >= 12 and C > ma(C, 60)",
       "sellSignalCode": "v = crsi(RSI_P, Streak_P, Rank_P); v > 90 and v(1) <= 90",
       "buyLabel": "투매 반등",
-      "sellLabel": "단기 과열"
+      "sellLabel": "단기 과열",
+      "tags": [
+        "트레이딩뷰",
+        "평균회귀",
+        "과매도",
+        "RSI",
+        "단기스윙"
+      ]
     },
     {
       "id": "lib_tv_schaff_stc",
@@ -3016,7 +3058,14 @@
       "buySignalCode": "s = stc(Fast, Slow, Cycle, 0.5); s > 25 and s(1) <= 25",
       "sellSignalCode": "s = stc(Fast, Slow, Cycle, 0.5); s < 75 and s(1) >= 75",
       "buyLabel": "사이클 매수",
-      "sellLabel": "사이클 매도"
+      "sellLabel": "사이클 매도",
+      "tags": [
+        "트레이딩뷰",
+        "사이클",
+        "모멘텀",
+        "MACD",
+        "오실레이터"
+      ]
     },
     {
       "id": "lib_tv_klinger_kvo",
@@ -3074,7 +3123,14 @@
       "buySignalCode": "k = kvo(Fast, Slow); sig = eavg(k, Sig); crossup(k, sig) and k < 0",
       "sellSignalCode": "k = kvo(Fast, Slow); sig = eavg(k, Sig); crossdown(k, sig) and k > 0",
       "buyLabel": "자금 매집",
-      "sellLabel": "자금 분산"
+      "sellLabel": "자금 분산",
+      "tags": [
+        "트레이딩뷰",
+        "거래량",
+        "자금흐름",
+        "오실레이터",
+        "수급"
+      ]
     },
     {
       "id": "lib_tv_pred_ranges",
@@ -3148,7 +3204,14 @@
       "buySignalCode": "c0 = predRange(Len, Mult, 0); c0 > c0(1)",
       "sellSignalCode": "c0 = predRange(Len, Mult, 0); c0 < c0(1)",
       "buyLabel": "레인지 승격",
-      "sellLabel": "레인지 강등"
+      "sellLabel": "레인지 강등",
+      "tags": [
+        "트레이딩뷰",
+        "지지저항",
+        "변동성",
+        "ATR",
+        "채널"
+      ]
     },
     {
       "id": "lib_tv_bxtrender",
@@ -3208,7 +3271,14 @@
       "buySignalCode": "st = t3(rsi(eavg(C, Short1) - eavg(C, Short2), Short3) - 50, 5, 0.7); lt = rsi(eavg(C, Long1), Long2) - 50; st > st(1) and st(1) <= st(2) and lt > 0",
       "sellSignalCode": "st = t3(rsi(eavg(C, Short1) - eavg(C, Short2), Short3) - 50, 5, 0.7); lt = rsi(eavg(C, Long1), Long2) - 50; st < st(1) and st(1) >= st(2) and lt < 0",
       "buyLabel": "파동 반등",
-      "sellLabel": "파동 꺾임"
+      "sellLabel": "파동 꺾임",
+      "tags": [
+        "트레이딩뷰",
+        "모멘텀",
+        "다이버전스",
+        "추세전환",
+        "오실레이터"
+      ]
     },
     {
       "id": "lib_tv_halftrend",
@@ -3258,7 +3328,14 @@
       "buySignalCode": "d = halfTrendDir(Amp, Dev); d == 1 and d(1) == -1",
       "sellSignalCode": "d = halfTrendDir(Amp, Dev); d == -1 and d(1) == 1",
       "buyLabel": "선반 매수",
-      "sellLabel": "선반 매도"
+      "sellLabel": "선반 매도",
+      "tags": [
+        "트레이딩뷰",
+        "추세",
+        "스윙",
+        "트레일링",
+        "매매신호"
+      ]
     }
   ]
 }

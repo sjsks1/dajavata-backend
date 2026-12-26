@@ -816,37 +816,58 @@
         const updateCausalStatPreview = () => {
             const statEl = pop.querySelector('#cfs-pp-stat-bar');
             if (!statEl) return;
-            const res = state.lastResults && state.lastResults.get(formula.id);
+            // [v153 P1-01 / U-07] Use real state.results map, formula.side (not direction), and dual buy|sell +5-bar causal preview
+            const res = state.results && state.results.get(formula.id);
             const cArr = state.candles || [];
             if (!res || cArr.length < 15) {
                 statEl.textContent = '📊 인과 검증: 차트 데이터 15봉 이상 필요';
                 return;
             }
-            const dir = formula.kind === 'signal' && formula.direction === 'sell' ? -1 : 1;
-            const rawIdxs = formula.kind === 'signal'
-                ? (Array.isArray(res.indices) ? res.indices : [])
-                : (Array.isArray(res.buyIndices) && res.buyIndices.length ? res.buyIndices : (Array.isArray(res.sellIndices) ? res.sellIndices : []));
-            const effDir = formula.kind === 'signal' ? dir : ((Array.isArray(res.buyIndices) && res.buyIndices.length) ? 1 : -1);
             const maxEvalIdx = cArr.length - 6;
-            const evalIdxs = rawIdxs.filter(i => i >= 0 && i <= maxEvalIdx);
-            if (!evalIdxs.length) {
-                statEl.textContent = `📊 현재 차트 인과 검증: 최근 신호 ${rawIdxs.length}회 (+5봉 완료 표본 0회)`;
+            const evalDirStats = (idxs, dirSign) => {
+                const valid = (Array.isArray(idxs) ? idxs : []).filter(i => i >= 0 && i <= maxEvalIdx);
+                if (!valid.length) return null;
+                let wins = 0, sumPct = 0, cnt = 0;
+                valid.forEach(i => {
+                    const p0 = Number(cArr[i].close);
+                    const p5 = Number(cArr[i + 5].close);
+                    if (p0 > 0 && p5 > 0) {
+                        const ret = ((p5 - p0) / p0) * 100 * dirSign;
+                        if (ret > 0) wins++;
+                        sumPct += ret;
+                        cnt++;
+                    }
+                });
+                if (!cnt) return null;
+                return { cnt, wr: (wins / cnt) * 100, avg: sumPct / cnt };
+            };
+            if (formula.kind === 'signal') {
+                const dirSign = (res.side || formula.side) === 'sell' ? -1 : 1;
+                const raw = Array.isArray(res.indices) ? res.indices : [];
+                const st = evalDirStats(raw, dirSign);
+                if (!st) {
+                    statEl.textContent = `📊 현재 차트 인과 검증: 최근 신호 ${raw.length}회 (+5봉 완료 표본 0회)`;
+                    return;
+                }
+                const dirTxt = dirSign < 0 ? '매도' : '매수';
+                statEl.innerHTML = `📊 ${dirTxt} 인과 검증(+5봉): <strong>${st.cnt}회</strong> · 승률 <strong style="color:${st.wr >= 50 ? '#10b981' : '#f59e0b'};">${st.wr.toFixed(1)}%</strong> · 평균 <strong style="color:${st.avg >= 0 ? '#10b981' : '#f87171'};">${st.avg >= 0 ? '+' : ''}${st.avg.toFixed(2)}%</strong>`;
                 return;
             }
-            let wins = 0, sumPct = 0;
-            evalIdxs.forEach(i => {
-                const p0 = Number(cArr[i].close);
-                const p5 = Number(cArr[i + 5].close);
-                if (p0 > 0 && p5 > 0) {
-                    const ret = ((p5 - p0) / p0) * 100 * effDir;
-                    if (ret > 0) wins++;
-                    sumPct += ret;
-                }
-            });
-            const wr = ((wins / evalIdxs.length) * 100).toFixed(1);
-            const avg = (sumPct / evalIdxs.length);
-            const dirTxt = effDir < 0 ? '매도' : '매수';
-            statEl.innerHTML = `📊 ${dirTxt} 인과 검증(+5봉): <strong>${evalIdxs.length}회</strong> · 승률 <strong style="color:${Number(wr) >= 50 ? '#10b981' : '#f59e0b'};">${wr}%</strong> · 평균 <strong style="color:${avg >= 0 ? '#10b981' : '#f87171'};">${avg >= 0 ? '+' : ''}${avg.toFixed(2)}%</strong>`;
+            const buySt = evalDirStats(res.buyIndices, 1);
+            const sellSt = evalDirStats(res.sellIndices, -1);
+            if (!buySt && !sellSt) {
+                const totRaw = (Array.isArray(res.buyIndices) ? res.buyIndices.length : 0) + (Array.isArray(res.sellIndices) ? res.sellIndices.length : 0);
+                statEl.textContent = `📊 현재 차트 인과 검증: 최근 신호 ${totRaw}회 (+5봉 완료 표본 0회)`;
+                return;
+            }
+            const fmtPart = (lbl, st) => `${lbl} <strong>${st.cnt}회</strong> 승률 <strong style="color:${st.wr >= 50 ? '#10b981' : '#f59e0b'};">${st.wr.toFixed(1)}%</strong> (<span style="color:${st.avg >= 0 ? '#10b981' : '#f87171'};">${st.avg >= 0 ? '+' : ''}${st.avg.toFixed(2)}%</span>)`;
+            if (buySt && sellSt) {
+                statEl.innerHTML = `📊 +5봉 인과: ${fmtPart('매수', buySt)} &nbsp;|&nbsp; ${fmtPart('매도', sellSt)}`;
+            } else if (buySt) {
+                statEl.innerHTML = `📊 매수 인과 검증(+5봉): <strong>${buySt.cnt}회</strong> · 승률 <strong style="color:${buySt.wr >= 50 ? '#10b981' : '#f59e0b'};">${buySt.wr.toFixed(1)}%</strong> · 평균 <strong style="color:${buySt.avg >= 0 ? '#10b981' : '#f87171'};">${buySt.avg >= 0 ? '+' : ''}${buySt.avg.toFixed(2)}%</strong>`;
+            } else {
+                statEl.innerHTML = `📊 매도 인과 검증(+5봉): <strong>${sellSt.cnt}회</strong> · 승률 <strong style="color:${sellSt.wr >= 50 ? '#10b981' : '#f59e0b'};">${sellSt.wr.toFixed(1)}%</strong> · 평균 <strong style="color:${sellSt.avg >= 0 ? '#10b981' : '#f87171'};">${sellSt.avg >= 0 ? '+' : ''}${sellSt.avg.toFixed(2)}%</strong>`;
+            }
         };
         setTimeout(updateCausalStatPreview, 30);
 
@@ -1625,23 +1646,27 @@
 
     function ensureChartYScaleSyncListeners() {
         const tvBox = document.getElementById('cs-tv-chart');
-        if (!tvBox || tvBox.dataset.cfsYsyncBound) return;
-        tvBox.dataset.cfsYsyncBound = '1';
-        let dragging = false;
-        tvBox.addEventListener('pointerdown', () => { dragging = true; }, { passive: true });
-        window.addEventListener('pointermove', () => {
-            if (dragging) scheduleYScaleSettleCheck();
-        }, { passive: true });
-        const stopDrag = () => {
-            if (dragging) {
-                dragging = false;
-                scheduleYScaleSettleCheck();
-            }
-        };
-        window.addEventListener('pointerup', stopDrag, { passive: true });
-        window.addEventListener('pointercancel', stopDrag, { passive: true });
-        tvBox.addEventListener('wheel', () => scheduleYScaleSettleCheck(), { passive: true });
-        tvBox.addEventListener('dblclick', () => scheduleYScaleSettleCheck(), { passive: true });
+        if (!tvBox) return;
+        if (!tvBox.dataset.cfsYsyncBound) {
+            tvBox.dataset.cfsYsyncBound = '1';
+            tvBox.addEventListener('pointerdown', () => { state._ySyncDragging = true; }, { passive: true });
+            tvBox.addEventListener('wheel', () => scheduleYScaleSettleCheck(), { passive: true });
+            tvBox.addEventListener('dblclick', () => scheduleYScaleSettleCheck(), { passive: true });
+        }
+        if (!state._ySyncWinBound) {
+            state._ySyncWinBound = true;
+            window.addEventListener('pointermove', () => {
+                if (state._ySyncDragging) scheduleYScaleSettleCheck();
+            }, { passive: true });
+            const stopDrag = () => {
+                if (state._ySyncDragging) {
+                    state._ySyncDragging = false;
+                    scheduleYScaleSettleCheck();
+                }
+            };
+            window.addEventListener('pointerup', stopDrag, { passive: true });
+            window.addEventListener('pointercancel', stopDrag, { passive: true });
+        }
     }
 
     function drawShape(ctx, shape, x, y, side, color, isHighlight, dimmed) {
@@ -3925,15 +3950,18 @@
         const libMap = new Map(V.getLibrary().map(f => [f.id, f]));
         const items = [];
         favKeys.forEach(key => {
-            const b = builtinMap.get(key);
-            if (b) {
-                items.push({ key, name: b.name, isBuiltin: true, active: !!b.isOn() });
-                return;
-            }
-            const f = V.getById(key) || libMap.get(key);
-            if (f && f.kind !== 'function') {
-                items.push({ key: f.id, name: f.name, isBuiltin: false, active: V.isActive(f.id) });
-            }
+            try {
+                const b = builtinMap.get(key);
+                if (b) {
+                    // [v153 P0-03] Use isBuiltinActive(b) instead of non-existent b.isOn()
+                    items.push({ key, name: b.name, isBuiltin: true, active: !!isBuiltinActive(b) });
+                    return;
+                }
+                const f = V.getById(key) || libMap.get(key);
+                if (f && f.kind !== 'function') {
+                    items.push({ key: f.id, name: f.name, isBuiltin: false, active: V.isActive(f.id) });
+                }
+            } catch (e) {}
         });
         if (!items.length) {
             if (el) el.style.display = 'none';
@@ -3960,7 +3988,8 @@
                 const isBi = btn.getAttribute('data-fq-bi') === '1';
                 if (isBi) {
                     const b = builtinMap.get(k);
-                    if (b && typeof b.toggle === 'function') b.toggle();
+                    // [v153 P0-03] Use toggleBuiltin(b) instead of non-existent b.toggle()
+                    if (b) { try { toggleBuiltin(b); } catch (e) {} }
                     setTimeout(renderFavQuickBar, 40);
                 } else {
                     if (V.isActive(k)) {
@@ -4030,6 +4059,7 @@
         let searchQ = '';
         const VP_LIB_SUBCATS = [
             { id: 'all', label: '전체' },
+            { id: 'active', label: '✓ 현재 활성' },
             { id: 'fav', label: '⭐ 즐겨찾기' },
             { id: 'indicator', label: '📊 기술적지표' },
             { id: 'barcolor', label: '🕯️ 캔들색칠' },
@@ -4158,13 +4188,15 @@
             const allOwnerCustom = ownerModeNow
                 ? V.getAll().filter(f => f && (!libIdSet.has(f.id) || f.kind === 'function'))
                 : [];
-            const vpLibCounts = { all: visibleLib.length, fav: 0 };
+            const vpLibCounts = { all: visibleLib.length, active: 0, fav: 0 };
             visibleLib.forEach(f => {
                 const sc = getVpLibSubCat(f);
                 vpLibCounts[sc] = (vpLibCounts[sc] || 0) + 1;
+                if (V.isActive(f.id)) vpLibCounts.active += 1;
                 if (typeof V.isFavorite === 'function' && V.isFavorite(f.id)) vpLibCounts.fav += 1;
             });
             allOwnerCustom.forEach(f => {
+                if (f.kind !== 'function' && V.isActive(f.id)) vpLibCounts.active += 1;
                 if (f.kind !== 'function' && typeof V.isFavorite === 'function' && V.isFavorite(f.id)) {
                     vpLibCounts.fav += 1;
                 }
@@ -4172,17 +4204,28 @@
 
             const subcatBox = container.querySelector('#cfs-vp-lib-subcats');
             if (subcatBox) {
+                const clearBtnHtml = actCnt.total > 0
+                    ? `<button type="button" class="cfs-lib-pill" id="cfs-vp-clear-all-active" style="border-color:rgba(248,113,113,0.45); color:#f87171;" title="현재 차트에 켜둔 보조지표 도서관 지표를 한 번에 모두 해제합니다">✕ 전체 해제 (${actCnt.total})</button>`
+                    : '';
                 subcatBox.innerHTML = VP_LIB_SUBCATS.map(sc => `
                     <button type="button" class="cfs-lib-pill ${vpLibSubCat === sc.id ? 'active' : ''}" data-vp-lib-sub="${sc.id}">${sc.label} (${vpLibCounts[sc.id] || 0})</button>
-                `).join('');
+                `).join('') + clearBtnHtml;
                 subcatBox.querySelectorAll('[data-vp-lib-sub]').forEach(b => {
                     b.addEventListener('click', () => { vpLibSubCat = b.getAttribute('data-vp-lib-sub') || 'all'; drawBody(true); });
+                });
+                subcatBox.querySelector('#cfs-vp-clear-all-active')?.addEventListener('click', () => {
+                    if (typeof V.clearAllActive === 'function') V.clearAllActive();
+                    else V.getActiveIds().forEach(aid => V.setActive(aid, false));
+                    recomputeAllActive();
+                    renderFavQuickBar();
+                    drawBody(false);
                 });
             }
 
             const q = searchQ.trim().toLowerCase();
             const matchQ = (f) => !q || `${f.name} ${f.desc || ''} ${(f.tags || []).join(' ')}`.toLowerCase().includes(q);
             const matchSub = (f) => {
+                if (vpLibSubCat === 'active') return V.isActive(f.id);
                 if (vpLibSubCat === 'fav') return typeof V.isFavorite === 'function' && V.isFavorite(f.id);
                 return vpLibSubCat === 'all' || getVpLibSubCat(f) === vpLibSubCat;
             };

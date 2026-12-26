@@ -23,13 +23,21 @@ OUTPUT_DIR = os.path.join(BASE_DIR, 'output')
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 def format_color(val):
-    if val > 0: return 'up'
-    elif val < 0: return 'down'
+    try:
+        v = float(val or 0)
+    except Exception:
+        v = 0.0
+    if v > 0: return 'up'
+    elif v < 0: return 'down'
     return 'flat'
 
 def get_sign(val):
-    if val > 0: return '▲'
-    elif val < 0: return '▼'
+    try:
+        v = float(val or 0)
+    except Exception:
+        v = 0.0
+    if v > 0: return '▲'
+    elif v < 0: return '▼'
     return '-'
 
 def format_number(val, decimal=2, is_currency=False):
@@ -38,20 +46,27 @@ def format_number(val, decimal=2, is_currency=False):
         return f"{val:,.0f}"
     return f"{val:,.{decimal}f}"
 
-async def render_image(html_content, output_path):
+async def render_image(html_content, output_path, browser=None):
+    if browser is not None:
+        page = await browser.new_page(device_scale_factor=2)
+        try:
+            await page.set_content(html_content)
+            card = await page.wait_for_selector('.card-container')
+            await card.screenshot(path=output_path)
+        finally:
+            await page.close()
+        return
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        page = await browser.new_page(device_scale_factor=2) # High res
-        await page.set_content(html_content)
-        
-        # Wait for the card container
-        card = await page.wait_for_selector('.card-container')
-        
-        # Take a screenshot of just the card container
-        await card.screenshot(path=output_path)
-        await browser.close()
+        b = await p.chromium.launch(headless=True)
+        try:
+            page = await b.new_page(device_scale_factor=2)
+            await page.set_content(html_content)
+            card = await page.wait_for_selector('.card-container')
+            await card.screenshot(path=output_path)
+        finally:
+            await b.close()
 
-async def generate_index_card():
+async def generate_index_card(browser=None):
     data = index_summary.get_index_summary()
     with open(os.path.join(CARDS_DIR, 'card_index.html'), 'r', encoding='utf-8') as f:
         html = f.read()
@@ -76,10 +91,10 @@ async def generate_index_card():
     html = html.replace('{USD_COLOR}', format_color(usd.get('change_rate', 0)))
     
     out_path = os.path.join(OUTPUT_DIR, 'card_index.png')
-    await render_image(html, out_path)
+    await render_image(html, out_path, browser=browser)
     return out_path
 
-async def generate_flow_card():
+async def generate_flow_card(browser=None):
     data = investor_flow.get_investor_flow()
     with open(os.path.join(CARDS_DIR, 'card_flow.html'), 'r', encoding='utf-8') as f:
         html = f.read()
@@ -95,10 +110,10 @@ async def generate_flow_card():
             html = html.replace(f'{{{market}_{key}_COLOR}}', format_color(val))
             
     out_path = os.path.join(OUTPUT_DIR, 'card_flow.png')
-    await render_image(html, out_path)
+    await render_image(html, out_path, browser=browser)
     return out_path
 
-async def generate_theme_etf_card():
+async def generate_theme_etf_card(browser=None):
     data = theme_etf.get_theme_etf_flows()
     with open(os.path.join(CARDS_DIR, 'card_theme_etf.html'), 'r', encoding='utf-8') as f:
         html = f.read()
@@ -118,10 +133,10 @@ async def generate_theme_etf_card():
     
     html = html.replace('{THEME_ETF_BOXES}', boxes)
     out_path = os.path.join(OUTPUT_DIR, 'card_theme_etf.png')
-    await render_image(html, out_path)
+    await render_image(html, out_path, browser=browser)
     return out_path
 
-async def generate_large_cap_card():
+async def generate_large_cap_card(browser=None):
     result = large_cap.get_large_cap_heatmap()
     data = result.get('stocks', [])
     issues = result.get('special_issues', [])
@@ -161,20 +176,22 @@ async def generate_large_cap_card():
     html = html.replace('{SPECIAL_ISSUES}', issues_html)
     
     out_path = os.path.join(OUTPUT_DIR, 'card_largecap.png')
-    await render_image(html, out_path)
+    await render_image(html, out_path, browser=browser)
     return out_path
 
-async def generate_sector_card():
+async def generate_sector_card(browser=None):
     data = sector_analysis.get_strong_sectors()
     with open(os.path.join(CARDS_DIR, 'card_sector.html'), 'r', encoding='utf-8') as f:
         html = f.read()
         
     boxes = ""
     for item in data:
+        rate = float(item.get('change_rate') or 0)
+        sign = "+" if rate > 0 else ""
         boxes += f'''
         <div class="box">
             <div class="box-title">{item['sector']}</div>
-            <div class="box-change">+{item['change_rate']:.2f}%</div>
+            <div class="box-change {format_color(rate)}">{sign}{rate:.2f}%</div>
             <div class="box-stocks">{item['rep_stocks']}</div>
         </div>
         '''
@@ -182,10 +199,10 @@ async def generate_sector_card():
     html = html.replace('{SECTOR_BOXES}', boxes)
     
     out_path = os.path.join(OUTPUT_DIR, 'card_sector.png')
-    await render_image(html, out_path)
+    await render_image(html, out_path, browser=browser)
     return out_path
     
-async def generate_calendar_card():
+async def generate_calendar_card(browser=None):
     data = us_calendar.get_us_calendar()
     with open(os.path.join(CARDS_DIR, 'card_us_calendar.html'), 'r', encoding='utf-8') as f:
         html = f.read()
@@ -205,48 +222,51 @@ async def generate_calendar_card():
     html = html.replace('{CALENDAR_LIST}', list_html)
     
     out_path = os.path.join(OUTPUT_DIR, 'card_us_calendar.png')
-    await render_image(html, out_path)
+    await render_image(html, out_path, browser=browser)
     return out_path
 
 def send_telegram_media_group(chat_id, token, media_paths, caption=""):
     url = f"https://api.telegram.org/bot{token}/sendMediaGroup"
-    
     files = {}
     media = []
-    
-    for i, path in enumerate(media_paths):
-        name = f"photo_{i}"
-        files[name] = open(path, 'rb')
-        item = {
-            "type": "photo",
-            "media": f"attach://{name}"
-        }
-        if i == 0 and caption:
-            item["caption"] = caption
-            item["parse_mode"] = "HTML"
-        media.append(item)
-        
-    import json as _json
-    data = {'chat_id': chat_id, 'media': _json.dumps(media, ensure_ascii=False)}
-    
-    response = requests.post(url, data=data, files=files, timeout=20)
-    
-    for f in files.values():
-        f.close()
-        
-    return response.json()
+    try:
+        for i, path in enumerate(media_paths):
+            name = f"photo_{i}"
+            files[name] = open(path, 'rb')
+            item = {"type": "photo", "media": f"attach://{name}"}
+            if i == 0 and caption:
+                item["caption"] = caption
+                item["parse_mode"] = "HTML"
+            media.append(item)
+        import json as _json
+        data = {'chat_id': chat_id, 'media': _json.dumps(media, ensure_ascii=False)}
+        response = requests.post(url, data=data, files=files, timeout=20)
+        res_json = response.json() if response.content else {}
+        if not response.ok or not res_json.get("ok"):
+            raise RuntimeError(f"Telegram sendMediaGroup failed (status={response.status_code}, desc={res_json.get('description', 'unknown')})")
+        return res_json
+    finally:
+        for f in files.values():
+            try:
+                f.close()
+            except Exception:
+                pass
 
 async def main():
-    print("Generating report cards...")
-    
-    paths = await asyncio.gather(
-        generate_index_card(),
-        generate_flow_card(),
-        generate_theme_etf_card(),
-        generate_large_cap_card(),
-        generate_sector_card(),
-        generate_calendar_card()
-    )
+    print("Generating report cards (shared Chromium instance)...")
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        try:
+            paths = await asyncio.gather(
+                generate_index_card(browser),
+                generate_flow_card(browser),
+                generate_theme_etf_card(browser),
+                generate_large_cap_card(browser),
+                generate_sector_card(browser),
+                generate_calendar_card(browser)
+            )
+        finally:
+            await browser.close()
     
     print(f"Cards generated at: {paths}")
     
@@ -254,7 +274,7 @@ async def main():
         print("Sending to Telegram...")
         caption = "📊 <b>오늘의 증시 마감 브리핑</b>\n\n📌 <b>주요 내용</b>\n- 지수 마감 및 수급 현황\n- 테마 ETF 및 강세 섹터\n- 대형주 흐름 및 특징주\n- 미국 증시 주요 일정"
         res = send_telegram_media_group(TELEGRAM_CHAT_ID, TELEGRAM_BOT_TOKEN, paths, caption)
-        print("Telegram response received (status ok).")
+        print(f"Telegram response received (ok={res.get('ok')}).")
     else:
         print("Telegram credentials not found in .env, skipping upload.")
 

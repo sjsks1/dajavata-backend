@@ -1594,15 +1594,27 @@ def main() -> None:
         sentiment.get("kosdaqToday") or {},
     )
 
-    # Safeguard: preserve previous non-empty data if an upstream endpoint temporarily fails
-    if not overnight.get("items") and existing.get("overnight_board"):
+    # Safeguard: preserve previous non-empty data if an upstream endpoint temporarily fails ([v153 P1-20] independent guards)
+    if len(overnight.get("items") or []) < 5 and len((existing.get("overnight_board") or {}).get("items") or []) >= 5:
         overnight = existing["overnight_board"]
-    if not lockup.get("items") and existing.get("lockup_schedule"):
-        lockup = existing["lockup_schedule"]
+    prev_lock = existing.get("lockup_schedule") if isinstance(existing.get("lockup_schedule"), dict) else {}
+    if not lockup.get("items") and prev_lock.get("items"):
+        fresh_up = lockup.get("upcomingEstimated")
+        lockup = dict(prev_lock)
+        if fresh_up:
+            lockup["upcomingEstimated"] = fresh_up
+            lockup["upcomingCount"] = len(fresh_up)
+    elif not lockup.get("upcomingEstimated") and prev_lock.get("upcomingEstimated"):
+        lockup["upcomingEstimated"] = prev_lock["upcomingEstimated"]
+        lockup["upcomingCount"] = len(prev_lock["upcomingEstimated"])
     if not ipo_sub.get("items") and existing.get("ipo_subscription"):
         ipo_sub = existing["ipo_subscription"]
     if not customs.get("annual") and existing.get("customs_trade"):
-        customs = existing["customs_trade"]
+        fresh_hs = customs.get("hsItems") or []
+        customs = dict(existing["customs_trade"])
+        if fresh_hs:
+            customs["hsItems"] = fresh_hs
+            customs["hsApiConfigured"] = True
     else:
         prev_hs = (existing.get("customs_trade") or {}).get("hsItems") or []
         if not customs.get("hsItems") and prev_hs:

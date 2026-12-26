@@ -203,7 +203,10 @@
 
         if (needList.includes('marketNote') && !window._dajavataMarketNoteCache) {
             if (!_intelCacheInFlight.marketNote) {
-                _intelCacheInFlight.marketNote = _fetchIntelJson(`data/market_note_cache.json?t=${cb}`, 5500)
+                const mnLoader = (window.DajavataMarketNoteBus && typeof window.DajavataMarketNoteBus.getOrFetch === 'function')
+                    ? window.DajavataMarketNoteBus.getOrFetch(5500)
+                    : _fetchIntelJson(`data/market_note_cache.json?t=${cb}`, 5500);
+                _intelCacheInFlight.marketNote = mnLoader
                     .then(d => {
                         if (d && typeof d === 'object') {
                             window._dajavataMarketNoteCache = d;
@@ -1102,16 +1105,25 @@
         return { code: up, name, isUs, price: Number.isFinite(price) ? price : 0, offHigh52, per, pbr };
     }
 
+    function getCombinedLockupEntries(mn) {
+        if (!mn || !mn.lockup_schedule || typeof mn.lockup_schedule !== 'object') return null;
+        const conf = Array.isArray(mn.lockup_schedule.items) ? mn.lockup_schedule.items : [];
+        const est = Array.isArray(mn.lockup_schedule.upcomingEstimated) ? mn.lockup_schedule.upcomingEstimated : [];
+        if (!conf.length && !est.length && !Array.isArray(mn.lockup_schedule.items)) return null;
+        return [...conf, ...est.map(x => ({ ...x, isEstimated: true }))];
+    }
+
     function findNearestLockupWithinDays(code, name, maxDays = 14) {
         const mn = window._dajavataMarketNoteCache;
-        if (!mn || !mn.lockup_schedule || !Array.isArray(mn.lockup_schedule.items)) {
+        const allLockups = getCombinedLockupEntries(mn);
+        if (!allLockups) {
             return { loaded: false, hit: null };
         }
         const up = String(code || '').trim().toUpperCase();
         const nmLow = String(name || '').trim().toLowerCase();
         const kstTodayMs = new Date(`${getProKstTodayIso()}T00:00:00+09:00`).getTime();
         let best = null;
-        for (const x of mn.lockup_schedule.items) {
+        for (const x of allLockups) {
             if (!x) continue;
             const xCode = String(x.code || '').trim().toUpperCase();
             const xName = String(x.name || x.stockName || '').trim().toLowerCase();
@@ -1121,7 +1133,7 @@
             if (!/^\d{4}-\d{2}-\d{2}$/.test(dtStr)) continue;
             const dDiff = Math.round((new Date(`${dtStr}T00:00:00+09:00`).getTime() - kstTodayMs) / 86400000);
             if (dDiff >= 0 && dDiff <= maxDays && (!best || dDiff < best.dDiff)) {
-                best = { dDiff, date: dtStr, ratioPct: x.ratioPct != null ? x.ratioPct : x.ratio };
+                best = { dDiff, date: dtStr, ratioPct: x.ratioPct != null ? x.ratioPct : x.ratio, isEstimated: !!x.isEstimated, milestone: x.milestone || '' };
             }
         }
         return { loaded: true, hit: best };
@@ -4128,10 +4140,12 @@
                     }
                 }
                 const mn = window._dajavataMarketNoteCache;
-                if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
+                const allLockupsRow = getCombinedLockupEntries(mn);
+                if (allLockupsRow) {
                     const nmLow = String(it.name || '').trim().toLowerCase();
                     let bestLkDiff = null;
-                    for (const x of mn.lockup_schedule.items) {
+                    let bestLkEst = false;
+                    for (const x of allLockupsRow) {
                         if (!x) continue;
                         const xCode = String(x.code || '').trim().toUpperCase();
                         const xName = String(x.name || x.stockName || '').trim().toLowerCase();
@@ -4143,10 +4157,11 @@
                         const dDiff = Math.round((lkMs - kstTodayMs) / 86400000);
                         if (dDiff >= 0 && dDiff <= 14 && (bestLkDiff === null || dDiff < bestLkDiff)) {
                             bestLkDiff = dDiff;
+                            bestLkEst = !!x.isEstimated;
                         }
                     }
                     if (bestLkDiff !== null) {
-                        evBadges.push(`<span class="pro-inline-tag warn">⚠️ 의무보유 ${bestLkDiff === 0 ? 'D-DAY' : `D-${bestLkDiff}`}</span>`);
+                        evBadges.push(`<span class="pro-inline-tag warn">⚠️ 의무보유${bestLkEst ? '(추정)' : ''} ${bestLkDiff === 0 ? 'D-DAY' : `D-${bestLkDiff}`}</span>`);
                     }
                 }
                 const negCats = findNegativeCatalysts(upC, it.name);
@@ -4379,6 +4394,21 @@
             btn.addEventListener('click', () => {
                 const cd = btn.getAttribute('data-wl-del');
                 const next = loadWatchlist().filter(x => x.code !== cd);
+                // [v153 P1-17] Clear daily alertedStates & persistedAlerts on delete so re-added stocks trigger alerts cleanly
+                try {
+                    const todayKey = getProKstTodayIso();
+                    const uCd = String(cd || '').toUpperCase();
+                    if (proState.alertedStates) {
+                        delete proState.alertedStates[`${todayKey}:${cd}`];
+                        delete proState.alertedStates[`${todayKey}:${uCd}`];
+                    }
+                    const persisted = loadPersistedAlertStates();
+                    if (persisted && (cd in persisted || uCd in persisted)) {
+                        delete persisted[cd];
+                        delete persisted[uCd];
+                        savePersistedAlertStates(persisted);
+                    }
+                } catch (e) {}
                 saveWatchlist(next);
                 renderWatchlistView(container, false);
             });
@@ -4794,8 +4824,9 @@
         }
 
         const mn = window._dajavataMarketNoteCache;
-        if (mn && mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) {
-            mn.lockup_schedule.items.forEach(x => {
+        const allLockupsBanner = getCombinedLockupEntries(mn);
+        if (allLockupsBanner) {
+            allLockupsBanner.forEach(x => {
                 if (!x) return;
                 const xCode = String(x.code || '').trim().toUpperCase();
                 const xName = String(x.name || x.stockName || '').trim();
@@ -4809,7 +4840,7 @@
                 const k = `${xCode || xNameLow}|${dtStr}`;
                 if (seenLock.has(k)) return;
                 seenLock.add(k);
-                lockupHits.push({ type: 'lockup', code: xCode, name: (xCode && nameByCode.get(xCode)) || xName || xCode, date: dtStr, dDiff });
+                lockupHits.push({ type: 'lockup', code: xCode, name: (xCode && nameByCode.get(xCode)) || xName || xCode, date: dtStr, dDiff, isEstimated: !!x.isEstimated });
             });
         }
 
@@ -5214,6 +5245,7 @@
                     return origOpenScanner.apply(this, arguments);
                 };
                 wrappedScanner._proRecentWrapped = true;
+                if (origOpenScanner.__isStub) wrappedScanner.__isStub = true;
                 window.openInDajavataScanner = wrappedScanner;
             }
             if (typeof window.openStockBriefingModal === 'function' && !window.openStockBriefingModal._proRecentWrapped) {

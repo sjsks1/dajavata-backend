@@ -641,13 +641,19 @@
 
         modal.querySelector('#al-cloud-push-btn').addEventListener('click', async () => {
             statusEl.textContent = '클라우드 서버에 안전하게 백업 중입니다...';
-            const traderRaw = localStorage.getItem('dajavata_trader_db_v1');
-            const traderDb = traderRaw ? JSON.parse(traderRaw) : {};
+            let traderDb = {};
+            try {
+                const traderRaw = localStorage.getItem('dajavata_trader_db_v1');
+                traderDb = traderRaw ? JSON.parse(traderRaw) : {};
+            } catch (e) { traderDb = {}; }
             const ownerSecret = resolveActiveSecret();
+            const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+            const tid = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 30000) : null;
             try {
                 const r = await fetch(`${API_BASE}/api/trader/cloud-sync`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Owner-Secret': ownerSecret },
+                    signal: ctrl ? ctrl.signal : undefined,
                     body: JSON.stringify({
                         mode: 'push',
                         userId: state.user.id,
@@ -668,7 +674,9 @@
                     statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 다른 기기에서 생성된 백업입니다. 기존 기기의 [내 복원 키 복사] 값을 위 입력란에 붙여넣고 다시 시도해 주세요.</span>`;
                     return;
                 }
-            } catch (e) {}
+            } catch (e) {} finally {
+                if (tid) clearTimeout(tid);
+            }
             try {
                 localStorage.setItem('dajavata_cloud_backup_' + state.user.id, JSON.stringify({ updated_at: new Date().toLocaleString('ko-KR'), traderDb }));
                 statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">⚠ 클라우드 서버 연결 실패 — 이 기기(브라우저)에만 임시 백업되었습니다.</span>`;
@@ -681,32 +689,54 @@
         modal.querySelector('#al-cloud-pull-btn').addEventListener('click', async () => {
             statusEl.textContent = '클라우드 백업 데이터를 조회 중입니다...';
             const ownerSecret = resolveActiveSecret();
+            const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+            const tid = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 30000) : null;
+            let serverCheckedNoBackup = false;
             try {
                 const r = await fetch(`${API_BASE}/api/trader/cloud-sync`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Owner-Secret': ownerSecret },
+                    signal: ctrl ? ctrl.signal : undefined,
                     body: JSON.stringify({ mode: 'pull', userId: state.user.id, ownerSecret })
                 });
                 if (r.ok) {
                     const d = await r.json();
                     if (d && d.hasBackup && d.record && d.record.traderDb) {
                         setDeviceOwnerSecret(ownerSecret);
-                        localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(d.record.traderDb));
+                        try {
+                            localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(d.record.traderDb));
+                        } catch (lsErr) {
+                            statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 브라우저 저장공간이 부족하여 복원에 실패했습니다. 저장공간을 정리한 뒤 다시 시도해 주세요.</span>`;
+                            return;
+                        }
+                        try { window.dispatchEvent(new CustomEvent('dajavata:vault-restored', { detail: { source: 'cloud-sync' } })); } catch (e) {}
                         statusEl.innerHTML = `<span style="color:#38bdf8; font-weight:700;">✓ 클라우드 서버 복원 완료! (백업 일시: ${esc(d.record.updated_at)})</span>`;
                         notify('클라우드 백업 데이터가 현재 기기의 트레이더 룸에 복원되었습니다!');
                         return;
                     }
+                    if (d && d.ok && !d.hasBackup) serverCheckedNoBackup = true;
                 } else if (r.status === 403) {
                     statusEl.innerHTML = `<span style="color:#f87171; font-weight:700;">⚠ 소유권 인증 불일치: 기존 기기에서 [내 복원 키 복사]를 누른 뒤, 위 입력란에 붙여넣고 다시 [복원]을 눌러 주세요.</span>`;
                     return;
                 }
-            } catch (e) {}
+            } catch (e) {} finally {
+                if (tid) clearTimeout(tid);
+            }
             const localSnap = localStorage.getItem('dajavata_cloud_backup_' + state.user.id);
             if (localSnap) {
-                const parsed = JSON.parse(localSnap);
-                try { localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(parsed.traderDb)); } catch (e) {}
-                statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">✓ 이 기기 임시 스냅샷 복원 완료! (${esc(parsed.updated_at)})</span>`;
-                notify('이 기기에 임시 저장된 스냅샷이 복원되었습니다!');
+                try {
+                    const parsed = JSON.parse(localSnap);
+                    if (serverCheckedNoBackup && !confirm(`클라우드 서버에는 저장된 백업이 없습니다.\n대신 이 브라우저의 임시 스냅샷(${parsed.updated_at || '이전 저장'})으로 복원하시겠습니까?`)) {
+                        statusEl.innerHTML = `<span style="color:#94a3b8;">복원이 취소되었습니다. 먼저 [백업]을 눌러 클라우드에 저장해 주세요.</span>`;
+                        return;
+                    }
+                    localStorage.setItem('dajavata_trader_db_v1', JSON.stringify(parsed.traderDb));
+                    try { window.dispatchEvent(new CustomEvent('dajavata:vault-restored', { detail: { source: 'local-cloud-snap' } })); } catch (e) {}
+                    statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700;">✓ 이 기기 임시 스냅샷 복원 완료! (${esc(parsed.updated_at)})</span>`;
+                    notify('이 기기에 임시 저장된 스냅샷이 복원되었습니다!');
+                } catch (e) {
+                    statusEl.innerHTML = `<span style="color:#f87171;">임시 스냅샷을 복원할 수 없습니다.</span>`;
+                }
             } else {
                 statusEl.innerHTML = `<span style="color:#f87171;">아직 이 기기/계정으로 저장된 백업이 없습니다. 먼저 [백업]을 눌러주세요.</span>`;
             }
@@ -4797,13 +4827,14 @@
                             const li = document.querySelector('#theme-menu-list li[data-action="rising"]');
                             if (li) li.click();
                         } else if (mode === 'us') {
-                            const li = document.querySelector('#quant-menu-list li[data-action="quant-etf-finder"]');
-                            if (li) li.click();
-                            setTimeout(() => {
-                                if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
-                                    window.QuantHub.navigate('quant-etf-finder', { market: 'US' });
-                                }
-                            }, 180);
+                            // [v153 P2-09] Navigate directly to US ETF Finder without triggering a wasted 1.15MB KR fetch first
+                            if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+                            if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
+                                window.QuantHub.navigate('quant-etf-finder', { market: 'US' });
+                            } else {
+                                const li = document.querySelector('#quant-menu-list li[data-action="quant-etf-finder"]');
+                                if (li) li.click();
+                            }
                         }
                     });
                 });
@@ -5437,7 +5468,10 @@
         const mqp = mn.macro_quant_pulse || {};
         const vixT = mqp.vixTerm || {};
         const fred = mqp.fredRegime || {};
-        const lockItems = (mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) ? mn.lockup_schedule.items : [];
+        const lockConf = (mn.lockup_schedule && Array.isArray(mn.lockup_schedule.items)) ? mn.lockup_schedule.items : [];
+        const lockEst = (mn.lockup_schedule && Array.isArray(mn.lockup_schedule.upcomingEstimated)) ? mn.lockup_schedule.upcomingEstimated : [];
+        // [v153 P0-05] Aggregate both confirmed SEIBro releases and upcoming 60d IPO milestone estimates
+        const lockItems = [...lockConf, ...lockEst];
         const d7Items = lockItems.filter(it => {
             const d = calcKstDDay(it && it.date);
             return d != null && d >= 0 && d <= 7;
@@ -5766,8 +5800,10 @@
         if (mhMacroPulseLoaded) return;
         mhMacroPulseLoaded = true;
         const doFetch = () => {
-            fetch(`data/market_note_cache.json?t=${Math.floor(Date.now() / 300000)}`, { cache: 'no-cache' })
-                .then(r => (r && r.ok ? r.json() : null))
+            const loader = (window.DajavataMarketNoteBus && typeof window.DajavataMarketNoteBus.getOrFetch === 'function')
+                ? window.DajavataMarketNoteBus.getOrFetch(5500)
+                : fetch(`data/market_note_cache.json?t=${Math.floor(Date.now() / 300000)}`, { cache: 'no-cache' }).then(r => (r && r.ok ? r.json() : null));
+            loader
                 .then(d => {
                     if (d) {
                         window._dajavataMarketNoteCache = d;

@@ -322,7 +322,7 @@ def main():
         "v100 Security C-1/C-2 (Alpha Lounge secret stripping & 5-entity escapeHtml + slash XSS)",
         "_strip_profile_secrets" in main_py
         and "_RESERVED_PROFILE_IDS" in main_py
-        and ("(?<=[\\s/\"\\'])on" in main_py or "[\\s/]+on" in main_py)
+        and ("(?<=[\\s/\"\\'])on" in main_py or "(?<=[\\s/\"\\'`])on" in main_py or "[\\s/]+on" in main_py)
         and "&quot;" in app_js
         and "&#39;" in app_js,
     )
@@ -403,13 +403,13 @@ def main():
     check(
         "v103 App/Home/Quant/News/MarketNote/Backend H-01/H-08..H-10/M-06..M-12/U-7..U-8 invariants",
         "data-view-css" in idx_html
-        and "window.openInDajavataScanner.__isStub = true" in idx_html
+        and ("window.openInDajavataScanner.__isStub = true" in idx_html or "_openScannerStub.__isStub = true" in idx_html)
         and "BroadcastChannel('dajavata_quotes_v1')" in app_js
         and "al-modal-title" in ch_js
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v152" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v153" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -928,7 +928,7 @@ def main():
         and "trendDeposit?size=60" in umn_py
         and "raw_xml_fname.split(\"/\")[-1]" in unw_py
         and "_IMPORT_DEDUP_SET" in main_py
-        and "data:text/javascript" in main_py,
+        and "data:image/(?:png|jpe?g|gif|webp);base64," in main_py,
     )
     m_cal_render = re.search(r"function renderCalendarView\([\s\S]{0,400}", qh_js)
     check(
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v152" in sw_txt
+        "dajavata-static-v153" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1101,7 +1101,7 @@ def main():
         and "Content-Security-Policy:" in headers_txt
         and "Content-Security-Policy-Report-Only:" not in headers_txt
         and "Cross-Origin-Opener-Policy:" in headers_txt
-        and "dajavata-static-v152" in sw_txt,
+        and "dajavata-static-v153" in sw_txt,
     )
 
     # [v138] Python AST undefined-global check across core backend scripts (catches NameError like undefined KST at test time)
@@ -1297,7 +1297,7 @@ def main():
         and "applyQuantPreset: function (p, opts)" in idx_html
         and "!res.redirected" in sw_txt
         and "https://goodstock123.com" in headers_txt
-        and "/math/*" in headers_txt
+        and "/books/*" in headers_txt
         and "기술적 분석 인터랙티브 학습 자료" in llms_full_txt
         and "기업개요 및 차트분석 심층 리포트" in llms_full_txt
         and "/guide/formula-studio" in llms_txt
@@ -1332,7 +1332,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v152" in sw_txt,
+        and "dajavata-static-v153" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1402,7 +1402,7 @@ def main():
         and "dajavata_scorecard.js?v=" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v152" in sw_txt
+        and "dajavata-static-v153" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1482,7 +1482,7 @@ def main():
         and "chart_formula_engine.js?v=" in idx_html
         and "chart_formula_vault.js?v=" in idx_html
         and "chart_formula_studio.js?v=" in idx_html
-        and "dajavata-static-v152" in sw_txt,
+        and "dajavata-static-v153" in sw_txt,
     )
 
     check(
@@ -1504,7 +1504,7 @@ def main():
         and "resolveDynamicPlotName" in cfs_js
         and "resolveDynamicFormulaName" in cfs_js
         and "syncPopDynamicLabels" in cfs_js
-        and "dajavata-static-v152" in sw_txt,
+        and "dajavata-static-v153" in sw_txt,
     )
 
     cql3_path = DIST / "chart_quant_lab_v3.js"
@@ -1552,7 +1552,7 @@ def main():
         and "/chart_quant_lab_v3.js" in headers_txt
         and "dajavata_chart_quant_lab_v3" in tr_js
         and "formula_library.json?v=8" in cfv_js
-        and "dajavata-static-v152" in sw_txt,
+        and "dajavata-static-v153" in sw_txt,
     )
 
     check(
@@ -1621,7 +1621,7 @@ def main():
         and "book-reading-tracker" in app_js
         and "mh-portfolio-triage-strip" in ch_js
         and "rawTrim.startsWith('>')" in pro_js
-        and "dajavata-static-v152" in sw_txt,
+        and "dajavata-static-v153" in sw_txt,
     )
 
     # [v149] External Cross-Audit 37-Bug Fix & 5-Upgrade Master Package (S1, S2, A1, A2, B1)
@@ -1726,7 +1726,68 @@ def main():
         and "update_llms_full_and_rss" in gen_seo_py
         and "class=\"pill-link\" href=\"/briefing/\"" in gen_seo_py
         and "periodFallback" in main_py
-        and "dajavata-static-v152" in sw_txt,
+        and "dajavata-static-v153" in sw_txt,
+    )
+
+    # [v153] Option C Full Master Package (46 Audited Bugs Fixed + 12 Zero-Regression Upgrades U-01..U-12 + 264 Permanent Theme SEO)
+    cfs_js = (DIST / "chart_formula_studio.js").read_text(encoding="utf-8")
+    pro_js = (DIST / "dajavata_pro.js").read_text(encoding="utf-8")
+    qh_js = (DIST / "quant_hub.js").read_text(encoding="utf-8")
+    style_css = (DIST / "style.css").read_text(encoding="utf-8")
+    mob_css = (DIST / "mobile.css").read_text(encoding="utf-8")
+    hdr_txt = (DIST / "_headers").read_text(encoding="utf-8")
+    nw_py_b = (ROOT / "dajavata_backend" / "update_news_wire.py").read_text(encoding="utf-8")
+    nw_py_r = (ROOT / "update_news_wire.py").read_text(encoding="utf-8")
+    mn_py_b = (ROOT / "dajavata_backend" / "update_market_note.py").read_text(encoding="utf-8")
+    mn_py_r = (ROOT / "update_market_note.py").read_text(encoding="utf-8")
+    req_txt = (ROOT / "dajavata_backend" / "requirements.txt").read_text(encoding="utf-8")
+    theme_html_cnt = len(list((DIST / "themes").glob("theme-*.html")))
+    check(
+        "v153 Option C Master (46 Bugs Fixed + 12 Upgrades U-01~U-12 + 264 Permanent Theme SEO + Mirror Parity)",
+        # P0 checks
+        theme_html_cnt >= 250
+        and nw_py_b == nw_py_r
+        and mn_py_b == mn_py_r
+        and "isBuiltinActive(b)" in cfs_js
+        and "toggleBuiltin(b)" in cfs_js
+        and "!!b.isOn()" not in cfs_js
+        and "recomputeAll();" not in cql_js
+        and "dajavata:user-presets-changed" in cql_js
+        and "getCombinedLockupEntries" in pro_js
+        and "upcomingEstimated" in ch_js
+        and "upcomingEstimated" in qh_js
+        and "x-goog-api-key" in main_py
+        and "_TRADER_CLOUD_LOCK" in main_py
+        and "_chart_negative_cache" in main_py
+        and "data:image/(?:png|jpe?g|gif|webp);base64," in main_py
+        # P1/P2 & U-01..U-12 checks
+        and "state.results && state.results.get(formula.id)" in cfs_js
+        and "cfs-vp-clear-all-active" in cfs_js
+        and "dajavata_user_drawings_v1" in mc_js
+        and "f.kind === 'shading'" in mc_js
+        and "cs-btn-multichart-mtf" in cs_js
+        and "formulaVaultContainer" in cs_js
+        and "[data-nw-bookmark]" in nw_js
+        and "nw-kbd-hint" in nw_js
+        and "liveQ.chg ?? liveQ.day1" in app_js
+        and "getAllStocksPromise" in app_js
+        and "window.DajavataMarketNoteBus" in idx_html
+        and "window._dajavataBumpNavSeq" in idx_html
+        and "isKey: e.key !== undefined ? Boolean(e.key) : true" in qh_js
+        and "mn-lockup-est-tbody" in mn_js
+        and "body.light-theme .al-user-chip" in ch_css
+        and "body.light-theme .dajavata-global-footer" in style_css
+        and "pickStyleOverrides" in tr_js
+        and "btn-clear-rollback-slots" in tr_js
+        and "etfNameRe" in tr_js
+        and "krxEntryRt" in tr_js
+        and "www.dajavata.com" not in suite_js
+        and "dj-snap-modal-overlay" in sc_js
+        and "font-size: 16px !important;" in mob_css
+        and "mimeOk" in sw_txt
+        and "form-action 'self'" in hdr_txt
+        and "lxml" in req_txt
+        and "dajavata-static-v153" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

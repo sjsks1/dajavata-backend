@@ -1330,6 +1330,10 @@ body.light-theme .al-wallet-box {
     border-color: #cbd5e1;
     color: #0f172a;
 }
+body.light-theme .al-user-chip,
+body.light-theme .al-vault-title {
+    color: #0f172a !important;
+}
 body.light-theme .al-wallet-box strong,
 body.light-theme .al-modal-body div[style*="#e2e8f0"],
 body.light-theme .al-modal-body strong[style*="#fff"] {

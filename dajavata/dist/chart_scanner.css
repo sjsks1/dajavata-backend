@@ -935,6 +935,12 @@ body.light-theme .cs-live-refresh-btn:hover:not(:disabled) {
     display: block;
     animation: csFlyoutFadeIn 0.15s ease-out;
 }
+body.light-theme .cs-draw-flyout {
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+    color: #0f172a;
+}
 
 @keyframes csFlyoutFadeIn {
     from { opacity: 0; transform: translateX(-6px); }

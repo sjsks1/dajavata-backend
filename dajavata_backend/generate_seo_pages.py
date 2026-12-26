@@ -28,7 +28,7 @@ LLMS_PATH = DIST / "llms.txt"
 ARCHIVE_PATH = DATA_DIR / "briefing_archive.json"
 
 SITE_ORIGIN = "https://dajavata.com"
-TOP_THEME_LIMIT = 50
+TOP_THEME_LIMIT = 500  # [v153 U-02] Permanent all-theme (~264) SEO archive — zero daily 404 link rot
 MAX_BRIEFING_DAYS = 14
 
 
@@ -182,7 +182,7 @@ def render_shell(title: str, desc: str, canonical: str, ld_obj: dict, active_nav
   </main>
   <footer>
     <div class="footer-inner">
-      <div>© 2026 DAJAVATA(다자바타) · 무료 · 무로그인 · Zero-PII 로컬 우선 금융 데이터 분석</div>
+      <div>© {kst_now().year} DAJAVATA(다자바타) · 무료 · 무로그인 · Zero-PII 로컬 우선 금융 데이터 분석</div>
       <div class="footer-links">
         <a href="/about">사이트 소개</a>
         <a href="/privacy">개인정보처리방침</a>
@@ -333,7 +333,7 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
     <article class="card">
       <span class="badge">KRX THEME ARCHIVE · RANK #{rank_idx} · 기준 {esc(upd)}</span>
       <h1>{esc(name)} 관련주 · 대장주 · 수급 현황 ({len(stocks)}종목)</h1>
-      <p class="lead">현재 <strong>{esc(name)}</strong> 테마는 <strong>{regime_txt}</strong>을 기록 중이며, 전체 {len(stocks)}개 구성 종목 중 상승 {pos_cnt}종목 · 하락 {neg_cnt}종목입니다. 선도 대장주는 <strong>{esc(leader_name)}({esc(leader_code)})</strong>({esc(fmt_pct(leader_d1))})이며{f', 유효 구성 종목의 중앙 PER은 약 {med_per:.1f}배입니다.' if med_per else '입니다.'}</p>
+      <p class="lead">현재 <strong>{esc(name)}</strong> 테마는 <strong>{regime_txt}</strong>을 기록 중이며, 전체 {len(stocks)}개 구성 종목 중 상승 {pos_cnt}종목 · 하락 {neg_cnt}종목입니다. 선도 대장주는 <strong>{esc(leader_name)}({esc(leader_code)})</strong>({esc(fmt_pct(leader_d1))}){f'이며, 유효 구성 종목의 중앙 PER은 약 {med_per:.1f}배입니다.' if med_per else '입니다.'}</p>
       <div class="kpi-grid">
         <div class="kpi"><div class="kpi-lbl">테마 1일 등락률</div><div class="kpi-val {d1_cls}">{esc(fmt_pct(d1))}</div></div>
         <div class="kpi"><div class="kpi-lbl">테마 3일 누적 흐름</div><div class="kpi-val {d3_cls}">{esc(fmt_pct(d3))}</div></div>
@@ -357,7 +357,7 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
       <div class="cta-row">
         <a class="btn" href="/?view=scanner&code={esc(leader_code)}&tf=1D">대장주 {esc(leader_name)} AI 차트 열기 →</a>
         <a class="btn sec" href="/?view=themes">실시간 전체 테마 수급판 보기</a>
-        <a class="btn sec" href="/themes/">주도 테마 TOP 50 허브</a>
+        <a class="btn sec" href="/themes/">전체 주도 테마 허브</a>
       </div>
 
       <h2>🔥 함께 주목받는 주도 테마</h2>
@@ -398,8 +398,8 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
             f'</a>'
         )
 
-    hub_title = f"국내 증시 주도 테마 TOP {len(selected)} · 관련주·대장주 수급 허브 | DAJAVATA(다자바타)"
-    hub_desc = f"코스피·코스닥 실시간 주도 테마 TOP {len(selected)}의 1일·3일 등락률, 대장주, 구성 종목 시세·PER·PBR 및 AI 차트 분석을 무료로 제공합니다."
+    hub_title = f"국내 증시 전체 주도 테마 {len(selected)}종 · 관련주·대장주 수급 허브 | DAJAVATA(다자바타)"
+    hub_desc = f"코스피·코스닥 실시간 전체 주도 테마 {len(selected)}종의 1일·3일 등락률, 대장주, 구성 종목 시세·PER·PBR 및 AI 차트 분석을 무료로 제공합니다."
     hub_canon = f"{SITE_ORIGIN}/themes/"
     hub_ld = {
         "@context": "https://schema.org",
@@ -409,7 +409,7 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
                 "@type": "BreadcrumbList",
                 "itemListElement": [
                     {"@type": "ListItem", "position": 1, "name": "DAJAVATA 메인", "item": f"{SITE_ORIGIN}/"},
-                    {"@type": "ListItem", "position": 2, "name": "주도 테마 TOP 50", "item": hub_canon},
+                    {"@type": "ListItem", "position": 2, "name": "전체 주도 테마 허브", "item": hub_canon},
                 ],
             },
         ],
@@ -417,11 +417,11 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
     hub_body = f"""
     <section class="card">
       <span class="badge">LIVE THEME DIRECTORY · UPDATED {esc(today_ymd)}</span>
-      <h1>국내 증시 주도 테마 TOP {len(selected)} · 관련주 · 대장주 아카이브</h1>
-      <p class="lead">실시간 시장 수급과 종목 깊이를 기준으로 선별한 핵심 {len(selected)}대 테마의 대장주·등락률·밸류에이션 스냅샷입니다. 각 테마를 클릭하면 구성 종목 전체 표와 AI 차트 스캐너 바로가기를 확인할 수 있습니다.</p>
+      <h1>국내 증시 전체 주도 테마 {len(selected)}종 · 관련주 · 대장주 아카이브</h1>
+      <p class="lead">실시간 시장 수급과 종목 깊이를 기준으로 정리한 국내 증시 전체 {len(selected)}개 테마의 대장주·등락률·밸류에이션 영구 아카이브입니다. 각 테마를 클릭하면 구성 종목 전체 표와 AI 차트 스캐너 바로가기를 확인할 수 있습니다.</p>
       <div class="theme-grid">{"".join(hub_cards)}</div>
       <div class="cta-row">
-        <a class="btn" href="/?view=themes">실시간 260+ 전체 테마 대시보드 열기 →</a>
+        <a class="btn" href="/?view=themes">실시간 전체 테마 대시보드 열기 →</a>
         <a class="btn sec" href="/briefing/">데일리 증시 시황 아카이브</a>
       </div>
     </section>"""
@@ -429,15 +429,14 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         render_shell(hub_title, hub_desc, hub_canon, hub_ld, "themes", hub_body),
         encoding="utf-8",
     )
-    # [v149 P1-25] Remove stale theme-*.html ONLY after all new theme pages + index.html have been safely written
-    for old_f in THEMES_OUT.glob("theme-*.html"):
-        if old_f.name not in written_files:
-            try:
-                old_f.unlink()
-            except Exception:
-                pass
+    # [v153 U-02] Permanent all-theme archive: keep previously published theme-*.html pages to prevent 404 link rot
+    for existing_f in sorted(THEMES_OUT.glob("theme-*.html")):
+        if existing_f.name not in written_files:
+            m_tid = re.fullmatch(r"theme-([A-Za-z0-9_-]+)\.html", existing_f.name)
+            if m_tid:
+                generated_urls.append((f"{SITE_ORIGIN}/themes/theme-{m_tid.group(1)}", today_ymd, "weekly", "0.6"))
     generated_urls.insert(0, (hub_canon, today_ymd, "daily", "0.9"))
-    print(f"[SEO] Generated /themes/index.html + {len(selected)} theme detail pages.")
+    print(f"[SEO] Generated /themes/index.html + {len(selected)} theme detail pages (permanent archive).")
     return generated_urls
 
 
@@ -519,6 +518,18 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         print("[SEO][WARN] Both market_indices_cache and theme_cache empty; skipping briefing overwrite.")
         return []
 
+    # [v153 P1-22] Guard against weekend duplicate briefings whose snapshot matches previous trading day
+    try:
+        snap_dt = datetime.datetime.strptime(snap_ymd, "%Y-%m-%d")
+        if snap_dt.weekday() == 5:
+            snap_ymd = (snap_dt - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+        elif snap_dt.weekday() == 6:
+            snap_ymd = (snap_dt - datetime.timedelta(days=2)).strftime("%Y-%m-%d")
+    except Exception:
+        pass
+    if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", snap_ymd):
+        snap_ymd = today_ymd
+
     entry = {
         "ymd": snap_ymd,
         "updated_at": str((daily_brief or {}).get("updated_at") or (indices_raw or {}).get("updated_at") or kst_now().strftime("%H:%M KST")),
@@ -528,8 +539,16 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         "top_themes": top_themes_compact,
     }
 
-    archive = [a for a in archive if isinstance(a, dict) and a.get("ymd") != snap_ymd]
-    archive.insert(0, entry)
+    prev_latest = archive[0] if archive and isinstance(archive[0], dict) else None
+    is_dup_holiday = (
+        prev_latest is not None
+        and prev_latest.get("ymd") != snap_ymd
+        and prev_latest.get("indices") == key_indices
+        and prev_latest.get("top_themes") == top_themes_compact
+    )
+    if not is_dup_holiday:
+        archive = [a for a in archive if isinstance(a, dict) and a.get("ymd") != snap_ymd]
+        archive.insert(0, entry)
     archive.sort(key=lambda a: str(a.get("ymd") or ""), reverse=True)
     archive = archive[:MAX_BRIEFING_DAYS]
 
@@ -542,17 +561,13 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         except Exception:
             pass
 
-    keep_files = {"index.html"} | {f"{a['ymd']}.html" for a in archive}
-    for old_f in BRIEFING_OUT.glob("20*.html"):
-        if old_f.name not in keep_files:
-            try:
-                old_f.unlink()
-            except Exception:
-                pass
-
     generated_urls = []
+    written_briefs = {"index.html"}
     for item in archive:
         ymd = str(item["ymd"])
+        if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", ymd):
+            continue
+        written_briefs.add(f"{ymd}.html")
         hl = str(item.get("headline") or f"{ymd} 데일리 증시 시황")
         sm = str(item.get("summary") or "")
         upd = str(item.get("updated_at") or "")
@@ -571,7 +586,8 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
                 if has_theme_page
                 else '<a class="mini-btn" href="/?view=themes">테마 목록 →</a>'
             )
-            d1_cls = "pos" if safe_float(th.get("day1")) > 0 else "neg"
+            d1_v = safe_float(th.get("day1"))
+            d1_cls = "pos" if d1_v > 0 else ("neg" if d1_v < 0 else "")
             th_rows_list.append(
                 f"<tr><td>{i}</td><td><strong>{esc(th.get('name'))}</strong></td>"
                 f"<td class='{d1_cls}' style='font-weight:800;font-family:monospace;'>{esc(fmt_pct(th.get('day1')))}</td>"
@@ -623,7 +639,7 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
       </div>
       <div class="cta-row">
         <a class="btn" href="/">실시간 메인 홈 커맨드 센터 →</a>
-        <a class="btn sec" href="/themes/">주도 테마 TOP 50 허브</a>
+        <a class="btn sec" href="/themes/">전체 주도 테마 허브</a>
         <a class="btn sec" href="/briefing/">최근 시황 아카이브 목록</a>
       </div>
       <div class="disclaimer">
@@ -670,13 +686,20 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
       <div class="theme-grid">{hub_cards}</div>
       <div class="cta-row">
         <a class="btn" href="/">실시간 메인 홈 시황판 →</a>
-        <a class="btn sec" href="/themes/">주도 테마 TOP 50 아카이브</a>
+        <a class="btn sec" href="/themes/">전체 주도 테마 아카이브</a>
       </div>
     </section>"""
     (BRIEFING_OUT / "index.html").write_text(
         render_shell(hub_title, hub_desc, hub_canon, hub_ld, "briefing", hub_body),
         encoding="utf-8",
     )
+    # [v153 P1-22] Remove stale briefing files ONLY after all new pages + index.html have been safely written
+    for old_f in BRIEFING_OUT.glob("20*.html"):
+        if old_f.name not in written_briefs:
+            try:
+                old_f.unlink()
+            except Exception:
+                pass
     generated_urls.insert(0, (hub_canon, today_ymd, "daily", "0.9"))
     print(f"[SEO] Generated /briefing/index.html + {len(archive)} daily briefing page(s).")
     return generated_urls
@@ -708,7 +731,8 @@ def update_sitemap(theme_urls: list, brief_urls: list, today_ymd: str) -> int:
                     lm = today_ymd
                 existing.append((loc, lm, cf, pr))
         except Exception as e:
-            print(f"[SEO][WARN] Failed to parse existing sitemap.xml: {e}")
+            print(f"[SEO][ERROR] Failed to parse existing sitemap.xml — aborting overwrite to preserve static URLs: {e}")
+            return 0
 
     # Only include /books/ in sitemap when books/index.html is indexable (no noindex meta)
     books_idx_path = DIST / "books" / "index.html"
@@ -799,7 +823,7 @@ def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list)
                 "<!-- AUTO-LIVE-INDEX-START -->",
                 f"## 실시간 자동 갱신 시황 & 주도 테마 스냅샷 ({today_ymd})",
                 f"- [최신 데일리 증시 시황 브리핑]({latest_brief_url})",
-                f"- [국내 증시 주도 테마 TOP 50 허브]({SITE_ORIGIN}/themes/)",
+                f"- [국내 증시 전체 주도 테마 허브]({SITE_ORIGIN}/themes/)",
             ]
             for t in top_th:
                 tid = str(t.get("theme_id")).strip()

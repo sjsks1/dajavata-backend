@@ -999,21 +999,42 @@
             });
         },
         redactFormulaVaultForVisitor(obj) {
-            // [v138 P1-01] Public Formula Privacy: never leak raw formula code inside general visitor Vault v3 backups
+            // [v138 P1-01 / v153 P1-14] Public Formula Privacy: zero raw formula code, while preserving safe visitor styleOverrides
             if (!obj || typeof obj !== 'object') return obj;
             const ownerMode = !!(window.ChartFormulaStudio && typeof window.ChartFormulaStudio.isOwnerStudio === 'function' && window.ChartFormulaStudio.isOwnerStudio());
             if (ownerMode) return obj;
             const arr = Array.isArray(obj.formulas) ? obj.formulas : (Array.isArray(obj) ? obj : null);
             if (!arr) return obj;
+            const pickStyleOverrides = (f) => {
+                if (f.styleOverrides && typeof f.styleOverrides === 'object') {
+                    const so = f.styleOverrides;
+                    const safeSo = {};
+                    if (Array.isArray(so.plots)) safeSo.plots = so.plots.map(pl => pl ? ({ color: pl.color, negColor: pl.negColor, style: pl.style, width: pl.width, visible: pl.visible }) : null);
+                    ['fillColor', 'fillColor2', 'showSignals', 'color', 'bullColor', 'bearColor', 'alpha'].forEach(k => { if (so[k] !== undefined) safeSo[k] = so[k]; });
+                    if (Array.isArray(so.rules)) safeSo.rules = so.rules.map(r => r ? ({ color: r.color, enabled: r.enabled }) : null);
+                    return Object.keys(safeSo).length ? safeSo : null;
+                }
+                if (f.userStyled) {
+                    const safeSo = {};
+                    if (Array.isArray(f.plots)) safeSo.plots = f.plots.map(pl => pl ? ({ color: pl.color, negColor: pl.negColor, style: pl.style, width: pl.width, visible: pl.visible }) : null);
+                    ['fillColor', 'fillColor2', 'showSignals', 'color', 'bullColor', 'bearColor', 'alpha'].forEach(k => { if (f[k] !== undefined) safeSo[k] = f[k]; });
+                    if (Array.isArray(f.rules)) safeSo.rules = f.rules.map(r => r ? ({ color: r.color, enabled: r.enabled }) : null);
+                    return Object.keys(safeSo).length ? safeSo : null;
+                }
+                return null;
+            };
             const safeList = arr.map(f => {
                 if (!f || typeof f !== 'object' || !f.id) return null;
-                return {
+                const entry = {
                     id: f.id,
                     name: f.name || f.id,
                     kind: f.kind || 'indicator',
                     libraryRef: true,
                     params: (f.params && typeof f.params === 'object') ? { ...f.params } : {}
                 };
+                const so = pickStyleOverrides(f);
+                if (so) entry.styleOverrides = so;
+                return entry;
             }).filter(Boolean);
             return Array.isArray(obj) ? safeList : { ...obj, formulas: safeList };
         },
@@ -1103,6 +1124,9 @@
         },
         async saveRollbackSnapshot(reason = '복원 전 자동 백업', preloadedStores = null) {
             try {
+                if (!preloadedStores && window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.ready === 'function') {
+                    try { await window.DajavataDrawingsVault.ready(); } catch (e) {}
+                }
                 const stores = preloadedStores ? { ...preloadedStores } : this.collectWorkspaceStores();
                 // [v138 P0-09] Hydrate >450KB IDB-only formulas before saving rollback snapshot so rollback never wipes formulas
                 if (!stores['dajavata_formula_vault_v1'] && !window.ChartFormulaVault) {
@@ -1111,15 +1135,26 @@
                         if (idbF) stores['dajavata_formula_vault_v1'] = this.redactFormulaVaultForVisitor(idbF);
                     } catch (e) {}
                 }
+                // [v153 P1-14] Prevent multi-MB IDB blobs from exhausting 5MB localStorage quota inside rollback ring
+                const compactStores = { ...stores };
+                for (const heavyK of ['dajavata_user_drawings_v1', 'dajavata_formula_vault_v1']) {
+                    if (heavyK in compactStores) {
+                        try {
+                            const sz = JSON.stringify(compactStores[heavyK]).length;
+                            if (sz > 240000) delete compactStores[heavyK];
+                        } catch (e) { delete compactStores[heavyK]; }
+                    }
+                }
                 const snap = {
                     id: 'rb_' + Date.now(),
                     createdAt: new Date().toISOString(),
                     reason,
-                    stores
+                    stores: compactStores
                 };
                 const ring = this.loadRollbackSnapshots();
                 ring.unshift(snap);
-                const trimmed = ring.slice(0, 3);
+                const snapSz = JSON.stringify(snap).length;
+                const trimmed = snapSz > 350000 ? [snap] : ring.slice(0, 3);
                 try {
                     localStorage.setItem(this.ROLLBACK_KEY, JSON.stringify(trimmed));
                 } catch (e) {
@@ -1130,31 +1165,34 @@
                 return false;
             }
         },
-        applySelectedStores(storesObj, selectedKeys) {
+        async applySelectedStores(storesObj, selectedKeys) {
             const specMap = new Map(this.WORKSPACE_VAULT_KEYS.map(s => [s.key, s]));
             const applied = [];
-            selectedKeys.forEach(k => {
+            for (const k of selectedKeys) {
                 const spec = specMap.get(k);
-                if (!spec || !(k in storesObj)) return;
+                if (!spec || !(k in storesObj)) continue;
                 const val = storesObj[k];
                 try {
                     if (k === DB_KEY) {
                         const sanitized = this.sanitizeTraderDb(typeof val === 'string' ? JSON.parse(val) : val);
                         localStorage.setItem(k, JSON.stringify(sanitized));
                     } else if (k === 'dajavata_user_drawings_v1' && window.DajavataDrawingsVault) {
+                        if (typeof window.DajavataDrawingsVault.ready === 'function') {
+                            try { await window.DajavataDrawingsVault.ready(); } catch (e) {}
+                        }
                         const parsedDraw = typeof val === 'string' ? JSON.parse(val) : val;
                         const normDraw = window.DajavataDrawingsVault.normalizeRawPayload(parsedDraw);
                         if (!normDraw) throw new Error('손상된 작도 데이터 형식');
-                        window.DajavataDrawingsVault.importAll(normDraw, { merge: false });
+                        const dRes = await window.DajavataDrawingsVault.importAll(normDraw, { merge: false });
+                        if (dRes && dRes.ok === false) throw new Error(dRes.error || '작도 데이터 복원 실패');
                     } else if (k === 'dajavata_formula_vault_v1' && window.ChartFormulaVault) {
                         const fRes = window.ChartFormulaVault.importAllSync(val, { merge: false });
                         if (fRes && fRes.ok === false) throw new Error(fRes.error || '손상된 수식 보관함 데이터');
                     } else if (k === 'dajavata_formula_vault_v1') {
                         const parsedF = typeof val === 'string' ? JSON.parse(val) : val;
-                        this.writeFormulaVaultIdbFallback(parsedF);
+                        await this.writeFormulaVaultIdbFallback(parsedF);
                     } else if (spec.type === 'raw') {
                         let rawStr = typeof val === 'string' ? val : String(val);
-                        // v2 호환: raw 값이 JSON 문자열로 이중 따옴표 저장된 경우 안전 언래핑
                         if (/^".*"$/.test(rawStr)) {
                             try { rawStr = String(JSON.parse(rawStr)); } catch (e) {}
                         }
@@ -1164,8 +1202,8 @@
                         localStorage.setItem(k, outStr);
                     }
                     applied.push(k);
-                } catch (err) {}
-            });
+                } catch (err) { console.warn('[Vault Restore Skip]', k, err); }
+            }
             if (applied.includes('dajavata_theme')) {
                 try {
                     const restoredTheme = localStorage.getItem('dajavata_theme');
@@ -1189,7 +1227,7 @@
             } catch (e) {}
             return applied;
         },
-        rollbackLatest(onSuccess) {
+        async rollbackLatest(onSuccess) {
             const ring = this.loadRollbackSnapshots();
             if (!ring.length || !ring[0] || !ring[0].stores) {
                 alert('롤백할 직전 스냅샷이 없습니다. 백업 복원을 실행하면 복원 직전 상태가 자동으로 저장됩니다.');
@@ -1202,25 +1240,25 @@
                 return;
             }
             const snapshotKeySet = new Set(keys);
-            this.WORKSPACE_VAULT_KEYS.forEach(({ key }) => {
+            for (const { key } of this.WORKSPACE_VAULT_KEYS) {
                 if (!snapshotKeySet.has(key)) {
                     try { localStorage.removeItem(key); } catch (e) {}
                     if (key === 'dajavata_user_drawings_v1') {
                         if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.importAll === 'function') {
-                            try { window.DajavataDrawingsVault.importAll({ _schema: 'dajavata_drawings_v2', order: [], items: {} }, { merge: false }); } catch (e) {}
+                            try { await window.DajavataDrawingsVault.importAll({ _schema: 'dajavata_drawings_v2', order: [], items: {} }, { merge: false }); } catch (e) {}
                         }
-                        this.clearIdbDatabaseStore('dajavata_drawings_idb_v1', 'drawings');
+                        await this.clearIdbDatabaseStore('dajavata_drawings_idb_v1', 'drawings');
                     }
                     if (key === 'dajavata_formula_vault_v1') {
                         try { localStorage.removeItem('dajavata_formula_meta_v1'); } catch (e) {}
                         if (window.ChartFormulaVault && typeof window.ChartFormulaVault.resetAll === 'function') {
                             try { window.ChartFormulaVault.resetAll(); } catch (e) {}
                         }
-                        this.clearIdbDatabaseStore('dajavata_formula_vault_idb_v1', 'formulas');
+                        await this.clearIdbDatabaseStore('dajavata_formula_vault_idb_v1', 'formulas');
                     }
                 }
-            });
-            const applied = this.applySelectedStores(latest.stores, keys);
+            }
+            const applied = await this.applySelectedStores(latest.stores, keys);
             // [v135 P0-05] Only consume rollback slot when all snapshot modules were restored without error
             if (applied.length === keys.length) {
                 ring.shift();
@@ -1340,6 +1378,9 @@
             });
         },
         async exportWorkspaceV2() {
+            if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.ready === 'function') {
+                try { await window.DajavataDrawingsVault.ready(); } catch (e) {}
+            }
             const stores = this.collectWorkspaceStores();
             if (!stores['dajavata_formula_vault_v1'] && !window.ChartFormulaVault) {
                 try {
@@ -1366,6 +1407,9 @@
         async showVaultDiffModal(candidateStores, metaLabel, onSuccess) {
             const old = document.getElementById('tw-vault-diff-modal');
             if (old) old.remove();
+            if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.ready === 'function') {
+                try { await window.DajavataDrawingsVault.ready(); } catch (e) {}
+            }
             const curStores = this.collectWorkspaceStores();
             // [v138 P0-09] Hydrate >450KB IDB-only formulas so Diff preview & rollback snapshot accurately preserve them
             if (!curStores['dajavata_formula_vault_v1'] && !window.ChartFormulaVault) {
@@ -1430,7 +1474,10 @@
             `;
             document.body.appendChild(modal);
 
-            const close = () => modal.remove();
+            const onEscClose = (ev) => { if (ev.key === 'Escape') close(); };
+            const close = () => { document.removeEventListener('keydown', onEscClose); modal.remove(); };
+            document.addEventListener('keydown', onEscClose);
+            modal.addEventListener('click', (ev) => { if (ev.target === modal) close(); });
             modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', close));
             modal.querySelector('#btn-vdiff-all')?.addEventListener('click', () => {
                 modal.querySelectorAll('.tw-vdiff-chk').forEach(c => { c.checked = true; });
@@ -1449,7 +1496,7 @@
                 if (!snapOk && !confirm('⚠️ 브라우저 저장 공간이 부족하여 복원 직전 롤백 스냅샷을 저장하지 못했습니다.\n스냅샷 없이 선택한 모듈 복원을 계속 진행할까요?')) {
                     return;
                 }
-                const applied = this.applySelectedStores(candidateStores, selectedKeys);
+                const applied = await this.applySelectedStores(candidateStores, selectedKeys);
                 close();
                 const snapNote = snapOk
                     ? '(직전 상태는 롤백 슬롯에 보관됨)'
@@ -3139,7 +3186,10 @@
             `;
             document.body.appendChild(modal);
 
-            const closeModal = () => modal.remove();
+            const onSkipEsc = (ev) => { if (ev.key === 'Escape') closeModal(); };
+            const closeModal = () => { document.removeEventListener('keydown', onSkipEsc); modal.remove(); };
+            document.addEventListener('keydown', onSkipEsc);
+            modal.addEventListener('click', (ev) => { if (ev.target === modal) closeModal(); });
             modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', closeModal));
 
             const saveBtn = modal.querySelector('#btn-save-skip');
@@ -4642,15 +4692,24 @@
                         const capOk = !(capNum > 0 && res.notionalValue > capNum && (currentAsset === 'krx' || currentAsset === 'us'));
                         const effRiskPct = capNum > 0 ? (res.allowedRisk / capNum) * 100 : 0;
                         const dbCur = Storage.load();
-                        const maxHeat = Number((dbCur.profile && dbCur.profile.maxHeatPct) || 5.0);
-                        const heatOk = effRiskPct <= maxHeat;
+                        const htGuard = computePortfolioHeatAndTilt();
+                        const maxHeat = Number((dbCur.profile && dbCur.profile.maxHeatPct) || htGuard.maxHeatPct || 5.0);
+                        const addRiskKrwG = (currentAsset === 'krx' || currentAsset === 'custom')
+                            ? (res.qty > 0 ? res.netLoss : 0)
+                            : (res.qty > 0 ? res.netLoss * htGuard.fx : 0);
+                        const curOpenHeatPct = htGuard.capKrw > 0 ? (htGuard.openRiskKrw / htGuard.capKrw) * 100 : 0;
+                        const nextCumHeatPct = htGuard.capKrw > 0 ? ((htGuard.openRiskKrw + addRiskKrwG) / htGuard.capKrw) * 100 : effRiskPct;
+                        const heatOk = (effRiskPct <= maxHeat) && (nextCumHeatPct <= maxHeat);
+                        const heatLabel = htGuard.capKrw > 0 && curOpenHeatPct > 0.05
+                            ? (heatOk ? `누적 Heat ${curOpenHeatPct.toFixed(1)}%→${nextCumHeatPct.toFixed(1)}% / ${maxHeat}%` : `누적 Heat 초과 (${nextCumHeatPct.toFixed(1)}% > ${maxHeat}%)`)
+                            : (heatOk ? `단일 1R ${effRiskPct.toFixed(1)}% ≤ 한도 ${maxHeat}%` : `단일 1R 한도 초과`);
                         const chip = (tone, icon, txt) => `<span class="tw-ptg-chip is-${tone}">${icon} ${txt}</span>`;
                         const lockupChip = !selectedStockCode
                             ? chip('muted', '⚪', '종목 미선택 (일정 대기)')
                             : (!lockupState.loaded
                                 ? chip('muted', '⏳', 'D-7 의무보유 확인중')
                                 : (lockupState.hit
-                                    ? chip('warn', '🟡', `D-${lockupState.hit.dDiff} 의무보유 주의`)
+                                    ? chip('warn', '🟡', `D-${lockupState.hit.dDiff} 의무보유${lockupState.hit.isEstimated ? '(추정)' : ''} 주의`)
                                     : chip('ok', '🟢', 'D-7 의무보유 무특이')));
                         return `
                             <div id="tw-pretrade-guard" class="tw-pretrade-guard">
@@ -4659,7 +4718,7 @@
                                     ${chip(ksTriggered ? 'bad' : 'ok', ksTriggered ? '🔴' : '🟢', ksTriggered ? `킬스위치 발동(${ksCount}건)` : '킬스위치 정상')}
                                     ${lockupChip}
                                     ${chip(!capOk ? 'bad' : (!rrOk ? 'warn' : 'ok'), !capOk ? '🔴' : (!rrOk ? '🟡' : '🟢'), !capOk ? '예수금 초과' : (!rrOk ? `실질 R:R ${effRr.toFixed(2)} (1.5 미만)` : (hasTarget ? `비중·실질 R:R 1:${effRr.toFixed(2)} 적정` : '비중 적정')))}
-                                    ${chip(heatOk ? 'ok' : 'bad', heatOk ? '🟢' : '🔴', heatOk ? `단일 1R ${effRiskPct.toFixed(1)}% ≤ 한도 ${maxHeat}%` : `단일 1R 한도 초과`)}
+                                    ${chip(heatOk ? 'ok' : 'bad', heatOk ? '🟢' : '🔴', heatLabel)}
                                 </div>
                             </div>
                         `;
@@ -4691,12 +4750,15 @@
                         // [v135 P1-09] Include fees consistently in 3-tranche blended risk & R:R when includeFees is active
                         const customFeePctVal = parseFloat(params.customFeePct);
                         const customFeeRt = (Number.isFinite(customFeePctVal) && customFeePctVal >= 0) ? (customFeePctVal / 100) : 0.001;
-                        const krxBuyRt = (Number.isFinite(parseFloat(params.krxFeePct)) ? parseFloat(params.krxFeePct) : 0.015) / 100;
+                        const krxFeePctParsed = parseFloat(params.krxFeePct);
+                        const krxBuyRt = (Number.isFinite(krxFeePctParsed) && krxFeePctParsed >= 0 ? krxFeePctParsed : 0.015) / 100;
                         const krxSellRt = krxBuyRt + (params.krxIsEtf ? 0 : 0.0020);
+                        const krxEntryRt = isLongDir ? krxBuyRt : krxSellRt;
+                        const krxExitRt = isLongDir ? krxSellRt : krxBuyRt;
                         const calcBlendedRoundTripFee = (qUse, avgIn, pxOut) => {
                             if (!params.includeFees || !(qUse > 0)) return 0;
                             const inNotional = qUse * avgIn * res.multiplier;
-                            if (currentAsset === 'krx') return (inNotional * krxBuyRt) + (qUse * pxOut * res.multiplier * krxSellRt);
+                            if (currentAsset === 'krx') return (inNotional * krxEntryRt) + (qUse * pxOut * res.multiplier * krxExitRt);
                             if (currentAsset === 'futures') return qUse * 4.5;
                             if (currentAsset === 'us') return Math.max(1, inNotional * 0.0005);
                             if (currentAsset === 'crypto') return inNotional * 0.0008;
@@ -4848,6 +4910,22 @@
                 }
             };
 
+            // [v153 U-09] 국내 ETF 종목명 입력 시 2026 증권거래세 0.00%(ETF) 자동 감지
+            const etfNameRe = /(?:^|\s)(?:KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|PLUS|ARIRANG|TIMEFOLIO|KOSEF|TREX|WOORI|BNK|FOCUS|HK|ETF)\b|ETF$/i;
+            const _etfNameEl = container.querySelector('#calc-item-name');
+            const _etfTaxEl = container.querySelector('#calc-krx-tax-mode');
+            if (_etfNameEl && _etfTaxEl) {
+                const _autoDetectEtf = () => {
+                    if (currentAsset !== 'krx') return;
+                    const nm = String(_etfNameEl.value || '').trim();
+                    if (nm && etfNameRe.test(nm) && _etfTaxEl.value !== 'etf') {
+                        _etfTaxEl.value = 'etf';
+                        recalc();
+                    }
+                };
+                _etfNameEl.addEventListener('change', _autoDetectEtf);
+                _etfNameEl.addEventListener('blur', _autoDetectEtf);
+            }
             // 입력 변경 시 실시간 재계산 이벤트 연결
             [capitalInput, riskValInput, entryInput, targetInput].forEach(inp => {
                 inp.addEventListener('input', recalc);
@@ -4933,7 +5011,7 @@
                         if (partial && partial.code) {
                             targetCode = String(partial.code).trim().toUpperCase();
                             targetName = partial.name || rawName;
-                        } else if (/^(\d{6}|[A-Za-z][A-Za-z0-9.\-]{0,9})$/.test(rawName)) {
+                        } else if (/^(\d{6}|[0-9][0-9A-Za-z]{5}|[A-Za-z][A-Za-z0-9.\-]{0,9})$/.test(rawName)) {
                             targetCode = rawName.toUpperCase();
                         }
                     }
@@ -5901,7 +5979,7 @@
                         if (hit && hit.code) {
                             code = String(hit.code).trim().toUpperCase();
                             name = hit.name || name;
-                        } else if (/^(\d{6}|[A-Za-z][A-Za-z0-9.\-]{0,9})$/.test(name)) {
+                        } else if (/^(\d{6}|[0-9][0-9A-Za-z]{5}|[A-Za-z][A-Za-z0-9.\-]{0,9})$/.test(name)) {
                             code = name.toUpperCase();
                         }
                     }
@@ -7529,7 +7607,11 @@
                 </div>
             `;
             document.body.appendChild(modal);
-            modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', () => modal.remove()));
+            const onEmptyEsc = (ev) => { if (ev.key === 'Escape') closeEmpty(); };
+            const closeEmpty = () => { document.removeEventListener('keydown', onEmptyEsc); modal.remove(); };
+            document.addEventListener('keydown', onEmptyEsc);
+            modal.addEventListener('click', (ev) => { if (ev.target === modal) closeEmpty(); });
+            modal.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', closeEmpty));
             const createBtn = modal.querySelector('#btn-create-for-date');
             if (createBtn) {
                 createBtn.addEventListener('click', () => {
@@ -7963,7 +8045,7 @@
                             <span class="mc-sub">실제 R 분포 복원추출 시뮬레이션</span>
                         </div>
                     </div>
-                    <div style="margin-top:12px; padding:10px 12px; border-radius:9px; border:1px solid rgba(148,163,184,0.18); background:rgba(15,23,42,0.28);">
+                    <div class="tw-mc-fan-wrap">
                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px; font-size:11px; color:${fAxis};">
                             <strong>📈 향후 50회 매매 자산 경로 분위수 (P90 상위 · P50 중앙 · P10 하위)</strong>
                             <span style="font-family:monospace;">P90 ${p90Curve[HORIZON] >= 0 ? '+' : ''}${p90Curve[HORIZON].toFixed(1)}% · P50 ${p50Curve[HORIZON] >= 0 ? '+' : ''}${p50Curve[HORIZON].toFixed(1)}% · P10 ${p10Curve[HORIZON] >= 0 ? '+' : ''}${p10Curve[HORIZON].toFixed(1)}%</span>
@@ -8090,7 +8172,32 @@
                         </div>
                     </div>
 
-                    <div style="margin-top:20px;">
+                    ${(() => {
+                        let lsBytes = 0;
+                        try {
+                            for (let i = 0; i < localStorage.length; i++) {
+                                const k = localStorage.key(i);
+                                const v = localStorage.getItem(k);
+                                lsBytes += ((k ? k.length : 0) + (v ? v.length : 0)) * 2;
+                            }
+                        } catch (e) {}
+                        const lsKb = (lsBytes / 1024).toFixed(1);
+                        const quotaPct = Math.min(100, Math.round((lsBytes / (5 * 1024 * 1024)) * 100));
+                        const barCol = quotaPct >= 80 ? '#ef4444' : (quotaPct >= 55 ? '#f59e0b' : '#10b981');
+                        const rbCnt = Storage.loadRollbackSnapshots().length;
+                        return `
+                            <div style="margin-top:14px; padding:10px 12px; border-radius:9px; border:1px solid rgba(148,163,184,0.2); background:rgba(148,163,184,0.06);">
+                                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; margin-bottom:6px;">
+                                    <span><strong>💾 로컬 저장공간 헬스 미터</strong> (localStorage ${lsKb} KB / ~5,120 KB · ${quotaPct}%)</span>
+                                    ${rbCnt > 0 ? `<button type="button" class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-clear-rollback-slots" style="padding:3px 9px; font-size:11px;">🧹 롤백 슬롯 정리 (${rbCnt})</button>` : '<span style="font-size:11px; color:var(--text-muted);">롤백 슬롯 0/3</span>'}
+                                </div>
+                                <div style="height:6px; border-radius:999px; background:rgba(148,163,184,0.22); overflow:hidden;">
+                                    <div style="height:100%; width:${quotaPct}%; background:${barCol}; border-radius:999px;"></div>
+                                </div>
+                            </div>
+                        `;
+                    })()}
+                    <div style="margin-top:16px;">
                         <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-request-persist">
                             <i class="ph ph-lock-key"></i> 브라우저 영구 저장소 권한 요청
                         </button>
@@ -8200,6 +8307,14 @@
             }
             bindRiskProfileSyncPnl(container, 'vault-rp');
 
+            const btnClearRb = container.querySelector('#btn-clear-rollback-slots');
+            if (btnClearRb) {
+                btnClearRb.addEventListener('click', () => {
+                    if (!confirm('저장된 복원 전 자동 롤백 슬롯을 비워 브라우저 저장공간을 확보할까요?')) return;
+                    try { localStorage.removeItem(Storage.ROLLBACK_KEY); } catch (e) {}
+                    this.renderVault(container);
+                });
+            }
             container.querySelector('#btn-request-persist').addEventListener('click', () => Storage.requestPersist());
             const v2Btn = container.querySelector('#btn-export-workspace-v2');
             if (v2Btn) v2Btn.addEventListener('click', () => Storage.exportWorkspaceV2());

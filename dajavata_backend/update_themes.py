@@ -283,11 +283,11 @@ async def main():
         for theme, stocks in zip(themes_to_process, theme_stocks_results):
             theme['stock_codes'] = stocks
             
-    unique_codes = set(df_krx['Code'].tolist())
+    unique_codes = {str(c).strip() for c in df_krx['Code'].tolist() if c and str(c).strip() and str(c).strip().lower() != 'nan'}
     for t in themes_to_process:
-        unique_codes.update(t['stock_codes'])
+        unique_codes.update(str(c).strip() for c in t['stock_codes'] if c and str(c).strip())
         
-    unique_codes = list(unique_codes)
+    unique_codes = sorted(unique_codes)
     print(f"Found {len(unique_codes)} unique stocks.")
     
     # 4. Fetch PER/PBR/EPS for unique stocks
@@ -389,9 +389,18 @@ async def main():
                                 m_entry['update'] = kst_update_str
                             else:
                                 stock_name = item.get('stockName') or c
+                                integ_fb = integration_dict.get(c, {})
+                                mkt_fb = ''
+                                try:
+                                    _m_rows = df_krx.loc[df_krx['Code'] == c, 'Market']
+                                    if len(_m_rows) > 0:
+                                        mkt_fb = str(_m_rows.iloc[0] or '')
+                                except Exception:
+                                    mkt_fb = ''
                                 stock_metrics_dict[c] = {
                                     'code': c,
                                     'name': stock_name,
+                                    'market': mkt_fb,
                                     'current_price': live_price if live_price is not None else 0,
                                     'day1': live_day1 if live_day1 is not None else 0,
                                     'day3': None,
@@ -403,6 +412,9 @@ async def main():
                                     'neglect3y': None,
                                     'expReturn': None,
                                     'marcap': None,
+                                    'PER': integ_fb.get('PER'),
+                                    'PBR': integ_fb.get('PBR'),
+                                    'EPS': integ_fb.get('EPS'),
                                     'update': kst_update_str
                                 }
             except Exception as pe:
@@ -450,6 +462,19 @@ async def main():
         neglect3y_avg = df_theme['neglect3y'].mean()
         exp_return_avg = df_theme['expReturn'].mean()
         
+        # [v153 U-03] Real quantitative theme composite score (0-100: breadth 40% + 1D/3D momentum 40% + 52W strength 20%)
+        try:
+            d1_vals = [float(s.get('day1')) for s in theme_stock_data if s.get('day1') is not None]
+            breadth_pct = (sum(1 for v in d1_vals if v > 0) / len(d1_vals)) if d1_vals else 0.5
+            d1_num = float(theme.get('day1Pos') or 0.0)
+            d3_num = float(day3_avg) if pd.notna(day3_avg) else 0.0
+            neg52_num = float(neglect52_avg) if pd.notna(neglect52_avg) else 50.0
+            mom_score = max(0.0, min(1.0, (d1_num * 0.65 + d3_num * 0.35 + 6.0) / 14.0))
+            str52_score = max(0.0, min(1.0, (100.0 - neg52_num) / 100.0))
+            comp_score = int(round(max(1.0, min(100.0, breadth_pct * 40.0 + mom_score * 40.0 + str52_score * 20.0))))
+        except Exception:
+            comp_score = 50
+
         final_themes.append({
             'name': theme['name'],
             'theme_id': theme['id'],
@@ -462,7 +487,7 @@ async def main():
             'low3y': float(low3y_avg),
             'neglect3y': float(neglect3y_avg),
             'expReturn': float(exp_return_avg),
-            'score': 100, # Placeholder
+            'score': comp_score,
             'update': kst_update_str
         })
         

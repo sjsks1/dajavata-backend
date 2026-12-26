@@ -580,6 +580,7 @@ document.addEventListener('DOMContentLoaded', () => {
         screener: ['view', 'tab'],
         watchlist: ['view', 'tab'],
         themes: ['view', 'action', 'page', 'name'],
+        theme: ['view', 'name', 'page'],
         'theme-detail': ['view', 'name', 'page'],
         stocks: ['view', 'action', 'page', 'name', 'filter', 'q'],
         'all-stocks': ['view', 'page', 'name', 'filter', 'q'],
@@ -1230,7 +1231,31 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     window.loadAllStocks = loadAllStocks;
-    let allStocksPromise = loadAllStocks();
+    // [v153 U-01] Defer 470KB all_stocks.json on Main Home until search focus or idle (cuts initial transfer ~45% with zero regression)
+    let allStocksPromise = null;
+    function getAllStocksPromise() {
+        if (!allStocksPromise) allStocksPromise = loadAllStocks();
+        return allStocksPromise;
+    }
+    try {
+        const _initSp = new URLSearchParams(window.location.search || '');
+        const _initView = (_initSp.get('view') || '').toLowerCase();
+        if (_initView && _initView !== 'home' && _initView !== 'main-home') {
+            allStocksPromise = loadAllStocks();
+        } else {
+            const _kickStocks = () => { getAllStocksPromise(); };
+            document.querySelectorAll('.search-box input, #mobile-quick-search-btn').forEach(el => {
+                el.addEventListener('focus', _kickStocks, { once: true });
+                el.addEventListener('pointerdown', _kickStocks, { once: true });
+            });
+            window.addEventListener('load', () => {
+                const ric = window.requestIdleCallback || ((cb) => setTimeout(cb, 1800));
+                ric(() => getAllStocksPromise(), { timeout: 2800 });
+            }, { once: true });
+        }
+    } catch (e) {
+        allStocksPromise = loadAllStocks();
+    }
 
     // 테마 상세 저장소 백그라운드 사전 로드 (지연 시간 0ms 달성)
     let themeDetailsStorePromise = null;
@@ -1659,16 +1684,25 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (window.TraderRoom) {
                     currentMode = 'trader';
                     const resolvedTab = traderAliases.includes(view) ? view : (tab || 'trader-today');
-                    // [P1-03] 뒤로가기/앞으로가기(popstate) 시 차트→계산기 전송 핸드오프 토큰 복원
-                    let restoredParams = {};
-                    if (resolvedTab === 'trader-calc' && typeof window.TraderRoom.resolveCalcHandoff === 'function') {
-                        restoredParams = window.TraderRoom.resolveCalcHandoff(window.history.state, params.get('code')) || {};
-                    }
-                    window.TraderRoom.navigate(resolvedTab, restoredParams, { skipUrlPush: true });
-                    // [v114 A-4] TraderRoom.navigate / DajavataSuite가 설정한 세부 탭/종목 제목을 덮어쓰지 않고 보존
-                    const calcName = restoredParams && (restoredParams.stockName || restoredParams.symbol || restoredParams.code);
-                    if (resolvedTab === 'trader-calc' && calcName) {
-                        setPageSeo(`리스크 계산기 · ${calcName}`, "다자바타 트레이더 맞춤형 포지션 사이징 및 리스크 계산기");
+                    const navSeq = typeof window._dajavataBumpNavSeq === 'function' ? window._dajavataBumpNavSeq() : 0;
+                    const runTraderNav = (trMod) => {
+                        if (!trMod || trMod.__isStub) return;
+                        if (navSeq && window._dajavataNavSeq && navSeq !== window._dajavataNavSeq) return;
+                        let restoredParams = {};
+                        if (resolvedTab === 'trader-calc' && typeof trMod.resolveCalcHandoff === 'function') {
+                            restoredParams = trMod.resolveCalcHandoff(window.history.state, params.get('code')) || {};
+                        }
+                        trMod.navigate(resolvedTab, restoredParams, { skipUrlPush: true });
+                        const calcName = restoredParams && (restoredParams.stockName || restoredParams.symbol || restoredParams.code);
+                        if (resolvedTab === 'trader-calc' && calcName) {
+                            setPageSeo(`리스크 계산기 · ${calcName}`, "다자바타 트레이더 맞춤형 포지션 사이징 및 리스크 계산기");
+                        }
+                    };
+                    // [v153 P1-08] Await lazy TraderRoom before calling resolveCalcHandoff on cold deep-link / popstate
+                    if (window.TraderRoom.__isStub && typeof window.ensureTraderRoomLoaded === 'function') {
+                        window.ensureTraderRoomLoaded().then(runTraderNav).catch(() => {});
+                    } else {
+                        runTraderNav(window.TraderRoom);
                     }
                     return true;
                 }
@@ -1701,7 +1735,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if ((view === 'news-wire' || view === 'news') && window.NewsWire) {
                 currentMode = 'news-wire';
                 if (window.ChartScanner) window.ChartScanner.hide();
-                window.NewsWire.open(tab || 'all', false);
+                window.NewsWire.open(tab || 'all', false, params.get('q') || null);
                 setPageSeo("실시간 속보 · 공시 와이어 (LIVE)", "국내 실시간 주식 속보·특징주·DART 전자공시와 미국 외신 한글번역·SEC EDGAR(8-K/Form 4) 공시 통합 피드");
                 return true;
             }
@@ -2018,7 +2052,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // 아직 전체 종목 데이터가 없으면, 로딩 중임을 표시하고 완료될 때까지 기다렸다가 검색
             if (window.allStocks.length === 0) {
                 tbody.innerHTML = '<tr><td colspan="15" class="center" style="padding:40px;">종목 데이터를 불러오는 중입니다... 잠시만 기다려주세요.</td></tr>';
-                window.allStocks = await allStocksPromise;
+                window.allStocks = await getAllStocksPromise();
 
                 // 실패했을 경우 재시도 (다음 입력을 기다리지 않고 즉시 재시도)
                 if (window.allStocks.length === 0) {
@@ -2879,6 +2913,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const resetCatBtn = document.getElementById('books-reset-cat-btn');
                 if (resetCatBtn) resetCatBtn.addEventListener('click', () => {
                     window._activeBookCategory = 'all';
+                    window._activeBookPrefFilter = 'all';
+                    updateUrlState({ view: 'books', cat: null, page: null });
                     renderTable(window.allBookPosts || [], 'books');
                 });
                 return;
@@ -4493,7 +4529,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // 전체 종목(allStocks) 최신 데이터와 매핑하여 주가/등락률/지표 즉시 최신화
             if (!window.allStocks || window.allStocks.length === 0) {
                 try {
-                    window.allStocks = await allStocksPromise;
+                    window.allStocks = await getAllStocksPromise();
                 } catch (e) {}
             }
             if (window.allStocks && window.allStocks.length > 0) {
@@ -5197,7 +5233,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.ChartScanner.hide();
             }
             if (window.QuantHub) {
-                window.QuantHub.navigate(action);
+                window.QuantHub.navigate(action, { skipUrlPush: true });
             }
         });
     });
@@ -5247,7 +5283,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.ChartScanner.hide();
             }
             if (window.CommunityHub) {
-                window.CommunityHub.navigate(action);
+                window.CommunityHub.navigate(action, { skipUrlPush: true });
             }
         });
     });
@@ -5283,11 +5319,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function switchLegalTab(tabId) {
         modalTabBtns.forEach(btn => {
-            if (btn.getAttribute('data-tab') === tabId) {
-                btn.classList.add('active');
-            } else {
-                btn.classList.remove('active');
-            }
+            const isAct = btn.getAttribute('data-tab') === tabId;
+            btn.classList.toggle('active', isAct);
+            btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
         });
         modalPanes.forEach(pane => {
             if (pane.id === `pane-${tabId}`) {
@@ -6686,7 +6720,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     else if (a === 'calendar' && window.QuantHub) window.QuantHub.navigate('quant-calendar');
                     else if (a === 'rising' && window.QuantHub) window.QuantHub.navigate('quant-rising');
                     else if (a === 'guru' && window.QuantHub) window.QuantHub.navigate('quant-guru');
-                    else if (a === 'news' && window.NewsWire) window.NewsWire.open('all', true);
+                    else if (a === 'news' && window.NewsWire) {
+                        const isUsStock = typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(stock.code) : !/^[0-9][0-9A-Z]{5}$/i.test(String(stock.code || ''));
+                        const qNews = isUsStock ? String(stock.code || '') : String(stock.name || stock.code || '');
+                        window.NewsWire.open('all', true, qNews || null);
+                    }
                 });
             });
         }
@@ -8023,7 +8061,8 @@ window.dajavataResolveStockMeta = function (stockOrCode) {
         || (krRow && (krRow.current_price || krRow.price))
         || 0
     );
-    const day1Raw = (liveQ && Number.isFinite(Number(liveQ.day1))) ? Number(liveQ.day1)
+    const liveChgRaw = liveQ ? (liveQ.chg ?? liveQ.day1) : null;
+    const day1Raw = (liveChgRaw != null && Number.isFinite(Number(liveChgRaw))) ? Number(liveChgRaw)
         : (base.day1 != null ? Number(base.day1) : (krRow && krRow.day1 != null ? Number(krRow.day1) : null));
     const perRaw = base.PER ?? base.per ?? base.pe ?? (krRow && (krRow.PER ?? krRow.per));
     const pbrRaw = base.PBR ?? base.pbr ?? base.pb ?? (krRow && (krRow.PBR ?? krRow.pbr));

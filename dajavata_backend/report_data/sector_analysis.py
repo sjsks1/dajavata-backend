@@ -10,6 +10,7 @@ def get_strong_sectors(top_n=4):
     
     try:
         res = requests.get(url, headers=headers, timeout=10)
+        res.encoding = 'euc-kr'
         soup = BeautifulSoup(res.text, 'html.parser')
         
         table = soup.find('table', {'class': 'type_1 theme'})
@@ -46,6 +47,7 @@ def get_strong_sectors(top_n=4):
             # 각 테마별 대표 종목 가져오기
             try:
                 t_res = requests.get(t['url'], headers=headers, timeout=10)
+                t_res.encoding = 'euc-kr'
                 t_soup = BeautifulSoup(t_res.text, 'html.parser')
                 t_table = t_soup.find('table', {'class': 'type_5'})
                 

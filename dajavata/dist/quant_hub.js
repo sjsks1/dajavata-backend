@@ -86,7 +86,7 @@
         'quant-money-flow': {
             badge: 'MACRO LIQUIDITY',
             title: '머니 플로우 (Money Flow — IPO · 금리 · 통화량 · 선물 포지셔닝)',
-            sub: '2005~2026 연도별 IPO 사이클, 한·미 기준금리 및 국채금리, M2 유동성·MMF 대기 자금, 기관 선물 포지셔닝 대시보드'
+            sub: `2005~${Math.max(2026, new Date().getFullYear())} 연도별 IPO 사이클, 한·미 기준금리 및 국채금리, M2 유동성·MMF 대기 자금, 기관 선물 포지셔닝 대시보드`
         }
     };
 
@@ -304,47 +304,28 @@
         window.openInDajavataScanner = _preLoadOpenInDajavataScanner;
     }
 
-    // KST 기준 현재 슬롯 시각 포맷 헬퍼 (평일 08:15 ~ 20:15 매시 15분 정기 슬롯 동기화)
+    // [v153 P2-05 / U-12] Honest KST cache timestamp + relative freshness age (never fabricates slot clock on stale cache)
     function formatEffectiveQuantUpdateTime(rawUpdatedStr) {
-        const nowBase = new Date();
-        const nowUtc = nowBase.getTime() + (nowBase.getTimezoneOffset() * 60000);
-        const nowKst = new Date(nowUtc + (9 * 3600000));
-        const day = nowKst.getDay();
-
-        let slotKst = null;
-        if (day >= 1 && day <= 5) {
-            const hr = nowKst.getHours();
-            const mi = nowKst.getMinutes();
-            if (hr > 20 || (hr === 20 && mi >= 15)) {
-                slotKst = new Date(nowKst.getFullYear(), nowKst.getMonth(), nowKst.getDate(), 20, 15, 0);
-            } else if (hr > 8 || (hr === 8 && mi >= 15)) {
-                const slotHr = mi >= 15 ? hr : (hr - 1);
-                slotKst = new Date(nowKst.getFullYear(), nowKst.getMonth(), nowKst.getDate(), slotHr, 15, 0);
-            } else {
-                const prevDay = new Date(nowKst);
-                const daysBack = (day === 1) ? 3 : 1;
-                prevDay.setDate(prevDay.getDate() - daysBack);
-                slotKst = new Date(prevDay.getFullYear(), prevDay.getMonth(), prevDay.getDate(), 20, 15, 0);
-            }
-        } else {
-            const prevFri = new Date(nowKst);
-            const daysBack = (day === 0) ? 2 : 1;
-            prevFri.setDate(prevFri.getDate() - daysBack);
-            slotKst = new Date(prevFri.getFullYear(), prevFri.getMonth(), prevFri.getDate(), 20, 15, 0);
-        }
-
-        let targetDt = slotKst || nowKst;
         if (rawUpdatedStr) {
-            const parsed = new Date(String(rawUpdatedStr).replace(' ', 'T'));
-            if (!isNaN(parsed.getTime()) && parsed.getTime() > targetDt.getTime()) {
-                targetDt = parsed;
+            const clean = String(rawUpdatedStr).replace(/\s*KST\s*$/i, '').trim();
+            const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})/);
+            if (m) {
+                const isoKst = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+09:00`;
+                const ts = Date.parse(isoKst);
+                if (Number.isFinite(ts)) {
+                    const ageMin = Math.max(0, Math.round((Date.now() - ts) / 60000));
+                    const ageTxt = ageMin < 2 ? '방금' : (ageMin < 60 ? `${ageMin}분 전` : (ageMin < 1440 ? `${Math.floor(ageMin / 60)}시간 전` : `${Math.floor(ageMin / 1440)}일 전`));
+                    return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} (KST · ${ageTxt})`;
+                }
+                return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} (KST)`;
             }
         }
-        const yyyy = targetDt.getFullYear();
-        const mm = String(targetDt.getMonth() + 1).padStart(2, '0');
-        const dd = String(targetDt.getDate()).padStart(2, '0');
-        const hh = String(targetDt.getHours()).padStart(2, '0');
-        const mi = String(targetDt.getMinutes()).padStart(2, '0');
+        const nowKst = new Date(Date.now() + 9 * 3600000);
+        const yyyy = nowKst.getUTCFullYear();
+        const mm = String(nowKst.getUTCMonth() + 1).padStart(2, '0');
+        const dd = String(nowKst.getUTCDate()).padStart(2, '0');
+        const hh = String(nowKst.getUTCHours()).padStart(2, '0');
+        const mi = String(nowKst.getUTCMinutes()).padStart(2, '0');
         return `${yyyy}-${mm}-${dd} ${hh}:${mi} (KST)`;
     }
 
@@ -990,8 +971,11 @@
         const finraMap = new Map(finraRows.map(f => [String(f.symbol || f.ticker || '').toUpperCase(), f]));
 
         const mnCache = window._dajavataMarketNoteCache;
-        const hasLockupCache = Boolean(mnCache && mnCache.lockup_schedule && Array.isArray(mnCache.lockup_schedule.items));
-        const lockupItems = hasLockupCache ? mnCache.lockup_schedule.items : [];
+        const hasLockupCache = Boolean(mnCache && mnCache.lockup_schedule && (Array.isArray(mnCache.lockup_schedule.items) || Array.isArray(mnCache.lockup_schedule.upcomingEstimated)));
+        // [v153 P0-05] Aggregate both confirmed SEIBro items and upcoming 60d IPO milestone estimates
+        const lockupItems = hasLockupCache
+            ? [...(mnCache.lockup_schedule.items || []), ...(mnCache.lockup_schedule.upcomingEstimated || [])]
+            : [];
         const lockupMap = new Map();
         if (hasLockupCache) {
             lockupItems.forEach(x => {
@@ -2268,7 +2252,7 @@
         // 2) 캐시에 있더라도 과거 날짜(date < todayStr)의 주요 실적(epsAct==null) 또는 주요 거시지표(actual==null)가 미반영된 상태면 딱 1회만 실시간 갱신 호출
         const isUsFixedHoliday = (ds) => {
             const md = String(ds || '').slice(5, 10);
-            return md === '12-25' || md === '01-01' || md === '07-04';
+            return md === '12-25' || md === '01-01' || md === '06-19' || md === '07-04';
         };
         if (mkt === 'US' && !state.calLoadingMonth) {
             if (!usMonthObj && !state.calDynamicMonths[ym] && !state.calErrorMonths[ym]) {
@@ -2311,7 +2295,8 @@
             };
             rawList = (krMap[state.calCategory] || []).map(e => ({
                 ...e,
-                isKey: true
+                // [v153 P1-09] Preserve computed KR key flag (!isSpac / ratioPct >= 3.0) so Key vs All filter actually distinguishes items
+                isKey: e.key !== undefined ? Boolean(e.key) : true
             }));
         } else if (usMonthObj) {
             if (state.calCategory === 'earnings') {
@@ -3302,7 +3287,7 @@
                 <div class="qh-kpi-card">
                     <span class="qh-kpi-label">${mkt === 'KR' ? '코스피 20일 변동성 (HV20) & 연간 IPO' : '공포지수(VIX) & 누적 IPO'}</span>
                     <span class="qh-kpi-val">${mkt === 'KR' ? `HV20 ${esc(krMacro.krVol20d || krMacro.vkospi || '-')}` : `VIX ${Number(latestVix[1] || 16.9).toFixed(2)}`}</span>
-                    <span class="qh-kpi-sub">${mkt === 'KR' ? `KOSPI 20거래일 연율화 실현변동성 · 12개년 ${totalIpoCount}개사 상장` : `2005~2026 총 ${Number(totalIpoCount).toLocaleString()}개사 상장`}</span>
+                    <span class="qh-kpi-sub">${mkt === 'KR' ? `KOSPI 20거래일 연율화 실현변동성 · 12개년 ${totalIpoCount}개사 상장` : `2005~${curYearStr} 총 ${Number(totalIpoCount).toLocaleString()}개사 상장`}</span>
                 </div>
             </div>
 
@@ -3318,7 +3303,7 @@
                             <div>
                                 <span class="qh-badge">ANNUAL IPOs</span>
                                 <strong style="margin-left:8px; font-size:15px;">
-                                    ${mkt === 'KR' ? '🇰🇷 한국 거래소(KOSPI·KOSDAQ) 연도별 신규 상장 기업 수 (2015–2026)' : '🇺🇸 미국 거래소(NYSE·Nasdaq) 연도별 IPO 상장 추이 (2005–2026)'}
+                                    ${mkt === 'KR' ? `🇰🇷 한국 거래소(KOSPI·KOSDAQ) 연도별 신규 상장 기업 수 (2015–${curYearStr})` : `🇺🇸 미국 거래소(NYSE·Nasdaq) 연도별 IPO 상장 추이 (2005–${curYearStr})`}
                                 </strong>
                             </div>
                             <span style="font-size:12px; color:#fbbf24; font-weight:700;">Total: ${Number(totalIpoCount).toLocaleString()} · Peak: ${peakYearObj.y} (${peakYearObj.n})</span>
@@ -3343,7 +3328,7 @@
                             <div>
                                 <span class="qh-badge" style="background:rgba(245,158,11,0.18); color:#fbbf24;">INDEX & IPO ACTIVITY</span>
                                 <strong style="margin-left:8px; font-size:15px;">
-                                    ${mkt === 'KR' ? '🇰🇷 국내 투자자예탁금 (조 원) 실측 추이 & 유동성 사이클' : '🇺🇸 S&P 500 지수 장기 추이 & IPO 과열/침체 사이클 (2005–2026)'}
+                                    ${mkt === 'KR' ? '🇰🇷 국내 투자자예탁금 (조 원) 실측 추이 & 유동성 사이클' : `🇺🇸 S&P 500 지수 장기 추이 & IPO 과열/침체 사이클 (2005–${curYearStr})`}
                                 </strong>
                             </div>
                             <span style="font-size:12px; color:var(--text-muted);">${mkt === 'KR' ? '금융투자협회·네이버 증권 공식 일별 예탁금 실측' : '약세장(-20%↓) 구간 IPO 급감 · 유동성 피크 구간 IPO 급증'}</span>
@@ -3829,7 +3814,7 @@
                     if (typeof window._dajavataUpdateUrlState === 'function') {
                         window._dajavataUpdateUrlState({ view: 'quant', tab: tabId, market: state.market, id: null, name: null, action: null, page: null });
                     }
-                    window.QuantHub.navigate(tabId);
+                    window.QuantHub.navigate(tabId, { skipUrlPush: true });
                 });
             });
         }
@@ -4408,6 +4393,11 @@
     window.QuantHub = {
         get market() { return state.market; },
         set market(val) { state.market = val; },
+
+        hide() {
+            const el = document.getElementById('quant-hub-container');
+            if (el) el.style.display = 'none';
+        },
 
         navigate(tabAction, opts = {}) {
             state.currentTab = tabAction || 'quant-rising';

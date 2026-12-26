@@ -1,3 +1,4 @@
+import io
 import FinanceDataReader as fdr
 import pandas as pd
 import requests
@@ -8,6 +9,7 @@ def get_special_issues():
     url = 'https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258'
     try:
         res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=15)
+        res.encoding = 'euc-kr'
         soup = BeautifulSoup(res.text, 'html.parser')
         links = soup.select('.articleSubject a')
         
@@ -53,7 +55,8 @@ def get_large_cap_heatmap(top_n=15):
         # 네이버 금융 시가총액 KOSPI 상위 페이지 스크래핑
         url = 'https://finance.naver.com/sise/sise_market_sum.naver'
         res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=15)
-        dfs = pd.read_html(res.text)
+        res.encoding = 'euc-kr'
+        dfs = pd.read_html(io.StringIO(res.text))
         
         # 종목명 기준 유효한 데이터만 필터링
         df_kospi = dfs[1].dropna(subset=['종목명']).head(top_n)

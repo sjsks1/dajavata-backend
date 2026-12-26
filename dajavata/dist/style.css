@@ -881,24 +881,48 @@ tbody tr:hover td {
     --border-light: rgba(0, 0, 0, 0.12);
 }
 
-[data-theme="light"] .dajavata-global-footer {
+[data-theme="light"] .dajavata-global-footer,
+body.light-theme .dajavata-global-footer {
     background: #f1f5f9;
     border-top: 1px solid rgba(0, 0, 0, 0.08);
     color: #475569;
 }
 
-[data-theme="light"] .footer-link-btn {
+[data-theme="light"] .footer-link-btn,
+body.light-theme .footer-link-btn {
     color: #475569;
 }
 
-[data-theme="light"] .footer-copy {
+[data-theme="light"] .footer-copy,
+body.light-theme .footer-copy {
     color: #64748b;
 }
 
-[data-theme="light"] .footer-theme-toggle {
+[data-theme="light"] .footer-theme-toggle,
+body.light-theme .footer-theme-toggle,
+[data-theme="light"] .footer-lang-toggle,
+body.light-theme .footer-lang-toggle {
     background: rgba(0, 0, 0, 0.04);
-    border: 1px solid rgba(0, 0, 0, 0.1);
+    border: 1px solid rgba(0, 0, 0, 0.12);
     color: #334155;
+}
+
+body.light-theme .header-update-badge {
+    color: #0369a1;
+    background: rgba(2, 132, 199, 0.08);
+    border-color: rgba(2, 132, 199, 0.28);
+}
+
+.tw-mc-fan-wrap {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    background: rgba(15, 23, 42, 0.28);
+}
+body.light-theme .tw-mc-fan-wrap {
+    background: #f8fafc;
+    border-color: #cbd5e1;
 }
 
 /* ==========================================================================

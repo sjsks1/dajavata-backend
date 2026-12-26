@@ -661,9 +661,10 @@
         // [v135 P1-04 / v136 P1-07] Prefix-invariant canonical periods scaled by chart timeframe
         // 1D: 150/50/200 · 1W: 30/10/52 (canonical Weinstein 30-week MA) · 1M: 12/4/24
         const tfStr = String(state.tf || '1D');
-        const isIntradayTf = /^(?:\d+[mh]|minute)/i.test(tfStr);
-        const isWeeklyTf = tfStr === '1W' || tfStr === 'week';
-        const isMonthlyTf = tfStr === '1M' || tfStr === 'month' || tfStr === '1Y';
+        // [v153 P1-04] Case-sensitive intraday check so Monthly '1M' is never misclassified as 1-minute
+        const isIntradayTf = /^(?:\d+[mh]|minute\d*)$/.test(tfStr);
+        const isWeeklyTf = /^(?:1W|week|weekCandle)$/i.test(tfStr);
+        const isMonthlyTf = /^(?:1M|month|monthCandle|1Y|yearCandle)$/.test(tfStr);
         const longP = isMonthlyTf ? 12 : (isWeeklyTf ? 30 : 150);
         const shortP = isMonthlyTf ? 4 : (isWeeklyTf ? 10 : 50);
         const rsWin = isMonthlyTf ? 24 : (isWeeklyTf ? 52 : 200);

@@ -94,13 +94,17 @@
         // 2. 수급·스마트머니 (0..20)
         let flowScore = 10;
         const flowNotes = [];
-        const frnNet = Number(daCtx.frnNet);
-        const orgNet = Number(daCtx.orgNet);
-        if (!isUs && (Number.isFinite(frnNet) && Number.isFinite(orgNet)) && (frnNet !== 0 || orgNet !== 0)) {
+        // [v153 P1-17] Strict null/empty guard so Number(null)===0 never mislabels single-entity net sell as joint selling
+        const frnNet = (daCtx.frnNet != null && daCtx.frnNet !== '') ? Number(daCtx.frnNet) : NaN;
+        const orgNet = (daCtx.orgNet != null && daCtx.orgNet !== '') ? Number(daCtx.orgNet) : NaN;
+        const hasFrn = Number.isFinite(frnNet);
+        const hasOrg = Number.isFinite(orgNet);
+        if (!isUs && (hasFrn || hasOrg) && ((hasFrn && frnNet !== 0) || (hasOrg && orgNet !== 0))) {
             let s = 10;
-            if (frnNet > 0 && orgNet > 0) { s = 18; flowNotes.push('외인·기관 6일 쌍끌이 순매수'); }
-            else if (frnNet > 0 || orgNet > 0) { s = 14; flowNotes.push(frnNet > 0 ? '외국인 순매수 우위' : '기관 순매수 우위'); }
-            else { s = 5; flowNotes.push('외인·기관 동반 순매도'); }
+            if (hasFrn && hasOrg && frnNet > 0 && orgNet > 0) { s = 18; flowNotes.push('외인·기관 6일 쌍끌이 순매수'); }
+            else if (hasFrn && hasOrg && frnNet < 0 && orgNet < 0) { s = 5; flowNotes.push('외인·기관 동반 순매도'); }
+            else if ((hasFrn && frnNet > 0) || (hasOrg && orgNet > 0)) { s = 14; flowNotes.push((hasFrn && frnNet > 0) ? '외국인 순매수 우위' : '기관 순매수 우위'); }
+            else { s = 8; flowNotes.push((hasFrn && frnNet < 0) ? '외국인 순매도 우위' : '기관 순매도 우위'); }
             flowScore = clamp(s, 0, 20);
         } else if (candles.length >= 20) {
             let upVol = 0, dnVol = 0;
@@ -250,20 +254,23 @@
             const y = cy + Math.sin(a) * maxR * (vals[i] || 0.1);
             return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${res.axes[i].color || '#38bdf8'}"/>`;
         }).join('');
+        const isLightTheme = !!(document.body && document.body.classList.contains('light-theme'));
+        const lblFill = isLightTheme ? '#334155' : '#94a3b8';
+        const valFill = isLightTheme ? '#0284c7' : '#38bdf8';
         const labels = angles.map((a, i) => {
             const lx = cx + Math.cos(a) * (maxR + 16);
             const ly = cy + Math.sin(a) * (maxR + 14) + 3;
-            return `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="#94a3b8">${shortNames[i]}</text>`;
+            return `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="10" font-weight="700" fill="${lblFill}">${shortNames[i]}</text>`;
         }).join('');
 
         return `
             <svg width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="종목 5축 정량 레이더 차트 (${res.total}점)">
                 ${rings}
                 ${spokes}
-                <polygon points="${polyPts}" fill="rgba(56,189,248,0.24)" stroke="#38bdf8" stroke-width="2"/>
+                <polygon points="${polyPts}" fill="rgba(56,189,248,0.24)" stroke="${valFill}" stroke-width="2"/>
                 ${dots}
                 ${labels}
-                <text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="16" font-weight="900" fill="#38bdf8">${res.total}</text>
+                <text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="16" font-weight="900" fill="${valFill}">${res.total}</text>
             </svg>
         `;
     }
@@ -370,6 +377,8 @@
         };
         const onKeyDown = (e) => {
             if (e.key === 'Escape') {
+                // [v153 P1-18 / U-04] Defer ESC to top-most Snapshot Studio modal when open above Scorecard
+                if (document.getElementById('dj-snap-modal-overlay')) return;
                 e.preventDefault();
                 e.stopPropagation();
                 close();

@@ -189,6 +189,9 @@ body.light-theme .cs-sc-pill-btn {
 .dj-sc-popover-box {
     width: 100%;
     max-width: 560px;
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
     background: #0f172a;
     border: 1px solid rgba(56, 189, 248, 0.45);
     border-radius: 14px;

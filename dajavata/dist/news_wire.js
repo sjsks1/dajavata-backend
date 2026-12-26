@@ -1263,6 +1263,7 @@
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'dilution' ? ' active' : ''}" data-nw-mat="dilution">⚠️ 유증·CB·감자</button>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'shareholder' ? ' active' : ''}" data-nw-mat="shareholder">🏛️ 자사주·배당</button>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'insider' ? ' active' : ''}" data-nw-mat="insider">👤 내부자 Form 4</button>
+                    <span class="nw-kbd-hint" style="margin-left:auto; font-size:11px; color:var(--text-muted); opacity:0.85;" title="키보드 트리아지 단축키">⌨️ J/K 이동 · S 저장 · A AI요약 · O 원문 · / 검색</span>
                 </section>
 
                 ${state.activeTab === 'disc' ? `
@@ -1396,14 +1397,20 @@
                 const curCard = cards[state.focusedIdx >= 0 && state.focusedIdx < cards.length ? state.focusedIdx : 0];
                 if (!curCard) return;
                 if (e.key === 's' || e.key === 'S') {
-                    const sb = curCard.querySelector('[data-nw-save]');
+                    // [v153 P1-06] Query real bookmark attribute [data-nw-bookmark]
+                    const sb = curCard.querySelector('[data-nw-bookmark]');
                     if (sb) { e.preventDefault(); sb.click(); }
                 } else if (e.key === 'a' || e.key === 'A') {
                     const ab = curCard.querySelector('[data-nw-ai]');
                     if (ab) { e.preventDefault(); ab.click(); }
                 } else if (e.key === 'o' || e.key === 'O') {
                     const lnk = curCard.querySelector('a[href^="http"]');
-                    if (lnk) { e.preventDefault(); window.open(lnk.href, '_blank', 'noopener'); }
+                    if (lnk) {
+                        e.preventDefault();
+                        const cid = curCard.getAttribute('data-nw-card-id');
+                        if (cid) markItemRead(cid);
+                        window.open(lnk.href, '_blank', 'noopener');
+                    }
                 }
             });
         }
@@ -1777,11 +1784,13 @@
     const _bootNewsWireDeepLink = () => {
         try {
             const sp = new URLSearchParams(window.location.search);
-            if (sp.get('view') === 'news-wire') {
+            const v = (sp.get('view') || '').toLowerCase();
+            if (v === 'news-wire' || v === 'news') {
                 const tab = sp.get('tab') || 'all';
+                const qParam = sp.get('q') || null;
                 setTimeout(() => {
                     if (state.hasInitializedFeed || state.loading || state.liveRefreshing) return;
-                    window.NewsWire.open(tab, false);
+                    window.NewsWire.open(tab, false, qParam);
                 }, 60);
             }
         } catch (e) {}

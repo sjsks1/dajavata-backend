@@ -233,6 +233,8 @@ app.add_middleware(
 
 _KST_TZ = datetime.timezone(datetime.timedelta(hours=9))
 _JSON_IO_LOCK = threading.RLock()
+_MEM_CACHE_LOCK = threading.RLock()
+_TRADER_CLOUD_LOCK = threading.RLock()
 _VALID_TICKER_RE = re.compile(r"^[A-Za-z0-9._^=-]{1,16}$")
 
 def _validate_ticker_code(code: str) -> str:
@@ -268,20 +270,32 @@ def _write_json_atomic(path: str, payload, indent: int = 2):
     os.replace(tmp_path, path)
 
 def _prune_ttl_cache(cache_dict: dict, max_size: int, ttl_sec: float = 0.0):
-    now_ts = time.time()
-    snapshot = list(cache_dict.items())
-    if ttl_sec > 0:
-        for k, v in snapshot:
-            if isinstance(v, dict) and (now_ts - float(v.get("ts", 0)) > ttl_sec):
-                cache_dict.pop(k, None)
-    if len(cache_dict) > max_size:
+    with _MEM_CACHE_LOCK:
+        now_ts = time.time()
         snapshot = list(cache_dict.items())
-        ordered = sorted(
-            snapshot,
-            key=lambda kv: float(kv[1].get("ts", 0)) if isinstance(kv[1], dict) else 0.0
-        )
-        for k, _ in ordered[:max(0, len(snapshot) - max_size)]:
-            cache_dict.pop(k, None)
+        if ttl_sec > 0:
+            for k, v in snapshot:
+                if isinstance(v, dict) and (now_ts - float(v.get("ts", 0)) > ttl_sec):
+                    cache_dict.pop(k, None)
+        if len(cache_dict) > max_size:
+            snapshot = list(cache_dict.items())
+            ordered = sorted(
+                snapshot,
+                key=lambda kv: float(kv[1].get("ts", 0)) if isinstance(kv[1], dict) else 0.0
+            )
+            for k, _ in ordered[:max(0, len(snapshot) - max_size)]:
+                cache_dict.pop(k, None)
+
+
+def _set_raw_etag_cache(key: str, ts_val: float, etag_val: str, data_val):
+    """[v153 P0-07 / U-04] Lock-protected hard-capped ETag cache (cap=3 on Render 512MB, 4 locally)."""
+    cap = 3 if os.getenv("RENDER") else 4
+    with _MEM_CACHE_LOCK:
+        _RAW_JSON_ETAG_CACHE[key] = {"ts": ts_val, "etag": etag_val or "", "data": data_val}
+        if len(_RAW_JSON_ETAG_CACHE) > cap:
+            oldest = sorted(_RAW_JSON_ETAG_CACHE.items(), key=lambda kv: float((kv[1] or {}).get("ts", 0.0)))[:len(_RAW_JSON_ETAG_CACHE) - cap]
+            for rk, _ in oldest:
+                _RAW_JSON_ETAG_CACHE.pop(rk, None)
 
 def fetch_block_children(block_id: str) -> list:
     """블록의 하위 블록(children)을 전부 가져온다 (페이지네이션 포함)."""
@@ -494,23 +508,46 @@ def _check_rate_limit(bucket: str, client_ip: str, max_req: int, window_sec: flo
 
 
 def sanitize_html_content(raw_html: str) -> str:
-    """Stored XSS 방어를 위한 위험 태그·프로토콜·이벤트 핸들러 수렴 반복 살균 ([v136 P1-16] 중첩 태그 재조립 차단)"""
+    """Stored XSS 방어를 위한 위험 태그·프로토콜·이벤트 핸들러 수렴 반복 살균 ([v136 P1-16 / v153 P0-06] 엔티티·NUL·data 화이트리스트·UI 위장 차단)"""
     if not raw_html:
         return ""
-    cleaned = str(raw_html)
+    # [v153 P0-06] Neutralize NUL-split event handlers (on\x00error=...) first, then map remaining NUL/controls to spaces so src=x\x00onerror= separates cleanly
+    cleaned = re.sub(r'(?<=[\s/"\'`])o\x00*n[\x00a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|`[^`]*`|[^\s>]+)', '', str(raw_html), flags=re.IGNORECASE)
+    cleaned = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f]+', ' ', cleaned)
+
+    def _decode_all_entities(s: str) -> str:
+        # Normalize semicolon-less hex/decimal HTML5 numeric character references before html.unescape
+        s2 = re.sub(r'&#[xX]([0-9a-fA-F]{1,6});?', lambda m: chr(min(int(m.group(1), 16), 0x10FFFF)), s)
+        s2 = re.sub(r'&#([0-9]{1,7});?', lambda m: chr(min(int(m.group(1), 10), 0x10FFFF)), s2)
+        return _html_lib.unescape(s2)
+
     def _scrub_uri_attr(m):
         attr = m.group(1)
-        val = m.group(2) if m.group(2) is not None else (m.group(3) if m.group(3) is not None else (m.group(4) or ""))
-        decoded = re.sub(r'[\x00-\x20]+', '', _html_lib.unescape(val)).lower()
-        if decoded.startswith((
-            "javascript:",
-            "vbscript:",
-            "data:text/html",
-            "data:image/svg+xml",
-            "data:text/javascript",
-            "data:application/xhtml+xml",
-        )):
+        val = (
+            m.group(2) if m.group(2) is not None else (
+                m.group(3) if m.group(3) is not None else (
+                    m.group(4) if m.group(4) is not None else (m.group(5) or "")
+                )
+            )
+        )
+        # Also decode 2-hex-digit semicolon-less entities (e.g. &#x3aalert) & reject leading raw numeric entities
+        val_2hex = re.sub(r'&#[xX]([0-9a-fA-F]{2});?', lambda hm: chr(int(hm.group(1), 16)), val)
+        for cand_raw in (val, val_2hex):
+            decoded = re.sub(r'[\x00-\x20]+', '', _decode_all_entities(cand_raw)).lower()
+            if decoded.startswith(("javascript:", "vbscript:", "livescript:", "mocha:")):
+                return f'{attr}="#"'
+            if decoded.startswith("data:"):
+                if not re.match(r'^data:image/(?:png|jpe?g|gif|webp);base64,', decoded):
+                    return f'{attr}="#"'
+        if re.match(r'^\s*&#', val):
             return f'{attr}="#"'
+        return m.group(0)
+
+    def _scrub_style_attr(m):
+        val = m.group(1) if m.group(1) is not None else (m.group(2) if m.group(2) is not None else (m.group(3) or ""))
+        dec = _decode_all_entities(val).lower()
+        if re.search(r'expression\s*\(|javascript:|vbscript:|data:|position\s*:\s*fixed|@import|behavior\s*:', dec):
+            return ''
         return m.group(0)
 
     # 최대 6회 수렴 루프로 <scr<iframe>ipt> 등 중첩 태그 재조립 우회를 원천 차단 ([v152 P2-12] 미수렴 시 잔여 <> 강제 이스케이프)
@@ -532,12 +569,19 @@ def sanitize_html_content(raw_html: str) -> str:
             flags=re.IGNORECASE,
         )
         # 3. 인라인 이벤트 핸들러 및 위험 srcdoc 속성 제거
-        cleaned = re.sub(r'(?<=[\s/"\'])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
-        cleaned = re.sub(r'(?<=[\s/"\'])srcdoc\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
-        # 4. 위험 URI 스킴 무력화
+        cleaned = re.sub(r'(?<=[\s/"\'`])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|`[^`]*`|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r'(?<=[\s/"\'`])srcdoc\s*=\s*(?:"[^"]*"|\'[^\']*\'|`[^`]*`|[^\s>]+)', '', cleaned, flags=re.IGNORECASE)
+        # 4. 위험 URI 스킴 무력화 (poster/srcset/background/ping 및 백틱 따옴표 포함)
         cleaned = re.sub(
-            r'(href|src|action|formaction|xlink:href)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
+            r'\b(href|src|action|formaction|xlink:href|poster|srcset|background|ping)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|`([^`]*)`|([^\s>]+))',
             _scrub_uri_attr,
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        # 5. 위험 인라인 style (position:fixed UI 위장 / expression / url(javascript:)) 차단
+        cleaned = re.sub(
+            r'(?<=[\s/"\'`])style\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
+            _scrub_style_attr,
             cleaned,
             flags=re.IGNORECASE,
         )
@@ -1171,9 +1215,17 @@ def compute_hts_rsi(series, period=14):
     rsi = 100 - (100 / (1 + rs))
     return rsi
 
+_smc_chart_cache = {}
+
 @app.get("/api/chart/smc")
-def get_smc_data(symbol: str):
+def get_smc_data(request: Request, symbol: str):
+    _check_rate_limit("chart_smc", get_client_ip(request), max_req=25, window_sec=60.0)
     symbol = _validate_ticker_code(symbol)
+    now_smc = time.time()
+    with _MEM_CACHE_LOCK:
+        hit_smc = _smc_chart_cache.get(symbol)
+        if hit_smc and (now_smc - float(hit_smc.get("ts", 0)) < 300.0):
+            return hit_smc["data"]
     import numpy as np
     df = fetch_stock_data(symbol, count=300)
     if df is None:
@@ -1224,7 +1276,7 @@ def get_smc_data(symbol: str):
         if row['Sell_Signal']:
             sell_signals.append({'coord': [dates[idx], row['High']], 'value': 'Sell', 'rsi': row['RSI']})
             
-    return {
+    smc_payload = {
         "dates": dates,
         "ohlc": ohlc,
         "volumes": volumes,
@@ -1238,6 +1290,10 @@ def get_smc_data(symbol: str):
         "sell_signals": sell_signals,
         "symbol": symbol
     }
+    with _MEM_CACHE_LOCK:
+        _smc_chart_cache[symbol] = {"ts": now_smc, "data": smc_payload}
+    _prune_ttl_cache(_smc_chart_cache, max_size=80 if os.getenv("RENDER") else 200, ttl_sec=300.0)
+    return smc_payload
 
 def get_zigzags(df, pct_change=0.15):
     zigzags = []
@@ -1560,11 +1616,14 @@ def _trigger_themes_bg_refresh(raw_themes_snapshot: list, kst_dt: datetime.datet
                 _themes_response_cache["etag_seed"] = _themes_payload_etag_seed(live_payload)
                 _themes_response_cache["ts"] = time.time()
             else:
-                # Honest timestamp on live fetch failure (retryable after 60s, never fake slot time)
-                fb_payload = _format_themes_payload(items, kst_dt)
-                _themes_response_cache["data"] = fb_payload
-                _themes_response_cache["etag_seed"] = _themes_payload_etag_seed(fb_payload)
-                _themes_response_cache["ts"] = time.time() - 15.0
+                # [v153 P1-21] Preserve existing warm live payload on transient Naver failure & retry in exactly 60s (180 - 120)
+                if _themes_response_cache["data"] is not None:
+                    _themes_response_cache["ts"] = time.time() - 120.0
+                else:
+                    fb_payload = _format_themes_payload(items, kst_dt)
+                    _themes_response_cache["data"] = fb_payload
+                    _themes_response_cache["etag_seed"] = _themes_payload_etag_seed(fb_payload)
+                    _themes_response_cache["ts"] = time.time() - 120.0
         except Exception as e:
             print(f"[Themes SWR BG] warning: {e}")
         finally:
@@ -1652,7 +1711,7 @@ def get_themes(request: Request, response: Response):
             elif rr.status_code == 200:
                 parsed_th = rr.json()
                 if isinstance(parsed_th, list) and len(parsed_th) > 0:
-                    _RAW_JSON_ETAG_CACHE["theme_cache.json"] = {"ts": now_t, "etag": rr.headers.get("ETag") or "", "data": parsed_th}
+                    _set_raw_etag_cache("theme_cache.json", now_t, rr.headers.get("ETag") or "", parsed_th)
                     raw_list_seed = parsed_th
     except Exception:
         if _RAW_JSON_ETAG_CACHE.get("theme_cache.json"):
@@ -2045,7 +2104,7 @@ def get_stocks_fundamentals(response: Response):
             elif rr.status_code == 200:
                 parsed_st = rr.json()
                 if isinstance(parsed_st, list) and len(parsed_st) > 50:
-                    _RAW_JSON_ETAG_CACHE["all_stocks.json"] = {"ts": now, "etag": rr.headers.get("ETag") or "", "data": parsed_st}
+                    _set_raw_etag_cache("all_stocks.json", now, rr.headers.get("ETag") or "", parsed_st)
                     raw_stocks_data = parsed_st
     except Exception:
         if _RAW_JSON_ETAG_CACHE.get("all_stocks.json"):
@@ -2128,11 +2187,12 @@ _kr_realtime_cache = {}
 _KR_REALTIME_TTL_SEC = 20.0
 
 @app.get("/api/stocks/realtime")
-def get_stocks_realtime(codes: str):
+def get_stocks_realtime(request: Request, codes: str):
     """
     네이버 실시간 폴링 API 프록시: 종목코드 목록(쉼표 구분)을 받아 현재가 및 당일 등락률을 실시간 반환
     (20초 종목별 메모리 캐시 + 20개 단위 청크 ThreadPoolExecutor 병렬 처리)
     """
+    _check_rate_limit("stocks_realtime_kr", get_client_ip(request), max_req=45, window_sec=60.0)
     seen = set()
     code_list = []
     for raw_c in str(codes or "").split(","):
@@ -2212,10 +2272,7 @@ def get_stocks_realtime(codes: str):
                     realtime_map[k] = v
                     _kr_realtime_cache[k] = {"ts": now_ts, "data": v}
 
-    if len(_kr_realtime_cache) > 2500:
-        cutoff = now_ts - _KR_REALTIME_TTL_SEC * 3
-        for old_k in [k for k, v in list(_kr_realtime_cache.items()) if v["ts"] < cutoff]:
-            _kr_realtime_cache.pop(old_k, None)
+    _prune_ttl_cache(_kr_realtime_cache, max_size=1500 if os.getenv("RENDER") else 2500, ttl_sec=_KR_REALTIME_TTL_SEC * 3)
 
     return {"realtime": realtime_map}
 
@@ -2223,11 +2280,12 @@ def get_stocks_realtime(codes: str):
 _us_realtime_cache = {}
 
 @app.get("/api/stocks/realtime-us")
-def get_us_stocks_realtime(codes: str):
+def get_us_stocks_realtime(request: Request, codes: str):
     """
     미국 주식·ETF 실시간 시세 배치 프록시 (Yahoo Finance v8 병렬 조회 + 60초 메모리 캐시)
     -> 메인 홈 미장 히트맵 198종목, 퀀트 허브 US, 차트 스캐너 US 피드, 워치리스트 US 알림에서 공용 사용
     """
+    _check_rate_limit("stocks_realtime_us", get_client_ip(request), max_req=30, window_sec=60.0)
     import urllib.parse
     raw_list = [c.strip().upper() for c in str(codes or "").split(",") if c.strip()]
     # 티커 유효성 검증 + 중복 제거 & 요청당 최대 65종목 제한
@@ -2823,10 +2881,11 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
 _stock_briefing_cache = {}
 
 @app.get("/api/stocks/briefing/{code}")
-def get_stock_briefing(code: str):
+def get_stock_briefing(request: Request, code: str):
     """
     개별 종목 클릭 시 매수/매도 판단에 필요한 종합 브리핑(국내: 외인·기관 수급/지표/리포트/뉴스, 미국: Yahoo+GoodStock 지표/뉴스)을 병렬 수집하여 반환
     """
+    _check_rate_limit("stocks_briefing", get_client_ip(request), max_req=40, window_sec=60.0)
     import urllib.parse
     clean_code = _validate_ticker_code(code)
     now_ts = time.time()
@@ -3098,8 +3157,9 @@ def _parse_float_safe(val) -> float:
 
 
 @app.get("/api/stocks/investor-flow/{code}")
-def get_stock_investor_flow(code: str, days: int = 240):
+def get_stock_investor_flow(request: Request, code: str, days: int = 240):
     """KRX 일별 외국인·기관·개인 순매수 수량 (최대 240거래일, 매집 가격대 추정용)"""
+    _check_rate_limit("stocks_investor_flow", get_client_ip(request), max_req=30, window_sec=60.0)
     clean_code = _validate_ticker_code(code)
     is_kr_code = bool(re.match(r"^[0-9A-Z]{6}$", clean_code) and any(ch.isdigit() for ch in clean_code[:3]))
     if not is_kr_code:
@@ -3209,8 +3269,12 @@ def _get_chart_key_lock(key: str) -> _WeakLock:
 _ALLOWED_CHART_PERIODS = frozenset({"dayCandle", "weekCandle", "monthCandle", "yearCandle", "day", "week", "month", "year"})
 
 
+_chart_negative_cache = {}  # [v153 P0-07] Short 60s negative cache for 404/invalid tickers to block outbound amplification
+
+
 @app.get("/api/chart/{code}")
-def get_stock_chart(code: str, periodType: str = "dayCandle"):
+def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle"):
+    _check_rate_limit("stock_chart", get_client_ip(request), max_req=70, window_sec=60.0)
     clean_code = _validate_ticker_code(code)
     period_clean = str(periodType or "dayCandle").strip()
     if period_clean not in _ALLOWED_CHART_PERIODS and _parse_intraday_spec(period_clean) is None:
@@ -3218,6 +3282,10 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
     periodType = period_clean
     clean_key = f"{clean_code}:{periodType}"
     now_ts = time.time()
+    with _MEM_CACHE_LOCK:
+        neg_ts = _chart_negative_cache.get(clean_key)
+        if neg_ts and (now_ts - float(neg_ts) < 60.0):
+            raise HTTPException(status_code=404, detail="Chart data not found")
     cached = _stock_chart_cache.get(clean_key)
     is_intra = _parse_intraday_spec(periodType) is not None or periodType == "day"
     cache_ttl = 90 if is_intra else (600 if _is_kr_market_open_kst() else 1800)
@@ -3251,9 +3319,16 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
             return cached["data"]
         result = _fetch_stock_chart_uncached(clean_code, periodType)
         if isinstance(result, dict) and result.get("priceInfos"):
-            _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
+            with _MEM_CACHE_LOCK:
+                _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
+                _chart_negative_cache.pop(clean_key, None)
             _chart_cap = 180 if os.getenv("RENDER") else 500
             _prune_ttl_cache(_stock_chart_cache, max_size=_chart_cap, ttl_sec=3600)
+        elif not result or (isinstance(result, dict) and not result.get("priceInfos")):
+            with _MEM_CACHE_LOCK:
+                _chart_negative_cache[clean_key] = now_ts
+                if len(_chart_negative_cache) > 500:
+                    _chart_negative_cache.clear()
         return result
 
 def _parse_intraday_spec(periodType: str):
@@ -4099,16 +4174,8 @@ def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_
             elif r.status_code == 200:
                 parsed = r.json()
                 if isinstance(parsed, dict) and parsed:
-                    # [v152 P2-11] Render 512MB RAM 보호: 대형 다중-MB 캐시 중복 보관을 막기 위해 TTL 10분/상한 4개 유지
-                    _RAW_JSON_ETAG_CACHE[raw_filename] = {
-                        "ts": now_t,
-                        "etag": r.headers.get("ETag") or "",
-                        "data": parsed,
-                    }
-                    if len(_RAW_JSON_ETAG_CACHE) > 4:
-                        _oldest_raw = sorted(_RAW_JSON_ETAG_CACHE.items(), key=lambda kv: float(kv[1].get("ts", 0.0)))[:len(_RAW_JSON_ETAG_CACHE) - 4]
-                        for _rk, _ in _oldest_raw:
-                            _RAW_JSON_ETAG_CACHE.pop(_rk, None)
+                    # [v152 P2-11 / v153 P0-07] Render 512MB RAM 보호: 공용 락 보호 하드캡 헬퍼 사용
+                    _set_raw_etag_cache(raw_filename, now_t, r.headers.get("ETag") or "", parsed)
                     raw_obj = parsed
         except Exception:
             if cached_raw:
@@ -4684,11 +4751,16 @@ _DAILY_BRIEFING_RAW_URL = "https://raw.githubusercontent.com/sjsks1/dajavata-bac
 
 
 @app.get("/api/market/daily-briefing")
-def get_daily_market_briefing():
-    """텔레그램 마감 브리핑 봇·GitHub Actions가 생성한 최신 AI 데일리 시황 요약 반환 (로컬 vs GitHub Raw 최신 시각 비교)"""
+def get_daily_market_briefing(request: Request, response: Response):
+    """텔레그램 마감 브리핑 봇·GitHub Actions가 생성한 최신 AI 데일리 시황 요약 반환 ([v153 U-04] ETag/304 지원)"""
+    response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=120"
     now = time.time()
     cached = _daily_briefing_cache.get("data")
     if cached and (now - _daily_briefing_cache.get("ts", 0.0) < 180):
+        tag_seed = f"brief:{cached.get('date', '')}:{cached.get('updated_at', '')}:{len(cached.get('summary', ''))}"
+        not_mod = _match_etag_304(request, response, tag_seed)
+        if not_mod is not None:
+            return not_mod
         return cached
 
     def _stamp(obj):
@@ -4903,14 +4975,15 @@ def _recompute_user_tiers(profiles_map: dict):
 
 @app.get("/api/community/data")
 def get_community_data(request: Request, user_id: Optional[str] = None, is_admin: Optional[bool] = False):
+    import copy as _copy
     with _JSON_IO_LOCK:
         db = _load_community_db_cached()
-        profiles = dict(db.get("profiles") or {})
+        profiles = _copy.deepcopy(db.get("profiles") or {})
         _recompute_user_tiers(profiles)
-        vault_items = list(db.get("vaultItems") or [])
-        lounge_posts = list(db.get("loungePosts") or [])
-        research_requests = list(db.get("researchRequests") or [])
-        raw_tickets = list(db.get("supportTickets") or [])
+        vault_items = _copy.deepcopy(db.get("vaultItems") or [])
+        lounge_posts = _copy.deepcopy(db.get("loungePosts") or [])
+        research_requests = _copy.deepcopy(db.get("researchRequests") or [])
+        raw_tickets = _copy.deepcopy(db.get("supportTickets") or [])
         updated_at = db.get("updated_at")
 
     # [v140 P0-08] 관리자 토큰은 오직 X-Admin-Token 헤더로만 수용 (URL 쿼리 노출 차단)
@@ -5226,7 +5299,8 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                         _LIKE_DEDUP_SET[actor_key] = time.time()
                         _UNLIKE_DEDUP_SET.pop(actor_key, None)
                     else:
-                        if not already_liked and actor_key in _UNLIKE_DEDUP_SET:
+                        # [v153 P1-21] Only allow unlike when actor previously liked this item (prevents unauthenticated zero-out)
+                        if not already_liked:
                             return {"ok": True, "likes": _safe_int(it.get("likes"), 0)}
                         _LIKE_DEDUP_SET.pop(actor_key, None)
                         _UNLIKE_DEDUP_SET[actor_key] = time.time()
@@ -5460,7 +5534,7 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
     if not owner_hash:
         raise HTTPException(status_code=401, detail="소유권 인증 토큰이 필요합니다.")
 
-    with _JSON_IO_LOCK:
+    with _TRADER_CLOUD_LOCK:
         cloud_db = _load_json_first(TRADER_CLOUD_DB_PATHS, lambda: {"users": {}})
         users_map = cloud_db.setdefault("users", {})
         existing = users_map.get(uid)
@@ -5480,7 +5554,8 @@ def _handle_trader_cloud_sync(body: dict, header_owner_secret: str) -> dict:
                 raise
             except Exception:
                 raise HTTPException(status_code=400, detail="유효하지 않은 백업 형식입니다.")
-            if uid not in users_map and len(users_map) >= 5000:
+            max_users = 400 if os.getenv("RENDER") else 2500
+            if uid not in users_map and len(users_map) >= max_users:
                 oldest_k = min(users_map.keys(), key=lambda k: str((users_map.get(k) or {}).get("updated_at") or ""))
                 users_map.pop(oldest_k, None)
             users_map[uid] = {
@@ -5942,6 +6017,11 @@ def _cast_long_short_vote_sync(body: dict, header_secret: str, client_ip: str) -
         settled_changed = _settle_past_long_short_sessions(db, price_map) if price_map else False
 
         sessions = db.setdefault("sessions", {})
+        # [v153 P1-21] Prune old settled sessions beyond latest 45 days so long_short_votes_db stays compact
+        if len(sessions) > 45:
+            for old_d in sorted(sessions.keys())[:-45]:
+                if old_d != target_date:
+                    sessions.pop(old_d, None)
         sess = sessions.setdefault(target_date, {"longCount": 0, "shortCount": 0, "voters": {}, "settled": False})
         voters = sess.setdefault("voters", {})
         prev_vote = voters.get(owner_hash)
@@ -6162,9 +6242,10 @@ def _summarize_news_item_sync(body: dict) -> dict:
         )
         for model_name in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"):
             try:
-                api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
-                resp = requests.post(
+                api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+                resp = _FAST_HTTP_SESSION.post(
                     api_url,
+                    headers={"x-goog-api-key": gemini_key},
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
                         "generationConfig": {
@@ -6202,9 +6283,10 @@ def _summarize_news_item_sync(body: dict) -> dict:
     if result is None:
         result = _build_extractive_summary(title, title_orig, summary, source, market, kind)
 
-    if len(_NEWS_SUMMARY_CACHE) > 400:
-        _NEWS_SUMMARY_CACHE.clear()
-    _NEWS_SUMMARY_CACHE[cache_key] = result
+    with _MEM_CACHE_LOCK:
+        if len(_NEWS_SUMMARY_CACHE) > 400:
+            _NEWS_SUMMARY_CACHE.clear()
+        _NEWS_SUMMARY_CACHE[cache_key] = result
     return result
 
 

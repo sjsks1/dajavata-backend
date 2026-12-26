@@ -760,6 +760,7 @@
     function calcRollingZScoreBands(candles, period = 20) {
         const n = candles.length;
         const mid = [], up2 = [], dn2 = [], signals = [];
+        let prevZVal = null;
         for (let i = period - 1; i < n; i++) {
             let pv = 0, vSum = 0;
             for (let j = i - period + 1; j <= i; j++) {
@@ -778,11 +779,15 @@
             mid.push({ time: t, value: mean });
             up2.push({ time: t, value: mean + 2 * sd });
             dn2.push({ time: t, value: mean - 2 * sd });
-            if (sd > 1e-9 && i > period) {
+            if (sd > 1e-9) {
                 const z = (candles[i].close - mean) / sd;
-                const prevZ = (candles[i - 1].close - mean) / sd;
-                if (prevZ <= -2 && z > -2) signals.push({ idx: i, time: t, type: 'Buy', source: 'Z-Score', reason: '거래량가중 -2σ 과매도 평균회귀', price: candles[i].close });
-                else if (prevZ >= 2 && z < 2) signals.push({ idx: i, time: t, type: 'Sell', source: 'Z-Score', reason: '거래량가중 +2σ 과열 회귀 이탈', price: candles[i].close });
+                if (prevZVal !== null) {
+                    if (prevZVal <= -2 && z > -2) signals.push({ idx: i, time: t, type: 'Buy', source: 'Z-Score', reason: '거래량가중 -2σ 과매도 평균회귀', price: candles[i].close });
+                    else if (prevZVal >= 2 && z < 2) signals.push({ idx: i, time: t, type: 'Sell', source: 'Z-Score', reason: '거래량가중 +2σ 과열 회귀 이탈', price: candles[i].close });
+                }
+                prevZVal = z;
+            } else {
+                prevZVal = null;
             }
         }
         return { mid, up2, dn2, signals };
@@ -1484,6 +1489,42 @@
                             ctx.stroke();
                             ctx.setLineDash([]);
                         });
+                    } else if (f.kind === 'shading') {
+                        // [v153 U-06] Sync custom shading background bands onto MultiChart tiles
+                        const res = cfE.evaluateFormula(f, candles, ufs, dsKey, { isOverseas: isUs });
+                        if (!res || !res.ok) return;
+                        const bull = res.bull || [];
+                        const bear = res.bear || [];
+                        const alpha = Number.isFinite(Number(f.alpha)) ? Number(f.alpha) : 0.14;
+                        for (let i = fromI; i <= toI; i++) {
+                            const isB = bull[i] !== 0 && Number.isFinite(bull[i]);
+                            const isR = bear[i] !== 0 && Number.isFinite(bear[i]);
+                            if (!isB && !isR) continue;
+                            const x = ts.timeToCoordinate(candles[i].time);
+                            if (x == null || x < 0 || x > rightEdge) continue;
+                            ctx.globalAlpha = alpha;
+                            ctx.fillStyle = isB ? (f.bullColor || '#38bdf8') : (f.bearColor || '#f472b6');
+                            ctx.fillRect(x - barSpan / 2, 0, Math.max(2, barSpan), h);
+                        }
+                        ctx.globalAlpha = 1;
+                    } else if (f.kind === 'signal') {
+                        // [v153 U-06] Sync custom signal triangles onto MultiChart tiles
+                        const res = cfE.evaluateFormula(f, candles, ufs, dsKey, { isOverseas: isUs });
+                        if (!res || !res.ok || !Array.isArray(res.indices)) return;
+                        const isSell = (res.side || f.side) === 'sell';
+                        ctx.fillStyle = f.color || (isSell ? '#ef4444' : '#10b981');
+                        res.indices.forEach(i => {
+                            if (i < fromI || i > toI) return;
+                            const x = ts.timeToCoordinate(candles[i].time);
+                            const y = cs.priceToCoordinate(isSell ? candles[i].high : candles[i].low);
+                            if (x == null || y == null || x < 0 || x > rightEdge) return;
+                            const oy = isSell ? y - 8 : y + 8;
+                            ctx.beginPath();
+                            if (isSell) { ctx.moveTo(x, oy + 5); ctx.lineTo(x - 4.5, oy - 3); ctx.lineTo(x + 4.5, oy - 3); }
+                            else { ctx.moveTo(x, oy - 5); ctx.lineTo(x - 4.5, oy + 3); ctx.lineTo(x + 4.5, oy + 3); }
+                            ctx.closePath();
+                            ctx.fill();
+                        });
                     }
                 } catch (e) {}
             });
@@ -1729,10 +1770,17 @@
                 addRef(pos.stop, '#ef4444', '손절가');
                 addRef(pos.target, '#10b981', '목표가');
             }
-            // [v152 U-03] Sync saved main-scanner horizontal drawings onto all MultiChart tiles
+            // [v152 U-03 / v153 P1-03] Sync saved main-scanner horizontal drawings via DrawingsVault + real key dajavata_user_drawings_v1
             try {
-                const rawDr = JSON.parse(localStorage.getItem('dajavata_drawings_v1') || '{}') || {};
-                const codeDrawings = rawDr[inst.code] || rawDr[String(inst.code || '').toUpperCase()] || [];
+                const uCode = String(inst.code || '').toUpperCase();
+                let codeDrawings = [];
+                if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.getForStock === 'function') {
+                    codeDrawings = window.DajavataDrawingsVault.getForStock(inst.code) || window.DajavataDrawingsVault.getForStock(uCode) || [];
+                }
+                if (!Array.isArray(codeDrawings) || !codeDrawings.length) {
+                    const rawDr = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}') || {};
+                    codeDrawings = rawDr[inst.code] || rawDr[uCode] || [];
+                }
                 const hList = (Array.isArray(codeDrawings) ? codeDrawings : [])
                     .filter(d => d && (d.type === 'horizontal' || d.type === 'ray' || d.type === 'hline') && Number(d.p1?.price ?? d.price) > 0)
                     .slice(0, 8);
@@ -3444,6 +3492,11 @@
     function open(opts = {}) {
         loadPrefs();
         if (opts && (opts.layout === 4 || opts.layout === 6)) state.layout = opts.layout;
+        // [v153 U-05] Direct source open support (e.g. ChartMultiChart.open({ source: 'mtf', layout: 4 }))
+        if (opts && typeof opts.source === 'string' && ['mtf', 'watchlist', 'themes', 'kr6', 'us6', 'custom'].includes(opts.source)) {
+            state.source = opts.source;
+            state.tickers = resolveTickersForSource(state.source);
+        }
         const ov = ensureOverlayEl();
         if (!ov) return;
         state.open = true;

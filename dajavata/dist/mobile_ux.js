@@ -214,6 +214,8 @@
             if (!window._dajavataMobIndVaultBound) {
                 window._dajavataMobIndVaultBound = true;
                 window.addEventListener('dajavata:formula-vault-changed', () => setTimeout(syncIndCount, 30));
+                window.addEventListener('dajavata:ql2-changed', () => setTimeout(syncIndCount, 30));
+                window.addEventListener('dajavata:ql3-changed', () => setTimeout(syncIndCount, 30));
             }
             const legendBarWatch = scannerRoot.querySelector('.cs-chart-legend-bar');
             if (legendBarWatch && !legendBarWatch.dataset.mobCntBound) {
