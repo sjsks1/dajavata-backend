@@ -128,8 +128,8 @@
           "featureList": [
             "국내·미국 실시간 시가총액 히트맵 및 28개 글로벌 지수 상황판",
             "260+ 테마 수급 순위 및 RRG 섹터 로테이션 레이더",
-            "AI 차트 스캐너 (8대 ICT·SMC 구름대, 33대 퀀트 엔진, 16종 작도, 3년 일봉)",
-            "보조지표 도서관 (69종 큐레이션 캔들색칠·전략/패턴 신호·다중구름·오실레이터 1클릭 적용)",
+            "AI 차트 스캐너 (8대 ICT·SMC 구름대, 37대 퀀트 엔진 V1·V2·V3, 16종 작도, 3년 일봉)",
+            "보조지표 도서관 (80종 큐레이션 트레이딩뷰 퀀트·캔들색칠·전략/패턴 신호·다중구름·오실레이터 1클릭 적용)",
             "외국인·기관 추정 매집 가격대(Running Inventory) 및 미국 대량거래 VPVR",
             "8대 글로벌 퀀트 허브 (KR/US) 및 로컬 우선 트레이더 룸"
           ],
@@ -823,13 +823,14 @@
                     .then(function () {
                         return loadScriptsOrderedParallel([
                             'chart_tv_legends.js?v=8',
-                            'chart_quant_lab.js?v=54',
+                            'chart_quant_lab.js?v=55',
                             'chart_quant_lab_v2.js?v=13',
-                            'chart_formula_engine.js?v=13',
-                            'chart_formula_vault.js?v=15',
-                            'chart_formula_studio.js?v=19',
+                            'chart_quant_lab_v3.js?v=1',
+                            'chart_formula_engine.js?v=14',
+                            'chart_formula_vault.js?v=16',
+                            'chart_formula_studio.js?v=20',
                             'chart_multichart.js?v=5',
-                            'chart_scanner.js?v=115'
+                            'chart_scanner.js?v=116'
                         ]);
                     })
                     .then(function () {
@@ -837,6 +838,7 @@
                         var modStatus = {
                             ChartQuantLab: !!window.ChartQuantLab,
                             ChartQuantLabV2: !!window.ChartQuantLabV2,
+                            ChartQuantLabV3: !!window.ChartQuantLabV3,
                             ChartFormulaEngine: !!window.ChartFormulaEngine,
                             ChartFormulaVault: !!window.ChartFormulaVault,
                             ChartFormulaStudio: !!window.ChartFormulaStudio,
@@ -917,7 +919,7 @@
             };
             window.ensureTraderRoomLoaded = function () {
                 if (window.TraderRoom && !window.TraderRoom.__isStub) return Promise.resolve(window.TraderRoom);
-                return loadModuleOnce('trader', ['dajavata_suite.js?v=28', 'trader_room.js?v=44']).then(function () { return window.TraderRoom; });
+                return loadModuleOnce('trader', ['dajavata_suite.js?v=28', 'trader_room.js?v=45']).then(function () { return window.TraderRoom; });
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub) return Promise.resolve(window.QuantHub);

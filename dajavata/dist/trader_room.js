@@ -956,6 +956,7 @@
             { key: 'dajavata_chart_quant_lab_v1', label: '차트 퀀트랩 활성 지표', type: 'json' },
             { key: 'dajavata_chart_quant_lab_v2', label: '차트 퀀트랩 V2 (TV TOP 15)', type: 'json' },
             { key: 'dajavata_chart_quant_lab_v2_ui', label: '차트 퀀트랩 V2 오실레이터 UI', type: 'json' },
+            { key: 'dajavata_chart_quant_lab_v3', label: '차트 퀀트랩 V3 (AI·구조·확률)', type: 'json' },
             { key: 'dajavata_split_mtf_prefs_v1', label: '2분할 MTF 지표·RSI 설정', type: 'json' },
             { key: 'dajavata_chart_height_v1', label: '차트 캔버스 높이', type: 'raw' },
             { key: 'dajavata_log_scale_v1', label: '차트 로그 스케일 설정', type: 'raw' },

@@ -2768,6 +2768,9 @@
                                     <button type="button" class="cs-ind-btn cs-ql2-pack-btn" id="cs-btn-ql2-statbreak" title="TV 신규 Pack E: #9 Rolling Z-Score(VW) · #10 돈치안·터틀 피라미딩 · #14 2차 다항회귀 VP">
                                         <span>📐 통계회귀·터틀 <b class="ql2-cnt">▾</b></span>
                                     </button>
+                                    <button type="button" class="cs-ind-btn cs-ql2-pack-btn" id="cs-btn-ql3-pack" title="트레이딩뷰 최상위 4대 고급 엔진: AI 군집 적응 슈퍼트렌드 · 자동 피벗 사선 돌파 · 올인원 추세·눌림·청산 · 돌파 확률 예측기">
+                                        <span>🧠 AI·구조·확률 V3 <b class="ql3-cnt">▾</b></span>
+                                    </button>
                                     <button type="button" class="cs-ind-btn cql-tm-launch-btn" id="cs-btn-ql-timemachine" title="현재 종목의 실제 과거 일별 변동성으로 목표가 vs 손절가 선도달 확률을 3,000회 부트스트랩 시뮬레이션">
                                         <span>⏱️ 타임머신</span>
                                     </button>
@@ -5035,6 +5038,10 @@
         // 1.6. 차트 퀀트 랩 V2 오버레이 (TV TOP 15 5대 통합 팩 — ON인 항목만 렌더링)
         if (window.ChartQuantLabV2 && state.chartInstance && state.candlestickSeries) {
             window.ChartQuantLabV2.drawOnCanvas(ctx, state.chartInstance, state.candlestickSeries);
+        }
+        // 1.65. 차트 퀀트 랩 V3 오버레이 (AI 군집 슈퍼트렌드 · 피벗 사선 돌파 · SSL 매트릭스 · 돌파 확률 — ON인 항목만 렌더링)
+        if (window.ChartQuantLabV3 && state.chartInstance && state.candlestickSeries) {
+            window.ChartQuantLabV3.drawOnCanvas(ctx, state.chartInstance, state.candlestickSeries);
         }
         // 1.7. 커스텀 수식 스튜디오 오버레이 & 자동 스태킹 신호 마커 (ON인 커스텀 수식만 렌더링)
         if (window.ChartFormulaStudio && state.chartInstance && state.candlestickSeries) {
@@ -8373,6 +8380,10 @@
         // 🛰️ 차트 퀀트 랩 V2 (TV TOP 15 5대 팩) 이벤트 바인딩
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.bindToolbar === 'function') {
             window.ChartQuantLabV2.bindToolbar(container, redrawDrawings);
+        }
+        // 🧠 차트 퀀트 랩 V3 (AI·구조·확률 4대 엔진) 이벤트 바인딩
+        if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.bindToolbar === 'function') {
+            window.ChartQuantLabV3.bindToolbar(container, redrawDrawings);
         }
         // 🧩 커스텀 수식 스튜디오 & 통합 지표 검색 바인딩
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.bindToolbar === 'function') {
@@ -12047,6 +12058,15 @@
                 state.currentDatasetMeta
             );
         }
+        if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.onCandlesLoaded === 'function') {
+            window.ChartQuantLabV3.onCandlesLoaded(
+                dataset.candles,
+                stock,
+                dataset.isOverseas,
+                actualTfLoaded,
+                state.currentDatasetMeta
+            );
+        }
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function') {
             window.ChartFormulaStudio.onCandlesLoaded(
                 dataset.candles,
@@ -13502,8 +13522,14 @@
         const bDataV2 = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
             ? window.ChartQuantLabV2.getBottomAnalysisData()
             : null;
+        const bDataV3 = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBottomAnalysisData === 'function')
+            ? window.ChartQuantLabV3.getBottomAnalysisData()
+            : null;
         const compactV2 = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getCompactQuantSummary === 'function')
             ? window.ChartQuantLabV2.getCompactQuantSummary()
+            : [];
+        const compactV3 = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getCompactQuantSummary === 'function')
+            ? window.ChartQuantLabV3.getCompactQuantSummary()
             : [];
         if (compactQ) {
             const qMeta = [];
@@ -13511,11 +13537,13 @@
             if (compactQ.mtfDir) qMeta.push(`상위 MTF 방향 ${compactQ.mtfDir}`);
             qMeta.push(`강세 편향 엔진 ${compactQ.bullCount || 0}종`);
             if (compactV2.length) qMeta.push(`V2 신규 활성 ${compactV2.length}종`);
+            if (compactV3.length) qMeta.push(`V3 고급 활성 ${compactV3.length}종`);
             lines.push(`- 종합 요약: ${qMeta.join(' · ')}`);
         }
         const lvls = [
             ...((bData && Array.isArray(bData.levels)) ? bData.levels : []),
-            ...((bDataV2 && Array.isArray(bDataV2.levels)) ? bDataV2.levels : [])
+            ...((bDataV2 && Array.isArray(bDataV2.levels)) ? bDataV2.levels : []),
+            ...((bDataV3 && Array.isArray(bDataV3.levels)) ? bDataV3.levels : [])
         ];
         if (lvls.length === 0) {
             lines.push('- 활성화된 퀀트 랩 엔진 없음');
@@ -13908,10 +13936,13 @@
         const qlEntrySetsV2 = _clampEntries((window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBacktestEntrySets === 'function')
             ? window.ChartQuantLabV2.getBacktestEntrySets(qlBtMode, btDir, { maxIdx: btMaxIdx })
             : []);
+        const qlEntrySetsV3 = _clampEntries((window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBacktestEntrySets === 'function')
+            ? window.ChartQuantLabV3.getBacktestEntrySets(qlBtMode, btDir, { maxIdx: btMaxIdx })
+            : []);
         const cfEntrySets = _clampEntries((window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBacktestEntrySets === 'function')
             ? window.ChartFormulaStudio.getBacktestEntrySets(qlBtMode, btDir, { maxIdx: btMaxIdx })
             : []);
-        const qlEntrySets = [...qlEntrySetsV1, ...qlEntrySetsV2, ...cfEntrySets];
+        const qlEntrySets = [...qlEntrySetsV1, ...qlEntrySetsV2, ...qlEntrySetsV3, ...cfEntrySets];
         const qlStrategies = qlEntrySets.map(set => ({
             key: `ql:${set.id || set.name}`,
             name: set.name,
@@ -14312,10 +14343,20 @@
                 _v2Dir: s.dir
             }))
             : [];
+        const v3RawSigs = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBottomAnalysisData === 'function')
+            ? ((window.ChartQuantLabV3.getBottomAnalysisData().allSignals) || []).map(s => ({
+                time: s.time,
+                price: s.price,
+                type: `[V3] ${s.badgeText || '시그널'}`,
+                reason: s.logic || '',
+                badgeClass: Number(s.dir) < 0 ? 'bearish' : 'bullish',
+                _v2Dir: s.dir
+            }))
+            : [];
         const cfRawSigs = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getTimelineSignals === 'function')
             ? window.ChartFormulaStudio.getTimelineSignals()
             : [];
-        const combinedRaw = rawAll.concat(v2RawSigs, cfRawSigs);
+        const combinedRaw = rawAll.concat(v2RawSigs, v3RawSigs, cfRawSigs);
         if (!combinedRaw.length) {
             slot.innerHTML = '';
             return;
@@ -15014,6 +15055,9 @@
                     if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.refreshTheme === 'function') {
                         try { window.ChartQuantLabV2.refreshTheme(); } catch (e) {}
                     }
+                    if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.refreshTheme === 'function') {
+                        try { window.ChartQuantLabV3.refreshTheme(); } catch (e) {}
+                    }
                     if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.refreshTheme === 'function') {
                         try { window.ChartFormulaStudio.refreshTheme(); } catch (e) {}
                     }
@@ -15695,10 +15739,13 @@
         const v2RawPng = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
             ? ((window.ChartQuantLabV2.getBottomAnalysisData().allSignals) || []).map(s => ({ time: s.time, price: s.price, _v2Dir: s.dir }))
             : [];
+        const v3RawPng = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBottomAnalysisData === 'function')
+            ? ((window.ChartQuantLabV3.getBottomAnalysisData().allSignals) || []).map(s => ({ time: s.time, price: s.price, _v2Dir: s.dir }))
+            : [];
         const cfRawPng = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getTimelineSignals === 'function')
             ? window.ChartFormulaStudio.getTimelineSignals()
             : [];
-        const tlRaw = tlRawBase.concat(v2RawPng, cfRawPng);
+        const tlRaw = tlRawBase.concat(v2RawPng, v3RawPng, cfRawPng);
         const fullBars = state.currentCandles || [];
         const maxIdx = Math.max(0, fullBars.length - 1);
         const tMap = buildCandleTimeIndexMap(fullBars, maxIdx);
@@ -16312,6 +16359,8 @@
             ? window.ChartQuantLab.exportPresetSnapshot() : {};
         const ql2Keys = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function')
             ? window.ChartQuantLabV2.getActiveKeys() : [];
+        const ql3Keys = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getActiveKeys === 'function')
+            ? window.ChartQuantLabV3.getActiveKeys() : [];
         const cfActiveList = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function')
             ? window.ChartFormulaVault.getActiveFormulas() : [];
         const cfActiveIds = cfActiveList.map(f => f.id);
@@ -16327,6 +16376,7 @@
             name: name.trim().slice(0, 24),
             ql: qlSnap,
             ql2: ql2Keys,
+            ql3: ql3Keys,
             cfActiveIds,
             cfParamsById,
             hollowCandles,
@@ -16348,6 +16398,9 @@
         }
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function' && Array.isArray(p.ql2)) {
             window.ChartQuantLabV2.applyCustomKeys(p.ql2);
+        }
+        if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyCustomKeys === 'function' && Array.isArray(p.ql3)) {
+            window.ChartQuantLabV3.applyCustomKeys(p.ql3);
         }
         if (typeof p.showICTZones === 'boolean') {
             state.showICTZones = p.showICTZones;
@@ -16896,6 +16949,9 @@
             if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function' && state.currentStock) {
                 window.ChartQuantLabV2.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
             }
+            if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.onCandlesLoaded === 'function' && state.currentStock) {
+                window.ChartQuantLabV3.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta);
+            }
             if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function' && state.currentStock) {
                 window.ChartFormulaStudio.onCandlesLoaded(full, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);
             }
@@ -16992,6 +17048,9 @@
         }
         if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.onCandlesLoaded === 'function' && state.currentStock) {
             window.ChartQuantLabV2.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta, { isReplayTick: true });
+        }
+        if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.onCandlesLoaded === 'function' && state.currentStock) {
+            window.ChartQuantLabV3.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe, state.currentDatasetMeta, { isReplayTick: true });
         }
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.onCandlesLoaded === 'function' && state.currentStock) {
             window.ChartFormulaStudio.onCandlesLoaded(slice, state.currentStock, isOverseasStock(state.currentStock.code, state.currentStock.market), state.activeTimeframe);

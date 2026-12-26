@@ -121,6 +121,10 @@
                     };
                 })
                 : [];
+            if (raw.buySignalCode) base.buySignalCode = String(raw.buySignalCode);
+            if (raw.sellSignalCode) base.sellSignalCode = String(raw.sellSignalCode);
+            if (raw.buyLabel) base.buyLabel = String(raw.buyLabel).slice(0, 24);
+            if (raw.sellLabel) base.sellLabel = String(raw.sellLabel).slice(0, 24);
         } else if (kind === 'signal') {
             base.code = String(raw.code || '');
             base.side = raw.side === 'sell' ? 'sell' : 'buy';
@@ -341,7 +345,7 @@
     async function loadOfficialLibrary() {
         if (mem.libraryLoaded && mem.library.length) return mem.library;
         try {
-            const res = await fetch('data/formula_library.json?v=7', { cache: 'default' });
+            const res = await fetch('data/formula_library.json?v=8', { cache: 'default' });
             if (res.ok) {
                 const data = await res.json();
                 const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);

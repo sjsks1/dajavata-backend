@@ -1,6 +1,6 @@
 {
-  "version": "3.1.0",
-  "updatedAt": "2026-12-26",
+  "version": "1.8.0",
+  "updatedAt": "2026-12-26T14:30:00+09:00",
   "items": [
     {
       "id": "lib_rsi_macd_custom",
@@ -359,7 +359,7 @@
       ],
       "params": {
         "Period": 20,
-        "VolMult": 2.0
+        "VolMult": 2
       },
       "code": "PrevHigh = highest(H, Period);\nVolAvg = ma(V, Period);\nC > PrevHigh(1) and V > 0 and V >= VolAvg * VolMult and C > O"
     },
@@ -501,7 +501,7 @@
       ],
       "params": {
         "Period": 21,
-        "Mult": 2.0
+        "Mult": 2
       },
       "baselines": [],
       "fill": {
@@ -1501,7 +1501,7 @@
       "params": {
         "LenFast": 5,
         "LenSlow": 20,
-        "ATR_Mult": 2.0
+        "ATR_Mult": 2
       },
       "baselines": [],
       "plots": [
@@ -1510,7 +1510,7 @@
           "code": "vwF = vwma(C, LenFast);\nvwS = vwma(C, LenSlow);\naF = avg(C, LenFast);\naS = avg(C, LenSlow);\nvpcPct = (vwS - aS) / max(aS, 1e-6);\nvpr = vwF / max(aF, 1e-6);\nvm = avg(V, LenFast) / max(avg(V, LenSlow), 1);\nvpciN = clamp(vpcPct * vpr * vm, -0.25, 0.25);\ndynMult = clamp(ATR_Mult - vpciN * 6, 0.6, 3.8);\navg(L - atr(LenSlow) * dynMult, LenFast)",
           "style": "line",
           "color": "#10b981",
-          "width": 2.0,
+          "width": 2,
           "enabled": true
         },
         {
@@ -1573,7 +1573,7 @@
           "code": "vwma(TP, P4)",
           "style": "line",
           "color": "#f43f5e",
-          "width": 2.0,
+          "width": 2,
           "enabled": true
         },
         {
@@ -1682,8 +1682,8 @@
       ],
       "params": {
         "Period": 20,
-        "InnerD": 1.0,
-        "OuterD": 2.0
+        "InnerD": 1,
+        "OuterD": 2
       },
       "baselines": [],
       "fill": {
@@ -1758,8 +1758,8 @@
         "지지저항"
       ],
       "params": {
-        "InnerSigma": 1.0,
-        "OuterSigma": 2.0
+        "InnerSigma": 1,
+        "OuterSigma": 2
       },
       "baselines": [],
       "fill": {
@@ -1775,7 +1775,7 @@
           "code": "sessionVwap(0)",
           "style": "line",
           "color": "#fbbf24",
-          "width": 2.0,
+          "width": 2,
           "enabled": true
         },
         {
@@ -1920,7 +1920,7 @@
       "params": {
         "LongP": 75,
         "ShortP": 50,
-        "BB_Mult": 2.0,
+        "BB_Mult": 2,
         "Smooth": 3
       },
       "baselines": [],
@@ -2140,7 +2140,7 @@
           "dashed": true
         },
         {
-          "value": 1.0,
+          "value": 1,
           "color": "#64748b",
           "dashed": true
         }
@@ -2379,7 +2379,7 @@
         "Period": 20,
         "Tier1": 1.5,
         "Tier2": 2.5,
-        "Tier3": 5.0,
+        "Tier3": 5,
         "HighDays": 224
       },
       "baselines": [
@@ -2662,6 +2662,567 @@
         "VolMult": 1.5
       },
       "code": "TRv = tr();\nTV = V * OHLC4 / 1000000;\nDispMid = C(1) > O(1) and TRv(1) > avg(TRv(2), Period) * DispMult and (C(1) - O(1)) > max(H(1) - L(1), 1e-6) * 0.6 and TV(1) >= avg(TV(2), Period) * VolMult;\nInstFVG = L > H(2) and DispMid;\nFTop = valueWhen(1, InstFVG, L);\nFBot = valueWhen(1, InstFVG, H(2));\nAlive = barsSince(InstFVG) >= 1 and barsSince(InstFVG) <= 30 and countSince(InstFVG, C < FBot) == 0;\nTouch = L <= FTop and C >= FBot and WhiteLine;\nFirstBounce = countSince(InstFVG, Touch and barsSince(InstFVG) >= 1) == 1;\nAlive and Touch and FirstBounce"
+    },
+    {
+      "id": "lib_tv_wae_explosion",
+      "name": "변동성 폭발 돌파 검증기",
+      "kind": "indicator",
+      "scale": "osc",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "모멘텀 가속도 막대(MACD 차분)와 볼린저 변동성 폭발 문턱선·ATR 횡보 소음 데드존을 대결시켜 가짜 돌파를 차단하고 진짜 추세 폭발만 선별하는 진입 검증 오실레이터.",
+      "params": {
+        "Sens": 150,
+        "Fast": 20,
+        "Slow": 40,
+        "BB_P": 20,
+        "BB_K": 2,
+        "DZ_Mult": 3.7
+      },
+      "plots": [
+        {
+          "name": "폭발 모멘텀 막대",
+          "code": "m = eavg(C, Fast) - eavg(C, Slow); (m - m(1)) * Sens",
+          "style": "histogram",
+          "color": "#ef4444",
+          "negColor": "#3b82f6",
+          "width": 2.2,
+          "enabled": true
+        },
+        {
+          "name": "변동성 폭발 문턱선 (20)",
+          "code": "bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K)",
+          "style": "line",
+          "color": "#f59e0b",
+          "width": 2,
+          "enabled": true
+        },
+        {
+          "name": "횡보 소음 데드존",
+          "code": "rma(tr(), 100) * DZ_Mult",
+          "style": "dashed",
+          "color": "#a78bfa",
+          "width": 1.6,
+          "enabled": true
+        }
+      ],
+      "baselines": [
+        0
+      ],
+      "fill": {
+        "enabled": false,
+        "plotA": 0,
+        "plotB": 1,
+        "upColor": "rgba(239,68,68,0.14)",
+        "downColor": "rgba(59,130,246,0.14)"
+      },
+      "buySignalCode": "m = eavg(C, Fast) - eavg(C, Slow); t = (m - m(1)) * Sens; ex = bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K); dz = rma(tr(), 100) * DZ_Mult; gate = max(ex, dz); t > gate and t(1) <= gate(1)",
+      "sellSignalCode": "m = eavg(C, Fast) - eavg(C, Slow); t = (m - m(1)) * Sens; ex = bbandsUp(BB_P, BB_K) - bbandsDown(BB_P, BB_K); dz = rma(tr(), 100) * DZ_Mult; gate = max(ex, dz); (-t) > gate and (-t(1)) <= gate(1)",
+      "buyLabel": "폭발 돌파",
+      "sellLabel": "하락 폭발"
+    },
+    {
+      "id": "lib_tv_zlema_signals",
+      "name": "초저지연 추세·눌림 파동 밴드",
+      "kind": "indicator",
+      "scale": "price",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "위상 지연을 상쇄한 초저지연 중심선(ZLEMA)과 최고 ATR 변동성 밴드를 결합해 대추세 전환과 추세 중반 눌림목 재진입 타점을 동시에 포착하는 추세·신호 밴드.",
+      "params": {
+        "Len": 50,
+        "Mult": 1.2
+      },
+      "plots": [
+        {
+          "name": "초저지연 중심선 (50)",
+          "code": "zlema(C, Len)",
+          "style": "line",
+          "color": "#38bdf8",
+          "width": 2.2,
+          "enabled": true
+        },
+        {
+          "name": "상단 변동성 밴드",
+          "code": "zlema(C, Len) + highest(atr(20), Len) * Mult",
+          "style": "dashed",
+          "color": "#ef4444",
+          "width": 1.5,
+          "enabled": true
+        },
+        {
+          "name": "하단 변동성 밴드",
+          "code": "zlema(C, Len) - highest(atr(20), Len) * Mult",
+          "style": "dashed",
+          "color": "#3b82f6",
+          "width": 1.5,
+          "enabled": true
+        }
+      ],
+      "baselines": [],
+      "fill": {
+        "enabled": true,
+        "plotA": 1,
+        "plotB": 2,
+        "upColor": "rgba(56,189,248,0.09)",
+        "downColor": "rgba(56,189,248,0.09)"
+      },
+      "buySignalCode": "z = zlema(C, Len); v = highest(atr(20), Len) * Mult; crossup(C, z + v) or (C > z and C(1) <= z(1) and z > z(3))",
+      "sellSignalCode": "z = zlema(C, Len); v = highest(atr(20), Len) * Mult; crossdown(C, z - v)",
+      "buyLabel": "저지연 매수",
+      "sellLabel": "저지연 매도"
+    },
+    {
+      "id": "lib_tv_ott_tracker",
+      "name": "노이즈 차단 최적화 추적 손절선",
+      "kind": "indicator",
+      "scale": "price",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "원가격이 아닌 변동성 적응 이동평균(VAR) 자체에 % 트레일링 스톱을 걸어 단기 꼬리 흔들림(휩소)에 털리지 않고 대추세를 끝까지 추적하는 기관형 스윙 손절·매매선.",
+      "params": {
+        "Len": 2,
+        "Pct": 1.4
+      },
+      "plots": [
+        {
+          "name": "변동성 적응 지지선 (2)",
+          "code": "varma(C, Len)",
+          "style": "line",
+          "color": "#38bdf8",
+          "width": 2,
+          "enabled": true
+        },
+        {
+          "name": "최적화 추적 손절선 (1.4%)",
+          "code": "ott(C, Len, Pct)",
+          "style": "line",
+          "color": "#a855f7",
+          "width": 2.2,
+          "enabled": true
+        }
+      ],
+      "baselines": [],
+      "fill": {
+        "enabled": true,
+        "plotA": 0,
+        "plotB": 1,
+        "upColor": "rgba(16,185,129,0.16)",
+        "downColor": "rgba(244,63,94,0.16)"
+      },
+      "buySignalCode": "crossup(varma(C, Len), ott(C, Len, Pct))",
+      "sellSignalCode": "crossdown(varma(C, Len), ott(C, Len, Pct))",
+      "buyLabel": "추적 매수",
+      "sellLabel": "추적 청산"
+    },
+    {
+      "id": "lib_tv_range_filter",
+      "name": "횡보 침묵 계단식 돌파 필터",
+      "kind": "indicator",
+      "scale": "price",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "이중 평활 변동폭 이내의 횡보 소음 구간에서는 필터선이 완전 수평으로 침묵하고, 진짜 구조 돌파가 발생할 때만 계단식으로 반응하며 매수·매도 타점을 알리는 비선형 필터.",
+      "params": {
+        "Len": 100,
+        "Mult": 3
+      },
+      "plots": [
+        {
+          "name": "계단식 중심 필터 (100)",
+          "code": "rangeFilter(C, Len, Mult)",
+          "style": "line",
+          "color": "#f59e0b",
+          "width": 2.2,
+          "enabled": true
+        },
+        {
+          "name": "상단 돌파 경계",
+          "code": "rangeFilterUp(C, Len, Mult)",
+          "style": "dotted",
+          "color": "#10b981",
+          "width": 1.4,
+          "enabled": true
+        },
+        {
+          "name": "하단 이탈 경계",
+          "code": "rangeFilterDn(C, Len, Mult)",
+          "style": "dotted",
+          "color": "#f43f5e",
+          "width": 1.4,
+          "enabled": true
+        }
+      ],
+      "baselines": [],
+      "fill": {
+        "enabled": true,
+        "plotA": 1,
+        "plotB": 2,
+        "upColor": "rgba(245,158,11,0.08)",
+        "downColor": "rgba(245,158,11,0.08)"
+      },
+      "buySignalCode": "d = rangeFilterDir(C, Len, Mult); d == 1 and d(1) != 1 and C > rangeFilter(C, Len, Mult)",
+      "sellSignalCode": "d = rangeFilterDir(C, Len, Mult); d == -1 and d(1) != -1 and C < rangeFilter(C, Len, Mult)",
+      "buyLabel": "필터 돌파",
+      "sellLabel": "필터 이탈"
+    },
+    {
+      "id": "lib_tv_mama_fama",
+      "name": "힐베르트 위상 적응 듀얼 추세선",
+      "kind": "indicator",
+      "scale": "price",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "디지털 신호처리(힐베르트 변환)로 가격 파동의 순간 위상 변화율을 추적해 추세장엔 초고속 반응하고 횡보장엔 수평 안정화되는 2선 위상 적응 추세 시스템.",
+      "params": {
+        "FastLimit": 0.5,
+        "SlowLimit": 0.05
+      },
+      "plots": [
+        {
+          "name": "고속 위상 적응선",
+          "code": "mama(FastLimit, SlowLimit)",
+          "style": "line",
+          "color": "#ef4444",
+          "width": 2,
+          "enabled": true
+        },
+        {
+          "name": "후행 확증 추세선",
+          "code": "fama(FastLimit, SlowLimit)",
+          "style": "line",
+          "color": "#38bdf8",
+          "width": 2,
+          "enabled": true
+        }
+      ],
+      "baselines": [],
+      "fill": {
+        "enabled": true,
+        "plotA": 0,
+        "plotB": 1,
+        "upColor": "rgba(239,68,68,0.16)",
+        "downColor": "rgba(59,130,246,0.16)"
+      },
+      "buySignalCode": "crossup(mama(FastLimit, SlowLimit), fama(FastLimit, SlowLimit))",
+      "sellSignalCode": "crossdown(mama(FastLimit, SlowLimit), fama(FastLimit, SlowLimit))",
+      "buyLabel": "위상 골든",
+      "sellLabel": "위상 데드"
+    },
+    {
+      "id": "lib_tv_connors_rsi",
+      "name": "단기 과매도 투매 반등 지수",
+      "kind": "indicator",
+      "scale": "osc",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "초단기 가격 RSI(3) + 연속 등락 일수 RSI(2) + 100일 수익률 백분위 3개 팩터를 결합해 상승추세 속 극단적 투매(10 이하) 반등과 단기 과열(90 이상)을 정밀 포착하는 퀀트 평균회귀 지수.",
+      "params": {
+        "RSI_P": 3,
+        "Streak_P": 2,
+        "Rank_P": 100
+      },
+      "plots": [
+        {
+          "name": "단기 평균회귀 지수 (3·2·100)",
+          "code": "crsi(RSI_P, Streak_P, Rank_P)",
+          "style": "line",
+          "color": "#38bdf8",
+          "width": 2,
+          "enabled": true
+        },
+        {
+          "name": "5일 평활선",
+          "code": "ma(crsi(RSI_P, Streak_P, Rank_P), 5)",
+          "style": "dashed",
+          "color": "#f59e0b",
+          "width": 1.4,
+          "enabled": true
+        }
+      ],
+      "baselines": [
+        10,
+        50,
+        90
+      ],
+      "fill": {
+        "enabled": false,
+        "plotA": 0,
+        "plotB": 1,
+        "upColor": "rgba(56,189,248,0.14)",
+        "downColor": "rgba(245,158,11,0.14)"
+      },
+      "buySignalCode": "v = crsi(RSI_P, Streak_P, Rank_P); v < 12 and v(1) >= 12 and C > ma(C, 60)",
+      "sellSignalCode": "v = crsi(RSI_P, Streak_P, Rank_P); v > 90 and v(1) <= 90",
+      "buyLabel": "투매 반등",
+      "sellLabel": "단기 과열"
+    },
+    {
+      "id": "lib_tv_schaff_stc",
+      "name": "초고속 사이클 추세 전환선",
+      "kind": "indicator",
+      "scale": "osc",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "MACD에 이중 스토캐스틱 사이클 평활(0~100)을 결합해 일반 MACD 대비 변곡점을 3~7봉 먼저 포착하며 25 상향 돌파(바닥 매수)·75 하향 이탈(천장 매도)을 선명히 알리는 파동 지표.",
+      "params": {
+        "Fast": 23,
+        "Slow": 50,
+        "Cycle": 10
+      },
+      "plots": [
+        {
+          "name": "사이클 파동선 (23·50·10)",
+          "code": "stc(Fast, Slow, Cycle, 0.5)",
+          "style": "line",
+          "color": "#a855f7",
+          "width": 2.2,
+          "enabled": true
+        }
+      ],
+      "baselines": [
+        25,
+        50,
+        75
+      ],
+      "fill": {
+        "enabled": false,
+        "plotA": 0,
+        "plotB": 0,
+        "upColor": "rgba(168,85,247,0.14)",
+        "downColor": "rgba(168,85,247,0.14)"
+      },
+      "buySignalCode": "s = stc(Fast, Slow, Cycle, 0.5); s > 25 and s(1) <= 25",
+      "sellSignalCode": "s = stc(Fast, Slow, Cycle, 0.5); s < 75 and s(1) >= 75",
+      "buyLabel": "사이클 매수",
+      "sellLabel": "사이클 매도"
+    },
+    {
+      "id": "lib_tv_klinger_kvo",
+      "name": "기관 자금력 매집·분산 파동",
+      "kind": "indicator",
+      "scale": "osc",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "전형가 추세 방향·일중 변동폭 비율·거래량을 결합한 3차원 자금력(Volume Force)의 장단기 이평 차로 기관의 장기 매집과 단기 천장 분산을 정밀 추적하는 거래량 오실레이터.",
+      "params": {
+        "Fast": 34,
+        "Slow": 55,
+        "Sig": 13
+      },
+      "plots": [
+        {
+          "name": "자금력 오실레이터",
+          "code": "k = kvo(Fast, Slow); k - eavg(k, Sig)",
+          "style": "histogram",
+          "color": "#ef4444",
+          "negColor": "#3b82f6",
+          "width": 2,
+          "enabled": true
+        },
+        {
+          "name": "기관 자금력 주선 (34·55)",
+          "code": "kvo(Fast, Slow)",
+          "style": "line",
+          "color": "#38bdf8",
+          "width": 1.8,
+          "enabled": true
+        },
+        {
+          "name": "자금력 시그널선 (13)",
+          "code": "eavg(kvo(Fast, Slow), Sig)",
+          "style": "line",
+          "color": "#f59e0b",
+          "width": 1.6,
+          "enabled": true
+        }
+      ],
+      "baselines": [
+        0
+      ],
+      "fill": {
+        "enabled": false,
+        "plotA": 1,
+        "plotB": 2,
+        "upColor": "rgba(56,189,248,0.14)",
+        "downColor": "rgba(245,158,11,0.14)"
+      },
+      "buySignalCode": "k = kvo(Fast, Slow); sig = eavg(k, Sig); crossup(k, sig) and k < 0",
+      "sellSignalCode": "k = kvo(Fast, Slow); sig = eavg(k, Sig); crossdown(k, sig) and k > 0",
+      "buyLabel": "자금 매집",
+      "sellLabel": "자금 분산"
+    },
+    {
+      "id": "lib_tv_pred_ranges",
+      "name": "동적 구조 지지·저항 레인지 선반",
+      "kind": "indicator",
+      "scale": "price",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "ATR 변동성 임계치 이상으로 구조가 돌파될 때만 새 수평 중심선과 상단 R1·R2 / 하단 S1·S2 계단 선반을 비리페인팅 생성하여 지지·저항 가격대를 자동 구획하는 구조 레인지.",
+      "params": {
+        "Len": 200,
+        "Mult": 6
+      },
+      "plots": [
+        {
+          "name": "R2 상단 천장선",
+          "code": "predRange(Len, Mult, 2)",
+          "style": "line",
+          "color": "#f43f5e",
+          "width": 1.8,
+          "enabled": true
+        },
+        {
+          "name": "R1 1차 저항선",
+          "code": "predRange(Len, Mult, 1)",
+          "style": "dashed",
+          "color": "#fb7185",
+          "width": 1.3,
+          "enabled": true
+        },
+        {
+          "name": "구조 중심 기준선 (200)",
+          "code": "predRange(Len, Mult, 0)",
+          "style": "line",
+          "color": "#94a3b8",
+          "width": 1.8,
+          "enabled": true
+        },
+        {
+          "name": "S1 1차 지지선",
+          "code": "predRange(Len, Mult, -1)",
+          "style": "dashed",
+          "color": "#34d399",
+          "width": 1.3,
+          "enabled": true
+        },
+        {
+          "name": "S2 하단 바닥선",
+          "code": "predRange(Len, Mult, -2)",
+          "style": "line",
+          "color": "#10b981",
+          "width": 1.8,
+          "enabled": true
+        }
+      ],
+      "baselines": [],
+      "fill": {
+        "enabled": true,
+        "plotA": 0,
+        "plotB": 1,
+        "upColor": "rgba(244,63,94,0.12)",
+        "downColor": "rgba(244,63,94,0.12)"
+      },
+      "extraFills": [
+        {
+          "plotA": 3,
+          "plotB": 4,
+          "upColor": "rgba(16,185,129,0.13)",
+          "downColor": "rgba(16,185,129,0.13)"
+        }
+      ],
+      "buySignalCode": "c0 = predRange(Len, Mult, 0); c0 > c0(1)",
+      "sellSignalCode": "c0 = predRange(Len, Mult, 0); c0 < c0(1)",
+      "buyLabel": "레인지 승격",
+      "sellLabel": "레인지 강등"
+    },
+    {
+      "id": "lib_tv_bxtrender",
+      "name": "장단기 듀얼 파동 반전 오실레이터",
+      "kind": "indicator",
+      "scale": "osc",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "단기 이평 스프레드 RSI 막대·장기 대추세 RSI 곡선·초저지연 T3 변곡선을 한 창에 결합해 큰 추세 방향 속 눌림목 재출발 타점을 직관적으로 판독하는 복합 모멘텀 파동.",
+      "params": {
+        "Short1": 5,
+        "Short2": 20,
+        "Short3": 15,
+        "Long1": 20,
+        "Long2": 15
+      },
+      "plots": [
+        {
+          "name": "단기 모멘텀 파동",
+          "code": "rsi(eavg(C, Short1) - eavg(C, Short2), Short3) - 50",
+          "style": "histogram",
+          "color": "#ef4444",
+          "negColor": "#3b82f6",
+          "width": 2,
+          "enabled": true
+        },
+        {
+          "name": "장기 대추세 파동 (20)",
+          "code": "rsi(eavg(C, Long1), Long2) - 50",
+          "style": "line",
+          "color": "#f59e0b",
+          "width": 2.2,
+          "enabled": true
+        },
+        {
+          "name": "T3 초저지연 변곡선",
+          "code": "t3(rsi(eavg(C, Short1) - eavg(C, Short2), Short3) - 50, 5, 0.7)",
+          "style": "line",
+          "color": "#a855f7",
+          "width": 2,
+          "enabled": true
+        }
+      ],
+      "baselines": [
+        0
+      ],
+      "fill": {
+        "enabled": false,
+        "plotA": 1,
+        "plotB": 2,
+        "upColor": "rgba(245,158,11,0.14)",
+        "downColor": "rgba(168,85,247,0.14)"
+      },
+      "buySignalCode": "st = t3(rsi(eavg(C, Short1) - eavg(C, Short2), Short3) - 50, 5, 0.7); lt = rsi(eavg(C, Long1), Long2) - 50; st > st(1) and st(1) <= st(2) and lt > 0",
+      "sellSignalCode": "st = t3(rsi(eavg(C, Short1) - eavg(C, Short2), Short3) - 50, 5, 0.7); lt = rsi(eavg(C, Long1), Long2) - 50; st < st(1) and st(1) >= st(2) and lt < 0",
+      "buyLabel": "파동 반등",
+      "sellLabel": "파동 꺾임"
+    },
+    {
+      "id": "lib_tv_halftrend",
+      "name": "진폭 래칫 평탄 선반 추세 채널",
+      "kind": "indicator",
+      "scale": "price",
+      "category": "트레이딩뷰 퀀트",
+      "desc": "스윙 진폭 구간 내 고·저점 래칫 원리로 추세 유지 중 절대 역행하지 않는 평탄 지지·저항선과 ±2 ATR 채널을 그리며 전환 봉에 매수·매도 타점을 표출하는 추세 채널.",
+      "params": {
+        "Amp": 2,
+        "Dev": 2
+      },
+      "plots": [
+        {
+          "name": "평탄 선반 추세선 (2)",
+          "code": "halfTrend(Amp, Dev)",
+          "style": "line",
+          "color": "#38bdf8",
+          "width": 2.4,
+          "enabled": true
+        },
+        {
+          "name": "상단 ATR 채널",
+          "code": "halfTrendUp(Amp, Dev)",
+          "style": "dotted",
+          "color": "#ef4444",
+          "width": 1.4,
+          "enabled": true
+        },
+        {
+          "name": "하단 ATR 채널",
+          "code": "halfTrendDn(Amp, Dev)",
+          "style": "dotted",
+          "color": "#10b981",
+          "width": 1.4,
+          "enabled": true
+        }
+      ],
+      "baselines": [],
+      "fill": {
+        "enabled": true,
+        "plotA": 1,
+        "plotB": 2,
+        "upColor": "rgba(56,189,248,0.08)",
+        "downColor": "rgba(56,189,248,0.08)"
+      },
+      "buySignalCode": "d = halfTrendDir(Amp, Dev); d == 1 and d(1) == -1",
+      "sellSignalCode": "d = halfTrendDir(Amp, Dev); d == -1 and d(1) == 1",
+      "buyLabel": "선반 매수",
+      "sellLabel": "선반 매도"
     }
   ]
 }

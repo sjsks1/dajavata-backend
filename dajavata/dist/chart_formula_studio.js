@@ -155,6 +155,11 @@
                 ? window.ChartQuantLabV2.getActiveKeys() : [];
             return keys.includes(item.v2Id);
         }
+        if (item.v3Id) {
+            const keys = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getActiveKeys === 'function')
+                ? window.ChartQuantLabV3.getActiveKeys() : [];
+            return keys.includes(item.v3Id);
+        }
         const el = document.querySelector(item.selector);
         if (!el) return false;
         return item.type === 'chk' ? !!el.checked : el.classList.contains('active');
@@ -167,6 +172,15 @@
                 if (cur.has(item.v2Id)) cur.delete(item.v2Id);
                 else cur.add(item.v2Id);
                 window.ChartQuantLabV2.applyCustomKeys(Array.from(cur));
+            }
+            return;
+        }
+        if (item.v3Id) {
+            if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getActiveKeys === 'function' && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') {
+                const cur = new Set(window.ChartQuantLabV3.getActiveKeys());
+                if (cur.has(item.v3Id)) cur.delete(item.v3Id);
+                else cur.add(item.v3Id);
+                window.ChartQuantLabV3.applyCustomKeys(Array.from(cur));
             }
             return;
         }
@@ -198,6 +212,18 @@
                     cat: '퀀트 랩 V2 (TV TOP 15)',
                     desc: it.desc || '',
                     isV2: true
+                });
+            });
+        }
+        if (window.ChartQuantLabV3 && Array.isArray(window.ChartQuantLabV3.ALL_ITEMS)) {
+            window.ChartQuantLabV3.ALL_ITEMS.forEach(it => {
+                list.push({
+                    key: `v3:${it.id}`,
+                    v3Id: it.id,
+                    name: `🧠 ${it.name}`,
+                    cat: '퀀트 랩 V3 (AI·구조·확률)',
+                    desc: it.desc || '',
+                    isV3: true
                 });
             });
         }
@@ -444,7 +470,12 @@
         Tier1: '1단계 배수', Tier2: '2단계 배수', Tier3: '3단계 배수', HighDays: '신고가 기간',
         Mult: '배수', BodyRatio: '최소 몸통 비율', ADX_P: 'ADX 기간', ADX_Min: 'ADX 최소강도',
         TSF_P: '회귀 예측 기간', NormP: 'Z-Score 기간', DispMult: '변위봉 배수', VolMult: '거래량 배수',
-        Lookback: '탐색 기간', Level: '기준선', Pct: '이격률(%)', T3_P: 'T3 기간', Vidya_P: 'VIDYA 기간', CMO_P: 'CMO 기간'
+        Lookback: '탐색 기간', Level: '기준선', Pct: '이격률(%)', T3_P: 'T3 기간', Vidya_P: 'VIDYA 기간', CMO_P: 'CMO 기간',
+        Sens: '민감도 배수', BB_P: '볼린저 기간', BB_K: '볼린저 σ 배수', DZ_Mult: '데드존 배수',
+        Len: '기준 기간', FastLimit: '고속 상한(α)', SlowLimit: '저속 하한(α)',
+        Streak_P: '연속봉 RSI', Rank_P: '백분위 기간', Cycle: '사이클 기간',
+        Short1: '단기 빠른선', Short2: '단기 느린선', Short3: '단기 RSI', Long1: '장기 EMA', Long2: '장기 RSI',
+        Amp: '스윙 진폭', Dev: 'ATR 채널 배수'
     };
 
     function cssColorToHex(col, fallback) {
@@ -1819,11 +1850,11 @@
             }
 
             // 2) Signal Markers with Crisp Pattern Pill Labels + 2D Overlap Collision Guard
-            if (res.kind === 'signal' && Array.isArray(res.indices)) {
-                const isSell = res.side === 'sell';
-                const shortLbl = getShortSignalLabel(f);
-                for (let k = 0; k < res.indices.length; k++) {
-                    const i = res.indices[k];
+            const emitSignalGroup = (indices, side, color, shape, shortLbl) => {
+                if (!Array.isArray(indices) || !indices.length) return;
+                const isSell = side === 'sell';
+                for (let k = 0; k < indices.length; k++) {
+                    const i = indices[k];
                     if (i < fromIdx || i > toIdx) continue;
                     const bar = state.candles[i];
                     const x = ts.timeToCoordinate(bar.time);
@@ -1848,17 +1879,26 @@
                             if (!hit) { chosenY = candY; break; }
                         }
                         if (chosenY != null) {
-                            const box = drawSignalPill(ctx, x, chosenY, yBase, shortLbl, res.side, res.color, isHl, isDim);
+                            const box = drawSignalPill(ctx, x, chosenY, yBase, shortLbl, side, color, isHl, isDim);
                             placedRects.push(box);
                         } else {
-                            // Ultra-dense fallback: crisp directional triangle right at candle wick
                             const yFallback = Math.max(12, Math.min(canvasH - 12, isSell ? (yBase - 11 - tier * 11) : (yBase + 11 + tier * 11)));
-                            drawShape(ctx, 'triangle', x, yFallback, res.side, res.color, isHl, isDim);
+                            drawShape(ctx, 'triangle', x, yFallback, side, color, isHl, isDim);
                         }
                     } else {
                         const y = Math.max(12, Math.min(canvasH - 12, isSell ? (yBase - 14 - tier * 15) : (yBase + 14 + tier * 15)));
-                        drawShape(ctx, res.shape, x, y, res.side, res.color, isHl, isDim);
+                        drawShape(ctx, shape || 'arrow', x, y, side, color, isHl, isDim);
                     }
+                }
+            };
+            if (res.kind === 'signal' && Array.isArray(res.indices)) {
+                emitSignalGroup(res.indices, res.side, res.color, res.shape, getShortSignalLabel(f));
+            } else if (res.kind === 'indicator') {
+                if (Array.isArray(res.buyIndices) && res.buyIndices.length) {
+                    emitSignalGroup(res.buyIndices, 'buy', '#10b981', 'arrow', res.buyLabel || '매수');
+                }
+                if (Array.isArray(res.sellIndices) && res.sellIndices.length) {
+                    emitSignalGroup(res.sellIndices, 'sell', '#ef4444', 'arrow', res.sellLabel || '매도');
                 }
             }
         });
@@ -4061,25 +4101,33 @@
         const V = window.ChartFormulaVault;
         if (!V || !state.candles.length) return [];
         const out = [];
-        V.getActiveFormulas().forEach(f => {
-            if (V.isHidden(f.id) || f.kind !== 'signal') return;
-            const res = state.results.get(f.id);
-            if (!res || !res.ok || !Array.isArray(res.indices)) return;
-            const dir = res.side === 'sell' ? -1 : 1;
+        const pushList = (f, res, indices, dir, lblSuffix) => {
+            if (!Array.isArray(indices) || !indices.length) return;
             const badgeClass = dir < 0 ? 'bearish' : 'bullish';
-            res.indices.forEach(idx => {
+            indices.forEach(idx => {
                 const bar = state.candles[idx];
                 if (!bar) return;
                 out.push({
                     time: bar.time,
                     price: bar.close,
-                    type: `[커스텀] ${f.name}`,
+                    type: `[커스텀] ${f.name}${lblSuffix ? ` · ${lblSuffix}` : ''}`,
                     reason: `${f.desc || '커스텀 신호검색'}${res.hasLookahead ? ' (⚠️ 미래이동 포함)' : ''}`,
                     badgeClass,
                     _cfDir: dir,
                     _cfLookahead: !!res.hasLookahead
                 });
             });
+        };
+        V.getActiveFormulas().forEach(f => {
+            if (V.isHidden(f.id)) return;
+            const res = state.results.get(f.id);
+            if (!res || !res.ok) return;
+            if (f.kind === 'signal' && Array.isArray(res.indices)) {
+                pushList(f, res, res.indices, res.side === 'sell' ? -1 : 1, '');
+            } else if (f.kind === 'indicator') {
+                if (Array.isArray(res.buyIndices) && res.buyIndices.length) pushList(f, res, res.buyIndices, 1, res.buyLabel || '매수');
+                if (Array.isArray(res.sellIndices) && res.sellIndices.length) pushList(f, res, res.sellIndices, -1, res.sellLabel || '매도');
+            }
         });
         return out;
     }
@@ -4090,20 +4138,35 @@
         const isShort = String(btDir || 'long').toLowerCase() === 'short';
         const sets = [];
         V.getActiveFormulas().forEach(f => {
-            if (V.isHidden(f.id) || f.kind !== 'signal') return;
+            if (V.isHidden(f.id)) return;
             const res = state.results.get(f.id);
-            if (!res || !res.ok || !Array.isArray(res.indices)) return;
-            const matchesDir = isShort ? (res.side === 'sell') : (res.side !== 'sell');
-            if (!matchesDir) return;
-            const entries = res.indices.filter(idx => Number.isInteger(idx) && idx >= 0 && idx < state.candles.length);
-            sets.push({
-                id: `cf_${f.id}`,
-                name: `🧩 [커스텀] ${f.name}${res.hasLookahead ? ' ⚠' : ''}`,
-                active: true,
-                isCustom: true,
-                hasLookahead: !!res.hasLookahead,
-                entries
-            });
+            if (!res || !res.ok) return;
+            if (f.kind === 'signal' && Array.isArray(res.indices)) {
+                const matchesDir = isShort ? (res.side === 'sell') : (res.side !== 'sell');
+                if (!matchesDir) return;
+                const entries = res.indices.filter(idx => Number.isInteger(idx) && idx >= 0 && idx < state.candles.length);
+                sets.push({
+                    id: `cf_${f.id}`,
+                    name: `🧩 [커스텀] ${f.name}${res.hasLookahead ? ' ⚠' : ''}`,
+                    active: true,
+                    isCustom: true,
+                    hasLookahead: !!res.hasLookahead,
+                    entries
+                });
+            } else if (f.kind === 'indicator') {
+                const arr = isShort ? res.sellIndices : res.buyIndices;
+                if (Array.isArray(arr) && arr.length) {
+                    const entries = arr.filter(idx => Number.isInteger(idx) && idx >= 0 && idx < state.candles.length);
+                    sets.push({
+                        id: `cf_${f.id}_${isShort ? 's' : 'b'}`,
+                        name: `🧩 [도서관] ${f.name} (${isShort ? (res.sellLabel || '매도') : (res.buyLabel || '매수')})`,
+                        active: true,
+                        isCustom: true,
+                        hasLookahead: !!res.hasLookahead,
+                        entries
+                    });
+                }
+            }
         });
         return sets;
     }

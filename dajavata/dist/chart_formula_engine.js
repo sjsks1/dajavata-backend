@@ -43,6 +43,10 @@
         { cat: '변동성·추세', sig: 'supertrend(n, mult), sar(step, max)', desc: '슈퍼트렌드 추세선 · Parabolic SAR' },
         { cat: '거래량·자금', sig: 'OBV / obv(), vwap(), AD / ad(), wad(), pvt()', desc: '누적 거래량 OBV · VWAP · A/D · 래리 윌리엄스 WAD() · 등락률 거래량 PVT()' },
         { cat: '거래량·자금', sig: 'sessionVwap(mult)', desc: '분봉 일별/일봉 월별 자동 리셋 세션 VWAP (mult=0 중심, ±1/±2 표준편차 밴드)' },
+        { cat: '트레이딩뷰 퀀트', sig: 'zlema(src, n), varma(src, n), ott(src, n, pct)', desc: '초저지연 ZLEMA · 변동성 적응 VAR · 노이즈 차단 추적손절 OTT' },
+        { cat: '트레이딩뷰 퀀트', sig: 'rangeFilter(src, n, mult), mama(f, s), fama(f, s)', desc: '횡보 침묵 계단식 필터(DW) · 힐베르트 위상 적응 MAMA/FAMA' },
+        { cat: '트레이딩뷰 퀀트', sig: 'crsi(r, st, rk), stc(f, s, cyc), kvo(f, s)', desc: '단기 평균회귀 CRSI · 초고속 사이클 STC · 기관 자금력 KVO' },
+        { cat: '트레이딩뷰 퀀트', sig: 'halfTrend(amp, dev), predRange(n, mult, lvl)', desc: '진폭 래칫 평탄 추세 HalfTrend · 비리페인팅 구조 레인지 선반' },
         { cat: '거래량·자금', sig: 'vr(n), cmf(n), cho(s, l), forceIndex(n), eom(n)', desc: '거래량비율 VR · 차이킨 CMF/CHO · 엘더 ForceIndex · EOM' },
         { cat: '캔들 패턴', sig: 'WhiteLine, BlackLine, Doji, LongCandle, Marubozu', desc: '양봉·음봉·도지·장대봉·마루보즈 (과거 참조 BlackLine(1) 지원)' },
         { cat: '캔들 패턴', sig: 'Body, UpShadow, DownShadow, Height', desc: '몸통·윗꼬리·아랫꼬리·전체 길이 (예: DownShadow > Body * 2)' },
@@ -1382,6 +1386,398 @@
             return out;
         });
 
+        // [v146] TradingView Top-15 Causal Builtins (0% repainting, strictly causal)
+        reg(['zlema'], (args) => {
+            const s = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = clampPeriod(args.length >= 2 ? args[1] : (args[0] !== undefined ? args[0] : 20), 2, 500);
+            const lag = Math.max(1, Math.floor((p - 1) / 2));
+            const adj = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(s[i])) continue;
+                adj[i] = (i >= lag && Number.isFinite(s[i - lag])) ? (s[i] + (s[i] - s[i - lag])) : s[i];
+            }
+            return calcEma(adj, p);
+        });
+        reg(['percentrank', 'ta.percentrank'], (args) => {
+            const s = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = clampPeriod(args.length >= 2 ? args[1] : (args[0] !== undefined ? args[0] : 100), 2, 500);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = p; i < N; i++) {
+                const cur = s[i];
+                if (!Number.isFinite(cur)) continue;
+                let le = 0, valid = 0;
+                for (let j = i - p; j < i; j++) {
+                    if (Number.isFinite(s[j])) {
+                        valid++;
+                        if (s[j] <= cur) le++;
+                    }
+                }
+                if (valid > 0) out[i] = (le / valid) * 100;
+            }
+            return out;
+        });
+        reg(['streak'], (args) => {
+            const s = args[0] !== undefined ? toSeries(args[0], N) : C;
+            const out = new Float64Array(N);
+            out[0] = 0;
+            for (let i = 1; i < N; i++) {
+                if (!Number.isFinite(s[i]) || !Number.isFinite(s[i - 1])) { out[i] = 0; continue; }
+                if (s[i] > s[i - 1]) out[i] = out[i - 1] > 0 ? out[i - 1] + 1 : 1;
+                else if (s[i] < s[i - 1]) out[i] = out[i - 1] < 0 ? out[i - 1] - 1 : -1;
+                else out[i] = 0;
+            }
+            return out;
+        });
+        reg(['crsi'], (args) => {
+            const rsiLen = clampPeriod(args[0] !== undefined ? args[0] : 3, 2, 100);
+            const streakLen = clampPeriod(args[1] !== undefined ? args[1] : 2, 2, 100);
+            const rankLen = clampPeriod(args[2] !== undefined ? args[2] : 100, 5, 500);
+            const r1 = calcRsi(C, rsiLen);
+            const st = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                if (C[i] > C[i - 1]) st[i] = st[i - 1] > 0 ? st[i - 1] + 1 : 1;
+                else if (C[i] < C[i - 1]) st[i] = st[i - 1] < 0 ? st[i - 1] - 1 : -1;
+                else st[i] = 0;
+            }
+            const r2 = calcRsi(st, streakLen);
+            const roc1 = new Float64Array(N).fill(NaN);
+            for (let i = 1; i < N; i++) {
+                roc1[i] = (Number.isFinite(C[i - 1]) && C[i - 1] !== 0) ? ((C[i] - C[i - 1]) / C[i - 1]) * 100 : 0;
+            }
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = Math.min(rankLen, Math.max(10, Math.floor(N / 3))); i < N; i++) {
+                const win = Math.min(rankLen, i);
+                const cur = roc1[i];
+                if (!Number.isFinite(r1[i]) || !Number.isFinite(r2[i]) || !Number.isFinite(cur) || win < 2) continue;
+                let le = 0, valid = 0;
+                for (let j = i - win; j < i; j++) {
+                    if (Number.isFinite(roc1[j])) {
+                        valid++;
+                        if (roc1[j] <= cur) le++;
+                    }
+                }
+                const pr = valid > 0 ? (le / valid) * 100 : 50;
+                out[i] = (r1[i] + r2[i] + pr) / 3;
+            }
+            return out;
+        });
+        reg(['stc'], (args) => {
+            const fast = clampPeriod(args[0] !== undefined ? args[0] : 23, 2, 200);
+            const slow = clampPeriod(args[1] !== undefined ? args[1] : 50, 3, 400);
+            const cyc = clampPeriod(args[2] !== undefined ? args[2] : 10, 2, 200);
+            const smArg = args[3] !== undefined ? toScalar(args[3], 0.5) : 0.5;
+            const factor = smArg > 1 ? (2 / (smArg + 1)) : Math.max(0.05, Math.min(0.95, smArg));
+            const ef = calcEma(C, fast), es = calcEma(C, slow);
+            const macdArr = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                if (Number.isFinite(ef[i]) && Number.isFinite(es[i])) macdArr[i] = ef[i] - es[i];
+            }
+            const lo1 = calcLowest(macdArr, cyc), hi1 = calcHighest(macdArr, cyc);
+            const f1 = new Float64Array(N).fill(NaN);
+            const pf = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(macdArr[i]) || !Number.isFinite(lo1[i]) || !Number.isFinite(hi1[i])) continue;
+                const rng = hi1[i] - lo1[i];
+                f1[i] = rng > 0 ? ((macdArr[i] - lo1[i]) / rng) * 100 : (i > 0 && Number.isFinite(f1[i - 1]) ? f1[i - 1] : 50);
+                pf[i] = (i > 0 && Number.isFinite(pf[i - 1])) ? (pf[i - 1] + factor * (f1[i] - pf[i - 1])) : f1[i];
+            }
+            const lo2 = calcLowest(pf, cyc), hi2 = calcHighest(pf, cyc);
+            const f2 = new Float64Array(N).fill(NaN);
+            const pff = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(pf[i]) || !Number.isFinite(lo2[i]) || !Number.isFinite(hi2[i])) continue;
+                const rng = hi2[i] - lo2[i];
+                f2[i] = rng > 0 ? ((pf[i] - lo2[i]) / rng) * 100 : (i > 0 && Number.isFinite(f2[i - 1]) ? f2[i - 1] : 50);
+                const val = (i > 0 && Number.isFinite(pff[i - 1])) ? (pff[i - 1] + factor * (f2[i] - pff[i - 1])) : f2[i];
+                pff[i] = Math.max(0, Math.min(100, val));
+            }
+            return pff;
+        });
+        reg(['kvo'], (args) => {
+            const fast = clampPeriod(args[0] !== undefined ? args[0] : 34, 2, 200);
+            const slow = clampPeriod(args[1] !== undefined ? args[1] : 55, 3, 400);
+            const vf = new Float64Array(N);
+            let prevHlc = NaN, prevTrend = 1, prevDm = 0, cm = 0;
+            for (let i = 0; i < N; i++) {
+                const hlc = ctx.TP[i];
+                const dm = Math.max(0, H[i] - L[i]);
+                const trend = (i === 0 || !Number.isFinite(prevHlc)) ? 1 : (hlc > prevHlc ? 1 : -1);
+                if (i === 0) cm = dm;
+                else cm = (trend === prevTrend) ? (cm + dm) : (prevDm + dm);
+                const vol = Number.isFinite(V[i]) && V[i] > 0 ? V[i] : 0;
+                const ratio = cm > 0 ? Math.abs(2 * (dm / cm) - 1) : 0;
+                vf[i] = vol * ratio * trend * 100;
+                prevHlc = hlc;
+                prevTrend = trend;
+                prevDm = dm;
+            }
+            const ef = calcEma(vf, fast), es = calcEma(vf, slow);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                if (Number.isFinite(ef[i]) && Number.isFinite(es[i])) out[i] = ef[i] - es[i];
+            }
+            return out;
+        });
+        const computeVarMa = (src, lenArg) => {
+            const p = clampPeriod(lenArg !== undefined ? lenArg : 2, 1, 200);
+            const valpha = 2 / (p + 1);
+            const ud = new Float64Array(N), dd = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                const d = src[i] - src[i - 1];
+                if (d > 0) ud[i] = d;
+                else if (d < 0) dd[i] = -d;
+            }
+            const sumUd = calcSum(ud, 9), sumDd = calcSum(dd, 9);
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                if (!Number.isFinite(src[i])) continue;
+                const su = Number.isFinite(sumUd[i]) ? sumUd[i] : 0;
+                const sd = Number.isFinite(sumDd[i]) ? sumDd[i] : 0;
+                const tot = su + sd;
+                const cmo = tot > 0 ? Math.abs((su - sd) / tot) : 0;
+                const prev = (i > 0 && Number.isFinite(out[i - 1])) ? out[i - 1] : src[i];
+                out[i] = valpha * cmo * src[i] + (1 - valpha * cmo) * prev;
+            }
+            return out;
+        };
+        reg(['varma'], (args) => {
+            const s = args.length >= 2 ? toSeries(args[0], N) : C;
+            const p = args.length >= 2 ? args[1] : (args[0] !== undefined ? args[0] : 2);
+            return computeVarMa(s, p);
+        });
+        reg(['ott'], (args) => {
+            const s = args.length >= 3 ? toSeries(args[0], N) : C;
+            const lenArg = args.length >= 3 ? args[1] : (args[0] !== undefined ? args[0] : 2);
+            const pct = Math.max(0.1, Math.min(20, toScalar(args.length >= 3 ? args[2] : (args[1] !== undefined ? args[1] : 1.4), 1.4)));
+            const ma = computeVarMa(s, lenArg);
+            const rawOtt = new Float64Array(N).fill(NaN);
+            let longStopPrev = NaN, shortStopPrev = NaN, dir = 1;
+            for (let i = 0; i < N; i++) {
+                const m = ma[i];
+                if (!Number.isFinite(m)) continue;
+                const fark = m * pct * 0.01;
+                let ls = m - fark;
+                if (Number.isFinite(longStopPrev) && m > longStopPrev) ls = Math.max(ls, longStopPrev);
+                let ss = m + fark;
+                if (Number.isFinite(shortStopPrev) && m < shortStopPrev) ss = Math.min(ss, shortStopPrev);
+                if (dir === -1 && Number.isFinite(shortStopPrev) && m > shortStopPrev) dir = 1;
+                else if (dir === 1 && Number.isFinite(longStopPrev) && m < longStopPrev) dir = -1;
+                const mt = dir === 1 ? ls : ss;
+                rawOtt[i] = m > mt ? mt * (200 + pct) / 200 : mt * (200 - pct) / 200;
+                longStopPrev = ls;
+                shortStopPrev = ss;
+            }
+            const out = new Float64Array(N).fill(NaN);
+            for (let i = 2; i < N; i++) out[i] = rawOtt[i - 2];
+            return out;
+        });
+        const computeRangeFilterObj = (src, lenArg, multArg) => {
+            const p = clampPeriod(lenArg !== undefined ? lenArg : 100, 2, 500);
+            const mult = Math.max(0.2, Math.min(20, toScalar(multArg !== undefined ? multArg : 3.0, 3.0)));
+            const diff = new Float64Array(N);
+            for (let i = 1; i < N; i++) {
+                diff[i] = (Number.isFinite(src[i]) && Number.isFinite(src[i - 1])) ? Math.abs(src[i] - src[i - 1]) : 0;
+            }
+            // Progressive causal EMA seeding (matches Pine ta.ema on short 6M windows as well as 3Y charts)
+            const a1 = 2 / (p + 1);
+            const avrng = new Float64Array(N);
+            for (let i = 0; i < N; i++) avrng[i] = i === 0 ? diff[0] : (a1 * diff[i] + (1 - a1) * avrng[i - 1]);
+            const wper = Math.max(2, p * 2 - 1);
+            const a2 = 2 / (wper + 1);
+            const smrng = new Float64Array(N);
+            for (let i = 0; i < N; i++) smrng[i] = i === 0 ? avrng[0] : (a2 * avrng[i] + (1 - a2) * smrng[i - 1]);
+            const filt = new Float64Array(N).fill(NaN);
+            const upper = new Float64Array(N).fill(NaN);
+            const lower = new Float64Array(N).fill(NaN);
+            const dir = new Float64Array(N);
+            let curDir = 0;
+            for (let i = 0; i < N; i++) {
+                const x = src[i];
+                const r = Number.isFinite(smrng[i]) ? smrng[i] * mult : 0;
+                if (!Number.isFinite(x)) continue;
+                const prev = (i > 0 && Number.isFinite(filt[i - 1])) ? filt[i - 1] : x;
+                let f = prev;
+                if (x > prev) f = (x - r < prev) ? prev : (x - r);
+                else f = (x + r > prev) ? prev : (x + r);
+                filt[i] = f;
+                upper[i] = f + r;
+                lower[i] = f - r;
+                if (i > 0 && Number.isFinite(filt[i - 1])) {
+                    if (f > filt[i - 1]) curDir = 1;
+                    else if (f < filt[i - 1]) curDir = -1;
+                }
+                dir[i] = curDir;
+            }
+            return { filt, upper, lower, dir };
+        };
+        reg(['rangefilter'], (args) => {
+            const s = args.length >= 3 ? toSeries(args[0], N) : C;
+            const p = args.length >= 3 ? args[1] : args[0];
+            const m = args.length >= 3 ? args[2] : args[1];
+            return computeRangeFilterObj(s, p, m).filt;
+        });
+        reg(['rangefilterup'], (args) => {
+            const s = args.length >= 3 ? toSeries(args[0], N) : C;
+            const p = args.length >= 3 ? args[1] : args[0];
+            const m = args.length >= 3 ? args[2] : args[1];
+            return computeRangeFilterObj(s, p, m).upper;
+        });
+        reg(['rangefilterdn'], (args) => {
+            const s = args.length >= 3 ? toSeries(args[0], N) : C;
+            const p = args.length >= 3 ? args[1] : args[0];
+            const m = args.length >= 3 ? args[2] : args[1];
+            return computeRangeFilterObj(s, p, m).lower;
+        });
+        reg(['rangefilterdir'], (args) => {
+            const s = args.length >= 3 ? toSeries(args[0], N) : C;
+            const p = args.length >= 3 ? args[1] : args[0];
+            const m = args.length >= 3 ? args[2] : args[1];
+            return computeRangeFilterObj(s, p, m).dir;
+        });
+        const computeMamaFamaObj = (fastLimArg, slowLimArg) => {
+            const fastLim = Math.max(0.05, Math.min(0.95, toScalar(fastLimArg !== undefined ? fastLimArg : 0.5, 0.5)));
+            const slowLim = Math.max(0.01, Math.min(fastLim, toScalar(slowLimArg !== undefined ? slowLimArg : 0.05, 0.05)));
+            const price = ctx.M;
+            const smooth = new Float64Array(N);
+            const detrender = new Float64Array(N);
+            const Q1 = new Float64Array(N), I1 = new Float64Array(N);
+            const I2 = new Float64Array(N), Q2 = new Float64Array(N);
+            const Re = new Float64Array(N), Im = new Float64Array(N);
+            const period = new Float64Array(N);
+            const smoothPeriod = new Float64Array(N);
+            const phase = new Float64Array(N);
+            const mamaArr = new Float64Array(N).fill(NaN);
+            const famaArr = new Float64Array(N).fill(NaN);
+            for (let i = 0; i < N; i++) {
+                const p0 = Number.isFinite(price[i]) ? price[i] : C[i];
+                if (i < 6) {
+                    smooth[i] = p0;
+                    period[i] = 10;
+                    smoothPeriod[i] = 10;
+                    mamaArr[i] = p0;
+                    famaArr[i] = p0;
+                    continue;
+                }
+                smooth[i] = (4 * p0 + 3 * price[i - 1] + 2 * price[i - 2] + price[i - 3]) / 10;
+                const adj = 0.075 * period[i - 1] + 0.54;
+                detrender[i] = (0.0962 * smooth[i] + 0.5769 * smooth[i - 2] - 0.5769 * smooth[i - 4] - 0.0962 * smooth[i - 6]) * adj;
+                Q1[i] = (0.0962 * detrender[i] + 0.5769 * detrender[i - 2] - 0.5769 * detrender[i - 4] - 0.0962 * detrender[i - 6]) * adj;
+                I1[i] = detrender[i - 3];
+                const jI = (0.0962 * I1[i] + 0.5769 * I1[i - 2] - 0.5769 * I1[i - 4] - 0.0962 * I1[i - 6]) * adj;
+                const jQ = (0.0962 * Q1[i] + 0.5769 * Q1[i - 2] - 0.5769 * Q1[i - 4] - 0.0962 * Q1[i - 6]) * adj;
+                I2[i] = 0.2 * (I1[i] - jQ) + 0.8 * I2[i - 1];
+                Q2[i] = 0.2 * (Q1[i] + jI) + 0.8 * Q2[i - 1];
+                Re[i] = 0.2 * (I2[i] * I2[i - 1] + Q2[i] * Q2[i - 1]) + 0.8 * Re[i - 1];
+                Im[i] = 0.2 * (I2[i] * Q2[i - 1] - Q2[i] * I2[i - 1]) + 0.8 * Im[i - 1];
+                let per = period[i - 1];
+                if (Im[i] !== 0 && Re[i] !== 0) {
+                    const ang = Math.atan(Im[i] / Re[i]);
+                    if (Math.abs(ang) > 1e-6) per = (2 * Math.PI) / Math.abs(ang);
+                }
+                per = Math.min(1.5 * period[i - 1], Math.max(0.67 * period[i - 1], per));
+                per = Math.min(50, Math.max(6, per));
+                period[i] = 0.2 * per + 0.8 * period[i - 1];
+                smoothPeriod[i] = 0.33 * period[i] + 0.67 * smoothPeriod[i - 1];
+                phase[i] = I1[i] !== 0 ? (Math.atan(Q1[i] / I1[i]) * 180 / Math.PI) : phase[i - 1];
+                let dp = phase[i - 1] - phase[i];
+                if (dp < 1) dp = 1;
+                const alpha = Math.max(slowLim, Math.min(fastLim, fastLim / dp));
+                mamaArr[i] = alpha * p0 + (1 - alpha) * mamaArr[i - 1];
+                famaArr[i] = 0.5 * alpha * mamaArr[i] + (1 - 0.5 * alpha) * famaArr[i - 1];
+            }
+            return { mama: mamaArr, fama: famaArr };
+        };
+        reg(['mama'], (args) => computeMamaFamaObj(args[0], args[1]).mama);
+        reg(['fama'], (args) => computeMamaFamaObj(args[0], args[1]).fama);
+        const computeHalfTrendObj = (ampArg, devArg) => {
+            const amp = clampPeriod(ampArg !== undefined ? ampArg : 2, 1, 50);
+            const dev = Math.max(0.2, Math.min(10, toScalar(devArg !== undefined ? devArg : 2.0, 2.0)));
+            const atr100 = calcRma(calcTrueRange(H, L, C), Math.min(100, Math.max(14, Math.floor(N / 2))));
+            const hiP = calcHighest(H, amp), loP = calcLowest(L, amp);
+            const hiMa = calcSma(H, amp), loMa = calcSma(L, amp);
+            const ht = new Float64Array(N).fill(NaN);
+            const upArr = new Float64Array(N).fill(NaN);
+            const dnArr = new Float64Array(N).fill(NaN);
+            const dirArr = new Float64Array(N);
+            let trend = 0, nextTrend = 0;
+            let maxLowPrice = L[0] || C[0] || 0;
+            let minHighPrice = H[0] || C[0] || 0;
+            let up = maxLowPrice, down = minHighPrice;
+            for (let i = 0; i < N; i++) {
+                const lp = Number.isFinite(loP[i]) ? loP[i] : L[i];
+                const hp = Number.isFinite(hiP[i]) ? hiP[i] : H[i];
+                const hma = Number.isFinite(hiMa[i]) ? hiMa[i] : H[i];
+                const lma = Number.isFinite(loMa[i]) ? loMa[i] : L[i];
+                const prevL = i > 0 ? L[i - 1] : L[i];
+                const prevH = i > 0 ? H[i - 1] : H[i];
+                const prevTrend = trend;
+                if (nextTrend === 1) {
+                    maxLowPrice = Math.max(lp, maxLowPrice);
+                    if (hma < maxLowPrice && C[i] < prevL) {
+                        trend = 1;
+                        nextTrend = 0;
+                        minHighPrice = hp;
+                    }
+                } else {
+                    minHighPrice = Math.min(hp, minHighPrice);
+                    if (lma > minHighPrice && C[i] > prevH) {
+                        trend = 0;
+                        nextTrend = 1;
+                        maxLowPrice = lp;
+                    }
+                }
+                const atr2 = Number.isFinite(atr100[i]) ? (atr100[i] * 0.5) : ((H[i] - L[i]) * 0.5);
+                const dVal = dev * atr2;
+                if (trend === 0) {
+                    up = (i > 0 && prevTrend !== 0) ? down : Math.max(maxLowPrice, up);
+                    ht[i] = up;
+                    upArr[i] = up + dVal;
+                    dnArr[i] = up - dVal;
+                    dirArr[i] = 1;
+                } else {
+                    down = (i > 0 && prevTrend !== 1) ? up : Math.min(minHighPrice, down);
+                    ht[i] = down;
+                    upArr[i] = down + dVal;
+                    dnArr[i] = down - dVal;
+                    dirArr[i] = -1;
+                }
+            }
+            return { ht, upper: upArr, lower: dnArr, dir: dirArr };
+        };
+        reg(['halftrend'], (args) => computeHalfTrendObj(args[0], args[1]).ht);
+        reg(['halftrendup'], (args) => computeHalfTrendObj(args[0], args[1]).upper);
+        reg(['halftrenddn'], (args) => computeHalfTrendObj(args[0], args[1]).lower);
+        reg(['halftrenddir'], (args) => computeHalfTrendObj(args[0], args[1]).dir);
+        reg(['predrange'], (args) => {
+            const len = clampPeriod(args[0] !== undefined ? args[0] : 200, 10, 500);
+            const mult = Math.max(0.5, Math.min(20, toScalar(args[1] !== undefined ? args[1] : 6.0, 6.0)));
+            const lvl = Math.round(toScalar(args[2] !== undefined ? args[2] : 0, 0));
+            const effLen = Math.min(len, Math.max(14, Math.floor(N * 0.6)));
+            const atrArr = calcRma(calcTrueRange(H, L, C), effLen);
+            const fallbackAtr = calcRma(calcTrueRange(H, L, C), Math.min(14, Math.max(2, N - 1)));
+            const out = new Float64Array(N).fill(NaN);
+            let avg = C[0];
+            let hold = 0;
+            for (let i = 0; i < N; i++) {
+                const rawAtr = Number.isFinite(atrArr[i]) ? atrArr[i] : (Number.isFinite(fallbackAtr[i]) ? fallbackAtr[i] : Math.max(1e-6, H[i] - L[i]));
+                const r = rawAtr * mult;
+                if (i === 0 || !Number.isFinite(avg)) {
+                    avg = C[i];
+                    hold = r;
+                } else {
+                    if (C[i] - avg > hold) { avg = avg + hold; hold = r; }
+                    else if (avg - C[i] > hold) { avg = avg - hold; hold = r; }
+                }
+                if (lvl === 0) out[i] = avg;
+                else if (lvl === 1) out[i] = avg + hold * 0.5;
+                else if (lvl === 2) out[i] = avg + hold;
+                else if (lvl === -1) out[i] = avg - hold * 0.5;
+                else if (lvl === -2) out[i] = avg - hold;
+                else out[i] = avg + hold * 0.5 * lvl;
+            }
+            return out;
+        });
+
         // Lookback / Events / State (support Kiwoom 3rd arg M + Korean aliases)
         reg(['highest', 'ta.highest', '최고값'], (args) => {
             if (args.length === 1) return calcHighest(H, args[0]);
@@ -2296,7 +2692,7 @@
         const fVer = formula.updatedAt || formula.id || '';
         const pStr = JSON.stringify(formula.params || {});
         const codeStr = formula.kind === 'indicator'
-            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.negColor || ''}:${p.width || ''}:${p.code || ''}` : '')).join('|')
+            ? `${formula.scale || 'price'}|` + (formula.plots || []).map(p => (p && p.enabled !== false ? `${p.name || ''}:${p.style || ''}:${p.color || ''}:${p.negColor || ''}:${p.width || ''}:${p.code || ''}` : '')).join('|') + `|BS:${formula.buySignalCode || ''}|SS:${formula.sellSignalCode || ''}`
             : (formula.kind === 'barcolor'
                 ? `${formula.alpha || 0.9}|` + (formula.rules || []).map(r => (r && r.enabled !== false ? `${r.name || ''}:${r.color || ''}:${r.tip || ''}:${r.code || ''}` : '')).join('|')
                 : (formula.kind === 'shading'
@@ -2347,11 +2743,32 @@
                         width: Number(p.width) || 1.6
                     });
                 }
+                let buyIndices = null, sellIndices = null;
+                if (String(formula.buySignalCode || '').trim()) {
+                    const astBuy = parse(tokenize(formula.buySignalCode));
+                    const serBuy = toSeries(evalAst(astBuy, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
+                    buyIndices = [];
+                    for (let i = 0; i < ctx.N; i++) {
+                        if (serBuy[i] !== 0 && Number.isFinite(serBuy[i])) buyIndices.push(i);
+                    }
+                }
+                if (String(formula.sellSignalCode || '').trim()) {
+                    const astSell = parse(tokenize(formula.sellSignalCode));
+                    const serSell = toSeries(evalAst(astSell, ctx, builtins, createBaseEnv(ctx, params), ufMap, 0), ctx.N);
+                    sellIndices = [];
+                    for (let i = 0; i < ctx.N; i++) {
+                        if (serSell[i] !== 0 && Number.isFinite(serSell[i])) sellIndices.push(i);
+                    }
+                }
                 out = {
                     ok: true,
                     kind: 'indicator',
                     scale: formula.scale === 'osc' ? 'osc' : 'price',
                     plots: plotsOut,
+                    buyIndices,
+                    sellIndices,
+                    buyLabel: formula.buyLabel || '',
+                    sellLabel: formula.sellLabel || '',
                     hasLookahead: !!ctx.hasLookahead
                 };
             } else if (formula.kind === 'signal') {

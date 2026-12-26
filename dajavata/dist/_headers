@@ -67,6 +67,9 @@
 /chart_quant_lab_v2.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/chart_quant_lab_v3.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /chart_formula_engine.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 

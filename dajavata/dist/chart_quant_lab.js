@@ -12304,6 +12304,28 @@
                 });
             });
         }
+        // [v146] Include Quant Lab V3 (4 causal AI/Geometric/SSL/Probability engines) in 3Y Backtest Modal
+        if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBacktestEntrySets === 'function') {
+            ['long', 'short'].forEach(dMode => {
+                const dirNum = dMode === 'short' ? -1 : 1;
+                const sets = window.ChartQuantLabV3.getBacktestEntrySets('all', dMode) || [];
+                sets.forEach(sObj => {
+                    if (!sObj || !Array.isArray(sObj.entries) || !sObj.entries.length) return;
+                    const rawId = String(sObj.id || '');
+                    const eid = rawId.startsWith('v3_') ? rawId : `v3_${rawId}`;
+                    let target = engines.find(x => x.id === eid);
+                    if (!target) {
+                        target = { id: eid, name: sObj.name || rawId, icon: '🧠', signals: [] };
+                        engines.push(target);
+                    }
+                    sObj.entries.forEach(i => {
+                        if (Number.isInteger(i) && candles[i]) {
+                            target.signals.push({ idx: i, time: candles[i].time, dir: dirNum, price: candles[i].close, label: sObj.name || 'V3' });
+                        }
+                    });
+                });
+            });
+        }
         if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBacktestEntrySets === 'function') {
             ['long', 'short'].forEach(dMode => {
                 const dirNum = dMode === 'short' ? -1 : 1;
@@ -13166,9 +13188,14 @@
             pushItem('levels', '📈', '커널 회귀 밴드', b, `${nwRes.posLabel}`);
         }
 
-        const v2ConsLevels = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
-            ? ((window.ChartQuantLabV2.getBottomAnalysisData().levels) || [])
-            : [];
+        const v2ConsLevels = [
+            ...((window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
+                ? ((window.ChartQuantLabV2.getBottomAnalysisData().levels) || [])
+                : []),
+            ...((window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBottomAnalysisData === 'function')
+                ? ((window.ChartQuantLabV3.getBottomAnalysisData().levels) || [])
+                : [])
+        ];
         const v2BullCnt = v2ConsLevels.filter(lv => lv.bias === 'bull').length;
         const v2BearCnt = v2ConsLevels.filter(lv => lv.bias === 'bear').length;
         const v2NeutCnt = v2ConsLevels.length - v2BullCnt - v2BearCnt;
