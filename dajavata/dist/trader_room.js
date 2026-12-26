@@ -4924,7 +4924,15 @@
                     ${(() => {
                         // [v154 Track A / v166 U-06] Causal GARCH(1,1) Volatility Regime across all 5 asset classes (KR, US, Crypto, CME Futures)
                         let gSymRaw = selectedStockCode;
-                        if (!gSymRaw && currentAsset === 'us') {
+                        if (!gSymRaw && currentAsset === 'krx') {
+                            const typedKr = (container.querySelector('#calc-item-name')?.value || '').trim();
+                            if (/^[0-9][0-9A-Za-z]{5}$/.test(typedKr)) {
+                                gSymRaw = typedKr.toUpperCase();
+                            } else if (typedKr && Array.isArray(window.allStocks)) {
+                                const hitKr = window.allStocks.find(s => s && (s.name === typedKr || String(s.code || '').toUpperCase() === typedKr.toUpperCase()));
+                                if (hitKr && hitKr.code) gSymRaw = String(hitKr.code).toUpperCase();
+                            }
+                        } else if (!gSymRaw && currentAsset === 'us') {
                             const typedUs = (container.querySelector('#calc-item-name')?.value || '').trim();
                             if (/^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(typedUs)) gSymRaw = typedUs.toUpperCase();
                         } else if (!gSymRaw && currentAsset === 'crypto') {
@@ -4932,7 +4940,12 @@
                             if (/^[A-Z0-9]{2,8}$/.test(cRaw)) gSymRaw = `${cRaw}-USD`;
                         } else if (!gSymRaw && currentAsset === 'futures') {
                             const fSel = (container.querySelector('#calc-futures-symbol')?.value || '').trim().toUpperCase();
-                            const futMap = { NQ: 'NQ=F', MNQ: 'NQ=F', ES: 'ES=F', MES: 'ES=F', YM: 'YM=F', RTY: 'RTY=F', GC: 'GC=F', MGC: 'GC=F', CL: 'CL=F', MCL: 'CL=F', SI: 'SI=F', '6J': '6J=F', '6E': '6E=F' };
+                            const futMap = {
+                                NQ: 'NQ=F', MNQ: 'NQ=F', ES: 'ES=F', MES: 'ES=F', YM: 'YM=F', MYM: 'YM=F',
+                                RTY: 'RTY=F', M2K: 'RTY=F', GC: 'GC=F', MGC: 'GC=F', SI: 'SI=F', SIL: 'SI=F',
+                                CL: 'CL=F', MCL: 'CL=F', NG: 'NG=F', '6J': '6J=F', '6E': '6E=F', M6E: '6E=F',
+                                '6B': '6B=F', M6B: '6B=F', ZN: 'ZN=F'
+                            };
                             if (futMap[fSel]) gSymRaw = futMap[fSel];
                         }
                         if (!gSymRaw || !(entryVal > 0)) return '';
@@ -5158,66 +5171,74 @@
 
                 // 시나리오 연계 버튼 클릭 이벤트 (B-04: 깔끔한 stockCode & stockName 유지, '(US)' 접미사 오염 차단)
                 // [v162 U-08 / v163 RSK-01] GARCH(1,1) 1.5σ / 2.0σ Auto-Stop & High-Vol 1R Auto-Scale (exact IDs, KRX tick & non-increasing 1R)
+                const applyGarchStopValue = (mult, sigPct) => {
+                    const entryEl = container.querySelector('#calc-entry-price');
+                    const stopEl = container.querySelector('#calc-stop-loss');
+                    const entryPx = parseFloat(entryEl && entryEl.value);
+                    if (!(entryPx > 0) || !(sigPct > 0) || !stopEl) return null;
+                    const isShortDir = res.direction === 'Short';
+                    const rawStop = isShortDir
+                        ? entryPx * (1 + (sigPct * mult) / 100)
+                        : entryPx * (1 - (sigPct * mult) / 100);
+                    let finalStop;
+                    if (currentAsset === 'krx') {
+                        const p = Math.max(1, rawStop);
+                        const isEtf = !!(params && params.krxIsEtf);
+                        const tick = isEtf
+                            ? (p < 2000 ? 1 : 5)
+                            : (p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000);
+                        finalStop = Math.max(tick, (isShortDir ? Math.ceil(p / tick) : Math.floor(p / tick)) * tick);
+                    } else {
+                        const activeTick = (typeof getActiveTickSize === 'function' ? Number(getActiveTickSize()) : 0) || (rawStop < 1 ? 0.0001 : 0.01);
+                        const tickDec = (typeof getTickDecimals === 'function' ? getTickDecimals(activeTick) : (rawStop < 1 ? 4 : 2));
+                        const snapped = (isShortDir ? Math.ceil(rawStop / activeTick) : Math.floor(rawStop / activeTick)) * activeTick;
+                        finalStop = Number(Math.max(activeTick, snapped).toFixed(Math.min(8, Math.max(0, tickDec))));
+                    }
+                    stopEl.value = String(finalStop);
+                    return stopEl;
+                };
+                const applyGarchScaleRValue = (annVol) => {
+                    const riskEl = container.querySelector('#calc-risk-val');
+                    if (!riskEl) return null;
+                    const curR = parseFloat(riskEl.value);
+                    if (!(curR > 0)) return null;
+                    const factor = annVol > 25 ? Math.max(0.35, Math.min(0.85, 25 / annVol)) : 0.75;
+                    const scaled = curR * factor;
+                    // [v165 P1-03] Real key on params is riskMode ('percent' | 'fixed'), NOT riskType
+                    const isPctMode = (params && params.riskMode === 'percent');
+                    const nextR = isPctMode
+                        ? Math.min(curR, Math.max(0.05, Number(scaled.toFixed(2))))
+                        : Math.min(curR, Math.max(1, Math.round(scaled)));
+                    riskEl.value = String(nextR);
+                    container.querySelectorAll('.tw-risk-pill').forEach(p => {
+                        p.classList.toggle('active', Number(p.dataset.val) === nextR);
+                    });
+                    return riskEl;
+                };
                 resultBox.querySelectorAll('[data-garch-stop]').forEach(btn => {
                     btn.addEventListener('click', () => {
-                        const mult = Number(btn.getAttribute('data-garch-stop') || 1.5);
-                        const sigPct = Number(btn.getAttribute('data-garch-sigma') || 0);
-                        const entryEl = container.querySelector('#calc-entry-price');
-                        const stopEl = container.querySelector('#calc-stop-loss');
-                        const entryPx = parseFloat(entryEl && entryEl.value);
-                        if (!(entryPx > 0) || !(sigPct > 0) || !stopEl) return;
-                        const isShortDir = res.direction === 'Short';
-                        const rawStop = isShortDir
-                            ? entryPx * (1 + (sigPct * mult) / 100)
-                            : entryPx * (1 - (sigPct * mult) / 100);
-                        let finalStop;
-                        if (currentAsset === 'krx') {
-                            const p = Math.max(1, rawStop);
-                            const isEtf = !!(params && params.krxIsEtf);
-                            const tick = isEtf
-                                ? (p < 2000 ? 1 : 5)
-                                : (p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000);
-                            finalStop = Math.max(tick, (isShortDir ? Math.ceil(p / tick) : Math.floor(p / tick)) * tick);
-                        } else {
-                            const activeTick = (typeof getActiveTickSize === 'function' ? Number(getActiveTickSize()) : 0) || (rawStop < 1 ? 0.0001 : 0.01);
-                            const tickDec = (typeof getTickDecimals === 'function' ? getTickDecimals(activeTick) : (rawStop < 1 ? 4 : 2));
-                            const snapped = (isShortDir ? Math.ceil(rawStop / activeTick) : Math.floor(rawStop / activeTick)) * activeTick;
-                            finalStop = Number(Math.max(activeTick, snapped).toFixed(Math.min(8, Math.max(0, tickDec))));
-                        }
-                        stopEl.value = String(finalStop);
-                        stopEl.dispatchEvent(new Event('input', { bubbles: true }));
+                        const stopEl = applyGarchStopValue(Number(btn.getAttribute('data-garch-stop') || 1.5), Number(btn.getAttribute('data-garch-sigma') || 0));
+                        if (stopEl) stopEl.dispatchEvent(new Event('input', { bubbles: true }));
                     });
                 });
                 const scaleRBtn = resultBox.querySelector('[data-garch-scale-r]');
                 if (scaleRBtn) {
                     scaleRBtn.addEventListener('click', () => {
-                        const annVol = Number(scaleRBtn.getAttribute('data-garch-scale-r') || 30);
-                        const riskEl = container.querySelector('#calc-risk-val');
-                        if (!riskEl) return;
-                        const curR = parseFloat(riskEl.value);
-                        if (!(curR > 0)) return;
-                        const factor = annVol > 25 ? Math.max(0.35, Math.min(0.85, 25 / annVol)) : 0.75;
-                        const scaled = curR * factor;
-                        // [v165 P1-03] Real key on params is riskMode ('percent' | 'fixed'), NOT riskType
-                        const isPctMode = (params && params.riskMode === 'percent');
-                        const nextR = isPctMode
-                            ? Math.min(curR, Math.max(0.05, Number(scaled.toFixed(2))))
-                            : Math.min(curR, Math.max(1, Math.round(scaled)));
-                        riskEl.value = String(nextR);
-                        container.querySelectorAll('.tw-risk-pill').forEach(p => {
-                            p.classList.toggle('active', Number(p.dataset.val) === nextR);
-                        });
-                        riskEl.dispatchEvent(new Event('input', { bubbles: true }));
+                        const riskEl = applyGarchScaleRValue(Number(scaleRBtn.getAttribute('data-garch-scale-r') || 30));
+                        if (riskEl) riskEl.dispatchEvent(new Event('input', { bubbles: true }));
                     });
                 }
 
+                // [v167 P2-04] Single-pass 1.5sigma + 1R apply (avoids detached DOM re-click & double recalc)
                 const comboBtn = resultBox.querySelector('[data-garch-combo]');
                 if (comboBtn) {
                     comboBtn.addEventListener('click', () => {
                         const stop15 = resultBox.querySelector('[data-garch-stop="1.5"]');
                         const scale1R = resultBox.querySelector('[data-garch-scale-r]');
-                        if (stop15) stop15.click();
-                        if (scale1R) scale1R.click();
+                        let triggerEl = null;
+                        if (stop15) triggerEl = applyGarchStopValue(1.5, Number(stop15.getAttribute('data-garch-sigma') || 0)) || triggerEl;
+                        if (scale1R) triggerEl = applyGarchScaleRValue(Number(scale1R.getAttribute('data-garch-scale-r') || 30)) || triggerEl;
+                        if (triggerEl) triggerEl.dispatchEvent(new Event('input', { bubbles: true }));
                     });
                 }
                 const applyBtn = resultBox.querySelector('#btn-apply-to-plan');
@@ -7957,7 +7978,7 @@
                         <button type="button" class="tw-icon-btn btn-close-modal" aria-label="닫기"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="tw-modal-body" style="text-align:center; padding:24px 16px;">
-                        <p style="color:#cbd5e1; font-size:13px; line-height:1.6; margin-bottom:20px;">
+                        <p style="color:var(--text-muted); font-size:13px; line-height:1.6; margin-bottom:20px;">
                             <strong>${dateKey}</strong>에는 아직 등록된 매매 기록이 없습니다.<br>
                             과거 또는 당일 매매일지를 새로 작성하시겠습니까?
                         </p>
@@ -7979,7 +8000,7 @@
             const createBtn = modal.querySelector('#btn-create-for-date');
             if (createBtn) {
                 createBtn.addEventListener('click', () => {
-                    modal.remove();
+                    closeEmpty();
                     this.renderJournalEditor(container, null, dateKey);
                 });
             }
@@ -8504,7 +8525,15 @@
                         try {
                             const lr = JSON.parse(localStorage.getItem('dajavata_vault_last_receipt_v1') || 'null');
                             if (!lr || !lr.at) return '';
-                            const dtStr = String(lr.at).replace('T', ' ').slice(0, 16) + ' UTC';
+                            let dtStr = '';
+                            try {
+                                const dObj = new Date(lr.at);
+                                if (!isNaN(dObj.getTime())) {
+                                    const kst = new Date(dObj.getTime() + 9 * 3600000);
+                                    dtStr = `${kst.getUTCFullYear()}-${String(kst.getUTCMonth() + 1).padStart(2, '0')}-${String(kst.getUTCDate()).padStart(2, '0')} ${String(kst.getUTCHours()).padStart(2, '0')}:${String(kst.getUTCMinutes()).padStart(2, '0')} KST`;
+                                }
+                            } catch (e) {}
+                            if (!dtStr) dtStr = String(lr.at).replace('T', ' ').slice(0, 16) + ' UTC';
                             return `<div id="tw-vault-last-receipt-badge" style="margin-bottom:14px; font-size:11.5px; padding:6px 10px; border-radius:7px; border:1px solid rgba(16,185,129,0.32); background:rgba(16,185,129,0.07); color:var(--text-main);">🧾 <b>최근 복원 검증 영수증:</b> ${escTwHtml(dtStr)} · ${lr.applied}/${lr.requested}개 모듈 재조회 확인${lr.failedCount ? ` (실패 ${lr.failedCount}개 보존)` : ' 완료'}</div>`;
                         } catch (e) { return ''; }
                     })()}
@@ -8731,6 +8760,10 @@
                             try { localStorage.removeItem(key); } catch (e) {}
                         });
                         try { localStorage.removeItem('dajavata_formula_meta_v1'); } catch (e) {}
+                        try { localStorage.removeItem('dajavata_vault_last_receipt_v1'); } catch (e) {}
+                        try { localStorage.removeItem(Storage.ROLLBACK_KEY); } catch (e) {}
+                        try { localStorage.removeItem('dajavata_trader_last_backup_ts'); } catch (e) {}
+                        window.DajavataVaultReceiptLast = null;
                         if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.importAll === 'function') {
                             try { await window.DajavataDrawingsVault.importAll({ _schema: 'dajavata_drawings_v2', order: [], items: {} }, { merge: false }); } catch (e) {}
                         }

@@ -224,8 +224,17 @@
             state.bookmarkIdSet.add(id);
         }
         saveBookmarks();
-        renderFeedOnly();
-        updateCountersAndHotBar();
+        if (state.activeTab === 'saved') {
+            if (state.savedTickerFilter && state.savedTickerFilter !== 'all') {
+                const ftk = String(state.savedTickerFilter).toUpperCase();
+                const stillHas = state.bookmarks.some((b) => (b.tickers || []).some((t) => t && (String(t.code || '').toUpperCase() === ftk || String(t.name || '').toUpperCase() === ftk)));
+                if (!stillHas) state.savedTickerFilter = 'all';
+            }
+            render();
+        } else {
+            renderFeedOnly();
+            updateCountersAndHotBar();
+        }
     }
 
     function escapeRegExp(s) {
@@ -1535,6 +1544,7 @@
                 const nextTab = tabBtn.getAttribute('data-nw-tab') || 'all';
                 if (nextTab === state.activeTab) return;
                 state.activeTab = nextTab;
+                if (nextTab !== 'saved') state.savedTickerFilter = 'all';
                 state.visibleLimit = INITIAL_VISIBLE;
                 state.focusedIdx = -1;
                 try {
@@ -1569,24 +1579,27 @@
             if (savedToNoteBtn) {
                 try {
                     const filteredSaved = getFilteredItems().slice(0, 8);
-                    if (filteredSaved.length) {
-                        const DB_KEY = 'dajavata_trader_db_v1';
-                        const raw = localStorage.getItem(DB_KEY);
-                        const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [], sessionNotes: '' };
-                        const kstDay = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
-                        const tagLabel = (state.savedTickerFilter && state.savedTickerFilter !== 'all') ? ` · ${state.savedTickerFilter}` : '';
-                        const hdr = `[DAJAVATA 저장 속보·공시 · ${kstDay}${tagLabel}]`;
-                        const body = filteredSaved.map((it) => `• [${it.source || it.market || '속보'}] ${it.title}`).join('\n');
-                        const block = `${hdr}\n${body}`;
-                        const prev = String(db.sessionNotes || '').trim();
-                        if (!prev.includes(block)) {
-                            db.sessionNotes = prev ? `${block}\n\n${prev}` : block;
-                            localStorage.setItem(DB_KEY, JSON.stringify(db));
-                            try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev2) {}
-                        }
-                        savedToNoteBtn.textContent = `✅ ${filteredSaved.length}건 메모 첨부됨`;
-                        setTimeout(() => { savedToNoteBtn.textContent = '📝 트레이더 메모 첨부'; }, 2200);
+                    if (!filteredSaved.length) {
+                        savedToNoteBtn.textContent = '⚠️ 첨부할 저장 항목 없음';
+                        setTimeout(() => { savedToNoteBtn.textContent = '📝 트레이더 메모 첨부'; }, 2000);
+                        return;
                     }
+                    const DB_KEY = 'dajavata_trader_db_v1';
+                    const raw = localStorage.getItem(DB_KEY);
+                    const db = raw ? JSON.parse(raw) : { sessionNotes: '' };
+                    const kstDay = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                    const tagLabel = (state.savedTickerFilter && state.savedTickerFilter !== 'all') ? ` · ${state.savedTickerFilter}` : '';
+                    const hdr = `[DAJAVATA 저장 속보·공시 · ${kstDay}${tagLabel}]`;
+                    const body = filteredSaved.map((it) => `• [${it.source || it.market || '속보'}] ${it.title}`).join('\n');
+                    const block = `${hdr}\n${body}`;
+                    const prev = String(db.sessionNotes || '').trim();
+                    if (!prev.includes(block)) {
+                        db.sessionNotes = prev ? `${block}\n\n${prev}` : block;
+                        localStorage.setItem(DB_KEY, JSON.stringify(db));
+                        try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev2) {}
+                    }
+                    savedToNoteBtn.textContent = `✅ ${filteredSaved.length}건 메모 첨부됨`;
+                    setTimeout(() => { savedToNoteBtn.textContent = '📝 트레이더 메모 첨부'; }, 2200);
                 } catch (err) {
                     savedToNoteBtn.textContent = '⚠️ 첨부 실패';
                     setTimeout(() => { savedToNoteBtn.textContent = '📝 트레이더 메모 첨부'; }, 2000);

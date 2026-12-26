@@ -294,7 +294,28 @@ def _cache_set(cache_dict: dict, key, val, max_size: int, ttl_sec: float = 0.0):
     _prune_ttl_cache(cache_dict, max_size=max_size, ttl_sec=ttl_sec)
 
 
-_RAW_JSON_ETAG_META = {}  # [v165 P1-13] Lightweight ETag metadata (cap=12, <2KB) separate from heavy payload dicts
+_RAW_JSON_ETAG_META = {}  # [v165 P1-13 / v167 P2-11] Lightweight ETag metadata (cap=12, <2KB) separate from heavy payload dicts
+
+def _get_raw_etag_cache(key: str):
+    """[v167 P2-11] Thread-safe ETag cache lookup under _MEM_CACHE_LOCK (falls back to _RAW_JSON_ETAG_META)."""
+    with _MEM_CACHE_LOCK:
+        entry = _RAW_JSON_ETAG_CACHE.get(key)
+        if entry is not None:
+            return {"ts": float(entry.get("ts") or 0.0), "etag": entry.get("etag") or "", "data": entry.get("data")}
+        meta = _RAW_JSON_ETAG_META.get(key)
+        if meta is not None:
+            return {"ts": float(meta.get("ts") or 0.0), "etag": meta.get("etag") or "", "data": None}
+        return None
+
+
+def _touch_raw_etag_ts(key: str, ts_val: float):
+    """[v167 P2-11] Thread-safe timestamp touch on HTTP 304 under _MEM_CACHE_LOCK."""
+    with _MEM_CACHE_LOCK:
+        if key in _RAW_JSON_ETAG_CACHE and isinstance(_RAW_JSON_ETAG_CACHE[key], dict):
+            _RAW_JSON_ETAG_CACHE[key]["ts"] = ts_val
+        if key in _RAW_JSON_ETAG_META and isinstance(_RAW_JSON_ETAG_META[key], dict):
+            _RAW_JSON_ETAG_META[key]["ts"] = ts_val
+
 
 def _set_raw_etag_cache(key: str, ts_val: float, etag_val: str, data_val):
     """[v153 P0-07 / U-04 / v165 P1-13] Lock-protected hard-capped ETag cache (cap=3 on Render 512MB, 4 locally) + 12-slot lightweight ETag metadata."""
@@ -712,7 +733,7 @@ def get_insights():
                 }
             ]
         }
-        r = requests.post(url, headers=headers, json=data, timeout=8)
+        r = _FAST_HTTP_SESSION.post(url, headers=headers, json=data, timeout=8)
         r.raise_for_status()
         response = r.json()
         
@@ -1694,16 +1715,16 @@ def get_themes(request: Request, response: Response):
     # [v140 P0-07] Render [skip ci] 환경에서도 GitHub Raw 최신 theme_cache.json을 ETag로 5분 주기 비차단 조회
     raw_list_seed = None
     try:
-        raw_entry = _RAW_JSON_ETAG_CACHE.get("theme_cache.json")
-        if raw_entry and (now_t - float(raw_entry.get("ts") or 0) < 300.0):
+        raw_entry = _get_raw_etag_cache("theme_cache.json")
+        if raw_entry and raw_entry.get("data") is not None and (now_t - float(raw_entry.get("ts") or 0) < 300.0):
             raw_list_seed = raw_entry.get("data")
         else:
             hdrs = {"User-Agent": "DAJAVATA-Backend/1.0"}
-            if raw_entry and raw_entry.get("etag"):
+            if raw_entry and raw_entry.get("etag") and raw_entry.get("data") is not None:
                 hdrs["If-None-Match"] = raw_entry["etag"]
             rr = _FAST_HTTP_SESSION.get(f"{_GITHUB_RAW_DATA_BASE}/theme_cache.json", headers=hdrs, timeout=3)
-            if rr.status_code == 304 and raw_entry:
-                raw_entry["ts"] = now_t
+            if rr.status_code == 304 and raw_entry and raw_entry.get("data") is not None:
+                _touch_raw_etag_ts("theme_cache.json", now_t)
                 raw_list_seed = raw_entry.get("data")
             elif rr.status_code == 200:
                 parsed_th = rr.json()
@@ -1711,8 +1732,9 @@ def get_themes(request: Request, response: Response):
                     _set_raw_etag_cache("theme_cache.json", now_t, rr.headers.get("ETag") or "", parsed_th)
                     raw_list_seed = parsed_th
     except Exception:
-        if _RAW_JSON_ETAG_CACHE.get("theme_cache.json"):
-            raw_list_seed = _RAW_JSON_ETAG_CACHE["theme_cache.json"].get("data")
+        fb_entry = _get_raw_etag_cache("theme_cache.json")
+        if fb_entry and fb_entry.get("data") is not None:
+            raw_list_seed = fb_entry.get("data")
 
     if isinstance(raw_list_seed, list) and len(raw_list_seed) > 0:
         kst_tz = datetime.timezone(datetime.timedelta(hours=9))
@@ -2089,16 +2111,16 @@ def get_stocks_fundamentals(response: Response):
     # [v150 P1-24] Check GitHub Raw with 10-min ETag cooldown so Render [skip ci] gets fresh non-price fundamentals
     raw_stocks_data = None
     try:
-        raw_entry = _RAW_JSON_ETAG_CACHE.get("all_stocks.json")
-        if raw_entry and (now - float(raw_entry.get("ts") or 0) < 600.0):
+        raw_entry = _get_raw_etag_cache("all_stocks.json")
+        if raw_entry and raw_entry.get("data") is not None and (now - float(raw_entry.get("ts") or 0) < 600.0):
             raw_stocks_data = raw_entry.get("data")
         else:
             hdrs = {"User-Agent": "DAJAVATA-Backend/1.0"}
-            if raw_entry and raw_entry.get("etag"):
+            if raw_entry and raw_entry.get("etag") and raw_entry.get("data") is not None:
                 hdrs["If-None-Match"] = raw_entry["etag"]
             rr = _FAST_HTTP_SESSION.get(f"{_GITHUB_RAW_DATA_BASE}/all_stocks.json", headers=hdrs, timeout=4)
-            if rr.status_code == 304 and raw_entry:
-                raw_entry["ts"] = now
+            if rr.status_code == 304 and raw_entry and raw_entry.get("data") is not None:
+                _touch_raw_etag_ts("all_stocks.json", now)
                 raw_stocks_data = raw_entry.get("data")
             elif rr.status_code == 200:
                 parsed_st = rr.json()
@@ -2106,8 +2128,9 @@ def get_stocks_fundamentals(response: Response):
                     _set_raw_etag_cache("all_stocks.json", now, rr.headers.get("ETag") or "", parsed_st)
                     raw_stocks_data = parsed_st
     except Exception:
-        if _RAW_JSON_ETAG_CACHE.get("all_stocks.json"):
-            raw_stocks_data = _RAW_JSON_ETAG_CACHE["all_stocks.json"].get("data")
+        fb_entry = _get_raw_etag_cache("all_stocks.json")
+        if fb_entry and fb_entry.get("data") is not None:
+            raw_stocks_data = fb_entry.get("data")
 
     if raw_stocks_data or file_path:
         try:
@@ -2595,6 +2618,23 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                         if price <= 0:
                             continue
                         prev = float(m.get("chartPreviousClose") or m.get("previousClose") or (closes[0] if closes else price))
+                        # [v167 P1-10] Weekend/holiday 5d daily-close fallback so futures/yields never overwrite with 0.00%
+                        if abs(price - prev) < 1e-6 and ("=F" in sym or sym in ("^TNX", "^VIX", "DX-Y.NYB")):
+                            try:
+                                r5 = _FAST_HTTP_SESSION.get(
+                                    f"https://{host}/v8/finance/chart/{enc}?interval=1d&range=5d",
+                                    headers={"User-Agent": headers["User-Agent"]},
+                                    timeout=2.6,
+                                )
+                                if r5.status_code == 200:
+                                    res5 = (r5.json().get("chart") or {}).get("result") or []
+                                    if res5:
+                                        q5 = ((res5[0].get("indicators") or {}).get("quote") or [{}])[0]
+                                        c5 = [float(x) for x in (q5.get("close") or []) if x is not None and float(x) > 0]
+                                        if len(c5) >= 2 and abs(c5[-1] - c5[-2]) > 1e-6:
+                                            price, prev = c5[-1], c5[-2]
+                            except Exception:
+                                pass
                         chg = round(price - prev, 2)
                         chg_pct = round((chg / prev) * 100, 2) if prev else 0.0
                         day_high = float(m.get("regularMarketDayHigh") or (max(highs) if highs else price))
@@ -4489,22 +4529,22 @@ def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_
 
     # [v138 P1-02] ETag + 30s check cooldown to eliminate repeated multi-MB GitHub Raw downloads
     now_t = time.time()
-    cached_raw = _RAW_JSON_ETAG_CACHE.get(raw_filename)
+    cached_raw = _get_raw_etag_cache(raw_filename)
     raw_obj = None
-    if cached_raw and (now_t - cached_raw.get("ts", 0.0) < 30.0):
+    if cached_raw and cached_raw.get("data") is not None and (now_t - cached_raw.get("ts", 0.0) < 30.0):
         raw_obj = cached_raw.get("data")
     else:
         try:
             req_hdrs = {"Cache-Control": "no-cache", "User-Agent": "Mozilla/5.0"}
-            if cached_raw and cached_raw.get("etag"):
+            if cached_raw and cached_raw.get("etag") and cached_raw.get("data") is not None:
                 req_hdrs["If-None-Match"] = cached_raw["etag"]
             r = _FAST_HTTP_SESSION.get(
                 f"{_GITHUB_RAW_DATA_BASE}/{raw_filename}",
                 timeout=5,
                 headers=req_hdrs,
             )
-            if r.status_code == 304 and cached_raw:
-                cached_raw["ts"] = now_t
+            if r.status_code == 304 and cached_raw and cached_raw.get("data") is not None:
+                _touch_raw_etag_ts(raw_filename, now_t)
                 raw_obj = cached_raw.get("data")
             elif r.status_code == 200:
                 parsed = r.json()
@@ -4513,7 +4553,7 @@ def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_
                     _set_raw_etag_cache(raw_filename, now_t, r.headers.get("ETag") or "", parsed)
                     raw_obj = parsed
         except Exception:
-            if cached_raw:
+            if cached_raw and cached_raw.get("data") is not None:
                 raw_obj = cached_raw.get("data")
 
     if isinstance(raw_obj, dict) and raw_obj:
@@ -6375,6 +6415,7 @@ def _format_long_short_response(db: dict, target_date: str, owner_hash: str) -> 
 @app.get("/api/market/long-short")
 def get_long_short_status(req: Request):
     """익일 국내 증시(KOSPI) 롱/숏 심리 투표 현황 및 다수의견 누적 적중률 조회 (Zero-PII)"""
+    _check_rate_limit("long_short_read", get_client_ip(req), max_req=45, window_sec=60.0)
     kst_now = now_kst()
     target_date, _ = _get_next_krx_target_date(kst_now)
     with _JSON_IO_LOCK:

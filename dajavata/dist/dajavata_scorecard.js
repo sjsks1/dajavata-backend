@@ -349,7 +349,7 @@
         return `
             <div class="dj-sc-card" data-sc-code="${esc(res.code)}" data-sc-total="${res.total}" data-sc-grade="${res.grade}">
                 <div class="dj-sc-head">
-                    <span class="dj-sc-title">🏆 DAJAVATA 5축 100점 스코어카드 <span style="font-size:11px; color:#94a3b8; font-weight:600;">(0-LLM 정량 산출)</span></span>
+                    <span class="dj-sc-title">🏆 DAJAVATA 5축 100점 스코어카드 <span style="font-size:11px; color:var(--text-muted); font-weight:600;">(0-LLM 정량 산출)</span></span>
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                         <button type="button" class="dj-sc-snap-btn" data-sc-snap-btn="1" title="5축 100점 스코어카드를 2x 고해상도 PNG 이미지로 저장·복사">📸 카드 저장</button>
                         <span class="dj-sc-grade grade-${res.grade}"${totalIdAttr}>${res.total} / 100 · ${res.grade}등급</span>
@@ -499,6 +499,26 @@
         } catch (e) {
             return null;
         }
+    }
+
+    // [v167 P2-08] Sync open Scorecard radar SVG colors when Dark/Light theme toggles
+    if (!window._djScorecardThemeBound) {
+        window._djScorecardThemeBound = true;
+        window.addEventListener('dajavata:theme-changed', () => {
+            try {
+                const isLt = !!(document.body && document.body.classList.contains('light-theme'));
+                const lblFill = isLt ? '#334155' : '#94a3b8';
+                const valFill = isLt ? '#0284c7' : '#38bdf8';
+                document.querySelectorAll('.dj-sc-radar-wrap svg').forEach(svg => {
+                    svg.querySelectorAll('text').forEach(t => {
+                        const fs = Number(t.getAttribute('font-size') || 10);
+                        t.setAttribute('fill', fs >= 14 ? valFill : lblFill);
+                    });
+                    const poly = svg.querySelector('polygon[fill*="rgba(56,189,248"]');
+                    if (poly) poly.setAttribute('stroke', valFill);
+                });
+            } catch (e) {}
+        });
     }
 
     window.DajavataScorecard = {

@@ -546,6 +546,70 @@ def run_suite(base_url: str) -> int:
         )
         harvest_csp()
 
+        # v167 P1-07 & P1-06: Books drawer rule delete syncs summary bar count + Routine Desk reads v.memo
+        page.goto(f"{base_url}/?view=books", wait_until="domcontentloaded", timeout=30000)
+        attach_csp_listener()
+        page.wait_for_selector("#books-principles-drawer-btn", timeout=15000)
+        v167_bk = page.evaluate(
+            r"""async () => {
+                localStorage.setItem('dajavata_books_prefs_v1', JSON.stringify({
+                    'v167-t1': { status: 'done', rating: 5, memo: '분할 진입 원칙 엄수' }
+                }));
+                window.dispatchEvent(new Event('popstate'));
+                await new Promise(r => setTimeout(r, 200));
+                const btn = document.getElementById('books-principles-drawer-btn');
+                if (btn) btn.click();
+                await new Promise(r => setTimeout(r, 150));
+                const delBtn = document.querySelector('[data-book-rule-del="v167-t1"]');
+                if (delBtn) delBtn.click();
+                await new Promise(r => setTimeout(r, 200));
+                const chip = document.querySelector('[data-book-pref-filter="memo"]');
+                const chipTxt = chip ? chip.textContent.trim() : '';
+                const drawerOpen = document.getElementById('books-principles-drawer')?.style.display === 'block';
+                localStorage.removeItem('dajavata_books_prefs_v1');
+                return { hadDel: !!delBtn, drawerOpen, chipZero: chipTxt.includes('0개'), chipTxt };
+            }"""
+        )
+        record(
+            "v167 P1-07 Books drawer rule delete syncs summary bar & stays open",
+            bool(v167_bk.get("hadDel")) and bool(v167_bk.get("drawerOpen")) and bool(v167_bk.get("chipZero")),
+            str(v167_bk),
+        )
+        harvest_csp()
+
+        # v167 P1-08: News Wire saved tab unbookmark updates ticker bar & clears stuck filter
+        page.evaluate(
+            r"""() => {
+                localStorage.setItem('dajavata_news_bookmarks_v1', JSON.stringify([{
+                    id: 'v167-bm-1', title: '삼성전자 테스트 속보', source: '테스트', market: 'KR', kind: 'news',
+                    url: 'https://dajavata.com/', publishedTs: Date.now(), tickers: [{ code: '005930', name: '삼성전자' }]
+                }]));
+            }"""
+        )
+        page.goto(f"{base_url}/?view=news-wire&tab=saved", wait_until="domcontentloaded", timeout=30000)
+        attach_csp_listener()
+        page.wait_for_selector("#nw-saved-ticker-bar", timeout=15000)
+        v167_nw = page.evaluate(
+            r"""async () => {
+                const tkBtn = document.querySelector('[data-nw-saved-tk="005930"]');
+                if (tkBtn) tkBtn.click();
+                await new Promise(r => setTimeout(r, 150));
+                const bmBtn = document.querySelector('[data-nw-bookmark="v167-bm-1"]');
+                if (bmBtn) bmBtn.click();
+                await new Promise(r => setTimeout(r, 150));
+                const barTxt = document.getElementById('nw-saved-ticker-bar')?.textContent || '';
+                const staleTk = !!document.querySelector('[data-nw-saved-tk="005930"]');
+                localStorage.removeItem('dajavata_news_bookmarks_v1');
+                return { hadTk: !!tkBtn, hadBm: !!bmBtn, staleTk, hasZeroAll: barTxt.includes('전체 (0)') };
+            }"""
+        )
+        record(
+            "v167 P1-08 News Wire saved tab unbookmark rebuilds bar & clears stuck filter",
+            bool(v167_nw.get("hadTk")) and bool(v167_nw.get("hadBm")) and (not v167_nw.get("staleTk")) and bool(v167_nw.get("hasZeroAll")),
+            str(v167_nw),
+        )
+        harvest_csp()
+
         # ------------------------------------------------------------------
         # 8. ZERO PAGEERROR & ZERO CSP VIOLATIONS
         # ------------------------------------------------------------------

@@ -1090,15 +1090,15 @@
                             const isCur = Math.abs(Number(v1) - Number(liveP[k1])) < 1e-6 && (!k2 || Math.abs(Number(v2) - Number(liveP[k2])) < 1e-6);
                             const cls = (st.n < 2 ? 'is-empty' : (stable ? 'is-stable' : (st.oosAvg > 0 ? 'is-pos' : 'is-neg'))) + (isCur ? ' is-current' : '');
                             const txt = st.n < 2 ? '-' : `${st.oosAvg >= 0 ? '+' : ''}${st.oosAvg.toFixed(1)}%`;
-                            return `<button type="button" class="cfs-hm-cell ${cls}" data-hm-v1="${esc(v1)}"${k2 ? ` data-hm-v2="${esc(v2)}"` : ''} title="${esc(k1)}=${esc(v1)}${k2 ? `, ${esc(k2)}=${esc(v2)}` : ''}${isCur ? ' (현재값)' : ''} · ${activeHmDir === 'sell' ? '매도' : '매수'} IS ${st.isAvg.toFixed(2)}% / OOS ${st.oosAvg.toFixed(2)}% (${st.n}회) · 클릭 적용">${txt}</button>`;
+                            return `<td><button type="button" class="cfs-hm-cell ${cls}" data-hm-v1="${esc(v1)}"${k2 ? ` data-hm-v2="${esc(v2)}"` : ''} title="${esc(k1)}=${esc(v1)}${k2 ? `, ${esc(k2)}=${esc(v2)}` : ''}${isCur ? ' (현재값)' : ''} · ${activeHmDir === 'sell' ? '매도' : '매수'} IS ${st.isAvg.toFixed(2)}% / OOS ${st.oosAvg.toFixed(2)}% (${st.n}회) · 클릭 적용">${txt}</button></td>`;
                         }).join('');
                         return `<tr>${k2 ? `<th>${esc(v2)}</th>` : ''}${cells}</tr>`;
                     }).join('');
                     const stablePct = totalCells > 0 ? Math.round((stableCount / totalCells) * 100) : 0;
                     const dirToggleHtml = hasDualDir ? `
                         <span class="cfs-hm-dir-group" style="display:inline-flex; gap:4px; margin-left:auto;">
-                            <button type="button" class="cfs-hm-dir-btn${activeHmDir === 'buy' ? ' is-active' : ''}" data-hm-dir="buy" style="padding:2px 7px; border-radius:6px; font-size:10.5px; cursor:pointer; border:1px solid rgba(148,163,184,0.35); background:transparent; color:inherit;">매수</button>
-                            <button type="button" class="cfs-hm-dir-btn${activeHmDir === 'sell' ? ' is-active' : ''}" data-hm-dir="sell" style="padding:2px 7px; border-radius:6px; font-size:10.5px; cursor:pointer; border:1px solid rgba(148,163,184,0.35); background:transparent; color:inherit;">매도</button>
+                            <button type="button" class="cfs-hm-dir-btn${activeHmDir === 'buy' ? ' is-active active' : ''}" data-hm-dir="buy" style="padding:2px 7px; border-radius:6px; font-size:10.5px; cursor:pointer;">매수</button>
+                            <button type="button" class="cfs-hm-dir-btn${activeHmDir === 'sell' ? ' is-active active' : ''}" data-hm-dir="sell" style="padding:2px 7px; border-radius:6px; font-size:10.5px; cursor:pointer;">매도</button>
                         </span>` : '';
                     gridSlot.innerHTML = `
                         <div class="cfs-hm-caption" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;">

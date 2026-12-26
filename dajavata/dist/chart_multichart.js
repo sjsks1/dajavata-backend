@@ -172,7 +172,10 @@
     function normalizeTf(tf, fallback) {
         const raw = String(tf || '').trim();
         if (TF_SET.has(raw)) return raw;
+        if (raw === '1M') return 'monthCandle';
         const low = raw.toLowerCase();
+        if (low === '1d') return 'dayCandle';
+        if (low === '1w') return 'weekCandle';
         if (low === '1h' || low === '60m') return 'minute60';
         if (low === '240m') return '4h';
         if (low === '30m') return 'minute30';
@@ -182,8 +185,9 @@
     }
 
     function isIntradayTf(tf) {
-        const t = String(tf || '').toLowerCase();
-        return t.startsWith('minute') || /^\d+[mh]$/.test(t);
+        const s = String(tf || '').trim();
+        if (!s || s === '1M') return false;
+        return /^minute\d+$/i.test(s) || /^\d+[mh]$/.test(s);
     }
 
     function clampHeight(h) {
@@ -3905,13 +3909,21 @@
                     window.ChartQuantLabV3.applyCustomKeys(Array.from(new Set([...(Array.isArray(prevV3) ? prevV3 : []), ...v3Keys])));
                 } catch (e) {}
             }
-            window.ChartScanner.selectStock(it.code, it.name, { tfOverride: scannerTf });
-            // [v166 U-04] Also hand off active per-tile Compare symbol when present
-            if (it.compare && it.compare.code && typeof window.ChartScanner.applyCompare === 'function') {
-                const cmpCopy = { code: it.compare.code, name: it.compare.name || it.compare.code };
-                setTimeout(() => {
-                    try { window.ChartScanner.applyCompare(cmpCopy.code, cmpCopy.name); } catch (e) {}
-                }, 420);
+            const targetCodeU = String(it.code || '').trim().toUpperCase();
+            const cmpCopy = (it.compare && it.compare.code) ? { code: it.compare.code, name: it.compare.name || it.compare.code } : null;
+            const selPromise = window.ChartScanner.selectStock(it.code, it.name, { tfOverride: scannerTf });
+            // [v166 U-04 / v167 P1-03] Promise-chained compare handoff after selectStock completes (zero 420ms race)
+            if (cmpCopy && typeof window.ChartScanner.applyCompare === 'function') {
+                Promise.resolve(selPromise).then(() => {
+                    try {
+                        const activeCode = (window.ChartScanner && typeof window.ChartScanner.getSelectedCode === 'function')
+                            ? String(window.ChartScanner.getSelectedCode() || '').trim().toUpperCase()
+                            : targetCodeU;
+                        if (!activeCode || activeCode === targetCodeU) {
+                            window.ChartScanner.applyCompare(cmpCopy.code, cmpCopy.name);
+                        }
+                    } catch (e) {}
+                });
             }
         }
     }
@@ -3948,16 +3960,20 @@
         if (mainResizer) mainResizer.style.display = 'none';
         const btn = document.getElementById('cs-btn-multichart');
         if (btn) btn.classList.add('active');
-        // [v166 U-04] Number keys 1..6 toggle tile analysis panel when MultiChart is open & no input focused
+        // [v166 U-04 / v167 P2-01] Number keys 1..6 toggle tile analysis panel (with bounds, contentEditable & filter reset)
         if (!window._csMcDigitKeyHandler) {
             window._csMcDigitKeyHandler = (ev) => {
                 if (!state.open || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-                const tag = (document.activeElement && document.activeElement.tagName) || '';
-                if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
+                const activeEl = document.activeElement;
+                const tag = (activeEl && activeEl.tagName) || '';
+                if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (activeEl && activeEl.isContentEditable)) return;
                 const d = Number(ev.key);
-                if (d >= 1 && d <= state.layout) {
+                const maxSlot = Math.min(state.layout, Array.isArray(state.tickers) ? state.tickers.length : 0);
+                if (d >= 1 && d <= maxSlot) {
                     const slot = d - 1;
                     state.analyzedSlot = state.analyzedSlot === slot ? null : slot;
+                    state.analysisFilter = 'all';
+                    state.analysisShowAll = false;
                     renderTileAnalysisPanel(state.analyzedSlot);
                 }
             };

@@ -13055,7 +13055,7 @@
                         cArrR.forEach((c, idx) => timeIdx.set(String(c.time), idx));
                         const bull = [], bear = [];
                         trsR.forEach(t => {
-                            const bi = Number.isFinite(t.barIdx) ? t.barIdx : timeIdx.get(String(t.time));
+                            const bi = Number.isFinite(t.idx) ? t.idx : (Number.isFinite(t.barIdx) ? t.barIdx : timeIdx.get(String(t.time)));
                             if (bi == null || e20[bi] == null || e60[bi] == null) return;
                             const rv = Number(t.r10 || 0);
                             if (e20[bi] > e60[bi]) bull.push(rv);
@@ -13153,7 +13153,6 @@
                             <div>
                                 <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px;">
                                     <span style="font-weight:800; color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 3-Fold 구간 검증 (고정 전략 IS/OOS 비교)</span>
-                                    <button type="button" id="cql-bt-copy-audit" style="padding:2px 8px; border-radius:6px; font-size:10.5px; font-weight:700; cursor:pointer; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.35)'}; background:${isLight ? '#ffffff' : 'rgba(30,41,59,0.85)'}; color:${isLight ? '#0f172a' : '#e2e8f0'};" title="백테스트 IS/OOS·WFA·몬테카를로 검증 로그 마크다운 복사">📋 검증 로그 복사</button>
                                 </div>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:5px;">
                                     ${foldStats.map(f => `<span style="padding:2px 7px; border-radius:6px; background:${isLight ? '#ffffff' : 'rgba(30,41,59,0.85)'}; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.22)'};">F${f.fi}: IS ${f.isAvg >= 0 ? '+' : ''}${f.isAvg.toFixed(1)}% → <b style="color:${f.oosAvg >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#be123c' : '#f87171')};">OOS ${f.oosAvg >= 0 ? '+' : ''}${f.oosAvg.toFixed(1)}%</b></span>`).join('')}
@@ -13183,7 +13182,10 @@
 
                     <div style="font-size:12px; font-weight:700; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
                         <span>🎯 ${cur.icon} ${esc(cur.name)} 과거 시그널 내역 (${cur.trades.length}건${cur.count ? ` · 기대값 ${cur.expectancyPct >= 0 ? '+' : ''}${cur.expectancyPct.toFixed(2)}%` : ''} · 행 클릭 점프 / 🔍 검산 상세)</span>
-                        <span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; background:rgba(56,189,248,0.14); color:${isLight ? '#0369a1' : '#7dd3fc'};">체결 모델 v2.1 (인과 확정·시가 선행)</span>
+                        <span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            ${cur.trades.length ? `<button type="button" id="cql-bt-copy-audit" style="padding:2px 8px; border-radius:6px; font-size:10.5px; font-weight:700; cursor:pointer; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.35)'}; background:${isLight ? '#ffffff' : 'rgba(30,41,59,0.85)'}; color:${isLight ? '#0f172a' : '#e2e8f0'};" title="백테스트 IS/OOS·WFA·몬테카를로 검증 로그 마크다운 복사">📋 검증 로그 복사</button>` : ''}
+                            <span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; background:rgba(56,189,248,0.14); color:${isLight ? '#0369a1' : '#7dd3fc'};">체결 모델 v2.1 (인과 확정·시가 선행)</span>
+                        </span>
                     </div>
                     <div style="max-height:240px; overflow-y:auto; overflow-x:auto; border:1px solid rgba(148,163,184,0.18); border-radius:8px;">
                         ${cur.trades.length ? `
@@ -13208,10 +13210,10 @@
                                         <tr data-bt-jump="${tIdx}" style="cursor:pointer; border-top:1px solid rgba(148,163,184,0.1); text-align:right;">
                                             <td style="text-align:left; padding:6px 8px; font-family:monospace;">${esc(t.dateStr)}${t.confirmLag > 0 ? ` <span style="font-size:10px; color:#38bdf8;" title="신호 A(${esc(t.origDateStr)}) 발생 후 +${t.confirmLag}봉 뒤 B 확정 시점 진입">(+${t.confirmLag}봉)</span>` : ''}</td>
                                             <td style="text-align:left; padding:6px 8px;">${esc(t.label)}</td>
-                                            <td style="padding:6px 8px; font-weight:700; color:${t.dir > 0 ? '#10b981' : '#ef4444'};">${t.dir > 0 ? '매수' : '매도'}</td>
-                                            <td style="padding:6px 8px; color:${t.r5 >= 0 ? '#10b981' : '#ef4444'};">${t.r5 >= 0 ? '+' : ''}${t.r5.toFixed(1)}%</td>
-                                            <td style="padding:6px 8px; font-weight:700; color:${t.r10 >= 0 ? '#10b981' : '#ef4444'};">${t.r10 >= 0 ? '+' : ''}${t.r10.toFixed(1)}%</td>
-                                            <td style="padding:6px 8px; color:${t.r20 != null && t.r20 >= 0 ? '#10b981' : '#ef4444'};">${t.r20 != null ? (t.r20 >= 0 ? '+' : '') + t.r20.toFixed(1) + '%' : '-'}</td>
+                                            <td style="padding:6px 8px; font-weight:700; color:${t.dir > 0 ? (isLight ? '#047857' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${t.dir > 0 ? '매수' : '매도'}</td>
+                                            <td style="padding:6px 8px; color:${t.r5 >= 0 ? (isLight ? '#047857' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${t.r5 >= 0 ? '+' : ''}${t.r5.toFixed(1)}%</td>
+                                            <td style="padding:6px 8px; font-weight:700; color:${t.r10 >= 0 ? (isLight ? '#047857' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${t.r10 >= 0 ? '+' : ''}${t.r10.toFixed(1)}%</td>
+                                            <td style="padding:6px 8px; color:${t.r20 != null && t.r20 >= 0 ? (isLight ? '#047857' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${t.r20 != null ? (t.r20 >= 0 ? '+' : '') + t.r20.toFixed(1) + '%' : '-'}</td>
                                             <td style="padding:6px 8px; font-family:monospace;">+${t.mfe.toFixed(1)}% / ${t.mae.toFixed(1)}%</td>
                                             <td style="padding:6px 8px; text-align:center;">
                                                 <button type="button" class="cs-ql-replay-btn" data-bt-audit="${tIdx}" title="신호 확정·체결·비용 검산 상세 펼치기" style="margin-right:4px;">🔍</button>
@@ -13542,14 +13544,16 @@
                         const pts = getPts();
                         if (pts.length < 2) return;
                         const rect = cvEl.getBoundingClientRect();
-                        const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+                        const plotW = Math.max(1, rect.width - 46 - 14);
+                        const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left - 46) / plotW));
                         const pIdx = Math.min(pts.length - 1, Math.max(0, Math.round(ratio * (pts.length - 1))));
                         const pt = pts[pIdx];
                         let peak = 100;
                         for (let j = 0; j <= pIdx; j++) { if (pts[j].val > peak) peak = pts[j].val; }
                         const cumPct = pt.val - 100;
                         const ddPct = peak > 0 ? ((pt.val - peak) / peak) * 100 : 0;
-                        const dtLbl = pt.time ? ` (${String(pt.time).slice(0, 10)})` : '';
+                        const rawDt = pt.label || pt.time || '';
+                        const dtLbl = rawDt ? ` (${String(rawDt).slice(0, 16)})` : '';
                         tipEl.textContent = `#${pIdx}${dtLbl} · 누적 ${cumPct >= 0 ? '+' : ''}${cumPct.toFixed(2)}% · DD ${ddPct.toFixed(2)}%`;
                         tipEl.style.display = 'block';
                     });

@@ -2295,21 +2295,23 @@
                     })();
                     return;
                 }
-                // [v166 U-09b] Save provenance-tagged premarket brief directly into Trader Room sessionNotes
+                // [v166 U-09b / v167 P2-09] Save provenance-tagged premarket brief into Trader Room sessionNotes (preserves starter DB defaults)
                 const saveBriefBtn = ev.target.closest('#mn-save-brief-to-trader');
                 if (saveBriefBtn && state.data) {
                     try {
                         const { headerLine, payloadTxt } = buildPremarketBriefPayload(state.data);
                         const DB_KEY = 'dajavata_trader_db_v1';
                         const raw = localStorage.getItem(DB_KEY);
-                        const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [], sessionNotes: '' };
+                        const db = raw ? JSON.parse(raw) : { sessionNotes: '' };
                         const prev = String(db.sessionNotes || '').trim();
+                        let savedNew = false;
                         if (!prev.includes(headerLine)) {
                             db.sessionNotes = prev ? `${payloadTxt}\n\n${prev}` : payloadTxt;
                             localStorage.setItem(DB_KEY, JSON.stringify(db));
                             try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev2) {}
+                            savedNew = true;
                         }
-                        saveBriefBtn.textContent = '✅ 트레이더 메모 저장됨';
+                        saveBriefBtn.textContent = savedNew ? '✅ 트레이더 메모 저장됨' : '✅ 이미 저장된 브리핑';
                         setTimeout(() => { saveBriefBtn.textContent = '📝 트레이더 메모 저장'; }, 2200);
                     } catch (e) {
                         saveBriefBtn.textContent = '⚠️ 저장 실패';

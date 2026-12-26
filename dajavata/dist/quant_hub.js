@@ -2722,14 +2722,33 @@
                     ];
                     const weekCandidates = [];
                     ymList.forEach(ymK => {
-                        const mData = (mkt === 'US')
-                            ? (monthsMap[ymK] || state.calDynamicMonths[ymK])
-                            : (typeof buildKrCalendarForMonth === 'function' ? buildKrCalendarForMonth(ymK) : null);
+                        let mData = null;
+                        if (mkt === 'US') {
+                            mData = monthsMap[ymK] || state.calDynamicMonths[ymK];
+                        } else if (typeof buildKrCalendarForMonth === 'function') {
+                            const [yNum, mNum] = String(ymK).split('-').map(Number);
+                            if (yNum > 2000 && mNum >= 1 && mNum <= 12) {
+                                mData = buildKrCalendarForMonth(yNum, mNum);
+                            }
+                        }
                         if (!mData) return;
                         allCats.forEach(cat => {
                             const arr = Array.isArray(mData[cat.key]) ? mData[cat.key] : [];
                             arr.forEach(ev => {
-                                if (ev) weekCandidates.push({ ...ev, _catKey: cat.key, _catLabel: cat.label });
+                                if (!ev) return;
+                                const normDate = String(ev.date || ev.d || ev.t || '').slice(0, 10);
+                                const normCode = String(ev.code || ev.symbol || ev.s || (cat.key === 'economic' ? 'MACRO' : '')).trim();
+                                const normName = String(ev.name || ev.company || ev.n || ev.event || normCode).trim();
+                                const normTitle = String(ev.title || (normCode && normCode !== 'MACRO' ? `${normName} (${normCode})` : normName)).trim();
+                                weekCandidates.push({
+                                    ...ev,
+                                    date: normDate,
+                                    code: normCode,
+                                    name: normName,
+                                    title: normTitle,
+                                    _catKey: cat.key,
+                                    _catLabel: cat.label
+                                });
                             });
                         });
                     });
@@ -2751,7 +2770,12 @@
                     return `
                         <div id="qh-cal-my-week-strip" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:9px 13px; border-radius:9px; background:rgba(56,189,248,0.09); border:1px solid rgba(56,189,248,0.34); font-size:12px;">
                             <strong style="color:var(--text-main);">📌 향후 7일 내 종목 일정 (${myHits.length}건 · 5대 카테고리 통합):</strong>
-                            ${myHits.map(ev => `<button type="button" class="qh-pill" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}" style="padding:3px 9px; font-size:11.5px;">${esc(String(ev.date).slice(5))} · <b>${esc(ev.name || ev.code)}</b> (${esc(ev.badge || ev._catLabel || state.calCategory)})</button>`).join('')}
+                            ${myHits.map(ev => {
+                                const hasTicker = ev.code && ev.code !== 'MACRO';
+                                return hasTicker
+                                    ? `<button type="button" class="qh-pill" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}" style="padding:3px 9px; font-size:11.5px;">${esc(String(ev.date).slice(5))} · <b>${esc(ev.name || ev.code)}</b> (${esc(ev.badge || ev._catLabel || state.calCategory)})</button>`
+                                    : `<span class="qh-pill" style="padding:3px 9px; font-size:11.5px; cursor:default;">${esc(String(ev.date).slice(5))} · <b>${esc(ev.name || ev.title)}</b> (${esc(ev.badge || ev._catLabel || state.calCategory)})</span>`;
+                            }).join('')}
                             <button type="button" id="qh-cal-my-week-ics" class="qh-pill" style="margin-left:auto; padding:4px 10px; font-size:11.5px; font-weight:800;" title="향후 7일 내 보유·관심종목 일정만 .ics 파일로 저장">📅 내 종목만 .ics</button>
                         </div>
                     `;

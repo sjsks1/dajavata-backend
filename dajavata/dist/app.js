@@ -2945,7 +2945,9 @@ document.addEventListener('DOMContentLoaded', () => {
                                 }
                                 try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev) {}
                             } catch (e) {}
-                            renderPrinciplesDrawer();
+                            // [v167 P1-07] Sync summary chip count, filtered table & keep drawer open
+                            window._keepBookPrinciplesDrawerOpen = true;
+                            renderTable(window.allBookPosts || [], 'books');
                         });
                     });
                     const copyMd = drawerEl.querySelector('#books-drawer-copy-md');
@@ -2995,6 +2997,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     renderPrinciplesDrawer();
                 });
+                if (window._keepBookPrinciplesDrawerOpen) {
+                    window._keepBookPrinciplesDrawerOpen = false;
+                    renderPrinciplesDrawer();
+                }
             }
 
             if (!bookSlice || bookSlice.length === 0) {
@@ -5511,9 +5517,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         try { window.dispatchEvent(new CustomEvent('dajavata:theme-changed', { detail: { isLight } })); } catch (e) {}
     }
+    applySavedThemePreference();
     if (footerThemeToggle) {
-        applySavedThemePreference();
-
         footerThemeToggle.addEventListener('click', () => {
             const isLight = document.documentElement.getAttribute('data-theme') === 'light';
             try { localStorage.setItem('dajavata_theme', isLight ? 'dark' : 'light'); } catch (e) {}

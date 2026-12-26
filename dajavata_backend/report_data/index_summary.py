@@ -60,6 +60,11 @@ def get_index_summary():
             fx_close = float(str(fx_res.get("closePrice") or "0").replace(",", ""))
             fx_chg = float(str(fx_res.get("fluctuations") or "0").replace(",", ""))
             fx_pct = float(str(fx_res.get("fluctuationsRatio") or "0").replace(",", ""))
+            # [v167 P1-11] Apply negative sign when Naver fluctuationsType.code indicates decline (4/5)
+            ft_code = str((fx_res.get("fluctuationsType") or {}).get("code") or "")
+            if ft_code in ("4", "5"):
+                fx_chg = -abs(fx_chg)
+                fx_pct = -abs(fx_pct)
             if fx_close > 500:
                 prev_list = (results.get("USD_KRW") or {}).get("recent_prices") or [fx_close]
                 results["USD_KRW"] = {

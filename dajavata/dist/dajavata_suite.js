@@ -925,17 +925,18 @@
                     </div>
 
                     ${prefs.collapsed ? '' : `${routineTriageHtml}${routineEventRiskBannerHtml}${(() => {
-                        // [v150 U-08] Surface 1 rotating user-authored book trading principle from Books Archive (0-LLM)
+                        // [v150 U-08 / v167 P1-06] Surface 1 rotating user-authored book trading principle (supports both v.memo & legacy v.note)
                         try {
                             const rawBp = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}');
-                            const entries = Object.entries(rawBp || {}).filter(([, v]) => v && typeof v.note === 'string' && v.note.trim().length >= 3);
+                            const getBookPrincipleText = (v) => (v && typeof (v.memo || v.note) === 'string') ? String(v.memo || v.note).trim() : '';
+                            const entries = Object.entries(rawBp || {}).filter(([, v]) => getBookPrincipleText(v).length >= 3);
                             if (!entries.length) return '';
                             const dayIdx = Math.floor(Date.now() / 86400000) % entries.length;
                             const [postId, rec] = entries[dayIdx];
                             const bookPost = Array.isArray(window.allBookPosts) ? window.allBookPosts.find(p => p && String(p.id) === String(postId)) : null;
                             const bookTitle = (bookPost && ((bookPost.book_meta && bookPost.book_meta.bookTitle) || bookPost.title)) || '내 투자 서재';
                             return `<div id="dj-routine-book-principle" style="margin:0 0 10px; padding:8px 12px; border-radius:9px; border:1px solid rgba(167,139,250,0.35); background:rgba(139,92,246,0.10); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px;">
-                                <span>📖 <strong>오늘의 내 서재 원칙</strong> <em style="opacity:0.8;">(${esc(bookTitle)})</em> — ${esc(rec.note.trim().slice(0, 110))}</span>
+                                <span>📖 <strong>오늘의 내 서재 원칙</strong> <em style="opacity:0.8;">(${esc(bookTitle)})</em> — ${esc(getBookPrincipleText(rec).slice(0, 110))}</span>
                                 <span style="font-size:11px; opacity:0.75;">저장 원칙 ${entries.length}개</span>
                             </div>`;
                         } catch (e) { return ''; }
@@ -3237,7 +3238,7 @@
                             <tbody>
                                 ${res.normH.map((rowH, i) => `
                                     <tr>
-                                        <td style="font-weight:800;">${esc(rowH.name)} <span style="font-size:11px; color:#94a3b8;">${esc(rowH.code)}</span></td>
+                                        <td style="font-weight:800;">${esc(rowH.name)} <span style="font-size:11px; color:var(--text-muted);">${esc(rowH.code)}</span></td>
                                         ${res.corrMatrix[i].map((val, j) => `
                                             <td class="dj-corr-cell" style="${corrBg(val, i === j)}">${val === null || !Number.isFinite(val) ? 'N/A' : val.toFixed(2)}</td>
                                         `).join('')}
@@ -3283,7 +3284,7 @@
                             <tbody>
                                 ${res.assetStats.map(a => `
                                     <tr>
-                                        <td style="font-weight:700;">${esc(a.name)} <span style="color:#94a3b8; font-size:11px;">${esc(a.code)}</span></td>
+                                        <td style="font-weight:700;">${esc(a.name)} <span style="color:var(--text-muted); font-size:11px;">${esc(a.code)}</span></td>
                                         <td class="right">${a.weightPct.toFixed(1)}%</td>
                                         <td class="right ${a.totRet >= 0 ? 'dj-pos' : 'dj-neg'}" style="font-weight:800;">${fmtPct(a.totRet)}</td>
                                         <td class="right dj-neg">${a.mdd.toFixed(2)}%</td>
@@ -3578,9 +3579,9 @@
             });
         });
 
-        // [v166 U-07] Interactive Efficient Frontier SVG markers -> switch DiscreteAllocation mode & scroll
+        // [v166 U-07 / v167 P2-07] Interactive Efficient Frontier SVG markers -> switch DiscreteAllocation mode, scroll & restore keyboard focus
         targetEl.querySelectorAll('[data-xr-frontier-mode]').forEach(node => {
-            const activateMode = () => {
+            const activateMode = (fromKeyboard) => {
                 const nextMode = node.getAttribute('data-xr-frontier-mode') || 'current';
                 xrayState.allocMode = nextMode;
                 renderPortfolioXRay(targetEl);
@@ -3588,12 +3589,18 @@
                 if (discBox && typeof discBox.scrollIntoView === 'function') {
                     try { discBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
                 }
+                if (fromKeyboard) {
+                    const targetBtn = targetEl.querySelector(`#dj-xr-discrete-box [data-xr-alloc-mode="${nextMode}"]`);
+                    if (targetBtn && typeof targetBtn.focus === 'function') {
+                        try { targetBtn.focus(); } catch (e) {}
+                    }
+                }
             };
-            node.addEventListener('click', activateMode);
+            node.addEventListener('click', () => activateMode(false));
             node.addEventListener('keydown', (ke) => {
                 if (ke.key === 'Enter' || ke.key === ' ') {
                     ke.preventDefault();
-                    activateMode();
+                    activateMode(true);
                 }
             });
         });
@@ -5648,14 +5655,18 @@
         }
     }
 
-    // [v166 U-01] Re-render visible Portfolio X-Ray cleanly when Dark/Light theme toggles
+    // [v166 U-01 / v167 P1-04] Re-render visible X-Ray or invalidate hidden X-Ray when Dark/Light theme toggles
     if (!window._djSuiteThemeListenerBound) {
         window._djSuiteThemeListenerBound = true;
         window.addEventListener('dajavata:theme-changed', () => {
             try {
                 const xrayWrap = document.getElementById('dj-analytics-xray-pane');
-                if (xrayWrap && xrayWrap.dataset.rendered === '1' && xrayWrap.offsetParent !== null) {
-                    renderPortfolioXRay(xrayWrap);
+                if (xrayWrap && xrayWrap.dataset.rendered === '1') {
+                    if (xrayWrap.offsetParent !== null) {
+                        renderPortfolioXRay(xrayWrap);
+                    } else {
+                        xrayWrap.dataset.rendered = '';
+                    }
                 }
             } catch (e) {}
         });

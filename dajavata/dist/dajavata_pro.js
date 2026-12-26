@@ -2544,8 +2544,10 @@
                 themeBtn.click();
             } else {
                 const isLight = document.body.classList.toggle('light-theme');
-                document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark');
+                if (isLight) document.documentElement.setAttribute('data-theme', 'light');
+                else document.documentElement.removeAttribute('data-theme');
                 try { localStorage.setItem('dajavata_theme', isLight ? 'light' : 'dark'); } catch (e) {}
+                try { window.dispatchEvent(new CustomEvent('dajavata:theme-changed', { detail: { isLight } })); } catch (e) {}
             }
             showProToast(`🎨 ${document.body.classList.contains('light-theme') ? '라이트' : '다크'} 테마로 전환했습니다.`);
             return;
@@ -3880,9 +3882,9 @@
         if (krCodes.length === 0 && usCodes.length === 0) return;
 
         proState._wlInFlight = true;
-        const fetchWith12s = (url) => {
+        const fetchWith28s = (url) => {
             const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const tm = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+            const tm = ctrl ? setTimeout(() => ctrl.abort(), 28000) : null;
             return fetch(url, { cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined })
                 .finally(() => { if (tm) clearTimeout(tm); });
         };
@@ -3892,7 +3894,7 @@
             const reqs = [];
             if (krCodes.length > 0) {
                 reqs.push(
-                    fetchWith12s(`${API_BASE}/api/stocks/realtime?codes=${encodeURIComponent(krCodes.join(','))}`)
+                    fetchWith28s(`${API_BASE}/api/stocks/realtime?codes=${encodeURIComponent(krCodes.join(','))}`)
                         .then(r => r.ok ? r.json() : null)
                         .then(d => { if (d && d.realtime) Object.assign(rmap, d.realtime); })
                         .catch(() => {})
@@ -3900,7 +3902,7 @@
             }
             if (usCodes.length > 0) {
                 reqs.push(
-                    fetchWith12s(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usCodes.join(','))}`)
+                    fetchWith28s(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usCodes.join(','))}`)
                         .then(r => r.ok ? r.json() : null)
                         .then(d => { if (d && d.realtime) Object.assign(rmap, d.realtime); })
                         .catch(() => {})

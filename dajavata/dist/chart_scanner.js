@@ -16432,7 +16432,7 @@
             return ok;
         },
 
-        applyCompare(sym) {
+        applyCompare(sym, displayLabel = '') {
             const clean = String(sym || '').trim().toUpperCase();
             if (!clean || clean === String(state.selectedStockCode || '').trim().toUpperCase()) {
                 state.compareSymbol = '';
@@ -16441,7 +16441,8 @@
                 applyCompareOverlay('');
                 return false;
             }
-            const resolved = resolveCustomCompareInput(clean) || { code: clean, label: clean };
+            const safeLabel = String(displayLabel || '').trim();
+            const resolved = resolveCustomCompareInput(clean) || { code: clean, label: safeLabel || clean };
             state.compareSymbol = resolved.code;
             if (!state.customCompareItems) state.customCompareItems = [];
             if (!state.customCompareItems.some(c => c.code === resolved.code)) {
@@ -17075,7 +17076,7 @@
                             <div class="cs-rprep-row">
                                 <span><b>${h.side === 'short' ? '📉 숏' : '📈 롱'}</b> · ${escCsHtml(h.reason)}</span>
                                 <span style="font-family:monospace;">${formatPrice(h.entry, isOv)} → ${formatPrice(h.exitPx, isOv)}</span>
-                                <strong style="color:${h.pct >= 0 ? '#10b981' : '#ef4444'}; font-family:monospace;">${h.pct >= 0 ? '+' : ''}${h.pct.toFixed(2)}%</strong>
+                                <strong style="color:${h.pct >= 0 ? (document.body.classList.contains('light-theme') ? '#047857' : '#10b981') : (document.body.classList.contains('light-theme') ? '#dc2626' : '#ef4444')}; font-family:monospace;">${h.pct >= 0 ? '+' : ''}${h.pct.toFixed(2)}%</strong>
                             </div>
                         `).join('')}
                     </div>
@@ -17266,7 +17267,7 @@
         };
         if (showReport && paperSnap && paperSnap.pos && Array.isArray(full) && full[state.replayIdx]) {
             const curC = full[state.replayIdx];
-            recordReplayTrade(paperSnap.pos.side, paperSnap.pos.entry, curC.close, '종료 시가 청산', String(curC.time || ''));
+            recordReplayTrade(paperSnap.pos.side, paperSnap.pos.entry, curC.close, '종료 종가 청산', String(curC.time || ''));
             Object.assign(paperSnap, state.replayPaper);
         }
         state.replayMode = false;

@@ -2976,13 +2976,28 @@
         '2027-10-03', '2027-10-04', '2027-10-09', '2027-10-11', '2027-12-25', '2027-12-27', '2027-12-31'
     ]);
     const KRX_DELAYED_OPEN_10AM = new Set(['2027-01-04', '2027-11-18']);
+    const KRX_CSAT_CLOSE_1630 = new Set(['2027-11-18']);
     const US_HOLIDAYS_2026_2027 = new Set([
         '2026-12-25',
         '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31',
         '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24'
     ]);
 
-    // [v166 U-09a] Holiday-aware next-open / close countdown pill for KR & US markets
+    // [v166 U-09a / v167 P2-10] Holiday-aware next-open / close countdown pill (CSAT 16:30 close + US DST offset + 60s refresh)
+    function getTzUtcOffsetMin(tz, ymdStr) {
+        try {
+            const p = String(ymdStr || '').split('-').map(Number);
+            if (p.length !== 3 || !p[0]) return 0;
+            const probe = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
+            const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' }).formatToParts(probe);
+            const raw = (parts.find(x => x.type === 'timeZoneName') || {}).value || '';
+            const m = raw.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
+            if (!m) return 0;
+            const sign = m[1] === '-' ? -1 : 1;
+            return sign * (Number(m[2]) * 60 + Number(m[3] || 0));
+        } catch (e) { return 0; }
+    }
+
     function buildHolidayAwareCountdownText() {
         const fmtDur = (totalMins) => {
             const safe = Math.max(1, Math.round(totalMins));
@@ -3000,37 +3015,53 @@
             const outYmd = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
             return { ymd: outYmd, dow: dt.getUTCDay() };
         };
-        const calcOne = (tz, holidays, delayedSet, defaultOpen, closeMin) => {
+        const calcOne = (tz, holidays, delayedSet, csatSet, defaultOpen, closeMin) => {
             const t = getTzParts(tz);
             if (!t.ymd) return '';
             const isHolToday = t.isWeekend || holidays.has(t.ymd);
             const todayOpen = (delayedSet && delayedSet.has(t.ymd)) ? 600 : defaultOpen;
+            const todayClose = (csatSet && csatSet.has(t.ymd)) ? 990 : closeMin;
             if (!isHolToday) {
-                if (t.mins >= todayOpen && t.mins < closeMin) {
-                    return `장중·마감 ${fmtDur(closeMin - t.mins)}`;
+                if (t.mins >= todayOpen && t.mins < todayClose) {
+                    return `장중·마감 ${fmtDur(todayClose - t.mins)}`;
                 }
                 if (t.mins < todayOpen) {
                     return `개장 ${fmtDur(todayOpen - t.mins)}전`;
                 }
             }
+            const curOff = getTzUtcOffsetMin(tz, t.ymd);
             for (let d = 1; d <= 10; d++) {
                 const nxt = shiftYmd(t.ymd, d);
                 if (nxt.dow !== 0 && nxt.dow !== 6 && !holidays.has(nxt.ymd)) {
                     const nxtOpen = (delayedSet && delayedSet.has(nxt.ymd)) ? 600 : defaultOpen;
-                    const diffMin = d * 1440 - t.mins + nxtOpen;
+                    const nxtOff = getTzUtcOffsetMin(tz, nxt.ymd);
+                    const dstDelta = curOff - nxtOff;
+                    const diffMin = d * 1440 - t.mins + nxtOpen + dstDelta;
                     return `개장 ${fmtDur(diffMin)}전${nxtOpen === 600 ? '(10시)' : ''}`;
                 }
             }
             return '휴장';
         };
         try {
-            const kr = calcOne('Asia/Seoul', KRX_HOLIDAYS_2026_2027, KRX_DELAYED_OPEN_10AM, 540, 930);
-            const us = calcOne('America/New_York', US_HOLIDAYS_2026_2027, null, 570, 960);
+            const kr = calcOne('Asia/Seoul', KRX_HOLIDAYS_2026_2027, KRX_DELAYED_OPEN_10AM, KRX_CSAT_CLOSE_1630, 540, 930);
+            const us = calcOne('America/New_York', US_HOLIDAYS_2026_2027, null, null, 570, 960);
             if (!kr && !us) return '';
             return `⏱️ 🇰🇷 ${kr} · 🇺🇸 ${us}`;
         } catch (e) {
             return '';
         }
+    }
+    if (!window._mhCountdownTicker) {
+        window._mhCountdownTicker = setInterval(() => {
+            try {
+                if (document.hidden || !isMainHomeVisible()) return;
+                const el = document.getElementById('mh-session-countdown-pill');
+                if (el) {
+                    const txt = buildHolidayAwareCountdownText();
+                    if (txt && el.textContent !== txt) el.textContent = txt;
+                }
+            } catch (e) {}
+        }, 60000);
     }
 
     function getLiveMarketStatus(mktType, apiStatus) {
@@ -3050,14 +3081,15 @@
             if (t.isWeekend || (t.ymd && KRX_HOLIDAYS_2026_2027.has(t.ymd))) {
                 return { label: '장마감 (휴장일)', color: closedColor, dot: closedDot, isOpen: false };
             }
-            const openMin = (t.ymd && KRX_DELAYED_OPEN_10AM.has(t.ymd)) ? 600 : 540; // 10:00 (개장식) or 09:00 KST
-            if (t.mins >= openMin && t.mins <= 930) {
+            const openMin = (t.ymd && KRX_DELAYED_OPEN_10AM.has(t.ymd)) ? 600 : 540; // 10:00 (개장식/수능일) or 09:00 KST
+            const closeMin = (t.ymd && KRX_CSAT_CLOSE_1630.has(t.ymd)) ? 990 : 930; // 16:30 (수능일) or 15:30 KST
+            if (t.mins >= openMin && t.mins <= closeMin) {
                 if (apiStatus === 'CLOSE') {
                     return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
                 }
                 return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
             }
-            if ((t.mins >= 480 && t.mins < openMin) || (t.mins > 930 && t.mins <= 1080)) {
+            if ((t.mins >= 480 && t.mins < openMin) || (t.mins > closeMin && t.mins <= 1080)) {
                 return { label: openMin === 600 && t.mins >= 540 ? '개장 대기 (10:00 개장)' : '장마감 (시간외)', color: warnColor, dot: warnDot, isOpen: false };
             }
             return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };

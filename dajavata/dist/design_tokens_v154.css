@@ -856,21 +856,34 @@ body.light-theme .dj-snap-sub { color: #475569; }
 body.light-theme .cql-osc-header b[style*="#fbbf24"],
 body.light-theme .cql-osc-drawer b[style*="#fbbf24"] { color: #b45309 !important; }
 
-/* [v166 U-01 & U-03] Reactive Theme Tokens for X-Ray sub-boxes & 2D Stability Current-Cell Ring */
+/* [v166 U-01 & U-03 / v167 P1-01 & P2-07] Reactive Theme Tokens for X-Ray sub-boxes & 2D Stability Current-Cell Gold Ring */
+.cfs-hm-table td {
+    padding: 2px;
+}
 .cfs-hm-cell.is-current {
-    outline: 2px solid #38bdf8;
+    outline: 2px solid #f59e0b;
     outline-offset: -1px;
-    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.30);
+}
+body.light-theme .cfs-hm-cell.is-current {
+    outline-color: #d97706;
+    box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.25);
 }
 .cfs-hm-dir-btn {
     border: 1px solid rgba(148, 163, 184, 0.35);
     background: transparent;
     color: var(--text-muted);
+    font-weight: 700;
 }
-.cfs-hm-dir-btn.active {
+.cfs-hm-dir-btn.active,
+.cfs-hm-dir-btn.is-active {
     background: #0369a1;
     color: #ffffff;
     border-color: #0369a1;
+}
+[data-xr-frontier-mode]:focus-visible {
+    outline: 2px solid #38bdf8;
+    outline-offset: 2px;
 }
 body.light-theme #dj-xr-frontier-box,
 body.light-theme #dj-xr-discrete-box,
