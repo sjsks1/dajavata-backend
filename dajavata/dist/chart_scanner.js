@@ -8940,7 +8940,12 @@
         let cmpPopItems = [];
         let cmpPopActiveIdx = 0;
 
+        let _cmpPopFloatCleanup = null;
         const closeComparePopover = (restoreSelect = true) => {
+            if (typeof _cmpPopFloatCleanup === 'function') {
+                try { _cmpPopFloatCleanup(); } catch (e) {}
+                _cmpPopFloatCleanup = null;
+            }
             if (comparePop) comparePop.style.display = 'none';
             if (restoreSelect && compareSelect) {
                 compareSelect.value = state.compareSymbol || '';
@@ -9121,6 +9126,12 @@
             const wrapRect = compareWrap ? compareWrap.getBoundingClientRect() : null;
             comparePop.classList.toggle('align-right', !!(wrapRect && wrapRect.left + 320 > window.innerWidth));
             comparePop.style.display = 'flex';
+            if (window.DajavataFloating && typeof window.DajavataFloating.positionPopover === 'function' && compareWrap) {
+                if (typeof _cmpPopFloatCleanup === 'function') { try { _cmpPopFloatCleanup(); } catch (e) {} }
+                comparePop.style.position = 'fixed';
+                comparePop.style.right = 'auto';
+                _cmpPopFloatCleanup = window.DajavataFloating.positionPopover(compareWrap, comparePop, { placement: 'bottom-start', padding: 12, offset: 6 });
+            }
             comparePopInput.value = '';
             renderComparePopRecent();
             renderComparePopResults('');

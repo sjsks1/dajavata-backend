@@ -3203,7 +3203,7 @@
                 </div>
 
                 <div class="mh-idx-chart-row">
-                    <div class="mh-idx-svg-wrap">
+                    <div class="mh-idx-svg-wrap" data-uplot-series="${series.map(v => Number(v).toFixed(2)).join(',')}" data-uplot-up="${isUp ? '1' : '0'}" data-uplot-name="${esc(item.name)}">
                         ${buildIndexSparklineSvg(series, isUp)}
                         <div class="mh-idx-time-ticks">
                             ${(item.ticks || []).map(t => `<span>${esc(t)}</span>`).join('')}
@@ -4094,11 +4094,26 @@
                 </div>
             </div>
         ` : '';
+        window._dajavataLastRrgData = {
+            pts: plotPts.map(p => ({
+                name: p.name,
+                quad: p.quad,
+                xNorm: p.xNorm,
+                yNorm: p.yNorm,
+                d1: p.d1,
+                d3: p.d3,
+                cnt: p.cnt,
+                isMajor: labelCandidates.has(p.name)
+            })),
+            xStats,
+            yStats
+        };
         return `
             <div style="padding:14px; display:flex; flex-direction:column; gap:14px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span style="font-size:11.5px; color:#94a3b8;">4사분면 상대 로테이션 레이더</span>
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <button type="button" id="mh-rrg-echarts-toggle" class="mh-rrg-fit-btn mh-ec-toggle-btn" aria-pressed="false" title="Apache ECharts 60fps 인터랙티브 줌·팬·고해상도 저장 모드로 전환">⚡ ECharts 60fps</button>
                         <button type="button" id="mh-rrg-snap-btn" class="mh-rrg-snap-btn" title="RRG 4사분면 자금 순환 레이더를 고해상도 PNG 카드로 저장">📸 RRG 카드</button>
                         <button type="button" id="mh-rrg-fit-toggle" class="mh-rrg-fit-btn ${rrgFitMode ? '' : 'is-zoomed'}" data-fit="${rrgFitMode ? '1' : '0'}" title="${rrgFitMode ? '밀집된 테마 구간을 확대하거나 특정 사분면만 크게 확대해 탐색합니다' : '4사분면 전체가 한 화면에 들어오는 기본 뷰로 되돌립니다'}">${rrgFitMode ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기'}</button>
                     </div>
@@ -4127,6 +4142,7 @@
                 </div>
                 <div id="mh-rrg-stage-frame" style="position:relative; background:rgba(11,15,25,0.88); border:1px solid ${rrgFitMode ? 'rgba(148,163,184,0.16)' : 'rgba(56,189,248,0.45)'}; border-radius:12px; padding:12px;">
                     <div id="mh-rrg-hover-tip" style="display:none; position:absolute; pointer-events:none; z-index:20; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.5); border-radius:8px; padding:8px 11px; font-size:11.5px; color:#f8fafc; box-shadow:0 8px 24px rgba(0,0,0,0.45); white-space:nowrap;"></div>
+                    <div id="mh-rrg-echarts-box" style="display:none; width:100%; height:520px; border-radius:8px; overflow:hidden;"></div>
                     <div id="mh-rrg-svg-scroll" style="overflow:${rrgFitMode ? 'hidden' : 'auto'}; max-height:${rrgFitMode ? 'none' : '580px'}; cursor:${rrgFitMode ? 'default' : 'grab'}; border-radius:8px;">
                     <svg id="mh-rrg-svg" viewBox="${activeViewBox}" style="width:${svgWidthCss}; min-width:${svgMinWidthCss}; height:auto; display:block; transition:width 0.18s ease;">
                         <defs>
@@ -4656,6 +4672,9 @@
                             <button type="button" class="al-pill-btn ${homeState.highlightMyNotes ? 'active' : ''}" id="mh-btn-my-notes" style="padding:4px 10px; font-size:11.5px; border:1px solid rgba(16,185,129,0.45);" title="종목 브리핑에서 내 메모·태그를 남긴 타일만 에메랄드 테두리로 강조">
                                 📝 내 메모 종목
                             </button>
+                            <button type="button" class="al-pill-btn mh-ec-toggle-btn" id="mh-tm-echarts-toggle" aria-pressed="false" style="padding:4px 10px; font-size:11.5px; border:1px solid rgba(56,189,248,0.45);" title="Apache ECharts 60fps 업종 드릴다운 트리맵 모드로 전환">
+                                ⚡ ECharts 드릴다운
+                            </button>
                             <div class="mh-tm-search-wrap">
                                 <input type="text" id="mh-treemap-search" class="mh-tm-search-input" value="${esc(homeState.treemapSearch || '')}" placeholder="🔍 히트맵 검색 (종목·티커·업종)" autocomplete="off">
                                 <span id="mh-treemap-search-cnt" class="mh-tm-search-cnt"></span>
@@ -4682,7 +4701,7 @@
 
                 ${homeState.heatmapTab === 'RRG'
                     ? `<div id="mh-rrg-viewport">${renderRrgRotationHtml()}</div>`
-                    : `${renderTreemapBreadthBarHtml(activeTree)}<div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
+                    : `${(() => { window._dajavataLastTreemapData = { tab: homeState.heatmapTab, tree: activeTree }; return ''; })()}${renderTreemapBreadthBarHtml(activeTree)}<div id="mh-tm-echarts-box" style="display:none; width:100%; height:720px; border-radius:10px; overflow:hidden; margin-top:6px;"></div><div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
                 }
             </div>
 
@@ -5229,6 +5248,9 @@
 
         loadDailyAiBriefingBanner();
         scheduleMainHomeNewsTicker();
+        if (window.DajavataVisualV157 && typeof window.DajavataVisualV157.hydrateHome === 'function') {
+            window.DajavataVisualV157.hydrateHome(box);
+        }
     }
 
     let dailyBriefingCache = undefined;

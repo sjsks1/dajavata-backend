@@ -363,11 +363,21 @@
             </div>
         `;
         document.body.appendChild(bd);
+        // [v157 B-06] Optional Floating UI anchor positioning when anchorEl provided
+        let cleanupFloat = null;
+        if (safeCtx.anchorEl && window.DajavataFloating && typeof window.DajavataFloating.positionPopover === 'function') {
+            const boxEl = bd.querySelector('.dj-sc-popover-box');
+            if (boxEl) {
+                boxEl.style.position = 'fixed';
+                cleanupFloat = window.DajavataFloating.positionPopover(safeCtx.anchorEl, boxEl, { placement: 'bottom-end', padding: 12, offset: 8 });
+            }
+        }
         bindSnapButton(bd, res);
         let closed = false;
         const close = () => {
             if (closed) return;
             closed = true;
+            if (typeof cleanupFloat === 'function') { try { cleanupFloat(); } catch (e) {} }
             document.removeEventListener('keydown', onKeyDown, true);
             bd.remove();
             if (_activeScorecardCloseFn === close) _activeScorecardCloseFn = null;
