@@ -135,9 +135,7 @@ body.light-theme .menu-section li a.active {
 }
 
 .cs-tf-btn.active,
-.cs-bars-btn.active,
 button[data-tf].active,
-button[data-bars].active,
 .mh-idx-region-btn.active,
 button[data-mh-idx-region].active,
 .nw-mat-btn.active,
@@ -147,6 +145,17 @@ button[data-nw-mat].active,
 button[data-mkt].active,
 .nw-new-badge {
     background: var(--dj-v154-accent-solid) !important;
+    color: #ffffff !important;
+}
+
+/* Restore signature emerald green active state on 3개월·6개월·1년·3년 range buttons with high WCAG contrast */
+.cs-range-btn.active {
+    background: #10b981 !important;
+    color: #052e16 !important;
+}
+
+body.light-theme .cs-range-btn.active {
+    background: #047857 !important;
     color: #ffffff !important;
 }
 

@@ -2534,7 +2534,6 @@
                                     <span id="cs-compare-alpha-badge" class="cs-compare-alpha-badge" style="display:none; font-size:11px; font-weight:800; padding:3px 7px; border-radius:5px; font-family:monospace;"></span>
                                     <button type="button" class="cs-ind-btn cs-split-mtf-btn" id="cs-btn-split-mtf" title="데스크톱 전용: 추가 API 없이 상위 타임프레임(일봉→주봉 / 분봉→일봉) 2분할 동기화 차트">◫ 2분할 MTF</button>
                                     <button type="button" class="cs-ind-btn" id="cs-btn-multichart" title="관심종목·주도테마 4분할(2×2) / 6분할(3×2) 실시간 멀티차트 (Shift+클릭: 현재 종목 4분할 MTF 직행)">📺 4·6분할</button>
-                                    <button type="button" class="cs-ind-btn" id="cs-btn-multichart-mtf" title="현재 종목 1시간·4시간·일봉·주봉 4분할 멀티 타임프레임(MTF) 즉시 열기">📐 4MTF</button>
                                     <button type="button" class="cs-sc-pill-btn" id="cs-btn-scorecard-pill" title="DAJAVATA 0-LLM 5축 100점 정량 스코어카드 상세 보기">🏆 5축 진단</button>
                                     <button type="button" class="dj-snap-trigger-btn" id="cs-btn-snapshot" title="현재 차트(지표·작도·매집대 포함)를 1200x630 브리핑 카드 PNG로 저장/복사">📸 차트 카드</button>
                                     <button type="button" class="cs-share-link-btn" id="cs-btn-share-link" title="현재 종목·타임프레임·프리셋 상태로 바로 열리는 차트 딥링크 URL 복사">🔗 링크</button>
@@ -8329,16 +8328,6 @@
                 }
                 if (window.ChartMultiChart && typeof window.ChartMultiChart.toggle === 'function') {
                     window.ChartMultiChart.toggle();
-                }
-            });
-        }
-        const multiChartMtfBtn = container.querySelector('#cs-btn-multichart-mtf');
-        if (multiChartMtfBtn) {
-            multiChartMtfBtn.addEventListener('click', () => {
-                if (state.splitMtfEnabled) toggleSplitMtfView(false);
-                if (state.replayMode) stopBarReplay(false);
-                if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function') {
-                    window.ChartMultiChart.open({ source: 'mtf', layout: 4 });
                 }
             });
         }
