@@ -4209,6 +4209,168 @@
         };
     }
 
+    function getBottomAnalysisData() {
+        const V = window.ChartFormulaVault;
+        if (!V || !state.candles.length) return { activeCount: 0, engines: [], levels: [], allSignals: [], signals: [] };
+        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id));
+        if (!actives.length) return { activeCount: 0, engines: [], levels: [], allSignals: [], signals: [] };
+
+        const n = state.candles.length;
+        const lastIdx = n - 1;
+        const lastBar = state.candles[lastIdx];
+        const lastClose = lastBar ? Number(lastBar.close) : NaN;
+        const intra = isIntradayTf(state.tf);
+        const fmtPxLocal = (p) => {
+            const v = Number(p);
+            if (!Number.isFinite(v)) return '-';
+            return state.isOverseas ? (v >= 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`) : `${Math.round(v).toLocaleString()}원`;
+        };
+        const fmtDateStr = (t) => {
+            if (t == null) return '';
+            if (typeof t === 'string') return t.slice(0, 10);
+            if (typeof t === 'object' && t.year) return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+            const num = Number(t);
+            if (!Number.isFinite(num)) return '';
+            const ms = num > 1e12 ? num : num * 1000;
+            const d = new Date(ms + 9 * 3600 * 1000);
+            const ymd = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+            if (!intra) return ymd;
+            return `${ymd} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+        };
+
+        const engines = [];
+        const levels = [];
+        const allSignals = [];
+
+        actives.forEach(f => {
+            const res = state.results.get(f.id);
+            if (!res || !res.ok) return;
+            const ef = getEffectiveFormula(f);
+            const dynName = resolveDynamicFormulaName(ef, ef.params) || f.name;
+            const engId = `cf_${f.id}`;
+            const icon = f.kind === 'signal' ? '🎯' : (f.kind === 'barcolor' ? '🎨' : (f.kind === 'shading' ? '🌗' : (f.scale === 'osc' ? '📊' : '📚')));
+
+            let bias = 'neutral';
+            let statusText = '중립 관찰';
+            let keyLevelsText = '-';
+            let sigCnt = 0;
+
+            if (f.kind === 'signal' && Array.isArray(res.indices)) {
+                const dir = res.side === 'sell' ? -1 : 1;
+                bias = dir > 0 ? 'bull' : 'bear';
+                sigCnt = res.indices.length;
+                statusText = sigCnt > 0 ? `${dir > 0 ? '매수' : '매도'} ${sigCnt}회 포착` : '포착 대기';
+                const lastHitIdx = sigCnt > 0 ? res.indices[sigCnt - 1] : -1;
+                const hitBar = lastHitIdx >= 0 ? state.candles[lastHitIdx] : null;
+                keyLevelsText = hitBar ? `최근 ${fmtDateStr(hitBar.time)} · ${fmtPxLocal(hitBar.close)}` : '최근 포착 없음';
+                res.indices.forEach(idx => {
+                    const bar = state.candles[idx];
+                    if (!bar) return;
+                    allSignals.push({
+                        idx,
+                        time: bar.time,
+                        timeText: fmtDateStr(bar.time),
+                        price: bar.close,
+                        priceText: fmtPxLocal(bar.close),
+                        dir,
+                        engineId: engId,
+                        engineIcon: icon,
+                        engineName: dynName,
+                        badgeText: `${dynName} (${dir > 0 ? '매수' : '매도'})`,
+                        logic: f.desc || '보조지표 도서관 신호'
+                    });
+                });
+            } else if (f.kind === 'barcolor' && Array.isArray(res.rules)) {
+                const hit = res.rules.find(r => r.values && r.values[lastIdx] !== 0 && Number.isFinite(r.values[lastIdx]));
+                statusText = hit ? hit.name : '일반 캔들 구간';
+                keyLevelsText = hit && hit.tip ? String(hit.tip).slice(0, 48) : `캔들 색칠 규칙 ${res.rules.length}단계`;
+                if (hit && /상승|강세|매수|가속|돌파/.test(hit.name)) bias = 'bull';
+                else if (hit && /하락|약세|매도|경고|이탈/.test(hit.name)) bias = 'bear';
+            } else if (f.kind === 'shading') {
+                const isBull = !!(res.bull && res.bull[lastIdx] !== 0 && Number.isFinite(res.bull[lastIdx]));
+                const isBear = !!(res.bear && res.bear[lastIdx] !== 0 && Number.isFinite(res.bear[lastIdx]));
+                bias = isBull ? 'bull' : (isBear ? 'bear' : 'neutral');
+                statusText = isBull ? '강세 국면' : (isBear ? '약세 국면' : '중립 구간');
+                keyLevelsText = isBull ? '강세 배경음영 활성' : (isBear ? '약세 배경음영 활성' : '중립 관찰 구간');
+            } else if (f.kind === 'indicator' && Array.isArray(res.plots)) {
+                const readouts = res.plots.slice(0, 3).map(pl => {
+                    const v = pl.values ? pl.values[lastIdx] : NaN;
+                    const pName = resolveDynamicPlotName(ef, pl, ef.params) || pl.name || '선';
+                    return `${pName} ${res.scale === 'price' ? fmtPxLocal(v) : fmtNum(v)}`;
+                });
+                keyLevelsText = readouts.join(' · ') || '-';
+                const lastBuy = Array.isArray(res.buyIndices) && res.buyIndices.length ? res.buyIndices[res.buyIndices.length - 1] : -1;
+                const lastSell = Array.isArray(res.sellIndices) && res.sellIndices.length ? res.sellIndices[res.sellIndices.length - 1] : -1;
+                if (lastBuy >= 0 || lastSell >= 0) {
+                    if (lastBuy > lastSell) { bias = 'bull'; statusText = '강세 우위'; }
+                    else if (lastSell > lastBuy) { bias = 'bear'; statusText = '약세 경계'; }
+                } else if (res.plots.length > 0 && res.plots[0].values) {
+                    const v0 = res.plots[0].values[lastIdx];
+                    if (Number.isFinite(v0)) {
+                        if (res.scale === 'price' && Number.isFinite(lastClose)) {
+                            bias = lastClose >= v0 ? 'bull' : 'bear';
+                            statusText = lastClose >= v0 ? '기준선 상회' : '기준선 하회';
+                        } else {
+                            const has50 = Array.isArray(f.baselines) && f.baselines.some(b => Number(b) === 50);
+                            const mid = has50 ? 50 : 0;
+                            bias = v0 > mid ? 'bull' : (v0 < mid ? 'bear' : 'neutral');
+                            statusText = v0 > mid ? '강세 우위' : (v0 < mid ? '약세 경계' : '중립 관찰');
+                        }
+                    }
+                }
+                const pushIndSigs = (arr, dir, lbl) => {
+                    if (!Array.isArray(arr) || !arr.length) return;
+                    sigCnt += arr.length;
+                    arr.forEach(idx => {
+                        const bar = state.candles[idx];
+                        if (!bar) return;
+                        allSignals.push({
+                            idx,
+                            time: bar.time,
+                            timeText: fmtDateStr(bar.time),
+                            price: bar.close,
+                            priceText: fmtPxLocal(bar.close),
+                            dir,
+                            engineId: engId,
+                            engineIcon: icon,
+                            engineName: dynName,
+                            badgeText: `${dynName} · ${lbl}`,
+                            logic: f.desc || '보조지표 도서관 신호'
+                        });
+                    });
+                };
+                pushIndSigs(res.buyIndices, 1, res.buyLabel || '매수');
+                pushIndSigs(res.sellIndices, -1, res.sellLabel || '매도');
+            }
+
+            engines.push({
+                id: engId,
+                icon,
+                name: dynName,
+                summary: keyLevelsText,
+                bias: bias === 'bull' ? 1 : (bias === 'bear' ? -1 : 0),
+                signalCount: sigCnt
+            });
+            levels.push({
+                engineId: engId,
+                icon,
+                name: dynName,
+                bias,
+                statusText,
+                keyLevelsText,
+                detailText: f.desc || ''
+            });
+        });
+
+        return {
+            activeCount: engines.length,
+            engines,
+            levels,
+            allSignals,
+            signals: allSignals.slice(-30)
+        };
+    }
+
     function closeAllModals() {
         closeActiveModal();
         closeParamPop();
@@ -4234,6 +4396,7 @@
         recomputeAllActive,
         getTimelineSignals,
         getBacktestEntrySets,
+        getBottomAnalysisData,
         getCompactSummary,
         _debugState: state
     };

@@ -2605,6 +2605,8 @@
             return;
         }
         closePopover();
+        const v3Pop = document.getElementById('cs-ql3-popover');
+        if (v3Pop) v3Pop.remove();
         const pk = PACK_BY_ID[packId];
         if (!pk || !anchorBtn) return;
         state.openPopoverPack = packId;
@@ -2619,7 +2621,7 @@
                 <span>${pk.icon} ${pk.label}</span>
                 <div class="cs-ql2-pop-actions">
                     <button type="button" data-ql2-all="on">전체 ON</button>
-                    <button type="button" data-ql2-all="off">OFF</button>
+                    <button type="button" data-ql2-all="off">전체 OFF</button>
                     <button type="button" data-ql2-close="1">✕</button>
                 </div>
             </div>

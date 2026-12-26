@@ -711,6 +711,9 @@
         if (typeof state.redrawCb === 'function') {
             try { state.redrawCb(); } catch (e) {}
         }
+        try {
+            window.dispatchEvent(new CustomEvent('dajavata:ql3-changed'));
+        } catch (e) {}
     }
 
     // =========================================================================
@@ -1043,7 +1046,7 @@
         const cnt = ALL_ITEMS.filter(it => state.enabled[it.id]).length;
         btn.classList.toggle('active', cnt > 0);
         const cntEl = btn.querySelector('.ql3-cnt');
-        if (cntEl) cntEl.textContent = cnt > 0 ? `${cnt}/${ALL_ITEMS.length}` : '▾';
+        if (cntEl) cntEl.textContent = cnt > 0 ? `(${cnt})` : '▾';
     }
 
     function closePopover() {
@@ -1073,20 +1076,27 @@
 
         const pop = document.createElement('div');
         pop.id = 'cs-ql3-popover';
-        pop.className = 'cs-ql2-popover'; // Reuse battle-tested V2 glass popover styles
-        const allOn = ALL_ITEMS.every(it => state.enabled[it.id]);
+        pop.className = 'cs-ql2-popover';
+        pop.setAttribute('role', 'dialog');
 
         pop.innerHTML = `
-            <div class="cs-ql2-pop-head">
-                <div class="cs-ql2-pop-title">${PACK.icon} ${PACK.label} <span style="font-size:10px;opacity:0.75;font-weight:600;">(TV 최상위 4대 엔진)</span></div>
-                <button type="button" class="cs-ql2-pop-all" id="cs-ql3-toggle-all">${allOn ? '전체 OFF' : '전체 ON'}</button>
+            <div class="cs-ql2-pop-hdr">
+                <span>${PACK.icon} ${PACK.label}</span>
+                <div class="cs-ql2-pop-actions">
+                    <button type="button" data-ql3-all="on">전체 ON</button>
+                    <button type="button" data-ql3-all="off">전체 OFF</button>
+                    <button type="button" data-ql3-close="1">✕</button>
+                </div>
             </div>
             <div class="cs-ql2-pop-list">
                 ${ALL_ITEMS.map((it, idx) => `
-                    <label class="cs-ql2-pop-item ${state.enabled[it.id] ? 'is-on' : ''}">
+                    <label class="cs-ql2-pop-item">
                         <input type="checkbox" data-ql3-id="${it.id}" ${state.enabled[it.id] ? 'checked' : ''}>
-                        <div class="cs-ql2-pop-meta">
-                            <div class="cs-ql2-pop-name">#${idx + 1} ${it.name} <span class="cs-ql2-badge-causal">0% 리페인팅</span></div>
+                        <div class="cs-ql2-pop-txt">
+                            <div class="cs-ql2-pop-name">
+                                #${idx + 1} ${it.name}
+                                <span class="ql2-tag-causal">비리페인팅</span>
+                            </div>
                             <div class="cs-ql2-pop-desc">${it.desc}</div>
                         </div>
                     </label>
@@ -1096,43 +1106,46 @@
         document.body.appendChild(pop);
 
         const rect = anchorBtn.getBoundingClientRect();
-        const popW = Math.min(360, window.innerWidth - 16);
-        pop.style.width = `${popW}px`;
-        const left = Math.max(8, Math.min(rect.left, window.innerWidth - popW - 8));
+        const popW = Math.min(350, window.innerWidth - 20);
+        const left = Math.max(10, Math.min(rect.left, window.innerWidth - popW - 12));
         const top = Math.min(rect.bottom + 6, window.innerHeight - 280);
         pop.style.left = `${left}px`;
-        pop.style.top = `${Math.max(8, top)}px`;
+        pop.style.top = `${Math.max(12, top)}px`;
         state.popoverOpen = true;
 
         pop.querySelectorAll('input[data-ql3-id]').forEach(chk => {
             chk.addEventListener('change', () => {
                 const id = chk.getAttribute('data-ql3-id');
                 toggleItem(id, chk.checked);
-                const row = chk.closest('.cs-ql2-pop-item');
-                if (row) row.classList.toggle('is-on', chk.checked);
-                const allBtn = document.getElementById('cs-ql3-toggle-all');
-                if (allBtn) allBtn.textContent = ALL_ITEMS.every(it => state.enabled[it.id]) ? '전체 OFF' : '전체 ON';
             });
         });
 
-        const allBtn = pop.querySelector('#cs-ql3-toggle-all');
-        if (allBtn) {
-            allBtn.addEventListener('click', (e) => {
+        const onAll = pop.querySelector('[data-ql3-all="on"]');
+        const offAll = pop.querySelector('[data-ql3-all="off"]');
+        const clsBtn = pop.querySelector('[data-ql3-close="1"]');
+        if (onAll) {
+            onAll.addEventListener('click', (e) => {
                 e.stopPropagation();
-                const target = !ALL_ITEMS.every(it => state.enabled[it.id]);
-                ALL_ITEMS.forEach(it => { state.enabled[it.id] = target; });
+                ALL_ITEMS.forEach(it => { state.enabled[it.id] = true; });
                 savePrefs();
                 updatePackButton();
                 recomputeAll();
                 triggerRedraw();
-                pop.querySelectorAll('input[data-ql3-id]').forEach(chk => {
-                    chk.checked = target;
-                    const row = chk.closest('.cs-ql2-pop-item');
-                    if (row) row.classList.toggle('is-on', target);
-                });
-                allBtn.textContent = target ? '전체 OFF' : '전체 ON';
+                pop.querySelectorAll('input[data-ql3-id]').forEach(chk => { chk.checked = true; });
             });
         }
+        if (offAll) {
+            offAll.addEventListener('click', (e) => {
+                e.stopPropagation();
+                ALL_ITEMS.forEach(it => { state.enabled[it.id] = false; });
+                savePrefs();
+                updatePackButton();
+                recomputeAll();
+                triggerRedraw();
+                pop.querySelectorAll('input[data-ql3-id]').forEach(chk => { chk.checked = false; });
+            });
+        }
+        if (clsBtn) clsBtn.addEventListener('click', closePopover);
     }
 
     let _docBound = false;

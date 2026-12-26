@@ -8392,6 +8392,7 @@
         if (!window._csCfsChangeListenerBound) {
             window._csCfsChangeListenerBound = true;
             const refreshCfsPanels = () => {
+                try { renderQuantLabBottomTables(); } catch (e) {}
                 try { if (state.currentStock) renderSignalTimelineCard(state.currentStock); } catch (e) {}
                 try {
                     const panel = document.getElementById('cs-backtest-panel');
@@ -8408,7 +8409,7 @@
         }
         if (!window._csQl2ChangeListenerBound) {
             window._csQl2ChangeListenerBound = true;
-            window.addEventListener('dajavata:ql2-changed', () => {
+            const refreshQlPackPanels = () => {
                 try { renderQuantLabBottomTables(); } catch (e) {}
                 try { if (state.currentStock) renderSignalTimelineCard(state.currentStock); } catch (e) {}
                 try {
@@ -8418,7 +8419,9 @@
                         bindSignalBacktestEvents(state.currentStock);
                     }
                 } catch (e) {}
-            });
+            };
+            window.addEventListener('dajavata:ql2-changed', refreshQlPackPanels);
+            window.addEventListener('dajavata:ql3-changed', refreshQlPackPanels);
         }
 
         // 🏦 외국인·기관 매집 가격대 마스터 ON/OFF 체크박스
@@ -14554,17 +14557,29 @@
         const dataV2 = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getBottomAnalysisData === 'function')
             ? window.ChartQuantLabV2.getBottomAnalysisData()
             : null;
+        const dataV3 = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getBottomAnalysisData === 'function')
+            ? window.ChartQuantLabV3.getBottomAnalysisData()
+            : null;
+        const dataCF = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getBottomAnalysisData === 'function')
+            ? window.ChartFormulaStudio.getBottomAnalysisData()
+            : null;
         const engines = [
             ...(dataV1 && Array.isArray(dataV1.engines) ? dataV1.engines : []),
-            ...(dataV2 && Array.isArray(dataV2.engines) ? dataV2.engines : [])
+            ...(dataV2 && Array.isArray(dataV2.engines) ? dataV2.engines : []),
+            ...(dataV3 && Array.isArray(dataV3.engines) ? dataV3.engines : []),
+            ...(dataCF && Array.isArray(dataCF.engines) ? dataCF.engines : [])
         ];
         const levels = [
             ...(dataV1 && Array.isArray(dataV1.levels) ? dataV1.levels : []),
-            ...(dataV2 && Array.isArray(dataV2.levels) ? dataV2.levels : [])
+            ...(dataV2 && Array.isArray(dataV2.levels) ? dataV2.levels : []),
+            ...(dataV3 && Array.isArray(dataV3.levels) ? dataV3.levels : []),
+            ...(dataCF && Array.isArray(dataCF.levels) ? dataCF.levels : [])
         ];
         const allSignals = [
             ...(dataV1 && Array.isArray(dataV1.allSignals) ? dataV1.allSignals : (dataV1 && Array.isArray(dataV1.signals) ? dataV1.signals : [])),
-            ...(dataV2 && Array.isArray(dataV2.allSignals) ? dataV2.allSignals : [])
+            ...(dataV2 && Array.isArray(dataV2.allSignals) ? dataV2.allSignals : []),
+            ...(dataV3 && Array.isArray(dataV3.allSignals) ? dataV3.allSignals : []),
+            ...(dataCF && Array.isArray(dataCF.allSignals) ? dataCF.allSignals : [])
         ];
         const data = {
             ...(dataV1 || {}),
@@ -15959,7 +15974,7 @@
             closeScannerShortcutsModal();
             const myPosPop = document.getElementById('cs-my-pos-pop');
             if (myPosPop) myPosPop.style.display = 'none';
-            ['cs-shortcut-modal', 'cs-alerts-modal', 'cs-ql2-popover', 'cs-replay-report-modal'].forEach(mid => {
+            ['cs-shortcut-modal', 'cs-alerts-modal', 'cs-ql2-popover', 'cs-ql3-popover', 'cs-replay-report-modal'].forEach(mid => {
                 const el = document.getElementById(mid);
                 if (el) {
                     if (typeof el._csModalClose === 'function') el._csModalClose();
