@@ -1504,7 +1504,7 @@
                             if (x == null || x < 0 || x > rightEdge) continue;
                             ctx.globalAlpha = alpha;
                             ctx.fillStyle = isB ? (f.bullColor || '#38bdf8') : (f.bearColor || '#f472b6');
-                            ctx.fillRect(x - barSpan / 2, 0, Math.max(2, barSpan), h);
+                            ctx.fillRect(x - barSpan / 2, 0, Math.max(2, barSpan), cssH);
                         }
                         ctx.globalAlpha = 1;
                     } else if (f.kind === 'signal') {

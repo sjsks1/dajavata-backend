@@ -4402,11 +4402,11 @@
                         delete proState.alertedStates[`${todayKey}:${cd}`];
                         delete proState.alertedStates[`${todayKey}:${uCd}`];
                     }
-                    const persisted = loadPersistedAlertStates();
+                    const persisted = loadAlertStates();
                     if (persisted && (cd in persisted || uCd in persisted)) {
                         delete persisted[cd];
                         delete persisted[uCd];
-                        savePersistedAlertStates(persisted);
+                        saveAlertStates(persisted);
                     }
                 } catch (e) {}
                 saveWatchlist(next);

@@ -18628,10 +18628,10 @@
                         borderColor: tOpts.rightPriceScale.borderColor,
                         autoScale: true,
                         minimumWidth: upperPsW,
-                        scaleMargins: { top: 0.16, bottom: 0.16 }
+                        scaleMargins: { top: 0.12, bottom: 0.10 }
                     },
                     timeScale: {
-                        visible: false,
+                        visible: true,
                         borderColor: tOpts.timeScale.borderColor,
                         timeVisible: false
                     },

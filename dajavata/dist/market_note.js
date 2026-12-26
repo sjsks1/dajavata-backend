@@ -1601,7 +1601,7 @@
         const overviewWithdrawnCnt = overviewBaseIpos.filter(isIpoWithdrawn).length;
 
         const renderUpcomingEstRowsHtml = (limitN = 0, ignoreFilters = false) => {
-            const uSet = getUserLockupWatchSet();
+            const uSet = getUserPortfolioLockupSet();
             const list = upcomingEst.filter(it => {
                 if (ignoreFilters) return true;
                 if (state.lockupMineOnly && !isUserLockupStock(it, uSet)) return false;
@@ -2255,7 +2255,7 @@
                 }
                 if (ev.target.closest('#mn-lockup-ics-btn')) {
                     const lockObj = (state.data && state.data.lockup_schedule) || {};
-                    const uSet = getUserLockupWatchSet();
+                    const uSet = getUserPortfolioLockupSet();
                     const qLock = (state.lockupQuery || '').trim().toLowerCase();
                     // [v153 P1-12 / U-12] Respect ⭐ 내 종목만 & search query when exporting .ics + use KST date
                     const estRows = (lockObj.upcomingEstimated || []).filter(it => {
