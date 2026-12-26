@@ -166,10 +166,10 @@
     <link rel="stylesheet" href="dajavata_scorecard.css?v=2">
     <link rel="stylesheet" href="trader_room.css?v=21" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=58" media="print" onload="this.media='all'" data-view-css="scanner">
-    <link rel="stylesheet" href="chart_formula_studio.css?v=12" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
+    <link rel="stylesheet" href="chart_formula_studio.css?v=13" media="print" onload="this.media='all'" data-view-css="scanner-cfs">
     <link rel="stylesheet" href="chart_multichart.css?v=6" media="print" onload="this.media='all'" data-view-css="scanner-mc">
     <link rel="stylesheet" href="quant_hub.css?v=11" media="print" onload="this.media='all'" data-view-css="quant">
-    <link rel="stylesheet" href="market_note.css?v=10" media="print" onload="this.media='all'" data-view-css="market-note">
+    <link rel="stylesheet" href="market_note.css?v=11" media="print" onload="this.media='all'" data-view-css="market-note">
     <link rel="stylesheet" href="news_wire.css?v=9" media="print" onload="this.media='all'" data-view-css="news-wire">
     <script>
         (function () {
@@ -198,9 +198,9 @@
     <noscript>
         <link rel="stylesheet" href="trader_room.css?v=21">
         <link rel="stylesheet" href="chart_scanner.css?v=58">
-        <link rel="stylesheet" href="chart_formula_studio.css?v=12">
+        <link rel="stylesheet" href="chart_formula_studio.css?v=13">
         <link rel="stylesheet" href="quant_hub.css?v=11">
-        <link rel="stylesheet" href="market_note.css?v=10">
+        <link rel="stylesheet" href="market_note.css?v=11">
         <link rel="stylesheet" href="news_wire.css?v=9">
     </noscript>
 </head>
@@ -825,7 +825,7 @@
                             'chart_quant_lab_v3.js?v=5',
                             'chart_formula_engine.js?v=16',
                             'chart_formula_vault.js?v=18',
-                            'chart_formula_studio.js?v=24',
+                            'chart_formula_studio.js?v=25',
                             'chart_multichart.js?v=7',
                             'chart_scanner.js?v=120'
                         ]);
@@ -920,11 +920,11 @@
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=48']).then(function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=49']).then(function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);
-                return loadModuleOnce('marketNote', ['market_note.js?v=26']).then(function () { return window.MarketNote; });
+                return loadModuleOnce('marketNote', ['market_note.js?v=27']).then(function () { return window.MarketNote; });
             };
             window.ensureNewsWireLoaded = function () {
                 if (window.NewsWire && !window.NewsWire.__isStub) return Promise.resolve(window.NewsWire);
@@ -1038,7 +1038,7 @@
         })();
     </script>
     <script defer src="dajavata_scorecard.js?v=5"></script>
-    <script defer src="community_hub.js?v=68"></script>
+    <script defer src="community_hub.js?v=69"></script>
     <script defer src="app.js?v=107"></script>
     <script defer src="dajavata_pro.js?v=36"></script>
     <script defer src="mobile_ux.js?v=10"></script>

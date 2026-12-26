@@ -692,10 +692,14 @@
         pop.className = 'cfs-param-pop';
         pop.id = 'cfs-param-pop-box';
         const dynTitle = resolveDynamicFormulaName(formula, params);
+        const initFav = typeof V.isFavorite === 'function' ? V.isFavorite(formula.id) : false;
         pop.innerHTML = `
             <div class="cfs-param-pop-head">
                 <strong id="cfs-pp-title">⚙ ${esc(dynTitle)} 설정</strong>
-                <button type="button" class="cfs-chip-btn" id="cfs-pp-close" aria-label="닫기" data-cfs-tip="닫기|변경사항을 취소하고 설정창을 닫습니다">✕</button>
+                <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                    <button type="button" class="cfs-fav-pill-btn ${initFav ? 'is-fav' : ''}" id="cfs-pp-fav-btn" aria-pressed="${initFav ? 'true' : 'false'}" data-cfs-tip="즐겨찾기 토글|통합 검색(/)과 보조지표 도서관의 ⭐ 즐겨찾기 탭에 고정합니다">${initFav ? '★ 즐겨찾기됨' : '☆ 즐겨찾기'}</button>
+                    <button type="button" class="cfs-chip-btn" id="cfs-pp-close" aria-label="닫기" data-cfs-tip="닫기|변경사항을 취소하고 설정창을 닫습니다">✕</button>
+                </div>
             </div>
             <div class="cfs-pp-scroll">
                 ${keys.length ? `
@@ -882,6 +886,16 @@
         });
 
         pop.querySelector('#cfs-pp-close').addEventListener('click', () => closeParamPop(true));
+        const ppFavBtn = pop.querySelector('#cfs-pp-fav-btn');
+        if (ppFavBtn && typeof V.toggleFavorite === 'function') {
+            ppFavBtn.addEventListener('click', () => {
+                V.toggleFavorite(formula.id);
+                const nowFav = typeof V.isFavorite === 'function' ? V.isFavorite(formula.id) : false;
+                ppFavBtn.classList.toggle('is-fav', nowFav);
+                ppFavBtn.setAttribute('aria-pressed', nowFav ? 'true' : 'false');
+                ppFavBtn.textContent = nowFav ? '★ 즐겨찾기됨' : '☆ 즐겨찾기';
+            });
+        }
         const cancelBtn = pop.querySelector('#cfs-pp-cancel');
         if (cancelBtn) cancelBtn.addEventListener('click', () => closeParamPop(true));
         const editBtn = pop.querySelector('#cfs-pp-edit');
@@ -3902,6 +3916,7 @@
         let searchQ = '';
         const VP_LIB_SUBCATS = [
             { id: 'all', label: '전체' },
+            { id: 'fav', label: '⭐ 즐겨찾기' },
             { id: 'indicator', label: '📊 기술적지표' },
             { id: 'barcolor', label: '🕯️ 캔들색칠' },
             { id: 'strategy', label: '⚔️ 전략신호' },
@@ -4024,10 +4039,11 @@
                 `;
             }
 
-            const vpLibCounts = { all: visibleLib.length };
+            const vpLibCounts = { all: visibleLib.length, fav: 0 };
             visibleLib.forEach(f => {
                 const sc = getVpLibSubCat(f);
                 vpLibCounts[sc] = (vpLibCounts[sc] || 0) + 1;
+                if (typeof V.isFavorite === 'function' && V.isFavorite(f.id)) vpLibCounts.fav += 1;
             });
 
             const subcatBox = container.querySelector('#cfs-vp-lib-subcats');
@@ -4042,7 +4058,10 @@
 
             const q = searchQ.trim().toLowerCase();
             const matchQ = (f) => !q || `${f.name} ${f.desc || ''} ${(f.tags || []).join(' ')}`.toLowerCase().includes(q);
-            const items = visibleLib.filter(f => (vpLibSubCat === 'all' || getVpLibSubCat(f) === vpLibSubCat) && matchQ(f));
+            const items = visibleLib.filter(f => {
+                if (vpLibSubCat === 'fav') return (typeof V.isFavorite === 'function' && V.isFavorite(f.id)) && matchQ(f);
+                return (vpLibSubCat === 'all' || getVpLibSubCat(f) === vpLibSubCat) && matchQ(f);
+            });
 
             const bodyHost = container.querySelector('#cfs-vp-body-host');
             if (!bodyHost) return;
@@ -4100,6 +4119,7 @@
                         const tagsHtml = Array.isArray(f.tags) && f.tags.length
                             ? `<div class="cfs-lib-tags">${f.tags.slice(0, 4).map(t => `<span class="cfs-lib-tag">#${esc(t)}</span>`).join('')}</div>`
                             : '';
+                        const isFavCard = typeof V.isFavorite === 'function' && V.isFavorite(f.id);
                         return `
                             <div class="cfs-vault-card cfs-lib-card ${act ? 'is-active' : ''}">
                                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
@@ -4115,6 +4135,7 @@
                                 ${tagsHtml}
                                 <div class="cfs-vault-card-foot">
                                     <button type="button" class="cfs-btn ${act ? 'active' : 'primary'}" data-vp-toggle-lib="${esc(f.id)}">${act ? '✓ 활성 해제' : '📈 차트에 적용'}</button>
+                                    <button type="button" class="cfs-fav-pill-btn ${isFavCard ? 'is-fav' : ''}" data-vp-fav-id="${esc(f.id)}" aria-pressed="${isFavCard ? 'true' : 'false'}" title="즐겨찾기 추가/해제">${isFavCard ? '★ 즐겨찾기됨' : '☆ 즐겨찾기'}</button>
                                 </div>
                             </div>
                         `;
@@ -4122,7 +4143,9 @@
                 </div>
             ` : `
                 <div style="text-align:center; padding:56px 20px; color:#94a3b8; border:1px dashed rgba(148,163,184,0.25); border-radius:12px;">
-                    검색 조건과 일치하는 보조지표가 없습니다. 다른 키워드나 카테고리를 선택해 보세요.
+                    ${vpLibSubCat === 'fav'
+                        ? '아직 즐겨찾기한 보조지표가 없습니다. 각 카드 또는 차트 설정(⚙)의 [☆ 즐겨찾기] 버튼을 눌러 자주 쓰는 지표를 모아보세요.'
+                        : '검색 조건과 일치하는 보조지표가 없습니다. 다른 키워드나 카테고리를 선택해 보세요.'}
                 </div>
             `);
 
@@ -4154,6 +4177,17 @@
                     });
                 });
             }
+
+            bodyHost.querySelectorAll('[data-vp-fav-id]').forEach(b => {
+                b.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    const id = b.getAttribute('data-vp-fav-id');
+                    if (id && typeof V.toggleFavorite === 'function') {
+                        V.toggleFavorite(id);
+                        drawBody(false);
+                    }
+                });
+            });
 
             bodyHost.querySelectorAll('[data-vp-toggle-lib]').forEach(b => {
                 b.addEventListener('click', () => {

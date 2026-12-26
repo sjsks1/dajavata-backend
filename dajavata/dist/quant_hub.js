@@ -1888,12 +1888,18 @@
             const m = String(ds || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
             return m ? Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000) : null;
         };
+        const releasedByEv = new Map();
         const releasedByEvPrev = new Map();
         const solidByEv = new Map();
+        const todayOrd = toDayNum(getTodayKstDateStr());
         deduped.forEach(r => {
             const dn = toDayNum(String(r.t || '').slice(0, 10));
             const ev = String(r.event || '').trim().toLowerCase();
             if (dn === null || !ev) return;
+            if (r.actual != null) {
+                if (!releasedByEv.has(ev)) releasedByEv.set(ev, []);
+                releasedByEv.get(ev).push(dn);
+            }
             if (r.actual != null && r.previous != null) {
                 const rk = `${ev}|${String(r.previous)}`;
                 if (!releasedByEvPrev.has(rk)) releasedByEvPrev.set(rk, []);
@@ -1908,10 +1914,19 @@
             const dn = toDayNum(String(r.t || '').slice(0, 10));
             const ev = String(r.event || '').trim().toLowerCase();
             if (dn === null || !ev) return true;
-            if (r.actual == null && r.previous != null) {
-                const prevDays = releasedByEvPrev.get(`${ev}|${String(r.previous)}`);
-                if (prevDays && prevDays.some(pd => dn > pd && (dn - pd) <= 4)) {
-                    return false;
+            if (r.actual == null) {
+                const relDays = releasedByEv.get(ev);
+                const hasRefPeriod = /\([^)]+\)/.test(ev);
+                if (relDays && relDays.some(rd => rd !== dn && Math.abs(dn - rd) <= 4)) {
+                    if (hasRefPeriod || (todayOrd !== null && dn <= todayOrd)) {
+                        return false;
+                    }
+                }
+                if (r.previous != null) {
+                    const prevDays = releasedByEvPrev.get(`${ev}|${String(r.previous)}`);
+                    if (prevDays && prevDays.some(pd => dn > pd && (dn - pd) <= 4)) {
+                        return false;
+                    }
                 }
             }
             // ±3일 내 동일 이벤트명의 정상 행(actual 또는 previous 보유)이 존재하는데
@@ -2140,7 +2155,7 @@
         return { earnings, ipos, splits, dividends, economic };
     }
 
-    async function ensureCalendarMonthLoaded(year, month, forceRefresh = false) {
+    async function ensureCalendarMonthLoaded(year, month, forceRefresh = false, bypassServerCache = false) {
         if (state.market === 'KR') {
             render();
             return null;
@@ -2153,14 +2168,15 @@
         }
         delete state.calErrorMonths[ym];
         state.calLiveSyncedMonths[ym] = true;
-        const isSilentBackgroundRefresh = Boolean(forceRefresh && (calCache[ym] || (state.calDynamicMonths[ym] && !state.calDynamicMonths[ym]._fetching)));
+        const isSilentBackgroundRefresh = Boolean(forceRefresh && !bypassServerCache && (calCache[ym] || (state.calDynamicMonths[ym] && !state.calDynamicMonths[ym]._fetching)));
         if (!isSilentBackgroundRefresh) {
             state.calLoadingMonth = true;
             render();
         }
         let fetchedOk = false;
         try {
-            const res = await fetchWithTimeout(`${API_BASE}/api/quant/calendar?year=${year}&month=${month}`, {}, 22000);
+            const refreshQs = bypassServerCache ? '&refresh=1' : '';
+            const res = await fetchWithTimeout(`${API_BASE}/api/quant/calendar?year=${year}&month=${month}${refreshQs}`, {}, 22000);
             if (res && res.ok) {
                 const data = await res.json();
                 if (data && data.ym) {
@@ -2241,7 +2257,11 @@
         } : null);
 
         // 1) 아직 캐시에 없는 연/월이면 백그라운드 자동 로드 (실패 상태면 사용자가 재시도 버튼으로 호출)
-        // 2) 캐시에 있더라도 과거 날짜(date < todayStr)의 주요 실적(key && epsAct==null)이 미반영된 상태면 딱 1회만 실시간 갱신 호출
+        // 2) 캐시에 있더라도 과거 날짜(date < todayStr)의 주요 실적(epsAct==null) 또는 주요 거시지표(actual==null)가 미반영된 상태면 딱 1회만 실시간 갱신 호출
+        const isUsFixedHoliday = (ds) => {
+            const md = String(ds || '').slice(5, 10);
+            return md === '12-25' || md === '01-01' || md === '07-04';
+        };
         if (mkt === 'US' && !state.calLoadingMonth) {
             if (!usMonthObj && !state.calDynamicMonths[ym] && !state.calErrorMonths[ym]) {
                 state.calLiveSyncedMonths[ym] = true;
@@ -2253,7 +2273,14 @@
                 const hasStalePastEarnings = (usMonthObj.earnings || []).some(
                     e => e.key && e.date && e.date < todayStr && e.epsAct == null
                 );
-                if (hasStalePastEarnings) {
+                const cleanEconForCheck = deduplicateEconomicRows(usMonthObj.economic || []);
+                const hasStalePastEconomic = cleanEconForCheck.some(e => {
+                    const dt = String(e.t || '').slice(0, 10);
+                    return (e.impact === 'High' || e.impact === 'Medium')
+                        && dt && dt < todayStr && !isUsFixedHoliday(dt)
+                        && e.actual == null && (e.previous != null || e.estimate != null);
+                });
+                if (hasStalePastEarnings || hasStalePastEconomic) {
                     setTimeout(() => ensureCalendarMonthLoaded(year, month, true), 20);
                 }
             }
@@ -2383,8 +2410,14 @@
                     if (e.actual != null) {
                         actText = `${e.actual}${unitStr}`;
                     } else if (isPast) {
-                        // 연설(Speech)·회의(Meeting) 등 비수치 일정은 '일정 종료', 수치 지표 미수신 시에는 '집계 대기 (미수신)'으로 정직 표기
-                        actText = (e.previous == null && e.estimate == null) ? '일정 종료 (연설/회의 완료)' : '집계 대기 (미수신)';
+                        // 연설(Speech)·회의(Meeting) 등 비수치 일정은 '일정 종료', 미국 연방공휴일은 '휴장/연기', 수치 미수신 시 '집계 대기 (미수신)'으로 정직 표기
+                        if (e.previous == null && e.estimate == null) {
+                            actText = '일정 종료 (연설/회의 완료)';
+                        } else if (isUsFixedHoliday(dtStr)) {
+                            actText = '미국 휴장/연기 (차기 영업일 발표)';
+                        } else {
+                            actText = '집계 대기 (미수신)';
+                        }
                     }
 
                     return {
@@ -2580,7 +2613,8 @@
                     </select>
                     ${state.calLoadingMonth ? `<span style="font-size:12px;">⏳ 해당 월 일정 실시간 동기화 중...</span>` : ''}
                 </div>
-                <div style="display:flex; align-items:center; gap:6px;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    ${mkt === 'US' ? `<button type="button" id="qh-cal-force-refresh" style="background:rgba(15,23,42,0.82); border:1px solid rgba(15,23,42,0.45); color:#fde68a; font-weight:800; padding:5px 11px; border-radius:5px; cursor:pointer;" title="최신 미국 실적·거시경제 발표치를 실시간 API에서 다시 동기화합니다">↻ 최신 발표치 동기화</button>` : ''}
                     <button type="button" id="qh-cal-prev-month" style="background:rgba(0,0,0,0.15); border:1px solid rgba(0,0,0,0.3); color:#0f172a; font-weight:900; padding:5px 12px; border-radius:5px; cursor:pointer;" title="이전 달">&lt; 이전 달</button>
                     <button type="button" id="qh-cal-today-btn" style="background:rgba(0,0,0,0.18); border:1px solid rgba(0,0,0,0.3); color:#0f172a; font-weight:800; padding:5px 12px; border-radius:5px; cursor:pointer;">오늘 (Today)</button>
                     <button type="button" id="qh-cal-next-month" style="background:rgba(0,0,0,0.15); border:1px solid rgba(0,0,0,0.3); color:#0f172a; font-weight:900; padding:5px 12px; border-radius:5px; cursor:pointer;" title="다음 달">다음 달 &gt;</button>
@@ -4088,7 +4122,16 @@
                 delete state.calErrorMonths[curYm];
                 delete state.calDynamicMonths[curYm];
                 delete state.calLiveSyncedMonths[curYm];
-                ensureCalendarMonthLoaded(state.calYear, state.calMonth, true);
+                ensureCalendarMonthLoaded(state.calYear, state.calMonth, true, true);
+            });
+        }
+        const calForceRefreshBtn = container.querySelector('#qh-cal-force-refresh');
+        if (calForceRefreshBtn) {
+            calForceRefreshBtn.addEventListener('click', () => {
+                const curYm = `${state.calYear}-${String(state.calMonth).padStart(2, '0')}`;
+                delete state.calErrorMonths[curYm];
+                delete state.calLiveSyncedMonths[curYm];
+                ensureCalendarMonthLoaded(state.calYear, state.calMonth, true, true);
             });
         }
         bindImeSafeSearch('#qh-cal-search', 'calSearch');

@@ -4351,7 +4351,7 @@ _calendar_month_cache = {}
 
 
 @app.get("/api/quant/calendar")
-def get_quant_calendar_month(request: Request, year: int = None, month: int = None):
+def get_quant_calendar_month(request: Request, year: int = None, month: int = None, refresh: int = 0):
     """임의의 연·월(YYYY, MM)에 대한 5대 증시 캘린더(실적·IPO·분할·배당·거시경제) 실시간 조회"""
     import calendar as pycal
     now_dt = now_kst()
@@ -4361,7 +4361,7 @@ def get_quant_calendar_month(request: Request, year: int = None, month: int = No
 
     cached = _calendar_month_cache.get(ym_key)
     is_current_month = (y == now_dt.year and m == now_dt.month)
-    cache_ttl = 900 if is_current_month else 1800
+    cache_ttl = 60 if refresh else (900 if is_current_month else 1800)
     if cached and (time.time() - cached["ts"] < cache_ttl):
         return cached["data"]
 
@@ -4557,9 +4557,12 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
     _apply_overlay(tv_econ_rows, "date", "title", "forecast")
     _apply_overlay(fx_econ_rows, "dateUtc", "name", "consensus")
 
-    # 1) 후행 유령 필터: 직전 1~4일 내 동일 이벤트명 + 동일 previous 값으로 이미 actual 발표 완료된 중복 제거
-    # 2) 선행/인접 유령 필터: ±3일 내 동일 이벤트명의 정상 행(actual 또는 previous 보유)이 존재하는데
+    # 1) 공휴일 조기발표·이전치 수정(Revision)으로 남은 actual=None 유령 행 제거 (±4일 내 동일 이벤트 actual 완료 시)
+    # 2) 후행 유령 필터: 직전 1~4일 내 동일 이벤트명 + 동일 previous 값으로 이미 actual 발표 완료된 중복 제거
+    # 3) 선행/인접 유령 필터: ±3일 내 동일 이벤트명의 정상 행(actual 또는 previous 보유)이 존재하는데
     #    actual=None & previous=None인 불완전 임시 행(예: 12/15 S&P Global PMI 52Points) 자동 제거
+    today_ord = now_kst().date().toordinal()
+    released_ev_days = {}
     released_ev_prev = {}
     solid_ev_days = {}
     for row in deduped_economic_raw:
@@ -4571,6 +4574,8 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
             d_ord = datetime.date.fromisoformat(dt_s).toordinal()
         except Exception:
             continue
+        if row.get("actual") is not None:
+            released_ev_days.setdefault(ev_l, []).append(d_ord)
         if row.get("actual") is not None and row.get("previous") is not None:
             released_ev_prev.setdefault((ev_l, str(row.get("previous"))), []).append(d_ord)
         if row.get("actual") is not None or row.get("previous") is not None:
@@ -4583,10 +4588,16 @@ def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
         if len(dt_s) == 10 and ev_l:
             try:
                 d_ord = datetime.date.fromisoformat(dt_s).toordinal()
-                if row.get("actual") is None and row.get("previous") is not None:
-                    prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
-                    if prev_ords and any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
-                        continue
+                if row.get("actual") is None:
+                    rel_ords = released_ev_days.get(ev_l)
+                    has_ref_period = bool(re.search(r"\([^)]+\)", ev_l))
+                    if rel_ords and any(r_ord != d_ord and abs(d_ord - r_ord) <= 4 for r_ord in rel_ords):
+                        if has_ref_period or d_ord <= today_ord:
+                            continue
+                    if row.get("previous") is not None:
+                        prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
+                        if prev_ords and any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
+                            continue
                 if row.get("actual") is None and row.get("previous") is None:
                     s_ords = solid_ev_days.get(ev_l)
                     if s_ords and any(0 < abs(s_ord - d_ord) <= 3 for s_ord in s_ords):

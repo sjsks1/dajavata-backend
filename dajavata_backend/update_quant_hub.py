@@ -701,7 +701,10 @@ def fetch_us_calendar_for_month(year: int, month: int):
     _apply_overlay(tv_econ_rows, "date", "title", "forecast")
     _apply_overlay(fx_econ_rows, "dateUtc", "name", "consensus")
 
-    # 1) 후행 유령 필터(1~4일) + 2) 선행/인접 유령 필터(±3일 내 정상 행이 있는 actual=None & previous=None 임시 행 제거)
+    # 1) 공휴일 조기발표·이전치 수정(Revision) 유령 필터 (±4일 내 동일 이벤트 actual 완료 시 actual=None 구 슬롯 제거)
+    # 2) 후행 유령 필터(1~4일) + 3) 선행/인접 유령 필터(±3일 내 정상 행이 있는 actual=None & previous=None 임시 행 제거)
+    today_ord = (datetime.datetime.utcnow() + datetime.timedelta(hours=9)).date().toordinal()
+    released_ev_days = {}
     released_ev_prev = {}
     solid_ev_days = {}
     for row in deduped_economic_raw:
@@ -713,6 +716,8 @@ def fetch_us_calendar_for_month(year: int, month: int):
             d_ord = datetime.date.fromisoformat(dt_s).toordinal()
         except Exception:
             continue
+        if row.get("actual") is not None:
+            released_ev_days.setdefault(ev_l, []).append(d_ord)
         if row.get("actual") is not None and row.get("previous") is not None:
             released_ev_prev.setdefault((ev_l, str(row.get("previous"))), []).append(d_ord)
         if row.get("actual") is not None or row.get("previous") is not None:
@@ -725,10 +730,16 @@ def fetch_us_calendar_for_month(year: int, month: int):
         if len(dt_s) == 10 and ev_l:
             try:
                 d_ord = datetime.date.fromisoformat(dt_s).toordinal()
-                if row.get("actual") is None and row.get("previous") is not None:
-                    prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
-                    if prev_ords and any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
-                        continue
+                if row.get("actual") is None:
+                    rel_ords = released_ev_days.get(ev_l)
+                    has_ref_period = bool(re.search(r"\([^)]+\)", ev_l))
+                    if rel_ords and any(r_ord != d_ord and abs(d_ord - r_ord) <= 4 for r_ord in rel_ords):
+                        if has_ref_period or d_ord <= today_ord:
+                            continue
+                    if row.get("previous") is not None:
+                        prev_ords = released_ev_prev.get((ev_l, str(row.get("previous"))))
+                        if prev_ords and any(0 < (d_ord - p_ord) <= 4 for p_ord in prev_ords):
+                            continue
                 if row.get("actual") is None and row.get("previous") is None:
                     s_ords = solid_ev_days.get(ev_l)
                     if s_ords and any(0 < abs(s_ord - d_ord) <= 3 for s_ord in s_ords):
