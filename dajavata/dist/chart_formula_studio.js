@@ -1030,15 +1030,18 @@
                 const splitIdx = Math.floor(cArr.length * 0.7);
                 const maxEval = cArr.length - 6;
                 const userFns = typeof V.getUserFunctions === 'function' ? V.getUserFunctions() : [];
-                const evalCell = (pObj) => {
+                const hasDualDir = formula.kind !== 'signal' && !!formula.buySignalCode && !!formula.sellSignalCode;
+                const defaultSellOnly = formula.kind !== 'signal' && !formula.buySignalCode && !!formula.sellSignalCode;
+                let activeHmDir = ((formula.kind === 'signal' && formula.side === 'sell') || defaultSellOnly) ? 'sell' : 'buy';
+                const evalCell = (pObj, dirMode) => {
                     const testF = { ...formula, params: pObj };
                     const res = eng.evaluateFormula(testF, cArr, userFns, null, { isOverseas: !!state.isOverseas });
-                    if (!res) return { n: 0, isAvg: 0, oosAvg: 0 };
-                    const sellOnly = formula.kind !== 'signal' && !formula.buySignalCode && !!formula.sellSignalCode;
+                    if (!res) return { n: 0, isAvg: 0, oosAvg: 0, oosN: 0, boundaryExcl: 0 };
+                    const useSell = dirMode === 'sell';
                     const idxs = formula.kind === 'signal'
                         ? (Array.isArray(res.indices) ? res.indices : [])
-                        : (sellOnly ? (Array.isArray(res.sellIndices) ? res.sellIndices : []) : (Array.isArray(res.buyIndices) ? res.buyIndices : []));
-                    const dirSign = ((formula.kind === 'signal' && (res.side || formula.side) === 'sell') || sellOnly) ? -1 : 1;
+                        : (useSell ? (Array.isArray(res.sellIndices) ? res.sellIndices : []) : (Array.isArray(res.buyIndices) ? res.buyIndices : []));
+                    const dirSign = ((formula.kind === 'signal' && (res.side || formula.side) === 'sell') || useSell) ? -1 : 1;
                     let isSum = 0, isN = 0, oosSum = 0, oosN = 0, boundaryExcl = 0;
                     idxs.forEach(i => {
                         if (i < 0 || i > maxEval) return;
@@ -1052,20 +1055,6 @@
                     });
                     return { n: isN + oosN, isAvg: isN ? isSum / isN : 0, oosAvg: oosN ? oosSum / oosN : 0, oosN, boundaryExcl };
                 };
-                let totalBoundaryExcl = 0;
-                const rowsHtml = v2List.map(v2 => {
-                    const cells = v1List.map(v1 => {
-                        const pTest = { ...curP, [k1]: v1 };
-                        if (k2) pTest[k2] = v2;
-                        const st = evalCell(pTest);
-                        totalBoundaryExcl += (st.boundaryExcl || 0);
-                        const stable = st.n >= 3 && st.isAvg > 0 && st.oosAvg > 0;
-                        const cls = st.n < 2 ? 'is-empty' : (stable ? 'is-stable' : (st.oosAvg > 0 ? 'is-pos' : 'is-neg'));
-                        const txt = st.n < 2 ? '-' : `${st.oosAvg >= 0 ? '+' : ''}${st.oosAvg.toFixed(1)}%`;
-                        return `<button type="button" class="cfs-hm-cell ${cls}" data-hm-v1="${esc(v1)}"${k2 ? ` data-hm-v2="${esc(v2)}"` : ''} title="${esc(k1)}=${esc(v1)}${k2 ? `, ${esc(k2)}=${esc(v2)}` : ''} · IS ${st.isAvg.toFixed(2)}% / OOS ${st.oosAvg.toFixed(2)}% (${st.n}회) · 클릭 적용">${txt}</button>`;
-                    }).join('');
-                    return `<tr>${k2 ? `<th>${esc(v2)}</th>` : ''}${cells}</tr>`;
-                }).join('');
                 const fmtOosDate = (t) => {
                     if (!t) return '-';
                     if (typeof t === 'string') return t;
@@ -1078,33 +1067,82 @@
                 };
                 const firstOosDate = fmtOosDate(cArr[splitIdx] && cArr[splitIdx].time);
                 const lastBarDate = fmtOosDate(cArr[cArr.length - 1] && cArr[cArr.length - 1].time);
-                gridSlot.innerHTML = `
-                    <div class="cfs-hm-caption">셀 클릭 시 변수 즉시 적용 · 녹색 = IS·OOS 동시 플러스 안정 평원 (OOS +5봉 기대값)</div>
-                    <table class="cfs-hm-table" id="cfs-pp-heatmap">
-                        <thead><tr>${k2 ? `<th>${esc(k2)}\\${esc(k1)}</th>` : ''}${v1List.map(v1 => `<th>${esc(v1)}</th>`).join('')}</tr></thead>
-                        <tbody>${rowsHtml}</tbody>
-                    </table>
-                    <details id="cfs-pp-audit-panel" style="margin-top:8px; padding:6px 9px; border-radius:8px; border:1px solid rgba(148,163,184,0.22); font-size:11px;">
-                        <summary style="cursor:pointer; font-weight:700; user-select:none;">🔍 검증 시점 확인창 (최초 OOS 날짜 · 경계 제외 ${totalBoundaryExcl}건)</summary>
-                        <div style="margin-top:6px; line-height:1.55; opacity:0.9;">
-                            • 전체 표본: <b>${cArr.length}봉</b> (IS 0~${splitIdx - 1} / OOS ${splitIdx}~${cArr.length - 1})<br>
-                            • 최초 OOS 시작일: <b>${esc(firstOosDate)}</b> · 마지막 확정 봉: <b>${esc(lastBarDate)}</b><br>
-                            • IS/OOS 경계 걸침 제외: <b>${totalBoundaryExcl}건</b> (IS 시그널의 +5봉이 OOS에 걸치면 인과성 엄수 위해 제외)
+                const renderHeatmap = () => {
+                    const liveP = { ...curP };
+                    const curInp1 = pop.querySelector(`input[data-pp-key="${k1}"]`);
+                    if (curInp1 && Number.isFinite(Number(curInp1.value))) liveP[k1] = Number(curInp1.value);
+                    if (k2) {
+                        const curInp2 = pop.querySelector(`input[data-pp-key="${k2}"]`);
+                        if (curInp2 && Number.isFinite(Number(curInp2.value))) liveP[k2] = Number(curInp2.value);
+                    }
+                    let totalBoundaryExcl = 0;
+                    let totalCells = 0;
+                    let stableCount = 0;
+                    const rowsHtml = v2List.map(v2 => {
+                        const cells = v1List.map(v1 => {
+                            totalCells++;
+                            const pTest = { ...curP, [k1]: v1 };
+                            if (k2) pTest[k2] = v2;
+                            const st = evalCell(pTest, activeHmDir);
+                            totalBoundaryExcl += (st.boundaryExcl || 0);
+                            const stable = st.n >= 3 && st.isAvg > 0 && st.oosAvg > 0;
+                            if (stable) stableCount++;
+                            const isCur = Math.abs(Number(v1) - Number(liveP[k1])) < 1e-6 && (!k2 || Math.abs(Number(v2) - Number(liveP[k2])) < 1e-6);
+                            const cls = (st.n < 2 ? 'is-empty' : (stable ? 'is-stable' : (st.oosAvg > 0 ? 'is-pos' : 'is-neg'))) + (isCur ? ' is-current' : '');
+                            const txt = st.n < 2 ? '-' : `${st.oosAvg >= 0 ? '+' : ''}${st.oosAvg.toFixed(1)}%`;
+                            return `<button type="button" class="cfs-hm-cell ${cls}" data-hm-v1="${esc(v1)}"${k2 ? ` data-hm-v2="${esc(v2)}"` : ''} title="${esc(k1)}=${esc(v1)}${k2 ? `, ${esc(k2)}=${esc(v2)}` : ''}${isCur ? ' (현재값)' : ''} · ${activeHmDir === 'sell' ? '매도' : '매수'} IS ${st.isAvg.toFixed(2)}% / OOS ${st.oosAvg.toFixed(2)}% (${st.n}회) · 클릭 적용">${txt}</button>`;
+                        }).join('');
+                        return `<tr>${k2 ? `<th>${esc(v2)}</th>` : ''}${cells}</tr>`;
+                    }).join('');
+                    const stablePct = totalCells > 0 ? Math.round((stableCount / totalCells) * 100) : 0;
+                    const dirToggleHtml = hasDualDir ? `
+                        <span class="cfs-hm-dir-group" style="display:inline-flex; gap:4px; margin-left:auto;">
+                            <button type="button" class="cfs-hm-dir-btn${activeHmDir === 'buy' ? ' is-active' : ''}" data-hm-dir="buy" style="padding:2px 7px; border-radius:6px; font-size:10.5px; cursor:pointer; border:1px solid rgba(148,163,184,0.35); background:transparent; color:inherit;">매수</button>
+                            <button type="button" class="cfs-hm-dir-btn${activeHmDir === 'sell' ? ' is-active' : ''}" data-hm-dir="sell" style="padding:2px 7px; border-radius:6px; font-size:10.5px; cursor:pointer; border:1px solid rgba(148,163,184,0.35); background:transparent; color:inherit;">매도</button>
+                        </span>` : '';
+                    gridSlot.innerHTML = `
+                        <div class="cfs-hm-caption" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+                            <span>셀 클릭 즉시 적용 · 안정 평원 <b>${stableCount}/${totalCells}셀 (${stablePct}%)</b> · 황금테=현재값 (${activeHmDir === 'sell' ? '매도' : '매수'} OOS +5봉)</span>
+                            ${dirToggleHtml}
                         </div>
-                    </details>
-                `;
-                gridSlot.style.display = 'block';
-                gridSlot.querySelectorAll('.cfs-hm-cell').forEach(cell => {
-                    cell.addEventListener('click', () => {
-                        const inp1 = pop.querySelector(`input[data-pp-key="${k1}"]`);
-                        if (inp1) inp1.value = cell.getAttribute('data-hm-v1');
-                        if (k2) {
-                            const inp2 = pop.querySelector(`input[data-pp-key="${k2}"]`);
-                            if (inp2) inp2.value = cell.getAttribute('data-hm-v2');
-                        }
-                        scheduleLivePreview();
+                        <table class="cfs-hm-table" id="cfs-pp-heatmap">
+                            <thead><tr>${k2 ? `<th>${esc(k2)}\\${esc(k1)}</th>` : ''}${v1List.map(v1 => `<th>${esc(v1)}</th>`).join('')}</tr></thead>
+                            <tbody>${rowsHtml}</tbody>
+                        </table>
+                        <details id="cfs-pp-audit-panel" style="margin-top:8px; padding:6px 9px; border-radius:8px; border:1px solid rgba(148,163,184,0.22); font-size:11px;">
+                            <summary style="cursor:pointer; font-weight:700; user-select:none;">🔍 검증 시점 확인창 (최초 OOS 날짜 · 경계 제외 ${totalBoundaryExcl}건)</summary>
+                            <div style="margin-top:6px; line-height:1.55; opacity:0.9;">
+                                • 전체 표본: <b>${cArr.length}봉</b> (IS 0~${splitIdx - 1} / OOS ${splitIdx}~${cArr.length - 1})<br>
+                                • 최초 OOS 시작일: <b>${esc(firstOosDate)}</b> · 마지막 확정 봉: <b>${esc(lastBarDate)}</b><br>
+                                • 안정 평원 비율: <b>${stableCount}/${totalCells}셀 (${stablePct}%)</b> · 방향: <b>${activeHmDir === 'sell' ? '매도(Short)' : '매수(Long)'}</b><br>
+                                • IS/OOS 경계 걸침 제외: <b>${totalBoundaryExcl}건</b> (IS 시그널의 +5봉이 OOS에 걸치면 인과성 엄수 위해 제외)
+                            </div>
+                        </details>
+                    `;
+                    gridSlot.style.display = 'block';
+                    gridSlot.querySelectorAll('[data-hm-dir]').forEach(dbtn => {
+                        dbtn.addEventListener('click', () => {
+                            const nextDir = dbtn.getAttribute('data-hm-dir') === 'sell' ? 'sell' : 'buy';
+                            if (nextDir === activeHmDir) return;
+                            activeHmDir = nextDir;
+                            renderHeatmap();
+                        });
                     });
-                });
+                    gridSlot.querySelectorAll('.cfs-hm-cell').forEach(cell => {
+                        cell.addEventListener('click', () => {
+                            const inp1 = pop.querySelector(`input[data-pp-key="${k1}"]`);
+                            if (inp1) inp1.value = cell.getAttribute('data-hm-v1');
+                            if (k2) {
+                                const inp2 = pop.querySelector(`input[data-pp-key="${k2}"]`);
+                                if (inp2) inp2.value = cell.getAttribute('data-hm-v2');
+                            }
+                            gridSlot.querySelectorAll('.cfs-hm-cell.is-current').forEach(el => el.classList.remove('is-current'));
+                            cell.classList.add('is-current');
+                            scheduleLivePreview();
+                        });
+                    });
+                };
+                renderHeatmap();
             });
         }
         const editBtn = pop.querySelector('#cfs-pp-edit');

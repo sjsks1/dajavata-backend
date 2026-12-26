@@ -846,6 +846,9 @@
                         <button type="button" class="mn-pill-btn" id="mn-copy-premarket-brief" style="padding:8px 12px; font-weight:800; white-space:nowrap;" title="장전 레짐·반도체·공포탐욕·ADR·D-7 의무보유 요약을 클립보드에 1클릭 복사">
                             📋 장전 브리핑 복사
                         </button>
+                        <button type="button" class="mn-pill-btn" id="mn-save-brief-to-trader" style="padding:8px 12px; font-weight:800; white-space:nowrap;" title="장전 브리핑을 내 트레이더 룸 오늘의 시황 메모(sessionNotes) 상단에 자동 저장">
+                            📝 트레이더 메모 저장
+                        </button>
                         <button type="button" class="mn-pill-btn active" data-mn-open-calc-risk="${regimeCfg.riskPct}" style="padding:8px 14px; font-weight:800; white-space:nowrap;">
                             📐 권장 ${regimeCfg.riskPct}R로 리스크 계산기 열기 →
                         </button>
@@ -2251,10 +2254,7 @@
             `;
 
             root.addEventListener('click', (ev) => {
-                const copyBriefBtn = ev.target.closest('#mn-copy-premarket-brief');
-                if (copyBriefBtn && state.data) {
-                    // [v163 PLS-01 & UX-01] Extract from actual market_note_cache.json schema & await clipboard result
-                    const d = state.data;
+                const buildPremarketBriefPayload = (d) => {
                     const obD = d.overnight_board || {};
                     const sentD = d.sentiment_adr || {};
                     const lkD = d.lockup_schedule || {};
@@ -2268,15 +2268,20 @@
                     const confirmedCnt = Array.isArray(lkD.items) ? lkD.items.length : 0;
                     const upcomingCnt = Array.isArray(lkD.upcomingEstimated) ? lkD.upcomingEstimated.length : 0;
                     const provCopy = resolvePulseProvenance(d);
+                    const headerLine = `[DAJAVATA 장전 브리핑 · 기준일 ${provCopy.basisDate} · 수집 ${provCopy.collectedAt}]`;
                     const lines = [
-                        `[DAJAVATA 장전 브리핑 · 기준일 ${provCopy.basisDate} · 수집 ${provCopy.collectedAt}]`,
+                        headerLine,
                         `• 장전 레짐: ${regTxt || '중립'}`,
                         `• 미국 반도체 6인방 평균: ${semiAvgStr}${obD.diagnosis ? ` (${obD.diagnosis})` : ''}`,
                         `• 공포·탐욕: KR ${krFg.score != null ? krFg.score : '-'}점(${krFg.label || '-'}) / US ${usFg.score != null ? usFg.score : '-'}점(${usFg.label || '-'})`,
                         `• 20일 ADR: 코스피 ${kpAdr} / 코스닥 ${kqAdr}`,
                         `• SEIBro 의무보유 해제: 최근 45일 확정 ${confirmedCnt}건 · 향후 60일 예정 ${upcomingCnt}건`
                     ];
-                    const payloadTxt = lines.join('\n');
+                    return { headerLine, payloadTxt: lines.join('\n') };
+                };
+                const copyBriefBtn = ev.target.closest('#mn-copy-premarket-brief');
+                if (copyBriefBtn && state.data) {
+                    const { payloadTxt } = buildPremarketBriefPayload(state.data);
                     (async () => {
                         let ok = false;
                         try {
@@ -2288,6 +2293,28 @@
                         copyBriefBtn.textContent = ok ? '✅ 브리핑 복사됨' : '⚠️ 클립보드 권한 거부';
                         setTimeout(() => { copyBriefBtn.textContent = '📋 장전 브리핑 복사'; }, 2000);
                     })();
+                    return;
+                }
+                // [v166 U-09b] Save provenance-tagged premarket brief directly into Trader Room sessionNotes
+                const saveBriefBtn = ev.target.closest('#mn-save-brief-to-trader');
+                if (saveBriefBtn && state.data) {
+                    try {
+                        const { headerLine, payloadTxt } = buildPremarketBriefPayload(state.data);
+                        const DB_KEY = 'dajavata_trader_db_v1';
+                        const raw = localStorage.getItem(DB_KEY);
+                        const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [], sessionNotes: '' };
+                        const prev = String(db.sessionNotes || '').trim();
+                        if (!prev.includes(headerLine)) {
+                            db.sessionNotes = prev ? `${payloadTxt}\n\n${prev}` : payloadTxt;
+                            localStorage.setItem(DB_KEY, JSON.stringify(db));
+                            try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev2) {}
+                        }
+                        saveBriefBtn.textContent = '✅ 트레이더 메모 저장됨';
+                        setTimeout(() => { saveBriefBtn.textContent = '📝 트레이더 메모 저장'; }, 2200);
+                    } catch (e) {
+                        saveBriefBtn.textContent = '⚠️ 저장 실패';
+                        setTimeout(() => { saveBriefBtn.textContent = '📝 트레이더 메모 저장'; }, 2000);
+                    }
                     return;
                 }
                 const riskCalcBtn = ev.target.closest('[data-mn-open-calc-risk]');

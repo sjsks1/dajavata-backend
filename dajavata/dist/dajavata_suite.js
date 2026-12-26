@@ -2745,7 +2745,7 @@
                                     <div id="dj-xr-frontier-box" style="margin-top:12px; padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(139,92,246,0.28)'}; background:${isLightMode ? '#ffffff' : 'rgba(15,23,42,0.48)'};">
                                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
                                             <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">🧭 효율적 투자선 (Efficient Frontier · 위험 vs 수익 포지션)</strong>
-                                            <span style="font-size:11px; color:${isLightMode ? '#475569' : '#94a3b8'};">좌상단일수록 저변동·고수익 우위 (0-API 클라이언트 공분산 연산)</span>
+                                            <span style="font-size:11px; color:${isLightMode ? '#475569' : '#94a3b8'};">점 클릭 시 주문표 즉시 전환 · 좌상단일수록 저변동·고수익 우위</span>
                                         </div>
                                         <svg viewBox="0 0 ${W} ${H}" style="width:100%; max-height:175px; display:block;" role="img" aria-label="효율적 투자선 SVG 차트">
                                             <line x1="${pL}" y1="${H - pB}" x2="${W - pR}" y2="${H - pB}" stroke="${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.28)'}" stroke-width="1"/>
@@ -2754,6 +2754,7 @@
                                             ${envPath ? `<path d="${envPath}" fill="none" stroke="${isLightMode ? '#0284c7' : '#38bdf8'}" stroke-width="2" stroke-dasharray="4 3"/>` : ''}
                                             ${(() => {
                                                 const placed = [];
+                                                const curMode = xrayState.allocMode || 'current';
                                                 return markers.map(m => {
                                                     const mx = xOf(m.vol);
                                                     const my = yOf(m.ret);
@@ -2763,12 +2764,14 @@
                                                         if (Math.hypot(pr.x - mx, pr.y - my) < 16) dy = pr.dy > 0 ? -9 : 12;
                                                     });
                                                     placed.push({ x: mx, y: my, dy });
+                                                    const isSelectedMode = curMode === m.id;
                                                     return `
-                                                <g>
-                                                    <circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="5.5" fill="${m.color}" stroke="${isLightMode ? '#ffffff' : '#0f172a'}" stroke-width="1.8">
-                                                        <title>${m.label}: 변동성 ${m.vol.toFixed(1)}% / 연수익 ${m.ret.toFixed(1)}%</title>
+                                                <g data-xr-frontier-mode="${m.id}" role="button" tabindex="0" style="cursor:pointer;" aria-label="${m.label} 리밸런싱 주문표로 전환">
+                                                    ${isSelectedMode ? `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="9" fill="none" stroke="${m.color}" stroke-width="1.6" stroke-dasharray="2 2"/>` : ''}
+                                                    <circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="6" fill="${m.color}" stroke="${isLightMode ? '#ffffff' : '#0f172a'}" stroke-width="1.8">
+                                                        <title>${m.label}: 변동성 ${m.vol.toFixed(1)}% / 연수익 ${m.ret.toFixed(1)}% · 클릭 시 주문표 전환</title>
                                                     </circle>
-                                                    <text x="${(flipLeft ? mx - 7 : mx + 7).toFixed(1)}" y="${(my + dy).toFixed(1)}" text-anchor="${flipLeft ? 'end' : 'start'}" font-size="10.5" font-weight="800" fill="${isLightMode ? '#0f172a' : '#f8fafc'}">${m.label}</text>
+                                                    <text x="${(flipLeft ? mx - 8 : mx + 8).toFixed(1)}" y="${(my + dy).toFixed(1)}" text-anchor="${flipLeft ? 'end' : 'start'}" font-size="10.5" font-weight="800" fill="${isLightMode ? '#0f172a' : '#f8fafc'}">${m.label}</text>
                                                 </g>`;
                                                 }).join('');
                                             })()}
@@ -3572,6 +3575,26 @@
             btn.addEventListener('click', () => {
                 xrayState.allocMode = btn.getAttribute('data-xr-alloc-mode') || 'current';
                 renderPortfolioXRay(targetEl);
+            });
+        });
+
+        // [v166 U-07] Interactive Efficient Frontier SVG markers -> switch DiscreteAllocation mode & scroll
+        targetEl.querySelectorAll('[data-xr-frontier-mode]').forEach(node => {
+            const activateMode = () => {
+                const nextMode = node.getAttribute('data-xr-frontier-mode') || 'current';
+                xrayState.allocMode = nextMode;
+                renderPortfolioXRay(targetEl);
+                const discBox = targetEl.querySelector('#dj-xr-discrete-box');
+                if (discBox && typeof discBox.scrollIntoView === 'function') {
+                    try { discBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+                }
+            };
+            node.addEventListener('click', activateMode);
+            node.addEventListener('keydown', (ke) => {
+                if (ke.key === 'Enter' || ke.key === ' ') {
+                    ke.preventDefault();
+                    activateMode();
+                }
             });
         });
 
@@ -5623,6 +5646,19 @@
             console.warn('openXrayWithHoldings error:', e);
             return false;
         }
+    }
+
+    // [v166 U-01] Re-render visible Portfolio X-Ray cleanly when Dark/Light theme toggles
+    if (!window._djSuiteThemeListenerBound) {
+        window._djSuiteThemeListenerBound = true;
+        window.addEventListener('dajavata:theme-changed', () => {
+            try {
+                const xrayWrap = document.getElementById('dj-analytics-xray-pane');
+                if (xrayWrap && xrayWrap.dataset.rendered === '1' && xrayWrap.offsetParent !== null) {
+                    renderPortfolioXRay(xrayWrap);
+                }
+            } catch (e) {}
+        });
     }
 
     window.DajavataSuite = {

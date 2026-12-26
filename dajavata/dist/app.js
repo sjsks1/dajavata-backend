@@ -2889,15 +2889,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     renderTable(window.allBookPosts || [], 'books');
                 });
             });
-            // [v162 U-14] Unified Trading Principles Drawer (view all 1-line rules, Markdown copy & batch pin to Trader Checklist)
+            // [v162 U-14 / v166 U-11a] Unified Trading Principles Drawer (view all 1-line rules, per-rule delete, Markdown copy & batch pin)
             const drawerBtn = filterRow.querySelector('#books-principles-drawer-btn');
             const drawerEl = filterRow.querySelector('#books-principles-drawer');
             if (drawerBtn && drawerEl) {
-                drawerBtn.addEventListener('click', () => {
-                    if (drawerEl.style.display !== 'none') {
-                        drawerEl.style.display = 'none';
-                        return;
-                    }
+                const renderPrinciplesDrawer = () => {
                     let bpAll = {};
                     try { bpAll = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}') || {}; } catch (e) {}
                     const booksMap = new Map((window.allBookPosts || []).map(b => [String(b.id), b]));
@@ -2918,11 +2914,40 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                         ${rules.length ? `
                             <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:6px; font-size:12.5px; color:var(--text-main);">
-                                ${rules.map(r => `<li><b>${escapeHtml(r.title)}</b>${r.rating ? ` (★${r.rating})` : ''}: ${escapeHtml(r.memo)}</li>`).join('')}
+                                ${rules.map(r => `<li style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;"><span><b>${escapeHtml(r.title)}</b>${r.rating ? ` (★${r.rating})` : ''}: ${escapeHtml(r.memo)}</span><button type="button" class="book-snap-btn" data-book-rule-del="${escapeHtml(r.id)}" style="padding:2px 7px; font-size:11px;" title="이 도서의 1줄 원칙 삭제 및 체크리스트 고정 해제">✕ 해제</button></li>`).join('')}
                             </ul>
                         ` : '<div style="font-size:12px; color:var(--text-muted);">저장된 1줄 매매 원칙이 아직 없습니다. 각 서평 상세 페이지의 "내 독서 트래커"에서 원칙을 적어두면 여기에 자동으로 모입니다.</div>'}
                     `;
                     drawerEl.style.display = 'block';
+                    drawerEl.querySelectorAll('[data-book-rule-del]').forEach(delBtn => {
+                        delBtn.addEventListener('click', () => {
+                            const bid = String(delBtn.getAttribute('data-book-rule-del') || '');
+                            const targetRule = rules.find(x => String(x.id) === bid);
+                            try {
+                                let curBp = {};
+                                try { curBp = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}') || {}; } catch (e) {}
+                                if (curBp[bid]) {
+                                    delete curBp[bid].memo;
+                                    delete curBp[bid].note;
+                                    localStorage.setItem('dajavata_books_prefs_v1', JSON.stringify(curBp));
+                                }
+                                if (targetRule) {
+                                    const DB_KEY = 'dajavata_trader_db_v1';
+                                    const raw = localStorage.getItem(DB_KEY);
+                                    if (raw) {
+                                        const db = JSON.parse(raw);
+                                        if (Array.isArray(db.focusList)) {
+                                            const exactTxt = `[북리뷰 원칙 · ${targetRule.title}] ${targetRule.memo}`;
+                                            db.focusList = db.focusList.filter(c => !(c && String(c.text || '').trim() === exactTxt));
+                                            localStorage.setItem(DB_KEY, JSON.stringify(db));
+                                        }
+                                    }
+                                }
+                                try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev) {}
+                            } catch (e) {}
+                            renderPrinciplesDrawer();
+                        });
+                    });
                     const copyMd = drawerEl.querySelector('#books-drawer-copy-md');
                     if (copyMd) {
                         copyMd.addEventListener('click', async () => {
@@ -2962,6 +2987,13 @@ document.addEventListener('DOMContentLoaded', () => {
                             } catch (e) {}
                         });
                     }
+                };
+                drawerBtn.addEventListener('click', () => {
+                    if (drawerEl.style.display !== 'none') {
+                        drawerEl.style.display = 'none';
+                        return;
+                    }
+                    renderPrinciplesDrawer();
                 });
             }
 
@@ -5477,6 +5509,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const icon = footerThemeToggle && footerThemeToggle.querySelector('i');
             if (icon) icon.className = 'ph ph-sun';
         }
+        try { window.dispatchEvent(new CustomEvent('dajavata:theme-changed', { detail: { isLight } })); } catch (e) {}
     }
     if (footerThemeToggle) {
         applySavedThemePreference();

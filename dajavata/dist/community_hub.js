@@ -2982,6 +2982,57 @@
         '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24'
     ]);
 
+    // [v166 U-09a] Holiday-aware next-open / close countdown pill for KR & US markets
+    function buildHolidayAwareCountdownText() {
+        const fmtDur = (totalMins) => {
+            const safe = Math.max(1, Math.round(totalMins));
+            const d = Math.floor(safe / 1440);
+            const h = Math.floor((safe % 1440) / 60);
+            const m = safe % 60;
+            if (d >= 1) return `${d}일 ${h}시간`;
+            if (h >= 1) return m > 0 ? `${h}시간 ${m}분` : `${h}시간`;
+            return `${m}분`;
+        };
+        const shiftYmd = (ymd, addDays) => {
+            const parts = String(ymd || '').split('-').map(Number);
+            if (parts.length !== 3 || !parts[0]) return { ymd: '', dow: 1 };
+            const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + addDays));
+            const outYmd = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+            return { ymd: outYmd, dow: dt.getUTCDay() };
+        };
+        const calcOne = (tz, holidays, delayedSet, defaultOpen, closeMin) => {
+            const t = getTzParts(tz);
+            if (!t.ymd) return '';
+            const isHolToday = t.isWeekend || holidays.has(t.ymd);
+            const todayOpen = (delayedSet && delayedSet.has(t.ymd)) ? 600 : defaultOpen;
+            if (!isHolToday) {
+                if (t.mins >= todayOpen && t.mins < closeMin) {
+                    return `장중·마감 ${fmtDur(closeMin - t.mins)}`;
+                }
+                if (t.mins < todayOpen) {
+                    return `개장 ${fmtDur(todayOpen - t.mins)}전`;
+                }
+            }
+            for (let d = 1; d <= 10; d++) {
+                const nxt = shiftYmd(t.ymd, d);
+                if (nxt.dow !== 0 && nxt.dow !== 6 && !holidays.has(nxt.ymd)) {
+                    const nxtOpen = (delayedSet && delayedSet.has(nxt.ymd)) ? 600 : defaultOpen;
+                    const diffMin = d * 1440 - t.mins + nxtOpen;
+                    return `개장 ${fmtDur(diffMin)}전${nxtOpen === 600 ? '(10시)' : ''}`;
+                }
+            }
+            return '휴장';
+        };
+        try {
+            const kr = calcOne('Asia/Seoul', KRX_HOLIDAYS_2026_2027, KRX_DELAYED_OPEN_10AM, 540, 930);
+            const us = calcOne('America/New_York', US_HOLIDAYS_2026_2027, null, 570, 960);
+            if (!kr && !us) return '';
+            return `⏱️ 🇰🇷 ${kr} · 🇺🇸 ${us}`;
+        } catch (e) {
+            return '';
+        }
+    }
+
     function getLiveMarketStatus(mktType, apiStatus) {
         // 주의: 과거 장중에 저장된 정적 스냅샷의 apiStatus='OPEN'이 장마감 이후까지 남아 '장중·실시간'으로 오표기되지 않도록
         //       항상 현지 거래소 실시간 시각을 1차 기준으로 판정하고, 공휴일/특별개장 캘린더 및 apiStatus==='CLOSE'를 반영합니다.
@@ -4623,6 +4674,10 @@
                         </h2>
                         <span style="font-size:11.5px; color:#94a3b8;">한국(KST) · 미국(ET) · 유럽(CET) 현지 거래소 개장 시간 자동 연동</span>
                         ${syncTimeBadge}
+                        ${(() => {
+                            const cdTxt = buildHolidayAwareCountdownText();
+                            return cdTxt ? `<span id="mh-session-countdown-pill" class="mh-cmd-chip is-info" title="KRX·NYSE 2026~2027 공식 휴장일 및 특별개장(10:00) 자동 반영">${esc(cdTxt)}</span>` : '';
+                        })()}
                         ${liveRefreshBtn}
                     </div>
                     <div class="al-pill-group">

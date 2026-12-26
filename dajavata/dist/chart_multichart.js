@@ -3906,6 +3906,13 @@
                 } catch (e) {}
             }
             window.ChartScanner.selectStock(it.code, it.name, { tfOverride: scannerTf });
+            // [v166 U-04] Also hand off active per-tile Compare symbol when present
+            if (it.compare && it.compare.code && typeof window.ChartScanner.applyCompare === 'function') {
+                const cmpCopy = { code: it.compare.code, name: it.compare.name || it.compare.code };
+                setTimeout(() => {
+                    try { window.ChartScanner.applyCompare(cmpCopy.code, cmpCopy.name); } catch (e) {}
+                }, 420);
+            }
         }
     }
 
@@ -3941,6 +3948,21 @@
         if (mainResizer) mainResizer.style.display = 'none';
         const btn = document.getElementById('cs-btn-multichart');
         if (btn) btn.classList.add('active');
+        // [v166 U-04] Number keys 1..6 toggle tile analysis panel when MultiChart is open & no input focused
+        if (!window._csMcDigitKeyHandler) {
+            window._csMcDigitKeyHandler = (ev) => {
+                if (!state.open || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+                const tag = (document.activeElement && document.activeElement.tagName) || '';
+                if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
+                const d = Number(ev.key);
+                if (d >= 1 && d <= state.layout) {
+                    const slot = d - 1;
+                    state.analyzedSlot = state.analyzedSlot === slot ? null : slot;
+                    renderTileAnalysisPanel(state.analyzedSlot);
+                }
+            };
+            document.addEventListener('keydown', window._csMcDigitKeyHandler);
+        }
         renderGrid();
     }
 

@@ -17111,6 +17111,9 @@
                                     <tr><td style="padding:4px 6px; opacity:0.82;">체결·통계 분리</td><td style="padding:4px 6px; text-align:right;">리플레이 시점 종가 체결 · 실매매 통계 미혼입</td></tr>
                                 </tbody>
                             </table>
+                            <div style="display:flex; justify-content:flex-end; margin-top:6px;">
+                                <button type="button" class="cs-dsb-btn" id="cs-rprep-copy-audit" style="padding:3px 9px; font-size:11px;" title="인과 검증 시점·표본·성과 요약을 마크다운으로 클립보드 복사">📋 검증 로그 복사</button>
+                            </div>
                         </details>
                     `;
                 })()}
@@ -17132,6 +17135,30 @@
         ov._csModalClose = closeReportModal;
         ov.querySelector('#cs-rprep-close').addEventListener('click', closeReportModal);
         ov.querySelector('#cs-rprep-ok').addEventListener('click', closeReportModal);
+        // [v166 U-02] 1-click Markdown causal verification log copy
+        const copyAuditBtn = ov.querySelector('#cs-rprep-copy-audit');
+        if (copyAuditBtn) {
+            copyAuditBtn.addEventListener('click', async () => {
+                const rows = Array.from(ov.querySelectorAll('#cs-rprep-audit-panel tbody tr')).map(tr => {
+                    const tds = tr.querySelectorAll('td');
+                    return tds.length >= 2 ? `- **${tds[0].textContent.trim()}**: ${tds[1].textContent.trim()}` : '';
+                }).filter(Boolean);
+                const md = [
+                    `### 🔍 DAJAVATA 바 리플레이 검증 로그 — ${stock ? `${stock.name} (${stock.code})` : ''}`,
+                    `- **성과 요약**: 총 ${pp.trades}회 (승률 ${winRate.toFixed(1)}%) · 누적 ${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}% · MDD -${(pp.maxDd || 0).toFixed(2)}%`,
+                    ...rows
+                ].join('\n');
+                let ok = false;
+                try {
+                    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                        await navigator.clipboard.writeText(md);
+                        ok = true;
+                    }
+                } catch (e) { ok = false; }
+                copyAuditBtn.textContent = ok ? '✅ 검증 로그 복사됨' : '⚠️ 복사 권한 확인';
+                setTimeout(() => { copyAuditBtn.textContent = '📋 검증 로그 복사'; }, 1800);
+            });
+        }
         const saveJrBtn = ov.querySelector('#cs-rprep-save-journal');
         if (saveJrBtn) {
             saveJrBtn.addEventListener('click', () => {

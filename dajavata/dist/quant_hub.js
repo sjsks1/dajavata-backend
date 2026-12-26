@@ -2705,40 +2705,57 @@
                 </div>
             </div>
 
-            <!-- 4.5. [v162 U-13] 이번 주 내 관심종목 일정 스트립 (향후 7일 · 0-API) -->
+            <!-- 4.5. [v162 U-13 / v166 U-10b] 이번 주 내 관심종목 일정 스트립 (5대 카테고리 전수 스캔 · 크로스 먼스 · 내 종목만 .ics) -->
             ${(() => {
                 try {
-                    // [v163 CAL-01 / v165 P2-04] Cross-month (todayYm -> end7Ym) 7-day watchlist catalyst strip using unified myTickerSet/isMyEv
                     const todayMs = new Date(`${todayStr}T00:00:00+09:00`).getTime();
                     const end7Ms = todayMs + 7 * 86400000;
+                    const todayYm = todayStr.slice(0, 7);
                     const end7Ym = new Date(end7Ms + 9 * 3600000).toISOString().slice(0, 7);
-                    const weekCandidates = [...(rawList || [])];
-                    if (end7Ym && end7Ym !== ym) {
-                        const nextMonthData = (mkt === 'US')
-                            ? (monthsMap[end7Ym] || state.calDynamicMonths[end7Ym])
-                            : (typeof buildKrCalendarForMonth === 'function' ? buildKrCalendarForMonth(end7Ym) : null);
-                        if (nextMonthData && Array.isArray(nextMonthData[state.calCategory])) {
-                            weekCandidates.push(...nextMonthData[state.calCategory]);
-                        }
+                    const ymList = Array.from(new Set([todayYm, end7Ym].filter(Boolean)));
+                    const allCats = [
+                        { key: 'earnings', label: '실적' },
+                        { key: 'ipos', label: 'IPO' },
+                        { key: 'splits', label: '분할' },
+                        { key: 'dividends', label: '배당' },
+                        { key: 'economic', label: '거시' }
+                    ];
+                    const weekCandidates = [];
+                    ymList.forEach(ymK => {
+                        const mData = (mkt === 'US')
+                            ? (monthsMap[ymK] || state.calDynamicMonths[ymK])
+                            : (typeof buildKrCalendarForMonth === 'function' ? buildKrCalendarForMonth(ymK) : null);
+                        if (!mData) return;
+                        allCats.forEach(cat => {
+                            const arr = Array.isArray(mData[cat.key]) ? mData[cat.key] : [];
+                            arr.forEach(ev => {
+                                if (ev) weekCandidates.push({ ...ev, _catKey: cat.key, _catLabel: cat.label });
+                            });
+                        });
+                    });
+                    if (!weekCandidates.length && Array.isArray(rawList)) {
+                        rawList.forEach(ev => { if (ev) weekCandidates.push({ ...ev, _catKey: state.calCategory, _catLabel: state.calCategory }); });
                     }
                     const seenWeekKey = new Set();
                     const myHits = weekCandidates.filter(ev => {
                         if (!ev || !ev.date || !isMyEv(ev)) return false;
                         const evMs = new Date(`${String(ev.date).slice(0, 10)}T00:00:00+09:00`).getTime();
                         if (!Number.isFinite(evMs) || evMs < todayMs || evMs > end7Ms) return false;
-                        const dk = `${String(ev.date).slice(0, 10)}|${String(ev.code || ev.name || '').toUpperCase()}`;
+                        const dk = `${String(ev.date).slice(0, 10)}|${ev._catKey || ''}|${String(ev.code || ev.name || '').toUpperCase()}`;
                         if (seenWeekKey.has(dk)) return false;
                         seenWeekKey.add(dk);
                         return true;
-                    }).slice(0, 8);
+                    }).sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(0, 12);
+                    state._lastCalMyWeekHits = myHits;
                     if (!myHits.length) return '';
                     return `
                         <div id="qh-cal-my-week-strip" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:9px 13px; border-radius:9px; background:rgba(56,189,248,0.09); border:1px solid rgba(56,189,248,0.34); font-size:12px;">
-                            <strong style="color:var(--text-main);">📌 이번 주 내 종목 일정 (${myHits.length}건):</strong>
-                            ${myHits.map(ev => `<button type="button" class="qh-pill" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}" style="padding:3px 9px; font-size:11.5px;">${esc(String(ev.date).slice(5))} · <b>${esc(ev.name || ev.code)}</b> (${esc(ev.badge || state.calCategory)})</button>`).join('')}
+                            <strong style="color:var(--text-main);">📌 향후 7일 내 종목 일정 (${myHits.length}건 · 5대 카테고리 통합):</strong>
+                            ${myHits.map(ev => `<button type="button" class="qh-pill" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}" style="padding:3px 9px; font-size:11.5px;">${esc(String(ev.date).slice(5))} · <b>${esc(ev.name || ev.code)}</b> (${esc(ev.badge || ev._catLabel || state.calCategory)})</button>`).join('')}
+                            <button type="button" id="qh-cal-my-week-ics" class="qh-pill" style="margin-left:auto; padding:4px 10px; font-size:11.5px; font-weight:800;" title="향후 7일 내 보유·관심종목 일정만 .ics 파일로 저장">📅 내 종목만 .ics</button>
                         </div>
                     `;
-                } catch (e) { return ''; }
+                } catch (e) { state._lastCalMyWeekHits = []; return ''; }
             })()}
 
             <!-- 5. [v152 U-07] US Earnings Beat-Rate 요약 스트립 + Pre/Post Market 2단 보드 -->
@@ -4410,89 +4427,107 @@
             render();
         });
 
-        // [P0-11] 캘린더 .ics 내보내기 (원본 필터 전체 무절단 + 결정적 안정 UID · RFC 5545 준수)
+        // [P0-11 / v166 U-10b] 캘린더 .ics 내보내기 공용 빌더 (전체 + 내 종목만 .ics 공유)
+        const triggerCalIcsDownload = (rawEvents, fileName, calName) => {
+            const yr = state.calYear, mo = state.calMonth;
+            const ymStr = `${yr}-${String(mo).padStart(2, '0')}`;
+            const nextIsoDay = (isoYmd) => {
+                const m = String(isoYmd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                if (!m) return '';
+                const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
+                return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+            };
+            const fnv1aHex = (str) => {
+                let h = 0x811c9dc5;
+                const s = String(str || '');
+                for (let i = 0; i < s.length; i++) {
+                    h ^= s.charCodeAt(i);
+                    h = Math.imul(h, 0x01000193);
+                }
+                return (h >>> 0).toString(16).padStart(8, '0');
+            };
+            const calEvents = [];
+            const uidSeen = Object.create(null);
+            (Array.isArray(rawEvents) ? rawEvents : []).forEach((ev) => {
+                if (!ev) return;
+                const dtMatch = String(ev.date || '').match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+                const dtStr = dtMatch ? dtMatch[1] : (state.calSelectedDate && state.calSelectedDate !== 'ALL' ? state.calSelectedDate : `${ymStr}-01`);
+                const dtCompact = dtStr.replace(/-/g, '');
+                const isEstimated = !!ev.isEstimated;
+                const badgeTxt = String(ev.badge || ev._catLabel || '').trim();
+                const titleTxt = String(ev.title || ev.name || ev.code || '').trim();
+                if (!titleTxt) return;
+                const baseSummary = (badgeTxt && badgeTxt !== titleTxt ? `[${badgeTxt}] ${titleTxt}` : titleTxt);
+                const summary = (isEstimated ? `[예상 일정] ${baseSummary}` : baseSummary).slice(0, 140);
+                const descParts = [dtStr, badgeTxt, titleTxt, String(ev.sub || '').trim()].filter(Boolean);
+                const desc = descParts.join(' | ').slice(0, 280);
+                const dtEnd = nextIsoDay(dtStr);
+                const mktSlug = String(state.market || 'KR').toLowerCase();
+                const typeSlug = String(ev._catKey || ev.type || state.calCategory || 'cal').toLowerCase().replace(/[^a-z0-9]/g, '');
+                const codeSlug = String(ev.code || 'macro').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) || 'item';
+                const sigHash = fnv1aHex(`${dtCompact}|${mktSlug}|${typeSlug}|${codeSlug}|${titleTxt}|${ev.sub || ''}`);
+                const baseUid = `dajavata-${dtCompact}-${mktSlug}-${typeSlug}-${codeSlug}-${sigHash}`;
+                uidSeen[baseUid] = (uidSeen[baseUid] || 0) + 1;
+                const stableUid = uidSeen[baseUid] > 1 ? `${baseUid}-${uidSeen[baseUid]}@dajavata.com` : `${baseUid}@dajavata.com`;
+                calEvents.push({ dt: dtCompact, dtEnd, summary, desc, uid: stableUid, isEstimated });
+            });
+            if (calEvents.length === 0) {
+                alert('내보낼 증시 일정이 없습니다. 다른 날짜나 카테고리를 선택해 주세요.');
+                return false;
+            }
+            const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+            const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+            const lines = [
+                'BEGIN:VCALENDAR',
+                'VERSION:2.0',
+                'PRODID:-//DAJAVATA//Market Calendar//KO',
+                'CALSCALE:GREGORIAN',
+                `X-WR-CALNAME:${calName || 'DAJAVATA 증시 캘린더'}`
+            ];
+            calEvents.forEach(ev => {
+                lines.push(
+                    'BEGIN:VEVENT',
+                    `UID:${ev.uid}`,
+                    `DTSTAMP:${stamp}`,
+                    `DTSTART;VALUE=DATE:${ev.dt}`,
+                    ...(ev.dtEnd ? [`DTEND;VALUE=DATE:${ev.dtEnd}`] : []),
+                    `SUMMARY:[DAJAVATA] ${escIcs(ev.summary)}`,
+                    `DESCRIPTION:${escIcs(ev.desc)}`,
+                    'END:VEVENT'
+                );
+            });
+            lines.push('END:VCALENDAR', '');
+            const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            return true;
+        };
         const icsBtn = container.querySelector('#qh-cal-export-ics');
         if (icsBtn && !icsBtn._qhIcsBound) {
             icsBtn._qhIcsBound = true;
             icsBtn.addEventListener('click', () => {
                 const yr = state.calYear, mo = state.calMonth;
                 const ymStr = `${yr}-${String(mo).padStart(2, '0')}`;
-                const nextIsoDay = (isoYmd) => {
-                    const m = String(isoYmd).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-                    if (!m) return '';
-                    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
-                    return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
-                };
-                const fnv1aHex = (str) => {
-                    let h = 0x811c9dc5;
-                    const s = String(str || '');
-                    for (let i = 0; i < s.length; i++) {
-                        h ^= s.charCodeAt(i);
-                        h = Math.imul(h, 0x01000193);
-                    }
-                    return (h >>> 0).toString(16).padStart(8, '0');
-                };
                 const rawEvents = Array.isArray(state._lastCalDisplayEvents) ? state._lastCalDisplayEvents : [];
-                const calEvents = [];
-                const uidSeen = Object.create(null);
-                rawEvents.forEach((ev) => {
-                    if (!ev) return;
-                    const dtMatch = String(ev.date || '').match(/\b(20\d{2}-\d{2}-\d{2})\b/);
-                    const dtStr = dtMatch ? dtMatch[1] : (state.calSelectedDate && state.calSelectedDate !== 'ALL' ? state.calSelectedDate : `${ymStr}-01`);
-                    const dtCompact = dtStr.replace(/-/g, '');
-                    const isEstimated = !!ev.isEstimated;
-                    const badgeTxt = String(ev.badge || '').trim();
-                    const titleTxt = String(ev.title || ev.name || ev.code || '').trim();
-                    if (!titleTxt) return;
-                    const baseSummary = (badgeTxt && badgeTxt !== titleTxt ? `[${badgeTxt}] ${titleTxt}` : titleTxt);
-                    const summary = (isEstimated ? `[예상 일정] ${baseSummary}` : baseSummary).slice(0, 140);
-                    const descParts = [dtStr, badgeTxt, titleTxt, String(ev.sub || '').trim()].filter(Boolean);
-                    const desc = descParts.join(' | ').slice(0, 280);
-                    const dtEnd = nextIsoDay(dtStr);
-                    const mktSlug = String(state.market || 'KR').toLowerCase();
-                    const typeSlug = String(ev.type || state.calCategory || 'cal').toLowerCase().replace(/[^a-z0-9]/g, '');
-                    const codeSlug = String(ev.code || 'macro').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) || 'item';
-                    const sigHash = fnv1aHex(`${dtCompact}|${mktSlug}|${typeSlug}|${codeSlug}|${titleTxt}|${ev.sub || ''}`);
-                    const baseUid = `dajavata-${dtCompact}-${mktSlug}-${typeSlug}-${codeSlug}-${sigHash}`;
-                    uidSeen[baseUid] = (uidSeen[baseUid] || 0) + 1;
-                    const stableUid = uidSeen[baseUid] > 1 ? `${baseUid}-${uidSeen[baseUid]}@dajavata.com` : `${baseUid}@dajavata.com`;
-                    calEvents.push({ dt: dtCompact, dtEnd, summary, desc, uid: stableUid, isEstimated });
-                });
-                if (calEvents.length === 0) {
-                    alert('내보낼 증시 일정이 없습니다. 다른 날짜나 카테고리를 선택해 주세요.');
-                    return;
+                triggerCalIcsDownload(rawEvents, `dajavata_calendar_${state.market}_${ymStr}_${state.calCategory}.ics`, 'DAJAVATA 증시 캘린더');
+            });
+        }
+        const myWeekIcsBtn = container.querySelector('#qh-cal-my-week-ics');
+        if (myWeekIcsBtn && !myWeekIcsBtn._qhMyIcsBound) {
+            myWeekIcsBtn._qhMyIcsBound = true;
+            myWeekIcsBtn.addEventListener('click', () => {
+                const hits = Array.isArray(state._lastCalMyWeekHits) ? state._lastCalMyWeekHits : [];
+                const ok = triggerCalIcsDownload(hits, `dajavata_my_stocks_7d_${state.market}.ics`, 'DAJAVATA 내 종목 7일 일정');
+                if (ok) {
+                    myWeekIcsBtn.textContent = `✅ ${hits.length}건 저장됨`;
+                    setTimeout(() => { myWeekIcsBtn.textContent = '📅 내 종목만 .ics'; }, 2000);
                 }
-                const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
-                const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-                const lines = [
-                    'BEGIN:VCALENDAR',
-                    'VERSION:2.0',
-                    'PRODID:-//DAJAVATA//Market Calendar//KO',
-                    'CALSCALE:GREGORIAN',
-                    'X-WR-CALNAME:DAJAVATA 증시 캘린더'
-                ];
-                calEvents.forEach(ev => {
-                    lines.push(
-                        'BEGIN:VEVENT',
-                        `UID:${ev.uid}`,
-                        `DTSTAMP:${stamp}`,
-                        `DTSTART;VALUE=DATE:${ev.dt}`,
-                        ...(ev.dtEnd ? [`DTEND;VALUE=DATE:${ev.dtEnd}`] : []),
-                        `SUMMARY:[DAJAVATA] ${escIcs(ev.summary)}`,
-                        `DESCRIPTION:${escIcs(ev.desc)}`,
-                        'END:VEVENT'
-                    );
-                });
-                lines.push('END:VCALENDAR', '');
-                const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `dajavata_calendar_${state.market}_${ymStr}_${state.calCategory}.ics`;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                setTimeout(() => URL.revokeObjectURL(url), 1500);
             });
         }
 

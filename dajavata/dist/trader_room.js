@@ -1507,6 +1507,30 @@
                         <button type="button" class="tw-icon-btn btn-close-modal"><i class="ph ph-x"></i></button>
                     </div>
                     <div class="tw-modal-body" style="max-height:58vh; overflow-y:auto;">
+                        ${(() => {
+                            let usedBytes = 0;
+                            try {
+                                for (let i = 0; i < localStorage.length; i++) {
+                                    const lk = localStorage.key(i);
+                                    if (lk) usedBytes += (lk.length + (localStorage.getItem(lk) || '').length) * 2;
+                                }
+                            } catch (e) {}
+                            let candBytes = 0;
+                            try {
+                                availableSpecs.forEach(sp => {
+                                    if (sp.key === 'dajavata_user_drawings_v1' || sp.key === 'dajavata_formula_vault_v1') return;
+                                    const v = candidateStores[sp.key];
+                                    if (v != null) candBytes += (typeof v === 'string' ? v.length : JSON.stringify(v).length) * 2;
+                                });
+                            } catch (e) {}
+                            const quotaBytes = 5 * 1024 * 1024;
+                            const curPct = Math.min(100, (usedBytes / quotaBytes) * 100);
+                            const estPct = Math.min(100, ((usedBytes + candBytes * 0.35) / quotaBytes) * 100);
+                            const isHigh = estPct >= 85;
+                            return `<div id="tw-vdiff-preflight" style="font-size:11.5px; padding:7px 10px; margin-bottom:10px; border-radius:8px; border:1px solid ${isHigh ? 'rgba(245,158,11,0.45)' : 'rgba(148,163,184,0.24)'}; background:${isHigh ? 'rgba(245,158,11,0.08)' : 'rgba(148,163,184,0.06)'}; color:var(--text-muted);">
+                                💾 <b>복원 전 용량 프리플라이트</b>: 현재 LocalStorage <b>${Math.round(usedBytes / 1024).toLocaleString()} KB</b> (${curPct.toFixed(1)}%) · 백업 Local payload 약 <b>${Math.round(candBytes / 1024).toLocaleString()} KB</b> (예상 ~${estPct.toFixed(1)}%)${isHigh ? ' · <b>⚠️ 85% 초과 주의 (일부 모듈만 선택 권장)</b>' : ' · 여유 충분'}
+                            </div>`;
+                        })()}
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
                             <span style="font-size:12px; color:var(--text-muted);">복원할 모듈을 선택하세요 (총 ${availableSpecs.length}개 모듈 감지됨)</span>
                             <div style="display:flex; gap:6px;">
@@ -1600,6 +1624,14 @@
                             snapOk,
                             rows: receiptRows
                         };
+                        try {
+                            localStorage.setItem('dajavata_vault_last_receipt_v1', JSON.stringify({
+                                at: window.DajavataVaultReceiptLast.at,
+                                applied: totalApplied,
+                                requested: receiptRows.length,
+                                failedCount: failedKeys.length
+                            }));
+                        } catch (er) {}
                         if (onSuccess) onSuccess();
                         const bodyEl = modal.querySelector('.tw-modal-body');
                         const footerEl = modal.querySelector('.tw-modal-footer');
@@ -2942,6 +2974,18 @@
                         <div class="tw-eyebrow"><i class="ph ph-shield-check"></i> DAJAVATA TRADING ROOM</div>
                         <h2 class="tw-calc-h2">${getGreeting()}</h2>
                         <p class="tw-desc">"계획하고, 리스크를 통제하고, 차분하게 복기하세요."</p>
+                        ${(() => {
+                            try {
+                                const bp = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}') || {};
+                                const rules = Object.values(bp)
+                                    .map(v => v && String(v.memo || v.note || '').trim())
+                                    .filter(Boolean);
+                                if (!rules.length) return '';
+                                const daySeed = Math.floor(Date.now() / 86400000);
+                                const picked = rules[daySeed % rules.length].split(/\r?\n/)[0].slice(0, 110);
+                                return `<div id="tw-today-book-principle" style="margin-top:6px; font-size:12px; padding:5px 10px; border-radius:7px; border-left:3px solid #f59e0b; background:rgba(245,158,11,0.08); color:var(--text-main);">📚 <b>오늘의 투자 원칙:</b> ${escTwHtml(picked)}</div>`;
+                            } catch (e) { return ''; }
+                        })()}
                     </div>
                     <div class="tw-header-right">
                         <div class="tw-date-badge"><i class="ph ph-calendar-blank"></i> ${getKSTDateString()}</div>
@@ -4878,11 +4922,18 @@
                     })()}
 
                     ${(() => {
-                        // [v154 Track A / v165 P1-03] Causal GARCH(1,1) Volatility Regime (supports typed US tickers)
+                        // [v154 Track A / v166 U-06] Causal GARCH(1,1) Volatility Regime across all 5 asset classes (KR, US, Crypto, CME Futures)
                         let gSymRaw = selectedStockCode;
                         if (!gSymRaw && currentAsset === 'us') {
                             const typedUs = (container.querySelector('#calc-item-name')?.value || '').trim();
                             if (/^[A-Za-z][A-Za-z0-9.\-]{0,9}$/.test(typedUs)) gSymRaw = typedUs.toUpperCase();
+                        } else if (!gSymRaw && currentAsset === 'crypto') {
+                            const cRaw = (container.querySelector('#calc-crypto-symbol')?.value || container.querySelector('#calc-item-name')?.value || '').trim().toUpperCase().replace(/USDT$|USD$|KRW$/i, '');
+                            if (/^[A-Z0-9]{2,8}$/.test(cRaw)) gSymRaw = `${cRaw}-USD`;
+                        } else if (!gSymRaw && currentAsset === 'futures') {
+                            const fSel = (container.querySelector('#calc-futures-symbol')?.value || '').trim().toUpperCase();
+                            const futMap = { NQ: 'NQ=F', MNQ: 'NQ=F', ES: 'ES=F', MES: 'ES=F', YM: 'YM=F', RTY: 'RTY=F', GC: 'GC=F', MGC: 'GC=F', CL: 'CL=F', MCL: 'CL=F', SI: 'SI=F', '6J': '6J=F', '6E': '6E=F' };
+                            if (futMap[fSel]) gSymRaw = futMap[fSel];
                         }
                         if (!gSymRaw || !(entryVal > 0)) return '';
                         const gCache = window._twGarchVolCache || (window._twGarchVolCache = {});
@@ -4968,6 +5019,7 @@
                                     <button type="button" class="tw-btn tw-btn-ghost" data-garch-stop="1.5" data-garch-sigma="${cached.dailySigmaPct.toFixed(4)}" style="padding:3px 8px; font-size:11px; font-weight:700;" title="현재 진입가 기준 GARCH 일간 1.5σ 거리로 손절가 자동 설정">🎯 1.5σ 손절 적용</button>
                                     <button type="button" class="tw-btn tw-btn-ghost" data-garch-stop="2.0" data-garch-sigma="${cached.dailySigmaPct.toFixed(4)}" style="padding:3px 8px; font-size:11px; font-weight:700;" title="현재 진입가 기준 GARCH 일간 2.0σ 거리로 여유 손절가 자동 설정">🛡️ 2.0σ 손절 적용</button>
                                     <button type="button" class="tw-btn tw-btn-ghost" data-garch-scale-r="${cached.annVolPct.toFixed(2)}" style="padding:3px 8px; font-size:11px; font-weight:700;" title="고변동성 구간 변동성 타겟팅(목표 연 25% 기준) 1R 리스크 비중 자동 축소">⚖️ 고변동 1R 축소</button>
+                                    <button type="button" class="tw-btn tw-btn-ghost" data-garch-combo="1.5" data-garch-sigma="${cached.dailySigmaPct.toFixed(4)}" data-garch-ann="${cached.annVolPct.toFixed(2)}" style="padding:3px 8px; font-size:11px; font-weight:700;" title="1.5σ 손절가와 변동성 타겟팅 1R 축소를 한 번에 동시 적용">⚡ 1.5σ+1R 동시적용</button>
                                 </div>
                             </div>
                         `;
@@ -5159,6 +5211,15 @@
                     });
                 }
 
+                const comboBtn = resultBox.querySelector('[data-garch-combo]');
+                if (comboBtn) {
+                    comboBtn.addEventListener('click', () => {
+                        const stop15 = resultBox.querySelector('[data-garch-stop="1.5"]');
+                        const scale1R = resultBox.querySelector('[data-garch-scale-r]');
+                        if (stop15) stop15.click();
+                        if (scale1R) scale1R.click();
+                    });
+                }
                 const applyBtn = resultBox.querySelector('#btn-apply-to-plan');
                 if (applyBtn) {
                     applyBtn.addEventListener('click', () => {
@@ -8435,10 +8496,18 @@
                         <h3><i class="ph ph-shield-check"></i> 로컬 퍼스트(Local-First) 저장 상태</h3>
                     </div>
 
-                    <p style="font-size:13px; color:var(--text-muted); line-height:1.6; margin-bottom:16px;">
+                    <p style="font-size:13px; color:var(--text-muted); line-height:1.6; margin-bottom:12px;">
                         다자바타 트레이더 룸은 개인의 민감한 자산 및 매매 내역을 외부 서버로 전송하지 않습니다.<br>
                         모든 데이터는 브라우저 내부 독립 저장소(LocalStorage)에 안전하게 보관됩니다.
                     </p>
+                    ${(() => {
+                        try {
+                            const lr = JSON.parse(localStorage.getItem('dajavata_vault_last_receipt_v1') || 'null');
+                            if (!lr || !lr.at) return '';
+                            const dtStr = String(lr.at).replace('T', ' ').slice(0, 16) + ' UTC';
+                            return `<div id="tw-vault-last-receipt-badge" style="margin-bottom:14px; font-size:11.5px; padding:6px 10px; border-radius:7px; border:1px solid rgba(16,185,129,0.32); background:rgba(16,185,129,0.07); color:var(--text-main);">🧾 <b>최근 복원 검증 영수증:</b> ${escTwHtml(dtStr)} · ${lr.applied}/${lr.requested}개 모듈 재조회 확인${lr.failedCount ? ` (실패 ${lr.failedCount}개 보존)` : ' 완료'}</div>`;
+                        } catch (e) { return ''; }
+                    })()}
 
                     <div class="tw-calc-result-row">
                         <span class="k">저장된 매매 시나리오</span>

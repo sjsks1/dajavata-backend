@@ -482,6 +482,70 @@ def run_suite(base_url: str) -> int:
         page.set_viewport_size({"width": 1440, "height": 900})
         harvest_csp()
 
+        # v166 U-09a & U-01: Main Home holiday-aware countdown pill + reactive dajavata:theme-changed event
+        page.goto(f"{base_url}/", wait_until="domcontentloaded", timeout=30000)
+        attach_csp_listener()
+        page.wait_for_selector("#mh-session-countdown-pill", timeout=15000)
+        u09_u01 = page.evaluate(
+            r"""async () => {
+                const pill = document.getElementById('mh-session-countdown-pill');
+                const pillTxt = pill ? pill.textContent.trim() : '';
+                const events = [];
+                const onEvt = (e) => events.push(!!(e && e.detail && e.detail.isLight));
+                window.addEventListener('dajavata:theme-changed', onEvt);
+                const btn = document.getElementById('footer-theme-toggle');
+                if (btn) {
+                    btn.click();
+                    await new Promise(r => setTimeout(r, 120));
+                    btn.click();
+                    await new Promise(r => setTimeout(r, 120));
+                }
+                window.removeEventListener('dajavata:theme-changed', onEvt);
+                return { hasPill: pillTxt.includes('🇰🇷') && pillTxt.includes('🇺🇸'), pillTxt, events };
+            }"""
+        )
+        record(
+            "v166 U-09a & U-01 Holiday-aware countdown pill + reactive dajavata:theme-changed",
+            bool(u09_u01.get("hasPill")) and len(u09_u01.get("events", [])) >= 2,
+            str(u09_u01),
+        )
+        harvest_csp()
+
+        # v166 U-09b & U-11b: PULSE premarket brief -> Trader sessionNotes + opt-in Today Book Principle card
+        page.goto(f"{base_url}/?view=market-note", wait_until="domcontentloaded", timeout=30000)
+        attach_csp_listener()
+        page.wait_for_selector("#mn-save-brief-to-trader", timeout=15000)
+        u09b = page.evaluate(
+            r"""async () => {
+                localStorage.setItem('dajavata_books_prefs_v1', JSON.stringify({
+                    '9991': { status: 'done', rating: 5, memo: '손절은 진입 전 확정한다' }
+                }));
+                const btn = document.getElementById('mn-save-brief-to-trader');
+                if (!btn) return { clicked: false };
+                btn.click();
+                await new Promise(r => setTimeout(r, 180));
+                const db = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+                return { clicked: true, savedInNotes: String(db.sessionNotes || '').includes('[DAJAVATA 장전 브리핑') };
+            }"""
+        )
+        page.goto(f"{base_url}/?view=trader", wait_until="domcontentloaded", timeout=30000)
+        attach_csp_listener()
+        page.wait_for_selector("#tw-today-book-principle", timeout=15000)
+        u11b = page.evaluate(
+            r"""() => {
+                const el = document.getElementById('tw-today-book-principle');
+                const txt = el ? el.textContent : '';
+                localStorage.removeItem('dajavata_books_prefs_v1');
+                return { visible: !!el, hasMemo: txt.includes('손절은 진입 전 확정한다') };
+            }"""
+        )
+        record(
+            "v166 U-09b & U-11b PULSE -> Trader sessionNotes + Today Book Principle card",
+            bool(u09b.get("savedInNotes")) and bool(u11b.get("visible")) and bool(u11b.get("hasMemo")),
+            f"u09b={u09b} u11b={u11b}",
+        )
+        harvest_csp()
+
         # ------------------------------------------------------------------
         # 8. ZERO PAGEERROR & ZERO CSP VIOLATIONS
         # ------------------------------------------------------------------

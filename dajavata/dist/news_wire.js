@@ -500,6 +500,11 @@
                 } else if (state.discSub !== 'all' && item.kind !== state.discSub) return false;
             }
             if (state.activeTab === 'watch' && !matchesWatchlist(item, syncedTerms)) return false;
+            if (state.activeTab === 'saved' && state.savedTickerFilter && state.savedTickerFilter !== 'all') {
+                const ftk = String(state.savedTickerFilter).toUpperCase();
+                const hitTk = (item.tickers || []).some((t) => t && (String(t.code || '').toUpperCase() === ftk || String(t.name || '').toUpperCase() === ftk));
+                if (!hitTk) return false;
+            }
             if (state.materialityFilter && state.materialityFilter !== 'all') {
                 const mTags = classifyMaterialityTags(item);
                 if (!mTags.includes(state.materialityFilter)) return false;
@@ -1292,6 +1297,29 @@
                     </div>
                 ` : ''}
 
+                ${state.activeTab === 'saved' ? (() => {
+                    const tkCounts = new Map();
+                    (state.bookmarks || []).forEach((b) => {
+                        (b.tickers || []).forEach((t) => {
+                            if (!t || !t.code) return;
+                            const codeU = String(t.code).toUpperCase();
+                            const cur = tkCounts.get(codeU) || { code: codeU, name: t.name || codeU, cnt: 0 };
+                            cur.cnt += 1;
+                            tkCounts.set(codeU, cur);
+                        });
+                    });
+                    const topSavedTks = Array.from(tkCounts.values()).sort((a, b) => b.cnt - a.cnt).slice(0, 12);
+                    const curTk = state.savedTickerFilter || 'all';
+                    return `
+                        <div class="nw-subfilters" id="nw-saved-ticker-bar">
+                            <span style="font-size:11.5px; font-weight:800; color:var(--text-muted); margin-right:4px;">⭐ 저장함 종목 필터:</span>
+                            <button type="button" class="nw-sub-btn${curTk === 'all' ? ' active' : ''}" data-nw-saved-tk="all">전체 (${state.bookmarks.length})</button>
+                            ${topSavedTks.map((tk) => `<button type="button" class="nw-sub-btn${curTk === tk.code ? ' active' : ''}" data-nw-saved-tk="${esc(tk.code)}">${esc(tk.name)} (${tk.cnt})</button>`).join('')}
+                            ${state.bookmarks.length ? `<button type="button" class="nw-sub-btn" id="nw-saved-to-trader-note" style="margin-left:auto; font-weight:800;" title="현재 필터된 저장 속보를 트레이더 룸 시황 메모에 1클릭 첨부">📝 트레이더 메모 첨부</button>` : ''}
+                        </div>
+                    `;
+                })() : ''}
+
                 ${hotTickers.length ? `
                     <div class="nw-hot-bar" aria-label="실시간 최다 언급 종목">
                         <span class="nw-hot-label">🔥 최다 언급</span>
@@ -1526,6 +1554,43 @@
                 state.visibleLimit = INITIAL_VISIBLE;
                 state.focusedIdx = -1;
                 render();
+                return;
+            }
+            // [v166 U-10a] Saved tab ticker filter & 1-click Trader Room sessionNotes export
+            const savedTkBtn = e.target.closest('[data-nw-saved-tk]');
+            if (savedTkBtn) {
+                state.savedTickerFilter = savedTkBtn.getAttribute('data-nw-saved-tk') || 'all';
+                state.visibleLimit = INITIAL_VISIBLE;
+                state.focusedIdx = -1;
+                render();
+                return;
+            }
+            const savedToNoteBtn = e.target.closest('#nw-saved-to-trader-note');
+            if (savedToNoteBtn) {
+                try {
+                    const filteredSaved = getFilteredItems().slice(0, 8);
+                    if (filteredSaved.length) {
+                        const DB_KEY = 'dajavata_trader_db_v1';
+                        const raw = localStorage.getItem(DB_KEY);
+                        const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [], sessionNotes: '' };
+                        const kstDay = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                        const tagLabel = (state.savedTickerFilter && state.savedTickerFilter !== 'all') ? ` · ${state.savedTickerFilter}` : '';
+                        const hdr = `[DAJAVATA 저장 속보·공시 · ${kstDay}${tagLabel}]`;
+                        const body = filteredSaved.map((it) => `• [${it.source || it.market || '속보'}] ${it.title}`).join('\n');
+                        const block = `${hdr}\n${body}`;
+                        const prev = String(db.sessionNotes || '').trim();
+                        if (!prev.includes(block)) {
+                            db.sessionNotes = prev ? `${block}\n\n${prev}` : block;
+                            localStorage.setItem(DB_KEY, JSON.stringify(db));
+                            try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (ev2) {}
+                        }
+                        savedToNoteBtn.textContent = `✅ ${filteredSaved.length}건 메모 첨부됨`;
+                        setTimeout(() => { savedToNoteBtn.textContent = '📝 트레이더 메모 첨부'; }, 2200);
+                    }
+                } catch (err) {
+                    savedToNoteBtn.textContent = '⚠️ 첨부 실패';
+                    setTimeout(() => { savedToNoteBtn.textContent = '📝 트레이더 메모 첨부'; }, 2000);
+                }
                 return;
             }
             const ksBtn = e.target.closest('[data-nw-ks-code]');

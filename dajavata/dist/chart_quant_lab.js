@@ -13028,9 +13028,57 @@
                         </table>
                     </div>
 
-                    <div style="border:1px solid rgba(148,163,184,0.2); border-radius:10px; padding:8px 10px; margin-bottom:12px;">
-                        <canvas id="cql-bt-eq-canvas" style="width:100%; height:140px; display:block;"></canvas>
+                    <div style="position:relative; border:1px solid rgba(148,163,184,0.2); border-radius:10px; padding:8px 10px; margin-bottom:12px;">
+                        <canvas id="cql-bt-eq-canvas" style="width:100%; height:140px; display:block; cursor:crosshair;"></canvas>
+                        <div id="cql-bt-eq-tip" style="display:none; position:absolute; top:8px; right:12px; pointer-events:none; padding:4px 9px; border-radius:6px; font-size:11px; font-family:monospace; font-weight:700; background:${isLight ? 'rgba(255,255,255,0.95)' : 'rgba(15,23,42,0.92)'}; color:${isLight ? '#0f172a' : '#f8fafc'}; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.4)'}; box-shadow:0 4px 12px rgba(2,6,23,0.22);"></div>
                     </div>
+                    ${(() => {
+                        // [v166 U-05] Bull (EMA20 > EMA60) vs Bear/Pullback (EMA20 <= EMA60) Regime Split Strip (0-API)
+                        const trsR = Array.isArray(cur.trades) ? cur.trades : [];
+                        const cArrR = state.candles || [];
+                        if (trsR.length < 3 || cArrR.length < 65) return '';
+                        const calcEmaArr = (arr, per) => {
+                            const out = new Array(arr.length).fill(null);
+                            const k = 2 / (per + 1);
+                            let prev = null;
+                            for (let i = 0; i < arr.length; i++) {
+                                const v = Number(arr[i] && arr[i].close);
+                                if (!(v > 0)) continue;
+                                prev = prev == null ? v : (v * k + prev * (1 - k));
+                                out[i] = prev;
+                            }
+                            return out;
+                        };
+                        const e20 = calcEmaArr(cArrR, 20);
+                        const e60 = calcEmaArr(cArrR, 60);
+                        const timeIdx = new Map();
+                        cArrR.forEach((c, idx) => timeIdx.set(String(c.time), idx));
+                        const bull = [], bear = [];
+                        trsR.forEach(t => {
+                            const bi = Number.isFinite(t.barIdx) ? t.barIdx : timeIdx.get(String(t.time));
+                            if (bi == null || e20[bi] == null || e60[bi] == null) return;
+                            const rv = Number(t.r10 || 0);
+                            if (e20[bi] > e60[bi]) bull.push(rv);
+                            else bear.push(rv);
+                        });
+                        if (!bull.length && !bear.length) return '';
+                        const aggR = (arr) => {
+                            if (!arr.length) return { n: 0, wr: 0, avg: 0 };
+                            const wins = arr.filter(x => x > 0).length;
+                            return { n: arr.length, wr: (wins / arr.length) * 100, avg: arr.reduce((a, b) => a + b, 0) / arr.length };
+                        };
+                        const bS = aggR(bull), rS = aggR(bear);
+                        return `
+                            <div id="cql-bt-regime-strip" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px; margin-bottom:10px; font-size:11.5px;">
+                                <div style="padding:7px 10px; border-radius:8px; border:1px solid ${isLight ? '#a7f3d0' : 'rgba(16,185,129,0.32)'}; background:${isLight ? '#ecfdf5' : 'rgba(16,185,129,0.08)'}; color:${isLight ? '#065f46' : '#a7f3d0'};">
+                                    <b>📈 상승추세 구간 (EMA20 &gt; EMA60)</b>: ${bS.n}회 · 승률 <b>${bS.wr.toFixed(1)}%</b> · 평균 <b>${bS.avg >= 0 ? '+' : ''}${bS.avg.toFixed(2)}%</b>
+                                </div>
+                                <div style="padding:7px 10px; border-radius:8px; border:1px solid ${isLight ? '#fecdd3' : 'rgba(244,63,94,0.32)'}; background:${isLight ? '#fff1f2' : 'rgba(244,63,94,0.08)'}; color:${isLight ? '#9f1239' : '#fecdd3'};">
+                                    <b>📉 하락·조정 구간 (EMA20 ≤ EMA60)</b>: ${rS.n}회 · 승률 <b>${rS.wr.toFixed(1)}%</b> · 평균 <b>${rS.avg >= 0 ? '+' : ''}${rS.avg.toFixed(2)}%</b>
+                                </div>
+                            </div>
+                        `;
+                    })()}
                     ${(() => {
                         const trs = Array.isArray(cur.trades) ? cur.trades : [];
                         if (trs.length < 4) return '';
@@ -13103,7 +13151,10 @@
                         return `
                         <div id="cql-bt-wfa-mc-panel" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-bottom:12px; padding:10px 12px; border-radius:10px; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.24)'}; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.55)'}; font-size:11.5px;">
                             <div>
-                                <div style="font-weight:800; margin-bottom:5px; color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 3-Fold 구간 검증 (고정 전략 IS/OOS 비교)</div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px;">
+                                    <span style="font-weight:800; color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 3-Fold 구간 검증 (고정 전략 IS/OOS 비교)</span>
+                                    <button type="button" id="cql-bt-copy-audit" style="padding:2px 8px; border-radius:6px; font-size:10.5px; font-weight:700; cursor:pointer; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.35)'}; background:${isLight ? '#ffffff' : 'rgba(30,41,59,0.85)'}; color:${isLight ? '#0f172a' : '#e2e8f0'};" title="백테스트 IS/OOS·WFA·몬테카를로 검증 로그 마크다운 복사">📋 검증 로그 복사</button>
+                                </div>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:5px;">
                                     ${foldStats.map(f => `<span style="padding:2px 7px; border-radius:6px; background:${isLight ? '#ffffff' : 'rgba(30,41,59,0.85)'}; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.22)'};">F${f.fi}: IS ${f.isAvg >= 0 ? '+' : ''}${f.isAvg.toFixed(1)}% → <b style="color:${f.oosAvg >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#be123c' : '#f87171')};">OOS ${f.oosAvg >= 0 ? '+' : ''}${f.oosAvg.toFixed(1)}%</b></span>`).join('')}
                                 </div>
@@ -13453,7 +13504,58 @@
                     }
                 });
             });
-            requestAnimationFrame(() => drawEq(overlay.querySelector('#cql-bt-eq-canvas'), cur));
+            // [v166 U-02] Backtest causal verification log markdown copy
+            const btCopyAudit = overlay.querySelector('#cql-bt-copy-audit');
+            if (btCopyAudit) {
+                btCopyAudit.addEventListener('click', async () => {
+                    const panelTxt = (overlay.querySelector('#cql-bt-wfa-mc-panel')?.innerText || '').replace(/📋 검증 로그 복사/g, '').trim();
+                    const regTxt = (overlay.querySelector('#cql-bt-regime-strip')?.innerText || '').trim();
+                    const md = [
+                        `### 🔬 DAJAVATA 백테스트 인과 검증 로그 — ${st.name} (${st.code})`,
+                        `- **전략**: ${cur.name || cur.key || '-'} · 거래 수: ${(cur.trades || []).length}회`,
+                        regTxt ? `- **레짐 분리**: ${regTxt.replace(/\n+/g, ' | ')}` : '',
+                        panelTxt ? `\n${panelTxt}` : ''
+                    ].filter(Boolean).join('\n');
+                    let ok = false;
+                    try {
+                        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                            await navigator.clipboard.writeText(md);
+                            ok = true;
+                        }
+                    } catch (e) { ok = false; }
+                    btCopyAudit.textContent = ok ? '✅ 복사됨' : '⚠️ 권한 확인';
+                    setTimeout(() => { btCopyAudit.textContent = '📋 검증 로그 복사'; }, 1800);
+                });
+            }
+            requestAnimationFrame(() => {
+                const cvEl = overlay.querySelector('#cql-bt-eq-canvas');
+                drawEq(cvEl, cur);
+                // [v166 U-05] Interactive equity-curve hover tooltip (trade #, cumulative %, drawdown %)
+                const tipEl = overlay.querySelector('#cql-bt-eq-tip');
+                if (cvEl && tipEl && !cvEl._cqlTipBound) {
+                    cvEl._cqlTipBound = true;
+                    const getPts = () => {
+                        const useOos = !!(showOos && cur.oos && Array.isArray(cur.oos.isEqPts) && Array.isArray(cur.oos.oosEqPts) && (cur.oos.isEqPts.length + cur.oos.oosEqPts.length > 2));
+                        return useOos ? [...cur.oos.isEqPts, ...cur.oos.oosEqPts.slice(1)] : (cur.eqPts || [{ val: 100 }]);
+                    };
+                    cvEl.addEventListener('mousemove', (ev) => {
+                        const pts = getPts();
+                        if (pts.length < 2) return;
+                        const rect = cvEl.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+                        const pIdx = Math.min(pts.length - 1, Math.max(0, Math.round(ratio * (pts.length - 1))));
+                        const pt = pts[pIdx];
+                        let peak = 100;
+                        for (let j = 0; j <= pIdx; j++) { if (pts[j].val > peak) peak = pts[j].val; }
+                        const cumPct = pt.val - 100;
+                        const ddPct = peak > 0 ? ((pt.val - peak) / peak) * 100 : 0;
+                        const dtLbl = pt.time ? ` (${String(pt.time).slice(0, 10)})` : '';
+                        tipEl.textContent = `#${pIdx}${dtLbl} · 누적 ${cumPct >= 0 ? '+' : ''}${cumPct.toFixed(2)}% · DD ${ddPct.toFixed(2)}%`;
+                        tipEl.style.display = 'block';
+                    });
+                    cvEl.addEventListener('mouseleave', () => { tipEl.style.display = 'none'; });
+                }
+            });
         };
 
         overlay.addEventListener('click', (e) => { if (e.target === overlay) closeAllModals(); });

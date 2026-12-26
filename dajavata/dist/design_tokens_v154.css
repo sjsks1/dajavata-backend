@@ -855,3 +855,33 @@ body.light-theme .pro-wl-sc-masters.is-pass { color: #047857; }
 body.light-theme .dj-snap-sub { color: #475569; }
 body.light-theme .cql-osc-header b[style*="#fbbf24"],
 body.light-theme .cql-osc-drawer b[style*="#fbbf24"] { color: #b45309 !important; }
+
+/* [v166 U-01 & U-03] Reactive Theme Tokens for X-Ray sub-boxes & 2D Stability Current-Cell Ring */
+.cfs-hm-cell.is-current {
+    outline: 2px solid #38bdf8;
+    outline-offset: -1px;
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+}
+.cfs-hm-dir-btn {
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: transparent;
+    color: var(--text-muted);
+}
+.cfs-hm-dir-btn.active {
+    background: #0369a1;
+    color: #ffffff;
+    border-color: #0369a1;
+}
+body.light-theme #dj-xr-frontier-box,
+body.light-theme #dj-xr-discrete-box,
+body.light-theme #dj-xr-stress-box,
+body.light-theme #dj-xr-bl-box {
+    background: #ffffff !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+}
+body.light-theme #dj-xr-rebal-basis {
+    background: #f8fafc !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+}
