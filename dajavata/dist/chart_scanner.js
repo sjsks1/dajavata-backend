@@ -15309,13 +15309,14 @@
             state.chartInstance = chart;
 
             const lastMainPx = (dataset.candles && dataset.candles.length) ? Number(dataset.candles[dataset.candles.length - 1].close || 0) : 0;
+            const isMainUs = Boolean((dataset && dataset.isOverseas) || (stock && isOverseasStock(stock.code, stock.market)));
             const candlestickSeries = chart.addCandlestickSeries({
                 upColor: '#ef4444',
                 downColor: '#3b82f6',
                 borderVisible: false,
                 wickUpColor: '#ef4444',
                 wickDownColor: '#3b82f6',
-                priceFormat: isOverseas
+                priceFormat: isMainUs
                     ? (lastMainPx > 0 && lastMainPx < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
                     : { type: 'price', precision: 0, minMove: 1 }
             });
