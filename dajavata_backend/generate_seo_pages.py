@@ -779,13 +779,19 @@ def update_llms_txt() -> None:
 
 
 def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list) -> None:
-    """[v150 U-10] Auto-refresh llms-full.txt live index section & rss.xml latest briefing entry."""
+    """[v150 U-10 / v152 P1-13] Auto-refresh llms-full.txt (existing HTML only) & rss.xml (exact brief date + lastBuildDate + 14-item cap)."""
     llms_full = DIST / "llms-full.txt"
     if llms_full.is_file():
         try:
             txt = llms_full.read_text(encoding="utf-8")
             top_th = sorted(
-                [t for t in (themes_raw or []) if isinstance(t, dict) and t.get("name") and t.get("theme_id")],
+                [
+                    t for t in (themes_raw or [])
+                    if isinstance(t, dict)
+                    and t.get("name")
+                    and t.get("theme_id")
+                    and (THEMES_OUT / f"theme-{str(t.get('theme_id')).strip()}.html").is_file()
+                ],
                 key=lambda t: -safe_float(t.get("day1Pos", t.get("day1", 0.0))),
             )[:10]
             latest_brief_url = next((u[0] for u in (brief_urls or []) if re.search(r"/briefing/20\d{2}-\d{2}-\d{2}$", u[0])), f"{SITE_ORIGIN}/briefing/")
@@ -818,23 +824,45 @@ def update_llms_full_and_rss(today_ymd: str, themes_raw: list, brief_urls: list)
             latest_brief_url = next((u[0] for u in brief_urls if re.search(r"/briefing/20\d{2}-\d{2}-\d{2}$", u[0])), "")
             if latest_brief_url:
                 rss_txt = rss_path.read_text(encoding="utf-8")
+                pub_rfc = kst_now().strftime("%a, %d %b %Y %H:%M:%S +0900")
+                m_bd = re.search(r"/briefing/(20\d{2}-\d{2}-\d{2})$", latest_brief_url)
+                brief_ymd = m_bd.group(1) if m_bd else today_ymd
+                changed = False
                 if latest_brief_url not in rss_txt:
-                    pub_rfc = kst_now().strftime("%a, %d %b %Y %H:%M:%S +0900")
                     item_xml = (
                         "    <item>\n"
-                        f"      <title>{esc(today_ymd)} 국내·글로벌 증시 데일리 시황 브리핑</title>\n"
+                        f"      <title>{esc(brief_ymd)} 국내·글로벌 증시 데일리 시황 브리핑</title>\n"
                         f"      <link>{esc(latest_brief_url)}</link>\n"
                         f"      <guid isPermaLink=\"true\">{esc(latest_brief_url)}</guid>\n"
                         f"      <pubDate>{pub_rfc}</pubDate>\n"
-                        f"      <description>{esc(today_ymd)} 코스피·코스닥·나스닥·S&amp;P500·원달러 환율 및 당일 주도 테마 TOP 10 자동 리포트</description>\n"
+                        f"      <description>{esc(brief_ymd)} 코스피·코스닥·나스닥·S&amp;P500·원달러 환율 및 당일 주도 테마 TOP 10 자동 리포트</description>\n"
                         "    </item>\n"
                     )
                     anchor = "<item>"
                     idx = rss_txt.find(anchor)
                     if idx != -1:
                         rss_txt = rss_txt[:idx] + item_xml + "    " + rss_txt[idx:]
-                        rss_path.write_text(rss_txt, encoding="utf-8")
-                        print(f"[SEO] Prepended {latest_brief_url} to rss.xml.")
+                        changed = True
+                # Prune /briefing/ items beyond latest 14 to prevent unbounded rss.xml growth
+                brief_seen = 0
+                def _cap_brief_items(m):
+                    nonlocal brief_seen
+                    blk = m.group(0)
+                    if "/briefing/20" in blk:
+                        brief_seen += 1
+                        if brief_seen > 14:
+                            return ""
+                    return blk
+                pruned_txt = re.sub(r"\s*<item>.*?</item>", _cap_brief_items, rss_txt, flags=re.S)
+                if pruned_txt != rss_txt:
+                    rss_txt = pruned_txt
+                    changed = True
+                # Always keep <lastBuildDate> fresh when rss changes
+                if changed and "<lastBuildDate>" in rss_txt:
+                    rss_txt = re.sub(r"<lastBuildDate>.*?</lastBuildDate>", f"<lastBuildDate>{pub_rfc}</lastBuildDate>", rss_txt, count=1)
+                if changed:
+                    rss_path.write_text(rss_txt, encoding="utf-8")
+                    print(f"[SEO] Updated rss.xml ({brief_ymd}, capped <=14 briefing items).")
         except Exception as e:
             print(f"[SEO][WARN] rss.xml update skipped: {e}")
 

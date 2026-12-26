@@ -122,18 +122,7 @@
         const n = Number(t);
         if (!Number.isFinite(n)) return '';
         const ms = n > 1e12 ? n : n * 1000;
-        if (state.isOverseas && typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
-            try {
-                const parts = new Intl.DateTimeFormat('en-US', {
-                    timeZone: 'America/New_York',
-                    year: 'numeric', month: '2-digit', day: '2-digit',
-                    hour: '2-digit', minute: '2-digit', hour12: false
-                }).formatToParts(new Date(ms));
-                const g = (tp) => (parts.find(x => x.type === tp) || {}).value || '00';
-                const ymd = `${g('year')}-${g('month')}-${g('day')}`;
-                return withTime ? `${ymd} ${String(Number(g('hour')) % 24).padStart(2, '0')}:${g('minute')}` : ymd;
-            } catch (e) {}
-        }
+        // [v152 P2-03] Unified deterministic KST (UTC+9) matching ChartScanner, V1, V2, TV Legends & MultiChart
         const d = new Date(ms + 9 * 3600 * 1000);
         const ymd = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
         if (!withTime) return ymd;
@@ -815,6 +804,11 @@
             const sign = (isBelow ? 1 : -1) * (invY ? -1 : 1);
             return Math.max(14, Math.min(canvasH - 14, baseY + sign * px));
         };
+        // [v152 P2-05] Clip all V3 canvas overlays strictly to plot area so ribbons/lines never bleed over axes
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, plotW, Math.max(40, canvasH - 26));
+        ctx.clip();
 
         // 1) SuperTrend AI (K-Means Clustering)
         if (state.enabled.st_ai && state.results.st_ai) {
@@ -1085,6 +1079,7 @@
                 ctx.restore();
             }
         }
+        ctx.restore();
     }
 
     // =========================================================================

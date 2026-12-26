@@ -2166,8 +2166,12 @@
             render();
             return calCache[ym] || state.calDynamicMonths[ym];
         }
+        if (bypassServerCache && state.calLoadingMonth) return null;
+        state._calReqSeq = (state._calReqSeq || 0) + 1;
+        const mySeq = state._calReqSeq;
         delete state.calErrorMonths[ym];
         state.calLiveSyncedMonths[ym] = true;
+        if (bypassServerCache) state.calRefreshNotice = '';
         const isSilentBackgroundRefresh = Boolean(forceRefresh && !bypassServerCache && (calCache[ym] || (state.calDynamicMonths[ym] && !state.calDynamicMonths[ym]._fetching)));
         if (!isSilentBackgroundRefresh) {
             state.calLoadingMonth = true;
@@ -2195,6 +2199,7 @@
         } catch (e) {
             console.warn('Dynamic calendar fetch failed:', e);
         }
+        if (mySeq !== state._calReqSeq) return null;
         if (!fetchedOk) {
             if (!calCache[ym]) {
                 delete state.calDynamicMonths[ym];
@@ -2202,7 +2207,10 @@
                 state.calErrorMonths[ym] = true;
             } else {
                 delete state.calLiveSyncedMonths[ym];
+                if (bypassServerCache) state.calRefreshNotice = '⚠️ 서버 응답 지연 — 기존 캐시 데이터를 유지합니다';
             }
+        } else if (bypassServerCache) {
+            state.calRefreshNotice = `✅ ${year}년 ${month}월 최신 발표치 동기화 완료`;
         }
         state.calLoadingMonth = false;
         render();
@@ -2518,7 +2526,8 @@
         }
         for (let d = 1; d <= daysInMonth; d++) {
             const dateStr = `${ym}-${String(d).padStart(2, '0')}`;
-            const cntKey = dateCountsKey[dateStr] != null ? dateCountsKey[dateStr] : (dateCountsAll[dateStr] || 0);
+            // [v152 P1-06] Never fall back to cntAll when Key events === 0
+            const cntKey = dateCountsKey[dateStr] || 0;
             const cntAll = dateCountsAll[dateStr] || 0;
             const displayCnt = isKeyOnly ? cntKey : cntAll;
             const isSel = activeDate === dateStr;
@@ -2614,12 +2623,13 @@
                     ${state.calLoadingMonth ? `<span style="font-size:12px;">⏳ 해당 월 일정 실시간 동기화 중...</span>` : ''}
                 </div>
                 <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                    ${mkt === 'US' ? `<button type="button" id="qh-cal-force-refresh" style="background:rgba(15,23,42,0.82); border:1px solid rgba(15,23,42,0.45); color:#fde68a; font-weight:800; padding:5px 11px; border-radius:5px; cursor:pointer;" title="최신 미국 실적·거시경제 발표치를 실시간 API에서 다시 동기화합니다">↻ 최신 발표치 동기화</button>` : ''}
+                    ${mkt === 'US' ? `<button type="button" id="qh-cal-force-refresh" ${state.calLoadingMonth ? 'disabled' : ''} style="background:rgba(15,23,42,0.82); border:1px solid rgba(15,23,42,0.45); color:#fde68a; font-weight:800; padding:5px 11px; border-radius:5px; cursor:${state.calLoadingMonth ? 'wait' : 'pointer'}; opacity:${state.calLoadingMonth ? '0.65' : '1'};" title="최신 미국 실적·거시경제 발표치를 실시간 API에서 다시 동기화합니다">${state.calLoadingMonth ? '⏳ 동기화 중...' : '↻ 최신 발표치 동기화'}</button>` : ''}
                     <button type="button" id="qh-cal-prev-month" style="background:rgba(0,0,0,0.15); border:1px solid rgba(0,0,0,0.3); color:#0f172a; font-weight:900; padding:5px 12px; border-radius:5px; cursor:pointer;" title="이전 달">&lt; 이전 달</button>
                     <button type="button" id="qh-cal-today-btn" style="background:rgba(0,0,0,0.18); border:1px solid rgba(0,0,0,0.3); color:#0f172a; font-weight:800; padding:5px 12px; border-radius:5px; cursor:pointer;">오늘 (Today)</button>
                     <button type="button" id="qh-cal-next-month" style="background:rgba(0,0,0,0.15); border:1px solid rgba(0,0,0,0.3); color:#0f172a; font-weight:900; padding:5px 12px; border-radius:5px; cursor:pointer;" title="다음 달">다음 달 &gt;</button>
                 </div>
             </div>
+            ${state.calRefreshNotice ? `<div id="qh-cal-refresh-notice" style="padding:7px 14px; border-radius:8px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.32); font-size:12px; font-weight:700; color:var(--text-main);">${esc(state.calRefreshNotice)}</div>` : ''}
 
             ${mkt === 'US' && state.calErrorMonths[ym] && !state.calLoadingMonth ? `
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:11px 16px; border-radius:9px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.42); font-size:12.5px; color:var(--text-main);">
@@ -2676,7 +2686,29 @@
                 </div>
             </div>
 
-            <!-- 5. Earnings 탭 전용: Pre Market (장전 발표) / Post Market (장후 발표) 2단 보드 -->
+            <!-- 5. [v152 U-07] US Earnings Beat-Rate 요약 스트립 + Pre/Post Market 2단 보드 -->
+            ${(() => {
+                if (mkt !== 'US' || state.calCategory !== 'earnings') return '';
+                const beats = displayEvents.filter(e => e.surpriseStatus === 'beat').length;
+                const misses = displayEvents.filter(e => e.surpriseStatus === 'miss').length;
+                const inlines = displayEvents.filter(e => e.surpriseStatus === 'inline').length;
+                const reported = beats + misses + inlines;
+                if (!reported) return '';
+                const beatRate = ((beats / reported) * 100).toFixed(1);
+                const surpVals = displayEvents.map(e => e.epsSurprisePct).filter(v => Number.isFinite(v));
+                const avgSurp = surpVals.length ? (surpVals.reduce((a, b) => a + b, 0) / surpVals.length) : null;
+                return `
+                    <div id="qh-cal-beat-summary" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:9px 14px; border-radius:9px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.3); font-size:12px;">
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <strong style="color:var(--text-main);">📊 실적 확정 요약 (${reported}건)</strong>
+                            <span style="color:#10b981; font-weight:800;">🔥 Beat ${beats}건 (${beatRate}%)</span>
+                            <span style="color:#38bdf8; font-weight:800;">❄️ Miss ${misses}건</span>
+                            ${inlines ? `<span style="color:var(--text-muted); font-weight:700;">⚖️ Inline ${inlines}건</span>` : ''}
+                        </div>
+                        ${avgSurp != null ? `<span style="font-weight:800; color:${avgSurp >= 0 ? '#10b981' : '#f87171'};">평균 EPS 서프라이즈: ${avgSurp >= 0 ? '+' : ''}${avgSurp.toFixed(1)}%</span>` : ''}
+                    </div>
+                `;
+            })()}
             ${state.calCategory === 'earnings' && (preMarketEvents.length > 0 || postMarketEvents.length > 0) ? `
                 <div class="qh-split-layout">
                     <div class="qh-table-card">
@@ -2685,7 +2717,7 @@
                         </div>
                         <div style="max-height:360px; overflow-y:auto; padding:10px; display:flex; flex-direction:column; gap:8px;">
                             ${preMarketEvents.slice(0, 40).map(ev => `
-                                <div style="padding:10px 12px; border:1px solid var(--border); border-radius:8px; display:flex; justify-content:space-between; align-items:center;">
+                                <div style="padding:10px 12px; border:1px solid var(--border); border-radius:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
                                     <div>
                                         <div style="font-weight:800; font-size:13.5px;">
                                             <span style="color:#f59e0b; font-family:monospace; margin-right:6px;">${esc(ev.code)}</span>
@@ -2693,7 +2725,10 @@
                                         </div>
                                         <div style="font-size:11.5px; color:var(--text-muted); margin-top:3px;">${esc(ev.sub)}</div>
                                     </div>
-                                    <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}">AI 차트</button>
+                                    <div style="display:flex; gap:5px; flex-shrink:0;">
+                                        <button type="button" class="qh-pill" data-qh-wl-code="${esc(ev.code)}" data-qh-wl-name="${esc(ev.name || ev.code)}" style="padding:4px 8px; font-size:11px;" title="관심종목 워치리스트에 추가">+워치</button>
+                                        <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}">AI 차트</button>
+                                    </div>
                                 </div>
                             `).join('')}
                         </div>
@@ -2705,7 +2740,7 @@
                         </div>
                         <div style="max-height:360px; overflow-y:auto; padding:10px; display:flex; flex-direction:column; gap:8px;">
                             ${postMarketEvents.slice(0, 40).map(ev => `
-                                <div style="padding:10px 12px; border:1px solid var(--border); border-radius:8px; display:flex; justify-content:space-between; align-items:center;">
+                                <div style="padding:10px 12px; border:1px solid var(--border); border-radius:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
                                     <div>
                                         <div style="font-weight:800; font-size:13.5px;">
                                             <span style="color:#f59e0b; font-family:monospace; margin-right:6px;">${esc(ev.code)}</span>
@@ -2713,7 +2748,10 @@
                                         </div>
                                         <div style="font-size:11.5px; color:var(--text-muted); margin-top:3px;">${esc(ev.sub)}</div>
                                     </div>
-                                    <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}">AI 차트</button>
+                                    <div style="display:flex; gap:5px; flex-shrink:0;">
+                                        <button type="button" class="qh-pill" data-qh-wl-code="${esc(ev.code)}" data-qh-wl-name="${esc(ev.name || ev.code)}" style="padding:4px 8px; font-size:11px;" title="관심종목 워치리스트에 추가">+워치</button>
+                                        <button type="button" class="qh-chart-btn" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}">AI 차트</button>
+                                    </div>
                                 </div>
                             `).join('')}
                         </div>
@@ -4128,12 +4166,34 @@
         const calForceRefreshBtn = container.querySelector('#qh-cal-force-refresh');
         if (calForceRefreshBtn) {
             calForceRefreshBtn.addEventListener('click', () => {
+                if (state.calLoadingMonth) return;
                 const curYm = `${state.calYear}-${String(state.calMonth).padStart(2, '0')}`;
                 delete state.calErrorMonths[curYm];
                 delete state.calLiveSyncedMonths[curYm];
                 ensureCalendarMonthLoaded(state.calYear, state.calMonth, true, true);
             });
         }
+        container.querySelectorAll('[data-qh-wl-code]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const cd = btn.getAttribute('data-qh-wl-code') || '';
+                const nm = btn.getAttribute('data-qh-wl-name') || cd;
+                if (!cd) return;
+                if (window.DajavataPro && typeof window.DajavataPro.addToWatchlist === 'function') {
+                    window.DajavataPro.addToWatchlist({ code: cd, name: nm });
+                } else {
+                    try {
+                        const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]') || [];
+                        if (!wl.some(x => x && String(x.code).toUpperCase() === cd.toUpperCase())) {
+                            wl.unshift({ code: cd, name: nm, addedAt: Date.now() });
+                            localStorage.setItem('dajavata_watchlist_v1', JSON.stringify(wl));
+                            window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated'));
+                        }
+                    } catch (e) {}
+                }
+                btn.textContent = '✓ 담김';
+                btn.disabled = true;
+            });
+        });
         bindImeSafeSearch('#qh-cal-search', 'calSearch');
 
         // 9. Guru Portfolio 필터 및 구루 선택

@@ -9,7 +9,7 @@ def get_us_calendar():
     # 네이버 금융 뉴스 - 해외증시 (section_id2=262)
     url = 'https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=262'
     try:
-        res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'})
+        res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=15)
         soup = BeautifulSoup(res.text, 'html.parser')
         links = soup.select('.articleSubject a')
         

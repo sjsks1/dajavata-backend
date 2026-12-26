@@ -1,5 +1,5 @@
 /* DAJAVATA Lightweight PWA Service Worker (Cache-First for ?v= Static Assets, Network-First for HTML/Data/API) */
-const SW_CACHE = 'dajavata-static-v151';
+const SW_CACHE = 'dajavata-static-v152';
 
 self.addEventListener('install', (event) => {
     event.waitUntil(
@@ -29,7 +29,7 @@ self.addEventListener('fetch', (event) => {
         url.origin !== self.location.origin ||
         url.pathname.startsWith('/api/') ||
         url.pathname.includes('/data/') ||
-        url.pathname.endsWith('.json')
+        (url.pathname.endsWith('.json') && url.pathname !== '/manifest.json')
     ) {
         return;
     }

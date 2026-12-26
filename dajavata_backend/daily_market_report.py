@@ -73,7 +73,7 @@ async def generate_index_card():
     html = html.replace('{USD_CLOSE}', format_number(usd.get('close'), is_currency=True))
     html = html.replace('{USD_CHANGE}', f"{get_sign(usd.get('change_val', 0))} {abs(usd.get('change_val', 0)):.1f}")
     html = html.replace('{USD_RATE}', format_number(abs(usd.get('change_rate', 0))))
-    html = html.replace('{USD_COLOR}', format_color(usd.get('change', 0))) # 환율은 등락률 부호 반대로 많이 쓰지만, 일단 그대로
+    html = html.replace('{USD_COLOR}', format_color(usd.get('change_rate', 0)))
     
     out_path = os.path.join(OUTPUT_DIR, 'card_index.png')
     await render_image(html, out_path)
@@ -226,9 +226,10 @@ def send_telegram_media_group(chat_id, token, media_paths, caption=""):
             item["parse_mode"] = "HTML"
         media.append(item)
         
-    data = {'chat_id': chat_id, 'media': str(media).replace("'", '"')}
+    import json as _json
+    data = {'chat_id': chat_id, 'media': _json.dumps(media, ensure_ascii=False)}
     
-    response = requests.post(url, data=data, files=files)
+    response = requests.post(url, data=data, files=files, timeout=20)
     
     for f in files.values():
         f.close()

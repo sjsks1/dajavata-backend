@@ -2618,7 +2618,7 @@
     }
 
     function openPopoverForPack(packId, anchorBtn) {
-        if (state.openPopoverPack === packId) {
+        if (state.openPopoverPack === packId && document.getElementById('cs-ql2-popover')) {
             closePopover();
             return;
         }

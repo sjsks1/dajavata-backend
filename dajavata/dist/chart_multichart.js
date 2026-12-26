@@ -1729,45 +1729,29 @@
                 addRef(pos.stop, '#ef4444', '손절가');
                 addRef(pos.target, '#10b981', '목표가');
             }
+            // [v152 U-03] Sync saved main-scanner horizontal drawings onto all MultiChart tiles
+            try {
+                const rawDr = JSON.parse(localStorage.getItem('dajavata_drawings_v1') || '{}') || {};
+                const codeDrawings = rawDr[inst.code] || rawDr[String(inst.code || '').toUpperCase()] || [];
+                const hList = (Array.isArray(codeDrawings) ? codeDrawings : [])
+                    .filter(d => d && (d.type === 'horizontal' || d.type === 'ray' || d.type === 'hline') && Number(d.p1?.price ?? d.price) > 0)
+                    .slice(0, 8);
+                hList.forEach((d, idx) => {
+                    const px = Number(d.p1?.price ?? d.price);
+                    if (!(px > 0)) return;
+                    inst.priceLines.push(cs.createPriceLine({
+                        price: px,
+                        color: d.color || '#f59e0b',
+                        lineWidth: 1,
+                        lineStyle: LWC.LineStyle.Dashed,
+                        axisLabelVisible: true,
+                        title: (d.label && String(d.label).trim()) ? String(d.label).trim().slice(0, 12) : `작도선 ${idx + 1}`
+                    }));
+                });
+            } catch (e) {}
         }
 
-        // Group 3: Bands / Trend / Channel
-        if (ind.v3StAi && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSuperTrendAI === 'function') {
-            activeNames.push('AI 슈퍼트렌드');
-            const pts = window.ChartQuantLabV3.computeSplitSuperTrendAI(candles) || [];
-            const timeToIdx = new Map(candles.map((c, idx) => [String(c.time), idx]));
-            for (let k = 1; k < pts.length; k++) {
-                if (pts[k].dir !== pts[k - 1].dir) {
-                    const ci = timeToIdx.get(String(pts[k].time));
-                    if (ci != null) {
-                        allSignals.push({
-                            idx: ci, time: pts[k].time,
-                            type: pts[k].dir === 1 ? 'Buy' : 'Sell',
-                            source: 'AI 슈퍼트렌드',
-                            reason: pts[k].dir === 1 ? 'K-Means AI 슈퍼트렌드 상승 전환' : 'K-Means AI 슈퍼트렌드 하락 전환',
-                            price: candles[ci].close
-                        });
-                    }
-                }
-            }
-        }
-        if (ind.v3Ssl && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSSLHybrid === 'function') {
-            activeNames.push('SSL 하이브리드');
-            const ssl = window.ChartQuantLabV3.computeSplitSSLHybrid(candles);
-            const mid = (ssl && ssl.mid) || [];
-            const timeToIdx = new Map(candles.map((c, idx) => [String(c.time), idx]));
-            for (let k = 1; k < mid.length; k++) {
-                const ci = timeToIdx.get(String(mid[k].time));
-                const pi = timeToIdx.get(String(mid[k - 1].time));
-                if (ci != null && pi != null && mid[k].value > 0 && mid[k - 1].value > 0) {
-                    if (candles[pi].close <= mid[k - 1].value && candles[ci].close > mid[k].value) {
-                        allSignals.push({ idx: ci, time: candles[ci].time, type: 'Buy', source: 'SSL 하이브리드', reason: 'SSL 베이스라인 상향 돌파', price: candles[ci].close });
-                    } else if (candles[pi].close >= mid[k - 1].value && candles[ci].close < mid[k].value) {
-                        allSignals.push({ idx: ci, time: candles[ci].time, type: 'Sell', source: 'SSL 하이브리드', reason: 'SSL 베이스라인 하향 이탈', price: candles[ci].close });
-                    }
-                }
-            }
-        }
+        // Group 3: Bands / Trend / Channel (V3 rendered cleanly in Group 4 below; stray P0-1 block removed)
         if (ind.bb) {
             const bb = calcBollinger(candles, 20, 2);
             addLine(bb.upper, 'rgba(96, 165, 250, 0.8)', 1.15);
@@ -2047,6 +2031,42 @@
                 const isCustom = !!(state.tickers[slotIdx] && state.tickers[slotIdx].indOverride);
                 gearBtn.classList.toggle('is-custom', isCustom);
                 gearBtn.textContent = `⚙ ${countActiveIndicators(ind)}`;
+            }
+            // [v152 U-03] Live Recent-Signal Badge (last 3 bars) on tile header
+            const metaEl = tileEl.querySelector('.cs-mc-tile-meta');
+            if (metaEl) {
+                let badgeEl = metaEl.querySelector('.cs-mc-sig-badge');
+                try {
+                    const slotTf = normalizeTf(state.tickers[slotIdx] && state.tickers[slotIdx].tf, state.timeframe);
+                    const sigRes = computeTileSignalsAndBacktest(candles, ind, slotTf);
+                    const minIdx = Math.max(0, candles.length - 4);
+                    const recent = (sigRes && Array.isArray(sigRes.signals))
+                        ? sigRes.signals.filter(s => s.idx >= minIdx).sort((a, b) => b.idx - a.idx)
+                        : [];
+                    inst._recentSig = recent[0] || null;
+                    if (recent.length > 0) {
+                        const latest = recent[0];
+                        const ago = Math.max(0, (candles.length - 1) - latest.idx);
+                        const agoTxt = ago === 0 ? '현재봉' : `${ago}봉전`;
+                        if (!badgeEl) {
+                            badgeEl = document.createElement('button');
+                            badgeEl.type = 'button';
+                            badgeEl.className = 'cs-mc-sig-badge';
+                            badgeEl.addEventListener('click', (ev) => {
+                                ev.stopPropagation();
+                                renderTileAnalysisPanel(slotIdx);
+                            });
+                            metaEl.appendChild(badgeEl);
+                        }
+                        badgeEl.className = `cs-mc-sig-badge ${latest.type === 'Buy' ? 'is-buy' : 'is-sell'}`;
+                        badgeEl.textContent = `${latest.type === 'Buy' ? '🟢 매수' : '🔴 매도'} · ${agoTxt}`;
+                        badgeEl.title = `${latest.source || '신호'}: ${latest.reason || ''} (클릭 시 타점 분석 열기)`;
+                    } else if (badgeEl) {
+                        badgeEl.remove();
+                    }
+                } catch (e) {
+                    if (badgeEl) badgeEl.remove();
+                }
             }
         }
     }
@@ -3269,7 +3289,7 @@
             sigSortBtn.addEventListener('click', () => {
                 const activeCount = state.layout;
                 const scored = state.tickers.slice(0, activeCount).map((t, idx) => {
-                    const inst = chartInstances[idx];
+                    const inst = state.instances[idx];
                     let score = 0;
                     if (inst && Array.isArray(inst.candles) && inst.candles.length >= 20) {
                         const res = computeTileSignalsAndBacktest(inst.candles, getTileIndicators(idx), normalizeTf(t.tf, state.timeframe));
@@ -3333,12 +3353,25 @@
                         ctx.fillStyle = chg.startsWith('+') ? '#ef4444' : (chg.startsWith('-') ? '#3b82f6' : (isLight ? '#475569' : '#cbd5e1'));
                         ctx.fillText(`${px} ${chg}`, x + cellW - 14, y + 26);
                         ctx.textAlign = 'left';
-                        const cvs = tileEl.querySelectorAll('.cs-mc-chart-box canvas');
-                        cvs.forEach(srcCv => {
-                            if (srcCv.width > 0 && srcCv.height > 0) {
-                                try { ctx.drawImage(srcCv, x + 8, y + 40, cellW - 16, cellH - 48); } catch (e) {}
-                            }
-                        });
+                        const chartBox = tileEl.querySelector('.cs-mc-chart-box');
+                        if (chartBox) {
+                            const boxRect = chartBox.getBoundingClientRect();
+                            const destW = cellW - 16;
+                            const destH = cellH - 48;
+                            const sx = destW / Math.max(1, boxRect.width);
+                            const sy = destH / Math.max(1, boxRect.height);
+                            chartBox.querySelectorAll('canvas').forEach(srcCv => {
+                                if (srcCv.width > 0 && srcCv.height > 0) {
+                                    const cr = srcCv.getBoundingClientRect();
+                                    if (cr.width <= 0 || cr.height <= 0) return;
+                                    const dx = x + 8 + (cr.left - boxRect.left) * sx;
+                                    const dy = y + 40 + (cr.top - boxRect.top) * sy;
+                                    const dw = cr.width * sx;
+                                    const dh = cr.height * sy;
+                                    try { ctx.drawImage(srcCv, dx, dy, dw, dh); } catch (e) {}
+                                }
+                            });
+                        }
                     });
                     const link = document.createElement('a');
                     link.download = `dajavata_multichart_${state.layout}split_${new Date().toISOString().slice(0, 10)}.png`;

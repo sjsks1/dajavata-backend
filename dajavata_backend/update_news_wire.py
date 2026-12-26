@@ -759,7 +759,7 @@ def fetch_kr_dart_disclosures() -> List[Dict[str, Any]]:
                         "tickers": tickers,
                     })
             except Exception as e:
-                print(f"[OpenDART] error ({corp_cls}): {e}")
+                print(f"[OpenDART] error ({corp_cls}): {type(e).__name__}")
 
     # Always supplement or fall back with Naver 공시·메모 if OpenDART returned few/no items
     if len(results) < 12:

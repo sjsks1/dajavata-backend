@@ -816,8 +816,14 @@
         // [v140 P0-05] If redacted libraryRef entries arrived before official library loaded, auto-hydrate asynchronously once loaded
         const pendingLibRefs = arr.filter(r => r && r.libraryRef && r.id && !normList.some(n => n.id === r.id));
         if (pendingLibRefs.length > 0 && typeof loadOfficialLibrary === 'function') {
+            // [v152 P1-04] Restore favorites & UI prefs immediately even when formulas await library hydration
+            if (!opts.merge) {
+                if (Array.isArray(payload.favorites)) mem.favorites = payload.favorites.slice();
+                if (payload.ui && typeof payload.ui === 'object') mem.ui = { ...mem.ui, ...payload.ui };
+                saveMetaToLs();
+            }
             loadOfficialLibrary().then(() => {
-                let hydrated = 0;
+                const hydratedItems = [];
                 pendingLibRefs.forEach(raw => {
                     const libSrc = mem.library.find(x => x && x.id === raw.id);
                     if (!libSrc) return;
@@ -825,15 +831,21 @@
                     if (raw.params && typeof raw.params === 'object') {
                         copy.params = { ...(libSrc.params || {}), ...raw.params };
                     }
+                    if (raw.styleOverrides) applyStyleOverrides(copy, raw.styleOverrides);
                     const norm = normalizeFormula(copy);
-                    if (norm) {
-                        const idx = mem.formulas.findIndex(f => f.id === norm.id);
-                        if (idx >= 0) mem.formulas[idx] = norm;
-                        else mem.formulas.unshift(norm);
-                        hydrated++;
-                    }
+                    if (norm) hydratedItems.push(norm);
                 });
-                if (hydrated > 0) {
+                if (hydratedItems.length > 0) {
+                    if (!opts.merge && normList.length === 0) {
+                        mem.formulas = hydratedItems.slice();
+                        mem.activeIds = [];
+                    } else {
+                        hydratedItems.forEach(norm => {
+                            const idx = mem.formulas.findIndex(f => f.id === norm.id);
+                            if (idx >= 0) mem.formulas[idx] = norm;
+                            else mem.formulas.unshift(norm);
+                        });
+                    }
                     if (Array.isArray(payload.activeIds)) {
                         const byId = new Map(mem.formulas.map(f => [f.id, f]));
                         payload.activeIds.forEach(aid => {
@@ -842,6 +854,13 @@
                             }
                         });
                     }
+                    if (!opts.merge) {
+                        const actSet = new Set(mem.activeIds);
+                        mem.hiddenIds = Array.isArray(payload.hiddenIds) ? payload.hiddenIds.filter(id => actSet.has(id)) : [];
+                        if (Array.isArray(payload.favorites)) mem.favorites = payload.favorites.slice();
+                        if (payload.ui && typeof payload.ui === 'object') mem.ui = { ...mem.ui, ...payload.ui };
+                    }
+                    if (window.ChartFormulaEngine) window.ChartFormulaEngine.clearCache();
                     saveMetaToLs();
                     saveBackupShadowLs();
                     replaceAllInIdb(mem.formulas);
@@ -1013,6 +1032,7 @@
         isActive,
         isHidden,
         isFavorite,
+        getFavorites: () => mem.favorites.slice(),
         toggleFavorite,
         setActive,
         toggleHidden,

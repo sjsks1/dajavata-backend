@@ -359,6 +359,20 @@ body.light-theme .cs-mc-tile-price {
 .cs-mc-tile-chg.flat { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
 body.light-theme .cs-mc-tile-chg.pos { background: #fee2e2; color: #dc2626; }
 body.light-theme .cs-mc-tile-chg.neg { background: #dbeafe; color: #2563eb; }
+body.light-theme .cs-mc-tile-chg.flat { background: #e2e8f0; color: #475569; }
+.cs-mc-sig-badge {
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-size: 10px;
+    font-weight: 800;
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+}
+.cs-mc-sig-badge.is-buy { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); }
+.cs-mc-sig-badge.is-sell { background: rgba(244, 63, 94, 0.18); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.45); }
+body.light-theme .cs-mc-sig-badge.is-buy { background: #d1fae5; color: #047857; border-color: #10b981; }
+body.light-theme .cs-mc-sig-badge.is-sell { background: #ffe4e6; color: #be123c; border-color: #f43f5e; }
 
 .cs-mc-tile-actions {
     display: flex;
@@ -939,6 +953,16 @@ body.light-theme .cs-mc-swap-item {
 .cs-mc-swap-mtf-btn:hover {
     background: #0284c7;
     color: #ffffff;
+}
+body.light-theme .cs-mc-swap-all-btn {
+    background: #d1fae5;
+    color: #047857;
+    border-color: rgba(5, 150, 105, 0.45);
+}
+body.light-theme .cs-mc-swap-mtf-btn {
+    background: #e0f2fe;
+    color: #0369a1;
+    border-color: rgba(2, 132, 199, 0.45);
 }
 @media (max-width: 760px) {
     .cs-mc-ind-pop.is-global {

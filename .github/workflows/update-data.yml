@@ -88,8 +88,9 @@ jobs:
       - name: Smoke-validate backend AST & staged JSON integrity (v150 U-10)
         run: |
           python - << 'PY'
-          import ast, json, pathlib
+          import ast, json, pathlib, re, xml.etree.ElementTree as ET
           root = pathlib.Path(".")
+          dist = root / "dajavata" / "dist"
           main_src = (root / "dajavata_backend" / "main.py").read_text(encoding="utf-8")
           tree = ast.parse(main_src)
           # Verify every _check_rate_limit call uses valid keyword arguments (prevents max_requests typo)
@@ -97,12 +98,24 @@ jobs:
               if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_check_rate_limit":
                   for kw in node.keywords:
                       assert kw.arg in ("bucket", "client_ip", "max_req", "window_sec"), f"Invalid _check_rate_limit kwarg: {kw.arg}"
-          for fname in ("theme_cache.json", "all_stocks.json", "market_indices_cache.json", "quant_hub_cache.json"):
-              p = root / "dajavata" / "dist" / "data" / fname
+          for fname in ("theme_cache.json", "all_stocks.json", "market_indices_cache.json", "quant_hub_cache.json", "quant_hub_kr.json", "market_note_cache.json", "news_wire_cache.json"):
+              p = dist / "data" / fname
               if p.exists():
                   data = json.loads(p.read_text(encoding="utf-8"))
                   assert data, f"Empty JSON file: {p}"
-          print("[CI Smoke Gate] Backend AST & JSON integrity OK")
+          qh_kr_p = dist / "data" / "quant_hub_kr.json"
+          if qh_kr_p.exists():
+              mf_kr = (json.loads(qh_kr_p.read_text(encoding="utf-8")).get("money_flow") or {})
+              for req_k in ("krDepositSeries", "treasuryYields", "fedRate", "vixSeries"):
+                  assert req_k in mf_kr, f"Missing required KR money_flow key: {req_k}"
+          rss_p = dist / "rss.xml"
+          if rss_p.exists():
+              ET.fromstring(rss_p.read_text(encoding="utf-8"))
+          llms_p = dist / "llms-full.txt"
+          if llms_p.exists():
+              for tid in re.findall(r"https://dajavata\.com/themes/theme-(\d+)", llms_p.read_text(encoding="utf-8")):
+                  assert (dist / "themes" / f"theme-{tid}.html").is_file(), f"Broken 404 theme link in llms-full.txt: theme-{tid}"
+          print("[CI Smoke Gate] Backend AST, split JSONs, RSS XML & llms-full links OK")
           PY
 
       - name: Commit and push if changed

@@ -4323,11 +4323,15 @@
                     localStorage.setItem('dajavata_calc_suite_v1', JSON.stringify({ ...prev, avg: avgObj }));
                 } catch (e) {}
                 if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                    window.TraderRoom.navigate('trader-calc');
-                    setTimeout(() => {
-                        const aBtn = document.querySelector('#dj-calc-tabs [data-ctab="avg"]');
-                        if (aBtn) aBtn.click();
-                    }, 120);
+                    Promise.resolve(window.TraderRoom.navigate('trader-calc')).then(() => {
+                        let tries = 20;
+                        const clickAvg = () => {
+                            const aBtn = document.querySelector('#dj-calc-tabs [data-ctab="avg"]');
+                            if (aBtn) { aBtn.click(); return; }
+                            if (tries-- > 0) setTimeout(clickAvg, 80);
+                        };
+                        clickAvg();
+                    });
                 }
             });
         });

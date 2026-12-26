@@ -370,13 +370,18 @@ def get_page_blocks(page_id: str) -> list:
 
 INSIGHTS_DB_PATH = os.path.join(os.path.dirname(__file__), "data", "insights_db.json")
 
-# 관리자 PIN SHA-256 단방향 해시 (기본 PIN 해시값, 소스코드 평문 노출 방지)
+# 관리자 PIN SHA-256 단방향 해시 ([v152 P2-12] Render 운영 환경에서는 env 미설정 시 공개 기본 해시 폴백 차단)
 DEFAULT_ADMIN_PIN_HASH = "131927c002782b5d68ee2f9519ff55a72f9b969b9afaf37cc39127486d01af2e"
 env_pin = os.getenv("ADMIN_PIN")
+env_pin_hash = os.getenv("ADMIN_PIN_HASH")
 if env_pin:
     TARGET_ADMIN_PIN_HASH = hashlib.sha256(env_pin.encode("utf-8")).hexdigest()
+elif env_pin_hash:
+    TARGET_ADMIN_PIN_HASH = env_pin_hash.strip()
+elif os.getenv("RENDER"):
+    TARGET_ADMIN_PIN_HASH = ""
 else:
-    TARGET_ADMIN_PIN_HASH = os.getenv("ADMIN_PIN_HASH", DEFAULT_ADMIN_PIN_HASH)
+    TARGET_ADMIN_PIN_HASH = DEFAULT_ADMIN_PIN_HASH
 
 # 서버 측 무차별 대입(Brute-force) 방어 상태 저장소 (IP별 5회 실패 시 5분 차단)
 ADMIN_AUTH_ATTEMPTS = {}
@@ -401,7 +406,7 @@ def get_client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 def verify_pin_secure(input_pin: str) -> bool:
-    if not input_pin:
+    if not input_pin or not TARGET_ADMIN_PIN_HASH:
         return False
     input_hash = hashlib.sha256(input_pin.encode("utf-8")).hexdigest()
     return hmac.compare_digest(input_hash, TARGET_ADMIN_PIN_HASH)
@@ -472,10 +477,14 @@ def _check_rate_limit(bucket: str, client_ip: str, max_req: int, window_sec: flo
     with _PUBLIC_RATE_LOCK:
         bmap = _PUBLIC_RATE_BUCKETS.setdefault(bucket, {})
         if len(bmap) > 2000:
-            # 오래된 IP 버킷 정리
+            # 오래된 IP 버킷 정리 + [v152 P2-11] 분산 IP 폭주 시 하드 상한 유지
             stale_ips = [k for k, ts_list in bmap.items() if not ts_list or ts_list[-1] < cutoff]
             for k in stale_ips:
                 bmap.pop(k, None)
+            if len(bmap) > 2000:
+                oldest = sorted(bmap.items(), key=lambda kv: kv[1][-1] if kv[1] else 0.0)[:len(bmap) - 1600]
+                for k, _ in oldest:
+                    bmap.pop(k, None)
         arr = [t for t in bmap.get(ip_key, []) if t >= cutoff]
         if len(arr) >= max_req:
             bmap[ip_key] = arr
@@ -504,7 +513,8 @@ def sanitize_html_content(raw_html: str) -> str:
             return f'{attr}="#"'
         return m.group(0)
 
-    # 최대 6회 수렴 루프로 <scr<iframe>ipt> 등 중첩 태그 재조립 우회를 원천 차단
+    # 최대 6회 수렴 루프로 <scr<iframe>ipt> 등 중첩 태그 재조립 우회를 원천 차단 ([v152 P2-12] 미수렴 시 잔여 <> 강제 이스케이프)
+    converged = False
     for _ in range(6):
         prev = cleaned
         # 1. 위험 블록 태그(내용 포함) 제거
@@ -532,7 +542,10 @@ def sanitize_html_content(raw_html: str) -> str:
             flags=re.IGNORECASE,
         )
         if cleaned == prev:
+            converged = True
             break
+    if not converged:
+        cleaned = cleaned.replace("<", "&lt;").replace(">", "&gt;")
     return cleaned
 
 def sanitize_insight_post(post: dict) -> dict:
@@ -708,11 +721,15 @@ def verify_admin(req: AdminVerifyRequest, request: Request):
                 detail=f"비밀번호 연속 5회 오류로 차단되었습니다. {remain}초 후 다시 시도해주세요."
             )
             
-        # 오래된 시도 기록 정리 (메모리 무한 증가 방지 — 1~4회 실패 잔류 항목도 1시간 경과 시 정리)
+        # 오래된 시도 기록 정리 (메모리 무한 증가 방지 — [v152 P2-11] 하드 상한 500개 유지)
         if len(ADMIN_AUTH_ATTEMPTS) > 300:
             for k, v in list(ADMIN_AUTH_ATTEMPTS.items()):
                 last_ts = float(v.get("last_ts", 0.0))
                 if now >= v.get("lockout_until", 0.0) and (v.get("fails", 0) == 0 or (now - last_ts > 3600.0)):
+                    ADMIN_AUTH_ATTEMPTS.pop(k, None)
+            if len(ADMIN_AUTH_ATTEMPTS) > 500:
+                oldest = sorted(ADMIN_AUTH_ATTEMPTS.items(), key=lambda kv: float(kv[1].get("last_ts", 0.0)))[:len(ADMIN_AUTH_ATTEMPTS) - 300]
+                for k, _ in oldest:
                     ADMIN_AUTH_ATTEMPTS.pop(k, None)
 
         # 2. PIN 해시 비교
@@ -1661,13 +1678,18 @@ def get_themes(request: Request, response: Response):
                     seed_dt = datetime.datetime(yr, mm, dd, hh, mi, tzinfo=kst_tz)
         except Exception:
             pass
+        # [v152 P1-11] 이미 살아있는 실시간 웜 캐시(<30분)는 구버전 GitHub Raw 시드로 덮어쓰지 않고 warming=True로 백그라운드 갱신
+        if _themes_response_cache["data"] is not None and (now_t - _themes_response_cache["ts"] < 1800.0):
+            _trigger_themes_bg_refresh(raw_list_seed, seed_dt)
+            response.headers["Cache-Control"] = "no-store"
+            return {**_themes_response_cache["data"], "warming": True}
         seed_payload = _format_themes_payload(raw_list_seed, seed_dt)
         _themes_response_cache["ts"] = now_t - 120.0
         _themes_response_cache["data"] = seed_payload
         _themes_response_cache["etag_seed"] = _themes_payload_etag_seed(seed_payload)
         _trigger_themes_bg_refresh(raw_list_seed, seed_dt)
         response.headers["Cache-Control"] = "no-store"
-        return seed_payload
+        return {**seed_payload, "warming": True}
 
     # 1. theme_cache.json 파일 후보군 중 가장 최신 파일 우선 검증 ([v138 P1-02] 비차단 SWR 즉시응답)
     existing_caches = [f for f in cache_candidates if os.path.exists(f) and os.path.getsize(f) > 10]
@@ -2337,7 +2359,7 @@ def get_us_stocks_realtime(codes: str):
     return {"realtime": out_map}
 
 
-_heatmap_live_cache = {"ts": 0, "data": None}
+_heatmap_live_cache = {"ts": 0, "data": None, "is_live": False}
 
 GLOBAL_INDEX_YAHOO_SYMBOLS = {
     "KOSPI": "^KS11",
@@ -2440,18 +2462,21 @@ def get_market_heatmap_live(request: Request, response: Response, refresh: bool 
             return not_mod
         return hm_data
 
+    if refresh:
+        _check_rate_limit("heatmap_refresh", get_client_ip(request), max_req=4, window_sec=60.0)
     # [v136 U-09 / v136.1] SWR: 캐시가 존재하고 강제 refresh가 아니면 즉시 반환 후 백그라운드 갱신 (warming=True로 프론트 자동 재조회 유도)
     if not refresh and _heatmap_live_cache["data"] and (now_ts - _heatmap_live_cache["ts"] < 1800.0):
         _trigger_heatmap_bg_refresh(urllib.parse)
         response.headers["Cache-Control"] = "no-store"
         return {**_heatmap_live_cache["data"], "warming": True}
 
-    # 콜드 부트 시 정적 시드가 있으면 즉시 반환하면서 백그라운드 라이브 수집 가동
+    # 콜드 부트 시 정적 시드가 있으면 즉시 반환하면서 백그라운드 라이브 수집 가동 ([v152 P1-12] is_live=False 표기)
     if not refresh and not _heatmap_live_cache["data"]:
         seed = _load_static_market_indices_seed()
         if seed:
             _heatmap_live_cache["data"] = seed
             _heatmap_live_cache["ts"] = now_ts - 60.0
+            _heatmap_live_cache["is_live"] = False
             _trigger_heatmap_bg_refresh(urllib.parse)
             response.headers["Cache-Control"] = "no-store"
             return {**seed, "warming": True}
@@ -2543,9 +2568,9 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
                 continue
         return k, None
 
-    # 0. [v138 P0-02] 직전 라이브 메모리 캐시 > GitHub Raw/로컬 최신 시드 순으로 초기 시드 구성 (정적 시드 롤백 방지)
+    # 0. [v138 P0-02 / v152 P1-12] 실제 라이브 캐시(is_live=True)만 우선 사용하고, 콜드 시드는 매시간 GitHub Raw 최신본과 병합
     prev_cached_snap = _heatmap_live_cache.get("data") if isinstance(_heatmap_live_cache.get("data"), dict) else None
-    if prev_cached_snap and isinstance(prev_cached_snap.get("indices"), dict) and prev_cached_snap["indices"]:
+    if prev_cached_snap and _heatmap_live_cache.get("is_live") and isinstance(prev_cached_snap.get("indices"), dict) and prev_cached_snap["indices"]:
         for _sk, _sv in prev_cached_snap["indices"].items():
             indices_out[_sk] = dict(_sv) if isinstance(_sv, dict) else _sv
     else:
@@ -2792,6 +2817,7 @@ def _fetch_heatmap_live_locked(urllib_parse, now_ts: float):
     if len(stocks_out) > 20 or live_indices_fetched > 3:
         _heatmap_live_cache["ts"] = time.time()
         _heatmap_live_cache["data"] = res_payload
+        _heatmap_live_cache["is_live"] = True
     return res_payload
 
 _stock_briefing_cache = {}
@@ -3226,7 +3252,8 @@ def get_stock_chart(code: str, periodType: str = "dayCandle"):
         result = _fetch_stock_chart_uncached(clean_code, periodType)
         if isinstance(result, dict) and result.get("priceInfos"):
             _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
-            _prune_ttl_cache(_stock_chart_cache, max_size=500, ttl_sec=3600)
+            _chart_cap = 180 if os.getenv("RENDER") else 500
+            _prune_ttl_cache(_stock_chart_cache, max_size=_chart_cap, ttl_sec=3600)
         return result
 
 def _parse_intraday_spec(periodType: str):
@@ -4072,11 +4099,16 @@ def _load_freshest_json_with_raw(local_paths: List[str], raw_filename: str, min_
             elif r.status_code == 200:
                 parsed = r.json()
                 if isinstance(parsed, dict) and parsed:
+                    # [v152 P2-11] Render 512MB RAM 보호: 대형 다중-MB 캐시 중복 보관을 막기 위해 TTL 10분/상한 4개 유지
                     _RAW_JSON_ETAG_CACHE[raw_filename] = {
                         "ts": now_t,
                         "etag": r.headers.get("ETag") or "",
                         "data": parsed,
                     }
+                    if len(_RAW_JSON_ETAG_CACHE) > 4:
+                        _oldest_raw = sorted(_RAW_JSON_ETAG_CACHE.items(), key=lambda kv: float(kv[1].get("ts", 0.0)))[:len(_RAW_JSON_ETAG_CACHE) - 4]
+                        for _rk, _ in _oldest_raw:
+                            _RAW_JSON_ETAG_CACHE.pop(_rk, None)
                     raw_obj = parsed
         except Exception:
             if cached_raw:
@@ -4230,8 +4262,10 @@ def _slice_quant_hub_payload(data: dict, market: Optional[str] = None) -> dict:
             base[sec] = {m: sv.get(m)}
     mf = data.get("money_flow")
     if isinstance(mf, dict):
+        # [v152 P0-4] Keep shared macro series (treasuryYields/fedRate/vixSeries/netLiquidity/updated) in KR mode so Charts 7 & 8 never break
+        _SHARED_MF_KEYS = ("updated", "updated_at", "source", "fedRate", "treasuryYields", "vixSeries", "netLiquidity")
         if m == "kr":
-            base["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in ("updated_at", "source")}
+            base["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in _SHARED_MF_KEYS}
         else:
             base["money_flow"] = {k: mf.get(k) for k in mf if not k.startswith("kr")}
     return base
@@ -4309,29 +4343,46 @@ def get_quant_hub(request: Request, response: Response, market: Optional[str] = 
     return _slice_quant_hub_payload(payload, market)
 
 
+_guru_holdings_cache = {}
+_peer_summary_cache = {}
+
+
 @app.get("/api/quant/guru-holdings")
-def get_us_guru_holdings(cik: str):
-    """특정 미국 구루(CIK)의 SEC 13F 포트폴리오 상세 보유종목 실시간 프록시"""
+def get_us_guru_holdings(request: Request, cik: str):
+    """특정 미국 구루(CIK)의 SEC 13F 포트폴리오 상세 보유종목 실시간 프록시 ([v152 P2-10/U-10] 10분 캐시 + 레이트리밋)"""
     raw_digits = "".join(ch for ch in str(cik or "") if ch.isdigit())
     if not raw_digits or len(raw_digits) > 10 or int(raw_digits) == 0:
         raise HTTPException(status_code=400, detail="Invalid CIK")
     clean_cik = raw_digits.zfill(10)
+    now_ts = time.time()
+    hit = _guru_holdings_cache.get(clean_cik)
+    if hit and (now_ts - hit["ts"] < 600.0):
+        return hit["data"]
+    _check_rate_limit("quant_guru", get_client_ip(request), max_req=30, window_sec=60.0)
     url = f"https://goodstock123.com/api/fundamentals/guru-holdings?cik={clean_cik}"
     headers = {"User-Agent": "Mozilla/5.0"}
     try:
         r = _FAST_HTTP_SESSION.get(url, headers=headers, timeout=8)
         if r.status_code == 200:
-            return r.json()
+            payload = r.json()
+            _guru_holdings_cache[clean_cik] = {"ts": now_ts, "data": payload}
+            _prune_ttl_cache(_guru_holdings_cache, max_size=120, ttl_sec=1800)
+            return payload
     except Exception as e:
         print(f"[QuantHub Guru API Error] {clean_cik}: {e}")
     return {"cik": clean_cik, "rows": []}
 
 
 @app.get("/api/quant/peer-summary")
-def get_us_peer_summary(symbol: str):
-    """미국 특정 티커(symbol)의 동종업계 Peer 비교 및 기업 통계 프록시"""
+def get_us_peer_summary(request: Request, symbol: str):
+    """미국 특정 티커(symbol)의 동종업계 Peer 비교 및 기업 통계 프록시 ([v152 P2-10/U-10] 10분 캐시 + 레이트리밋)"""
     import urllib.parse
     sym = _validate_ticker_code(symbol)
+    now_ts = time.time()
+    hit = _peer_summary_cache.get(sym)
+    if hit and (now_ts - hit["ts"] < 600.0):
+        return hit["data"]
+    _check_rate_limit("quant_peer", get_client_ip(request), max_req=30, window_sec=60.0)
     q_sym = urllib.parse.quote(sym, safe="")
     headers = {"User-Agent": "Mozilla/5.0"}
     res_data = {"symbol": sym, "peer": {}, "stats": {}}
@@ -4342,6 +4393,9 @@ def get_us_peer_summary(symbol: str):
         r2 = _FAST_HTTP_SESSION.get(f"https://goodstock123.com/api/fundamentals/company-stats?symbol={q_sym}", headers=headers, timeout=6)
         if r2.status_code == 200:
             res_data["stats"] = r2.json()
+        if res_data["peer"] or res_data["stats"]:
+            _peer_summary_cache[sym] = {"ts": now_ts, "data": res_data}
+            _prune_ttl_cache(_peer_summary_cache, max_size=120, ttl_sec=1800)
     except Exception as e:
         print(f"[QuantHub Peer API Error] {sym}: {e}")
     return res_data
@@ -5987,10 +6041,13 @@ def get_news_wire(request: Request, response: Response, refresh: bool = False):
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=90"
     now = time.time()
     ttl = 150.0
+    if refresh:
+        _check_rate_limit("news_wire_refresh", get_client_ip(request), max_req=4, window_sec=60.0)
     min_ttl = 15.0 if refresh else ttl
     if _NEWS_WIRE_MEM.get("payload") and (now - float(_NEWS_WIRE_MEM.get("ts") or 0)) < min_ttl:
         nw_data = _NEWS_WIRE_MEM["payload"]
-        tag_seed = f"newswire:{nw_data.get('updated_at', '')}:{len(nw_data.get('items') or [])}:{int(float(_NEWS_WIRE_MEM.get('ts') or 0))}"
+        nw_upd = nw_data.get("updatedAt") or nw_data.get("updated_at") or ""
+        tag_seed = f"newswire:{nw_upd}:{len(nw_data.get('items') or [])}:{int(float(_NEWS_WIRE_MEM.get('ts') or 0))}"
         not_mod = _match_etag_304(request, response, tag_seed)
         if not_mod is not None:
             return not_mod

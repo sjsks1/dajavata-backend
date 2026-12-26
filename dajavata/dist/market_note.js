@@ -46,6 +46,7 @@
         lockupRiskTier: 'all',   // all | 5 | 10
         lockupSort: 'date',      // date | ratio | qty
         lockupMarket: 'all',     // all | 코스피 | 코스닥 | 기타
+        lockupMineOnly: false,   // [v152 U-06] ⭐ 내 종목만 필터
         ipoQuery: '',
         ipoStatus: 'all',        // all | 청약 | 수요예측 | 심사 | 철회
         ipoHideSpac: true,
@@ -712,7 +713,7 @@
             </div>
             <div class="mn-pulse-chip" data-mn-desk="events" data-events-sub="lockup">
                 <span class="mn-pc-lbl">D-7 의무보유 해제 임박</span>
-                <div class="mn-pc-val"><span class="${d7Cnt > 0 ? 'mn-chg-up' : ''}">${d7Cnt}건</span><span class="mn-pc-sub">전체 ${fmtNum(lock.count)}건</span></div>
+                <div class="mn-pc-val"><span class="${(d7Cnt + (lock.upcomingEstimated || []).filter(it => { const d = diffDaysFromToday(it.date); return d != null && d >= 0 && d <= 7; }).length) > 0 ? 'mn-chg-up' : ''}">${d7Cnt + (lock.upcomingEstimated || []).filter(it => { const d = diffDaysFromToday(it.date); return d != null && d >= 0 && d <= 7; }).length}건</span><span class="mn-pc-sub">확정 ${fmtNum(lock.count)} · 예정 ${fmtNum((lock.upcomingEstimated || []).length)}건</span></div>
             </div>
         `;
     }
@@ -1296,14 +1297,50 @@
         return false;
     }
 
-    function getFilteredSortedLockups() {
+    function exportEventsIcs(filename, rows) {
+        if (!Array.isArray(rows) || !rows.length) return;
+        const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+        const fmtYmd = (ds) => String(ds || '').replace(/[^0-9]/g, '').slice(0, 8);
+        const nowStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+        const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//DAJAVATA//Market Intelligence//KO', 'CALSCALE:GREGORIAN'];
+        rows.slice(0, 120).forEach((ev, idx) => {
+            const dStart = fmtYmd(ev.startDate);
+            if (dStart.length !== 8) return;
+            const dEnd = fmtYmd(ev.endDate || ev.startDate);
+            lines.push('BEGIN:VEVENT');
+            lines.push(`UID:dajavata-mn-${dStart}-${idx}@dajavata.com`);
+            lines.push(`DTSTAMP:${nowStamp}`);
+            lines.push(`DTSTART;VALUE=DATE:${dStart}`);
+            if (dEnd.length === 8 && dEnd >= dStart) {
+                const dt = new Date(`${dEnd.slice(0, 4)}-${dEnd.slice(4, 6)}-${dEnd.slice(6, 8)}T00:00:00Z`);
+                dt.setUTCDate(dt.getUTCDate() + 1);
+                lines.push(`DTEND;VALUE=DATE:${dt.toISOString().slice(0, 10).replace(/-/g, '')}`);
+            }
+            lines.push(`SUMMARY:${escIcs(ev.title)}`);
+            if (ev.desc) lines.push(`DESCRIPTION:${escIcs(ev.desc)}`);
+            lines.push('END:VEVENT');
+        });
+        lines.push('END:VCALENDAR');
+        const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    }
+
+    function getFilteredSortedLockups(userSetArg) {
         const lock = (state.data && state.data.lockup_schedule) || {};
+        const userSet = userSetArg || getUserPortfolioLockupSet();
         const q = (state.lockupQuery || '').trim().toLowerCase();
         const tier = state.lockupRiskTier || (state.lockupRiskOnly ? '5' : 'all');
         const mktF = state.lockupMarket || 'all';
         const sortBy = state.lockupSort || 'date';
         return (lock.items || []).filter(it => {
             const ratio = Number(it.ratioPct) || 0;
+            if (state.lockupMineOnly && !isUserLockupStock(it, userSet)) return false;
             if (tier === '5' && ratio < 5.0) return false;
             if (tier === '10' && ratio < 10.0) return false;
             if (mktF === '코스피' && !String(it.market || '').includes('유가') && !String(it.market || '').includes('코스피')) return false;
@@ -1326,7 +1363,7 @@
 
     function renderLockupRowsHtml(userSetArg, limitCount = 0) {
         const userSet = userSetArg || getUserPortfolioLockupSet();
-        let filtered = getFilteredSortedLockups();
+        let filtered = getFilteredSortedLockups(userSet);
         if (limitCount > 0) filtered = filtered.slice(0, limitCount);
         if (!filtered.length) {
             return '<tr><td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">조건에 맞는 의무보유 해제 일정이 없습니다.</td></tr>';
@@ -1514,9 +1551,12 @@
         const lock = (state.data && state.data.lockup_schedule) || {};
         const ipo = (state.data && state.data.ipo_subscription) || {};
         const lockItems = lock.items || [];
+        const upcomingEst = Array.isArray(lock.upcomingEstimated) ? lock.upcomingEstimated : [];
         const ipoItems = ipo.items || [];
 
-        const d7Cnt = lockItems.filter(it => { const d = diffDaysFromToday(it.date); return d != null && d >= 0 && d <= 7; }).length;
+        const d7Confirmed = lockItems.filter(it => { const d = diffDaysFromToday(it.date); return d != null && d >= 0 && d <= 7; }).length;
+        const d7Est = upcomingEst.filter(it => { const d = diffDaysFromToday(it.date); return d != null && d >= 0 && d <= 7; }).length;
+        const d7Cnt = d7Confirmed + d7Est;
         const r10Cnt = lockItems.filter(it => Number(it.ratioPct) >= 10.0).length;
         const r5Cnt = lockItems.filter(it => Number(it.ratioPct) >= 5.0).length;
         const rMidCnt = r5Cnt - r10Cnt;
@@ -1526,7 +1566,7 @@
 
         const ipoGroups = getFilteredIpoGroups();
         const userLockupSet = getUserPortfolioLockupSet();
-        const myUpcomingLockups = lockItems.filter(it => {
+        const myUpcomingLockups = [...lockItems, ...upcomingEst].filter(it => {
             const d = diffDaysFromToday(it.date);
             return d != null && d >= 0 && d <= 30 && isUserLockupStock(it, userLockupSet);
         }).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -1541,7 +1581,7 @@
                     ${myUpcomingLockups.slice(0, 8).map(it => {
                         const d = diffDaysFromToday(it.date);
                         const dTxt = d === 0 ? '오늘' : `D-${d}`;
-                        const ratioTxt = `${Number(it.ratioPct || 0).toFixed(1)}%`;
+                        const ratioTxt = it.isEstimated ? (it.milestone || '주기 추정') : `${Number(it.ratioPct || 0).toFixed(1)}%`;
                         return it.code
                             ? `<button type="button" class="mn-lockup-alert-chip" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}" title="${esc(it.date)} 해제 예정 · AI 차트 스캐너 열기">⭐ ${esc(it.name)} <span class="mn-lockup-alert-meta">${esc(dTxt)} · ${esc(ratioTxt)}</span></button>`
                             : `<span class="mn-lockup-alert-chip">⭐ ${esc(it.name)} <span class="mn-lockup-alert-meta">${esc(dTxt)} · ${esc(ratioTxt)}</span></span>`;
@@ -1555,11 +1595,61 @@
         const pMid = Math.round((rMidCnt / totalLock) * 100);
         const pLow = Math.max(0, 100 - p10 - pMid);
 
+        // [v152 P1-08] Overview tab computes IPO top-10 & withdrawn count independently of state.ipoQuery
+        const overviewBaseIpos = ipoItems.filter(it => !(state.ipoHideSpac && it.isSpac));
+        const overviewActiveIpos = sortIpoItems(overviewBaseIpos.filter(it => !isIpoWithdrawn(it)));
+        const overviewWithdrawnCnt = overviewBaseIpos.filter(isIpoWithdrawn).length;
+
+        const renderUpcomingEstCard = (limitN = 0) => {
+            const list = upcomingEst.filter(it => {
+                if (state.lockupMineOnly && !isUserLockupStock(it, userLockupSet)) return false;
+                const q = (state.lockupQuery || '').trim().toLowerCase();
+                if (q && !(String(it.name || '').toLowerCase().includes(q) || String(it.code || '').toLowerCase().includes(q) || String(it.date || '').includes(q) || String(it.milestone || '').toLowerCase().includes(q))) return false;
+                return true;
+            });
+            const shown = limitN > 0 ? list.slice(0, limitN) : list;
+            if (!upcomingEst.length) return '';
+            return `
+                <div class="mn-panel mn-panel-upcoming-est">
+                    <h3>
+                        <span>📅 향후 60일 의무보유 해제 예상 레이더 <span class="mn-badge-risk mn-badge-mid">신규상장 주기 추정 · ${shown.length}건</span></span>
+                        <span style="font-size:11.5px; color:var(--text-muted);">최근 신규상장주 1·3·6·12개월 표준 만기 도래일 기준 · 정확한 해제 물량은 DART 공시 확인</span>
+                    </h3>
+                    <div class="mn-table-wrap">
+                        <table class="mn-table">
+                            <thead><tr><th>예상 도래일 · D-Day</th><th>종목명 (코드)</th><th>시장</th><th>상장일</th><th>도래 주기</th><th>참고</th><th>차트</th></tr></thead>
+                            <tbody>
+                                ${shown.map(it => {
+                                    const dd = diffDaysFromToday(it.date);
+                                    const dChip = dd === 0 ? '<span class="mn-dday-chip mn-dday-urgent">오늘</span>'
+                                        : (dd != null && dd > 0 && dd <= 7 ? `<span class="mn-dday-chip mn-dday-urgent">D-${dd}</span>`
+                                            : (dd != null && dd > 7 && dd <= 21 ? `<span class="mn-dday-chip mn-dday-soon">D-${dd}</span>`
+                                                : (dd != null && dd > 21 ? `<span class="mn-dday-chip mn-dday-normal">D-${dd}</span>` : '')));
+                                    const isMine = isUserLockupStock(it, userLockupSet);
+                                    return `
+                                        <tr class="${isMine ? 'mn-lockup-mine' : ''}">
+                                            <td><strong>${esc(it.date)}</strong>${dChip}</td>
+                                            <td><strong>${esc(it.name)}</strong> <span style="font-size:11px; color:var(--text-muted);">(${esc(it.code)})</span>${isMine ? '<span class="mn-my-stock-badge">⭐ 내 종목</span>' : ''}</td>
+                                            <td>${esc(it.market || 'KRX')}</td>
+                                            <td style="font-variant-numeric:tabular-nums;">${esc(it.listedDate || '-')}</td>
+                                            <td><span class="mn-badge-risk mn-badge-blue">${esc(it.milestone || '-')}</span></td>
+                                            <td style="font-size:11.5px; color:var(--text-muted);">${esc(it.note || '표준 보호예수 도래 주기 (추정)')}</td>
+                                            <td>${it.code ? `<button type="button" class="mn-chart-btn" data-mn-scan="${esc(it.code)}" data-mn-name="${esc(it.name)}">AI 차트</button>` : '-'}</td>
+                                        </tr>
+                                    `;
+                                }).join('') || '<tr><td colspan="7" style="text-align:center; padding:18px; color:var(--text-muted);">조건에 맞는 향후 60일 예상 해제 종목이 없습니다.</td></tr>'}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        };
+
         let bodyHtml = '';
         if (state.eventsSub === 'all') {
             // 통합 레이더: 한 화면에 의무보유 핵심 10건 + 공모주 일정 확정·진행 핵심 10건을 2단 요약 비교
             const topLockups = lockItems.slice().sort((a, b) => (Number(b.ratioPct) || 0) - (Number(a.ratioPct) || 0)).slice(0, 10);
-            const topIpos = ipoGroups.activeAll.slice(0, 10);
+            const topIpos = overviewActiveIpos.slice(0, 10);
             bodyHtml = `
                 ${myLockupAlertHtml}
                 <div class="mn-events-overview-banner">
@@ -1568,8 +1658,8 @@
                 <div class="mn-grid-2">
                     <div class="mn-panel">
                         <h3>
-                            <span>🔒 의무보유 해제 고위험 TOP 10</span>
-                            <button type="button" class="mn-pill-btn active" data-events-sub="lockup">전체 ${fmtNum(lock.count)}건 집중 보기 →</button>
+                            <span>🔒 의무보유 확정 해제 고위험 TOP 10</span>
+                            <button type="button" class="mn-pill-btn active" data-events-sub="lockup">전체 ${fmtNum(lock.count)}건 + 예상 ${upcomingEst.length}건 보기 →</button>
                         </h3>
                         <div class="mn-table-wrap">
                             <table class="mn-table">
@@ -1623,23 +1713,25 @@
                                 </tbody>
                             </table>
                         </div>
-                        ${ipoGroups.withdrawnAll.length > 0 ? `
+                        ${overviewWithdrawnCnt > 0 ? `
                             <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px; color:var(--text-muted); padding-top:4px; border-top:1px dashed var(--border);">
-                                <span>🚫 공모철회 · 심사철회 ${ipoGroups.withdrawnAll.length}건은 활성 일정과 분리 보관 중</span>
+                                <span>🚫 공모철회 · 심사철회 ${overviewWithdrawnCnt}건은 활성 일정과 분리 보관 중</span>
                                 <button type="button" class="mn-pill-btn" data-events-sub="ipo" data-jump-ipo-st="철회">철회 내역 보기</button>
                             </div>
                         ` : ''}
                     </div>
                 </div>
+                ${renderUpcomingEstCard(8)}
             `;
         } else if (state.eventsSub === 'lockup') {
             const curTier = state.lockupRiskTier || (state.lockupRiskOnly ? '5' : 'all');
-            const filteredLock = getFilteredSortedLockups();
+            const filteredLock = getFilteredSortedLockups(userLockupSet);
             bodyHtml = `
+                ${renderUpcomingEstCard(0)}
                 <div class="mn-panel mn-panel-focus-lockup">
                     <h3>
-                        <span>🔒 한국예탁결제원(SEIBro) 의무보유등록 해제 집중 분석 데스크</span>
-                        <span style="font-size:11.5px; color:var(--text-muted);">조회 구간 ${esc(lock.range || '')} · 현재 표시 ${filteredLock.length} / ${fmtNum(lock.count)}건</span>
+                        <span>🔒 한국예탁결제원(SEIBro) 의무보유등록 확정 해제 내역 (전영업일 기준)</span>
+                        <span style="font-size:11.5px; color:var(--text-muted);">확정 구간 ${esc(lock.range || '')} · 현재 표시 <strong id="mn-lockup-shown-cnt">${filteredLock.length}</strong> / ${fmtNum(lock.count)}건</span>
                     </h3>
                     ${myLockupAlertHtml}
                     <div class="mn-lockup-risk-summary">
@@ -1656,6 +1748,7 @@
                     </div>
                     <div class="mn-toolbar">
                         <input type="text" id="mn-lockup-search" class="mn-search-input" value="${esc(state.lockupQuery)}" placeholder="종목명 · 종목코드 · 날짜(YYYY-MM-DD) · 사유 검색..." autocomplete="off">
+                        <button type="button" class="mn-pill-btn ${state.lockupMineOnly ? 'active' : ''}" id="mn-lockup-mine-toggle" title="내 워치리스트·포트폴리오·시나리오 종목만 필터">⭐ 내 종목만</button>
                         <button type="button" class="mn-pill-btn ${curTier === 'all' ? 'active' : ''}" data-lockup-tier="all">전체 (${fmtNum(lock.count)})</button>
                         <button type="button" class="mn-pill-btn ${curTier === '5' ? 'active' : ''}" data-lockup-tier="5">⚠️ 5%↑ 고위험 (${r5Cnt})</button>
                         <button type="button" class="mn-pill-btn ${curTier === '10' ? 'active' : ''}" data-lockup-tier="10">🚨 10%↑ 초고위험 (${r10Cnt})</button>
@@ -1667,6 +1760,7 @@
                         ${['all', '코스피', '코스닥', '기타'].map(mk => `
                             <button type="button" class="mn-pill-btn ${state.lockupMarket === mk ? 'active' : ''}" data-lockup-mkt="${mk}">${mk === 'all' ? '전체시장' : mk}</button>
                         `).join('')}
+                        <button type="button" class="mn-pill-btn" id="mn-lockup-ics-btn" title="의무보유 해제 일정을 구글·아이폰 캘린더(.ics)로 내보내기">📅 .ics 내보내기</button>
                     </div>
                     <div class="mn-table-wrap">
                         <table class="mn-table">
@@ -1689,15 +1783,16 @@
                     <div class="mn-toolbar">
                         <input type="text" id="mn-ipo-search" class="mn-search-input" value="${esc(state.ipoQuery)}" placeholder="종목명 · 업종 · 주관사 · 연도(2027) 검색..." autocomplete="off">
                         ${[
-                            { id: 'all', lbl: `진행·예정 (${ipoGroups.activeAll.length})` },
+                            { id: 'all', lbl: `진행·예정 (<span id="mn-ipo-active-cnt">${ipoGroups.activeAll.length}</span>)` },
                             { id: '청약', lbl: '청약' },
                             { id: '수요예측', lbl: '수요예측' },
                             { id: '심사', lbl: '심사' },
-                            { id: '철회', lbl: `🚫 철회 (${ipoGroups.withdrawnAll.length})` }
+                            { id: '철회', lbl: `🚫 철회 (<span id="mn-ipo-withdrawn-cnt">${ipoGroups.withdrawnAll.length}</span>)` }
                         ].map(st => `
                             <button type="button" class="mn-pill-btn ${state.ipoStatus === st.id ? 'active' : ''}" data-ipo-st="${st.id}">${st.lbl}</button>
                         `).join('')}
                         <button type="button" class="mn-pill-btn ${state.ipoHideSpac ? 'active' : ''}" id="mn-ipo-spac-toggle">${state.ipoHideSpac ? '✓ 스팩 제외중' : '스팩 포함'}</button>
+                        <button type="button" class="mn-pill-btn" id="mn-ipo-ics-btn" title="확정된 공모주 청약 일정을 구글·아이폰 캘린더(.ics)로 내보내기">📅 .ics 내보내기</button>
                     </div>
                     <div class="mn-table-wrap">
                         <table class="mn-table">
@@ -1710,7 +1805,7 @@
                     ${showWithdrawnCollapse ? `
                         <div class="mn-ipo-withdrawn-box">
                             <button type="button" class="mn-ipo-withdrawn-toggle" id="mn-ipo-withdrawn-toggle" aria-expanded="${state.ipoWithdrawnOpen ? 'true' : 'false'}">
-                                <span>🚫 공모철회 · 예비심사 철회 종목 (${ipoGroups.withdrawnAll.length}건) — 진행중 공모주와 분리 표시</span>
+                                <span>🚫 공모철회 · 예비심사 철회 종목 (<span id="mn-ipo-withdrawn-toggle-cnt">${ipoGroups.withdrawnAll.length}</span>건) — 진행중 공모주와 분리 표시</span>
                                 <span>${state.ipoWithdrawnOpen ? '▲ 접기' : '▼ 펼쳐보기'}</span>
                             </button>
                             ${state.ipoWithdrawnOpen ? `
@@ -1719,7 +1814,7 @@
                                         <thead>
                                             <tr><th>철회상태</th><th>종목명</th><th>기존 청약 일정</th><th>상장 예정일</th><th>희망 공모가</th><th>공모 금액</th><th>경쟁률</th><th>주관사 · 업종</th></tr>
                                         </thead>
-                                        <tbody>${renderIpoTableRows(ipoGroups.withdrawnAll)}</tbody>
+                                        <tbody id="mn-ipo-withdrawn-tbody">${renderIpoTableRows(ipoGroups.withdrawnAll)}</tbody>
                                     </table>
                                 </div>
                             ` : ''}
@@ -1734,7 +1829,7 @@
                 <div class="mn-kpi-card">
                     <span class="mn-kpi-lbl">D-7 의무보유 해제 임박</span>
                     <span class="mn-kpi-val ${d7Cnt > 0 ? 'mn-chg-up' : ''}">${d7Cnt}건</span>
-                    <span class="mn-kpi-sub">7일 이내 물량 출회 예정</span>
+                    <span class="mn-kpi-sub">${d7Est > 0 ? `신규상장 주기 추정 ${d7Est}건 · 확정 ${d7Confirmed}건` : '7일 이내 예정(추정 포함)'}</span>
                 </div>
                 <div class="mn-kpi-card">
                     <span class="mn-kpi-lbl">10% 이상 초고위험 해제</span>
@@ -1937,6 +2032,25 @@
     }
 
     function bindBodyInputs() {
+        const syncLockupLive = () => {
+            const tb = document.getElementById('mn-lockup-tbody');
+            if (tb) tb.innerHTML = renderLockupRowsHtml();
+            const cntEl = document.getElementById('mn-lockup-shown-cnt');
+            if (cntEl) cntEl.textContent = String(getFilteredSortedLockups().length);
+        };
+        const syncIpoLive = () => {
+            const grp = getFilteredIpoGroups();
+            const tb = document.getElementById('mn-ipo-tbody');
+            if (tb) tb.innerHTML = renderIpoTableRows(grp.mainList);
+            const aCnt = document.getElementById('mn-ipo-active-cnt');
+            if (aCnt) aCnt.textContent = String(grp.activeAll.length);
+            const wCnt = document.getElementById('mn-ipo-withdrawn-cnt');
+            if (wCnt) wCnt.textContent = String(grp.withdrawnAll.length);
+            const wtCnt = document.getElementById('mn-ipo-withdrawn-toggle-cnt');
+            if (wtCnt) wtCnt.textContent = String(grp.withdrawnAll.length);
+            const wTb = document.getElementById('mn-ipo-withdrawn-tbody');
+            if (wTb) wTb.innerHTML = renderIpoTableRows(grp.withdrawnAll);
+        };
         const lockInput = document.getElementById('mn-lockup-search');
         if (lockInput) {
             let composing = false;
@@ -1944,14 +2058,12 @@
             lockInput.addEventListener('compositionend', () => {
                 composing = false;
                 state.lockupQuery = lockInput.value;
-                const tb = document.getElementById('mn-lockup-tbody');
-                if (tb) tb.innerHTML = renderLockupRowsHtml();
+                syncLockupLive();
             });
             lockInput.addEventListener('input', () => {
                 if (composing) return;
                 state.lockupQuery = lockInput.value;
-                const tb = document.getElementById('mn-lockup-tbody');
-                if (tb) tb.innerHTML = renderLockupRowsHtml();
+                syncLockupLive();
             });
         }
         const ipoInput = document.getElementById('mn-ipo-search');
@@ -1961,14 +2073,12 @@
             ipoInput.addEventListener('compositionend', () => {
                 composing = false;
                 state.ipoQuery = ipoInput.value;
-                const tb = document.getElementById('mn-ipo-tbody');
-                if (tb) tb.innerHTML = renderIpoRowsHtml();
+                syncIpoLive();
             });
             ipoInput.addEventListener('input', () => {
                 if (composing) return;
                 state.ipoQuery = ipoInput.value;
-                const tb = document.getElementById('mn-ipo-tbody');
-                if (tb) tb.innerHTML = renderIpoRowsHtml();
+                syncIpoLive();
             });
         }
     }
@@ -2105,7 +2215,46 @@
                     state.eventsSub = evSubBtn.getAttribute('data-events-sub') || 'all';
                     const jumpIpoSt = evSubBtn.getAttribute('data-jump-ipo-st');
                     if (jumpIpoSt) state.ipoStatus = jumpIpoSt;
+                    // [v152 P2-08] Sync ?tab=lockup|ipo|events URL on sub-tab click
+                    try {
+                        const url = new URL(window.location.href);
+                        url.searchParams.set('view', 'market-note');
+                        const tabParam = (state.eventsSub === 'lockup' || state.eventsSub === 'ipo') ? state.eventsSub : 'events';
+                        url.searchParams.set('tab', tabParam);
+                        window.history.replaceState({ view: 'market-note', tab: tabParam }, '', url.toString());
+                    } catch (e) {}
                     renderActiveDeskBody();
+                    return;
+                }
+                if (ev.target.closest('#mn-lockup-mine-toggle')) {
+                    state.lockupMineOnly = !state.lockupMineOnly;
+                    renderActiveDeskBody();
+                    return;
+                }
+                if (ev.target.closest('#mn-lockup-ics-btn')) {
+                    const lockObj = (state.data && state.data.lockup_schedule) || {};
+                    const estRows = (lockObj.upcomingEstimated || []).map(it => ({
+                        startDate: it.date,
+                        title: `[의무보유 예상] ${it.name} (${it.milestone || '보호예수'})`,
+                        desc: `상장일 ${it.listedDate || '-'} · ${it.note || '신규상장 표준 보호예수 주기 추정'}`
+                    }));
+                    const confRows = getFilteredSortedLockups().map(it => ({
+                        startDate: it.date,
+                        title: `[의무보유 해제] ${it.name} (${Number(it.ratioPct || 0).toFixed(1)}%)`,
+                        desc: `해제주식수 ${fmtNum(it.releaseQty)}주 · 사유: ${it.reason || '-'}`
+                    }));
+                    exportEventsIcs(`dajavata_lockup_${new Date().toISOString().slice(0, 10)}.ics`, [...estRows, ...confRows]);
+                    return;
+                }
+                if (ev.target.closest('#mn-ipo-ics-btn')) {
+                    const grp = getFilteredIpoGroups();
+                    const ipoEvs = grp.activeAll.filter(it => it.poStartDate).map(it => ({
+                        startDate: it.poStartDate,
+                        endDate: it.poEndDate || it.poStartDate,
+                        title: `[공모주 청약] ${it.name} (${it.market || 'KRX'})`,
+                        desc: `공모가 ${it.fixPrice > 0 ? fmtNum(it.fixPrice) + '원' : (it.hopeRange || '-')} · 주관사 ${it.underwriter || '-'}`
+                    }));
+                    exportEventsIcs(`dajavata_ipo_${new Date().toISOString().slice(0, 10)}.ics`, ipoEvs);
                     return;
                 }
                 const riskBtn = ev.target.closest('[data-lockup-risk]');

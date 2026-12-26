@@ -7,7 +7,7 @@ def get_special_issues():
     """네이버 금융 뉴스(시황/전망)에서 특징주 뉴스를 파싱합니다."""
     url = 'https://finance.naver.com/news/news_list.naver?mode=LSS2D&section_id=101&section_id2=258'
     try:
-        res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'})
+        res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=15)
         soup = BeautifulSoup(res.text, 'html.parser')
         links = soup.select('.articleSubject a')
         
@@ -52,7 +52,7 @@ def get_large_cap_heatmap(top_n=15):
     try:
         # 네이버 금융 시가총액 KOSPI 상위 페이지 스크래핑
         url = 'https://finance.naver.com/sise/sise_market_sum.naver'
-        res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'})
+        res = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=15)
         dfs = pd.read_html(res.text)
         
         # 종목명 기준 유효한 데이터만 필터링

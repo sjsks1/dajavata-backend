@@ -276,7 +276,7 @@
                 <div class="dj-sc-head">
                     <span class="dj-sc-title">🏆 DAJAVATA 5축 100점 스코어카드 <span style="font-size:11px; color:#94a3b8; font-weight:600;">(0-LLM 정량 산출)</span></span>
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                        <button type="button" class="dj-sc-snap-btn" data-sc-snap-btn="1" title="5축 100점 스코어카드를 2x 고해상도 PNG 이미지로 저장·복사" style="padding:3px 9px; border-radius:6px; border:1px solid rgba(56,189,248,0.45); background:rgba(14,165,233,0.16); color:#7dd3fc; font-size:11px; font-weight:800; cursor:pointer; font-family:inherit;">📸 카드 저장</button>
+                        <button type="button" class="dj-sc-snap-btn" data-sc-snap-btn="1" title="5축 100점 스코어카드를 2x 고해상도 PNG 이미지로 저장·복사">📸 카드 저장</button>
                         <span class="dj-sc-grade grade-${res.grade}"${totalIdAttr}>${res.total} / 100 · ${res.grade}등급</span>
                     </div>
                 </div>

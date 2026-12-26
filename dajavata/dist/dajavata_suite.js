@@ -3720,7 +3720,12 @@
         return { canvas, filename: `dajavata_daily_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
     }
 
+    let _activeSnapCloseFn = null;
     function openSnapshotModal(mode, payload = {}) {
+        if (typeof _activeSnapCloseFn === 'function') {
+            try { _activeSnapCloseFn(); } catch (e) {}
+            _activeSnapCloseFn = null;
+        }
         const existing = document.getElementById('dj-snap-modal-overlay');
         if (existing) existing.remove();
 
@@ -3758,7 +3763,9 @@
         const close = () => {
             document.removeEventListener('keydown', onEsc, true);
             overlay.remove();
+            if (_activeSnapCloseFn === close) _activeSnapCloseFn = null;
         };
+        _activeSnapCloseFn = close;
         const onEsc = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();

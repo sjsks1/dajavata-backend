@@ -15,7 +15,7 @@ def get_investor_flow():
     
     def fetch_flow(sosok):
         url = f'https://finance.naver.com/sise/investorDealTrendDay.naver?bizdate={today_str}&sosok={sosok}&page=1'
-        res = requests.get(url, headers=headers)
+        res = requests.get(url, headers=headers, timeout=15)
         soup = BeautifulSoup(res.text, 'html.parser')
         tables = soup.find_all('table')
         if not tables:

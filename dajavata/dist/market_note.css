@@ -929,7 +929,9 @@ body.light-theme .mn-card-meta {
     border-color: rgba(148, 163, 184, 0.55);
 }
 body.light-theme .mn-badge-withdrawn { background: rgba(100, 116, 139, 0.12); color: #475569; border-color: rgba(100, 116, 139, 0.38); }
+body.light-theme .mn-badge-mid { background: rgba(245, 158, 11, 0.16); color: #b45309; border-color: rgba(217, 119, 6, 0.42); }
 body.light-theme .mn-lockup-risk-summary { background: #f8fafc; }
+.mn-panel-upcoming-est { border-top: 3px solid #10b981; }
 
 .mn-chart-btn {
     background: rgba(14, 165, 233, 0.14);

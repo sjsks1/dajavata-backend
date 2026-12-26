@@ -676,11 +676,124 @@ def _calc_lock_period_label(deposit_ymd: str, release_ymd: str) -> str:
         return "-"
 
 
+def _add_months_safe(d_obj: datetime, months: int) -> datetime:
+    y = d_obj.year + (d_obj.month - 1 + months) // 12
+    m = (d_obj.month - 1 + months) % 12 + 1
+    import calendar as _cal
+    last_d = _cal.monthrange(y, m)[1]
+    return d_obj.replace(year=y, month=m, day=min(d_obj.day, last_d))
+
+
+def _build_upcoming_ipo_lockup_estimates(now_dt: datetime) -> List[Dict[str, Any]]:
+    """[v152 P0-5/U-06] Derive upcoming 60-day lockup milestone estimates (1M/3M/6M/12M) from recent KRX IPO listing dates."""
+    est_items: List[Dict[str, Any]] = []
+    today_date = now_dt.date()
+    end_date = today_date + timedelta(days=60)
+    raw_ipos: List[Dict[str, Any]] = []
+    # 1) Try live Naver newStock API (last ~120 newly listed KRX stocks with exact listedDate)
+    try:
+        raw_ns = json.loads(
+            _http_get(
+                "https://stock.naver.com/api/domestic/market/stock/default?tradeType=KRX&marketType=ALL&orderType=newStock&startIdx=0&pageSize=120",
+                extra_headers={"Referer": "https://stock.naver.com/"},
+                timeout=10,
+            )
+        )
+        ns_rows = raw_ns if isinstance(raw_ns, list) else (raw_ns.get("stocks") or raw_ns.get("items") or [])
+        for row in ns_rows:
+            if not isinstance(row, dict):
+                continue
+            ld = str(row.get("listedDate") or row.get("listingDate") or "").strip().replace(".", "-")
+            if len(ld) == 8 and ld.isdigit():
+                ld = f"{ld[:4]}-{ld[4:6]}-{ld[6:8]}"
+            nm = str(row.get("itemname") or row.get("stockName") or row.get("name") or "").strip()
+            cd = str(row.get("itemcode") or row.get("itemCode") or row.get("code") or "").strip()
+            sosok = str(row.get("sosok") or "")
+            mkt = str(row.get("marketType") or row.get("market") or ("KOSPI" if sosok == "0" else "KOSDAQ")).strip()
+            if nm and len(ld) == 10 and "스팩" not in nm and not re.search(r"^(KODEX|TIGER|KBSTAR|RISE|ACE|SOL|HANARO|PLUS|TIMEFOLIO|KIWOOM|1Q|WON|ETN)\b", nm, re.I):
+                raw_ipos.append({"code": cd, "name": nm, "market": mkt, "listedDate": ld})
+    except Exception:
+        pass
+    # 2) Fallback: read krLatestIpos from local quant_hub_cache.json
+    if not raw_ipos:
+        for cand in (
+            ROOT_DIR / "data" / "quant_hub_cache.json",
+            ROOT_DIR / "dajavata_backend" / "data" / "quant_hub_cache.json",
+            ROOT_DIR / "dajavata" / "dist" / "data" / "quant_hub_cache.json",
+        ):
+            if cand.is_file():
+                try:
+                    qh = json.loads(cand.read_text(encoding="utf-8"))
+                    for r in ((qh.get("money_flow") or {}).get("krLatestIpos") or []):
+                        ld = str(r.get("listedDate") or r.get("date") or "").strip()[:10]
+                        nm = str(r.get("company") or r.get("name") or "").strip()
+                        cd = str(r.get("symbol") or r.get("code") or "").strip()
+                        mkt = str(r.get("exchange") or r.get("market") or "KOSDAQ").strip()
+                        if nm and len(ld) == 10 and "스팩" not in nm:
+                            raw_ipos.append({"code": cd, "name": nm, "market": mkt, "listedDate": ld})
+                    if raw_ipos:
+                        break
+                except Exception:
+                    pass
+
+    seen_keys = set()
+    milestones = [(1, "상장 1개월"), (3, "상장 3개월"), (6, "상장 6개월"), (12, "상장 1년")]
+    for ip in raw_ipos:
+        try:
+            ld_dt = datetime.strptime(ip["listedDate"], "%Y-%m-%d")
+        except Exception:
+            continue
+        for mo, label in milestones:
+            due_dt = _add_months_safe(ld_dt, mo).date()
+            if today_date <= due_dt <= end_date:
+                key = (due_dt.isoformat(), ip["code"] or ip["name"], mo)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                est_items.append({
+                    "date": due_dt.isoformat(),
+                    "code": ip["code"],
+                    "name": ip["name"],
+                    "market": ip["market"],
+                    "listedDate": ip["listedDate"],
+                    "milestone": label,
+                    "isEstimated": True,
+                    "note": "신규상장 표준 보호예수 도래 주기 (추정 · DART 확인 권장)",
+                })
+    est_items.sort(key=lambda x: (x["date"], x["name"]))
+    return est_items[:120]
+
+
 def collect_lockup_schedule() -> Dict[str, Any]:
-    """Fetch official KSD SEIBro mandatory lockup release schedule (-15d ~ +60d)."""
+    """Fetch official KSD SEIBro confirmed lockup releases (past 45d up to server END_DT) + upcoming 60d IPO milestone estimates."""
     now = datetime.now(KST)
-    start_ymd = (now - timedelta(days=15)).strftime("%Y%m%d")
-    end_ymd = (now + timedelta(days=60)).strftime("%Y%m%d")
+    # [v152 P0-5] SEIBro BIP_CNTS01045V caps queries to past dates <= END_DT (previous business day); fetch honest 45d confirmed window
+    end_ymd = now.strftime("%Y%m%d")
+    try:
+        end_req = (
+            '<reqParam action="endDateEL1" task="ksd.safe.bip.cnts.Company.process.DutySafedpAdepoPTask">'
+            '<MENU_NO value="41"/><W2XPATH value="/IPORTAL/user/company/BIP_CNTS01045V.xml"/></reqParam>'
+        ).encode("utf-8")
+        end_resp = _http_post(
+            "https://seibro.or.kr/websquare/engine/proworks/callServletService.jsp",
+            data=end_req,
+            extra_headers={
+                "Content-Type": "application/xml; charset=UTF-8",
+                "Referer": "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/company/BIP_CNTS01045V.xml&menuNo=41",
+                "submissionid": "submission_endDateEL1",
+            },
+            timeout=10,
+        )
+        m_end = re.search(r'<END_DT[^>]*value="(\d{8})"', end_resp)
+        if m_end:
+            end_ymd = m_end.group(1)
+    except Exception:
+        pass
+    try:
+        end_dt_obj = datetime.strptime(end_ymd, "%Y%m%d")
+    except Exception:
+        end_dt_obj = now
+    start_ymd = (end_dt_obj - timedelta(days=45)).strftime("%Y%m%d")
     req_xml = (
         '<reqParam action="dutySafeBuySkedulPListEL1" task="ksd.safe.bip.cnts.Company.process.DutySafedpAdepoPTask">'
         '<MENU_NO value="41"/>'
@@ -748,11 +861,15 @@ def collect_lockup_schedule() -> Dict[str, Any]:
     except Exception as exc:
         print(f"[WARN] SEIBro lockup fetch failed: {exc}")
 
+    upcoming_est = _build_upcoming_ipo_lockup_estimates(now)
     return {
-        "source": "한국예탁결제원 SEIBro (의무보유등록 해제 공식 일정)",
+        "source": "한국예탁결제원 SEIBro (의무보유등록 확정 해제 내역 · 전영업일 기준) + 신규상장 주기 추정",
+        "mode": "confirmed_past_plus_upcoming_est",
         "range": f"{start_ymd[:4]}-{start_ymd[4:6]}-{start_ymd[6:8]} ~ {end_ymd[:4]}-{end_ymd[4:6]}-{end_ymd[6:8]}",
         "count": len(items),
         "items": items,
+        "upcomingCount": len(upcoming_est),
+        "upcomingEstimated": upcoming_est,
     }
 
 
@@ -1107,12 +1224,14 @@ def collect_customs_trade() -> Dict[str, Any]:
             ("850423", "초고압 변압기 (전력기기)", "HD현대일렉트릭 · 효성중공업 · LS일렉트릭"),
             ("870380", "친환경 전기차 (EV)", "현대차 · 기아 · 에코프로비엠"),
         ]
-        cur_year = datetime.now(KST).year
+        now_kst_hs = datetime.now(KST)
+        # [v152 P1-01] Include cur_year-2 in Jan-Feb so 2026-11/12 YoY vs 2025-11/12 never collapses on Jan 1 year rollover
+        years_to_fetch = (now_kst_hs.year - 2, now_kst_hs.year - 1, now_kst_hs.year) if now_kst_hs.month <= 2 else (now_kst_hs.year - 1, now_kst_hs.year)
 
         def _fetch_hs_item(spec: tuple[str, str, str]) -> Optional[Dict[str, Any]]:
             hs_code, label, related = spec
             by_ym: Dict[str, List[float]] = {}  # ym -> [expDlr, impDlr, balDlr]
-            for yr in (cur_year - 1, cur_year):
+            for yr in years_to_fetch:
                 q = urllib.parse.urlencode({
                     "serviceKey": api_key,
                     "strtYymm": f"{yr}01",

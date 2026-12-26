@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v151" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v152" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -936,7 +936,7 @@ def main():
         "ignoreSearch: true" in sw_txt
         and "_urlPromises" in idx_html
         and (DIST / "guide" / "index.html").is_file()
-        and "Content-Security-Policy-Report-Only" in read_text(DIST / "_headers")
+        and "Content-Security-Policy" in read_text(DIST / "_headers")
         and bool(m_cal_render) and "render();" not in m_cal_render.group(0)
         and "ensureMarketNoteCacheLoaded" in qh_js
         and "seibro_api" in qh_js
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v151" in sw_txt
+        "dajavata-static-v152" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1075,6 +1075,33 @@ def main():
         and "released_ev_days" in main_py
         and "refresh: int = 0" in main_py
         and "released_ev_days" in uq_py,
+    )
+    check(
+        "v152 Option C Full Master Package (33 Bugs Fixed P0 5 + P1 14 + P2 14 & 10 Zero-Cost Upgrades U-01~U-10 + Enforcing CSP)",
+        "chartInstances[" not in read_text(DIST / "chart_multichart.js")
+        and "activeNames.push(" not in read_text(DIST / "chart_multichart.js").split("function computeTileSignalsAndBacktest")[0]
+        and "cs-mc-sig-badge" in read_text(DIST / "chart_multichart.js")
+        and "mh-rrg-svg-scroll" in ch_js
+        and "applyRrgSvgHighlight" in ch_js
+        and "_SHARED_MF_KEYS" in main_py
+        and "_SHARED_MF_KEYS" in uq_py
+        and "_build_upcoming_ipo_lockup_estimates" in mn_py
+        and "years_to_fetch" in mn_py
+        and "mn-lockup-ics-btn" in mn_js
+        and "mn-panel-upcoming-est" in mn_js
+        and "cfs-fav-quick-bar" in cfs_js
+        and "cfs-pp-stat-bar" in cfs_js
+        and "getFavorites:" in cfv_js
+        and "qh-cal-beat-summary" in qh_js
+        and "_calReqSeq" in qh_js
+        and "nw-btn-unread" in nw_js
+        and "_nwKeyTriageBound" in nw_js
+        and "book-pref-pin-checklist" in app_js
+        and "data-book-pref-filter" in app_js
+        and "Content-Security-Policy:" in headers_txt
+        and "Content-Security-Policy-Report-Only:" not in headers_txt
+        and "Cross-Origin-Opener-Policy:" in headers_txt
+        and "dajavata-static-v152" in sw_txt,
     )
 
     # [v138] Python AST undefined-global check across core backend scripts (catches NameError like undefined KST at test time)
@@ -1305,7 +1332,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v151" in sw_txt,
+        and "dajavata-static-v152" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1375,7 +1402,7 @@ def main():
         and "dajavata_scorecard.js?v=" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v151" in sw_txt
+        and "dajavata-static-v152" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1455,7 +1482,7 @@ def main():
         and "chart_formula_engine.js?v=" in idx_html
         and "chart_formula_vault.js?v=" in idx_html
         and "chart_formula_studio.js?v=" in idx_html
-        and "dajavata-static-v151" in sw_txt,
+        and "dajavata-static-v152" in sw_txt,
     )
 
     check(
@@ -1477,7 +1504,7 @@ def main():
         and "resolveDynamicPlotName" in cfs_js
         and "resolveDynamicFormulaName" in cfs_js
         and "syncPopDynamicLabels" in cfs_js
-        and "dajavata-static-v151" in sw_txt,
+        and "dajavata-static-v152" in sw_txt,
     )
 
     cql3_path = DIST / "chart_quant_lab_v3.js"
@@ -1525,7 +1552,7 @@ def main():
         and "/chart_quant_lab_v3.js" in headers_txt
         and "dajavata_chart_quant_lab_v3" in tr_js
         and "formula_library.json?v=8" in cfv_js
-        and "dajavata-static-v151" in sw_txt,
+        and "dajavata-static-v152" in sw_txt,
     )
 
     check(
@@ -1594,7 +1621,7 @@ def main():
         and "book-reading-tracker" in app_js
         and "mh-portfolio-triage-strip" in ch_js
         and "rawTrim.startsWith('>')" in pro_js
-        and "dajavata-static-v151" in sw_txt,
+        and "dajavata-static-v152" in sw_txt,
     )
 
     # [v149] External Cross-Audit 37-Bug Fix & 5-Upgrade Master Package (S1, S2, A1, A2, B1)
@@ -1699,7 +1726,7 @@ def main():
         and "update_llms_full_and_rss" in gen_seo_py
         and "class=\"pill-link\" href=\"/briefing/\"" in gen_seo_py
         and "periodFallback" in main_py
-        and "dajavata-static-v151" in sw_txt,
+        and "dajavata-static-v152" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

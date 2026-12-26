@@ -33,6 +33,8 @@
         discSub: 'all',            // all | dart | sec_8k | sec_form4
         materialityFilter: 'all',  // [v136 U-08b] all | earnings | dilution | shareholder | insider
         highOnly: false,
+        unreadOnly: false,
+        focusedIdx: -1,
         dedupeEnabled: true,
         autoSyncHoldings: true,
         searchQuery: '',
@@ -503,6 +505,7 @@
                 if (!mTags.includes(state.materialityFilter)) return false;
             }
             if (state.highOnly && item.importance !== 'high') return false;
+            if (state.unreadOnly && state.readIdSet.has(item.id)) return false;
             if (q) {
                 const hay = (
                     (item.title || '') + ' ' +
@@ -1242,6 +1245,9 @@
                         <button type="button" class="nw-ctrl-btn${state.highOnly ? ' active' : ''}" id="nw-btn-high">
                             🔴 긴급·핵심만
                         </button>
+                        <button type="button" class="nw-ctrl-btn${state.unreadOnly ? ' active' : ''}" id="nw-btn-unread" title="아직 읽지 않은 미열람 속보·공시만 표시">
+                            👁️ 미열람만
+                        </button>
                         <div class="nw-search-wrap">
                             <input type="search" class="nw-search-input" id="nw-search-input"
                                 value="${esc(state.searchQuery)}"
@@ -1351,6 +1357,54 @@
                 state.highOnly = !state.highOnly;
                 state.visibleLimit = INITIAL_VISIBLE;
                 render();
+            });
+        }
+        const unreadBtn = root.querySelector('#nw-btn-unread');
+        if (unreadBtn) {
+            unreadBtn.addEventListener('click', () => {
+                state.unreadOnly = !state.unreadOnly;
+                state.visibleLimit = INITIAL_VISIBLE;
+                render();
+            });
+        }
+        // [v152 U-08] Pro Terminal Keyboard Triage (j/k navigate, s bookmark, a AI summary, o open link, / search)
+        if (!window._nwKeyTriageBound) {
+            window._nwKeyTriageBound = true;
+            window.addEventListener('keydown', (e) => {
+                if (!isContainerVisible()) return;
+                const ae = document.activeElement;
+                const typing = !!(ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable));
+                if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+                const cards = Array.from(document.querySelectorAll('#nw-feed-list .nw-card'));
+                if (e.key === '/') {
+                    const si = document.getElementById('nw-search-input');
+                    if (si) { e.preventDefault(); si.focus(); }
+                    return;
+                }
+                if (!cards.length) return;
+                const setFocus = (nextIdx) => {
+                    const clamped = Math.max(0, Math.min(cards.length - 1, nextIdx));
+                    state.focusedIdx = clamped;
+                    cards.forEach((c, i) => {
+                        c.classList.toggle('is-kbd-focus', i === clamped);
+                        c.style.outline = i === clamped ? '2px solid #38bdf8' : '';
+                    });
+                    cards[clamped].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                };
+                if (e.key === 'j' || e.key === 'J') { e.preventDefault(); setFocus(state.focusedIdx + 1); return; }
+                if (e.key === 'k' || e.key === 'K') { e.preventDefault(); setFocus(state.focusedIdx <= 0 ? 0 : state.focusedIdx - 1); return; }
+                const curCard = cards[state.focusedIdx >= 0 && state.focusedIdx < cards.length ? state.focusedIdx : 0];
+                if (!curCard) return;
+                if (e.key === 's' || e.key === 'S') {
+                    const sb = curCard.querySelector('[data-nw-save]');
+                    if (sb) { e.preventDefault(); sb.click(); }
+                } else if (e.key === 'a' || e.key === 'A') {
+                    const ab = curCard.querySelector('[data-nw-ai]');
+                    if (ab) { e.preventDefault(); ab.click(); }
+                } else if (e.key === 'o' || e.key === 'O') {
+                    const lnk = curCard.querySelector('a[href^="http"]');
+                    if (lnk) { e.preventDefault(); window.open(lnk.href, '_blank', 'noopener'); }
+                }
             });
         }
 

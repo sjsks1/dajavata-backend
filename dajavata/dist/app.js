@@ -2354,11 +2354,28 @@ document.addEventListener('DOMContentLoaded', () => {
             themeTableEl.classList.toggle('is-article-list', isArticleList);
         }
 
-        // [v140 P0-02] 투자 서재 분야 필터를 totalPages 계산 이전에 선행 적용 (페이지네이션 정확도 보장)
+        // [v140 P0-02 / v152 U-09] 투자 서재 분야 + 개인 독서 현황 필터를 totalPages 계산 이전에 선행 적용
         if (displayMode === 'books' || displayMode === 'math') {
             const activeCatPre = BOOK_CATEGORY_META[window._activeBookCategory] ? window._activeBookCategory : 'all';
             if (activeCatPre !== 'all') {
                 filteredList = filteredList.filter(p => getBookCatKey(p) === activeCatPre);
+            }
+            const prefFilter = window._activeBookPrefFilter || 'all';
+            if (prefFilter !== 'all') {
+                try {
+                    const bpAll = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}') || {};
+                    filteredList = filteredList.filter(p => {
+                        const pr = bpAll[String(p.id)];
+                        if (!pr || typeof pr !== 'object') return false;
+                        if (prefFilter === 'done') return pr.status === 'done';
+                        if (prefFilter === 'reading') return pr.status === 'reading';
+                        if (prefFilter === 'memo') {
+                            const txt = typeof pr.memo === 'string' ? pr.memo : (typeof pr.note === 'string' ? pr.note : '');
+                            return txt.trim().length > 0;
+                        }
+                        return true;
+                    });
+                } catch (e) {}
             }
         }
 
@@ -2773,20 +2790,32 @@ document.addEventListener('DOMContentLoaded', () => {
                 { key: 'realestate', icon: '🏠', label: '부동산' },
                 { key: 'mindset', icon: '🧠', label: '마인드·심리' }
             ];
+            const activePrefFilter = window._activeBookPrefFilter || 'all';
             const bookPrefsSummaryHtml = (() => {
-                // [v150 U-08] Personal Reading Tracker Summary Bar (0-LLM, localStorage dajavata_books_prefs_v1)
+                // [v150 U-08 / v152 P1-07 & U-09] Personal Reading Tracker Summary Bar (counts both memo & legacy note + clickable filter chips)
                 try {
                     const bpAll = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}') || {};
                     const vals = Object.values(bpAll).filter(v => v && typeof v === 'object');
                     const doneCnt = vals.filter(v => v.status === 'done').length;
                     const readingCnt = vals.filter(v => v.status === 'reading').length;
-                    const noteCnt = vals.filter(v => typeof v.note === 'string' && v.note.trim().length > 0).length;
-                    if (!doneCnt && !readingCnt && !noteCnt) return '';
-                    return `<div id="books-reading-summary-bar" style="margin-top:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
+                    const noteCnt = vals.filter(v => {
+                        const txt = typeof v.memo === 'string' ? v.memo : (typeof v.note === 'string' ? v.note : '');
+                        return txt.trim().length > 0;
+                    }).length;
+                    if (!doneCnt && !readingCnt && !noteCnt && activePrefFilter === 'all') return '';
+                    const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+                    const chipStyle = (key, darkBg, darkCol, lightBg, lightCol) => {
+                        const act = activePrefFilter === key;
+                        const bg = isLight ? lightBg : darkBg;
+                        const col = isLight ? lightCol : darkCol;
+                        return `padding:3px 9px; border-radius:999px; background:${bg}; color:${col}; font-weight:800; font-size:11.5px; cursor:pointer; border:1px solid ${act ? col : 'transparent'};`;
+                    };
+                    return `<div id="books-reading-summary-bar" style="margin-top:8px; display:flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:11.5px; color:var(--text-muted);">
                         <strong style="color:var(--text-main);">📌 내 독서 현황</strong>
-                        <span style="padding:2px 8px; border-radius:999px; background:rgba(16,185,129,0.16); color:#34d399; font-weight:800;">✅ 완독 ${doneCnt}권</span>
-                        <span style="padding:2px 8px; border-radius:999px; background:rgba(56,189,248,0.16); color:#38bdf8; font-weight:800;">📖 읽는 중 ${readingCnt}권</span>
-                        <span style="padding:2px 8px; border-radius:999px; background:rgba(167,139,250,0.16); color:#c4b5fd; font-weight:800;">📝 내 매매 원칙 ${noteCnt}개</span>
+                        <button type="button" data-book-pref-filter="done" style="${chipStyle('done', 'rgba(16,185,129,0.16)', '#34d399', '#d1fae5', '#047857')}">✅ 완독 ${doneCnt}권</button>
+                        <button type="button" data-book-pref-filter="reading" style="${chipStyle('reading', 'rgba(56,189,248,0.16)', '#38bdf8', '#e0f2fe', '#0369a1')}">📖 읽는 중 ${readingCnt}권</button>
+                        <button type="button" data-book-pref-filter="memo" style="${chipStyle('memo', 'rgba(167,139,250,0.18)', '#c4b5fd', '#ede9fe', '#6d28d9')}">📝 내 매매 원칙 ${noteCnt}개</button>
+                        ${activePrefFilter !== 'all' ? `<button type="button" data-book-pref-filter="all" style="padding:3px 8px; border-radius:999px; background:transparent; border:1px solid var(--border); color:var(--text-muted); font-size:11px; cursor:pointer;">✕ 필터 해제</button>` : ''}
                     </div>`;
                 } catch (e) { return ''; }
             })();
@@ -2808,6 +2837,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     window._activeBookCategory = nextCat;
                     currentPage = 1;
                     updateUrlState({ view: 'books', cat: nextCat === 'all' ? null : nextCat, page: null });
+                    renderTable(window.allBookPosts || [], 'books');
+                });
+            });
+            filterRow.querySelectorAll('[data-book-pref-filter]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const nextPf = btn.getAttribute('data-book-pref-filter') || 'all';
+                    window._activeBookPrefFilter = (window._activeBookPrefFilter === nextPf) ? 'all' : nextPf;
+                    currentPage = 1;
                     renderTable(window.allBookPosts || [], 'books');
                 });
             });
@@ -4176,6 +4213,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 </div>
                                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                                     <input type="text" id="book-pref-memo-inp" value="${escapeHtml(pref.memo || '')}" maxlength="160" placeholder="이 책에서 내 매매에 바로 적용할 1줄 원칙을 적어두세요 (브라우저 자동 저장)..." style="flex:1; min-width:200px; padding:6px 10px; border-radius:7px; border:1px solid var(--border); background:var(--bg-card); color:var(--text-main); font-size:12px;">
+                                    <button type="button" id="book-pref-pin-checklist" title="작성한 1줄 원칙을 트레이더 룸 오늘의 매매 체크리스트에 고정" style="padding:6px 11px; border-radius:7px; border:1px solid rgba(245,158,11,0.45); background:rgba(245,158,11,0.14); color:#f59e0b; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap;">📌 매매 체크리스트 고정</button>
                                     <button type="button" id="book-pref-exec-btn" data-bexec="${defExec.act}" style="padding:6px 12px; border-radius:7px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#10b981; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap;">${defExec.lbl} →</button>
                                     <button type="button" id="book-pref-xray-btn" style="padding:6px 11px; border-radius:7px; border:1px solid rgba(139,92,246,0.4); background:rgba(139,92,246,0.12); color:#a78bfa; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap;">🧬 X-Ray 백테스트</button>
                                     ${relTickers.map(tk => `<button type="button" class="book-pref-ticker-btn" data-bticker="${escapeHtml(tk)}" style="padding:5px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-card); color:var(--text-main); font-size:11.5px; font-weight:700; cursor:pointer;">📈 ${escapeHtml(tk)}</button>`).join('')}
@@ -4266,15 +4304,43 @@ document.addEventListener('DOMContentLoaded', () => {
                     else openLinkedBookTool('scanner');
                 });
             }
+            const pinChkBtn = trackerBox.querySelector('#book-pref-pin-checklist');
+            if (pinChkBtn) {
+                pinChkBtn.addEventListener('click', () => {
+                    const txt = (memoInp && memoInp.value ? memoInp.value.trim() : '') || (post.book_meta && post.book_meta.oneLiner ? String(post.book_meta.oneLiner).trim() : '');
+                    if (!txt) {
+                        showToast('먼저 1줄 매매 원칙을 입력해 주세요.');
+                        if (memoInp) memoInp.focus();
+                        return;
+                    }
+                    saveBookPrefPatch({ memo: txt });
+                    try {
+                        const dbKey = 'dajavata_trader_db_v1';
+                        const db = JSON.parse(localStorage.getItem(dbKey) || '{}') || {};
+                        if (!Array.isArray(db.focusList)) db.focusList = [];
+                        const bTitle = (post.book_meta && post.book_meta.bookTitle) || post.title || '투자 서재';
+                        db.focusList.unshift({ id: Date.now(), text: `[북리뷰 원칙 · ${bTitle}] ${txt}`, done: false });
+                        localStorage.setItem(dbKey, JSON.stringify(db));
+                        try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (e) {}
+                        showToast('📌 트레이더 룸 오늘의 매매 체크리스트에 고정되었습니다!');
+                    } catch (e) {
+                        showToast('체크리스트 저장 중 오류가 발생했습니다.');
+                    }
+                });
+            }
             const xrayBtn = trackerBox.querySelector('#book-pref-xray-btn');
             if (xrayBtn) {
                 xrayBtn.addEventListener('click', () => {
                     if (window.TraderRoom) {
-                        window.TraderRoom.navigate('trader-analytics');
-                        setTimeout(() => {
-                            const xb = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
-                            if (xb) xb.click();
-                        }, 120);
+                        Promise.resolve(window.TraderRoom.navigate('trader-analytics')).then(() => {
+                            let tries = 20;
+                            const clickXray = () => {
+                                const xb = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
+                                if (xb) { xb.click(); return; }
+                                if (tries-- > 0) setTimeout(clickXray, 80);
+                            };
+                            clickXray();
+                        });
                     }
                 });
             }
@@ -5965,6 +6031,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     done: false
                 });
                 localStorage.setItem(dbKey, JSON.stringify(db));
+                try { window.dispatchEvent(new CustomEvent('dajavata:watchlist-updated')); } catch (e) {}
                 showToast(`⭐ [${activeStock.name}] 종목이 트레이더 룸 '오늘의 매매' 체크리스트에 등록되었습니다!`);
             } catch (err) {
                 showToast('관심종목 저장 중 오류가 발생했습니다.');

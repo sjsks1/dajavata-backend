@@ -4174,6 +4174,28 @@
                 redoDrawing();
                 return;
             }
+            // [v152 U-04] Bar Replay Keyboard Drill Controls (Space=Play/Pause, ArrowRight=+1, ArrowLeft=-1, B=Long, S=Short, X=Close)
+            if (!isTyping && state.replayMode && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if (e.code === 'Space' || e.key === ' ') {
+                    const pBtn = document.getElementById('cs-rp-play');
+                    if (pBtn) { e.preventDefault(); pBtn.click(); return; }
+                } else if (e.key === 'ArrowRight') {
+                    const nBtn = document.getElementById('cs-rp-next');
+                    if (nBtn) { e.preventDefault(); nBtn.click(); return; }
+                } else if (e.key === 'ArrowLeft') {
+                    const prBtn = document.getElementById('cs-rp-prev');
+                    if (prBtn) { e.preventDefault(); prBtn.click(); return; }
+                } else if (e.key === 'b' || e.key === 'B' || e.code === 'KeyB') {
+                    const bBtn = document.getElementById('cs-rp-buy');
+                    if (bBtn) { e.preventDefault(); bBtn.click(); return; }
+                } else if (e.key === 's' || e.key === 'S' || e.code === 'KeyS') {
+                    const sBtn = document.getElementById('cs-rp-short');
+                    if (sBtn) { e.preventDefault(); sBtn.click(); return; }
+                } else if (e.key === 'x' || e.key === 'X' || e.code === 'KeyX') {
+                    const xBtn = document.getElementById('cs-rp-close-pos');
+                    if (xBtn) { e.preventDefault(); xBtn.click(); return; }
+                }
+            }
             if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L')) {
                 e.preventDefault();
                 const lChk = document.getElementById('cs-chk-log-scale');

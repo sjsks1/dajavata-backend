@@ -200,10 +200,13 @@
                 const v2Cnt = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function')
                     ? window.ChartQuantLabV2.getActiveKeys().length
                     : 0;
+                const v3Cnt = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getActiveKeys === 'function')
+                    ? window.ChartQuantLabV3.getActiveKeys().length
+                    : 0;
                 const cfCnt = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function')
                     ? window.ChartFormulaVault.getActiveFormulas().length
                     : 0;
-                const activeCnt = v1Cnt + v2Cnt + cfCnt;
+                const activeCnt = v1Cnt + v2Cnt + v3Cnt + cfCnt;
                 const sp = btnInd.querySelector('span');
                 if (sp) sp.textContent = activeCnt > 0 ? `지표 · 퀀트랩 (${activeCnt})` : '지표 · 퀀트랩';
             };

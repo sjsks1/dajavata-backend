@@ -1563,23 +1563,27 @@
             return;
         }
 
-        // AI 차트 스캐너로 이동 및 공유 작도 타점 오버레이 적용
+        // AI 차트 스캐너로 이동 및 공유 작도 타점 오버레이 적용 ([v152 P1-10] await lazy-load)
         const commContainer = document.getElementById('community-hub-container');
         if (commContainer) commContainer.style.display = 'none';
+        let openPromise = Promise.resolve();
         if (window.openInDajavataScanner) {
-            window.openInDajavataScanner(it.ticker, it.stockName);
+            openPromise = Promise.resolve(window.openInDajavataScanner(it.ticker, it.stockName));
         } else if (window.ChartScanner && typeof window.ChartScanner.show === 'function') {
             window.ChartScanner.show();
             window.ChartScanner.selectStock(it.ticker, it.stockName);
         }
-        renderVaultOverlayBannerOnScanner(it);
+        openPromise.then(() => renderVaultOverlayBannerOnScanner(it)).catch(() => renderVaultOverlayBannerOnScanner(it));
         notify(`[${it.stockName}] ${it.authorNick}님의 작도 타점(진입 ${it.entryPrice} / 목표 ${it.targetPrice} / 손절 ${it.stopPrice})이 스캐너에 적용되었습니다!`);
     }
 
     function renderVaultOverlayBannerOnScanner(it) {
-        setTimeout(() => {
+        const mountBanner = (triesLeft) => {
             const scannerContainer = document.getElementById('chart-scanner-container');
-            if (!scannerContainer) return;
+            if (!scannerContainer || (!scannerContainer.firstChild && triesLeft > 0)) {
+                if (triesLeft > 0) setTimeout(() => mountBanner(triesLeft - 1), 80);
+                return;
+            }
             let banner = document.getElementById('al-scanner-imported-banner');
             if (!banner) {
                 banner = document.createElement('div');
@@ -1600,7 +1604,8 @@
                     <button type="button" onclick="this.parentElement.parentElement.remove()" style="background:transparent; border:none; color:#94a3b8; cursor:pointer; font-size:14px;">✕</button>
                 </div>
             `;
-        }, 160);
+        };
+        setTimeout(() => mountBanner(20), 60);
     }
 
     // =========================================================================
@@ -3942,12 +3947,12 @@
                     const xEnd = cx - (vdx / vLen) * endGap;
                     const yEnd = cy - (vdy / vLen) * endGap;
                     trailsOnly.push(`
-                        <polyline class="mh-rrg-trail" data-trail-mode="${isRealTrail ? 'real' : 'estimated'}"
+                        <polyline class="mh-rrg-trail" data-rrg-theme="${esc(p.name)}" data-trail-mode="${isRealTrail ? 'real' : 'estimated'}"
                             points="${xPrev2.toFixed(1)},${yPrev2.toFixed(1)} ${xPrev1.toFixed(1)},${yPrev1.toFixed(1)} ${xEnd.toFixed(1)},${yEnd.toFixed(1)}"
                             fill="none" stroke="${c}" stroke-width="${isRealTrail ? '2.0' : '1.6'}" stroke-opacity="0.78"
                             ${isRealTrail ? '' : 'stroke-dasharray="3 2"'} marker-end="url(#rrg-arrow-${p.quad})"/>
-                        <circle cx="${xPrev2.toFixed(1)}" cy="${yPrev2.toFixed(1)}" r="2.2" fill="${c}" fill-opacity="0.45"/>
-                        <circle cx="${xPrev1.toFixed(1)}" cy="${yPrev1.toFixed(1)}" r="2.8" fill="${c}" fill-opacity="0.65"/>
+                        <circle class="mh-rrg-trail-pt" data-rrg-theme="${esc(p.name)}" cx="${xPrev2.toFixed(1)}" cy="${yPrev2.toFixed(1)}" r="2.2" fill="${c}" fill-opacity="0.45"/>
+                        <circle class="mh-rrg-trail-pt" data-rrg-theme="${esc(p.name)}" cx="${xPrev1.toFixed(1)}" cy="${yPrev1.toFixed(1)}" r="2.8" fill="${c}" fill-opacity="0.65"/>
                     `);
                 }
             }
@@ -4021,8 +4026,8 @@
                                 <span style="font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${esc(p.name)}">${esc(p.name)}</span>
                             </span>
                             <span style="display:flex; align-items:center; gap:6px; flex-shrink:0; font-family:monospace; font-size:11.5px;">
-                                <span style="font-weight:800; color:${p.d1 >= 0 ? '#f43f5e' : '#38bdf8'};">${p.d1 >= 0 ? '+' : ''}${p.d1.toFixed(2)}%</span>
-                                <span style="font-size:10.5px; color:#64748b;" title="3일 등락률">(${p.d3 >= 0 ? '+' : ''}${p.d3.toFixed(1)}%)</span>
+                                <span class="${p.d1 >= 0 ? 'mh-rrg-ret-up' : 'mh-rrg-ret-dn'}" style="font-weight:800;">${p.d1 >= 0 ? '+' : ''}${p.d1.toFixed(2)}%</span>
+                                <span class="mh-rrg-ret-d3" style="font-size:10.5px;" title="3일 등락률">(${p.d3 >= 0 ? '+' : ''}${p.d3.toFixed(1)}%)</span>
                             </span>
                         </button>
                     `).join('') || '<span style="font-size:12px; color:#64748b;">해당 테마 없음</span>'}
@@ -4064,15 +4069,15 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span style="font-size:11.5px; color:#94a3b8;">4사분면 상대 로테이션 레이더</span>
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                        <button type="button" id="mh-rrg-snap-btn" style="font-size:11.5px; font-weight:700; color:#34d399; background:rgba(16,185,129,0.14); border:1px solid rgba(16,185,129,0.38); border-radius:7px; padding:4px 10px; cursor:pointer;" title="RRG 4사분면 자금 순환 레이더를 고해상도 PNG 카드로 저장">📸 RRG 카드</button>
-                        <button type="button" id="mh-rrg-fit-toggle" data-fit="${rrgFitMode ? '1' : '0'}" style="font-size:11.5px; font-weight:700; color:${rrgFitMode ? '#38bdf8' : '#fef08a'}; background:${rrgFitMode ? 'rgba(56,189,248,0.14)' : 'rgba(245,158,11,0.22)'}; border:1px solid ${rrgFitMode ? 'rgba(56,189,248,0.35)' : 'rgba(250,204,21,0.6)'}; border-radius:7px; padding:4px 10px; cursor:pointer;" title="${rrgFitMode ? '밀집된 테마 구간을 확대하거나 특정 사분면만 크게 확대해 탐색합니다' : '4사분면 전체가 한 화면에 들어오는 기본 뷰로 되돌립니다'}">${rrgFitMode ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기'}</button>
+                        <button type="button" id="mh-rrg-snap-btn" class="mh-rrg-snap-btn" title="RRG 4사분면 자금 순환 레이더를 고해상도 PNG 카드로 저장">📸 RRG 카드</button>
+                        <button type="button" id="mh-rrg-fit-toggle" class="mh-rrg-fit-btn ${rrgFitMode ? '' : 'is-zoomed'}" data-fit="${rrgFitMode ? '1' : '0'}" title="${rrgFitMode ? '밀집된 테마 구간을 확대하거나 특정 사분면만 크게 확대해 탐색합니다' : '4사분면 전체가 한 화면에 들어오는 기본 뷰로 되돌립니다'}">${rrgFitMode ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기'}</button>
                     </div>
                 </div>
                 ${breakoutStripHtml}
-                <div id="mh-rrg-zoom-bar" style="display:${rrgFitMode ? 'none' : 'flex'}; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:rgba(56,189,248,0.09); border:1px solid rgba(56,189,248,0.34); border-radius:10px; padding:8px 12px;">
+                <div id="mh-rrg-zoom-bar" class="mh-rrg-zoom-bar" style="display:${rrgFitMode ? 'none' : 'flex'};">
                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                        <span style="font-size:11.5px; font-weight:800; color:#38bdf8;">🔍 확대 탐색 모드</span>
-                        <span style="font-size:11px; color:#94a3b8;">사분면 집중 확대 또는 마우스 드래그로 밀집 테마를 정밀 탐색하세요</span>
+                        <span class="mh-rrg-zoom-title">🔍 확대 탐색 모드</span>
+                        <span class="mh-rrg-zoom-sub">사분면 집중 확대 또는 마우스 드래그로 밀집 테마를 정밀 탐색하세요</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
                         ${[
@@ -4082,17 +4087,17 @@
                             { id: 'WEAKENING', label: '⚠️ 약화 확대' },
                             { id: 'LAGGING', label: '❄️ 침체 확대' }
                         ].map(q => `
-                            <button type="button" data-rrg-focus-quad="${q.id}" style="font-size:11px; font-weight:700; padding:3px 9px; border-radius:6px; cursor:pointer; color:${rrgQuad === q.id ? '#0b1120' : '#cbd5e1'}; background:${rrgQuad === q.id ? '#38bdf8' : 'rgba(15,23,42,0.78)'}; border:1px solid ${rrgQuad === q.id ? '#38bdf8' : 'rgba(148,163,184,0.28)'};">${q.label}</button>
+                            <button type="button" class="mh-rrg-quad-btn ${rrgQuad === q.id ? 'active' : ''}" data-rrg-focus-quad="${q.id}">${q.label}</button>
                         `).join('')}
-                        <span style="width:1px; height:16px; background:rgba(148,163,184,0.28); margin:0 2px;"></span>
+                        <span class="mh-rrg-zoom-sep"></span>
                         ${[1.35, 1.65, 2.1].map(sc => `
-                            <button type="button" data-rrg-zoom-scale="${sc}" style="font-size:11px; font-weight:700; padding:3px 8px; border-radius:6px; cursor:pointer; color:${(rrgQuad === 'ALL' && Math.abs(rrgScale - sc) < 0.05) ? '#0b1120' : '#94a3b8'}; background:${(rrgQuad === 'ALL' && Math.abs(rrgScale - sc) < 0.05) ? '#fbbf24' : 'rgba(15,23,42,0.78)'}; border:1px solid ${(rrgQuad === 'ALL' && Math.abs(rrgScale - sc) < 0.05) ? '#fbbf24' : 'rgba(148,163,184,0.25)'};">${Math.round(sc * 100)}%</button>
+                            <button type="button" class="mh-rrg-scale-btn ${(rrgQuad === 'ALL' && Math.abs(rrgScale - sc) < 0.05) ? 'active' : ''}" data-rrg-zoom-scale="${sc}">${Math.round(sc * 100)}%</button>
                         `).join('')}
                     </div>
                 </div>
-                <div style="position:relative; background:rgba(11,15,25,0.88); border:1px solid ${rrgFitMode ? 'rgba(148,163,184,0.16)' : 'rgba(56,189,248,0.45)'}; border-radius:12px; padding:12px;">
+                <div id="mh-rrg-stage-frame" style="position:relative; background:rgba(11,15,25,0.88); border:1px solid ${rrgFitMode ? 'rgba(148,163,184,0.16)' : 'rgba(56,189,248,0.45)'}; border-radius:12px; padding:12px;">
                     <div id="mh-rrg-hover-tip" style="display:none; position:absolute; pointer-events:none; z-index:20; background:rgba(15,23,42,0.96); border:1px solid rgba(56,189,248,0.5); border-radius:8px; padding:8px 11px; font-size:11.5px; color:#f8fafc; box-shadow:0 8px 24px rgba(0,0,0,0.45); white-space:nowrap;"></div>
-                    <div id="mh-rrg-viewport" style="overflow:${rrgFitMode ? 'hidden' : 'auto'}; max-height:${rrgFitMode ? 'none' : '580px'}; cursor:${rrgFitMode ? 'default' : 'grab'}; border-radius:8px;">
+                    <div id="mh-rrg-svg-scroll" style="overflow:${rrgFitMode ? 'hidden' : 'auto'}; max-height:${rrgFitMode ? 'none' : '580px'}; cursor:${rrgFitMode ? 'default' : 'grab'}; border-radius:8px;">
                     <svg id="mh-rrg-svg" viewBox="${activeViewBox}" style="width:${svgWidthCss}; min-width:${svgMinWidthCss}; height:auto; display:block; transition:width 0.18s ease;">
                         <defs>
                             ${Object.entries(qColor).map(([qk, col]) => `
@@ -4135,8 +4140,7 @@
                 <!-- 4사분면 전체 테마 검색 및 전체 펼치기 툴바 -->
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
                     <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:220px; max-width:420px;">
-                        <input type="text" id="mh-rrg-list-search" value="${esc(homeState.rrgSearchQuery || '')}" placeholder="🔍 4사분면 전체 ${pts.length}개 테마 검색 (예: 반도체, 바이오, 엔터)"
-                            style="width:100%; padding:7px 12px; border-radius:8px; background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.28); color:#f8fafc; font-size:12.5px; outline:none;">
+                        <input type="text" id="mh-rrg-list-search" class="mh-rrg-search-inp" value="${esc(homeState.rrgSearchQuery || '')}" placeholder="🔍 4사분면 전체 ${pts.length}개 테마 검색 (예: 반도체, 바이오, 엔터)">
                     </div>
                     <div style="display:flex; align-items:center; gap:8px;">
                         <span style="font-size:11.5px; color:#94a3b8;">각 박스 안에서 스크롤하거나 [전체 펼치기]로 ${pts.length}개 테마 모두 확인 · 괄호는 3일 등락률</span>
@@ -4937,8 +4941,17 @@
         const rrgTip = box.querySelector('#mh-rrg-hover-tip');
         if (rrgTip) {
             const tipParent = rrgTip.parentElement;
+            const positionTip = (ev) => {
+                if (!ev || !tipParent) return;
+                const rect = tipParent.getBoundingClientRect();
+                const tipW = rrgTip.offsetWidth || 260;
+                const x = Math.min(Math.max(8, rect.width - tipW - 8), Math.max(8, ev.clientX - rect.left + 14));
+                const y = Math.max(8, ev.clientY - rect.top - 52);
+                rrgTip.style.left = `${x}px`;
+                rrgTip.style.top = `${y}px`;
+            };
             box.querySelectorAll('circle.mh-rrg-dot').forEach(dot => {
-                dot.addEventListener('mouseenter', () => {
+                dot.addEventListener('mouseenter', (ev) => {
                     const nm = dot.getAttribute('data-rrg-theme') || '';
                     const qd = dot.getAttribute('data-rrg-quad') || '';
                     const d1 = dot.getAttribute('data-rrg-d1') || '';
@@ -4946,25 +4959,56 @@
                     const rel = dot.getAttribute('data-rrg-rel') || '';
                     rrgTip.innerHTML = `<div style="font-weight:800; color:#f8fafc; margin-bottom:3px;">${esc(qd)} · ${esc(nm)}</div><div style="font-family:monospace; color:#cbd5e1;">1일 <b>${esc(d1)}</b> · 3일 <b>${esc(d3)}</b> · 시장대비 <b style="color:#38bdf8;">${esc(rel)}</b></div>`;
                     rrgTip.style.display = 'block';
+                    positionTip(ev);
                 });
-                dot.addEventListener('mousemove', (ev) => {
-                    const rect = tipParent.getBoundingClientRect();
-                    const x = Math.min(rect.width - 240, Math.max(10, ev.clientX - rect.left + 14));
-                    const y = Math.max(10, ev.clientY - rect.top - 48);
-                    rrgTip.style.left = `${x}px`;
-                    rrgTip.style.top = `${y}px`;
-                });
+                dot.addEventListener('mousemove', positionTip);
                 dot.addEventListener('mouseleave', () => {
                     rrgTip.style.display = 'none';
                 });
             });
         }
 
+        // [v152 U-05] Bidirectional RRG List <-> SVG Cross-Highlight helper
+        const applyRrgSvgHighlight = (matchSet) => {
+            const svgEl = box.querySelector('#mh-rrg-svg');
+            if (!svgEl) return;
+            const hasFilter = matchSet && matchSet.size > 0;
+            svgEl.querySelectorAll('.mh-rrg-dot, .mh-rrg-trail, .mh-rrg-trail-pt, .mh-rrg-label').forEach(el => {
+                const nm = el.getAttribute('data-rrg-theme') || '';
+                if (!hasFilter) {
+                    el.classList.remove('is-active', 'is-dimmed');
+                } else if (matchSet.has(nm)) {
+                    el.classList.add('is-active');
+                    el.classList.remove('is-dimmed');
+                } else {
+                    el.classList.add('is-dimmed');
+                    el.classList.remove('is-active');
+                }
+            });
+        };
+        box.querySelectorAll('.mh-rrg-list-row').forEach(row => {
+            const tNm = row.getAttribute('data-rrg-theme') || '';
+            if (!tNm) return;
+            row.addEventListener('mouseenter', () => applyRrgSvgHighlight(new Set([tNm])));
+            row.addEventListener('mouseleave', () => {
+                const qNow = (box.querySelector('#mh-rrg-list-search')?.value || '').trim().toLowerCase();
+                if (!qNow) applyRrgSvgHighlight(null);
+                else {
+                    const mSet = new Set();
+                    box.querySelectorAll('.mh-rrg-list-row').forEach(r => {
+                        if ((r.getAttribute('data-rrg-search-key') || '').includes(qNow)) mSet.add(r.getAttribute('data-rrg-theme') || '');
+                    });
+                    applyRrgSvgHighlight(mSet.size ? mSet : null);
+                }
+            });
+        });
+
         // 4사분면 전체 테마 검색(DOM 보존형) 및 개별/전체 펼치기 토글 (상태 보존 + IME 보호)
         const rrgSearchInp = box.querySelector('#mh-rrg-list-search');
         if (rrgSearchInp) {
             const applyRrgFilter = () => {
                 const q = rrgSearchInp.value.trim().toLowerCase();
+                const matchedThemes = new Set();
                 box.querySelectorAll('[data-rrg-quad-card]').forEach(card => {
                     const qKey = card.getAttribute('data-rrg-quad-card');
                     let visCount = 0;
@@ -4972,11 +5016,15 @@
                         const key = row.getAttribute('data-rrg-search-key') || '';
                         const match = !q || key.includes(q);
                         row.style.display = match ? 'flex' : 'none';
-                        if (match) visCount++;
+                        if (match) {
+                            visCount++;
+                            if (q) matchedThemes.add(row.getAttribute('data-rrg-theme') || '');
+                        }
                     });
                     const cntEl = card.querySelector(`[data-rrg-qcount="${qKey}"]`);
                     if (cntEl) cntEl.textContent = String(visCount);
                 });
+                applyRrgSvgHighlight(q && matchedThemes.size ? matchedThemes : null);
             };
             rrgSearchInp.addEventListener('compositionstart', () => { homeState.rrgComposing = true; });
             rrgSearchInp.addEventListener('compositionend', () => {
@@ -5041,19 +5089,20 @@
             if (rrgFitBtn) {
                 rrgFitBtn.dataset.fit = fit ? '1' : '0';
                 rrgFitBtn.textContent = fit ? '🔍 확대 탐색 전환' : '📐 4분면 맞춤 보기';
-                rrgFitBtn.style.color = fit ? '#38bdf8' : '#fef08a';
-                rrgFitBtn.style.background = fit ? 'rgba(56,189,248,0.14)' : 'rgba(245,158,11,0.22)';
-                rrgFitBtn.style.borderColor = fit ? 'rgba(56,189,248,0.35)' : 'rgba(250,204,21,0.6)';
+                rrgFitBtn.classList.toggle('is-zoomed', !fit);
             }
             const zoomBar = box.querySelector('#mh-rrg-zoom-bar');
             if (zoomBar) zoomBar.style.display = fit ? 'none' : 'flex';
-            const vp = box.querySelector('#mh-rrg-viewport');
+            const vp = box.querySelector('#mh-rrg-svg-scroll');
+            const stageFrame = box.querySelector('#mh-rrg-stage-frame');
             const svgEl = box.querySelector('#mh-rrg-svg');
             if (vp) {
                 vp.style.overflow = fit ? 'hidden' : 'auto';
                 vp.style.maxHeight = fit ? 'none' : '580px';
                 vp.style.cursor = fit ? 'default' : 'grab';
-                if (vp.parentElement) vp.parentElement.style.borderColor = fit ? 'rgba(148,163,184,0.16)' : 'rgba(56,189,248,0.45)';
+            }
+            if (stageFrame) {
+                stageFrame.style.borderColor = fit ? 'rgba(148,163,184,0.16)' : 'rgba(56,189,248,0.45)';
             }
             if (svgEl) {
                 svgEl.setAttribute('viewBox', fit ? vbMap.ALL : (vbMap[quad] || vbMap.ALL));
@@ -5061,17 +5110,11 @@
                 svgEl.style.minWidth = fit ? '0px' : (quad === 'ALL' ? `${Math.round(980 * sc)}px` : '760px');
             }
             box.querySelectorAll('[data-rrg-focus-quad]').forEach(qb => {
-                const isAct = qb.getAttribute('data-rrg-focus-quad') === quad;
-                qb.style.color = isAct ? '#0b1120' : '#cbd5e1';
-                qb.style.background = isAct ? '#38bdf8' : 'rgba(15,23,42,0.78)';
-                qb.style.borderColor = isAct ? '#38bdf8' : 'rgba(148,163,184,0.28)';
+                qb.classList.toggle('active', qb.getAttribute('data-rrg-focus-quad') === quad);
             });
             box.querySelectorAll('[data-rrg-zoom-scale]').forEach(sb => {
                 const sv = Number(sb.getAttribute('data-rrg-zoom-scale'));
-                const isAct = quad === 'ALL' && Math.abs(sc - sv) < 0.05;
-                sb.style.color = isAct ? '#0b1120' : '#94a3b8';
-                sb.style.background = isAct ? '#fbbf24' : 'rgba(15,23,42,0.78)';
-                sb.style.borderColor = isAct ? '#fbbf24' : 'rgba(148,163,184,0.25)';
+                sb.classList.toggle('active', quad === 'ALL' && Math.abs(sc - sv) < 0.05);
             });
             if (vp && !fit && quad === 'ALL') {
                 requestAnimationFrame(() => {
@@ -5106,28 +5149,30 @@
                 applyRrgZoomVisual();
             });
         });
-        const rrgVp = box.querySelector('#mh-rrg-viewport');
+        const rrgVp = box.querySelector('#mh-rrg-svg-scroll');
         if (rrgVp) {
             let dragPan = null;
-            rrgVp.addEventListener('mousedown', (e) => {
-                if (homeState.rrgMobileFit !== false) return;
-                if (e.target && e.target.closest('.mh-rrg-dot, .mh-rrg-label')) return;
-                dragPan = { x: e.clientX, y: e.clientY, sl: rrgVp.scrollLeft, st: rrgVp.scrollTop };
-                rrgVp.style.cursor = 'grabbing';
-            });
-            const onMove = (e) => {
+            const onWinMove = (e) => {
                 if (!dragPan) return;
                 rrgVp.scrollLeft = dragPan.sl - (e.clientX - dragPan.x);
                 rrgVp.scrollTop = dragPan.st - (e.clientY - dragPan.y);
             };
-            const onUp = () => {
+            const onWinUp = () => {
                 if (!dragPan) return;
                 dragPan = null;
                 rrgVp.style.cursor = homeState.rrgMobileFit !== false ? 'default' : 'grab';
+                window.removeEventListener('mousemove', onWinMove);
+                window.removeEventListener('mouseup', onWinUp);
             };
-            rrgVp.addEventListener('mousemove', onMove);
-            rrgVp.addEventListener('mouseup', onUp);
-            rrgVp.addEventListener('mouseleave', onUp);
+            rrgVp.addEventListener('mousedown', (e) => {
+                if (homeState.rrgMobileFit !== false) return;
+                if (e.target && e.target.closest('.mh-rrg-dot, .mh-rrg-label')) return;
+                e.preventDefault();
+                dragPan = { x: e.clientX, y: e.clientY, sl: rrgVp.scrollLeft, st: rrgVp.scrollTop };
+                rrgVp.style.cursor = 'grabbing';
+                window.addEventListener('mousemove', onWinMove);
+                window.addEventListener('mouseup', onWinUp);
+            });
         }
 
         const expandAllBtn = box.querySelector('#mh-rrg-expand-all');
@@ -5687,11 +5732,15 @@
                     else if (act === 'news' && window.NewsWire) window.NewsWire.open('watch', true);
                     else if (act === 'lockup' && window.MarketNote) window.MarketNote.open('lockup');
                     else if (act === 'xray' && window.TraderRoom) {
-                        window.TraderRoom.navigate('trader-analytics');
-                        setTimeout(() => {
-                            const xb = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
-                            if (xb) xb.click();
-                        }, 120);
+                        Promise.resolve(window.TraderRoom.navigate('trader-analytics')).then(() => {
+                            let tries = 20;
+                            const clickXray = () => {
+                                const xb = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
+                                if (xb) { xb.click(); return; }
+                                if (tries-- > 0) setTimeout(clickXray, 80);
+                            };
+                            clickXray();
+                        });
                     }
                 });
             });

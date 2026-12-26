@@ -1110,10 +1110,14 @@ def main():
         "0000913760",  # David Tepper (Appaloosa)
     ]
     us_guru_holdings_sample = {}
-    for cik in featured_ciks:
-        h_data = fetch_json(f"https://goodstock123.com/api/fundamentals/guru-holdings?cik={cik}", timeout=6, default={})
-        if h_data and h_data.get("rows"):
-            us_guru_holdings_sample[cik] = h_data.get("rows", [])[:25]
+    # [v152 U-10] Parallelize 12 featured US Guru 13F fetches (saves ~10-15s per hourly CI run)
+    def _fetch_one_guru(cik_val):
+        h_data = fetch_json(f"https://goodstock123.com/api/fundamentals/guru-holdings?cik={cik_val}", timeout=6, default={})
+        return cik_val, (h_data.get("rows", [])[:25] if (h_data and h_data.get("rows")) else [])
+    with ThreadPoolExecutor(max_workers=4) as _guru_ex:
+        for _cik, _rows in _guru_ex.map(_fetch_one_guru, featured_ciks):
+            if _rows:
+                us_guru_holdings_sample[_cik] = _rows
 
     # 5. Calendar (Multi-month: prev, current, next, +2 month) & Money Flow (IPOs, Fed Rates, M2, MMF, COT)
     print("[5/5] Fetching Multi-Month Calendar (M-1 to M+2) & Macro Money Flow data...")
@@ -1372,7 +1376,11 @@ def main():
             y_months = kr_ipo_months_by_year.get(y_k) or [0] * 12
             kr_ipo_years_list.append({"y": y_extra, "n": sum(y_months)})
             y_proc = kr_ipo_proceeds_by_year.get(y_k) or {"co": 0.0, "spac": 0.0}
-            kr_ipo_proceeds_list.append({"y": y_extra, "co": round(y_proc["co"], 2), "spac": round(y_proc["spac"], 2)})
+            # [v152 P1-02] Preserve max(cur, prev) proceeds for 2027+ across rolling window / transient failures
+            prev_pe = prev_proc_map.get(y_extra) or {}
+            co_ex = round(max(float(y_proc.get("co") or 0.0), float(prev_pe.get("co") or 0.0)), 2)
+            spac_ex = round(max(float(y_proc.get("spac") or 0.0), float(prev_pe.get("spac") or 0.0)), 2)
+            kr_ipo_proceeds_list.append({"y": y_extra, "co": co_ex, "spac": spac_ex})
 
     # Sample S&P 500 monthly series & US Liquidity for rich charts
     spx_raw = rates_raw.get("spx") or []
@@ -1962,7 +1970,8 @@ def main():
             sv = full_payload.get(sec) or {}
             kr_split[sec] = {"kr": sv.get("kr")}
             us_split[sec] = {"us": sv.get("us")}
-        kr_split["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in ("updated_at", "source")}
+        _SHARED_MF_KEYS = ("updated", "updated_at", "source", "fedRate", "treasuryYields", "vixSeries", "netLiquidity")
+        kr_split["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in _SHARED_MF_KEYS}
         us_split["money_flow"] = {k: mf.get(k) for k in mf if not k.startswith("kr")}
         cal_raw = dict(full_payload.get("calendar") or {})
         cal_split = dict(meta_hdr)

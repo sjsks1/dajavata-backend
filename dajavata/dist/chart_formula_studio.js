@@ -715,6 +715,7 @@
                     }).join('')}
                 ` : ''}
                 ${styleHtml}
+                ${(formula.kind === 'signal' || (formula.kind === 'indicator' && (formula.buySignalCode || formula.sellSignalCode))) ? '<div id="cfs-pp-stat-bar" class="cfs-pp-stat-bar">📊 현재 차트 인과 검증 계산 중...</div>' : ''}
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:10px; padding-top:8px; border-top:1px solid rgba(148,163,184,0.16); flex-wrap:wrap;">
                 <div style="display:flex; gap:6px;" id="cfs-pp-left-actions">
@@ -812,6 +813,43 @@
             }
         };
 
+        const updateCausalStatPreview = () => {
+            const statEl = pop.querySelector('#cfs-pp-stat-bar');
+            if (!statEl) return;
+            const res = state.lastResults && state.lastResults.get(formula.id);
+            const cArr = state.candles || [];
+            if (!res || cArr.length < 15) {
+                statEl.textContent = '📊 인과 검증: 차트 데이터 15봉 이상 필요';
+                return;
+            }
+            const dir = formula.kind === 'signal' && formula.direction === 'sell' ? -1 : 1;
+            const rawIdxs = formula.kind === 'signal'
+                ? (Array.isArray(res.indices) ? res.indices : [])
+                : (Array.isArray(res.buyIndices) && res.buyIndices.length ? res.buyIndices : (Array.isArray(res.sellIndices) ? res.sellIndices : []));
+            const effDir = formula.kind === 'signal' ? dir : ((Array.isArray(res.buyIndices) && res.buyIndices.length) ? 1 : -1);
+            const maxEvalIdx = cArr.length - 6;
+            const evalIdxs = rawIdxs.filter(i => i >= 0 && i <= maxEvalIdx);
+            if (!evalIdxs.length) {
+                statEl.textContent = `📊 현재 차트 인과 검증: 최근 신호 ${rawIdxs.length}회 (+5봉 완료 표본 0회)`;
+                return;
+            }
+            let wins = 0, sumPct = 0;
+            evalIdxs.forEach(i => {
+                const p0 = Number(cArr[i].close);
+                const p5 = Number(cArr[i + 5].close);
+                if (p0 > 0 && p5 > 0) {
+                    const ret = ((p5 - p0) / p0) * 100 * effDir;
+                    if (ret > 0) wins++;
+                    sumPct += ret;
+                }
+            });
+            const wr = ((wins / evalIdxs.length) * 100).toFixed(1);
+            const avg = (sumPct / evalIdxs.length);
+            const dirTxt = effDir < 0 ? '매도' : '매수';
+            statEl.innerHTML = `📊 ${dirTxt} 인과 검증(+5봉): <strong>${evalIdxs.length}회</strong> · 승률 <strong style="color:${Number(wr) >= 50 ? '#10b981' : '#f59e0b'};">${wr}%</strong> · 평균 <strong style="color:${avg >= 0 ? '#10b981' : '#f87171'};">${avg >= 0 ? '+' : ''}${avg.toFixed(2)}%</strong>`;
+        };
+        setTimeout(updateCausalStatPreview, 30);
+
         const scheduleLivePreview = () => {
             if (state._paramPopPreviewTimer) clearTimeout(state._paramPopPreviewTimer);
             state._paramPopPreviewTimer = setTimeout(() => {
@@ -824,6 +862,7 @@
                 state.previewStyleOverrides.set(formula.id, collectStylePatch());
                 syncPopDynamicLabels(nextP);
                 recomputeAllActive();
+                updateCausalStatPreview();
             }, 60);
         };
 
@@ -2746,13 +2785,14 @@
         const renderTabsAndList = () => {
             const visibleLib = V.getLibrary().filter(f => f && f.kind !== 'function');
             const builtins = getAllBuiltins();
+            const ownerCustomList = ownerMode ? V.getAll().filter(f => f && !String(f.id || '').startsWith('lib_')) : [];
             const validFavKeys = new Set([
                 ...visibleLib.map(f => f.id),
+                ...ownerCustomList.map(f => f.id),
                 ...builtins.map(it => it.key)
             ]);
-            const favCount = V.exportAllSync().favorites.filter(k => validFavKeys.has(k)).length;
-
-            const ownerCustomList = ownerMode ? V.getAll().filter(f => f && !String(f.id || '').startsWith('lib_')) : [];
+            const favList = typeof V.getFavorites === 'function' ? V.getFavorites() : (V.exportAllSync().favorites || []);
+            const favCount = favList.filter(k => validFavKeys.has(k)).length;
             const tabs = [
                 { id: 'all', label: '🌐 전체 통합', cnt: visibleLib.length + builtins.length + ownerCustomList.length },
                 { id: 'fav', label: '⭐ 즐겨찾기', cnt: favCount },
@@ -3856,11 +3896,84 @@
         window.addEventListener('dajavata:formula-vault-changed', (ev) => {
             const r = ev && ev.detail && ev.detail.reason;
             if (r === 'init') return;
+            if (r === 'favorite') {
+                renderFavQuickBar();
+                return;
+            }
             if (state._vaultSyncTimer) clearTimeout(state._vaultSyncTimer);
             state._vaultSyncTimer = setTimeout(() => {
                 state._vaultSyncTimer = 0;
                 recomputeAllActive();
+                renderFavQuickBar();
             }, 16);
+        });
+    }
+
+    // [v152 U-01] 1-Click Favorites Quick-Toggle Strip in Chart Scanner
+    function renderFavQuickBar() {
+        const V = window.ChartFormulaVault;
+        const barHost = document.getElementById('cs-custom-formula-active-bar');
+        if (!V || !barHost || !barHost.parentNode) return;
+        let el = document.getElementById('cfs-fav-quick-bar');
+        const favKeys = typeof V.getFavorites === 'function' ? V.getFavorites() : [];
+        if (!favKeys.length) {
+            if (el) el.style.display = 'none';
+            return;
+        }
+        const builtins = getAllBuiltins();
+        const builtinMap = new Map(builtins.map(it => [it.key, it]));
+        const libMap = new Map(V.getLibrary().map(f => [f.id, f]));
+        const items = [];
+        favKeys.forEach(key => {
+            const b = builtinMap.get(key);
+            if (b) {
+                items.push({ key, name: b.name, isBuiltin: true, active: !!b.isOn() });
+                return;
+            }
+            const f = V.getById(key) || libMap.get(key);
+            if (f && f.kind !== 'function') {
+                items.push({ key: f.id, name: f.name, isBuiltin: false, active: V.isActive(f.id) });
+            }
+        });
+        if (!items.length) {
+            if (el) el.style.display = 'none';
+            return;
+        }
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'cfs-fav-quick-bar';
+            el.className = 'cfs-fav-quick-bar';
+            barHost.parentNode.insertBefore(el, barHost);
+        }
+        el.style.display = 'flex';
+        el.innerHTML = `
+            <span class="cfs-fq-label" title="즐겨찾기한 보조지표를 1클릭으로 즉시 켜거나 끕니다">⭐ 즐겨찾기 (${items.length})</span>
+            <div class="cfs-fq-chips">
+                ${items.slice(0, 14).map(it => `
+                    <button type="button" class="cfs-fq-chip ${it.active ? 'active' : ''}" data-fq-key="${esc(it.key)}" data-fq-bi="${it.isBuiltin ? '1' : '0'}" title="${esc(it.name)} ${it.active ? '해제' : '적용'}">${it.active ? '✓ ' : ''}${esc(shortFormulaTitle(it.name))}</button>
+                `).join('')}
+            </div>
+        `;
+        el.querySelectorAll('.cfs-fq-chip').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const k = btn.getAttribute('data-fq-key');
+                const isBi = btn.getAttribute('data-fq-bi') === '1';
+                if (isBi) {
+                    const b = builtinMap.get(k);
+                    if (b && typeof b.toggle === 'function') b.toggle();
+                    setTimeout(renderFavQuickBar, 40);
+                } else {
+                    if (V.isActive(k)) {
+                        V.setActive(k, false);
+                    } else {
+                        if (!V.getById(k)) V.installFromLibrary(k, false);
+                        const r = V.setActive(k, true);
+                        if (!r.ok) { alert(r.error); return; }
+                    }
+                    recomputeAllActive();
+                    renderFavQuickBar();
+                }
+            });
         });
     }
 
@@ -3890,11 +4003,12 @@
             applyHollowCandleMode(state.seriesRef);
         }
         ensureGlobalEventsBound();
+        renderFavQuickBar();
         renderActiveChipBar();
         renderLegendRibbon();
         renderOscDrawer();
         if (window.ChartFormulaVault && typeof window.ChartFormulaVault.loadOfficialLibrary === 'function') {
-            window.ChartFormulaVault.loadOfficialLibrary().then(() => recomputeAllActive()).catch(() => {});
+            window.ChartFormulaVault.loadOfficialLibrary().then(() => { recomputeAllActive(); renderFavQuickBar(); }).catch(() => {});
         }
     }
 
@@ -4039,11 +4153,21 @@
                 `;
             }
 
+            const ownerModeNow = isOwnerStudio();
+            const libIdSet = new Set(V.getLibrary().map(x => x && x.id).filter(Boolean));
+            const allOwnerCustom = ownerModeNow
+                ? V.getAll().filter(f => f && (!libIdSet.has(f.id) || f.kind === 'function'))
+                : [];
             const vpLibCounts = { all: visibleLib.length, fav: 0 };
             visibleLib.forEach(f => {
                 const sc = getVpLibSubCat(f);
                 vpLibCounts[sc] = (vpLibCounts[sc] || 0) + 1;
                 if (typeof V.isFavorite === 'function' && V.isFavorite(f.id)) vpLibCounts.fav += 1;
+            });
+            allOwnerCustom.forEach(f => {
+                if (f.kind !== 'function' && typeof V.isFavorite === 'function' && V.isFavorite(f.id)) {
+                    vpLibCounts.fav += 1;
+                }
             });
 
             const subcatBox = container.querySelector('#cfs-vp-lib-subcats');
@@ -4058,24 +4182,22 @@
 
             const q = searchQ.trim().toLowerCase();
             const matchQ = (f) => !q || `${f.name} ${f.desc || ''} ${(f.tags || []).join(' ')}`.toLowerCase().includes(q);
-            const items = visibleLib.filter(f => {
-                if (vpLibSubCat === 'fav') return (typeof V.isFavorite === 'function' && V.isFavorite(f.id)) && matchQ(f);
-                return (vpLibSubCat === 'all' || getVpLibSubCat(f) === vpLibSubCat) && matchQ(f);
-            });
+            const matchSub = (f) => {
+                if (vpLibSubCat === 'fav') return typeof V.isFavorite === 'function' && V.isFavorite(f.id);
+                return vpLibSubCat === 'all' || getVpLibSubCat(f) === vpLibSubCat;
+            };
+            const items = visibleLib.filter(f => matchSub(f) && matchQ(f));
 
             const bodyHost = container.querySelector('#cfs-vp-body-host');
             if (!bodyHost) return;
-            const ownerModeNow = isOwnerStudio();
-            const libIdSet = new Set(V.getLibrary().map(x => x && x.id).filter(Boolean));
-            const ownerCustomItems = ownerModeNow
-                ? V.getAll().filter(f => f && (!libIdSet.has(f.id) || f.kind === 'function') && matchQ(f))
-                : [];
+            const ownerCustomItems = allOwnerCustom.filter(f => matchSub(f) && matchQ(f));
             const ownerSectionHtml = (ownerModeNow && ownerCustomItems.length > 0) ? `
                 <div style="margin-bottom:18px; padding:12px 14px; border-radius:12px; border:1px dashed rgba(56,189,248,0.45); background:rgba(56,189,248,0.06);">
                     <div style="font-size:13px; font-weight:800; color:#38bdf8; margin-bottom:10px;">🔧 오너 전용 — 내 커스텀 수식 &amp; 일반함수 (${ownerCustomItems.length}개)</div>
                     <div class="cfs-vault-grid">
                         ${ownerCustomItems.map(f => {
                             const act = V.isActive(f.id);
+                            const isFavOwn = typeof V.isFavorite === 'function' && V.isFavorite(f.id);
                             return `
                                 <div class="cfs-vault-card ${act ? 'is-active' : ''}">
                                     <div class="cfs-item-name">
@@ -4085,6 +4207,7 @@
                                     <div class="cfs-lib-desc">${esc(f.desc || '사용자 정의 커스텀 수식')}</div>
                                     <div class="cfs-vault-card-foot" style="display:flex; gap:6px; flex-wrap:wrap;">
                                         ${f.kind !== 'function' ? `<button type="button" class="cfs-btn ${act ? 'active' : 'primary'}" data-vp-owner-toggle="${esc(f.id)}">${act ? '✓ 해제' : '📈 적용'}</button>` : ''}
+                                        ${f.kind !== 'function' ? `<button type="button" class="cfs-fav-pill-btn ${isFavOwn ? 'is-fav' : ''}" data-vp-fav-id="${esc(f.id)}" aria-pressed="${isFavOwn ? 'true' : 'false'}">${isFavOwn ? '★ 즐겨찾기됨' : '☆ 즐겨찾기'}</button>` : ''}
                                         <button type="button" class="cfs-btn" data-vp-owner-edit="${esc(f.id)}">✏️ 편집</button>
                                         <button type="button" class="cfs-btn" data-vp-owner-del="${esc(f.id)}">🗑 삭제</button>
                                     </div>
