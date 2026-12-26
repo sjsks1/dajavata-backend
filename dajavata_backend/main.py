@@ -3058,15 +3058,59 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                     pass
             return out_opt
 
-        with ThreadPoolExecutor(max_workers=4) as ex_us:
+        def _us_tv_scan():
+            """Cloud-friendly TradingView US scanner fallback (0 cookies/crumbs, works reliably on Render AWS IPs)."""
+            tv_sym = base_sym.replace("-", ".")
+            try:
+                r = _FAST_HTTP_SESSION.post(
+                    "https://scanner.tradingview.com/america/scan",
+                    json={
+                        "symbols": {"tickers": [f"NASDAQ:{tv_sym}", f"NYSE:{tv_sym}", f"AMEX:{tv_sym}"]},
+                        "columns": [
+                            "close",
+                            "price_target_1y",
+                            "price_target_1y_delta",
+                            "price_earnings_ttm",
+                            "price_book_fq",
+                            "market_cap_basic",
+                            "SMA50",
+                            "SMA200",
+                            "Volatility.M",
+                        ],
+                    },
+                    headers={"User-Agent": headers["User-Agent"], "Accept": "application/json"},
+                    timeout=4.0,
+                )
+                if r.status_code == 200:
+                    rows = (r.json() or {}).get("data") or []
+                    if rows and isinstance(rows[0].get("d"), list) and len(rows[0]["d"]) >= 9:
+                        d = rows[0]["d"]
+                        return {
+                            "close": d[0],
+                            "targetMeanPrice": d[1],
+                            "upsidePct": d[2],
+                            "trailingPE": d[3],
+                            "pbr": d[4],
+                            "marketCap": d[5],
+                            "fiftyDayAverage": d[6],
+                            "twoHundredDayAverage": d[7],
+                            "volM": d[8],
+                        }
+            except Exception:
+                pass
+            return {}
+
+        with ThreadPoolExecutor(max_workers=5) as ex_us:
             f_meta = ex_us.submit(_us_chart_meta)
             f_stats = ex_us.submit(_us_stats)
             f_news = ex_us.submit(_us_news)
             f_opt = ex_us.submit(_us_options_quote)
+            f_tv = ex_us.submit(_us_tv_scan)
             meta = f_meta.result()
             stats = f_stats.result()
             news_list = f_news.result()
             opt_chain = f_opt.result()
+            tv_data = f_tv.result()
 
         def _try_float(val):
             if val is None or isinstance(val, bool):
@@ -3108,9 +3152,23 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
             pbr_f = _try_float(stats.get("pb") or stats.get("pbr"))
             if pbr_f is not None:
                 result["totalInfos"]["pbr"] = {"label": "PBR", "value": f"{pbr_f:.2f}배"}
+        if isinstance(tv_data, dict) and tv_data:
+            if "marketValue" not in result["totalInfos"]:
+                mc_tv = _try_float(tv_data.get("marketCap"))
+                if mc_tv is not None and mc_tv > 0:
+                    mc_str = f"${mc_tv/1e12:.2f}T" if mc_tv >= 1e12 else (f"${mc_tv/1e9:.1f}B" if mc_tv >= 1e9 else f"${mc_tv/1e6:.0f}M")
+                    result["totalInfos"]["marketValue"] = {"label": "시가총액", "value": mc_str}
+            if "per" not in result["totalInfos"]:
+                per_tv = _try_float(tv_data.get("trailingPE"))
+                if per_tv is not None and per_tv > 0:
+                    result["totalInfos"]["per"] = {"label": "PER", "value": f"{per_tv:.1f}배"}
+            if "pbr" not in result["totalInfos"]:
+                pbr_tv = _try_float(tv_data.get("pbr"))
+                if pbr_tv is not None and pbr_tv > 0:
+                    result["totalInfos"]["pbr"] = {"label": "PBR", "value": f"{pbr_tv:.2f}배"}
 
         # [v158 A-01] US Analyst Consensus & Nearest-Expiry Options Sentiment (Put/Call OI + ATM IV)
-        px_now = _try_float((meta or {}).get("regularMarketPrice"))
+        px_now = _try_float((meta or {}).get("regularMarketPrice")) or _try_float((tv_data or {}).get("close"))
         q_opt = (opt_chain or {}).get("quote") if isinstance(opt_chain, dict) else {}
         if not isinstance(q_opt, dict):
             q_opt = {}
@@ -3125,15 +3183,16 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
         tgt_mean = _try_float(
             _fd_raw("targetMeanPrice")
             or q_opt.get("targetMeanPrice")
+            or (tv_data or {}).get("targetMeanPrice")
             or (stats or {}).get("targetMeanPrice")
             or (stats or {}).get("priceTarget")
             or (stats or {}).get("analystTargetPrice")
         )
         analyst_cnt = _try_float(_fd_raw("numberOfAnalystOpinions"))
         fwd_pe = _try_float(q_opt.get("forwardPE") or (stats or {}).get("forwardPE") or (stats or {}).get("forwardPe"))
-        trl_pe = _try_float(q_opt.get("trailingPE") or (stats or {}).get("pe") or (stats or {}).get("per"))
-        ma50 = _try_float(q_opt.get("fiftyDayAverage"))
-        ma200 = _try_float(q_opt.get("twoHundredDayAverage"))
+        trl_pe = _try_float(q_opt.get("trailingPE") or (tv_data or {}).get("trailingPE") or (stats or {}).get("pe") or (stats or {}).get("per"))
+        ma50 = _try_float(q_opt.get("fiftyDayAverage") or (tv_data or {}).get("fiftyDayAverage"))
+        ma200 = _try_float(q_opt.get("twoHundredDayAverage") or (tv_data or {}).get("twoHundredDayAverage"))
         rating_str = q_opt.get("averageAnalystRating") or _fd_raw("recommendationKey") or (stats or {}).get("analystRating") or ""
         if tgt_mean and tgt_mean > 0:
             result["consensus"]["priceTargetMean"] = f"${tgt_mean:,.2f}"
