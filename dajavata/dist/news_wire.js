@@ -988,6 +988,7 @@
                         ${item.tickers && item.tickers.length ? `
                             <button type="button" class="nw-bm-btn" data-nw-ks-code="${esc(item.tickers[0].code)}" data-nw-ks-name="${esc(item.tickers[0].name || item.tickers[0].code)}" title="종목 투자 논리·킬스위치 모달 열기">🛡️ 킬스위치</button>
                             <button type="button" class="nw-bm-btn" data-nw-calc-code="${esc(item.tickers[0].code)}" data-nw-calc-name="${esc(item.tickers[0].name || item.tickers[0].code)}" data-nw-calc-mkt="${esc(item.tickers[0].market || item.market || 'KR')}" title="이 종목으로 리스크 계산기 열기">📐 계산기</button>
+                            <button type="button" class="nw-bm-btn" data-nw-plan-id="${esc(item.id)}" title="이 속보·공시 요약을 트레이더 룸 매매 시나리오에 첨부">📌 시나리오</button>
                         ` : ''}
                         ${state.activeTab === 'saved' && item.tickers && item.tickers.length ? `
                             <button type="button" class="nw-memo-clip-btn" data-nw-add-memo="${esc(item.id)}" title="이 속보의 날짜와 제목 요약을 해당 종목 로컬 메모에 1줄 추가">
@@ -1046,6 +1047,10 @@
             const k = btn.getAttribute('data-nw-disc');
             if (subMap[k]) btn.textContent = subMap[k];
         });
+
+        const unreadCntNow = state.items.filter((x) => !state.readIdSet.has(x.id)).length;
+        const unreadBtnEl = root.querySelector('#nw-btn-unread');
+        if (unreadBtnEl) unreadBtnEl.textContent = `👁️ 미열람만 (${unreadCntNow})`;
 
         const hotBar = root.querySelector('.nw-hot-bar');
         if (hotBar) {
@@ -1254,7 +1259,10 @@
                             🔴 긴급·핵심만
                         </button>
                         <button type="button" class="nw-ctrl-btn${state.unreadOnly ? ' active' : ''}" id="nw-btn-unread" title="아직 읽지 않은 미열람 속보·공시만 표시">
-                            👁️ 미열람만
+                            👁️ 미열람만 (${state.items.filter((x) => !state.readIdSet.has(x.id)).length})
+                        </button>
+                        <button type="button" class="nw-ctrl-btn" id="nw-btn-mark-all-read" title="현재 수신된 모든 속보·공시를 읽음으로 일괄 처리">
+                            ✓ 모두 읽음
                         </button>
                         <div class="nw-search-wrap">
                             <input type="search" class="nw-search-input" id="nw-search-input"
@@ -1373,6 +1381,19 @@
             unreadBtn.addEventListener('click', () => {
                 state.unreadOnly = !state.unreadOnly;
                 state.visibleLimit = INITIAL_VISIBLE;
+                render();
+            });
+        }
+        // [v162 U-12] Mark all currently loaded news/disclosures as read in 1 click
+        const markAllReadBtn = root.querySelector('#nw-btn-mark-all-read');
+        if (markAllReadBtn) {
+            markAllReadBtn.addEventListener('click', () => {
+                state.items.forEach(it => { if (it && it.id) state.readIdSet.add(it.id); });
+                if (typeof saveReadIds === 'function') {
+                    try { saveReadIds(); } catch (e) {}
+                } else {
+                    try { localStorage.setItem('dajavata_nw_read_ids_v1', JSON.stringify(Array.from(state.readIdSet).slice(-400))); } catch (e) {}
+                }
                 render();
             });
         }
@@ -1518,6 +1539,42 @@
                 const m = calcBtn.getAttribute('data-nw-calc-mkt') || 'KR';
                 if (c && window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
                     window.TraderRoom.navigate('trader-calc', { code: c, stockName: n, assetType: m === 'US' ? 'us' : 'krx' });
+                }
+                return;
+            }
+            const planBtn = e.target.closest('[data-nw-plan-id]');
+            if (planBtn) {
+                const pid = planBtn.getAttribute('data-nw-plan-id');
+                const found = state.items.find(x => String(x.id) === String(pid));
+                if (found) {
+                    try {
+                        const DB_KEY = 'dajavata_trader_db_v1';
+                        const raw = localStorage.getItem(DB_KEY);
+                        const db = raw ? JSON.parse(raw) : { riskProfile: {}, plans: [], journals: [], skips: [], checklist: [] };
+                        if (!Array.isArray(db.plans)) db.plans = [];
+                        const tk = (found.tickers && found.tickers[0]) || { code: '', name: found.source || '속보' };
+                        const kstDay = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                        const existing = db.plans.find(p => p && !p.isSample && String(p.stockCode || '').toUpperCase() === String(tk.code || '').toUpperCase());
+                        const snippet = `[${kstDay} ${found.badge || '속보'}] ${found.title}`;
+                        if (existing) {
+                            existing.catalyst = ((existing.catalyst || existing.notes || '') + '\n' + snippet).trim();
+                        } else {
+                            db.plans.unshift({
+                                id: 'plan-nw-' + Date.now(),
+                                date: kstDay,
+                                stockName: tk.name || tk.code,
+                                stockCode: tk.code || '',
+                                market: tk.market || found.market || 'KR',
+                                setup: '공시·속보 모멘텀',
+                                status: 'Waiting',
+                                catalyst: snippet,
+                                notes: found.summary || ''
+                            });
+                        }
+                        localStorage.setItem(DB_KEY, JSON.stringify(db));
+                        planBtn.textContent = '✅ 시나리오 첨부됨';
+                        planBtn.disabled = true;
+                    } catch (err) {}
                 }
                 return;
             }

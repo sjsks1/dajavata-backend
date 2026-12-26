@@ -842,9 +842,14 @@
                             ${regimeReasons.length ? ` <span style="opacity:0.85;">(${esc(regimeReasons.join(' · '))})</span>` : ''}
                         </div>
                     </div>
-                    <button type="button" class="mn-pill-btn active" data-mn-open-calc-risk="${regimeCfg.riskPct}" style="padding:8px 14px; font-weight:800; white-space:nowrap;">
-                        📐 권장 ${regimeCfg.riskPct}R로 리스크 계산기 열기 →
-                    </button>
+                    <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
+                        <button type="button" class="mn-pill-btn" id="mn-copy-premarket-brief" style="padding:8px 12px; font-weight:800; white-space:nowrap;" title="장전 레짐·반도체·공포탐욕·ADR·D-7 의무보유 요약을 클립보드에 1클릭 복사">
+                            📋 장전 브리핑 복사
+                        </button>
+                        <button type="button" class="mn-pill-btn active" data-mn-open-calc-risk="${regimeCfg.riskPct}" style="padding:8px 14px; font-weight:800; white-space:nowrap;">
+                            📐 권장 ${regimeCfg.riskPct}R로 리스크 계산기 열기 →
+                        </button>
+                    </div>
                 </div>
             </div>
         ` : '';
@@ -1102,6 +1107,19 @@
             const eokUsd = (Number(h.latestMusd) || 0) / 100.0;
             const yoyVal = Number(h.yoyPct);
             const yoyCls = yoyVal >= 50 ? 'mn-badge-low' : (yoyVal >= 0 ? 'mn-badge-blue' : 'mn-badge-high');
+            // [v162 U-11] 0-API K-Export 3M Acceleration / Deceleration inflection badge
+            let accelBadgeHtml = '';
+            const sArr = Array.isArray(h.series) ? h.series : [];
+            if (sArr.length >= 6) {
+                const vals = sArr.map(pt => Number(pt && (pt.expMusd ?? pt.value ?? pt.val ?? pt.musd ?? 0))).filter(v => v > 0);
+                if (vals.length >= 6) {
+                    const rec3 = vals.slice(-3).reduce((a, b) => a + b, 0) / 3;
+                    const prev3 = vals.slice(-6, -3).reduce((a, b) => a + b, 0) / 3;
+                    const deltaPct = prev3 > 0 ? ((rec3 - prev3) / prev3) * 100 : 0;
+                    if (deltaPct >= 4) accelBadgeHtml = `<span class="mn-badge-risk mn-badge-low" title="최근 3개월 평균 수출액이 직전 3개월 대비 +${deltaPct.toFixed(1)}% 가속">⚡ 가속</span>`;
+                    else if (deltaPct <= -4) accelBadgeHtml = `<span class="mn-badge-risk mn-badge-high" title="최근 3개월 평균 수출액이 직전 3개월 대비 ${deltaPct.toFixed(1)}% 둔화">📉 둔화</span>`;
+                }
+            }
             return `
                 <div class="mn-hs-card">
                     <div class="mn-hs-head">
@@ -1110,7 +1128,10 @@
                             ${esc(h.name)}
                             <span class="mn-hs-code">HS ${esc(h.hs)}</span>
                         </div>
-                        <span class="mn-badge-risk ${yoyCls}">YoY ${h.yoyPct != null ? fmtChg(h.yoyPct, 1) : '-'}</span>
+                        <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+                            ${accelBadgeHtml}
+                            <span class="mn-badge-risk ${yoyCls}">YoY ${h.yoyPct != null ? fmtChg(h.yoyPct, 1) : '-'}</span>
+                        </div>
                     </div>
                     <div class="mn-hs-metrics">
                         <span class="mn-hs-amt">$${fmtNum(h.latestMusd, 1)}M <small>(${fmtNum(eokUsd, 1)}억$)</small></span>
@@ -2194,6 +2215,30 @@
             `;
 
             root.addEventListener('click', (ev) => {
+                const copyBriefBtn = ev.target.closest('#mn-copy-premarket-brief');
+                if (copyBriefBtn && state.data) {
+                    const d = state.data;
+                    const obD = d.overnightBoard || {};
+                    const fgD = d.fearGreed || {};
+                    const adrD = d.adr || {};
+                    const lkD = d.lockup || {};
+                    const pbEl = document.getElementById('mn-regime-playbook-card');
+                    const regTxt = pbEl ? (pbEl.querySelector('.mn-badge-risk')?.textContent || '').trim() : '';
+                    const lines = [
+                        `[DAJAVATA 장전 브리핑 · ${d.updated || ''}]`,
+                        `• 장전 레짐: ${regTxt || '중립'}`,
+                        `• 미국 반도체 평균: ${fmtChg(obD.semiAvgPct)} (${obD.diagnosis || ''})`,
+                        `• 공포·탐욕: KR ${fgD.kr?.score ?? '-'}점(${fgD.kr?.label || '-'}) / US ${fgD.us?.score ?? '-'}점(${fgD.us?.label || '-'})`,
+                        `• 20일 ADR: 코스피 ${adrD.kospi?.latest ?? '-'}% / 코스닥 ${adrD.kosdaq?.latest ?? '-'}%`,
+                        `• SEIBro 의무보유 해제: 확정 ${(lkD.items || []).length}건 · 예정 ${(lkD.upcomingEstimated || []).length}건`
+                    ];
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(lines.join('\n')).catch(() => {});
+                    }
+                    copyBriefBtn.textContent = '✅ 브리핑 복사됨';
+                    setTimeout(() => { copyBriefBtn.textContent = '📋 장전 브리핑 복사'; }, 1800);
+                    return;
+                }
                 const riskCalcBtn = ev.target.closest('[data-mn-open-calc-risk]');
                 if (riskCalcBtn) {
                     const rMult = parseFloat(riskCalcBtn.getAttribute('data-mn-open-calc-risk')) || 1.0;

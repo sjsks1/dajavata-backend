@@ -11598,23 +11598,51 @@
             const countHtml = viewFiltered.length > displayList.length
                 ? `포착 <strong id="cs-filtered-count">${viewFiltered.length.toLocaleString()}</strong>개 <span style="opacity:0.75; font-size:10.5px;">(상위 ${displayList.length} 표시)</span>`
                 : `포착 종목 <strong id="cs-filtered-count">${viewFiltered.length.toLocaleString()}</strong>개`;
-            // [v136 U-04 / v138 P0-03/U-03] 1-click Watchlist Signal Scan + Only-Hits Filter
-            const scanTargetsAll = filtered.slice(0, 40);
+            // [v136 U-04 / v138 P0-03/U-03 / v162 U-01] Universal Batch Strategy Scan (Watchlist up to 40, Theme/List up to 24) + 1-click Top 4/6 MultiChart
+            const isWlMode = state.marketFilter === 'watchlist';
+            const scanCap = isWlMode ? 40 : 24;
+            const scanTargetsAll = filtered.slice(0, scanCap);
             const scanLabel = (wlHitsMap && state._wlLastScannedCount)
                 ? `⚡ 포착 ${wlHitsMap.size}/${state._wlLastScannedCount}`
-                : '⚡ 신호 스캔';
-            const wlScanBtnHtml = (state.marketFilter === 'watchlist' && scanTargetsAll.length > 0)
-                ? ` <button type="button" id="cs-wl-signal-scan-btn" class="cs-wl-scan-btn" title="관심종목 최대 40개의 최근 확정봉에서 ICT·Wilder RSI·20일 고가돌파·활성 도서관 신호를 병렬 스캔">${scanLabel}</button>`
+                : (isWlMode ? '⚡ 신호 스캔' : '⚡ 전략 배치스캔');
+            const wlScanBtnHtml = (scanTargetsAll.length > 0)
+                ? ` <button type="button" id="cs-wl-signal-scan-btn" class="cs-wl-scan-btn" title="${isWlMode ? '관심종목 최대 40개' : '현재 목록 상위 최대 24개'}의 최근 확정봉에서 ICT·Wilder RSI·20일 고가돌파·활성 V3/도서관 신호를 병렬 스캔">${scanLabel}</button>`
                 : '';
-            const wlOnlyHitsBtnHtml = (state.marketFilter === 'watchlist' && wlHitsMap && wlHitsMap.size > 0)
-                ? ` <button type="button" id="cs-wl-only-hits-btn" class="cs-wl-only-hits-btn ${state._wlOnlyHitsFilter ? 'active' : ''}" title="신호가 포착된 관심종목만 필터링">🔥 신호 포착만 (${wlHitsMap.size})</button>`
+            const wlOnlyHitsBtnHtml = (wlHitsMap && wlHitsMap.size > 0)
+                ? ` <button type="button" id="cs-wl-only-hits-btn" class="cs-wl-only-hits-btn ${state._wlOnlyHitsFilter ? 'active' : ''}" title="신호가 포착된 종목만 필터링">🔥 포착만 (${wlHitsMap.size})</button>`
                 : '';
-            metaWrap.innerHTML = countHtml + wlScanBtnHtml + wlOnlyHitsBtnHtml;
+            const wlOpenMcBtnHtml = (wlHitsMap && wlHitsMap.size > 0)
+                ? ` <button type="button" id="cs-wl-open-mc-btn" class="cs-wl-scan-btn" title="방금 스캔 포착된 상위 종목으로 멀티차트(4·6분할) 즉시 열기">📺 상위 ${wlHitsMap.size >= 5 ? 6 : 4} 멀티차트</button>`
+                : '';
+            metaWrap.innerHTML = countHtml + wlScanBtnHtml + wlOnlyHitsBtnHtml + wlOpenMcBtnHtml;
             const onlyHitsBtn = metaWrap.querySelector('#cs-wl-only-hits-btn');
             if (onlyHitsBtn) {
                 onlyHitsBtn.addEventListener('click', () => {
                     state._wlOnlyHitsFilter = !state._wlOnlyHitsFilter;
                     updateStockList({ skipAutoSelect: true });
+                });
+            }
+            const openMcHitsBtn = metaWrap.querySelector('#cs-wl-open-mc-btn');
+            if (openMcHitsBtn && wlHitsMap && wlHitsMap.size > 0) {
+                openMcHitsBtn.addEventListener('click', () => {
+                    const ranked = [];
+                    wlHitsMap.forEach((info, codeKey) => {
+                        const found = filtered.find(s => String(s.code || '').toUpperCase() === String(codeKey).toUpperCase());
+                        const sigCnt = Array.isArray(info && info.tags) ? info.tags.length : 1;
+                        ranked.push({
+                            code: (found && found.code) || codeKey,
+                            name: (found && found.name) || (info && info.name) || codeKey,
+                            tf: state.activeTimeframe || 'dayCandle',
+                            score: sigCnt * 10 + (Number(found && found.day1) || 0)
+                        });
+                    });
+                    ranked.sort((a, b) => b.score - a.score);
+                    const topCnt = ranked.length >= 5 ? 6 : 4;
+                    const picks = ranked.slice(0, topCnt);
+                    if (window.ChartMultiChart && typeof window.ChartMultiChart.open === 'function' && picks.length) {
+                        window.ChartMultiChart.open({ layout: topCnt, source: 'custom', customTickers: picks });
+                        showScannerToast(`📺 배치 스캔 상위 ${picks.length}종목으로 멀티차트를 열었습니다.`);
+                    }
                 });
             }
             const scanBtn = metaWrap.querySelector('#cs-wl-signal-scan-btn');
@@ -17022,7 +17050,8 @@
                         `).join('')}
                     </div>
                 ` : ''}
-                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:12px; flex-wrap:wrap;">
+                    <button type="button" class="cs-dsb-btn" id="cs-rprep-save-journal" title="이 바 리플레이 모의 매매 성적표와 차트 스냅샷을 트레이더 룸 매매일지에 자동 기록">📓 매매일지 저장</button>
                     <button type="button" class="cs-dsb-btn primary" id="cs-rprep-ok">확인 · 닫기</button>
                 </div>
             </div>
@@ -17039,6 +17068,61 @@
         ov._csModalClose = closeReportModal;
         ov.querySelector('#cs-rprep-close').addEventListener('click', closeReportModal);
         ov.querySelector('#cs-rprep-ok').addEventListener('click', closeReportModal);
+        const saveJrBtn = ov.querySelector('#cs-rprep-save-journal');
+        if (saveJrBtn) {
+            saveJrBtn.addEventListener('click', () => {
+                try {
+                    const DB_KEY = 'dajavata_trader_db_v1';
+                    const raw = localStorage.getItem(DB_KEY);
+                    const db = raw ? JSON.parse(raw) : { riskProfile: {}, plans: [], journals: [], skips: [], checklist: [] };
+                    if (!Array.isArray(db.journals)) db.journals = [];
+                    const kstNow = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+                    const firstTr = (pp.history && pp.history.length) ? pp.history[pp.history.length - 1] : null;
+                    const lastTr = (pp.history && pp.history.length) ? pp.history[0] : null;
+                    let snapUrl = '';
+                    try {
+                        if (state.chartInstance && typeof state.chartInstance.takeScreenshot === 'function') {
+                            const cnv = state.chartInstance.takeScreenshot();
+                            if (cnv) {
+                                const url = cnv.toDataURL('image/jpeg', 0.62);
+                                if (url && url.length < 130000) snapUrl = url;
+                            }
+                        }
+                    } catch (e) {}
+                    const histSummary = (pp.history || []).slice(0, 12).map((h, i) =>
+                        `${i + 1}) ${h.side === 'short' ? '숏' : '롱'} ${formatPrice(h.entry, isOv)}→${formatPrice(h.exitPx, isOv)} (${h.pct >= 0 ? '+' : ''}${h.pct.toFixed(2)}%, ${h.reason})`
+                    ).join(' | ');
+                    const entryRec = {
+                        id: 'journal-replay-' + Date.now(),
+                        entryDate: kstNow,
+                        exitDate: kstNow,
+                        stockName: (stock && stock.name) || '리플레이 종목',
+                        stockCode: (stock && stock.code) || '',
+                        market: (stock && stock.market) || (isOv ? 'US' : 'KRX'),
+                        setup: '바 리플레이 실전 드릴',
+                        entryPrice: Number((firstTr && firstTr.entry) || (stock && stock.price) || 0),
+                        exitPrice: Number((lastTr && lastTr.exitPx) || (stock && stock.price) || 0),
+                        stopLoss: 0,
+                        shares: pp.trades || 1,
+                        pnlAmount: Math.round((pp.realizedPct || 0) * 10000),
+                        realizedR: Number(((pp.realizedPct || 0) / 2).toFixed(2)),
+                        ruleCompliance: winRate >= 50 ? 'Yes' : 'Partial',
+                        mistakes: [],
+                        notes: `[바 리플레이 복기] 총 ${pp.trades}회 (승 ${pp.wins}/패 ${pp.trades - pp.wins}, 승률 ${winRate.toFixed(1)}%) · 누적 ${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}% · MDD -${(pp.maxDd || 0).toFixed(2)}%
+${histSummary}`,
+                        snapshotUrl: snapUrl || undefined,
+                        reviewed: true
+                    };
+                    db.journals.unshift(entryRec);
+                    localStorage.setItem(DB_KEY, JSON.stringify(db));
+                    saveJrBtn.disabled = true;
+                    saveJrBtn.textContent = '✅ 매매일지 저장 완료';
+                    showScannerToast('📓 바 리플레이 복기 기록이 트레이더 룸 매매일지에 저장되었습니다.');
+                } catch (e) {
+                    showScannerToast('⚠️ 매매일지 저장 중 오류가 발생했습니다.');
+                }
+            });
+        }
         ov.addEventListener('click', (e) => { if (e.target === ov) closeReportModal(); });
         document.body.appendChild(ov);
         cleanupGuard = attachCsModalA11yGuard(ov, closeReportModal);

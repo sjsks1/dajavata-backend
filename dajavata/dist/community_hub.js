@@ -4710,7 +4710,7 @@
 
                 ${homeState.heatmapTab === 'RRG'
                     ? `<div id="mh-rrg-viewport">${renderRrgRotationHtml()}</div>`
-                    : `${(() => { window._dajavataLastTreemapData = { tab: homeState.heatmapTab, tree: activeTree }; return ''; })()}${renderTreemapBreadthBarHtml(activeTree)}<div id="mh-tm-echarts-box" style="display:none; width:100%; height:${hmHeight}px; border-radius:10px; overflow:hidden; margin-top:6px;"></div><div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
+                    : `${(() => { window._dajavataLastTreemapData = { tab: homeState.heatmapTab, tree: activeTree, searchQuery: homeState.treemapSearch || '', highlightMine: !!(homeState.highlightMyWatch || homeState.highlightMyNotes) }; return ''; })()}${renderTreemapBreadthBarHtml(activeTree)}<div id="mh-tm-echarts-box" style="display:none; width:100%; height:${hmHeight}px; border-radius:10px; overflow:hidden; margin-top:6px;"></div><div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
                 }
             </div>
 
@@ -4877,18 +4877,45 @@
         // [U3 #10] 히트맵 즉시 검색 하이라이터 + 업종 펄스 클릭 연동
         const tmSearchInput = box.querySelector('#mh-treemap-search');
         const tmSearchClear = box.querySelector('#mh-treemap-search-clear');
+        const syncEchartsTreemapIfOpen = (focusSec) => {
+            try {
+                const ecBox = box.querySelector('#mh-tm-echarts-box');
+                if (ecBox && ecBox.style.display !== 'none' && window._dajavataLastTreemapData) {
+                    window._dajavataLastTreemapData.searchQuery = homeState.treemapSearch || '';
+                    window._dajavataLastTreemapData.highlightMine = !!(homeState.highlightMyWatch || homeState.highlightMyNotes);
+                    if (focusSec !== undefined) window._dajavataLastTreemapData.focusSector = focusSec || '';
+                    if (window.DajavataVisualV157 && typeof window.DajavataVisualV157.renderTreemapECharts === 'function') {
+                        window.DajavataVisualV157.renderTreemapECharts(ecBox);
+                    }
+                }
+            } catch (e) {}
+        };
         if (tmSearchInput) {
             tmSearchInput.addEventListener('compositionstart', () => { homeState.treemapComposing = true; });
             tmSearchInput.addEventListener('compositionend', () => {
                 homeState.treemapComposing = false;
                 homeState.treemapSearch = tmSearchInput.value;
                 applyTreemapSearchHighlight(box);
+                syncEchartsTreemapIfOpen();
             });
             tmSearchInput.addEventListener('input', () => {
                 homeState.treemapSearch = tmSearchInput.value;
                 if (homeState.treemapComposing) return;
                 applyTreemapSearchHighlight(box);
+                syncEchartsTreemapIfOpen();
             });
+        }
+        // [v162 U-10] Leading sector breadth chip click -> smooth ECharts Treemap drilldown sync
+        box.querySelectorAll('.mh-breadth-chip, [data-mh-sector-focus]').forEach(chip => {
+            chip.addEventListener('click', () => {
+                const secName = (chip.getAttribute('data-mh-sector-focus') || chip.getAttribute('data-sector') || chip.textContent || '').replace(/[🔥❄️▲▼+\-\d.%()\s]+$/g, '').trim();
+                if (secName) {
+                    const ecBox = box.querySelector('#mh-tm-echarts-box');
+                    if (ecBox && ecBox.style.display !== 'none') syncEchartsTreemapIfOpen(secName);
+                }
+            });
+        });
+        if (tmSearchInput) {
             tmSearchInput.addEventListener('blur', () => {
                 homeState.treemapComposing = false;
                 if (homeState.pendingMainHomeRefresh) {

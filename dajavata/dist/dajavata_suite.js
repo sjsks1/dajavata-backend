@@ -2659,6 +2659,140 @@
                                 ? blRes.weights
                                 : (chosenMethod ? chosenMethod.weights : res.normH.map(h => h.w * 100));
                             const alloc = computeDiscreteAllocation(res.assetStats, targetW, budgetKrw, fxNow);
+                            const curAlloc = computeDiscreteAllocation(res.assetStats, res.normH.map(h => h.w * 100), budgetKrw, fxNow);
+                            const curSharesByCode = new Map();
+                            try {
+                                const wlRaw = localStorage.getItem('dajavata_pro_watchlist_v1');
+                                const wlArr = wlRaw ? JSON.parse(wlRaw) : [];
+                                if (Array.isArray(wlArr)) {
+                                    wlArr.forEach(w => {
+                                        if (w && w.code && Number(w.qty) > 0) curSharesByCode.set(String(w.code).toUpperCase(), Math.round(Number(w.qty)));
+                                    });
+                                }
+                            } catch (e) {}
+                            curAlloc.rows.forEach(cr => {
+                                const k = String(cr.code || '').toUpperCase();
+                                if (!curSharesByCode.has(k)) curSharesByCode.set(k, cr.shares);
+                            });
+                            const rebalRows = alloc.rows.map(r => {
+                                const curSh = curSharesByCode.get(String(r.code || '').toUpperCase()) || 0;
+                                const diffSh = r.shares - curSh;
+                                return { ...r, curSh, diffSh };
+                            });
+
+                            // [v162 U-06] Efficient Frontier SVG (Current vs HRP vs Min-Vol vs RP vs BL)
+                            const buildFrontierSvg = () => {
+                                const cov = res.optWeights && res.optWeights.cov;
+                                const nA = res.assetStats ? res.assetStats.length : 0;
+                                if (!cov || nA < 2) return '';
+                                const annRets = res.assetStats.map(a => {
+                                    const yrs = Math.max(0.25, (res.dates ? res.dates.length : 252) / 252);
+                                    const tot = Number(a.totRet || 0) / 100;
+                                    const cagrA = (Math.pow(Math.max(0.05, 1 + tot), 1 / yrs) - 1) * 100;
+                                    return Math.max(-45, Math.min(85, cagrA));
+                                });
+                                const portStats = (wPct) => {
+                                    const w = wPct.map(v => Number(v || 0) / 100);
+                                    let ret = 0, v2 = 0;
+                                    for (let i = 0; i < nA; i++) {
+                                        ret += w[i] * annRets[i];
+                                        for (let j = 0; j < nA; j++) v2 += w[i] * w[j] * (cov[i][j] || 0);
+                                    }
+                                    return { vol: Math.sqrt(Math.max(0, v2) * 252) * 100, ret };
+                                };
+                                let sd = 0x9E3779B9 ^ (nA * 97);
+                                const rnd = () => { sd = (sd + 0x6D2B79F5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+                                const cloud = [];
+                                for (let s = 0; s < 160; s++) {
+                                    const rawW = Array.from({ length: nA }, () => -Math.log(Math.max(1e-6, rnd())));
+                                    const sumW = rawW.reduce((a, b) => a + b, 0) || 1;
+                                    cloud.push(portStats(rawW.map(x => (x / sumW) * 100)));
+                                }
+                                const markers = [
+                                    { id: 'current', label: '현재', color: '#f59e0b', ...portStats(res.normH.map(h => h.w * 100)) },
+                                    ...(res.optWeights.methods || []).map(m => ({
+                                        id: m.id,
+                                        label: m.id === 'hrp' ? 'HRP' : (m.id === 'minvol' ? 'MinVol' : 'RP'),
+                                        color: m.id === 'hrp' ? '#10b981' : (m.id === 'minvol' ? '#38bdf8' : '#a78bfa'),
+                                        ...portStats(m.weights)
+                                    }))
+                                ];
+                                if (blRes && Array.isArray(blRes.weights)) {
+                                    markers.push({ id: 'bl', label: 'BL', color: '#f43f5e', ...portStats(blRes.weights) });
+                                }
+                                const allPts = [...cloud, ...markers];
+                                const minV = Math.max(0, Math.min(...allPts.map(p => p.vol)) - 2);
+                                const maxV = Math.max(minV + 6, Math.max(...allPts.map(p => p.vol)) + 2);
+                                const minR = Math.min(...allPts.map(p => p.ret)) - 3;
+                                const maxR = Math.max(minR + 8, Math.max(...allPts.map(p => p.ret)) + 3);
+                                const W = 540, H = 165, pL = 42, pR = 20, pT = 14, pB = 26;
+                                const xOf = v => pL + ((v - minV) / (maxV - minV)) * (W - pL - pR);
+                                const yOf = r => pT + (1 - (r - minR) / (maxR - minR)) * (H - pT - pB);
+                                const sortedByVol = cloud.slice().sort((a, b) => a.vol - b.vol);
+                                const env = [];
+                                let bestR = -Infinity;
+                                sortedByVol.forEach(p => { if (p.ret > bestR) { bestR = p.ret; env.push(p); } });
+                                const envPath = env.length >= 2 ? env.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(p.vol).toFixed(1)},${yOf(p.ret).toFixed(1)}`).join(' ') : '';
+                                return `
+                                    <div id="dj-xr-frontier-box" style="margin-top:12px; padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(139,92,246,0.28)'}; background:${isLightMode ? '#ffffff' : 'rgba(15,23,42,0.48)'};">
+                                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                                            <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">🧭 효율적 투자선 (Efficient Frontier · 위험 vs 수익 포지션)</strong>
+                                            <span style="font-size:11px; color:${isLightMode ? '#475569' : '#94a3b8'};">좌상단일수록 저변동·고수익 우위 (0-API 클라이언트 공분산 연산)</span>
+                                        </div>
+                                        <svg viewBox="0 0 ${W} ${H}" style="width:100%; max-height:175px; display:block;" role="img" aria-label="효율적 투자선 SVG 차트">
+                                            <line x1="${pL}" y1="${H - pB}" x2="${W - pR}" y2="${H - pB}" stroke="${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.28)'}" stroke-width="1"/>
+                                            <line x1="${pL}" y1="${pT}" x2="${pL}" y2="${H - pB}" stroke="${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.28)'}" stroke-width="1"/>
+                                            ${cloud.map(p => `<circle cx="${xOf(p.vol).toFixed(1)}" cy="${yOf(p.ret).toFixed(1)}" r="2" fill="${isLightMode ? 'rgba(99,102,241,0.22)' : 'rgba(148,163,184,0.26)'}"/>`).join('')}
+                                            ${envPath ? `<path d="${envPath}" fill="none" stroke="${isLightMode ? '#0284c7' : '#38bdf8'}" stroke-width="2" stroke-dasharray="4 3"/>` : ''}
+                                            ${markers.map(m => `
+                                                <g>
+                                                    <circle cx="${xOf(m.vol).toFixed(1)}" cy="${yOf(m.ret).toFixed(1)}" r="5.5" fill="${m.color}" stroke="${isLightMode ? '#ffffff' : '#0f172a'}" stroke-width="1.8">
+                                                        <title>${m.label}: 변동성 ${m.vol.toFixed(1)}% / 연수익 ${m.ret.toFixed(1)}%</title>
+                                                    </circle>
+                                                    <text x="${(xOf(m.vol) + 7).toFixed(1)}" y="${(yOf(m.ret) + 3).toFixed(1)}" font-size="10.5" font-weight="800" fill="${isLightMode ? '#0f172a' : '#f8fafc'}">${m.label}</text>
+                                                </g>
+                                            `).join('')}
+                                            <text x="${W / 2}" y="${H - 5}" text-anchor="middle" font-size="10" fill="${isLightMode ? '#475569' : '#94a3b8'}">연환산 변동성 (위험 %)</text>
+                                            <text x="12" y="${H / 2}" text-anchor="middle" font-size="10" fill="${isLightMode ? '#475569' : '#94a3b8'}" transform="rotate(-90 12 ${H / 2})">기대 연수익 (%)</text>
+                                        </svg>
+                                    </div>
+                                `;
+                            };
+
+                            // [v162 U-07] 0-API Macro Shock Stress Test (Exposed vs Hedged comparison)
+                            const buildStressTestHtml = () => {
+                                const betaVal = Number.isFinite(Number(res.beta)) ? Number(res.beta) : 1.0;
+                                const usWeight = (res.assetStats || []).filter(a => a.isUs).reduce((s, a) => s + (Number(a.weightPct) || 0), 0) / 100;
+                                const scenarios = [
+                                    { title: '📉 위기 방어 (지수 -10% · 환율 +8%)', mkt: -10, fx: 8 },
+                                    { title: '🔥 금리 충격 (지수 -15% · 환율 +5%)', mkt: -15, fx: 5 },
+                                    { title: '🚀 위험선호 반등 (지수 +10% · 환율 -6%)', mkt: 10, fx: -6 }
+                                ];
+                                return `
+                                    <div id="dj-xr-stress-box" style="margin-top:12px; padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(245,158,11,0.28)'}; background:${isLightMode ? '#fffbeb' : 'rgba(245,158,11,0.07)'};">
+                                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                                            <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">⚡ 거시 충격 스트레스 테스트 (0-API · 포트폴리오 β ${betaVal.toFixed(2)} · 미국 비중 ${(usWeight * 100).toFixed(0)}%)</strong>
+                                            <span style="font-size:11px; color:${isLightMode ? '#92400e' : '#fbbf24'}; font-weight:700;">환노출(USD 완충) vs 환헤지(KRW 고정) 즉석 비교</span>
+                                        </div>
+                                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:8px;">
+                                            ${scenarios.map(sc => {
+                                                const hedgedPct = betaVal * sc.mkt;
+                                                const exposedPct = hedgedPct + usWeight * sc.fx;
+                                                const fxDiff = exposedPct - hedgedPct;
+                                                return `
+                                                    <div style="padding:8px 10px; border-radius:8px; border:1px solid ${isLightMode ? '#fde68a' : 'rgba(148,163,184,0.2)'}; background:${isLightMode ? '#ffffff' : 'rgba(15,23,42,0.6)'}; font-size:11.5px;">
+                                                        <div style="font-weight:800; margin-bottom:5px; color:${isLightMode ? '#0f172a' : '#f8fafc'};">${sc.title}</div>
+                                                        <div style="display:flex; justify-content:space-between;"><span>환노출 예상:</span><strong style="color:${exposedPct >= 0 ? (isLightMode ? '#047857' : '#34d399') : (isLightMode ? '#be123c' : '#f87171')};">${exposedPct >= 0 ? '+' : ''}${exposedPct.toFixed(1)}%</strong></div>
+                                                        <div style="display:flex; justify-content:space-between;"><span>환헤지 예상:</span><strong style="color:${hedgedPct >= 0 ? (isLightMode ? '#047857' : '#34d399') : (isLightMode ? '#be123c' : '#f87171')};">${hedgedPct >= 0 ? '+' : ''}${hedgedPct.toFixed(1)}%</strong></div>
+                                                        <div style="margin-top:4px; font-size:10.5px; color:${isLightMode ? '#475569' : '#94a3b8'};">환율 완충 효과: <b>${fxDiff >= 0 ? '+' : ''}${fxDiff.toFixed(1)}%p</b></div>
+                                                    </div>
+                                                `;
+                                            }).join('')}
+                                        </div>
+                                    </div>
+                                `;
+                            };
+
                             return `
                                 <div id="dj-xr-bl-box" style="margin-top:12px; padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(56,189,248,0.28)'}; background:${isLightMode ? '#f0f9ff' : 'rgba(14,165,233,0.08)'};">
                                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
@@ -2680,9 +2814,11 @@
                                     </div>` : ''}
                                 </div>
 
+                                ${buildFrontierSvg()}
+
                                 <div id="dj-xr-discrete-box" style="margin-top:12px; padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.22)'}; background:${isLightMode ? '#ffffff' : 'rgba(15,23,42,0.46)'};">
                                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-                                        <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">💰 실매수 정수 주수 계산기 (예산 ${fmtNum(Math.round(budgetKrw / 10000))}만 원 · 환율 ${fmtNum(Math.round(alloc.fx))}원)</strong>
+                                        <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">💰 실매수 정수 주수 & 리밸런싱 주문표 (예산 ${fmtNum(Math.round(budgetKrw / 10000))}만 원 · 환율 ${fmtNum(Math.round(alloc.fx))}원)</strong>
                                         <div style="display:flex; gap:4px; flex-wrap:wrap;">
                                             ${[
                                                 { id: 'current', lbl: '현재 비중' },
@@ -2691,6 +2827,7 @@
                                                 { id: 'rp', lbl: '리스크패리티' },
                                                 { id: 'bl', lbl: 'BL 전망' }
                                             ].map(t => `<button type="button" data-xr-alloc-mode="${t.id}" class="${activeAllocMode === t.id ? 'dj-btn-primary' : 'dj-btn-secondary'}" style="padding:3px 8px; font-size:11px;">${t.lbl}</button>`).join('')}
+                                            <button type="button" id="dj-xr-copy-rebal" class="dj-btn-secondary" style="padding:3px 9px; font-size:11px;" title="리밸런싱 ±Δ주 주문표를 클립보드에 복사">📋 주문표 복사</button>
                                         </div>
                                     </div>
                                     <div class="dj-table-wrap">
@@ -2700,18 +2837,20 @@
                                                     <th>종목</th>
                                                     <th class="right">최근 종가</th>
                                                     <th class="right">목표 비중</th>
-                                                    <th class="right">권장 매수 주수</th>
+                                                    <th class="right">목표 주수</th>
+                                                    <th class="right">리밸런싱 (±Δ주)</th>
                                                     <th class="right">실매수 금액 (원)</th>
                                                     <th class="right">실제 비중</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                ${alloc.rows.map(r => `
+                                                ${rebalRows.map(r => `
                                                     <tr>
                                                         <td style="font-weight:700;">${esc(r.name)} <span style="font-size:11px; opacity:0.7;">${esc(r.code)}</span></td>
                                                         <td class="right">${r.isUs ? `$${r.nativePx.toFixed(2)}` : `${fmtNum(Math.round(r.nativePx))}원`}</td>
                                                         <td class="right">${r.targetPct.toFixed(0)}%</td>
                                                         <td class="right" style="font-weight:800; color:${isLightMode ? '#047857' : '#34d399'};">${fmtNum(r.shares)}주</td>
+                                                        <td class="right" style="font-weight:800; color:${r.diffSh > 0 ? (isLightMode ? '#047857' : '#34d399') : (r.diffSh < 0 ? (isLightMode ? '#be123c' : '#f87171') : (isLightMode ? '#64748b' : '#94a3b8'))};">${r.diffSh > 0 ? `+${fmtNum(r.diffSh)}주 매수` : (r.diffSh < 0 ? `${fmtNum(r.diffSh)}주 매도` : '유지')}</td>
                                                         <td class="right">${fmtNum(Math.round(r.spentKrw))}원</td>
                                                         <td class="right">${r.actualPct.toFixed(1)}%</td>
                                                     </tr>
@@ -2724,6 +2863,8 @@
                                         <span>잔여 현금 (예수금): <b>${fmtNum(Math.round(alloc.leftoverKrw))}원</b> (${budgetKrw > 0 ? ((alloc.leftoverKrw / budgetKrw) * 100).toFixed(1) : '0.0'}%)</span>
                                     </div>
                                 </div>
+
+                                ${buildStressTestHtml()}
                             `;
                         })()}
                     </div>
@@ -3364,6 +3505,22 @@
                 renderPortfolioXRay(targetEl);
             });
         });
+
+        const copyRebalBtn = targetEl.querySelector('#dj-xr-copy-rebal');
+        if (copyRebalBtn) {
+            copyRebalBtn.addEventListener('click', () => {
+                const rows = Array.from(targetEl.querySelectorAll('#dj-xr-discrete-box tbody tr')).map(tr => {
+                    const tds = tr.querySelectorAll('td');
+                    return tds.length >= 6 ? `- ${tds[0].textContent.trim()} | 목표 ${tds[3].textContent.trim()} | 리밸런싱: ${tds[4].textContent.trim()} (${tds[5].textContent.trim()})` : '';
+                }).filter(Boolean);
+                const txt = `[DAJAVATA X-Ray 리밸런싱 주문표 (${xrayState.allocMode || 'current'})]\n` + rows.join('\n');
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(txt).catch(() => {});
+                }
+                copyRebalBtn.textContent = '✅ 복사됨';
+                setTimeout(() => { copyRebalBtn.textContent = '📋 주문표 복사'; }, 1600);
+            });
+        }
 
         const applyBlBtn = targetEl.querySelector('#dj-xr-apply-bl');
         if (applyBlBtn && xrayState.result && xrayState.result.optWeights) {
@@ -4020,6 +4177,28 @@
                 ctx.font = '600 12.5px Pretendard, "Malgun Gothic", sans-serif';
                 ctx.fillText(fitCanvasEllipsis(ctx, String(ax.reason || ''), 648), 482, y + 38, 648);
             });
+            // [v162 U-09] Render 4-Masters Quantitative Checklist strip on Scorecard PNG
+            try {
+                const ms = (window.DajavataScorecard && typeof window.DajavataScorecard.evaluateMastersSummary === 'function')
+                    ? window.DajavataScorecard.evaluateMastersSummary(sc)
+                    : null;
+                if (ms && Array.isArray(ms.items) && ms.items.length === 4) {
+                    drawRoundRect(ctx, 44, 554, 1112, 46, 12);
+                    ctx.fillStyle = isLight ? '#f8fafc' : 'rgba(15, 23, 42, 0.9)';
+                    ctx.fill();
+                    ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(56, 189, 248, 0.3)';
+                    ctx.stroke();
+                    ctx.fillStyle = isLight ? '#0369a1' : '#7dd3fc';
+                    ctx.font = '800 14px Pretendard, "Malgun Gothic", sans-serif';
+                    ctx.fillText(`🏛️ 4대 대가 체크 (${ms.passCount}/4 통과)`, 62, 582);
+                    ms.items.forEach((m, idx) => {
+                        const mx = 278 + idx * 218;
+                        ctx.fillStyle = m.tone === 'pass' ? (isLight ? '#047857' : '#34d399') : (m.tone === 'mid' ? (isLight ? '#92400e' : '#fbbf24') : (isLight ? '#be123c' : '#f87171'));
+                        ctx.font = '700 13.5px Pretendard, "Malgun Gothic", sans-serif';
+                        ctx.fillText(`${m.shortName} ${m.badge} (${m.score})`, mx, 582);
+                    });
+                }
+            } catch (e) {}
             return { canvas, filename: `dajavata_scorecard_${String(sc.code || 'stock').replace(/[^\w-]/g, '')}_${getKstNowParts().ymd.replace(/-/g, '')}.png` };
         }
 

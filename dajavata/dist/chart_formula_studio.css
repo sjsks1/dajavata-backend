@@ -1722,3 +1722,54 @@ body.light-theme .cfs-rich-tooltip {
     background: rgba(15, 23, 42, 0.96);
     color: #f8fafc;
 }
+
+/* [v162 U-04] Visitor 2D Parameter Stability Explorer Heatmap */
+.cfs-pp-grid-slot {
+    margin-top: 7px;
+    padding: 7px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    overflow-x: auto;
+}
+.cfs-hm-caption {
+    font-size: 10px;
+    color: #94a3b8;
+    margin-bottom: 5px;
+}
+.cfs-hm-table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse;
+    font-size: 10.5px;
+    font-family: monospace;
+}
+.cfs-hm-table th {
+    padding: 3px 4px;
+    color: #94a3b8;
+    font-weight: 700;
+    text-align: center;
+}
+.cfs-hm-cell {
+    width: 100%;
+    padding: 4px 3px;
+    border-radius: 4px;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: monospace;
+    color: #e2e8f0;
+    background: rgba(30, 41, 59, 0.8);
+}
+.cfs-hm-cell.is-stable { background: rgba(16, 185, 129, 0.3); border-color: #10b981; color: #6ee7b7; }
+.cfs-hm-cell.is-pos { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc; }
+.cfs-hm-cell.is-neg { background: rgba(239, 68, 68, 0.2); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+.cfs-hm-cell.is-empty { opacity: 0.45; }
+body.light-theme .cfs-pp-grid-slot { background: #f8fafc; border-color: #cbd5e1; }
+body.light-theme .cfs-hm-caption,
+body.light-theme .cfs-hm-table th { color: #475569; }
+body.light-theme .cfs-hm-cell { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+body.light-theme .cfs-hm-cell.is-stable { background: #d1fae5; border-color: #059669; color: #047857; }
+body.light-theme .cfs-hm-cell.is-pos { background: #e0f2fe; border-color: #0284c7; color: #0369a1; }
+body.light-theme .cfs-hm-cell.is-neg { background: #fee2e2; border-color: #dc2626; color: #b91c1c; }

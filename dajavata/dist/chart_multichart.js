@@ -2056,19 +2056,81 @@
             inst._rangeSyncBound = true;
             ch.timeScale().subscribeVisibleLogicalRangeChange((lr) => {
                 if (inst.overlayData) scheduleTileOverlayDraw(slotIdx);
-                if (inst._syncingRange || !lr || !inst.subCharts || !inst.subCharts.length) return;
-                inst._syncingRange = true;
-                try {
-                    inst.subCharts.forEach(sc => {
-                        try { sc.chart.timeScale().setVisibleLogicalRange(lr); } catch (e) {}
-                    });
-                } finally {
-                    inst._syncingRange = false;
+                if (!inst._syncingRange && lr && inst.subCharts && inst.subCharts.length) {
+                    inst._syncingRange = true;
+                    try {
+                        inst.subCharts.forEach(sc => {
+                            try { sc.chart.timeScale().setVisibleLogicalRange(lr); } catch (e) {}
+                        });
+                    } finally {
+                        inst._syncingRange = false;
+                    }
+                }
+                // [v162 U-02] Cross-tile visible time-range synchronization when syncCrosshair is ON
+                if (state.syncCrosshair && !state._broadcastingSync && lr && Array.isArray(inst.candles) && inst.candles.length) {
+                    state._broadcastingSync = true;
+                    try {
+                        const i0 = Math.max(0, Math.min(inst.candles.length - 1, Math.floor(lr.from)));
+                        const i1 = Math.max(0, Math.min(inst.candles.length - 1, Math.ceil(lr.to)));
+                        const toNum = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
+                        const t0 = toNum(inst.candles[i0].time);
+                        const t1 = toNum(inst.candles[i1].time);
+                        if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) {
+                            Object.keys(state.instances).forEach(k => {
+                                const sibIdx = Number(k);
+                                if (sibIdx === slotIdx) return;
+                                const sib = state.instances[sibIdx];
+                                if (!sib || !sib.chart || !Array.isArray(sib.candles) || sib.candles.length < 2) return;
+                                let sFrom = 0, sTo = sib.candles.length - 1;
+                                for (let j = 0; j < sib.candles.length; j++) {
+                                    if (toNum(sib.candles[j].time) >= t0) { sFrom = j; break; }
+                                }
+                                for (let j = sib.candles.length - 1; j >= 0; j--) {
+                                    if (toNum(sib.candles[j].time) <= t1) { sTo = j; break; }
+                                }
+                                if (sTo > sFrom + 2) {
+                                    try { sib.chart.timeScale().setVisibleLogicalRange({ from: sFrom, to: sTo }); } catch (e) {}
+                                }
+                            });
+                        }
+                    } finally {
+                        state._broadcastingSync = false;
+                    }
                 }
             });
             ch.subscribeCrosshairMove((param) => {
                 const t = (param && param.time != null) ? param.time : null;
                 syncTileCrosshair(inst, t, ch);
+                // [v162 U-02] Cross-tile crosshair time sync across sibling tiles
+                if (state.syncCrosshair && !state._broadcastingXhair) {
+                    state._broadcastingXhair = true;
+                    try {
+                        Object.keys(state.instances).forEach(k => {
+                            const sibIdx = Number(k);
+                            if (sibIdx === slotIdx) return;
+                            const sib = state.instances[sibIdx];
+                            if (!sib || !sib.chart || !sib.candleSeries) return;
+                            try {
+                                if (t != null && Array.isArray(sib.candles) && sib.candles.length) {
+                                    const toNum = (x) => (typeof x === 'number' ? x : Date.parse(`${String(x).slice(0, 10)}T00:00:00Z`) / 1000);
+                                    const targetNum = toNum(t);
+                                    let best = null, bestDiff = Infinity;
+                                    for (let j = 0; j < sib.candles.length; j++) {
+                                        const d = Math.abs(toNum(sib.candles[j].time) - targetNum);
+                                        if (d < bestDiff) { bestDiff = d; best = sib.candles[j]; }
+                                    }
+                                    if (best && typeof sib.chart.setCrosshairPosition === 'function') {
+                                        sib.chart.setCrosshairPosition(best.close, best.time, sib.candleSeries);
+                                    }
+                                } else if (typeof sib.chart.clearCrosshairPosition === 'function') {
+                                    sib.chart.clearCrosshairPosition();
+                                }
+                            } catch (e) {}
+                        });
+                    } finally {
+                        state._broadcastingXhair = false;
+                    }
+                }
             });
         }
 
@@ -3504,6 +3566,7 @@
                         <div class="cs-mc-bulk-list" id="cs-mc-bulk-stock-list" style="display:none;"></div>
                     </div>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-ind" title="4·6분할 차트 전체에 보조지표 일괄 적용 (${ALL_IND_KEYS.length}종)">📊 지표 (${globalIndCnt})</button>
+                    <button type="button" class="cs-mc-ind-btn${state.syncCrosshair ? ' active' : ''}" id="cs-mc-btn-sync" aria-pressed="${state.syncCrosshair ? 'true' : 'false'}" title="모든 분할 차트의 시간축 줌·스크롤 및 십자선 시점을 실시간 동기화합니다">🔗 시간·십자선 동기화</button>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-sig-sort" title="최근 3봉 내 매수/매도 신호가 발생한 종목을 좌상단으로 자동 우선 정렬합니다">🔥 신호 우선정렬</button>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-board-png" title="현재 4·6분할 워치보드 전체를 1장의 고해상도 PNG 브리핑 이미지로 저장합니다">📸 보드 PNG</button>
                     <div class="cs-mc-seg" role="group" aria-label="차트 높이 프리셋">
@@ -3594,6 +3657,20 @@
         }));
         const indBtn = ov.querySelector('#cs-mc-btn-ind');
         if (indBtn) indBtn.addEventListener('click', (e) => { e.stopPropagation(); openIndicatorPopover(indBtn, null); });
+        // [v162 U-02] Cross-tile time & crosshair sync toggle
+        const syncBtn = ov.querySelector('#cs-mc-btn-sync');
+        if (syncBtn) {
+            syncBtn.addEventListener('click', () => {
+                state.syncCrosshair = !state.syncCrosshair;
+                syncBtn.classList.toggle('active', state.syncCrosshair);
+                syncBtn.setAttribute('aria-pressed', state.syncCrosshair ? 'true' : 'false');
+                if (!state.syncCrosshair) {
+                    Object.values(state.instances).forEach(inst => {
+                        try { if (inst && inst.chart && typeof inst.chart.clearCrosshairPosition === 'function') inst.chart.clearCrosshairPosition(); } catch (e) {}
+                    });
+                }
+            });
+        }
         // [v150 U-04] Signal-Priority Sort (bubble tiles with recent 3-bar signals to top-left)
         const sigSortBtn = ov.querySelector('#cs-mc-btn-sig-sort');
         if (sigSortBtn) {
@@ -3761,9 +3838,17 @@
             const exBtn = tileEl.querySelector('[data-mc-expand]');
             if (exBtn) exBtn.addEventListener('click', () => {
                 const it = state.tickers[idx];
+                const tileTf = normalizeTf(it && it.tf, state.timeframe);
+                const tileInd = getTileIndicators(idx);
                 close();
                 if (it && window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
-                    window.ChartScanner.selectStock(it.code, it.name);
+                    // [v162 U-02] Preserve tile timeframe & active indicators when expanding to single chart
+                    const qlMap = { bb: 'classic', supertrend: 'supertrend', ichimoku: 'classic', avwap: 'avwap', nwKernel: 'nw', alphaTrend: 'alphatrend', vcp: 'vcp', vsr: 'vsr', autofib: 'autofib', vrvp: 'vrvp' };
+                    const qlKeys = Object.keys(qlMap).filter(k => !!tileInd[k]).map(k => qlMap[k]);
+                    if (qlKeys.length && typeof window.ChartScanner.applyQuantKeys === 'function') {
+                        try { window.ChartScanner.applyQuantKeys(Array.from(new Set(qlKeys)).join(',')); } catch (e) {}
+                    }
+                    window.ChartScanner.selectStock(it.code, it.name, { tfOverride: tileTf });
                 }
             });
         });
@@ -3785,8 +3870,22 @@
     function open(opts = {}) {
         loadPrefs();
         if (opts && (opts.layout === 4 || opts.layout === 6)) state.layout = opts.layout;
-        // [v153 U-05] Direct source open support (e.g. ChartMultiChart.open({ source: 'mtf', layout: 4 }))
-        if (opts && typeof opts.source === 'string' && ['mtf', 'watchlist', 'themes', 'kr6', 'us6', 'custom'].includes(opts.source)) {
+        // [v153 U-05 / v162 U-01] Direct source or customTickers open support
+        if (opts && Array.isArray(opts.customTickers) && opts.customTickers.length > 0) {
+            state.source = 'custom';
+            const norm = opts.customTickers.map(t => ({
+                code: String(t.code || '').trim(),
+                name: String(t.name || t.code || '').trim(),
+                tf: normalizeTf(t.tf, state.timeframe)
+            })).filter(t => t.code);
+            const fallback = resolveTickersForSource('kr6');
+            while (norm.length < 6) {
+                const add = fallback.find(f => !norm.some(n => n.code === f.code));
+                if (!add) break;
+                norm.push(add);
+            }
+            state.tickers = norm.slice(0, 6);
+        } else if (opts && typeof opts.source === 'string' && ['mtf', 'watchlist', 'themes', 'kr6', 'us6', 'custom'].includes(opts.source)) {
             state.source = opts.source;
             state.tickers = resolveTickersForSource(state.source);
         }

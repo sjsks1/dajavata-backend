@@ -699,3 +699,7 @@ body:not(.light-theme) .pro-kpi-sub {
         margin-right: auto;
     }
 }
+
+/* [v162 U-14] Books Principles Drawer Chip */
+.book-pref-chip.is-drawer { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+body.light-theme .book-pref-chip.is-drawer { background: #fef3c7; color: #92400e; }

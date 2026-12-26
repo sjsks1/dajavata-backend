@@ -4815,6 +4815,11 @@
                                     <span>장기평균 대비: <b>${cached.volRatio.toFixed(2)}x</b></span>
                                 </div>
                                 <div style="margin-top:4px; font-size:11px; opacity:0.92;">${stopAdvice}</div>
+                                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:7px;">
+                                    <button type="button" class="tw-btn tw-btn-ghost" data-garch-stop="1.5" data-garch-sigma="${cached.dailySigmaPct.toFixed(4)}" style="padding:3px 8px; font-size:11px; font-weight:700;" title="현재 진입가 기준 GARCH 일간 1.5σ 거리로 손절가 자동 설정">🎯 1.5σ 손절 적용</button>
+                                    <button type="button" class="tw-btn tw-btn-ghost" data-garch-stop="2.0" data-garch-sigma="${cached.dailySigmaPct.toFixed(4)}" style="padding:3px 8px; font-size:11px; font-weight:700;" title="현재 진입가 기준 GARCH 일간 2.0σ 거리로 여유 손절가 자동 설정">🛡️ 2.0σ 손절 적용</button>
+                                    <button type="button" class="tw-btn tw-btn-ghost" data-garch-scale-r="${cached.annVolPct.toFixed(2)}" style="padding:3px 8px; font-size:11px; font-weight:700;" title="고변동성 구간 변동성 타겟팅(목표 연 25% 기준) 1R 리스크 비중 자동 축소">⚖️ 고변동 1R 축소</button>
+                                </div>
                             </div>
                         `;
                     })()}
@@ -4951,6 +4956,38 @@
                 }
 
                 // 시나리오 연계 버튼 클릭 이벤트 (B-04: 깔끔한 stockCode & stockName 유지, '(US)' 접미사 오염 차단)
+                // [v162 U-08] GARCH(1,1) 1.5σ / 2.0σ Auto-Stop & High-Vol 1R Auto-Scale buttons
+                resultBox.querySelectorAll('[data-garch-stop]').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const mult = Number(btn.getAttribute('data-garch-stop') || 1.5);
+                        const sigPct = Number(btn.getAttribute('data-garch-sigma') || 0);
+                        const entryEl = container.querySelector('#calc-entry');
+                        const stopEl = container.querySelector('#calc-stop');
+                        const entryPx = parseFloat(entryEl && entryEl.value);
+                        if (!(entryPx > 0) || !(sigPct > 0) || !stopEl) return;
+                        const isShortDir = res.direction === 'Short';
+                        const rawStop = isShortDir
+                            ? entryPx * (1 + (sigPct * mult) / 100)
+                            : entryPx * (1 - (sigPct * mult) / 100);
+                        const finalStop = currentAsset === 'krx' ? Math.max(1, Math.round(rawStop)) : Number(rawStop.toFixed(2));
+                        stopEl.value = String(finalStop);
+                        stopEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
+                });
+                const scaleRBtn = resultBox.querySelector('[data-garch-scale-r]');
+                if (scaleRBtn) {
+                    scaleRBtn.addEventListener('click', () => {
+                        const annVol = Number(scaleRBtn.getAttribute('data-garch-scale-r') || 30);
+                        const riskEl = container.querySelector('#calc-risk-pct');
+                        if (!riskEl) return;
+                        const curR = parseFloat(riskEl.value) || 1.0;
+                        const factor = annVol > 25 ? Math.max(0.35, Math.min(0.85, 25 / annVol)) : 0.75;
+                        const nextR = Math.max(0.25, Number((curR * factor).toFixed(2)));
+                        riskEl.value = String(nextR);
+                        riskEl.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
+                }
+
                 const applyBtn = resultBox.querySelector('#btn-apply-to-plan');
                 if (applyBtn) {
                     applyBtn.addEventListener('click', () => {

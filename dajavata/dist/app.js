@@ -2836,14 +2836,15 @@ document.addEventListener('DOMContentLoaded', () => {
                         const txt = typeof v.memo === 'string' ? v.memo : (typeof v.note === 'string' ? v.note : '');
                         return txt.trim().length > 0;
                     }).length;
-                    if (!doneCnt && !readingCnt && !noteCnt && activePrefFilter === 'all') return '';
                     return `<div id="books-reading-summary-bar" class="books-reading-summary-bar">
                         <strong style="color:var(--text-main);">📌 내 독서 현황</strong>
                         <button type="button" class="book-pref-chip is-done${activePrefFilter === 'done' ? ' is-active' : ''}" data-book-pref-filter="done">✅ 완독 ${doneCnt}권</button>
                         <button type="button" class="book-pref-chip is-reading${activePrefFilter === 'reading' ? ' is-active' : ''}" data-book-pref-filter="reading">📖 읽는 중 ${readingCnt}권</button>
                         <button type="button" class="book-pref-chip is-memo${activePrefFilter === 'memo' ? ' is-active' : ''}" data-book-pref-filter="memo">📝 내 매매 원칙 ${noteCnt}개</button>
+                        <button type="button" class="book-pref-chip is-drawer" id="books-principles-drawer-btn" title="저장해 둔 모든 도서의 1줄 매매 원칙을 한눈에 모아보고 마크다운 복사 및 체크리스트로 일괄 고정">📋 원칙 모음 서랍</button>
                         ${activePrefFilter !== 'all' ? `<button type="button" class="book-pref-chip is-clear" data-book-pref-filter="all">✕ 필터 해제</button>` : ''}
-                    </div>`;
+                    </div>
+                    <div id="books-principles-drawer" style="display:none; margin-top:10px; padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--bg-card);"></div>`;
                 } catch (e) { return ''; }
             })();
             filterRow.innerHTML = `<td colspan="10" style="padding: 12px 10px 4px; border-bottom: none;">
@@ -2875,6 +2876,73 @@ document.addEventListener('DOMContentLoaded', () => {
                     renderTable(window.allBookPosts || [], 'books');
                 });
             });
+            // [v162 U-14] Unified Trading Principles Drawer (view all 1-line rules, Markdown copy & batch pin to Trader Checklist)
+            const drawerBtn = filterRow.querySelector('#books-principles-drawer-btn');
+            const drawerEl = filterRow.querySelector('#books-principles-drawer');
+            if (drawerBtn && drawerEl) {
+                drawerBtn.addEventListener('click', () => {
+                    if (drawerEl.style.display !== 'none') {
+                        drawerEl.style.display = 'none';
+                        return;
+                    }
+                    let bpAll = {};
+                    try { bpAll = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}') || {}; } catch (e) {}
+                    const booksMap = new Map((window.allBookPosts || []).map(b => [String(b.id), b]));
+                    const rules = Object.entries(bpAll)
+                        .filter(([, v]) => v && String(v.memo || '').trim().length > 0)
+                        .map(([id, v]) => {
+                            const b = booksMap.get(String(id));
+                            const title = (b && ((b.book_meta && b.book_meta.bookTitle) || b.title)) || `도서 #${id}`;
+                            return { id, title, memo: String(v.memo).trim(), rating: Number(v.rating || 0) };
+                        });
+                    drawerEl.innerHTML = `
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                            <strong style="font-size:13px; color:var(--text-main);">📌 내 투자 서재 매매 원칙 모음 (${rules.length}개)</strong>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                <button type="button" id="books-drawer-copy-md" class="book-snap-btn">📋 마크다운 복사</button>
+                                <button type="button" id="books-drawer-pin-all" class="book-pin-btn">📌 체크리스트 일괄 고정</button>
+                            </div>
+                        </div>
+                        ${rules.length ? `
+                            <ul style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:6px; font-size:12.5px; color:var(--text-main);">
+                                ${rules.map(r => `<li><b>${escapeHtml(r.title)}</b>${r.rating ? ` (★${r.rating})` : ''}: ${escapeHtml(r.memo)}</li>`).join('')}
+                            </ul>
+                        ` : '<div style="font-size:12px; color:var(--text-muted);">저장된 1줄 매매 원칙이 아직 없습니다. 각 서평 상세 페이지의 "내 독서 트래커"에서 원칙을 적어두면 여기에 자동으로 모입니다.</div>'}
+                    `;
+                    drawerEl.style.display = 'block';
+                    const copyMd = drawerEl.querySelector('#books-drawer-copy-md');
+                    if (copyMd) {
+                        copyMd.addEventListener('click', () => {
+                            const md = `# 내 투자 서재 매매 원칙 (${rules.length}개)\n\n` + rules.map(r => `- **${r.title}**: ${r.memo}`).join('\n');
+                            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(md).catch(() => {});
+                            copyMd.textContent = '✅ 복사 완료';
+                            setTimeout(() => { copyMd.textContent = '📋 마크다운 복사'; }, 1600);
+                        });
+                    }
+                    const pinAll = drawerEl.querySelector('#books-drawer-pin-all');
+                    if (pinAll) {
+                        pinAll.addEventListener('click', () => {
+                            if (!rules.length) return;
+                            try {
+                                const DB_KEY = 'dajavata_trader_db_v1';
+                                const raw = localStorage.getItem(DB_KEY);
+                                const db = raw ? JSON.parse(raw) : { riskProfile: {}, plans: [], journals: [], skips: [], checklist: [] };
+                                if (!Array.isArray(db.checklist)) db.checklist = [];
+                                let added = 0;
+                                rules.forEach(r => {
+                                    const txt = `[서재·${r.title}] ${r.memo}`;
+                                    if (!db.checklist.some(c => c && c.text === txt)) {
+                                        db.checklist.push({ id: 'chk-book-' + Date.now() + '-' + added, text: txt, checked: false });
+                                        added++;
+                                    }
+                                });
+                                localStorage.setItem(DB_KEY, JSON.stringify(db));
+                                pinAll.textContent = `✅ ${added}건 고정됨`;
+                            } catch (e) {}
+                        });
+                    }
+                });
+            }
 
             if (!bookSlice || bookSlice.length === 0) {
                 const emptyTr = document.createElement('tr');

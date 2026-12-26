@@ -13031,6 +13031,100 @@
                     <div style="border:1px solid rgba(148,163,184,0.2); border-radius:10px; padding:8px 10px; margin-bottom:12px;">
                         <canvas id="cql-bt-eq-canvas" style="width:100%; height:140px; display:block;"></canvas>
                     </div>
+                    ${(() => {
+                        const trs = Array.isArray(cur.trades) ? cur.trades : [];
+                        if (trs.length < 4) return '';
+                        // [v162 U-03] 3-Fold Rolling Walk-Forward Efficiency Ratio + 500-Path Deterministic Monte Carlo Band
+                        const rets = trs.map(t => Number(t.r10 || 0));
+                        const foldLen = Math.max(1, Math.floor(rets.length / 4));
+                        const foldStats = [0, 1, 2].map(fi => {
+                            const isSlice = rets.slice(fi * foldLen, (fi + 1) * foldLen);
+                            const oosSlice = rets.slice((fi + 1) * foldLen, fi === 2 ? rets.length : (fi + 2) * foldLen);
+                            const isAvg = isSlice.length ? isSlice.reduce((a, b) => a + b, 0) / isSlice.length : 0;
+                            const oosAvg = oosSlice.length ? oosSlice.reduce((a, b) => a + b, 0) / oosSlice.length : 0;
+                            return { fi: fi + 1, isAvg, oosAvg };
+                        });
+                        const meanIs = foldStats.reduce((s, f) => s + f.isAvg, 0) / 3;
+                        const meanOos = foldStats.reduce((s, f) => s + f.oosAvg, 0) / 3;
+                        const wfaRatio = Math.abs(meanIs) > 0.05 ? (meanOos / Math.abs(meanIs)) : (meanOos >= 0 ? 1.0 : 0.0);
+                        const wfaOk = wfaRatio >= 0.5 && meanOos > 0;
+                        // Deterministic Mulberry32 PRNG for reproducible 500-path bootstrap
+                        let seed = 0x6D2B79F5 ^ (rets.length * 2654435761);
+                        const rand = () => {
+                            seed = (seed + 0x6D2B79F5) | 0;
+                            let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+                            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+                        };
+                        const PATHS = 500;
+                        const steps = Math.min(rets.length, 40);
+                        const perStep = Array.from({ length: steps + 1 }, () => []);
+                        const mdds = [];
+                        let ruinCnt = 0;
+                        for (let p = 0; p < PATHS; p++) {
+                            let eq = 100, peak = 100, maxDd = 0, ruined = false;
+                            perStep[0].push(0);
+                            for (let s = 1; s <= steps; s++) {
+                                const r = rets[Math.floor(rand() * rets.length)] || 0;
+                                eq *= (1 + r / 100);
+                                if (eq > peak) peak = eq;
+                                const dd = peak > 0 ? ((peak - eq) / peak) * 100 : 0;
+                                if (dd > maxDd) maxDd = dd;
+                                if (eq <= 80) ruined = true;
+                                perStep[s].push(eq - 100);
+                            }
+                            mdds.push(maxDd);
+                            if (ruined) ruinCnt++;
+                        }
+                        const pctVal = (arr, q) => {
+                            const s = arr.slice().sort((a, b) => a - b);
+                            return s[Math.min(s.length - 1, Math.max(0, Math.floor(s.length * q)))];
+                        };
+                        const p05 = perStep.map(a => pctVal(a, 0.05));
+                        const p50 = perStep.map(a => pctVal(a, 0.50));
+                        const p95 = perStep.map(a => pctVal(a, 0.95));
+                        const worst5Mdd = pctVal(mdds, 0.95);
+                        const ruinPct = (ruinCnt / PATHS) * 100;
+                        const allV = [...p05, ...p95, 0];
+                        const minV = Math.min(...allV), maxV = Math.max(...allV);
+                        const span = Math.max(2, maxV - minV);
+                        const W = 320, H = 76, px = 8, py = 6;
+                        const toX = (i) => px + (i / Math.max(1, steps)) * (W - px * 2);
+                        const toY = (v) => py + (1 - (v - minV) / span) * (H - py * 2);
+                        const polyBand = p95.map((v, i) => `${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ')
+                            + ' ' + p05.slice().reverse().map((v, ri) => `${toX(steps - ri).toFixed(1)},${toY(v).toFixed(1)}`).join(' ');
+                        const medLine = p50.map((v, i) => `${i === 0 ? 'M' : 'L'}${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(' ');
+                        const zeroY = toY(0).toFixed(1);
+                        const t5 = p05[steps], t50 = p50[steps], t95 = p95[steps];
+                        return `
+                        <div id="cql-bt-wfa-mc-panel" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-bottom:12px; padding:10px 12px; border-radius:10px; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.24)'}; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.55)'}; font-size:11.5px;">
+                            <div>
+                                <div style="font-weight:800; margin-bottom:5px; color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 3-Fold 롤링 워크포워드 (WFA 효율비)</div>
+                                <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:5px;">
+                                    ${foldStats.map(f => `<span style="padding:2px 7px; border-radius:6px; background:${isLight ? '#ffffff' : 'rgba(30,41,59,0.85)'}; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.22)'};">F${f.fi}: IS ${f.isAvg >= 0 ? '+' : ''}${f.isAvg.toFixed(1)}% → <b style="color:${f.oosAvg >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#be123c' : '#f87171')};">OOS ${f.oosAvg >= 0 ? '+' : ''}${f.oosAvg.toFixed(1)}%</b></span>`).join('')}
+                                </div>
+                                <div style="font-size:11px; color:${isLight ? '#334155' : '#cbd5e1'};">
+                                    WFA 효율비(OOS/IS): <strong style="color:${wfaOk ? (isLight ? '#047857' : '#34d399') : (isLight ? '#b45309' : '#fbbf24')};">${wfaRatio.toFixed(2)}x (${wfaOk ? '과최적화 안정' : '표본·변동 주의'})</strong>
+                                </div>
+                            </div>
+                            <div>
+                                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                                    <span style="font-weight:800; color:${isLight ? '#5b21b6' : '#c4b5fd'};">🎲 몬테카를로 500회 (5%·50%·95%)</span>
+                                    <span style="font-size:10.5px; font-weight:700; color:${ruinPct >= 15 ? (isLight ? '#be123c' : '#f87171') : (isLight ? '#047857' : '#34d399')};">파산(-20%) ${ruinPct.toFixed(1)}% · 최악5% MDD -${worst5Mdd.toFixed(1)}%</span>
+                                </div>
+                                <svg viewBox="0 0 ${W} ${H}" style="width:100%; height:64px; display:block;" aria-label="몬테카를로 5%~95% 신뢰 밴드">
+                                    <line x1="${px}" y1="${zeroY}" x2="${W - px}" y2="${zeroY}" stroke="${isLight ? '#94a3b8' : 'rgba(148,163,184,0.35)'}" stroke-dasharray="3 3" stroke-width="1"/>
+                                    <polygon points="${polyBand}" fill="${isLight ? 'rgba(99,102,241,0.18)' : 'rgba(139,92,246,0.22)'}"/>
+                                    <path d="${medLine}" fill="none" stroke="${isLight ? '#4f46e5' : '#a78bfa'}" stroke-width="2"/>
+                                </svg>
+                                <div style="display:flex; justify-content:space-between; font-size:10.5px; font-family:monospace; color:${isLight ? '#334155' : '#cbd5e1'};">
+                                    <span>5% 최악: ${t5 >= 0 ? '+' : ''}${t5.toFixed(1)}%</span>
+                                    <span><b>50% 중앙: ${t50 >= 0 ? '+' : ''}${t50.toFixed(1)}%</b></span>
+                                    <span>95% 상위: ${t95 >= 0 ? '+' : ''}${t95.toFixed(1)}%</span>
+                                </div>
+                            </div>
+                        </div>`;
+                    })()}
 
                     <div style="font-size:12px; font-weight:700; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
                         <span>🎯 ${cur.icon} ${esc(cur.name)} 과거 시그널 내역 (${cur.trades.length}건${cur.count ? ` · 기대값 ${cur.expectancyPct >= 0 ? '+' : ''}${cur.expectancyPct.toFixed(2)}%` : ''} · 행 클릭 점프 / 🔍 검산 상세)</span>

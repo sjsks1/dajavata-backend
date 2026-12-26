@@ -734,6 +734,12 @@
                 ` : ''}
                 ${styleHtml}
                 ${(formula.kind === 'signal' || (formula.kind === 'indicator' && (formula.buySignalCode || formula.sellSignalCode))) ? '<div id="cfs-pp-stat-bar" class="cfs-pp-stat-bar">📊 현재 차트 인과 검증 계산 중...</div>' : ''}
+                ${(keys.length >= 1 && (formula.kind === 'signal' || (formula.kind === 'indicator' && (formula.buySignalCode || formula.sellSignalCode)))) ? `
+                    <div class="cfs-pp-grid-wrap">
+                        <button type="button" class="cfs-btn" id="cfs-pp-grid-btn" style="width:100%; justify-content:center; margin-top:6px;">🗺️ 2D 파라미터 안정성 탐색 (IS/OOS 평원)</button>
+                        <div id="cfs-pp-grid-slot" class="cfs-pp-grid-slot" style="display:none;"></div>
+                    </div>
+                ` : ''}
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:10px; padding-top:8px; border-top:1px solid rgba(148,163,184,0.16); flex-wrap:wrap;">
                 <div style="display:flex; gap:6px;" id="cfs-pp-left-actions">
@@ -988,6 +994,92 @@
         }
         const cancelBtn = pop.querySelector('#cfs-pp-cancel');
         if (cancelBtn) cancelBtn.addEventListener('click', () => closeParamPop(true));
+        // [v162 U-04] Visitor 2D Parameter Stability Explorer (70/30 IS/OOS plateau heatmap, 0% raw formula code)
+        const gridBtn = pop.querySelector('#cfs-pp-grid-btn');
+        const gridSlot = pop.querySelector('#cfs-pp-grid-slot');
+        if (gridBtn && gridSlot && keys.length >= 1) {
+            gridBtn.addEventListener('click', () => {
+                if (gridSlot.style.display !== 'none') {
+                    gridSlot.style.display = 'none';
+                    return;
+                }
+                const cArr = state.candles || [];
+                const eng = window.ChartFormulaEngine;
+                if (!eng || typeof eng.evaluateFormula !== 'function' || cArr.length < 40) {
+                    gridSlot.style.display = 'block';
+                    gridSlot.innerHTML = '<div style="font-size:11px; color:#94a3b8; padding:6px;">안정성 탐색을 위해 최소 40봉 이상의 차트 데이터가 필요합니다.</div>';
+                    return;
+                }
+                const curP = collectParams();
+                const k1 = keys[0];
+                const k2 = keys.length >= 2 ? keys[1] : null;
+                const makeSteps = (baseVal, count) => {
+                    const b = Number(baseVal);
+                    if (!Number.isFinite(b) || b === 0) return [1, 2, 3, 4, 5].slice(0, count);
+                    const isInt = Math.abs(b - Math.round(b)) < 1e-6;
+                    const mults = count === 5 ? [0.6, 0.8, 1.0, 1.25, 1.5] : [0.5, 0.7, 0.85, 1.0, 1.15, 1.35, 1.6];
+                    const vals = mults.map(m => {
+                        const v = b * m;
+                        return isInt ? Math.max(1, Math.round(v)) : Number(v.toFixed(2));
+                    });
+                    return Array.from(new Set(vals));
+                };
+                const v1List = makeSteps(curP[k1], k2 ? 5 : 7);
+                const v2List = k2 ? makeSteps(curP[k2], 5) : [null];
+                const splitIdx = Math.floor(cArr.length * 0.7);
+                const maxEval = cArr.length - 6;
+                const userFns = typeof V.getUserFunctions === 'function' ? V.getUserFunctions() : [];
+                const evalCell = (pObj) => {
+                    const testF = { ...formula, params: pObj };
+                    const res = eng.evaluateFormula(testF, cArr, userFns, null, { isOverseas: !!state.isOverseas });
+                    if (!res) return { n: 0, isAvg: 0, oosAvg: 0 };
+                    const idxs = formula.kind === 'signal'
+                        ? (Array.isArray(res.indices) ? res.indices : [])
+                        : (Array.isArray(res.buyIndices) ? res.buyIndices : []);
+                    const dirSign = (formula.kind === 'signal' && (res.side || formula.side) === 'sell') ? -1 : 1;
+                    let isSum = 0, isN = 0, oosSum = 0, oosN = 0;
+                    idxs.forEach(i => {
+                        if (i < 0 || i > maxEval) return;
+                        const p0 = Number(cArr[i].close), p5 = Number(cArr[i + 5].close);
+                        if (!(p0 > 0) || !(p5 > 0)) return;
+                        const r = ((p5 - p0) / p0) * 100 * dirSign;
+                        if (i < splitIdx) { isSum += r; isN++; } else { oosSum += r; oosN++; }
+                    });
+                    return { n: isN + oosN, isAvg: isN ? isSum / isN : 0, oosAvg: oosN ? oosSum / oosN : 0, oosN };
+                };
+                const rowsHtml = v2List.map(v2 => {
+                    const cells = v1List.map(v1 => {
+                        const pTest = { ...curP, [k1]: v1 };
+                        if (k2) pTest[k2] = v2;
+                        const st = evalCell(pTest);
+                        const stable = st.n >= 3 && st.isAvg > 0 && st.oosAvg > 0;
+                        const cls = st.n < 2 ? 'is-empty' : (stable ? 'is-stable' : (st.oosAvg > 0 ? 'is-pos' : 'is-neg'));
+                        const txt = st.n < 2 ? '-' : `${st.oosAvg >= 0 ? '+' : ''}${st.oosAvg.toFixed(1)}%`;
+                        return `<button type="button" class="cfs-hm-cell ${cls}" data-hm-v1="${esc(v1)}"${k2 ? ` data-hm-v2="${esc(v2)}"` : ''} title="${esc(k1)}=${esc(v1)}${k2 ? `, ${esc(k2)}=${esc(v2)}` : ''} · IS ${st.isAvg.toFixed(2)}% / OOS ${st.oosAvg.toFixed(2)}% (${st.n}회) · 클릭 적용">${txt}</button>`;
+                    }).join('');
+                    return `<tr>${k2 ? `<th>${esc(v2)}</th>` : ''}${cells}</tr>`;
+                }).join('');
+                gridSlot.innerHTML = `
+                    <div class="cfs-hm-caption">셀 클릭 시 변수 즉시 적용 · 녹색 = IS·OOS 동시 플러스 안정 평원 (OOS +5봉 기대값)</div>
+                    <table class="cfs-hm-table" id="cfs-pp-heatmap">
+                        <thead><tr>${k2 ? `<th>${esc(k2)}\\${esc(k1)}</th>` : ''}${v1List.map(v1 => `<th>${esc(v1)}</th>`).join('')}</tr></thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                `;
+                gridSlot.style.display = 'block';
+                gridSlot.querySelectorAll('.cfs-hm-cell').forEach(cell => {
+                    cell.addEventListener('click', () => {
+                        const inp1 = pop.querySelector(`input[data-pp-key="${k1}"]`);
+                        if (inp1) inp1.value = cell.getAttribute('data-hm-v1');
+                        if (k2) {
+                            const inp2 = pop.querySelector(`input[data-pp-key="${k2}"]`);
+                            if (inp2) inp2.value = cell.getAttribute('data-hm-v2');
+                        }
+                        scheduleLivePreview();
+                    });
+                });
+            });
+        }
         const editBtn = pop.querySelector('#cfs-pp-edit');
         if (editBtn && ownerMode) {
             editBtn.addEventListener('click', () => {

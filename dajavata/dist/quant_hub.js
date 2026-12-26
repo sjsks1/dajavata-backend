@@ -2699,6 +2699,35 @@
                 </div>
             </div>
 
+            <!-- 4.5. [v162 U-13] 이번 주 내 관심종목 일정 스트립 (향후 7일 · 0-API) -->
+            ${(() => {
+                try {
+                    const watchCodes = new Set();
+                    const wlRaw = localStorage.getItem('dajavata_pro_watchlist_v1');
+                    const wlArr = wlRaw ? JSON.parse(wlRaw) : [];
+                    if (Array.isArray(wlArr)) wlArr.forEach(w => { if (w && w.code) watchCodes.add(String(w.code).toUpperCase()); });
+                    const trRaw = localStorage.getItem('dajavata_trader_db_v1');
+                    const trDb = trRaw ? JSON.parse(trRaw) : null;
+                    if (trDb && Array.isArray(trDb.plans)) trDb.plans.forEach(p => { if (p && !p.isSample && p.stockCode) watchCodes.add(String(p.stockCode).toUpperCase()); });
+                    if (watchCodes.size === 0) return '';
+                    const todayMs = new Date(`${todayStr}T00:00:00+09:00`).getTime();
+                    const end7Ms = todayMs + 7 * 86400000;
+                    const myHits = (rawList || []).filter(ev => {
+                        const cd = String(ev && ev.code || '').toUpperCase();
+                        if (!cd || !watchCodes.has(cd) || !ev.date) return false;
+                        const evMs = new Date(`${String(ev.date).slice(0, 10)}T00:00:00+09:00`).getTime();
+                        return Number.isFinite(evMs) && evMs >= todayMs && evMs <= end7Ms;
+                    }).slice(0, 8);
+                    if (!myHits.length) return '';
+                    return `
+                        <div id="qh-cal-my-week-strip" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:9px 13px; border-radius:9px; background:rgba(56,189,248,0.09); border:1px solid rgba(56,189,248,0.34); font-size:12px;">
+                            <strong style="color:var(--text-main);">📌 이번 주 내 종목 일정 (${myHits.length}건):</strong>
+                            ${myHits.map(ev => `<button type="button" class="qh-pill" data-qh-chart-code="${esc(ev.code)}" data-qh-chart-name="${esc(ev.name || ev.code)}" style="padding:3px 9px; font-size:11.5px;">${esc(String(ev.date).slice(5))} · <b>${esc(ev.name || ev.code)}</b> (${esc(ev.badge || state.calCategory)})</button>`).join('')}
+                        </div>
+                    `;
+                } catch (e) { return ''; }
+            })()}
+
             <!-- 5. [v152 U-07] US Earnings Beat-Rate 요약 스트립 + Pre/Post Market 2단 보드 -->
             ${(() => {
                 if (mkt !== 'US' || state.calCategory !== 'earnings') return '';
@@ -2846,10 +2875,45 @@
             { id: 'R', kbd: 'R', label: 'Under $300M' }
         ];
 
+        const buildGuruOverlapStripHtml = (guruList, mktLabel) => {
+            if (!Array.isArray(guruList) || guruList.length < 2) return '';
+            const counts = new Map();
+            guruList.forEach(g => {
+                const seenThisGuru = new Set();
+                const hs = Array.isArray(g && g.holdings) ? g.holdings : [];
+                hs.forEach(h => {
+                    const sym = String((h && (h.symbol || h.ticker || h.code)) || '').trim().toUpperCase();
+                    if (!sym || seenThisGuru.has(sym)) return;
+                    seenThisGuru.add(sym);
+                    const cur = counts.get(sym) || { sym, name: h.nameOfIssuer || h.name || sym, gurus: 0, pctSum: 0 };
+                    cur.gurus += 1;
+                    cur.pctSum += Number(h.pct || 0);
+                    counts.set(sym, cur);
+                });
+            });
+            const top = Array.from(counts.values())
+                .filter(x => x.gurus >= 2)
+                .sort((a, b) => (b.gurus - a.gurus) || (b.pctSum - a.pctSum))
+                .slice(0, 20);
+            if (!top.length) return '';
+            return `
+                <div id="qh-guru-overlap-strip" class="qh-table-card" style="padding:11px 14px; margin-bottom:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                        <strong style="font-size:13px;">🔥 ${mktLabel} 다수 구루 중복 보유 TOP ${top.length} (0-API 실시간 집계)</strong>
+                        <span style="font-size:11px; color:var(--text-muted);">종목 클릭 → AI 차트 스캐너</span>
+                    </div>
+                    <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                        ${top.map((x, idx) => `<button type="button" class="qh-pill" data-qh-chart-code="${esc(x.sym)}" data-qh-chart-name="${esc(x.name)}" style="padding:4px 9px; font-size:11.5px;"><b>#${idx + 1} ${esc(x.name)}</b> <span style="opacity:0.75; font-family:monospace;">(${esc(x.sym)})</span> · <span style="color:#f59e0b; font-weight:800;">${x.gurus}명 보유</span></button>`).join('')}
+                    </div>
+                </div>
+            `;
+        };
+
         if (mkt === 'KR') {
             const krGurus = state.cache.guru.kr || [];
             const activeGuru = krGurus.find(g => g.id === state.selectedGuruIdKR) || krGurus[0] || {};
             return `
+                ${buildGuruOverlapStripHtml(krGurus, '국내 큰손')}
                 <div class="qh-split-layout">
                     <div>
                         <div style="margin-bottom:10px; font-weight:800; font-size:14px;">🇰🇷 대한민국 6대 메이저 큰손·기관 포트폴리오 (분기 공시·추정 비중 · 종목 시세 실시간 연동)</div>
@@ -2949,6 +3013,8 @@
                     <input type="text" class="qh-search-input" id="qh-guru-search" placeholder="구루 이름 검색 (예: Warren Buffett, Dalio)..." value="${esc(state.guruSearch)}">
                 </div>
             </div>
+
+            ${buildGuruOverlapStripHtml(allGurus, '월가 구루')}
 
             <div class="qh-split-layout">
                 <!-- 좌측: 구루 카드 목록 -->

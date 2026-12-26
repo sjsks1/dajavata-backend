@@ -4061,12 +4061,41 @@
                     </div>
                 </div>`;
 
-        const displayList = proState.watchlistOnlyTriggered
+        // [v162 U-09] 5-Axis Quantitative Score + 4-Masters summary per row & optional score sort
+        const computeWlScore = (it) => {
+            try {
+                const SC = window.DajavataScorecard;
+                if (!SC || typeof SC.compute !== 'function') return null;
+                const stockRef = (window.allStocks || []).find(s => String(s.code).toUpperCase() === String(it.code).toUpperCase()) || {};
+                const res = SC.compute({
+                    code: it.code,
+                    name: it.name,
+                    current_price: Number(it.lastPrice || stockRef.current_price || 0),
+                    day1: Number(it.lastDay1 != null ? it.lastDay1 : (stockRef.day1 || 0)),
+                    PER: stockRef.PER,
+                    PBR: stockRef.PBR,
+                    marcap: stockRef.marcap,
+                    market: stockRef.market || (isUsStockCode(it.code) ? 'US' : 'KRX')
+                }, {});
+                const ms = typeof SC.evaluateMastersSummary === 'function' ? SC.evaluateMastersSummary(res) : { passCount: 0, total: 4 };
+                return { total: res.total, grade: res.grade, passCount: ms.passCount };
+            } catch (e) { return null; }
+        };
+        const baseDisplayList = proState.watchlistOnlyTriggered
             ? list.filter(it => DajavataThesisChecks.evaluateForCode(it.code, it).triggeredCount > 0)
             : list;
+        const scoreByCode = new Map();
+        baseDisplayList.forEach(it => scoreByCode.set(String(it.code).toUpperCase(), computeWlScore(it)));
+        const displayList = (proState.wlSortByScore === 'desc' || proState.wlSortByScore === 'asc')
+            ? baseDisplayList.slice().sort((a, b) => {
+                const sa = (scoreByCode.get(String(a.code).toUpperCase()) || {}).total || 0;
+                const sb = (scoreByCode.get(String(b.code).toUpperCase()) || {}).total || 0;
+                return proState.wlSortByScore === 'desc' ? (sb - sa) : (sa - sb);
+            })
+            : baseDisplayList;
 
         const rowsHtml = displayList.length === 0 ? `
-            <tr><td colspan="9" style="text-align:center; padding:36px; color:#64748b;">${proState.watchlistOnlyTriggered ? '현재 킬스위치 발동(Triggered) 종목이 없습니다. 상단 [🛡️ 논리 점검] 배지를 다시 클릭해 전체 목록으로 돌아가세요.' : '등록된 실시간 감시 종목이 없습니다. 위 입력창이나 <code>Ctrl+K</code> 통합검색에서 [+감시] 버튼으로 종목을 추가하세요.'}</td></tr>
+            <tr><td colspan="10" style="text-align:center; padding:36px; color:#64748b;">${proState.watchlistOnlyTriggered ? '현재 킬스위치 발동(Triggered) 종목이 없습니다. 상단 [🛡️ 논리 점검] 배지를 다시 클릭해 전체 목록으로 돌아가세요.' : '등록된 실시간 감시 종목이 없습니다. 위 입력창이나 <code>Ctrl+K</code> 통합검색에서 [+감시] 버튼으로 종목을 추가하세요.'}</td></tr>
         ` : displayList.map(it => {
             const isUs = isUsStockCode(it.code);
             const isShort = it.direction === 'Short';
@@ -4171,12 +4200,18 @@
                 }
             } catch (e) {}
 
+            const scInfo = scoreByCode.get(String(it.code).toUpperCase());
+            const scCellHtml = scInfo
+                ? `<div style="font-weight:800; font-size:12px;">${scInfo.total}점 <span style="opacity:0.8;">(${scInfo.grade})</span></div><div style="font-size:10.5px; color:${scInfo.passCount >= 3 ? '#10b981' : '#94a3b8'};">대가 ${scInfo.passCount}/4</div>`
+                : '-';
+
             const isEditing = proState.editingWatchCode === it.code;
             if (isEditing) {
                 return `
                     <tr data-wl-editing="${esc(it.code)}">
                         <td><strong class="pro-strong-title">${esc(it.name)}</strong> <span style="font-size:11px; color:#64748b;">${esc(it.code)}</span></td>
                         <td class="right"><strong>${px > 0 ? fmtWlPx(px) : '-'}</strong></td>
+                        <td class="center">${scCellHtml}</td>
                         <td class="right">
                             <input type="number" step="any" class="pro-input" data-wle="avgPrice" value="${it.avgPrice || ''}" placeholder="평단" style="width:78px;padding:3px 5px;font-size:11px;">
                             <input type="number" step="any" class="pro-input" data-wle="qty" value="${it.qty || ''}" placeholder="수량" style="width:58px;padding:3px 5px;font-size:11px;margin-top:2px;">
@@ -4225,6 +4260,7 @@
                         <strong>${px > 0 ? fmtWlPx(px) : '-'}</strong>
                         <div style="font-size:11px;" class="${d1 >= 0 ? 'pro-pos' : 'pro-neg'}">${d1 >= 0 ? '+' : ''}${d1.toFixed(2)}%</div>
                     </td>
+                    <td class="center" style="white-space:nowrap;">${scCellHtml}</td>
                     <td class="right">
                         ${it.avgPrice > 0 ? fmtWlPx(it.avgPrice) : '-'}
                         <div style="font-size:11px; color:#64748b;">${it.qty > 0 ? `${fmtNum(it.qty)}주` : ''}</div>
@@ -5005,6 +5041,7 @@
                         <tr>
                             <th>종목명 / 코드</th>
                             <th class="right">현재가 (전일비)</th>
+                            <th class="center"><button type="button" id="pro-wl-sort-score" style="background:none; border:none; color:inherit; font:inherit; font-weight:800; cursor:pointer; padding:0;" title="5축 정량 스코어 기준 정렬">5축·대가 ${proState.wlSortByScore === 'desc' ? '↓' : (proState.wlSortByScore === 'asc' ? '↑' : '⇅')}</button></th>
                             <th class="right">매수가 / 수량</th>
                             <th class="right">실시간 평가손익</th>
                             <th class="right">목표가 (TP)</th>
@@ -5018,6 +5055,15 @@
                 </table>
             </div>
         `;
+
+        // [v162 U-09] Sort Watchlist by 5-Axis Quantitative Score
+        const sortScoreBtn = container.querySelector('#pro-wl-sort-score');
+        if (sortScoreBtn) {
+            sortScoreBtn.addEventListener('click', () => {
+                proState.wlSortByScore = proState.wlSortByScore === 'desc' ? 'asc' : (proState.wlSortByScore === 'asc' ? '' : 'desc');
+                renderWatchlistView(container, false);
+            });
+        }
 
         // Autocomplete for adding stock
         const sInp = container.querySelector('#pro-wl-search');

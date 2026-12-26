@@ -459,21 +459,48 @@
             _tmChartInst = chart;
 
             const isThemeTab = payload.tab === 'THEME';
-            const ecData = payload.tree.slice(0, 28).map(sec => {
+            const searchQ = String(payload.searchQuery || '').trim().toLowerCase();
+            const focusSec = String(payload.focusSector || '').trim().toLowerCase();
+            const highlightMine = !!payload.highlightMine;
+            const myCodeSet = new Set();
+            if (highlightMine) {
+                try {
+                    const wl = JSON.parse(localStorage.getItem('dajavata_pro_watchlist_v1') || '[]');
+                    if (Array.isArray(wl)) wl.forEach(w => { if (w && w.code) myCodeSet.add(String(w.code).toUpperCase()); });
+                    const notes = JSON.parse(localStorage.getItem('dajavata_stock_notes_v1') || '{}');
+                    if (notes && typeof notes === 'object') Object.keys(notes).forEach(k => myCodeSet.add(String(k).toUpperCase()));
+                } catch (e) {}
+            }
+            const filteredTree = focusSec
+                ? payload.tree.filter(sec => String(sec.sector || sec.name || '').toLowerCase().includes(focusSec))
+                : payload.tree;
+            const useTree = filteredTree.length ? filteredTree : payload.tree;
+            const ecData = useTree.slice(0, 28).map(sec => {
+                const secName = sec.sector || sec.name || '기타';
                 const children = (sec.stocks || []).slice(0, 18).map(st => {
                     const chg = Number(st.chg ?? st.day1 ?? 0);
                     const cap = Math.max(1, Number(st.cap || st.marcap || st.weight || 10));
+                    const codeUp = String(st.code || '').toUpperCase();
+                    const nmLow = String(st.name || st.code || '').toLowerCase();
+                    const isSearchHit = searchQ && (nmLow.includes(searchQ) || codeUp.toLowerCase().includes(searchQ) || secName.toLowerCase().includes(searchQ));
+                    const isMineHit = highlightMine && myCodeSet.has(codeUp);
+                    const isDimmed = (searchQ && !isSearchHit) || (highlightMine && myCodeSet.size > 0 && !isMineHit);
                     return {
                         name: st.name || st.code,
                         value: [cap, chg, Number(st.price || 0)],
                         code: st.code,
                         isTheme: !!(isThemeTab || st.isTheme),
                         stockObj: st,
-                        itemStyle: { color: mapChangeToColor(chg, light) }
+                        itemStyle: {
+                            color: mapChangeToColor(chg, light),
+                            borderColor: (isSearchHit || isMineHit) ? '#fbbf24' : (light ? '#ffffff' : '#0b0f19'),
+                            borderWidth: (isSearchHit || isMineHit) ? 2.6 : 1,
+                            opacity: isDimmed ? 0.25 : 1
+                        }
                     };
                 });
                 return {
-                    name: sec.sector || sec.name || '기타',
+                    name: secName,
                     children
                 };
             }).filter(s => s.children.length > 0);
@@ -674,10 +701,11 @@
     }
 
     window.DajavataVisualV157 = {
-        VERSION: '1.0.0',
+        VERSION: '1.1.0',
         ensureECharts,
         hydrateLucideIcons,
         hydrateIndexSparklines,
+        renderTreemapECharts,
         hydrateHome,
         disposeAll: () => { destroyUplots(); disposeRrgChart(); disposeTreemapChart(); }
     };
