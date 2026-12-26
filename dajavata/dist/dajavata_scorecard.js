@@ -275,6 +275,64 @@
         `;
     }
 
+    // [v158 A-04] 4-Masters Quantitative Checklist (0-LLM deterministic rules from 5-Axis Scorecard)
+    function buildMastersChecklistHtml(res) {
+        const axMap = {};
+        (res.axes || []).forEach(a => { axMap[a.key] = a; });
+        const tr = (axMap.trend && axMap.trend.score) || 10;
+        const fl = (axMap.flow && axMap.flow.score) || 10;
+        const vl = (axMap.value && axMap.value.score) || 10;
+        const ld = (axMap.lead && axMap.lead.score) || 10;
+        const rk = (axMap.risk && axMap.risk.score) || 10;
+
+        const gradeOf = (s) => s >= 14 ? { tone: 'pass', badge: '✅ 통과' } : (s >= 10 ? { tone: 'mid', badge: '🟡 보통' } : { tone: 'warn', badge: '⚠️ 주의' });
+        const masters = [
+            {
+                name: '워런 버핏 (가치·안전마진)',
+                score: Math.round((vl * 0.65) + (rk * 0.35)),
+                note: (axMap.value && axMap.value.reason) || '밸류에이션·안전마진 기준'
+            },
+            {
+                name: '피터 린치 (성장·적정가치)',
+                score: Math.round((vl * 0.45) + (ld * 0.35) + (tr * 0.20)),
+                note: (axMap.lead && axMap.lead.reason) || '업종 주도력·성장 밸류 기준'
+            },
+            {
+                name: '윌리엄 오닐 (모멘텀·수급)',
+                score: Math.round((tr * 0.50) + (fl * 0.30) + (ld * 0.20)),
+                note: (axMap.trend && axMap.trend.reason) || '추세 정배열·거래량·수급 기준'
+            },
+            {
+                name: '하워드 막스 (하방 리스크)',
+                score: Math.round((rk * 0.70) + (fl * 0.30)),
+                note: (axMap.risk && axMap.risk.reason) || '변동성·킬스위치 방어 기준'
+            }
+        ];
+        const passCnt = masters.filter(m => m.score >= 14).length;
+        return `
+            <div id="dj-sc-masters-grid" class="dj-sc-masters-wrap">
+                <div class="dj-sc-masters-head">
+                    <span>🏛️ 4대 투자 대가 관점 정량 체크리스트</span>
+                    <span class="dj-sc-masters-cnt">${passCnt} / 4 통과</span>
+                </div>
+                <div class="dj-sc-masters-cards">
+                    ${masters.map(m => {
+                        const g = gradeOf(m.score);
+                        return `
+                            <div class="dj-sc-master-card is-${g.tone}">
+                                <div class="dj-sc-m-top">
+                                    <strong>${esc(m.name)}</strong>
+                                    <span class="dj-sc-m-badge is-${g.tone}">${g.badge}</span>
+                                </div>
+                                <div class="dj-sc-m-note">${esc(m.note)}</div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            </div>
+        `;
+    }
+
     function buildCardHtml(res, opts = {}) {
         const isPop = !!(opts && opts.isPopover);
         const totalIdAttr = isPop ? '' : ' id="sb-scorecard-total"';
@@ -304,6 +362,7 @@
                         `).join('')}
                     </div>
                 </div>
+                ${buildMastersChecklistHtml(res)}
                 <div class="dj-sc-foot">
                     <span>※ 과거 시세·수급·기술 지표 기반의 정량 참고 지수이며, 특정 종목의 매수·매도 권유가 아닙니다.</span>
                 </div>

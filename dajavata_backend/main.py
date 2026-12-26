@@ -2916,6 +2916,40 @@ def get_stock_briefing(request: Request, code: str):
     return _fetch_stock_briefing_uncached(clean_code, now_ts)
 
 
+_YAHOO_CRUMB_LOCK = threading.Lock()
+_YAHOO_CRUMB_STATE = {"session": None, "crumb": "", "ts": 0.0}
+
+
+def _get_yahoo_crumb_session(force_refresh: bool = False):
+    """Lightweight cached Yahoo Finance cookie+crumb session (1h TTL) for US options & analyst consensus."""
+    now = time.time()
+    with _YAHOO_CRUMB_LOCK:
+        if (
+            not force_refresh
+            and _YAHOO_CRUMB_STATE["session"] is not None
+            and _YAHOO_CRUMB_STATE["crumb"]
+            and (now - _YAHOO_CRUMB_STATE["ts"]) < 3600
+        ):
+            return _YAHOO_CRUMB_STATE["session"], _YAHOO_CRUMB_STATE["crumb"]
+        try:
+            sess = requests.Session()
+            sess.headers.update({
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+                "Accept": "application/json,text/plain,*/*",
+            })
+            sess.get("https://fc.yahoo.com", timeout=3.5)
+            cr = sess.get("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=3.5)
+            crumb = (cr.text or "").strip() if cr.status_code == 200 else ""
+            if crumb and "<html" not in crumb.lower() and len(crumb) < 40:
+                _YAHOO_CRUMB_STATE["session"] = sess
+                _YAHOO_CRUMB_STATE["crumb"] = crumb
+                _YAHOO_CRUMB_STATE["ts"] = now
+                return sess, crumb
+        except Exception:
+            pass
+    return None, ""
+
+
 def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
     import urllib.parse
     headers = {
@@ -2984,13 +3018,55 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
                 pass
             return items
 
-        with ThreadPoolExecutor(max_workers=3) as ex_us:
+        def _us_options_quote():
+            enc_sym = urllib.parse.quote(yf_sym)
+            sess, crumb = _get_yahoo_crumb_session(force_refresh=False)
+            if not sess or not crumb:
+                return {}
+            out_opt = {}
+            for attempt in range(2):
+                try:
+                    r = sess.get(
+                        f"https://query1.finance.yahoo.com/v7/finance/options/{enc_sym}",
+                        params={"crumb": crumb},
+                        timeout=4.0,
+                    )
+                    if r.status_code in (401, 403) and attempt == 0:
+                        sess, crumb = _get_yahoo_crumb_session(force_refresh=True)
+                        if not sess or not crumb:
+                            break
+                        continue
+                    if r.status_code == 200:
+                        res0 = ((r.json().get("optionChain") or {}).get("result") or [None])[0]
+                        if isinstance(res0, dict):
+                            out_opt = dict(res0)
+                    break
+                except Exception:
+                    break
+            if sess and crumb:
+                try:
+                    r_qs = sess.get(
+                        f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{enc_sym}",
+                        params={"modules": "financialData", "crumb": crumb},
+                        timeout=3.5,
+                    )
+                    if r_qs.status_code == 200:
+                        fd = (((r_qs.json().get("quoteSummary") or {}).get("result") or [{}])[0] or {}).get("financialData") or {}
+                        if isinstance(fd, dict) and fd:
+                            out_opt["financialData"] = fd
+                except Exception:
+                    pass
+            return out_opt
+
+        with ThreadPoolExecutor(max_workers=4) as ex_us:
             f_meta = ex_us.submit(_us_chart_meta)
             f_stats = ex_us.submit(_us_stats)
             f_news = ex_us.submit(_us_news)
+            f_opt = ex_us.submit(_us_options_quote)
             meta = f_meta.result()
             stats = f_stats.result()
             news_list = f_news.result()
+            opt_chain = f_opt.result()
 
         def _try_float(val):
             if val is None or isinstance(val, bool):
@@ -3032,6 +3108,86 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
             pbr_f = _try_float(stats.get("pb") or stats.get("pbr"))
             if pbr_f is not None:
                 result["totalInfos"]["pbr"] = {"label": "PBR", "value": f"{pbr_f:.2f}배"}
+
+        # [v158 A-01] US Analyst Consensus & Nearest-Expiry Options Sentiment (Put/Call OI + ATM IV)
+        px_now = _try_float((meta or {}).get("regularMarketPrice"))
+        q_opt = (opt_chain or {}).get("quote") if isinstance(opt_chain, dict) else {}
+        if not isinstance(q_opt, dict):
+            q_opt = {}
+        fd_opt = (opt_chain or {}).get("financialData") if isinstance(opt_chain, dict) else {}
+        if not isinstance(fd_opt, dict):
+            fd_opt = {}
+        def _fd_raw(k):
+            v = fd_opt.get(k)
+            return v.get("raw") if isinstance(v, dict) else v
+        if px_now is None:
+            px_now = _try_float(q_opt.get("regularMarketPrice"))
+        tgt_mean = _try_float(
+            _fd_raw("targetMeanPrice")
+            or q_opt.get("targetMeanPrice")
+            or (stats or {}).get("targetMeanPrice")
+            or (stats or {}).get("priceTarget")
+            or (stats or {}).get("analystTargetPrice")
+        )
+        analyst_cnt = _try_float(_fd_raw("numberOfAnalystOpinions"))
+        fwd_pe = _try_float(q_opt.get("forwardPE") or (stats or {}).get("forwardPE") or (stats or {}).get("forwardPe"))
+        trl_pe = _try_float(q_opt.get("trailingPE") or (stats or {}).get("pe") or (stats or {}).get("per"))
+        ma50 = _try_float(q_opt.get("fiftyDayAverage"))
+        ma200 = _try_float(q_opt.get("twoHundredDayAverage"))
+        rating_str = q_opt.get("averageAnalystRating") or _fd_raw("recommendationKey") or (stats or {}).get("analystRating") or ""
+        if tgt_mean and tgt_mean > 0:
+            result["consensus"]["priceTargetMean"] = f"${tgt_mean:,.2f}"
+        analyst_cns = {}
+        if tgt_mean and tgt_mean > 0 and px_now and px_now > 0:
+            analyst_cns["targetMean"] = round(tgt_mean, 2)
+            analyst_cns["upsidePct"] = round(((tgt_mean / px_now) - 1.0) * 100.0, 2)
+        if analyst_cnt and analyst_cnt > 0:
+            analyst_cns["analystCount"] = int(analyst_cnt)
+        if fwd_pe and fwd_pe > 0:
+            analyst_cns["forwardPe"] = round(fwd_pe, 1)
+        if trl_pe and trl_pe > 0:
+            analyst_cns["trailingPe"] = round(trl_pe, 1)
+        if ma50 and ma50 > 0 and px_now and px_now > 0:
+            analyst_cns["ma50GapPct"] = round(((px_now / ma50) - 1.0) * 100.0, 2)
+        if ma200 and ma200 > 0 and px_now and px_now > 0:
+            analyst_cns["ma200GapPct"] = round(((px_now / ma200) - 1.0) * 100.0, 2)
+        if rating_str:
+            analyst_cns["rating"] = str(rating_str)[:36]
+        if analyst_cns:
+            result["analystConsensus"] = analyst_cns
+
+        opt_list = (opt_chain or {}).get("options") if isinstance(opt_chain, dict) else None
+        if isinstance(opt_list, list) and opt_list:
+            first_exp = opt_list[0] or {}
+            calls = first_exp.get("calls") or []
+            puts = first_exp.get("puts") or []
+            call_oi = sum(int(c.get("openInterest") or 0) for c in calls if isinstance(c, dict))
+            put_oi = sum(int(p.get("openInterest") or 0) for p in puts if isinstance(p, dict))
+            exp_ts = first_exp.get("expirationDate")
+            exp_str = datetime.datetime.fromtimestamp(exp_ts, tz=_KST_TZ).strftime("%Y-%m-%d") if exp_ts else ""
+            atm_iv = None
+            if px_now and px_now > 0 and calls:
+                near_calls = sorted(
+                    [c for c in calls if isinstance(c, dict) and _try_float(c.get("strike")) and _try_float(c.get("impliedVolatility"))],
+                    key=lambda c: abs(_try_float(c.get("strike")) - px_now)
+                )[:2]
+                if near_calls:
+                    iv_vals = [_try_float(c.get("impliedVolatility")) * 100.0 for c in near_calls if _try_float(c.get("impliedVolatility")) and 0.01 < _try_float(c.get("impliedVolatility")) < 5.0]
+                    if iv_vals:
+                        atm_iv = round(sum(iv_vals) / len(iv_vals), 1)
+            if call_oi > 0 or put_oi > 0 or atm_iv is not None:
+                pcr = round(put_oi / call_oi, 2) if call_oi > 0 else None
+                sent = "중립"
+                if pcr is not None:
+                    sent = "강세 우위 (Call 집중)" if pcr < 0.75 else ("헤지/경계 우위 (Put 집중)" if pcr > 1.15 else "중립 균형")
+                result["optionsSnapshot"] = {
+                    "expiry": exp_str,
+                    "callOi": call_oi,
+                    "putOi": put_oi,
+                    "putCallOiRatio": pcr,
+                    "atmIvPct": atm_iv,
+                    "sentiment": sent,
+                }
 
         result["news"] = news_list
         _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
@@ -3122,6 +3278,75 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
             if len(news_items) >= 6:
                 break
         result["news"] = news_items
+
+    # [v158 A-02] KR Peer/Theme Relative Valuation (PER/PBR vs Peer Median) & Foreign/Dividend Summary
+    try:
+        st_per = _parse_float_safe((result.get("totalInfos") or {}).get("per", {}).get("value"))
+        st_pbr = _parse_float_safe((result.get("totalInfos") or {}).get("pbr", {}).get("value"))
+        td_path = next(
+            (
+                p for p in (
+                    os.path.join(os.path.dirname(__file__), "data", "theme_details.json"),
+                    "data/theme_details.json",
+                    "../data/theme_details.json",
+                    "dajavata_backend/data/theme_details.json",
+                ) if os.path.exists(p)
+            ),
+            None,
+        )
+        if td_path:
+            td_raw = _load_theme_details_cached(td_path)
+            if isinstance(td_raw, dict):
+                best_th_name, best_peers, self_rec, best_score = "", [], None, -1
+                _broad_kw = ("지수", "Index", "밸류업", "배당", "대형주", "시가총액", "그룹", "지주")
+                for th_k, th_v in td_raw.items():
+                    stocks_in_th = th_v.get("stocks") if isinstance(th_v, dict) else (th_v if isinstance(th_v, list) else [])
+                    matched = next((s for s in stocks_in_th if str((s or {}).get("code") or "").strip().upper() == clean_code), None)
+                    if matched is not None and len(stocks_in_th) >= 3:
+                        th_nm = (th_v.get("name") if isinstance(th_v, dict) else "") or str(th_k)
+                        is_broad = any(kw in th_nm for kw in _broad_kw)
+                        # Prefer focused industry/theme cohorts (5..35 stocks, non-broad) over 100-stock index buckets
+                        n_st = len(stocks_in_th)
+                        sc = (1000 if not is_broad else 0) + (300 if 5 <= n_st <= 35 else 100) - abs(n_st - 15)
+                        if sc > best_score:
+                            best_score = sc
+                            best_peers = stocks_in_th
+                            best_th_name = th_nm
+                            self_rec = matched
+                if self_rec is not None:
+                    if st_per <= 0:
+                        st_per = _parse_float_safe(self_rec.get("PER") or self_rec.get("per"))
+                    if st_pbr <= 0:
+                        st_pbr = _parse_float_safe(self_rec.get("PBR") or self_rec.get("pbr"))
+                if len(best_peers) >= 3 and (st_per > 0 or st_pbr > 0):
+                    peer_pers = sorted(_parse_float_safe(s.get("PER") or s.get("per")) for s in best_peers if 0 < _parse_float_safe(s.get("PER") or s.get("per")) < 200)
+                    peer_pbrs = sorted(_parse_float_safe(s.get("PBR") or s.get("pbr")) for s in best_peers if 0 < _parse_float_safe(s.get("PBR") or s.get("pbr")) < 30)
+                    med_per = round(peer_pers[len(peer_pers) // 2], 1) if peer_pers else None
+                    med_pbr = round(peer_pbrs[len(peer_pbrs) // 2], 2) if peer_pbrs else None
+                    verdict = "업종 평균 수준"
+                    if med_per and st_per > 0:
+                        if st_per <= med_per * 0.8:
+                            verdict = "동일 테마 대비 저평가"
+                        elif st_per >= med_per * 1.35:
+                            verdict = "동일 테마 대비 프리미엄"
+                    elif med_pbr and st_pbr > 0:
+                        if st_pbr <= med_pbr * 0.8:
+                            verdict = "동일 테마 대비 저PBR"
+                        elif st_pbr >= med_pbr * 1.35:
+                            verdict = "동일 테마 대비 고PBR"
+                    result["sectorValuation"] = {
+                        "sectorName": best_th_name[:32],
+                        "peerCount": len(best_peers),
+                        "stockPer": round(st_per, 1) if st_per > 0 else None,
+                        "sectorMedianPer": med_per,
+                        "stockPbr": round(st_pbr, 2) if st_pbr > 0 else None,
+                        "sectorMedianPbr": med_pbr,
+                        "verdict": verdict,
+                        "foreignRate": (result.get("totalInfos") or {}).get("foreignRate", {}).get("value") or "",
+                        "dividendYield": (result.get("totalInfos") or {}).get("dividendYieldRatio", {}).get("value") or "",
+                    }
+    except Exception:
+        pass
 
     if result.get("closePrice") is not None or result.get("totalInfos") or result.get("news") or result.get("dealTrends"):
         _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}

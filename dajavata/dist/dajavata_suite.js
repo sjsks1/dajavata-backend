@@ -1914,6 +1914,7 @@
                 const v = rets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, rets.length - 1);
                 vol = Math.sqrt(v) * Math.sqrt(effPeriodsPerYear) * 100;
             }
+            const lastRawPx = ownClose.length > 0 ? ownClose[ownClose.length - 1] : px[px.length - 1];
             return {
                 code: h.code,
                 name: h.name,
@@ -1922,6 +1923,8 @@
                 mdd,
                 vol,
                 contrib: h.w * totRet,
+                lastPrice: Number.isFinite(lastRawPx) ? lastRawPx : 0,
+                isUs: isUsStockSafe(h.code),
             };
         });
 
@@ -2153,12 +2156,139 @@
         const curFrac = normH.map(h => h.w);
         return {
             currentEstVol: portAnnVol(curFrac),
+            cov,
             methods: [
                 { id: 'hrp', label: 'HRP 계층 리스크 패리티', badge: '기관 표준', desc: '상관 클러스터별 재귀 이분할로 집중 위험 최소화', weights: hrpInts, estVol: portAnnVol(hrpFrac) },
                 { id: 'minvol', label: '최소 변동성 (Min-Vol)', badge: '방어 최적', desc: 'Ledoit-Wolf 공분산 축소 기반 포트폴리오 분산 최소화', weights: mvInts, estVol: portAnnVol(mvFrac) },
                 { id: 'rp', label: '역변동성 리스크 패리티', badge: '균형 배분', desc: '개별 변동성 역수 비례 배분으로 위험 기여 균등화', weights: rpInts, estVol: portAnnVol(rpFrac) }
             ]
         };
+    }
+
+    // [v158 A-03] DiscreteAllocation (실매수 정수 주수 & 잔여 현금 계산기)
+    function computeDiscreteAllocation(assetStats, weightsPct, budgetKrw, fxRate) {
+        const budget = Math.max(0, Number(budgetKrw) || 0);
+        const fx = (Number(fxRate) > 500 && Number(fxRate) < 3000) ? Number(fxRate) : 1380;
+        const rows = (assetStats || []).map((a, i) => {
+            const wPct = Math.max(0, Number(weightsPct[i]) || 0);
+            const rawPx = Number(a.lastPrice) || 0;
+            const unitKrw = a.isUs ? rawPx * fx : rawPx;
+            const targetKrw = budget * (wPct / 100);
+            const shares = unitKrw > 0 ? Math.floor(targetKrw / unitKrw) : 0;
+            return {
+                code: a.code,
+                name: a.name,
+                isUs: !!a.isUs,
+                nativePx: rawPx,
+                unitKrw,
+                targetPct: wPct,
+                shares,
+                spentKrw: shares * unitKrw
+            };
+        });
+        let leftover = budget - rows.reduce((s, r) => s + r.spentKrw, 0);
+        // Greedy fill remaining cash toward largest weight deficit
+        for (let step = 0; step < 30; step++) {
+            let bestIdx = -1, bestDeficit = 0;
+            for (let i = 0; i < rows.length; i++) {
+                const r = rows[i];
+                if (!(r.unitKrw > 0) || r.unitKrw > leftover) continue;
+                const curPct = budget > 0 ? (r.spentKrw / budget) * 100 : 0;
+                const def = r.targetPct - curPct;
+                if (def > bestDeficit) { bestDeficit = def; bestIdx = i; }
+            }
+            if (bestIdx < 0) break;
+            rows[bestIdx].shares += 1;
+            rows[bestIdx].spentKrw += rows[bestIdx].unitKrw;
+            leftover -= rows[bestIdx].unitKrw;
+        }
+        const totalSpent = rows.reduce((s, r) => s + r.spentKrw, 0);
+        rows.forEach(r => { r.actualPct = budget > 0 ? (r.spentKrw / budget) * 100 : 0; });
+        return { rows, budgetKrw: budget, totalSpentKrw: totalSpent, leftoverKrw: Math.max(0, leftover), fx };
+    }
+
+    // [v158 A-03] Black-Litterman Posterior Optimizer (User Bull/Neutral/Bear Views, n <= 8)
+    function invertSmallMatrix(mat) {
+        const n = mat.length;
+        const a = mat.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+        for (let i = 0; i < n; i++) {
+            let piv = i;
+            for (let r = i + 1; r < n; r++) if (Math.abs(a[r][i]) > Math.abs(a[piv][i])) piv = r;
+            if (Math.abs(a[piv][i]) < 1e-12) return null;
+            if (piv !== i) { const tmp = a[i]; a[i] = a[piv]; a[piv] = tmp; }
+            const d = a[i][i];
+            for (let c = 0; c < 2 * n; c++) a[i][c] /= d;
+            for (let r = 0; r < n; r++) {
+                if (r === i) continue;
+                const f = a[r][i];
+                for (let c = 0; c < 2 * n; c++) a[r][c] -= f * a[i][c];
+            }
+        }
+        return a.map(row => row.slice(n));
+    }
+
+    function computeBlackLittermanWeights(normH, cov, viewsMap) {
+        const n = Array.isArray(normH) ? normH.length : 0;
+        if (n < 2 || !Array.isArray(cov) || cov.length !== n) return null;
+        const delta = 2.5;
+        const tau = 0.05;
+        const wEq = normH.map(h => h.w);
+        // Equilibrium excess return Pi = delta * Cov * wEq
+        const pi = new Array(n).fill(0);
+        for (let i = 0; i < n; i++) {
+            for (let j = 0; j < n; j++) pi[i] += delta * cov[i][j] * wEq[j];
+        }
+        const activeIdxs = [];
+        const qShift = [];
+        for (let i = 0; i < n; i++) {
+            const v = Number((viewsMap && viewsMap[normH[i].code]) || 0);
+            if (v !== 0) {
+                activeIdxs.push(i);
+                qShift.push(v * 0.10); // +10% bull view or -10% bear view
+            }
+        }
+        const muBL = pi.slice();
+        const k = activeIdxs.length;
+        if (k > 0) {
+            // M = P (tau*Cov) P^T + Omega (k x k)
+            const M = Array.from({ length: k }, (_, a) =>
+                Array.from({ length: k }, (_, b) => {
+                    const ia = activeIdxs[a], ib = activeIdxs[b];
+                    return tau * cov[ia][ib] + (a === b ? Math.max(1e-5, tau * cov[ia][ia]) : 0);
+                })
+            );
+            const invM = invertSmallMatrix(M);
+            if (invM) {
+                const z = new Array(k).fill(0);
+                for (let a = 0; a < k; a++) {
+                    for (let b = 0; b < k; b++) z[a] += invM[a][b] * qShift[b];
+                }
+                for (let i = 0; i < n; i++) {
+                    let adj = 0;
+                    for (let a = 0; a < k; a++) adj += tau * cov[i][activeIdxs[a]] * z[a];
+                    muBL[i] = pi[i] + adj;
+                }
+            }
+        }
+        // Projected gradient ascent on muBL^T w - (delta/2) w^T Cov w, w_i >= minBox
+        let w = wEq.slice();
+        const minBox = Math.min(0.05, 0.8 / n);
+        for (let iter = 0; iter < 180; iter++) {
+            const grad = new Array(n).fill(0);
+            for (let i = 0; i < n; i++) {
+                let cv = 0;
+                for (let j = 0; j < n; j++) cv += cov[i][j] * w[j];
+                grad[i] = muBL[i] - delta * cv;
+            }
+            const lr = 0.28 / (1 + iter * 0.025);
+            const nextW = w.map((v, i) => Math.max(minBox, v + lr * grad[i]));
+            const s = nextW.reduce((a, b) => a + b, 0) || 1;
+            w = nextW.map(v => v / s);
+        }
+        const weights = normalizeIntWeights100(w);
+        let vPort = 0;
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) vPort += (weights[i] / 100) * (weights[j] / 100) * cov[i][j];
+        return { weights, muBL: muBL.map(x => x * 100), estVol: Math.sqrt(Math.max(0, vPort)) * 100, viewCount: k };
     }
 
     function buildXRayEquitySvg(res, benchLabel) {
@@ -2503,6 +2633,85 @@
                                 </div>
                             `).join('')}
                         </div>
+
+                        ${(() => {
+                            const budgetKrw = Math.max(100000, (Number(xrayState.initialMan) || 1000) * 10000);
+                            const fxNow = getLiveUsdKrw();
+                            const activeAllocMode = xrayState.allocMode || 'current';
+                            const chosenMethod = res.optWeights.methods.find(m => m.id === activeAllocMode);
+                            const blViews = xrayState.blViews || {};
+                            const blRes = computeBlackLittermanWeights(res.normH, res.optWeights.cov, blViews);
+                            const targetW = activeAllocMode === 'bl' && blRes
+                                ? blRes.weights
+                                : (chosenMethod ? chosenMethod.weights : res.normH.map(h => h.w * 100));
+                            const alloc = computeDiscreteAllocation(res.assetStats, targetW, budgetKrw, fxNow);
+                            return `
+                                <div id="dj-xr-bl-box" style="margin-top:12px; padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(56,189,248,0.28)'}; background:${isLightMode ? '#f0f9ff' : 'rgba(14,165,233,0.08)'};">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                                        <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">🎯 Black-Litterman 시장 전망(View) 반영 최적화</strong>
+                                        <span style="font-size:11px; color:${isLightMode ? '#0369a1' : '#38bdf8'}; font-weight:700;">종목별 강세(+10%)·중립·약세(-10%) 클릭 → 사후 비중 즉시 계산</span>
+                                    </div>
+                                    <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                                        ${res.normH.map((h, i) => {
+                                            const v = Number(blViews[h.code] || 0);
+                                            const vLbl = v > 0 ? '강세 +10%' : (v < 0 ? '약세 -10%' : '중립');
+                                            const vBg = v > 0 ? 'rgba(239,68,68,0.18)' : (v < 0 ? 'rgba(59,130,246,0.18)' : (isLightMode ? '#e2e8f0' : 'rgba(148,163,184,0.16)'));
+                                            const vClr = v > 0 ? (isLightMode ? '#be123c' : '#f87171') : (v < 0 ? (isLightMode ? '#1d4ed8' : '#60a5fa') : (isLightMode ? '#334155' : '#cbd5e1'));
+                                            return `<button type="button" data-xr-bl-view="${esc(h.code)}" style="padding:4px 9px; border-radius:8px; border:1px solid rgba(148,163,184,0.3); background:${vBg}; color:${vClr}; font-size:11.5px; font-weight:700; cursor:pointer; font-variant-numeric:tabular-nums;">${esc(h.name)}: ${vLbl} → <b>${blRes ? blRes.weights[i] : Math.round(h.w * 100)}%</b></button>`;
+                                        }).join('')}
+                                    </div>
+                                    ${blRes ? `<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                                        <span style="font-size:11.5px; color:${isLightMode ? '#334155' : '#cbd5e1'};">BL 예상 변동성 <b>${blRes.estVol.toFixed(1)}%</b> · 반영된 전망 ${blRes.viewCount}건</span>
+                                        <button type="button" class="dj-btn-primary" id="dj-xr-apply-bl" style="padding:5px 11px; font-size:11.5px;">🧪 BL 전망 비중 임시 비교 시뮬레이션</button>
+                                    </div>` : ''}
+                                </div>
+
+                                <div id="dj-xr-discrete-box" style="margin-top:12px; padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.22)'}; background:${isLightMode ? '#ffffff' : 'rgba(15,23,42,0.46)'};">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                                        <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">💰 실매수 정수 주수 계산기 (예산 ${fmtNum(Math.round(budgetKrw / 10000))}만 원 · 환율 ${fmtNum(Math.round(alloc.fx))}원)</strong>
+                                        <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                                            ${[
+                                                { id: 'current', lbl: '현재 비중' },
+                                                { id: 'hrp', lbl: 'HRP' },
+                                                { id: 'minvol', lbl: 'Min-Vol' },
+                                                { id: 'rp', lbl: '리스크패리티' },
+                                                { id: 'bl', lbl: 'BL 전망' }
+                                            ].map(t => `<button type="button" data-xr-alloc-mode="${t.id}" class="${activeAllocMode === t.id ? 'dj-btn-primary' : 'dj-btn-secondary'}" style="padding:3px 8px; font-size:11px;">${t.lbl}</button>`).join('')}
+                                        </div>
+                                    </div>
+                                    <div class="dj-table-wrap">
+                                        <table class="dj-table" style="min-width:0 !important; width:100% !important;">
+                                            <thead>
+                                                <tr>
+                                                    <th>종목</th>
+                                                    <th class="right">최근 종가</th>
+                                                    <th class="right">목표 비중</th>
+                                                    <th class="right">권장 매수 주수</th>
+                                                    <th class="right">실매수 금액 (원)</th>
+                                                    <th class="right">실제 비중</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                ${alloc.rows.map(r => `
+                                                    <tr>
+                                                        <td style="font-weight:700;">${esc(r.name)} <span style="font-size:11px; opacity:0.7;">${esc(r.code)}</span></td>
+                                                        <td class="right">${r.isUs ? `$${r.nativePx.toFixed(2)}` : `${fmtNum(Math.round(r.nativePx))}원`}</td>
+                                                        <td class="right">${r.targetPct.toFixed(0)}%</td>
+                                                        <td class="right" style="font-weight:800; color:${isLightMode ? '#047857' : '#34d399'};">${fmtNum(r.shares)}주</td>
+                                                        <td class="right">${fmtNum(Math.round(r.spentKrw))}원</td>
+                                                        <td class="right">${r.actualPct.toFixed(1)}%</td>
+                                                    </tr>
+                                                `).join('')}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <div style="margin-top:6px; font-size:11.5px; color:${isLightMode ? '#475569' : '#94a3b8'}; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+                                        <span>총 실매수 투입: <b>${fmtNum(Math.round(alloc.totalSpentKrw))}원</b></span>
+                                        <span>잔여 현금 (예수금): <b>${fmtNum(Math.round(alloc.leftoverKrw))}원</b> (${budgetKrw > 0 ? ((alloc.leftoverKrw / budgetKrw) * 100).toFixed(1) : '0.0'}%)</span>
+                                    </div>
+                                </div>
+                            `;
+                        })()}
                     </div>
                 ` : ''}
 
@@ -3111,6 +3320,65 @@
                 if (runNow && !xrayState.loading) runNow.click();
             });
         });
+
+        // [v158 A-03] Black-Litterman View Cycle & Apply + DiscreteAllocation Mode Switch
+        targetEl.querySelectorAll('[data-xr-bl-view]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const code = btn.getAttribute('data-xr-bl-view');
+                if (!xrayState.blViews) xrayState.blViews = {};
+                const cur = Number(xrayState.blViews[code] || 0);
+                // Cycle: 0 (중립) -> +1 (강세 +10%) -> -1 (약세 -10%) -> 0
+                xrayState.blViews[code] = cur === 0 ? 1 : (cur === 1 ? -1 : 0);
+                xrayState.allocMode = 'bl';
+                renderPortfolioXRay(targetEl);
+            });
+        });
+
+        targetEl.querySelectorAll('[data-xr-alloc-mode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                xrayState.allocMode = btn.getAttribute('data-xr-alloc-mode') || 'current';
+                renderPortfolioXRay(targetEl);
+            });
+        });
+
+        const applyBlBtn = targetEl.querySelector('#dj-xr-apply-bl');
+        if (applyBlBtn && xrayState.result && xrayState.result.optWeights) {
+            applyBlBtn.addEventListener('click', () => {
+                const blRes = computeBlackLittermanWeights(xrayState.result.normH, xrayState.result.optWeights.cov, xrayState.blViews || {});
+                if (!blRes) return;
+                if (!xrayState.compareSession) {
+                    xrayState.baselineKpis = {
+                        cagr: xrayState.result.cagr,
+                        maxDD: xrayState.result.maxDD,
+                        sharpe: xrayState.result.arithSharpe || xrayState.result.sharpe || 0
+                    };
+                    xrayState.compareSession = {
+                        label: `Black-Litterman 전망 (${blRes.viewCount}건 반영)`,
+                        savedBackup: {
+                            holdings: xrayState.holdings.map(h => ({ ...h })),
+                            userEdited: !!xrayState.userEdited,
+                            days: xrayState.days,
+                            initialMan: xrayState.initialMan,
+                            monthlyMan: xrayState.monthlyMan,
+                            rebalance: xrayState.rebalance,
+                            benchmark: xrayState.benchmark,
+                            fxMode: xrayState.fxMode
+                        }
+                    };
+                } else {
+                    xrayState.compareSession.label = `Black-Litterman 전망 (${blRes.viewCount}건 반영)`;
+                }
+                xrayState.holdings = xrayState.result.normH.map((h, i) => ({
+                    code: h.code,
+                    name: h.name,
+                    weight: blRes.weights[i]
+                }));
+                xrayState.error = '';
+                renderPortfolioXRay(targetEl);
+                const runNow = targetEl.querySelector('#dj-xr-run');
+                if (runNow && !xrayState.loading) runNow.click();
+            });
+        }
 
         const runBtn = targetEl.querySelector('#dj-xr-run');
         if (runBtn) {

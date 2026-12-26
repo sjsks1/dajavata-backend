@@ -7698,11 +7698,39 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
 
-            // 증권사 리포트 렌더링
-            const researches = briefingData.researches || [];
+            // [v158 A-01 / A-02] Render US Wall-Street Consensus & Options OR KR Peer Relative Valuation strip
             if (researchBox) {
+                let quantIntelHtml = '';
+                const usCns = briefingData.analystConsensus;
+                const usOpt = briefingData.optionsSnapshot;
+                const krVal = briefingData.sectorValuation;
+                if ((usCns && Object.keys(usCns).length > 0) || (usOpt && Object.keys(usOpt).length > 0)) {
+                    const chips = [];
+                    if (usCns && usCns.targetMean) {
+                        const upStr = usCns.upsidePct != null ? ` (${usCns.upsidePct >= 0 ? '+' : ''}${usCns.upsidePct.toFixed(1)}%)` : '';
+                        chips.push(`<span class="sb-qi-chip">🎯 월가 목표가 <b>$${Number(usCns.targetMean).toLocaleString()}</b>${escapeHtml(upStr)}</span>`);
+                    }
+                    if (usCns && usCns.forwardPe) chips.push(`<span class="sb-qi-chip">📊 Fwd PER <b>${usCns.forwardPe}배</b></span>`);
+                    if (usCns && usCns.ma200GapPct != null) chips.push(`<span class="sb-qi-chip">📈 200일선 이격 <b>${usCns.ma200GapPct >= 0 ? '+' : ''}${usCns.ma200GapPct.toFixed(1)}%</b></span>`);
+                    if (usOpt && usOpt.putCallOiRatio != null) chips.push(`<span class="sb-qi-chip">⚖️ 옵션 P/C OI <b>${usOpt.putCallOiRatio}</b> · ${escapeHtml(usOpt.sentiment || '')}</span>`);
+                    if (usOpt && usOpt.atmIvPct != null) chips.push(`<span class="sb-qi-chip">🌊 ATM 내재변동성(IV) <b>${usOpt.atmIvPct}%</b></span>`);
+                    if (chips.length) {
+                        quantIntelHtml = `<div id="sb-us-consensus-strip" class="sb-quant-intel-strip"><div class="sb-qi-title">🌐 월가 컨센서스 · 옵션 심리지표${usOpt && usOpt.expiry ? ` (만기 ${escapeHtml(usOpt.expiry)})` : ''}</div><div class="sb-qi-chips">${chips.join('')}</div></div>`;
+                    }
+                } else if (krVal && (krVal.sectorMedianPer || krVal.sectorMedianPbr)) {
+                    const chips = [];
+                    chips.push(`<span class="sb-qi-chip">🏷️ <b>${escapeHtml(krVal.verdict || '업종 평균')}</b> (${escapeHtml(krVal.sectorName || '동일 테마')} ${krVal.peerCount || 0}종목)</span>`);
+                    if (krVal.stockPer && krVal.sectorMedianPer) chips.push(`<span class="sb-qi-chip">PER <b>${krVal.stockPer}배</b> vs 중앙값 <b>${krVal.sectorMedianPer}배</b></span>`);
+                    if (krVal.stockPbr && krVal.sectorMedianPbr) chips.push(`<span class="sb-qi-chip">PBR <b>${krVal.stockPbr}배</b> vs 중앙값 <b>${krVal.sectorMedianPbr}배</b></span>`);
+                    if (krVal.foreignRate) chips.push(`<span class="sb-qi-chip">외인소진율 <b>${escapeHtml(krVal.foreignRate)}</b></span>`);
+                    if (krVal.dividendYield) chips.push(`<span class="sb-qi-chip">배당수익률 <b>${escapeHtml(krVal.dividendYield)}</b></span>`);
+                    quantIntelHtml = `<div id="sb-kr-sector-val-strip" class="sb-quant-intel-strip"><div class="sb-qi-title">🇰🇷 동일 테마 대비 상대 밸류에이션 & 수급 요약</div><div class="sb-qi-chips">${chips.join('')}</div></div>`;
+                }
+
+                // 증권사 리포트 렌더링
+                const researches = briefingData.researches || [];
                 if (researches.length > 0) {
-                    researchBox.innerHTML = `
+                    researchBox.innerHTML = quantIntelHtml + `
                         <div style="font-size:11.5px; color:#94a3b8; font-weight:700; margin-bottom:5px;">📊 최신 증권사 애널리스트 리포트</div>
                         ${researches.slice(0, 2).map(r => `
                             <div style="font-size:12px; padding:5px 8px; background:rgba(56,189,248,0.08); border-left:3px solid #38bdf8; border-radius:4px; margin-bottom:4px; display:flex; justify-content:space-between; gap:8px;">
@@ -7712,7 +7740,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         `).join('')}
                     `;
                 } else {
-                    researchBox.innerHTML = '';
+                    researchBox.innerHTML = quantIntelHtml;
                 }
             }
 
