@@ -1,0 +1,15 @@
+module.exports = {
+  rules: {
+    "block-no-empty": null,
+    "color-no-invalid-hex": true,
+    "declaration-block-no-duplicate-properties": [true, { ignore: ["consecutive-duplicates-with-different-values"] }],
+    "font-family-no-duplicate-names": true,
+    "function-calc-no-unspaced-operator": true,
+    "keyframe-block-no-duplicate-selectors": true,
+    "media-feature-name-no-unknown": true,
+    "no-duplicate-at-import-rules": true,
+    "no-invalid-double-slash-comments": true,
+    "property-no-unknown": [true, { ignoreProperties: ["composes", "-webkit-overflow-scrolling"] }],
+    "unit-no-unknown": true
+  }
+};

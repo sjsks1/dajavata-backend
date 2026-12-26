@@ -2994,7 +2994,7 @@
                             </div>
                             <div class="tw-focus-add-box">
                                 <input type="text" id="input-new-focus" placeholder="새 체크리스트 항목 입력...">
-                                <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-add-focus"><i class="ph ph-plus"></i></button>
+                                <button class="tw-btn tw-btn-secondary tw-btn-sm" id="btn-add-focus" aria-label="집중 종목 추가" title="집중 종목 추가"><i class="ph ph-plus" aria-hidden="true"></i></button>
                             </div>
                         </div>
 
@@ -4720,6 +4720,87 @@
                                     ${chip(!capOk ? 'bad' : (!rrOk ? 'warn' : 'ok'), !capOk ? '🔴' : (!rrOk ? '🟡' : '🟢'), !capOk ? '예수금 초과' : (!rrOk ? `실질 R:R ${effRr.toFixed(2)} (1.5 미만)` : (hasTarget ? `비중·실질 R:R 1:${effRr.toFixed(2)} 적정` : '비중 적정')))}
                                     ${chip(heatOk ? 'ok' : 'bad', heatOk ? '🟢' : '🔴', heatLabel)}
                                 </div>
+                            </div>
+                        `;
+                    })()}
+
+                    ${(() => {
+                        // [v154 Track A] Causal GARCH(1,1) Volatility Regime & Stop-Distance Diagnostic
+                        if (!selectedStockCode || !(entryVal > 0)) return '';
+                        const gCache = window._twGarchVolCache || (window._twGarchVolCache = {});
+                        const gKey = String(selectedStockCode).toUpperCase();
+                        const cached = gCache[gKey];
+                        if (!cached && !gCache[`__loading_${gKey}`]) {
+                            gCache[`__loading_${gKey}`] = true;
+                            const computeGarchFromCandles = (candles) => {
+                                const closes = (Array.isArray(candles) ? candles : [])
+                                    .map(c => Number(c && (c.close ?? c.c)))
+                                    .filter(v => Number.isFinite(v) && v > 0);
+                                if (closes.length < 25) return null;
+                                const rets = [];
+                                for (let i = 1; i < closes.length; i++) rets.push(Math.log(closes[i] / closes[i - 1]));
+                                const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+                                const sampleVar = rets.reduce((a, r) => a + (r - mean) * (r - mean), 0) / Math.max(1, rets.length - 1);
+                                const alpha = 0.09, beta = 0.88, omega = (1 - alpha - beta) * sampleVar;
+                                let h = sampleVar;
+                                for (let i = 0; i < rets.length; i++) {
+                                    const e = rets[i] - mean;
+                                    h = omega + alpha * (e * e) + beta * h;
+                                }
+                                const dailySigmaPct = Math.sqrt(Math.max(0, h)) * 100;
+                                const annVolPct = dailySigmaPct * Math.sqrt(252);
+                                const sampleAnnPct = Math.sqrt(Math.max(0, sampleVar)) * Math.sqrt(252) * 100;
+                                const volRatio = sampleAnnPct > 0.1 ? (annVolPct / sampleAnnPct) : 1.0;
+                                return { dailySigmaPct, annVolPct, sampleAnnPct, volRatio, bars: closes.length };
+                            };
+                            const apiBase = (window.DAJAVATA_API_BASE || 'https://dajavata-backend.onrender.com').replace(/\/+$/, '');
+                            const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                            const tm = ac ? setTimeout(() => ac.abort(), 14000) : null;
+                            fetch(`${apiBase}/api/chart/${encodeURIComponent(gKey)}?periodType=dayCandle&count=120`, ac ? { signal: ac.signal } : {})
+                                .then(r => r && r.ok ? r.json() : null)
+                                .then(d => {
+                                    const arr = Array.isArray(d) ? d : (d && (d.candles || d.data || d.items));
+                                    const g = computeGarchFromCandles(arr);
+                                    gCache[gKey] = g || { unavailable: true };
+                                })
+                                .catch(() => { gCache[gKey] = { unavailable: true }; })
+                                .finally(() => {
+                                    if (tm) clearTimeout(tm);
+                                    delete gCache[`__loading_${gKey}`];
+                                    const host = document.getElementById('tw-garch-vol-card');
+                                    if (host && typeof recalc === 'function') recalc();
+                                });
+                        }
+                        if (!cached) {
+                            return `<div id="tw-garch-vol-card" class="tw-garch-card" style="margin-top:10px; padding:9px 12px; border-radius:9px; border:1px solid rgba(148,163,184,0.22); font-size:11.5px; color:var(--text-muted);">📐 GARCH(1,1) 변동성 국면 분석 로딩 중 (${escTwHtml(gKey)})...</div>`;
+                        }
+                        if (cached.unavailable) return '';
+                        const stopDistPct = (stopVal > 0 && entryVal > 0) ? (Math.abs(entryVal - stopVal) / entryVal) * 100 : 0;
+                        const sigmaMult = cached.dailySigmaPct > 0.01 ? (stopDistPct / cached.dailySigmaPct) : 0;
+                        const regime = cached.annVolPct >= 48 || cached.volRatio >= 1.35
+                            ? { cls: 'bad', txt: '🔴 고변동 경계 (포지션 축소 권장)' }
+                            : (cached.annVolPct >= 28 || cached.volRatio >= 1.12
+                                ? { cls: 'warn', txt: '🟡 보통 변동성' }
+                                : { cls: 'ok', txt: '🟢 안정 저변동' });
+                        const stopAdvice = stopDistPct <= 0
+                            ? '손절가 미입력'
+                            : (sigmaMult < 1.0
+                                ? `⚠️ 손절폭(${stopDistPct.toFixed(2)}%)이 일일 1σ(${cached.dailySigmaPct.toFixed(2)}%) 미만 — 장중 노이즈 손절(휩소) 위험 높음`
+                                : (sigmaMult <= 2.5
+                                    ? `✅ 손절폭 ${sigmaMult.toFixed(2)}σ — 일간 변동성 대비 적정 완충 구간`
+                                    : `ℹ️ 손절폭 ${sigmaMult.toFixed(2)}σ — 넓은 스윙 손절 구간`));
+                        return `
+                            <div id="tw-garch-vol-card" class="tw-garch-card" style="margin-top:10px; padding:10px 12px; border-radius:9px; border:1px solid rgba(56,189,248,0.28); background:rgba(56,189,248,0.06); font-size:11.5px; line-height:1.55;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+                                    <strong style="font-size:12px;">📐 GARCH(1,1) 변동성 국면 진단 (${escTwHtml(gKey)} · ${cached.bars}일봉)</strong>
+                                    <span class="tw-ptg-chip is-${regime.cls}">${regime.txt}</span>
+                                </div>
+                                <div style="display:flex; gap:12px; flex-wrap:wrap; font-variant-numeric:tabular-nums;">
+                                    <span>연환산 σ: <b>${cached.annVolPct.toFixed(1)}%</b></span>
+                                    <span>일간 1σ: <b>±${cached.dailySigmaPct.toFixed(2)}%</b></span>
+                                    <span>장기평균 대비: <b>${cached.volRatio.toFixed(2)}x</b></span>
+                                </div>
+                                <div style="margin-top:4px; font-size:11px; opacity:0.92;">${stopAdvice}</div>
                             </div>
                         `;
                     })()}

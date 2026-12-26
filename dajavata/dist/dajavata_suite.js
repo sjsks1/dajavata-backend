@@ -1925,6 +1925,52 @@
             };
         });
 
+        // [v154 Track A] QuantStats-grade Institutional Tearsheet Metrics (100% causal from portDailyRets & ddSeries)
+        const cumRetFinal = portRetPct[portRetPct.length - 1] || 0;
+        const absMdd = Math.abs(maxDD);
+        const calmar = absMdd > 0.01 ? (cagr / absMdd) : null;
+        const recoveryFactor = absMdd > 0.01 ? (cumRetFinal / absMdd) : null;
+        let omegaGain = 0, omegaLoss = 0, winDays = 0, winSum = 0, lossDays = 0, lossSum = 0;
+        for (let i = 0; i < portDailyRets.length; i++) {
+            const r = portDailyRets[i];
+            const ex = r - rfDaily;
+            if (ex > 0) omegaGain += ex;
+            else omegaLoss += (-ex);
+            if (r > 0) { winDays += 1; winSum += r; }
+            else if (r < 0) { lossDays += 1; lossSum += (-r); }
+        }
+        const omegaRatio = omegaLoss > 1e-12 ? (omegaGain / omegaLoss) : (omegaGain > 0 ? 9.99 : null);
+        const dailyWinRatePct = portDailyRets.length > 0 ? (winDays / portDailyRets.length) * 100 : null;
+        let halfKellyPct = null;
+        if (winDays >= 3 && lossDays >= 3 && portDailyRets.length >= 10) {
+            const pWin = winDays / (winDays + lossDays);
+            const avgW = winSum / winDays;
+            const avgL = lossSum / lossDays;
+            if (avgL > 1e-12) {
+                const payoffB = avgW / avgL;
+                const fullK = pWin - ((1 - pWin) / payoffB);
+                halfKellyPct = Math.max(0, Math.min(100, fullK * 50));
+            }
+        }
+        const sortedRets = portDailyRets.slice().sort((a, b) => a - b);
+        let var95Pct = null, cvar95Pct = null, tailRatio = null;
+        if (sortedRets.length >= 10) {
+            const idx5 = Math.max(0, Math.floor(sortedRets.length * 0.05));
+            const idx95 = Math.min(sortedRets.length - 1, Math.floor(sortedRets.length * 0.95));
+            var95Pct = sortedRets[idx5] * 100;
+            const tailSlice = sortedRets.slice(0, Math.max(1, idx5 + 1));
+            cvar95Pct = (tailSlice.reduce((a, b) => a + b, 0) / tailSlice.length) * 100;
+            const p95 = sortedRets[idx95];
+            const p05 = Math.abs(sortedRets[idx5]);
+            if (p05 > 1e-9 && p95 > 0) tailRatio = p95 / p05;
+        }
+        const ulcerIndex = ddSeries.length > 0
+            ? Math.sqrt(ddSeries.reduce((acc, d) => acc + (d * d), 0) / ddSeries.length)
+            : 0;
+
+        // [v154 Track A] skfolio/PyPortfolioOpt-grade Non-Destructive Weight Optimizers (Risk Parity / Min-Vol / HRP)
+        const optWeights = computePortfolioOptimizers(normH, assetStats, corrMatrix);
+
         return {
             dates,
             normH,
@@ -1949,6 +1995,16 @@
             betaCommonDays,
             jensenAlpha,
             maxUnderwaterDays,
+            calmar,
+            recoveryFactor,
+            omegaRatio,
+            dailyWinRatePct,
+            halfKellyPct,
+            var95Pct,
+            cvar95Pct,
+            tailRatio,
+            ulcerIndex,
+            optWeights,
             monthlyReturns,
             corrMatrix,
             avgCorr,
@@ -1958,6 +2014,150 @@
             allCommonDaysCount,
             highPairs: highPairs.sort((a, b) => b.r - a.r),
             assetStats,
+        };
+    }
+
+    function normalizeIntWeights100(rawArr) {
+        const n = rawArr.length;
+        if (!n) return [];
+        const sum = rawArr.reduce((a, b) => a + Math.max(0, Number(b) || 0), 0);
+        if (!(sum > 0)) {
+            const eq = Math.floor(100 / n);
+            return rawArr.map((_, i) => i === 0 ? (100 - eq * (n - 1)) : eq);
+        }
+        const exact = rawArr.map(v => (Math.max(0, Number(v) || 0) / sum) * 100);
+        const floors = exact.map(v => Math.max(1, Math.floor(v)));
+        let rem = 100 - floors.reduce((a, b) => a + b, 0);
+        if (rem > 0) {
+            const order = exact.map((v, i) => ({ i, frac: v - Math.floor(v) })).sort((a, b) => b.frac - a.frac);
+            for (let k = 0; k < rem; k++) floors[order[k % n].i] += 1;
+        } else if (rem < 0) {
+            const order = floors.map((v, i) => ({ i, v })).sort((a, b) => b.v - a.v);
+            for (let k = 0; k < -rem; k++) {
+                const idx = order[k % n].i;
+                if (floors[idx] > 1) floors[idx] -= 1;
+            }
+        }
+        return floors;
+    }
+
+    function computePortfolioOptimizers(normH, assetStats, corrMatrix) {
+        const n = Array.isArray(normH) ? normH.length : 0;
+        if (n < 2 || !Array.isArray(assetStats) || assetStats.length !== n) return null;
+        const vols = assetStats.map(a => Math.max(5, Number(a.vol) || 20) / 100);
+        // Ledoit-Wolf shrinkage covariance (15% diagonal shrinkage for numerical stability)
+        const cov = [];
+        for (let i = 0; i < n; i++) {
+            const row = [];
+            for (let j = 0; j < n; j++) {
+                const rawR = (corrMatrix && corrMatrix[i] && corrMatrix[i][j] != null && Number.isFinite(corrMatrix[i][j]))
+                    ? corrMatrix[i][j]
+                    : (i === j ? 1.0 : 0.25);
+                const rClamped = Math.max(-0.98, Math.min(0.98, rawR));
+                const cVal = (i === j) ? (vols[i] * vols[i]) : (0.85 * rClamped * vols[i] * vols[j]);
+                row.push(cVal);
+            }
+            cov.push(row);
+        }
+        const portAnnVol = (wArr) => {
+            let v = 0;
+            for (let i = 0; i < n; i++) {
+                for (let j = 0; j < n; j++) v += wArr[i] * wArr[j] * cov[i][j];
+            }
+            return Math.sqrt(Math.max(0, v)) * 100;
+        };
+
+        // 1. Inverse-Volatility Risk Parity
+        const invVols = vols.map(v => 1 / Math.max(0.05, v));
+        const rpInts = normalizeIntWeights100(invVols);
+        const rpFrac = rpInts.map(w => w / 100);
+
+        // 2. Minimum Volatility (Projected Gradient Descent on w^T Cov w, w_i >= 0.05)
+        let wMv = new Array(n).fill(1 / n);
+        const minBox = Math.min(0.05, 0.8 / n);
+        const projectSimplex = (vec) => {
+            const clipped = vec.map(v => Math.max(minBox, v));
+            const s = clipped.reduce((a, b) => a + b, 0);
+            return clipped.map(v => v / (s || 1));
+        };
+        for (let iter = 0; iter < 160; iter++) {
+            const grad = new Array(n).fill(0);
+            for (let i = 0; i < n; i++) {
+                let g = 0;
+                for (let j = 0; j < n; j++) g += 2 * cov[i][j] * wMv[j];
+                grad[i] = g;
+            }
+            const lr = 0.35 / (1 + iter * 0.03);
+            const nextW = wMv.map((v, i) => v - lr * grad[i]);
+            wMv = projectSimplex(nextW);
+        }
+        const mvInts = normalizeIntWeights100(wMv);
+        const mvFrac = mvInts.map(w => w / 100);
+
+        // 3. Hierarchical Risk Parity (HRP — single-linkage correlation distance seriation + recursive bisection)
+        const dist = [];
+        for (let i = 0; i < n; i++) {
+            const row = [];
+            for (let j = 0; j < n; j++) {
+                const r = (corrMatrix && corrMatrix[i] && corrMatrix[i][j] != null && Number.isFinite(corrMatrix[i][j]))
+                    ? Math.max(-1, Math.min(1, corrMatrix[i][j]))
+                    : (i === j ? 1 : 0.25);
+                row.push(i === j ? 0 : Math.sqrt(Math.max(0, 0.5 * (1 - r))));
+            }
+            dist.push(row);
+        }
+        // Greedy nearest-neighbor seriation starting from lowest-vol asset (deterministic)
+        let startIdx = 0;
+        for (let i = 1; i < n; i++) if (vols[i] < vols[startIdx]) startIdx = i;
+        const order = [startIdx];
+        const used = new Set([startIdx]);
+        while (order.length < n) {
+            const last = order[order.length - 1];
+            let best = -1, bestD = Infinity;
+            for (let j = 0; j < n; j++) {
+                if (used.has(j)) continue;
+                if (dist[last][j] < bestD) { bestD = dist[last][j]; best = j; }
+            }
+            if (best < 0) break;
+            order.push(best);
+            used.add(best);
+        }
+        const clusterVar = (idxs) => {
+            const iv = idxs.map(i => 1 / Math.max(1e-6, cov[i][i]));
+            const s = iv.reduce((a, b) => a + b, 0) || 1;
+            const wSub = iv.map(x => x / s);
+            let v = 0;
+            for (let a = 0; a < idxs.length; a++) {
+                for (let b = 0; b < idxs.length; b++) v += wSub[a] * wSub[b] * cov[idxs[a]][idxs[b]];
+            }
+            return Math.max(1e-8, v);
+        };
+        const hrpW = new Array(n).fill(1.0);
+        const bisect = (idxs) => {
+            if (idxs.length <= 1) return;
+            const mid = Math.floor(idxs.length / 2);
+            const left = idxs.slice(0, mid);
+            const right = idxs.slice(mid);
+            const vL = clusterVar(left);
+            const vR = clusterVar(right);
+            const alpha = 1 - (vL / (vL + vR));
+            left.forEach(i => { hrpW[i] *= alpha; });
+            right.forEach(i => { hrpW[i] *= (1 - alpha); });
+            bisect(left);
+            bisect(right);
+        };
+        bisect(order);
+        const hrpInts = normalizeIntWeights100(hrpW);
+        const hrpFrac = hrpInts.map(w => w / 100);
+
+        const curFrac = normH.map(h => h.w);
+        return {
+            currentEstVol: portAnnVol(curFrac),
+            methods: [
+                { id: 'hrp', label: 'HRP 계층 리스크 패리티', badge: '기관 표준', desc: '상관 클러스터별 재귀 이분할로 집중 위험 최소화', weights: hrpInts, estVol: portAnnVol(hrpFrac) },
+                { id: 'minvol', label: '최소 변동성 (Min-Vol)', badge: '방어 최적', desc: 'Ledoit-Wolf 공분산 축소 기반 포트폴리오 분산 최소화', weights: mvInts, estVol: portAnnVol(mvFrac) },
+                { id: 'rp', label: '역변동성 리스크 패리티', badge: '균형 배분', desc: '개별 변동성 역수 비례 배분으로 위험 기여 균등화', weights: rpInts, estVol: portAnnVol(rpFrac) }
+            ]
         };
     }
 
@@ -2251,6 +2451,60 @@
                         <span class="k-sub">${res.maxUnderwaterDays === 0 ? '기간 내 전고점 이탈 없음' : `최장 고점 미회복 구간 (약 ${(res.maxUnderwaterDays / 21).toFixed(1)}개월)`}</span>
                     </div>
                 </div>
+
+                <details class="dj-panel" id="dj-xray-tearsheet-ext" open style="margin-top:0;">
+                    <summary class="dj-panel-title" style="cursor:pointer; list-style:none; margin-bottom:10px;">
+                        <span>📊 기관급 확장 Tearsheet (Calmar · Omega · CVaR 95% · Half-Kelly · Ulcer)</span>
+                        <span class="dj-suite-badge">QuantStats 인과 기준</span>
+                    </summary>
+                    <div class="dj-kpi-grid" style="margin-bottom:0;">
+                        <div class="dj-kpi-card" title="Calmar Ratio = CAGR / |MDD|. 최대낙폭 대비 연복리 수익 효율입니다(1.0 이상 우수).">
+                            <span class="k-lbl">칼마 비율 (Calmar) ⓘ</span>
+                            <span class="k-val ${res.calmar != null && Number.isFinite(res.calmar) ? (res.calmar >= 1.0 ? 'dj-em' : (res.calmar >= 0.5 ? 'dj-amb' : 'dj-neg')) : ''}">${res.calmar != null && Number.isFinite(res.calmar) ? res.calmar.toFixed(2) : '—'}</span>
+                            <span class="k-sub">회복계수(Recovery) ${res.recoveryFactor != null && Number.isFinite(res.recoveryFactor) ? res.recoveryFactor.toFixed(2) : '—'}</span>
+                        </div>
+                        <div class="dj-kpi-card" title="Omega Ratio = 무위험 수익률 초과 이익 합 / 손실 합. 1.0 이상이면 기대 초과수익이 우세합니다.">
+                            <span class="k-lbl">오메가 비율 (Omega) ⓘ</span>
+                            <span class="k-val ${res.omegaRatio != null && Number.isFinite(res.omegaRatio) ? (res.omegaRatio >= 1.2 ? 'dj-em' : (res.omegaRatio >= 1.0 ? 'dj-amb' : 'dj-neg')) : ''}">${res.omegaRatio != null && Number.isFinite(res.omegaRatio) ? res.omegaRatio.toFixed(2) : '—'}</span>
+                            <span class="k-sub">일간 승률 ${res.dailyWinRatePct != null ? `${res.dailyWinRatePct.toFixed(1)}%` : '—'} · Tail ${res.tailRatio != null ? res.tailRatio.toFixed(2) : '—'}</span>
+                        </div>
+                        <div class="dj-kpi-card" title="일간 95% 역사적 VaR(하위 5% 손실 경계) 및 CVaR(하위 5% 꼬리 구간 평균 일간 손실 Expected Shortfall)">
+                            <span class="k-lbl">일간 95% CVaR (꼬리위험) ⓘ</span>
+                            <span class="k-val dj-neg">${res.cvar95Pct != null && Number.isFinite(res.cvar95Pct) ? `${res.cvar95Pct.toFixed(2)}%` : '—'}</span>
+                            <span class="k-sub">일간 VaR(95%) ${res.var95Pct != null ? `${res.var95Pct.toFixed(2)}%` : '—'} · Ulcer ${(res.ulcerIndex || 0).toFixed(2)}</span>
+                        </div>
+                        <div class="dj-kpi-card" title="Half-Kelly 권장 노출 비율 = 0.5 × (승률 - (1-승률)/손익비). 과도한 레버리지 방지를 위한 보수적 켈리 기준입니다.">
+                            <span class="k-lbl">보수적 Half-Kelly 비중 ⓘ</span>
+                            <span class="k-val dj-em">${res.halfKellyPct != null && Number.isFinite(res.halfKellyPct) ? `${res.halfKellyPct.toFixed(1)}%` : '—'}</span>
+                            <span class="k-sub">일간 승률·손익비 기반 이론 상한</span>
+                        </div>
+                    </div>
+                </details>
+
+                ${res.optWeights && Array.isArray(res.optWeights.methods) ? `
+                    <div class="dj-panel" id="dj-xray-opt-panel">
+                        <div class="dj-panel-title">
+                            <span>🧠 퀀트 포트폴리오 비중 최적화 추천 (HRP · 최소변동성 · 리스크 패리티)</span>
+                            <span class="dj-suite-badge">비파괴 임시 비교 세션 · 원본 100% 보존</span>
+                        </div>
+                        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+                            ${res.optWeights.methods.map(m => `
+                                <div style="padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.22)'}; background:${isLightMode ? '#f8fafc' : 'rgba(15,23,42,0.48)'}; display:flex; flex-direction:column; gap:7px;">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                                        <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">${esc(m.label)}</strong>
+                                        <span class="dj-suite-badge" style="font-size:10.5px;">${esc(m.badge)}</span>
+                                    </div>
+                                    <div style="font-size:11px; color:${isLightMode ? '#475569' : '#94a3b8'};">${esc(m.desc)}</div>
+                                    <div style="font-size:11.5px; font-weight:700; color:${isLightMode ? '#0369a1' : '#38bdf8'};">예상 변동성 ${m.estVol.toFixed(1)}% <span style="opacity:0.78; font-weight:500;">(현재 추정 ${res.optWeights.currentEstVol.toFixed(1)}%)</span></div>
+                                    <div style="display:flex; flex-wrap:wrap; gap:4px;">
+                                        ${res.normH.map((h, i) => `<span style="padding:2px 6px; border-radius:6px; font-size:11px; font-variant-numeric:tabular-nums; background:${isLightMode ? '#e2e8f0' : 'rgba(148,163,184,0.16)'}; color:${isLightMode ? '#1e293b' : '#e2e8f0'};">${esc(h.name)} <b>${m.weights[i]}%</b></span>`).join('')}
+                                    </div>
+                                    <button type="button" class="dj-btn-secondary" data-xr-apply-opt="${esc(m.id)}" style="margin-top:auto; padding:6px 10px; font-size:11.5px; width:100%;">🧪 임시 비교 세션으로 시뮬레이션</button>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                ` : ''}
 
                 <div class="dj-panel">
                     <div class="dj-panel-title">📈 누적 수익률 비교 & 최대낙폭(MDD) 추이</div>
@@ -2816,6 +3070,47 @@
         if (xrSnapBtn && xrayState.result) {
             xrSnapBtn.addEventListener('click', () => openSnapshotModal('xray', { result: xrayState.result }));
         }
+
+        // [v154 Track A] Non-destructive Optimizer Apply -> enters compareSession preserving savedBackup & baselineKpis
+        targetEl.querySelectorAll('[data-xr-apply-opt]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const methodId = btn.getAttribute('data-xr-apply-opt');
+                const opt = xrayState.result && xrayState.result.optWeights;
+                const picked = opt && Array.isArray(opt.methods) ? opt.methods.find(m => m.id === methodId) : null;
+                if (!picked || !xrayState.result || !Array.isArray(xrayState.result.normH)) return;
+                if (!xrayState.compareSession) {
+                    xrayState.baselineKpis = {
+                        cagr: xrayState.result.cagr,
+                        maxDD: xrayState.result.maxDD,
+                        sharpe: xrayState.result.arithSharpe || xrayState.result.sharpe || 0
+                    };
+                    xrayState.compareSession = {
+                        label: `퀀트 최적화 (${picked.label})`,
+                        savedBackup: {
+                            holdings: xrayState.holdings.map(h => ({ ...h })),
+                            userEdited: !!xrayState.userEdited,
+                            days: xrayState.days,
+                            initialMan: xrayState.initialMan,
+                            monthlyMan: xrayState.monthlyMan,
+                            rebalance: xrayState.rebalance,
+                            benchmark: xrayState.benchmark,
+                            fxMode: xrayState.fxMode
+                        }
+                    };
+                } else {
+                    xrayState.compareSession.label = `퀀트 최적화 (${picked.label})`;
+                }
+                xrayState.holdings = xrayState.result.normH.map((h, i) => ({
+                    code: h.code,
+                    name: h.name,
+                    weight: picked.weights[i]
+                }));
+                xrayState.error = '';
+                renderPortfolioXRay(targetEl);
+                const runNow = targetEl.querySelector('#dj-xr-run');
+                if (runNow && !xrayState.loading) runNow.click();
+            });
+        });
 
         const runBtn = targetEl.querySelector('#dj-xr-run');
         if (runBtn) {

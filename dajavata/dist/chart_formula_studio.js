@@ -738,6 +738,18 @@
         const top = Math.min(window.innerHeight - popH - 10, Math.max(10, r.bottom + 6));
         pop.style.left = `${left}px`;
         pop.style.top = `${top}px`;
+        // [v154 Track B] Floating UI collision-free flip/shift auto-positioning (zero clipping on PC & Mobile)
+        let _cleanupFloating = null;
+        if (window.DajavataFloating && typeof window.DajavataFloating.positionPopover === 'function' && anchorEl) {
+            _cleanupFloating = window.DajavataFloating.positionPopover(anchorEl, pop, { placement: 'bottom-start', padding: 12, offset: 8 });
+            if (typeof _cleanupFloating === 'function') {
+                const _origRemove = pop.remove.bind(pop);
+                pop.remove = function () {
+                    try { _cleanupFloating(); } catch (e) {}
+                    return _origRemove();
+                };
+            }
+        }
 
         const collectParams = () => {
             const nextParams = { ...origParams };
