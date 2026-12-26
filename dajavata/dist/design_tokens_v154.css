@@ -198,14 +198,16 @@ body.light-theme .theme-badge {
 
 body.light-theme .mh-idx-chg.up,
 body.light-theme .dj-pos,
-body.light-theme .mn-chg-up {
+body.light-theme .mn-chg-up,
+body.light-theme .qh-pos {
     color: #be123c !important;
 }
 
 body.light-theme .mh-idx-chg.down,
 body.light-theme .dj-neg,
 body.light-theme .mn-chg-down,
-body.light-theme .dj-mini-kpi .dj-neg {
+body.light-theme .dj-mini-kpi .dj-neg,
+body.light-theme .qh-neg {
     color: #0369a1 !important;
 }
 
@@ -219,6 +221,106 @@ body.light-theme .qh-subtitle > span,
 body.light-theme .nw-kbd-hint,
 body.light-theme .mh-idx-time-ticks span {
     color: #475569 !important;
+}
+
+/* [v156 B-04] Surgical axe-core Contrast Elimination (Light & Dark, Preserving Signature Colors) */
+body.light-theme .nw-ticker-chart-btn {
+    color: #0369a1 !important;
+    background-color: #e0f2fe !important;
+    border-color: rgba(3, 105, 161, 0.28) !important;
+}
+
+body.light-theme .qh-chart-btn {
+    color: #1d4ed8 !important;
+    background-color: #dbeafe !important;
+    border-color: rgba(29, 78, 216, 0.25) !important;
+}
+
+body.light-theme .cs-theme-badge {
+    color: #1e40af !important;
+    background-color: #dbeafe !important;
+    border-color: rgba(30, 64, 175, 0.22) !important;
+}
+
+body.light-theme th,
+body.light-theme .mn-session-pill,
+body.light-theme .qh-mkt-btn:not(.active) {
+    color: #334155 !important;
+}
+
+body.light-theme .qh-sig-badge.qh-sig-turnover,
+body.light-theme .cs-market-tab-btn.cs-wl-tab-btn {
+    color: #92400e !important;
+}
+
+body.light-theme .qh-count {
+    color: #1e293b !important;
+    background-color: #e2e8f0 !important;
+}
+
+body .qh-mkt-btn.active,
+body.light-theme .qh-mkt-btn.active,
+body .qh-badge,
+body.light-theme .qh-badge,
+body .cs-market-tab-btn.active {
+    background: var(--dj-v154-accent-solid) !important;
+    color: #ffffff !important;
+}
+
+body.light-theme .tw-quick-card-badge,
+body.light-theme .tw-quick-card h4 {
+    color: #be123c !important;
+}
+
+body.light-theme .mh-legend-chip {
+    background-color: #dc2626 !important;
+    color: #ffffff !important;
+}
+
+body.light-theme #mn-regime-playbook-card,
+body.light-theme #mn-regime-playbook-card span,
+body.light-theme #mn-regime-playbook-card div {
+    color: #334155;
+}
+
+body.light-theme #mn-regime-playbook-card strong {
+    color: #0f172a;
+}
+
+/* Dark theme Chart Scanner & Home sub-label legibility (>= 5.5:1) */
+body:not(.light-theme) .cs-chip-name,
+body:not(.light-theme) .cs-stock-market,
+body:not(.light-theme) .cs-trade-amt,
+body:not(.light-theme) .cs-cs-act-btn,
+body:not(.light-theme) #cs-filtered-meta-wrap,
+body:not(.light-theme) #cs-filtered-count,
+body:not(.light-theme) .cs-sh-code {
+    color: #9aa5b8 !important;
+}
+
+body:not(.light-theme) .cs-stock-item-price.text-up,
+body:not(.light-theme) .cs-stock-item-chg.text-up {
+    color: #f87171 !important;
+}
+
+body:not(.light-theme) .cs-strategy-count {
+    color: #e2e8f0 !important;
+}
+
+/* 6. [v156 B-04] 3-Tier Surface Depth Refinement (Canvas -> Card -> Inset Panel, Zero Layout Shift) */
+body:not(.light-theme) .mh-card,
+body:not(.light-theme) .dj-panel,
+body:not(.light-theme) .tw-section-card,
+body:not(.light-theme) .mn-card {
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, rgba(255, 255, 255, 0) 100%);
+}
+
+body.light-theme .mh-card,
+body.light-theme .dj-panel,
+body.light-theme .tw-section-card,
+body.light-theme .mn-card {
+    background-color: #ffffff;
+    border-color: rgba(15, 23, 42, 0.11);
 }
 
 /* Floating UI Popover crisp shadow & viewport clamp safety */

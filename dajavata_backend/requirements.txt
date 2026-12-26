@@ -1,5 +1,7 @@
-fastapi==0.104.1
-uvicorn==0.24.0.post1
+fastapi==0.168.5
+uvicorn==0.58.0
+starlette==1.11.2
+anyio==4.16.0
 pandas
 numpy
 requests
