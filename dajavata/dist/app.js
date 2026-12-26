@@ -7524,15 +7524,17 @@ document.addEventListener('DOMContentLoaded', () => {
                             });
                         });
                     }
+                    const prevBrief = briefingData || {};
                     briefingData = {
+                        ...prevBrief,
                         code: stock.code,
-                        name: (integJson && integJson.stockName) || stock.name,
-                        market: 'KRX',
-                        totalInfos: infoMap,
-                        dealTrends: (integJson && integJson.dealTrendInfos) ? integJson.dealTrendInfos.slice(0, 7) : [],
-                        consensus: (integJson && integJson.consensusInfo) || {},
-                        researches: (integJson && integJson.researches) ? integJson.researches.slice(0, 4) : [],
-                        news: newsItems
+                        name: (integJson && integJson.stockName) || prevBrief.name || stock.name,
+                        market: prevBrief.market || 'KRX',
+                        totalInfos: Object.keys(infoMap).length ? infoMap : (prevBrief.totalInfos || {}),
+                        dealTrends: (integJson && integJson.dealTrendInfos) ? integJson.dealTrendInfos.slice(0, 7) : (prevBrief.dealTrends || []),
+                        consensus: (integJson && integJson.consensusInfo) || prevBrief.consensus || {},
+                        researches: (integJson && integJson.researches) ? integJson.researches.slice(0, 4) : (prevBrief.researches || []),
+                        news: newsItems.length ? newsItems : (prevBrief.news || [])
                     };
                 }
             }
@@ -7706,22 +7708,31 @@ document.addEventListener('DOMContentLoaded', () => {
                 const krVal = briefingData.sectorValuation;
                 if ((usCns && Object.keys(usCns).length > 0) || (usOpt && Object.keys(usOpt).length > 0)) {
                     const chips = [];
-                    if (usCns && usCns.targetMean) {
-                        const upStr = usCns.upsidePct != null ? ` (${usCns.upsidePct >= 0 ? '+' : ''}${usCns.upsidePct.toFixed(1)}%)` : '';
-                        chips.push(`<span class="sb-qi-chip">🎯 월가 목표가 <b>$${Number(usCns.targetMean).toLocaleString()}</b>${escapeHtml(upStr)}</span>`);
+                    const tgtNum = usCns ? Number(usCns.targetMean) : NaN;
+                    const upNum = usCns && usCns.upsidePct != null ? Number(usCns.upsidePct) : NaN;
+                    const fwdNum = usCns ? Number(usCns.forwardPe) : NaN;
+                    const ma200Num = usCns && usCns.ma200GapPct != null ? Number(usCns.ma200GapPct) : NaN;
+                    const pcrNum = usOpt && usOpt.putCallOiRatio != null ? Number(usOpt.putCallOiRatio) : NaN;
+                    const ivNum = usOpt && usOpt.atmIvPct != null ? Number(usOpt.atmIvPct) : NaN;
+                    if (Number.isFinite(tgtNum) && tgtNum > 0) {
+                        const upStr = Number.isFinite(upNum) ? ` (${upNum >= 0 ? '+' : ''}${upNum.toFixed(1)}%)` : '';
+                        chips.push(`<span class="sb-qi-chip">🎯 월가 목표가 <b>$${escapeHtml(tgtNum.toLocaleString())}</b>${escapeHtml(upStr)}</span>`);
                     }
-                    if (usCns && usCns.forwardPe) chips.push(`<span class="sb-qi-chip">📊 Fwd PER <b>${usCns.forwardPe}배</b></span>`);
-                    if (usCns && usCns.ma200GapPct != null) chips.push(`<span class="sb-qi-chip">📈 200일선 이격 <b>${usCns.ma200GapPct >= 0 ? '+' : ''}${usCns.ma200GapPct.toFixed(1)}%</b></span>`);
-                    if (usOpt && usOpt.putCallOiRatio != null) chips.push(`<span class="sb-qi-chip">⚖️ 옵션 P/C OI <b>${usOpt.putCallOiRatio}</b> · ${escapeHtml(usOpt.sentiment || '')}</span>`);
-                    if (usOpt && usOpt.atmIvPct != null) chips.push(`<span class="sb-qi-chip">🌊 ATM 내재변동성(IV) <b>${usOpt.atmIvPct}%</b></span>`);
+                    if (Number.isFinite(fwdNum) && fwdNum > 0) chips.push(`<span class="sb-qi-chip">📊 Fwd PER <b>${escapeHtml(fwdNum.toFixed(1))}배</b></span>`);
+                    if (Number.isFinite(ma200Num)) chips.push(`<span class="sb-qi-chip">📈 200일선 이격 <b>${ma200Num >= 0 ? '+' : ''}${escapeHtml(ma200Num.toFixed(1))}%</b></span>`);
+                    if (Number.isFinite(pcrNum)) chips.push(`<span class="sb-qi-chip">⚖️ 옵션 P/C OI <b>${escapeHtml(pcrNum.toFixed(2))}</b>${usOpt.sentiment ? ` · ${escapeHtml(usOpt.sentiment)}` : ''}</span>`);
+                    if (Number.isFinite(ivNum) && ivNum > 0) chips.push(`<span class="sb-qi-chip">🌊 ATM 내재변동성(IV) <b>${escapeHtml(ivNum.toFixed(1))}%</b></span>`);
                     if (chips.length) {
                         quantIntelHtml = `<div id="sb-us-consensus-strip" class="sb-quant-intel-strip"><div class="sb-qi-title">🌐 월가 컨센서스 · 옵션 심리지표${usOpt && usOpt.expiry ? ` (만기 ${escapeHtml(usOpt.expiry)})` : ''}</div><div class="sb-qi-chips">${chips.join('')}</div></div>`;
                     }
                 } else if (krVal && (krVal.sectorMedianPer || krVal.sectorMedianPbr)) {
                     const chips = [];
-                    chips.push(`<span class="sb-qi-chip">🏷️ <b>${escapeHtml(krVal.verdict || '업종 평균')}</b> (${escapeHtml(krVal.sectorName || '동일 테마')} ${krVal.peerCount || 0}종목)</span>`);
-                    if (krVal.stockPer && krVal.sectorMedianPer) chips.push(`<span class="sb-qi-chip">PER <b>${krVal.stockPer}배</b> vs 중앙값 <b>${krVal.sectorMedianPer}배</b></span>`);
-                    if (krVal.stockPbr && krVal.sectorMedianPbr) chips.push(`<span class="sb-qi-chip">PBR <b>${krVal.stockPbr}배</b> vs 중앙값 <b>${krVal.sectorMedianPbr}배</b></span>`);
+                    const peerCnt = Number.isFinite(Number(krVal.peerCount)) ? Math.max(0, Math.round(Number(krVal.peerCount))) : 0;
+                    const stPerN = Number(krVal.stockPer), medPerN = Number(krVal.sectorMedianPer);
+                    const stPbrN = Number(krVal.stockPbr), medPbrN = Number(krVal.sectorMedianPbr);
+                    chips.push(`<span class="sb-qi-chip">🏷️ <b>${escapeHtml(krVal.verdict || '업종 평균')}</b> (${escapeHtml(krVal.sectorName || '동일 테마')} ${peerCnt}종목)</span>`);
+                    if (Number.isFinite(stPerN) && stPerN > 0 && Number.isFinite(medPerN) && medPerN > 0) chips.push(`<span class="sb-qi-chip">PER <b>${escapeHtml(stPerN.toFixed(1))}배</b> vs 중앙값 <b>${escapeHtml(medPerN.toFixed(1))}배</b></span>`);
+                    if (Number.isFinite(stPbrN) && stPbrN > 0 && Number.isFinite(medPbrN) && medPbrN > 0) chips.push(`<span class="sb-qi-chip">PBR <b>${escapeHtml(stPbrN.toFixed(2))}배</b> vs 중앙값 <b>${escapeHtml(medPbrN.toFixed(2))}배</b></span>`);
                     if (krVal.foreignRate) chips.push(`<span class="sb-qi-chip">외인소진율 <b>${escapeHtml(krVal.foreignRate)}</b></span>`);
                     if (krVal.dividendYield) chips.push(`<span class="sb-qi-chip">배당수익률 <b>${escapeHtml(krVal.dividendYield)}</b></span>`);
                     quantIntelHtml = `<div id="sb-kr-sector-val-strip" class="sb-quant-intel-strip"><div class="sb-qi-title">🇰🇷 동일 테마 대비 상대 밸류에이션 & 수급 요약</div><div class="sb-qi-chips">${chips.join('')}</div></div>`;

@@ -518,7 +518,10 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         print("[SEO][WARN] Both market_indices_cache and theme_cache empty; skipping briefing overwrite.")
         return []
 
-    # [v153 P1-22] Guard against weekend duplicate briefings whose snapshot matches previous trading day
+    # [v160 P0-06] Anchor snap_ymd to official KRX krx_bizdate (blocks holiday 12/25, 12/31, 01/01 fake pages)
+    krx_biz_ymd = str((indices_raw or {}).get("krx_bizdate") or "").strip()
+    if re.fullmatch(r"20\d{2}-\d{2}-\d{2}", krx_biz_ymd):
+        snap_ymd = krx_biz_ymd
     try:
         snap_dt = datetime.datetime.strptime(snap_ymd, "%Y-%m-%d")
         if snap_dt.weekday() == 5:

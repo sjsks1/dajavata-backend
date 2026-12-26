@@ -3453,7 +3453,7 @@
                     }
                     if (bestSnap && applySnapshotPayload(bestSnap, false)) {
                         const box = document.getElementById('main-home-dashboard');
-                        if (box && box.style.display !== 'none') {
+                        if (isMainHomeVisible(box)) {
                             renderMainHomeDashboardSafe(true);
                         }
                     }
@@ -3468,7 +3468,7 @@
                         homeState.quantCache = d;
                         syncMainHomeLivePrices(false);
                         const bUs = document.getElementById('main-home-dashboard');
-                        if (bUs && bUs.style.display !== 'none' && homeState.heatmapTab === 'US') {
+                        if (isMainHomeVisible(bUs) && homeState.heatmapTab === 'US') {
                             renderMainHomeDashboardSafe(true);
                         }
                     }).catch(() => {});
@@ -3539,7 +3539,7 @@
                 }
                 const updated = applySnapshotPayload(data, !isWarmingSeed);
                 const box = document.getElementById('main-home-dashboard');
-                if (updated && box && box.style.display !== 'none') {
+                if (updated && isMainHomeVisible(box)) {
                     renderMainHomeDashboardSafe(!forceFetch);
                 } else {
                     const btnR = document.getElementById('mh-btn-live-refresh');
@@ -3589,7 +3589,7 @@
                     const delayMs = homeState.liveRetryCount === 1 ? 8000 : 18000;
                     setTimeout(() => {
                         const bRetry = document.getElementById('main-home-dashboard');
-                        if (bRetry && bRetry.style.display !== 'none' && !homeState.liveSyncStarted) {
+                        if (isMainHomeVisible(bRetry) && !homeState.liveSyncStarted) {
                             syncMainHomeLivePrices(true);
                         }
                     }, delayMs);
@@ -3648,7 +3648,7 @@
                 homeState.quantCache = d;
                 syncMainHomeLivePrices(false);
                 const box = document.getElementById('main-home-dashboard');
-                if (box && box.style.display !== 'none' && homeState.heatmapTab === 'US') {
+                if (isMainHomeVisible(box) && homeState.heatmapTab === 'US') {
                     renderMainHomeDashboardSafe(true);
                 }
             };
@@ -3681,7 +3681,7 @@
                     return;
                 }
                 const box = document.getElementById('main-home-dashboard');
-                if (box && box.style.display !== 'none') {
+                if (isMainHomeVisible(box)) {
                     homeState.liveSyncStarted = false;
                     syncMainHomeLivePrices(false);
                     loadDailyAiBriefingBanner(false);
@@ -3704,7 +3704,7 @@
             // 서버 과부하 방지를 위해 60종목씩 순차 호출 (청크별 12초 타임아웃 + 실패 시 자동 재시도)
             for (let i = 0; i < allUsCodes.length; i += 60) {
                 const boxCheck = document.getElementById('main-home-dashboard');
-                if (!boxCheck || boxCheck.style.display === 'none' || homeState.heatmapTab !== 'US') {
+                if (!isMainHomeVisible(boxCheck) || homeState.heatmapTab !== 'US') {
                     abortedByTab = true;
                     break;
                 }
@@ -3750,7 +3750,7 @@
                 const delayMs = homeState.usLiveRetryCount === 1 ? 10000 : 20000;
                 setTimeout(() => {
                     const bRetry = document.getElementById('main-home-dashboard');
-                    if (bRetry && bRetry.style.display !== 'none' && homeState.heatmapTab === 'US' && !homeState.usLiveSyncStarted) {
+                    if (isMainHomeVisible(bRetry) && homeState.heatmapTab === 'US' && !homeState.usLiveSyncStarted) {
                         syncUsHeatmapLivePrices(true);
                     }
                 }, delayMs);
@@ -4545,6 +4545,15 @@
         if (cntEl) cntEl.textContent = `${matched}건`;
     }
 
+    // [v160 P1-04] True visibility check: #main-home-dashboard AND its parent #default-view-container must both be visible
+    function isMainHomeVisible(elArg) {
+        const box = elArg || document.getElementById('main-home-dashboard');
+        if (!box || box.style.display === 'none') return false;
+        const def = document.getElementById('default-view-container');
+        if (def && def.style.display === 'none') return false;
+        return true;
+    }
+
     function renderMainHomeDashboard() {
         const box = document.getElementById('main-home-dashboard');
         if (!box) return;
@@ -4701,7 +4710,7 @@
 
                 ${homeState.heatmapTab === 'RRG'
                     ? `<div id="mh-rrg-viewport">${renderRrgRotationHtml()}</div>`
-                    : `${(() => { window._dajavataLastTreemapData = { tab: homeState.heatmapTab, tree: activeTree }; return ''; })()}${renderTreemapBreadthBarHtml(activeTree)}<div id="mh-tm-echarts-box" style="display:none; width:100%; height:720px; border-radius:10px; overflow:hidden; margin-top:6px;"></div><div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
+                    : `${(() => { window._dajavataLastTreemapData = { tab: homeState.heatmapTab, tree: activeTree }; return ''; })()}${renderTreemapBreadthBarHtml(activeTree)}<div id="mh-tm-echarts-box" style="display:none; width:100%; height:${hmHeight}px; border-radius:10px; overflow:hidden; margin-top:6px;"></div><div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
                 }
             </div>
 
@@ -5935,7 +5944,7 @@
             ['dajavata:intel-caches-ready', 'dajavata:thesis-checks-updated', 'dajavata:watchlist-updated', 'dajavata:vault-restored'].forEach(evName => {
                 window.addEventListener(evName, () => {
                     const b = document.getElementById('main-home-dashboard');
-                    if (b && b.style.display !== 'none') renderMainHomeMorningTriage();
+                    if (isMainHomeVisible(b)) renderMainHomeMorningTriage();
                 });
             });
         }
@@ -6016,7 +6025,7 @@
 
         const runFetch = () => {
             const box = document.getElementById('main-home-dashboard');
-            if (!box || box.style.display === 'none') {
+            if (!isMainHomeVisible(box)) {
                 mhNewsTickerScheduled = false;
                 return;
             }
@@ -6037,7 +6046,7 @@
                     if (!mhNewsTickerTimer) {
                         mhNewsTickerTimer = setInterval(() => {
                             const b = document.getElementById('main-home-dashboard');
-                            if (b && b.style.display !== 'none' && document.visibilityState !== 'hidden') {
+                            if (isMainHomeVisible(b) && document.visibilityState !== 'hidden') {
                                 mhNewsTickerIdx += 1;
                                 renderMainHomeNewsTicker();
                             }
@@ -6105,7 +6114,7 @@
             try {
                 const detail = (ev && ev.detail) || {};
                 const box = document.getElementById('main-home-dashboard');
-                if (box && box.style.display !== 'none' && window._dajavataMarketNoteCache) {
+                if (isMainHomeVisible(box) && window._dajavataMarketNoteCache) {
                     renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
                 }
                 if (detail.source === 'heatmap-kr35' || detail.source === 'heatmap-us') return;
@@ -6123,7 +6132,7 @@
             window.addEventListener(evName, () => {
                 try {
                     const box = document.getElementById('main-home-dashboard');
-                    if (box && box.style.display !== 'none') {
+                    if (isMainHomeVisible(box)) {
                         if (window._dajavataMarketNoteCache) renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
                         renderMainHomePortfolioTriageStrip();
                     }
@@ -6171,7 +6180,7 @@
             const params = new URLSearchParams(window.location.search);
             if (params.get('view') === 'community' && !window._dajavataUserNavigated) {
                 const box = document.getElementById('community-hub-container');
-                if (!box || box.style.display === 'none') {
+                if (!isMainHomeVisible(box)) {
                     window.CommunityHub.navigate(params.get('tab') || 'community-vault', { skipUrlPush: true });
                 }
             }

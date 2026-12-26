@@ -287,6 +287,13 @@ def _prune_ttl_cache(cache_dict: dict, max_size: int, ttl_sec: float = 0.0):
                 cache_dict.pop(k, None)
 
 
+def _cache_set(cache_dict: dict, key, val, max_size: int, ttl_sec: float = 0.0):
+    """[v160 P1-24] Thread-safe TTL cache insert + prune under _MEM_CACHE_LOCK."""
+    with _MEM_CACHE_LOCK:
+        cache_dict[key] = val
+    _prune_ttl_cache(cache_dict, max_size=max_size, ttl_sec=ttl_sec)
+
+
 def _set_raw_etag_cache(key: str, ts_val: float, etag_val: str, data_val):
     """[v153 P0-07 / U-04] Lock-protected hard-capped ETag cache (cap=3 on Render 512MB, 4 locally)."""
     cap = 3 if os.getenv("RENDER") else 4
@@ -1994,18 +2001,20 @@ _theme_details_mem_cache = {"path": "", "mtime": 0.0, "data": None}
 
 def _load_theme_details_cached(file_path: str):
     mtime = os.path.getmtime(file_path)
-    if (
-        _theme_details_mem_cache["data"] is not None
-        and _theme_details_mem_cache["path"] == file_path
-        and _theme_details_mem_cache["mtime"] == mtime
-    ):
-        return _theme_details_mem_cache["data"]
+    with _MEM_CACHE_LOCK:
+        if (
+            _theme_details_mem_cache["data"] is not None
+            and _theme_details_mem_cache["path"] == file_path
+            and _theme_details_mem_cache["mtime"] == mtime
+        ):
+            return _theme_details_mem_cache["data"]
     with open(file_path, 'r', encoding='utf-8') as f:
         data = json.load(f)
     if isinstance(data, dict) and data:
-        _theme_details_mem_cache["path"] = file_path
-        _theme_details_mem_cache["mtime"] = mtime
-        _theme_details_mem_cache["data"] = data
+        with _MEM_CACHE_LOCK:
+            _theme_details_mem_cache["path"] = file_path
+            _theme_details_mem_cache["mtime"] = mtime
+            _theme_details_mem_cache["data"] = data
     return data
 
 
@@ -2917,37 +2926,67 @@ def get_stock_briefing(request: Request, code: str):
 
 
 _YAHOO_CRUMB_LOCK = threading.Lock()
-_YAHOO_CRUMB_STATE = {"session": None, "crumb": "", "ts": 0.0}
+_YAHOO_CRUMB_STATE = {"cookie": "", "crumb": "", "ts": 0.0, "fail_ts": 0.0}
+_YAHOO_CRUMB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 
 
-def _get_yahoo_crumb_session(force_refresh: bool = False):
-    """Lightweight cached Yahoo Finance cookie+crumb session (1h TTL) for US options & analyst consensus."""
+def _get_yahoo_crumb_auth(force_refresh: bool = False, failed_crumb: str = ""):
+    """[v160 P0-05] Thread-safe immutable (cookie_header, crumb) cache (1h TTL, 5m failure backoff, 0 leaked sessions)."""
     now = time.time()
     with _YAHOO_CRUMB_LOCK:
         if (
             not force_refresh
-            and _YAHOO_CRUMB_STATE["session"] is not None
+            and _YAHOO_CRUMB_STATE["cookie"]
             and _YAHOO_CRUMB_STATE["crumb"]
             and (now - _YAHOO_CRUMB_STATE["ts"]) < 3600
         ):
-            return _YAHOO_CRUMB_STATE["session"], _YAHOO_CRUMB_STATE["crumb"]
+            return _YAHOO_CRUMB_STATE["cookie"], _YAHOO_CRUMB_STATE["crumb"]
+        # Stampede guard: if another thread already refreshed past failed_crumb, reuse it
+        if (
+            force_refresh
+            and failed_crumb
+            and _YAHOO_CRUMB_STATE["crumb"]
+            and _YAHOO_CRUMB_STATE["crumb"] != failed_crumb
+            and (now - _YAHOO_CRUMB_STATE["ts"]) < 3600
+        ):
+            return _YAHOO_CRUMB_STATE["cookie"], _YAHOO_CRUMB_STATE["crumb"]
+        # 5-min failure cooldown so Render AWS IPs fall back to _us_tv_scan in <200ms without 7s stalls
+        if (now - _YAHOO_CRUMB_STATE["fail_ts"]) < 300:
+            return "", ""
+
+    cookie_hdr, crumb = "", ""
+    sess = requests.Session()
+    try:
+        sess.headers.update({
+            "User-Agent": _YAHOO_CRUMB_UA,
+            "Accept": "application/json,text/plain,*/*",
+        })
+        sess.get("https://fc.yahoo.com", timeout=3.0)
+        cr = sess.get("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=3.0)
+        cand = (cr.text or "").strip() if cr.status_code == 200 else ""
+        if cand and "<html" not in cand.lower() and len(cand) < 40:
+            cookies_dict = sess.cookies.get_dict()
+            if cookies_dict:
+                cookie_hdr = "; ".join(f"{k}={v}" for k, v in cookies_dict.items())
+                crumb = cand
+    except Exception:
+        pass
+    finally:
         try:
-            sess = requests.Session()
-            sess.headers.update({
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-                "Accept": "application/json,text/plain,*/*",
-            })
-            sess.get("https://fc.yahoo.com", timeout=3.5)
-            cr = sess.get("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=3.5)
-            crumb = (cr.text or "").strip() if cr.status_code == 200 else ""
-            if crumb and "<html" not in crumb.lower() and len(crumb) < 40:
-                _YAHOO_CRUMB_STATE["session"] = sess
-                _YAHOO_CRUMB_STATE["crumb"] = crumb
-                _YAHOO_CRUMB_STATE["ts"] = now
-                return sess, crumb
+            sess.close()
         except Exception:
             pass
-    return None, ""
+
+    now_done = time.time()
+    with _YAHOO_CRUMB_LOCK:
+        if cookie_hdr and crumb:
+            _YAHOO_CRUMB_STATE["cookie"] = cookie_hdr
+            _YAHOO_CRUMB_STATE["crumb"] = crumb
+            _YAHOO_CRUMB_STATE["ts"] = now_done
+            _YAHOO_CRUMB_STATE["fail_ts"] = 0.0
+            return cookie_hdr, crumb
+        _YAHOO_CRUMB_STATE["fail_ts"] = now_done
+    return "", ""
 
 
 def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
@@ -3020,35 +3059,49 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
 
         def _us_options_quote():
             enc_sym = urllib.parse.quote(yf_sym)
-            sess, crumb = _get_yahoo_crumb_session(force_refresh=False)
-            if not sess or not crumb:
+            cookie_hdr, crumb = _get_yahoo_crumb_auth(force_refresh=False)
+            if not cookie_hdr or not crumb:
                 return {}
             out_opt = {}
+            opt_ok = False
             for attempt in range(2):
                 try:
-                    r = sess.get(
+                    req_hdrs = {
+                        "User-Agent": _YAHOO_CRUMB_UA,
+                        "Accept": "application/json,text/plain,*/*",
+                        "Cookie": cookie_hdr,
+                    }
+                    r = _FAST_HTTP_SESSION.get(
                         f"https://query1.finance.yahoo.com/v7/finance/options/{enc_sym}",
                         params={"crumb": crumb},
-                        timeout=4.0,
+                        headers=req_hdrs,
+                        timeout=3.5,
                     )
                     if r.status_code in (401, 403) and attempt == 0:
-                        sess, crumb = _get_yahoo_crumb_session(force_refresh=True)
-                        if not sess or not crumb:
+                        cookie_hdr, crumb = _get_yahoo_crumb_auth(force_refresh=True, failed_crumb=crumb)
+                        if not cookie_hdr or not crumb:
                             break
                         continue
                     if r.status_code == 200:
                         res0 = ((r.json().get("optionChain") or {}).get("result") or [None])[0]
                         if isinstance(res0, dict):
                             out_opt = dict(res0)
+                            opt_ok = True
                     break
                 except Exception:
                     break
-            if sess and crumb:
+            if opt_ok and cookie_hdr and crumb:
                 try:
-                    r_qs = sess.get(
+                    req_hdrs = {
+                        "User-Agent": _YAHOO_CRUMB_UA,
+                        "Accept": "application/json,text/plain,*/*",
+                        "Cookie": cookie_hdr,
+                    }
+                    r_qs = _FAST_HTTP_SESSION.get(
                         f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{enc_sym}",
                         params={"modules": "financialData", "crumb": crumb},
-                        timeout=3.5,
+                        headers=req_hdrs,
+                        timeout=3.0,
                     )
                     if r_qs.status_code == 200:
                         fd = (((r_qs.json().get("quoteSummary") or {}).get("result") or [{}])[0] or {}).get("financialData") or {}
@@ -3408,8 +3461,13 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
         pass
 
     if result.get("closePrice") is not None or result.get("totalInfos") or result.get("news") or result.get("dealTrends"):
-        _stock_briefing_cache[clean_code] = {"ts": now_ts, "data": result}
-        _prune_ttl_cache(_stock_briefing_cache, max_size=300, ttl_sec=1800)
+        _cache_set(
+            _stock_briefing_cache,
+            clean_code,
+            {"ts": now_ts, "data": result},
+            max_size=120 if os.getenv("RENDER") else 300,
+            ttl_sec=1800,
+        )
     return result
 
 
@@ -3431,13 +3489,14 @@ def _parse_int_safe(val) -> int:
 def _parse_float_safe(val) -> float:
     if val is None:
         return 0.0
-    s = str(val).replace(",", "").replace("%", "").replace("+", "").strip()
+    s = str(val).replace(",", "").replace("%", "").replace("+", "").replace("배", "").replace("원", "").strip()
     if not s or s == "-":
         return 0.0
     try:
         return float(s)
     except Exception:
-        return 0.0
+        m = re.search(r"-?\d+(?:\.\d+)?", s)
+        return float(m.group(0)) if m else 0.0
 
 
 @app.get("/api/stocks/investor-flow/{code}")
@@ -5378,6 +5437,18 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
             owner_secret_hash = _hash_owner_secret(owner_secret_raw)
             prof = profiles.get(uid)
             if not prof:
+                if not owner_secret_hash and not is_admin:
+                    raise HTTPException(status_code=403, detail="유효한 기기 소유권 키가 필요합니다.")
+                # [v160 P1-24] Cap community profiles at 2,000 (evict oldest Tier-1 inactive profiles)
+                if len(profiles) >= 2000:
+                    evict_cands = [
+                        (k, str(v.get("lastRefillDate") or v.get("joined_at") or ""))
+                        for k, v in profiles.items()
+                        if isinstance(v, dict) and int(v.get("tier") or 1) <= 1 and int(v.get("ap") or 0) <= 5
+                    ]
+                    evict_cands.sort(key=lambda kv: kv[1])
+                    for old_k, _ in evict_cands[:max(1, len(profiles) - 1950)]:
+                        profiles.pop(old_k, None)
                 prof = {
                     "id": uid,
                     "nickname": nick or "트레이더",
@@ -5393,7 +5464,7 @@ def _handle_community_action_sync(body: dict, header_owner_secret: str, header_a
                     prof["ownerSecretHash"] = owner_secret_hash
                 profiles[uid] = prof
             else:
-                if not prof.get("ownerSecretHash") and owner_secret_hash:
+                if not prof.get("ownerSecretHash") and owner_secret_hash and is_admin:
                     prof["ownerSecretHash"] = owner_secret_hash
                 if nick:
                     prof["nickname"] = nick
@@ -6308,7 +6379,16 @@ def _cast_long_short_vote_sync(body: dict, header_secret: str, client_ip: str) -
                     sessions.pop(old_d, None)
         sess = sessions.setdefault(target_date, {"longCount": 0, "shortCount": 0, "voters": {}, "settled": False})
         voters = sess.setdefault("voters", {})
+        # [v160 P1-24] Anti-stuffing: cap max unique voter hashes per IP per trading session (3) & total voters (5,000)
+        ip_hash = hashlib.sha256(f"ls-ip:{client_ip}".encode("utf-8")).hexdigest()[:16]
+        ip_map = sess.setdefault("_ipHashes", {})
+        ip_seen = ip_map.get(ip_hash) if isinstance(ip_map.get(ip_hash), list) else []
         prev_vote = voters.get(owner_hash)
+        if prev_vote is None:
+            if owner_hash not in ip_seen and len(ip_seen) >= 3:
+                raise HTTPException(status_code=429, detail="동일 네트워크에서 허용된 일일 투표 기기 수를 초과했습니다.")
+            if len(voters) >= 5000:
+                raise HTTPException(status_code=429, detail="오늘의 투표 집계 정원에 도달했습니다.")
         if prev_vote != side or settled_changed:
             if prev_vote != side:
                 if prev_vote == "long":
@@ -6316,6 +6396,9 @@ def _cast_long_short_vote_sync(body: dict, header_secret: str, client_ip: str) -
                 elif prev_vote == "short":
                     sess["shortCount"] = max(0, int(sess.get("shortCount", 0)) - 1)
                 voters[owner_hash] = side
+                if owner_hash not in ip_seen:
+                    ip_seen.append(owner_hash)
+                    ip_map[ip_hash] = ip_seen[-5:]
                 if side == "long":
                     sess["longCount"] = int(sess.get("longCount", 0)) + 1
                 else:

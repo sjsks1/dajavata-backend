@@ -908,17 +908,41 @@ def collect_ipo_subscription() -> Dict[str, Any]:
                 if fnl_amt <= 0 and shares > 0:
                     ref_p = fix_p or h_end or h_start
                     fnl_amt = shares * ref_p
+                def _fix_ipo_rollover_date(target_s: str, ref_s: str) -> str:
+                    """[v160 P0-07] Fix Naver year-rollover typo (e.g. poEndDate=2027-01-12, refundDate=2026-01-14 -> 2027-01-14)."""
+                    t_s = str(target_s or "").strip()
+                    r_s = str(ref_s or "").strip()
+                    if not (len(t_s) == 10 and len(r_s) == 10 and t_s[4] == "-" and r_s[4] == "-"):
+                        return t_s
+                    try:
+                        td = datetime.strptime(t_s, "%Y-%m-%d").date()
+                        rd = datetime.strptime(r_s, "%Y-%m-%d").date()
+                        delta = (rd - td).days
+                        if 300 <= delta <= 370:
+                            bumped = td.replace(year=td.year + 1)
+                            return bumped.strftime("%Y-%m-%d")
+                        if delta > 30:
+                            return ""
+                    except Exception:
+                        pass
+                    return t_s
+
+                po_start = str(row.get("poStartDate") or "").strip()
+                po_end = str(row.get("poEndDate") or "").strip()
+                ref_anchor = po_end or po_start
+                listing_dt = _fix_ipo_rollover_date(row.get("lcalDate") or "", ref_anchor)
+                refund_dt = _fix_ipo_rollover_date(row.get("refundDate") or "", ref_anchor)
                 items.append({
                     "code": code,
                     "name": name,
                     "market": str(row.get("marketType") or "KOSDAQ"),
                     "sector": str(row.get("compUpjong") or "-"),
-                    "isSpac": row.get("gsrClass") == "S" or "스팩" in name,
+                    "isSpac": row.get("gsrClass") == "S" or ("스팩" in name) or ("기업인수목적" in name),
                     "status": str(row.get("ipoStatus") or fallback_status),
-                    "poStartDate": row.get("poStartDate") or "",
-                    "poEndDate": row.get("poEndDate") or "",
-                    "listingDate": row.get("lcalDate") or "",
-                    "refundDate": row.get("refundDate") or "",
+                    "poStartDate": po_start,
+                    "poEndDate": po_end,
+                    "listingDate": listing_dt,
+                    "refundDate": refund_dt,
                     "fixPrice": fix_p,
                     "hopeRange": f"{h_start:,}~{h_end:,}원" if (h_start and h_end) else "-",
                     "shares": shares,

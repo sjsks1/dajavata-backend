@@ -272,8 +272,8 @@ body.light-theme .tw-quick-card h4 {
     color: #be123c !important;
 }
 
+/* [v160 P1-02] Preserve each heatmap legend chip's real blue->red inline color in Light Theme */
 body.light-theme .mh-legend-chip {
-    background-color: #dc2626 !important;
     color: #ffffff !important;
 }
 

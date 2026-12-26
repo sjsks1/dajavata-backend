@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v159" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v160" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v159" in sw_txt
+        "dajavata-static-v160" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1101,7 +1101,7 @@ def main():
         and "Content-Security-Policy:" in headers_txt
         and "Content-Security-Policy-Report-Only:" not in headers_txt
         and "Cross-Origin-Opener-Policy:" in headers_txt
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     # [v138] Python AST undefined-global check across core backend scripts (catches NameError like undefined KST at test time)
@@ -1332,7 +1332,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1402,7 +1402,7 @@ def main():
         and "dajavata_scorecard.js?v=" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v159" in sw_txt
+        and "dajavata-static-v160" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1482,7 +1482,7 @@ def main():
         and "chart_formula_engine.js?v=" in idx_html
         and "chart_formula_vault.js?v=" in idx_html
         and "chart_formula_studio.js?v=" in idx_html
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     check(
@@ -1504,7 +1504,7 @@ def main():
         and "resolveDynamicPlotName" in cfs_js
         and "resolveDynamicFormulaName" in cfs_js
         and "syncPopDynamicLabels" in cfs_js
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     cql3_path = DIST / "chart_quant_lab_v3.js"
@@ -1552,7 +1552,7 @@ def main():
         and "/chart_quant_lab_v3.js" in headers_txt
         and "dajavata_chart_quant_lab_v3" in tr_js
         and "formula_library.json?v=8" in cfv_js
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     check(
@@ -1621,7 +1621,7 @@ def main():
         and "book-reading-tracker" in app_js
         and "mh-portfolio-triage-strip" in ch_js
         and "rawTrim.startsWith('>')" in pro_js
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     # [v149] External Cross-Audit 37-Bug Fix & 5-Upgrade Master Package (S1, S2, A1, A2, B1)
@@ -1726,7 +1726,7 @@ def main():
         and "update_llms_full_and_rss" in gen_seo_py
         and "class=\"pill-link\" href=\"/briefing/\"" in gen_seo_py
         and "periodFallback" in main_py
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     # [v153] Option C Full Master Package (46 Audited Bugs Fixed + 12 Zero-Regression Upgrades U-01..U-12 + 264 Permanent Theme SEO)
@@ -1788,7 +1788,7 @@ def main():
         and "mimeOk" in sw_txt
         and "form-action 'self'" in hdr_txt
         and "lxml" in req_txt
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     v154_css = (DIST / "design_tokens_v154.css").read_text(encoding="utf-8")
@@ -1804,9 +1804,9 @@ def main():
         and "DajavataFloating" in fl_js
         and "DajavataFloating.positionPopover" in cfs_js
         and "tabular-nums" in v154_css
-        and "design_tokens_v154.css?v=5" in idx_html
+        and "design_tokens_v154.css?v=6" in idx_html
         and "vendor/dajavata-floating.min.js?v=1" in idx_html
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     check(
@@ -1817,7 +1817,7 @@ def main():
         and (ROOT / "tests" / "layout_regression_gate.py").exists()
         and "nw-ticker-chart-btn" in v154_css
         and "cs-theme-badge" in v154_css
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata-static-v160" in sw_txt,
     )
 
     vis_js = (DIST / "dajavata_visual_v157.js").read_text(encoding="utf-8")
@@ -1836,8 +1836,8 @@ def main():
         and "data-uplot-series" in ch_js
         and "DajavataFloating.positionPopover" in cs_js
         and "DajavataFloating.positionPopover" in sc_js
-        and "dajavata_visual_v157.js?v=1" in idx_html
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata_visual_v157.js?v=2" in idx_html
+        and "dajavata-static-v160" in sw_txt,
     )
 
     check(
@@ -1857,10 +1857,10 @@ def main():
         and "dj-sc-masters-grid" in sc_js
         and "sb-quant-intel-strip" in v154_css
         and "dj-sc-masters-card" in v154_css
-        and "dajavata_suite.js?v=35" in idx_html
-        and "dajavata_scorecard.js?v=9" in idx_html
-        and "app.js?v=110" in idx_html
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata_suite.js?v=36" in idx_html
+        and "dajavata_scorecard.js?v=10" in idx_html
+        and "app.js?v=111" in idx_html
+        and "dajavata-static-v160" in sw_txt,
     )
 
     check(
@@ -1873,8 +1873,44 @@ def main():
         and "market_note.js?v=30" in idx_html
         and "chart_scanner.js?v=125" in idx_html
         and "chart_multichart.js?v=10" in idx_html
-        and "dajavata_pro.js?v=39" in idx_html
-        and "dajavata-static-v159" in sw_txt,
+        and "dajavata_pro.js?v=40" in idx_html
+        and "dajavata-static-v160" in sw_txt,
+    )
+
+    check(
+        "v160 Stage 1 Master (All 7 P0s + 2027 Rollover/Holiday Guard + Home uPlot/Light Legend/ECharts/News/Pro/Scorecard/Backend P1s)",
+        "nativeLastPrice" in suite_js
+        and "while (rem < 0 && guard < 200)" in suite_js
+        and "omittedHeavyKeys" in tr_js
+        and "d.priceInfos || d.candles" in tr_js
+        and "c.closePrice ?? c.close" in tr_js
+        and "cfV.getActiveFormulas === 'function'" in cql_js
+        and "cfV.getActiveIds" not in cql_js
+        and "def _get_yahoo_crumb_auth(" in main_py
+        and "def _cache_set(" in main_py
+        and '.replace("배", "")' in main_py
+        and "_ipHashes" in main_py
+        and "krx_bizdate" in read_text(BACKEND / "update_market_indices.py")
+        and "krx_bizdate" in gen_seo_py
+        and "_fix_ipo_rollover_date" in read_text(BACKEND / "update_market_note.py")
+        and read_text(BACKEND / "update_market_note.py") == read_text(ROOT / "update_market_note.py")
+        and not (DIST / "briefing" / "2026-12-25.html").exists()
+        and "getElementById('main-home-dashboard')" in vis_js
+        and "ResizeObserver" in vis_js
+        and "nodeClick: false" in vis_js
+        and "window.DajavataApp.openTheme" in vis_js
+        and "background-color: #dc2626 !important;" not in v154_css
+        and "function isMainHomeVisible(" in ch_js
+        and "height:${hmHeight}px;" in ch_js
+        and "const prevBrief = briefingData || {};" in app_js
+        and "if (state.liveRefreshing) return;" in nw_js
+        and "if (state.focusedIdx < 0 || state.focusedIdx >= cards.length) return;" in nw_js
+        and "'formula-vault-container'" in pro_js
+        and "getElementById('formula-vault-container')" in tr_js
+        and "candles.length >= 15 ? 18 : 10" in sc_js
+        and 'id="dj-sc-pop-masters-grid"' in sc_js
+        and "calc(100vw - 24px)" in sc_css
+        and "dajavata-static-v160" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

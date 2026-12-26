@@ -1914,6 +1914,8 @@
                 const v = rets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, rets.length - 1);
                 vol = Math.sqrt(v) * Math.sqrt(effPeriodsPerYear) * 100;
             }
+            const rawOrigArr = Array.isArray(seriesMap[h.code]) ? seriesMap[h.code] : [];
+            const lastNativePx = rawOrigArr.length > 0 ? Number(rawOrigArr[rawOrigArr.length - 1].close) : NaN;
             const lastRawPx = ownClose.length > 0 ? ownClose[ownClose.length - 1] : px[px.length - 1];
             return {
                 code: h.code,
@@ -1924,6 +1926,7 @@
                 vol,
                 contrib: h.w * totRet,
                 lastPrice: Number.isFinite(lastRawPx) ? lastRawPx : 0,
+                nativeLastPrice: Number.isFinite(lastNativePx) && lastNativePx > 0 ? lastNativePx : (Number.isFinite(lastRawPx) ? lastRawPx : 0),
                 isUs: isUsStockSafe(h.code),
             };
         });
@@ -2035,10 +2038,21 @@
             const order = exact.map((v, i) => ({ i, frac: v - Math.floor(v) })).sort((a, b) => b.frac - a.frac);
             for (let k = 0; k < rem; k++) floors[order[k % n].i] += 1;
         } else if (rem < 0) {
-            const order = floors.map((v, i) => ({ i, v })).sort((a, b) => b.v - a.v);
-            for (let k = 0; k < -rem; k++) {
-                const idx = order[k % n].i;
-                if (floors[idx] > 1) floors[idx] -= 1;
+            // [v160 P1-19] Always decrement the current largest weight > 1 so integer weights strictly sum to 100%
+            let guard = 0;
+            while (rem < 0 && guard < 200) {
+                guard++;
+                let maxIdx = -1;
+                let maxVal = 1;
+                for (let i = 0; i < n; i++) {
+                    if (floors[i] > maxVal) {
+                        maxVal = floors[i];
+                        maxIdx = i;
+                    }
+                }
+                if (maxIdx < 0) break;
+                floors[maxIdx] -= 1;
+                rem += 1;
             }
         }
         return floors;
@@ -2165,13 +2179,13 @@
         };
     }
 
-    // [v158 A-03] DiscreteAllocation (실매수 정수 주수 & 잔여 현금 계산기)
+    // [v158 A-03 / v160 P0-01] DiscreteAllocation (uses nativeLastPrice so US stocks are never double-FX converted)
     function computeDiscreteAllocation(assetStats, weightsPct, budgetKrw, fxRate) {
         const budget = Math.max(0, Number(budgetKrw) || 0);
         const fx = (Number(fxRate) > 500 && Number(fxRate) < 3000) ? Number(fxRate) : 1380;
         const rows = (assetStats || []).map((a, i) => {
             const wPct = Math.max(0, Number(weightsPct[i]) || 0);
-            const rawPx = Number(a.lastPrice) || 0;
+            const rawPx = Number(a.nativeLastPrice != null ? a.nativeLastPrice : a.lastPrice) || 0;
             const unitKrw = a.isUs ? rawPx * fx : rawPx;
             const targetKrw = budget * (wPct / 100);
             const shares = unitKrw > 0 ? Math.floor(targetKrw / unitKrw) : 0;
@@ -3075,10 +3089,12 @@
             `}
         `;
 
-        // 이벤트 바인딩 ([v150 P1-20] Clear stale compareSession when user explicitly selects a preset)
+        // 이벤트 바인딩 ([v150 P1-20 / v160 P1-20] Clear stale compareSession, blViews & allocMode on preset switch)
         targetEl.querySelectorAll('[data-xray-preset]').forEach(btn => {
             btn.addEventListener('click', () => {
                 xrayState.compareSession = null;
+                xrayState.blViews = {};
+                xrayState.allocMode = 'current';
                 const p = btn.getAttribute('data-xray-preset');
                 if (p === 'watchlist_val') {
                     try {
@@ -3190,7 +3206,13 @@
 
         const bindSel = (id, key, isNum) => {
             const el = targetEl.querySelector(id);
-            if (el) el.addEventListener('change', () => { xrayState[key] = isNum ? Number(el.value) : el.value; saveXRayState(true); });
+            if (el) el.addEventListener('change', () => {
+                xrayState[key] = isNum ? Number(el.value) : el.value;
+                saveXRayState(true);
+                if (key === 'initialMan' && xrayState.result) {
+                    renderPortfolioXRay(targetEl);
+                }
+            });
         };
         bindSel('#dj-xr-days', 'days', true);
         bindSel('#dj-xr-init', 'initialMan', true);
@@ -3268,6 +3290,8 @@
                 } else {
                     syncXRayFromStorage(true);
                 }
+                xrayState.blViews = {};
+                xrayState.allocMode = 'current';
                 xrayState.result = null;
                 xrayState.error = '';
                 renderPortfolioXRay(targetEl);
@@ -3373,6 +3397,9 @@
                     name: h.name,
                     weight: blRes.weights[i]
                 }));
+                // [v160 P1-20] Reset blViews after applying BL weights to avoid compounding +10%/-10% on re-render
+                xrayState.blViews = {};
+                xrayState.allocMode = 'current';
                 xrayState.error = '';
                 renderPortfolioXRay(targetEl);
                 const runNow = targetEl.querySelector('#dj-xr-run');
@@ -4498,6 +4525,8 @@
 
     function reloadFromStorage() {
         xrayState.compareSession = null;
+        xrayState.blViews = {};
+        xrayState.allocMode = 'current';
         syncXRayFromStorage(true);
         syncCalcFromStorage(true);
     }
@@ -5286,6 +5315,8 @@
                 xrayState.compareSession.label = label || '비교 포트폴리오';
             }
             xrayState.holdings = normalized;
+            xrayState.blViews = {};
+            xrayState.allocMode = 'current';
             xrayState.result = null;
             xrayState.error = '';
 

@@ -6,6 +6,7 @@ Dajavata Global Market Indices & KR Top-600 Snapshot Updater
   data/, dajavata_backend/data/, dajavata/dist/data/
 """
 import os
+import re
 import json
 import datetime
 import urllib.parse
@@ -390,19 +391,41 @@ def build_daily_briefing(payload, base_dir):
     )
     bullets = [f"🔥 {t['name']} {t['day1']:+.2f}%" for t in top_themes[:4]]
     now_str = payload.get("updated_at") or datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
-    # [v153 P1-22] Roll weekend briefing date back to Friday so Sat/Sun runs never pollute rolling 14-day trading archive
-    brief_dt = datetime.datetime.now(KST)
-    try:
-        brief_dt = datetime.datetime.strptime(now_str[:10], "%Y-%m-%d").replace(tzinfo=KST)
-    except Exception:
-        pass
-    if brief_dt.weekday() == 5:
-        brief_dt -= datetime.timedelta(days=1)
-    elif brief_dt.weekday() == 6:
-        brief_dt -= datetime.timedelta(days=2)
+    # [v160 P0-06] Use official KRX dealTrendInfo.bizdate so holidays (12/25, 12/31, 01/01) & weekends never emit fake briefing dates
+    krx_biz_ymd = str(payload.get("krx_bizdate") or "").strip()
+    if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", krx_biz_ymd):
+        try:
+            _r_bz = requests.get(
+                "https://m.stock.naver.com/api/index/KOSPI/basic",
+                headers={"User-Agent": "Mozilla/5.0"},
+                timeout=6,
+            )
+            if _r_bz.status_code == 200:
+                _j_bz = _r_bz.json() or {}
+                _raw_bz = str((_j_bz.get("dealTrendInfo") or {}).get("bizdate") or _j_bz.get("localTradedAt") or "").strip()
+                if len(_raw_bz) >= 8 and _raw_bz[:8].isdigit():
+                    krx_biz_ymd = f"{_raw_bz[:4]}-{_raw_bz[4:6]}-{_raw_bz[6:8]}"
+                elif re.match(r"20\d{2}-\d{2}-\d{2}", _raw_bz[:10]):
+                    krx_biz_ymd = _raw_bz[:10]
+        except Exception:
+            pass
+    if re.fullmatch(r"20\d{2}-\d{2}-\d{2}", krx_biz_ymd):
+        payload["krx_bizdate"] = krx_biz_ymd
+        brief_ymd = krx_biz_ymd
+    else:
+        brief_dt = datetime.datetime.now(KST)
+        try:
+            brief_dt = datetime.datetime.strptime(now_str[:10], "%Y-%m-%d").replace(tzinfo=KST)
+        except Exception:
+            pass
+        if brief_dt.weekday() == 5:
+            brief_dt -= datetime.timedelta(days=1)
+        elif brief_dt.weekday() == 6:
+            brief_dt -= datetime.timedelta(days=2)
+        brief_ymd = brief_dt.strftime("%Y-%m-%d")
     return {
         "available": True,
-        "date": brief_dt.strftime("%Y-%m-%d"),
+        "date": brief_ymd,
         "updated_at": now_str[11:16] + " KST",
         "headline": headline,
         "summary": summary,

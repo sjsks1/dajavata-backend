@@ -1135,21 +1135,29 @@
                         if (idbF) stores['dajavata_formula_vault_v1'] = this.redactFormulaVaultForVisitor(idbF);
                     } catch (e) {}
                 }
-                // [v153 P1-14] Prevent multi-MB IDB blobs from exhausting 5MB localStorage quota inside rollback ring
+                // [v153 P1-14 / v160 P0-03] Record omittedHeavyKeys so rollbackLatest() never deletes >240KB drawings/formulas
                 const compactStores = { ...stores };
+                const omittedHeavyKeys = [];
                 for (const heavyK of ['dajavata_user_drawings_v1', 'dajavata_formula_vault_v1']) {
                     if (heavyK in compactStores) {
                         try {
                             const sz = JSON.stringify(compactStores[heavyK]).length;
-                            if (sz > 240000) delete compactStores[heavyK];
-                        } catch (e) { delete compactStores[heavyK]; }
+                            if (sz > 240000) {
+                                delete compactStores[heavyK];
+                                omittedHeavyKeys.push(heavyK);
+                            }
+                        } catch (e) {
+                            delete compactStores[heavyK];
+                            omittedHeavyKeys.push(heavyK);
+                        }
                     }
                 }
                 const snap = {
                     id: 'rb_' + Date.now(),
                     createdAt: new Date().toISOString(),
                     reason,
-                    stores: compactStores
+                    stores: compactStores,
+                    omittedHeavyKeys
                 };
                 const ring = this.loadRollbackSnapshots();
                 ring.unshift(snap);
@@ -1240,8 +1248,9 @@
                 return;
             }
             const snapshotKeySet = new Set(keys);
+            const omittedSet = new Set(Array.isArray(latest.omittedHeavyKeys) ? latest.omittedHeavyKeys : []);
             for (const { key } of this.WORKSPACE_VAULT_KEYS) {
-                if (!snapshotKeySet.has(key)) {
+                if (!snapshotKeySet.has(key) && !omittedSet.has(key)) {
                     try { localStorage.removeItem(key); } catch (e) {}
                     if (key === 'dajavata_user_drawings_v1') {
                         if (window.DajavataDrawingsVault && typeof window.DajavataDrawingsVault.importAll === 'function') {
@@ -4729,12 +4738,16 @@
                         if (!selectedStockCode || !(entryVal > 0)) return '';
                         const gCache = window._twGarchVolCache || (window._twGarchVolCache = {});
                         const gKey = String(selectedStockCode).toUpperCase();
-                        const cached = gCache[gKey];
+                        let cached = gCache[gKey];
+                        if (cached && cached.unavailable && cached.ts && (Date.now() - cached.ts > 60000)) {
+                            delete gCache[gKey];
+                            cached = null;
+                        }
                         if (!cached && !gCache[`__loading_${gKey}`]) {
                             gCache[`__loading_${gKey}`] = true;
                             const computeGarchFromCandles = (candles) => {
                                 const closes = (Array.isArray(candles) ? candles : [])
-                                    .map(c => Number(c && (c.close ?? c.c)))
+                                    .map(c => Number(c && (c.closePrice ?? c.close ?? c.c)))
                                     .filter(v => Number.isFinite(v) && v > 0);
                                 if (closes.length < 25) return null;
                                 const rets = [];
@@ -4753,17 +4766,18 @@
                                 const volRatio = sampleAnnPct > 0.1 ? (annVolPct / sampleAnnPct) : 1.0;
                                 return { dailySigmaPct, annVolPct, sampleAnnPct, volRatio, bars: closes.length };
                             };
-                            const apiBase = (window.DAJAVATA_API_BASE || 'https://dajavata-backend.onrender.com').replace(/\/+$/, '');
+                            const isLocalHost = (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+                            const apiBase = (window.DAJAVATA_API_BASE || (isLocalHost ? 'http://localhost:8001' : 'https://dajavata-backend.onrender.com')).replace(/\/+$/, '');
                             const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-                            const tm = ac ? setTimeout(() => ac.abort(), 14000) : null;
+                            const tm = ac ? setTimeout(() => ac.abort(), 28000) : null;
                             fetch(`${apiBase}/api/chart/${encodeURIComponent(gKey)}?periodType=dayCandle&count=120`, ac ? { signal: ac.signal } : {})
                                 .then(r => r && r.ok ? r.json() : null)
                                 .then(d => {
-                                    const arr = Array.isArray(d) ? d : (d && (d.candles || d.data || d.items));
+                                    const arr = Array.isArray(d) ? d : (d && (d.priceInfos || d.candles || d.data || d.items));
                                     const g = computeGarchFromCandles(arr);
-                                    gCache[gKey] = g || { unavailable: true };
+                                    gCache[gKey] = g || { unavailable: true, ts: Date.now() };
                                 })
-                                .catch(() => { gCache[gKey] = { unavailable: true }; })
+                                .catch(() => { gCache[gKey] = { unavailable: true, ts: Date.now() }; })
                                 .finally(() => {
                                     if (tm) clearTimeout(tm);
                                     delete gCache[`__loading_${gKey}`];
@@ -8631,11 +8645,15 @@
 
             // 기존 테마 테이블 뷰, 차트 스캐너 뷰, 퀀트 허브 뷰, 커뮤니티 뷰, 프로 뷰는 감추고 트레이더 룸 표시
             defaultView.style.display = 'none';
-            if (scannerView) scannerView.style.display = 'none';
+            if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+            else if (scannerView) scannerView.style.display = 'none';
+            const fvView = document.getElementById('formula-vault-container');
+            if (fvView) fvView.style.display = 'none';
             if (quantHubView) quantHubView.style.display = 'none';
             if (communityView) communityView.style.display = 'none';
             if (proView) proView.style.display = 'none';
             if (marketNoteView) marketNoteView.style.display = 'none';
+            if (document.body) document.body.style.overflow = '';
             if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
             else {
                 const nwEl = document.getElementById('news-wire-container');

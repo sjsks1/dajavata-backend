@@ -622,7 +622,7 @@
         const forceRefresh = !!options.forceRefresh;
         const isPoll = !!options.isPoll;
 
-        if (state.liveRefreshing && (forceRefresh || !isPoll)) return;
+        if (state.liveRefreshing) return;
 
         // 1. Fast paint from static cache on first open
         if (!state.items.length && !forceRefresh) {
@@ -709,6 +709,14 @@
         if (state.pollTimer) {
             clearInterval(state.pollTimer);
             state.pollTimer = null;
+        }
+        if (state._warmingTimer) {
+            clearTimeout(state._warmingTimer);
+            state._warmingTimer = null;
+        }
+        if (slowNoticeTimer) {
+            clearTimeout(slowNoticeTimer);
+            slowNoticeTimer = null;
         }
     }
 
@@ -1394,7 +1402,8 @@
                 };
                 if (e.key === 'j' || e.key === 'J') { e.preventDefault(); setFocus(state.focusedIdx + 1); return; }
                 if (e.key === 'k' || e.key === 'K') { e.preventDefault(); setFocus(state.focusedIdx <= 0 ? 0 : state.focusedIdx - 1); return; }
-                const curCard = cards[state.focusedIdx >= 0 && state.focusedIdx < cards.length ? state.focusedIdx : 0];
+                if (state.focusedIdx < 0 || state.focusedIdx >= cards.length) return;
+                const curCard = cards[state.focusedIdx];
                 if (!curCard) return;
                 if (e.key === 's' || e.key === 'S') {
                     // [v153 P1-06] Query real bookmark attribute [data-nw-bookmark]

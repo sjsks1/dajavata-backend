@@ -13228,7 +13228,9 @@
                             requestAnimationFrame(() => { try { state.redrawCallback(); } catch (e) {} });
                         }
                         const cfV = window.ChartFormulaVault;
-                        const cfActiveIds = (cfV && typeof cfV.getActiveIds === 'function') ? cfV.getActiveIds() : [];
+                        const cfActiveIds = (cfV && typeof cfV.getActiveFormulas === 'function')
+                            ? cfV.getActiveFormulas().map(f => f.id).filter(Boolean)
+                            : [];
                         const cfParamsById = {};
                         if (cfV && typeof cfV.getById === 'function') {
                             cfActiveIds.forEach(fid => {

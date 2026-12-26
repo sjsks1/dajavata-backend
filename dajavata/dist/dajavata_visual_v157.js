@@ -120,9 +120,20 @@
     // ------------------------------------------------------------------------
     // B-03: uPlot 2x Retina Interactive Sparklines for Home Global Indices
     // ------------------------------------------------------------------------
+    let _uplotResizeObs = null;
+
     function destroyUplots() {
-        _activeUplots.forEach(u => {
-            try { u.destroy(); } catch (e) {}
+        if (_uplotResizeObs) {
+            try { _uplotResizeObs.disconnect(); } catch (e) {}
+            _uplotResizeObs = null;
+        }
+        _activeUplots.forEach(item => {
+            const u = item && item.u ? item.u : item;
+            const host = item && item.host ? item.host : null;
+            const svg = item && item.svg ? item.svg : null;
+            try { if (u && typeof u.destroy === 'function') u.destroy(); } catch (e) {}
+            try { if (host && host.parentNode) host.parentNode.removeChild(host); } catch (e) {}
+            try { if (svg) svg.style.display = ''; } catch (e) {}
         });
         _activeUplots = [];
     }
@@ -136,6 +147,8 @@
         const light = isLight();
 
         wraps.forEach(wrap => {
+            // Remove any stale .mh-uplot-host left over from prior hydration
+            wrap.querySelectorAll('.mh-uplot-host').forEach(el => el.remove());
             const rawSeries = wrap.getAttribute('data-uplot-series') || '';
             const pts = rawSeries.split(',').map(Number).filter(v => Number.isFinite(v));
             if (pts.length < 3) return;
@@ -218,13 +231,31 @@
 
             try {
                 const u = new window.uPlot(opts, [xs, pts], host);
-                _activeUplots.push(u);
+                _activeUplots.push({ u, wrap, host, svg: svgFallback });
                 if (svgFallback) svgFallback.style.display = 'none';
                 wrap.insertBefore(host, wrap.firstChild);
             } catch (e) {
                 if (svgFallback) svgFallback.style.display = 'block';
             }
         });
+        if (_activeUplots.length && typeof ResizeObserver === 'function') {
+            let rTimer = null;
+            _uplotResizeObs = new ResizeObserver(() => {
+                if (rTimer) clearTimeout(rTimer);
+                rTimer = setTimeout(() => {
+                    _activeUplots.forEach(item => {
+                        if (!item || !item.u || !item.wrap || !document.body.contains(item.wrap)) return;
+                        const w = Math.floor(item.wrap.getBoundingClientRect().width || 0);
+                        if (w >= 100 && Math.abs(w - (item.u.width || 0)) >= 4) {
+                            try { item.u.setSize({ width: w, height: 54 }); } catch (e) {}
+                        }
+                    });
+                }, 90);
+            });
+            _activeUplots.forEach(item => {
+                if (item.wrap) try { _uplotResizeObs.observe(item.wrap); } catch (e) {}
+            });
+        }
     }
 
     // ------------------------------------------------------------------------
@@ -380,8 +411,8 @@
             };
             chart.setOption(option);
             chart.on('click', (params) => {
-                if (params && params.name && typeof window.openThemeByName === 'function') {
-                    window.openThemeByName(params.name);
+                if (params && params.name && window.DajavataApp && typeof window.DajavataApp.openTheme === 'function') {
+                    window.DajavataApp.openTheme(params.name);
                 } else if (params && params.name) {
                     const rowBtn = document.querySelector(`.mh-rrg-list-row[data-rrg-theme="${CSS.escape(params.name)}"]`);
                     if (rowBtn) rowBtn.click();
@@ -427,6 +458,7 @@
             const chart = echarts.init(hostEl, null, { renderer: 'canvas' });
             _tmChartInst = chart;
 
+            const isThemeTab = payload.tab === 'THEME';
             const ecData = payload.tree.slice(0, 28).map(sec => {
                 const children = (sec.stocks || []).slice(0, 18).map(st => {
                     const chg = Number(st.chg ?? st.day1 ?? 0);
@@ -435,6 +467,7 @@
                         name: st.name || st.code,
                         value: [cap, chg, Number(st.price || 0)],
                         code: st.code,
+                        isTheme: !!(isThemeTab || st.isTheme),
                         stockObj: st,
                         itemStyle: { color: mapChangeToColor(chg, light) }
                     };
@@ -461,10 +494,11 @@
                         const chg = Number(v[1] || 0);
                         const px = Number(v[2] || 0);
                         const col = chg >= 0 ? (light ? '#be123c' : '#f43f5e') : (light ? '#0369a1' : '#38bdf8');
+                        const isTh = !!(isThemeTab || d.isTheme);
                         return `<div style="font-variant-numeric:tabular-nums;">
-                            <div style="font-weight:800;">${escHtml(d.name)} <span style="opacity:0.7; font-size:11px;">${escHtml(d.code)}</span></div>
-                            <div style="margin-top:3px;">등락률: <b style="color:${col};">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</b>${px > 0 ? ` · 현재가 <b>${px.toLocaleString()}</b>` : ''}</div>
-                            <div style="font-size:10.5px; color:#38bdf8; margin-top:3px;">클릭 시 종목 종합 브리핑 열기 →</div>
+                            <div style="font-weight:800;">${escHtml(d.name)}${!isTh ? ` <span style="opacity:0.7; font-size:11px;">${escHtml(d.code)}</span>` : ''}</div>
+                            <div style="margin-top:3px;">등락률: <b style="color:${col};">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</b>${(!isTh && px > 0) ? ` · 현재가 <b>${px.toLocaleString()}</b>` : ''}</div>
+                            <div style="font-size:10.5px; color:#38bdf8; margin-top:3px;">${isTh ? '클릭 시 테마 상세 종목 열기 →' : '클릭 시 종목 종합 브리핑 열기 →'}</div>
                         </div>`;
                     }
                 },
@@ -512,7 +546,8 @@
                     },
                     levels: [
                         { itemStyle: { borderColor: light ? '#cbd5e1' : '#1e293b', borderWidth: 2, gapWidth: 3 } },
-                        { itemStyle: { borderColor: light ? '#e2e8f0' : '#0f172a', borderWidth: 1, gapWidth: 1 } }
+                        { itemStyle: { borderColor: light ? '#e2e8f0' : '#0f172a', borderWidth: 1, gapWidth: 1 } },
+                        { nodeClick: false, itemStyle: { borderColor: light ? '#ffffff' : '#0b0f19', borderWidth: 1, gapWidth: 1 } }
                     ],
                     data: ecData
                 }]
@@ -521,6 +556,12 @@
             chart.on('click', (params) => {
                 const d = params && params.data;
                 if (d && d.code) {
+                    if (isThemeTab || d.isTheme) {
+                        if (window.DajavataApp && typeof window.DajavataApp.openTheme === 'function') {
+                            window.DajavataApp.openTheme(d.name);
+                        }
+                        return;
+                    }
                     if (typeof window.openStockBriefingModal === 'function') {
                         window.openStockBriefingModal(d.stockObj || { code: d.code, name: d.name });
                     } else if (typeof window.openInDajavataScanner === 'function') {
@@ -544,18 +585,25 @@
         const rrgBtn = scope.querySelector('#mh-rrg-echarts-toggle');
         const rrgSvg = scope.querySelector('#mh-rrg-svg-scroll');
         const rrgEcBox = scope.querySelector('#mh-rrg-echarts-box');
+        const rrgZoomBar = scope.querySelector('#mh-rrg-zoom-bar');
         if (rrgBtn && rrgSvg && rrgEcBox) {
             const syncRrgMode = () => {
                 rrgBtn.classList.toggle('is-active', _rrgModeEcharts);
                 rrgBtn.setAttribute('aria-pressed', _rrgModeEcharts ? 'true' : 'false');
                 if (_rrgModeEcharts) {
                     rrgSvg.style.display = 'none';
+                    if (rrgZoomBar) rrgZoomBar.style.display = 'none';
                     rrgEcBox.style.display = 'block';
                     renderRrgECharts(rrgEcBox);
                 } else {
                     disposeRrgChart();
                     rrgEcBox.style.display = 'none';
                     rrgSvg.style.display = 'block';
+                    if (rrgZoomBar) {
+                        const fitBtn = scope.querySelector('#mh-rrg-fit-toggle');
+                        const isFit = fitBtn && fitBtn.getAttribute('data-fit') === '1';
+                        rrgZoomBar.style.display = isFit ? 'none' : 'flex';
+                    }
                 }
             };
             rrgBtn.addEventListener('click', () => {
@@ -603,7 +651,7 @@
             const nowLight = isLight();
             if (nowLight === lastLight) return;
             lastLight = nowLight;
-            const homeRoot = document.getElementById('community-hub-container') || document;
+            const homeRoot = document.getElementById('main-home-dashboard') || document;
             hydrateIndexSparklines(homeRoot);
             if (_rrgModeEcharts) {
                 const el = document.getElementById('mh-rrg-echarts-box');

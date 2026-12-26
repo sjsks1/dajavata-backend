@@ -187,8 +187,8 @@
             leadNotes.push(isUs ? '미국 개별/빅테크 섹터 기준' : '독립 개별주 (테마 미편입)');
         }
 
-        // 5. 리스크·촉매 위생 (0..20)
-        let riskScore = 18;
+        // 5. 리스크·촉매 위생 (0..20) — [v160 P1-22] Neutral 10 when candles < 15 so missing data never inflates Marks pass
+        let riskScore = candles.length >= 15 ? 18 : 10;
         const riskNotes = [];
         if (candles.length >= 15) {
             let trSum = 0;
@@ -200,6 +200,8 @@
             if (atrPct >= 6.5) { riskScore -= 5; riskNotes.push(`고변동성 주의(ATR ${atrPct.toFixed(1)}%)`); }
             else if (atrPct >= 4.2) { riskScore -= 2; riskNotes.push(`변동성 보통(ATR ${atrPct.toFixed(1)}%)`); }
             else { riskNotes.push(`안정 변동성(ATR ${atrPct.toFixed(1)}%)`); }
+        } else {
+            riskNotes.push('일봉 변동성 미로딩 (중립 10점)');
         }
         try {
             if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function') {
@@ -275,15 +277,16 @@
         `;
     }
 
-    // [v158 A-04] 4-Masters Quantitative Checklist (0-LLM deterministic rules from 5-Axis Scorecard)
-    function buildMastersChecklistHtml(res) {
+    // [v158 A-04 / v160 P1-22] 4-Masters Quantitative Checklist (0-LLM deterministic rules, strict finite-zero guard)
+    function buildMastersChecklistHtml(res, isPopover = false) {
         const axMap = {};
         (res.axes || []).forEach(a => { axMap[a.key] = a; });
-        const tr = (axMap.trend && axMap.trend.score) || 10;
-        const fl = (axMap.flow && axMap.flow.score) || 10;
-        const vl = (axMap.value && axMap.value.score) || 10;
-        const ld = (axMap.lead && axMap.lead.score) || 10;
-        const rk = (axMap.risk && axMap.risk.score) || 10;
+        const getAx = (k) => (axMap[k] && Number.isFinite(Number(axMap[k].score))) ? Number(axMap[k].score) : 10;
+        const tr = getAx('trend');
+        const fl = getAx('flow');
+        const vl = getAx('value');
+        const ld = getAx('lead');
+        const rk = getAx('risk');
 
         const gradeOf = (s) => s >= 14 ? { tone: 'pass', badge: '✅ 통과' } : (s >= 10 ? { tone: 'mid', badge: '🟡 보통' } : { tone: 'warn', badge: '⚠️ 주의' });
         const masters = [
@@ -309,8 +312,9 @@
             }
         ];
         const passCnt = masters.filter(m => m.score >= 14).length;
+        const gridIdAttr = isPopover ? 'id="dj-sc-pop-masters-grid"' : 'id="dj-sc-masters-grid"';
         return `
-            <div id="dj-sc-masters-grid" class="dj-sc-masters-wrap">
+            <div ${gridIdAttr} class="dj-sc-masters-wrap">
                 <div class="dj-sc-masters-head">
                     <span>🏛️ 4대 투자 대가 관점 정량 체크리스트</span>
                     <span class="dj-sc-masters-cnt">${passCnt} / 4 통과</span>
@@ -362,7 +366,7 @@
                         `).join('')}
                     </div>
                 </div>
-                ${buildMastersChecklistHtml(res)}
+                ${buildMastersChecklistHtml(res, isPop)}
                 <div class="dj-sc-foot">
                     <span>※ 과거 시세·수급·기술 지표 기반의 정량 참고 지수이며, 특정 종목의 매수·매도 권유가 아닙니다.</span>
                 </div>
@@ -422,9 +426,9 @@
             </div>
         `;
         document.body.appendChild(bd);
-        // [v157 B-06] Optional Floating UI anchor positioning when anchorEl provided
+        // [v157 B-06 / v160 P1-22] Floating UI anchor on desktop only (mobile <=768px centers inside viewport cleanly)
         let cleanupFloat = null;
-        if (safeCtx.anchorEl && window.DajavataFloating && typeof window.DajavataFloating.positionPopover === 'function') {
+        if (safeCtx.anchorEl && window.innerWidth > 768 && window.DajavataFloating && typeof window.DajavataFloating.positionPopover === 'function') {
             const boxEl = bd.querySelector('.dj-sc-popover-box');
             if (boxEl) {
                 boxEl.style.position = 'fixed';

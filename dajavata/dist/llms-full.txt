@@ -44,7 +44,7 @@
 
 <!-- AUTO-LIVE-INDEX-START -->
 ## 실시간 자동 갱신 시황 & 주도 테마 스냅샷 (2026-12-27)
-- [최신 데일리 증시 시황 브리핑](https://dajavata.com/briefing/2026-12-25)
+- [최신 데일리 증시 시황 브리핑](https://dajavata.com/briefing/2026-12-24)
 - [국내 증시 전체 주도 테마 허브](https://dajavata.com/themes/)
 - [창투사 관련주·대장주 (+8.15%)](https://dajavata.com/themes/theme-119)
 - [2026 하반기 신규상장 관련주·대장주 (+6.90%)](https://dajavata.com/themes/theme-615)

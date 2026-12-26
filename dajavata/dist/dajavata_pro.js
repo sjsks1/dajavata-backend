@@ -5196,8 +5196,8 @@
             });
         }
 
-        // 기존 7개 컨테이너 안전 숨김
-        ['default-view-container', 'trader-workspace-container', 'chart-scanner-container', 'quant-hub-container', 'community-hub-container', 'market-note-container', 'news-wire-container'].forEach(id => {
+        // 기존 8개 컨테이너 안전 숨김 ([v160 P1-21] formula-vault-container 포함)
+        ['default-view-container', 'trader-workspace-container', 'chart-scanner-container', 'formula-vault-container', 'quant-hub-container', 'community-hub-container', 'market-note-container', 'news-wire-container'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';
         });
