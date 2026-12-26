@@ -14657,15 +14657,28 @@
             const eid = enrichedSignals[i].engineId;
             countByEng[eid] = (countByEng[eid] || 0) + 1;
         }
+        // [v149 P2-04 / A2] O(N) bucket-indexed ±2-bar distinct engine confluence (10,000 signals: 594ms -> <2ms)
         if (data.engines.length >= 2) {
+            const posBuckets = new Map();
+            const negBuckets = new Map();
+            for (let i = 0; i < enrichedSignals.length; i++) {
+                const s = enrichedSignals[i];
+                if (!(s._barIdx >= 0) || !s.dir) continue;
+                const bMap = s.dir > 0 ? posBuckets : negBuckets;
+                let set = bMap.get(s._barIdx);
+                if (!set) { set = new Set(); bMap.set(s._barIdx, set); }
+                set.add(s.engineId);
+            }
             for (let i = 0; i < enrichedSignals.length; i++) {
                 const a = enrichedSignals[i];
                 if (!(a._barIdx >= 0) || !a.dir) continue;
+                const bMap = a.dir > 0 ? posBuckets : negBuckets;
                 const engSet = new Set([a.engineId]);
-                for (let j = 0; j < enrichedSignals.length; j++) {
-                    const b = enrichedSignals[j];
-                    if (b._barIdx >= 0 && b.dir === a.dir && Math.abs(a._barIdx - b._barIdx) <= 2) {
-                        engSet.add(b.engineId);
+                const baseIdx = a._barIdx;
+                for (let k = baseIdx - 2; k <= baseIdx + 2; k++) {
+                    const bSet = bMap.get(k);
+                    if (bSet) {
+                        bSet.forEach(eid => engSet.add(eid));
                     }
                 }
                 a.confluenceCount = engSet.size;
@@ -19509,6 +19522,43 @@
         runChartScannerUrlBoot();
     } else {
         document.addEventListener('DOMContentLoaded', runChartScannerUrlBoot);
+    }
+
+    // [v149 P2-05] Bidirectional oscillator hover -> main chart & sibling panels crosshair sync (RAF-throttled, loop-guarded)
+    if (!window._csOscHoverSyncBound) {
+        window._csOscHoverSyncBound = true;
+        let _oscSyncRaf = 0;
+        let _oscPendingDetail = null;
+        window.addEventListener('dajavata:osc-hover-time', (ev) => {
+            _oscPendingDetail = (ev && ev.detail) || { time: null, source: '' };
+            if (_oscSyncRaf) return;
+            _oscSyncRaf = requestAnimationFrame(() => {
+                _oscSyncRaf = 0;
+                const det = _oscPendingDetail || { time: null, source: '' };
+                const tVal = det.time != null ? det.time : null;
+                const src = String(det.source || '');
+                try {
+                    if (state.chart && state.candlestickSeries) {
+                        if (tVal != null && typeof state.chart.setCrosshairPosition === 'function') {
+                            const ds = state.currentDataset && state.currentDataset.candles;
+                            const hit = Array.isArray(ds) ? ds.find(c => String(c.time) === String(tVal)) : null;
+                            if (hit) state.chart.setCrosshairPosition(Number(hit.close) || 0, hit.time, state.candlestickSeries);
+                        } else if (tVal == null && typeof state.chart.clearCrosshairPosition === 'function') {
+                            state.chart.clearCrosshairPosition();
+                        }
+                    }
+                } catch (e) {}
+                if (src !== 'v1' && window.ChartQuantLab && typeof window.ChartQuantLab.syncCrosshairTime === 'function') {
+                    try { window.ChartQuantLab.syncCrosshairTime(tVal); } catch (e) {}
+                }
+                if (src !== 'v2' && window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') {
+                    try { window.ChartQuantLabV2.syncCrosshairTime(tVal); } catch (e) {}
+                }
+                if (src !== 'cfs' && window.ChartFormulaStudio && typeof window.ChartFormulaStudio.syncCrosshairTime === 'function') {
+                    try { window.ChartFormulaStudio.syncCrosshairTime(tVal); } catch (e) {}
+                }
+            });
+        });
     }
 
     // [M-5 / U-2] 지연 로드 및 외부 프록시 훅 동기화 이벤트

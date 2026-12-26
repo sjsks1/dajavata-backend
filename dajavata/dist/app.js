@@ -568,7 +568,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const VIEW_ALLOWED_URL_PARAMS = {
         home: ['view'],
-        scanner: ['view', 'code', 'symbol', 'tf', 'preset', 'ql', 'cmp', 'compare', 'market'],
+        scanner: ['view', 'code', 'symbol', 'tf', 'preset', 'ql', 'ql2', 'ql3', 'cmp', 'compare', 'market'],
         'formula-vault': ['view'],
         trader: ['view', 'tab', 'sub', 'code', 'action'],
         quant: ['view', 'tab', 'market', 'sub', 'cat', 'month', 'code'],
@@ -1622,11 +1622,23 @@ document.addEventListener('DOMContentLoaded', () => {
                         }
                     }
                     const qlParam = params.get('ql');
-                    if (qlParam && typeof window.ChartScanner.applyQuantKeys === 'function') {
+                    const ql2Param = params.get('ql2');
+                    const ql3Param = params.get('ql3');
+                    if (qlParam || ql2Param !== null || ql3Param !== null) {
                         _scannerQlTimer = setTimeout(() => {
                             _scannerQlTimer = null;
                             if (myRouteSeq !== _scannerRouteSeq || currentMode !== 'scanner') return;
-                            window.ChartScanner.applyQuantKeys(qlParam);
+                            if (qlParam && typeof window.ChartScanner.applyQuantKeys === 'function') {
+                                window.ChartScanner.applyQuantKeys(qlParam);
+                            }
+                            if (ql2Param !== null && window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
+                                const ql2Arr = ql2Param.split(',').map(s => s.trim()).filter(Boolean);
+                                window.ChartQuantLabV2.applyCustomKeys(ql2Arr, { persist: false });
+                            }
+                            if (ql3Param !== null && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') {
+                                const ql3Arr = ql3Param.split(',').map(s => s.trim()).filter(Boolean);
+                                window.ChartQuantLabV3.applyCustomKeys(ql3Arr, { persist: false });
+                            }
                         }, 160);
                     }
                     const activeCsSt = (window.ChartScanner && typeof window.ChartScanner.getState === 'function')

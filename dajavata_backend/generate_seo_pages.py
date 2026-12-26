@@ -229,15 +229,9 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         return []
 
     generated_urls = []
-    # Clean stale theme-*.html files that are no longer in top 50
-    keep_files = {"index.html"} | {f"theme-{t.get('theme_id')}.html" for _, _, _, t, _ in selected}
-    for old_f in THEMES_OUT.glob("theme-*.html"):
-        if old_f.name not in keep_files:
-            try:
-                old_f.unlink()
-            except Exception:
-                pass
+    written_files = {"index.html"}
 
+    # [v149 P1-25] Write all new pages first, then remove stale files only after complete generation
     # Build each Top 50 Theme Detail Page
     for rank_idx, (_, d1, d3, th, stocks) in enumerate(selected, start=1):
         tid = str(th.get("theme_id")).strip()
@@ -369,13 +363,23 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
       <h2>🔥 함께 주목받는 주도 테마</h2>
       <div class="pill-links">{"".join(related)}</div>
 
+      <h2>📚 후속 분석 · 시황 브리핑 &amp; 핵심 가이드</h2>
+      <div class="pill-links">
+        <a href="/briefing/">데일리 증시 시황 브리핑 아카이브</a>
+        <a href="/guide/chart-scanner">37대 퀀트 엔진 AI 차트 스캐너 가이드</a>
+        <a href="/guide/accumulation">외인·기관 추정 매집가 &amp; VPVR 가이드</a>
+        <a href="/guide/etf-compare">한·미 ETF 비교 &amp; RRG 자금순환 레이더</a>
+      </div>
+
       <div class="disclaimer">
         ※ 본 페이지는 한국거래소(KRX) 및 공개 시장 데이터 기반의 정량 정보 요약이며, 특정 테마나 종목의 매수·매도 권유가 아닙니다. 모든 투자 판단과 책임은 투자자 본인에게 있습니다.
       </div>
     </article>"""
 
         html_out = render_shell(title, desc, canonical, ld_obj, "themes", body_html)
-        (THEMES_OUT / f"theme-{tid}.html").write_text(html_out, encoding="utf-8")
+        fname = f"theme-{tid}.html"
+        (THEMES_OUT / fname).write_text(html_out, encoding="utf-8")
+        written_files.add(fname)
         generated_urls.append((canonical, today_ymd, "daily", "0.8"))
 
     # Build /themes/index.html Hub
@@ -425,6 +429,13 @@ def generate_theme_pages(today_ymd: str, themes_raw: list, details_map: dict) ->
         render_shell(hub_title, hub_desc, hub_canon, hub_ld, "themes", hub_body),
         encoding="utf-8",
     )
+    # [v149 P1-25] Remove stale theme-*.html ONLY after all new theme pages + index.html have been safely written
+    for old_f in THEMES_OUT.glob("theme-*.html"):
+        if old_f.name not in written_files:
+            try:
+                old_f.unlink()
+            except Exception:
+                pass
     generated_urls.insert(0, (hub_canon, today_ymd, "daily", "0.9"))
     print(f"[SEO] Generated /themes/index.html + {len(selected)} theme detail pages.")
     return generated_urls
@@ -666,8 +677,10 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
     return generated_urls
 
 
-def update_sitemap(new_urls: list, today_ymd: str) -> int:
+def update_sitemap(theme_urls: list, brief_urls: list, today_ymd: str) -> int:
     ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
+    replace_themes = bool(theme_urls)
+    replace_briefings = bool(brief_urls)
     existing = []
     if SITEMAP_PATH.is_file():
         try:
@@ -678,8 +691,10 @@ def update_sitemap(new_urls: list, today_ymd: str) -> int:
                 if loc_el is None or not loc_el.text:
                     continue
                 loc = loc_el.text.strip()
-                # Replace previously auto-generated /themes/* and /briefing/* entries cleanly
-                if loc.startswith(f"{SITE_ORIGIN}/themes/") or loc.startswith(f"{SITE_ORIGIN}/briefing/"):
+                # [v149 P1-24] Replace /themes/* or /briefing/* ONLY when that section generated valid URLs
+                if replace_themes and loc.startswith(f"{SITE_ORIGIN}/themes/"):
+                    continue
+                if replace_briefings and loc.startswith(f"{SITE_ORIGIN}/briefing/"):
                     continue
                 lm = (u.findtext(f"{{{ns}}}lastmod") or today_ymd).strip()
                 cf = (u.findtext(f"{{{ns}}}changefreq") or "weekly").strip()
@@ -703,7 +718,7 @@ def update_sitemap(new_urls: list, today_ymd: str) -> int:
 
     merged = []
     seen = set()
-    for row in existing + new_urls:
+    for row in existing + list(theme_urls or []) + list(brief_urls or []):
         if row[0] in seen:
             continue
         seen.add(row[0])
@@ -769,7 +784,7 @@ def main():
 
     theme_urls = generate_theme_pages(today_ymd, themes_raw, details_map)
     brief_urls = generate_briefing_pages(today_ymd, themes_raw, details_map, indices_raw, daily_brief)
-    total = update_sitemap(theme_urls + brief_urls, today_ymd)
+    total = update_sitemap(theme_urls, brief_urls, today_ymd)
     update_llms_txt()
     print(f"[SEO] Complete. Total indexed URLs in sitemap.xml: {total}")
 

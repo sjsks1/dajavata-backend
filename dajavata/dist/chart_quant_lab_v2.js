@@ -2545,8 +2545,13 @@
                 const frac = Math.max(0, Math.min(1, (mx - meta.padL) / Math.max(1, meta.plotW)));
                 const relIdx = Math.round(frac * (meta.slice.length - 1));
                 drawOscCanvas(cv, meta.o, relIdx);
+                const bar = meta.cSlice[relIdx];
+                try {
+                    window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', {
+                        detail: { time: bar ? bar.time : null, source: 'v2' }
+                    }));
+                } catch (e) {}
                 if (tip) {
-                    const bar = meta.cSlice[relIdx];
                     const val = meta.slice[relIdx];
                     const tStr = bar ? formatCandleTime(bar.time, false) : '';
                     const pxStr = bar ? fmtPx(num(bar.close)) : '';
@@ -2561,6 +2566,11 @@
                 const meta = state.oscMetaMap[o.id];
                 if (meta) drawOscCanvas(cv, meta.o, -1);
                 if (tip) tip.style.display = 'none';
+                try {
+                    window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', {
+                        detail: { time: null, source: 'v2' }
+                    }));
+                } catch (e) {}
             });
         });
 

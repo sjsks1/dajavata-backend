@@ -513,8 +513,10 @@ async def main():
     stocks_dropped = prev_stocks_cnt >= 100 and len(all_stocks_list) < int(prev_stocks_cnt * 0.7)
 
     if not final_themes or len(theme_details) == 0 or len(all_stocks_list) == 0:
+        print("::warning::[Themes][QualityGuard] Empty theme/stock payload (0 items); skipping overwrite and preserving existing cache.")
         print("⚠️ 테마 또는 종목 상세 데이터가 비어있어(0건) 파일 덮어쓰기를 건너뜁니다 (기존 데이터 100% 보존).")
     elif themes_dropped or stocks_dropped:
+        print(f"::warning::[Themes][QualityGuard] Abnormal drop themes {prev_themes_cnt}->{len(final_themes)}, stocks {prev_stocks_cnt}->{len(all_stocks_list)}; preserving existing cache.")
         print(
             f"⚠️ [QualityGuard] 비정상 급감 감지 — 테마 {prev_themes_cnt}->{len(final_themes)}, "
             f"종목 {prev_stocks_cnt}->{len(all_stocks_list)} (-30% 초과). 기존 정상 캐시 보존!"

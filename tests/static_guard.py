@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v148" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v149" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -987,7 +987,7 @@ def main():
         and "readFormulaVaultIdbFallback" in tr_js
         and "remainingRisk1R" in tr_js
         and "calc-1r-buffer-note" in tr_js
-        and "const beTick = getKrxTickUnit(breakevenPrice)" in tr_js
+        and "const beTick = getKrxTickUnit(breakevenPrice, krxIsEtf)" in tr_js
         and "calcBlendedRoundTripFee" in tr_js
         and 'for="calc-capital"' in tr_js
         and 'aria-describedby="calc-risk-guide"' in tr_js
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v148" in sw_txt
+        "dajavata-static-v149" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1286,7 +1286,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v148" in sw_txt,
+        and "dajavata-static-v149" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1356,7 +1356,7 @@ def main():
         and "dajavata_scorecard.js?v=" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v148" in sw_txt
+        and "dajavata-static-v149" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1436,7 +1436,7 @@ def main():
         and "chart_formula_engine.js?v=" in idx_html
         and "chart_formula_vault.js?v=" in idx_html
         and "chart_formula_studio.js?v=" in idx_html
-        and "dajavata-static-v148" in sw_txt,
+        and "dajavata-static-v149" in sw_txt,
     )
 
     check(
@@ -1458,7 +1458,7 @@ def main():
         and "resolveDynamicPlotName" in cfs_js
         and "resolveDynamicFormulaName" in cfs_js
         and "syncPopDynamicLabels" in cfs_js
-        and "dajavata-static-v148" in sw_txt,
+        and "dajavata-static-v149" in sw_txt,
     )
 
     cql3_path = DIST / "chart_quant_lab_v3.js"
@@ -1506,7 +1506,7 @@ def main():
         and "/chart_quant_lab_v3.js" in headers_txt
         and "dajavata_chart_quant_lab_v3" in tr_js
         and "formula_library.json?v=8" in cfv_js
-        and "dajavata-static-v148" in sw_txt,
+        and "dajavata-static-v149" in sw_txt,
     )
 
     check(
@@ -1552,7 +1552,7 @@ def main():
         and "window.ChartQuantLabV3" in cql_js
         and "((state.cache || {}).etf_finder || {})" in qh_js
         and "parseThemeNum" in suite_js
-        and "entryPrice * (1 + krxBuyFeeRate)" in tr_js
+        and "entryPrice * (1 + krxEntryRate)" in tr_js
         and "evaluateForCode" in sc_js
         and ".dj-sc-popover-hdr" in sc_css
         and "showVolSr" in mc_js
@@ -1575,7 +1575,55 @@ def main():
         and "book-reading-tracker" in app_js
         and "mh-portfolio-triage-strip" in ch_js
         and "rawTrim.startsWith('>')" in pro_js
-        and "dajavata-static-v148" in sw_txt,
+        and "dajavata-static-v149" in sw_txt,
+    )
+
+    # [v149] External Cross-Audit 37-Bug Fix & 5-Upgrade Master Package (S1, S2, A1, A2, B1)
+    tr_css = (DIST / "trader_room.css").read_text(encoding="utf-8")
+    nw_js = (DIST / "news_wire.js").read_text(encoding="utf-8")
+    wf_yml = (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
+    check(
+        "v149 External Audit 37-Bug Master Fix (P0 2 + P1 25 + P2 10) & 5 Zero-Cost Upgrades (S1/S2/A1/A2/B1)",
+        # Track 1 (Backtester & Quant Math + S1)
+        "resolveConfirmExecIdx" in cql_js
+        and "simBarrierReturn" in cql_js
+        and "시가갭 TP2 전량익절" in cql_js
+        and "data-bt-audit=" in cql_js
+        and "allFtdDays" in cql_js
+        and "allCandidates" in cql_js
+        and "rebuildConfirmIdxMap" in cql_js
+        and "const baseLen = 60;" in cql3_js
+        and "actualSample" in cql3_js
+        and "const crsiStart = Math.min(rankLen, 10);" in cfe_js
+        and "calcCausalProgressiveRma" in cfe_js
+        # Track 2 (Scorecard, Alerts, Calc, X-Ray + S2 + A1)
+        and "compute(st, {})" in sc_js
+        and "_activeScorecardCloseFn" in sc_js
+        and "getUnifiedAlertsForCode" in pro_js
+        and "dajavata_watchlist_v1" in ch_js
+        and "netRrRatio," in tr_js
+        and "if (isEtf) return px < 2000 ? 1 : 5;" in tr_js
+        and "krxEntryRate" in tr_js
+        and ".tw-pretrade-guard" in tr_css
+        and "state.cache || {}).peer || {}).kr" in qh_js
+        and "state.selectedGuruCikUS" in qh_js
+        and "normalizeWeightsTo100" in suite_js
+        and "dj-xr-compare-banner" in suite_js
+        and "#dj-xr-run" in suite_js
+        # Track 3 (Routing, Crosshair, O(N), NewsWire + A2)
+        and "'ql2', 'ql3'" in app_js
+        and "initialQuery = null" in nw_js
+        and "posBuckets" in cs_js
+        and "_csOscHoverSyncBound" in cs_js
+        and "source: 'v2'" in cql2_js
+        and "idleQueue" in idx_html
+        # Track 4 (Backend ETag, SEO Atomic, CI, IndexNow + B1)
+        and "_themes_payload_etag_seed" in main_py
+        and "replace_themes" in gen_seo_py
+        and "written_files" in gen_seo_py
+        and "SEO_OK=1" in wf_yml
+        and "LATEST_BRIEF" in wf_yml
+        and "dajavata-static-v149" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

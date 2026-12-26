@@ -504,7 +504,8 @@
             lows[i] = num(candles[i].low);
         }
 
-        const baseLen = Math.min(60, Math.max(18, Math.floor(n * 0.25)));
+        // [v149 P1-02] Fixed causal baseLen=60 (computeWMA warms up progressively per bar -> 0% dependence on total n)
+        const baseLen = 60;
         const bbmc = computeHMA(closes, baseLen);
         const atr14 = computeATR(candles, 14);
         const upperK = new Float64Array(n);
@@ -678,7 +679,8 @@
         const last = n - 1;
         const lastBar = candles[last];
         const lastCond = num(lastBar.close) >= num(lastBar.open) ? 1 : 0;
-        const denom = Math.max(1, totalCnt[lastCond]);
+        const actualSample = totalCnt[lastCond];
+        const denom = Math.max(1, actualSample);
         const lastAtr = Math.max(1e-6, atr[last]);
         const refHigh = num(lastBar.high);
         const refLow = num(lastBar.low);
@@ -686,20 +688,20 @@
         const upLevels = steps.map((st, k) => ({
             step: st,
             price: refHigh + st * lastAtr,
-            prob: Math.round((upHits[lastCond][k] / denom) * 1000) / 10
+            prob: actualSample > 0 ? Math.round((upHits[lastCond][k] / denom) * 1000) / 10 : 0
         }));
         const dnLevels = steps.map((st, k) => ({
             step: st,
             price: Math.max(1e-6, refLow - st * lastAtr),
-            prob: Math.round((dnHits[lastCond][k] / denom) * 1000) / 10
+            prob: actualSample > 0 ? Math.round((dnHits[lastCond][k] / denom) * 1000) / 10 : 0
         }));
 
         const up0 = upLevels[0].prob;
         const dn0 = dnLevels[0].prob;
-        const bias = (up0 - dn0) >= 6 ? 1 : ((dn0 - up0) >= 6 ? -1 : 0);
+        const bias = actualSample > 0 ? ((up0 - dn0) >= 6 ? 1 : ((dn0 - up0) >= 6 ? -1 : 0)) : 0;
 
         return {
-            sampleSize: denom,
+            sampleSize: actualSample,
             condLabel: lastCond === 1 ? '양봉 후' : '음봉 후',
             upLevels,
             dnLevels,
@@ -707,8 +709,12 @@
             dn0,
             signals,
             bias,
-            summary: `${lastCond === 1 ? '양봉후' : '음봉후'} 고점돌파 ${up0.toFixed(1)}% vs 저점이탈 ${dn0.toFixed(1)}% (표본 ${denom}봉)`,
-            detailText: `상단 +1ATR 도달확률 ${upLevels[2].prob.toFixed(1)}% · 하단 -1ATR 이탈확률 ${dnLevels[2].prob.toFixed(1)}%`
+            summary: actualSample > 0
+                ? `${lastCond === 1 ? '양봉후' : '음봉후'} 고점돌파 ${up0.toFixed(1)}% vs 저점이탈 ${dn0.toFixed(1)}% (표본 ${actualSample}봉)`
+                : `${lastCond === 1 ? '양봉후' : '음봉후'} 자료 부족 (표본 0봉)`,
+            detailText: actualSample > 0
+                ? `상단 +1ATR 도달확률 ${upLevels[2].prob.toFixed(1)}% · 하단 -1ATR 이탈확률 ${dnLevels[2].prob.toFixed(1)}%`
+                : '동일 조건(양봉/음봉) 누적 관측 표본이 없어 확률 산출 대기 중'
         };
     }
 
@@ -1056,11 +1062,16 @@
                 ctx.textBaseline = 'top';
                 ctx.fillText(`📊 돌파 확률 (${r.condLabel} · ${r.sampleSize}봉 표본)`, hx + 9, hy + 6);
                 ctx.font = '800 11px Pretendard, system-ui, sans-serif';
-                ctx.fillStyle = '#10b981';
-                ctx.fillText(`▲ 고점돌파 ${r.up0.toFixed(1)}%`, hx + 9, hy + 23);
-                ctx.fillStyle = '#f43f5e';
-                ctx.textAlign = 'right';
-                ctx.fillText(`▼ 저점이탈 ${r.dn0.toFixed(1)}%`, hx + hudW - 9, hy + 23);
+                if (r.sampleSize > 0) {
+                    ctx.fillStyle = '#10b981';
+                    ctx.fillText(`▲ 고점돌파 ${r.up0.toFixed(1)}%`, hx + 9, hy + 23);
+                    ctx.fillStyle = '#f43f5e';
+                    ctx.textAlign = 'right';
+                    ctx.fillText(`▼ 저점이탈 ${r.dn0.toFixed(1)}%`, hx + hudW - 9, hy + 23);
+                } else {
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.fillText('자료 부족 (표본 0봉 — 관측 대기)', hx + 9, hy + 23);
+                }
                 ctx.restore();
             }
         }

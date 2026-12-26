@@ -75,7 +75,14 @@ jobs:
             fi
           done
           rm -f dajavata/dist/data/analytics_db.json dajavata/dist/data/trader_cloud_db.json
-          python dajavata_backend/generate_seo_pages.py || true
+          # [v149 P1-25] Only stage SEO outputs when generate_seo_pages.py exits 0
+          if python dajavata_backend/generate_seo_pages.py; then
+            echo "SEO_OK=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::generate_seo_pages.py failed; preserving existing published SEO bundle"
+            git checkout -- dajavata/dist/themes dajavata/dist/briefing dajavata/dist/sitemap.xml dajavata/dist/llms.txt 2>/dev/null || true
+            echo "SEO_OK=0" >> "$GITHUB_ENV"
+          fi
 
       - name: Commit and push if changed
         run: |
@@ -87,11 +94,13 @@ jobs:
             [ -f "dajavata_backend/data/$f" ] && git add "dajavata_backend/data/$f" || true
             [ -f "dajavata/dist/data/$f" ] && git add "dajavata/dist/data/$f" || true
           done
-          [ -d "dajavata/dist/themes" ] && git add "dajavata/dist/themes" || true
-          [ -d "dajavata/dist/briefing" ] && git add "dajavata/dist/briefing" || true
-          [ -f "dajavata/dist/sitemap.xml" ] && git add "dajavata/dist/sitemap.xml" || true
-          [ -f "dajavata/dist/llms.txt" ] && git add "dajavata/dist/llms.txt" || true
-          [ -f "dajavata/dist/llms-full.txt" ] && git add "dajavata/dist/llms-full.txt" || true
+          if [ "${SEO_OK:-0}" = "1" ]; then
+            [ -d "dajavata/dist/themes" ] && git add "dajavata/dist/themes" || true
+            [ -d "dajavata/dist/briefing" ] && git add "dajavata/dist/briefing" || true
+            [ -f "dajavata/dist/sitemap.xml" ] && git add "dajavata/dist/sitemap.xml" || true
+            [ -f "dajavata/dist/llms.txt" ] && git add "dajavata/dist/llms.txt" || true
+            [ -f "dajavata/dist/llms-full.txt" ] && git add "dajavata/dist/llms-full.txt" || true
+          fi
           if ! git diff --staged --quiet; then
             git commit -m "Auto-update theme data [skip ci]"
             if ! git pull --rebase --autostash origin main; then
@@ -103,10 +112,16 @@ jobs:
             echo "DATA_CHANGED=1" >> "$GITHUB_ENV"
           fi
 
-      - name: Ping IndexNow (batch POST SEO freshness signal)
+      - name: Ping IndexNow (batch POST verified published URLs only)
         if: env.DATA_CHANGED == '1'
         run: |
-          TODAY_YMD=$(TZ=Asia/Seoul date +%Y-%m-%d)
+          # [v149 P2-10 / B1] Only ping actual existing briefing HTML date (never fabricate holiday/unwritten TODAY_YMD)
+          LATEST_BRIEF=$(ls -1 dajavata/dist/briefing/20*.html 2>/dev/null | sort | tail -n 1 | sed 's#.*/##; s#\.html$##' || true)
+          if [ -n "$LATEST_BRIEF" ] && [ -f "dajavata/dist/briefing/${LATEST_BRIEF}.html" ]; then
+            URL_LIST="[\"https://dajavata.com/\",\"https://dajavata.com/briefing/\",\"https://dajavata.com/briefing/${LATEST_BRIEF}\",\"https://dajavata.com/themes/\"]"
+          else
+            URL_LIST="[\"https://dajavata.com/\",\"https://dajavata.com/briefing/\",\"https://dajavata.com/themes/\"]"
+          fi
           curl -fsS -m 10 -X POST "https://api.indexnow.org/indexnow" \
             -H "Content-Type: application/json; charset=utf-8" \
-            -d "{\"host\":\"dajavata.com\",\"key\":\"dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e\",\"keyLocation\":\"https://dajavata.com/dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e.txt\",\"urlList\":[\"https://dajavata.com/\",\"https://dajavata.com/briefing/\",\"https://dajavata.com/briefing/${TODAY_YMD}\",\"https://dajavata.com/themes/\"]}" || true
+            -d "{\"host\":\"dajavata.com\",\"key\":\"dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e\",\"keyLocation\":\"https://dajavata.com/dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e.txt\",\"urlList\":${URL_LIST}}" || true

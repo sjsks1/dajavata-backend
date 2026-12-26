@@ -42,11 +42,12 @@
 
     function compute(stock, ctx = {}) {
         const st = stock || {};
+        const c = (ctx && typeof ctx === 'object') ? ctx : {};
         const code = String(st.code || '').trim().toUpperCase();
         const isUs = isUsStock(st);
-        const candles = Array.isArray(ctx.candles) ? ctx.candles.filter(c => c && Number(c.close) > 0) : [];
-        const briefing = ctx.briefingData || {};
-        const daCtx = ctx.daCtx || {};
+        const candles = Array.isArray(c.candles) ? c.candles.filter(x => x && Number(x.close) > 0) : [];
+        const briefing = c.briefingData || {};
+        const daCtx = c.daCtx || {};
 
         // 1. 추세·모멘텀 (0..20)
         let trendScore = 10;
@@ -321,17 +322,27 @@
         return res;
     }
 
+    let _activeScorecardCloseFn = null;
+
     function openPopover(stock, ctx = {}) {
+        // [v149 P2-06] Properly invoke previous close() to prevent leaked keydown listeners + add Tab focus trap & focus restore
+        if (typeof _activeScorecardCloseFn === 'function') {
+            try { _activeScorecardCloseFn(); } catch (e) {}
+            _activeScorecardCloseFn = null;
+        }
         const prev = document.getElementById('dj-sc-popover-backdrop');
         if (prev) prev.remove();
-        const res = compute(stock, ctx);
+        const prevFocused = (document.activeElement && typeof document.activeElement.focus === 'function')
+            ? document.activeElement : null;
+        const safeCtx = (ctx && typeof ctx === 'object') ? ctx : {};
+        const res = compute(stock, safeCtx);
         const bd = document.createElement('div');
         bd.id = 'dj-sc-popover-backdrop';
         bd.className = 'dj-sc-popover-backdrop';
         bd.setAttribute('role', 'dialog');
         bd.setAttribute('aria-modal', 'true');
         bd.innerHTML = `
-            <div class="dj-sc-popover-box">
+            <div class="dj-sc-popover-box" tabindex="-1">
                 <div class="dj-sc-popover-hdr">
                     <strong class="dj-sc-popover-title">${esc(res.name)} (${esc(res.code)}) 5축 정량 진단</strong>
                     <button type="button" id="dj-sc-pop-close" class="dj-sc-popover-close">닫기 ✕</button>
@@ -341,15 +352,44 @@
         `;
         document.body.appendChild(bd);
         bindSnapButton(bd, res);
+        let closed = false;
         const close = () => {
-            document.removeEventListener('keydown', onEsc, true);
+            if (closed) return;
+            closed = true;
+            document.removeEventListener('keydown', onKeyDown, true);
             bd.remove();
+            if (_activeScorecardCloseFn === close) _activeScorecardCloseFn = null;
+            if (prevFocused && document.body.contains(prevFocused)) {
+                try { prevFocused.focus(); } catch (e) {}
+            }
         };
-        const onEsc = (e) => {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+                return;
+            }
+            if (e.key === 'Tab') {
+                const focusables = Array.from(bd.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+                    .filter(el => !el.disabled && el.offsetParent !== null);
+                if (!focusables.length) { e.preventDefault(); return; }
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                if (e.shiftKey && (document.activeElement === first || !bd.contains(document.activeElement))) {
+                    e.preventDefault();
+                    last.focus();
+                } else if (!e.shiftKey && (document.activeElement === last || !bd.contains(document.activeElement))) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            }
         };
-        document.addEventListener('keydown', onEsc, true);
+        _activeScorecardCloseFn = close;
+        document.addEventListener('keydown', onKeyDown, true);
         bd.addEventListener('click', (e) => { if (e.target === bd || e.target.closest('#dj-sc-pop-close')) close(); });
+        const closeBtn = bd.querySelector('#dj-sc-pop-close');
+        if (closeBtn) { try { closeBtn.focus(); } catch (e) {} }
         return res;
     }
 
@@ -362,7 +402,7 @@
                 st = window.allStocks.find(s => s && String(s.code || '').toUpperCase() === up) || null;
             }
             if (!st) return null;
-            return compute(st, null);
+            return compute(st, {});
         } catch (e) {
             return null;
         }

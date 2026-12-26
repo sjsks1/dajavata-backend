@@ -1926,6 +1926,9 @@
             const krxBuyFeeRate = (Number.isFinite(krxFeePctRaw) && krxFeePctRaw >= 0) ? (krxFeePctRaw / 100) : 0.00015;
             const krxSellTaxRate = krxIsEtf ? 0 : 0.0020; // 2026년 코스피·코스닥 증권거래세 0.20% (국내상장 ETF 0.00%)
             const krxSellTotalRate = krxBuyFeeRate + krxSellTaxRate;
+            // [v149 P1-22] Direction-accurate KRX entry/exit fee legs (Long: buy->sell+tax, Short: sell+tax->buy)
+            const krxEntryRate = direction === 'Short' ? krxSellTotalRate : krxBuyFeeRate;
+            const krxExitRate = direction === 'Short' ? krxBuyFeeRate : krxSellTotalRate;
 
             const calcStopLossForQty = (q) => {
                 if (!(q > 0)) return 0;
@@ -1933,7 +1936,7 @@
                 if (!includeFees) return baseLoss;
                 const qNotional = q * entryPrice * multiplier;
                 if (assetType === 'krx') {
-                    return baseLoss + (qNotional * krxBuyFeeRate) + (q * stopLoss * multiplier * krxSellTotalRate);
+                    return baseLoss + (qNotional * krxEntryRate) + (q * stopLoss * multiplier * krxExitRate);
                 }
                 if (assetType === 'futures') {
                     return baseLoss + (q * 4.5);
@@ -1954,7 +1957,7 @@
             let rawMaxQty = allowedRisk / lossPerUnit;
             if (includeFees) {
                 if (assetType === 'krx') {
-                    effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * krxBuyFeeRate) + (stopLoss * multiplier * krxSellTotalRate);
+                    effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * krxEntryRate) + (stopLoss * multiplier * krxExitRate);
                     rawMaxQty = allowedRisk / effectiveRiskPerUnit;
                 } else if (assetType === 'futures') {
                     effectiveRiskPerUnit = lossPerUnit + 4.5;
@@ -2067,12 +2070,12 @@
 
             if (includeFees && qty > 0) {
                 if (assetType === 'krx') {
-                    // 2026 매수 수수료(기본 0.015%) + 매도(거래세 일반 0.20%/ETF 0.00% + 수수료)
-                    const buyFee = notionalValue * krxBuyFeeRate;
-                    const targetSellFee = (qty * (targetPrice || entryPrice)) * krxSellTotalRate;
-                    const stopSellFee = (qty * stopLoss) * krxSellTotalRate;
-                    feeCost = buyFee + targetSellFee;
-                    stopFeeCost = buyFee + stopSellFee;
+                    // [v149 P1-22] 2026 매수 수수료(기본 0.015%) + 매도(거래세 일반 0.20%/ETF 0.00% + 수수료), 숏은 진입 매도·청산 매수 적용
+                    const entryFee = notionalValue * krxEntryRate;
+                    const targetExitFee = (qty * (targetPrice || entryPrice)) * krxExitRate;
+                    const stopExitFee = (qty * stopLoss) * krxExitRate;
+                    feeCost = entryFee + targetExitFee;
+                    stopFeeCost = entryFee + stopExitFee;
                     // [P1-04] 비용 차감 후 음수 순손익을 0으로 클램프하지 않고 정직하게 보존
                     netProfit = targetProfit - feeCost;
                     netLoss = (qty * lossPerUnit) + stopFeeCost;
@@ -2149,8 +2152,9 @@
                 warnings.push("ℹ️ 1회 손절폭이 -10% 이상으로 큽니다. 진입 타점 및 변동성 대응을 점검해보세요.");
             }
 
-            // [P3-09] 비용 포함 손익분기 가격 & 1호가(1틱) 민감도 공용 산식
-            const getKrxTickUnit = (px) => {
+            // [P3-09 / v149 P1-14] 비용 포함 손익분기 가격 & 1호가(1틱) 민감도 (KRX ETF 2,000원 미만 1원 / 이상 5원 규정 반영)
+            const getKrxTickUnit = (px, isEtf = false) => {
+                if (isEtf) return px < 2000 ? 1 : 5;
                 if (px < 2000) return 1;
                 if (px < 5000) return 5;
                 if (px < 20000) return 10;
@@ -2160,7 +2164,7 @@
                 return 1000;
             };
             const effectiveTick = assetType === 'krx'
-                ? getKrxTickUnit(entryPrice)
+                ? getKrxTickUnit(entryPrice, krxIsEtf)
                 : (tickSize > 0 ? tickSize : (assetType === 'us' ? 0.01 : (entryPrice >= 100 ? 1 : 0.01)));
             const inferTickDecimals = (t) => {
                 if (assetType === 'krx') return 0;
@@ -2177,17 +2181,17 @@
                 const dirSign = direction === 'Long' ? 1 : -1;
                 let beOffsetPerUnit = 0;
                 if (assetType === 'krx') {
-                    // [v148 P1-15] KRX ETF(거래세 0%) 및 사용자 지정 증권사 수수료율 반영
+                    // [v148 P1-15 / v149 P1-22] KRX ETF(거래세 0%) + 롱/숏 방향별 진입·청산 수수료/거래세 정확한 손익분기
                     breakevenPrice = direction === 'Long'
-                        ? (entryPrice * (1 + krxBuyFeeRate) / Math.max(0.5, 1 - krxSellTotalRate))
-                        : (entryPrice * (1 - krxBuyFeeRate) / (1 + krxSellTotalRate));
+                        ? (entryPrice * (1 + krxEntryRate) / Math.max(0.5, 1 - krxExitRate))
+                        : (entryPrice * (1 - krxEntryRate) / (1 + krxExitRate));
                 } else {
                     beOffsetPerUnit = (feeCost / (qty * multiplier));
                     breakevenPrice = entryPrice + dirSign * beOffsetPerUnit;
                 }
                 if (assetType === 'krx') {
-                    // [v135 P1-08] Re-evaluate KRX tick band at the breakeven price itself (e.g., 1,999->2,005, 19,990->20,050)
-                    const beTick = getKrxTickUnit(breakevenPrice);
+                    // [v135 P1-08 / v149 P1-14] Re-evaluate KRX tick band (equity or ETF 5-won) at the breakeven price itself
+                    const beTick = getKrxTickUnit(breakevenPrice, krxIsEtf);
                     breakevenPrice = direction === 'Long'
                         ? Math.ceil((breakevenPrice - 1e-12) / beTick) * beTick
                         : Math.floor((breakevenPrice + 1e-12) / beTick) * beTick;
@@ -2242,6 +2246,7 @@
                 netProfit,
                 netLoss,
                 rrRatio,
+                netRrRatio,
                 feeCost,
                 stopFeeCost,
                 effectiveRiskPerUnit,
@@ -4589,45 +4594,52 @@
                     `).join('')}
 
                     ${(() => {
-                        // [v148 U-07] Pre-Trade 4-Check 안전 가드 신호등 (킬스위치 · D-7 일정 · R:R/비중 · Heat 한도)
+                        // [v148 U-07 / v149 P1-11·12·13 / P2-07 / S2 / Bonus] 통합 경보 원천 + WCAG 고대비 라이트/다크 안전 가드
                         let ksTriggered = false;
-                        try {
-                            if (selectedStockCode) {
-                                const ksAll = JSON.parse(localStorage.getItem('dajavata_thesis_checks_v1') || '{}');
-                                const rec = ksAll && ksAll[selectedStockCode];
-                                if (rec && Array.isArray(rec.rules)) {
-                                    ksTriggered = rec.rules.some(r => r && r.triggered);
+                        let ksCount = 0;
+                        let lockupState = { loaded: false, hit: null };
+                        const stObj = selectedStockCode
+                            ? ((Array.isArray(window.allStocks) ? window.allStocks.find(s => s && String(s.code || '').toUpperCase() === selectedStockCode) : null) || { code: selectedStockCode, name: passedName, current_price: entryVal })
+                            : null;
+                        if (selectedStockCode) {
+                            try {
+                                if (window.DajavataPro && typeof window.DajavataPro.getUnifiedAlertsForCode === 'function') {
+                                    const ua = window.DajavataPro.getUnifiedAlertsForCode(selectedStockCode, stObj, 7);
+                                    ksCount = ua.killSwitch ? (ua.killSwitch.triggeredCount || 0) : 0;
+                                    ksTriggered = ksCount > 0;
+                                    lockupState = ua.lockup || { loaded: false, hit: null };
+                                } else if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function') {
+                                    const ev = window.DajavataThesisChecks.evaluateForCode(selectedStockCode, stObj);
+                                    ksCount = ev ? (ev.triggeredCount || 0) : 0;
+                                    ksTriggered = ksCount > 0;
                                 }
-                            }
-                        } catch (e) {}
-                        let eventWarn = false;
-                        try {
-                            const mn = window._dajavataMarketNoteCache;
-                            if (selectedStockCode && mn && Array.isArray(mn.lockups)) {
-                                eventWarn = mn.lockups.some(l => String(l.code || '').toUpperCase() === selectedStockCode && Number(l.dDay) >= 0 && Number(l.dDay) <= 7);
-                            }
-                        } catch (e) {}
+                            } catch (e) {}
+                        }
+                        const effRr = Number.isFinite(res.netRrRatio) ? res.netRrRatio : res.rrRatio;
+                        const hasTarget = targetVal > 0 && res.rrRatio > 0;
+                        const rrOk = !hasTarget || (effRr >= 1.5);
                         const capNum = Number(params.capital) || 0;
-                        const rrOk = !(targetVal > 0 && res.rrRatio > 0) || (res.netRrRatio >= 1.5);
                         const capOk = !(capNum > 0 && res.notionalValue > capNum && (currentAsset === 'krx' || currentAsset === 'us'));
                         const effRiskPct = capNum > 0 ? (res.allowedRisk / capNum) * 100 : 0;
                         const dbCur = Storage.load();
                         const maxHeat = Number((dbCur.profile && dbCur.profile.maxHeatPct) || 5.0);
                         const heatOk = effRiskPct <= maxHeat;
-                        const chip = (ok, warn, icon, txt) => {
-                            const bg = !ok ? 'rgba(239,68,68,0.16)' : (warn ? 'rgba(245,158,11,0.16)' : 'rgba(16,185,129,0.14)');
-                            const bd = !ok ? 'rgba(239,68,68,0.45)' : (warn ? 'rgba(245,158,11,0.45)' : 'rgba(16,185,129,0.38)');
-                            const cl = !ok ? '#f87171' : (warn ? '#fbbf24' : '#34d399');
-                            return `<span style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:800; background:${bg}; border:1px solid ${bd}; color:${cl};">${icon} ${txt}</span>`;
-                        };
+                        const chip = (tone, icon, txt) => `<span class="tw-ptg-chip is-${tone}">${icon} ${txt}</span>`;
+                        const lockupChip = !selectedStockCode
+                            ? chip('muted', '⚪', '종목 미선택 (일정 대기)')
+                            : (!lockupState.loaded
+                                ? chip('muted', '⏳', 'D-7 의무보유 확인중')
+                                : (lockupState.hit
+                                    ? chip('warn', '🟡', `D-${lockupState.hit.dDiff} 의무보유 주의`)
+                                    : chip('ok', '🟢', 'D-7 의무보유 무특이')));
                         return `
-                            <div id="tw-pretrade-guard" style="margin-top:12px; padding:10px 12px; border-radius:9px; border:1px solid rgba(148,163,184,0.22); background:rgba(15,23,42,0.35);">
-                                <div style="font-size:11.5px; font-weight:800; color:var(--text-main); margin-bottom:7px;">🚦 진입 전 4단계 안전 가드 (Pre-Trade Check)</div>
-                                <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                                    ${chip(!ksTriggered, false, ksTriggered ? '🔴' : '🟢', ksTriggered ? '킬스위치 발동' : '킬스위치 정상')}
-                                    ${chip(true, eventWarn, eventWarn ? '🟡' : '🟢', eventWarn ? 'D-7 의무보유 주의' : 'D-7 일정 무특이')}
-                                    ${chip(capOk, !rrOk, (!capOk ? '🔴' : (!rrOk ? '🟡' : '🟢')), !capOk ? '예수금 초과' : (!rrOk ? 'R:R 1.5 미만' : '비중·R:R 적정'))}
-                                    ${chip(heatOk, false, heatOk ? '🟢' : '🔴', heatOk ? `1R ${effRiskPct.toFixed(1)}% ≤ 한도 ${maxHeat}%` : `1R 한도 초과`)}
+                            <div id="tw-pretrade-guard" class="tw-pretrade-guard">
+                                <div class="tw-ptg-title">🚦 진입 전 4단계 안전 가드 (Pre-Trade Check)</div>
+                                <div class="tw-ptg-row">
+                                    ${chip(ksTriggered ? 'bad' : 'ok', ksTriggered ? '🔴' : '🟢', ksTriggered ? `킬스위치 발동(${ksCount}건)` : '킬스위치 정상')}
+                                    ${lockupChip}
+                                    ${chip(!capOk ? 'bad' : (!rrOk ? 'warn' : 'ok'), !capOk ? '🔴' : (!rrOk ? '🟡' : '🟢'), !capOk ? '예수금 초과' : (!rrOk ? `실질 R:R ${effRr.toFixed(2)} (1.5 미만)` : (hasTarget ? `비중·실질 R:R 1:${effRr.toFixed(2)} 적정` : '비중 적정')))}
+                                    ${chip(heatOk ? 'ok' : 'bad', heatOk ? '🟢' : '🔴', heatOk ? `단일 1R ${effRiskPct.toFixed(1)}% ≤ 한도 ${maxHeat}%` : `단일 1R 한도 초과`)}
                                 </div>
                             </div>
                         `;

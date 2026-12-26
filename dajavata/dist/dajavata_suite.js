@@ -1398,6 +1398,8 @@
         }
     }
     function saveXRayState(markEdited = false) {
+        // [v149 P1-18 / A1] Never overwrite user's real saved holdings while browsing a temporary Compare Preview Session
+        if (xrayState && xrayState.compareSession) return;
         if (markEdited) xrayState.userEdited = true;
         // [P1-11] 미편집 기본 예시 프리셋은 localStorage에 자동 기록하지 않아 뉴스·알림 오염 차단
         if (!xrayState.userEdited) return;
@@ -2003,7 +2005,9 @@
     }
 
     function renderPortfolioXRay(targetEl) {
-        syncXRayFromStorage(false);
+        if (!xrayState.compareSession) {
+            syncXRayFromStorage(false);
+        }
         const totalWeight = xrayState.holdings.reduce((s, h) => s + (Number(h.weight) || 0), 0);
         const benchNames = { SPY: 'S&P 500 (SPY)', QQQ: 'NASDAQ 100 (QQQ)', '069500': 'KOSPI 200 (KODEX)' };
 
@@ -2044,8 +2048,30 @@
             ? `<div style="margin:0 0 12px; padding:9px 12px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.38); color:${isLightMode ? '#92400e' : '#fcd34d'}; font-size:12px; font-weight:700;">⚠️ 시세 데이터 조회 실패로 제외된 종목: ${res.failedHoldings.map(f => esc(f.name || f.code)).join(', ')} (나머지 ${res.normH.length}종목 비중 100% 정규화 계산)</div>`
             : '';
 
+        const compareBannerHtml = xrayState.compareSession ? (() => {
+            const cs = xrayState.compareSession;
+            const origList = Array.isArray(cs.savedBackup && cs.savedBackup.holdings) ? cs.savedBackup.holdings : [];
+            const origCodes = new Set(origList.map(h => String(h.code || '').toUpperCase()));
+            const overlap = xrayState.holdings.filter(h => origCodes.has(String(h.code || '').toUpperCase())).map(h => h.name || h.code);
+            const origUsW = origList.filter(h => !/^\d{6}$/.test(String(h.code || ''))).reduce((a, b) => a + (Number(b.weight) || 0), 0);
+            const curUsW = xrayState.holdings.filter(h => !/^\d{6}$/.test(String(h.code || ''))).reduce((a, b) => a + (Number(b.weight) || 0), 0);
+            return `
+                <div id="dj-xr-compare-banner" style="margin:0 0 12px; padding:10px 14px; border-radius:10px; border:1px solid rgba(56,189,248,0.45); background:${isLightMode ? '#eff6ff' : 'rgba(14,165,233,0.12)'}; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
+                    <div style="font-size:12px; color:${isLightMode ? '#0f172a' : '#e0f2fe'}; line-height:1.5;">
+                        <strong>🧪 임시 비교 세션:</strong> <b>${esc(cs.label || '퀀트 허브 비교')}</b> (원본 보유 포트폴리오는 안전하게 보존 중)
+                        ${origList.length ? `<div style="font-size:11px; color:${isLightMode ? '#475569' : '#94a3b8'}; margin-top:2px;">기존 보유 대비 중복 ${overlap.length}종목${overlap.length ? `(${esc(overlap.slice(0, 3).join(', '))})` : ''} · 미국 비중 ${Math.round(origUsW)}% → ${Math.round(curUsW)}%</div>` : ''}
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button type="button" class="dj-btn-primary" id="dj-xr-compare-commit" style="padding:5px 11px; font-size:11.5px;">💾 내 포트폴리오로 저장 적용</button>
+                        <button type="button" class="dj-btn-secondary" id="dj-xr-compare-revert" style="padding:5px 11px; font-size:11.5px;">↩️ 내 원래 포트폴리오로 복귀</button>
+                    </div>
+                </div>
+            `;
+        })() : '';
+
         targetEl.innerHTML = `
             <div class="dj-panel">
+                ${compareBannerHtml}
                 ${failedNoticeHtml}
                 <div class="dj-panel-title">
                     <span>🧬 포트폴리오 X-Ray (한·미 혼합 백테스트 & 상관계수 매트릭스)</span>
@@ -2713,6 +2739,33 @@
         };
         window._djActiveThemeCapSyncHandler = onThemeCapSync;
         window.addEventListener('dajavata:theme-cap-updated', onThemeCapSync);
+
+        const xrCommitBtn = targetEl.querySelector('#dj-xr-compare-commit');
+        if (xrCommitBtn) {
+            xrCommitBtn.addEventListener('click', () => {
+                xrayState.compareSession = null;
+                saveXRayState(true);
+                renderPortfolioXRay(targetEl);
+                if (typeof window.showToast === 'function') window.showToast('💾 비교 구성을 내 포트폴리오로 저장했습니다.');
+            });
+        }
+        const xrRevertBtn = targetEl.querySelector('#dj-xr-compare-revert');
+        if (xrRevertBtn) {
+            xrRevertBtn.addEventListener('click', () => {
+                const bak = xrayState.compareSession && xrayState.compareSession.savedBackup;
+                xrayState.compareSession = null;
+                if (bak && Array.isArray(bak.holdings)) {
+                    xrayState.holdings = bak.holdings.map(h => ({ ...h }));
+                    xrayState.userEdited = !!bak.userEdited;
+                } else {
+                    syncXRayFromStorage(true);
+                }
+                xrayState.result = null;
+                xrayState.error = '';
+                renderPortfolioXRay(targetEl);
+                if (typeof window.showToast === 'function') window.showToast('↩️ 기존 보유 포트폴리오로 안전하게 복귀했습니다.');
+            });
+        }
 
         const xrSnapBtn = targetEl.querySelector('#dj-xr-snapshot');
         if (xrSnapBtn && xrayState.result) {
@@ -4544,7 +4597,28 @@
         } catch (e) {}
     });
 
-    // [v148 U-06] 퀀트 허브(ETF 비교 · 구루 13F · 섹터 Peer) → 포트폴리오 X-Ray 원클릭 백테스트 브리지
+    // [v149 P1-18·19·20 / A1] 퀀트 허브 → 포트폴리오 X-Ray 비파괴 임시 비교 세션 + 최대 나머지 100% 배분 + 즉시 실행
+    function normalizeWeightsTo100(items) {
+        const n = items.length;
+        if (!n) return [];
+        const rawW = items.map(h => Math.max(0, Number(h.weight) || 0));
+        const sumRaw = rawW.reduce((a, b) => a + b, 0);
+        const effW = sumRaw > 0 ? rawW : items.map(() => 1);
+        const effSum = effW.reduce((a, b) => a + b, 0);
+        if (n >= 100) {
+            return items.map((h, i) => ({ ...h, weight: i < 100 ? 1 : 0 })).filter(h => h.weight > 0);
+        }
+        const remPool = 100 - n;
+        const exact = effW.map(w => (w / effSum) * remPool);
+        const floors = exact.map(v => Math.floor(v));
+        const leftover = remPool - floors.reduce((a, b) => a + b, 0);
+        const order = exact.map((v, i) => ({ i, frac: v - floors[i] })).sort((a, b) => b.frac - a.frac);
+        for (let k = 0; k < leftover && k < order.length; k++) {
+            floors[order[k].i] += 1;
+        }
+        return items.map((h, i) => ({ ...h, weight: 1 + floors[i] }));
+    }
+
     function openXrayWithHoldings(rawHoldings, label = '') {
         try {
             const cleaned = (Array.isArray(rawHoldings) ? rawHoldings : [])
@@ -4556,43 +4630,49 @@
                 }))
                 .filter(h => h.code);
             if (!cleaned.length) return false;
-            const totalW = cleaned.reduce((a, b) => a + (b.weight > 0 ? b.weight : 0), 0);
-            const normalized = cleaned.map((h, i) => ({
-                code: h.code,
-                name: h.name || h.code,
-                weight: totalW > 0
-                    ? Math.max(1, Math.round((h.weight / totalW) * 100))
-                    : Math.round(100 / cleaned.length),
-                isUs: h.isUs
-            }));
-            // Adjust sum to exact 100
-            const sumW = normalized.reduce((a, b) => a + b.weight, 0);
-            if (sumW !== 100 && normalized.length > 0) {
-                normalized[0].weight = Math.max(1, normalized[0].weight + (100 - sumW));
+            const normalized = normalizeWeightsTo100(cleaned);
+            if (!xrayState.compareSession) {
+                syncXRayFromStorage(false);
+                xrayState.compareSession = {
+                    label: label || '비교 포트폴리오',
+                    savedBackup: {
+                        holdings: xrayState.holdings.map(h => ({ ...h })),
+                        userEdited: !!xrayState.userEdited
+                    }
+                };
+            } else {
+                xrayState.compareSession.label = label || '비교 포트폴리오';
             }
             xrayState.holdings = normalized;
             xrayState.result = null;
             xrayState.error = '';
-            saveXRayState(true);
-            if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
-                window.TraderRoom.navigate('trader-analytics');
-            }
-            setTimeout(() => {
+
+            const triggerMountAndRun = (tries = 0) => {
                 const xBtn = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
-                if (xBtn) xBtn.click();
                 const xrayWrap = document.getElementById('dj-analytics-xray-pane');
-                if (xrayWrap) {
-                    xrayWrap.dataset.rendered = '1';
-                    renderPortfolioXRay(xrayWrap);
-                    setTimeout(() => {
-                        const runBtn = xrayWrap.querySelector('#dj-xray-run-btn');
-                        if (runBtn) runBtn.click();
-                    }, 120);
+                if (!xBtn || !xrayWrap) {
+                    if (tries < 20) setTimeout(() => triggerMountAndRun(tries + 1), 60);
+                    return;
+                }
+                xBtn.click();
+                xrayWrap.dataset.rendered = '1';
+                renderPortfolioXRay(xrayWrap);
+                const runBtn = xrayWrap.querySelector('#dj-xr-run');
+                if (runBtn && !xrayState.loading) {
+                    runBtn.click();
                 }
                 if (label && typeof window.showToast === 'function') {
-                    window.showToast(`🧬 [${label}] ${normalized.length}종목을 포트폴리오 X-Ray로 불러왔습니다.`);
+                    window.showToast(`🧪 [${label}] 임시 비교 세션으로 불러왔습니다 (기존 보유 안전 보존).`);
                 }
-            }, 140);
+            };
+
+            if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                Promise.resolve(window.TraderRoom.navigate('trader-analytics')).then(() => {
+                    setTimeout(() => triggerMountAndRun(0), 50);
+                });
+            } else {
+                setTimeout(() => triggerMountAndRun(0), 50);
+            }
             return true;
         } catch (e) {
             console.warn('openXrayWithHoldings error:', e);

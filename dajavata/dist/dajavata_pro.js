@@ -2395,19 +2395,22 @@
             } else if (hit && !badges.length) {
                 badges.push(`<span class="pro-cmdk-wl-pill watch">⭐ 감시</span>`);
             }
-            // [v148 U-09] 킬스위치 경보 & 5축 스코어카드 인라인 마이크로 배지
+            // [v149 P1-11 / S2] 공식 킬스위치 평가기(DajavataThesisChecks.evaluateForCode) 단일 원천 + 5축 스코어카드 마이크로 배지
             try {
-                const ksAll = JSON.parse(localStorage.getItem('dajavata_thesis_checks_v1') || '{}');
-                const ksRec = ksAll && ksAll[up];
-                if (ksRec && Array.isArray(ksRec.rules) && ksRec.rules.some(r => r && r.triggered)) {
-                    badges.push(`<span class="pro-cmdk-wl-pill sl">🚨 킬스위치</span>`);
+                if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function') {
+                    const stObj = (Array.isArray(window.allStocks) ? window.allStocks.find(s => s && String(s.code || '').toUpperCase() === up) : null)
+                        || (hit ? { code: up, name: hit.name, current_price: px } : { code: up, current_price: fallbackPx });
+                    const ksEval = window.DajavataThesisChecks.evaluateForCode(up, stObj);
+                    if (ksEval && ksEval.triggeredCount > 0) {
+                        badges.push(`<span class="pro-cmdk-wl-pill sl" title="투자 논리 킬스위치 ${ksEval.triggeredCount}건 발동">🚨 킬스위치(${ksEval.triggeredCount})</span>`);
+                    }
                 }
             } catch (e) {}
             try {
                 if (window.DajavataScorecard && typeof window.DajavataScorecard.evaluateForCode === 'function') {
                     const sc = window.DajavataScorecard.evaluateForCode(up);
                     if (sc && Number.isFinite(sc.total)) {
-                        badges.push(`<span class="pro-cmdk-wl-pill ${sc.total >= 65 ? 'pos' : 'watch'}">${sc.total}점·${sc.grade}</span>`);
+                        badges.push(`<span class="pro-cmdk-wl-pill ${sc.total >= 65 ? 'pos' : 'watch'}" title="스냅샷 기준 5축 점수 (${sc.grade}등급)">${sc.total}점·${sc.grade}</span>`);
                     }
                 }
             } catch (e) {}
@@ -2501,16 +2504,8 @@
         }
         if (cmd === '/news') {
             if (window.NewsWire && typeof window.NewsWire.open === 'function') {
-                window.NewsWire.open('all', true);
-                if (extraText) {
-                    setTimeout(() => {
-                        const sInp = document.getElementById('nw-search-input');
-                        if (sInp) {
-                            sInp.value = extraText;
-                            sInp.dispatchEvent(new Event('input', { bubbles: true }));
-                        }
-                    }, 160);
-                }
+                // [v149 P1-21] Pass initialQuery directly into NewsWire.open (zero fixed-timer race on lazy first load)
+                window.NewsWire.open('all', true, extraText || '');
             }
             return;
         }
@@ -5233,11 +5228,33 @@
         } catch (e) {}
     }
 
+    // [v149 S2] 종목별 통합 경보 근거 요약 (홈 · Ctrl+K · 리스크 계산기 단일 판정 원천)
+    function getUnifiedAlertsForCode(code, stockOpt = null, lockupDays = 14) {
+        const up = String(code || '').trim().toUpperCase();
+        if (!up) return { code: '', killSwitch: { total: 0, triggeredCount: 0, items: [] }, lockup: { loaded: false, hit: null } };
+        const st = stockOpt || (Array.isArray(window.allStocks) ? window.allStocks.find(s => s && String(s.code || '').toUpperCase() === up) : null) || { code: up };
+        let ks = { total: 0, triggeredCount: 0, items: [] };
+        try {
+            if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function') {
+                const ev = window.DajavataThesisChecks.evaluateForCode(up, st);
+                if (ev) ks = ev;
+            }
+        } catch (e) {}
+        let lockup = { loaded: false, hit: null };
+        try {
+            lockup = findNearestLockupWithinDays(up, st.name || '', lockupDays);
+        } catch (e) {}
+        return { code: up, killSwitch: ks, lockup };
+    }
+
     window.DajavataPro = {
         openCommandPalette,
         closeCommandPalette,
         navigate: navigateProView,
         hide: hideProView,
+        getWatchlist: loadWatchlist,
+        findNearestLockupWithinDays,
+        getUnifiedAlertsForCode,
         addToWatchlist,
         refreshWatchlist: refreshWatchlistLivePrices,
         recordRecentStock,

@@ -1582,13 +1582,26 @@ def _match_etag_304(request: Optional[Request], response: Response, tag_seed: st
     return None
 
 
+def _themes_payload_etag_seed(payload) -> str:
+    """[v149 P1-23] Deterministic full-payload fingerprint so any theme value/count/timestamp change yields a distinct ETag."""
+    try:
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+        return f"themes:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]}"
+    except Exception:
+        if isinstance(payload, dict):
+            th_list = payload.get("themes") if isinstance(payload.get("themes"), list) else []
+            return f"themes:{len(th_list)}:{payload.get('updated_at', '')}"
+        return f"themes:{len(payload) if isinstance(payload, list) else 0}"
+
+
 @app.get("/api/themes")
 def get_themes(request: Request, response: Response):
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now_t = time.time()
     if _themes_response_cache["data"] is not None and (now_t - _themes_response_cache["ts"] < 180.0):
         cached_th = _themes_response_cache["data"]
-        tag_seed = f"themes:{len(cached_th)}:{cached_th[0].get('update','') if isinstance(cached_th, list) and cached_th else ''}"
+        tag_seed = _themes_response_cache.get("etag_seed") or _themes_payload_etag_seed(cached_th)
+        _themes_response_cache["etag_seed"] = tag_seed
         not_mod = _match_etag_304(request, response, tag_seed)
         if not_mod is not None:
             return not_mod
@@ -1640,6 +1653,7 @@ def get_themes(request: Request, response: Response):
         seed_payload = _format_themes_payload(raw_list_seed, seed_dt)
         _themes_response_cache["ts"] = now_t - 120.0
         _themes_response_cache["data"] = seed_payload
+        _themes_response_cache["etag_seed"] = _themes_payload_etag_seed(seed_payload)
         _trigger_themes_bg_refresh(raw_list_seed, seed_dt)
         response.headers["Cache-Control"] = "no-store"
         return seed_payload
@@ -1667,8 +1681,13 @@ def get_themes(request: Request, response: Response):
                     return {**seed_payload, "warming": True}
 
                 payload_out = _format_themes_payload(raw_themes, kst_dt)
+                tag_seed = _themes_payload_etag_seed(payload_out)
                 _themes_response_cache["ts"] = time.time()
                 _themes_response_cache["data"] = payload_out
+                _themes_response_cache["etag_seed"] = tag_seed
+                not_mod = _match_etag_304(request, response, tag_seed)
+                if not_mod is not None:
+                    return not_mod
                 return payload_out
         except Exception as e:
             print(f"[Themes] Error reading {cache_file}:", e)
@@ -1734,8 +1753,13 @@ def get_themes(request: Request, response: Response):
                         })
                     if formatted_themes:
                         payload_out = {"themes": sanitize(formatted_themes), "updated_at": updated_iso}
+                        tag_seed = _themes_payload_etag_seed(payload_out)
                         _themes_response_cache["ts"] = time.time()
                         _themes_response_cache["data"] = payload_out
+                        _themes_response_cache["etag_seed"] = tag_seed
+                        not_mod = _match_etag_304(request, response, tag_seed)
+                        if not_mod is not None:
+                            return not_mod
                         return payload_out
             except Exception as e:
                 print(f"[Themes Fallback] Error reading {detail_file}:", e)

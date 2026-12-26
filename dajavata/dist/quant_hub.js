@@ -3893,8 +3893,17 @@
         const peerXrayBtn = container.querySelector('#qh-peer-xray-btn');
         if (peerXrayBtn) {
             peerXrayBtn.addEventListener('click', () => {
-                const groups = (((state.cache || {}).peer_compare || {}).kr || []);
-                const g = groups[state.peerSelectedIdx] || groups[0];
+                // [v149 P1-16] Read exact rendered state.cache.peer.kr & filtered selIdx
+                const allGroups = (((state.cache || {}).peer || {}).kr || []);
+                const q = (state.peerSearch || '').trim().toLowerCase();
+                const indexedGroups = allGroups
+                    .map((g, origIdx) => ({ g, origIdx }))
+                    .filter(({ g }) => !q || String(g.name || '').toLowerCase().includes(q));
+                let selIdx = state.peerSelectedGroupIdx;
+                if (!indexedGroups.some(x => x.origIdx === selIdx)) {
+                    selIdx = indexedGroups.length > 0 ? indexedGroups[0].origIdx : 0;
+                }
+                const g = allGroups[selIdx] || allGroups[0];
                 const peers = (g && Array.isArray(g.peers)) ? g.peers.slice(0, 5) : [];
                 if (peers.length >= 2 && window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
                     window.DajavataSuite.openXrayWithHoldings(
@@ -3907,9 +3916,24 @@
         const guruXrayBtn = container.querySelector('#qh-guru-xray-btn');
         if (guruXrayBtn) {
             guruXrayBtn.addEventListener('click', () => {
-                const gurus = (((state.cache || {}).guru || {}).us || []);
-                const g = gurus.find(x => String(x.cik) === String(state.guruSelectedCik)) || gurus[0];
-                const hList = (g && Array.isArray(g.holdings)) ? g.holdings.filter(h => h && h.symbol).slice(0, 5) : [];
+                // [v149 P1-17] Read exact rendered state.cache.guru.us.items & dynamicGuruHoldingsUS / holdingsSample
+                const usData = (((state.cache || {}).guru || {}).us || {});
+                const allGurus = Array.isArray(usData.items) ? usData.items : [];
+                const term = (state.guruSearch || '').trim().toLowerCase();
+                const filteredGurus = allGurus.filter(g => {
+                    if (state.guruStyle !== 'ALL') {
+                        const cids = (g.category_ids || []).map(String);
+                        if (!cids.includes(String(state.guruStyle))) return false;
+                    }
+                    if (state.guruSize !== 'ALL' && g.sizeTier !== state.guruSize) return false;
+                    if (term && !String(g.name || '').toLowerCase().includes(term)) return false;
+                    return true;
+                });
+                const g = allGurus.find(x => String(x.cik) === String(state.selectedGuruCikUS)) || filteredGurus[0] || allGurus[0] || {};
+                const rawHoldings = (state.dynamicGuruHoldingsUS && state.dynamicGuruHoldingsUS[g.cik])
+                    || (usData.holdingsSample && usData.holdingsSample[g.cik])
+                    || [];
+                const hList = rawHoldings.filter(h => h && h.symbol).slice(0, 5);
                 if (hList.length >= 2 && window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
                     window.DajavataSuite.openXrayWithHoldings(
                         hList.map(h => ({ code: h.symbol, name: h.nameOfIssuer || h.symbol, weight: Math.max(1, Number(h.pct) || 1), isUs: true })),

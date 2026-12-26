@@ -1445,7 +1445,9 @@
                 roc1[i] = (Number.isFinite(C[i - 1]) && C[i - 1] !== 0) ? ((C[i] - C[i - 1]) / C[i - 1]) * 100 : 0;
             }
             const out = new Float64Array(N).fill(NaN);
-            for (let i = Math.min(rankLen, Math.max(10, Math.floor(N / 3))); i < N; i++) {
+            // [v149 P1-03] Fixed causal warmup start (0% dependence on total N)
+            const crsiStart = Math.min(rankLen, 10);
+            for (let i = crsiStart; i < N; i++) {
                 const win = Math.min(rankLen, i);
                 const cur = roc1[i];
                 if (!Number.isFinite(r1[i]) || !Number.isFinite(r2[i]) || !Number.isFinite(cur) || win < 2) continue;
@@ -1684,15 +1686,36 @@
                 const alpha = Math.max(slowLim, Math.min(fastLim, fastLim / dp));
                 mamaArr[i] = alpha * p0 + (1 - alpha) * mamaArr[i - 1];
                 famaArr[i] = 0.5 * alpha * mamaArr[i] + (1 - 0.5 * alpha) * famaArr[i - 1];
+                // [v149 P1-06] Guard flat-price IEEE-754 rounding noise from triggering phantom MAMA/FAMA crosses
+                const eps = Math.max(1e-12, Math.abs(mamaArr[i]) * 1e-10);
+                if (Math.abs(mamaArr[i] - famaArr[i]) <= eps) {
+                    famaArr[i] = mamaArr[i];
+                }
             }
             return { mama: mamaArr, fama: famaArr };
         };
         reg(['mama'], (args) => computeMamaFamaObj(args[0], args[1]).mama);
         reg(['fama'], (args) => computeMamaFamaObj(args[0], args[1]).fama);
+        // [v149 P2-01] Strictly causal progressive RMA (0% dependence on total series length N)
+        const calcCausalProgressiveRma = (src, len) => {
+            const p = Math.max(1, Math.round(len));
+            const out = new Float64Array(N);
+            let sum = 0;
+            for (let i = 0; i < N; i++) {
+                const v = Number.isFinite(src[i]) ? src[i] : 0;
+                if (i < p) {
+                    sum += v;
+                    out[i] = sum / (i + 1);
+                } else {
+                    out[i] = (out[i - 1] * (p - 1) + v) / p;
+                }
+            }
+            return out;
+        };
         const computeHalfTrendObj = (ampArg, devArg) => {
             const amp = clampPeriod(ampArg !== undefined ? ampArg : 2, 1, 50);
             const dev = Math.max(0.2, Math.min(10, toScalar(devArg !== undefined ? devArg : 2.0, 2.0)));
-            const atr100 = calcRma(calcTrueRange(H, L, C), Math.min(100, Math.max(14, Math.floor(N / 2))));
+            const atr100 = calcCausalProgressiveRma(calcTrueRange(H, L, C), 100);
             const hiP = calcHighest(H, amp), loP = calcLowest(L, amp);
             const hiMa = calcSma(H, amp), loMa = calcSma(L, amp);
             const ht = new Float64Array(N).fill(NaN);
@@ -1752,14 +1775,13 @@
             const len = clampPeriod(args[0] !== undefined ? args[0] : 200, 10, 500);
             const mult = Math.max(0.5, Math.min(20, toScalar(args[1] !== undefined ? args[1] : 6.0, 6.0)));
             const lvl = Math.round(toScalar(args[2] !== undefined ? args[2] : 0, 0));
-            const effLen = Math.min(len, Math.max(14, Math.floor(N * 0.6)));
-            const atrArr = calcRma(calcTrueRange(H, L, C), effLen);
-            const fallbackAtr = calcRma(calcTrueRange(H, L, C), Math.min(14, Math.max(2, N - 1)));
+            // [v149 P2-01] Strictly causal progressive RMA (0% dependence on total N)
+            const atrArr = calcCausalProgressiveRma(calcTrueRange(H, L, C), len);
             const out = new Float64Array(N).fill(NaN);
             let avg = C[0];
             let hold = 0;
             for (let i = 0; i < N; i++) {
-                const rawAtr = Number.isFinite(atrArr[i]) ? atrArr[i] : (Number.isFinite(fallbackAtr[i]) ? fallbackAtr[i] : Math.max(1e-6, H[i] - L[i]));
+                const rawAtr = Number.isFinite(atrArr[i]) && atrArr[i] > 0 ? atrArr[i] : Math.max(1e-6, H[i] - L[i]);
                 const r = rawAtr * mult;
                 if (i === 0 || !Number.isFinite(avg)) {
                     avg = C[i];

@@ -4546,61 +4546,8 @@
                 </div>
             </div>
 
-            <!-- [U-05] 내 포트폴리오 모닝 트리아지 (보유·워치리스트 1종 이상일 때만 자동 노출, 0 API 호출) -->
-            ${(() => {
-                try {
-                    const wl = JSON.parse(localStorage.getItem('dajavata_pro_watchlist_v1') || '[]');
-                    const xr = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
-                    const codes = new Set();
-                    const slHits = [], tpHits = [];
-                    if (Array.isArray(wl)) {
-                        wl.forEach(w => {
-                            if (!w || !w.code) return;
-                            const c = String(w.code).toUpperCase();
-                            codes.add(c);
-                            const px = Number(w.lastPrice || 0);
-                            if (px > 0 && w.stopPrice > 0 && (w.direction === 'Short' ? px >= w.stopPrice : px <= w.stopPrice)) slHits.push(w.name || c);
-                            if (px > 0 && w.targetPrice > 0 && (w.direction === 'Short' ? px <= w.targetPrice : px >= w.targetPrice)) tpHits.push(w.name || c);
-                        });
-                    }
-                    if (xr && xr.userEdited && Array.isArray(xr.holdings)) {
-                        xr.holdings.forEach(h => { if (h && h.code) codes.add(String(h.code).toUpperCase()); });
-                    }
-                    if (!codes.size) return '';
-                    let ksCnt = 0;
-                    const ksAll = JSON.parse(localStorage.getItem('dajavata_thesis_checks_v1') || '{}');
-                    codes.forEach(c => {
-                        const r = ksAll && ksAll[c];
-                        if (r && Array.isArray(r.rules) && r.rules.some(x => x && x.triggered)) ksCnt++;
-                    });
-                    let lockupCnt = 0;
-                    const mn = window._dajavataMarketNoteCache;
-                    if (mn && Array.isArray(mn.lockups)) {
-                        lockupCnt = mn.lockups.filter(l => codes.has(String(l.code || '').toUpperCase()) && Number(l.dDay) >= 0 && Number(l.dDay) <= 14).length;
-                    }
-                    const isLight = document.body.classList.contains('light-theme');
-                    return `
-                        <details id="mh-portfolio-triage-strip" open style="margin-bottom:14px; border-radius:12px; border:1px solid ${ksCnt || slHits.length ? 'rgba(239,68,68,0.45)' : 'rgba(56,189,248,0.34)'}; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.72)'}; padding:10px 14px;">
-                            <summary style="cursor:pointer; list-style:none; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                    <strong style="font-size:13px; color:${isLight ? '#0f172a' : '#f8fafc'};">☀️ 내 포트폴리오 모닝 트리아지</strong>
-                                    <span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(56,189,248,0.16); color:#38bdf8;">추적 ${codes.size}종목</span>
-                                    ${ksCnt > 0 ? `<span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(239,68,68,0.18); color:#f87171;">🚨 킬스위치 ${ksCnt}건</span>` : ''}
-                                    ${slHits.length > 0 ? `<span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(239,68,68,0.18); color:#f87171;">⚠️ 손절가 터치 ${slHits.length}종목</span>` : ''}
-                                    ${tpHits.length > 0 ? `<span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(16,185,129,0.18); color:#34d399;">🎯 목표가 도달 ${tpHits.length}종목</span>` : ''}
-                                    ${lockupCnt > 0 ? `<span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(245,158,11,0.18); color:#fbbf24;">🔓 D-14 의무보유 ${lockupCnt}건</span>` : ''}
-                                    ${!ksCnt && !slHits.length && !tpHits.length && !lockupCnt ? `<span style="font-size:11.5px; color:#10b981; font-weight:700;">🟢 특이 경보 없음 · 정상 관측 중</span>` : ''}
-                                </div>
-                                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                    <button type="button" class="al-pill-btn" data-mh-triage-act="wl" style="padding:3px 9px; font-size:11px;">🔔 워치리스트</button>
-                                    <button type="button" class="al-pill-btn" data-mh-triage-act="news" style="padding:3px 9px; font-size:11px;">⚡ 내 종목 공시·속보</button>
-                                    <button type="button" class="al-pill-btn" data-mh-triage-act="xray" style="padding:3px 9px; font-size:11px;">🧬 X-Ray</button>
-                                </div>
-                            </summary>
-                        </details>
-                    `;
-                } catch (e) { return ''; }
-            })()}
+            <!-- [U-05 / v149 P1-11·12·15 / S2] 내 포트폴리오 모닝 트리아지 (공식 워치리스트 키 + 단일 킬스위치·의무보유 평가기 연동) -->
+            <div id="mh-portfolio-triage-slot"></div>
 
             <!-- [2단] 당일 실시간 업종별 시가총액 히트맵 (참고 이미지 1 스타일 · 마우스 스크롤 대형 화면) -->
             <div class="mh-section-block">
@@ -4673,24 +4620,7 @@
         `;
 
         hydrateMainHomeCompanyReports();
-
-        // [v148 U-05] 모닝 트리아지 바로가기 버튼 바인딩
-        box.querySelectorAll('[data-mh-triage-act]').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const act = btn.getAttribute('data-mh-triage-act');
-                if (act === 'wl' && window.DajavataPro && typeof window.DajavataPro.navigate === 'function') window.DajavataPro.navigate('pro-watchlist');
-                else if (act === 'news' && window.NewsWire) window.NewsWire.open('all', true);
-                else if (act === 'xray' && window.TraderRoom) {
-                    window.TraderRoom.navigate('trader-analytics');
-                    setTimeout(() => {
-                        const xb = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
-                        if (xb) xb.click();
-                    }, 120);
-                }
-            });
-        });
+        renderMainHomePortfolioTriageStrip();
 
         // 이벤트 바인딩
         const mhRefreshBtn = box.querySelector('#mh-btn-live-refresh');
@@ -5476,9 +5406,119 @@
             });
         });
     }
+    function renderMainHomePortfolioTriageStrip() {
+        const slot = document.getElementById('mh-portfolio-triage-slot');
+        if (!slot) return;
+        try {
+            const wl = (window.DajavataPro && typeof window.DajavataPro.getWatchlist === 'function')
+                ? window.DajavataPro.getWatchlist()
+                : JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
+            const xr = JSON.parse(localStorage.getItem('dajavata_xray_state_v1') || '{}');
+            const codeNameMap = new Map();
+            const slHits = [], tpHits = [];
+            const stockLookup = new Map();
+            if (Array.isArray(window.allStocks)) {
+                window.allStocks.forEach(s => { if (s && s.code) stockLookup.set(String(s.code).toUpperCase(), s); });
+            }
+            if (Array.isArray(wl)) {
+                wl.forEach(w => {
+                    if (!w || !w.code) return;
+                    const c = String(w.code).trim().toUpperCase();
+                    codeNameMap.set(c, w.name || c);
+                    const stRef = stockLookup.get(c);
+                    const px = Number((stRef && stRef.current_price) || w.lastPrice || 0);
+                    if (px > 0 && w.stopPrice > 0 && (w.direction === 'Short' ? px >= w.stopPrice : px <= w.stopPrice)) slHits.push(w.name || c);
+                    if (px > 0 && w.targetPrice > 0 && (w.direction === 'Short' ? px <= w.targetPrice : px >= w.targetPrice)) tpHits.push(w.name || c);
+                });
+            }
+            if (xr && xr.userEdited && Array.isArray(xr.holdings)) {
+                xr.holdings.forEach(h => {
+                    if (h && h.code) {
+                        const c = String(h.code).trim().toUpperCase();
+                        if (!codeNameMap.has(c)) codeNameMap.set(c, h.name || c);
+                    }
+                });
+            }
+            if (!codeNameMap.size) {
+                slot.innerHTML = '';
+                return;
+            }
+            const ksDetails = [];
+            const lockupDetails = [];
+            let lockupLoaded = false;
+            codeNameMap.forEach((nm, c) => {
+                const stObj = stockLookup.get(c) || { code: c, name: nm };
+                if (window.DajavataPro && typeof window.DajavataPro.getUnifiedAlertsForCode === 'function') {
+                    const ua = window.DajavataPro.getUnifiedAlertsForCode(c, stObj, 14);
+                    if (ua.killSwitch && ua.killSwitch.triggeredCount > 0) {
+                        ksDetails.push({ code: c, name: nm, cnt: ua.killSwitch.triggeredCount });
+                    }
+                    if (ua.lockup && ua.lockup.loaded) {
+                        lockupLoaded = true;
+                        if (ua.lockup.hit) lockupDetails.push({ code: c, name: nm, dDiff: ua.lockup.hit.dDiff, date: ua.lockup.hit.date });
+                    }
+                } else if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function') {
+                    const ev = window.DajavataThesisChecks.evaluateForCode(c, stObj);
+                    if (ev && ev.triggeredCount > 0) ksDetails.push({ code: c, name: nm, cnt: ev.triggeredCount });
+                }
+            });
+            const ksCnt = ksDetails.reduce((a, b) => a + b.cnt, 0);
+            const lockupCnt = lockupDetails.length;
+            const isLight = document.body.classList.contains('light-theme');
+            slot.innerHTML = `
+                <details id="mh-portfolio-triage-strip" open style="margin-bottom:14px; border-radius:12px; border:1px solid ${ksCnt || slHits.length ? 'rgba(239,68,68,0.45)' : 'rgba(56,189,248,0.34)'}; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.72)'}; padding:10px 14px;">
+                    <summary style="cursor:pointer; list-style:none; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <strong style="font-size:13px; color:${isLight ? '#0f172a' : '#f8fafc'};">☀️ 내 포트폴리오 모닝 트리아지</strong>
+                            <span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(56,189,248,0.16); color:${isLight ? '#0369a1' : '#38bdf8'};">추적 ${codeNameMap.size}종목</span>
+                            ${ksCnt > 0 ? `<button type="button" data-mh-triage-ks="${esc(ksDetails[0].code)}" style="cursor:pointer; font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(239,68,68,0.18); color:${isLight ? '#b91c1c' : '#f87171'}; border:1px solid rgba(239,68,68,0.4);" title="클릭해 킬스위치 발동 종목(${esc(ksDetails.map(x => x.name).join(', '))}) 점검">🚨 킬스위치 ${ksCnt}건 (${esc(ksDetails[0].name)})</button>` : ''}
+                            ${slHits.length > 0 ? `<span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(239,68,68,0.18); color:${isLight ? '#b91c1c' : '#f87171'};">⚠️ 손절가 터치 ${slHits.length}종목</span>` : ''}
+                            ${tpHits.length > 0 ? `<span style="font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(16,185,129,0.18); color:${isLight ? '#047857' : '#34d399'};">🎯 목표가 도달 ${tpHits.length}종목</span>` : ''}
+                            ${lockupCnt > 0 ? `<button type="button" data-mh-triage-act="lockup" style="cursor:pointer; font-size:11.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:rgba(245,158,11,0.18); color:${isLight ? '#b45309' : '#fbbf24'}; border:1px solid rgba(245,158,11,0.4);" title="클릭해 의무보유 해제 레이더 열기">🔓 D-${lockupDetails[0].dDiff} 의무보유 ${lockupCnt}건 (${esc(lockupDetails[0].name)})</button>` : (!lockupLoaded ? `<span style="font-size:11px; color:${isLight ? '#475569' : '#94a3b8'};">⏳ 의무보유 일정 확인중</span>` : '')}
+                            ${!ksCnt && !slHits.length && !tpHits.length && !lockupCnt && lockupLoaded ? `<span style="font-size:11.5px; color:${isLight ? '#047857' : '#10b981'}; font-weight:700;">🟢 특이 경보 없음 · 정상 관측 중</span>` : ''}
+                        </div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                            <button type="button" class="al-pill-btn" data-mh-triage-act="wl" style="padding:3px 9px; font-size:11px;">🔔 워치리스트</button>
+                            <button type="button" class="al-pill-btn" data-mh-triage-act="news" style="padding:3px 9px; font-size:11px;">⚡ 내 종목 공시·속보</button>
+                            <button type="button" class="al-pill-btn" data-mh-triage-act="xray" style="padding:3px 9px; font-size:11px;">🧬 X-Ray</button>
+                        </div>
+                    </summary>
+                </details>
+            `;
+            slot.querySelectorAll('[data-mh-triage-act]').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const act = btn.getAttribute('data-mh-triage-act');
+                    if (act === 'wl' && window.DajavataPro && typeof window.DajavataPro.navigate === 'function') window.DajavataPro.navigate('pro-watchlist');
+                    else if (act === 'news' && window.NewsWire) window.NewsWire.open('watch', true);
+                    else if (act === 'lockup' && window.MarketNote) window.MarketNote.open('lockup');
+                    else if (act === 'xray' && window.TraderRoom) {
+                        window.TraderRoom.navigate('trader-analytics');
+                        setTimeout(() => {
+                            const xb = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
+                            if (xb) xb.click();
+                        }, 120);
+                    }
+                });
+            });
+            slot.querySelectorAll('[data-mh-triage-ks]').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const c = btn.getAttribute('data-mh-triage-ks');
+                    const st = (Array.isArray(window.allStocks) ? window.allStocks.find(x => x && String(x.code).toUpperCase() === c) : null) || { code: c, name: c };
+                    if (typeof window.openStockBriefingModal === 'function') window.openStockBriefingModal(st);
+                    else if (window.DajavataPro && typeof window.DajavataPro.navigate === 'function') window.DajavataPro.navigate('pro-watchlist');
+                });
+            });
+        } catch (e) {}
+    }
+
     function scheduleMainHomeMacroPulse() {
         if (window._dajavataMarketNoteCache) {
             renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
+            renderMainHomePortfolioTriageStrip();
             return;
         }
         if (mhMacroPulseLoaded) return;
@@ -5490,6 +5530,7 @@
                     if (d) {
                         window._dajavataMarketNoteCache = d;
                         renderMainHomeMacroPulse(d);
+                        renderMainHomePortfolioTriageStrip();
                     }
                 })
                 .catch(() => { mhMacroPulseLoaded = false; });
@@ -5769,13 +5810,14 @@
                 }
             } catch (e) {}
         });
-        // [v138 P1-11 / U-08] Live-sync Home My Positions & Thesis Kill-Switch bar when watchlist/thesis/vault updates
+        // [v138 P1-11 / U-08 / v149 S2] Live-sync Home My Positions & Portfolio Triage Strip when watchlist/thesis/vault updates
         ['dajavata:watchlist-updated', 'dajavata:thesis-checks-updated', 'dajavata:vault-restored', 'dajavata:fx-updated'].forEach(evName => {
             window.addEventListener(evName, () => {
                 try {
                     const box = document.getElementById('main-home-dashboard');
-                    if (box && box.style.display !== 'none' && window._dajavataMarketNoteCache) {
-                        renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
+                    if (box && box.style.display !== 'none') {
+                        if (window._dajavataMarketNoteCache) renderMainHomeMacroPulse(window._dajavataMarketNoteCache);
+                        renderMainHomePortfolioTriageStrip();
                     }
                 } catch (e) {}
             });

@@ -537,4 +537,6 @@ def save_snapshot(payload):
 
 if __name__ == "__main__":
     snap = collect_market_snapshot()
-    save_snapshot(snap)
+    saved_ok = save_snapshot(snap)
+    if not saved_ok:
+        print("::warning::[MarketIndices][QualityGuard] Snapshot save skipped; existing cache preserved.")

@@ -2524,7 +2524,7 @@
                 }
             } catch (e) {}
             try {
-                window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', { detail: { time: tVal, price: bar ? bar.close : null } }));
+                window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', { detail: { time: tVal, price: bar ? bar.close : null, source: 'cfs' } }));
             } catch (e) {}
         };
         host.querySelectorAll('canvas.cfs-osc-cv').forEach(cv => {

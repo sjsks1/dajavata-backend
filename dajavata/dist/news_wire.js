@@ -1630,11 +1630,12 @@
     }
 
     window.NewsWire = {
-        async open(tab, pushUrl = true) {
+        async open(tab, pushUrl = true, initialQuery = null) {
             const validTab = (tab && ['all', 'kr', 'us', 'disc', 'watch', 'saved'].includes(tab)) ? tab : null;
+            const hasInitQ = typeof initialQuery === 'string' && initialQuery.trim().length > 0;
             // Prevent duplicate initial dispatchRouteFromUrl() from resetting user's selected tab,
             // and on popstate Back/Forward switch tab immediately from cached items without network flicker.
-            if (!pushUrl && isContainerVisible() && state.hasInitializedFeed) {
+            if (!pushUrl && !hasInitQ && isContainerVisible() && state.hasInitializedFeed) {
                 if (!validTab || validTab === state.activeTab) {
                     return;
                 }
@@ -1647,6 +1648,10 @@
             closeMobileSidebar();
             if (validTab) {
                 state.activeTab = validTab;
+            }
+            if (hasInitQ) {
+                state.searchQuery = initialQuery.trim();
+                state.visibleLimit = INITIAL_VISIBLE;
             }
             hideAllOtherContainers();
 

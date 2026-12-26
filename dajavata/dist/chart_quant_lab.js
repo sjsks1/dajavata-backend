@@ -3318,6 +3318,7 @@
                 spacing: meta.spacing,
                 bias: meta.bias,
                 x0, x1, dx,
+                confirmedAt: x1 + zzLen,
                 t0: candles[x0].time,
                 t1: candles[x1].time,
                 u0, u1, l0, l1,
@@ -3329,6 +3330,8 @@
                 extEndIdx: x1,
             });
         }
+
+        const allCandidatesChrono = cands.slice().reverse();
 
         // Apply Avoid Overlap (keep newest non-overlapping formations)
         const selected = [];
@@ -3396,6 +3399,8 @@
 
         return {
             patterns: selected,
+            allCandidates: allCandidatesChrono,
+            zzLen,
             latest,
             ema200,
             lastEma200,
@@ -3525,18 +3530,17 @@
     function computeOneil(candles, isDaily = true) {
         if (!Array.isArray(candles) || candles.length < 25) return null;
         const n = candles.length;
-        const distDays = [];
-        const ftdDays = [];
+        const allDistDays = [];
+        const allFtdDays = [];
 
-        // Distribution days over last 60 bars (count active within last 25 sessions)
-        const scanStart = Math.max(1, n - 80);
-        for (let i = scanStart; i < n; i++) {
+        // [v149 P1-04] Scan full history for 3Y backtester while preserving recent 80/180-bar overlay slices
+        for (let i = 1; i < n; i++) {
             const c = candles[i];
             const prev = candles[i - 1];
             if (!prev || prev.close <= 0) continue;
             const pct = ((c.close - prev.close) / prev.close) * 100.0;
             if (pct <= -0.20 && c.volume > prev.volume && prev.volume > 0) {
-                distDays.push({
+                allDistDays.push({
                     idx: i,
                     time: c.time,
                     high: c.high,
@@ -3546,12 +3550,13 @@
                 });
             }
         }
+        const scanStart = Math.max(1, n - 80);
+        const distDays = allDistDays.filter((d) => d.idx >= scanStart);
 
-        // Follow-Through Day (FTD) detection across last 180 bars
-        const ftdStart = Math.max(15, n - 180);
+        // Follow-Through Day (FTD) detection across full history
         let rallyDay = 0;
         let rallyLow = Infinity;
-        for (let i = ftdStart; i < n; i++) {
+        for (let i = 15; i < n; i++) {
             const c = candles[i];
             const prev = candles[i - 1];
             if (!prev || prev.close <= 0) continue;
@@ -3579,7 +3584,7 @@
                 } else {
                     rallyDay += 1;
                     if (rallyDay >= 4 && rallyDay <= 10 && pct >= 1.5 && c.volume > prev.volume && prev.volume > 0) {
-                        ftdDays.push({
+                        allFtdDays.push({
                             idx: i,
                             time: c.time,
                             low: c.low,
@@ -3596,6 +3601,8 @@
                 }
             }
         }
+        const ftdStart = Math.max(15, n - 180);
+        const ftdDays = allFtdDays.filter((d) => d.idx >= ftdStart);
 
         const activeDist25 = distDays.filter((d) => d.recent25).length;
         const unit = isDaily ? '일' : '봉';
@@ -3610,6 +3617,8 @@
             tone,
             distDays: distDays.slice(-18),
             ftdDays: ftdDays.slice(-8),
+            allDistDays,
+            allFtdDays,
             latestFtd: ftdDays.length ? ftdDays[ftdDays.length - 1] : null,
         };
     }
@@ -10343,23 +10352,38 @@
         const out = [];
         if (!Array.isArray(candles) || candles.length < 30) return out;
         const a = state.acp || computeAutoPatterns(candles);
-        if (!a || !Array.isArray(a.patterns)) return out;
-        a.patterns.forEach((pt) => {
+        const list = (a && Array.isArray(a.allCandidates) && a.allCandidates.length) ? a.allCandidates : ((a && a.patterns) || []);
+        if (!list.length) return out;
+        const zzPad = Number(a && a.zzLen) || Math.max(4, Math.min(20, Number(state.acpZzLen) || 8));
+        const seenBarDir = new Set();
+        // [v149 P1-05] Use non-evicted allCandidates and scan strictly after right-wing pivot confirmation (x1 + zzLen)
+        list.forEach((pt) => {
+            const confirmedAt = Number.isFinite(pt.confirmedAt) ? pt.confirmedAt : (pt.x1 + zzPad);
             const projEnd = Math.min(candles.length - 2, pt.x1 + Math.max(28, pt.dx || 20));
-            for (let k = pt.x1 + 1; k <= projEnd; k++) {
+            if (confirmedAt > projEnd) return;
+            for (let k = confirmedAt; k <= projEnd; k++) {
                 const uAt = pt.upLine && typeof pt.upLine.at === 'function' ? pt.upLine.at(k) : null;
                 const lAt = pt.loLine && typeof pt.loLine.at === 'function' ? pt.loLine.at(k) : null;
                 const cl = Number(candles[k].close) || 0;
                 if (uAt != null && cl > uAt) {
-                    out.push({ idx: k, time: candles[k].time, dir: 1, price: cl, label: `🔺 ${pt.name} 상단 돌파` });
+                    const key = `${k}:1`;
+                    if (!seenBarDir.has(key)) {
+                        seenBarDir.add(key);
+                        out.push({ idx: k, time: candles[k].time, dir: 1, price: cl, label: `🔺 ${pt.name} 상단 돌파` });
+                    }
                     break;
                 }
                 if (lAt != null && cl < lAt) {
-                    out.push({ idx: k, time: candles[k].time, dir: -1, price: cl, label: `🔺 ${pt.name} 하단 이탈` });
+                    const key = `${k}:-1`;
+                    if (!seenBarDir.has(key)) {
+                        seenBarDir.add(key);
+                        out.push({ idx: k, time: candles[k].time, dir: -1, price: cl, label: `🔺 ${pt.name} 하단 이탈` });
+                    }
                     break;
                 }
             }
         });
+        out.sort((x, y) => x.idx - y.idx);
         return out;
     }
 
@@ -10422,7 +10446,7 @@
         });
         pushSet('oneil', isShort ? '🛡️ 오닐 분배일(D)' : '🛡️ 오닐 FTD 바닥확인', state.showOneil, () => {
             const o = state.oneil || computeOneil(candles, tfMeta.isDaily);
-            return ((o && (isShort ? o.distDays : o.ftdDays)) || []).map(toIdx);
+            return ((o && (isShort ? (o.allDistDays || o.distDays) : (o.allFtdDays || o.ftdDays))) || []).map(toIdx);
         });
         pushSet('stockbee', isShort ? '🚀 Stockbee 하락돌파(4%↓)' : '🚀 Stockbee MB·EP', state.showStockbee, () => {
             const sb = state.stockbee || computeStockbee(candles);
@@ -12244,14 +12268,14 @@
         safeCollect('acp', '오토 패턴 경계 돌파', '🔺', () => collectCausalAcpBreakouts(candles));
         safeCollect('oneil', '오닐 FTD 바닥확인', '🛡️', () => {
             const on = state.oneil || computeOneil(candles, tfMeta.isDaily);
-            const ftd = ((on && on.ftdDays) || []).map(d => ({
+            const ftd = ((on && (on.allFtdDays || on.ftdDays)) || []).map(d => ({
                 idx: d.idx != null ? d.idx : idxByTime.get(String(d.time)),
                 time: d.time,
                 dir: 1,
                 price: d.price || (candles[d.idx] ? candles[d.idx].close : 0),
                 label: '★ FTD'
             }));
-            const dist = ((on && on.distDays) || []).map(d => ({
+            const dist = ((on && (on.allDistDays || on.distDays)) || []).map(d => ({
                 idx: d.idx != null ? d.idx : idxByTime.get(String(d.time)),
                 time: d.time,
                 dir: -1,
@@ -12342,12 +12366,14 @@
                     const eid = rawId.startsWith('cf_') ? rawId : `cf_${rawId}`;
                     let target = engines.find(x => x.id === eid);
                     if (!target) {
-                        target = { id: eid, name: sObj.name || rawId, icon: '📚', signals: [] };
+                        target = { id: eid, name: sObj.name || rawId, icon: '📚', hasLookahead: Boolean(sObj.hasLookahead), signals: [] };
                         engines.push(target);
+                    } else if (sObj.hasLookahead) {
+                        target.hasLookahead = true;
                     }
                     sObj.entries.forEach(i => {
                         if (Number.isInteger(i) && candles[i]) {
-                            target.signals.push({ idx: i, time: candles[i].time, dir: dirNum, price: candles[i].close, label: sObj.name || '도서관' });
+                            target.signals.push({ idx: i, time: candles[i].time, dir: dirNum, price: candles[i].close, label: sObj.name || '도서관', hasLookahead: Boolean(sObj.hasLookahead) });
                         }
                     });
                 });
@@ -12407,40 +12433,49 @@
             }
         }
 
-        // [v138 U-04 / v148 U-03] Universal ±2 bar confirmation index sets across ALL V1+V2+V3+FormulaLibrary engines
-        const _confirmIdxMap = {
-            pocket_pivot: new Set(),
-            cipher_buy: new Set(),
-            ml_buy: new Set(),
-            active_lib_sig: new Set()
+        // [v149 P0-01 / P1-09 / P1-10] Dynamic OOS-aware confirmation map + strict causal max(A,B) execution time (0% lookahead)
+        let _confirmIdxMap = {};
+        const rebuildConfirmIdxMap = (activeEngines) => {
+            const nextMap = {
+                pocket_pivot: new Set(),
+                cipher_buy: new Set(),
+                ml_buy: new Set(),
+                active_lib_sig: new Set()
+            };
+            (activeEngines || []).forEach(eObj => {
+                if (!eObj || !Array.isArray(eObj.signals)) return;
+                const eSet = new Set();
+                eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) eSet.add(`${s.idx}:${s.dir}`); });
+                nextMap[`eng:${eObj.id}`] = eSet;
+                if (eObj.id === 'oneil' || eObj.id === 'pocket' || eObj.id === 'v2_pocket') {
+                    eSet.forEach(k => nextMap.pocket_pivot.add(k));
+                } else if (eObj.id === 'cipher') {
+                    eSet.forEach(k => nextMap.cipher_buy.add(k));
+                } else if (eObj.id === 'ml') {
+                    eSet.forEach(k => nextMap.ml_buy.add(k));
+                } else if (String(eObj.id || '').startsWith('cf_') && !eObj.hasLookahead) {
+                    eSet.forEach(k => nextMap.active_lib_sig.add(k));
+                }
+            });
+            _confirmIdxMap = nextMap;
         };
-        engines.forEach(eObj => {
-            if (!eObj || !Array.isArray(eObj.signals)) return;
-            const eSet = new Set();
-            eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) eSet.add(`${s.idx}:${s.dir}`); });
-            _confirmIdxMap[`eng:${eObj.id}`] = eSet;
-            if (eObj.id === 'oneil' || eObj.id === 'pocket' || eObj.id === 'v2_pocket') {
-                eSet.forEach(k => _confirmIdxMap.pocket_pivot.add(k));
-            } else if (eObj.id === 'cipher') {
-                eSet.forEach(k => _confirmIdxMap.cipher_buy.add(k));
-            } else if (eObj.id === 'ml') {
-                eSet.forEach(k => _confirmIdxMap.ml_buy.add(k));
-            } else if (String(eObj.id || '').startsWith('cf_')) {
-                eSet.forEach(k => _confirmIdxMap.active_lib_sig.add(k));
-            }
-        });
-        const passesConfirmFilter = (idx, dirNum) => {
-            if (confirmFilter === 'none') return true;
+        rebuildConfirmIdxMap(engines);
+
+        // Returns causal execution bar index = max(A, B): if B happened at d <= 0 -> idx; if B confirmed later at d > 0 -> idx + d
+        const resolveConfirmExecIdx = (idx, dirNum) => {
+            if (confirmFilter === 'none') return idx;
             const set = _confirmIdxMap[confirmFilter];
-            if (!set || set.size === 0) return false;
-            for (let d = -2; d <= 2; d++) {
-                if (set.has(`${idx + d}:${dirNum}`)) return true;
+            if (!set || set.size === 0) return -1;
+            for (let d = 0; d >= -2; d--) {
+                if (set.has(`${idx + d}:${dirNum}`)) return idx;
             }
-            return false;
+            for (let d = 1; d <= 2; d++) {
+                if (set.has(`${idx + d}:${dirNum}`)) return idx + d;
+            }
+            return -1;
         };
 
-        const passesRegimeFilter = (idx, dirNum) => {
-            if (!passesConfirmFilter(idx, dirNum)) return false;
+        const passesRegimeOnly = (idx, dirNum) => {
             if (regimeFilter === 'none') return true;
             if (regimeFilter === 'ema_bull') {
                 if (_btEma20[idx] == null || _btEma60[idx] == null) return false;
@@ -12458,6 +12493,8 @@
             }
             return true;
         };
+
+        // [v149 P0-02] Strict Open-Gap-First chronological fill ordering (Long/Short symmetric) + S1 audit metadata
         const simAtrTrailReturn = (startIdx, dirNum, feePct, maxEndIdx) => {
             const entry = _btCloses[startIdx];
             const atr = _btAtr14[startIdx] > 0 ? _btAtr14[startIdx] : entry * 0.02;
@@ -12469,53 +12506,131 @@
             let partialPct = 0;
             const limitEnd = Math.min(maxEndIdx, startIdx + 20);
             let exitIdx = limitEnd;
+            let exitPrice = _btCloses[limitEnd];
+            let exitReason = '20봉 만기 청산';
+            let gapFilled = false;
             let remPct = 0;
+            const pctOf = (px) => (((px - entry) / entry) * 100 * dirNum);
             for (let k = startIdx + 1; k <= limitEnd; k++) {
                 const op = Number(candles[k].open) || _btCloses[k];
                 const hi = Number(candles[k].high) || _btCloses[k];
                 const lo = Number(candles[k].low) || _btCloses[k];
                 const cl = _btCloses[k];
-                // [v138 P1-06] Realistic open-gap fill pricing on stop / target
+                // Step 1: Market-Open gap conditions happen BEFORE intraday H/L
+                if (dirNum > 0 ? (op <= sl) : (op >= sl)) {
+                    remPct = pctOf(op);
+                    exitIdx = k;
+                    exitPrice = op;
+                    exitReason = partialDone ? '시가갭 본절/트레일' : '시가갭 SL 손절';
+                    gapFilled = true;
+                    break;
+                }
+                if (dirNum > 0 ? (op >= tp2) : (op <= tp2)) {
+                    if (!partialDone) {
+                        partialDone = true;
+                        partialPct = pctOf(op);
+                    }
+                    remPct = pctOf(op);
+                    exitIdx = k;
+                    exitPrice = op;
+                    exitReason = '시가갭 TP2 전량익절';
+                    gapFilled = true;
+                    break;
+                }
+                if (!partialDone && (dirNum > 0 ? (op >= tp1) : (op <= tp1))) {
+                    partialDone = true;
+                    partialPct = pctOf(op);
+                    sl = entry;
+                    gapFilled = true;
+                }
+                // Step 2: Intraday H/L checks for remaining quantity (conservative SL-before-TP when open inside band)
                 const hitSl = dirNum > 0 ? (lo <= sl) : (hi >= sl);
                 if (hitSl) {
-                    const slFill = dirNum > 0 ? Math.min(sl, op) : Math.max(sl, op);
-                    remPct = (((slFill - entry) / entry) * 100 * dirNum);
+                    remPct = pctOf(sl);
                     exitIdx = k;
+                    exitPrice = sl;
+                    exitReason = partialDone ? 'TP1후 본절/트레일' : '장중 SL 손절';
                     break;
                 }
                 if (!partialDone && (dirNum > 0 ? (hi >= tp1) : (lo <= tp1))) {
                     partialDone = true;
-                    const tp1Fill = dirNum > 0 ? Math.max(tp1, op) : Math.min(tp1, op);
-                    partialPct = (((tp1Fill - entry) / entry) * 100 * dirNum);
-                    sl = entry; // Move remaining 50% SL to break-even
+                    partialPct = pctOf(tp1);
+                    sl = entry;
                 }
                 if (dirNum > 0 ? (hi >= tp2) : (lo <= tp2)) {
-                    const tp2Fill = dirNum > 0 ? Math.max(tp2, op) : Math.min(tp2, op);
-                    remPct = (((tp2Fill - entry) / entry) * 100 * dirNum);
+                    remPct = pctOf(tp2);
                     exitIdx = k;
+                    exitPrice = tp2;
+                    exitReason = '장중 TP2 익절';
                     break;
                 }
-                // ATR Trailing stop after TP1
+                // ATR Trailing stop update at bar close after TP1
                 if (partialDone) {
                     const trail = dirNum > 0 ? (cl - atr * 1.5) : (cl + atr * 1.5);
                     if (dirNum > 0 && trail > sl) sl = trail;
                     if (dirNum < 0 && trail < sl) sl = trail;
                 }
                 if (k === limitEnd) {
-                    remPct = (((cl - entry) / entry) * 100 * dirNum);
+                    remPct = pctOf(cl);
+                    exitPrice = cl;
+                    exitReason = partialDone ? 'TP1후 만기 청산' : '20봉 만기 청산';
                 }
             }
             const blended = partialDone ? (0.5 * partialPct + 0.5 * remPct) : remPct;
-            return { ret: blended - feePct, exitIdx };
+            return { ret: blended - feePct, exitIdx, exitPrice, exitReason, partialDone, gapFilled };
+        };
+
+        // [v149 P1-01] Shared causal barrier simulator for 5x5 sensitivity heatmap (exact open-gap fills)
+        const simBarrierReturn = (startIdx, dirNum, slM, tpM, feePct, maxEndIdx) => {
+            const entry = _btCloses[startIdx];
+            const atr = _btAtr14[startIdx] > 0 ? _btAtr14[startIdx] : entry * 0.02;
+            const slPx = dirNum > 0 ? (entry - atr * slM) : (entry + atr * slM);
+            const tpPx = dirNum > 0 ? (entry + atr * tpM) : (entry - atr * tpM);
+            const limitEnd = Math.min(maxEndIdx, startIdx + 20);
+            const pctOf = (px) => (((px - entry) / entry) * 100 * dirNum);
+            let exitIdx = limitEnd;
+            let rawRet = pctOf(_btCloses[limitEnd]);
+            for (let k = startIdx + 1; k <= limitEnd; k++) {
+                const op = Number(candles[k].open) || _btCloses[k];
+                const hi = Number(candles[k].high) || _btCloses[k];
+                const lo = Number(candles[k].low) || _btCloses[k];
+                if (dirNum > 0 ? (op <= slPx) : (op >= slPx)) { rawRet = pctOf(op); exitIdx = k; break; }
+                if (dirNum > 0 ? (op >= tpPx) : (op <= tpPx)) { rawRet = pctOf(op); exitIdx = k; break; }
+                if (dirNum > 0 ? (lo <= slPx) : (hi >= slPx)) { rawRet = pctOf(slPx); exitIdx = k; break; }
+                if (dirNum > 0 ? (hi >= tpPx) : (lo <= tpPx)) { rawRet = pctOf(tpPx); exitIdx = k; break; }
+            }
+            return { ret: rawRet - feePct, exitIdx };
+        };
+
+        const resolveCausalCandidates = (sigList, wantDir, minStartIdx, maxEndExclusive, minHorizon) => {
+            const seenExec = new Set();
+            const out = [];
+            for (let i = 0; i < (sigList || []).length; i++) {
+                const s = sigList[i];
+                if (!s || !Number.isFinite(s.idx) || s.dir !== wantDir) continue;
+                const execIdx = resolveConfirmExecIdx(s.idx, wantDir);
+                if (execIdx < minStartIdx || execIdx + minHorizon >= maxEndExclusive) continue;
+                if (!passesRegimeOnly(execIdx, wantDir)) continue;
+                if (seenExec.has(execIdx)) continue;
+                seenExec.add(execIdx);
+                out.push({
+                    ...s,
+                    origIdx: s.idx,
+                    origTime: s.time,
+                    idx: execIdx,
+                    time: candles[execIdx].time,
+                    confirmLag: execIdx - s.idx
+                });
+            }
+            out.sort((a, b) => a.idx - b.idx);
+            return out;
         };
 
         const evalEngine = (eng, useNonOverlap, dirMode, applyCost) => {
             const wantDir = dirMode === 'short' ? -1 : 1;
             const feePct = applyCost ? roundTripCostPct : 0;
             const minHorizon = exitMode === 'atr_trail' ? 20 : 10;
-            const valid = eng.signals
-                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + minHorizon < candles.length && (s.dir === wantDir) && passesRegimeFilter(s.idx, wantDir))
-                .sort((a, b) => a.idx - b.idx);
+            const valid = resolveCausalCandidates(eng.signals, wantDir, 0, candles.length, minHorizon);
             const trades = [];
             let eq = 100;
             const eqPts = [{ label: '시작', val: 100 }];
@@ -12534,10 +12649,18 @@
                 const r5 = (((c5.close - entry) / entry) * 100 * s.dir) - feePct;
                 let r10;
                 let actualExitIdx = s.idx + 10;
+                let exitPrice = c10 ? c10.close : entry;
+                let exitReason = '10봉 고정 청산';
+                let gapFilled = false;
+                let partialDone = false;
                 if (exitMode === 'atr_trail') {
                     const sim = simAtrTrailReturn(s.idx, s.dir, feePct, candles.length - 1);
                     r10 = sim.ret;
                     actualExitIdx = sim.exitIdx;
+                    exitPrice = sim.exitPrice;
+                    exitReason = sim.exitReason;
+                    gapFilled = sim.gapFilled;
+                    partialDone = sim.partialDone;
                     if (useNonOverlap) nextAllowedIdx = sim.exitIdx + 1;
                 } else {
                     if (useNonOverlap) nextAllowedIdx = s.idx + 10;
@@ -12560,14 +12683,25 @@
                 if (r20 != null) { sum20 += r20; cnt20++; }
                 eq *= (1 + Math.max(-99, r10) / 100);
                 const tStr = formatCandleTime(s.time);
+                const origDateStr = formatCandleTime(s.origTime);
+                const exitDateStr = candles[actualExitIdx] ? formatCandleTime(candles[actualExitIdx].time) : tStr;
                 eqPts.push({ label: tStr, val: eq });
-                trades.push({ ...s, dateStr: tStr, entry, r5, r10, r20, mfe: maxF, mae: maxA });
+                trades.push({
+                    ...s,
+                    dateStr: tStr,
+                    origDateStr,
+                    exitIdx: actualExitIdx,
+                    exitDateStr,
+                    exitPrice,
+                    exitReason,
+                    gapFilled,
+                    partialDone,
+                    feeApplied: feePct,
+                    entry, r5, r10, r20, mfe: maxF, mae: maxA
+                });
             }
             const n = trades.length;
-            // Strict Walk-Forward 70/30 OOS Isolation (requires full horizon inside IS)
-            const isValid = eng.signals
-                .filter(s => Number.isFinite(s.idx) && s.idx >= 0 && s.idx + minHorizon < oosSplitIdx && (s.dir === wantDir) && passesRegimeFilter(s.idx, wantDir))
-                .sort((a, b) => a.idx - b.idx);
+            const isValid = resolveCausalCandidates(eng.signals, wantDir, 0, oosSplitIdx, minHorizon);
             let isNextAllowedIdx = -1;
             let isCount = 0, isWins = 0, isEq = 100;
             const isEqPts = [{ label: '시작', val: 100 }];
@@ -12591,9 +12725,7 @@
                 isEq *= (1 + Math.max(-99, r10) / 100);
                 isEqPts.push({ label: formatCandleTime(s.time), val: isEq });
             }
-            const oosValid = eng.signals
-                .filter(s => Number.isFinite(s.idx) && s.idx >= oosSplitIdx && s.idx + minHorizon < candles.length && (s.dir === wantDir) && passesRegimeFilter(s.idx, wantDir))
-                .sort((a, b) => a.idx - b.idx);
+            const oosValid = resolveCausalCandidates(eng.signals, wantDir, oosSplitIdx, candles.length, minHorizon);
             let oosNextAllowedIdx = 0;
             let oosCount = 0, oosWins = 0, oosEq = isEq;
             const oosEqPts = [{ label: 'OOS 시작', val: isEq }];
@@ -12633,6 +12765,7 @@
             const expectancyPct = n > 0 ? sum10 / n : 0;
             return {
                 ...eng,
+                validCandidates: valid,
                 trades,
                 eqPts,
                 count: n,
@@ -12659,7 +12792,7 @@
             };
         };
 
-        // [v136 P1-05] Recompute SMC/KLC strictly on IS boundary when 70/30 OOS is enabled
+        // [v136 P1-05 / v149 P1-09] Recompute SMC/KLC strictly on IS boundary AND rebuild confirm map for A+B OOS consistency
         const smcOosCache = { on: null, off: null };
         const klcOosCache = { on: null, off: null };
         const computeAllResults = () => {
@@ -12671,13 +12804,14 @@
             if (!klcOosCache[key]) {
                 try { klcOosCache[key] = buildKlcSignals(trainEnd); } catch (e) { klcOosCache[key] = []; }
             }
-            return engines
-                .map(eng => {
-                    const useEng = eng.id === 'smc'
-                        ? { ...eng, signals: smcOosCache[key] }
-                        : (eng.id === 'klc' ? { ...eng, signals: klcOosCache[key] } : eng);
-                    return evalEngine(useEng, nonOverlap, btDir, includeCost);
-                })
+            const resolvedEngines = engines.map(eng => (
+                eng.id === 'smc'
+                    ? { ...eng, signals: smcOosCache[key] }
+                    : (eng.id === 'klc' ? { ...eng, signals: klcOosCache[key] } : eng)
+            ));
+            rebuildConfirmIdxMap(resolvedEngines);
+            return resolvedEngines
+                .map(useEng => evalEngine(useEng, nonOverlap, btDir, includeCost))
                 .sort((a, b) => {
                     const pa = a.count > 0 ? (Number.isFinite(a.pf) ? a.pf : 1e9) : -1;
                     const pb = b.count > 0 ? (Number.isFinite(b.pf) ? b.pf : 1e9) : -1;
@@ -12877,7 +13011,7 @@
                                     })() : '';
                                     return `
                                         <tr data-bt-eng="${r.id}" style="cursor:pointer; background:${bg}; border-bottom:1px solid rgba(148,163,184,0.12); text-align:right;">
-                                            <td style="text-align:left; padding:8px; font-weight:700;"><div>${r.icon} ${esc(r.name)}</div>${oosPillHtml}</td>
+                                            <td style="text-align:left; padding:8px; font-weight:700;"><div>${r.icon} ${esc(r.name)}${r.hasLookahead ? ' <span style="font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(245,158,11,0.2); color:#f59e0b;">⚠ 사후참고</span>' : ''}${confirmFilter === `eng:${r.id}` ? ' <span style="font-size:10px; padding:1px 5px; border-radius:4px; background:rgba(148,163,184,0.2); color:#94a3b8;">동일엔진=단독</span>' : ''}</div>${oosPillHtml}</td>
                                             <td style="padding:8px;">${r.count}건</td>
                                             <td style="padding:8px; font-weight:800; color:${r.winRate10 >= 55 ? (isLight ? '#059669' : '#10b981') : (r.winRate10 >= 45 ? (isLight ? '#b45309' : '#f59e0b') : (isLight ? '#dc2626' : '#ef4444'))};">${r.count ? r.winRate10.toFixed(1) + '%' : '-'}</td>
                                             <td style="padding:8px; color:${r.avg5 >= 0 ? (isLight ? '#059669' : '#10b981') : (isLight ? '#dc2626' : '#ef4444')};">${r.count ? (r.avg5 >= 0 ? '+' : '') + r.avg5.toFixed(2) + '%' : '-'}</td>
@@ -12898,37 +13032,53 @@
                         <canvas id="cql-bt-eq-canvas" style="width:100%; height:140px; display:block;"></canvas>
                     </div>
 
-                    <div style="font-size:12px; font-weight:700; margin-bottom:6px;">
-                        🎯 ${cur.icon} ${esc(cur.name)} 과거 시그널 내역 (${cur.trades.length}건${cur.count ? ` · 기대값 ${cur.expectancyPct >= 0 ? '+' : ''}${cur.expectancyPct.toFixed(2)}%` : ''} · 행 클릭 시 차트 해당 봉으로 즉시 점프)
+                    <div style="font-size:12px; font-weight:700; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                        <span>🎯 ${cur.icon} ${esc(cur.name)} 과거 시그널 내역 (${cur.trades.length}건${cur.count ? ` · 기대값 ${cur.expectancyPct >= 0 ? '+' : ''}${cur.expectancyPct.toFixed(2)}%` : ''} · 행 클릭 점프 / 🔍 검산 상세)</span>
+                        <span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; background:rgba(56,189,248,0.14); color:${isLight ? '#0369a1' : '#7dd3fc'};">체결 모델 v2.1 (인과 확정·시가 선행)</span>
                     </div>
-                    <div style="max-height:220px; overflow-y:auto; overflow-x:auto; border:1px solid rgba(148,163,184,0.18); border-radius:8px;">
+                    <div style="max-height:240px; overflow-y:auto; overflow-x:auto; border:1px solid rgba(148,163,184,0.18); border-radius:8px;">
                         ${cur.trades.length ? `
                             <table class="cql-bt-table" style="width:100%; min-width:0; border-collapse:collapse; font-size:11.5px; white-space:nowrap;">
                                 <thead>
                                     <tr style="background:${isLight ? '#f1f5f9' : 'rgba(15,23,42,0.75)'}; text-align:right;">
-                                        <th style="text-align:left; padding:6px 8px;">발생일</th>
+                                        <th style="text-align:left; padding:6px 8px;">진입확정일</th>
                                         <th style="text-align:left; padding:6px 8px;">시그널</th>
                                         <th style="padding:6px 8px;">방향</th>
                                         <th style="padding:6px 8px;">5봉</th>
                                         <th style="padding:6px 8px;">${exitMode === 'atr_trail' ? '트레일' : '10봉'}</th>
                                         <th style="padding:6px 8px;">20봉</th>
                                         <th style="padding:6px 8px;">MFE / MAE</th>
-                                        <th style="padding:6px 8px; text-align:center;">리플레이</th>
+                                        <th style="padding:6px 8px; text-align:center;">검산 · 리플레이</th>
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    ${cur.trades.slice().reverse().slice(0, 60).map((t, i) => `
-                                        <tr data-bt-jump="${cur.trades.length - 1 - i}" style="cursor:pointer; border-top:1px solid rgba(148,163,184,0.1); text-align:right;">
-                                            <td style="text-align:left; padding:6px 8px; font-family:monospace;">${esc(t.dateStr)}</td>
+                                    ${cur.trades.slice().reverse().slice(0, 60).map((t, i) => {
+                                        const tIdx = cur.trades.length - 1 - i;
+                                        const pxFmt = (v) => state.isOverseas ? `$${Number(v || 0).toFixed(2)}` : `${Math.round(Number(v || 0)).toLocaleString()}원`;
+                                        return `
+                                        <tr data-bt-jump="${tIdx}" style="cursor:pointer; border-top:1px solid rgba(148,163,184,0.1); text-align:right;">
+                                            <td style="text-align:left; padding:6px 8px; font-family:monospace;">${esc(t.dateStr)}${t.confirmLag > 0 ? ` <span style="font-size:10px; color:#38bdf8;" title="신호 A(${esc(t.origDateStr)}) 발생 후 +${t.confirmLag}봉 뒤 B 확정 시점 진입">(+${t.confirmLag}봉)</span>` : ''}</td>
                                             <td style="text-align:left; padding:6px 8px;">${esc(t.label)}</td>
                                             <td style="padding:6px 8px; font-weight:700; color:${t.dir > 0 ? '#10b981' : '#ef4444'};">${t.dir > 0 ? '매수' : '매도'}</td>
                                             <td style="padding:6px 8px; color:${t.r5 >= 0 ? '#10b981' : '#ef4444'};">${t.r5 >= 0 ? '+' : ''}${t.r5.toFixed(1)}%</td>
                                             <td style="padding:6px 8px; font-weight:700; color:${t.r10 >= 0 ? '#10b981' : '#ef4444'};">${t.r10 >= 0 ? '+' : ''}${t.r10.toFixed(1)}%</td>
                                             <td style="padding:6px 8px; color:${t.r20 != null && t.r20 >= 0 ? '#10b981' : '#ef4444'};">${t.r20 != null ? (t.r20 >= 0 ? '+' : '') + t.r20.toFixed(1) + '%' : '-'}</td>
                                             <td style="padding:6px 8px; font-family:monospace;">+${t.mfe.toFixed(1)}% / ${t.mae.toFixed(1)}%</td>
-                                            <td style="padding:6px 8px; text-align:center;"><button type="button" class="cs-ql-replay-btn" data-bt-replay="${cur.trades.length - 1 - i}" title="이 시그널 직전 봉부터 바 리플레이 시작">▶ 리플레이</button></td>
+                                            <td style="padding:6px 8px; text-align:center;">
+                                                <button type="button" class="cs-ql-replay-btn" data-bt-audit="${tIdx}" title="신호 확정·체결·비용 검산 상세 펼치기" style="margin-right:4px;">🔍</button>
+                                                <button type="button" class="cs-ql-replay-btn" data-bt-replay="${tIdx}" title="이 시그널 직전 봉부터 바 리플레이 시작">▶</button>
+                                            </td>
                                         </tr>
-                                    `).join('')}
+                                        <tr data-bt-audit-row="${tIdx}" style="display:none; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.65)'}; font-size:11px; color:${isLight ? '#334155' : '#cbd5e1'};">
+                                            <td colspan="8" style="padding:6px 10px; text-align:left; white-space:normal; line-height:1.5;">
+                                                <strong>🔍 거래 검산:</strong>
+                                                신호 A <code>${esc(t.origDateStr || t.dateStr)}</code> → 진입확정 <code>${esc(t.dateStr)}</code>${t.confirmLag > 0 ? ` (+${t.confirmLag}봉 B확정 대기)` : ' (당봉 확정)'} ·
+                                                진입가 <strong>${pxFmt(t.entry)}</strong> → 청산 <code>${esc(t.exitDateStr || '-')}</code> <strong>${pxFmt(t.exitPrice)}</strong> (${esc(t.exitReason || '-')}${t.gapFilled ? ' · ⚡시가갭반영' : ''}${t.partialDone ? ' · 50%분할' : ''}) ·
+                                                왕복비용 <code>${(t.feeApplied || 0).toFixed(2)}%</code> · 순수익 <strong>${t.r10 >= 0 ? '+' : ''}${t.r10.toFixed(2)}%</strong>
+                                            </td>
+                                        </tr>
+                                    `;
+                                    }).join('')}
                                 </tbody>
                             </table>
                         ` : '<div style="padding:18px; text-align:center; color:#64748b;">현재 차트 구간에서 포착된 시그널이 없습니다. 다른 엔진 행을 클릭해 비교해보세요.</div>'}
@@ -13021,10 +13171,12 @@
                 sensBtn.addEventListener('click', () => {
                     if (sensSlot.style.display !== 'none') { sensSlot.style.display = 'none'; return; }
                     const targetRes = results.find(r => r.id === selectedId) || results[0];
-                    const trs = (targetRes && Array.isArray(targetRes.trades)) ? targetRes.trades : [];
-                    if (trs.length < 3) {
+                    const candPool = (targetRes && Array.isArray(targetRes.validCandidates))
+                        ? targetRes.validCandidates.filter(c => c.idx + 20 < candles.length)
+                        : [];
+                    if (candPool.length < 3) {
                         sensSlot.style.display = 'block';
-                        sensSlot.innerHTML = `<div style="padding:8px 10px; border-radius:8px; font-size:11.5px; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.7)'}; border:1px solid rgba(148,163,184,0.25);">표본 거래가 3건 미만이라 5×5 민감도 히트맵을 산출할 수 없습니다.</div>`;
+                        sensSlot.innerHTML = `<div style="padding:8px 10px; border-radius:8px; font-size:11.5px; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.7)'}; border:1px solid rgba(148,163,184,0.25);">20봉 완결 표본이 3건 미만이라 5×5 민감도 히트맵을 산출할 수 없습니다.</div>`;
                         return;
                     }
                     const slMults = [1.0, 1.25, 1.5, 1.75, 2.0];
@@ -13032,40 +13184,40 @@
                     const fee = includeCost ? roundTripCostPct : 0;
                     const wantDir = btDir === 'short' ? -1 : 1;
                     let robustCells = 0;
+                    let minCellN = Infinity;
+                    let maxCellN = 0;
                     const rowsHtml = slMults.map(slM => {
                         const cells = tpMults.map(tpM => {
-                            let gw = 0, gl = 0, wins = 0;
-                            for (let ti = 0; ti < trs.length; ti++) {
-                                const si = trs[ti].idx;
-                                const ent = _btCloses[si];
-                                const a = _btAtr14[si] > 0 ? _btAtr14[si] : ent * 0.02;
-                                const slPx = wantDir > 0 ? ent - a * slM : ent + a * slM;
-                                const tpPx = wantDir > 0 ? ent + a * tpM : ent - a * tpM;
-                                const endI = Math.min(candles.length - 1, si + 20);
-                                let ret = (((_btCloses[endI] - ent) / ent) * 100 * wantDir);
-                                for (let k = si + 1; k <= endI; k++) {
-                                    const lo = Number(candles[k].low) || _btCloses[k];
-                                    const hi = Number(candles[k].high) || _btCloses[k];
-                                    if (wantDir > 0 ? lo <= slPx : hi >= slPx) { ret = -((a * slM) / ent) * 100; break; }
-                                    if (wantDir > 0 ? hi >= tpPx : lo <= tpPx) { ret = ((a * tpM) / ent) * 100; break; }
-                                }
-                                const net = ret - fee;
-                                if (net > 0) { wins++; gw += net; } else gl += Math.abs(net);
+                            let gw = 0, gl = 0, wins = 0, cnt = 0;
+                            let nextAllowed = -1;
+                            for (let ci = 0; ci < candPool.length; ci++) {
+                                const si = candPool[ci].idx;
+                                if (nonOverlap && si < nextAllowed) continue;
+                                const sim = simBarrierReturn(si, wantDir, slM, tpM, fee, candles.length - 1);
+                                if (nonOverlap) nextAllowed = sim.exitIdx + 1;
+                                cnt++;
+                                if (sim.ret > 0) { wins++; gw += sim.ret; } else { gl += Math.abs(sim.ret); }
                             }
-                            const pf = gl > 0 ? gw / gl : (gw > 0 ? 9.9 : 0);
-                            const wr = (wins / trs.length) * 100;
-                            if (pf >= 1.2) robustCells++;
-                            const bg = pf >= 1.6 ? 'rgba(16,185,129,0.28)' : (pf >= 1.15 ? 'rgba(56,189,248,0.22)' : (pf >= 0.9 ? 'rgba(245,158,11,0.2)' : 'rgba(244,63,94,0.22)'));
-                            return `<td style="padding:5px 7px; text-align:center; background:${bg}; border:1px solid rgba(148,163,184,0.18); font-family:monospace; font-size:11px;"><strong>PF ${pf >= 9.9 ? '∞' : pf.toFixed(2)}</strong><br><span style="font-size:10px;opacity:0.85;">${wr.toFixed(0)}%</span></td>`;
+                            if (cnt < minCellN) minCellN = cnt;
+                            if (cnt > maxCellN) maxCellN = cnt;
+                            const isInf = gl === 0 && gw > 0;
+                            const pf = gl > 0 ? gw / gl : (gw > 0 ? Infinity : 0);
+                            const wr = cnt > 0 ? (wins / cnt) * 100 : 0;
+                            if (cnt >= 3 && (isInf || pf >= 1.2)) robustCells++;
+                            const bg = (isInf || pf >= 1.6) ? 'rgba(16,185,129,0.28)' : (pf >= 1.15 ? 'rgba(56,189,248,0.22)' : (pf >= 0.9 ? 'rgba(245,158,11,0.2)' : 'rgba(244,63,94,0.22)'));
+                            return `<td style="padding:5px 7px; text-align:center; background:${bg}; border:1px solid rgba(148,163,184,0.18); font-family:monospace; font-size:11px;"><strong>PF ${isInf ? '∞' : pf.toFixed(2)}</strong><br><span style="font-size:10px;opacity:0.85;">${wr.toFixed(0)}% (${cnt})</span></td>`;
                         }).join('');
                         return `<tr><th style="padding:5px 8px; text-align:left; font-size:11px;">SL ${slM}×ATR</th>${cells}</tr>`;
                     }).join('');
-                    const verdict = robustCells >= 15 ? '🟢 넓은 안정 고원(Plateau) — 과최적화 위험 낮음' : (robustCells >= 8 ? '🟡 부분 유효 구간 — 변수 범위 주의' : '🔴 뾰족한 피크/취약 구간 — 과최적화 경계');
+                    const lowSample = minCellN < 10;
+                    const verdict = lowSample
+                        ? `⚠️ 표본 부족 (${minCellN}~${maxCellN}건 · 참고용 평탄도)`
+                        : (robustCells >= 15 ? '🟢 넓은 안정 고원(Plateau) — 관측 평탄도 양호' : (robustCells >= 8 ? '🟡 부분 유효 구간 — 변수 범위 주의' : '🔴 뾰족한 피크/취약 구간 — 과최적화 경계'));
                     sensSlot.style.display = 'block';
                     sensSlot.innerHTML = `
                         <div style="padding:10px 12px; border-radius:10px; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.78)'}; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(167,139,250,0.35)'};">
                             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px; font-size:11.5px; font-weight:800;">
-                                <span>🔬 ${esc(targetRes.name)} · 5×5 손익비(SL×TP) 민감도 히트맵 (${trs.length}건)</span>
+                                <span>🔬 ${esc(targetRes.name)} · 5×5 고정 장벽(SL×TP, 시가갭·셀별 비중복)</span>
                                 <span>${verdict} (${robustCells}/25 셀 PF≥1.2)</span>
                             </div>
                             <table style="width:100%; border-collapse:collapse;">
@@ -13076,6 +13228,14 @@
                     `;
                 });
             }
+            overlay.querySelectorAll('[data-bt-audit]').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    const idxKey = btn.getAttribute('data-bt-audit');
+                    const aRow = overlay.querySelector(`[data-bt-audit-row="${idxKey}"]`);
+                    if (aRow) aRow.style.display = aRow.style.display === 'none' ? 'table-row' : 'none';
+                });
+            });
             overlay.querySelectorAll('[data-bt-eng]').forEach(tr => {
                 tr.addEventListener('click', () => {
                     selectedId = tr.getAttribute('data-bt-eng');
