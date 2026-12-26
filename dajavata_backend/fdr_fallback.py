@@ -1,3 +1,4 @@
+import io
 import pandas as pd
 import requests
 
@@ -9,7 +10,9 @@ def StockListing(market='KRX'):
     if market == 'KRX-DESC':
         url = 'http://kind.krx.co.kr/corpgeneral/corpList.do?method=download&searchType=13'
         try:
-            df = pd.read_html(url, header=0, encoding='euc-kr')[0]
+            r = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=8)
+            r.encoding = 'euc-kr'
+            df = pd.read_html(io.StringIO(r.text), header=0)[0]
             df = df[['회사명', '종목코드', '업종', '주요제품']]
             df = df.rename(columns={'회사명': 'Name', '종목코드': 'Code', '업종': 'Sector', '주요제품': 'Industry'})
             df['Code'] = df['Code'].astype(str).str.zfill(6)
@@ -68,7 +71,7 @@ def StockListing(market='KRX'):
                 })
                 
             total_count = res.get('totalCount', 0)
-            if page * page_size >= total_count:
+            if page * page_size >= total_count or page >= 50:
                 break
             page += 1
             

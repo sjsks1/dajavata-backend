@@ -11307,6 +11307,9 @@
             if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
                 window.ChartQuantLabV2.applyCustomKeys([], { persist: !isPreview });
             }
+            if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') {
+                window.ChartQuantLabV3.applyCustomKeys([], { persist: !isPreview });
+            }
         } else if (name === 'swing') {
             state.showVcp = true;
             state.showSmc = true;
@@ -11336,9 +11339,12 @@
             state.mtfRsiDiv = true;
             state.mtfMacdColor = true;
         }
-        // [v136 P2-01] Clear V2 indicators when switching to any V1 preset (respecting preview isolation)
+        // [v136 P2-01 / v148 P1-03] Clear V2 & V3 indicators when switching to any V1 preset (respecting preview isolation)
         if (!isV2Preset && name !== 'reset' && window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') {
             window.ChartQuantLabV2.applyCustomKeys([], { persist: !isPreview });
+        }
+        if (name !== 'reset' && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') {
+            window.ChartQuantLabV3.applyCustomKeys([], { persist: !isPreview });
         }
         // [P1-13] URL ?preset= 공유 링크 미리보기 시 개인 localStorage 설정 덮어쓰기 차단
         if (!isPreview) {
@@ -12401,7 +12407,7 @@
             }
         }
 
-        // [v138 U-04] Build fast ±2 bar confirmation index sets from already-computed engines
+        // [v138 U-04 / v148 U-03] Universal ±2 bar confirmation index sets across ALL V1+V2+V3+FormulaLibrary engines
         const _confirmIdxMap = {
             pocket_pivot: new Set(),
             cipher_buy: new Set(),
@@ -12410,14 +12416,17 @@
         };
         engines.forEach(eObj => {
             if (!eObj || !Array.isArray(eObj.signals)) return;
+            const eSet = new Set();
+            eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) eSet.add(`${s.idx}:${s.dir}`); });
+            _confirmIdxMap[`eng:${eObj.id}`] = eSet;
             if (eObj.id === 'oneil' || eObj.id === 'pocket' || eObj.id === 'v2_pocket') {
-                eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) _confirmIdxMap.pocket_pivot.add(`${s.idx}:${s.dir}`); });
+                eSet.forEach(k => _confirmIdxMap.pocket_pivot.add(k));
             } else if (eObj.id === 'cipher') {
-                eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) _confirmIdxMap.cipher_buy.add(`${s.idx}:${s.dir}`); });
+                eSet.forEach(k => _confirmIdxMap.cipher_buy.add(k));
             } else if (eObj.id === 'ml') {
-                eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) _confirmIdxMap.ml_buy.add(`${s.idx}:${s.dir}`); });
+                eSet.forEach(k => _confirmIdxMap.ml_buy.add(k));
             } else if (String(eObj.id || '').startsWith('cf_')) {
-                eObj.signals.forEach(s => { if (Number.isFinite(s.idx)) _confirmIdxMap.active_lib_sig.add(`${s.idx}:${s.dir}`); });
+                eSet.forEach(k => _confirmIdxMap.active_lib_sig.add(k));
             }
         });
         const passesConfirmFilter = (idx, dirNum) => {
@@ -12829,13 +12838,16 @@
                                     <option value="chop_trend" ${regimeFilter === 'chop_trend' ? 'selected' : ''}>🔗 필터: CHOP&lt;50 추세장</option>
                                 </select>
                                 <select id="cql-bt-confirm-sel" aria-label="결합 확인 신호 선택" style="padding:2px 7px; border-radius:6px; font-size:11px; font-weight:700; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(16,185,129,0.4)'}; background:${isLight ? '#f0fdf4' : 'rgba(16,185,129,0.12)'}; color:${isLight ? '#065f46' : '#6ee7b7'};">
-                                    <option value="none" ${confirmFilter === 'none' ? 'selected' : ''}>➕ 결합 확인: 없음</option>
+                                    <option value="none" ${confirmFilter === 'none' ? 'selected' : ''}>➕ A+B 결합 확인: 없음</option>
                                     <option value="pocket_pivot" ${confirmFilter === 'pocket_pivot' ? 'selected' : ''}>➕ ±2봉 오닐/포켓피봇 확인</option>
                                     <option value="cipher_buy" ${confirmFilter === 'cipher_buy' ? 'selected' : ''}>➕ ±2봉 웨이브-사이퍼 확인</option>
                                     <option value="ml_buy" ${confirmFilter === 'ml_buy' ? 'selected' : ''}>➕ ±2봉 로렌츠 ML 확인</option>
                                     <option value="active_lib_sig" ${confirmFilter === 'active_lib_sig' ? 'selected' : ''}>➕ ±2봉 활성 도서관 신호 확인</option>
+                                    ${engines.filter(e => e && Array.isArray(e.signals) && e.signals.length >= 2).map(e => `<option value="eng:${esc(e.id)}" ${confirmFilter === `eng:${e.id}` ? 'selected' : ''}>➕ ±2봉 ${esc(e.name)}</option>`).join('')}
                                 </select>
+                                <button type="button" id="cql-bt-sens-btn" style="padding:2px 8px; border-radius:6px; font-size:11px; font-weight:800; cursor:pointer; border:1px solid ${isLight ? '#a78bfa' : 'rgba(167,139,250,0.45)'}; background:${isLight ? '#f5f3ff' : 'rgba(139,92,246,0.16)'}; color:${isLight ? '#5b21b6' : '#ddd6fe'};" title="선택한 엔진의 손절(SL 1.0~2.0×ATR) × 익절(TP 2.0~4.0×ATR) 5×5 민감도 히트맵으로 과최적화 여부를 즉시 진단">🔬 5×5 민감도 히트맵</button>
                             </div>
+                            <div id="cql-bt-sens-slot" style="display:none; margin-top:8px;"></div>
                         </div>
                         <button type="button" class="cql-close-btn" id="cql-bt-close" aria-label="닫기">✕</button>
                     </div>
@@ -13001,6 +13013,67 @@
                         selectedId = (results.find(r => r.count > 0) || results[0]).id;
                     }
                     renderBody();
+                });
+            }
+            const sensBtn = overlay.querySelector('#cql-bt-sens-btn');
+            const sensSlot = overlay.querySelector('#cql-bt-sens-slot');
+            if (sensBtn && sensSlot) {
+                sensBtn.addEventListener('click', () => {
+                    if (sensSlot.style.display !== 'none') { sensSlot.style.display = 'none'; return; }
+                    const targetRes = results.find(r => r.id === selectedId) || results[0];
+                    const trs = (targetRes && Array.isArray(targetRes.trades)) ? targetRes.trades : [];
+                    if (trs.length < 3) {
+                        sensSlot.style.display = 'block';
+                        sensSlot.innerHTML = `<div style="padding:8px 10px; border-radius:8px; font-size:11.5px; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.7)'}; border:1px solid rgba(148,163,184,0.25);">표본 거래가 3건 미만이라 5×5 민감도 히트맵을 산출할 수 없습니다.</div>`;
+                        return;
+                    }
+                    const slMults = [1.0, 1.25, 1.5, 1.75, 2.0];
+                    const tpMults = [2.0, 2.5, 3.0, 3.5, 4.0];
+                    const fee = includeCost ? roundTripCostPct : 0;
+                    const wantDir = btDir === 'short' ? -1 : 1;
+                    let robustCells = 0;
+                    const rowsHtml = slMults.map(slM => {
+                        const cells = tpMults.map(tpM => {
+                            let gw = 0, gl = 0, wins = 0;
+                            for (let ti = 0; ti < trs.length; ti++) {
+                                const si = trs[ti].idx;
+                                const ent = _btCloses[si];
+                                const a = _btAtr14[si] > 0 ? _btAtr14[si] : ent * 0.02;
+                                const slPx = wantDir > 0 ? ent - a * slM : ent + a * slM;
+                                const tpPx = wantDir > 0 ? ent + a * tpM : ent - a * tpM;
+                                const endI = Math.min(candles.length - 1, si + 20);
+                                let ret = (((_btCloses[endI] - ent) / ent) * 100 * wantDir);
+                                for (let k = si + 1; k <= endI; k++) {
+                                    const lo = Number(candles[k].low) || _btCloses[k];
+                                    const hi = Number(candles[k].high) || _btCloses[k];
+                                    if (wantDir > 0 ? lo <= slPx : hi >= slPx) { ret = -((a * slM) / ent) * 100; break; }
+                                    if (wantDir > 0 ? hi >= tpPx : lo <= tpPx) { ret = ((a * tpM) / ent) * 100; break; }
+                                }
+                                const net = ret - fee;
+                                if (net > 0) { wins++; gw += net; } else gl += Math.abs(net);
+                            }
+                            const pf = gl > 0 ? gw / gl : (gw > 0 ? 9.9 : 0);
+                            const wr = (wins / trs.length) * 100;
+                            if (pf >= 1.2) robustCells++;
+                            const bg = pf >= 1.6 ? 'rgba(16,185,129,0.28)' : (pf >= 1.15 ? 'rgba(56,189,248,0.22)' : (pf >= 0.9 ? 'rgba(245,158,11,0.2)' : 'rgba(244,63,94,0.22)'));
+                            return `<td style="padding:5px 7px; text-align:center; background:${bg}; border:1px solid rgba(148,163,184,0.18); font-family:monospace; font-size:11px;"><strong>PF ${pf >= 9.9 ? '∞' : pf.toFixed(2)}</strong><br><span style="font-size:10px;opacity:0.85;">${wr.toFixed(0)}%</span></td>`;
+                        }).join('');
+                        return `<tr><th style="padding:5px 8px; text-align:left; font-size:11px;">SL ${slM}×ATR</th>${cells}</tr>`;
+                    }).join('');
+                    const verdict = robustCells >= 15 ? '🟢 넓은 안정 고원(Plateau) — 과최적화 위험 낮음' : (robustCells >= 8 ? '🟡 부분 유효 구간 — 변수 범위 주의' : '🔴 뾰족한 피크/취약 구간 — 과최적화 경계');
+                    sensSlot.style.display = 'block';
+                    sensSlot.innerHTML = `
+                        <div style="padding:10px 12px; border-radius:10px; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.78)'}; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(167,139,250,0.35)'};">
+                            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px; font-size:11.5px; font-weight:800;">
+                                <span>🔬 ${esc(targetRes.name)} · 5×5 손익비(SL×TP) 민감도 히트맵 (${trs.length}건)</span>
+                                <span>${verdict} (${robustCells}/25 셀 PF≥1.2)</span>
+                            </div>
+                            <table style="width:100%; border-collapse:collapse;">
+                                <thead><tr><th style="padding:4px 8px; text-align:left; font-size:11px;">SL \\ TP</th>${tpMults.map(t => `<th style="padding:4px 6px; text-align:center; font-size:11px;">TP ${t}×ATR</th>`).join('')}</tr></thead>
+                                <tbody>${rowsHtml}</tbody>
+                            </table>
+                        </div>
+                    `;
                 });
             }
             overlay.querySelectorAll('[data-bt-eng]').forEach(tr => {

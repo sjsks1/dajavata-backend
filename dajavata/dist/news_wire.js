@@ -1250,8 +1250,8 @@
                     </div>
                 </section>
 
-                <section class="nw-mat-filter-bar" id="nw-mat-filter-bar" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin:-4px 0 10px; padding:6px 10px; border-radius:9px; background:rgba(30,41,59,0.42); border:1px solid rgba(148,163,184,0.16); font-size:11.5px;">
-                    <span style="color:#94a3b8; font-weight:700; margin-right:4px;">🏷️ 핵심 공시·재료 필터:</span>
+                <section class="nw-mat-filter-bar" id="nw-mat-filter-bar">
+                    <span class="nw-mat-filter-label">🏷️ 핵심 공시·재료 필터:</span>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'all' ? ' active' : ''}" data-nw-mat="all">전체</button>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'earnings' ? ' active' : ''}" data-nw-mat="earnings">💰 실적·수주</button>
                     <button type="button" class="nw-preset-chip${state.materialityFilter === 'dilution' ? ' active' : ''}" data-nw-mat="dilution">⚠️ 유증·CB·감자</button>

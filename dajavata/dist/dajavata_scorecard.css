@@ -183,3 +183,30 @@ body.light-theme .dj-sc-popover-box {
     background: #ffffff;
     border-color: #cbd5e1;
 }
+.dj-sc-popover-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+}
+.dj-sc-popover-title {
+    font-size: 15px;
+    color: #f8fafc;
+}
+.dj-sc-popover-close {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    color: #cbd5e1;
+    border-radius: 6px;
+    padding: 4px 10px;
+    cursor: pointer;
+    font-weight: 700;
+}
+body.light-theme .dj-sc-popover-title {
+    color: #0f172a;
+}
+body.light-theme .dj-sc-popover-close {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #334155;
+}

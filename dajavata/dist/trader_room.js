@@ -981,7 +981,9 @@
             { key: 'dajavata_thesis_checks_v1', label: '종목별 투자 논리 · 킬스위치 규칙', type: 'json' },
             { key: 'dajavata_theme_cap_v1', label: '테마 집중도 한도 설정', type: 'raw' },
             { key: 'dajavata_ind_bar_collapsed_v1', label: '차트 보조지표 바 접기 설정', type: 'raw' },
-            { key: 'dajavata_formula_vault_v1', label: '커스텀 수식 스튜디오 저장고 (IndexedDB)', type: 'json' }
+            { key: 'dajavata_formula_vault_v1', label: '커스텀 수식 스튜디오 저장고 (IndexedDB)', type: 'json' },
+            { key: 'dajavata_multichart_v1', label: '4·6분할 멀티차트 워크스페이스 설정', type: 'json' },
+            { key: 'dajavata_books_prefs_v1', label: '투자 서재 독서 상태 · 별점 · 메모', type: 'json' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {
@@ -2175,10 +2177,10 @@
                 const dirSign = direction === 'Long' ? 1 : -1;
                 let beOffsetPerUnit = 0;
                 if (assetType === 'krx') {
-                    // (be - entry) * qty = entry*qty*0.00015 + be*qty*0.00195
+                    // [v148 P1-15] KRX ETF(거래세 0%) 및 사용자 지정 증권사 수수료율 반영
                     breakevenPrice = direction === 'Long'
-                        ? (entryPrice * (1 + 0.00015) / (1 - 0.00195))
-                        : (entryPrice * (1 - 0.00015) / (1 + 0.00195));
+                        ? (entryPrice * (1 + krxBuyFeeRate) / Math.max(0.5, 1 - krxSellTotalRate))
+                        : (entryPrice * (1 - krxBuyFeeRate) / (1 + krxSellTotalRate));
                 } else {
                     beOffsetPerUnit = (feeCost / (qty * multiplier));
                     breakevenPrice = entryPrice + dirSign * beOffsetPerUnit;
@@ -4586,7 +4588,52 @@
                         </div>
                     `).join('')}
 
-                    <div style="margin-top:20px;">
+                    ${(() => {
+                        // [v148 U-07] Pre-Trade 4-Check 안전 가드 신호등 (킬스위치 · D-7 일정 · R:R/비중 · Heat 한도)
+                        let ksTriggered = false;
+                        try {
+                            if (selectedStockCode) {
+                                const ksAll = JSON.parse(localStorage.getItem('dajavata_thesis_checks_v1') || '{}');
+                                const rec = ksAll && ksAll[selectedStockCode];
+                                if (rec && Array.isArray(rec.rules)) {
+                                    ksTriggered = rec.rules.some(r => r && r.triggered);
+                                }
+                            }
+                        } catch (e) {}
+                        let eventWarn = false;
+                        try {
+                            const mn = window._dajavataMarketNoteCache;
+                            if (selectedStockCode && mn && Array.isArray(mn.lockups)) {
+                                eventWarn = mn.lockups.some(l => String(l.code || '').toUpperCase() === selectedStockCode && Number(l.dDay) >= 0 && Number(l.dDay) <= 7);
+                            }
+                        } catch (e) {}
+                        const capNum = Number(params.capital) || 0;
+                        const rrOk = !(targetVal > 0 && res.rrRatio > 0) || (res.netRrRatio >= 1.5);
+                        const capOk = !(capNum > 0 && res.notionalValue > capNum && (currentAsset === 'krx' || currentAsset === 'us'));
+                        const effRiskPct = capNum > 0 ? (res.allowedRisk / capNum) * 100 : 0;
+                        const dbCur = Storage.load();
+                        const maxHeat = Number((dbCur.profile && dbCur.profile.maxHeatPct) || 5.0);
+                        const heatOk = effRiskPct <= maxHeat;
+                        const chip = (ok, warn, icon, txt) => {
+                            const bg = !ok ? 'rgba(239,68,68,0.16)' : (warn ? 'rgba(245,158,11,0.16)' : 'rgba(16,185,129,0.14)');
+                            const bd = !ok ? 'rgba(239,68,68,0.45)' : (warn ? 'rgba(245,158,11,0.45)' : 'rgba(16,185,129,0.38)');
+                            const cl = !ok ? '#f87171' : (warn ? '#fbbf24' : '#34d399');
+                            return `<span style="display:inline-flex; align-items:center; gap:4px; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:800; background:${bg}; border:1px solid ${bd}; color:${cl};">${icon} ${txt}</span>`;
+                        };
+                        return `
+                            <div id="tw-pretrade-guard" style="margin-top:12px; padding:10px 12px; border-radius:9px; border:1px solid rgba(148,163,184,0.22); background:rgba(15,23,42,0.35);">
+                                <div style="font-size:11.5px; font-weight:800; color:var(--text-main); margin-bottom:7px;">🚦 진입 전 4단계 안전 가드 (Pre-Trade Check)</div>
+                                <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                    ${chip(!ksTriggered, false, ksTriggered ? '🔴' : '🟢', ksTriggered ? '킬스위치 발동' : '킬스위치 정상')}
+                                    ${chip(true, eventWarn, eventWarn ? '🟡' : '🟢', eventWarn ? 'D-7 의무보유 주의' : 'D-7 일정 무특이')}
+                                    ${chip(capOk, !rrOk, (!capOk ? '🔴' : (!rrOk ? '🟡' : '🟢')), !capOk ? '예수금 초과' : (!rrOk ? 'R:R 1.5 미만' : '비중·R:R 적정'))}
+                                    ${chip(heatOk, false, heatOk ? '🟢' : '🔴', heatOk ? `1R ${effRiskPct.toFixed(1)}% ≤ 한도 ${maxHeat}%` : `1R 한도 초과`)}
+                                </div>
+                            </div>
+                        `;
+                    })()}
+
+                    <div style="margin-top:16px;">
                         <button class="tw-btn tw-btn-primary" style="width:100%;" id="btn-apply-to-plan">
                             <i class="ph ph-file-plus"></i> 이 조건으로 매매 시나리오 수립하기
                         </button>
@@ -7808,25 +7855,46 @@
                     kellySubText = `Full-Kelly ${fullKellyPct.toFixed(2)}% · 승률 ${(pWin * 100).toFixed(0)}% · 평균 +${avgWinR.toFixed(2)}R / -${avgLossR.toFixed(2)}R`;
                 }
 
-                // 1,000회 부트스트랩 몬테카를로 (향후 50회 매매, 현재 1R 비중 기준)
+                // 1,000회 부트스트랩 몬테카를로 (향후 50회 매매, 현재 1R 비중 기준) + 분위수 팬 차트(p10/p50/p90)
                 const TRIALS = 1000;
                 const HORIZON = 50;
                 const maxDDs = [];
                 const finalRets = [];
+                const stepBuckets = Array.from({ length: HORIZON + 1 }, () => []);
                 let ruin20Cnt = 0;
                 for (let t = 0; t < TRIALS; t++) {
                     let eq = 1.0, peak = 1.0, maxDd = 0;
+                    stepBuckets[0].push(0);
                     for (let s = 0; s < HORIZON; s++) {
                         const sampledR = rSeries[Math.floor(Math.random() * rSeries.length)];
                         eq *= Math.max(0.01, 1 + sampledR * riskFrac);
                         if (eq > peak) peak = eq;
                         const dd = (peak - eq) / peak;
                         if (dd > maxDd) maxDd = dd;
+                        stepBuckets[s + 1].push((eq - 1) * 100);
                     }
                     if (maxDd >= 0.20) ruin20Cnt++;
                     maxDDs.push(maxDd * 100);
                     finalRets.push((eq - 1) * 100);
                 }
+                const p10Curve = [], p50Curve = [], p90Curve = [];
+                for (let s = 0; s <= HORIZON; s++) {
+                    stepBuckets[s].sort((a, b) => a - b);
+                    p10Curve.push(stepBuckets[s][Math.floor(TRIALS * 0.10)]);
+                    p50Curve.push(stepBuckets[s][Math.floor(TRIALS * 0.50)]);
+                    p90Curve.push(stepBuckets[s][Math.floor(TRIALS * 0.90)]);
+                }
+                const fanW = 680, fanH = 138, fPadL = 46, fPadR = 14, fPadT = 12, fPadB = 20;
+                const fMin = Math.min(-10, ...p10Curve);
+                const fMax = Math.max(10, ...p90Curve);
+                const fxOf = (i) => fPadL + (i / HORIZON) * (fanW - fPadL - fPadR);
+                const fyOf = (v) => fPadT + (1 - (v - fMin) / Math.max(1e-6, fMax - fMin)) * (fanH - fPadT - fPadB);
+                const fAxis = document.body.classList.contains('light-theme') ? '#475569' : '#94a3b8';
+                const pts90 = p90Curve.map((v, i) => `${fxOf(i).toFixed(1)},${fyOf(v).toFixed(1)}`).join(' ');
+                const pts50 = p50Curve.map((v, i) => `${fxOf(i).toFixed(1)},${fyOf(v).toFixed(1)}`).join(' ');
+                const pts10 = p10Curve.map((v, i) => `${fxOf(i).toFixed(1)},${fyOf(v).toFixed(1)}`).join(' ');
+                const fanPoly = `${pts90} ${p10Curve.slice().reverse().map((v, i) => `${fxOf(HORIZON - i).toFixed(1)},${fyOf(v).toFixed(1)}`).join(' ')}`;
+
                 maxDDs.sort((a, b) => a - b);
                 finalRets.sort((a, b) => a - b);
                 const ruin20Prob = (ruin20Cnt / TRIALS) * 100;
@@ -7861,6 +7929,24 @@
                             <strong class="mc-val ${medRet >= 0 ? 'pos' : 'neg'}">${medRet >= 0 ? '+' : ''}${medRet.toFixed(1)}%</strong>
                             <span class="mc-sub">실제 R 분포 복원추출 시뮬레이션</span>
                         </div>
+                    </div>
+                    <div style="margin-top:12px; padding:10px 12px; border-radius:9px; border:1px solid rgba(148,163,184,0.18); background:rgba(15,23,42,0.28);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px; font-size:11px; color:${fAxis};">
+                            <strong>📈 향후 50회 매매 자산 경로 분위수 (P90 상위 · P50 중앙 · P10 하위)</strong>
+                            <span style="font-family:monospace;">P90 ${p90Curve[HORIZON] >= 0 ? '+' : ''}${p90Curve[HORIZON].toFixed(1)}% · P50 ${p50Curve[HORIZON] >= 0 ? '+' : ''}${p50Curve[HORIZON].toFixed(1)}% · P10 ${p10Curve[HORIZON] >= 0 ? '+' : ''}${p10Curve[HORIZON].toFixed(1)}%</span>
+                        </div>
+                        <svg viewBox="0 0 ${fanW} ${fanH}" width="100%" style="max-height:142px; display:block;" aria-label="몬테카를로 50회 자산 경로 팬 차트">
+                            <line x1="${fPadL}" y1="${fyOf(0).toFixed(1)}" x2="${fanW - fPadR}" y2="${fyOf(0).toFixed(1)}" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 3"/>
+                            <polygon points="${fanPoly}" fill="rgba(56,189,248,0.14)"/>
+                            <polyline points="${pts90}" fill="none" stroke="#10b981" stroke-width="1.6" stroke-dasharray="4 3"/>
+                            <polyline points="${pts50}" fill="none" stroke="#38bdf8" stroke-width="2.4"/>
+                            <polyline points="${pts10}" fill="none" stroke="#f87171" stroke-width="1.6" stroke-dasharray="4 3"/>
+                            <text x="${fPadL - 5}" y="${fPadT + 5}" text-anchor="end" font-size="9.5" fill="${fAxis}">${fMax.toFixed(0)}%</text>
+                            <text x="${fPadL - 5}" y="${fyOf(0) + 3}" text-anchor="end" font-size="9.5" fill="${fAxis}">0%</text>
+                            <text x="${fPadL - 5}" y="${fanH - fPadB}" text-anchor="end" font-size="9.5" fill="${fAxis}">${fMin.toFixed(0)}%</text>
+                            <text x="${fPadL}" y="${fanH - 4}" font-size="9.5" fill="${fAxis}">현재 (0회)</text>
+                            <text x="${fanW - fPadR}" y="${fanH - 4}" text-anchor="end" font-size="9.5" fill="${fAxis}">50회 매매 후</text>
+                        </svg>
                     </div>
                     <div class="tw-mc-advice">${escTwHtml(riskStatus)}</div>
                 `;

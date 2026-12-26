@@ -46,14 +46,19 @@ jobs:
           SKIP_SUB_HOOKS: "1"
         run: |
           WARNS=""
-          python update_market_indices.py || WARNS="${WARNS}\n- ⚠️ update_market_indices.py failed"
-          python update_themes.py
-          python update_quant_hub.py || WARNS="${WARNS}\n- ⚠️ update_quant_hub.py failed"
-          python update_market_note.py || WARNS="${WARNS}\n- ⚠️ update_market_note.py failed"
-          python update_news_wire.py || WARNS="${WARNS}\n- ⚠️ update_news_wire.py failed"
+          FAILS=0
+          python update_market_indices.py || { WARNS="${WARNS}\n- ⚠️ update_market_indices.py failed"; FAILS=$((FAILS+1)); }
+          python update_themes.py || { WARNS="${WARNS}\n- ⚠️ update_themes.py failed"; FAILS=$((FAILS+1)); }
+          python update_quant_hub.py || { WARNS="${WARNS}\n- ⚠️ update_quant_hub.py failed"; FAILS=$((FAILS+1)); }
+          python update_market_note.py || { WARNS="${WARNS}\n- ⚠️ update_market_note.py failed"; FAILS=$((FAILS+1)); }
+          python update_news_wire.py || { WARNS="${WARNS}\n- ⚠️ update_news_wire.py failed"; FAILS=$((FAILS+1)); }
           if [ -n "$WARNS" ]; then
             printf "### Update Data Warnings\n%b\n" "$WARNS" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::Some sub-updaters failed:$WARNS"
+          fi
+          if [ "$FAILS" -ge 5 ]; then
+            echo "::error::All 5 updaters failed"
+            exit 1
           fi
 
       - name: Sync public data caches to all directories (whitelist only — never expose private DBs)
@@ -86,6 +91,7 @@ jobs:
           [ -d "dajavata/dist/briefing" ] && git add "dajavata/dist/briefing" || true
           [ -f "dajavata/dist/sitemap.xml" ] && git add "dajavata/dist/sitemap.xml" || true
           [ -f "dajavata/dist/llms.txt" ] && git add "dajavata/dist/llms.txt" || true
+          [ -f "dajavata/dist/llms-full.txt" ] && git add "dajavata/dist/llms-full.txt" || true
           if ! git diff --staged --quiet; then
             git commit -m "Auto-update theme data [skip ci]"
             if ! git pull --rebase --autostash origin main; then
@@ -97,7 +103,10 @@ jobs:
             echo "DATA_CHANGED=1" >> "$GITHUB_ENV"
           fi
 
-      - name: Ping IndexNow (best-effort SEO freshness signal)
+      - name: Ping IndexNow (batch POST SEO freshness signal)
         if: env.DATA_CHANGED == '1'
         run: |
-          curl -fsS -m 8 "https://api.indexnow.org/indexnow?url=https://dajavata.com/&key=dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e" || true
+          TODAY_YMD=$(TZ=Asia/Seoul date +%Y-%m-%d)
+          curl -fsS -m 10 -X POST "https://api.indexnow.org/indexnow" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            -d "{\"host\":\"dajavata.com\",\"key\":\"dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e\",\"keyLocation\":\"https://dajavata.com/dajavata9f3c7e2b4a81650d9c4e7f2a1b8c6d5e.txt\",\"urlList\":[\"https://dajavata.com/\",\"https://dajavata.com/briefing/\",\"https://dajavata.com/briefing/${TODAY_YMD}\",\"https://dajavata.com/themes/\"]}" || true

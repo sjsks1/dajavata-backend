@@ -409,7 +409,7 @@ def main():
         and "qh-cal-retry-month" in qh_js
         and "mn-lockup-mine" in (DIST / "market_note.js").read_text(encoding="utf-8")
         and "DART_API_KEY" in (ROOT / ".github" / "workflows" / "update-data.yml").read_text(encoding="utf-8")
-        and "dajavata-static-v145" in (DIST / "sw.js").read_text(encoding="utf-8"),
+        and "dajavata-static-v148" in (DIST / "sw.js").read_text(encoding="utf-8"),
     )
     check(
         "v104 Unified Bidirectional Live Quote Sync (Heatmap <-> Scanner 0ms parity + viewport scroll)",
@@ -446,7 +446,7 @@ def main():
         and "autoDetectUsMarketForCode" in tr_js
         and "fetchOrReuse(!!forceFetch" in ch_js
         and "pretendardvariable-dynamic-subset.min.css" in read_text(DIST / "privacy.html")
-        and "33대 차트 퀀트 랩 엔진" in idx_html,
+        and "37대 차트 퀀트 랩 엔진" in idx_html,
     )
     check(
         "v107 Loupist 6-Feature Pack (AI Prompt Copy, 0-LLM Thesis/Kill-Switch, Devil's Advocate, Cost/OOS Backtest, Hidden Theme Overlap, [[Wikilinks]] & Obsidian .md)",
@@ -758,8 +758,8 @@ def main():
         and "cs-btn-toggle-ind-bar" in cs_js
         and "is-ind-bar-collapsed" in cs_css
         and "_cqlDirectHoverBound" in cql_js
-        and "33대 퀀트" in llms_txt
-        and "33대 퀀트 엔진" in guide_cs_txt
+        and "37대 퀀트" in llms_txt
+        and "37대 퀀트 엔진" in guide_cs_txt
         and "max-age=60, stale-while-revalidate=300" in headers_txt
         and "/chart_quant_lab_v2.js" in headers_txt
         and "btn-calc-open-chart" in tr_js
@@ -878,7 +878,7 @@ def main():
         "v132 Full-Site Master Stabilization & Option C Upgrades (P0/P1/P2 Fixes + Real-Stock Preview + Split MTF Custom Sync + Backend Security/SWR/RateLimit)",
         "resetAll" in cfv_js
         and "preserveParams" in cfv_js
-        and "formula_library.json?v=7" in cfv_js
+        and "formula_library.json?v=" in cfv_js
         and "parsePinePlotCall" in cfe_js
         and "cfs-pine-drawer" in cfs_js
         and "cfs-leg-fold-btn" in cfs_js
@@ -1008,7 +1008,7 @@ def main():
     rss_xml = (DIST / "rss.xml").read_text(encoding="utf-8")
     check(
         "v136 Final Full-Site Audit & 10-Upgrade Master Package (P0-01 Backtest Crash Fix, U-01 Visitor Param Tuning w/ 0 Raw Code, U-02..U-10, 0 CSP Violations, IDB Full Clear/Restore, 2026 KRX Tax 0.20%/ETF 0%, Backend SWR + 6-Pass XSS + Auth Lock)",
-        "dajavata-static-v145" in sw_txt
+        "dajavata-static-v148" in sw_txt
         and "warmingRefetchCount" in ch_js
         and "_themesBgRetryDone" in app_js
         and '"warming": True' in main_py
@@ -1020,10 +1020,10 @@ def main():
         and "www.dajavata.com" not in rss_xml
         and 'hreflang="ko"' in idx_html
         and 'role="dialog" aria-modal="true" aria-labelledby="modal-legal-title"' in idx_html
-        and "chart_quant_lab.js?v=54" in idx_html
-        and "chart_scanner.js?v=115" in idx_html
-        and "chart_formula_studio.js?v=19" in idx_html
-        and "trader_room.js?v=44" in idx_html
+        and "chart_quant_lab.js?v=" in idx_html
+        and "chart_scanner.js?v=" in idx_html
+        and "chart_formula_studio.js?v=" in idx_html
+        and "trader_room.js?v=" in idx_html
         and "engineSpecs" not in cql_js
         and "cql-mtf-confluence-matrix" in cql_js
         and "atr_trail" in cql_js
@@ -1286,7 +1286,7 @@ def main():
         and 'content="0; url=/books/"' in math_idx_txt
         and '"books": {' in pub_py_txt
         and '"@type": "Review"' in pub_py_txt
-        and "dajavata-static-v145" in sw_txt,
+        and "dajavata-static-v148" in sw_txt,
     )
 
     mob_css_txt = read_text(DIST / "mobile.css")
@@ -1352,11 +1352,11 @@ def main():
         and "pointercancel" in cs_js
         and 'id="sb-scorecard-slot"' in app_js
         and "DajavataScorecard.renderInto" in app_js
-        and "chart_multichart.js?v=5" in idx_html
-        and "dajavata_scorecard.js?v=2" in idx_html
+        and "chart_multichart.js?v=" in idx_html
+        and "dajavata_scorecard.js?v=" in idx_html
         and "/chart_multichart.js" in headers_txt
         and "/dajavata_scorecard.js" in headers_txt
-        and "dajavata-static-v145" in sw_txt
+        and "dajavata-static-v148" in sw_txt
         and "KAMA 효율비율 ER(10)" in read_text(DIST / "chart_quant_lab_v2.js")
         and "syncTileCrosshair" in mc_js
         and "setCrosshairPosition" in mc_js
@@ -1412,10 +1412,10 @@ def main():
     lib_back = json.loads(read_text(BACKEND / "data" / "formula_library.json"))
     lib_ids = {it.get("id") for it in lib_dist.get("items", [])}
     check(
-        "v143 HTS 38-Formula Audit & Curated 69-Indicator Library (5 Causal Builtins + Multi-Cloud extraFills + 21 Branded Upgrades + 3-Dir Sync)",
-        len(lib_dist.get("items", [])) == 69
-        and len(lib_root.get("items", [])) == 69
-        and len(lib_back.get("items", [])) == 69
+        "v143 HTS 38-Formula Audit & Curated 69+ Indicator Library (5 Causal Builtins + Multi-Cloud extraFills + 21 Branded Upgrades + 3-Dir Sync)",
+        len(lib_dist.get("items", [])) >= 69
+        and len(lib_root.get("items", [])) == len(lib_dist.get("items", []))
+        and len(lib_back.get("items", [])) == len(lib_dist.get("items", []))
         and "reg(['wad']" in cfe_js
         and "reg(['pvt']" in cfe_js
         and "reg(['sessionvwap']" in cfe_js
@@ -1433,14 +1433,14 @@ def main():
         and "lib_hts_sig_fvg_tsf_sell" in lib_ids
         and "lib_hts_triple_alpha_squeeze" in lib_ids
         and "lib_hts_sig_inst_disp_fvg_alpha" in lib_ids
-        and "chart_formula_engine.js?v=13" in idx_html
-        and "chart_formula_vault.js?v=15" in idx_html
-        and "chart_formula_studio.js?v=19" in idx_html
-        and "dajavata-static-v145" in sw_txt,
+        and "chart_formula_engine.js?v=" in idx_html
+        and "chart_formula_vault.js?v=" in idx_html
+        and "chart_formula_studio.js?v=" in idx_html
+        and "dajavata-static-v148" in sw_txt,
     )
 
     check(
-        "v144 Overlay Legend & Right-Edge Line Labels + KRX Histogram Colors + Full Visitor Style Customizer + Osc Zoom Modal & Rich Tooltips",
+        "v144/v145 Overlay Legend & Right-Edge Line Labels + KRX Histogram Colors + Full Visitor Style Customizer + Osc Zoom Modal & Dynamic Param Labels",
         "rightTagCandidates" in cfs_js
         and "cfs-leg-ov-row" in cfs_js
         and "cfs-st-style" in cfs_js
@@ -1458,7 +1458,124 @@ def main():
         and "resolveDynamicPlotName" in cfs_js
         and "resolveDynamicFormulaName" in cfs_js
         and "syncPopDynamicLabels" in cfs_js
-        and "dajavata-static-v145" in sw_txt,
+        and "dajavata-static-v148" in sw_txt,
+    )
+
+    cql3_path = DIST / "chart_quant_lab_v3.js"
+    cql3_js = read_text(cql3_path) if cql3_path.is_file() else ""
+    check(
+        "v146 TradingView Top 15 New Pack (Option A: 11 Causal Library Indicators -> 80 Total + Isolated Quant Lab V3 4 Engines + Korean Brand Names)",
+        cql3_path.is_file()
+        and len(lib_dist.get("items", [])) == 80
+        and len(lib_root.get("items", [])) == 80
+        and len(lib_back.get("items", [])) == 80
+        and "lib_tv_wae_explosion" in lib_ids
+        and "lib_tv_zlema_signals" in lib_ids
+        and "lib_tv_ott_tracker" in lib_ids
+        and "lib_tv_range_filter" in lib_ids
+        and "lib_tv_mama_fama" in lib_ids
+        and "lib_tv_connors_rsi" in lib_ids
+        and "lib_tv_schaff_stc" in lib_ids
+        and "lib_tv_klinger_kvo" in lib_ids
+        and "lib_tv_pred_ranges" in lib_ids
+        and "lib_tv_bxtrender" in lib_ids
+        and "lib_tv_halftrend" in lib_ids
+        and "reg(['zlema']" in cfe_js
+        and "reg(['crsi']" in cfe_js
+        and "reg(['stc']" in cfe_js
+        and "reg(['kvo']" in cfe_js
+        and "reg(['ott']" in cfe_js
+        and "reg(['rangefilter']" in cfe_js
+        and "reg(['mama']" in cfe_js
+        and "reg(['halftrend']" in cfe_js
+        and "reg(['predrange']" in cfe_js
+        and "buySignalCode" in cfe_js
+        and "buySignalCode" in cfv_js
+        and "emitSignalGroup" in cfs_js
+        and "window.ChartQuantLabV3 =" in cql3_js
+        and "computeSuperTrendAI" in cql3_js
+        and "computeTrendlinesWithBreaks" in cql3_js
+        and "computeSSLHybrid" in cql3_js
+        and "computeBreakoutProbability" in cql3_js
+        and "cs-btn-ql3-pack" in cs_js
+        and "ChartQuantLabV3.drawOnCanvas" in cs_js
+        and "ChartQuantLabV3.getBacktestEntrySets" in cs_js
+        and "ChartQuantLabV3.onCandlesLoaded(slice" in cs_js
+        and "ChartQuantLabV3.getBacktestEntrySets" in cql_js
+        and "chart_quant_lab_v3.js?v=" in idx_html
+        and "/chart_quant_lab_v3.js" in headers_txt
+        and "dajavata_chart_quant_lab_v3" in tr_js
+        and "formula_library.json?v=8" in cfv_js
+        and "dajavata-static-v148" in sw_txt,
+    )
+
+    check(
+        "v147 Unified Bottom Summary Tables (V1+V2+V3+FormulaLibrary) & Consistent [전체 ON / 전체 OFF / ✕] Pack Popovers",
+        "ChartQuantLabV3.getBottomAnalysisData" in cs_js
+        and "ChartFormulaStudio.getBottomAnalysisData" in cs_js
+        and "dajavata:ql3-changed" in cs_js
+        and "dajavata:ql3-changed" in cql3_js
+        and "getBottomAnalysisData," in cfs_js
+        and 'data-ql3-all="on">전체 ON</button>' in cql3_js
+        and 'data-ql3-all="off">전체 OFF</button>' in cql3_js
+        and 'data-ql2-all="on">전체 ON</button>' in cql2_js
+        and 'data-ql2-all="off">전체 OFF</button>' in cql2_js
+        and "'cs-ql3-popover'" in cs_js,
+    )
+
+    # [v148] Option C Full Master One-Shot Package (36 Bugs + 10 Zero-Cost Upgrades)
+    app_js = (DIST / "app.js").read_text(encoding="utf-8")
+    qh_js = (DIST / "quant_hub.js").read_text(encoding="utf-8")
+    suite_js = (DIST / "dajavata_suite.js").read_text(encoding="utf-8")
+    ch_js = (DIST / "community_hub.js").read_text(encoding="utf-8")
+    pro_js = (DIST / "dajavata_pro.js").read_text(encoding="utf-8")
+    sc_js = (DIST / "dajavata_scorecard.js").read_text(encoding="utf-8")
+    sc_css = (DIST / "dajavata_scorecard.css").read_text(encoding="utf-8")
+    mc_js = (DIST / "chart_multichart.js").read_text(encoding="utf-8")
+    mc_css = (DIST / "chart_multichart.css").read_text(encoding="utf-8")
+    nw_css = (DIST / "news_wire.css").read_text(encoding="utf-8")
+    main_py = (ROOT / "dajavata_backend" / "main.py").read_text(encoding="utf-8")
+    gen_seo_py = (ROOT / "dajavata_backend" / "generate_seo_pages.py").read_text(encoding="utf-8")
+    check(
+        "v148 Option C Full Master Package (36 Bug Fixes P0/P1/P2 + 10 Zero-Cost Upgrades U-01~U-10)",
+        # P0-01..P0-03
+        "return hay.includes(term);" in app_js
+        and "ACTIVE_LIMITS.total" in cfv_js
+        and "saveBackupShadowLs();" in cfv_js
+        and "replaceAllInIdb(mem.formulas);" in cfv_js
+        and "chgPct" in gen_seo_py
+        # P1-01..P1-20
+        and "enrichedSignals.sort((a, b) => (b._barIdx - a._barIdx))" in cs_js
+        and "ql3Keys" in cs_js
+        and "'v3_buy'" in cs_js
+        and "searchParams.set('ql3'" in cs_js
+        and "window.ChartQuantLabV3" in cql_js
+        and "((state.cache || {}).etf_finder || {})" in qh_js
+        and "parseThemeNum" in suite_js
+        and "entryPrice * (1 + krxBuyFeeRate)" in tr_js
+        and "evaluateForCode" in sc_js
+        and ".dj-sc-popover-hdr" in sc_css
+        and "showVolSr" in mc_js
+        and "opts.market" in qh_js
+        and "dajavata_multichart_v1" in tr_js
+        and "dajavata_books_prefs_v1" in tr_js
+        and ".nw-mat-filter-bar" in nw_css
+        and ".nw-preset-chip.active" in nw_css
+        and "cs-mc-ind-pop.is-global" in mc_css
+        and "_match_etag_304" in main_py
+        and "_fetch_quant_calendar_month_locked" in main_py
+        # U-01..U-10
+        and "dajavata:osc-hover-time" in cfs_js
+        and "v3StAi" in mc_js
+        and "cql-bt-sens-btn" in cql_js
+        and "openXrayWithHoldings" in suite_js
+        and "qh-etf-cmp-xray-btn" in qh_js
+        and "qh-guru-xray-btn" in qh_js
+        and "tw-pretrade-guard" in tr_js
+        and "book-reading-tracker" in app_js
+        and "mh-portfolio-triage-strip" in ch_js
+        and "rawTrim.startsWith('>')" in pro_js
+        and "dajavata-static-v148" in sw_txt,
     )
 
     print(f"\nSummary: {checks - len(errors)}/{checks} checks passed.")

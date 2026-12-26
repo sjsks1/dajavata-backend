@@ -1511,9 +1511,12 @@
                             <span class="qh-badge">PEER COMPARISON</span>
                             <strong style="margin-left:8px; font-size:15px;">${esc(selectedGroup.name || '선택된 그룹')}</strong>
                         </div>
-                        <span style="font-size:12px; color:var(--text-muted);">
-                            총 ${selectedGroup.count || 0}종목 · 평균 ${fmtPct(selectedGroup.chg)}
-                        </span>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span style="font-size:12px; color:var(--text-muted);">
+                                총 ${selectedGroup.count || 0}종목 · 평균 ${fmtPct(selectedGroup.chg)}
+                            </span>
+                            ${mkt === 'KR' && Array.isArray(selectedGroup.peers) && selectedGroup.peers.length >= 2 ? `<button type="button" class="qh-pill" id="qh-peer-xray-btn" title="이 테마/섹터 시총 상위 5종목을 포트폴리오 X-Ray로 즉시 백테스트">🧬 Top5 X-Ray</button>` : ''}
+                        </div>
                     </div>
                     <div class="qh-table-scroll" style="max-height:680px; overflow-y:auto;">
                         ${mkt === 'KR' ? `
@@ -1710,7 +1713,7 @@
                         ⚖️ ETF 2종 나란히 비교 (${cmpList.length}/2 선택됨${cmpList.length < 2 ? ' — 1종 더 체크하면 즉시 비교' : ''})
                     </div>
                     <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        ${cmpList.length === 2 ? `<button type="button" class="qh-pill active" id="qh-etf-cmp-chart-btn">📈 AI 차트에서 겹쳐 비교</button><button type="button" class="qh-pill" id="qh-etf-cmp-snap-btn" title="ETF 2종 10년 복리 비교 카드를 고해상도 PNG로 저장">📸 10년 비교 카드</button>` : ''}
+                        ${cmpList.length === 2 ? `<button type="button" class="qh-pill active" id="qh-etf-cmp-chart-btn">📈 AI 차트에서 겹쳐 비교</button><button type="button" class="qh-pill" id="qh-etf-cmp-xray-btn" title="선택한 ETF 2종을 50:50 비중으로 포트폴리오 X-Ray 백테스트">🧬 X-Ray 백테스트</button><button type="button" class="qh-pill" id="qh-etf-cmp-snap-btn" title="ETF 2종 10년 복리 비교 카드를 고해상도 PNG로 저장">📸 10년 비교 카드</button>` : ''}
                         <button type="button" class="qh-pill" id="qh-etf-cmp-clear-btn">초기화</button>
                     </div>
                 </div>
@@ -2884,7 +2887,7 @@
 
                 <!-- 우측: 선택된 구루의 SEC 13F 포트폴리오 보유 종목 -->
                 <div class="qh-table-card">
-                    <div style="padding:14px 16px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+                    <div style="padding:14px 16px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                         <div>
                             <span class="qh-badge">SEC 13F PORTFOLIO</span>
                             <h3 style="margin:6px 0 2px 0; font-size:16px;">${esc(selectedGuru.name || '')} (CIK: ${esc(selectedGuru.cik || '')})</h3>
@@ -2892,6 +2895,7 @@
                                 운용자산(AUM): <b>${fmtUSD(selectedGuru.aum)}</b> · 보유종목: <b>${selectedGuru.count || 0}개</b> · 기준분기: ${esc(selectedGuru.quarter || '2026-06-30')}
                             </p>
                         </div>
+                        ${holdings.length >= 2 ? `<button type="button" class="qh-pill active" id="qh-guru-xray-btn" title="이 구루의 상위 5개 보유 종목 비중을 포트폴리오 X-Ray로 즉시 백테스트">🧬 Top5 X-Ray 백테스트</button>` : ''}
                     </div>
                     <div class="qh-table-scroll" style="max-height:620px; overflow-y:auto;">
                         <table class="qh-table">
@@ -3862,11 +3866,55 @@
             etfCmpSnap.addEventListener('click', () => {
                 const list = state[activeCmpKey] || [];
                 const etfPool = state.market === 'KR'
-                    ? (((state.data || {}).etf_finder || {}).kr || [])
-                    : (((state.data || {}).etf_finder || {}).us || []);
+                    ? (((state.cache || {}).etf_finder || {}).kr || [])
+                    : (((state.cache || {}).etf_finder || {}).us || []);
                 const pair = list.map(tk => etfPool.find(r => String(r.ticker || '').toUpperCase() === tk)).filter(Boolean);
                 if (pair.length >= 2 && window.DajavataSuite && typeof window.DajavataSuite.openSnapshotModal === 'function') {
                     window.DajavataSuite.openSnapshotModal('etf10y', { a: pair[0], b: pair[1], mkt: state.market });
+                }
+            });
+        }
+        const etfCmpXray = container.querySelector('#qh-etf-cmp-xray-btn');
+        if (etfCmpXray) {
+            etfCmpXray.addEventListener('click', () => {
+                const list = state[activeCmpKey] || [];
+                const etfPool = state.market === 'KR'
+                    ? (((state.cache || {}).etf_finder || {}).kr || [])
+                    : (((state.cache || {}).etf_finder || {}).us || []);
+                const pair = list.map(tk => etfPool.find(r => String(r.ticker || '').toUpperCase() === tk)).filter(Boolean);
+                if (pair.length >= 2 && window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
+                    window.DajavataSuite.openXrayWithHoldings(
+                        pair.slice(0, 2).map(r => ({ code: r.ticker, name: r.name || r.ticker, weight: 50, isUs: state.market === 'US' })),
+                        `${pair[0].ticker} vs ${pair[1].ticker}`
+                    );
+                }
+            });
+        }
+        const peerXrayBtn = container.querySelector('#qh-peer-xray-btn');
+        if (peerXrayBtn) {
+            peerXrayBtn.addEventListener('click', () => {
+                const groups = (((state.cache || {}).peer_compare || {}).kr || []);
+                const g = groups[state.peerSelectedIdx] || groups[0];
+                const peers = (g && Array.isArray(g.peers)) ? g.peers.slice(0, 5) : [];
+                if (peers.length >= 2 && window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
+                    window.DajavataSuite.openXrayWithHoldings(
+                        peers.map(p => ({ code: p.code, name: p.name, weight: Math.max(1, Number(p.marcap) || 1), isUs: false })),
+                        `${g.name || '섹터'} Top ${peers.length}`
+                    );
+                }
+            });
+        }
+        const guruXrayBtn = container.querySelector('#qh-guru-xray-btn');
+        if (guruXrayBtn) {
+            guruXrayBtn.addEventListener('click', () => {
+                const gurus = (((state.cache || {}).guru || {}).us || []);
+                const g = gurus.find(x => String(x.cik) === String(state.guruSelectedCik)) || gurus[0];
+                const hList = (g && Array.isArray(g.holdings)) ? g.holdings.filter(h => h && h.symbol).slice(0, 5) : [];
+                if (hList.length >= 2 && window.DajavataSuite && typeof window.DajavataSuite.openXrayWithHoldings === 'function') {
+                    window.DajavataSuite.openXrayWithHoldings(
+                        hList.map(h => ({ code: h.symbol, name: h.nameOfIssuer || h.symbol, weight: Math.max(1, Number(h.pct) || 1), isUs: true })),
+                        `${g.name || '13F 구루'} Top ${hList.length}`
+                    );
                 }
             });
         }
@@ -3875,8 +3923,8 @@
             etfCmpChart.addEventListener('click', async () => {
                 const list = state[activeCmpKey] || [];
                 const etfPool = state.market === 'KR'
-                    ? (((state.data || {}).etf_finder || {}).kr || [])
-                    : (((state.data || {}).etf_finder || {}).us || []);
+                    ? (((state.cache || {}).etf_finder || {}).kr || [])
+                    : (((state.cache || {}).etf_finder || {}).us || []);
                 const findNm = (tk) => {
                     const hit = etfPool.find(r => String(r.ticker || '').toUpperCase() === tk);
                     return (hit && hit.name) ? hit.name : tk;
@@ -4233,6 +4281,9 @@
 
         navigate(tabAction, opts = {}) {
             state.currentTab = tabAction || 'quant-rising';
+            if (opts && (opts.market === 'KR' || opts.market === 'US')) {
+                state.market = opts.market;
+            }
 
             const defaultView = document.getElementById('default-view-container');
             const traderWorkspace = document.getElementById('trader-workspace-container');
@@ -4283,14 +4334,18 @@
         }
     };
 
-    // URL 딥링크(?view=quant&tab=...&market=...)로 직접 진입하거나 지연 로드되었을 때 안전 초기화
+    // URL 딥링크(?view=quant&tab=...&market=... 또는 ?view=quant-*)로 직접 진입하거나 지연 로드되었을 때 안전 초기화
     const _bootQuantHubDeepLink = () => {
         try {
             const params = new URLSearchParams(window.location.search);
-            if (params.get('view') === 'quant') {
+            const v = params.get('view');
+            if (v === 'quant' || (v && v.startsWith('quant-'))) {
                 const mkt = params.get('market');
-                if (mkt === 'KR' || mkt === 'US') state.market = mkt;
-                window.QuantHub.navigate(params.get('tab') || 'quant-rising');
+                const resolvedTab = (v && v.startsWith('quant-')) ? v : (params.get('tab') || 'quant-rising');
+                window.QuantHub.navigate(resolvedTab, {
+                    skipUrlPush: true,
+                    market: (mkt === 'KR' || mkt === 'US') ? mkt : undefined
+                });
             }
         } catch (e) { }
     };

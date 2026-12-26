@@ -136,6 +136,12 @@
 /books/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
+/themes/*
+  Cache-Control: public, max-age=1800, stale-while-revalidate=86400
+
+/briefing/*
+  Cache-Control: public, max-age=1800, stale-while-revalidate=86400
+
 /math/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 

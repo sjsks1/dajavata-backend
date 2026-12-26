@@ -516,13 +516,13 @@ def save_snapshot(payload):
         print("[MarketIndices] Payload failed quality guard, skipping overwrite.")
         return False
 
-    briefing_payload = build_daily_briefing(safe_payload, base_dir)
+    briefing_payload = None if safe_payload.get("stale") else build_daily_briefing(safe_payload, base_dir)
     for t_dir in target_dirs:
         os.makedirs(t_dir, exist_ok=True)
-        for fname, obj in (
-            ("market_indices_cache.json", safe_payload),
-            ("daily_briefing.json", briefing_payload),
-        ):
+        write_pairs = [("market_indices_cache.json", safe_payload)]
+        if briefing_payload is not None:
+            write_pairs.append(("daily_briefing.json", briefing_payload))
+        for fname, obj in write_pairs:
             target_path = os.path.join(t_dir, fname)
             tmp_path = target_path + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:

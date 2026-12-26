@@ -122,7 +122,7 @@
         if (a >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
         if (a >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
         if (a >= 1e4) return Math.round(v).toLocaleString();
-        if (a >= 100) return v.toFixed(1);
+        if (a >= 100) return state.isOverseas ? v.toFixed(2) : v.toFixed(1);
         if (a >= 1) return v.toFixed(2);
         return v.toFixed(3);
     }
@@ -273,6 +273,24 @@
         return (m && m.params && typeof m.params === 'object') ? m.params : null;
     }
 
+    function applySinglePassParamReplacements(text, changes) {
+        const s = String(text || '');
+        if (!s || !changes.length) return s;
+        // Single-pass alternation prevents A->B then B->C cascading overwrites
+        const map = new Map();
+        const toks = [];
+        changes.forEach(ch => {
+            const ds = fmtParamLabelNum(ch.dv);
+            if (!ds || map.has(ds)) return;
+            map.set(ds, fmtParamLabelNum(ch.cv));
+            toks.push(ds.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        });
+        if (!toks.length) return s;
+        toks.sort((a, b) => b.length - a.length);
+        const rx = new RegExp(`(?<![0-9A-Za-z_.])(${toks.join('|')})(?![0-9.%A-Za-z_]|\\s*(?:%|단계|차|단|년|스팬))`, 'g');
+        return s.replace(rx, (m, g1) => (map.has(g1) ? map.get(g1) : m));
+    }
+
     function resolveDynamicFormulaName(formula, effParams) {
         if (!formula) return '';
         const baseName = String(formula.name || '');
@@ -285,15 +303,11 @@
             const dv = Number(defP[k]);
             const cv = Number(curP[k]);
             if (!Number.isFinite(dv) || !Number.isFinite(cv) || dv === cv) return;
-            // Only substitute in formula title if default value is unique among params
             if (defVals.filter(v => v === dv).length > 1) return;
             changes.push({ key: k, dv, cv });
         });
         if (!changes.length) return baseName;
-        changes.sort((a, b) => fmtParamLabelNum(b.dv).length - fmtParamLabelNum(a.dv).length);
-        let out = baseName;
-        changes.forEach(ch => { out = replaceParamNumberInLabel(out, ch.key, ch.dv, ch.cv); });
-        return out;
+        return applySinglePassParamReplacements(baseName, changes);
     }
 
     function resolveDynamicPlotName(formula, plot, effParams) {
@@ -306,6 +320,17 @@
             ? (formula.plots[plot.index] || formula.plots.find(p => p && p.name === baseName))
             : null;
         const codeStr = String((plot.code || (srcPlot && srcPlot.code) || ''));
+        // Duplicate-default guard across params referenced by this plot (e.g. HalfTrend Amp=2, Dev=2)
+        const refDefVals = [];
+        Object.keys(defP).forEach(k => {
+            if (codeStr) {
+                const kEsc = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const refRx = new RegExp(`(?<![A-Za-z0-9_\\uAC00-\\uD7A3])${kEsc}(?![A-Za-z0-9_\\uAC00-\\uD7A3])`, 'i');
+                if (!refRx.test(codeStr)) return;
+            }
+            const dv = Number(defP[k]);
+            if (Number.isFinite(dv)) refDefVals.push(dv);
+        });
         const changes = [];
         Object.keys(defP).forEach(k => {
             const dv = Number(defP[k]);
@@ -316,13 +341,11 @@
                 const refRx = new RegExp(`(?<![A-Za-z0-9_\\uAC00-\\uD7A3])${kEsc}(?![A-Za-z0-9_\\uAC00-\\uD7A3])`, 'i');
                 if (!refRx.test(codeStr)) return;
             }
+            if (refDefVals.filter(v => v === dv).length > 1) return;
             changes.push({ key: k, dv, cv });
         });
         if (!changes.length) return baseName;
-        changes.sort((a, b) => fmtParamLabelNum(b.dv).length - fmtParamLabelNum(a.dv).length);
-        let out = baseName;
-        changes.forEach(ch => { out = replaceParamNumberInLabel(out, ch.key, ch.dv, ch.cv); });
-        return out;
+        return applySinglePassParamReplacements(baseName, changes);
     }
 
     function getEffectiveFormula(f) {
@@ -579,9 +602,23 @@
                     </div>
                 </div>
             ` : '';
+            const embSigBlock = (formula.buySignalCode || formula.sellSignalCode) ? `
+                <div class="cfs-style-row cfs-style-fill-row">
+                    <label class="cfs-style-chk-lbl">
+                        <input type="checkbox" id="cfs-st-embsig-en" ${formula.showSignals !== false ? 'checked' : ''}>
+                        <span class="cfs-style-name">내장 매수·매도 신호</span>
+                    </label>
+                    <div class="cfs-style-ctrls">
+                        <span class="cfs-st-mini-lbl">매수</span>
+                        <input type="color" class="cfs-color-inp" id="cfs-st-embsig-buy" value="${esc(cssColorToHex(formula.buyColor, '#10b981'))}" title="매수 신호 색상">
+                        <span class="cfs-st-mini-lbl">매도</span>
+                        <input type="color" class="cfs-color-inp" id="cfs-st-embsig-sell" value="${esc(cssColorToHex(formula.sellColor, '#ef4444'))}" title="매도 신호 색상">
+                    </div>
+                </div>
+            ` : '';
             styleHtml = `
                 <div class="cfs-pp-sec-title">🎨 라인 · 색상 · 굵기 · 형태</div>
-                <div class="cfs-style-list">${plotRows}${fillBlock}</div>
+                <div class="cfs-style-list">${plotRows}${fillBlock}${embSigBlock}</div>
             `;
         } else if (formula.kind === 'shading') {
             const alphaPct = Math.round((Number(formula.alpha) || 0.14) * 100);
@@ -723,6 +760,12 @@
                         upColor: hexToRgba(pop.querySelector('#cfs-st-fill-up')?.value, formula.fill.upColor, 0.16),
                         downColor: hexToRgba(pop.querySelector('#cfs-st-fill-dn')?.value, formula.fill.downColor, 0.16)
                     };
+                }
+                const embEnEl = pop.querySelector('#cfs-st-embsig-en');
+                if (embEnEl) {
+                    patch.showSignals = !!embEnEl.checked;
+                    patch.buyColor = pop.querySelector('#cfs-st-embsig-buy')?.value || '#10b981';
+                    patch.sellColor = pop.querySelector('#cfs-st-embsig-sell')?.value || '#ef4444';
                 }
             } else if (formula.kind === 'shading') {
                 patch.bullColor = pop.querySelector('#cfs-st-sh-bull')?.value || formula.bullColor;
@@ -1318,7 +1361,7 @@
                 ${ui.chipBarExpanded && actives.length > 8 ? `<button type="button" class="cfs-mini-btn" id="cfs-bar-collapse">접기</button>` : ''}
             </div>
             <div class="cfs-active-actions">
-                ${actives.some(f => f.kind === 'signal') ? `<button type="button" class="cfs-mini-btn ${ui.showSignalLabels !== false ? 'primary' : ''}" id="cfs-bar-toggle-labels" data-cfs-tip="신호 이름 배지 전환|차트 위 매수·매도 타점의 텍스트 이름 배지를 켜거나 끕니다">🏷️ 라벨 ${ui.showSignalLabels !== false ? 'ON' : 'OFF'}</button>` : ''}
+                ${actives.some(f => f.kind === 'signal' || f.buySignalCode || f.sellSignalCode) ? `<button type="button" class="cfs-mini-btn ${ui.showSignalLabels !== false ? 'primary' : ''}" id="cfs-bar-toggle-labels" data-cfs-tip="신호 이름 배지 전환|차트 위 매수·매도 타점의 텍스트 이름 배지를 켜거나 끕니다">🏷️ 라벨 ${ui.showSignalLabels !== false ? 'ON' : 'OFF'}</button>` : ''}
                 <button type="button" class="cfs-mini-btn primary" id="cfs-bar-add" data-cfs-tip="보조지표 추가|통합 검색창을 열어 보조지표·오실레이터·신호를 추가합니다">+ 추가</button>
                 <button type="button" class="cfs-mini-btn" id="cfs-bar-clear" data-cfs-tip="보조지표 전체 끄기|활성화된 모든 커스텀 보조지표를 한 번에 해제합니다">전체 OFF</button>
             </div>
@@ -1776,8 +1819,9 @@
             // 1) Price-scale Overlays
             if (res.kind === 'indicator' && res.scale === 'price') {
                 const fillList = [];
+                const mainFillOn = !(ef.fill && ef.fill.enabled === false);
                 if (ef.fill && ef.fill.enabled) fillList.push(ef.fill);
-                if (Array.isArray(ef.extraFills) && ef.extraFills.length) {
+                if (mainFillOn && Array.isArray(ef.extraFills) && ef.extraFills.length) {
                     ef.extraFills.forEach(efl => { if (efl && efl.enabled !== false) fillList.push(efl); });
                 }
                 fillList.forEach(fl => {
@@ -1849,7 +1893,7 @@
                 });
             }
 
-            // 2) Signal Markers with Crisp Pattern Pill Labels + 2D Overlap Collision Guard
+            // 2) Signal Markers with Crisp Pattern Pill Labels + 2D Overlap Collision Guard + Y-Invert Support
             const emitSignalGroup = (indices, side, color, shape, shortLbl) => {
                 if (!Array.isArray(indices) || !indices.length) return;
                 const isSell = side === 'sell';
@@ -1858,17 +1902,21 @@
                     if (i < fromIdx || i > toIdx) continue;
                     const bar = state.candles[i];
                     const x = ts.timeToCoordinate(bar.time);
-                    const yBase = series.priceToCoordinate(isSell ? bar.high : bar.low);
+                    const yHigh = series.priceToCoordinate(bar.high);
+                    const yLow = series.priceToCoordinate(bar.low);
+                    const invY = (yHigh != null && yLow != null && yLow < yHigh);
+                    const yBase = isSell ? yHigh : yLow;
                     if (x == null || yBase == null || x < 4 || x > plotW - 4) continue;
                     const stackMap = isSell ? sellStack : buyStack;
                     const tier = stackMap.get(i) || 0;
                     stackMap.set(i, tier + 1);
+                    const dirSign = (isSell ? -1 : 1) * (invY ? -1 : 1);
 
                     if (showLabels) {
                         const estW = Math.max(44, shortLbl.length * 10 + 22);
                         let chosenY = null;
                         for (let step = tier; step < tier + 5; step++) {
-                            const candY = isSell ? (yBase - 18 - step * 20) : (yBase + 18 + step * 20);
+                            const candY = yBase + dirSign * (18 + step * 20);
                             if (candY < 13 || candY > canvasH - 13) continue;
                             const candRect = { x1: x - estW / 2 - 2, y1: candY - 10, x2: x + estW / 2 + 2, y2: candY + 10 };
                             if (candRect.x1 < 2 || candRect.x2 > plotW - 2) continue;
@@ -1882,23 +1930,23 @@
                             const box = drawSignalPill(ctx, x, chosenY, yBase, shortLbl, side, color, isHl, isDim);
                             placedRects.push(box);
                         } else {
-                            const yFallback = Math.max(12, Math.min(canvasH - 12, isSell ? (yBase - 11 - tier * 11) : (yBase + 11 + tier * 11)));
+                            const yFallback = Math.max(12, Math.min(canvasH - 12, yBase + dirSign * (11 + tier * 11)));
                             drawShape(ctx, 'triangle', x, yFallback, side, color, isHl, isDim);
                         }
                     } else {
-                        const y = Math.max(12, Math.min(canvasH - 12, isSell ? (yBase - 14 - tier * 15) : (yBase + 14 + tier * 15)));
+                        const y = Math.max(12, Math.min(canvasH - 12, yBase + dirSign * (14 + tier * 15)));
                         drawShape(ctx, shape || 'arrow', x, y, side, color, isHl, isDim);
                     }
                 }
             };
             if (res.kind === 'signal' && Array.isArray(res.indices)) {
-                emitSignalGroup(res.indices, res.side, res.color, res.shape, getShortSignalLabel(f));
-            } else if (res.kind === 'indicator') {
+                emitSignalGroup(res.indices, res.side, ef.color || res.color, ef.shape || res.shape, getShortSignalLabel(ef));
+            } else if (res.kind === 'indicator' && ef.showSignals !== false) {
                 if (Array.isArray(res.buyIndices) && res.buyIndices.length) {
-                    emitSignalGroup(res.buyIndices, 'buy', '#10b981', 'arrow', res.buyLabel || '매수');
+                    emitSignalGroup(res.buyIndices, 'buy', ef.buyColor || '#10b981', 'arrow', res.buyLabel || '매수');
                 }
                 if (Array.isArray(res.sellIndices) && res.sellIndices.length) {
-                    emitSignalGroup(res.sellIndices, 'sell', '#ef4444', 'arrow', res.sellLabel || '매도');
+                    emitSignalGroup(res.sellIndices, 'sell', ef.sellColor || '#ef4444', 'arrow', res.sellLabel || '매도');
                 }
             }
         });
@@ -2457,7 +2505,28 @@
             });
         }
 
-        // Direct hover crosshair on custom oscillator canvases
+        // Direct hover crosshair on custom oscillator canvases -> Bidirectional Sync across Main, V1, V2 & Legend (U-01)
+        const broadcastOscHover = (bar) => {
+            const tVal = bar ? bar.time : null;
+            state.hoverTime = tVal;
+            redrawOscCanvasesOnly();
+            try { updateLegendLiveReadout(tVal); } catch (e) {}
+            try { renderSignalHoverTip(tVal); } catch (e) {}
+            try {
+                if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.syncCrosshairTime === 'function') {
+                    window.ChartQuantLabV2.syncCrosshairTime(tVal);
+                }
+            } catch (e) {}
+            try {
+                if (state.chartRef && state.seriesRef && typeof state.chartRef.setCrosshairPosition === 'function') {
+                    if (bar) state.chartRef.setCrosshairPosition(bar.close, bar.time, state.seriesRef);
+                    else if (typeof state.chartRef.clearCrosshairPosition === 'function') state.chartRef.clearCrosshairPosition();
+                }
+            } catch (e) {}
+            try {
+                window.dispatchEvent(new CustomEvent('dajavata:osc-hover-time', { detail: { time: tVal, price: bar ? bar.close : null } }));
+            } catch (e) {}
+        };
         host.querySelectorAll('canvas.cfs-osc-cv').forEach(cv => {
             cv.addEventListener('mousemove', (e) => {
                 const r = cv.getBoundingClientRect();
@@ -2469,14 +2538,10 @@
                 const cnt = Math.max(1, end - start + 1);
                 const idx = Math.max(start, Math.min(end, start + Math.floor((relX / plotW) * cnt)));
                 const bar = state.candles[idx];
-                if (bar) {
-                    state.hoverTime = bar.time;
-                    redrawOscCanvasesOnly();
-                }
+                if (bar) broadcastOscHover(bar);
             }, { passive: true });
             cv.addEventListener('mouseleave', () => {
-                state.hoverTime = null;
-                redrawOscCanvasesOnly();
+                broadcastOscHover(null);
             });
         });
 
@@ -2492,7 +2557,7 @@
             if (tip) tip.style.display = 'none';
             return;
         }
-        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && f.kind === 'signal');
+        const actives = V.getActiveFormulas().filter(f => !V.isHidden(f.id) && (f.kind === 'signal' || f.buySignalCode || f.sellSignalCode));
         if (!actives.length) {
             if (tip) tip.style.display = 'none';
             return;
@@ -2515,8 +2580,16 @@
         const hits = [];
         actives.forEach(f => {
             const res = state.results.get(f.id);
-            if (res && res.ok && res.kind === 'signal' && Array.isArray(res.indices) && res.indices.includes(idx)) {
+            if (!res || !res.ok) return;
+            if (res.kind === 'signal' && Array.isArray(res.indices) && res.indices.includes(idx)) {
                 hits.push({ formula: f, res });
+            } else if (res.kind === 'indicator' && f.showSignals !== false) {
+                if (Array.isArray(res.buyIndices) && res.buyIndices.includes(idx)) {
+                    hits.push({ formula: { ...f, name: `${f.name} · ${res.buyLabel || '매수'}` }, res: { side: 'buy', color: f.buyColor || '#10b981' } });
+                }
+                if (Array.isArray(res.sellIndices) && res.sellIndices.includes(idx)) {
+                    hits.push({ formula: { ...f, name: `${f.name} · ${res.sellLabel || '매도'}` }, res: { side: 'sell', color: f.sellColor || '#ef4444' } });
+                }
             }
         });
         if (!hits.length) {
@@ -4311,7 +4384,7 @@
                             bias = lastClose >= v0 ? 'bull' : 'bear';
                             statusText = lastClose >= v0 ? '기준선 상회' : '기준선 하회';
                         } else {
-                            const has50 = Array.isArray(f.baselines) && f.baselines.some(b => Number(b) === 50);
+                            const has50 = Array.isArray(f.baselines) && f.baselines.some(b => Number(typeof b === 'number' ? b : (b && b.value)) === 50);
                             const mid = has50 ? 50 : 0;
                             bias = v0 > mid ? 'bull' : (v0 < mid ? 'bear' : 'neutral');
                             statusText = v0 > mid ? '강세 우위' : (v0 < mid ? '약세 경계' : '중립 관찰');

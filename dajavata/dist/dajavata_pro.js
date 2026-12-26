@@ -2171,7 +2171,7 @@
         { label: '나만의 조건검색식 (커스텀 스크리너)', action: 'custom-screener', keywords: '조건검색 스크리너 필터 per pbr screener' },
         { label: '실시간 워치리스트 & 목표가 알림', action: 'pro-watchlist', keywords: '워치리스트 관심종목 알림 목표가 손절가 평가손익 watchlist alert' },
         { label: 'AI 차트 스캐너 (15종 작도 · ICT)', action: 'chart-scanner', keywords: '차트 스캐너 작도 피보나치 chart scanner' },
-        { label: '보조지표 도서관 (48종 지표 · 캔들색칠 · 패턴 신호)', action: 'formula-vault', keywords: '보조지표 도서관 수식 캔들색칠 패턴 formula vault library' },
+        { label: '보조지표 도서관 (80종 지표 · 캔들색칠 · 패턴 신호)', action: 'formula-vault', keywords: '보조지표 도서관 수식 캔들색칠 패턴 formula vault library' },
         { label: '급등 초입 포착 (Rising KR/US)', action: 'quant-rising', keywords: '급등 라이징 퀀트 rising quant' },
         { label: '낙폭과대 우량주 랭킹 (Promising)', action: 'quant-promising', keywords: '낙폭과대 우량주 저평가 promising' },
         { label: '글로벌 마켓 뷰 (수급/회전율)', action: 'quant-market-view', keywords: '마켓뷰 회전율 시총 market view' },
@@ -2198,6 +2198,8 @@
         { cmd: '/scanner', needsTicker: true, label: '/scanner <종목>', desc: 'AI 차트 스캐너에서 종목 차트 즉시 열기' },
         { cmd: '/watch', needsTicker: true, label: '/watch <종목>', desc: '실시간 워치리스트에 종목 즉시 등록' },
         { cmd: '/xray', needsTicker: false, label: '/xray', desc: '포트폴리오 X-Ray 백테스트 & 상관계수 열기' },
+        { cmd: '/news', needsTicker: false, label: '/news [검색어]', desc: '실시간 속보·공시 와이어 열기 (검색어 자동 필터 지원)' },
+        { cmd: '/book', needsTicker: false, label: '/book', desc: '투자 서재 · 북리뷰 아카이브로 즉시 이동' },
         { cmd: '/backup', needsTicker: false, label: '/backup', desc: '전체 워크스페이스 통합 백업 (Vault v3 JSON) 즉시 저장' },
         { cmd: '/theme', needsTicker: false, label: '/theme', desc: '다크 / 라이트 테마 즉시 전환' }
     ];
@@ -2374,26 +2376,41 @@
             if (!up) return '';
             const wl = loadWatchlist();
             const hit = wl.find(x => String(x.code || '').toUpperCase() === up);
-            if (!hit) return '';
-            const busQ = getLiveBusQuote(up);
-            const px = (busQ && busQ.price !== null) ? busQ.price : Number(hit.lastPrice || fallbackPx || 0);
-            const isShort = hit.direction === 'Short';
+            const busQ = hit ? getLiveBusQuote(up) : null;
+            const px = hit ? ((busQ && busQ.price !== null) ? busQ.price : Number(hit.lastPrice || fallbackPx || 0)) : 0;
+            const isShort = !!(hit && hit.direction === 'Short');
             const badges = [];
-            const isTp = hit.targetPrice > 0 && px > 0 && (isShort ? px <= hit.targetPrice : px >= hit.targetPrice);
-            const isSl = hit.stopPrice > 0 && px > 0 && (isShort ? px >= hit.stopPrice : px <= hit.stopPrice);
+            const isTp = !!(hit && hit.targetPrice > 0 && px > 0 && (isShort ? px <= hit.targetPrice : px >= hit.targetPrice));
+            const isSl = !!(hit && hit.stopPrice > 0 && px > 0 && (isShort ? px >= hit.stopPrice : px <= hit.stopPrice));
             if (isTp) {
                 badges.push(`<span class="pro-cmdk-wl-pill tp">🎯 TP</span>`);
             } else if (isSl) {
                 badges.push(`<span class="pro-cmdk-wl-pill sl">🚨 SL</span>`);
             }
-            if (hit.avgPrice > 0 && hit.qty > 0 && px > 0) {
+            if (hit && hit.avgPrice > 0 && hit.qty > 0 && px > 0) {
                 const pct = isShort
                     ? ((hit.avgPrice - px) / hit.avgPrice) * 100
                     : ((px - hit.avgPrice) / hit.avgPrice) * 100;
                 badges.push(`<span class="pro-cmdk-wl-pill ${pct >= 0 ? 'pos' : 'neg'}">${isShort ? '숏 ' : '보유 '}${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>`);
-            } else if (!badges.length) {
+            } else if (hit && !badges.length) {
                 badges.push(`<span class="pro-cmdk-wl-pill watch">⭐ 감시</span>`);
             }
+            // [v148 U-09] 킬스위치 경보 & 5축 스코어카드 인라인 마이크로 배지
+            try {
+                const ksAll = JSON.parse(localStorage.getItem('dajavata_thesis_checks_v1') || '{}');
+                const ksRec = ksAll && ksAll[up];
+                if (ksRec && Array.isArray(ksRec.rules) && ksRec.rules.some(r => r && r.triggered)) {
+                    badges.push(`<span class="pro-cmdk-wl-pill sl">🚨 킬스위치</span>`);
+                }
+            } catch (e) {}
+            try {
+                if (window.DajavataScorecard && typeof window.DajavataScorecard.evaluateForCode === 'function') {
+                    const sc = window.DajavataScorecard.evaluateForCode(up);
+                    if (sc && Number.isFinite(sc.total)) {
+                        badges.push(`<span class="pro-cmdk-wl-pill ${sc.total >= 65 ? 'pos' : 'watch'}">${sc.total}점·${sc.grade}</span>`);
+                    }
+                }
+            } catch (e) {}
             return badges.join('');
         } catch (e) {
             return '';
@@ -2480,6 +2497,26 @@
                     if (xBtn) xBtn.click();
                 }, 120);
             }
+            return;
+        }
+        if (cmd === '/news') {
+            if (window.NewsWire && typeof window.NewsWire.open === 'function') {
+                window.NewsWire.open('all', true);
+                if (extraText) {
+                    setTimeout(() => {
+                        const sInp = document.getElementById('nw-search-input');
+                        if (sInp) {
+                            sInp.value = extraText;
+                            sInp.dispatchEvent(new Event('input', { bubbles: true }));
+                        }
+                    }, 160);
+                }
+            }
+            return;
+        }
+        if (cmd === '/book') {
+            const li = document.querySelector('.menu-section li[data-action="books"]');
+            if (li) li.click();
             return;
         }
         if (cmd === '/backup') {
@@ -2646,9 +2683,10 @@
 
         let html = '';
 
-        // 0. / 슬래시 커맨드 OS 모드
-        if (rawTrim.startsWith('/')) {
-            const parts = rawTrim.split(/\s+/);
+        // 0. / 또는 > 터미널 커맨드 OS 모드 (v148 U-09: >calc, >xray, >news, >book 지원)
+        if (rawTrim.startsWith('/') || rawTrim.startsWith('>')) {
+            const normalizedTrim = rawTrim.startsWith('>') ? '/' + rawTrim.slice(1).trimStart() : rawTrim;
+            const parts = normalizedTrim.split(/\s+/);
             const cmdPart = parts[0].toLowerCase();
             const argPart = parts.slice(1).join(' ').trim();
             const exactCmd = SLASH_COMMANDS.find(c => c.cmd === cmdPart);
@@ -2788,13 +2826,13 @@
                 }
             } else if (exactCmd && !exactCmd.needsTicker) {
                 const idx = cmdkFlatItems.length;
-                cmdkFlatItems.push({ kind: 'slash-exec', cmd: exactCmd.cmd });
+                cmdkFlatItems.push({ kind: 'slash-exec', cmd: exactCmd.cmd, extraText: argPart });
                 html += `<div class="pro-cmdk-group-title">⚡ 즉시 실행 명령</div>`;
                 html += `
                     <div class="pro-cmdk-item active" data-cmdk-idx="${idx}">
                         <div class="pro-cmdk-item-main">
                             <span class="pro-cmdk-badge cmd">CMD</span>
-                            <span class="pro-cmdk-name">${esc(exactCmd.label)}</span>
+                            <span class="pro-cmdk-name">${esc(exactCmd.label)}${argPart ? ` "${esc(argPart)}"` : ''}</span>
                             <span class="pro-cmdk-meta">${esc(exactCmd.desc)}</span>
                         </div>
                         <div class="pro-cmdk-actions"><span class="pro-cmdk-act-btn">Enter 실행</span></div>

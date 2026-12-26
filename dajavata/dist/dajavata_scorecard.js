@@ -195,15 +195,17 @@
             else { riskNotes.push(`안정 변동성(ATR ${atrPct.toFixed(1)}%)`); }
         }
         try {
-            if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateOne === 'function') {
-                const th = window.DajavataThesisChecks.evaluateOne(code);
-                if (th && th.triggered) { riskScore -= 6; riskNotes.push('킬스위치 경고 발동'); }
+            if (window.DajavataThesisChecks && typeof window.DajavataThesisChecks.evaluateForCode === 'function') {
+                const th = window.DajavataThesisChecks.evaluateForCode(code, st);
+                if (th && (th.triggeredCount > 0 || th.triggered)) { riskScore -= 6; riskNotes.push('킬스위치 경고 발동'); }
             }
         } catch (e) {}
-        const neg52 = Number(st.neglect52);
-        if (Number.isFinite(neg52) && neg52 <= 3) {
-            riskScore -= 2;
-            riskNotes.push('52주 신고가 근접(추격 주의)');
+        if (st.neglect52 !== null && st.neglect52 !== undefined && st.neglect52 !== '') {
+            const neg52 = Number(st.neglect52);
+            if (Number.isFinite(neg52) && neg52 <= 3) {
+                riskScore -= 2;
+                riskNotes.push('52주 신고가 근접(추격 주의)');
+            }
         }
         if (riskNotes.length === 0) riskNotes.push('특이 리스크 신호 없음');
         riskScore = clamp(Math.round(riskScore), 2, 20);
@@ -330,9 +332,9 @@
         bd.setAttribute('aria-modal', 'true');
         bd.innerHTML = `
             <div class="dj-sc-popover-box">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                    <strong style="font-size:15px; color:#f8fafc;">${esc(res.name)} (${esc(res.code)}) 5축 정량 진단</strong>
-                    <button type="button" id="dj-sc-pop-close" style="background:rgba(255,255,255,0.08); border:1px solid rgba(148,163,184,0.3); color:#cbd5e1; border-radius:6px; padding:4px 10px; cursor:pointer; font-weight:700;">닫기 ✕</button>
+                <div class="dj-sc-popover-hdr">
+                    <strong class="dj-sc-popover-title">${esc(res.name)} (${esc(res.code)}) 5축 정량 진단</strong>
+                    <button type="button" id="dj-sc-pop-close" class="dj-sc-popover-close">닫기 ✕</button>
                 </div>
                 ${buildCardHtml(res)}
             </div>
@@ -351,9 +353,25 @@
         return res;
     }
 
+    function evaluateForCode(code, stockOpt = null) {
+        try {
+            const up = String(code || '').trim().toUpperCase();
+            if (!up) return null;
+            let st = stockOpt;
+            if (!st && Array.isArray(window.allStocks)) {
+                st = window.allStocks.find(s => s && String(s.code || '').toUpperCase() === up) || null;
+            }
+            if (!st) return null;
+            return compute(st, null);
+        } catch (e) {
+            return null;
+        }
+    }
+
     window.DajavataScorecard = {
-        VERSION: '1.0.0',
+        VERSION: '1.1.0',
         compute,
+        evaluateForCode,
         buildSvgRadar,
         buildCardHtml,
         renderInto,

@@ -1563,12 +1563,36 @@ def _trigger_themes_bg_refresh(raw_themes_snapshot: list, kst_dt: datetime.datet
             pass
 
 
+def _make_weak_etag(tag_seed: str) -> str:
+    clean = str(tag_seed or "").strip().replace('"', "")
+    if not clean:
+        return ""
+    return f'W/"{hashlib.md5(clean.encode("utf-8")).hexdigest()[:16]}"'
+
+
+def _match_etag_304(request: Optional[Request], response: Response, tag_seed: str):
+    etag = _make_weak_etag(tag_seed)
+    if not etag:
+        return None
+    response.headers["ETag"] = etag
+    if request is not None:
+        inm = str(request.headers.get("if-none-match") or "").strip()
+        if inm and (inm == etag or inm.replace("W/", "") == etag.replace("W/", "")):
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": response.headers.get("Cache-Control", "public, max-age=30")})
+    return None
+
+
 @app.get("/api/themes")
-def get_themes(response: Response):
+def get_themes(request: Request, response: Response):
     response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
     now_t = time.time()
     if _themes_response_cache["data"] is not None and (now_t - _themes_response_cache["ts"] < 180.0):
-        return _themes_response_cache["data"]
+        cached_th = _themes_response_cache["data"]
+        tag_seed = f"themes:{len(cached_th)}:{cached_th[0].get('update','') if isinstance(cached_th, list) and cached_th else ''}"
+        not_mod = _match_etag_304(request, response, tag_seed)
+        if not_mod is not None:
+            return not_mod
+        return cached_th
     cache_candidates = [
         'data/theme_cache.json',
         '../data/theme_cache.json',
@@ -1601,11 +1625,23 @@ def get_themes(response: Response):
             raw_list_seed = _RAW_JSON_ETAG_CACHE["theme_cache.json"].get("data")
 
     if isinstance(raw_list_seed, list) and len(raw_list_seed) > 0:
-        kst_now_dt = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
-        seed_payload = _themes_response_cache["data"] or _format_themes_payload(raw_list_seed, kst_now_dt)
-        _themes_response_cache["ts"] = now_t
+        kst_tz = datetime.timezone(datetime.timedelta(hours=9))
+        seed_dt = datetime.datetime.now(kst_tz)
+        try:
+            raw_upd = str((raw_list_seed[0] or {}).get("update") or "").strip()
+            m_upd = re.search(r"(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})", raw_upd)
+            if m_upd:
+                seed_dt = datetime.datetime(
+                    int(m_upd.group(1)), int(m_upd.group(2)), int(m_upd.group(3)),
+                    int(m_upd.group(4)), int(m_upd.group(5)), tzinfo=kst_tz
+                )
+        except Exception:
+            pass
+        seed_payload = _format_themes_payload(raw_list_seed, seed_dt)
+        _themes_response_cache["ts"] = now_t - 120.0
         _themes_response_cache["data"] = seed_payload
-        _trigger_themes_bg_refresh(raw_list_seed, kst_now_dt)
+        _trigger_themes_bg_refresh(raw_list_seed, seed_dt)
+        response.headers["Cache-Control"] = "no-store"
         return seed_payload
 
     # 1. theme_cache.json 파일 후보군 중 가장 최신 파일 우선 검증 ([v138 P1-02] 비차단 SWR 즉시응답)
@@ -4171,22 +4207,17 @@ def get_quant_hub(response: Response, market: Optional[str] = None):
 
     local_seed = _load_local_quant_hub_fast(candidates)
     if local_seed:
-        _quant_hub_live_cache["data"] = local_seed
-        _quant_hub_live_cache["ts"] = now_ts - 60
-        _trigger_quant_hub_bg_refresh(candidates)
-        response.headers["Cache-Control"] = "no-store"
-        return _slice_quant_hub_payload({**local_seed, "warming": True}, market)
-    if local_seed:
-        _quant_hub_live_cache["data"] = sanitize(local_seed)
+        clean_seed = sanitize(local_seed)
+        _quant_hub_live_cache["data"] = clean_seed
         _quant_hub_live_cache["ts"] = now_ts - 60.0
         _trigger_quant_hub_bg_refresh(candidates)
         response.headers["Cache-Control"] = "no-store"
-        return {**_quant_hub_live_cache["data"], "warming": True}
+        return _slice_quant_hub_payload({**clean_seed, "warming": True}, market)
 
     payload = _build_quant_hub_live_payload(candidates)
     if not payload:
         return {"error": "Quant Hub cache not found"}
-    return payload
+    return _slice_quant_hub_payload(payload, market)
 
 
 @app.get("/api/quant/guru-holdings")
@@ -4231,7 +4262,7 @@ _calendar_month_cache = {}
 
 
 @app.get("/api/quant/calendar")
-def get_quant_calendar_month(year: int = None, month: int = None):
+def get_quant_calendar_month(request: Request, year: int = None, month: int = None):
     """임의의 연·월(YYYY, MM)에 대한 5대 증시 캘린더(실적·IPO·분할·배당·거시경제) 실시간 조회"""
     import calendar as pycal
     now_dt = now_kst()
@@ -4245,6 +4276,17 @@ def get_quant_calendar_month(year: int = None, month: int = None):
     if cached and (time.time() - cached["ts"] < cache_ttl):
         return cached["data"]
 
+    _check_rate_limit("quant_calendar", get_client_ip(request), max_requests=20, window_sec=60.0)
+    cal_lock = _get_chart_key_lock(f"cal:{ym_key}")
+    with cal_lock:
+        cached = _calendar_month_cache.get(ym_key)
+        if cached and (time.time() - cached["ts"] < cache_ttl):
+            return cached["data"]
+        return _fetch_quant_calendar_month_locked(y, m, ym_key)
+
+
+def _fetch_quant_calendar_month_locked(y: int, m: int, ym_key: str):
+    import calendar as pycal
     last_day = pycal.monthrange(y, m)[1]
     m_start = f"{y:04d}-{m:02d}-01"
     m_end = f"{y:04d}-{m:02d}-{last_day:02d}"

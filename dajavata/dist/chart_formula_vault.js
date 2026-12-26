@@ -73,11 +73,16 @@
         };
         if (kind === 'indicator') {
             base.scale = raw.scale === 'osc' ? 'osc' : 'price';
-            base.baselines = Array.isArray(raw.baselines) ? raw.baselines.slice(0, 8).map(b => ({
-                value: Number(b.value),
-                color: String(b.color || '#64748b'),
-                dashed: b.dashed !== false
-            })).filter(b => Number.isFinite(b.value)) : [];
+            base.baselines = Array.isArray(raw.baselines) ? raw.baselines.slice(0, 8).map(b => {
+                if (typeof b === 'number' || typeof b === 'string') {
+                    return { value: Number(b), color: '#64748b', dashed: true };
+                }
+                return {
+                    value: Number(b && b.value),
+                    color: String((b && b.color) || '#64748b'),
+                    dashed: !b || b.dashed !== false
+                };
+            }).filter(b => Number.isFinite(b.value)) : [];
             const MAX_PLOTS = 20;
             const defCols = ['#38bdf8', '#f59e0b', '#a78bfa', '#10b981', '#f43f5e', '#22d3ee', '#fb923c', '#e879f9', '#4ade80', '#fb7185', '#60a5fa', '#facc15'];
             const srcPlots = Array.isArray(raw.plots) ? raw.plots : [];
@@ -125,6 +130,9 @@
             if (raw.sellSignalCode) base.sellSignalCode = String(raw.sellSignalCode);
             if (raw.buyLabel) base.buyLabel = String(raw.buyLabel).slice(0, 24);
             if (raw.sellLabel) base.sellLabel = String(raw.sellLabel).slice(0, 24);
+            if (raw.showSignals === false) base.showSignals = false;
+            if (raw.buyColor) base.buyColor = String(raw.buyColor);
+            if (raw.sellColor) base.sellColor = String(raw.sellColor);
         } else if (kind === 'signal') {
             base.code = String(raw.code || '');
             base.side = raw.side === 'sell' ? 'sell' : 'buy';
@@ -604,6 +612,10 @@
             fill: f.fill || null,
             extraFills: f.extraFills || [],
             baselines: f.baselines || [],
+            buySignalCode: f.buySignalCode || '',
+            sellSignalCode: f.sellSignalCode || '',
+            buyLabel: f.buyLabel || '',
+            sellLabel: f.sellLabel || '',
             argNames: f.argNames || [],
             paramKeys: Object.keys(f.params || {}).sort(),
             plots: (f.plots || []).map(p => ({ n: p.name, c: p.code, col: p.color, nc: p.negColor || '', st: p.style, w: p.width })),
@@ -790,12 +802,14 @@
                     if (Array.isArray(payload.activeIds)) {
                         const byId = new Map(mem.formulas.map(f => [f.id, f]));
                         payload.activeIds.forEach(aid => {
-                            if (byId.has(aid) && !mem.activeIds.includes(aid) && mem.activeIds.length < MAX_ACTIVE) {
+                            if (byId.has(aid) && !mem.activeIds.includes(aid) && mem.activeIds.length < ACTIVE_LIMITS.total) {
                                 mem.activeIds.push(aid);
                             }
                         });
                     }
-                    persistMeta();
+                    saveMetaToLs();
+                    saveBackupShadowLs();
+                    replaceAllInIdb(mem.formulas);
                     try { window.dispatchEvent(new CustomEvent('dajavata:formula-vault-changed', { detail: { reason: 'hydrate-lib-ref' } })); } catch (e) {}
                 }
             }).catch(() => {});

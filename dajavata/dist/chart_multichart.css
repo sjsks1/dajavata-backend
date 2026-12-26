@@ -940,3 +940,10 @@ body.light-theme .cs-mc-swap-item {
     background: #0284c7;
     color: #ffffff;
 }
+@media (max-width: 760px) {
+    .cs-mc-ind-pop.is-global {
+        left: 8px;
+        right: 8px;
+        width: auto;
+    }
+}

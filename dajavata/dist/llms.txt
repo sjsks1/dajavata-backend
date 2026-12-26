@@ -6,7 +6,7 @@
 - [메인 홈 · 글로벌 마켓 브리핑 & 시가총액 히트맵](https://dajavata.com/): 28개 글로벌 지수 상황판, 국장·미장·테마 스퀘어 트리맵 히트맵, RRG 섹터 로테이션 레이더
 - [DAJAVATA 마켓 인텔리전스 (PULSE)](https://dajavata.com/?view=market-note): 야간선물·글로벌 반도체 상관 보드, Cboe VIX 기간구조·미 연준 FRED 5대 거시 레짐·Kalshi 실자금 예측시장 보드, KR/US 공포·탐욕 & 20일 ADR, 관세청 10대 품목 월별 수출입 실적, SEIBro 의무보유 해제·공모주 청약 레이더, 5년 시장 밸류에이션 밴드
 - [실시간 속보 · 공시 와이어 (LIVE)](https://dajavata.com/?view=news-wire): 국내 실시간 속보·특징주·OpenDART 공시, 미국 외신 한글 자동번역, 미국 SEC EDGAR 공식 Form 8-K 주요공시·Form 4 내부자 거래 및 1클릭 종목 차트·브리핑 연동
-- [AI 차트 스캐너](https://dajavata.com/?view=scanner): 국내 4,200+ · 미국 6,000+ 종목 3년 일봉, 8대 ICT·SMC 구름대(OB·FVG·IFVG·BPR), 외인·기관 추정 매집 가격대(Running Inventory), 미국 대량거래 VPVR, 33대 퀀트·내장 엔진, 공식 보조지표 도서관(파라미터 튜닝 지원), 통합 신호 사후 성과 타임라인(+5/+10/+20봉·MFE·CSV), 2분할 MTF 독립 지표 풀 및 3-Fold 워크포워드 백테스터
+- [AI 차트 스캐너](https://dajavata.com/?view=scanner): 국내 4,200+ · 미국 6,000+ 종목 3년 일봉, 8대 ICT·SMC 구름대(OB·FVG·IFVG·BPR), 외인·기관 추정 매집 가격대(Running Inventory), 미국 대량거래 VPVR, 37대 퀀트·내장 엔진, 공식 보조지표 도서관(파라미터 튜닝 지원), 통합 신호 사후 성과 타임라인(+5/+10/+20봉·MFE·CSV), 2분할 MTF 독립 지표 풀 및 3-Fold 워크포워드 백테스터
 - [글로벌 퀀트 허브](https://dajavata.com/?view=quant-rising): KR/US 급등 포착, 낙폭과대 우량주, 동종업계 피어 비교, ETF 파인더(10년 복리 보수 시뮬레이터), 실적·경제 캘린더(.ics 내보내기), 머니 플로우(예탁금·MMF·CFTC COT·FINRA Reg SHO 공매도 레이더)
 - [DAJAVATA 전체 문서 인덱스 (llms-full.txt)](https://dajavata.com/llms-full.txt): 전체 기능 가이드·학습 자료·기업분석 리포트 통합 텍스트 카탈로그
 - [DAJAVATA RSS 2.0 피드](https://dajavata.com/rss.xml): 기업분석 리포트·학습 자료·기능 가이드 최신 글 전체 본문 RSS 피드
@@ -18,7 +18,7 @@
 
 ## 대표 기능 가이드 (Static HTML)
 - [DAJAVATA 기능 가이드 허브](https://dajavata.com/guide/)
-- [AI 차트 스캐너 · 33대 퀀트 엔진 및 통합 시그널 타임라인 가이드](https://dajavata.com/guide/chart-scanner)
+- [AI 차트 스캐너 · 37대 퀀트 엔진 및 통합 시그널 타임라인 가이드](https://dajavata.com/guide/chart-scanner)
 - [공식 보조지표 도서관 · 파라미터 튜닝 & 프리셋 가이드](https://dajavata.com/guide/formula-studio)
 - [외국인·기관 추정 매집가 & 미국 VPVR 매물대 분석 가이드](https://dajavata.com/guide/accumulation)
 - [1R 리스크 계산기 · 수수료 반영 손익분기 & 1호가 민감도 가이드](https://dajavata.com/guide/risk-calculator)

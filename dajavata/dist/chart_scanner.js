@@ -8766,10 +8766,18 @@
                 url.searchParams.set('tf', tf || '1D');
                 if (state.lastAppliedPreset) {
                     url.searchParams.set('preset', state.lastAppliedPreset);
-                } else if (window.ChartQuantLab && typeof window.ChartQuantLab.getActiveKeys === 'function') {
-                    const activeQl = window.ChartQuantLab.getActiveKeys();
-                    if (Array.isArray(activeQl) && activeQl.length > 0) {
-                        url.searchParams.set('ql', activeQl.join(','));
+                } else {
+                    if (window.ChartQuantLab && typeof window.ChartQuantLab.getActiveKeys === 'function') {
+                        const activeQl = window.ChartQuantLab.getActiveKeys();
+                        if (Array.isArray(activeQl) && activeQl.length > 0) url.searchParams.set('ql', activeQl.join(','));
+                    }
+                    if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getActiveKeys === 'function') {
+                        const activeQl2 = window.ChartQuantLabV2.getActiveKeys();
+                        if (Array.isArray(activeQl2) && activeQl2.length > 0) url.searchParams.set('ql2', activeQl2.join(','));
+                    }
+                    if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getActiveKeys === 'function') {
+                        const activeQl3 = window.ChartQuantLabV3.getActiveKeys();
+                        if (Array.isArray(activeQl3) && activeQl3.length > 0) url.searchParams.set('ql3', activeQl3.join(','));
                     }
                 }
                 if (state.compareSymbol && String(state.compareSymbol).toUpperCase() !== String(code).toUpperCase()) {
@@ -11554,8 +11562,10 @@
                     const targets = scanTargetsAll.slice(0, 40);
                     const hitMap = new Map();
                     const activeSigFormulas = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function' && window.ChartFormulaEngine && typeof window.ChartFormulaEngine.evaluateFormula === 'function')
-                        ? window.ChartFormulaVault.getActiveFormulas().filter(f => f && f.kind === 'signal' && !window.ChartFormulaVault.isHidden(f.id))
+                        ? window.ChartFormulaVault.getActiveFormulas().filter(f => f && !window.ChartFormulaVault.isHidden(f.id) && (f.kind === 'signal' || f.buySignalCode || f.sellSignalCode))
                         : [];
+                    const activeV3Keys = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getActiveKeys === 'function')
+                        ? window.ChartQuantLabV3.getActiveKeys() : [];
                     const userFns = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getUserFunctions === 'function')
                         ? window.ChartFormulaVault.getUserFunctions() : [];
                     let completed = 0;
@@ -11593,7 +11603,7 @@
                                 }
                                 const evalClose = Number(csArr[evalIdx].close) || 0;
                                 if (hi20 > 0 && evalClose > hi20) hits.push('20일 고가돌파');
-                                // Active Formula Library signal formulas on confirmed bar
+                                // [v148 U-04] Active Formula Library signal + embedded buy/sell formulas on recent 3 confirmed bars
                                 if (activeSigFormulas.length) {
                                     const subBars = csArr.slice(0, evalIdx + 1);
                                     for (let fi = 0; fi < activeSigFormulas.length && hits.length < 3; fi++) {
@@ -11603,15 +11613,38 @@
                                                 `wl_${stItem.code}_${subBars.length}`, { isOverseas: isOv }
                                             );
                                             const hitIndices = ev && Array.isArray(ev.indices) ? ev.indices : null;
+                                            const hitBuy = ev && Array.isArray(ev.buyIndices) ? ev.buyIndices : null;
+                                            const hitSell = ev && Array.isArray(ev.sellIndices) ? ev.sellIndices : null;
                                             const hitSeries = ev && ev.series && typeof ev.series.length === 'number' ? ev.series : null;
-                                            const fired = (hitIndices && hitIndices.some(ix => ix === evalIdx || ix === evalIdx - 1))
-                                                || (hitSeries && hitSeries.length > evalIdx && (hitSeries[evalIdx] > 0 || (evalIdx > 0 && hitSeries[evalIdx - 1] > 0)));
-                                            if (fired) {
-                                                const nm = String(activeSigFormulas[fi].name || '도서관 신호').replace(/^\[[^\]]+\]\s*/, '').slice(0, 14);
-                                                hits.push(`📚 ${nm}`);
+                                            const recent = (arr) => Array.isArray(arr) && arr.some(ix => ix >= evalIdx - 2 && ix <= evalIdx);
+                                            const firedSig = recent(hitIndices) || (hitSeries && hitSeries.length > evalIdx && (hitSeries[evalIdx] > 0 || (evalIdx > 0 && hitSeries[evalIdx - 1] > 0)));
+                                            const firedBuy = recent(hitBuy);
+                                            const firedSell = recent(hitSell);
+                                            if (firedSig || firedBuy || firedSell) {
+                                                const nm = String(activeSigFormulas[fi].name || '도서관 신호').replace(/^\[[^\]]+\]\s*/, '').slice(0, 12);
+                                                const tag = firedBuy ? `${nm}↑` : (firedSell ? `${nm}↓` : nm);
+                                                hits.push(`📚 ${tag}`);
                                             }
                                         } catch (fe) {}
                                     }
+                                }
+                                // [v148 U-04] Active Quant Lab V3 engines sweep (recent 3 bars, 0 extra network!)
+                                if (activeV3Keys.length && hits.length < 3 && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSuperTrendAI === 'function') {
+                                    try {
+                                        const subBars = csArr.slice(0, evalIdx + 1);
+                                        if (activeV3Keys.includes('st_ai')) {
+                                            const stPts = window.ChartQuantLabV3.computeSplitSuperTrendAI(subBars);
+                                            if (stPts && stPts.length >= 3) {
+                                                const nPts = stPts.length;
+                                                for (let k = Math.max(1, nPts - 3); k < nPts; k++) {
+                                                    if (stPts[k].dir !== stPts[k - 1].dir) {
+                                                        hits.push(stPts[k].dir === 1 ? '🧠 AI매수' : '🧠 AI매도');
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } catch (v3e) {}
                                 }
                                 if (hits.length) hitMap.set(String(stItem.code).toUpperCase(), hits.slice(0, 2).join(' · '));
                             }
@@ -14353,7 +14386,7 @@
                 type: `[V3] ${s.badgeText || '시그널'}`,
                 reason: s.logic || '',
                 badgeClass: Number(s.dir) < 0 ? 'bearish' : 'bullish',
-                _v2Dir: s.dir
+                _v3Dir: s.dir
             }))
             : [];
         const cfRawSigs = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getTimelineSignals === 'function')
@@ -14365,7 +14398,7 @@
             return;
         }
         const enriched = [];
-        const catCounts = { all: 0, settled: 0, buy: 0, sell: 0, ict_buy: 0, ict_sell: 0, hts_buy: 0, hts_sell: 0, v2_buy: 0, v2_sell: 0, cf_buy: 0, cf_sell: 0 };
+        const catCounts = { all: 0, settled: 0, buy: 0, sell: 0, ict_buy: 0, ict_sell: 0, hts_buy: 0, hts_sell: 0, v2_buy: 0, v2_sell: 0, v3_buy: 0, v3_sell: 0, cf_buy: 0, cf_sell: 0 };
         for (let i = 0; i < combinedRaw.length; i++) {
             const sig = combinedRaw[i];
             const si = tIdxMap.get(String(sig.time));
@@ -14373,10 +14406,11 @@
             const basePx = Number(sig.price || fullBars[si].close || 0);
             const tStr = String(sig.type || '');
             const isCf = sig._cfDir === 1 || sig._cfDir === -1 || tStr.startsWith('[커스텀]');
-            const isV2 = !isCf && (sig._v2Dir === 1 || sig._v2Dir === -1 || tStr.startsWith('[V2]'));
-            const isSell = isCf ? (sig._cfDir < 0) : (isV2 ? (sig._v2Dir < 0) : (tStr.includes('Sell') || tStr.includes('하락') || tStr.includes('BSL')));
-            const isIct = !isCf && !isV2 && tStr.includes('ICT');
-            const catId = isCf ? (isSell ? 'cf_sell' : 'cf_buy') : (isV2 ? (isSell ? 'v2_sell' : 'v2_buy') : (isIct ? (isSell ? 'ict_sell' : 'ict_buy') : (isSell ? 'hts_sell' : 'hts_buy')));
+            const isV3 = !isCf && (sig._v3Dir === 1 || sig._v3Dir === -1 || tStr.startsWith('[V3]'));
+            const isV2 = !isCf && !isV3 && (sig._v2Dir === 1 || sig._v2Dir === -1 || tStr.startsWith('[V2]'));
+            const isSell = isCf ? (sig._cfDir < 0) : (isV3 ? (sig._v3Dir < 0) : (isV2 ? (sig._v2Dir < 0) : (tStr.includes('Sell') || tStr.includes('하락') || tStr.includes('BSL'))));
+            const isIct = !isCf && !isV3 && !isV2 && tStr.includes('ICT');
+            const catId = isCf ? (isSell ? 'cf_sell' : 'cf_buy') : (isV3 ? (isSell ? 'v3_sell' : 'v3_buy') : (isV2 ? (isSell ? 'v2_sell' : 'v2_buy') : (isIct ? (isSell ? 'ict_sell' : 'ict_buy') : (isSell ? 'hts_sell' : 'hts_buy'))));
             const fwd = computeCausalForwardStats(fullBars, maxEvalIdx, si, basePx, isSell);
             const item = { ...sig, _barIdx: si, _basePx: basePx, _isSell: isSell, _catId: catId, _fwd: fwd };
             enriched.push(item);
@@ -14430,6 +14464,8 @@
             { id: 'hts_sell', label: '⚡ HTS 하락', cnt: catCounts.hts_sell },
             { id: 'v2_buy', label: '🛰️ V2 매수', cnt: catCounts.v2_buy },
             { id: 'v2_sell', label: '🛰️ V2 매도', cnt: catCounts.v2_sell },
+            { id: 'v3_buy', label: '🧠 V3 매수', cnt: catCounts.v3_buy },
+            { id: 'v3_sell', label: '🧠 V3 매도', cnt: catCounts.v3_sell },
             { id: 'cf_buy', label: '🧩 커스텀 매수', cnt: catCounts.cf_buy },
             { id: 'cf_sell', label: '🧩 커스텀 매도', cnt: catCounts.cf_sell }
         ].filter(c => c.id === 'all' || c.id === 'settled' || c.cnt > 0);
@@ -14614,6 +14650,8 @@
                 : { r5: null, r10: null, r20: null, mfe20: null };
             return { ...s, confluenceCount: 1, _barIdx: si, _fwd: fwd };
         });
+        // [v148 P1-02] Always sort enrichedSignals newest-first (_barIdx DESC) & use _barIdx for confluence
+        enrichedSignals.sort((a, b) => (b._barIdx - a._barIdx));
         const countByEng = Object.create(null);
         for (let i = 0; i < enrichedSignals.length; i++) {
             const eid = enrichedSignals[i].engineId;
@@ -14622,11 +14660,11 @@
         if (data.engines.length >= 2) {
             for (let i = 0; i < enrichedSignals.length; i++) {
                 const a = enrichedSignals[i];
-                if (!(a.idx >= 0) || !a.dir) continue;
+                if (!(a._barIdx >= 0) || !a.dir) continue;
                 const engSet = new Set([a.engineId]);
                 for (let j = 0; j < enrichedSignals.length; j++) {
                     const b = enrichedSignals[j];
-                    if (b.idx >= 0 && b.dir === a.dir && Math.abs(a.idx - b.idx) <= 2) {
+                    if (b._barIdx >= 0 && b.dir === a.dir && Math.abs(a._barIdx - b._barIdx) <= 2) {
                         engSet.add(b.engineId);
                     }
                 }
@@ -14634,10 +14672,12 @@
             }
         }
         const confluenceSignals = enrichedSignals.filter(s => s.confluenceCount >= 2);
+        const confluence3Signals = enrichedSignals.filter(s => s.confluenceCount >= 3);
 
         const activeFilter = state.qlBottomSigFilter || 'all';
         const validFilter = (activeFilter === 'all'
             || (activeFilter === 'confluence' && data.engines.length >= 2)
+            || (activeFilter === 'confluence3' && data.engines.length >= 3)
             || data.engines.some(e => e.id === activeFilter))
             ? activeFilter
             : 'all';
@@ -14652,7 +14692,9 @@
             ? enrichedSignals
             : (validFilter === 'confluence'
                 ? confluenceSignals
-                : enrichedSignals.filter(s => s.engineId === validFilter));
+                : (validFilter === 'confluence3'
+                    ? confluence3Signals
+                    : enrichedSignals.filter(s => s.engineId === validFilter)));
 
         const dirCounts = {
             buy: basePool.filter(s => Number(s.dir) > 0).length,
@@ -14774,6 +14816,7 @@
                         ${data.engines.length > 1 ? `
                             <button type="button" class="cs-ql-fchip ${validFilter === 'all' ? 'active' : ''}" data-ql-sig-filter="all">전체 (${enrichedSignals.length})</button>
                             <button type="button" class="cs-ql-fchip cs-ql-fchip-conf ${validFilter === 'confluence' ? 'active' : ''}" data-ql-sig-filter="confluence" title="±2봉 이내에 2개 이상 활성 엔진이 같은 방향으로 합의한 시그널만 필터">🎯 2+엔진 합의 (${confluenceSignals.length})</button>
+                            ${data.engines.length >= 3 ? `<button type="button" class="cs-ql-fchip cs-ql-fchip-conf ${validFilter === 'confluence3' ? 'active' : ''}" data-ql-sig-filter="confluence3" title="±2봉 이내에 3개 이상 활성 엔진이 같은 방향으로 강합의한 시그널만 필터">🔥 3+강합의 (${confluence3Signals.length})</button>` : ''}
                             ${data.engines.map(e => {
                                 const c = countByEng[e.id] || 0;
                                 return `<button type="button" class="cs-ql-fchip ${validFilter === e.id ? 'active' : ''}" data-ql-sig-filter="${escCsHtml(e.id)}">${escCsHtml(e.icon)} ${escCsHtml(e.name)} <span class="cs-ql-fchip-cnt">(${c})</span></button>`;
@@ -15775,18 +15818,22 @@
         const v2OnlyPng = (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.getCompactQuantSummary === 'function')
             ? window.ChartQuantLabV2.getCompactQuantSummary()
             : [];
+        const v3OnlyPng = (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getCompactQuantSummary === 'function')
+            ? window.ChartQuantLabV3.getCompactQuantSummary()
+            : [];
+        const v23Png = v3OnlyPng.concat(v2OnlyPng);
         const cfsCompactPng = (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.getCompactSummary === 'function')
             ? window.ChartFormulaStudio.getCompactSummary()
             : null;
-        const hasV2Png = v2OnlyPng.length > 0;
+        const hasV2Png = v23Png.length > 0;
         const hasCfsPng = !!(cfsCompactPng && cfsCompactPng.activeCount > 0);
         const kpi4Title = hasV2Png && hasCfsPng
-            ? `Quant Lab V2 (${v2OnlyPng.length}) · 커스텀 (${cfsCompactPng.activeCount})`
+            ? `퀀트 V2·V3 (${v23Png.length}) · 도서관 (${cfsCompactPng.activeCount})`
             : (hasV2Png
-                ? `Quant Lab V2 활성 (${v2OnlyPng.length}종)`
-                : (hasCfsPng ? `커스텀 수식 활성 (${cfsCompactPng.activeCount}종)` : '데이터 출처 · 테마'));
+                ? `퀀트 V2·V3 활성 (${v23Png.length}종)`
+                : (hasCfsPng ? `보조지표 도서관 활성 (${cfsCompactPng.activeCount}종)` : '데이터 출처 · 테마'));
         const kpi4Val = hasV2Png
-            ? String(v2OnlyPng[0]).slice(0, 22)
+            ? String(v23Png[0]).slice(0, 22)
             : (hasCfsPng ? String(cfsCompactPng.names[0] || cfsCompactPng.summaryLine).slice(0, 22) : String(stock.theme || '대표 종목').split('/')[0].slice(0, 14));
         const kpi4Sub = hasV2Png && hasCfsPng
             ? String(cfsCompactPng.summaryLine).slice(0, 34)
@@ -16079,6 +16126,7 @@
             ];
             const qlApi = window.ChartQuantLab;
             const ql2Api = window.ChartQuantLabV2;
+            const ql3Api = window.ChartQuantLabV3;
             const cfvApi = window.ChartFormulaVault;
             const cfsApi = window.ChartFormulaStudio;
             if (!state._cleanViewSaved) {
@@ -16106,6 +16154,11 @@
                     ql2Keys = ql2Api.getActiveKeys().slice();
                     if (ql2Keys.length > 0) anyActive = true;
                 }
+                let ql3Keys = [];
+                if (ql3Api && typeof ql3Api.getActiveKeys === 'function') {
+                    ql3Keys = ql3Api.getActiveKeys().slice();
+                    if (ql3Keys.length > 0) anyActive = true;
+                }
                 let cfVisibleIds = [];
                 if (cfvApi && typeof cfvApi.getActiveFormulas === 'function') {
                     cfVisibleIds = cfvApi.getActiveFormulas().filter(f => !cfvApi.isHidden(f.id)).map(f => f.id);
@@ -16114,6 +16167,7 @@
                 if (!anyActive) return false;
                 snap.qlSnap = qlSnap;
                 snap.ql2Keys = ql2Keys;
+                snap.ql3Keys = ql3Keys;
                 snap.cfVisibleIds = cfVisibleIds;
                 state._cleanViewSaved = snap;
 
@@ -16154,6 +16208,9 @@
                 }
                 if (ql2Api && typeof ql2Api.applyCustomKeys === 'function' && ql2Keys.length > 0) {
                     ql2Api.applyCustomKeys([], { persist: false });
+                }
+                if (ql3Api && typeof ql3Api.applyCustomKeys === 'function' && ql3Keys.length > 0) {
+                    ql3Api.applyCustomKeys([], { persist: false });
                 }
                 if (cfvApi && typeof cfvApi.setHidden === 'function' && cfVisibleIds.length > 0) {
                     cfVisibleIds.forEach(id => cfvApi.setHidden(id, true, { persist: false }));
@@ -16198,6 +16255,9 @@
                 }
                 if (ql2Api && typeof ql2Api.applyCustomKeys === 'function' && Array.isArray(snap.ql2Keys) && snap.ql2Keys.length > 0) {
                     ql2Api.applyCustomKeys(snap.ql2Keys, { persist: false });
+                }
+                if (ql3Api && typeof ql3Api.applyCustomKeys === 'function' && Array.isArray(snap.ql3Keys) && snap.ql3Keys.length > 0) {
+                    ql3Api.applyCustomKeys(snap.ql3Keys, { persist: false });
                 }
                 if (cfvApi && typeof cfvApi.setHidden === 'function' && Array.isArray(snap.cfVisibleIds) && snap.cfVisibleIds.length > 0) {
                     snap.cfVisibleIds.forEach(id => cfvApi.setHidden(id, false, { persist: false }));
@@ -19428,9 +19488,19 @@
                 }
                 if (presetParam) {
                     setTimeout(() => window.ChartScanner.applyQuantPreset(presetParam, { preview: true }), 80);
-                } else if (params.get('ql')) {
-                    const qlParam = params.get('ql');
-                    setTimeout(() => window.ChartScanner.applyQuantKeys(qlParam), 100);
+                } else {
+                    if (params.get('ql')) {
+                        const qlParam = params.get('ql');
+                        setTimeout(() => window.ChartScanner.applyQuantKeys(qlParam), 100);
+                    }
+                    if (params.get('ql2')) {
+                        const ql2Arr = params.get('ql2').split(',').map(s => s.trim()).filter(Boolean);
+                        setTimeout(() => { if (window.ChartQuantLabV2 && typeof window.ChartQuantLabV2.applyCustomKeys === 'function') window.ChartQuantLabV2.applyCustomKeys(ql2Arr, { persist: false }); }, 110);
+                    }
+                    if (params.get('ql3')) {
+                        const ql3Arr = params.get('ql3').split(',').map(s => s.trim()).filter(Boolean);
+                        setTimeout(() => { if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyCustomKeys === 'function') window.ChartQuantLabV3.applyCustomKeys(ql3Arr, { persist: false }); }, 120);
+                    }
                 }
             }
         } catch (e) { }

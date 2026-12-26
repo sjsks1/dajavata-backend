@@ -1665,10 +1665,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 currentMode = 'quant';
                 if (window.ChartScanner) window.ChartScanner.hide();
                 const marketParam = params.get('market');
-                if (marketParam === 'KR' || marketParam === 'US') window.QuantHub.market = marketParam;
+                const resolvedMarket = (marketParam === 'KR' || marketParam === 'US') ? marketParam : undefined;
+                if (resolvedMarket) window.QuantHub.market = resolvedMarket;
                 const resolvedQTab = (view && view.startsWith('quant-')) ? view : (tab || 'quant-rising');
                 setPageSeo("글로벌 퀀트 & 마켓 허브", "다자바타 국내주식(KRX) 및 미국주식(US) 8대 퀀트 스크리너");
-                window.QuantHub.navigate(resolvedQTab, { skipUrlPush: true });
+                window.QuantHub.navigate(resolvedQTab, { skipUrlPush: true, market: resolvedMarket });
                 return true;
             }
             if (view === 'community' && window.CommunityHub) {
@@ -1742,8 +1743,12 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('popstate', async () => {
         cancelPendingScannerRouteTimers();
         if (typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
-        const briefingModal = document.getElementById('stock-briefing-modal-overlay');
-        if (briefingModal) briefingModal.classList.remove('active');
+        if (typeof window.closeStockBriefingModal === 'function') {
+            window.closeStockBriefingModal();
+        } else {
+            const briefingModal = document.getElementById('stock-briefing-modal-overlay');
+            if (briefingModal) briefingModal.classList.remove('active');
+        }
         isHandlingPopState = true;
         try {
             await dispatchRouteFromUrl(false);
@@ -2288,12 +2293,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
                 
-            // [v140 P0-02] 투자 서재 모드에서는 도서 제목·저자·한줄통찰 검색도 우선 지원
+            // [v140 P0-02 / v148 P0-01] 투자 서재 모드에서는 도서 제목·저자·한줄통찰 검색도 우선 지원
             if ((currentMode === 'books' || currentMode === 'math') && Array.isArray(window.allBookPosts)) {
                 const bookResults = window.allBookPosts.filter(p => {
                     const bm = (p && p.book_meta) || {};
                     const hay = `${p?.title || ''} ${bm.bookTitle || ''} ${bm.bookAuthor || ''} ${bm.oneLiner || ''}`.toLowerCase();
-                    return hay.includes(query);
+                    return hay.includes(term);
                 });
                 if (bookResults.length > 0) {
                     filteredList = bookResults;
@@ -2825,6 +2830,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 const adminBtnsHtml = window.isDajavataAdmin ? `
                     <button class="admin-delete-book-btn" data-id="${escapeHtml(post.id)}" style="margin-left: 8px; background: rgba(239,68,68,0.15); border: 1px solid #ef4444; color: #f87171; padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><i class="ph ph-trash"></i> 삭제</button>
                 ` : '';
+                let myBookPref = null;
+                try {
+                    const bpAll = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}');
+                    myBookPref = bpAll && bpAll[String(post.id)] ? bpAll[String(post.id)] : null;
+                } catch (e) {}
+                const myStatusBadge = myBookPref && myBookPref.status === 'done'
+                    ? `<span style="font-size:11px; font-weight:800; padding:2px 7px; border-radius:999px; background:rgba(16,185,129,0.16); color:#34d399; border:1px solid rgba(16,185,129,0.35);">✅ 완독${myBookPref.rating ? ` ★${myBookPref.rating}` : ''}</span>`
+                    : (myBookPref && myBookPref.status === 'reading'
+                        ? `<span style="font-size:11px; font-weight:800; padding:2px 7px; border-radius:999px; background:rgba(56,189,248,0.16); color:#38bdf8; border:1px solid rgba(56,189,248,0.35);">📖 읽는 중${myBookPref.rating ? ` ★${myBookPref.rating}` : ''}</span>`
+                        : '');
 
                 tr.innerHTML = `
                     <td style="vertical-align: top; padding-top: 20px; color: var(--text-muted);">${escapeHtml(post.date || '-')}</td>
@@ -2832,6 +2847,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap; margin-bottom:7px;">
                             <span class="book-cat-badge ${catInfo.cls}">${catInfo.icon} ${catInfo.label}</span>
                             ${starsTxt ? `<span class="book-rating-badge">${escapeHtml(starsTxt)}</span>` : ''}
+                            ${myStatusBadge}
                             ${bookSub ? `<span style="font-size:12px; color:var(--text-muted); font-weight:600;">${escapeHtml(bookSub)}</span>` : ''}
                         </div>
                         <h3 style="margin-top: 0; margin-bottom: 8px; color: var(--text-main); font-size: 1.18rem;"><a href="/books/${encodeURIComponent(post.id)}" class="book-title-link" data-id="${escapeHtml(post.id)}" style="color:inherit; text-decoration:none;">${escapeHtml(post.title || '')}</a>${buildReadStatusPillHtml(post.id)}</h3>
@@ -4098,6 +4114,43 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
 
                     ${bookMetaCardHtml}
+                    ${(() => {
+                        let pref = { status: '', rating: 0, memo: '' };
+                        try {
+                            const allP = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}');
+                            if (allP && allP[String(post.id)]) pref = Object.assign(pref, allP[String(post.id)]);
+                        } catch (e) {}
+                        const catExecMap = {
+                            stock: { act: 'screener', lbl: '🔎 이 책 전략으로 조건검색식 실행' },
+                            economy: { act: 'market-note', lbl: '🌍 마켓 인텔리전스 거시지표 점검' },
+                            realestate: { act: 'moneyflow', lbl: '💧 머니 플로우 금리·유동성 점검' },
+                            mindset: { act: 'calc', lbl: '🧮 트레이더 룸 리스크 1R 계산기' }
+                        };
+                        const defExec = catExecMap[catKey] || catExecMap.stock;
+                        const relTickers = Array.isArray(bm.relatedTickers) ? bm.relatedTickers.slice(0, 4) : [];
+                        return `
+                            <div id="book-reading-tracker" style="margin:12px 0 16px; padding:12px 14px; border-radius:10px; border:1px solid rgba(56,189,248,0.28); background:rgba(56,189,248,0.06); display:flex; flex-direction:column; gap:9px;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                        <strong style="font-size:12px; color:var(--text-main);">📌 내 독서 트래커:</strong>
+                                        <button type="button" class="book-pref-status-btn" data-bstatus="" style="padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:700; cursor:pointer; border:1px solid ${!pref.status ? '#38bdf8' : 'var(--border)'}; background:${!pref.status ? 'rgba(56,189,248,0.2)' : 'transparent'}; color:var(--text-main);">미독</button>
+                                        <button type="button" class="book-pref-status-btn" data-bstatus="reading" style="padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:700; cursor:pointer; border:1px solid ${pref.status === 'reading' ? '#38bdf8' : 'var(--border)'}; background:${pref.status === 'reading' ? 'rgba(56,189,248,0.22)' : 'transparent'}; color:${pref.status === 'reading' ? '#38bdf8' : 'var(--text-muted)'};">📖 읽는 중</button>
+                                        <button type="button" class="book-pref-status-btn" data-bstatus="done" style="padding:3px 9px; border-radius:999px; font-size:11.5px; font-weight:700; cursor:pointer; border:1px solid ${pref.status === 'done' ? '#10b981' : 'var(--border)'}; background:${pref.status === 'done' ? 'rgba(16,185,129,0.22)' : 'transparent'}; color:${pref.status === 'done' ? '#34d399' : 'var(--text-muted)'};">✅ 완독</button>
+                                    </div>
+                                    <div style="display:flex; align-items:center; gap:4px;" aria-label="내 별점">
+                                        <span style="font-size:11.5px; color:var(--text-muted); margin-right:2px;">내 별점:</span>
+                                        ${[1, 2, 3, 4, 5].map(st => `<button type="button" class="book-pref-star-btn" data-bstar="${st}" style="border:none; background:none; cursor:pointer; font-size:15px; padding:0 2px; color:${Number(pref.rating) >= st ? '#f59e0b' : 'var(--text-muted)'};" title="${st}점">★</button>`).join('')}
+                                    </div>
+                                </div>
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <input type="text" id="book-pref-memo-inp" value="${escapeHtml(pref.memo || '')}" maxlength="160" placeholder="이 책에서 내 매매에 바로 적용할 1줄 원칙을 적어두세요 (브라우저 자동 저장)..." style="flex:1; min-width:200px; padding:6px 10px; border-radius:7px; border:1px solid var(--border); background:var(--bg-card); color:var(--text-main); font-size:12px;">
+                                    <button type="button" id="book-pref-exec-btn" data-bexec="${defExec.act}" style="padding:6px 12px; border-radius:7px; border:1px solid rgba(16,185,129,0.45); background:rgba(16,185,129,0.14); color:#10b981; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap;">${defExec.lbl} →</button>
+                                    <button type="button" id="book-pref-xray-btn" style="padding:6px 11px; border-radius:7px; border:1px solid rgba(139,92,246,0.4); background:rgba(139,92,246,0.12); color:#a78bfa; font-size:12px; font-weight:800; cursor:pointer; white-space:nowrap;">🧬 X-Ray 백테스트</button>
+                                    ${relTickers.map(tk => `<button type="button" class="book-pref-ticker-btn" data-bticker="${escapeHtml(tk)}" style="padding:5px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-card); color:var(--text-main); font-size:11.5px; font-weight:700; cursor:pointer;">📈 ${escapeHtml(tk)}</button>`).join('')}
+                                </div>
+                            </div>
+                        `;
+                    })()}
                     ${bookQuickScanHtml}
                     <div id="book-spa-toc-slot"></div>
 
@@ -4124,6 +4177,81 @@ document.addEventListener('DOMContentLoaded', () => {
         const toolBtn = document.getElementById('book-detail-tool-btn');
         if (toolBtn) {
             toolBtn.addEventListener('click', () => openLinkedBookTool(toolBtn.getAttribute('data-book-tool')));
+        }
+        // [v148 U-08] 독서 트래커 (완독/읽는중 · 별점 · 1줄 메모) & 전략 실행 CTA 바인딩
+        const trackerBox = document.getElementById('book-reading-tracker');
+        if (trackerBox) {
+            const saveBookPrefPatch = (patch) => {
+                try {
+                    const allP = JSON.parse(localStorage.getItem('dajavata_books_prefs_v1') || '{}');
+                    const cur = (allP && allP[String(post.id)]) ? allP[String(post.id)] : { status: '', rating: 0, memo: '' };
+                    allP[String(post.id)] = Object.assign(cur, patch, { updatedAt: Date.now() });
+                    localStorage.setItem('dajavata_books_prefs_v1', JSON.stringify(allP));
+                    return allP[String(post.id)];
+                } catch (e) { return patch; }
+            };
+            trackerBox.querySelectorAll('.book-pref-status-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const stVal = btn.getAttribute('data-bstatus') || '';
+                    saveBookPrefPatch({ status: stVal });
+                    trackerBox.querySelectorAll('.book-pref-status-btn').forEach(b => {
+                        const v = b.getAttribute('data-bstatus') || '';
+                        const active = v === stVal;
+                        b.style.borderColor = active ? (v === 'done' ? '#10b981' : '#38bdf8') : 'var(--border)';
+                        b.style.background = active ? (v === 'done' ? 'rgba(16,185,129,0.22)' : 'rgba(56,189,248,0.22)') : 'transparent';
+                        b.style.color = active ? (v === 'done' ? '#34d399' : '#38bdf8') : 'var(--text-muted)';
+                    });
+                    showToast(stVal === 'done' ? '✅ 완독으로 기록했습니다.' : (stVal === 'reading' ? '📖 읽는 중으로 기록했습니다.' : '독서 상태를 초기화했습니다.'));
+                });
+            });
+            trackerBox.querySelectorAll('.book-pref-star-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const star = Number(btn.getAttribute('data-bstar') || 0);
+                    saveBookPrefPatch({ rating: star });
+                    trackerBox.querySelectorAll('.book-pref-star-btn').forEach(b => {
+                        b.style.color = Number(b.getAttribute('data-bstar')) <= star ? '#f59e0b' : 'var(--text-muted)';
+                    });
+                    showToast(`★${star}점 개인 별점이 저장되었습니다.`);
+                });
+            });
+            const memoInp = trackerBox.querySelector('#book-pref-memo-inp');
+            if (memoInp) {
+                let mT = null;
+                memoInp.addEventListener('input', () => {
+                    clearTimeout(mT);
+                    mT = setTimeout(() => { saveBookPrefPatch({ memo: memoInp.value.trim() }); }, 350);
+                });
+                memoInp.addEventListener('blur', () => { saveBookPrefPatch({ memo: memoInp.value.trim() }); });
+            }
+            const execBtn = trackerBox.querySelector('#book-pref-exec-btn');
+            if (execBtn) {
+                execBtn.addEventListener('click', () => {
+                    const act = execBtn.getAttribute('data-bexec');
+                    if (act === 'screener' && window.DajavataPro && typeof window.DajavataPro.navigate === 'function') window.DajavataPro.navigate('custom-screener');
+                    else if (act === 'market-note' && window.MarketNote) window.MarketNote.open('pulse');
+                    else if (act === 'moneyflow' && window.QuantHub) window.QuantHub.navigate('quant-money-flow');
+                    else if (act === 'calc' && window.TraderRoom) window.TraderRoom.navigate('trader-calc');
+                    else openLinkedBookTool('scanner');
+                });
+            }
+            const xrayBtn = trackerBox.querySelector('#book-pref-xray-btn');
+            if (xrayBtn) {
+                xrayBtn.addEventListener('click', () => {
+                    if (window.TraderRoom) {
+                        window.TraderRoom.navigate('trader-analytics');
+                        setTimeout(() => {
+                            const xb = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
+                            if (xb) xb.click();
+                        }, 120);
+                    }
+                });
+            }
+            trackerBox.querySelectorAll('.book-pref-ticker-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const tk = btn.getAttribute('data-bticker');
+                    if (tk && typeof window.openInDajavataScanner === 'function') window.openInDajavataScanner(tk, tk);
+                });
+            });
         }
         const snapBookBtn = document.getElementById('snap-book-card-btn');
         if (snapBookBtn) {
@@ -6448,8 +6576,12 @@ document.addEventListener('DOMContentLoaded', () => {
             box.querySelectorAll('[data-sb-cat-act]').forEach(btn => {
                 btn.addEventListener('click', () => {
                     const a = btn.getAttribute('data-sb-cat-act');
-                    const ov = document.getElementById('stock-briefing-modal-overlay');
-                    if (ov) ov.classList.remove('active');
+                    if (typeof window.closeStockBriefingModal === 'function') {
+                        window.closeStockBriefingModal();
+                    } else {
+                        const ov = document.getElementById('stock-briefing-modal-overlay');
+                        if (ov) ov.classList.remove('active');
+                    }
                     if (a === 'lockup' && window.MarketNote) window.MarketNote.open('lockup');
                     else if (a === 'moneyflow' && window.QuantHub) window.QuantHub.navigate('quant-money-flow');
                     else if (a === 'calendar' && window.QuantHub) window.QuantHub.navigate('quant-calendar');

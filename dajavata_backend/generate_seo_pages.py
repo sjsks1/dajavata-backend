@@ -450,12 +450,16 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
     def pick_idx(keys):
         for k in keys:
             v = idx_map.get(k)
-            if isinstance(v, dict) and v.get("value"):
-                return {
-                    "name": v.get("name") or k,
-                    "value": v.get("value"),
-                    "changePct": safe_float(v.get("changePct", v.get("change_pct", 0.0))),
-                }
+            if isinstance(v, dict):
+                raw_px = v.get("value") if v.get("value") is not None else v.get("price")
+                if raw_px is not None and str(raw_px).strip() != "":
+                    px_num = safe_float(raw_px, 0.0)
+                    val_str = f"{px_num:,.2f}" if px_num != 0 else str(raw_px)
+                    return {
+                        "name": v.get("name") or k,
+                        "value": val_str,
+                        "changePct": safe_float(v.get("chgPct", v.get("changePct", v.get("change_pct", 0.0)))),
+                    }
         return None
 
     key_indices = []
@@ -472,9 +476,15 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
             got["label"] = label
             key_indices.append(got)
 
+    def _theme_pct(t, num_key, str_key):
+        v = t.get(num_key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+        return safe_float(t.get(str_key, 0.0))
+
     top_themes = sorted(
         [t for t in themes_raw if isinstance(t, dict) and t.get("name")],
-        key=lambda t: -safe_float(t.get("day1Pos", t.get("day1", 0.0))),
+        key=lambda t: -_theme_pct(t, "day1Pos", "day1"),
     )[:10]
     top_themes_compact = []
     for t in top_themes:
@@ -488,8 +498,8 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         top_themes_compact.append({
             "name": nm,
             "theme_id": tid,
-            "day1": round(safe_float(t.get("day1Pos", t.get("day1", 0.0))), 2),
-            "day3": round(safe_float(t.get("day3Pos", t.get("day3", 0.0))), 2),
+            "day1": round(_theme_pct(t, "day1Pos", "day1"), 2),
+            "day3": round(_theme_pct(t, "day3Pos", "day3"), 2),
             "leader": leader,
         })
 
@@ -538,11 +548,12 @@ def generate_briefing_pages(today_ymd: str, themes_raw: list, details_map: dict,
         )
         th_rows_list = []
         for i, th in enumerate(item.get("top_themes") or [], start=1):
-            tid_val = th.get("theme_id") or ""
+            tid_val = str(th.get("theme_id") or "").strip()
+            has_theme_page = bool(tid_val and (THEMES_OUT / f"theme-{tid_val}.html").is_file())
             link_cell = (
                 f'<a class="mini-btn" href="/themes/theme-{esc(tid_val)}">테마 상세 →</a>'
-                if tid_val
-                else "-"
+                if has_theme_page
+                else '<a class="mini-btn" href="/?view=themes">테마 목록 →</a>'
             )
             d1_cls = "pos" if safe_float(th.get("day1")) > 0 else "neg"
             th_rows_list.append(
@@ -679,8 +690,15 @@ def update_sitemap(new_urls: list, today_ymd: str) -> int:
         except Exception as e:
             print(f"[SEO][WARN] Failed to parse existing sitemap.xml: {e}")
 
-    # Ensure /books/ hub is included
-    if not any(x[0] == f"{SITE_ORIGIN}/books/" for x in existing):
+    # Only include /books/ in sitemap when books/index.html is indexable (no noindex meta)
+    books_idx_path = DIST / "books" / "index.html"
+    books_is_noindex = (
+        books_idx_path.is_file()
+        and "noindex" in books_idx_path.read_text(encoding="utf-8", errors="ignore").lower()
+    )
+    if books_is_noindex:
+        existing = [x for x in existing if x[0] != f"{SITE_ORIGIN}/books/"]
+    elif not any(x[0] == f"{SITE_ORIGIN}/books/" for x in existing):
         existing.append((f"{SITE_ORIGIN}/books/", today_ymd, "weekly", "0.85"))
 
     merged = []

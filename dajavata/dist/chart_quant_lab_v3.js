@@ -109,17 +109,35 @@
         return `${Math.round(v).toLocaleString()}원`;
     }
 
-    function dateKey(t) {
+    function isIntradayTf(tf) {
+        return /^(?:\d+[mh]|minute)/.test(String(tf || ''));
+    }
+
+    function dateKey(t, withTime) {
         if (t == null) return '';
-        if (typeof t === 'string') return t.slice(0, 10);
+        if (typeof t === 'string') return withTime ? t.slice(0, 16) : t.slice(0, 10);
         if (typeof t === 'object' && t.year) {
             return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
         }
         const n = Number(t);
         if (!Number.isFinite(n)) return '';
         const ms = n > 1e12 ? n : n * 1000;
+        if (state.isOverseas && typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+            try {
+                const parts = new Intl.DateTimeFormat('en-US', {
+                    timeZone: 'America/New_York',
+                    year: 'numeric', month: '2-digit', day: '2-digit',
+                    hour: '2-digit', minute: '2-digit', hour12: false
+                }).formatToParts(new Date(ms));
+                const g = (tp) => (parts.find(x => x.type === tp) || {}).value || '00';
+                const ymd = `${g('year')}-${g('month')}-${g('day')}`;
+                return withTime ? `${ymd} ${String(Number(g('hour')) % 24).padStart(2, '0')}:${g('minute')}` : ymd;
+            } catch (e) {}
+        }
         const d = new Date(ms + 9 * 3600 * 1000);
-        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+        const ymd = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+        if (!withTime) return ymd;
+        return `${ymd} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
     }
 
     function computeTR(candles) {
@@ -771,6 +789,17 @@
             } catch (e) { return null; }
         };
 
+        const invY = (() => {
+            const c0 = state.candles[Math.min(n - 1, Math.max(0, toIdx))];
+            if (!c0) return false;
+            const yh = yOf(num(c0.high)), yl = yOf(num(c0.low));
+            return yh != null && yl != null && yl < yh;
+        })();
+        const yOff = (baseY, isBelow, px) => {
+            const sign = (isBelow ? 1 : -1) * (invY ? -1 : 1);
+            return Math.max(14, Math.min(canvasH - 14, baseY + sign * px));
+        };
+
         // 1) SuperTrend AI (K-Means Clustering)
         if (state.enabled.st_ai && state.results.st_ai) {
             const r = state.results.st_ai;
@@ -820,7 +849,7 @@
                 const x = xOf(s.idx);
                 const y = yOf(s.dir === 1 ? num(state.candles[s.idx].low) : num(state.candles[s.idx].high));
                 if (x == null || y == null || x < 18 || x > plotW - 18) return;
-                const py = s.dir === 1 ? Math.min(canvasH - 14, y + 18) : Math.max(14, y - 18);
+                const py = yOff(y, s.dir === 1, 18);
                 drawPill(
                     ctx, x, py,
                     s.dir === 1 ? `▲ AI매수 ${s.score}` : `▼ AI매도 ${s.score}`,
@@ -903,7 +932,7 @@
                 const x = xOf(s.idx);
                 const y = yOf(s.dir === 1 ? num(state.candles[s.idx].low) : num(state.candles[s.idx].high));
                 if (x == null || y == null || x < 16 || x > plotW - 16) return;
-                const py = s.dir === 1 ? Math.min(canvasH - 14, y + 20) : Math.max(14, y - 20);
+                const py = yOff(y, s.dir === 1, 20);
                 drawPill(
                     ctx, x, py,
                     s.label,
@@ -951,7 +980,7 @@
                 if (m.idx < fromIdx || m.idx > toIdx) return;
                 const x = xOf(m.idx), y = yOf(m.price);
                 if (x == null || y == null || x < 8 || x > plotW - 8) return;
-                const dy = m.dir === 1 ? y + 10 : y - 10;
+                const dy = yOff(y, m.dir === 1, 10);
                 ctx.fillStyle = m.dir === 1 ? '#2dd4bf' : '#fb7185';
                 ctx.strokeStyle = light ? '#0f172a' : '#ffffff';
                 ctx.lineWidth = 1;
@@ -967,7 +996,7 @@
             visExits.forEach(m => {
                 const x = xOf(m.idx), y = yOf(m.price);
                 if (x == null || y == null || x < 8 || x > plotW - 8) return;
-                const ey = m.dir === -1 ? Math.max(12, y - 12) : Math.min(canvasH - 12, y + 12);
+                const ey = yOff(y, m.dir !== -1, 12);
                 ctx.font = '700 10px Pretendard, system-ui, sans-serif';
                 ctx.fillStyle = m.dir === -1 ? '#f59e0b' : '#38bdf8';
                 ctx.textAlign = 'center';
@@ -1232,8 +1261,9 @@
                 detailText: res.detailText || it.desc || ''
             });
             if (Array.isArray(res.signals)) {
+                const intra = isIntradayTf(state.tf);
                 res.signals.forEach(s => {
-                    const tStr = dateKey(s.time) || String(s.time || '');
+                    const tStr = dateKey(s.time, intra) || String(s.time || '');
                     allSignals.push({
                         idx: s.idx,
                         time: s.time,
@@ -1303,8 +1333,29 @@
         triggerRedraw();
     });
 
+    // [v148 U-02] Split MTF & Multi-Chart helpers so V3 AI SuperTrend & SSL Hybrid work on 2/4/6-split views too
+    function computeSplitSuperTrendAI(candles) {
+        const res = computeSuperTrendAI(candles);
+        if (!res) return null;
+        return candles.map((c, i) => ({
+            time: c.time,
+            value: res.tsLine[i],
+            dir: res.dirArr[i]
+        })).filter(x => Number.isFinite(x.value));
+    }
+
+    function computeSplitSSLHybrid(candles) {
+        const res = computeSSLHybrid(candles);
+        if (!res) return null;
+        return {
+            mid: candles.map((c, i) => ({ time: c.time, value: res.bbmc[i] })).filter(x => Number.isFinite(x.value)),
+            upper: candles.map((c, i) => ({ time: c.time, value: res.upperK[i] })).filter(x => Number.isFinite(x.value)),
+            lower: candles.map((c, i) => ({ time: c.time, value: res.lowerK[i] })).filter(x => Number.isFinite(x.value))
+        };
+    }
+
     window.ChartQuantLabV3 = {
-        VERSION: '1.0.0',
+        VERSION: '1.2.0',
         PACK,
         ALL_ITEMS,
         bindToolbar,
@@ -1316,6 +1367,8 @@
         getCompactQuantSummary,
         getActiveKeys,
         applyCustomKeys,
+        computeSplitSuperTrendAI,
+        computeSplitSSLHybrid,
         _debugState: state
     };
 })();

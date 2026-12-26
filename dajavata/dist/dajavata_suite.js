@@ -3416,9 +3416,16 @@
             ctx.fillStyle = '#f87171'; ctx.fillText('침체 (Lagging)', gx + 14, gy + gh - 12);
             ctx.fillStyle = '#fbbf24'; ctx.fillText('약화 (Weakening)', mx + 14, gy + gh - 12);
 
+            const parseThemeNum = (v) => {
+                if (typeof v === 'boolean' || v == null) return NaN;
+                const n = parseFloat(String(v).replace(/[%+,]/g, ''));
+                return Number.isFinite(n) ? n : NaN;
+            };
             const pts = themes.map(t => {
-                const d1 = parseFloat(t.day1Pos != null ? t.day1Pos : (t.day1 || 0)) || 0;
-                const d3 = parseFloat(t.day3Pos != null ? t.day3Pos : (t.day3 || 0)) || 0;
+                const d1Str = parseThemeNum(t.day1);
+                const d3Str = parseThemeNum(t.day3);
+                const d1 = Number.isFinite(d1Str) ? d1Str : (parseThemeNum(t.day1Pos) || 0);
+                const d3 = Number.isFinite(d3Str) ? d3Str : (parseThemeNum(t.day3Pos) || 0);
                 const mom = d1 * 0.6 + d3 * 0.4;
                 return { name: String(t.name || ''), d1, d3, mom };
             }).filter(x => x.name).sort((a, b) => Math.abs(b.mom) - Math.abs(a.mom));
@@ -4537,11 +4544,68 @@
         } catch (e) {}
     });
 
+    // [v148 U-06] 퀀트 허브(ETF 비교 · 구루 13F · 섹터 Peer) → 포트폴리오 X-Ray 원클릭 백테스트 브리지
+    function openXrayWithHoldings(rawHoldings, label = '') {
+        try {
+            const cleaned = (Array.isArray(rawHoldings) ? rawHoldings : [])
+                .map(h => ({
+                    code: String(h.code || h.ticker || h.symbol || '').trim().toUpperCase(),
+                    name: String(h.name || h.code || h.ticker || '').trim(),
+                    weight: Number(h.weight || 0),
+                    isUs: h.isUs != null ? Boolean(h.isUs) : !/^\d{6}$/.test(String(h.code || h.ticker || h.symbol || '').trim())
+                }))
+                .filter(h => h.code);
+            if (!cleaned.length) return false;
+            const totalW = cleaned.reduce((a, b) => a + (b.weight > 0 ? b.weight : 0), 0);
+            const normalized = cleaned.map((h, i) => ({
+                code: h.code,
+                name: h.name || h.code,
+                weight: totalW > 0
+                    ? Math.max(1, Math.round((h.weight / totalW) * 100))
+                    : Math.round(100 / cleaned.length),
+                isUs: h.isUs
+            }));
+            // Adjust sum to exact 100
+            const sumW = normalized.reduce((a, b) => a + b.weight, 0);
+            if (sumW !== 100 && normalized.length > 0) {
+                normalized[0].weight = Math.max(1, normalized[0].weight + (100 - sumW));
+            }
+            xrayState.holdings = normalized;
+            xrayState.result = null;
+            xrayState.error = '';
+            saveXRayState(true);
+            if (window.TraderRoom && typeof window.TraderRoom.navigate === 'function') {
+                window.TraderRoom.navigate('trader-analytics');
+            }
+            setTimeout(() => {
+                const xBtn = document.querySelector('#dj-analytics-tabs [data-atab="xray"]');
+                if (xBtn) xBtn.click();
+                const xrayWrap = document.getElementById('dj-analytics-xray-pane');
+                if (xrayWrap) {
+                    xrayWrap.dataset.rendered = '1';
+                    renderPortfolioXRay(xrayWrap);
+                    setTimeout(() => {
+                        const runBtn = xrayWrap.querySelector('#dj-xray-run-btn');
+                        if (runBtn) runBtn.click();
+                    }, 120);
+                }
+                if (label && typeof window.showToast === 'function') {
+                    window.showToast(`🧬 [${label}] ${normalized.length}종목을 포트폴리오 X-Ray로 불러왔습니다.`);
+                }
+            }, 140);
+            return true;
+        } catch (e) {
+            console.warn('openXrayWithHoldings error:', e);
+            return false;
+        }
+    }
+
     window.DajavataSuite = {
         mountRoutineDesk,
         attachAnalyticsXRayTabs,
         attachCalculatorSuiteTabs,
         openSnapshotModal,
+        openXrayWithHoldings,
         reloadFromStorage,
         getLiveUsdKrw,
         getUsdKrwMeta,

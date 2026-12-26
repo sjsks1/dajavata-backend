@@ -98,14 +98,16 @@
             ]
         },
         {
-            title: '🛰️ 퀀트 V2 · 통계 · 시그널 (6종)',
+            title: '🛰️ 퀀트 V2 · V3 AI · 시그널 (8종)',
             items: [
                 { k: 'kalman', l: '칼만 필터' },
                 { k: 'gaussian', l: '가우시안 4극' },
                 { k: 'donchian', l: '돈치안 20' },
                 { k: 'zscore', l: 'Rolling Z-Score ±2σ' },
                 { k: 'td9', l: 'TD 시퀀셜 9' },
-                { k: 'mdiv', l: '다이버전스 마커' }
+                { k: 'mdiv', l: '다이버전스 마커' },
+                { k: 'v3StAi', l: '🧠 AI 군집 슈퍼트렌드 (V3)' },
+                { k: 'v3Ssl', l: '🧠 SSL 하이브리드 채널 (V3)' }
             ]
         },
         {
@@ -1814,6 +1816,24 @@
                 text: s.type === 'Buy' ? 'Div↑' : 'Div↓'
             }));
         }
+        // [v148 U-02] Quant Lab V3 engines mirrored cleanly into Multi-Chart tiles
+        if (ind.v3StAi && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSuperTrendAI === 'function') {
+            const pts = window.ChartQuantLabV3.computeSplitSuperTrendAI(candles);
+            if (pts && pts.length) {
+                const bull = pts.filter(p => p.dir === 1).map(p => ({ time: p.time, value: p.value }));
+                const bear = pts.filter(p => p.dir !== 1).map(p => ({ time: p.time, value: p.value }));
+                if (bull.length) addLine(bull, '#10b981', 1.8);
+                if (bear.length) addLine(bear, '#f43f5e', 1.8);
+            }
+        }
+        if (ind.v3Ssl && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.computeSplitSSLHybrid === 'function') {
+            const ssl = window.ChartQuantLabV3.computeSplitSSLHybrid(candles);
+            if (ssl) {
+                addLine(ssl.mid, '#14b8a6', 1.9);
+                addLine(ssl.upper, 'rgba(20, 184, 166, 0.55)', 1.0, LWC.LineStyle.Dashed);
+                addLine(ssl.lower, 'rgba(244, 63, 94, 0.55)', 1.0, LWC.LineStyle.Dashed);
+            }
+        }
 
         // Group 6: Custom Formula Studio Sync
         if (ind.customFormulas) { ovData.customFormulas = true; hasOverlay = true; }
@@ -2545,7 +2565,7 @@
                 next.ictSignals = !!cs.showICTSignals;
                 next.rsi = !!cs.showWilderRSI;
                 next.vrvp = !!cs.showVrvp;
-                next.refLines = !!cs.showPosition;
+                next.refLines = !!cs.showMyPositionOverlay;
             }
             if (window.ChartQuantLab && typeof window.ChartQuantLab.getState === 'function') {
                 const ql = window.ChartQuantLab.getState();
@@ -2557,7 +2577,7 @@
                 next.hma = !!ql.showAtrend && !!ql.atShowHull;
                 next.mdiv = !!ql.showMdiv;
                 if (typeof ql.showAutoFib === 'boolean') next.autofib = !!ql.showAutoFib;
-                if (typeof ql.showVsr === 'boolean') next.vsr = !!ql.showVsr;
+                if (typeof ql.showVolSr === 'boolean') next.vsr = !!ql.showVolSr;
                 if (typeof ql.showTop5 === 'boolean') { next.supertrend = !!ql.showTop5; next.squeeze = !!ql.showTop5; }
                 if (typeof ql.showClassic === 'boolean') { next.bb = !!ql.showClassic; next.ichimoku = !!ql.showClassic; next.stoch = !!ql.showClassic; }
             }
@@ -2569,6 +2589,11 @@
                 next.donchian = v2.has('turtle');
                 next.zscore = v2.has('zscore');
                 next.td9 = v2.has('tdseq');
+            }
+            if (window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.getActiveKeys === 'function') {
+                const v3 = new Set(window.ChartQuantLabV3.getActiveKeys() || []);
+                next.v3StAi = v3.has('st_ai');
+                next.v3Ssl = v3.has('ssl_hybrid');
             }
             if (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function') {
                 const actives = window.ChartFormulaVault.getActiveFormulas().filter(f => !window.ChartFormulaVault.isHidden(f.id));
@@ -2832,7 +2857,7 @@
         listEl.addEventListener('click', (e) => {
             const allBtn = e.target.closest('.cs-mc-swap-all-btn');
             if (allBtn) {
-                pop.remove();
+                closeSwapPop();
                 applyBulkStockToAllTiles(allBtn.getAttribute('data-all-code'), allBtn.getAttribute('data-all-name'));
                 return;
             }
@@ -2842,7 +2867,7 @@
                 state.source = 'mtf';
                 state.tickers = buildMtfTickers(picked, state.layout);
                 savePrefs();
-                pop.remove();
+                closeSwapPop();
                 renderGrid();
                 return;
             }
@@ -2857,13 +2882,16 @@
             };
             state.source = 'custom';
             savePrefs();
-            pop.remove();
+            closeSwapPop();
             refreshSingleTile(tileEl, slotIdx);
         });
+        function closeSwapPop() {
+            if (pop.parentNode) pop.remove();
+            document.removeEventListener('click', onDocClick, true);
+        }
         const onDocClick = (e) => {
             if (!pop.contains(e.target) && !e.target.closest('[data-mc-swap]')) {
-                pop.remove();
-                document.removeEventListener('click', onDocClick, true);
+                closeSwapPop();
             }
         };
         setTimeout(() => document.addEventListener('click', onDocClick, true), 10);

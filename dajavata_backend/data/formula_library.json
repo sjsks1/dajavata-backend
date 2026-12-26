@@ -1,5 +1,5 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "updatedAt": "2026-12-26T14:30:00+09:00",
   "items": [
     {
@@ -2706,7 +2706,11 @@
         }
       ],
       "baselines": [
-        0
+        {
+          "value": 0,
+          "color": "#64748b",
+          "dashed": true
+        }
       ],
       "fill": {
         "enabled": false,
@@ -2935,9 +2939,21 @@
         }
       ],
       "baselines": [
-        10,
-        50,
-        90
+        {
+          "value": 10,
+          "color": "#10b981",
+          "dashed": true
+        },
+        {
+          "value": 50,
+          "color": "#94a3b8",
+          "dashed": true
+        },
+        {
+          "value": 90,
+          "color": "#ef4444",
+          "dashed": true
+        }
       ],
       "fill": {
         "enabled": false,
@@ -2974,9 +2990,21 @@
         }
       ],
       "baselines": [
-        25,
-        50,
-        75
+        {
+          "value": 25,
+          "color": "#10b981",
+          "dashed": true
+        },
+        {
+          "value": 50,
+          "color": "#94a3b8",
+          "dashed": true
+        },
+        {
+          "value": 75,
+          "color": "#ef4444",
+          "dashed": true
+        }
       ],
       "fill": {
         "enabled": false,
@@ -3030,7 +3058,11 @@
         }
       ],
       "baselines": [
-        0
+        {
+          "value": 0,
+          "color": "#64748b",
+          "dashed": true
+        }
       ],
       "fill": {
         "enabled": false,
@@ -3160,7 +3192,11 @@
         }
       ],
       "baselines": [
-        0
+        {
+          "value": 0,
+          "color": "#64748b",
+          "dashed": true
+        }
       ],
       "fill": {
         "enabled": false,

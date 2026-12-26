@@ -2774,8 +2774,9 @@
                 detailText: res.detailText || it.desc || ''
             });
             if (Array.isArray(res.signals)) {
+                const isIntra = /^(?:\d+[mh]|minute)/.test(String(state.tf || ''));
                 res.signals.forEach(s => {
-                    const tStr = dateKey(s.time) || String(s.time || '');
+                    const tStr = isIntra ? (formatCandleTime(s.time, true) || dateKey(s.time)) : (dateKey(s.time) || String(s.time || ''));
                     allSignals.push({
                         idx: s.idx,
                         time: s.time,
