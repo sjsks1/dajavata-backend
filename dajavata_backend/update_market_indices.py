@@ -413,15 +413,24 @@ def build_daily_briefing(payload, base_dir):
         payload["krx_bizdate"] = krx_biz_ymd
         brief_ymd = krx_biz_ymd
     else:
+        # [v163 YR-02] Fallback holiday-aware step-back (covers 12/31, 01/01 & 2027 KRX holidays even when both Naver calls fail)
+        krx_holidays = {
+            "2026-12-25", "2026-12-31",
+            "2027-01-01", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+            "2027-03-01", "2027-05-05", "2027-05-13", "2027-06-06",
+            "2027-08-15", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
+            "2027-10-03", "2027-10-04", "2027-10-09", "2027-10-11", "2027-12-25", "2027-12-31",
+        }
         brief_dt = datetime.datetime.now(KST)
         try:
             brief_dt = datetime.datetime.strptime(now_str[:10], "%Y-%m-%d").replace(tzinfo=KST)
         except Exception:
             pass
-        if brief_dt.weekday() == 5:
-            brief_dt -= datetime.timedelta(days=1)
-        elif brief_dt.weekday() == 6:
-            brief_dt -= datetime.timedelta(days=2)
+        for _ in range(10):
+            if brief_dt.weekday() >= 5 or brief_dt.strftime("%Y-%m-%d") in krx_holidays:
+                brief_dt -= datetime.timedelta(days=1)
+            else:
+                break
         brief_ymd = brief_dt.strftime("%Y-%m-%d")
     return {
         "available": True,

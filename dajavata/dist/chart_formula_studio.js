@@ -1037,15 +1037,18 @@
                         ? (Array.isArray(res.indices) ? res.indices : [])
                         : (Array.isArray(res.buyIndices) ? res.buyIndices : []);
                     const dirSign = (formula.kind === 'signal' && (res.side || formula.side) === 'sell') ? -1 : 1;
-                    let isSum = 0, isN = 0, oosSum = 0, oosN = 0;
+                    let isSum = 0, isN = 0, oosSum = 0, oosN = 0, boundaryExcl = 0;
                     idxs.forEach(i => {
                         if (i < 0 || i > maxEval) return;
                         const p0 = Number(cArr[i].close), p5 = Number(cArr[i + 5].close);
                         if (!(p0 > 0) || !(p5 > 0)) return;
                         const r = ((p5 - p0) / p0) * 100 * dirSign;
-                        if (i < splitIdx) { isSum += r; isN++; } else { oosSum += r; oosN++; }
+                        // [v163 QNT-01] Strict causal IS/OOS isolation: exclude signals whose +5 bar crosses splitIdx
+                        if (i + 5 < splitIdx) { isSum += r; isN++; }
+                        else if (i >= splitIdx) { oosSum += r; oosN++; }
+                        else { boundaryExcl++; }
                     });
-                    return { n: isN + oosN, isAvg: isN ? isSum / isN : 0, oosAvg: oosN ? oosSum / oosN : 0, oosN };
+                    return { n: isN + oosN, isAvg: isN ? isSum / isN : 0, oosAvg: oosN ? oosSum / oosN : 0, oosN, boundaryExcl };
                 };
                 const rowsHtml = v2List.map(v2 => {
                     const cells = v1List.map(v1 => {

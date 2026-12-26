@@ -1384,16 +1384,21 @@
                 render();
             });
         }
-        // [v162 U-12] Mark all currently loaded news/disclosures as read in 1 click
+        // [v162 U-12 / v163 NWS-01] Mark all currently loaded news/disclosures as read (sync BOTH state.readIds array & Set before save)
         const markAllReadBtn = root.querySelector('#nw-btn-mark-all-read');
         if (markAllReadBtn) {
             markAllReadBtn.addEventListener('click', () => {
-                state.items.forEach(it => { if (it && it.id) state.readIdSet.add(it.id); });
-                if (typeof saveReadIds === 'function') {
-                    try { saveReadIds(); } catch (e) {}
-                } else {
-                    try { localStorage.setItem('dajavata_nw_read_ids_v1', JSON.stringify(Array.from(state.readIdSet).slice(-400))); } catch (e) {}
-                }
+                const merged = [];
+                const seen = new Set();
+                state.items.forEach(it => {
+                    if (it && it.id && !seen.has(it.id)) { seen.add(it.id); merged.push(it.id); }
+                });
+                (state.readIds || []).forEach(id => {
+                    if (id && !seen.has(id)) { seen.add(id); merged.push(id); }
+                });
+                state.readIds = merged.slice(0, MAX_READ_IDS);
+                state.readIdSet = new Set(state.readIds);
+                try { saveReadIds(); } catch (e) {}
                 render();
             });
         }
@@ -1557,7 +1562,12 @@
                         const existing = db.plans.find(p => p && !p.isSample && String(p.stockCode || '').toUpperCase() === String(tk.code || '').toUpperCase());
                         const snippet = `[${kstDay} ${found.badge || '속보'}] ${found.title}`;
                         if (existing) {
-                            existing.catalyst = ((existing.catalyst || existing.notes || '') + '\n' + snippet).trim();
+                            // [v163 NWS-02] Append to real TraderRoom plan.thesis field (preserving existing thesis)
+                            const prevTh = String(existing.thesis || existing.catalyst || '').trim();
+                            if (!prevTh.includes(found.title)) {
+                                existing.thesis = prevTh ? `${prevTh}\n${snippet}` : snippet;
+                            }
+                            existing.catalyst = existing.thesis;
                         } else {
                             db.plans.unshift({
                                 id: 'plan-nw-' + Date.now(),
@@ -1566,7 +1576,8 @@
                                 stockCode: tk.code || '',
                                 market: tk.market || found.market || 'KR',
                                 setup: '공시·속보 모멘텀',
-                                status: 'Waiting',
+                                status: '초안',
+                                thesis: found.summary ? `${snippet}\n${found.summary}` : snippet,
                                 catalyst: snippet,
                                 notes: found.summary || ''
                             });

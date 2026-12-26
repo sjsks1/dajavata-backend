@@ -582,11 +582,11 @@ body.light-theme .quant-hub-container span[style*="#f59e0b"] {
     color: #b45309 !important;
 }
 body.light-theme .qh-badge {
-    background: #0284c7 !important;
+    background: #0369a1 !important;
     color: #ffffff !important;
 }
 body.light-theme .qh-mkt-btn.active {
-    background: #0284c7 !important;
+    background: #0369a1 !important;
     color: #ffffff !important;
 }
 body.light-theme .qh-pill {
@@ -616,12 +616,20 @@ body.light-theme .quant-hub-container div[style*="#34d399"] {
 body.light-theme .quant-hub-container div[style*="rgba(15,23,42,0.65)"] {
     background: #f1f5f9 !important;
 }
-/* Ensure .qh-badge always stays crisp white-on-blue above inline color overrides in Light Theme */
+/* Ensure .qh-badge always stays crisp white-on-blue above inline color overrides in Light Theme (WCAG AA >= 5.9:1) */
 body.light-theme .quant-hub-container span.qh-badge,
 body.light-theme .quant-hub-container .qh-badge[style] {
-    background: #0284c7 !important;
+    background: #0369a1 !important;
     color: #ffffff !important;
-    border-color: #0369a1 !important;
+    border-color: #075985 !important;
+}
+/* [v163 A11Y-01] Lift low-contrast red inline numbers (#ef4444/#f87171) in Light Theme to WCAG AA >= 6.2:1 */
+body.light-theme .quant-hub-container span[style*="#ef4444"],
+body.light-theme .quant-hub-container td[style*="#ef4444"],
+body.light-theme .quant-hub-container div[style*="#ef4444"],
+body.light-theme .quant-hub-container span[style*="#f87171"],
+body.light-theme .quant-hub-container td[style*="#f87171"] {
+    color: #be123c !important;
 }
 body.light-theme .qh-kbd {
     background: #e0f2fe !important;

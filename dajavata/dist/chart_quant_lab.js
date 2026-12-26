@@ -13046,8 +13046,10 @@
                         });
                         const meanIs = foldStats.reduce((s, f) => s + f.isAvg, 0) / 3;
                         const meanOos = foldStats.reduce((s, f) => s + f.oosAvg, 0) / 3;
-                        const wfaRatio = Math.abs(meanIs) > 0.05 ? (meanOos / Math.abs(meanIs)) : (meanOos >= 0 ? 1.0 : 0.0);
-                        const wfaOk = wfaRatio >= 0.5 && meanOos > 0;
+                        // [v163 QNT-02] Only compute WFA efficiency when IS > +0.05%; never divide by |negative IS|
+                        const hasValidIs = meanIs > 0.05;
+                        const wfaRatio = hasValidIs ? (meanOos / meanIs) : null;
+                        const wfaOk = hasValidIs && wfaRatio >= 0.5 && meanOos > 0;
                         // Deterministic Mulberry32 PRNG for reproducible 500-path bootstrap
                         let seed = 0x6D2B79F5 ^ (rets.length * 2654435761);
                         const rand = () => {
@@ -13065,10 +13067,12 @@
                             let eq = 100, peak = 100, maxDd = 0, ruined = false;
                             perStep[0].push(0);
                             for (let s = 1; s <= steps; s++) {
-                                const r = rets[Math.floor(rand() * rets.length)] || 0;
-                                eq *= (1 + r / 100);
+                                const rRaw = rets[Math.floor(rand() * rets.length)] || 0;
+                                // [v163 QNT-03] Match main backtest capital floor (-99% per trade, never multiply negative balance)
+                                const r = Math.max(-99, rRaw);
+                                eq = Math.max(0, eq * (1 + r / 100));
                                 if (eq > peak) peak = eq;
-                                const dd = peak > 0 ? ((peak - eq) / peak) * 100 : 0;
+                                const dd = peak > 0 ? Math.min(100, ((peak - eq) / peak) * 100) : 0;
                                 if (dd > maxDd) maxDd = dd;
                                 if (eq <= 80) ruined = true;
                                 perStep[s].push(eq - 100);
@@ -13099,12 +13103,12 @@
                         return `
                         <div id="cql-bt-wfa-mc-panel" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; margin-bottom:12px; padding:10px 12px; border-radius:10px; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.24)'}; background:${isLight ? '#f8fafc' : 'rgba(15,23,42,0.55)'}; font-size:11.5px;">
                             <div>
-                                <div style="font-weight:800; margin-bottom:5px; color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 3-Fold 롤링 워크포워드 (WFA 효율비)</div>
+                                <div style="font-weight:800; margin-bottom:5px; color:${isLight ? '#0369a1' : '#7dd3fc'};">🔬 3-Fold 구간 검증 (고정 전략 IS/OOS 비교)</div>
                                 <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:5px;">
                                     ${foldStats.map(f => `<span style="padding:2px 7px; border-radius:6px; background:${isLight ? '#ffffff' : 'rgba(30,41,59,0.85)'}; border:1px solid ${isLight ? '#cbd5e1' : 'rgba(148,163,184,0.22)'};">F${f.fi}: IS ${f.isAvg >= 0 ? '+' : ''}${f.isAvg.toFixed(1)}% → <b style="color:${f.oosAvg >= 0 ? (isLight ? '#047857' : '#34d399') : (isLight ? '#be123c' : '#f87171')};">OOS ${f.oosAvg >= 0 ? '+' : ''}${f.oosAvg.toFixed(1)}%</b></span>`).join('')}
                                 </div>
                                 <div style="font-size:11px; color:${isLight ? '#334155' : '#cbd5e1'};">
-                                    WFA 효율비(OOS/IS): <strong style="color:${wfaOk ? (isLight ? '#047857' : '#34d399') : (isLight ? '#b45309' : '#fbbf24')};">${wfaRatio.toFixed(2)}x (${wfaOk ? '과최적화 안정' : '표본·변동 주의'})</strong>
+                                    WFA 효율비(OOS/IS): <strong style="color:${wfaOk ? (isLight ? '#047857' : '#34d399') : (isLight ? '#b45309' : '#fbbf24')};">${wfaRatio != null ? `${wfaRatio.toFixed(2)}x (${wfaOk ? '과최적화 안정' : '표본·변동 주의'})` : `산출 불가 (IS ${meanIs >= 0 ? '+' : ''}${meanIs.toFixed(2)}% ≤ 0)`}</strong>
                                 </div>
                             </div>
                             <div>

@@ -55,11 +55,12 @@
     gap: 6px;
 }
 
-.tw-header-left h1 {
+.tw-header-left h1,
+.tw-header-left .tw-calc-h2 {
     font-size: 26px;
     font-weight: 800;
     letter-spacing: -0.5px;
-    margin-bottom: 6px;
+    margin: 0 0 6px 0;
     color: #fff;
 }
 
@@ -1126,6 +1127,9 @@
     color: var(--pos, #f94d5d);
     font-weight: 600;
 }
+body.light-theme .tw-market-tab-btn.active .sub {
+    color: #be123c;
+}
 
 /* Futures Spec Summary Card */
 .tw-spec-banner {
@@ -1487,6 +1491,7 @@ body.light-theme .tw-header {
     border-bottom-color: #e2e8f0;
 }
 body.light-theme .tw-header-left h1,
+body.light-theme .tw-header-left .tw-calc-h2,
 body.light-theme .tw-quick-card-body h3,
 body.light-theme .tw-kpi-item .val,
 body.light-theme .tw-section-title h3,
@@ -2173,7 +2178,7 @@ body.light-theme .tw-risk-profile-bar {
 }
 body.light-theme .tw-rp-title { color: #0f172a; }
 body.light-theme .tw-rp-title i,
-body.light-theme .tw-rp-fx b { color: #0284c7; }
+body.light-theme .tw-rp-fx b { color: #0369a1; }
 body.light-theme .tw-rp-fx,
 body.light-theme .tw-rp-field span { color: #475569; }
 body.light-theme .tw-rp-field input {

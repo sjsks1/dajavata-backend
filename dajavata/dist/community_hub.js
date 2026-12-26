@@ -2941,6 +2941,9 @@
         try {
             const fmt = new Intl.DateTimeFormat('en-US', {
                 timeZone,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
                 weekday: 'short',
                 hour: '2-digit',
                 minute: '2-digit',
@@ -2952,20 +2955,31 @@
             const wd = map.weekday || 'Mon'; // Sun, Mon, Tue, Wed, Thu, Fri, Sat
             const hr = parseInt(map.hour || '0', 10) % 24;
             const mi = parseInt(map.minute || '0', 10);
+            const ymd = (map.year && map.month && map.day) ? `${map.year}-${map.month}-${map.day}` : '';
             const isWeekend = (wd === 'Sat' || wd === 'Sun');
-            return { wd, hr, mi, mins: hr * 60 + mi, isWeekend };
+            return { wd, hr, mi, mins: hr * 60 + mi, ymd, isWeekend };
         } catch (e) {
             const now = new Date();
             const hr = now.getHours();
             const mi = now.getMinutes();
             const d = now.getDay();
-            return { wd: 'Mon', hr, mi, mins: hr * 60 + mi, isWeekend: (d === 0 || d === 6) };
+            return { wd: 'Mon', hr, mi, mins: hr * 60 + mi, ymd: '', isWeekend: (d === 0 || d === 6) };
         }
     }
 
+    // [v163 YR-01] Official KRX Holidays & New-Year Delayed Open (10:00 KST) Calendar
+    const KRX_HOLIDAYS_2026_2027 = new Set([
+        '2026-12-25', '2026-12-31',
+        '2027-01-01', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09',
+        '2027-03-01', '2027-05-05', '2027-05-13', '2027-06-06',
+        '2027-08-15', '2027-08-16', '2027-09-14', '2027-09-15', '2027-09-16',
+        '2027-10-03', '2027-10-04', '2027-10-09', '2027-10-11', '2027-12-25', '2027-12-31'
+    ]);
+    const KRX_DELAYED_OPEN_10AM = new Set(['2027-01-04']);
+
     function getLiveMarketStatus(mktType, apiStatus) {
         // 주의: 과거 장중에 저장된 정적 스냅샷의 apiStatus='OPEN'이 장마감 이후까지 남아 '장중·실시간'으로 오표기되지 않도록
-        //       항상 현지 거래소 실시간 시각을 1차 기준으로 판정하고, 공휴일 장마감(apiStatus==='CLOSE')만 보조 반영합니다.
+        //       항상 현지 거래소 실시간 시각을 1차 기준으로 판정하고, 공휴일/특별개장 캘린더 및 apiStatus==='CLOSE'를 반영합니다.
         // [v135 P1-17] 라이트 테마 WCAG AA 대비(>= 4.5:1) 색상 자동 분기
         const isLight = !!(typeof document !== 'undefined' && document.body && document.body.classList.contains('light-theme'));
         const openColor = isLight ? '#047857' : '#34d399';
@@ -2977,15 +2991,18 @@
 
         if (mktType === 'KR') {
             const t = getTzParts('Asia/Seoul');
-            if (t.isWeekend) return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
-            if (t.mins >= 540 && t.mins <= 930) { // 09:00 ~ 15:30 KST
-                if (apiStatus === 'CLOSE' && homeState.liveSyncStarted) {
+            if (t.isWeekend || (t.ymd && KRX_HOLIDAYS_2026_2027.has(t.ymd))) {
+                return { label: '장마감 (휴장일)', color: closedColor, dot: closedDot, isOpen: false };
+            }
+            const openMin = (t.ymd && KRX_DELAYED_OPEN_10AM.has(t.ymd)) ? 600 : 540; // 10:00 (개장식) or 09:00 KST
+            if (t.mins >= openMin && t.mins <= 930) {
+                if (apiStatus === 'CLOSE') {
                     return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
                 }
                 return { label: '장중 · 실시간', color: openColor, dot: openDot, isOpen: true };
             }
-            if ((t.mins >= 480 && t.mins < 540) || (t.mins > 930 && t.mins <= 1080)) { // 08:00~09:00, 15:30~18:00
-                return { label: '장마감 (시간외)', color: warnColor, dot: warnDot, isOpen: false };
+            if ((t.mins >= 480 && t.mins < openMin) || (t.mins > 930 && t.mins <= 1080)) {
+                return { label: openMin === 600 && t.mins >= 540 ? '개장 대기 (10:00 개장)' : '장마감 (시간외)', color: warnColor, dot: warnDot, isOpen: false };
             }
             return { label: '장마감', color: closedColor, dot: closedDot, isOpen: false };
         }
@@ -4710,7 +4727,7 @@
 
                 ${homeState.heatmapTab === 'RRG'
                     ? `<div id="mh-rrg-viewport">${renderRrgRotationHtml()}</div>`
-                    : `${(() => { window._dajavataLastTreemapData = { tab: homeState.heatmapTab, tree: activeTree, searchQuery: homeState.treemapSearch || '', highlightMine: !!(homeState.highlightMyWatch || homeState.highlightMyNotes) }; return ''; })()}${renderTreemapBreadthBarHtml(activeTree)}<div id="mh-tm-echarts-box" style="display:none; width:100%; height:${hmHeight}px; border-radius:10px; overflow:hidden; margin-top:6px;"></div><div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
+                    : `${(() => { window._dajavataLastTreemapData = { tab: homeState.heatmapTab, tree: activeTree, searchQuery: homeState.treemapSearch || '', highlightMine: !!homeState.highlightMyTickers, highlightNotes: !!homeState.highlightMyNotes }; return ''; })()}${renderTreemapBreadthBarHtml(activeTree)}<div id="mh-tm-echarts-box" style="display:none; width:100%; height:${hmHeight}px; border-radius:10px; overflow:hidden; margin-top:6px;"></div><div class="mh-treemap-viewport" id="mh-treemap-viewport" style="height:${hmHeight}px;">${renderTreemapHtml(estWidth, hmHeight)}</div>`
                 }
             </div>
 
@@ -4880,13 +4897,14 @@
         const syncEchartsTreemapIfOpen = (focusSec) => {
             try {
                 const ecBox = box.querySelector('#mh-tm-echarts-box');
-                if (ecBox && ecBox.style.display !== 'none' && window._dajavataLastTreemapData) {
+                if (window._dajavataLastTreemapData) {
                     window._dajavataLastTreemapData.searchQuery = homeState.treemapSearch || '';
-                    window._dajavataLastTreemapData.highlightMine = !!(homeState.highlightMyWatch || homeState.highlightMyNotes);
+                    window._dajavataLastTreemapData.highlightMine = !!homeState.highlightMyTickers;
+                    window._dajavataLastTreemapData.highlightNotes = !!homeState.highlightMyNotes;
                     if (focusSec !== undefined) window._dajavataLastTreemapData.focusSector = focusSec || '';
-                    if (window.DajavataVisualV157 && typeof window.DajavataVisualV157.renderTreemapECharts === 'function') {
-                        window.DajavataVisualV157.renderTreemapECharts(ecBox);
-                    }
+                }
+                if (ecBox && ecBox.style.display !== 'none' && window.DajavataVisualV157 && typeof window.DajavataVisualV157.renderTreemapECharts === 'function') {
+                    window.DajavataVisualV157.renderTreemapECharts(ecBox);
                 }
             } catch (e) {}
         };
@@ -4896,25 +4914,15 @@
                 homeState.treemapComposing = false;
                 homeState.treemapSearch = tmSearchInput.value;
                 applyTreemapSearchHighlight(box);
-                syncEchartsTreemapIfOpen();
+                syncEchartsTreemapIfOpen('');
             });
             tmSearchInput.addEventListener('input', () => {
                 homeState.treemapSearch = tmSearchInput.value;
                 if (homeState.treemapComposing) return;
                 applyTreemapSearchHighlight(box);
-                syncEchartsTreemapIfOpen();
+                syncEchartsTreemapIfOpen('');
             });
         }
-        // [v162 U-10] Leading sector breadth chip click -> smooth ECharts Treemap drilldown sync
-        box.querySelectorAll('.mh-breadth-chip, [data-mh-sector-focus]').forEach(chip => {
-            chip.addEventListener('click', () => {
-                const secName = (chip.getAttribute('data-mh-sector-focus') || chip.getAttribute('data-sector') || chip.textContent || '').replace(/[🔥❄️▲▼+\-\d.%()\s]+$/g, '').trim();
-                if (secName) {
-                    const ecBox = box.querySelector('#mh-tm-echarts-box');
-                    if (ecBox && ecBox.style.display !== 'none') syncEchartsTreemapIfOpen(secName);
-                }
-            });
-        });
         if (tmSearchInput) {
             tmSearchInput.addEventListener('blur', () => {
                 homeState.treemapComposing = false;
@@ -4937,6 +4945,7 @@
                     homeState.treemapSearch = '';
                     tmSearchInput.value = '';
                     applyTreemapSearchHighlight(box);
+                    syncEchartsTreemapIfOpen('');
                 }
             });
             if (homeState.treemapSearch) applyTreemapSearchHighlight(box);
@@ -4946,9 +4955,11 @@
                 homeState.treemapSearch = '';
                 tmSearchInput.value = '';
                 applyTreemapSearchHighlight(box);
+                syncEchartsTreemapIfOpen('');
                 tmSearchInput.focus();
             });
         }
+        // [v163 HOM-02] Bind real [data-mh-sec-pick] chips to BOTH CSS treemap and ECharts drilldown
         box.querySelectorAll('[data-mh-sec-pick]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const secName = btn.getAttribute('data-mh-sec-pick') || '';
@@ -4956,6 +4967,7 @@
                 homeState.treemapSearch = nextQ;
                 if (tmSearchInput) tmSearchInput.value = nextQ;
                 applyTreemapSearchHighlight(box);
+                syncEchartsTreemapIfOpen(nextQ);
             });
         });
 

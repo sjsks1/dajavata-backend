@@ -2661,12 +2661,18 @@
                             const alloc = computeDiscreteAllocation(res.assetStats, targetW, budgetKrw, fxNow);
                             const curAlloc = computeDiscreteAllocation(res.assetStats, res.normH.map(h => h.w * 100), budgetKrw, fxNow);
                             const curSharesByCode = new Map();
+                            const hasRealQtyByCode = new Set();
                             try {
-                                const wlRaw = localStorage.getItem('dajavata_pro_watchlist_v1');
+                                // [v163 XRY-01] Read real WATCHLIST_KEY ('dajavata_watchlist_v1')
+                                const wlRaw = localStorage.getItem('dajavata_watchlist_v1');
                                 const wlArr = wlRaw ? JSON.parse(wlRaw) : [];
                                 if (Array.isArray(wlArr)) {
                                     wlArr.forEach(w => {
-                                        if (w && w.code && Number(w.qty) > 0) curSharesByCode.set(String(w.code).toUpperCase(), Math.round(Number(w.qty)));
+                                        if (w && w.code && Number(w.qty) > 0) {
+                                            const k = String(w.code).toUpperCase();
+                                            curSharesByCode.set(k, Math.round(Number(w.qty)));
+                                            hasRealQtyByCode.add(k);
+                                        }
                                     });
                                 }
                             } catch (e) {}
@@ -2675,9 +2681,10 @@
                                 if (!curSharesByCode.has(k)) curSharesByCode.set(k, cr.shares);
                             });
                             const rebalRows = alloc.rows.map(r => {
-                                const curSh = curSharesByCode.get(String(r.code || '').toUpperCase()) || 0;
+                                const k = String(r.code || '').toUpperCase();
+                                const curSh = curSharesByCode.get(k) || 0;
                                 const diffSh = r.shares - curSh;
-                                return { ...r, curSh, diffSh };
+                                return { ...r, curSh, diffSh, isRealQty: hasRealQtyByCode.has(k) };
                             });
 
                             // [v162 U-06] Efficient Frontier SVG (Current vs HRP vs Min-Vol vs RP vs BL)
@@ -2759,9 +2766,11 @@
                                 `;
                             };
 
-                            // [v162 U-07] 0-API Macro Shock Stress Test (Exposed vs Hedged comparison)
+                            // [v162 U-07 / v163 XRY-02] 0-API Macro Shock Stress Test (strict null-beta check: never coerce null -> 0)
                             const buildStressTestHtml = () => {
-                                const betaVal = Number.isFinite(Number(res.beta)) ? Number(res.beta) : 1.0;
+                                const hasRealBeta = res.beta != null && Number.isFinite(Number(res.beta));
+                                const betaVal = hasRealBeta ? Number(res.beta) : 1.0;
+                                const betaTag = hasRealBeta ? `포트폴리오 β ${betaVal.toFixed(2)}` : `β 미산출 (1.00 가정)`;
                                 const usWeight = (res.assetStats || []).filter(a => a.isUs).reduce((s, a) => s + (Number(a.weightPct) || 0), 0) / 100;
                                 const scenarios = [
                                     { title: '📉 위기 방어 (지수 -10% · 환율 +8%)', mkt: -10, fx: 8 },
@@ -2771,7 +2780,7 @@
                                 return `
                                     <div id="dj-xr-stress-box" style="margin-top:12px; padding:11px 12px; border-radius:10px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(245,158,11,0.28)'}; background:${isLightMode ? '#fffbeb' : 'rgba(245,158,11,0.07)'};">
                                         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
-                                            <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">⚡ 거시 충격 스트레스 테스트 (0-API · 포트폴리오 β ${betaVal.toFixed(2)} · 미국 비중 ${(usWeight * 100).toFixed(0)}%)</strong>
+                                            <strong style="font-size:12.5px; color:${isLightMode ? '#0f172a' : '#f1f5f9'};">⚡ 거시 충격 스트레스 테스트 (0-API · ${betaTag} · 미국 비중 ${(usWeight * 100).toFixed(0)}%)</strong>
                                             <span style="font-size:11px; color:${isLightMode ? '#92400e' : '#fbbf24'}; font-weight:700;">환노출(USD 완충) vs 환헤지(KRW 고정) 즉석 비교</span>
                                         </div>
                                         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:8px;">
@@ -2850,7 +2859,7 @@
                                                         <td class="right">${r.isUs ? `$${r.nativePx.toFixed(2)}` : `${fmtNum(Math.round(r.nativePx))}원`}</td>
                                                         <td class="right">${r.targetPct.toFixed(0)}%</td>
                                                         <td class="right" style="font-weight:800; color:${isLightMode ? '#047857' : '#34d399'};">${fmtNum(r.shares)}주</td>
-                                                        <td class="right" style="font-weight:800; color:${r.diffSh > 0 ? (isLightMode ? '#047857' : '#34d399') : (r.diffSh < 0 ? (isLightMode ? '#be123c' : '#f87171') : (isLightMode ? '#64748b' : '#94a3b8'))};">${r.diffSh > 0 ? `+${fmtNum(r.diffSh)}주 매수` : (r.diffSh < 0 ? `${fmtNum(r.diffSh)}주 매도` : '유지')}</td>
+                                                        <td class="right" style="font-weight:800; color:${r.diffSh > 0 ? (isLightMode ? '#047857' : '#34d399') : (r.diffSh < 0 ? (isLightMode ? '#be123c' : '#f87171') : (isLightMode ? '#64748b' : '#94a3b8'))};">${r.diffSh > 0 ? `+${fmtNum(r.diffSh)}주 매수` : (r.diffSh < 0 ? `${fmtNum(r.diffSh)}주 매도` : '유지')}<div style="font-size:10px; font-weight:600; opacity:0.75;">${r.isRealQty ? `실보유 ${fmtNum(r.curSh)}주` : `모의 ${fmtNum(r.curSh)}주`}</div></td>
                                                         <td class="right">${fmtNum(Math.round(r.spentKrw))}원</td>
                                                         <td class="right">${r.actualPct.toFixed(1)}%</td>
                                                     </tr>

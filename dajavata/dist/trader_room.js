@@ -903,12 +903,33 @@
                     return cloneDefaultData();
                 }
                 const base = cloneDefaultData();
+                const mergedJournal = Array.isArray(parsed.journal) ? parsed.journal.slice() : base.journal.slice();
+                if (Array.isArray(parsed.journals) && parsed.journals.length) {
+                    const seenJ = new Set(mergedJournal.map(x => x && x.id));
+                    parsed.journals.forEach(x => {
+                        if (x && x.id && !seenJ.has(x.id) && String(x.id).startsWith('journal-replay-')) {
+                            seenJ.add(x.id);
+                            mergedJournal.unshift({ ...x, isReplay: true });
+                        }
+                    });
+                }
+                const mergedFocus = Array.isArray(parsed.focusList) ? parsed.focusList.slice() : base.focusList.slice();
+                if (Array.isArray(parsed.checklist) && parsed.checklist.length) {
+                    const seenF = new Set(mergedFocus.map(x => String(x && x.text || '').trim()));
+                    parsed.checklist.forEach(x => {
+                        const txt = String(x && x.text || '').trim();
+                        if (txt && !seenF.has(txt) && String(x.id || '').startsWith('chk-book-')) {
+                            seenF.add(txt);
+                            mergedFocus.unshift({ id: x.id, text: txt, done: !!x.checked });
+                        }
+                    });
+                }
                 return Object.assign(base, parsed, {
                     profile: Object.assign(base.profile || {}, (parsed.profile && typeof parsed.profile === 'object') ? parsed.profile : {}),
                     plans: Array.isArray(parsed.plans) ? parsed.plans : base.plans,
-                    journal: Array.isArray(parsed.journal) ? parsed.journal : base.journal,
+                    journal: mergedJournal,
                     skipLogs: Array.isArray(parsed.skipLogs) ? parsed.skipLogs : base.skipLogs,
-                    focusList: Array.isArray(parsed.focusList) ? parsed.focusList : base.focusList,
+                    focusList: mergedFocus,
                 });
             } catch (e) {
                 console.error("Storage load error, returning default data:", e);
@@ -1198,7 +1219,8 @@
                         if (fRes && fRes.ok === false) throw new Error(fRes.error || '손상된 수식 보관함 데이터');
                     } else if (k === 'dajavata_formula_vault_v1') {
                         const parsedF = typeof val === 'string' ? JSON.parse(val) : val;
-                        await this.writeFormulaVaultIdbFallback(parsedF);
+                        const okF = await this.writeFormulaVaultIdbFallback(parsedF);
+                        if (!okF) throw new Error('수식 보관함 대체 복원 실패 (기존 사본 보존)');
                     } else if (spec.type === 'raw') {
                         let rawStr = typeof val === 'string' ? val : String(val);
                         if (/^".*"$/.test(rawStr)) {
@@ -1302,20 +1324,36 @@
         },
         writeFormulaVaultIdbFallback(payload) {
             const obj = (payload && typeof payload === 'object') ? payload : {};
-            const formulas = Array.isArray(obj) ? obj : (Array.isArray(obj.formulas) ? obj.formulas : []);
+            const isArr = Array.isArray(obj);
+            const formulas = isArr ? obj : (Array.isArray(obj.formulas) ? obj.formulas : []);
             const meta = {
                 activeIds: Array.isArray(obj.activeIds) ? obj.activeIds : [],
                 hiddenIds: Array.isArray(obj.hiddenIds) ? obj.hiddenIds : [],
                 favorites: Array.isArray(obj.favorites) ? obj.favorites : [],
                 ui: (obj.ui && typeof obj.ui === 'object') ? obj.ui : {}
             };
-            try { localStorage.setItem('dajavata_formula_meta_v1', JSON.stringify(meta)); } catch (e) {}
-            try {
-                const rawJson = JSON.stringify(formulas);
-                if (rawJson.length <= 450000) localStorage.setItem('dajavata_formula_vault_v1', rawJson);
-                else localStorage.removeItem('dajavata_formula_vault_v1');
-            } catch (e) {}
-            if (typeof indexedDB === 'undefined') return Promise.resolve(false);
+            // [v163 VLT-01/02] Preserve bundle object (including libraryRef & styleOverrides) and NEVER remove >450KB local copy before IDB commit succeeds
+            const bundleToStore = isArr ? formulas : {
+                version: obj.version || 3,
+                formulas,
+                activeIds: meta.activeIds,
+                hiddenIds: meta.hiddenIds,
+                favorites: meta.favorites,
+                ui: meta.ui
+            };
+            const rawJson = JSON.stringify(bundleToStore);
+            const fitsLocal = rawJson.length <= 450000;
+            let localSaved = false;
+            if (fitsLocal) {
+                try {
+                    localStorage.setItem('dajavata_formula_vault_v1', rawJson);
+                    localStorage.setItem('dajavata_formula_meta_v1', JSON.stringify(meta));
+                    localSaved = true;
+                } catch (e) {}
+            }
+            if (typeof indexedDB === 'undefined') {
+                return Promise.resolve(localSaved);
+            }
             return new Promise((resolve) => {
                 let settled = false;
                 const done = (v) => { if (!settled) { settled = true; resolve(v); } };
@@ -1327,20 +1365,28 @@
                             db.createObjectStore('formulas', { keyPath: 'id' });
                         }
                     };
-                    req.onerror = () => done(false);
+                    req.onerror = () => done(localSaved);
                     req.onsuccess = () => {
                         const db = req.result;
                         try {
-                            if (!db.objectStoreNames.contains('formulas')) { db.close(); done(false); return; }
+                            if (!db.objectStoreNames.contains('formulas')) { db.close(); done(localSaved); return; }
                             const tx = db.transaction('formulas', 'readwrite');
                             const st = tx.objectStore('formulas');
                             st.clear();
                             formulas.forEach((f) => { if (f && f.id) st.put(f); });
-                            tx.oncomplete = () => { try { db.close(); } catch (e) {} done(true); };
-                            tx.onerror = () => { try { db.close(); } catch (e) {} done(false); };
-                        } catch (e) { try { db.close(); } catch (e2) {} done(false); }
+                            tx.oncomplete = () => {
+                                try { db.close(); } catch (e) {}
+                                try {
+                                    localStorage.setItem('dajavata_formula_meta_v1', JSON.stringify(meta));
+                                    if (!fitsLocal) localStorage.removeItem('dajavata_formula_vault_v1');
+                                } catch (e) {}
+                                done(true);
+                            };
+                            tx.onerror = () => { try { db.close(); } catch (e) {} done(localSaved); };
+                            tx.onabort = () => { try { db.close(); } catch (e) {} done(localSaved); };
+                        } catch (e) { try { db.close(); } catch (e2) {} done(localSaved); }
                     };
-                } catch (e) { done(false); }
+                } catch (e) { done(localSaved); }
             });
         },
         readFormulaVaultIdbFallback() {
@@ -3337,7 +3383,7 @@
                 <div class="tw-header">
                     <div class="tw-header-left">
                         <div class="tw-eyebrow"><i class="ph ph-shield-check"></i> DAJAVATA RISK & SIZING ENGINE</div>
-                        <h1 id="calc-main-title">포지션 & 리스크 사이징 계산기</h1>
+                        <h2 id="calc-main-title" class="tw-calc-h2">포지션 & 리스크 사이징 계산기</h2>
                         <p class="tw-desc">"진입 버튼을 누르기 전, 1회 거래에 감수할 최대 손실(1R)과 최적 계약/주수를 확정하세요."</p>
                     </div>
                     <div class="tw-header-right" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -4956,20 +5002,30 @@
                 }
 
                 // 시나리오 연계 버튼 클릭 이벤트 (B-04: 깔끔한 stockCode & stockName 유지, '(US)' 접미사 오염 차단)
-                // [v162 U-08] GARCH(1,1) 1.5σ / 2.0σ Auto-Stop & High-Vol 1R Auto-Scale buttons
+                // [v162 U-08 / v163 RSK-01] GARCH(1,1) 1.5σ / 2.0σ Auto-Stop & High-Vol 1R Auto-Scale (exact IDs, KRX tick & non-increasing 1R)
                 resultBox.querySelectorAll('[data-garch-stop]').forEach(btn => {
                     btn.addEventListener('click', () => {
                         const mult = Number(btn.getAttribute('data-garch-stop') || 1.5);
                         const sigPct = Number(btn.getAttribute('data-garch-sigma') || 0);
-                        const entryEl = container.querySelector('#calc-entry');
-                        const stopEl = container.querySelector('#calc-stop');
+                        const entryEl = container.querySelector('#calc-entry-price');
+                        const stopEl = container.querySelector('#calc-stop-loss');
                         const entryPx = parseFloat(entryEl && entryEl.value);
                         if (!(entryPx > 0) || !(sigPct > 0) || !stopEl) return;
                         const isShortDir = res.direction === 'Short';
                         const rawStop = isShortDir
                             ? entryPx * (1 + (sigPct * mult) / 100)
                             : entryPx * (1 - (sigPct * mult) / 100);
-                        const finalStop = currentAsset === 'krx' ? Math.max(1, Math.round(rawStop)) : Number(rawStop.toFixed(2));
+                        let finalStop;
+                        if (currentAsset === 'krx') {
+                            const p = Math.max(1, rawStop);
+                            const isEtf = !!(params && params.krxIsEtf);
+                            const tick = isEtf
+                                ? (p < 2000 ? 1 : 5)
+                                : (p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000);
+                            finalStop = Math.max(tick, (isShortDir ? Math.ceil(p / tick) : Math.floor(p / tick)) * tick);
+                        } else {
+                            finalStop = Number(rawStop.toFixed(rawStop < 1 ? 4 : 2));
+                        }
                         stopEl.value = String(finalStop);
                         stopEl.dispatchEvent(new Event('input', { bubbles: true }));
                     });
@@ -4978,11 +5034,16 @@
                 if (scaleRBtn) {
                     scaleRBtn.addEventListener('click', () => {
                         const annVol = Number(scaleRBtn.getAttribute('data-garch-scale-r') || 30);
-                        const riskEl = container.querySelector('#calc-risk-pct');
+                        const riskEl = container.querySelector('#calc-risk-val');
                         if (!riskEl) return;
-                        const curR = parseFloat(riskEl.value) || 1.0;
+                        const curR = parseFloat(riskEl.value);
+                        if (!(curR > 0)) return;
                         const factor = annVol > 25 ? Math.max(0.35, Math.min(0.85, 25 / annVol)) : 0.75;
-                        const nextR = Math.max(0.25, Number((curR * factor).toFixed(2)));
+                        const scaled = curR * factor;
+                        const isPctMode = (params && params.riskType === 'percent');
+                        const nextR = isPctMode
+                            ? Math.min(curR, Math.max(0.05, Number(scaled.toFixed(2))))
+                            : Math.min(curR, Math.max(1, Math.round(scaled)));
                         riskEl.value = String(nextR);
                         riskEl.dispatchEvent(new Event('input', { bubbles: true }));
                     });
@@ -5721,7 +5782,7 @@
                     <div style="margin-top:20px;">
                         <h4 style="font-size:13px; color:var(--text-muted); margin-bottom:8px;">매매 근거 / Thesis</h4>
                         <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); padding:14px; border-radius:8px; font-size:13px; line-height:1.5;">
-                            ${plan.thesis ? escTwHtml(plan.thesis).replace(/\n/g, '<br>') : '기록된 근거 없음'}
+                            ${(plan.thesis || plan.catalyst) ? escTwHtml(plan.thesis || plan.catalyst).replace(/\n/g, '<br>') : '기록된 근거 없음'}
                         </div>
                     </div>
                 </div>

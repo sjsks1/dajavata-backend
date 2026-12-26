@@ -2912,11 +2912,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     drawerEl.style.display = 'block';
                     const copyMd = drawerEl.querySelector('#books-drawer-copy-md');
                     if (copyMd) {
-                        copyMd.addEventListener('click', () => {
+                        copyMd.addEventListener('click', async () => {
                             const md = `# 내 투자 서재 매매 원칙 (${rules.length}개)\n\n` + rules.map(r => `- **${r.title}**: ${r.memo}`).join('\n');
-                            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(md).catch(() => {});
-                            copyMd.textContent = '✅ 복사 완료';
-                            setTimeout(() => { copyMd.textContent = '📋 마크다운 복사'; }, 1600);
+                            let ok = false;
+                            try {
+                                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                                    await navigator.clipboard.writeText(md);
+                                    ok = true;
+                                }
+                            } catch (e) { ok = false; }
+                            copyMd.textContent = ok ? '✅ 복사 완료' : '⚠️ 클립보드 권한 거부';
+                            setTimeout(() => { copyMd.textContent = '📋 마크다운 복사'; }, 2000);
                         });
                     }
                     const pinAll = drawerEl.querySelector('#books-drawer-pin-all');
@@ -2924,15 +2930,16 @@ document.addEventListener('DOMContentLoaded', () => {
                         pinAll.addEventListener('click', () => {
                             if (!rules.length) return;
                             try {
+                                // [v163 BOK-01] Write to real TraderRoom db.focusList ({ id, text, done: false }) matching single-book pin
                                 const DB_KEY = 'dajavata_trader_db_v1';
                                 const raw = localStorage.getItem(DB_KEY);
-                                const db = raw ? JSON.parse(raw) : { riskProfile: {}, plans: [], journals: [], skips: [], checklist: [] };
-                                if (!Array.isArray(db.checklist)) db.checklist = [];
+                                const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [] };
+                                if (!Array.isArray(db.focusList)) db.focusList = [];
                                 let added = 0;
                                 rules.forEach(r => {
-                                    const txt = `[서재·${r.title}] ${r.memo}`;
-                                    if (!db.checklist.some(c => c && c.text === txt)) {
-                                        db.checklist.push({ id: 'chk-book-' + Date.now() + '-' + added, text: txt, checked: false });
+                                    const txt = `[북리뷰 원칙 · ${r.title}] ${r.memo}`;
+                                    if (!db.focusList.some(c => c && String(c.text || '').trim() === txt)) {
+                                        db.focusList.unshift({ id: Date.now() + added, text: txt, done: false });
                                         added++;
                                     }
                                 });

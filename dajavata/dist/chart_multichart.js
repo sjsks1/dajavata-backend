@@ -2066,7 +2066,7 @@
                         inst._syncingRange = false;
                     }
                 }
-                // [v162 U-02] Cross-tile visible time-range synchronization when syncCrosshair is ON
+                // [v162 U-02 / v163 MTF-03] Cross-tile visible time-range sync (strict overlap guard: never jump to full range when disjoint)
                 if (state.syncCrosshair && !state._broadcastingSync && lr && Array.isArray(inst.candles) && inst.candles.length) {
                     state._broadcastingSync = true;
                     try {
@@ -2081,14 +2081,17 @@
                                 if (sibIdx === slotIdx) return;
                                 const sib = state.instances[sibIdx];
                                 if (!sib || !sib.chart || !Array.isArray(sib.candles) || sib.candles.length < 2) return;
-                                let sFrom = 0, sTo = sib.candles.length - 1;
+                                const sibMin = toNum(sib.candles[0].time);
+                                const sibMax = toNum(sib.candles[sib.candles.length - 1].time);
+                                if (!Number.isFinite(sibMin) || !Number.isFinite(sibMax) || sibMax < t0 || sibMin > t1) return;
+                                let sFrom = -1, sTo = -1;
                                 for (let j = 0; j < sib.candles.length; j++) {
                                     if (toNum(sib.candles[j].time) >= t0) { sFrom = j; break; }
                                 }
                                 for (let j = sib.candles.length - 1; j >= 0; j--) {
                                     if (toNum(sib.candles[j].time) <= t1) { sTo = j; break; }
                                 }
-                                if (sTo > sFrom + 2) {
+                                if (sFrom >= 0 && sTo > sFrom + 2) {
                                     try { sib.chart.timeScale().setVisibleLogicalRange({ from: sFrom, to: sTo }); } catch (e) {}
                                 }
                             });
@@ -2101,7 +2104,7 @@
             ch.subscribeCrosshairMove((param) => {
                 const t = (param && param.time != null) ? param.time : null;
                 syncTileCrosshair(inst, t, ch);
-                // [v162 U-02] Cross-tile crosshair time sync across sibling tiles
+                // [v162 U-02 / v163 MTF-01] Cross-tile crosshair sync using actual rec.cSeries + causal <= target bar match
                 if (state.syncCrosshair && !state._broadcastingXhair) {
                     state._broadcastingXhair = true;
                     try {
@@ -2109,18 +2112,24 @@
                             const sibIdx = Number(k);
                             if (sibIdx === slotIdx) return;
                             const sib = state.instances[sibIdx];
-                            if (!sib || !sib.chart || !sib.candleSeries) return;
+                            const targetSeries = sib && (sib.cSeries || sib.candleSeries);
+                            if (!sib || !sib.chart || !targetSeries) return;
                             try {
                                 if (t != null && Array.isArray(sib.candles) && sib.candles.length) {
                                     const toNum = (x) => (typeof x === 'number' ? x : Date.parse(`${String(x).slice(0, 10)}T00:00:00Z`) / 1000);
                                     const targetNum = toNum(t);
-                                    let best = null, bestDiff = Infinity;
-                                    for (let j = 0; j < sib.candles.length; j++) {
-                                        const d = Math.abs(toNum(sib.candles[j].time) - targetNum);
-                                        if (d < bestDiff) { bestDiff = d; best = sib.candles[j]; }
+                                    const sibMin = toNum(sib.candles[0].time);
+                                    const sibMax = toNum(sib.candles[sib.candles.length - 1].time);
+                                    if (!Number.isFinite(targetNum) || targetNum < sibMin || targetNum > sibMax) {
+                                        if (typeof sib.chart.clearCrosshairPosition === 'function') sib.chart.clearCrosshairPosition();
+                                        return;
+                                    }
+                                    let best = null;
+                                    for (let j = sib.candles.length - 1; j >= 0; j--) {
+                                        if (toNum(sib.candles[j].time) <= targetNum) { best = sib.candles[j]; break; }
                                     }
                                     if (best && typeof sib.chart.setCrosshairPosition === 'function') {
-                                        sib.chart.setCrosshairPosition(best.close, best.time, sib.candleSeries);
+                                        sib.chart.setCrosshairPosition(best.close, best.time, targetSeries);
                                     }
                                 } else if (typeof sib.chart.clearCrosshairPosition === 'function') {
                                     sib.chart.clearCrosshairPosition();
@@ -3161,9 +3170,13 @@
 
     function clearTileCompareSeries(slotIdx) {
         const inst = state.instances[slotIdx];
-        if (inst && inst.compareSeries && inst.chart) {
-            try { inst.chart.removeSeries(inst.compareSeries); } catch (e) {}
-            inst.compareSeries = null;
+        if (inst) {
+            // [v163 CMP-01] Immediately invalidate any in-flight compare request for this tile
+            inst._cmpReqToken = 0;
+            if (inst.compareSeries && inst.chart) {
+                try { inst.chart.removeSeries(inst.compareSeries); } catch (e) {}
+                inst.compareSeries = null;
+            }
         }
         const tileEl = document.querySelector(`.cs-mc-tile[data-mc-slot="${slotIdx}"]`);
         if (tileEl) {
@@ -3198,7 +3211,8 @@
         inst._cmpReqToken = reqToken;
         try {
             const cmpCandles = await fetchTileCandles(cmp.code, inst.tileTf, inst.abort ? inst.abort.signal : undefined);
-            if (!state.open || state.instances[slotIdx] !== inst || inst._cmpReqToken !== reqToken) return;
+            const curItem = state.tickers[slotIdx];
+            if (!state.open || state.instances[slotIdx] !== inst || inst._cmpReqToken !== reqToken || !curItem || !curItem.compare || curItem.compare.code !== cmp.code) return;
             if (!Array.isArray(cmpCandles) || cmpCandles.length < 5) return;
 
             const toNumKey = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
@@ -3842,13 +3856,28 @@
                 const tileInd = getTileIndicators(idx);
                 close();
                 if (it && window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
-                    // [v162 U-02] Preserve tile timeframe & active indicators when expanding to single chart
+                    // [v162 U-02 / v163 MTF-02] Map MultiChart TF codes -> Scanner TF codes (strict 1m vs 1M) + V1/V3 indicators
+                    const MC_TO_SCANNER_TF = {
+                        minute1: '1m', minute3: '3m', minute5: '5m', minute10: '10m',
+                        minute15: '15m', minute30: '30m', minute45: '45m', minute60: '1h',
+                        '2h': '2h', '4h': '4h', '8h': '8h',
+                        dayCandle: '1D', weekCandle: '1W', monthCandle: '1M', yearCandle: '1Y'
+                    };
+                    const scannerTf = MC_TO_SCANNER_TF[tileTf] || tileTf;
                     const qlMap = { bb: 'classic', supertrend: 'supertrend', ichimoku: 'classic', avwap: 'avwap', nwKernel: 'nw', alphaTrend: 'alphatrend', vcp: 'vcp', vsr: 'vsr', autofib: 'autofib', vrvp: 'vrvp' };
                     const qlKeys = Object.keys(qlMap).filter(k => !!tileInd[k]).map(k => qlMap[k]);
                     if (qlKeys.length && typeof window.ChartScanner.applyQuantKeys === 'function') {
                         try { window.ChartScanner.applyQuantKeys(Array.from(new Set(qlKeys)).join(',')); } catch (e) {}
                     }
-                    window.ChartScanner.selectStock(it.code, it.name, { tfOverride: tileTf });
+                    const v3Keys = [];
+                    if (tileInd.v3StAi) v3Keys.push('st_ai');
+                    if (tileInd.v3Ssl) v3Keys.push('ssl_hybrid');
+                    if (v3Keys.length && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.applyKeys === 'function') {
+                        try { window.ChartQuantLabV3.applyKeys(v3Keys); } catch (e) {}
+                    } else if (v3Keys.length && window.ChartQuantLabV3 && typeof window.ChartQuantLabV3.setEnabled === 'function') {
+                        v3Keys.forEach(vk => { try { window.ChartQuantLabV3.setEnabled(vk, true); } catch (e) {} });
+                    }
+                    window.ChartScanner.selectStock(it.code, it.name, { tfOverride: scannerTf });
                 }
             });
         });

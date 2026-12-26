@@ -68,7 +68,8 @@
     gap: 12px;
 }
 
-.cs-title-wrap h1 {
+.cs-title-wrap h1,
+.cs-title-wrap .cs-main-h2 {
     font-size: 20px;
     font-weight: 800;
     letter-spacing: -0.5px;
@@ -78,7 +79,8 @@
     align-items: center;
     gap: 8px;
 }
-body.light-theme .cs-title-wrap h1 {
+body.light-theme .cs-title-wrap h1,
+body.light-theme .cs-title-wrap .cs-main-h2 {
     color: #0f172a;
 }
 

@@ -462,15 +462,24 @@
             const searchQ = String(payload.searchQuery || '').trim().toLowerCase();
             const focusSec = String(payload.focusSector || '').trim().toLowerCase();
             const highlightMine = !!payload.highlightMine;
+            const highlightNotes = !!payload.highlightNotes;
             const myCodeSet = new Set();
             if (highlightMine) {
                 try {
-                    const wl = JSON.parse(localStorage.getItem('dajavata_pro_watchlist_v1') || '[]');
+                    // [v163 HOM-01] Read actual WATCHLIST_KEY ('dajavata_watchlist_v1')
+                    const wl = JSON.parse(localStorage.getItem('dajavata_watchlist_v1') || '[]');
                     if (Array.isArray(wl)) wl.forEach(w => { if (w && w.code) myCodeSet.add(String(w.code).toUpperCase()); });
+                    const trDb = JSON.parse(localStorage.getItem('dajavata_trader_db_v1') || '{}');
+                    if (trDb && Array.isArray(trDb.plans)) trDb.plans.forEach(p => { if (p && !p.isSample && p.stockCode) myCodeSet.add(String(p.stockCode).toUpperCase()); });
+                } catch (e) {}
+            }
+            if (highlightNotes) {
+                try {
                     const notes = JSON.parse(localStorage.getItem('dajavata_stock_notes_v1') || '{}');
                     if (notes && typeof notes === 'object') Object.keys(notes).forEach(k => myCodeSet.add(String(k).toUpperCase()));
                 } catch (e) {}
             }
+            const hasMineFilter = highlightMine || highlightNotes;
             const filteredTree = focusSec
                 ? payload.tree.filter(sec => String(sec.sector || sec.name || '').toLowerCase().includes(focusSec))
                 : payload.tree;
@@ -483,8 +492,8 @@
                     const codeUp = String(st.code || '').toUpperCase();
                     const nmLow = String(st.name || st.code || '').toLowerCase();
                     const isSearchHit = searchQ && (nmLow.includes(searchQ) || codeUp.toLowerCase().includes(searchQ) || secName.toLowerCase().includes(searchQ));
-                    const isMineHit = highlightMine && myCodeSet.has(codeUp);
-                    const isDimmed = (searchQ && !isSearchHit) || (highlightMine && myCodeSet.size > 0 && !isMineHit);
+                    const isMineHit = hasMineFilter && myCodeSet.has(codeUp);
+                    const isDimmed = (searchQ && !isSearchHit) || (hasMineFilter && myCodeSet.size > 0 && !isMineHit);
                     return {
                         name: st.name || st.code,
                         value: [cap, chg, Number(st.price || 0)],

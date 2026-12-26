@@ -2703,7 +2703,8 @@
             ${(() => {
                 try {
                     const watchCodes = new Set();
-                    const wlRaw = localStorage.getItem('dajavata_pro_watchlist_v1');
+                    // [v163 CAL-01] Read real WATCHLIST_KEY ('dajavata_watchlist_v1')
+                    const wlRaw = localStorage.getItem('dajavata_watchlist_v1');
                     const wlArr = wlRaw ? JSON.parse(wlRaw) : [];
                     if (Array.isArray(wlArr)) wlArr.forEach(w => { if (w && w.code) watchCodes.add(String(w.code).toUpperCase()); });
                     const trRaw = localStorage.getItem('dajavata_trader_db_v1');
@@ -2875,12 +2876,16 @@
             { id: 'R', kbd: 'R', label: 'Under $300M' }
         ];
 
-        const buildGuruOverlapStripHtml = (guruList, mktLabel) => {
+        const buildGuruOverlapStripHtml = (guruList, mktLabel, holdingsResolver) => {
             if (!Array.isArray(guruList) || guruList.length < 2) return '';
             const counts = new Map();
+            let loadedGurus = 0;
             guruList.forEach(g => {
                 const seenThisGuru = new Set();
-                const hs = Array.isArray(g && g.holdings) ? g.holdings : [];
+                const hs = typeof holdingsResolver === 'function'
+                    ? (holdingsResolver(g) || [])
+                    : (Array.isArray(g && g.holdings) ? g.holdings : []);
+                if (hs.length > 0) loadedGurus += 1;
                 hs.forEach(h => {
                     const sym = String((h && (h.symbol || h.ticker || h.code)) || '').trim().toUpperCase();
                     if (!sym || seenThisGuru.has(sym)) return;
@@ -2899,7 +2904,7 @@
             return `
                 <div id="qh-guru-overlap-strip" class="qh-table-card" style="padding:11px 14px; margin-bottom:12px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
-                        <strong style="font-size:13px;">🔥 ${mktLabel} 다수 구루 중복 보유 TOP ${top.length} (0-API 실시간 집계)</strong>
+                        <strong style="font-size:13px;">🔥 ${mktLabel} 다수 구루 중복 보유 TOP ${top.length} (확인 기관 ${loadedGurus}곳 기준 · 0-API)</strong>
                         <span style="font-size:11px; color:var(--text-muted);">종목 클릭 → AI 차트 스캐너</span>
                     </div>
                     <div style="display:flex; flex-wrap:wrap; gap:6px;">
@@ -3014,7 +3019,13 @@
                 </div>
             </div>
 
-            ${buildGuruOverlapStripHtml(allGurus, '월가 구루')}
+            ${buildGuruOverlapStripHtml(allGurus, '월가 구루', (g) => {
+                const dyn = g && g.cik && state.dynamicGuruHoldingsUS[g.cik];
+                if (Array.isArray(dyn) && dyn.length) return dyn;
+                const smp = g && g.cik && usData.holdingsSample && usData.holdingsSample[g.cik];
+                if (Array.isArray(smp) && smp.length) return smp;
+                return Array.isArray(g && g.holdings) ? g.holdings : [];
+            })}
 
             <div class="qh-split-layout">
                 <!-- 좌측: 구루 카드 목록 -->
@@ -3235,14 +3246,30 @@
         const maxProceeds = Math.max(...proceedsRaw.map(r => (r.co || 0) + (r.spac || 0) + (incFunds ? (r.fund || 0) : 0)), 1);
         const totalProceedsSum = proceedsRaw.reduce((s, r) => s + (r.co || 0) + (r.spac || 0) + (incFunds ? (r.fund || 0) : 0), 0);
 
-        // 2. 월별 IPO 상장 추이 (Jan ~ Dec, 2026~2027+ 동적 해넘이 대응)
+        // 2. 월별 IPO 상장 추이 (Jan ~ Dec, 2026~2027+ 동적 해넘이 대응 — v163 YR-03 연도-데이터 쌍 정합)
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        const curYearStr = String(mf.krIpoCurrentYear || (ipoYears[ipoYears.length - 1]?.y) || 2026);
+        const targetYearStr = String(mf.krIpoCurrentYear || (ipoYears[ipoYears.length - 1]?.y) || 2026);
         const usMonthsMap = incFunds ? (mf.ipoMonthsAll || mf.ipoMonths || {}) : (mf.ipoMonths || {});
         const krMonthsMap = mf.krIpoMonthsByYear || {};
-        const monthsArr = mkt === 'KR'
-            ? (krMonthsMap[curYearStr] || mf.krIpoMonths2026 || [7, 8, 9, 6, 8, 11, 9, 10, 7, 12, 7, 0])
-            : (usMonthsMap[curYearStr] || usMonthsMap['2026'] || [18, 24, 29, 26, 31, 28, 33, 27, 35, 36, 0, 0]);
+        let curYearStr = targetYearStr;
+        let monthsArr;
+        if (mkt === 'KR') {
+            if (Array.isArray(krMonthsMap[targetYearStr])) {
+                monthsArr = krMonthsMap[targetYearStr];
+            } else {
+                curYearStr = '2026';
+                monthsArr = mf.krIpoMonths2026 || [7, 8, 9, 6, 8, 11, 9, 10, 7, 12, 7, 0];
+            }
+        } else {
+            if (Array.isArray(usMonthsMap[targetYearStr])) {
+                monthsArr = usMonthsMap[targetYearStr];
+            } else {
+                const availUsYears = Object.keys(usMonthsMap).filter(y => Array.isArray(usMonthsMap[y])).sort();
+                const latestUsYear = availUsYears.length ? availUsYears[availUsYears.length - 1] : '2026';
+                curYearStr = latestUsYear;
+                monthsArr = usMonthsMap[latestUsYear] || [18, 24, 29, 26, 31, 28, 33, 27, 35, 36, 0, 0];
+            }
+        }
         const maxMonthVal = Math.max(...monthsArr.map(v => Number(v) || 0), 1);
 
         // 3. CFTC 선물 포지셔닝 (US) vs KRX 투자자별 현·선물 수급 (KR)

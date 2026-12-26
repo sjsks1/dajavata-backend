@@ -287,7 +287,9 @@
     function formatPrice(val, isOverseas = false) {
         if (val === null || val === undefined || isNaN(val)) return '-';
         if (isOverseas) {
-            return '$' + Number(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const num = Number(val);
+            const dec = (Math.abs(num) > 0 && Math.abs(num) < 1) ? 4 : 2;
+            return '$' + num.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
         }
         return Math.round(val).toLocaleString() + '원';
     }
@@ -2442,10 +2444,10 @@
                 <header class="cs-header-section">
                     <div class="cs-header-top">
                         <div class="cs-title-wrap">
-                            <h1>
+                            <h2 class="cs-main-h2">
                                 <i class="ph-fill ph-trend-up" style="color: #3b82f6;"></i>
                                 다자바타 시그널 랩
-                            </h1>
+                            </h2>
                             <span class="cs-title-badge">AI 실시간 차트 스캐너 & ICT 엔진</span>
                             <p class="cs-subtitle">국내 전종목 · 미국 6,000+ 검색 DB (전체 티커 직접 조회 지원) · 스마트 머니 8대 구름대 작도</p>
                         </div>
@@ -11627,12 +11629,13 @@
                 openMcHitsBtn.addEventListener('click', () => {
                     const ranked = [];
                     wlHitsMap.forEach((info, codeKey) => {
-                        const found = filtered.find(s => String(s.code || '').toUpperCase() === String(codeKey).toUpperCase());
-                        const sigCnt = Array.isArray(info && info.tags) ? info.tags.length : 1;
+                        const upK = String(codeKey).toUpperCase();
+                        const found = filtered.find(s => String(s.code || '').toUpperCase() === upK);
+                        const sigCnt = (state._wlSignalCounts && Number(state._wlSignalCounts.get(upK))) || (Array.isArray(info && info.tags) ? info.tags.length : 1);
                         ranked.push({
                             code: (found && found.code) || codeKey,
                             name: (found && found.name) || (info && info.name) || codeKey,
-                            tf: state.activeTimeframe || 'dayCandle',
+                            tf: 'dayCandle',
                             score: sigCnt * 10 + (Number(found && found.day1) || 0)
                         });
                     });
@@ -11654,6 +11657,7 @@
                     scanBtn.disabled = true;
                     const targets = scanTargetsAll.slice(0, 40);
                     const hitMap = new Map();
+                    const hitCountMap = new Map();
                     const activeSigFormulas = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function' && window.ChartFormulaEngine && typeof window.ChartFormulaEngine.evaluateFormula === 'function')
                         ? window.ChartFormulaVault.getActiveFormulas().filter(f => f && !window.ChartFormulaVault.isHidden(f.id) && (f.kind === 'signal' || f.buySignalCode || f.sellSignalCode))
                         : [];
@@ -11739,7 +11743,11 @@
                                         }
                                     } catch (v3e) {}
                                 }
-                                if (hits.length) hitMap.set(String(stItem.code).toUpperCase(), hits.slice(0, 2).join(' · '));
+                                if (hits.length) {
+                                    const upC = String(stItem.code).toUpperCase();
+                                    hitMap.set(upC, hits.slice(0, 2).join(' · '));
+                                    hitCountMap.set(upC, hits.length);
+                                }
                             }
                         } catch (e) {} finally {
                             completed++;
@@ -11755,6 +11763,7 @@
                     }
                     if (state._wlScanSeq !== myScanSeq) return;
                     state._wlSignalHits = hitMap;
+                    state._wlSignalCounts = hitCountMap;
                     state._wlLastScannedCount = targets.length;
                     updateStockList({ skipAutoSelect: true });
                     showScannerToast(`⚡ 관심종목 ${targets.length}개 확정봉 스캔 완료 — ${hitMap.size}개 종목 신호 포착`);
@@ -16958,6 +16967,15 @@
                     if (ctx) ctx.clearRect(0, 0, ov.width, ov.height);
                 }
             }
+            // [v163 RPL-01] Strictly slice 2-Split MTF compare overlay to <= current replay bar timestamp (0% lookahead)
+            if (state.splitMtfCompare && state.splitMtfCompare.code) {
+                const maxReplayTs = (() => {
+                    const lastS = slice[slice.length - 1];
+                    const t = lastS && lastS.time;
+                    return typeof t === 'number' ? t : Date.parse(`${String(t || '').slice(0, 10)}T23:59:59Z`) / 1000;
+                })();
+                renderSplitMtfCompareFromRows(higherCandles, maxReplayTs);
+            }
             const titleEl = document.getElementById('cs-split-mtf-title');
             if (titleEl) titleEl.textContent = `${resolved.titleBase} (${higherCandles.length}봉 · 리플레이)`;
         } catch (e) {}
@@ -17074,8 +17092,8 @@
                 try {
                     const DB_KEY = 'dajavata_trader_db_v1';
                     const raw = localStorage.getItem(DB_KEY);
-                    const db = raw ? JSON.parse(raw) : { riskProfile: {}, plans: [], journals: [], skips: [], checklist: [] };
-                    if (!Array.isArray(db.journals)) db.journals = [];
+                    const db = raw ? JSON.parse(raw) : { profile: {}, plans: [], journal: [], skipLogs: [], focusList: [] };
+                    if (!Array.isArray(db.journal)) db.journal = [];
                     const kstNow = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
                     const firstTr = (pp.history && pp.history.length) ? pp.history[pp.history.length - 1] : null;
                     const lastTr = (pp.history && pp.history.length) ? pp.history[0] : null;
@@ -17092,28 +17110,36 @@
                     const histSummary = (pp.history || []).slice(0, 12).map((h, i) =>
                         `${i + 1}) ${h.side === 'short' ? '숏' : '롱'} ${formatPrice(h.entry, isOv)}→${formatPrice(h.exitPx, isOv)} (${h.pct >= 0 ? '+' : ''}${h.pct.toFixed(2)}%, ${h.reason})`
                     ).join(' | ');
+                    // [v163 JRN-01/02] Store in singular db.journal with honest simulation fields (never fabricate shares/PnL/R)
                     const entryRec = {
                         id: 'journal-replay-' + Date.now(),
+                        isReplay: true,
                         entryDate: kstNow,
                         exitDate: kstNow,
                         stockName: (stock && stock.name) || '리플레이 종목',
                         stockCode: (stock && stock.code) || '',
                         market: (stock && stock.market) || (isOv ? 'US' : 'KRX'),
-                        setup: '바 리플레이 실전 드릴',
+                        setup: '바 리플레이 모의 드릴',
                         entryPrice: Number((firstTr && firstTr.entry) || (stock && stock.price) || 0),
                         exitPrice: Number((lastTr && lastTr.exitPx) || (stock && stock.price) || 0),
                         stopLoss: 0,
-                        shares: pp.trades || 1,
-                        pnlAmount: Math.round((pp.realizedPct || 0) * 10000),
-                        realizedR: Number(((pp.realizedPct || 0) / 2).toFixed(2)),
+                        shares: 0,
+                        pnlAmount: 0,
+                        realizedR: null,
+                        replayStats: {
+                            trades: Number(pp.trades || 0),
+                            wins: Number(pp.wins || 0),
+                            winRate: Number(winRate.toFixed(1)),
+                            realizedPct: Number((pp.realizedPct || 0).toFixed(2)),
+                            maxDd: Number((pp.maxDd || 0).toFixed(2))
+                        },
                         ruleCompliance: winRate >= 50 ? 'Yes' : 'Partial',
                         mistakes: [],
-                        notes: `[바 리플레이 복기] 총 ${pp.trades}회 (승 ${pp.wins}/패 ${pp.trades - pp.wins}, 승률 ${winRate.toFixed(1)}%) · 누적 ${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}% · MDD -${(pp.maxDd || 0).toFixed(2)}%
-${histSummary}`,
+                        notes: `[바 리플레이 모의 복기 · 실전 손익 미합산] 총 ${pp.trades}회 (승 ${pp.wins}/패 ${pp.trades - pp.wins}, 승률 ${winRate.toFixed(1)}%) · 누적 ${pp.realizedPct >= 0 ? '+' : ''}${pp.realizedPct.toFixed(2)}% · MDD -${(pp.maxDd || 0).toFixed(2)}%\n${histSummary}`,
                         snapshotUrl: snapUrl || undefined,
                         reviewed: true
                     };
-                    db.journals.unshift(entryRec);
+                    db.journal.unshift(entryRec);
                     localStorage.setItem(DB_KEY, JSON.stringify(db));
                     saveJrBtn.disabled = true;
                     saveJrBtn.textContent = '✅ 매매일지 저장 완료';
@@ -18360,6 +18386,7 @@ ${histSummary}`,
         }
         state.splitMtfSeries = null;
         state.splitMtfCandles = [];
+        state.splitMtfCompareRawRows = null;
         if (state.splitMtfCompareSeries && state.splitMtfChart) {
             try { state.splitMtfChart.removeSeries(state.splitMtfCompareSeries); } catch (e) {}
             state.splitMtfCompareSeries = null;
@@ -19352,7 +19379,62 @@ ${histSummary}`,
         }
     }
 
+    function renderSplitMtfCompareFromRows(baseCandles, maxEpochCap = null) {
+        const legEl = document.getElementById('cs-split-mtf-legend');
+        if (legEl) legEl.querySelectorAll('.cs-split-cmp-chip').forEach(el => el.remove());
+        if (state.splitMtfCompareSeries && state.splitMtfChart) {
+            try { state.splitMtfChart.removeSeries(state.splitMtfCompareSeries); } catch (e) {}
+            state.splitMtfCompareSeries = null;
+        }
+        const cmp = state.splitMtfCompare;
+        const allRows = state.splitMtfCompareRawRows;
+        if (!cmp || !cmp.code || !state.splitMtfChart || !Array.isArray(baseCandles) || baseCandles.length < 4 || !Array.isArray(allRows) || allRows.length < 4) {
+            return;
+        }
+        const toEpoch = (t) => (typeof t === 'number' ? t : Date.parse(`${String(t).slice(0, 10)}T00:00:00Z`) / 1000);
+        const capTs = Number.isFinite(maxEpochCap) ? maxEpochCap : toEpoch(baseCandles[baseCandles.length - 1].time);
+        const cmpRows = allRows.filter(x => x.tk <= capTs);
+        if (cmpRows.length < 4) return;
+
+        let ci = 0;
+        const matched = [];
+        for (let i = 0; i < baseCandles.length; i++) {
+            const bt = toEpoch(baseCandles[i].time);
+            if (bt > capTs) break;
+            while (ci + 1 < cmpRows.length && cmpRows[ci + 1].tk <= bt) ci++;
+            if (cmpRows[ci].tk <= bt) {
+                matched.push({ time: baseCandles[i].time, baseClose: baseCandles[i].close, cmpClose: cmpRows[ci].close });
+            }
+        }
+        if (matched.length < 4) return;
+        const b0 = matched[0].baseClose, c0 = matched[0].cmpClose;
+        if (!(b0 > 0) || !(c0 > 0)) return;
+        const pts = matched.map(m => ({ time: m.time, value: (m.cmpClose / c0) * b0 }));
+        const ser = state.splitMtfChart.addLineSeries({
+            color: '#f59e0b',
+            lineWidth: 1.9,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            title: `vs ${String(cmp.name || cmp.code).slice(0, 8)}`
+        });
+        ser.setData(pts);
+        state.splitMtfCompareSeries = ser;
+
+        const lastM = matched[matched.length - 1];
+        const alpha = ((lastM.baseClose / b0) - 1) * 100 - ((lastM.cmpClose / c0) - 1) * 100;
+        if (legEl) {
+            const chip = document.createElement('span');
+            chip.className = 'cs-split-leg-chip cs-split-cmp-chip';
+            chip.style.cssText = 'color:#fbbf24; border-color:rgba(245,158,11,0.45); background:rgba(245,158,11,0.14);';
+            chip.textContent = `⚔️ vs ${String(cmp.name || cmp.code).slice(0, 8)} (${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)`;
+            legEl.appendChild(chip);
+        }
+    }
+
     async function applySplitMtfCompareOverlay() {
+        // [v163 CMP-01] Always increment generation BEFORE any early return so in-flight responses after Clear are invalidated
+        const mySeq = (state._splitCmpSeq = (state._splitCmpSeq || 0) + 1);
         const cmpBtn = document.getElementById('cs-split-mtf-cmp-btn');
         if (state.splitMtfCompareSeries && state.splitMtfChart) {
             try { state.splitMtfChart.removeSeries(state.splitMtfCompareSeries); } catch (e) {}
@@ -19363,6 +19445,7 @@ ${histSummary}`,
 
         const cmp = state.splitMtfCompare;
         if (!cmp || !cmp.code || !state.splitMtfChart || !Array.isArray(state.splitMtfCandles) || state.splitMtfCandles.length < 4) {
+            state.splitMtfCompareRawRows = null;
             if (cmpBtn) { cmpBtn.classList.remove('active'); cmpBtn.textContent = '⚔️ 비교'; }
             return;
         }
@@ -19370,7 +19453,6 @@ ${histSummary}`,
             cmpBtn.classList.add('active');
             cmpBtn.textContent = `⚔️ ${String(cmp.name || cmp.code).slice(0, 6)}`;
         }
-        const mySeq = (state._splitCmpSeq = (state._splitCmpSeq || 0) + 1);
         try {
             const isLocal = (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
             const apiHost = (window.DAJAVATA_API_BASE || (isLocal ? 'http://localhost:8001' : 'https://dajavata-backend.onrender.com')).replace(/\/+$/, '');
@@ -19378,9 +19460,10 @@ ${histSummary}`,
             const tid = setTimeout(() => ctrl.abort(), 28000);
             const res = await fetch(`${apiHost}/api/chart/${encodeURIComponent(cmp.code)}?periodType=dayCandle`, { signal: ctrl.signal });
             clearTimeout(tid);
-            if (mySeq !== state._splitCmpSeq || !state.splitMtfEnabled || !state.splitMtfChart) return;
+            if (mySeq !== state._splitCmpSeq || !state.splitMtfEnabled || !state.splitMtfChart || !state.splitMtfCompare || state.splitMtfCompare.code !== cmp.code) return;
             if (!res.ok) return;
             const json = await res.json();
+            if (mySeq !== state._splitCmpSeq || !state.splitMtfEnabled || !state.splitMtfChart || !state.splitMtfCompare || state.splitMtfCompare.code !== cmp.code) return;
             const raw = (json && (json.priceInfos || json.candles)) || [];
             if (!Array.isArray(raw) || raw.length < 5) return;
 
@@ -19392,41 +19475,11 @@ ${histSummary}`,
                 return { tk: toEpoch(iso), close: px };
             }).filter(x => Number.isFinite(x.tk) && x.close > 0).sort((a, b) => a.tk - b.tk);
             if (cmpRows.length < 4) return;
-
-            const base = state.splitMtfCandles;
-            let ci = 0;
-            const matched = [];
-            for (let i = 0; i < base.length; i++) {
-                const bt = toEpoch(base[i].time);
-                while (ci + 1 < cmpRows.length && cmpRows[ci + 1].tk <= bt) ci++;
-                if (cmpRows[ci].tk <= bt) {
-                    matched.push({ time: base[i].time, baseClose: base[i].close, cmpClose: cmpRows[ci].close });
-                }
-            }
-            if (matched.length < 4) return;
-            const b0 = matched[0].baseClose, c0 = matched[0].cmpClose;
-            if (!(b0 > 0) || !(c0 > 0)) return;
-            const pts = matched.map(m => ({ time: m.time, value: (m.cmpClose / c0) * b0 }));
-            const ser = state.splitMtfChart.addLineSeries({
-                color: '#f59e0b',
-                lineWidth: 1.9,
-                lineStyle: LightweightCharts.LineStyle.Dashed,
-                priceLineVisible: false,
-                lastValueVisible: true,
-                title: `vs ${String(cmp.name || cmp.code).slice(0, 8)}`
-            });
-            ser.setData(pts);
-            state.splitMtfCompareSeries = ser;
-
-            const lastM = matched[matched.length - 1];
-            const alpha = ((lastM.baseClose / b0) - 1) * 100 - ((lastM.cmpClose / c0) - 1) * 100;
-            if (legEl) {
-                const chip = document.createElement('span');
-                chip.className = 'cs-split-leg-chip cs-split-cmp-chip';
-                chip.style.cssText = 'color:#fbbf24; border-color:rgba(245,158,11,0.45); background:rgba(245,158,11,0.14);';
-                chip.textContent = `⚔️ vs ${String(cmp.name || cmp.code).slice(0, 8)} (${alpha >= 0 ? '+' : ''}${alpha.toFixed(1)}%p)`;
-                legEl.appendChild(chip);
-            }
+            state.splitMtfCompareRawRows = cmpRows;
+            const maxCap = (state.replayMode && Array.isArray(state.currentCandles) && state.currentCandles.length)
+                ? toEpoch(state.currentCandles[state.currentCandles.length - 1].time)
+                : null;
+            renderSplitMtfCompareFromRows(state.splitMtfCandles, maxCap);
         } catch (e) {}
     }
 

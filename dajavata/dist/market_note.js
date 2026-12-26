@@ -2217,26 +2217,40 @@
             root.addEventListener('click', (ev) => {
                 const copyBriefBtn = ev.target.closest('#mn-copy-premarket-brief');
                 if (copyBriefBtn && state.data) {
+                    // [v163 PLS-01 & UX-01] Extract from actual market_note_cache.json schema & await clipboard result
                     const d = state.data;
-                    const obD = d.overnightBoard || {};
-                    const fgD = d.fearGreed || {};
-                    const adrD = d.adr || {};
-                    const lkD = d.lockup || {};
+                    const obD = d.overnight_board || {};
+                    const sentD = d.sentiment_adr || {};
+                    const lkD = d.lockup_schedule || {};
                     const pbEl = document.getElementById('mn-regime-playbook-card');
                     const regTxt = pbEl ? (pbEl.querySelector('.mn-badge-risk')?.textContent || '').trim() : '';
+                    const semiAvgStr = (obD.semiAvgPct != null && Number.isFinite(Number(obD.semiAvgPct))) ? fmtChg(Number(obD.semiAvgPct)) : '미수신';
+                    const krFg = sentD.krFearGreed || {};
+                    const usFg = sentD.usFearGreed || {};
+                    const kpAdr = (sentD.kospiAdrNow != null && Number.isFinite(Number(sentD.kospiAdrNow))) ? `${Number(sentD.kospiAdrNow).toFixed(1)}%` : '미수신';
+                    const kqAdr = (sentD.kosdaqAdrNow != null && Number.isFinite(Number(sentD.kosdaqAdrNow))) ? `${Number(sentD.kosdaqAdrNow).toFixed(1)}%` : '미수신';
+                    const confirmedCnt = Array.isArray(lkD.items) ? lkD.items.length : 0;
+                    const upcomingCnt = Array.isArray(lkD.upcomingEstimated) ? lkD.upcomingEstimated.length : 0;
                     const lines = [
-                        `[DAJAVATA 장전 브리핑 · ${d.updated || ''}]`,
+                        `[DAJAVATA 장전 브리핑 · ${d.updated_at || '수집 시각 미수신'}]`,
                         `• 장전 레짐: ${regTxt || '중립'}`,
-                        `• 미국 반도체 평균: ${fmtChg(obD.semiAvgPct)} (${obD.diagnosis || ''})`,
-                        `• 공포·탐욕: KR ${fgD.kr?.score ?? '-'}점(${fgD.kr?.label || '-'}) / US ${fgD.us?.score ?? '-'}점(${fgD.us?.label || '-'})`,
-                        `• 20일 ADR: 코스피 ${adrD.kospi?.latest ?? '-'}% / 코스닥 ${adrD.kosdaq?.latest ?? '-'}%`,
-                        `• SEIBro 의무보유 해제: 확정 ${(lkD.items || []).length}건 · 예정 ${(lkD.upcomingEstimated || []).length}건`
+                        `• 미국 반도체 6인방 평균: ${semiAvgStr}${obD.diagnosis ? ` (${obD.diagnosis})` : ''}`,
+                        `• 공포·탐욕: KR ${krFg.score != null ? krFg.score : '-'}점(${krFg.label || '-'}) / US ${usFg.score != null ? usFg.score : '-'}점(${usFg.label || '-'})`,
+                        `• 20일 ADR: 코스피 ${kpAdr} / 코스닥 ${kqAdr}`,
+                        `• SEIBro 의무보유 해제: 최근 45일 확정 ${confirmedCnt}건 · 향후 60일 예정 ${upcomingCnt}건`
                     ];
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        navigator.clipboard.writeText(lines.join('\n')).catch(() => {});
-                    }
-                    copyBriefBtn.textContent = '✅ 브리핑 복사됨';
-                    setTimeout(() => { copyBriefBtn.textContent = '📋 장전 브리핑 복사'; }, 1800);
+                    const payloadTxt = lines.join('\n');
+                    (async () => {
+                        let ok = false;
+                        try {
+                            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                                await navigator.clipboard.writeText(payloadTxt);
+                                ok = true;
+                            }
+                        } catch (e) { ok = false; }
+                        copyBriefBtn.textContent = ok ? '✅ 브리핑 복사됨' : '⚠️ 클립보드 권한 거부';
+                        setTimeout(() => { copyBriefBtn.textContent = '📋 장전 브리핑 복사'; }, 2000);
+                    })();
                     return;
                 }
                 const riskCalcBtn = ev.target.closest('[data-mn-open-calc-risk]');
