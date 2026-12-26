@@ -17068,6 +17068,38 @@
                         `).join('')}
                     </div>
                 ` : ''}
+                ${(() => {
+                    const rpSliceLen = Math.max(0, Number(state.replayIndex || 0) + 1);
+                    const rpFullLen = Array.isArray(state.replayFullCandles) ? state.replayFullCandles.length : (state.candles ? state.candles.length : 0);
+                    const lastRpBar = (Array.isArray(state.replayFullCandles) && state.replayFullCandles[Math.min(rpSliceLen - 1, rpFullLen - 1)]) || (state.candles && state.candles[state.candles.length - 1]) || null;
+                    const fmtRpTs = (t) => {
+                        if (!t) return '-';
+                        if (typeof t === 'string') return t;
+                        if (typeof t === 'number') {
+                            const d = new Date((t > 1e11 ? t : t * 1000) + 9 * 3600 * 1000);
+                            return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} KST`;
+                        }
+                        if (typeof t === 'object' && t.year) return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+                        return String(t);
+                    };
+                    const splitOn = !!state.splitMtfEnabled;
+                    const splitBars = Array.isArray(state.splitMtfCandles) ? state.splitMtfCandles.length : 0;
+                    const splitCmpOn = !!(state.splitMtfCompare && state.splitMtfCompare.code);
+                    const cmpRawCnt = Array.isArray(state.splitMtfCompareRawRows) ? state.splitMtfCompareRawRows.length : 0;
+                    return `
+                        <details id="cs-rprep-audit-panel" style="margin-top:10px; padding:8px 10px; border-radius:8px; border:1px solid rgba(148,163,184,0.22); font-size:11.5px;">
+                            <summary style="cursor:pointer; font-weight:700; user-select:none;">🔍 검증 시점 확인창 (주기별 마지막 확정 시각 · 비교 표본 · 인과성)</summary>
+                            <table style="min-width:0 !important; width:100% !important; margin-top:8px; border-collapse:collapse; font-size:11px;">
+                                <tbody>
+                                    <tr><td style="padding:4px 6px; opacity:0.75;">기본 차트 시점</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${escCsHtml(fmtRpTs(lastRpBar && lastRpBar.time))} (${rpSliceLen}/${rpFullLen}봉)</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.75;">2분할 MTF 연동</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${splitOn ? `활성 (${splitBars}봉 · 미래참조 0건)` : '미사용'}</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.75;">비교 오버레이 표본</td><td style="padding:4px 6px; font-family:monospace; text-align:right;">${splitCmpOn ? `${escCsHtml(state.splitMtfCompare.name || state.splitMtfCompare.code)} (원본 ${cmpRawCnt}봉 · 리플레이 상한 절단)` : '미사용'}</td></tr>
+                                    <tr><td style="padding:4px 6px; opacity:0.75;">체결·통계 분리</td><td style="padding:4px 6px; text-align:right;">리플레이 시점 종가 체결 · 실매매 통계 미혼입</td></tr>
+                                </tbody>
+                            </table>
+                        </details>
+                    `;
+                })()}
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:12px; flex-wrap:wrap;">
                     <button type="button" class="cs-dsb-btn" id="cs-rprep-save-journal" title="이 바 리플레이 모의 매매 성적표와 차트 스냅샷을 트레이더 룸 매매일지에 자동 기록">📓 매매일지 저장</button>
                     <button type="button" class="cs-dsb-btn primary" id="cs-rprep-ok">확인 · 닫기</button>

@@ -2871,6 +2871,43 @@
                                         <span>총 실매수 투입: <b>${fmtNum(Math.round(alloc.totalSpentKrw))}원</b></span>
                                         <span>잔여 현금 (예수금): <b>${fmtNum(Math.round(alloc.leftoverKrw))}원</b> (${budgetKrw > 0 ? ((alloc.leftoverKrw / budgetKrw) * 100).toFixed(1) : '0.0'}%)</span>
                                     </div>
+                                    <details id="dj-xr-rebal-basis" style="margin-top:8px; padding:8px 10px; border-radius:8px; border:1px solid ${isLightMode ? '#cbd5e1' : 'rgba(148,163,184,0.22)'}; background:${isLightMode ? '#f8fafc' : 'rgba(15,23,42,0.38)'}; font-size:11.5px;">
+                                        <summary style="cursor:pointer; font-weight:700; color:${isLightMode ? '#0f172a' : '#e2e8f0'}; user-select:none;">📑 리밸런싱 산출 근거표 펼치기 (보유기준 · 통화 · 환율 · 잔여 현금 근거)</summary>
+                                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin:8px 0 6px; font-size:11px; color:${isLightMode ? '#475569' : '#94a3b8'};">
+                                            <span>총 예산 <b>${fmtNum(Math.round(budgetKrw))}원</b> · 적용 환율 <b>1$ = ${fmtNum(Math.round(alloc.fx))}원</b> · 잔여 현금 = 총 예산 − Σ(정수 주수 × 단가 × 환율)</span>
+                                            <button type="button" id="dj-xr-copy-basis" class="dj-btn-secondary" style="padding:3px 8px; font-size:11px;">📋 근거표 복사</button>
+                                        </div>
+                                        <div class="dj-table-wrap">
+                                            <table class="dj-table" style="min-width:0 !important; width:100% !important; font-size:11.5px;">
+                                                <thead>
+                                                    <tr>
+                                                        <th>종목</th>
+                                                        <th>보유 기준</th>
+                                                        <th class="right">통화 · 환율</th>
+                                                        <th class="right">목표 배정액</th>
+                                                        <th class="right">실투입액</th>
+                                                        <th class="right">단주 절사 잔액</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    ${rebalRows.map(r => {
+                                                        const targetKrw = budgetKrw * (r.targetPct / 100);
+                                                        const fracRem = Math.round(targetKrw - r.spentKrw);
+                                                        return `
+                                                            <tr>
+                                                                <td style="font-weight:700;">${esc(r.name)} <span style="opacity:0.7;">${esc(r.code)}</span></td>
+                                                                <td>${r.isRealQty ? `<span style="font-weight:700; color:${isLightMode ? '#047857' : '#34d399'};">실보유 ${fmtNum(r.curSh)}주</span>` : `<span style="color:${isLightMode ? '#475569' : '#94a3b8'};">예산 모의 ${fmtNum(r.curSh)}주</span>`}</td>
+                                                                <td class="right" style="font-family:monospace;">${r.isUs ? `USD · ${fmtNum(Math.round(alloc.fx))}원` : 'KRW · 1원'}</td>
+                                                                <td class="right" style="font-family:monospace;">${fmtNum(Math.round(targetKrw))}원</td>
+                                                                <td class="right" style="font-family:monospace;">${fmtNum(Math.round(r.spentKrw))}원</td>
+                                                                <td class="right" style="font-family:monospace;">${fracRem >= 0 ? `+${fmtNum(fracRem)}원` : `${fmtNum(fracRem)}원`}</td>
+                                                            </tr>
+                                                        `;
+                                                    }).join('')}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </details>
                                 </div>
 
                                 ${buildStressTestHtml()}
@@ -3517,17 +3554,41 @@
 
         const copyRebalBtn = targetEl.querySelector('#dj-xr-copy-rebal');
         if (copyRebalBtn) {
-            copyRebalBtn.addEventListener('click', () => {
-                const rows = Array.from(targetEl.querySelectorAll('#dj-xr-discrete-box tbody tr')).map(tr => {
+            copyRebalBtn.addEventListener('click', async () => {
+                const rows = Array.from(targetEl.querySelectorAll('#dj-xr-discrete-box > .dj-table-wrap tbody tr')).map(tr => {
                     const tds = tr.querySelectorAll('td');
                     return tds.length >= 6 ? `- ${tds[0].textContent.trim()} | 목표 ${tds[3].textContent.trim()} | 리밸런싱: ${tds[4].textContent.trim()} (${tds[5].textContent.trim()})` : '';
                 }).filter(Boolean);
                 const txt = `[DAJAVATA X-Ray 리밸런싱 주문표 (${xrayState.allocMode || 'current'})]\n` + rows.join('\n');
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(txt).catch(() => {});
-                }
-                copyRebalBtn.textContent = '✅ 복사됨';
+                let ok = false;
+                try {
+                    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                        await navigator.clipboard.writeText(txt);
+                        ok = true;
+                    }
+                } catch (e) { ok = false; }
+                copyRebalBtn.textContent = ok ? '✅ 복사됨' : '⚠️ 복사 권한 확인';
                 setTimeout(() => { copyRebalBtn.textContent = '📋 주문표 복사'; }, 1600);
+            });
+        }
+
+        const copyBasisBtn = targetEl.querySelector('#dj-xr-copy-basis');
+        if (copyBasisBtn) {
+            copyBasisBtn.addEventListener('click', async () => {
+                const rows = Array.from(targetEl.querySelectorAll('#dj-xr-rebal-basis tbody tr')).map(tr => {
+                    const tds = tr.querySelectorAll('td');
+                    return tds.length >= 6 ? `- ${tds[0].textContent.trim()} | ${tds[1].textContent.trim()} | ${tds[2].textContent.trim()} | 목표 ${tds[3].textContent.trim()} / 실투입 ${tds[4].textContent.trim()} / 잔액 ${tds[5].textContent.trim()}` : '';
+                }).filter(Boolean);
+                const txt = `[DAJAVATA X-Ray 리밸런싱 산출 근거표 (${xrayState.allocMode || 'current'})]\n` + rows.join('\n');
+                let ok = false;
+                try {
+                    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                        await navigator.clipboard.writeText(txt);
+                        ok = true;
+                    }
+                } catch (e) { ok = false; }
+                copyBasisBtn.textContent = ok ? '✅ 복사됨' : '⚠️ 복사 권한 확인';
+                setTimeout(() => { copyBasisBtn.textContent = '📋 근거표 복사'; }, 1600);
             });
         }
 

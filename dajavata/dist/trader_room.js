@@ -1504,10 +1504,14 @@
                                 const curTxt = this.describeStoreValue(spec, curStores[spec.key]);
                                 const bakTxt = this.describeStoreValue(spec, candidateStores[spec.key]);
                                 const isDiff = curTxt !== bakTxt;
+                                const isIdbStore = (spec.key === 'dajavata_user_drawings_v1' || spec.key === 'dajavata_formula_vault_v1');
+                                const mediumTag = isIdbStore
+                                    ? '<span class="tw-vdiff-med is-idb" style="font-size:10px; font-weight:800; padding:1px 5px; border-radius:4px; margin-left:6px; background:rgba(56,189,248,0.16); color:#0284c7; border:1px solid rgba(56,189,248,0.35);">IDB</span>'
+                                    : '<span class="tw-vdiff-med is-ls" style="font-size:10px; font-weight:700; padding:1px 5px; border-radius:4px; margin-left:6px; background:rgba(148,163,184,0.14); color:var(--text-muted); border:1px solid rgba(148,163,184,0.28);">Local</span>';
                                 return `
                                     <label class="tw-vdiff-row ${isDiff ? 'changed' : ''}">
                                         <input type="checkbox" class="tw-vdiff-chk" value="${escTwHtml(spec.key)}" checked>
-                                        <span class="tw-vdiff-name">${escTwHtml(spec.label)}</span>
+                                        <span class="tw-vdiff-name">${escTwHtml(spec.label)}${mediumTag}</span>
                                         <span class="tw-vdiff-diff">
                                             <span class="tw-vdiff-cur">${escTwHtml(curTxt)}</span>
                                             <span class="tw-vdiff-arrow">→</span>
@@ -1551,13 +1555,74 @@
                 if (!snapOk && !confirm('⚠️ 브라우저 저장 공간이 부족하여 복원 직전 롤백 스냅샷을 저장하지 못했습니다.\n스냅샷 없이 선택한 모듈 복원을 계속 진행할까요?')) {
                     return;
                 }
-                const applied = await this.applySelectedStores(candidateStores, selectedKeys);
-                close();
-                const snapNote = snapOk
-                    ? '(직전 상태는 롤백 슬롯에 보관됨)'
-                    : '(⚠️ 저장공간 부족으로 직전 롤백 스냅샷은 생략됨)';
-                alert(`✅ 총 ${applied.length}/${selectedKeys.length}개 모듈이 복원되었습니다! ${snapNote}`);
-                if (onSuccess) onSuccess();
+                const runRestoreAndReceipt = async (keysToRestore) => {
+                    const applied = await this.applySelectedStores(candidateStores, keysToRestore);
+                    const failedKeys = keysToRestore.filter(k => !applied.includes(k));
+                    const postStores = await this.collectAllStores();
+                    const receiptRows = keysToRestore.map(k => {
+                        const sp = availableSpecs.find(s => s.key === k) || { key: k, label: k };
+                        const ok = applied.includes(k);
+                        const isIdb = (k === 'dajavata_user_drawings_v1' || k === 'dajavata_formula_vault_v1');
+                        const postTxt = this.describeStoreValue(sp, postStores[k]);
+                        return { key: k, label: sp.label, medium: isIdb ? 'IDB' : 'Local', ok, postTxt };
+                    });
+                    window.DajavataVaultReceiptLast = {
+                        at: new Date().toISOString(),
+                        requested: keysToRestore.length,
+                        applied: applied.length,
+                        failedKeys,
+                        snapOk,
+                        rows: receiptRows
+                    };
+                    if (onSuccess) onSuccess();
+                    const bodyEl = modal.querySelector('.tw-modal-body');
+                    const footerEl = modal.querySelector('.tw-modal-footer');
+                    const snapNote = snapOk
+                        ? '🛡️ 직전 상태는 롤백 슬롯에 안전하게 보관되었습니다.'
+                        : '⚠️ 저장공간 부족으로 직전 롤백 스냅샷은 생략되었습니다.';
+                    if (bodyEl) {
+                        bodyEl.innerHTML = `
+                            <div id="tw-vdiff-receipt" style="padding:10px 12px; border-radius:10px; border:1px solid ${failedKeys.length ? 'rgba(245,158,11,0.45)' : 'rgba(16,185,129,0.45)'}; background:${failedKeys.length ? 'rgba(245,158,11,0.08)' : 'rgba(16,185,129,0.08)'}; margin-bottom:10px;">
+                                <div style="font-weight:800; font-size:13.5px; margin-bottom:4px;">
+                                    ${failedKeys.length ? `⚠️ 복원 검증 영수증: ${applied.length}/${keysToRestore.length}개 성공 · ${failedKeys.length}개 보존/실패` : `✅ 복원 검증 영수증: ${applied.length}/${keysToRestore.length}개 모듈 재조회 확인 완료`}
+                                </div>
+                                <div style="font-size:11.5px; color:var(--text-muted);">${escTwHtml(snapNote)}</div>
+                            </div>
+                            <table style="min-width:0 !important; width:100% !important; border-collapse:collapse; font-size:12px;">
+                                <thead>
+                                    <tr style="border-bottom:1px solid rgba(148,163,184,0.24); text-align:left;">
+                                        <th style="padding:6px;">모듈</th>
+                                        <th style="padding:6px;">매체</th>
+                                        <th style="padding:6px;">결과</th>
+                                        <th style="padding:6px; text-align:right;">복원 후 재조회</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${receiptRows.map(r => `
+                                        <tr style="border-bottom:1px solid rgba(148,163,184,0.12);">
+                                            <td style="padding:6px; font-weight:700;">${escTwHtml(r.label)}</td>
+                                            <td style="padding:6px; font-family:monospace; font-size:11px;">${r.medium}</td>
+                                            <td style="padding:6px; font-weight:700; color:${r.ok ? '#10b981' : '#d97706'};">${r.ok ? '✅ 완료' : '⚠️ 실패(기존 보존)'}</td>
+                                            <td style="padding:6px; text-align:right; font-family:monospace;">${escTwHtml(r.postTxt)}</td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        `;
+                    }
+                    if (footerEl) {
+                        footerEl.innerHTML = `
+                            <span style="font-size:11.5px; color:var(--text-muted);">복원 직후 실제 저장소를 재조회해 검증한 영수증입니다.</span>
+                            <div style="display:flex; gap:8px;">
+                                ${failedKeys.length ? '<button type="button" class="tw-btn tw-btn-secondary" id="btn-vdiff-retry-failed">🔄 실패 항목만 재시도</button>' : ''}
+                                <button type="button" class="tw-btn tw-btn-primary btn-close-modal">확인 · 닫기</button>
+                            </div>
+                        `;
+                        footerEl.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', close));
+                        footerEl.querySelector('#btn-vdiff-retry-failed')?.addEventListener('click', () => runRestoreAndReceipt(failedKeys));
+                    }
+                };
+                await runRestoreAndReceipt(selectedKeys);
             });
         },
         importJSON(file, onSuccess) {

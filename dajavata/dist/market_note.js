@@ -2034,6 +2034,25 @@
         `;
     }
 
+    function resolvePulseProvenance(d) {
+        const ob = (d && d.overnight_board) || {};
+        const sent = (d && d.sentiment_adr) || {};
+        const lk = (d && d.lockup_schedule) || {};
+        const val = (d && d.market_valuation) || {};
+        const rawUpdated = String((d && d.updated_at) || ob.updatedAt || sent.updatedAt || '').trim();
+        const basisDate = String(
+            (sent.kospiToday && sent.kospiToday.bizdate) ||
+            (sent.kosdaqToday && sent.kosdaqToday.bizdate) ||
+            (rawUpdated ? rawUpdated.slice(0, 10) : '')
+        ).trim() || '기준일 미수신';
+        const missing = [];
+        if (ob.semiAvgPct == null || !Number.isFinite(Number(ob.semiAvgPct))) missing.push('반도체');
+        if (sent.kospiAdrNow == null || !Number.isFinite(Number(sent.kospiAdrNow))) missing.push('ADR');
+        if (!Array.isArray(lk.items)) missing.push('의무보유');
+        if (!val || (!val.kospi && !val.history && !val.summary)) missing.push('밸류');
+        return { basisDate, collectedAt: rawUpdated || '수집 시각 미수신', missing };
+    }
+
     function renderActiveDeskBody() {
         const body = document.getElementById('mn-body-root');
         if (!body) return;
@@ -2041,9 +2060,20 @@
             body.innerHTML = '<div class="mn-panel" style="text-align:center; padding:36px;">실시간 공식 데이터를 동기화하는 중입니다...</div>';
             return;
         }
+        const prov = resolvePulseProvenance(state.data);
         const badge = document.getElementById('mn-updated-badge');
-        if (badge && state.data.updated_at) {
-            badge.textContent = `SYNC ${state.data.updated_at}`;
+        if (badge) {
+            badge.textContent = `기준일 ${prov.basisDate} · 수집 ${prov.collectedAt}`;
+            badge.title = prov.missing.length
+                ? `일부 미수신 항목: ${prov.missing.join(', ')} (실제 0과 구분 표기)`
+                : '전 섹션(반도체·심리/ADR·의무보유·밸류) 정상 수신';
+        }
+        const provBar = document.getElementById('mn-data-provenance-bar');
+        if (provBar) {
+            const statusText = prov.missing.length
+                ? `일부 미수신(${prov.missing.join(', ')}) — 미수신은 0이 아닌 '미수신'으로 분리 표기`
+                : '전 핵심 피드 정상 수신 (미수신 항목 없음 · 실제 0값과 분리 표기)';
+            provBar.innerHTML = `<span>📅 시장 기준일: <b>${esc(prov.basisDate)}</b></span><span>🕒 최종 수집: <b>${esc(prov.collectedAt)}</b></span><span>${prov.missing.length ? '⚠️' : '✅'} ${esc(statusText)}</span>`;
         }
         updatePulseStrip();
 
@@ -2207,6 +2237,7 @@
                         <span id="mn-updated-badge" class="mn-updated-badge">데이터 동기화 중...</span>
                     </div>
                     <div class="mn-pulse-strip" id="mn-pulse-strip"></div>
+                    <div id="mn-data-provenance-bar" style="display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; font-size:11.5px; padding:6px 10px; margin:6px 0 8px; border-radius:8px; border:1px solid rgba(148,163,184,0.2); background:rgba(148,163,184,0.06); color:var(--text-muted);"></div>
                     <div class="mn-desk-tabs" id="mn-tabs-bar">
                         ${desks.map(d => `<button type="button" class="mn-tab-btn ${state.activeDesk === d.id ? 'active' : ''}" data-mn-desk="${d.id}">${d.label}</button>`).join('')}
                     </div>
@@ -2231,8 +2262,9 @@
                     const kqAdr = (sentD.kosdaqAdrNow != null && Number.isFinite(Number(sentD.kosdaqAdrNow))) ? `${Number(sentD.kosdaqAdrNow).toFixed(1)}%` : '미수신';
                     const confirmedCnt = Array.isArray(lkD.items) ? lkD.items.length : 0;
                     const upcomingCnt = Array.isArray(lkD.upcomingEstimated) ? lkD.upcomingEstimated.length : 0;
+                    const provCopy = resolvePulseProvenance(d);
                     const lines = [
-                        `[DAJAVATA 장전 브리핑 · ${d.updated_at || '수집 시각 미수신'}]`,
+                        `[DAJAVATA 장전 브리핑 · 기준일 ${provCopy.basisDate} · 수집 ${provCopy.collectedAt}]`,
                         `• 장전 레짐: ${regTxt || '중립'}`,
                         `• 미국 반도체 6인방 평균: ${semiAvgStr}${obD.diagnosis ? ` (${obD.diagnosis})` : ''}`,
                         `• 공포·탐욕: KR ${krFg.score != null ? krFg.score : '-'}점(${krFg.label || '-'}) / US ${usFg.score != null ? usFg.score : '-'}점(${usFg.label || '-'})`,

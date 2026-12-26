@@ -1050,11 +1050,13 @@
                     });
                     return { n: isN + oosN, isAvg: isN ? isSum / isN : 0, oosAvg: oosN ? oosSum / oosN : 0, oosN, boundaryExcl };
                 };
+                let totalBoundaryExcl = 0;
                 const rowsHtml = v2List.map(v2 => {
                     const cells = v1List.map(v1 => {
                         const pTest = { ...curP, [k1]: v1 };
                         if (k2) pTest[k2] = v2;
                         const st = evalCell(pTest);
+                        totalBoundaryExcl += (st.boundaryExcl || 0);
                         const stable = st.n >= 3 && st.isAvg > 0 && st.oosAvg > 0;
                         const cls = st.n < 2 ? 'is-empty' : (stable ? 'is-stable' : (st.oosAvg > 0 ? 'is-pos' : 'is-neg'));
                         const txt = st.n < 2 ? '-' : `${st.oosAvg >= 0 ? '+' : ''}${st.oosAvg.toFixed(1)}%`;
@@ -1062,12 +1064,32 @@
                     }).join('');
                     return `<tr>${k2 ? `<th>${esc(v2)}</th>` : ''}${cells}</tr>`;
                 }).join('');
+                const fmtOosDate = (t) => {
+                    if (!t) return '-';
+                    if (typeof t === 'string') return t;
+                    if (typeof t === 'number') {
+                        const d = new Date((t > 1e11 ? t : t * 1000) + 9 * 3600 * 1000);
+                        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+                    }
+                    if (typeof t === 'object' && t.year) return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+                    return String(t);
+                };
+                const firstOosDate = fmtOosDate(cArr[splitIdx] && cArr[splitIdx].time);
+                const lastBarDate = fmtOosDate(cArr[cArr.length - 1] && cArr[cArr.length - 1].time);
                 gridSlot.innerHTML = `
                     <div class="cfs-hm-caption">셀 클릭 시 변수 즉시 적용 · 녹색 = IS·OOS 동시 플러스 안정 평원 (OOS +5봉 기대값)</div>
                     <table class="cfs-hm-table" id="cfs-pp-heatmap">
                         <thead><tr>${k2 ? `<th>${esc(k2)}\\${esc(k1)}</th>` : ''}${v1List.map(v1 => `<th>${esc(v1)}</th>`).join('')}</tr></thead>
                         <tbody>${rowsHtml}</tbody>
                     </table>
+                    <details id="cfs-pp-audit-panel" style="margin-top:8px; padding:6px 9px; border-radius:8px; border:1px solid rgba(148,163,184,0.22); font-size:11px;">
+                        <summary style="cursor:pointer; font-weight:700; user-select:none;">🔍 검증 시점 확인창 (최초 OOS 날짜 · 경계 제외 ${totalBoundaryExcl}건)</summary>
+                        <div style="margin-top:6px; line-height:1.55; opacity:0.9;">
+                            • 전체 표본: <b>${cArr.length}봉</b> (IS 0~${splitIdx - 1} / OOS ${splitIdx}~${cArr.length - 1})<br>
+                            • 최초 OOS 시작일: <b>${esc(firstOosDate)}</b> · 마지막 확정 봉: <b>${esc(lastBarDate)}</b><br>
+                            • IS/OOS 경계 걸침 제외: <b>${totalBoundaryExcl}건</b> (IS 시그널의 +5봉이 OOS에 걸치면 인과성 엄수 위해 제외)
+                        </div>
+                    </details>
                 `;
                 gridSlot.style.display = 'block';
                 gridSlot.querySelectorAll('.cfs-hm-cell').forEach(cell => {

@@ -241,6 +241,25 @@ def run_suite(base_url: str) -> int:
             bool(pls_res.get("hasHeader")) and bool(pls_res.get("hasRealDate")) and bool(pls_res.get("hasNonZeroStats")) and bool(pls_res.get("denyHonest")),
             str(pls_res),
         )
+        # E-04: PULSE provenance bar displays market basis date + collection time
+        e04_res = page.evaluate(
+            r"""() => {
+                const badge = document.getElementById('mn-updated-badge');
+                const bar = document.getElementById('mn-data-provenance-bar');
+                const bTxt = badge ? (badge.textContent || '').trim() : '';
+                const pTxt = bar ? (bar.textContent || '').trim() : '';
+                return {
+                    hasBasisInBadge: bTxt.includes('기준일') && bTxt.includes('수집'),
+                    hasBasisInBar: pTxt.includes('시장 기준일') && pTxt.includes('최종 수집'),
+                    badgeText: bTxt
+                };
+            }"""
+        )
+        record(
+            "E-04 PULSE provenance bar displays market basis date & collection time",
+            bool(e04_res.get("hasBasisInBadge")) and bool(e04_res.get("hasBasisInBar")),
+            str(e04_res),
+        )
         harvest_csp()
 
         # ------------------------------------------------------------------
@@ -415,6 +434,28 @@ def run_suite(base_url: str) -> int:
             }"""
         )
         record("Chart Scanner loaded cleanly with v163 bundle", bool(cs_ok))
+        # E-05: Opt-in local performance diagnostics popover opens & closes cleanly
+        e05_res = page.evaluate(
+            r"""async () => {
+                const btn = document.getElementById('footer-perf-btn');
+                if (!btn) return { foundBtn: false };
+                btn.click();
+                await new Promise(r => setTimeout(r, 150));
+                const pop = document.getElementById('dj-local-perf-popover');
+                const openText = pop ? (pop.textContent || '') : '';
+                const hasPrivacy = openText.includes('외부 서버 전송 0건') && openText.includes('DOM 노드');
+                const closeBtn = document.getElementById('dj-perf-close');
+                if (closeBtn) closeBtn.click();
+                await new Promise(r => setTimeout(r, 100));
+                const closed = !document.getElementById('dj-local-perf-popover');
+                return { foundBtn: true, opened: !!pop, hasPrivacy, closed };
+            }"""
+        )
+        record(
+            "E-05 Opt-in local performance diagnostics popover (0% external telemetry)",
+            bool(e05_res.get("opened")) and bool(e05_res.get("hasPrivacy")) and bool(e05_res.get("closed")),
+            str(e05_res),
+        )
         harvest_csp()
 
         # ------------------------------------------------------------------

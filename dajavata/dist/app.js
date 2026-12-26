@@ -5472,6 +5472,122 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // =========================================================================
+    // [v164 E-05] 로컬 성능 진단 미니 배지 (Opt-in · 100% 브라우저 내 측정 · 외부 전송 0건)
+    // =========================================================================
+    (function initLocalPerfDiagnostics() {
+        const perfLog = window._dajavataPerfLog || (window._dajavataPerfLog = []);
+        const recordViewTiming = (label, ms) => {
+            try {
+                perfLog.unshift({
+                    at: new Date().toTimeString().slice(0, 8),
+                    label: String(label || 'view'),
+                    ms: Math.max(0, Number(ms || 0))
+                });
+                if (perfLog.length > 12) perfLog.length = 12;
+            } catch (e) {}
+        };
+        window.DajavataPerfDiag = {
+            recordViewTiming,
+            getSnapshot() {
+                let dclMs = null, loadMs = null;
+                try {
+                    const nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
+                    if (nav) {
+                        dclMs = Math.round(nav.domContentLoadedEventEnd || 0);
+                        loadMs = Math.round(nav.loadEventEnd || 0);
+                    }
+                } catch (e) {}
+                let resTotal = 0, dupUrls = 0;
+                const dupSamples = [];
+                try {
+                    const entries = performance.getEntriesByType ? performance.getEntriesByType('resource') : [];
+                    resTotal = entries.length;
+                    const counts = new Map();
+                    entries.forEach(en => {
+                        const rawName = String(en.name || '');
+                        if (!rawName || rawName.startsWith('data:')) return;
+                        const key = rawName.split('#')[0];
+                        counts.set(key, (counts.get(key) || 0) + 1);
+                    });
+                    counts.forEach((cnt, url) => {
+                        if (cnt > 1) {
+                            dupUrls += (cnt - 1);
+                            if (dupSamples.length < 4) dupSamples.push(`${url.replace(/^https?:\/\/[^/]+/, '')} (×${cnt})`);
+                        }
+                    });
+                } catch (e) {}
+                const domNodes = document.getElementsByTagName('*').length;
+                let heapMb = null;
+                try {
+                    if (performance.memory && Number.isFinite(performance.memory.usedJSHeapSize)) {
+                        heapMb = Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1));
+                    }
+                } catch (e) {}
+                return { dclMs, loadMs, resTotal, dupUrls, dupSamples, domNodes, heapMb, recentViews: perfLog.slice(0, 6) };
+            }
+        };
+
+        // Passive view switch observer (measures local paint time after sidebar/nav click)
+        document.addEventListener('click', (ev) => {
+            const navEl = ev.target && ev.target.closest ? ev.target.closest('[data-view], .nav-item, .mobile-bnav-btn') : null;
+            if (!navEl) return;
+            const t0 = performance.now();
+            const lbl = navEl.getAttribute('data-view') || navEl.getAttribute('data-bnav') || (navEl.textContent || '').trim().slice(0, 18) || 'view';
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => recordViewTiming(lbl, performance.now() - t0));
+            });
+        }, true);
+
+        const btn = document.getElementById('footer-perf-btn');
+        if (!btn) return;
+        let popEl = null;
+        const closePop = () => {
+            if (popEl) { popEl.remove(); popEl = null; }
+            document.removeEventListener('keydown', onEsc);
+            document.removeEventListener('click', onDocClick);
+        };
+        const onEsc = (e) => { if (e.key === 'Escape') closePop(); };
+        const onDocClick = (e) => {
+            if (popEl && !popEl.contains(e.target) && e.target !== btn && !btn.contains(e.target)) closePop();
+        };
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (popEl) { closePop(); return; }
+            const snap = window.DajavataPerfDiag.getSnapshot();
+            const isLight = !!(document.body && document.body.classList.contains('light-theme'));
+            popEl = document.createElement('div');
+            popEl.id = 'dj-local-perf-popover';
+            popEl.setAttribute('role', 'dialog');
+            popEl.setAttribute('aria-label', '로컬 성능 진단');
+            popEl.style.cssText = `position:fixed; right:16px; bottom:46px; z-index:9650; width:min(92vw, 340px); padding:12px 14px; border-radius:12px; font-size:12px; line-height:1.5; box-shadow:0 14px 36px rgba(2,6,23,0.45); border:1px solid ${isLight ? '#cbd5e1' : 'rgba(56,189,248,0.32)'}; background:${isLight ? '#ffffff' : '#0f172a'}; color:${isLight ? '#0f172a' : '#e2e8f0'};`;
+            const muted = isLight ? '#475569' : '#94a3b8';
+            const accent = isLight ? '#0369a1' : '#38bdf8';
+            popEl.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <strong style="font-size:13px; color:${accent};">⚡ 로컬 성능 진단 (Opt-in)</strong>
+                    <button type="button" id="dj-perf-close" aria-label="닫기" style="background:none; border:none; cursor:pointer; color:${muted}; font-size:14px; padding:2px 6px;">✕</button>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px; font-family:monospace; font-size:11.5px;">
+                    <div style="padding:6px 8px; border-radius:7px; background:${isLight ? '#f8fafc' : 'rgba(30,41,59,0.75)'};">DOM Ready<br><b>${snap.dclMs != null ? snap.dclMs + 'ms' : '-'}</b></div>
+                    <div style="padding:6px 8px; border-radius:7px; background:${isLight ? '#f8fafc' : 'rgba(30,41,59,0.75)'};">DOM 노드<br><b>${snap.domNodes.toLocaleString()}개</b></div>
+                    <div style="padding:6px 8px; border-radius:7px; background:${isLight ? '#f8fafc' : 'rgba(30,41,59,0.75)'};">요청 / 중복<br><b>${snap.resTotal} / ${snap.dupUrls}건</b></div>
+                    <div style="padding:6px 8px; border-radius:7px; background:${isLight ? '#f8fafc' : 'rgba(30,41,59,0.75)'};">JS 힙 메모리<br><b>${snap.heapMb != null ? snap.heapMb + ' MB' : '미지원'}</b></div>
+                </div>
+                ${snap.dupSamples.length ? `<div style="font-size:11px; color:${muted}; margin-bottom:6px;">중복 감지: ${snap.dupSamples.map(s => escapeHtml(s)).join(', ')}</div>` : ''}
+                ${snap.recentViews.length ? `<div style="font-size:11px; color:${muted}; margin-bottom:6px;">최근 전환: ${snap.recentViews.map(v => `${escapeHtml(v.label)}(${v.ms.toFixed(0)}ms)`).join(' · ')}</div>` : ''}
+                <div style="font-size:11px; color:${muted}; border-top:1px solid ${isLight ? '#e2e8f0' : 'rgba(148,163,184,0.2)'}; padding-top:6px;">🔒 100% 브라우저 로컬 측정 · 외부 서버 전송 0건</div>
+            `;
+            document.body.appendChild(popEl);
+            popEl.querySelector('#dj-perf-close')?.addEventListener('click', closePop);
+            setTimeout(() => {
+                document.addEventListener('keydown', onEsc);
+                document.addEventListener('click', onDocClick);
+            }, 0);
+        });
+    })();
+
+    // =========================================================================
     // [다자바타 자체 관리자 웹 에디터 (CMS)] 통합 컨트롤러
     // =========================================================================
     function canvasToBlocks(canvasEl) {
