@@ -291,7 +291,12 @@
             const dec = (Math.abs(num) > 0 && Math.abs(num) < 1) ? 4 : 2;
             return '$' + num.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
         }
-        return Math.round(val).toLocaleString() + '원';
+        const nKr = Number(val);
+        if (Math.abs(nKr) > 0 && Math.abs(nKr) < 1000 && !Number.isInteger(nKr)) {
+            const dec = Math.abs(nKr) < 1 ? 4 : 2;
+            return nKr.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec }) + '원';
+        }
+        return Math.round(nKr).toLocaleString() + '원';
     }
 
     // -------------------------------------------------------------
@@ -1683,6 +1688,7 @@
     // [H-5] 국내 1D 캔들 로드 시 네이버 실시간 등락률 일관성 유지 (클릭 시 등락률 점프 방지)
     function syncDailyChangeRateConsistent(stock, liveDayChangePct, lastCandleTime, isOverseas) {
         if (!stock) return;
+        if (stock.isCrypto && state.activeTimeframe !== '1D') return;
         if (!isOverseas) {
             stock._krxCandleDay1 = liveDayChangePct;
             const hasNaverLive = stock._liveNaverDay1 !== undefined && stock._liveNaverDay1 !== null && Number.isFinite(Number(stock._liveNaverDay1));
@@ -1813,7 +1819,7 @@
                             }
                             return saveAndReturn(parseLivePriceInfos(data.priceInfos, tf, stock, isOverseas, {
                                 requestedTf: tf,
-                                provider: isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API'
+                                provider: (data && data.provider) ? data.provider : (isOverseas ? 'Yahoo/Naver US API' : 'Naver/KRX 실시간 API')
                             }));
                         }
                     }
@@ -10872,6 +10878,8 @@
                 isCrypto: true,
                 price: px,
                 changeRate: Number.isFinite(chg) ? chg : 0,
+                dailyChangeRate: Number.isFinite(chg) ? chg : 0,
+                prevClose: (Number.isFinite(chg) && chg > -99) ? (px / (1 + chg / 100)) : px,
                 marcap: Math.round(volEok * 1e8),
                 strategy: 'ict-smc',
                 strategyName: '업비트 실시간',
@@ -12090,7 +12098,8 @@
         }
 
         const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
-        let stock = state.stocksList.find(s => s.code === cleanCode)
+        let stock = (cleanCode.startsWith('KRW-') && Array.isArray(state.cryptoUniverse) ? state.cryptoUniverse.find(s => s.code === cleanCode) : null)
+            || state.stocksList.find(s => s.code === cleanCode)
             || usPool.find(s => s.code === cleanCode)
             || (state.watchlistStockCache && state.watchlistStockCache[cleanCode])
             || OVERSEAS_STOCKS.find(s => s.code === cleanCode);
@@ -12587,8 +12596,9 @@
             chgBasisLabel = `${getTimeframeLabel(state.activeTimeframe)} 대비`;
         } else if (state.activeTimeframe === '1D' && stock.dailyChangeRate !== undefined && stock.dailyChangeRate !== null) {
             headerChg = Number(stock.dailyChangeRate);
-        } else if (isIntradayTf && stock.prevClose > 0 && stock.dailyChangeRate !== undefined && stock.dailyChangeRate !== null) {
+        } else if (isIntradayTf && (stock.isCrypto || stock.prevClose > 0) && stock.dailyChangeRate !== undefined && stock.dailyChangeRate !== null) {
             headerChg = Number(stock.dailyChangeRate);
+            if (stock.isCrypto) chgBasisLabel = '업비트 24시간 대비';
         } else if (dataset && dataset.tfChangeRate !== null && dataset.tfChangeRate !== undefined) {
             headerChg = Number(dataset.tfChangeRate);
             chgBasisLabel = `${getTimeframeLabel(state.activeTimeframe)} 대비`;
@@ -19777,6 +19787,8 @@
         ch.timeScale().fitContent();
         state.splitMtfChart = ch;
         state.splitMtfSeries = cs;
+        state.splitMtfCandles = higherCandles;
+        setTimeout(() => { try { window.dispatchEvent(new CustomEvent('dajavata:split-mtf-rendered')); } catch (e) {} }, 20);
 
         applySplitMtfIndicatorsOnCandles(higherCandles, false);
         applySplitMtfCompareOverlay();

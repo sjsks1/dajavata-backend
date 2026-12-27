@@ -156,6 +156,7 @@
         syncTf: false,
         syncSymbol: false,
         syncDrawings: false,
+        chartType: 'candle', // candle | hollow | heikin | line | area | baseline
         timeframe: 'dayCandle',
         tileHeight: DEFAULT_TILE_HEIGHT,
         source: 'watchlist', // mtf | watchlist | themes | kr6 | us6 | custom
@@ -243,6 +244,7 @@
             if (parsed && typeof parsed.syncTf === 'boolean') state.syncTf = parsed.syncTf;
             if (parsed && typeof parsed.syncSymbol === 'boolean') state.syncSymbol = parsed.syncSymbol;
             if (parsed && typeof parsed.syncDrawings === 'boolean') state.syncDrawings = parsed.syncDrawings;
+            if (parsed && ['candle', 'hollow', 'heikin', 'line', 'area', 'baseline'].includes(parsed.chartType)) state.chartType = parsed.chartType;
             if (parsed && parsed.timeframe) state.timeframe = normalizeTf(parsed.timeframe, 'dayCandle');
             if (parsed && parsed.tileHeight != null) state.tileHeight = clampHeight(parsed.tileHeight);
             if (parsed && parsed.indicators && typeof parsed.indicators === 'object') {
@@ -271,6 +273,7 @@
                 syncTf: !!state.syncTf,
                 syncSymbol: !!state.syncSymbol,
                 syncDrawings: !!state.syncDrawings,
+                chartType: state.chartType || 'candle',
                 timeframe: state.timeframe,
                 tileHeight: state.tileHeight,
                 source: state.source,
@@ -3512,16 +3515,59 @@
             const uxColors = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
                 ? window.DajavataWorkspaceUX.getCandleColors()
                 : { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6' };
+            const mcType = state.chartType || 'candle';
+            const isHollowMc = mcType === 'hollow';
+            const isLineLikeMc = (mcType === 'line' || mcType === 'area' || mcType === 'baseline');
             const cSeries = chart.addCandlestickSeries({
-                upColor: uxColors.up, downColor: uxColors.down,
+                visible: !isLineLikeMc,
+                upColor: isHollowMc ? 'rgba(0,0,0,0)' : uxColors.up,
+                downColor: isHollowMc ? 'rgba(0,0,0,0)' : uxColors.down,
+                borderVisible: isHollowMc,
                 borderUpColor: uxColors.upBorder, borderDownColor: uxColors.downBorder,
                 wickUpColor: uxColors.up, wickDownColor: uxColors.down,
                 priceFormat: isUs
                     ? (last.close < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
-                    : { type: 'price', precision: 0, minMove: 1 }
+                    : ((String(item.code || '').toUpperCase().startsWith('KRW-') && last.close > 0 && last.close < 1000)
+                        ? (last.close < 10 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
+                        : { type: 'price', precision: 0, minMove: 1 })
             });
-            cSeries.setData(candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close })));
+            let plotBars = candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
+            if (mcType === 'heikin' && plotBars.length) {
+                const ha = [];
+                let pO = null, pC = null;
+                for (let hi = 0; hi < plotBars.length; hi++) {
+                    const b = plotBars[hi];
+                    const hC = (b.open + b.high + b.low + b.close) / 4;
+                    const hO = (pO == null) ? (b.open + b.close) / 2 : (pO + pC) / 2;
+                    ha.push({ time: b.time, open: hO, high: Math.max(b.high, hO, hC), low: Math.min(b.low, hO, hC), close: hC });
+                    pO = hO; pC = hC;
+                }
+                plotBars = ha;
+            }
+            cSeries.setData(plotBars);
             rec.cSeries = cSeries;
+            if (isLineLikeMc && plotBars.length) {
+                const lData = plotBars.map(b => ({ time: b.time, value: b.close }));
+                let altS = null;
+                if (mcType === 'line') {
+                    altS = chart.addLineSeries({ color: '#38bdf8', lineWidth: 2 });
+                } else if (mcType === 'area') {
+                    altS = chart.addAreaSeries({ lineColor: '#38bdf8', topColor: 'rgba(56,189,248,0.3)', bottomColor: 'rgba(56,189,248,0.02)', lineWidth: 2 });
+                } else {
+                    const basePx = lData[Math.max(0, lData.length - 60)].value;
+                    altS = chart.addBaselineSeries({
+                        baseValue: { type: 'price', price: basePx },
+                        topLineColor: uxColors.up,
+                        topFillColor1: 'rgba(239,68,68,0.22)',
+                        topFillColor2: 'rgba(0,0,0,0)',
+                        bottomLineColor: uxColors.down,
+                        bottomFillColor1: 'rgba(0,0,0,0)',
+                        bottomFillColor2: 'rgba(59,130,246,0.22)',
+                        lineWidth: 2
+                    });
+                }
+                if (altS) { altS.setData(lData); rec.altSeries = altS; }
+            }
             if (item && item.compare && item.compare.code) {
                 applyTileCompareOverlay(slotIdx);
             }
@@ -3636,6 +3682,14 @@
                         <div class="cs-mc-bulk-list" id="cs-mc-bulk-stock-list" style="display:none;"></div>
                     </div>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-ind" title="분할 차트 전체에 보조지표 일괄 적용 (${ALL_IND_KEYS.length}종)">📊 지표 (${globalIndCnt})</button>
+                    <select id="cs-mc-chart-type-sel" class="cwp-type-select" aria-label="멀티차트 캔들 유형 선택" title="모든 분할 차트의 캔들·차트 유형을 일괄 전환합니다">
+                        <option value="candle"${(state.chartType || 'candle') === 'candle' ? ' selected' : ''}>📊 표준 캔들</option>
+                        <option value="hollow"${state.chartType === 'hollow' ? ' selected' : ''}>🕯️ 속빈 캔들</option>
+                        <option value="heikin"${state.chartType === 'heikin' ? ' selected' : ''}>📈 하이킨아시</option>
+                        <option value="line"${state.chartType === 'line' ? ' selected' : ''}>〰️ 라인 차트</option>
+                        <option value="area"${state.chartType === 'area' ? ' selected' : ''}>🏔️ 영역 차트</option>
+                        <option value="baseline"${state.chartType === 'baseline' ? ' selected' : ''}>⚖️ 베이스라인</option>
+                    </select>
                     <button type="button" class="cs-mc-ind-btn${state.syncCrosshair ? ' active' : ''}" id="cs-mc-btn-sync" aria-pressed="${state.syncCrosshair ? 'true' : 'false'}" title="모든 분할 차트의 시간축 줌·스크롤 및 십자선 시점을 실시간 동기화합니다">🔗 동기화</button>
                     <div class="cs-mc-sync-bar" id="cs-mc-sync-bar" role="group" aria-label="멀티차트 5종 세부 동기화">
                         <label class="cs-mc-sync-chk" title="타일 간 마우스 십자선 시점 동기화"><input type="checkbox" data-mc-sync="syncCrosshair"${state.syncCrosshair ? ' checked' : ''}>십자선</label>
@@ -3735,6 +3789,14 @@
         }));
         const indBtn = ov.querySelector('#cs-mc-btn-ind');
         if (indBtn) indBtn.addEventListener('click', (e) => { e.stopPropagation(); openIndicatorPopover(indBtn, null); });
+        const mcTypeSel = ov.querySelector('#cs-mc-chart-type-sel');
+        if (mcTypeSel) {
+            mcTypeSel.addEventListener('change', () => {
+                state.chartType = mcTypeSel.value || 'candle';
+                savePrefs();
+                renderGrid();
+            });
+        }
         // [v162 U-02] Cross-tile time & crosshair sync toggle
         const syncBtn = ov.querySelector('#cs-mc-btn-sync');
         if (syncBtn) {
@@ -4123,6 +4185,15 @@
     };
     window.addEventListener('dajavata:formula-recomputed', onFormulaChange);
     window.addEventListener('dajavata:formula-vault-changed', onFormulaChange);
+
+    window.addEventListener('dajavata:chart-type-changed', (ev) => {
+        const nextT = ev && ev.detail && ev.detail.chartType;
+        if (nextT && ['candle', 'hollow', 'heikin', 'line', 'area', 'baseline'].includes(nextT)) {
+            state.chartType = nextT;
+            savePrefs();
+            if (state.open) renderGrid();
+        }
+    });
 
     window.ChartMultiChart = {
         VERSION: '1.4.0',

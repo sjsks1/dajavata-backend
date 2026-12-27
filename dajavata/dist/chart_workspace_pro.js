@@ -43,6 +43,8 @@
         chartType: 'candle', // 'candle' | 'hollow' | 'heikin' | 'line' | 'area' | 'baseline'
         altSeries: null,
         altSeriesChart: null,
+        splitAltSeries: null,
+        splitAltChart: null,
         ratioActive: false,
         ratioLabel: '',
         ratioOriginalCandles: null,
@@ -60,6 +62,7 @@
         upbitWs: null,
         upbitWsCode: '',
         upbitWsConnected: false,
+        upbitListWs: null,
         crosshairBoundChart: null,
         uiMounted: false
     };
@@ -467,6 +470,75 @@
         return Array.isArray(st.currentCandles) ? st.currentCandles : [];
     }
 
+    function clearSplitAltSeries() {
+        if (ws.splitAltSeries && ws.splitAltChart) {
+            try { ws.splitAltChart.removeSeries(ws.splitAltSeries); } catch (e) {}
+        }
+        ws.splitAltSeries = null;
+        ws.splitAltChart = null;
+    }
+
+    function applyChartTypeToSplitMtf() {
+        const st = getScannerState();
+        if (!st || !st.splitMtfChart || !st.splitMtfSeries || !Array.isArray(st.splitMtfCandles) || !st.splitMtfCandles.length) return;
+        const chart = st.splitMtfChart;
+        const cSer = st.splitMtfSeries;
+        const colors = getCandleColors();
+        const baseCandles = st.splitMtfCandles;
+        clearSplitAltSeries();
+
+        const t = (ws.chartType === 'hollow') ? 'candle' : (ws.chartType || 'candle');
+        const hollowBtn = document.getElementById('cfs-btn-hollow-candles');
+        const isHollow = !!(hollowBtn && hollowBtn.classList.contains('active'));
+
+        if (t === 'candle' || t === 'heikin') {
+            const plotData = (t === 'heikin') ? computeHeikinAshi(baseCandles) : baseCandles;
+            try {
+                cSer.applyOptions({
+                    visible: true,
+                    upColor: isHollow ? 'rgba(0,0,0,0)' : colors.up,
+                    downColor: isHollow ? 'rgba(0,0,0,0)' : colors.down,
+                    borderVisible: isHollow,
+                    borderUpColor: colors.upBorder,
+                    borderDownColor: colors.downBorder,
+                    wickUpColor: colors.up,
+                    wickDownColor: colors.down
+                });
+                cSer.setData(plotData);
+            } catch (e) {}
+        } else {
+            try { cSer.applyOptions({ visible: false }); } catch (e) {}
+            const lineData = baseCandles
+                .filter(c => c && c.time != null && Number.isFinite(Number(c.close)))
+                .map(c => ({ time: c.time, value: Number(c.close) }));
+            if (lineData.length) {
+                try {
+                    if (t === 'line') {
+                        ws.splitAltSeries = chart.addLineSeries({ color: '#38bdf8', lineWidth: 2 });
+                    } else if (t === 'area') {
+                        ws.splitAltSeries = chart.addAreaSeries({ lineColor: '#38bdf8', topColor: 'rgba(56,189,248,0.3)', bottomColor: 'rgba(56,189,248,0.02)', lineWidth: 2 });
+                    } else if (t === 'baseline') {
+                        const midVal = lineData[Math.max(0, lineData.length - 60)].value;
+                        ws.splitAltSeries = chart.addBaselineSeries({
+                            baseValue: { type: 'price', price: midVal },
+                            topLineColor: colors.up,
+                            topFillColor1: 'rgba(239,68,68,0.22)',
+                            topFillColor2: 'rgba(0,0,0,0)',
+                            bottomLineColor: colors.down,
+                            bottomFillColor1: 'rgba(0,0,0,0)',
+                            bottomFillColor2: 'rgba(59,130,246,0.22)',
+                            lineWidth: 2
+                        });
+                    }
+                    if (ws.splitAltSeries) {
+                        ws.splitAltSeries.setData(lineData);
+                        ws.splitAltChart = chart;
+                    }
+                } catch (e) {}
+            }
+        }
+    }
+
     function applyChartTypeAndColors() {
         const st = getScannerState();
         if (!st || !st.chartInstance || !st.candlestickSeries) return;
@@ -538,6 +610,7 @@
             }
         }
         scheduleVisibleHLDraw();
+        applyChartTypeToSplitMtf();
     }
 
     // Ratio Expression Candles (A / B)
@@ -1212,9 +1285,23 @@
             }
         }
 
-        const priceEl = document.querySelector('#cs-stock-header .cs-stock-price, #cs-stock-header .cs-price-main');
+        // Sync stock object + header (.cs-sh-price / .cs-sh-change) + left list item (.cs-stock-item-price / .cs-stock-item-chg)
+        st.currentStock.price = livePrice;
+        if (Number.isFinite(liveChg)) {
+            st.currentStock.dailyChangeRate = liveChg;
+            st.currentStock.changeRate = liveChg;
+        }
+        const upDownCls = Number.isFinite(liveChg) ? (liveChg >= 0 ? 'text-up' : 'text-down') : '';
+        const formattedPx = fmtPrice(livePrice, isUs);
+        const signStr = (Number.isFinite(liveChg) && liveChg >= 0) ? '+' : '';
+
+        const priceEl = document.querySelector('#cs-stock-header .cs-sh-price, #cs-stock-header .cs-stock-price');
         if (priceEl) {
-            priceEl.textContent = fmtPrice(livePrice, isUs);
+            priceEl.textContent = formattedPx;
+            if (upDownCls) {
+                priceEl.classList.remove('text-up', 'text-down');
+                priceEl.classList.add(upDownCls);
+            }
             if (Number.isFinite(prevClose) && livePrice !== prevClose) {
                 priceEl.classList.remove('cwp-flash-up', 'cwp-flash-down');
                 void priceEl.offsetWidth;
@@ -1222,13 +1309,98 @@
             }
         }
         if (Number.isFinite(liveChg)) {
-            const chgEl = document.querySelector('#cs-stock-header .cs-stock-chg, #cs-stock-header .cs-change-badge');
+            const chgEl = document.querySelector('#cs-stock-header .cs-sh-change, #cs-stock-header .cs-stock-chg');
             if (chgEl) {
-                chgEl.textContent = `(${liveChg >= 0 ? '+' : ''}${liveChg.toFixed(2)}%)`;
+                chgEl.textContent = `(${signStr}${liveChg.toFixed(2)}%)`;
+                chgEl.classList.remove('text-up', 'text-down');
+                chgEl.classList.add(upDownCls);
             }
         }
+        // Keep matching left-list card 100% synced in real time
+        patchCryptoListCardDom(code, livePrice, liveChg);
         ws.lastLivePrice = livePrice;
         scheduleVisibleHLDraw();
+    }
+
+    function patchCryptoListCardDom(code, livePrice, liveChg) {
+        const upCode = String(code || '').trim().toUpperCase();
+        if (!upCode) return;
+        const st = getScannerState();
+        if (st && Array.isArray(st.cryptoUniverse)) {
+            const obj = st.cryptoUniverse.find(s => s && s.code === upCode);
+            if (obj) {
+                obj.price = livePrice;
+                if (Number.isFinite(liveChg)) {
+                    obj.dailyChangeRate = liveChg;
+                    obj.changeRate = liveChg;
+                }
+            }
+        }
+        const card = document.querySelector(`#cs-stock-list .cs-stock-item[data-code="${upCode}"]`);
+        if (!card) return;
+        const upDownCls = Number.isFinite(liveChg) ? (liveChg >= 0 ? 'text-up' : 'text-down') : '';
+        const pxEl = card.querySelector('.cs-stock-item-price');
+        if (pxEl) {
+            pxEl.textContent = fmtPrice(livePrice, false);
+            if (upDownCls) pxEl.className = `cs-stock-item-price ${upDownCls}`;
+        }
+        const chgEl = card.querySelector('.cs-stock-item-chg');
+        if (chgEl && Number.isFinite(liveChg)) {
+            chgEl.textContent = `${liveChg >= 0 ? '+' : ''}${liveChg.toFixed(2)}%`;
+            chgEl.className = `cs-stock-item-chg ${upDownCls}`;
+        }
+    }
+
+    function closeUpbitListWs() {
+        if (ws.upbitListWs) {
+            try { ws.upbitListWs.onclose = null; ws.upbitListWs.close(); } catch (e) {}
+            ws.upbitListWs = null;
+        }
+    }
+
+    function syncUpbitListWs() {
+        const st = getScannerState();
+        const isCryptoTab = !!(st && st.marketFilter === 'crypto' && isScannerVisible() && !document.hidden);
+        if (!isCryptoTab || typeof WebSocket === 'undefined') {
+            if (ws.upbitListWs) closeUpbitListWs();
+            return;
+        }
+        if (ws.upbitListWs) return;
+        const codes = Array.from(document.querySelectorAll('#cs-stock-list .cs-stock-item[data-code^="KRW-"]'))
+            .slice(0, 35)
+            .map(el => el.getAttribute('data-code'))
+            .filter(Boolean);
+        if (!codes.length) return;
+        try {
+            const sock = new WebSocket('wss://api.upbit.com/websocket/v1');
+            sock.binaryType = 'arraybuffer';
+            ws.upbitListWs = sock;
+            sock.onopen = () => {
+                if (ws.upbitListWs !== sock) { try { sock.close(); } catch (e) {} return; }
+                try {
+                    sock.send(JSON.stringify([
+                        { ticket: 'dajavata-scanner-list' },
+                        { type: 'ticker', codes, isOnlyRealtime: false }
+                    ]));
+                } catch (e) {}
+            };
+            sock.onmessage = (ev) => {
+                if (ws.upbitListWs !== sock || !isScannerVisible()) return;
+                try {
+                    const txt = ev.data instanceof ArrayBuffer ? new TextDecoder('utf-8').decode(ev.data) : String(ev.data || '');
+                    if (!txt) return;
+                    const msg = JSON.parse(txt);
+                    const cd = String(msg.code || '').toUpperCase();
+                    const px = Number(msg.trade_price);
+                    const chg = Number(msg.signed_change_rate) * 100;
+                    if (cd.startsWith('KRW-') && Number.isFinite(px) && px > 0) {
+                        patchCryptoListCardDom(cd, px, chg);
+                    }
+                } catch (e) {}
+            };
+            sock.onclose = () => { if (ws.upbitListWs === sock) ws.upbitListWs = null; };
+            sock.onerror = () => { if (ws.upbitListWs === sock) closeUpbitListWs(); };
+        } catch (e) {}
     }
 
     function syncUpbitCandleWs() {
@@ -1515,7 +1687,11 @@
         if (hollowBtn && !hollowBtn.dataset.cwpHollowSync) {
             hollowBtn.dataset.cwpHollowSync = '1';
             hollowBtn.addEventListener('click', () => {
-                setTimeout(applyChartTypeAndColors, 30);
+                setTimeout(() => {
+                    applyChartTypeAndColors();
+                    const isH = hollowBtn.classList.contains('active');
+                    try { window.dispatchEvent(new CustomEvent('dajavata:chart-type-changed', { detail: { chartType: isH ? 'hollow' : (ws.chartType || 'candle') } })); } catch (e) {}
+                }, 30);
             });
         }
 
@@ -1532,6 +1708,7 @@
                 ws.chartType = sel.value || 'candle';
                 if (ux) ux.setPrefs({ chartType: ws.chartType });
                 applyChartTypeAndColors();
+                try { window.dispatchEvent(new CustomEvent('dajavata:chart-type-changed', { detail: { chartType: ws.chartType } })); } catch (e) {}
             });
         }
 
@@ -1601,11 +1778,26 @@
             renderTabStrip();
         });
 
-        window.addEventListener('dajavata:scanner-hidden', closeUpbitCandleWs);
-        window.addEventListener('beforeunload', closeUpbitCandleWs);
+        window.addEventListener('dajavata:split-mtf-rendered', () => {
+            applyChartTypeToSplitMtf();
+        });
+
+        window.addEventListener('dajavata:scanner-hidden', () => {
+            closeUpbitCandleWs();
+            closeUpbitListWs();
+        });
+        window.addEventListener('beforeunload', () => {
+            closeUpbitCandleWs();
+            closeUpbitListWs();
+        });
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden) closeUpbitCandleWs();
-            else syncUpbitCandleWs();
+            if (document.hidden) {
+                closeUpbitCandleWs();
+                closeUpbitListWs();
+            } else {
+                syncUpbitCandleWs();
+                syncUpbitListWs();
+            }
         });
 
         // Keyboard shortcut Alt+D for Data Window / Object Tree, ESC to exit Laser
@@ -1637,6 +1829,7 @@
             if (!document.getElementById('cwp-flag-bar')) mountFlagFilterBar();
             if (!document.getElementById('cwp-btn-laser')) mountLaserButton();
             if (!document.getElementById('cwp-live-tick-pill')) mountLiveTickPill();
+            syncUpbitListWs();
         }, 700);
 
         startLiveTickLoops();
