@@ -1703,7 +1703,7 @@
         const LWC = window.LightweightCharts;
         clearExtraSeries(inst);
 
-        // Smart hollow candle mode when custom barcolor is active
+        // Smart hollow candle mode when custom barcolor or Multi-Chart hollow mode is active (respecting global candle colors)
         let hasCustomBarColor = false;
         if (ind.customFormulas && window.ChartFormulaVault) {
             try {
@@ -1711,14 +1711,19 @@
                 hasCustomBarColor = actives.some(f => f.kind === 'barcolor');
             } catch (e) {}
         }
+        const uxColors = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+            ? window.DajavataWorkspaceUX.getCandleColors()
+            : { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6', mode: 'kr' };
+        const isHollowTile = hasCustomBarColor || (state.chartType === 'hollow');
         try {
             cs.applyOptions({
-                upColor: hasCustomBarColor ? 'rgba(0,0,0,0)' : '#ef4444',
-                downColor: hasCustomBarColor ? 'rgba(0,0,0,0)' : '#3b82f6',
-                borderUpColor: '#ef4444',
-                borderDownColor: '#3b82f6',
-                wickUpColor: '#ef4444',
-                wickDownColor: '#3b82f6'
+                upColor: isHollowTile ? 'rgba(0,0,0,0)' : uxColors.up,
+                downColor: isHollowTile ? 'rgba(0,0,0,0)' : uxColors.down,
+                borderVisible: isHollowTile,
+                borderUpColor: uxColors.upBorder || uxColors.up,
+                borderDownColor: uxColors.downBorder || uxColors.down,
+                wickUpColor: uxColors.up,
+                wickDownColor: uxColors.down
             });
         } catch (e) {}
 
@@ -1944,10 +1949,12 @@
                     priceLineVisible: false
                 });
                 ch.priceScale('mc_vol').applyOptions({ scaleMargins: { top: 0.83, bottom: 0 } });
+                const volUp = uxColors.mode === 'global' ? 'rgba(16, 185, 129, 0.34)' : 'rgba(239, 68, 68, 0.32)';
+                const volDn = uxColors.mode === 'global' ? 'rgba(239, 68, 68, 0.34)' : 'rgba(59, 130, 246, 0.32)';
                 vSer.setData(candles.map(c => ({
                     time: c.time,
                     value: Number(c.volume) || 0,
-                    color: c.close >= c.open ? 'rgba(239, 68, 68, 0.32)' : 'rgba(59, 130, 246, 0.32)'
+                    color: c.close >= c.open ? volUp : volDn
                 })));
                 inst.extraSeries.push(vSer);
             } catch (e) {}
@@ -1955,7 +1962,8 @@
 
         if (markers.length) {
             markers.sort((a, b) => (typeof a.time === 'number' && typeof b.time === 'number') ? a.time - b.time : String(a.time).localeCompare(String(b.time)));
-            try { cs.setMarkers(markers.slice(-45)); } catch (e) {}
+            const markerTarget = inst.altSeries || cs;
+            try { markerTarget.setMarkers(markers.slice(-45)); } catch (e) {}
         }
 
         inst.candleByTime = new Map(candles.map(c => [String(c.time), c]));
@@ -2640,9 +2648,15 @@
     // =========================================================================
     // Formatting, Theme, Popovers & Resizer
     // =========================================================================
-    function formatPx(px, isUs) {
+    function formatPx(px, isUs, code) {
         if (!(px > 0)) return '-';
         if (isUs) return px < 1 ? `$${px.toFixed(4)}` : `$${px.toFixed(2)}`;
+        const isKrCrypto = String(code || '').toUpperCase().startsWith('KRW-') || (px < 100);
+        if (isKrCrypto && px < 1000) {
+            if (px < 0.1) return `${px.toFixed(5)}원`;
+            if (px < 10) return `${px.toFixed(4)}원`;
+            return `${px.toFixed(2)}원`;
+        }
         return `${new Intl.NumberFormat('ko-KR').format(Math.round(px))}원`;
     }
 
@@ -2823,6 +2837,7 @@
         if (window.ChartScanner && typeof window.ChartScanner.getState === 'function') {
             const st = window.ChartScanner.getState();
             (st.overseasUniverse || []).forEach(s => add(s.code || s.ticker, s.name));
+            (st.cryptoUniverse || []).forEach(s => add(s.code, s.name));
         }
         PRESET_US_TOP6.forEach(x => add(x.code, x.name));
         PRESET_KR_TOP6.forEach(x => add(x.code, x.name));
@@ -3046,7 +3061,9 @@
             let hits = t
                 ? pool.filter(x => x.code.toLowerCase().includes(t) || x.name.toLowerCase().includes(t)).slice(0, 14)
                 : [...PRESET_KR_TOP6.slice(0, 4), ...PRESET_US_TOP6.slice(0, 4)];
-            if (t && /^[a-z][a-z0-9.\-]{0,6}$/i.test(t) && !hits.some(x => x.code.toLowerCase() === t)) {
+            if (t && /^krw-[a-z0-9]{1,12}$/i.test(t) && !hits.some(x => x.code.toLowerCase() === t)) {
+                hits.unshift({ code: t.toUpperCase(), name: `${t.toUpperCase()} (업비트 코인 직접 조회)` });
+            } else if (t && /^[a-z][a-z0-9.\-]{0,6}$/i.test(t) && !hits.some(x => x.code.toLowerCase() === t)) {
                 hits.unshift({ code: t.toUpperCase(), name: `${t.toUpperCase()} (미국 직접 조회)` });
             }
             listEl.innerHTML = `
@@ -3120,7 +3137,9 @@
             let hits = t
                 ? pool.filter(x => x.code.toLowerCase().includes(t) || x.name.toLowerCase().includes(t)).slice(0, 14)
                 : [...PRESET_KR_TOP6.slice(0, 4), ...PRESET_US_TOP6.slice(0, 4)];
-            if (t && /^[a-z][a-z0-9.\-]{0,6}$/i.test(t) && !hits.some(x => x.code.toLowerCase() === t)) {
+            if (t && /^krw-[a-z0-9]{1,12}$/i.test(t) && !hits.some(x => x.code.toLowerCase() === t)) {
+                hits.unshift({ code: t.toUpperCase(), name: `${t.toUpperCase()} (업비트 코인 직접 조회)` });
+            } else if (t && /^[a-z][a-z0-9.\-]{0,6}$/i.test(t) && !hits.some(x => x.code.toLowerCase() === t)) {
                 hits.unshift({ code: t.toUpperCase(), name: `${t.toUpperCase()} (미국 직접 조회)` });
             }
             listEl.innerHTML = hits.map(x => `
@@ -3518,6 +3537,11 @@
             const mcType = state.chartType || 'candle';
             const isHollowMc = mcType === 'hollow';
             const isLineLikeMc = (mcType === 'line' || mcType === 'area' || mcType === 'baseline');
+            const mcPf = isUs
+                ? (last.close < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
+                : ((String(item.code || '').toUpperCase().startsWith('KRW-') && last.close > 0 && last.close < 1000)
+                    ? (last.close < 0.1 ? { type: 'price', precision: 5, minMove: 0.00001 } : (last.close < 10 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 }))
+                    : { type: 'price', precision: 0, minMove: 1 });
             const cSeries = chart.addCandlestickSeries({
                 visible: !isLineLikeMc,
                 upColor: isHollowMc ? 'rgba(0,0,0,0)' : uxColors.up,
@@ -3525,11 +3549,7 @@
                 borderVisible: isHollowMc,
                 borderUpColor: uxColors.upBorder, borderDownColor: uxColors.downBorder,
                 wickUpColor: uxColors.up, wickDownColor: uxColors.down,
-                priceFormat: isUs
-                    ? (last.close < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
-                    : ((String(item.code || '').toUpperCase().startsWith('KRW-') && last.close > 0 && last.close < 1000)
-                        ? (last.close < 10 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
-                        : { type: 'price', precision: 0, minMove: 1 })
+                priceFormat: mcPf
             });
             let plotBars = candles.map(c => ({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close }));
             if (mcType === 'heikin' && plotBars.length) {
@@ -3548,22 +3568,25 @@
             rec.cSeries = cSeries;
             if (isLineLikeMc && plotBars.length) {
                 const lData = plotBars.map(b => ({ time: b.time, value: b.close }));
+                const mcTopFill = uxColors.mode === 'global' ? 'rgba(16,185,129,0.22)' : 'rgba(239,68,68,0.22)';
+                const mcBotFill = uxColors.mode === 'global' ? 'rgba(239,68,68,0.22)' : 'rgba(59,130,246,0.22)';
                 let altS = null;
                 if (mcType === 'line') {
-                    altS = chart.addLineSeries({ color: '#38bdf8', lineWidth: 2 });
+                    altS = chart.addLineSeries({ color: '#38bdf8', lineWidth: 2, priceFormat: mcPf });
                 } else if (mcType === 'area') {
-                    altS = chart.addAreaSeries({ lineColor: '#38bdf8', topColor: 'rgba(56,189,248,0.3)', bottomColor: 'rgba(56,189,248,0.02)', lineWidth: 2 });
+                    altS = chart.addAreaSeries({ lineColor: '#38bdf8', topColor: 'rgba(56,189,248,0.3)', bottomColor: 'rgba(56,189,248,0.02)', lineWidth: 2, priceFormat: mcPf });
                 } else {
                     const basePx = lData[Math.max(0, lData.length - 60)].value;
                     altS = chart.addBaselineSeries({
                         baseValue: { type: 'price', price: basePx },
                         topLineColor: uxColors.up,
-                        topFillColor1: 'rgba(239,68,68,0.22)',
+                        topFillColor1: mcTopFill,
                         topFillColor2: 'rgba(0,0,0,0)',
                         bottomLineColor: uxColors.down,
                         bottomFillColor1: 'rgba(0,0,0,0)',
-                        bottomFillColor2: 'rgba(59,130,246,0.22)',
-                        lineWidth: 2
+                        bottomFillColor2: mcBotFill,
+                        lineWidth: 2,
+                        priceFormat: mcPf
                     });
                 }
                 if (altS) { altS.setData(lData); rec.altSeries = altS; }
@@ -3583,8 +3606,9 @@
                     const rawDr = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}');
                     const dList = (rawDr && rawDr.items && Array.isArray(rawDr.items[String(item.code).toUpperCase()]))
                         ? rawDr.items[String(item.code).toUpperCase()] : [];
+                    const lineHost = rec.altSeries || cSeries;
                     dList.filter(d => d && !d.hidden && d.type === 'horizontal' && Number.isFinite(Number(d.price))).slice(0, 8).forEach(d => {
-                        cSeries.createPriceLine({
+                        lineHost.createPriceLine({
                             price: Number(d.price),
                             color: d.color || '#f59e0b',
                             lineWidth: 1,
@@ -3891,15 +3915,30 @@
                     ctx.textAlign = 'left';
 
                     const tileEls = Array.from(ov.querySelectorAll('.cs-mc-tile')).slice(0, state.layout);
+                    const uxCol = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                        ? window.DajavataWorkspaceUX.getCandleColors()
+                        : { up: '#ef4444', down: '#3b82f6' };
                     tileEls.forEach((tileEl, idx) => {
-                        const r = Math.floor(idx / cols), c = idx % cols;
-                        const x = pad + c * (cellW + pad);
-                        const y = hdrH + pad + r * (cellH + pad);
+                        let x, y, tw = cellW, th = cellH;
+                        if (state.layout === 3) {
+                            if (idx === 0) { x = pad; y = hdrH + pad; tw = cellW; th = cellH * 2 + pad; }
+                            else { x = pad + cellW + pad; y = hdrH + pad + (idx - 1) * (cellH + pad); }
+                        } else if (state.layout === 5) {
+                            if (idx < 2) {
+                                const topW = Math.floor((W - pad * 3) / 2);
+                                x = pad + idx * (topW + pad); y = hdrH + pad; tw = topW; th = cellH;
+                            } else {
+                                x = pad + (idx - 2) * (cellW + pad); y = hdrH + pad + cellH + pad;
+                            }
+                        } else {
+                            const r = Math.floor(idx / cols), c = idx % cols;
+                            x = pad + c * (cellW + pad); y = hdrH + pad + r * (cellH + pad);
+                        }
                         ctx.fillStyle = isLight ? '#ffffff' : '#0f172a';
-                        ctx.fillRect(x, y, cellW, cellH);
+                        ctx.fillRect(x, y, tw, th);
                         ctx.strokeStyle = isLight ? '#cbd5e1' : 'rgba(148,163,184,0.28)';
                         ctx.lineWidth = 1.5;
-                        ctx.strokeRect(x, y, cellW, cellH);
+                        ctx.strokeRect(x, y, tw, th);
                         const nm = (tileEl.querySelector('.cs-mc-tile-name') || {}).textContent || '';
                         const cd = (tileEl.querySelector('.cs-mc-tile-code') || {}).textContent || '';
                         const tf = (tileEl.querySelector('.cs-mc-tf-pill') || {}).textContent || '';
@@ -3909,17 +3948,17 @@
                         ctx.font = 'bold 16px Pretendard, sans-serif';
                         ctx.fillText(`${nm} (${cd}) · ${tf}`, x + 14, y + 26);
                         ctx.textAlign = 'right';
-                        ctx.fillStyle = chg.startsWith('+') ? '#ef4444' : (chg.startsWith('-') ? '#3b82f6' : (isLight ? '#475569' : '#cbd5e1'));
-                        ctx.fillText(`${px} ${chg}`, x + cellW - 14, y + 26);
+                        ctx.fillStyle = chg.startsWith('+') ? uxCol.up : (chg.startsWith('-') ? uxCol.down : (isLight ? '#475569' : '#cbd5e1'));
+                        ctx.fillText(`${px} ${chg}`, x + tw - 14, y + 26);
                         ctx.textAlign = 'left';
                         const chartBox = tileEl.querySelector('.cs-mc-chart-box');
                         const subStack = tileEl.querySelector('.cs-mc-sub-stack');
                         const subVis = subStack && subStack.style.display !== 'none' && subStack.querySelectorAll('canvas').length > 0;
-                        const totalAvailH = cellH - 48;
+                        const totalAvailH = th - 48;
                         const mainDestH = subVis ? Math.round(totalAvailH * 0.72) : totalAvailH;
                         if (chartBox) {
                             const boxRect = chartBox.getBoundingClientRect();
-                            const destW = cellW - 16;
+                            const destW = tw - 16;
                             const sx = destW / Math.max(1, boxRect.width);
                             const sy = mainDestH / Math.max(1, boxRect.height);
                             chartBox.querySelectorAll('canvas').forEach(srcCv => {
@@ -4185,6 +4224,9 @@
     };
     window.addEventListener('dajavata:formula-recomputed', onFormulaChange);
     window.addEventListener('dajavata:formula-vault-changed', onFormulaChange);
+    window.addEventListener('dajavata:candle-colors-changed', () => {
+        if (state.open) renderGrid();
+    });
 
     window.addEventListener('dajavata:chart-type-changed', (ev) => {
         const nextT = ev && ev.detail && ev.detail.chartType;

@@ -2766,8 +2766,10 @@
 
             if (defaultView) defaultView.style.display = 'none';
             if (traderWorkspace) traderWorkspace.style.display = 'none';
-            if (scannerContainer) scannerContainer.style.display = 'none';
-            if (quantHubContainer) quantHubContainer.style.display = 'none';
+            if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+            else if (scannerContainer) scannerContainer.style.display = 'none';
+            if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
+            else if (quantHubContainer) quantHubContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
             if (marketNoteContainer) marketNoteContainer.style.display = 'none';
             if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();

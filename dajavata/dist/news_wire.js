@@ -1819,6 +1819,7 @@
 
     function hideAllOtherContainers() {
         if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+        if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
         const ids = [
             'default-view-container',
             'chart-scanner-container',

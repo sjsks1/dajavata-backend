@@ -2189,7 +2189,10 @@
             const rawPx = Number(a.nativeLastPrice != null ? a.nativeLastPrice : a.lastPrice) || 0;
             const unitKrw = a.isUs ? rawPx * fx : rawPx;
             const targetKrw = budget * (wPct / 100);
-            const shares = unitKrw > 0 ? Math.floor(targetKrw / unitKrw) : 0;
+            const isCryptoKrw = String(a.code || '').toUpperCase().startsWith('KRW-');
+            const shares = unitKrw > 0
+                ? (isCryptoKrw ? Number((Math.floor((targetKrw / unitKrw) * 10000) / 10000).toFixed(4)) : Math.floor(targetKrw / unitKrw))
+                : 0;
             return {
                 code: a.code,
                 name: a.name,

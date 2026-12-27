@@ -173,6 +173,7 @@
             card = document.createElement('section');
             card.id = 'qhp-yield-curve-card';
             card.className = 'qhp-card';
+            card.setAttribute('data-qhp-preserve', '1');
             bodyRoot.insertBefore(card, bodyRoot.firstChild);
         }
 
@@ -246,18 +247,25 @@
         }
 
         const readout = card.querySelector('#qhp-yc-hover-readout');
+        const showMatReadout = (idx) => {
+            if (!readout || !Number.isFinite(idx) || idx < 0 || idx >= yc.maturities.length) return;
+            const mat = yc.maturities[idx];
+            const vNow = yc.latest && yc.latest.values ? yc.latest.values[idx] : null;
+            const vW1 = yc.w1 && yc.w1.values ? yc.w1.values[idx] : null;
+            const vM1 = yc.m1 && yc.m1.values ? yc.m1.values[idx] : null;
+            const vY1 = yc.y1 && yc.y1.values ? yc.y1.values[idx] : null;
+            const fmtD = (a, b) => (typeof a === 'number' && typeof b === 'number') ? `${(a - b) >= 0 ? '+' : ''}${Math.round((a - b) * 100)}bp` : '-';
+            readout.textContent = `[${mat}] 현재 ${typeof vNow === 'number' ? vNow.toFixed(2) + '%' : '-'} · 1주전 ${fmtD(vNow, vW1)} · 1개월전 ${fmtD(vNow, vM1)} · 1년전 ${fmtD(vNow, vY1)}`;
+            card.querySelectorAll('.qhp-mat-cell').forEach((c, ci) => c.classList.toggle('is-active', ci === idx));
+        };
         card.querySelectorAll('[data-yc-idx]').forEach(rect => {
-            rect.addEventListener('mouseenter', () => {
-                const idx = Number(rect.getAttribute('data-yc-idx'));
-                if (!readout || !Number.isFinite(idx)) return;
-                const mat = yc.maturities[idx];
-                const vNow = yc.latest && yc.latest.values ? yc.latest.values[idx] : null;
-                const vW1 = yc.w1 && yc.w1.values ? yc.w1.values[idx] : null;
-                const vM1 = yc.m1 && yc.m1.values ? yc.m1.values[idx] : null;
-                const vY1 = yc.y1 && yc.y1.values ? yc.y1.values[idx] : null;
-                const fmtD = (a, b) => (typeof a === 'number' && typeof b === 'number') ? `${(a - b) >= 0 ? '+' : ''}${Math.round((a - b) * 100)}bp` : '-';
-                readout.textContent = `[${mat}] 현재 ${typeof vNow === 'number' ? vNow.toFixed(2) + '%' : '-'} · 1주전 ${fmtD(vNow, vW1)} · 1개월전 ${fmtD(vNow, vM1)} · 1년전 ${fmtD(vNow, vY1)}`;
-            });
+            const idx = Number(rect.getAttribute('data-yc-idx'));
+            rect.addEventListener('mouseenter', () => showMatReadout(idx));
+            rect.addEventListener('click', () => showMatReadout(idx));
+        });
+        card.querySelectorAll('.qhp-mat-cell').forEach((cell, ci) => {
+            cell.style.cursor = 'pointer';
+            cell.addEventListener('click', () => showMatReadout(ci));
         });
     }
 
@@ -267,12 +275,14 @@
     function renderMacroReactionsCard(mr) {
         const bodyRoot = document.getElementById('qh-body-root');
         if (!bodyRoot || !mr) return;
+        if (state.activeTab && state.activeTab !== 'quant-calendar') return;
 
         let card = document.getElementById('qhp-macro-reactions-card');
         if (!card) {
             card = document.createElement('section');
             card.id = 'qhp-macro-reactions-card';
             card.className = 'qhp-card';
+            card.setAttribute('data-qhp-preserve', '1');
             const beatBar = document.getElementById('qh-cal-beat-summary');
             if (beatBar && beatBar.parentNode) {
                 beatBar.parentNode.insertBefore(card, beatBar.nextSibling);
@@ -341,7 +351,7 @@
                                 <td>${fmtPctCell(r.ixic_1d)}</td>
                                 <td>${fmtPctCell(r.fx_1d)}</td>
                             </tr>
-                        `).join('')}
+                        `).join('') || '<tr><td colspan="7" style="text-align:center; padding:14px;" class="qhp-muted">집계된 과거 발표 반응 데이터가 아직 없습니다.</td></tr>'}
                     </tbody>
                 </table>
             </div>
@@ -358,13 +368,14 @@
     // =========================================================================
     // CS-09: 3-ETF Lump-Sum + Monthly DCA + FX-Adjusted Comparator
     // =========================================================================
-    async function fetchDailyCandles(code) {
+    async function fetchDailyCandles(code, periodType) {
         const clean = String(code || '').trim().toUpperCase();
         if (!clean) return [];
+        const pt = periodType || 'dayCandle';
         const ctrl = new AbortController();
         const tid = setTimeout(() => ctrl.abort(), 25000);
         try {
-            const res = await fetch(`${getApiHost()}/api/chart/${encodeURIComponent(clean)}?periodType=dayCandle`, { signal: ctrl.signal });
+            const res = await fetch(`${getApiHost()}/api/chart/${encodeURIComponent(clean)}?periodType=${encodeURIComponent(pt)}`, { signal: ctrl.signal });
             clearTimeout(tid);
             if (!res.ok) return [];
             const data = await res.json();
@@ -381,39 +392,72 @@
         }
     }
 
+    function computeXirrPct(cashflows) {
+        if (!Array.isArray(cashflows) || cashflows.length < 2) return null;
+        const t0 = cashflows[0].ts;
+        const yrs = cashflows.map(cf => (cf.ts - t0) / (365.25 * 86400000));
+        if (yrs[yrs.length - 1] < 0.08) return null;
+        let r = 0.08;
+        for (let iter = 0; iter < 40; iter++) {
+            let npv = 0, dnpv = 0;
+            for (let i = 0; i < cashflows.length; i++) {
+                const denom = Math.pow(1 + r, yrs[i]);
+                if (!Number.isFinite(denom) || denom <= 0) return null;
+                npv += cashflows[i].amt / denom;
+                dnpv -= (yrs[i] * cashflows[i].amt) / (denom * (1 + r));
+            }
+            if (Math.abs(npv) < 1e-6) return r * 100;
+            if (!Number.isFinite(dnpv) || Math.abs(dnpv) < 1e-10) break;
+            const nextR = r - npv / dnpv;
+            if (!Number.isFinite(nextR) || nextR <= -0.98 || nextR > 20) break;
+            r = nextR;
+        }
+        return Number.isFinite(r) ? r * 100 : null;
+    }
+
     function simulateLumpDca(candles, fxMap, isUs, lumpMan, monthlyMan, years, currencyMode) {
-        if (!Array.isArray(candles) || candles.length < 20) return null;
+        if (!Array.isArray(candles) || candles.length < 10) return null;
         const endDate = candles[candles.length - 1].date;
         const endTs = Date.parse(endDate + 'T00:00:00Z');
         const startCutoff = new Date(endTs - years * 365.25 * 86400000).toISOString().slice(0, 10);
         const slice = candles.filter(c => c.date >= startCutoff);
-        if (slice.length < 15) return null;
+        if (slice.length < 8) return null;
 
-        let lastFx = 1350;
-        const getFx = (d) => {
-            if (fxMap && fxMap.has(d)) {
-                lastFx = fxMap.get(d);
+        const hasFxData = !!(fxMap && fxMap.size > 0);
+        const applyFx = (currencyMode === 'KRW' && isUs && hasFxData);
+        let lastFx = 0;
+        if (applyFx) {
+            // Seed initial FX from the closest date on or before slice[0].date (never arbitrary 1350 jump)
+            const sortedFx = Array.from(fxMap.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+            for (let i = 0; i < sortedFx.length; i++) {
+                lastFx = sortedFx[i][1];
+                if (sortedFx[i][0] >= slice[0].date) break;
             }
-            return lastFx;
+        }
+        const getFx = (d) => {
+            if (fxMap && fxMap.has(d)) lastFx = fxMap.get(d);
+            return lastFx || 1380;
         };
 
-        const applyFx = (currencyMode === 'KRW' && isUs);
         const effPrice = (bar) => applyFx ? (bar.close * getFx(bar.date)) : bar.close;
 
         let shares = 0;
         let invested = 0;
         let lastMonth = '';
-        let peakVal = 0;
+        let peakPx = 0;
         let maxDd = 0;
         const curve = [];
+        const cashflows = [];
 
         for (let i = 0; i < slice.length; i++) {
             const bar = slice[i];
             const px = effPrice(bar);
             if (!(px > 0)) continue;
+            const barTs = Date.parse(bar.date + 'T00:00:00Z');
             if (i === 0 && lumpMan > 0) {
                 shares += lumpMan / px;
                 invested += lumpMan;
+                cashflows.push({ ts: barTs, amt: -lumpMan });
             }
             const ym = bar.date.slice(0, 7);
             if (monthlyMan > 0 && ym !== lastMonth) {
@@ -421,20 +465,26 @@
                 if (i > 0 || lumpMan === 0) {
                     shares += monthlyMan / px;
                     invested += monthlyMan;
+                    cashflows.push({ ts: barTs, amt: -monthlyMan });
                 }
             }
-            const equity = shares * px;
-            if (equity > peakVal) peakVal = equity;
-            const dd = peakVal > 0 ? ((equity - peakVal) / peakVal) * 100 : 0;
+            // Pure unit-NAV drawdown (never masked by monthly cash inflows)
+            if (px > peakPx) peakPx = px;
+            const dd = peakPx > 0 ? ((px - peakPx) / peakPx) * 100 : 0;
             if (dd < maxDd) maxDd = dd;
-            curve.push({ date: bar.date, equity, invested });
+            const equity = shares * px;
+            curve.push({ date: bar.date, ts: barTs, equity, invested });
         }
 
         if (!curve.length || invested <= 0) return null;
         const finalEq = curve[curve.length - 1].equity;
         const totalRet = ((finalEq - invested) / invested) * 100;
-        const actualYears = Math.max(0.25, (Date.parse(slice[slice.length - 1].date) - Date.parse(slice[0].date)) / (365.25 * 86400000));
-        const cagr = (Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100;
+        const actualYears = Math.max(0.25, (curve[curve.length - 1].ts - curve[0].ts) / (365.25 * 86400000));
+        cashflows.push({ ts: curve[curve.length - 1].ts, amt: finalEq });
+        const xirr = computeXirrPct(cashflows);
+        const cagr = (xirr != null && Number.isFinite(xirr))
+            ? xirr
+            : ((Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100);
 
         return {
             startDate: slice[0].date,
@@ -445,7 +495,8 @@
             cagr,
             maxDd,
             curve,
-            fxAdjusted: applyFx
+            fxAdjusted: applyFx,
+            fxFailed: (currencyMode === 'KRW' && isUs && !hasFxData)
         };
     }
 
@@ -464,17 +515,23 @@
 
         let minV = Infinity;
         let maxV = -Infinity;
+        let minTs = Infinity;
+        let maxTs = -Infinity;
         valid.forEach(r => {
             r.sim.curve.forEach(pt => {
                 if (pt.equity < minV) minV = pt.equity;
                 if (pt.equity > maxV) maxV = pt.equity;
                 if (pt.invested < minV) minV = pt.invested;
                 if (pt.invested > maxV) maxV = pt.invested;
+                if (pt.ts < minTs) minTs = pt.ts;
+                if (pt.ts > maxTs) maxTs = pt.ts;
             });
         });
-        if (!Number.isFinite(minV) || !Number.isFinite(maxV)) return '';
+        if (!Number.isFinite(minV) || !Number.isFinite(maxV) || !Number.isFinite(minTs)) return '';
         const span = Math.max(1, maxV - minV);
+        const tsSpan = Math.max(86400000, maxTs - minTs);
         const yAt = (v) => padT + (1 - (v - minV) / span) * plotH;
+        const xAt = (ts) => padL + ((ts - minTs) / tsSpan) * plotW;
 
         const isLight = document.body.classList.contains('light-theme');
         const gridColor = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(148, 163, 184, 0.18)';
@@ -485,41 +542,39 @@
             const val = minV + (span * i) / 4;
             const y = yAt(val);
             gridSvg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1"/>`;
-            gridSvg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisText}" font-size="10.5" font-weight="600">${Math.round(val).toLocaleString('ko-KR')}만</text>`;
+            gridSvg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisText}" font-size="11.5" font-weight="600">${Math.round(val).toLocaleString('ko-KR')}만</text>`;
         }
 
-        // Principal baseline (dashed gray) from first valid series
-        const baseCurve = valid[0].sim.curve;
+        // Principal baseline (dashed gray) from longest valid series
+        const baseCurve = valid.reduce((a, b) => (b.sim.curve.length > a.sim.curve.length ? b : a), valid[0]).sim.curve;
         const stepB = Math.max(1, Math.floor(baseCurve.length / 90));
         const basePts = [];
         for (let i = 0; i < baseCurve.length; i += stepB) {
-            const x = padL + (i / (baseCurve.length - 1)) * plotW;
-            basePts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${yAt(baseCurve[i].invested).toFixed(1)}`);
+            basePts.push(`${i === 0 ? 'M' : 'L'}${xAt(baseCurve[i].ts).toFixed(1)},${yAt(baseCurve[i].invested).toFixed(1)}`);
         }
         const lastIdx = baseCurve.length - 1;
-        basePts.push(`L${(padL + plotW).toFixed(1)},${yAt(baseCurve[lastIdx].invested).toFixed(1)}`);
+        basePts.push(`L${xAt(baseCurve[lastIdx].ts).toFixed(1)},${yAt(baseCurve[lastIdx].invested).toFixed(1)}`);
         let linesSvg = `<path d="${basePts.join(' ')}" fill="none" stroke="${axisText}" stroke-width="1.5" stroke-dasharray="4,4"/>`;
 
-        valid.forEach((r, sIdx) => {
+        valid.forEach((r) => {
             const c = r.sim.curve;
             const step = Math.max(1, Math.floor(c.length / 100));
             const pts = [];
             for (let i = 0; i < c.length; i += step) {
-                const x = padL + (i / (c.length - 1)) * plotW;
-                pts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${yAt(c[i].equity).toFixed(1)}`);
+                pts.push(`${i === 0 ? 'M' : 'L'}${xAt(c[i].ts).toFixed(1)},${yAt(c[i].equity).toFixed(1)}`);
             }
-            pts.push(`L${(padL + plotW).toFixed(1)},${yAt(c[c.length - 1].equity).toFixed(1)}`);
-            linesSvg += `<path d="${pts.join(' ')}" fill="none" stroke="${ETF_COLORS[sIdx % ETF_COLORS.length]}" stroke-width="2.6" stroke-linecap="round"/>`;
+            pts.push(`L${xAt(c[c.length - 1].ts).toFixed(1)},${yAt(c[c.length - 1].equity).toFixed(1)}`);
+            linesSvg += `<path d="${pts.join(' ')}" fill="none" stroke="${r.color || ETF_COLORS[0]}" stroke-width="2.6" stroke-linecap="round"/>`;
         });
 
-        const dStart = baseCurve[0].date;
-        const dEnd = baseCurve[baseCurve.length - 1].date;
+        const dStart = new Date(minTs).toISOString().slice(0, 10);
+        const dEnd = new Date(maxTs).toISOString().slice(0, 10);
         return `
             <svg viewBox="0 0 ${W} ${H}" class="qhp-svg-chart" role="img" aria-label="ETF 3종 거치 및 적립식 수익률 비교 곡선">
                 ${gridSvg}
                 ${linesSvg}
-                <text x="${padL}" y="${H - 8}" fill="${axisText}" font-size="11" font-weight="600">${esc(dStart)}</text>
-                <text x="${W - padR}" y="${H - 8}" text-anchor="end" fill="${axisText}" font-size="11" font-weight="600">${esc(dEnd)}</text>
+                <text x="${padL}" y="${H - 8}" fill="${axisText}" font-size="11.5" font-weight="600">${esc(dStart)}</text>
+                <text x="${W - padR}" y="${H - 8}" text-anchor="end" fill="${axisText}" font-size="11.5" font-weight="600">${esc(dEnd)}</text>
             </svg>
         `;
     }
@@ -532,15 +587,23 @@
             renderEtfCompareCard();
             return;
         }
+        const lumpV = Math.max(0, Number(state.etfLumpMan) || 0);
+        const monthlyV = Math.max(0, Number(state.etfMonthlyMan) || 0);
+        if (lumpV <= 0 && monthlyV <= 0) {
+            state.etfError = '초기 거치금 또는 월 적립금 중 하나 이상을 0보다 크게 입력해 주세요.';
+            renderEtfCompareCard();
+            return;
+        }
         state.etfBusy = true;
         state.etfError = '';
         renderEtfCompareCard();
 
         try {
             const needFx = state.etfCurrency === 'KRW' && tickers.some(isUsCode);
+            const ptForYears = state.etfYears >= 5 ? 'weekCandle' : 'dayCandle';
             const [fxCandles, ...seriesList] = await Promise.all([
-                needFx ? fetchDailyCandles('KRW=X') : Promise.resolve([]),
-                ...tickers.map(fetchDailyCandles)
+                needFx ? fetchDailyCandles('KRW=X', ptForYears) : Promise.resolve([]),
+                ...tickers.map(t => fetchDailyCandles(t, ptForYears))
             ]);
             const fxMap = new Map();
             fxCandles.forEach(b => fxMap.set(b.date, b.close));
@@ -552,15 +615,15 @@
                     seriesList[idx],
                     fxMap,
                     isUsCode(code),
-                    Math.max(0, Number(state.etfLumpMan) || 0),
-                    Math.max(0, Number(state.etfMonthlyMan) || 0),
+                    lumpV,
+                    monthlyV,
                     state.etfYears,
                     state.etfCurrency
                 )
             }));
 
             if (!results.some(r => r.sim)) {
-                state.etfError = '실측 일봉 시세를 불러오지 못했습니다. 티커를 확인하거나 잠시 후 다시 실행해 주세요.';
+                state.etfError = '실측 시세를 불러오지 못했습니다. 티커를 확인하거나 잠시 후 다시 실행해 주세요.';
                 state.etfResult = null;
             } else {
                 state.etfResult = results;
@@ -570,19 +633,21 @@
             state.etfResult = null;
         } finally {
             state.etfBusy = false;
-            renderEtfCompareCard();
+            if (state.activeTab === 'quant-etf-finder') renderEtfCompareCard();
         }
     }
 
     function renderEtfCompareCard() {
         const bodyRoot = document.getElementById('qh-body-root');
         if (!bodyRoot) return;
+        if (state.activeTab && state.activeTab !== 'quant-etf-finder') return;
 
         let card = document.getElementById('qhp-etf-compare-card');
         if (!card) {
             card = document.createElement('section');
             card.id = 'qhp-etf-compare-card';
             card.className = 'qhp-card';
+            card.setAttribute('data-qhp-preserve', '1');
             bodyRoot.insertBefore(card, bodyRoot.firstChild);
         }
 
@@ -613,7 +678,7 @@
                                         }
                                         return `
                                             <tr>
-                                                <td><span class="qhp-swatch" style="background:${r.color};"></span><strong>${esc(r.code)}</strong>${r.sim.fxAdjusted ? ' <span class="qhp-fx-tag">환율반영</span>' : ''}</td>
+                                                <td><span class="qhp-swatch" style="background:${r.color};"></span><strong>${esc(r.code)}</strong>${r.sim.fxAdjusted ? ' <span class="qhp-fx-tag">환율반영</span>' : (r.sim.fxFailed ? ' <span class="qhp-muted" style="font-size:10.5px;">(환율 미수신)</span>' : '')}</td>
                                                 <td class="qhp-date-cell">${esc(r.sim.startDate)}~${esc(r.sim.endDate)}</td>
                                                 <td>${fmtManwon(r.sim.invested)}</td>
                                                 <td><strong>${fmtManwon(r.sim.finalEquity)}</strong></td>
@@ -717,9 +782,13 @@
             .then(d => {
                 const mr = d && d.calendar && d.calendar.macroEventReactions;
                 if (mr) state.mrFallbackCache = mr;
+                else state.mrFetchPromise = null;
                 return state.mrFallbackCache;
             })
-            .catch(() => null);
+            .catch(() => {
+                state.mrFetchPromise = null;
+                return null;
+            });
         return state.mrFetchPromise;
     }
 
@@ -727,6 +796,7 @@
         const d = detail || {};
         if (d.cache) state.lastCache = d.cache;
         const tab = d.tab || '';
+        state.activeTab = tab;
         const cache = state.lastCache || {};
 
         if (tab === 'quant-money-flow') {
@@ -738,7 +808,7 @@
                 renderMacroReactionsCard(mr);
             } else {
                 fetchMacroReactionsFallback().then(loaded => {
-                    if (loaded && document.getElementById('qh-body-root')) {
+                    if (loaded && state.activeTab === 'quant-calendar' && document.getElementById('qh-body-root')) {
                         renderMacroReactionsCard(loaded);
                     }
                 });
@@ -766,4 +836,13 @@
         runEtfComparison,
         getState: () => ({ ...state })
     };
+
+    // [v174 P0-06] Self-bootstrap if quant_hub.js already rendered before this script loaded
+    if (window.QuantHub && !window.QuantHub.__isStub && document.getElementById('qh-body-root')) {
+        const activeBtn = document.querySelector('#quant-hub-container .qh-tab-btn.active');
+        const curTab = activeBtn ? activeBtn.getAttribute('data-qh-tab') : '';
+        if (curTab) {
+            onQuantRendered({ tab: curTab, cache: (window.QuantHub.getCache && window.QuantHub.getCache()) || null });
+        }
+    }
 })();

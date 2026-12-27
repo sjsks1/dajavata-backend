@@ -2479,6 +2479,7 @@
 
     function hideOtherViews() {
         if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+        if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
         ['default-view-container', 'chart-scanner-container', 'trader-workspace-container', 'quant-hub-container', 'community-hub-container', 'pro-workspace-container', 'news-wire-container'].forEach((id) => {
             const el = document.getElementById(id);
             if (el) el.style.display = 'none';

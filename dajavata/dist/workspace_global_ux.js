@@ -129,14 +129,17 @@
         } else {
             document.body.classList.remove('oled-black-theme');
         }
+        document.body.classList.toggle('global-colors-theme', !!p.globalColors);
         try {
             window.dispatchEvent(new CustomEvent('dajavata:candle-colors-changed', { detail: getCandleColors() }));
         } catch (e) {}
     }
 
     function getBookmarks() {
-        const list = safeReadJson(BOOKMARKS_KEY, null);
-        if (!Array.isArray(list) || !list.length) return DEFAULT_BOOKMARKS.slice();
+        const raw = localStorage.getItem(BOOKMARKS_KEY);
+        if (raw === null) return DEFAULT_BOOKMARKS.slice();
+        const list = safeReadJson(BOOKMARKS_KEY, []);
+        if (!Array.isArray(list)) return DEFAULT_BOOKMARKS.slice();
         return list.filter(x => x && x.name && sanitizeExternalUrl(x.url)).slice(0, 16);
     }
 
@@ -210,14 +213,20 @@
     }
 
     function fetchMacroCalendarOnce() {
-        if (_macroEventsCache) return Promise.resolve(_macroEventsCache);
+        if (_macroEventsCache && _macroEventsCache.length) return Promise.resolve(_macroEventsCache);
         if (_macroFetchPromise) return _macroFetchPromise;
         _macroFetchPromise = fetch('data/quant_hub_calendar.json', { cache: 'default' })
             .then(r => (r.ok ? r.json() : null))
             .then(data => {
-                const rawList = (data && data.calendar && Array.isArray(data.calendar.us_economic))
-                    ? data.calendar.us_economic
-                    : [];
+                const cal = (data && data.calendar) || {};
+                const rawList = [];
+                if (Array.isArray(cal.us_economic)) rawList.push(...cal.us_economic);
+                if (cal.months && typeof cal.months === 'object') {
+                    Object.values(cal.months).forEach(mObj => {
+                        if (mObj && Array.isArray(mObj.economic)) rawList.push(...mObj.economic);
+                    });
+                }
+                const seen = new Set();
                 _macroEventsCache = rawList
                     .filter(ev => ev && ev.t && isHighImpactEvent(ev))
                     .map(ev => ({
@@ -226,13 +235,20 @@
                         rawTitle: String(ev.event || ''),
                         koTitle: translateMacroTitle(ev.event)
                     }))
-                    .filter(x => Number.isFinite(x.ts))
+                    .filter(x => {
+                        if (!Number.isFinite(x.ts)) return false;
+                        const k = `${x.ts}|${x.rawTitle}`;
+                        if (seen.has(k)) return false;
+                        seen.add(k);
+                        return true;
+                    })
                     .sort((a, b) => a.ts - b.ts);
+                if (!_macroEventsCache.length) _macroFetchPromise = null;
                 return _macroEventsCache;
             })
             .catch(() => {
-                _macroEventsCache = [];
-                return _macroEventsCache;
+                _macroFetchPromise = null;
+                return [];
             });
         return _macroFetchPromise;
     }
@@ -262,12 +278,12 @@
     function openMacroCalendarForEvent(dateStr) {
         const go = () => {
             if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
-                window.QuantHub.navigate('quant-calendar', { market: 'US' });
+                window.QuantHub.navigate('quant-calendar', { market: 'US', calCategory: 'economic', calDate: dateStr });
                 if (dateStr) {
                     setTimeout(() => {
                         const cell = document.querySelector(`.qh-cal-cell[data-cal-date="${dateStr}"]`);
                         if (cell) cell.click();
-                    }, 380);
+                    }, 420);
                 }
             }
         };
@@ -299,7 +315,7 @@
         if (document.hidden) return;
         const nextEv = getNextMacroEvent();
         const homeAnchor = document.getElementById('mh-session-countdown-pill');
-        const qhAnchor = document.querySelector('#quant-hub-container .qh-header-meta, #quant-hub-container .qh-market-toggle');
+        const qhAnchor = document.querySelector('#quant-hub-container .qh-market-switch, #quant-hub-container .qh-controls-right');
 
         if (!nextEv) {
             ['dj-macro-cd-home', 'dj-macro-cd-qh'].forEach(id => {
@@ -371,7 +387,7 @@
                     <button type="button" class="dj-ux-switch-btn${prefs.oledBlack && !isLight ? ' active' : ''}" id="dj-ux-oled-btn">${prefs.oledBlack && !isLight ? 'ON' : 'OFF'}</button>
                 </div>
                 <div class="dj-ux-toggle-row">
-                    <span>🌍 차트 색상 (한국 빨강↑ ↔ 글로벌 초록↑)</span>
+                    <span>🌍 차트·시세 색상 (한국 빨강↑ ↔ 글로벌 초록↑)</span>
                     <button type="button" class="dj-ux-switch-btn${prefs.globalColors ? ' active' : ''}" id="dj-ux-color-btn">${prefs.globalColors ? '글로벌 초록↑' : '한국 빨강↑'}</button>
                 </div>
             </div>
@@ -391,12 +407,21 @@
             const box = document.getElementById('dj-ux-bm-list');
             if (!box) return;
             const cur = getBookmarks();
-            box.innerHTML = cur.map((b, idx) => `
-                <span class="dj-ux-bm-chip">
-                    <a href="${escHtml(b.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:none;">${escHtml(b.name)} ↗</a>
-                    <button type="button" class="dj-ux-bm-del" data-bm-del="${idx}" title="삭제" aria-label="${escHtml(b.name)} 삭제">×</button>
-                </span>
-            `).join('');
+            box.innerHTML = cur.length
+                ? cur.map((b, idx) => `
+                    <span class="dj-ux-bm-chip">
+                        <a href="${escHtml(b.url)}" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:none;">${escHtml(b.name)} ↗</a>
+                        <button type="button" class="dj-ux-bm-del" data-bm-del="${idx}" title="삭제" aria-label="${escHtml(b.name)} 삭제">×</button>
+                    </span>
+                `).join('')
+                : `<span style="font-size:11.5px; color:#94a3b8;">바로가기가 비어 있습니다. <button type="button" id="dj-ux-bm-reset" style="background:none;border:none;color:#38bdf8;cursor:pointer;font-size:11.5px;text-decoration:underline;padding:0;">기본 6종 복원</button></span>`;
+            const resetBm = document.getElementById('dj-ux-bm-reset');
+            if (resetBm) {
+                resetBm.addEventListener('click', () => {
+                    setBookmarks(DEFAULT_BOOKMARKS.slice());
+                    renderBmChips();
+                });
+            }
             box.querySelectorAll('[data-bm-del]').forEach(btn => {
                 btn.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -416,8 +441,10 @@
         if (oledBtn) {
             oledBtn.addEventListener('click', () => {
                 const cur = getPrefs();
-                const nextOled = !cur.oledBlack;
-                if (nextOled && document.body.classList.contains('light-theme')) {
+                const isLightNow = document.body.classList.contains('light-theme');
+                const currentlyActive = cur.oledBlack && !isLightNow;
+                const nextOled = !currentlyActive;
+                if (nextOled && isLightNow) {
                     const themeBtn = document.getElementById('footer-theme-toggle');
                     if (themeBtn) themeBtn.click();
                 }
@@ -446,8 +473,15 @@
                 const urlEl = document.getElementById('dj-ux-bm-url');
                 const nm = String(nameEl && nameEl.value || '').trim();
                 const url = sanitizeExternalUrl(urlEl && urlEl.value || '');
-                if (!nm || !url) return;
+                if (!nm || !url) {
+                    if (urlEl) { urlEl.placeholder = 'https:// 로 시작하는 유효한 주소를 입력'; urlEl.focus(); }
+                    return;
+                }
                 const next = getBookmarks();
+                if (next.length >= 16) {
+                    if (nameEl) { nameEl.value = ''; nameEl.placeholder = '최대 16개까지 등록 가능'; }
+                    return;
+                }
                 next.push({ name: nm, url });
                 setBookmarks(next);
                 if (nameEl) nameEl.value = '';
@@ -504,18 +538,10 @@
         applyThemeAndColorPrefs(getPrefs());
         mountFooterUxButton();
         startMacroCountdown();
-        // Watch for async Home / QuantHub renders to attach countdown pill automatically
-        const mo = new MutationObserver(() => {
-            if (document.getElementById('mh-session-countdown-pill') && !document.getElementById('dj-macro-cd-home')) {
-                updateMacroCountdownPills();
-            }
-            if (document.querySelector('#quant-hub-container .qh-market-toggle') && !document.getElementById('dj-macro-cd-qh')) {
-                updateMacroCountdownPills();
-            }
-        });
-        if (document.body) {
-            mo.observe(document.body, { childList: true, subtree: true });
-        }
+        // Event-driven mounting & theme/vault sync (replaces heavy document.body subtree MutationObserver)
+        window.addEventListener('dajavata:quant-rendered', () => updateMacroCountdownPills());
+        window.addEventListener('dajavata:theme-changed', () => applyThemeAndColorPrefs(getPrefs()));
+        window.addEventListener('dajavata:vault-restored', () => applyThemeAndColorPrefs(getPrefs()));
     }
 
     window.DajavataWorkspaceUX = {

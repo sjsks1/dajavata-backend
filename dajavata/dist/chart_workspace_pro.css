@@ -266,9 +266,13 @@ body.light-theme .dj-ux-bm-add input {
     cursor: pointer;
 }
 
-/* ---------- 3. OLED Pure Black Theme (Non-Light Additive Override) ---------- */
+/* ---------- 3. OLED Pure Black Theme (Real Design Tokens + All Containers) ---------- */
 body.oled-black-theme:not(.light-theme) {
     background: #000000 !important;
+    --bg-dark: #000000;
+    --bg-sidebar: #000000;
+    --bg-card: #07080d;
+    --bg-card-hover: #0e1118;
     --bg-primary: #000000;
     --bg-secondary: #050507;
     --card-bg: #07080c;
@@ -276,18 +280,75 @@ body.oled-black-theme:not(.light-theme) {
 
 body.oled-black-theme:not(.light-theme) .sidebar,
 body.oled-black-theme:not(.light-theme) .main-content,
-body.oled-black-theme:not(.light-theme) .cs-container,
-body.oled-black-theme:not(.light-theme) .cs-sidebar,
+body.oled-black-theme:not(.light-theme) .chart-scanner-container,
+body.oled-black-theme:not(.light-theme) .cs-stock-panel,
 body.oled-black-theme:not(.light-theme) .cs-chart-panel,
-body.oled-black-theme:not(.light-theme) .cs-chart-wrapper {
+body.oled-black-theme:not(.light-theme) .cs-chart-wrapper,
+body.oled-black-theme:not(.light-theme) .quant-hub-container,
+body.oled-black-theme:not(.light-theme) .trader-workspace-container,
+body.oled-black-theme:not(.light-theme) .mn-container,
+body.oled-black-theme:not(.light-theme) .nw-container,
+body.oled-black-theme:not(.light-theme) .dajavata-global-footer {
     background: #000000 !important;
 }
 
 body.oled-black-theme:not(.light-theme) .cs-stock-item,
 body.oled-black-theme:not(.light-theme) .mh-card,
-body.oled-black-theme:not(.light-theme) .qh-card {
+body.oled-black-theme:not(.light-theme) .qh-kpi-card,
+body.oled-black-theme:not(.light-theme) .qh-table-card,
+body.oled-black-theme:not(.light-theme) .qhp-card,
+body.oled-black-theme:not(.light-theme) .qhp-ws-strip,
+body.oled-black-theme:not(.light-theme) .tw-section-card {
     background: #07080d !important;
     border-color: rgba(148, 163, 184, 0.22) !important;
+}
+
+/* ---------- 3.5. Site-Wide Global Color Flip (Choice 1: Green↑ / Red↓ across Charts & Badges) ---------- */
+body.global-colors-theme {
+    --pos: #10b981;
+    --neg: #ef4444;
+}
+
+body.global-colors-theme .text-up,
+body.global-colors-theme .qhp-up,
+body.global-colors-theme .qh-pos {
+    color: #10b981 !important;
+}
+
+body.global-colors-theme .text-down,
+body.global-colors-theme .qhp-down,
+body.global-colors-theme .qh-neg {
+    color: #ef4444 !important;
+}
+
+body.light-theme.global-colors-theme .text-up,
+body.light-theme.global-colors-theme .qhp-up,
+body.light-theme.global-colors-theme .qh-pos {
+    color: #047857 !important;
+}
+
+body.light-theme.global-colors-theme .text-down,
+body.light-theme.global-colors-theme .qhp-down,
+body.light-theme.global-colors-theme .qh-neg {
+    color: #dc2626 !important;
+}
+
+@keyframes cwpPriceFlashUpGlobal {
+    0% { background: rgba(16, 185, 129, 0.32); }
+    100% { background: transparent; }
+}
+
+@keyframes cwpPriceFlashDownGlobal {
+    0% { background: rgba(239, 68, 68, 0.32); }
+    100% { background: transparent; }
+}
+
+body.global-colors-theme .cwp-flash-up {
+    animation-name: cwpPriceFlashUpGlobal;
+}
+
+body.global-colors-theme .cwp-flash-down {
+    animation-name: cwpPriceFlashDownGlobal;
 }
 
 /* ---------- 4. CS-01 Scanner Multi-Tab Strip & 4-Color Flags ---------- */
@@ -352,6 +413,21 @@ body.light-theme .cwp-tab-chip.active {
     font-size: 11px;
     cursor: pointer;
     padding: 0 2px;
+    line-height: 1;
+}
+
+body.light-theme .cwp-tab-close {
+    color: #475569;
+}
+
+body.light-theme .cwp-flag-dot-btn {
+    background: #f1f5f9 !important;
+    border-color: #cbd5e1 !important;
+    color: #334155 !important;
+}
+
+.cwp-tab-pin-ico {
+    font-size: 10px;
     line-height: 1;
 }
 
@@ -857,8 +933,68 @@ body.light-theme .cs-mc-sync-bar {
         right: 8px;
     }
 
+    .cwp-type-select {
+        height: auto !important;
+        min-height: 36px;
+        padding: 4px 10px;
+    }
+
+    .dj-ux-pop {
+        bottom: calc(68px + env(safe-area-inset-bottom, 0px)) !important;
+        z-index: 13000 !important;
+    }
+
+    .dj-ux-bm-add {
+        grid-template-columns: 1fr !important;
+    }
+
     .dj-ux-bm-add input {
         font-size: 16px;
+    }
+
+    #cwp-flag-bar,
+    .cwp-flag-bar,
+    #cwp-quick-filter-bar,
+    .cwp-quick-filter-bar {
+        flex-wrap: nowrap !important;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    #cwp-flag-bar > *,
+    .cwp-flag-bar > *,
+    #cwp-quick-filter-bar > *,
+    .cwp-quick-filter-bar > * {
+        flex-shrink: 0;
+    }
+
+    .qhp-chart-box {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .qhp-chart-box .qhp-svg-chart {
+        min-width: 520px;
+    }
+
+    .qhp-table-wrap {
+        position: relative;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .qhp-table th:first-child,
+    .qhp-table td:first-child {
+        position: sticky;
+        left: 0;
+        z-index: 2;
+        background: var(--bg-card, #111827);
+    }
+
+    body.light-theme .qhp-table th:first-child,
+    body.light-theme .qhp-table td:first-child {
+        background: #ffffff;
     }
 }
 

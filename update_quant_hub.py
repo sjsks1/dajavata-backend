@@ -992,12 +992,14 @@ def build_macro_event_reactions(cal_obj):
     """Compute historical +1D / +5D real market reactions (KOSPI/SPX/IXIC/KRW) after FOMC & US CPI."""
     today_iso = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d")
 
-    # Verified official 2025-2026 FOMC decision & US CPI release dates (augmented by live calendar)
+    # Verified official 2025-2027 FOMC decision & US CPI release dates (augmented by all calendar months)
     fomc_dates = {
         "2025-01-29", "2025-03-19", "2025-05-07", "2025-06-18",
         "2025-07-30", "2025-09-17", "2025-10-29", "2025-12-10",
         "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17",
         "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+        "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09",
+        "2027-07-28", "2027-09-15", "2027-10-27", "2027-12-08",
     }
     cpi_dates = {
         "2025-01-15", "2025-02-12", "2025-03-12", "2025-04-10",
@@ -1006,10 +1008,16 @@ def build_macro_event_reactions(cal_obj):
         "2026-01-14", "2026-02-11", "2026-03-11", "2026-04-14",
         "2026-05-12", "2026-06-10", "2026-07-14", "2026-08-12",
         "2026-09-10", "2026-10-14", "2026-11-12", "2026-12-10",
+        "2027-01-13", "2027-02-10", "2027-03-10", "2027-04-13",
+        "2027-05-12", "2027-06-10", "2027-07-14", "2027-08-11",
+        "2027-09-14", "2027-10-13", "2027-11-10", "2027-12-10",
     }
 
-    econ = (cal_obj or {}).get("us_economic") or []
-    for ev in econ:
+    all_econ = list((cal_obj or {}).get("us_economic") or [])
+    for m_obj in ((cal_obj or {}).get("months") or {}).values():
+        if isinstance(m_obj, dict) and isinstance(m_obj.get("economic"), list):
+            all_econ.extend(m_obj.get("economic") or [])
+    for ev in all_econ:
         if not isinstance(ev, dict):
             continue
         t_str = str(ev.get("t") or "")[:10]
@@ -1032,7 +1040,7 @@ def build_macro_event_reactions(cal_obj):
                 return []
             ts_list = res[0].get("timestamp") or []
             closes = ((res[0].get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
-            tz_off = 9 if sym == "^KS11" else -5
+            tz_off = 9 if sym == "^KS11" else (0 if sym == "KRW=X" else -5)
             out = []
             seen_d = set()
             for t, c in zip(ts_list, closes):
@@ -2179,7 +2187,7 @@ def main():
             payload["calendar"]["months"] = prev_months
 
     prev_mf = prev_cache.get("money_flow") or {}
-    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "fedRate", "treasuryYields", "vixSeries", "rrpSeries", "spxSeries"):
+    for mf_key in ("mmf", "m2Monthly", "netLiquidity", "krDepositSeries", "krM2Series", "krLatestIpos", "ipoLatest", "ipoLatestAll", "fedRate", "treasuryYields", "treasuryYieldCurve", "vixSeries", "rrpSeries", "spxSeries"):
         cur_v = payload["money_flow"].get(mf_key)
         prev_v = prev_mf.get(mf_key)
         cur_n = len(cur_v) if isinstance(cur_v, (list, dict)) else (1 if cur_v else 0)
@@ -2225,6 +2233,14 @@ def main():
             return [_clean_nan_rec(v) for v in obj]
         return obj
 
+    # [v174 P1-12] Build macroEventReactions BEFORE NaN clean with prev_cache empty-overwrite safeguard
+    _mr_live = build_macro_event_reactions(payload.get("calendar"))
+    _mr_prev = prev_cal.get("macroEventReactions")
+    if _mr_live and (_mr_live.get("fomc") or _mr_live.get("cpi")):
+        payload["calendar"]["macroEventReactions"] = _mr_live
+    elif _mr_prev:
+        payload["calendar"]["macroEventReactions"] = _mr_prev
+
     payload = _clean_nan_rec(payload)
 
     # [v140 Upgrade 1] 경량 분할 캐시 생성 (KR / US / Calendar) + 통합 quant_hub_cache.json 압축(-296KB) 동시 저장
@@ -2241,12 +2257,6 @@ def main():
         kr_split["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in _SHARED_MF_KEYS}
         us_split["money_flow"] = {k: mf.get(k) for k in mf if not k.startswith("kr")}
         cal_raw = dict(full_payload.get("calendar") or {})
-        if not cal_raw.get("macroEventReactions"):
-            _mr = build_macro_event_reactions(cal_raw)
-            if _mr:
-                cal_raw["macroEventReactions"] = _mr
-                if isinstance(full_payload.get("calendar"), dict):
-                    full_payload["calendar"]["macroEventReactions"] = _mr
         cal_split = dict(meta_hdr)
         cal_split["calendar"] = cal_raw
         return {

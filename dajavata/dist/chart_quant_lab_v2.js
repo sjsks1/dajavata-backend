@@ -280,7 +280,14 @@
 
     function fmtPx(p) {
         if (!Number.isFinite(p)) return '-';
-        if (state.isOverseas) return '$' + (Math.abs(p) >= 100 ? p.toFixed(2) : p.toFixed(2));
+        if (state.isOverseas) return '$' + (Math.abs(p) > 0 && Math.abs(p) < 1 ? p.toFixed(4) : p.toFixed(2));
+        const a = Math.abs(p);
+        const isCrypto = String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-');
+        if ((isCrypto || a < 100) && a > 0 && a < 1000) {
+            if (a < 0.1) return p.toFixed(5) + '원';
+            if (a < 10) return p.toFixed(4) + '원';
+            return p.toFixed(2) + '원';
+        }
         return Math.round(p).toLocaleString('ko-KR') + '원';
     }
 

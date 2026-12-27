@@ -424,29 +424,33 @@
         }
         const ser = series || state.seriesRef;
         if (!ser || typeof ser.applyOptions !== 'function') return;
-        if (state._hollowAppliedSeries === ser && state._hollowAppliedState === shouldHollow) return;
+        const uxColors = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+            ? window.DajavataWorkspaceUX.getCandleColors()
+            : { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6', mode: 'kr' };
+        const colorKey = `${shouldHollow}|${uxColors.up}|${uxColors.down}`;
+        if (state._hollowAppliedSeries === ser && state._hollowAppliedState === colorKey) return;
         try {
             if (shouldHollow) {
                 ser.applyOptions({
                     upColor: 'rgba(0, 0, 0, 0)',
                     downColor: 'rgba(0, 0, 0, 0)',
                     borderVisible: true,
-                    borderUpColor: '#ef4444',
-                    borderDownColor: '#3b82f6',
-                    wickUpColor: '#ef4444',
-                    wickDownColor: '#3b82f6'
+                    borderUpColor: uxColors.upBorder || uxColors.up,
+                    borderDownColor: uxColors.downBorder || uxColors.down,
+                    wickUpColor: uxColors.up,
+                    wickDownColor: uxColors.down
                 });
             } else {
                 ser.applyOptions({
-                    upColor: '#ef4444',
-                    downColor: '#3b82f6',
+                    upColor: uxColors.up,
+                    downColor: uxColors.down,
                     borderVisible: false,
-                    wickUpColor: '#ef4444',
-                    wickDownColor: '#3b82f6'
+                    wickUpColor: uxColors.up,
+                    wickDownColor: uxColors.down
                 });
             }
             state._hollowAppliedSeries = ser;
-            state._hollowAppliedState = shouldHollow;
+            state._hollowAppliedState = colorKey;
         } catch (e) {}
     }
 
@@ -4857,6 +4861,10 @@
         closeActiveModal();
         closeParamPop();
     }
+
+    window.addEventListener('dajavata:candle-colors-changed', () => {
+        if (state.seriesRef) applyHollowCandleMode(state.seriesRef);
+    });
 
     window.ChartFormulaStudio = {
         VERSION: '3.7.0',

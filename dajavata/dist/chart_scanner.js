@@ -1753,14 +1753,16 @@
                     stock.prevClose = prevC.close;
                     stock.change = isOv ? parseFloat((lastC.close - prevC.close).toFixed(2)) : Math.round(lastC.close - prevC.close);
                     syncDailyChangeRateConsistent(stock, liveDayChangePct, lastC.time, isOv);
-                } else if ((tf.endsWith('m') || tf.endsWith('h')) && stock.prevClose > 0) {
+                } else if ((tf.endsWith('m') || tf.endsWith('h')) && stock.prevClose > 0 && !stock.isCrypto && !String(stock.code || '').toUpperCase().startsWith('KRW-')) {
                     const liveIntradayPct = parseFloat((((lastC.close - stock.prevClose) / stock.prevClose) * 100).toFixed(2));
                     stock.changeRate = liveIntradayPct;
                     stock.dailyChangeRate = liveIntradayPct;
                 }
-                stock.stopPrice = isOv ? parseFloat((lastC.close * stopRatio).toFixed(2)) : Math.round(lastC.close * stopRatio);
+                const _isCrCache = !!(stock.isCrypto || String(stock.code || '').toUpperCase().startsWith('KRW-'));
+                const _rPxCache = (v) => (isOv || (_isCrCache && lastC.close < 1000)) ? Number(v.toFixed(lastC.close < 0.1 ? 5 : (lastC.close < 10 ? 4 : 2))) : Math.round(v);
+                stock.stopPrice = _rPxCache(lastC.close * stopRatio);
                 stock.stopLoss = stock.stopPrice;
-                stock.targetPrice = isOv ? parseFloat((lastC.close * targetRatio).toFixed(2)) : Math.round(lastC.close * targetRatio);
+                stock.targetPrice = _rPxCache(lastC.close * targetRatio);
             }
             return ds;
         }
@@ -1885,8 +1887,8 @@
             } catch (e) { }
         }
 
-        // 3차 엔드포인트 (국내 종목 SMC 폴백)
-        if (!isOverseas) {
+        // 3차 엔드포인트 (국내 종목 SMC 폴백 — 업비트 코인은 KRX fchart 스킵)
+        if (!isOverseas && !String(stock.code || '').toUpperCase().startsWith('KRW-')) {
             const smcEndpoints = [];
             if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
                 smcEndpoints.push(`http://localhost:8001/api/chart/smc?symbol=${stock.code}`);
@@ -2118,7 +2120,7 @@
                                 stock.change = isOverseas ? parseFloat(diff.toFixed(2)) : Math.round(diff);
                             }
                             syncDailyChangeRateConsistent(stock, liveDayChangePct, lastCandle.time, isOverseas);
-                        } else if (isIntraday && stock.prevClose > 0 && !hasFreshLiveBusQuote) {
+                        } else if (isIntraday && stock.prevClose > 0 && !hasFreshLiveBusQuote && !stock.isCrypto && !String(stock.code || '').toUpperCase().startsWith('KRW-')) {
                             const intradayDayPct = parseFloat((((lastCandle.close - stock.prevClose) / stock.prevClose) * 100).toFixed(2));
                             stock.change = isOverseas ? parseFloat((lastCandle.close - stock.prevClose).toFixed(2)) : Math.round(lastCandle.close - stock.prevClose);
                             stock.changeRate = intradayDayPct;
@@ -2128,9 +2130,11 @@
                 }
             }
 
+            const _isCrFin = !!(stock.isCrypto || String(stock.code || '').toUpperCase().startsWith('KRW-'));
+            const _keepDecFin = isOverseas || (_isCrFin && lastCandle.close < 1000);
             const p1 = minCandle.low;
-            const p2 = isOverseas ? p1 + (lastCandle.close - p1) * 0.45 : Math.round(p1 + (lastCandle.close - p1) * 0.45);
-            const p3 = isOverseas ? p1 + (lastCandle.close - p1) * 0.85 : Math.round(p1 + (lastCandle.close - p1) * 0.85);
+            const p2 = _keepDecFin ? (p1 + (lastCandle.close - p1) * 0.45) : Math.round(p1 + (lastCandle.close - p1) * 0.45);
+            const p3 = _keepDecFin ? (p1 + (lastCandle.close - p1) * 0.85) : Math.round(p1 + (lastCandle.close - p1) * 0.85);
 
             // 기간 최저점이 마지막/직전 봉일 때 중복 타임스탬프로 인한 LightweightCharts setData() 크래시 방지
             const seenSupTimes = new Set();
@@ -2162,9 +2166,10 @@
             else if (tf.endsWith('h')) { stopRatio = 0.98; targetRatio = 1.04; }
             else if (tf.endsWith('m')) { stopRatio = 0.99; targetRatio = 1.02; }
 
-            stock.stopPrice = isOverseas ? parseFloat((lastCandle.close * stopRatio).toFixed(2)) : Math.round(lastCandle.close * stopRatio);
+            const _rFinPx = (v) => _keepDecFin ? Number(v.toFixed(lastCandle.close < 0.1 ? 5 : (lastCandle.close < 10 ? 4 : 2))) : Math.round(v);
+            stock.stopPrice = _rFinPx(lastCandle.close * stopRatio);
             stock.stopLoss = stock.stopPrice;
-            stock.targetPrice = isOverseas ? parseFloat((lastCandle.close * targetRatio).toFixed(2)) : Math.round(lastCandle.close * targetRatio);
+            stock.targetPrice = _rFinPx(lastCandle.close * targetRatio);
 
             const syncTupleToPoolEntry = (entry) => {
                 if (!entry) return;
@@ -5473,6 +5478,9 @@
 
     async function fetchInvestorFlowData(code) {
         const cleanCode = String(code || '').trim().toUpperCase();
+        if (cleanCode.startsWith('KRW-')) {
+            return { code: cleanCode, market: 'CRYPTO', supported: false, flows: [] };
+        }
         // 국내 6자리 종목코드(영문 혼합 우선주/ETF 포함 예: 005930, 38380K, 0233A0) 통일 판정
         const isKr = !isOverseasStock(cleanCode);
         if (!isKr) {
@@ -9092,11 +9100,32 @@
                 }
             }
 
-            // 4. 자유 미국 티커 직접 입력 옵션
-            if (q && /^[A-Z]{1,6}([.-][A-Z])?$/.test(qUp) && !seen.has(qUp)) {
+            // 3.5. 업비트 원화 코인 풀 (90+)
+            const crPool = Array.isArray(state.cryptoUniverse) ? state.cryptoUniverse : [];
+            if (crPool.length > 0) {
+                if (q) {
+                    crPool.filter(c => {
+                        if (!c || !c.code) return false;
+                        const cUp = String(c.code).toUpperCase();
+                        const nLow = String(c.name || '').toLowerCase();
+                        return cUp.includes(qUp) || cUp.replace('KRW-', '').includes(qUp) || nLow.includes(qLow);
+                    }).slice(0, 8).forEach(c => {
+                        pushUnique({ code: c.code, label: c.name || c.code, sub: 'UPBIT 원화', badge: 'COIN' });
+                    });
+                } else if (state.currentStock && String(state.currentStock.code || '').toUpperCase().startsWith('KRW-')) {
+                    crPool.slice(0, 5).forEach(c => {
+                        if (c && c.code) pushUnique({ code: c.code, label: c.name || c.code, sub: 'UPBIT 원화', badge: 'COIN' });
+                    });
+                }
+            }
+
+            // 4. 자유 업비트 코인 / 미국 티커 직접 입력 옵션
+            if (q && /^KRW-[A-Z0-9]{1,12}$/.test(qUp) && !seen.has(qUp)) {
+                pushUnique({ code: qUp, label: `${qUp} (업비트 코인 직접 비교)`, sub: 'Upbit 실시간', badge: 'COIN' });
+            } else if (q && /^[A-Z]{1,6}([.-][A-Z])?$/.test(qUp) && !seen.has(qUp)) {
                 pushUnique({ code: qUp, label: `${qUp} (미국 티커 직접 비교)`, sub: 'Yahoo/US 실시간', badge: 'US 직접' });
             }
-            return out.slice(0, 18);
+            return out.slice(0, 20);
         };
 
         const renderComparePopResults = (rawQ) => {
@@ -10103,15 +10132,17 @@
                     }
                     prevDay = dk;
                     const intraRatio = prevCompDayClose > 0 ? (m.compClose / prevCompDayClose) : 1;
+                    const _cmpDec = firstStock < 0.1 ? 6 : (firstStock < 10 ? 4 : 2);
                     return {
                         time: m.time,
-                        value: Number((firstStock * cumMult * intraRatio).toFixed(2))
+                        value: Number((firstStock * cumMult * intraRatio).toFixed(_cmpDec))
                     };
                 });
             } else {
+                const _cmpDec = firstStock < 0.1 ? 6 : (firstStock < 10 ? 4 : 2);
                 scaledPoints = matched.map(m => ({
                     time: m.time,
-                    value: Number((firstStock * (m.compClose / firstComp)).toFixed(2))
+                    value: Number((firstStock * (m.compClose / firstComp)).toFixed(_cmpDec))
                 }));
             }
 
@@ -10815,6 +10846,37 @@
                             changeRate: chg,
                             theme: item.memo ? `⭐ ${item.memo}` : '⭐ 내 관심종목'
                         }, 0);
+                    } else if (clean.startsWith('KRW-')) {
+                        const hitCr = (state.cryptoUniverse || []).find(c => c && c.code === clean);
+                        if (hitCr) {
+                            createdEntry = { ...hitCr, theme: item.memo ? `⭐ ${item.memo}` : hitCr.theme };
+                        } else {
+                            loadScannerCryptoUniverse(false);
+                            createdEntry = {
+                                code: clean,
+                                name: item.name || clean,
+                                market: 'UPBIT',
+                                currency: 'KRW',
+                                isCrypto: true,
+                                price: px,
+                                change: 0,
+                                changeRate: chg,
+                                dailyChangeRate: chg,
+                                quoteStatus: px ? 'snapshot' : 'pending',
+                                verificationLevel: px ? 'candidate' : 'pending',
+                                volume: '실시간',
+                                tradeAmount: '-',
+                                strategy: 'ict-smc',
+                                strategyName: '업비트 실시간',
+                                theme: item.memo ? `⭐ ${item.memo}` : '업비트 원화 · 관심 코인',
+                                signalStatus: (chg !== null && chg < 0) ? 'warn' : 'good',
+                                signalText: '🟢 24h 실시간 WS 캔들',
+                                signalBasis: 'Upbit 실시간 API',
+                                stopPrice: px ? (px < 1000 ? Number((px * 0.96).toFixed(px < 0.1 ? 5 : 4)) : Math.round(px * 0.96)) : 0,
+                                targetPrice: px ? (px < 1000 ? Number((px * 1.08).toFixed(px < 0.1 ? 5 : 4)) : Math.round(px * 1.08)) : 0,
+                                briefing: null
+                            };
+                        }
                     } else {
                         const det = classifyDeterministicStrategy({ current_price: px || 0, day1: chg || 0 }, false);
                         const mcEok = (liveQ && Number(liveQ.marcap_eok) > 0) ? Number(liveQ.marcap_eok) : null;
@@ -10925,6 +10987,7 @@
                                 }
                             }
                             if (state.marketFilter === 'crypto') updateStockList({ skipAutoSelect: false });
+                            else if (state.searchQuery || state.marketFilter === 'watchlist') updateStockList({ skipAutoSelect: true });
                         }
                     }
                 } catch (e) {}
@@ -11354,7 +11417,7 @@
 
             visibleCards.forEach(card => {
                 const cd = String(card.getAttribute('data-code') || '').trim().toUpperCase();
-                if (!cd) return;
+                if (!cd || cd.startsWith('KRW-')) return;
                 const st = findStockObjectByCode(cd);
                 const isOv = isUsStockSafe(st || cd);
                 // 먼저 공용 시세 버스(메인 히트맵 KR 35종목 / US 히트맵 포함)에서 최신 시세 선반영
@@ -11633,7 +11696,13 @@
                 s.name.toLowerCase().includes(query) || s.code.toLowerCase().includes(query) || s.code.replace('KRW-', '').toLowerCase().includes(query)
             ).slice(0, 25);
             if (/^KRW-[A-Z0-9]{2,12}$/.test(upperQ) && !cryptoMatches.some(s => s.code === upperQ)) {
-                cryptoMatches.unshift(mapCryptoRowsToScannerStocks([{ symbol: upperQ.replace('KRW-', ''), name_ko: upperQ.replace('KRW-', ''), upbit_krw: 1, chg_24h: 0, vol_24h_eok: 0 }])[0]);
+                const _symDirect = upperQ.replace('KRW-', '');
+                cryptoMatches.unshift({
+                    code: upperQ, name: `${_symDirect} (업비트 직접 조회)`, market: 'UPBIT', currency: 'KRW', isCrypto: true,
+                    price: null, changeRate: null, dailyChangeRate: null, quoteStatus: 'pending', verificationLevel: 'pending',
+                    strategy: 'ict-smc', strategyName: '업비트 실시간', theme: '업비트 원화 직접 조회',
+                    signalStatus: 'good', signalText: '🟢 클릭 시 실시간 조회', signalBasis: 'Upbit 실시간 API', stopPrice: 0, targetPrice: 0
+                });
             }
             source = [...cryptoMatches, ...overseasMatches, ...universeMatches, ...existingMatches];
         }
@@ -11708,8 +11777,9 @@
             });
         }
 
-        // [v138 U-03 / v170 UX-BATCH-RESET] Batch scan "신호 포착만" filter works across all market tabs
-        const wlHitsMap = (state._wlSignalHits instanceof Map) ? state._wlSignalHits : null;
+        // [v174 P1-10] Scope Batch Scan hits to the scanned market tab so KRX hits never leak into Crypto/US tabs
+        const wlScanMatchesTab = !state._wlScanMarket || state._wlScanMarket === state.marketFilter;
+        const wlHitsMap = (wlScanMatchesTab && state._wlSignalHits instanceof Map) ? state._wlSignalHits : null;
         if (!wlHitsMap || wlHitsMap.size === 0) state._wlOnlyHitsFilter = false;
         const viewFiltered = (state._wlOnlyHitsFilter && wlHitsMap && wlHitsMap.size > 0)
             ? filtered.filter(s => wlHitsMap.has(String(s.code || '').toUpperCase()))
@@ -11752,6 +11822,8 @@
                 resetScanBtn.addEventListener('click', () => {
                     state._wlScanSeq = (state._wlScanSeq || 0) + 1;
                     state._wlSignalHits = null;
+                    state._wlSignalNames = null;
+                    state._wlScanMarket = null;
                     state._wlLastScannedCount = 0;
                     state._wlOnlyHitsFilter = false;
                     updateStockList({ skipAutoSelect: true });
@@ -11771,11 +11843,12 @@
                     const ranked = [];
                     wlHitsMap.forEach((info, codeKey) => {
                         const upK = String(codeKey).toUpperCase();
-                        const found = filtered.find(s => String(s.code || '').toUpperCase() === upK);
-                        const sigCnt = (state._wlSignalCounts && Number(state._wlSignalCounts.get(upK))) || (Array.isArray(info && info.tags) ? info.tags.length : 1);
+                        const found = filtered.find(s => String(s.code || '').toUpperCase() === upK) || findStockObjectByCode(upK);
+                        const sigCnt = (state._wlSignalCounts && Number(state._wlSignalCounts.get(upK))) || 1;
+                        const savedNm = state._wlSignalNames && state._wlSignalNames.get(upK);
                         ranked.push({
                             code: (found && found.code) || codeKey,
-                            name: (found && found.name) || (info && info.name) || codeKey,
+                            name: (found && found.name) || savedNm || codeKey,
                             tf: 'dayCandle',
                             score: sigCnt * 10 + (Number(found && found.day1) || 0)
                         });
@@ -11799,6 +11872,7 @@
                     const targets = scanTargetsAll.slice(0, 40);
                     const hitMap = new Map();
                     const hitCountMap = new Map();
+                    const hitNameMap = new Map();
                     const activeSigFormulas = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function' && window.ChartFormulaEngine && typeof window.ChartFormulaEngine.evaluateFormula === 'function')
                         ? window.ChartFormulaVault.getActiveFormulas().filter(f => f && !window.ChartFormulaVault.isHidden(f.id) && (f.kind === 'signal' || f.buySignalCode || f.sellSignalCode))
                         : [];
@@ -11888,6 +11962,7 @@
                                     const upC = String(stItem.code).toUpperCase();
                                     hitMap.set(upC, hits.slice(0, 2).join(' · '));
                                     hitCountMap.set(upC, hits.length);
+                                    hitNameMap.set(upC, stItem.name || upC);
                                 }
                             }
                         } catch (e) {} finally {
@@ -11905,6 +11980,8 @@
                     if (state._wlScanSeq !== myScanSeq) return;
                     state._wlSignalHits = hitMap;
                     state._wlSignalCounts = hitCountMap;
+                    state._wlSignalNames = hitNameMap;
+                    state._wlScanMarket = state.marketFilter;
                     state._wlLastScannedCount = targets.length;
                     updateStockList({ skipAutoSelect: true });
                     showScannerToast(`⚡ 관심종목 ${targets.length}개 확정봉 스캔 완료 — ${hitMap.size}개 종목 신호 포착`);
@@ -12249,7 +12326,9 @@
             state.isLoadingChart = false;
             return;
         }
+        state.loadedStockCode = null;
         state.currentStock = stock;
+        try { window.dispatchEvent(new CustomEvent('dajavata:stock-changing', { detail: { code: stock.code } })); } catch (e) {}
 
         document.querySelectorAll('.cs-stock-item').forEach(item => {
             if (item.getAttribute('data-code') === cleanCode) {
@@ -12958,6 +13037,7 @@
         }
 
         const isOverseas = isUsStockSafe(stock);
+        const isCrypto = !!(stock.isCrypto || String(stock.code || '').toUpperCase().startsWith('KRW-'));
         const liveCandleClose = (state.currentCandles && state.currentCandles.length)
             ? Number(state.currentCandles[state.currentCandles.length - 1].close)
             : 0;
@@ -12970,14 +13050,20 @@
         }
         let stopP = parseFloat(stock.stopPrice) || 0;
         let targetP = parseFloat(stock.targetPrice) || 0;
+        const roundTargetPx = (v) => {
+            if (isOverseas || (isCrypto && price < 1000)) {
+                return Number(v.toFixed(price < 0.1 ? 5 : (price < 10 ? 4 : 2)));
+            }
+            return Math.round(v);
+        };
 
         // 타점이 누락된 경우 안전한 1:2 손익비 타점 기본 주입
         if (price > 0) {
-            if (!stopP || stopP <= 0) {
-                stopP = isOverseas ? parseFloat((price * 0.96).toFixed(2)) : Math.round(price * 0.96);
+            if (!stopP || stopP <= 0 || (isCrypto && price < 1000 && stopP === Math.round(stopP) && stopP >= price)) {
+                stopP = roundTargetPx(price * 0.96);
             }
-            if (!targetP || targetP <= 0) {
-                targetP = isOverseas ? parseFloat((price * 1.08).toFixed(2)) : Math.round(price * 1.08);
+            if (!targetP || targetP <= 0 || (isCrypto && price < 1000 && targetP <= price)) {
+                targetP = roundTargetPx(price * 1.08);
             }
         }
 
@@ -12986,14 +13072,14 @@
         }
         const dsMetaForCalc = state.currentDatasetMeta || {};
         window.TraderRoom.navigate('trader-calc', {
-            assetType: isOverseas ? 'us' : 'krx',
+            assetType: isCrypto ? 'crypto_krw' : (isOverseas ? 'us' : 'krx'),
             stockName: stock.name,
             symbol: stock.code,
             code: stock.code,
-            market: stock.market || (isOverseas ? 'NASDAQ' : 'KOSPI'),
+            market: isCrypto ? 'UPBIT' : (stock.market || (isOverseas ? 'NASDAQ' : 'KOSPI')),
             currency: isOverseas ? 'USD' : 'KRW',
             timeframe: dsMetaForCalc.actualTf || state.activeTimeframe || '1D',
-            source: 'AI 차트 스캐너',
+            source: isCrypto ? 'AI 차트 스캐너 (업비트 코인)' : 'AI 차트 스캐너',
             entryPrice: price,
             stopPrice: stopP,
             targetPrice: targetP
@@ -14604,11 +14690,12 @@
         if (!(atr14 > 0)) atr14 = entry * 0.025;
 
         const isOv = isUsStockSafe(st);
+        const isCr = !!(st.isCrypto || String(st.code || '').toUpperCase().startsWith('KRW-'));
         const dir = btn.getAttribute('data-cs-calc-dir') === 'Short' ? 'Short' : 'Long';
         const isShort = dir === 'Short';
         const rawStop = isShort ? (entry + 1.5 * atr14) : Math.max(entry * 0.05, entry - 1.5 * atr14);
         const rawTarget = isShort ? Math.max(entry * 0.05, entry - 3.0 * atr14) : (entry + 3.0 * atr14);
-        const roundP = (v) => isOv ? Number(v.toFixed(2)) : Math.round(v);
+        const roundP = (v) => (isOv || (isCr && entry < 1000)) ? Number(v.toFixed(entry < 0.1 ? 5 : (entry < 10 ? 4 : 2))) : Math.round(v);
         const dsMetaForCalc = state.currentDatasetMeta || {};
 
         if (state.replayMode) stopBarReplay();
@@ -14616,11 +14703,11 @@
             window._dajavataUpdateUrlState({ view: 'trader', tab: 'trader-calc', code: st.code, id: null, name: null, action: null });
         }
         window.TraderRoom.navigate('trader-calc', {
-            assetType: isOv ? 'us' : (isShort ? 'custom' : 'krx'),
+            assetType: isCr ? 'crypto_krw' : (isOv ? 'us' : (isShort ? 'custom' : 'krx')),
             stockName: st.name,
             symbol: st.code,
             code: st.code,
-            market: st.market || (isOv ? 'NASDAQ' : 'KOSPI'),
+            market: isCr ? 'UPBIT' : (st.market || (isOv ? 'NASDAQ' : 'KOSPI')),
             currency: isOv ? 'USD' : 'KRW',
             timeframe: dsMetaForCalc.actualTf || state.activeTimeframe || '1D',
             source: 'AI 차트 스캐너 (시그널 ATR)',
@@ -15529,12 +15616,13 @@
                 priceFormat: isMainUs
                     ? (lastMainPx > 0 && lastMainPx < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
                     : ((stock && String(stock.code || '').toUpperCase().startsWith('KRW-') && lastMainPx > 0 && lastMainPx < 1000)
-                        ? (lastMainPx < 10 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
+                        ? (lastMainPx < 0.1 ? { type: 'price', precision: 5, minMove: 0.00001 } : (lastMainPx < 10 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 }))
                         : { type: 'price', precision: 0, minMove: 1 })
             });
 
             candlestickSeries.setData(dataset.candles);
             state.candlestickSeries = candlestickSeries;
+            state.loadedStockCode = stock && stock.code ? String(stock.code).trim().toUpperCase() : null;
             setTimeout(() => { try { window.dispatchEvent(new CustomEvent('dajavata:chart-rendered')); } catch (e) {} }, 20);
 
             // AI 지지선 시리즈
@@ -16215,6 +16303,7 @@
     window.ChartScanner = {
         exportSummaryPng: (opts) => exportScannerSummaryPng(state.currentStock, opts),
         openShortcutsModal: openScannerShortcutsModal,
+        checkPriceAlerts: (code, px, name) => checkLocalPriceAlerts(code, px, name),
         __loaded: true,
         _workspaceApi: {
             persistAndRedrawDrawings() {
@@ -16245,7 +16334,8 @@
 
             if (defaultView) defaultView.style.display = 'none';
             if (traderWorkspace) traderWorkspace.style.display = 'none';
-            if (quantHubContainer) quantHubContainer.style.display = 'none';
+            if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
+            else if (quantHubContainer) quantHubContainer.style.display = 'none';
             if (communityContainer) communityContainer.style.display = 'none';
             if (proContainer) proContainer.style.display = 'none';
             if (marketNoteContainer) marketNoteContainer.style.display = 'none';
@@ -17462,6 +17552,7 @@
         if (Array.isArray(full) && full.length && state.candlestickSeries) {
             state.currentCandles = full;
             state.candlestickSeries.setData(full);
+            try { window.dispatchEvent(new CustomEvent('dajavata:replay-step', { detail: { active: false } })); } catch (e) {}
             state.currentICTZones = calculateICTConcepts(full, state.strictMode);
             state.currentICTSignals = calculateICTSignals(full);
             state.currentHTSSignals = calculateHTSSignals(full);
@@ -17563,6 +17654,7 @@
         if (state.candlestickSeries) {
             state.candlestickSeries.setData(slice);
         }
+        try { window.dispatchEvent(new CustomEvent('dajavata:replay-step', { detail: { active: true, len: slice.length } })); } catch (e) {}
         if (state.splitMtfEnabled && state.splitMtfSeries) {
             syncSplitMtfForReplaySlice(slice);
         }
@@ -18561,17 +18653,23 @@
             const fromCf = lrCf ? Math.max(0, Math.floor(lrCf.from) - 2) : 0;
             const toCf = lrCf ? Math.min(candles.length - 1, Math.ceil(lrCf.to) + 2) : candles.length - 1;
             const hasSplitBC = actives.some(f => f.kind === 'barcolor');
-            if (state._splitMtfHollowSeries !== cs || state._splitMtfHollowApplied !== hasSplitBC) {
+            const _spUxC = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                ? window.DajavataWorkspaceUX.getCandleColors()
+                : { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6' };
+            const _spKey = `${hasSplitBC}|${_spUxC.up}|${_spUxC.down}`;
+            if (state._splitMtfHollowSeries !== cs || state._splitMtfHollowApplied !== _spKey) {
                 try {
                     cs.applyOptions({
-                        upColor: hasSplitBC ? 'rgba(0,0,0,0)' : '#ef4444',
-                        downColor: hasSplitBC ? 'rgba(0,0,0,0)' : '#3b82f6',
+                        upColor: hasSplitBC ? 'rgba(0,0,0,0)' : _spUxC.up,
+                        downColor: hasSplitBC ? 'rgba(0,0,0,0)' : _spUxC.down,
                         borderVisible: hasSplitBC,
-                        borderUpColor: '#ef4444',
-                        borderDownColor: '#3b82f6'
+                        borderUpColor: _spUxC.upBorder || _spUxC.up,
+                        borderDownColor: _spUxC.downBorder || _spUxC.down,
+                        wickUpColor: _spUxC.up,
+                        wickDownColor: _spUxC.down
                     });
                     state._splitMtfHollowSeries = cs;
-                    state._splitMtfHollowApplied = hasSplitBC;
+                    state._splitMtfHollowApplied = _spKey;
                 } catch (e) {}
             }
             const dsKey = `split_${state.currentStock ? state.currentStock.code : ''}_${prefs.tfMode || 'auto'}`;
@@ -18629,7 +18727,10 @@
             });
         } else if (state.splitMtfSeries && state._splitMtfHollowSeries === cs && state._splitMtfHollowApplied) {
             try {
-                cs.applyOptions({ upColor: '#ef4444', downColor: '#3b82f6', borderVisible: false });
+                const _spUxC2 = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                    ? window.DajavataWorkspaceUX.getCandleColors()
+                    : { up: '#ef4444', down: '#3b82f6' };
+                cs.applyOptions({ upColor: _spUxC2.up, downColor: _spUxC2.down, borderVisible: false, wickUpColor: _spUxC2.up, wickDownColor: _spUxC2.down });
                 state._splitMtfHollowApplied = false;
             } catch (e) {}
         }
@@ -18912,10 +19013,14 @@
                     priceLineVisible: false
                 });
                 ch.priceScale('split_vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
+                const _spVolMode = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                    ? window.DajavataWorkspaceUX.getCandleColors().mode : 'kr';
+                const _spVolUp = _spVolMode === 'global' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)';
+                const _spVolDn = _spVolMode === 'global' ? 'rgba(239, 68, 68, 0.35)' : 'rgba(59, 130, 246, 0.35)';
                 vSer.setData(higherCandles.map(c => ({
                     time: c.time,
                     value: Number(c.volume) || 0,
-                    color: (Number(c.close) >= Number(c.open)) ? 'rgba(239, 68, 68, 0.35)' : 'rgba(59, 130, 246, 0.35)'
+                    color: (Number(c.close) >= Number(c.open)) ? _spVolUp : _spVolDn
                 })));
                 state.splitMtfExtraSeries.push(vSer);
             } catch (e) {}
@@ -19813,16 +19918,22 @@
             timeScale: { borderColor: themeOpts.timeScale.borderColor, timeVisible: false }
         });
         const isSplitUs = !!(state.currentStock && isUsStockSafe(state.currentStock));
+        const isSplitCrypto = !!(state.currentStock && (state.currentStock.isCrypto || String(state.currentStock.code || '').toUpperCase().startsWith('KRW-')));
         const lastSplitPx = higherCandles.length ? Number(higherCandles[higherCandles.length - 1].close || 0) : 0;
+        const _spInitC = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+            ? window.DajavataWorkspaceUX.getCandleColors()
+            : { up: '#ef4444', down: '#3b82f6' };
         const cs = ch.addCandlestickSeries({
-            upColor: '#ef4444',
-            downColor: '#3b82f6',
+            upColor: _spInitC.up,
+            downColor: _spInitC.down,
             borderVisible: false,
-            wickUpColor: '#ef4444',
-            wickDownColor: '#3b82f6',
+            wickUpColor: _spInitC.up,
+            wickDownColor: _spInitC.down,
             priceFormat: isSplitUs
                 ? (lastSplitPx > 0 && lastSplitPx < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
-                : { type: 'price', precision: 0, minMove: 1 }
+                : ((isSplitCrypto && lastSplitPx > 0 && lastSplitPx < 1000)
+                    ? (lastSplitPx < 0.1 ? { type: 'price', precision: 5, minMove: 0.00001 } : (lastSplitPx < 10 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 }))
+                    : { type: 'price', precision: 0, minMove: 1 })
         });
         cs.setData(higherCandles);
 
@@ -20165,7 +20276,10 @@
                     if (_CS_VALID_TICKER_RE.test(rawCode)) {
                         const cleanCode = rawCode;
                         state.selectedStockCode = cleanCode;
-                        if (isUsStockSafe(cleanCode)) {
+                        if (cleanCode.startsWith('KRW-')) {
+                            state.marketFilter = 'crypto';
+                            loadScannerCryptoUniverse(false);
+                        } else if (isUsStockSafe(cleanCode)) {
                             state.marketFilter = 'overseas';
                             const usPool = (state.overseasUniverse && state.overseasUniverse.length > 0) ? state.overseasUniverse : OVERSEAS_STOCKS;
                             if (!usPool.some(s => s.code === cleanCode)) {
@@ -20183,6 +20297,9 @@
                 }
                 if (mkt === 'US' || mkt === 'overseas') {
                     state.marketFilter = 'overseas';
+                } else if (mkt === 'crypto' || mkt === 'UPBIT') {
+                    state.marketFilter = 'crypto';
+                    loadScannerCryptoUniverse(false);
                 }
                 if (cmpParam) {
                     const cClean = String(cmpParam).trim().toUpperCase();
@@ -20197,7 +20314,9 @@
                 }
                 window.ChartScanner.show();
                 if (tfParam) syncTimeframeUi(tfParam);
-                if (mkt === 'US' || mkt === 'overseas' || (state.selectedStockCode && isOverseasStock(state.selectedStockCode))) {
+                if (mkt === 'crypto' || mkt === 'UPBIT' || (state.selectedStockCode && String(state.selectedStockCode).toUpperCase().startsWith('KRW-'))) {
+                    window.ChartScanner.setMarketFilter('crypto');
+                } else if (mkt === 'US' || mkt === 'overseas' || (state.selectedStockCode && isOverseasStock(state.selectedStockCode))) {
                     window.ChartScanner.setMarketFilter('overseas');
                 }
                 if (presetParam) {

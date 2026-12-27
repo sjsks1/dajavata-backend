@@ -104,7 +104,14 @@
     function fmtPx(v) {
         if (!Number.isFinite(v)) return '-';
         if (state.isOverseas) {
-            return v >= 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`;
+            return Math.abs(v) < 1 ? `$${v.toFixed(4)}` : (v >= 100 ? `$${v.toFixed(2)}` : `$${v.toFixed(3)}`);
+        }
+        const a = Math.abs(v);
+        const isCrypto = String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-');
+        if ((isCrypto || a < 100) && a > 0 && a < 1000) {
+            if (a < 0.1) return `${v.toFixed(5)}원`;
+            if (a < 10) return `${v.toFixed(4)}원`;
+            return `${v.toFixed(2)}원`;
         }
         return `${Math.round(v).toLocaleString()}원`;
     }

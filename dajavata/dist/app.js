@@ -2022,7 +2022,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 'math', 'math-detail',
                 'trader', 'trader-room', 'trader-today', 'trader-calc', 'trader-plan', 'trader-journal', 'trader-analytics', 'trader-vault',
                 'quant', 'quant-rising', 'quant-promising', 'quant-market-view', 'quant-peer',
-                'quant-etf-finder', 'quant-calendar', 'quant-guru', 'quant-money-flow',
+                'quant-etf-finder', 'quant-calendar', 'quant-guru', 'quant-money-flow', 'quant-crypto-desk',
                 'market-note', 'market-intel',
                 'news-wire', 'news',
                 'community',
@@ -2326,6 +2326,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     const code = (item.code || '').toLowerCase();
                     return name.includes(term) || code.includes(term);
                 });
+
+            // [v174 P2-06] Support direct KRW-* crypto search in global sidebar search
+            const _upperTerm = term.trim().toUpperCase();
+            if (/^KRW-[A-Z0-9]{1,12}$/.test(_upperTerm) && !stockResults.some(s => String(s.code || '').toUpperCase() === _upperTerm)) {
+                stockResults.unshift({
+                    code: _upperTerm,
+                    name: `${_upperTerm.replace('KRW-', '')} (업비트 실시간 코인)`,
+                    market: 'UPBIT',
+                    current_price: null,
+                    day1: null
+                });
+            }
 
             // 검색된 종목들의 주가를 globalThemeDetailsStore의 최신 실시간 시세로 동기화
             if (stockResults.length > 0 && window.globalThemeDetailsStore) {
@@ -4864,7 +4876,8 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (scanner) {
             scanner.style.display = 'none';
         }
-        if (quantHub) quantHub.style.display = 'none';
+        if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
+        else if (quantHub) quantHub.style.display = 'none';
         if (communityHub) communityHub.style.display = 'none';
         if (proBox) proBox.style.display = 'none';
         if (marketNoteBox) marketNoteBox.style.display = 'none';
@@ -5277,6 +5290,7 @@ document.addEventListener('DOMContentLoaded', () => {
         currentMode = 'formula-vault';
         if (typeof hideArticleProgressBar === 'function') hideArticleProgressBar();
         if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+        if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
         if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
         [
             'default-view-container', 'trader-workspace-container', 'chart-scanner-container',

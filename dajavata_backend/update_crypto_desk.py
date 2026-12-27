@@ -1,0 +1,302 @@
+"""
+[v174 P0-01 / P1-03] Automated Crypto Arbitrage Desk Snapshot Updater
+- Fetches Upbit, Bithumb, OKX (spot), Bybit, Gate.io, Bitget (perps + /contracts fundInterval 8h normalization)
+- Zero-overwrite safeguard: preserves previous cache if live APIs return empty
+- Syncs atomically to data/, dajavata_backend/data/, and dajavata/dist/data/
+"""
+import datetime
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import requests
+
+
+def _get_json(session: requests.Session, url: str, timeout: float = 10.0):
+    try:
+        r = session.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout)
+        if r.status_code == 200:
+            return r.json()
+    except Exception:
+        pass
+    return None
+
+
+def collect_crypto_desk_snapshot() -> dict:
+    session = requests.Session()
+    with ThreadPoolExecutor(max_workers=7) as pool:
+        f_up_mkt = pool.submit(_get_json, session, "https://api.upbit.com/v1/market/all?isDetails=true")
+        f_bithumb = pool.submit(_get_json, session, "https://api.bithumb.com/public/ticker/ALL_KRW")
+        f_okx_spot = pool.submit(_get_json, session, "https://www.okx.com/api/v5/market/tickers?instType=SPOT")
+        f_gate_fut = pool.submit(_get_json, session, "https://api.gateio.ws/api/v4/futures/usdt/contracts")
+        f_bybit_fut = pool.submit(_get_json, session, "https://api.bybit.com/v5/market/tickers?category=linear")
+        f_bitget_fut = pool.submit(_get_json, session, "https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES")
+        f_bitget_con = pool.submit(_get_json, session, "https://api.bitget.com/api/v2/mix/market/contracts?productType=USDT-FUTURES")
+
+        up_mkts_raw = f_up_mkt.result() or []
+        bithumb_raw = f_bithumb.result() or {}
+        okx_spot_raw = f_okx_spot.result() or {}
+        gate_fut_raw = f_gate_fut.result() or []
+        bybit_fut_raw = f_bybit_fut.result() or {}
+        bitget_fut_raw = f_bitget_fut.result() or {}
+        bitget_con_raw = f_bitget_con.result() or {}
+
+    bitget_iv_map = {}
+    for c in (bitget_con_raw.get("data") if isinstance(bitget_con_raw, dict) else []) or []:
+        if not isinstance(c, dict):
+            continue
+        sr = str(c.get("symbol") or "").upper()
+        if sr.endswith("USDT"):
+            try:
+                iv = float(c.get("fundInterval") or 8)
+                if 1.0 <= iv <= 24.0:
+                    bitget_iv_map[sr[:-4]] = iv
+            except Exception:
+                pass
+
+    caution_labels = {
+        "PRICE_FLUCTUATIONS": "가격 급등락",
+        "TRADING_VOLUME_SOARING": "거래량 급등",
+        "DEPOSIT_AMOUNT_SOARING": "입금량 급등",
+        "GLOBAL_PRICE_DIFFERENCES": "해외가격차이",
+        "CONCENTRATION_OF_SMALL_ACCOUNTS": "소수계좌집중",
+    }
+    krw_meta = {}
+    krw_codes = []
+    for m in up_mkts_raw:
+        if not isinstance(m, dict):
+            continue
+        code = str(m.get("market") or "")
+        if not code.startswith("KRW-"):
+            continue
+        sym = code.split("-", 1)[1].upper()
+        ev = m.get("market_event") if isinstance(m.get("market_event"), dict) else {}
+        warn_flag = bool(ev.get("warning")) or str(m.get("market_warning") or "").upper() == "CAUTION"
+        caut_obj = ev.get("caution") if isinstance(ev.get("caution"), dict) else {}
+        caut_list = [caution_labels[k] for k, v in caut_obj.items() if v and k in caution_labels]
+        if warn_flag:
+            caut_list.insert(0, "투자유의")
+        krw_meta[sym] = {
+            "market": code,
+            "name_ko": str(m.get("korean_name") or sym),
+            "warning": warn_flag,
+            "cautions": caut_list,
+        }
+        krw_codes.append(code)
+
+    up_tickers = {}
+    if krw_codes:
+        chunks = [krw_codes[i:i + 95] for i in range(0, len(krw_codes), 95)]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futs = [pool.submit(_get_json, session, "https://api.upbit.com/v1/ticker?markets=" + ",".join(ch)) for ch in chunks]
+            for ft in futs:
+                for tk in (ft.result() or []):
+                    if isinstance(tk, dict) and str(tk.get("market") or "").startswith("KRW-"):
+                        up_tickers[str(tk["market"]).split("-", 1)[1].upper()] = tk
+
+    usdt_krw = float((up_tickers.get("USDT") or {}).get("trade_price") or 0) or 1380.0
+
+    bithumb_map = {}
+    bt_data = bithumb_raw.get("data") if isinstance(bithumb_raw, dict) else {}
+    if isinstance(bt_data, dict):
+        for sym, info in bt_data.items():
+            if sym == "date" or not isinstance(info, dict):
+                continue
+            try:
+                p = float(info.get("closing_price") or 0)
+                if p > 0:
+                    bithumb_map[sym.upper()] = p
+            except Exception:
+                pass
+
+    global_usdt = {}
+    for row in (okx_spot_raw.get("data") if isinstance(okx_spot_raw, dict) else []) or []:
+        if not isinstance(row, dict):
+            continue
+        inst = str(row.get("instId") or "")
+        if inst.endswith("-USDT"):
+            try:
+                p = float(row.get("last") or 0)
+                if p > 0:
+                    global_usdt[inst[:-5].upper()] = p
+            except Exception:
+                pass
+
+    funding_by_sym = {}
+
+    def _put_funding(sym: str, ex: str, rate_8h_pct: float, mark_px: float = 0.0):
+        if not sym or not (-5.0 <= rate_8h_pct <= 5.0):
+            return
+        entry = funding_by_sym.setdefault(sym, {"ex": {}, "mark": 0.0})
+        entry["ex"][ex] = round(rate_8h_pct, 4)
+        if mark_px > 0 and entry["mark"] <= 0:
+            entry["mark"] = mark_px
+        if mark_px > 0 and sym not in global_usdt:
+            global_usdt[sym] = mark_px
+
+    for it in ((bybit_fut_raw.get("result") or {}).get("list") if isinstance(bybit_fut_raw, dict) else []) or []:
+        if not isinstance(it, dict):
+            continue
+        sr = str(it.get("symbol") or "")
+        if sr.endswith("USDT"):
+            try:
+                fr = float(it.get("fundingRate"))
+                iv_h = float(it.get("fundingIntervalHour") or 8)
+                mp = float(it.get("markPrice") or it.get("lastPrice") or 0)
+                _put_funding(sr[:-4].upper(), "Bybit", fr * 100.0 * (8.0 / max(1.0, iv_h)), mp)
+            except Exception:
+                pass
+
+    if isinstance(gate_fut_raw, list):
+        for it in gate_fut_raw:
+            if not isinstance(it, dict):
+                continue
+            nm = str(it.get("name") or "")
+            if nm.endswith("_USDT"):
+                try:
+                    fr = float(it.get("funding_rate"))
+                    iv_s = float(it.get("funding_interval") or 28800)
+                    mp = float(it.get("mark_price") or it.get("last_price") or 0)
+                    _put_funding(nm[:-5].upper(), "Gate", fr * 100.0 * (28800.0 / max(3600.0, iv_s)), mp)
+                except Exception:
+                    pass
+
+    for it in (bitget_fut_raw.get("data") if isinstance(bitget_fut_raw, dict) else []) or []:
+        if not isinstance(it, dict):
+            continue
+        sr = str(it.get("symbol") or "")
+        if sr.endswith("USDT"):
+            sym = sr[:-4].upper()
+            try:
+                fr = float(it.get("fundingRate"))
+                iv_h = float(bitget_iv_map.get(sym, 8.0) or 8.0)
+                mp = float(it.get("markPrice") or it.get("lastPr") or 0)
+                _put_funding(sym, "Bitget", fr * 100.0 * (8.0 / max(1.0, iv_h)), mp)
+            except Exception:
+                pass
+
+    kimp_rows = []
+    caution_rows = []
+    krw_all_rows = []
+    for sym, tk in up_tickers.items():
+        if sym == "USDT":
+            continue
+        meta = krw_meta.get(sym) or {"name_ko": sym, "warning": False, "cautions": []}
+        try:
+            up_px = float(tk.get("trade_price") or 0)
+            chg_24h = float(tk.get("signed_change_rate") or 0) * 100.0
+            vol_eok = float(tk.get("acc_trade_price_24h") or 0) / 1e8
+        except Exception:
+            continue
+        if up_px <= 0:
+            continue
+        bt_px = bithumb_map.get(sym)
+        bt_gap = round((up_px / bt_px - 1.0) * 100.0, 2) if (bt_px and bt_px > 0) else None
+        g_px = global_usdt.get(sym)
+        kimp_pct = None
+        if g_px and g_px > 0 and usdt_krw > 0:
+            raw_kimp = (up_px / (g_px * usdt_krw) - 1.0) * 100.0
+            if -60.0 <= raw_kimp <= 150.0:
+                kimp_pct = round(raw_kimp, 2)
+        row_obj = {
+            "symbol": sym,
+            "name_ko": meta["name_ko"],
+            "upbit_krw": up_px,
+            "bithumb_krw": bt_px,
+            "global_usdt": g_px,
+            "kimp_pct": kimp_pct,
+            "chg_24h": round(chg_24h, 2),
+            "vol_24h_eok": round(vol_eok, 1),
+            "bithumb_gap_pct": bt_gap,
+            "cautions": meta["cautions"],
+        }
+        krw_all_rows.append(row_obj)
+        if kimp_pct is not None:
+            kimp_rows.append(row_obj)
+        if meta["cautions"]:
+            caution_rows.append(row_obj)
+
+    kimp_rows.sort(key=lambda x: x["vol_24h_eok"], reverse=True)
+    kimp_top = kimp_rows[:90]
+    caution_rows.sort(key=lambda x: x["vol_24h_eok"], reverse=True)
+    top_gainers = sorted(krw_all_rows, key=lambda x: x["chg_24h"], reverse=True)[:12]
+    top_volume = sorted(krw_all_rows, key=lambda x: x["vol_24h_eok"], reverse=True)[:12]
+
+    funding_rows = []
+    for sym, info in funding_by_sym.items():
+        ex_map = info["ex"]
+        if len(ex_map) < 2:
+            continue
+        sorted_ex = sorted(ex_map.items(), key=lambda kv: kv[1])
+        long_ex, low_r = sorted_ex[0]
+        short_ex, high_r = sorted_ex[-1]
+        spread_8h = round(high_r - low_r, 4)
+        funding_rows.append({
+            "symbol": sym,
+            "bybit_8h": ex_map.get("Bybit"),
+            "gate_8h": ex_map.get("Gate"),
+            "bitget_8h": ex_map.get("Bitget"),
+            "spread_8h_pct": spread_8h,
+            "spread_apr_pct": round(spread_8h * 3.0 * 365.0, 1),
+            "short_ex": short_ex,
+            "long_ex": long_ex,
+            "in_krw": sym in up_tickers,
+        })
+    funding_rows.sort(key=lambda x: x["spread_8h_pct"], reverse=True)
+    funding_top = funding_rows[:60]
+
+    def _find_kimp(s):
+        for r in kimp_top:
+            if r["symbol"] == s:
+                return r["kimp_pct"]
+        return None
+
+    top20_k = [r["kimp_pct"] for r in kimp_top[:20] if r["kimp_pct"] is not None]
+    avg_kimp = round(sum(top20_k) / len(top20_k), 2) if top20_k else None
+
+    return {
+        "updated_at": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M:%S KST"),
+        "usdt_krw": usdt_krw,
+        "btc_kimp": _find_kimp("BTC"),
+        "eth_kimp": _find_kimp("ETH"),
+        "avg_kimp_top20": avg_kimp,
+        "counts": {
+            "kimp": len(kimp_top),
+            "funding": len(funding_top),
+            "cautions": len(caution_rows),
+        },
+        "kimp_rows": kimp_top,
+        "funding_rows": funding_top,
+        "krw_alerts": {
+            "cautions": caution_rows[:40],
+            "top_gainers": top_gainers,
+            "top_volume": top_volume,
+        },
+    }
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    root = here.parent if here.name == "dajavata_backend" else here
+    targets = [
+        root / "data" / "crypto_desk_cache.json",
+        root / "dajavata_backend" / "data" / "crypto_desk_cache.json",
+        root / "dajavata" / "dist" / "data" / "crypto_desk_cache.json",
+    ]
+    snap = collect_crypto_desk_snapshot()
+    if not snap.get("kimp_rows") or not snap.get("funding_rows"):
+        print("[CryptoDesk][WARN] Empty live snapshot; preserving existing cache.")
+        return
+    txt = json.dumps(snap, ensure_ascii=False, separators=(",", ":"))
+    for p in targets:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp.json")
+        tmp.write_text(txt, encoding="utf-8")
+        os.replace(tmp, p)
+    top0 = snap["funding_rows"][0] if snap["funding_rows"] else {}
+    print(f"[CryptoDesk] Updated {snap['updated_at']} | kimp={len(snap['kimp_rows'])} funding={len(snap['funding_rows'])} top_fund={top0.get('symbol')}:{top0.get('spread_8h_pct')}%")
+
+
+if __name__ == "__main__":
+    main()

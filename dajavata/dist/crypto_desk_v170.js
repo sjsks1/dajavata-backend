@@ -1,8 +1,10 @@
 /* ==========================================================================
-   DAJAVATA v170 Real-Time Crypto Arbitrage Desk (crypto_desk_v170.js)
+   DAJAVATA v174 Real-Time Crypto Arbitrage Desk (crypto_desk_v170.js)
    - CS-11: Live Upbit USDT-Based Kimchi Premium + 3-Exchange Funding Arb
             + KRW Market Caution/Surge Radar + Sub-Second Upbit WebSocket Strip
-   - Zero Paid APIs, Zero PII, Clean WS/Timer Teardown on Tab Leave
+   - [v174] Non-destructive tbody filtering (IME-safe), sub-1 KRW / micro-USDT
+            precision, 1-click Scanner handoff, sortable columns, WS auto-reconnect
+            + visibility pause, zero hidden-view leaks, cold-load bootstrap
    ========================================================================== */
 (function () {
     'use strict';
@@ -18,11 +20,17 @@
         kimpQuery: '',
         onlyReverse: false,
         onlyCaution: false,
+        kimpSortKey: 'vol_24h_eok',
+        kimpSortDir: 'desc',
         fundingQuery: '',
         onlyInKrw: false,
+        fundSortKey: 'spread_8h_pct',
+        fundSortDir: 'desc',
         wsConn: null,
         wsConnected: false,
-        wsPrices: {}, // { BTC: { price, chg }, ... }
+        wsReconnectTimer: null,
+        wsBackoffMs: 3000,
+        wsPrices: {}, // { BTC: { price, chg, dir }, ... }
         pollTimer: null
     };
 
@@ -40,12 +48,21 @@
             : 'https://dajavata-backend.onrender.com';
     }
 
+    function isDeskVisible() {
+        const qh = document.getElementById('quant-hub-container');
+        const root = document.getElementById('qhp-crypto-desk-root');
+        if (!qh || !root) return false;
+        return qh.style.display !== 'none' && root.offsetParent !== null;
+    }
+
     function fmtKrw(v) {
         const n = Number(v);
         if (!Number.isFinite(n) || n <= 0) return '-';
         if (n >= 1000) return `${Math.round(n).toLocaleString('ko-KR')}원`;
         if (n >= 100) return `${n.toFixed(1)}원`;
-        return `${n.toFixed(2)}원`;
+        if (n >= 1) return `${n.toFixed(2)}원`;
+        if (n >= 0.01) return `${n.toFixed(4)}원`;
+        return `${n.toFixed(5)}원`;
     }
 
     function fmtUsdt(v) {
@@ -53,7 +70,9 @@
         if (!Number.isFinite(n) || n <= 0) return '-';
         if (n >= 100) return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         if (n >= 1) return `$${n.toFixed(3)}`;
-        return `$${n.toFixed(5)}`;
+        if (n >= 0.01) return `$${n.toFixed(4)}`;
+        if (n >= 0.0001) return `$${n.toFixed(6)}`;
+        return `$${n.toFixed(7)}`;
     }
 
     function fmtSignedPct(v, dec = 2) {
@@ -73,25 +92,42 @@
     // ---------- Upbit Public WebSocket Sub-Second Live Strip ----------
     function closeUpbitWs() {
         state.wsConnected = false;
+        if (state.wsReconnectTimer) {
+            clearTimeout(state.wsReconnectTimer);
+            state.wsReconnectTimer = null;
+        }
         if (state.wsConn) {
-            try { state.wsConn.onclose = null; state.wsConn.close(); } catch (e) {}
+            try { state.wsConn.onclose = null; state.wsConn.onerror = null; state.wsConn.close(); } catch (e) {}
             state.wsConn = null;
         }
     }
 
+    function scheduleWsReconnect() {
+        if (!state.active || document.hidden || !isDeskVisible() || state.wsReconnectTimer) return;
+        const delay = state.wsBackoffMs;
+        state.wsBackoffMs = Math.min(20000, Math.round(state.wsBackoffMs * 1.7));
+        state.wsReconnectTimer = setTimeout(() => {
+            state.wsReconnectTimer = null;
+            if (state.active && !document.hidden && isDeskVisible()) {
+                connectUpbitWs();
+            }
+        }, delay);
+    }
+
     function connectUpbitWs() {
-        if (!state.active || state.wsConn || typeof WebSocket === 'undefined') return;
+        if (!state.active || document.hidden || !isDeskVisible() || state.wsConn || typeof WebSocket === 'undefined') return;
         try {
             const ws = new WebSocket('wss://api.upbit.com/websocket/v1');
             ws.binaryType = 'arraybuffer';
             state.wsConn = ws;
 
             ws.onopen = () => {
-                if (!state.active) {
+                if (!state.active || !isDeskVisible()) {
                     closeUpbitWs();
                     return;
                 }
                 state.wsConnected = true;
+                state.wsBackoffMs = 3000;
                 try {
                     ws.send(JSON.stringify([
                         { ticket: 'dajavata-crypto-desk' },
@@ -102,7 +138,10 @@
             };
 
             ws.onmessage = (ev) => {
-                if (!state.active) return;
+                if (!state.active || !isDeskVisible()) {
+                    deactivateCryptoDesk();
+                    return;
+                }
                 try {
                     let txt = '';
                     if (ev.data instanceof ArrayBuffer) {
@@ -128,7 +167,7 @@
                     if (sym === 'USDT' && state.data) {
                         state.data.usdt_krw = px;
                     }
-                    updateWsStripDom();
+                    updateWsStripDom(sym);
                 } catch (e) {}
             };
 
@@ -137,16 +176,20 @@
                 updateWsStripDom();
             };
             ws.onclose = () => {
-                state.wsConn = null;
-                state.wsConnected = false;
-                updateWsStripDom();
+                if (state.wsConn === ws) {
+                    state.wsConn = null;
+                    state.wsConnected = false;
+                    updateWsStripDom();
+                    scheduleWsReconnect();
+                }
             };
         } catch (e) {
             state.wsConnected = false;
+            scheduleWsReconnect();
         }
     }
 
-    function updateWsStripDom() {
+    function updateWsStripDom(onlySym) {
         const strip = document.getElementById('qhp-crypto-ws-strip');
         if (!strip) return;
         const statusEl = strip.querySelector('#qhp-ws-status');
@@ -162,7 +205,8 @@
             return hit ? Number(hit.global_usdt) : 0;
         };
 
-        WS_MARKETS.forEach(mk => {
+        const targets = (onlySym && onlySym !== 'USDT') ? [`KRW-${onlySym}`] : WS_MARKETS;
+        targets.forEach(mk => {
             const sym = mk.split('-', 2)[1];
             const card = strip.querySelector(`[data-ws-sym="${sym}"]`);
             if (!card) return;
@@ -177,9 +221,11 @@
             if (pxEl && px > 0) {
                 pxEl.textContent = fmtKrw(px);
                 if (live && live.dir) {
+                    const dirCls = live.dir === 'up' ? 'cwp-flash-up' : 'cwp-flash-down';
+                    live.dir = ''; // clear immediately so future ticks on other coins never re-flash/reflow this card
                     pxEl.classList.remove('cwp-flash-up', 'cwp-flash-down');
                     void pxEl.offsetWidth;
-                    pxEl.classList.add(live.dir === 'up' ? 'cwp-flash-up' : 'cwp-flash-down');
+                    pxEl.classList.add(dirCls);
                 }
             }
             if (chgEl && chg != null && Number.isFinite(chg)) {
@@ -204,10 +250,10 @@
                 const rSnap = await fetch('data/crypto_desk_cache.json', { cache: 'default' });
                 if (rSnap.ok) {
                     const snap = await rSnap.json();
-                    if (snap && Array.isArray(snap.kimp_rows)) {
+                    if (snap && Array.isArray(snap.kimp_rows) && snap.kimp_rows.length > 0) {
                         state.data = snap;
                         state.sourceLabel = `캐시 스냅샷 (${snap.updated_at || '-'})`;
-                        renderCryptoDesk();
+                        if (state.active) renderCryptoDesk();
                     }
                 }
             } catch (e) {}
@@ -220,7 +266,7 @@
             clearTimeout(tid);
             if (res.ok) {
                 const live = await res.json();
-                if (live && Array.isArray(live.kimp_rows)) {
+                if (live && Array.isArray(live.kimp_rows) && (live.kimp_rows.length > 0 || !state.data)) {
                     state.data = live;
                     state.sourceLabel = `실시간 LIVE (${live.updated_at || '-'})`;
                 }
@@ -229,16 +275,28 @@
             if (!state.data) state.sourceLabel = '실시간 서버 대기 중 (새로고침 재시도)';
         } finally {
             state.loading = false;
-            if (state.active) renderCryptoDesk();
+            if (state.active && isDeskVisible()) {
+                // Preserve focus if user is currently typing inside search input
+                const ae = document.activeElement;
+                if (ae && (ae.id === 'qhp-kimp-search' || ae.id === 'qhp-fund-search')) {
+                    patchSubTabBodyOnly();
+                    updateWsStripDom();
+                } else {
+                    renderCryptoDesk();
+                }
+            }
         }
     }
 
     function startPolling() {
         stopPolling();
         state.pollTimer = setInterval(() => {
-            if (!document.hidden && state.active) {
-                loadCryptoDeskData(false);
+            if (!state.active || document.hidden) return;
+            if (!isDeskVisible()) {
+                deactivateCryptoDesk();
+                return;
             }
+            loadCryptoDeskData(false);
         }, 20000);
     }
 
@@ -255,9 +313,9 @@
         stopPolling();
     }
 
-    // ---------- Rendering ----------
-    function renderKimpSubTab(d) {
-        const rows = Array.isArray(d.kimp_rows) ? d.kimp_rows : [];
+    // ---------- Filtering, Sorting & Non-Destructive Rendering ----------
+    function getFilteredKimpRows(d) {
+        const rows = Array.isArray(d && d.kimp_rows) ? d.kimp_rows : [];
         const q = state.kimpQuery.trim().toLowerCase();
         const filtered = rows.filter(r => {
             if (state.onlyReverse && !(Number(r.kimp_pct) < 0)) return false;
@@ -265,42 +323,104 @@
             if (q && !String(r.symbol).toLowerCase().includes(q) && !String(r.name_ko || '').toLowerCase().includes(q)) return false;
             return true;
         });
+        const k = state.kimpSortKey || 'vol_24h_eok';
+        const mul = state.kimpSortDir === 'asc' ? 1 : -1;
+        return [...filtered].sort((a, b) => {
+            const va = a && a[k] != null && Number.isFinite(Number(a[k])) ? Number(a[k]) : -Infinity;
+            const vb = b && b[k] != null && Number.isFinite(Number(b[k])) ? Number(b[k]) : -Infinity;
+            if (va === vb) return 0;
+            return (va - vb) * mul;
+        });
+    }
 
+    function buildKimpTbodyHtml(d) {
+        const filtered = getFilteredKimpRows(d);
+        return filtered.map(r => {
+            const hasGap = r.bithumb_gap_pct != null && Number.isFinite(Number(r.bithumb_gap_pct));
+            const gapVal = hasGap ? Number(r.bithumb_gap_pct) : 0;
+            const sym = String(r.symbol || '').toUpperCase();
+            return `
+                <tr class="qhp-clickable-row" data-qh-chart-code="KRW-${esc(sym)}" title="${esc(r.name_ko || sym)} (${esc(sym)}) 실시간 코인 차트 열기" style="cursor:pointer;">
+                    <td><strong>${esc(sym)}</strong> <span class="qhp-muted">${esc(r.name_ko || '')}</span></td>
+                    <td><strong>${fmtKrw(r.upbit_krw)}</strong></td>
+                    <td>${r.bithumb_krw ? `${fmtKrw(r.bithumb_krw)}${hasGap ? ` <span class="qhp-muted">(${gapVal >= 0 ? '+' : ''}${gapVal.toFixed(2)}%)</span>` : ''}` : '<span class="qhp-muted">-</span>'}</td>
+                    <td>${fmtUsdt(r.global_usdt)}</td>
+                    <td><strong>${fmtSignedPct(r.kimp_pct, 2)}</strong></td>
+                    <td>${fmtSignedPct(r.chg_24h, 2)}</td>
+                    <td>${Number(r.vol_24h_eok || 0).toLocaleString('ko-KR')}억</td>
+                    <td>${(r.cautions || []).map(c => `<span class="qhp-caut-tag">${esc(c)}</span>`).join(' ') || '<span class="qhp-muted">-</span>'}</td>
+                </tr>
+            `;
+        }).join('') || '<tr><td colspan="8" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 코인이 없습니다.</td></tr>';
+    }
+
+    function getFilteredFundingRows(d) {
+        const rows = Array.isArray(d && d.funding_rows) ? d.funding_rows : [];
+        const q = state.fundingQuery.trim().toLowerCase();
+        const filtered = rows.filter(r => {
+            if (state.onlyInKrw && !r.in_krw) return false;
+            if (q && !String(r.symbol).toLowerCase().includes(q)) return false;
+            return true;
+        });
+        const k = state.fundSortKey || 'spread_8h_pct';
+        const mul = state.fundSortDir === 'asc' ? 1 : -1;
+        return [...filtered].sort((a, b) => {
+            const va = a && a[k] != null && Number.isFinite(Number(a[k])) ? Number(a[k]) : -Infinity;
+            const vb = b && b[k] != null && Number.isFinite(Number(b[k])) ? Number(b[k]) : -Infinity;
+            if (va === vb) return 0;
+            return (va - vb) * mul;
+        });
+    }
+
+    function buildFundingTbodyHtml(d) {
+        const filtered = getFilteredFundingRows(d);
+        return filtered.map(r => {
+            const sym = String(r.symbol || '').toUpperCase();
+            const chartAttr = r.in_krw ? ` data-qh-chart-code="KRW-${esc(sym)}" style="cursor:pointer;" title="${esc(sym)} 실시간 원화 차트 열기"` : '';
+            return `
+                <tr${chartAttr}>
+                    <td><strong>${esc(sym)}</strong>${r.in_krw ? ' <span class="qhp-fx-tag">KRW</span>' : ''}</td>
+                    <td>${fmtFundingRate(r.bybit_8h)}</td>
+                    <td>${fmtFundingRate(r.gate_8h)}</td>
+                    <td>${fmtFundingRate(r.bitget_8h)}</td>
+                    <td><strong class="qhp-up">+${Number(r.spread_8h_pct || 0).toFixed(4)}%</strong></td>
+                    <td><strong>${Number(r.spread_apr_pct || 0).toFixed(1)}%</strong></td>
+                    <td><span class="qhp-arb-leg">숏 ${esc(r.short_ex)} / 롱 ${esc(r.long_ex)}</span></td>
+                </tr>
+            `;
+        }).join('') || '<tr><td colspan="7" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 펀딩비 차익 종목이 없습니다.</td></tr>';
+    }
+
+    function sortArrow(curKey, curDir, colKey) {
+        if (curKey !== colKey) return ' <span style="opacity:0.38;">⇅</span>';
+        return curDir === 'asc' ? ' ▲' : ' ▼';
+    }
+
+    function renderKimpSubTab(d) {
+        const rows = Array.isArray(d.kimp_rows) ? d.kimp_rows : [];
+        const filtered = getFilteredKimpRows(d);
         return `
             <div class="qhp-crypto-toolbar">
                 <input type="text" class="qhp-inp" id="qhp-kimp-search" value="${esc(state.kimpQuery)}" placeholder="코인 검색 (예: BTC, 이더리움, SOL)..." aria-label="김프 코인 검색">
                 <label class="qhp-chk"><input type="checkbox" id="qhp-kimp-rev"${state.onlyReverse ? ' checked' : ''}>❄️ 역프만 보기 (&lt;0%)</label>
                 <label class="qhp-chk"><input type="checkbox" id="qhp-kimp-caut"${state.onlyCaution ? ' checked' : ''}>🚨 유의·급등 경보만</label>
-                <span class="qhp-muted" style="margin-left:auto; font-size:12px;">표시 ${filtered.length} / 전체 ${rows.length}종목 (기준: 업비트 USDT ${fmtKrw(d.usdt_krw)})</span>
+                <span class="qhp-muted" id="qhp-kimp-count-lbl" style="margin-left:auto; font-size:12px;">표시 ${filtered.length} / 전체 ${rows.length}종목 (행 클릭 → 실시간 차트 · 기준 USDT ${fmtKrw(d.usdt_krw)})</span>
             </div>
             <div class="qhp-table-wrap">
                 <table class="qhp-table">
                     <thead>
                         <tr>
                             <th>코인</th>
-                            <th>업비트 원화</th>
-                            <th>빗썸 원화 (괴리)</th>
+                            <th data-kimp-sort="upbit_krw" style="cursor:pointer;">업비트 원화${sortArrow(state.kimpSortKey, state.kimpSortDir, 'upbit_krw')}</th>
+                            <th data-kimp-sort="bithumb_gap_pct" style="cursor:pointer;">빗썸 원화 (괴리)${sortArrow(state.kimpSortKey, state.kimpSortDir, 'bithumb_gap_pct')}</th>
                             <th>글로벌 USDT</th>
-                            <th>실질 김프</th>
-                            <th>24h 등락</th>
-                            <th>24h 거래대금</th>
+                            <th data-kimp-sort="kimp_pct" style="cursor:pointer;">실질 김프${sortArrow(state.kimpSortKey, state.kimpSortDir, 'kimp_pct')}</th>
+                            <th data-kimp-sort="chg_24h" style="cursor:pointer;">24h 등락${sortArrow(state.kimpSortKey, state.kimpSortDir, 'chg_24h')}</th>
+                            <th data-kimp-sort="vol_24h_eok" style="cursor:pointer;">24h 거래대금${sortArrow(state.kimpSortKey, state.kimpSortDir, 'vol_24h_eok')}</th>
                             <th>경보</th>
                         </tr>
                     </thead>
-                    <tbody>
-                        ${filtered.slice(0, 70).map(r => `
-                            <tr>
-                                <td><strong>${esc(r.symbol)}</strong> <span class="qhp-muted">${esc(r.name_ko || '')}</span></td>
-                                <td><strong>${fmtKrw(r.upbit_krw)}</strong></td>
-                                <td>${r.bithumb_krw ? `${fmtKrw(r.bithumb_krw)} <span class="qhp-muted">(${r.bithumb_gap_pct >= 0 ? '+' : ''}${r.bithumb_gap_pct}%)</span>` : '<span class="qhp-muted">-</span>'}</td>
-                                <td>${fmtUsdt(r.global_usdt)}</td>
-                                <td><strong>${fmtSignedPct(r.kimp_pct, 2)}</strong></td>
-                                <td>${fmtSignedPct(r.chg_24h, 2)}</td>
-                                <td>${Number(r.vol_24h_eok || 0).toLocaleString('ko-KR')}억</td>
-                                <td>${(r.cautions || []).map(c => `<span class="qhp-caut-tag">${esc(c)}</span>`).join(' ') || '<span class="qhp-muted">-</span>'}</td>
-                            </tr>
-                        `).join('') || '<tr><td colspan="8" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 코인이 없습니다.</td></tr>'}
-                    </tbody>
+                    <tbody id="qhp-kimp-tbody">${buildKimpTbodyHtml(d)}</tbody>
                 </table>
             </div>
         `;
@@ -308,45 +428,27 @@
 
     function renderFundingSubTab(d) {
         const rows = Array.isArray(d.funding_rows) ? d.funding_rows : [];
-        const q = state.fundingQuery.trim().toLowerCase();
-        const filtered = rows.filter(r => {
-            if (state.onlyInKrw && !r.in_krw) return false;
-            if (q && !String(r.symbol).toLowerCase().includes(q)) return false;
-            return true;
-        });
-
+        const filtered = getFilteredFundingRows(d);
         return `
             <div class="qhp-crypto-toolbar">
                 <input type="text" class="qhp-inp" id="qhp-fund-search" value="${esc(state.fundingQuery)}" placeholder="선물 심볼 검색 (예: BTC, SOL, SUI)..." aria-label="펀딩비 심볼 검색">
                 <label class="qhp-chk"><input type="checkbox" id="qhp-fund-krw"${state.onlyInKrw ? ' checked' : ''}>🇰🇷 업비트 원화 상장 코인만</label>
-                <span class="qhp-muted" style="margin-left:auto; font-size:12px;">전 거래소 8시간 정규화 기준 · 연환산 APR = 8h 스프레드 × 3 × 365</span>
+                <span class="qhp-muted" id="qhp-fund-count-lbl" style="margin-left:auto; font-size:12px;">표시 ${filtered.length} / 전체 ${rows.length}종목 · 전 거래소 8시간 정규화(Bitget 1h/4h 보정)</span>
             </div>
             <div class="qhp-table-wrap">
                 <table class="qhp-table">
                     <thead>
                         <tr>
                             <th>심볼</th>
-                            <th>Bybit (8h)</th>
-                            <th>Gate (8h)</th>
-                            <th>Bitget (8h)</th>
-                            <th>8h 차익 스프레드</th>
-                            <th>연환산 APR</th>
+                            <th data-fund-sort="bybit_8h" style="cursor:pointer;">Bybit (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bybit_8h')}</th>
+                            <th data-fund-sort="gate_8h" style="cursor:pointer;">Gate (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'gate_8h')}</th>
+                            <th data-fund-sort="bitget_8h" style="cursor:pointer;">Bitget (8h)${sortArrow(state.fundSortKey, state.fundSortDir, 'bitget_8h')}</th>
+                            <th data-fund-sort="spread_8h_pct" style="cursor:pointer;">8h 차익 스프레드${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_8h_pct')}</th>
+                            <th data-fund-sort="spread_apr_pct" style="cursor:pointer;">연환산 APR${sortArrow(state.fundSortKey, state.fundSortDir, 'spread_apr_pct')}</th>
                             <th>차익 매매 방향</th>
                         </tr>
                     </thead>
-                    <tbody>
-                        ${filtered.slice(0, 50).map(r => `
-                            <tr>
-                                <td><strong>${esc(r.symbol)}</strong>${r.in_krw ? ' <span class="qhp-fx-tag">KRW</span>' : ''}</td>
-                                <td>${fmtFundingRate(r.bybit_8h)}</td>
-                                <td>${fmtFundingRate(r.gate_8h)}</td>
-                                <td>${fmtFundingRate(r.bitget_8h)}</td>
-                                <td><strong class="qhp-up">+${Number(r.spread_8h_pct || 0).toFixed(4)}%</strong></td>
-                                <td><strong>${Number(r.spread_apr_pct || 0).toFixed(1)}%</strong></td>
-                                <td><span class="qhp-arb-leg">숏 ${esc(r.short_ex)} / 롱 ${esc(r.long_ex)}</span></td>
-                            </tr>
-                        `).join('') || '<tr><td colspan="7" style="text-align:center; padding:18px;" class="qhp-muted">조건에 맞는 펀딩비 차익 종목이 없습니다.</td></tr>'}
-                    </tbody>
+                    <tbody id="qhp-fund-tbody">${buildFundingTbodyHtml(d)}</tbody>
                 </table>
             </div>
         `;
@@ -364,7 +466,7 @@
                     <h4 class="qhp-krw-title">🚨 업비트 실시간 주의 · 급등 경보 (${cautions.length}건)</h4>
                     <div class="qhp-krw-list">
                         ${cautions.slice(0, 20).map(r => `
-                            <div class="qhp-krw-item">
+                            <div class="qhp-krw-item" data-qh-chart-code="KRW-${esc(r.symbol)}" style="cursor:pointer;" title="${esc(r.name_ko || r.symbol)} 실시간 코인 차트 열기">
                                 <div>
                                     <strong>${esc(r.symbol)}</strong> <span class="qhp-muted">${esc(r.name_ko)}</span>
                                     <div style="margin-top:3px;">${(r.cautions || []).map(c => `<span class="qhp-caut-tag">${esc(c)}</span>`).join(' ')}</div>
@@ -381,7 +483,7 @@
                     <h4 class="qhp-krw-title">🔥 24h 원화 급등률 TOP 12</h4>
                     <div class="qhp-krw-list">
                         ${gainers.map(r => `
-                            <div class="qhp-krw-item">
+                            <div class="qhp-krw-item" data-qh-chart-code="KRW-${esc(r.symbol)}" style="cursor:pointer;" title="${esc(r.name_ko || r.symbol)} 실시간 코인 차트 열기">
                                 <div><strong>${esc(r.symbol)}</strong> <span class="qhp-muted">${esc(r.name_ko)}</span></div>
                                 <div style="text-align:right;"><strong>${fmtKrw(r.upbit_krw)}</strong> ${fmtSignedPct(r.chg_24h, 2)}</div>
                             </div>
@@ -392,7 +494,7 @@
                     <h4 class="qhp-krw-title">💰 24h 원화 거래대금 TOP 12</h4>
                     <div class="qhp-krw-list">
                         ${vols.map(r => `
-                            <div class="qhp-krw-item">
+                            <div class="qhp-krw-item" data-qh-chart-code="KRW-${esc(r.symbol)}" style="cursor:pointer;" title="${esc(r.name_ko || r.symbol)} 실시간 코인 차트 열기">
                                 <div><strong>${esc(r.symbol)}</strong> <span class="qhp-muted">${esc(r.name_ko)}</span></div>
                                 <div style="text-align:right;"><strong>${Number(r.vol_24h_eok || 0).toLocaleString('ko-KR')}억</strong> · ${fmtSignedPct(r.chg_24h, 2)}</div>
                             </div>
@@ -401,6 +503,30 @@
                 </div>
             </div>
         `;
+    }
+
+    function patchSubTabBodyOnly() {
+        const d = state.data;
+        if (!d) return;
+        if (state.subTab === 'kimp') {
+            const tb = document.getElementById('qhp-kimp-tbody');
+            if (tb) tb.innerHTML = buildKimpTbodyHtml(d);
+            const cnt = document.getElementById('qhp-kimp-count-lbl');
+            if (cnt) {
+                const fLen = getFilteredKimpRows(d).length;
+                const totLen = Array.isArray(d.kimp_rows) ? d.kimp_rows.length : 0;
+                cnt.textContent = `표시 ${fLen} / 전체 ${totLen}종목 (행 클릭 → 실시간 차트 · 기준 USDT ${fmtKrw(d.usdt_krw)})`;
+            }
+        } else if (state.subTab === 'funding') {
+            const tb = document.getElementById('qhp-fund-tbody');
+            if (tb) tb.innerHTML = buildFundingTbodyHtml(d);
+            const cnt = document.getElementById('qhp-fund-count-lbl');
+            if (cnt) {
+                const fLen = getFilteredFundingRows(d).length;
+                const totLen = Array.isArray(d.funding_rows) ? d.funding_rows.length : 0;
+                cnt.textContent = `표시 ${fLen} / 전체 ${totLen}종목 · 전 거래소 8시간 정규화(Bitget 1h/4h 보정)`;
+            }
+        }
     }
 
     function renderCryptoDesk() {
@@ -416,7 +542,7 @@
         const wsChipsHtml = WS_MARKETS.map(mk => {
             const sym = mk.split('-', 2)[1];
             return `
-                <div class="qhp-ws-chip" data-ws-sym="${sym}">
+                <div class="qhp-ws-chip" data-ws-sym="${sym}" data-qh-chart-code="KRW-${sym}" style="cursor:pointer;" title="${sym} 실시간 코인 차트 열기">
                     <div class="qhp-ws-head"><strong>${sym}</strong><span class="qhp-ws-chg"></span></div>
                     <div class="qhp-ws-px">-</div>
                     ${sym === 'USDT' ? '<div class="qhp-ws-kp qhp-muted">기준 테더</div>' : '<div class="qhp-ws-kp qhp-muted">김프 계산 중</div>'}
@@ -472,46 +598,72 @@
             });
         });
 
+        bindSubTabControls(root);
+    }
+
+    function bindSubTabControls(root) {
         const kimpInp = root.querySelector('#qhp-kimp-search');
         if (kimpInp) {
             kimpInp.addEventListener('input', () => {
                 state.kimpQuery = kimpInp.value;
-                const sb = document.getElementById('qhp-crypto-subbody');
-                if (sb) sb.innerHTML = renderKimpSubTab(d);
-                rebindSubInputs(d);
+                patchSubTabBodyOnly();
             });
         }
-        rebindSubInputs(d);
+        const rev = root.querySelector('#qhp-kimp-rev');
+        if (rev) rev.addEventListener('change', () => { state.onlyReverse = !!rev.checked; patchSubTabBodyOnly(); });
+        const caut = root.querySelector('#qhp-kimp-caut');
+        if (caut) caut.addEventListener('change', () => { state.onlyCaution = !!caut.checked; patchSubTabBodyOnly(); });
+
+        const fInp = root.querySelector('#qhp-fund-search');
+        if (fInp) {
+            fInp.addEventListener('input', () => {
+                state.fundingQuery = fInp.value;
+                patchSubTabBodyOnly();
+            });
+        }
+        const fKrw = root.querySelector('#qhp-fund-krw');
+        if (fKrw) fKrw.addEventListener('change', () => { state.onlyInKrw = !!fKrw.checked; patchSubTabBodyOnly(); });
+
+        root.querySelectorAll('[data-kimp-sort]').forEach(th => {
+            th.addEventListener('click', () => {
+                const k = th.getAttribute('data-kimp-sort');
+                if (state.kimpSortKey === k) state.kimpSortDir = state.kimpSortDir === 'desc' ? 'asc' : 'desc';
+                else { state.kimpSortKey = k; state.kimpSortDir = 'desc'; }
+                renderCryptoDesk();
+            });
+        });
+        root.querySelectorAll('[data-fund-sort]').forEach(th => {
+            th.addEventListener('click', () => {
+                const k = th.getAttribute('data-fund-sort');
+                if (state.fundSortKey === k) state.fundSortDir = state.fundSortDir === 'desc' ? 'asc' : 'desc';
+                else { state.fundSortKey = k; state.fundSortDir = 'desc'; }
+                renderCryptoDesk();
+            });
+        });
     }
 
-    function rebindSubInputs(d) {
-        const rev = document.getElementById('qhp-kimp-rev');
-        if (rev) rev.onchange = () => { state.onlyReverse = !!rev.checked; renderCryptoDesk(); };
-        const caut = document.getElementById('qhp-kimp-caut');
-        if (caut) caut.onchange = () => { state.onlyCaution = !!caut.checked; renderCryptoDesk(); };
-        const fInp = document.getElementById('qhp-fund-search');
-        if (fInp) {
-            fInp.oninput = () => {
-                state.fundingQuery = fInp.value;
-                const sb = document.getElementById('qhp-crypto-subbody');
-                if (sb) sb.innerHTML = renderFundingSubTab(d);
-                rebindSubInputs(d);
-            };
-        }
-        const fKrw = document.getElementById('qhp-fund-krw');
-        if (fKrw) fKrw.onchange = () => { state.onlyInKrw = !!fKrw.checked; renderCryptoDesk(); };
+    function activateCryptoDesk() {
+        state.active = true;
+        renderCryptoDesk();
+        loadCryptoDeskData(false);
+        connectUpbitWs();
+        startPolling();
     }
 
     window.addEventListener('dajavata:quant-rendered', (ev) => {
         const tab = ev && ev.detail && ev.detail.tab;
         if (tab === 'quant-crypto-desk') {
-            state.active = true;
-            renderCryptoDesk();
-            loadCryptoDeskData(false);
-            connectUpbitWs();
-            startPolling();
+            activateCryptoDesk();
         } else if (state.active) {
             deactivateCryptoDesk();
+        }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            closeUpbitWs();
+        } else if (state.active && isDeskVisible()) {
+            connectUpbitWs();
         }
     });
 
@@ -524,4 +676,9 @@
         deactivate: deactivateCryptoDesk,
         getState: () => ({ ...state, wsConn: undefined })
     };
+
+    // [v174 P0-06] Self-bootstrap if quant_hub.js already rendered #qhp-crypto-desk-root before this script finished loading
+    if (document.getElementById('qhp-crypto-desk-root')) {
+        activateCryptoDesk();
+    }
 })();

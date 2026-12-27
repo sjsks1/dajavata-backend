@@ -116,6 +116,18 @@
 /dajavata_visual_v157.js
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+/workspace_global_ux.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/chart_workspace_pro.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/quant_hub_pro_v169.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/crypto_desk_v170.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
 /vendor/*
   Cache-Control: public, max-age=604800, immutable
 

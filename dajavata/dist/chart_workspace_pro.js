@@ -208,15 +208,16 @@
             const isActive = t.code === activeCode;
             const flag = flags[t.code];
             const flagDot = flag ? `<span class="cwp-flag-dot-inline ${esc(flag)}" title="${esc(FLAG_META[flag] ? FLAG_META[flag].label : flag)}"></span>` : '';
+            const pinBadge = t.pinned ? `<span class="cwp-tab-pin-ico" title="고정된 탭 (다시 '+ 탭 고정' 클릭 시 해제)">📌</span>` : '';
             return `
-                <div class="cwp-tab-chip${isActive ? ' active' : ''}" role="tab" aria-selected="${isActive ? 'true' : 'false'}" data-cwp-tab="${esc(t.code)}" title="${esc(t.name)} (${esc(t.code)}) · 클릭 시 즉시 전환">
-                    ${flagDot}
+                <div class="cwp-tab-chip${isActive ? ' active' : ''}${t.pinned ? ' is-pinned' : ''}" role="tab" aria-selected="${isActive ? 'true' : 'false'}" data-cwp-tab="${esc(t.code)}" title="${esc(t.name)} (${esc(t.code)}) · 클릭 시 즉시 전환">
+                    ${pinBadge}${flagDot}
                     <span>${esc(t.name)}</span>
                     ${tabs.length > 1 ? `<button type="button" class="cwp-tab-close" data-cwp-tab-close="${esc(t.code)}" aria-label="${esc(t.name)} 탭 닫기">×</button>` : ''}
                 </div>
             `;
         }).join('') + `
-            <button type="button" class="cwp-tab-add" id="cwp-tab-pin-btn" title="현재 종목을 멀티탭에 고정/추가">+ 탭 고정</button>
+            <button type="button" class="cwp-tab-add" id="cwp-tab-pin-btn" title="현재 종목 멀티탭 고정/해제">+ 탭 고정</button>
         `;
 
         strip.querySelectorAll('[data-cwp-tab]').forEach(el => {
@@ -252,7 +253,7 @@
                 const list = ux.getTabs();
                 const cd = String(curStock.code).trim().toUpperCase();
                 const found = list.find(t => t.code === cd);
-                if (found) found.pinned = true;
+                if (found) found.pinned = !found.pinned;
                 else list.push({ code: cd, name: curStock.name || cd, pinned: true });
                 ux.setTabs(list);
                 renderTabStrip();
@@ -478,6 +479,21 @@
         ws.splitAltChart = null;
     }
 
+    function getSeriesPriceFormat(code, samplePx, isRatio) {
+        if (isRatio) return { type: 'price', precision: 4, minMove: 0.0001 };
+        const px = Number(samplePx) || 0;
+        if (isUsCode(code)) {
+            if (px > 0 && px < 1) return { type: 'price', precision: 4, minMove: 0.0001 };
+            return { type: 'price', precision: 2, minMove: 0.01 };
+        }
+        if (isCryptoCode(code)) {
+            if (px > 0 && px < 0.1) return { type: 'price', precision: 5, minMove: 0.00001 };
+            if (px > 0 && px < 10) return { type: 'price', precision: 4, minMove: 0.0001 };
+            if (px > 0 && px < 1000) return { type: 'price', precision: 2, minMove: 0.01 };
+        }
+        return { type: 'price', precision: 0, minMove: 1 };
+    }
+
     function applyChartTypeToSplitMtf() {
         const st = getScannerState();
         if (!st || !st.splitMtfChart || !st.splitMtfSeries || !Array.isArray(st.splitMtfCandles) || !st.splitMtfCandles.length) return;
@@ -485,6 +501,9 @@
         const cSer = st.splitMtfSeries;
         const colors = getCandleColors();
         const baseCandles = st.splitMtfCandles;
+        const code = st.currentStock && st.currentStock.code;
+        const lastPx = Number(baseCandles[baseCandles.length - 1].close || 0);
+        const pf = getSeriesPriceFormat(code, lastPx, false);
         clearSplitAltSeries();
 
         const t = (ws.chartType === 'hollow') ? 'candle' : (ws.chartType || 'candle');
@@ -496,6 +515,7 @@
             try {
                 cSer.applyOptions({
                     visible: true,
+                    priceFormat: pf,
                     upColor: isHollow ? 'rgba(0,0,0,0)' : colors.up,
                     downColor: isHollow ? 'rgba(0,0,0,0)' : colors.down,
                     borderVisible: isHollow,
@@ -513,21 +533,24 @@
                 .map(c => ({ time: c.time, value: Number(c.close) }));
             if (lineData.length) {
                 try {
+                    const topFill = colors.mode === 'global' ? 'rgba(16,185,129,0.22)' : 'rgba(239,68,68,0.22)';
+                    const botFill = colors.mode === 'global' ? 'rgba(239,68,68,0.22)' : 'rgba(59,130,246,0.22)';
                     if (t === 'line') {
-                        ws.splitAltSeries = chart.addLineSeries({ color: '#38bdf8', lineWidth: 2 });
+                        ws.splitAltSeries = chart.addLineSeries({ color: '#38bdf8', lineWidth: 2, priceFormat: pf });
                     } else if (t === 'area') {
-                        ws.splitAltSeries = chart.addAreaSeries({ lineColor: '#38bdf8', topColor: 'rgba(56,189,248,0.3)', bottomColor: 'rgba(56,189,248,0.02)', lineWidth: 2 });
+                        ws.splitAltSeries = chart.addAreaSeries({ lineColor: '#38bdf8', topColor: 'rgba(56,189,248,0.3)', bottomColor: 'rgba(56,189,248,0.02)', lineWidth: 2, priceFormat: pf });
                     } else if (t === 'baseline') {
                         const midVal = lineData[Math.max(0, lineData.length - 60)].value;
                         ws.splitAltSeries = chart.addBaselineSeries({
                             baseValue: { type: 'price', price: midVal },
                             topLineColor: colors.up,
-                            topFillColor1: 'rgba(239,68,68,0.22)',
+                            topFillColor1: topFill,
                             topFillColor2: 'rgba(0,0,0,0)',
                             bottomLineColor: colors.down,
                             bottomFillColor1: 'rgba(0,0,0,0)',
-                            bottomFillColor2: 'rgba(59,130,246,0.22)',
-                            lineWidth: 2
+                            bottomFillColor2: botFill,
+                            lineWidth: 2,
+                            priceFormat: pf
                         });
                     }
                     if (ws.splitAltSeries) {
@@ -547,6 +570,9 @@
         const colors = getCandleColors();
         const baseCandles = getActiveSourceCandles();
         if (!baseCandles.length) return;
+        const code = st.currentStock && st.currentStock.code;
+        const lastPx = Number(baseCandles[baseCandles.length - 1].close || 0);
+        const pf = getSeriesPriceFormat(code, lastPx, ws.ratioActive);
 
         clearAltSeries();
 
@@ -556,9 +582,11 @@
 
         if (t === 'candle' || t === 'heikin') {
             const dataToPlot = (t === 'heikin') ? computeHeikinAshi(baseCandles) : baseCandles;
+            ws._lastHaBar = (t === 'heikin' && dataToPlot.length >= 2) ? dataToPlot[dataToPlot.length - 2] : null;
             try {
                 cSer.applyOptions({
                     visible: true,
+                    priceFormat: pf,
                     upColor: isHollow ? 'rgba(0,0,0,0)' : colors.up,
                     downColor: isHollow ? 'rgba(0,0,0,0)' : colors.down,
                     borderVisible: isHollow,
@@ -580,14 +608,16 @@
                         ws.altSeries = chart.addLineSeries({
                             color: '#38bdf8',
                             lineWidth: 2,
-                            priceLineVisible: true
+                            priceLineVisible: true,
+                            priceFormat: pf
                         });
                     } else if (t === 'area') {
                         ws.altSeries = chart.addAreaSeries({
                             lineColor: '#38bdf8',
                             topColor: 'rgba(56, 189, 248, 0.34)',
                             bottomColor: 'rgba(56, 189, 248, 0.02)',
-                            lineWidth: 2
+                            lineWidth: 2,
+                            priceFormat: pf
                         });
                     } else if (t === 'baseline') {
                         const midVal = lineData[Math.max(0, lineData.length - 60)].value;
@@ -599,7 +629,8 @@
                             bottomLineColor: colors.down,
                             bottomFillColor1: 'rgba(0, 0, 0, 0)',
                             bottomFillColor2: colors.mode === 'global' ? 'rgba(239, 68, 68, 0.28)' : 'rgba(59, 130, 246, 0.28)',
-                            lineWidth: 2
+                            lineWidth: 2,
+                            priceFormat: pf
                         });
                     }
                     if (ws.altSeries) {
@@ -638,15 +669,15 @@
                 st._cwpRatioCandles = null;
                 if (existingBanner) existingBanner.remove();
                 try {
-                    const isUs = isUsCode(st.currentStock && st.currentStock.code);
                     const lastP = st.currentCandles && st.currentCandles.length ? Number(st.currentCandles[st.currentCandles.length - 1].close || 0) : 0;
                     st.candlestickSeries.applyOptions({
-                        priceFormat: isUs
-                            ? (lastP > 0 && lastP < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
-                            : { type: 'price', precision: 0, minMove: 1 }
+                        priceFormat: getSeriesPriceFormat(st.currentStock && st.currentStock.code, lastP, false)
                     });
+                    if (st.supportLineSeries) st.supportLineSeries.applyOptions({ visible: !!st.showSupportLine });
+                    if (st.stoplossLineSeries) st.stoplossLineSeries.applyOptions({ visible: true });
                 } catch (e) {}
                 applyChartTypeAndColors();
+                syncUpbitCandleWs();
             }
             return;
         }
@@ -686,9 +717,15 @@
         ws.ratioLabel = `${(st.currentStock && st.currentStock.name) || st.selectedStockCode} ÷ ${cmpLbl}`;
         st._cwpRatioCandles = ratioBars;
 
-        // Hide the secondary % overlay line while viewing pure A/B ratio candles
+        // Hide raw-price overlay lines (compare / AI support / stoploss) while viewing pure A/B ratio candles so Y-axis never squashes
         if (st.compareSeries) {
             try { st.compareSeries.applyOptions({ visible: false }); } catch (e) {}
+        }
+        if (st.supportLineSeries) {
+            try { st.supportLineSeries.applyOptions({ visible: false }); } catch (e) {}
+        }
+        if (st.stoplossLineSeries) {
+            try { st.stoplossLineSeries.applyOptions({ visible: false }); } catch (e) {}
         }
         try {
             st.candlestickSeries.applyOptions({
@@ -1078,6 +1115,10 @@
             cancelAnimationFrame(ws.laserRaf);
             ws.laserRaf = 0;
         }
+        if (ws._laserResizeHandler) {
+            window.removeEventListener('resize', ws._laserResizeHandler);
+            ws._laserResizeHandler = null;
+        }
         const cv = document.getElementById('cwp-laser-canvas');
         if (cv) cv.remove();
         const btn = document.getElementById('cwp-btn-laser');
@@ -1114,6 +1155,8 @@
             cv.style.height = `${h}px`;
         };
         syncSize();
+        ws._laserResizeHandler = syncSize;
+        window.addEventListener('resize', syncSize);
 
         let drawing = false;
         const addPt = (e, brk) => {
@@ -1243,13 +1286,30 @@
         return `${y}-${m}-${d}`;
     }
 
-    function applyLivePriceToActiveChart(livePrice, liveChg, tradeTsMs, isCryptoTick) {
+    const _lastAlertCheckByCode = {};
+    function maybeTriggerLiveAlerts(code, livePrice) {
+        if (!code || !(livePrice > 0)) return;
+        const now = Date.now();
+        if (_lastAlertCheckByCode[code] && now - _lastAlertCheckByCode[code] < 2500) return;
+        _lastAlertCheckByCode[code] = now;
+        try {
+            if (window.ChartScanner && typeof window.ChartScanner.checkPriceAlerts === 'function') {
+                window.ChartScanner.checkPriceAlerts(code, livePrice);
+            }
+        } catch (e) {}
+    }
+
+    function applyLivePriceToActiveChart(expectedCode, livePrice, liveChg, tradeTsMs, isCryptoTick) {
         const st = getScannerState();
         if (!st || !st.currentStock || !st.currentStock.code) return;
-        if (st.isBarReplayActive || ws.ratioActive) return;
+        if (st.replayMode || st.isBarReplayActive || ws.ratioActive || st.isLoadingChart) return;
         if (!Array.isArray(st.currentCandles) || !st.currentCandles.length) return;
 
         const code = String(st.currentStock.code).trim().toUpperCase();
+        const expUp = String(expectedCode || code).trim().toUpperCase();
+        if (code !== expUp) return;
+        if (st.loadedStockCode && String(st.loadedStockCode).trim().toUpperCase() !== expUp) return;
+
         const isUs = isUsCode(code);
         const tf = st.activeTimeframe || '1D';
         const isIntraday = getTfSeconds(tf) > 0;
@@ -1258,11 +1318,25 @@
 
         const prevClose = Number(last.close);
 
-        // For live 24/7 crypto intraday candles, smoothly roll over into a brand-new bar when the minute/hour bucket advances
+        // For live 24/7 crypto candles, smoothly roll over into a brand-new bar when the minute/hour/day bucket advances
         if (isCryptoTick && isIntraday && typeof last.time === 'number') {
             const bucketSec = computeCryptoBarTime(tradeTsMs, tf);
             if (typeof bucketSec === 'number' && bucketSec > last.time) {
                 const newBar = { time: bucketSec, open: livePrice, high: livePrice, low: livePrice, close: livePrice, volume: 0 };
+                st.currentCandles.push(newBar);
+                if (ws.chartType === 'heikin') {
+                    const prevHa = ws._lastHaBar;
+                    const prevRaw = last;
+                    const hC = (Number(prevRaw.open) + Number(prevRaw.high) + Number(prevRaw.low) + Number(prevRaw.close)) / 4;
+                    const hO = prevHa ? (prevHa.open + prevHa.close) / 2 : (Number(prevRaw.open) + Number(prevRaw.close)) / 2;
+                    ws._lastHaBar = { time: prevRaw.time, open: hO, high: Math.max(Number(prevRaw.high), hO, hC), low: Math.min(Number(prevRaw.low), hO, hC), close: hC };
+                }
+                last = newBar;
+            }
+        } else if (isCryptoTick && tf === '1D' && typeof last.time === 'string') {
+            const utcDay = new Date(Number(tradeTsMs) || Date.now()).toISOString().slice(0, 10);
+            if (utcDay > last.time) {
+                const newBar = { time: utcDay, open: livePrice, high: livePrice, low: livePrice, close: livePrice, volume: 0 };
                 st.currentCandles.push(newBar);
                 last = newBar;
             }
@@ -1276,10 +1350,11 @@
             try { ws.altSeries.update({ time: last.time, value: livePrice }); } catch (e) {}
         } else if (st.candlestickSeries) {
             if (ws.chartType === 'heikin') {
-                const ha = computeHeikinAshi(st.currentCandles);
-                if (ha.length) {
-                    try { st.candlestickSeries.update(ha[ha.length - 1]); } catch (e) {}
-                }
+                const prevHa = ws._lastHaBar;
+                const hC = (Number(last.open) + Number(last.high) + Number(last.low) + Number(last.close)) / 4;
+                const hO = prevHa ? (prevHa.open + prevHa.close) / 2 : (Number(last.open) + Number(last.close)) / 2;
+                const haLast = { time: last.time, open: hO, high: Math.max(Number(last.high), hO, hC), low: Math.min(Number(last.low), hO, hC), close: hC };
+                try { st.candlestickSeries.update(haLast); } catch (e) {}
             } else {
                 try { st.candlestickSeries.update(last); } catch (e) {}
             }
@@ -1318,6 +1393,7 @@
         }
         // Keep matching left-list card 100% synced in real time
         patchCryptoListCardDom(code, livePrice, liveChg);
+        maybeTriggerLiveAlerts(code, livePrice);
         ws.lastLivePrice = livePrice;
         scheduleVisibleHLDraw();
     }
@@ -1395,6 +1471,7 @@
                     const chg = Number(msg.signed_change_rate) * 100;
                     if (cd.startsWith('KRW-') && Number.isFinite(px) && px > 0) {
                         patchCryptoListCardDom(cd, px, chg);
+                        maybeTriggerLiveAlerts(cd, px);
                     }
                 } catch (e) {}
             };
@@ -1411,7 +1488,7 @@
             !document.hidden &&
             isCryptoCode(code) &&
             !ws.livePaused &&
-            !(st && st.isBarReplayActive) &&
+            !(st && (st.replayMode || st.isBarReplayActive)) &&
             !ws.ratioActive &&
             typeof WebSocket !== 'undefined'
         );
@@ -1460,7 +1537,7 @@
                     const chg = Number(msg.signed_change_rate) * 100;
                     const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
                     if (Number.isFinite(px) && px > 0) {
-                        applyLivePriceToActiveChart(px, chg, tsMs, true);
+                        applyLivePriceToActiveChart(code, px, chg, tsMs, true);
                     }
                 } catch (e) {}
             };
@@ -1545,7 +1622,7 @@
                     pollSingleActiveTick(true);
                 }
             });
-            const metaRow = hdr.querySelector('.cs-stock-meta, .cs-header-sub, .cs-stock-title-row') || hdr;
+            const metaRow = hdr.querySelector('.cs-sh-meta, .cs-sh-actions, .cs-sh-left') || hdr;
             metaRow.appendChild(pill);
         }
         updateLivePillUi();
@@ -1586,7 +1663,7 @@
         if (document.hidden || !isScannerVisible()) return;
         const st = getScannerState();
         if (!st || !st.currentStock || !st.currentStock.code) return;
-        if (st.isBarReplayActive || ws.ratioActive) return;
+        if (st.replayMode || st.isBarReplayActive || ws.ratioActive) return;
 
         const code = String(st.currentStock.code).trim().toUpperCase();
         if (isCryptoCode(code)) {
@@ -1619,8 +1696,12 @@
                 window.DajavataLiveQuotes.upsertQuotes(payload);
             }
 
+            const latestSt = getScannerState();
+            const curCodeNow = String((latestSt && latestSt.currentStock && latestSt.currentStock.code) || '').trim().toUpperCase();
+            if (curCodeNow !== code) return;
+
             // Smoothly update last candle in place (zero synthetic candles — only live price on existing last bar!)
-            applyLivePriceToActiveChart(livePrice, liveChg, Date.now(), false);
+            applyLivePriceToActiveChart(code, livePrice, liveChg, Date.now(), false);
         } catch (e) {
             // Silent resilience on transient network abort
         } finally {
@@ -1681,15 +1762,21 @@
                 <option value="baseline">⚖️ 베이스라인</option>
             </select>
             <button type="button" id="cwp-btn-hl" class="cwp-mini-pill-btn${ws.showVisibleHL ? ' active' : ''}" title="화면 가시 구간 최고가·최저가 깃발 표시">📍 고저가</button>
-            <button type="button" id="cwp-btn-drawer" class="cwp-mini-pill-btn${ws.drawerOpen ? ' active' : ''}" title="커서 데이터 창 · 그림/지표 오브젝트 트리 열기 (Alt+D)">🎛️ 데이터·트리</button>
+            <button type="button" id="cwp-btn-drawer" class="cwp-mini-pill-btn${ws.drawerOpen ? ' active' : ''}" title="커서 데이터 창 · 그림/지표 오브젝트 트리 열기 (Alt+Shift+D)">🎛️ 데이터·트리</button>
         `;
 
         if (hollowBtn && !hollowBtn.dataset.cwpHollowSync) {
             hollowBtn.dataset.cwpHollowSync = '1';
             hollowBtn.addEventListener('click', () => {
                 setTimeout(() => {
-                    applyChartTypeAndColors();
                     const isH = hollowBtn.classList.contains('active');
+                    if (isH && ws.chartType !== 'candle' && ws.chartType !== 'heikin') {
+                        ws.chartType = 'candle';
+                        const selEl = document.getElementById('cwp-chart-type-sel');
+                        if (selEl) selEl.value = 'candle';
+                        if (ux) ux.setPrefs({ chartType: 'candle' });
+                    }
+                    applyChartTypeAndColors();
                     try { window.dispatchEvent(new CustomEvent('dajavata:chart-type-changed', { detail: { chartType: isH ? 'hollow' : (ws.chartType || 'candle') } })); } catch (e) {}
                 }, 30);
             });
@@ -1782,9 +1869,39 @@
             applyChartTypeToSplitMtf();
         });
 
+        window.addEventListener('dajavata:stock-changing', () => {
+            closeUpbitCandleWs();
+        });
+
+        window.addEventListener('dajavata:replay-step', () => {
+            const st = getScannerState();
+            if (st && st.replayMode) {
+                closeUpbitCandleWs();
+                applyChartTypeAndColors();
+            } else {
+                applyChartTypeAndColors();
+                syncUpbitCandleWs();
+            }
+        });
+
+        window.addEventListener('dajavata:vault-restored', () => {
+            const ux = getUx();
+            if (ux) {
+                const prefs = ux.getPrefs();
+                ws.chartType = prefs.chartType || 'candle';
+                ws.showVisibleHL = prefs.showVisibleHL !== false;
+                const selEl = document.getElementById('cwp-chart-type-sel');
+                if (selEl) selEl.value = ws.chartType;
+                const hlBtn = document.getElementById('cwp-btn-hl');
+                if (hlBtn) hlBtn.classList.toggle('active', ws.showVisibleHL);
+            }
+            refreshAllWorkspaceUi();
+        });
+
         window.addEventListener('dajavata:scanner-hidden', () => {
             closeUpbitCandleWs();
             closeUpbitListWs();
+            if (ws.laserActive) stopLaserMode();
         });
         window.addEventListener('beforeunload', () => {
             closeUpbitCandleWs();
@@ -1794,18 +1911,19 @@
             if (document.hidden) {
                 closeUpbitCandleWs();
                 closeUpbitListWs();
+                if (ws.laserActive) stopLaserMode();
             } else {
                 syncUpbitCandleWs();
                 syncUpbitListWs();
             }
         });
 
-        // Keyboard shortcut Alt+D for Data Window / Object Tree, ESC to exit Laser
+        // Keyboard shortcut Alt+Shift+D for Data Window / Object Tree (avoids Windows Alt+D address bar), ESC to exit Laser
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && ws.laserActive) {
                 stopLaserMode();
             }
-            if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'd' || e.key === 'D')) {
+            if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'd' || e.key === 'D')) {
                 if (isScannerVisible()) {
                     e.preventDefault();
                     toggleSideDrawer();

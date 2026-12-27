@@ -3879,7 +3879,8 @@
 
         const krCodes = snapshot.filter(x => isKrStockCode(x.code)).map(x => x.code);
         const usCodes = snapshot.filter(x => isUsStockCode(x.code)).map(x => x.code);
-        if (krCodes.length === 0 && usCodes.length === 0) return;
+        const cryptoCodes = snapshot.filter(x => String(x.code || '').toUpperCase().startsWith('KRW-')).map(x => String(x.code).toUpperCase());
+        if (krCodes.length === 0 && usCodes.length === 0 && cryptoCodes.length === 0) return;
 
         proState._wlInFlight = true;
         const fetchWith28s = (url) => {
@@ -3905,6 +3906,28 @@
                     fetchWith28s(`${API_BASE}/api/stocks/realtime-us?codes=${encodeURIComponent(usCodes.join(','))}`)
                         .then(r => r.ok ? r.json() : null)
                         .then(d => { if (d && d.realtime) Object.assign(rmap, d.realtime); })
+                        .catch(() => {})
+                );
+            }
+            if (cryptoCodes.length > 0) {
+                reqs.push(
+                    fetchWith28s(`${API_BASE}/api/crypto/desk`)
+                        .then(r => r.ok ? r.json() : null)
+                        .then(d => {
+                            const rows = (d && Array.isArray(d.kimp_rows)) ? d.kimp_rows : [];
+                            rows.forEach(r => {
+                                if (!r || !r.symbol || !(Number(r.upbit_krw) > 0)) return;
+                                const kc = `KRW-${String(r.symbol).toUpperCase()}`;
+                                if (cryptoCodes.includes(kc)) {
+                                    rmap[kc] = {
+                                        current_price: Number(r.upbit_krw),
+                                        price: Number(r.upbit_krw),
+                                        day1: Number(r.chg_24h),
+                                        name: `${r.name_ko || r.symbol} (${r.symbol})`
+                                    };
+                                }
+                            });
+                        })
                         .catch(() => {})
                 );
             }
@@ -3946,7 +3969,13 @@
                         proState.alertedStates[alertMemKey] = statusNow;
                         persistedAlerts[item.code] = statusNow;
                         saveAlertStates(persistedAlerts);
-                        const pxFmt = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
+                        const isCrItem = String(item.code || '').toUpperCase().startsWith('KRW-');
+                        const pxFmt = (v) => {
+                            const n = Number(v);
+                            if (isUs) return `$${fmtNum(n, n > 0 && n < 1 ? 4 : 2)}`;
+                            if (isCrItem && n > 0 && n < 1000) return `${n.toFixed(n < 0.1 ? 5 : (n < 10 ? 4 : 2))}원`;
+                            return `${fmtNum(n)}원`;
+                        };
                         const tpOp = isShort ? '≤' : '≥';
                         const slOp = isShort ? '≥' : '≤';
                         const msg = statusNow === 'TP'
@@ -4100,8 +4129,14 @@
             <tr><td colspan="10" style="text-align:center; padding:36px; color:#64748b;">${proState.watchlistOnlyTriggered ? '현재 킬스위치 발동(Triggered) 종목이 없습니다. 상단 [🛡️ 논리 점검] 배지를 다시 클릭해 전체 목록으로 돌아가세요.' : '등록된 실시간 감시 종목이 없습니다. 위 입력창이나 <code>Ctrl+K</code> 통합검색에서 [+감시] 버튼으로 종목을 추가하세요.'}</td></tr>
         ` : displayList.map(it => {
             const isUs = isUsStockCode(it.code);
+            const isCr = String(it.code || '').toUpperCase().startsWith('KRW-');
             const isShort = it.direction === 'Short';
-            const fmtWlPx = (v) => isUs ? `$${fmtNum(v, 2)}` : `${fmtNum(v)}원`;
+            const fmtWlPx = (v) => {
+                const n = Number(v);
+                if (isUs) return `$${fmtNum(n, n > 0 && n < 1 ? 4 : 2)}`;
+                if (isCr && n > 0 && n < 1000) return `${n.toFixed(n < 0.1 ? 5 : (n < 10 ? 4 : 2))}원`;
+                return `${fmtNum(n)}원`;
+            };
             const px = Number(it.lastPrice || 0);
             const d1 = Number(it.lastDay1 || 0);
             const hasPos = it.avgPrice > 0 && it.qty > 0 && px > 0;
@@ -5250,6 +5285,7 @@
             if (el) el.style.display = 'none';
         });
         if (window.ChartScanner && typeof window.ChartScanner.hide === 'function') window.ChartScanner.hide();
+        if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
         if (window.NewsWire && typeof window.NewsWire.hide === 'function') window.NewsWire.hide();
 
         document.querySelectorAll('.menu-section li').forEach(li => li.classList.remove('active'));

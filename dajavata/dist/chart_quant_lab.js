@@ -209,7 +209,17 @@
     function fmtPx(v, isOverseas) {
         if (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) return '-';
         const n = Number(v);
-        if (isOverseas) return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (isOverseas) {
+            const d = Math.abs(n) > 0 && Math.abs(n) < 1 ? 4 : 2;
+            return '$' + n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+        }
+        const a = Math.abs(n);
+        const isCr = String((state.stock && state.stock.code) || '').toUpperCase().startsWith('KRW-');
+        if ((isCr || a < 100) && a > 0 && a < 1000) {
+            if (a < 0.1) return n.toFixed(5) + '원';
+            if (a < 10) return n.toFixed(4) + '원';
+            return n.toFixed(2) + '원';
+        }
         return Math.round(n).toLocaleString('ko-KR') + '원';
     }
 
@@ -1834,6 +1844,12 @@
             if (price < 2500) return 50;
             return 100;
         }
+        if (price < 0.01) return 0.001;
+        if (price < 0.1) return 0.01;
+        if (price < 1) return 0.1;
+        if (price < 10) return 1;
+        if (price < 100) return 10;
+        if (price < 1000) return 100;
         if (price < 5000) return 500;
         if (price < 15000) return 1000;
         if (price < 50000) return 5000;
@@ -1844,6 +1860,9 @@
 
     function fmtRoundLbl(val, isOverseas) {
         if (isOverseas) return `RN $${val >= 1000 ? (val / 1000).toFixed(1) + 'K' : val}`;
+        if (val < 1000) {
+            return `RN ${val < 1 ? val.toFixed(3) : (Number.isInteger(val) ? val : val.toFixed(1))}원`;
+        }
         if (val >= 10000) {
             const man = val / 10000;
             return `RN ${Number.isInteger(man) ? man : man.toFixed(1)}만`;
@@ -11139,13 +11158,14 @@
         const st = state.stock || {};
         const code = String(st.code || '').trim();
         const name = String(st.name || code || '').trim();
-        const isUs = !!state.isOverseas || (/^[A-Za-z.\-^=]{1,12}$/.test(code) && !/^\d{6}$/.test(code));
-        const market = String(st.market || (isUs ? 'NASDAQ' : 'KOSPI')).trim();
+        const isCrypto = !!(st.isCrypto || code.toUpperCase().startsWith('KRW-'));
+        const isUs = !isCrypto && (!!state.isOverseas || (typeof window.dajavataIsUsStock === 'function' ? window.dajavataIsUsStock(code, st.market) : (/^[A-Za-z.\-^=]{1,12}$/.test(code) && !/^\d{6}$/.test(code))));
+        const market = isCrypto ? 'UPBIT' : String(st.market || (isUs ? 'NASDAQ' : 'KOSPI')).trim();
         const dm = state.datasetMeta || {};
         const actualTf = dm.actualTf || state.timeframe || '1D';
-        const isShortKr = !isUs && direction === 'Short';
+        const isShortKr = !isUs && !isCrypto && direction === 'Short';
         window.TraderRoom.navigate('trader-calc', {
-            assetType: isUs ? 'us' : (isShortKr ? 'custom' : 'krx'),
+            assetType: isCrypto ? 'crypto_krw' : (isUs ? 'us' : (isShortKr ? 'custom' : 'krx')),
             direction,
             code,
             symbol: code,

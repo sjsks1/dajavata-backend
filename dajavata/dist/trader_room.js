@@ -2137,6 +2137,12 @@
                 tickSize = spec.tickSize;
                 tickValue = spec.tickValue || (spec.pointValue * spec.tickSize);
                 unitName = "계약";
+            } else if (assetType === 'crypto_krw') {
+                multiplier = 1;
+                tickSize = entryPrice < 0.1 ? 0.00001 : (entryPrice < 10 ? 0.0001 : (entryPrice < 100 ? 0.01 : (entryPrice < 1000 ? 0.1 : 1)));
+                tickValue = tickSize;
+                const rawSym = String(params.symbol || params.code || params.cryptoKrwSymbol || '').toUpperCase().replace(/^KRW-/, '');
+                unitName = rawSym || '코인';
             } else if (assetType === 'crypto') {
                 const cSpec = CRYPTO_SPECS[params.cryptoSymbol] || CRYPTO_SPECS['BTCUSDT'];
                 multiplier = 1;
@@ -2180,6 +2186,9 @@
                 if (assetType === 'us') {
                     return baseLoss + Math.max(1, qNotional * 0.0005);
                 }
+                if (assetType === 'crypto_krw') {
+                    return baseLoss + (qNotional * 0.0005) + (q * stopLoss * multiplier * 0.0005);
+                }
                 if (assetType === 'crypto') {
                     return baseLoss + (qNotional * 0.0008);
                 }
@@ -2204,6 +2213,9 @@
                     const qMinFee = allowedRisk > 1 ? ((allowedRisk - 1) / lossPerUnit) : 0;
                     rawMaxQty = Math.max(0, Math.min(qProp, qMinFee));
                     effectiveRiskPerUnit = propUnit;
+                } else if (assetType === 'crypto_krw') {
+                    effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * 0.0005) + (stopLoss * multiplier * 0.0005);
+                    rawMaxQty = allowedRisk / effectiveRiskPerUnit;
                 } else if (assetType === 'crypto') {
                     effectiveRiskPerUnit = lossPerUnit + (entryPrice * multiplier * 0.0008);
                     rawMaxQty = allowedRisk / effectiveRiskPerUnit;
@@ -2238,6 +2250,12 @@
                     minQty = 1;
                     qtyDecimals = 0;
                 }
+            } else if (assetType === 'crypto_krw') {
+                if (entryPrice >= 1000000) { qtyStep = 0.0001; minQty = 0.0001; qtyDecimals = 4; isFractional = true; }
+                else if (entryPrice >= 10000) { qtyStep = 0.001; minQty = 0.001; qtyDecimals = 3; isFractional = true; }
+                else if (entryPrice >= 100) { qtyStep = 0.01; minQty = 0.01; qtyDecimals = 2; isFractional = true; }
+                else { qtyStep = 1; minQty = 1; qtyDecimals = 0; isFractional = false; }
+                qty = Number((Math.floor((rawMaxQty + 1e-12) / qtyStep) * qtyStep).toFixed(qtyDecimals));
             } else if (assetType === 'crypto') {
                 // [v135 P0-02] Enforce exchange CRYPTO_SPECS step & minQty (e.g. BTC 0.001, ETH 0.01, SOL 0.1, XRP 1, DOGE 10)
                 const cSpec = CRYPTO_SPECS[params.cryptoSymbol] || CRYPTO_SPECS['BTCUSDT'];
@@ -2324,6 +2342,13 @@
                 } else if (assetType === 'us') {
                     feeCost = Math.max(1, notionalValue * 0.0005);
                     stopFeeCost = feeCost;
+                    netProfit = targetProfit - feeCost;
+                    netLoss = (qty * lossPerUnit) + stopFeeCost;
+                } else if (assetType === 'crypto_krw') {
+                    // 업비트 원화 현물 수수료 (편도 0.05%, 증권거래세 0.00%)
+                    const entryFeeCr = notionalValue * 0.0005;
+                    feeCost = entryFeeCr + (qty * (targetPrice || entryPrice) * 0.0005);
+                    stopFeeCost = entryFeeCr + (qty * stopLoss * 0.0005);
                     netProfit = targetProfit - feeCost;
                     netLoss = (qty * lossPerUnit) + stopFeeCost;
                 } else if (assetType === 'crypto') {
@@ -2505,7 +2530,7 @@
     }
 
     function formatAssetVal(val, assetType, decimals = 2) {
-        if (assetType === 'krx' || assetType === 'custom') return formatKRW(val);
+        if (assetType === 'krx' || assetType === 'custom' || assetType === 'crypto_krw') return formatKRW(val);
         if (assetType === 'crypto') return Number(val).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + " USDT";
         return formatUSD(val, decimals);
     }
@@ -2514,6 +2539,8 @@
         const m = typeof tradeOrMarket === 'object' && tradeOrMarket ? String(tradeOrMarket.market || '') : String(tradeOrMarket || '');
         const c = typeof tradeOrMarket === 'object' && tradeOrMarket ? String(tradeOrMarket.stockCode || tradeOrMarket.code || '') : '';
         const up = m.toUpperCase();
+        const cUp = c.trim().toUpperCase();
+        if (up.includes('UPBIT') || up.includes('KRW') || cUp.startsWith('KRW-')) return 'KRW';
         if (up.includes('CRYPTO') || up.includes('USDT') || up.includes('BTC') || up.includes('COIN')) return 'USDT';
         if (up.includes('CME') || up.includes('FUT')) return 'USD';
         if (c && (/^\d{6}$/.test(c.trim()) || /^[0-9][0-9A-Z]{5}$/.test(c.trim().toUpperCase()))) return 'KRW';
@@ -2532,6 +2559,10 @@
         const abs = Math.abs(num);
         if (cur === 'USDT') return `${sign}${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
         if (cur === 'USD') return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        if (abs > 0 && abs < 1000 && (String((tradeOrMarket && (tradeOrMarket.stockCode || tradeOrMarket.code)) || '').toUpperCase().startsWith('KRW-') || String((tradeOrMarket && tradeOrMarket.market) || '').toUpperCase().includes('UPBIT'))) {
+            const dec = abs < 0.1 ? 5 : (abs < 10 ? 4 : 2);
+            return `${sign}${abs.toFixed(dec)}원`;
+        }
         return `${sign}${Math.round(abs).toLocaleString()}원`;
     }
 
@@ -3479,9 +3510,14 @@
 
             const fmtHandoffPx = (v) => {
                 if (v === '' || !Number.isFinite(Number(v))) return '-';
-                return initialParams.currency === 'USD'
-                    ? `$${Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                    : `${Math.round(Number(v)).toLocaleString()}원`;
+                const n = Number(v);
+                if (initialParams.currency === 'USD') {
+                    return `$${n.toLocaleString(undefined, { minimumFractionDigits: n < 1 ? 4 : 2, maximumFractionDigits: n < 1 ? 4 : 2 })}`;
+                }
+                if ((currentAsset === 'crypto_krw' || String(initialParams.symbol || '').toUpperCase().startsWith('KRW-')) && n > 0 && n < 1000) {
+                    return `${n.toFixed(n < 0.1 ? 5 : (n < 10 ? 4 : 2))}원`;
+                }
+                return `${Math.round(n).toLocaleString()}원`;
             };
             let handoffBannerHtml = '';
             if (regimeRiskAppliedPct && !initialParams.isExternalHandoff) {
@@ -3560,6 +3596,11 @@
                         <span class="flag">🌐</span>
                         <span class="name">해외선물 (CME)</span>
                         <span class="sub">Futures · 승수/틱</span>
+                    </button>
+                    <button class="tw-market-tab-btn" data-asset="crypto_krw">
+                        <span class="flag">🇰🇷🪙</span>
+                        <span class="name">원화 코인</span>
+                        <span class="sub">Upbit · KRW 현물</span>
                     </button>
                     <button class="tw-market-tab-btn" data-asset="crypto">
                         <span class="flag">🪙</span>
@@ -3923,7 +3964,7 @@
 
             // 자산별 기본값 세팅 함수
             const renderDynamicFields = (asset, forceResetPrices = false, prevAsset = null) => {
-                const isKrwAsset = (a) => a === 'krx' || a === 'custom';
+                const isKrwAsset = (a) => a === 'krx' || a === 'custom' || a === 'crypto_krw';
                 const isUsdAsset = (a) => a === 'us' || a === 'futures' || a === 'crypto';
                 const profNow = (Storage.load().profile || {});
                 const profKrwVal = Number(profNow.accountBalance || 10000000);
@@ -4157,6 +4198,44 @@
 
                     // 선물 스펙 배너 갱신 및 샘플 가격 주입 (외부 전송 타점 보호)
                     updateFuturesSpecBanner(!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value || parseFloat(entryInput.value) > 30000 || parseFloat(entryInput.value) === 32800));
+                } else if (asset === 'crypto_krw') {
+                    const initCode = String(selectedStockCode || initialParams.symbol || 'KRW-BTC').toUpperCase();
+                    const initName = String(initialParams.stockName || initialParams.name || initCode);
+                    dynamicFields.innerHTML = `
+                        <div class="tw-input-grid-2">
+                            <div class="tw-form-group">
+                                <label>업비트 원화 코인 (KRW 현물)</label>
+                                <div class="tw-input-wrapper">
+                                    <input type="text" id="calc-item-name" value="${escHtml(initName)}" placeholder="예: 비트코인 (KRW-BTC)">
+                                </div>
+                            </div>
+                            <div class="tw-form-group">
+                                <label>수수료 · 세금 정책</label>
+                                <div class="tw-input-wrapper">
+                                    <input type="text" readonly value="업비트 현물 0.05% · 증권거래세 0.00% (소수 수량 지원)" style="opacity:0.85; font-size:12px;">
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    feeLabel.textContent = "업비트 원화 현물 수수료(편도 0.05% · 거래세 0%) 및 소수 수량 반영";
+                    capitalUnit.textContent = "원";
+                    if (riskMode === 'fixed') {
+                        riskUnit.textContent = "원";
+                    }
+                    unitEntry.textContent = "원";
+                    unitStop.textContent = "원";
+                    unitTarget.textContent = "원";
+                    if (!capitalInput.value || (prevAsset && !isKrwAsset(prevAsset))) {
+                        capitalInput.value = String(profKrwVal || 10000000);
+                    }
+                    entryInput.placeholder = "예: 67500000 또는 6.71";
+                    stopInput.placeholder = "예: 64800000 또는 6.44";
+                    targetInput.placeholder = "예: 72900000 또는 7.25";
+                    if (!initialParams.isExternalHandoff && (forceResetPrices || !entryInput.value)) {
+                        entryInput.value = "100000000";
+                        stopInput.value = "96000000";
+                        targetInput.value = "108000000";
+                    }
                 } else if (asset === 'crypto') {
                     dynamicFields.innerHTML = `
                         <div class="tw-input-grid-2">
@@ -4609,9 +4688,9 @@
                 riskMode = 'fixed';
                 btnFixed.classList.add('active');
                 btnPct.classList.remove('active');
-                riskUnit.textContent = (currentAsset === 'krx' || currentAsset === 'custom') ? "원" : (currentAsset === 'crypto' ? "USDT" : "$");
+                riskUnit.textContent = (currentAsset === 'krx' || currentAsset === 'custom' || currentAsset === 'crypto_krw') ? "원" : (currentAsset === 'crypto' ? "USDT" : "$");
                 const cap = parseFloat(capitalInput.value) || 10000;
-                riskValInput.value = (currentAsset === 'krx' || currentAsset === 'custom') ? Math.round(cap * 0.01).toString() : (cap * 0.01).toFixed(0);
+                riskValInput.value = (currentAsset === 'krx' || currentAsset === 'custom' || currentAsset === 'crypto_krw') ? Math.round(cap * 0.01).toString() : (cap * 0.01).toFixed(0);
                 recalc();
             });
 
@@ -4686,6 +4765,8 @@
 
                 const params = {
                     assetType: currentAsset,
+                    symbol: selectedStockCode || initialParams.symbol || '',
+                    code: selectedStockCode || initialParams.code || '',
                     capital: capitalInput.value,
                     riskMode: riskMode,
                     riskValue: riskValInput.value,
@@ -4978,8 +5059,9 @@
                                     h = omega + alpha * (e * e) + beta * h;
                                 }
                                 const dailySigmaPct = Math.sqrt(Math.max(0, h)) * 100;
-                                const annVolPct = dailySigmaPct * Math.sqrt(252);
-                                const sampleAnnPct = Math.sqrt(Math.max(0, sampleVar)) * Math.sqrt(252) * 100;
+                                const annDays = (String(gKey || '').toUpperCase().startsWith('KRW-') || currentAsset === 'crypto' || currentAsset === 'crypto_krw') ? 365 : 252;
+                                const annVolPct = dailySigmaPct * Math.sqrt(annDays);
+                                const sampleAnnPct = Math.sqrt(Math.max(0, sampleVar)) * Math.sqrt(annDays) * 100;
                                 const volRatio = sampleAnnPct > 0.1 ? (annVolPct / sampleAnnPct) : 1.0;
                                 return { dailySigmaPct, annVolPct, sampleAnnPct, volRatio, bars: closes.length };
                             };
@@ -5185,7 +5267,7 @@
                         ? entryPx * (1 + (sigPct * mult) / 100)
                         : entryPx * (1 - (sigPct * mult) / 100);
                     let finalStop;
-                    if (currentAsset === 'krx') {
+                    if (currentAsset === 'krx' && !String(selectedStockCode || initialParams.symbol || '').toUpperCase().startsWith('KRW-')) {
                         const p = Math.max(1, rawStop);
                         const isEtf = !!(params && params.krxIsEtf);
                         const tick = isEtf
@@ -6979,7 +7061,8 @@
                                     <option value="KOSDAQ" ${(srcMarket === 'KOSDAQ') ? 'selected' : ''}>코스닥 (KOSDAQ · 원)</option>
                                     <option value="US Equity" ${(/US|NASDAQ|NYSE|AMEX/i.test(srcMarket)) ? 'selected' : ''}>미국주식 (US · $)</option>
                                     <option value="CME Futures" ${(/CME|FUT/i.test(srcMarket)) ? 'selected' : ''}>해외선물 (CME · $)</option>
-                                    <option value="Crypto" ${(/CRYPTO|COIN/i.test(srcMarket)) ? 'selected' : ''}>가상자산 (Crypto · USDT)</option>
+                                    <option value="UPBIT KRW" ${(/UPBIT|KRW/i.test(srcMarket)) ? 'selected' : ''}>업비트 원화 코인 (UPBIT · 원)</option>
+                                    <option value="Crypto" ${(/CRYPTO|COIN/i.test(srcMarket) && !/UPBIT|KRW/i.test(srcMarket)) ? 'selected' : ''}>가상자산 (Crypto · USDT)</option>
                                     <option value="Custom" ${(srcMarket === 'Custom') ? 'selected' : ''}>사용자 정의 (Custom · 원)</option>
                                 </select>
                             </div>
@@ -8963,7 +9046,8 @@
             else if (scannerView) scannerView.style.display = 'none';
             const fvView = document.getElementById('formula-vault-container');
             if (fvView) fvView.style.display = 'none';
-            if (quantHubView) quantHubView.style.display = 'none';
+            if (window.QuantHub && typeof window.QuantHub.hide === 'function') window.QuantHub.hide();
+            else if (quantHubView) quantHubView.style.display = 'none';
             if (communityView) communityView.style.display = 'none';
             if (proView) proView.style.display = 'none';
             if (marketNoteView) marketNoteView.style.display = 'none';

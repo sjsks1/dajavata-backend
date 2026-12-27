@@ -3934,8 +3934,12 @@
                         return;
                     }
                     const anchor = liveKids[inputBranchIdx];
-                    for (let i = 0; i < inputBranchIdx; i++) liveKids[i].remove();
-                    for (let i = inputBranchIdx + 1; i < liveKids.length; i++) liveKids[i].remove();
+                    for (let i = 0; i < inputBranchIdx; i++) {
+                        if (!liveKids[i].hasAttribute || !liveKids[i].hasAttribute('data-qhp-preserve')) liveKids[i].remove();
+                    }
+                    for (let i = inputBranchIdx + 1; i < liveKids.length; i++) {
+                        if (!liveKids[i].hasAttribute || !liveKids[i].hasAttribute('data-qhp-preserve')) liveKids[i].remove();
+                    }
 
                     const nextAnchorIdx = nextKids.findIndex(k => k.querySelector && (k.matches(selector) || k.querySelector(selector)));
                     const splitIdx = nextAnchorIdx >= 0 ? nextAnchorIdx : Math.min(inputBranchIdx, nextKids.length - 1);
@@ -4595,6 +4599,7 @@
     window.QuantHub = {
         get market() { return state.market; },
         set market(val) { state.market = val; },
+        getCache() { return state.cache || null; },
 
         hide() {
             const el = document.getElementById('quant-hub-container');
@@ -4607,6 +4612,13 @@
             state.currentTab = tabAction || 'quant-rising';
             if (opts && (opts.market === 'KR' || opts.market === 'US')) {
                 state.market = opts.market;
+            }
+            if (opts && opts.calCategory) {
+                state.calCategory = opts.calCategory;
+            }
+            if (opts && opts.calDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.calDate)) {
+                state.calSelectedDate = opts.calDate;
+                state.calMonth = opts.calDate.slice(0, 7);
             }
 
             const defaultView = document.getElementById('default-view-container');

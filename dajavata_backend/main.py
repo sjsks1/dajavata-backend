@@ -3031,6 +3031,51 @@ def _fetch_stock_briefing_uncached(clean_code: str, now_ts: float):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         'Referer': 'https://m.stock.naver.com/'
     }
+    clean_up = str(clean_code or "").strip().upper()
+    if clean_up.startswith("KRW-"):
+        sym = clean_up.split("-", 1)[1]
+        desk = None
+        with _CRYPTO_DESK_LOCK:
+            desk = _CRYPTO_DESK_CACHE.get("data")
+        if not isinstance(desk, dict):
+            try:
+                p_desk = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "crypto_desk_cache.json")
+                if os.path.isfile(p_desk):
+                    with open(p_desk, "r", encoding="utf-8") as _fp:
+                        desk = json.load(_fp)
+            except Exception:
+                desk = None
+        matched = None
+        if isinstance(desk, dict):
+            for row in (desk.get("kimp_rows") or []):
+                if isinstance(row, dict) and str(row.get("symbol") or "").upper() == sym:
+                    matched = row
+                    break
+        tot_infos = {}
+        if matched:
+            if matched.get("kimp_pct") is not None:
+                tot_infos["김치프리미엄"] = f"{matched['kimp_pct']:+.2f}%"
+            if matched.get("vol_24h_eok") is not None:
+                tot_infos["24h 거래대금"] = f"{matched['vol_24h_eok']:,.1f}억원"
+            if matched.get("global_usdt") is not None:
+                tot_infos["해외 USDT"] = f"${matched['global_usdt']}"
+            if matched.get("cautions"):
+                tot_infos["주의경보"] = ", ".join(matched["cautions"])
+        return {
+            "code": clean_up,
+            "name": (matched.get("name_ko") if matched else sym) or clean_up,
+            "market": "UPBIT",
+            "isOverseas": False,
+            "isCrypto": True,
+            "closePrice": matched.get("upbit_krw") if matched else None,
+            "fluctuationsRatio": matched.get("chg_24h") if matched else None,
+            "totalInfos": tot_infos,
+            "dealTrends": [],
+            "consensus": {},
+            "researches": [],
+            "news": []
+        }
+
     is_korean = (len(clean_code) == 6 and any(ch.isdigit() for ch in clean_code[:3])) or clean_code.isdigit()
 
     result = {
@@ -3539,6 +3584,14 @@ def get_stock_investor_flow(request: Request, code: str, days: int = 240):
     """KRX 일별 외국인·기관·개인 순매수 수량 (최대 240거래일, 매집 가격대 추정용)"""
     _check_rate_limit("stocks_investor_flow", get_client_ip(request), max_req=30, window_sec=60.0)
     clean_code = _validate_ticker_code(code)
+    if clean_code.upper().startswith("KRW-"):
+        return {
+            "code": clean_code.upper(),
+            "market": "CRYPTO",
+            "supported": False,
+            "flows": [],
+            "note": "가상자산(업비트 원화)은 주식 주체별 순매수 공시가 없어 거래량 매물대(VPVR) 모드를 사용합니다."
+        }
     is_kr_code = bool(re.match(r"^[0-9A-Z]{6}$", clean_code) and any(ch.isdigit() for ch in clean_code[:3]))
     if not is_kr_code:
         return {
@@ -3697,7 +3750,15 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle"):
         cached = _stock_chart_cache.get(clean_key)
         if cached and (now_ts - cached["ts"] < cache_ttl):
             return cached["data"]
-        result = _fetch_stock_chart_uncached(clean_code, periodType)
+        try:
+            result = _fetch_stock_chart_uncached(clean_code, periodType)
+        except HTTPException as he:
+            if he.status_code == 404:
+                with _MEM_CACHE_LOCK:
+                    _chart_negative_cache[clean_key] = now_ts
+                    if len(_chart_negative_cache) > 500:
+                        _chart_negative_cache.clear()
+            raise
         if isinstance(result, dict) and result.get("priceInfos"):
             with _MEM_CACHE_LOCK:
                 _stock_chart_cache[clean_key] = {"ts": now_ts, "data": result}
@@ -3966,17 +4027,30 @@ def _aggregate_annual_candles(bars, vol_key="volume", price_digits=4):
     return out
 
 
+_UPBIT_COOLDOWN_UNTIL = 0.0
+_UPBIT_KRW_RE = re.compile(r"^KRW-[A-Z0-9]{1,12}$")
+
+
 def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
     """
-    [v171] 업비트 원화 마켓(KRW-*) 100% 무료 공개 OHLCV 캔들 조회
-    - 지원 주기: 1m/3m/5m/10m/15m/30m/45m/1h/2h/4h/8h + dayCandle/weekCandle/monthCandle/yearCandle
-    - chart_scanner.js / chart_multichart.js 표준 priceInfos 스키마(localDate / localDateTime KST) 완벽 호환
+    [v174] 업비트 원화 마켓(KRW-*) 100% 무료 공개 OHLCV 캔들 조회
+    - 지원 주기: 1m/2m/3m/5m/10m/15m/30m/45m/1h/90m/2h/4h/8h + dayCandle/weekCandle/monthCandle/yearCandle (및 week/month/year 별칭)
+    - KST 벽시계(wall-clock) 기준 버킷 리샘플링으로 과거 봉 리페인팅 완전 차단
     """
+    global _UPBIT_COOLDOWN_UNTIL
     clean = str(code or "").strip().upper()
-    pt = str(periodType or "dayCandle").strip()
+    if not _UPBIT_KRW_RE.match(clean):
+        raise HTTPException(status_code=400, detail=f"Invalid Upbit market code: {clean}")
+    if time.time() < _UPBIT_COOLDOWN_UNTIL:
+        raise HTTPException(status_code=503, detail="Upbit API temporary cooldown")
+
+    pt_raw = str(periodType or "dayCandle").strip()
+    pt_alias = {"day": "dayCandle", "week": "weekCandle", "month": "monthCandle", "year": "yearCandle"}
+    pt = pt_alias.get(pt_raw, pt_raw)
     hdrs = {"User-Agent": "Mozilla/5.0"}
 
     def _fetch_pages(ep: str, pages: int = 2) -> list:
+        global _UPBIT_COOLDOWN_UNTIL
         all_rows = []
         to_param = None
         for _ in range(pages):
@@ -3984,6 +4058,9 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
             if to_param:
                 url += f"&to={to_param}"
             r = _FAST_HTTP_SESSION.get(url, headers=hdrs, timeout=8)
+            if r.status_code == 429:
+                _UPBIT_COOLDOWN_UNTIL = time.time() + 10.0
+                break
             if r.status_code != 200:
                 break
             chunk = r.json()
@@ -3998,7 +4075,7 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
 
     spec = _parse_intraday_spec(pt)
     is_intra = spec is not None
-    resample_n = 1
+    target_bucket_min = 0
     upbit_ep = "days"
     pages = 2
 
@@ -4007,17 +4084,25 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         if mins in (1, 3, 5, 10, 15, 30, 60, 240):
             upbit_ep = f"minutes/{mins}"
             pages = 2
+        elif mins == 2:
+            upbit_ep = "minutes/1"
+            target_bucket_min = 2
+            pages = 2
         elif mins == 45:
             upbit_ep = "minutes/15"
-            resample_n = 3
+            target_bucket_min = 45
+            pages = 2
+        elif mins == 90:
+            upbit_ep = "minutes/30"
+            target_bucket_min = 90
             pages = 2
         elif mins == 120:
             upbit_ep = "minutes/60"
-            resample_n = 2
+            target_bucket_min = 120
             pages = 2
         elif mins == 480:
             upbit_ep = "minutes/240"
-            resample_n = 2
+            target_bucket_min = 480
             pages = 2
         else:
             upbit_ep = "minutes/60"
@@ -4062,28 +4147,37 @@ def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
         except Exception:
             continue
 
-    # Optional resampling for 45m / 2h / 8h / yearCandle
-    if is_intra and resample_n > 1 and len(asc) >= resample_n:
-        grouped = []
-        for i in range(0, len(asc), resample_n):
-            blk = asc[i:i + resample_n]
-            if not blk:
+    # Wall-clock KST bucket resampling for 2m / 45m / 90m / 2h / 8h (zero historical repainting)
+    if is_intra and target_bucket_min > 0 and asc:
+        buckets = {}
+        bucket_order = []
+        for x in asc:
+            d_part = x["kst"][:10]
+            t_part = x["kst"][11:16]
+            try:
+                hh, mm = int(t_part[:2]), int(t_part[3:5])
+            except Exception:
                 continue
-            grouped.append({
-                "kst": blk[0]["kst"],
-                "o": blk[0]["o"],
-                "h": max(x["h"] for x in blk),
-                "l": min(x["l"] for x in blk),
-                "c": blk[-1]["c"],
-                "v": sum(x["v"] for x in blk),
-            })
-        asc = grouped
+            total_m = hh * 60 + mm
+            b_start_m = (total_m // target_bucket_min) * target_bucket_min
+            bh, bm = divmod(b_start_m, 60)
+            b_kst = f"{d_part}T{bh:02d}:{bm:02d}:00"
+            if b_kst not in buckets:
+                buckets[b_kst] = {"kst": b_kst, "o": x["o"], "h": x["h"], "l": x["l"], "c": x["c"], "v": x["v"]}
+                bucket_order.append(b_kst)
+            else:
+                g = buckets[b_kst]
+                g["h"] = max(g["h"], x["h"])
+                g["l"] = min(g["l"], x["l"])
+                g["c"] = x["c"]
+                g["v"] += x["v"]
+        asc = [buckets[k] for k in bucket_order]
     elif pt == "yearCandle":
         by_yr = {}
         for x in asc:
             yr = x["kst"][:4]
             if yr not in by_yr:
-                by_yr[yr] = {"kst": f"{yr}-12-31T00:00:00", "o": x["o"], "h": x["h"], "l": x["l"], "c": x["c"], "v": x["v"]}
+                by_yr[yr] = {"kst": f"{yr}-01-01T00:00:00", "o": x["o"], "h": x["h"], "l": x["l"], "c": x["c"], "v": x["v"]}
             else:
                 g = by_yr[yr]
                 g["h"] = max(g["h"], x["h"])
@@ -6841,8 +6935,10 @@ def _summarize_news_item_sync(body: dict) -> dict:
         raise HTTPException(status_code=400, detail="요약할 기사 제목이 필요합니다.")
 
     cache_key = hashlib.sha256(f"{item_id}|{title}|{source}".encode("utf-8")).hexdigest()[:24]
-    if cache_key in _NEWS_SUMMARY_CACHE:
-        return _NEWS_SUMMARY_CACHE[cache_key]
+    with _MEM_CACHE_LOCK:
+        cached_sum = _NEWS_SUMMARY_CACHE.get(cache_key)
+    if cached_sum is not None:
+        return cached_sum
 
     gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     result = None
@@ -6922,19 +7018,75 @@ async def summarize_news_item(req: Request):
 
 _CRYPTO_DESK_CACHE: dict = {"ts": 0.0, "data": None}
 _CRYPTO_DESK_LOCK = threading.Lock()
+_CRYPTO_DESK_REFRESH_LOCK = threading.Lock()
+_BITGET_INTERVAL_CACHE: dict = {"ts": 0.0, "map": {}}
+
+
+def _load_crypto_desk_disk_fallback():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    for cand in (
+        os.path.join(base_dir, "data", "crypto_desk_cache.json"),
+        os.path.join("data", "crypto_desk_cache.json"),
+    ):
+        try:
+            if os.path.isfile(cand):
+                with open(cand, "r", encoding="utf-8") as _fp:
+                    d = json.load(_fp)
+                if isinstance(d, dict) and (d.get("kimp_rows") or d.get("funding_rows")):
+                    return d
+        except Exception:
+            pass
+    return None
+
+
+def _get_bitget_fund_intervals(get_json_fn) -> dict:
+    now_t = time.time()
+    with _CRYPTO_DESK_LOCK:
+        if _BITGET_INTERVAL_CACHE["map"] and (now_t - _BITGET_INTERVAL_CACHE["ts"] < 3600.0):
+            return dict(_BITGET_INTERVAL_CACHE["map"])
+    raw = get_json_fn("https://api.bitget.com/api/v2/mix/market/contracts?productType=USDT-FUTURES", 8.0) or {}
+    cmap = {}
+    for c in (raw.get("data") if isinstance(raw, dict) else []) or []:
+        if not isinstance(c, dict):
+            continue
+        sym_raw = str(c.get("symbol") or "").upper()
+        if not sym_raw.endswith("USDT"):
+            continue
+        try:
+            iv = float(c.get("fundInterval") or 8)
+            if 1.0 <= iv <= 24.0:
+                cmap[sym_raw[:-4]] = iv
+        except Exception:
+            pass
+    if cmap:
+        with _CRYPTO_DESK_LOCK:
+            _BITGET_INTERVAL_CACHE["ts"] = now_t
+            _BITGET_INTERVAL_CACHE["map"] = cmap
+    return cmap or dict(_BITGET_INTERVAL_CACHE["map"])
 
 
 def _fetch_crypto_desk_live_sync() -> dict:
     """
-    [v170 CS-11] 실시간 크립토 차익 데스크 (업비트 USDT 기준 김프 · 멀티 거래소 8h 정규화 펀딩비 차익 · 원화 마켓 경보 레이더)
-    - 100% 공개 거래소 REST API 병렬 조회 (유료 키 0원 · Render US IP 451 차단 회피: Upbit/Bithumb/OKX/Gate/Bybit/Bitget)
-    - 15초 서버 메모리 캐시
+    [v174 CS-11] 실시간 크립토 차익 데스크 (업비트 USDT 기준 김프 · 멀티 거래소 8h 정규화 펀딩비 차익 · 원화 마켓 경보 레이더)
+    - 100% 공개 거래소 REST API 병렬 조회 (Render US IP 451 회피: Upbit/Bithumb/OKX/Gate/Bybit/Bitget)
+    - [v174 P0-01/P1-03] Bitget fundInterval 8h 정규화 + Single-Flight 락 + 빈 응답 캐시 오염 차단 + 디스크 폴백
     """
     now_ts = time.time()
     with _CRYPTO_DESK_LOCK:
         if _CRYPTO_DESK_CACHE["data"] is not None and (now_ts - _CRYPTO_DESK_CACHE["ts"] < 15.0):
             return _CRYPTO_DESK_CACHE["data"]
 
+    with _CRYPTO_DESK_REFRESH_LOCK:
+        now_ts = time.time()
+        with _CRYPTO_DESK_LOCK:
+            if _CRYPTO_DESK_CACHE["data"] is not None and (now_ts - _CRYPTO_DESK_CACHE["ts"] < 15.0):
+                return _CRYPTO_DESK_CACHE["data"]
+            prev_warm = _CRYPTO_DESK_CACHE["data"]
+
+        return _fetch_crypto_desk_live_core(prev_warm)
+
+
+def _fetch_crypto_desk_live_core(prev_warm=None) -> dict:
     from concurrent.futures import ThreadPoolExecutor
 
     hdrs = {"User-Agent": "Mozilla/5.0"}
@@ -6948,13 +7100,14 @@ def _fetch_crypto_desk_live_sync() -> dict:
             pass
         return None
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=7) as pool:
         f_up_mkt = pool.submit(_get_json, "https://api.upbit.com/v1/market/all?isDetails=true")
         f_bithumb = pool.submit(_get_json, "https://api.bithumb.com/public/ticker/ALL_KRW")
         f_okx_spot = pool.submit(_get_json, "https://www.okx.com/api/v5/market/tickers?instType=SPOT")
         f_gate_fut = pool.submit(_get_json, "https://api.gateio.ws/api/v4/futures/usdt/contracts")
         f_bybit_fut = pool.submit(_get_json, "https://api.bybit.com/v5/market/tickers?category=linear")
         f_bitget_fut = pool.submit(_get_json, "https://api.bitget.com/api/v2/mix/market/tickers?productType=USDT-FUTURES")
+        f_bitget_iv = pool.submit(_get_bitget_fund_intervals, _get_json)
 
         up_mkts_raw = f_up_mkt.result() or []
         bithumb_raw = f_bithumb.result() or {}
@@ -6962,6 +7115,7 @@ def _fetch_crypto_desk_live_sync() -> dict:
         gate_fut_raw = f_gate_fut.result() or []
         bybit_fut_raw = f_bybit_fut.result() or {}
         bitget_fut_raw = f_bitget_fut.result() or {}
+        bitget_iv_map = f_bitget_iv.result() or {}
 
     # 1. Upbit KRW market metadata + caution flags
     CAUTION_LABELS = {
@@ -7091,7 +7245,7 @@ def _fetch_crypto_desk_live_sync() -> dict:
             except Exception:
                 pass
 
-    # Bitget USDT futures
+    # Bitget USDT futures (normalized to 8h using Bitget /contracts fundInterval)
     bg_list = (bitget_fut_raw.get("data") if isinstance(bitget_fut_raw, dict) else []) or []
     for it in bg_list:
         if not isinstance(it, dict):
@@ -7102,7 +7256,8 @@ def _fetch_crypto_desk_live_sync() -> dict:
         sym = sym_raw[:-4].upper()
         try:
             fr = float(it.get("fundingRate"))
-            norm_8h = fr * 100.0
+            iv_h = float(bitget_iv_map.get(sym, 8.0) or 8.0)
+            norm_8h = fr * 100.0 * (8.0 / max(1.0, iv_h))
             mp = float(it.get("markPrice") or it.get("lastPr") or 0)
             _put_funding(sym, "Bitget", norm_8h, mp)
         except Exception:
@@ -7185,6 +7340,18 @@ def _fetch_crypto_desk_live_sync() -> dict:
     funding_rows.sort(key=lambda x: x["spread_8h_pct"], reverse=True)
     funding_top = funding_rows[:60]
 
+    if not kimp_top and not funding_top:
+        fallback = prev_warm or _load_crypto_desk_disk_fallback()
+        if isinstance(fallback, dict):
+            return fallback
+    if not kimp_top and isinstance(prev_warm, dict) and prev_warm.get("kimp_rows"):
+        kimp_top = prev_warm["kimp_rows"]
+        caution_rows = ((prev_warm.get("krw_alerts") or {}).get("cautions")) or caution_rows
+        top_gainers = ((prev_warm.get("krw_alerts") or {}).get("top_gainers")) or top_gainers
+        top_volume = ((prev_warm.get("krw_alerts") or {}).get("top_volume")) or top_volume
+        if prev_warm.get("usdt_krw"):
+            usdt_krw = prev_warm["usdt_krw"]
+
     def _find_kimp(s):
         for r in kimp_top:
             if r["symbol"] == s:
@@ -7213,9 +7380,10 @@ def _fetch_crypto_desk_live_sync() -> dict:
             "top_volume": top_volume,
         },
     }
-    with _CRYPTO_DESK_LOCK:
-        _CRYPTO_DESK_CACHE["ts"] = time.time()
-        _CRYPTO_DESK_CACHE["data"] = result
+    if kimp_top or funding_top:
+        with _CRYPTO_DESK_LOCK:
+            _CRYPTO_DESK_CACHE["ts"] = time.time()
+            _CRYPTO_DESK_CACHE["data"] = result
     return result
 
 
