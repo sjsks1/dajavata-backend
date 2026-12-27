@@ -36,6 +36,7 @@
 
     const ws = {
         activeFlagFilter: 'all',
+        activeQuickFilter: 'all', // 'all' | 'near_high52' | 'near_low52' | 'big_move5' | 'large_cap' | 'dual_buy'
         drawerOpen: false,
         drawerTab: 'data', // 'data' | 'objects'
         lastHoverBar: null,
@@ -281,6 +282,68 @@
                 decorateStockListFlags();
             });
         });
+
+        // [v169 CS-10] 1-Click Practical Screener Quick-Filter Chips
+        let qbar = document.getElementById('cwp-quick-filter-bar');
+        if (!qbar && bar.parentNode) {
+            qbar = document.createElement('div');
+            qbar.id = 'cwp-quick-filter-bar';
+            qbar.className = 'cwp-quick-filter-bar';
+            qbar.setAttribute('aria-label', '스캐너 1클릭 실전 퀵 필터');
+            bar.parentNode.insertBefore(qbar, bar.nextSibling);
+        }
+        if (qbar) {
+            const qBtns = [
+                { k: 'all', lbl: '퀵필터 전체', tip: '퀵 필터 해제' },
+                { k: 'near_high52', lbl: '🔥 52주고가-5%', tip: '52주 신고가 대비 5% 이내 근접 종목' },
+                { k: 'near_low52', lbl: '🧊 52주저점+10%', tip: '52주 신저가 대비 10% 이내 바닥권 종목' },
+                { k: 'big_move5', lbl: '⚡ ±5%급변동', tip: '당일 등락률 절대값 5% 이상 강변동 종목' },
+                { k: 'large_cap', lbl: '💰 대형주', tip: '시가총액 상위 대형주(KR 3조↑ / US 대형)' },
+                { k: 'dual_buy', lbl: '🤝 수급·강세', tip: '쌍끌이 수급 또는 강세 시그널 표기 종목' }
+            ];
+            qbar.innerHTML = qBtns.map(b => `
+                <button type="button" class="cwp-qfilter-btn${ws.activeQuickFilter === b.k ? ' active' : ''}" data-cwp-qf="${b.k}" title="${b.tip}">${b.lbl}</button>
+            `).join('');
+            qbar.querySelectorAll('[data-cwp-qf]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    ws.activeQuickFilter = btn.getAttribute('data-cwp-qf') || 'all';
+                    mountFlagFilterBar();
+                    decorateStockListFlags();
+                });
+            });
+        }
+    }
+
+    function matchesQuickFilter(code, itemEl) {
+        if (ws.activeQuickFilter === 'all') return true;
+        const pool = Array.isArray(window.allStocks) ? window.allStocks : [];
+        const stObj = pool.find(s => s && String(s.code || '').trim().toUpperCase() === code) || null;
+        const txt = (itemEl && itemEl.textContent) || '';
+        const pctMatch = txt.match(/([+-]?\d+(?:\.\d+)?)%/);
+        const domChg = pctMatch ? parseFloat(pctMatch[1]) : NaN;
+        const day1 = stObj && Number.isFinite(Number(stObj.day1)) ? Number(stObj.day1) : domChg;
+
+        if (ws.activeQuickFilter === 'near_high52') {
+            if (stObj && Number.isFinite(Number(stObj.high52))) return Number(stObj.high52) <= 5.5;
+            if (stObj && Number.isFinite(Number(stObj.neglect52))) return Number(stObj.neglect52) <= 5.5;
+            return /52주\s*신고가|전고점\s*돌파/.test(txt);
+        }
+        if (ws.activeQuickFilter === 'near_low52') {
+            if (stObj && Number.isFinite(Number(stObj.low52))) return Math.abs(Number(stObj.low52)) <= 10.5;
+            return /바닥|저점|과매도/.test(txt);
+        }
+        if (ws.activeQuickFilter === 'big_move5') {
+            return Number.isFinite(day1) && Math.abs(day1) >= 5.0;
+        }
+        if (ws.activeQuickFilter === 'large_cap') {
+            if (stObj && Number.isFinite(Number(stObj.marcap))) return Number(stObj.marcap) >= 3e12;
+            const capMatch = txt.match(/시총\s*([\d.]+)\s*조/);
+            return !!(capMatch && parseFloat(capMatch[1]) >= 3.0);
+        }
+        if (ws.activeQuickFilter === 'dual_buy') {
+            return /쌍끌이|외인|기관|강세|매수|돌파/.test(txt);
+        }
+        return true;
     }
 
     function cycleStockFlag(code) {
@@ -340,11 +403,9 @@
                 });
             }
 
-            if (ws.activeFlagFilter === 'all') {
-                item.style.display = '';
-            } else {
-                item.style.display = (flag === ws.activeFlagFilter) ? '' : 'none';
-            }
+            const flagOk = (ws.activeFlagFilter === 'all') || (flag === ws.activeFlagFilter);
+            const qfOk = matchesQuickFilter(code, item);
+            item.style.display = (flagOk && qfOk) ? '' : 'none';
         });
     }
 

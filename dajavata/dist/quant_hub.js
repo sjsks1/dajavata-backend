@@ -3847,6 +3847,7 @@
 
         container.innerHTML = renderTopHeader() + `<div id="qh-body-root" style="display:flex; flex-direction:column; gap:14px; flex-shrink:0;">${bodyHtml}</div>`;
         bindEvents(container, buildCurrentBodyHtml);
+        try { window.dispatchEvent(new CustomEvent('dajavata:quant-rendered', { detail: { tab: state.currentTab, market: state.market, cache: state.cache } })); } catch (e) {}
         if (container.style.display !== 'none') {
             syncQuantDocumentTitle();
         }

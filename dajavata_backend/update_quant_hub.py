@@ -900,6 +900,240 @@ def overlay_live_naver_krx_prices(all_stocks, theme_cache, theme_details):
     print(f"[0/5] Live Naver Pre-Sync applied: {patched_stocks} KR stocks, {patched_themes} KR themes updated.")
 
 
+
+# ==============================================================================
+# [v169 CS-07 / CS-08] US Treasury 1M~30Y Yield Curve & FOMC/CPI Market Reactions
+# ==============================================================================
+def fetch_us_treasury_yield_curve():
+    """Fetch official US Treasury Daily Par Yield Curve (1M~30Y) for cur & prev year."""
+    import csv as _csv
+    import io as _io
+    cur_year = datetime.datetime.now(datetime.timezone.utc).year
+    maturities = [
+        ("1M", "1 Mo"), ("3M", "3 Mo"), ("6M", "6 Mo"), ("1Y", "1 Yr"),
+        ("2Y", "2 Yr"), ("3Y", "3 Yr"), ("5Y", "5 Yr"), ("7Y", "7 Yr"),
+        ("10Y", "10 Yr"), ("20Y", "20 Yr"), ("30Y", "30 Yr"),
+    ]
+    rows_by_date = {}
+    for yr in (cur_year - 1, cur_year):
+        url = (
+            f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+            f"daily-treasury-rates.csv/{yr}/all?type=daily_treasury_yield_curve"
+            f"&field_tdr_date_value={yr}&page&_format=csv"
+        )
+        try:
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+            if r.status_code != 200 or not r.text:
+                continue
+            reader = _csv.DictReader(_io.StringIO(r.text))
+            for row in reader:
+                raw_d = (row.get("Date") or "").strip()
+                if not raw_d:
+                    continue
+                try:
+                    dt = datetime.datetime.strptime(raw_d, "%m/%d/%Y")
+                    iso = dt.strftime("%Y-%m-%d")
+                except Exception:
+                    continue
+                vals = []
+                valid_cnt = 0
+                for _, col in maturities:
+                    v_str = (row.get(col) or "").strip()
+                    try:
+                        v_num = round(float(v_str), 2)
+                        valid_cnt += 1
+                    except Exception:
+                        v_num = None
+                    vals.append(v_num)
+                if valid_cnt >= 8:
+                    rows_by_date[iso] = vals
+        except Exception as e:
+            print(f"[TreasuryCurve] {yr} fetch warn: {e}")
+
+    dates = sorted(rows_by_date.keys())
+    if not dates:
+        return None
+
+    def pick_offset(back_days):
+        idx = max(0, len(dates) - 1 - back_days)
+        d = dates[idx]
+        return {"date": d, "values": rows_by_date[d]}
+
+    latest = pick_offset(0)
+    w1 = pick_offset(5)
+    m1 = pick_offset(21)
+    y1 = pick_offset(250)
+
+    def _get(snap, key_idx):
+        v = snap["values"][key_idx]
+        return float(v) if isinstance(v, (int, float)) else None
+
+    y10 = _get(latest, 8)
+    y2 = _get(latest, 4)
+    m3 = _get(latest, 1)
+    sp_10_2 = round(y10 - y2, 2) if (y10 is not None and y2 is not None) else None
+    sp_10_3m = round(y10 - m3, 2) if (y10 is not None and m3 is not None) else None
+
+    return {
+        "source": "US Department of the Treasury (Daily Par Yield Curve)",
+        "updated": latest["date"],
+        "maturities": [m[0] for m in maturities],
+        "latest": latest,
+        "w1": w1,
+        "m1": m1,
+        "y1": y1,
+        "spread_10y_2y": sp_10_2,
+        "spread_10y_3m": sp_10_3m,
+        "inverted": bool(sp_10_2 is not None and sp_10_2 < 0),
+    }
+
+
+def build_macro_event_reactions(cal_obj):
+    """Compute historical +1D / +5D real market reactions (KOSPI/SPX/IXIC/KRW) after FOMC & US CPI."""
+    today_iso = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y-%m-%d")
+
+    # Verified official 2025-2026 FOMC decision & US CPI release dates (augmented by live calendar)
+    fomc_dates = {
+        "2025-01-29", "2025-03-19", "2025-05-07", "2025-06-18",
+        "2025-07-30", "2025-09-17", "2025-10-29", "2025-12-10",
+        "2026-01-28", "2026-03-18", "2026-04-29", "2026-06-17",
+        "2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09",
+    }
+    cpi_dates = {
+        "2025-01-15", "2025-02-12", "2025-03-12", "2025-04-10",
+        "2025-05-13", "2025-06-11", "2025-07-15", "2025-08-12",
+        "2025-09-11", "2025-10-15", "2025-11-13", "2025-12-10",
+        "2026-01-14", "2026-02-11", "2026-03-11", "2026-04-14",
+        "2026-05-12", "2026-06-10", "2026-07-14", "2026-08-12",
+        "2026-09-10", "2026-10-14", "2026-11-12", "2026-12-10",
+    }
+
+    econ = (cal_obj or {}).get("us_economic") or []
+    for ev in econ:
+        if not isinstance(ev, dict):
+            continue
+        t_str = str(ev.get("t") or "")[:10]
+        title = str(ev.get("event") or "").lower()
+        if not t_str or len(t_str) != 10 or t_str >= today_iso:
+            continue
+        if "interest rate decision" in title or "fomc statement" in title or "fed interest rate" in title:
+            fomc_dates.add(t_str)
+        elif ("cpi" in title and "yoy" in title and "core" not in title) or title.startswith("cpi ("):
+            cpi_dates.add(t_str)
+
+    def _fetch_yahoo_closes(sym):
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(sym, safe='')}?interval=1d&range=2y"
+        try:
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+            if r.status_code != 200:
+                return []
+            res = (r.json().get("chart") or {}).get("result") or []
+            if not res:
+                return []
+            ts_list = res[0].get("timestamp") or []
+            closes = ((res[0].get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+            tz_off = 9 if sym == "^KS11" else -5
+            out = []
+            seen_d = set()
+            for t, c in zip(ts_list, closes):
+                if c is None or not isinstance(c, (int, float)) or c <= 0:
+                    continue
+                d_iso = datetime.datetime.fromtimestamp(t, datetime.timezone(datetime.timedelta(hours=tz_off))).strftime("%Y-%m-%d")
+                if d_iso not in seen_d:
+                    seen_d.add(d_iso)
+                    out.append((d_iso, float(c)))
+            return out
+        except Exception as e:
+            print(f"[MacroReactions] Yahoo {sym} warn: {e}")
+            return []
+
+    series_map = {
+        "kospi": _fetch_yahoo_closes("^KS11"),
+        "spx": _fetch_yahoo_closes("^GSPC"),
+        "ixic": _fetch_yahoo_closes("^IXIC"),
+        "fx": _fetch_yahoo_closes("KRW=X"),
+    }
+    if not any(series_map.values()):
+        return None
+
+    def _calc_ret(series, event_date, is_kr):
+        if not series:
+            return None, None
+        # US event occurs in US daytime -> KRX reacts on NEXT calendar trading day (> event_date);
+        # US indices react ON event_date (close vs prior trading day close).
+        if is_kr:
+            base_idx = -1
+            for idx, (d_iso, _) in enumerate(series):
+                if d_iso <= event_date:
+                    base_idx = idx
+                else:
+                    break
+            react_idx = base_idx + 1
+        else:
+            react_idx = -1
+            for idx, (d_iso, _) in enumerate(series):
+                if d_iso >= event_date:
+                    react_idx = idx
+                    break
+            base_idx = react_idx - 1
+
+        if base_idx < 0 or react_idx < 0 or react_idx >= len(series):
+            return None, None
+        base_px = series[base_idx][1]
+        if base_px <= 0:
+            return None, None
+        r1 = round((series[react_idx][1] - base_px) / base_px * 100.0, 2)
+        idx5 = base_idx + 5
+        r5 = round((series[idx5][1] - base_px) / base_px * 100.0, 2) if idx5 < len(series) else None
+        return r1, r5
+
+    def _build_table(date_set):
+        past = sorted([d for d in date_set if d < today_iso], reverse=True)[:10]
+        rows = []
+        for d in past:
+            k1, k5 = _calc_ret(series_map["kospi"], d, True)
+            s1, s5 = _calc_ret(series_map["spx"], d, False)
+            n1, n5 = _calc_ret(series_map["ixic"], d, False)
+            f1, f5 = _calc_ret(series_map["fx"], d, False)
+            if k1 is None and s1 is None:
+                continue
+            rows.append({
+                "date": d,
+                "kospi_1d": k1, "kospi_5d": k5,
+                "spx_1d": s1, "spx_5d": s5,
+                "ixic_1d": n1, "ixic_5d": n5,
+                "fx_1d": f1, "fx_5d": f5,
+            })
+
+        def _summary(field):
+            vals = [r[field] for r in rows if isinstance(r.get(field), (int, float))]
+            if not vals:
+                return {"avg": None, "upRate": None}
+            return {
+                "avg": round(sum(vals) / len(vals), 2),
+                "upRate": round(sum(1 for v in vals if v > 0) / len(vals) * 100.0, 1),
+            }
+
+        return {
+            "count": len(rows),
+            "summary": {
+                "kospi_1d": _summary("kospi_1d"),
+                "kospi_5d": _summary("kospi_5d"),
+                "spx_1d": _summary("spx_1d"),
+                "spx_5d": _summary("spx_5d"),
+                "ixic_1d": _summary("ixic_1d"),
+                "fx_1d": _summary("fx_1d"),
+            },
+            "rows": rows,
+        }
+
+    return {
+        "updated": today_iso,
+        "fomc": _build_table(fomc_dates),
+        "cpi": _build_table(cpi_dates),
+    }
+
+
 def main():
     print("=== Updating Dajavata Quant Hub Cache (KRX + US) ===")
     all_stocks = load_local_json("data/all_stocks.json", default=[])
@@ -1792,6 +2026,7 @@ def main():
         "cot": cot_live,
         "fedRate": (rates_raw.get("ff") or [])[-120:],
         "treasuryYields": (rates_raw.get("ty") or [])[-120:],
+        "treasuryYieldCurve": fetch_us_treasury_yield_curve(),
         "spxSeries": spx_monthly[-160:],
         "m2Monthly": m2_monthly_list,
         "netLiquidity": net_liq_series[-60:],
@@ -2002,10 +2237,16 @@ def main():
             sv = full_payload.get(sec) or {}
             kr_split[sec] = {"kr": sv.get("kr")}
             us_split[sec] = {"us": sv.get("us")}
-        _SHARED_MF_KEYS = ("updated", "updated_at", "source", "fedRate", "treasuryYields", "vixSeries", "netLiquidity")
+        _SHARED_MF_KEYS = ("updated", "updated_at", "source", "fedRate", "treasuryYields", "treasuryYieldCurve", "vixSeries", "netLiquidity")
         kr_split["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in _SHARED_MF_KEYS}
         us_split["money_flow"] = {k: mf.get(k) for k in mf if not k.startswith("kr")}
         cal_raw = dict(full_payload.get("calendar") or {})
+        if not cal_raw.get("macroEventReactions"):
+            _mr = build_macro_event_reactions(cal_raw)
+            if _mr:
+                cal_raw["macroEventReactions"] = _mr
+                if isinstance(full_payload.get("calendar"), dict):
+                    full_payload["calendar"]["macroEventReactions"] = _mr
         cal_split = dict(meta_hdr)
         cal_split["calendar"] = cal_raw
         return {

@@ -165,7 +165,7 @@
     <link rel="stylesheet" href="dajavata_suite.css?v=9">
     <link rel="stylesheet" href="dajavata_scorecard.css?v=6">
     <link rel="stylesheet" href="design_tokens_v154.css?v=11">
-    <link rel="stylesheet" href="chart_workspace_pro.css?v=168">
+    <link rel="stylesheet" href="chart_workspace_pro.css?v=169">
     <link rel="stylesheet" href="vendor/uPlot.min.css?v=1">
     <link rel="stylesheet" href="trader_room.css?v=23" media="print" onload="this.media='all'" data-view-css="trader">
     <link rel="stylesheet" href="chart_scanner.css?v=62" media="print" onload="this.media='all'" data-view-css="scanner">
@@ -834,7 +834,7 @@
                             'chart_formula_studio.js?v=35',
                             'chart_multichart.js?v=17',
                             'chart_scanner.js?v=134',
-                            'chart_workspace_pro.js?v=168'
+                            'chart_workspace_pro.js?v=169'
                         ]);
                     })
                     .then(function () {
@@ -991,7 +991,7 @@
             };
             window.ensureQuantHubLoaded = function () {
                 if (window.QuantHub && !window.QuantHub.__isStub) return Promise.resolve(window.QuantHub);
-                return loadModuleOnce('quant', ['quant_hub.js?v=57'], function () { return window.QuantHub; });
+                return loadModuleOnce('quant', ['quant_hub.js?v=58', 'quant_hub_pro_v169.js?v=169'], function () { return window.QuantHub; });
             };
             window.ensureMarketNoteLoaded = function () {
                 if (window.MarketNote && !window.MarketNote.__isStub) return Promise.resolve(window.MarketNote);

@@ -4707,7 +4707,7 @@ def _slice_quant_hub_payload(data: dict, market: Optional[str] = None) -> dict:
     mf = data.get("money_flow")
     if isinstance(mf, dict):
         # [v152 P0-4] Keep shared macro series (treasuryYields/fedRate/vixSeries/netLiquidity/updated) in KR mode so Charts 7 & 8 never break
-        _SHARED_MF_KEYS = ("updated", "updated_at", "source", "fedRate", "treasuryYields", "vixSeries", "netLiquidity")
+        _SHARED_MF_KEYS = ("updated", "updated_at", "source", "fedRate", "treasuryYields", "treasuryYieldCurve", "vixSeries", "netLiquidity")
         if m == "kr":
             base["money_flow"] = {k: mf.get(k) for k in mf if k.startswith("kr") or k in _SHARED_MF_KEYS}
         else:

@@ -1,0 +1,769 @@
+/* ==========================================================================
+   DAJAVATA v169 Quant Hub Pro Pack (quant_hub_pro_v169.js)
+   - CS-07: US Treasury 1M~30Y Par Yield Curve (1W / 1M / 1Y Overlay + Spreads)
+   - CS-08: Historical FOMC & US CPI Post-Release Market Reactions (KOSPI/SPX/IXIC/KRW)
+   - CS-09: 3-ETF Lump-Sum + Monthly DCA + FX-Adjusted (KRW/USD) Return Comparator
+   ========================================================================== */
+(function () {
+    'use strict';
+
+    const state = {
+        ycShow: { latest: true, w1: true, m1: true, y1: true },
+        ycHoverIdx: -1,
+        mrTab: 'fomc', // 'fomc' | 'cpi'
+        etfTickers: ['SPY', 'QQQ', 'SCHD'],
+        etfLumpMan: 1000,   // 만원
+        etfMonthlyMan: 100, // 만원
+        etfYears: 3,
+        etfCurrency: 'KRW', // 'KRW' | 'USD'
+        etfBusy: false,
+        etfResult: null,
+        etfError: '',
+        lastCache: null,
+        mrFallbackCache: null,
+        mrFetchPromise: null
+    };
+
+    const ETF_PRESETS = [
+        { label: '미국 대표 3종 (SPY·QQQ·SCHD)', tickers: ['SPY', 'QQQ', 'SCHD'] },
+        { label: '한·미 핵심 (TIGER S&P·KODEX200·QQQ)', tickers: ['360750', '069500', 'QQQ'] },
+        { label: 'AI 반도체 (NVDA·SOXX·QQQ)', tickers: ['NVDA', 'SOXX', 'QQQ'] }
+    ];
+
+    const ETF_COLORS = ['#38bdf8', '#f59e0b', '#10b981'];
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function isUsCode(code) {
+        if (typeof window.dajavataIsUsStock === 'function') return window.dajavataIsUsStock(code);
+        const c = String(code || '').trim().toUpperCase();
+        if (/^\d{6}$/.test(c) || /^Q\d{6}$/.test(c) || /^[0-9][0-9A-Z]{5}$/.test(c)) return false;
+        return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(c);
+    }
+
+    function getApiHost() {
+        return (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+            ? 'http://localhost:8001'
+            : 'https://dajavata-backend.onrender.com';
+    }
+
+    function fmtPctCell(v) {
+        if (v == null || !Number.isFinite(Number(v))) return '<span class="qhp-muted">-</span>';
+        const n = Number(v);
+        const cls = n > 0 ? 'qhp-up' : (n < 0 ? 'qhp-down' : 'qhp-muted');
+        return `<span class="${cls}">${n > 0 ? '+' : ''}${n.toFixed(2)}%</span>`;
+    }
+
+    function fmtManwon(val) {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return '-';
+        if (Math.abs(n) >= 10000) return `${(n / 10000).toFixed(2)}억 원`;
+        return `${Math.round(n).toLocaleString('ko-KR')}만 원`;
+    }
+
+    // =========================================================================
+    // CS-07: US Treasury 1M~30Y Par Yield Curve (SVG + Interactive Tooltip)
+    // =========================================================================
+    function buildYieldCurveSvg(yc) {
+        const mats = Array.isArray(yc.maturities) ? yc.maturities : [];
+        if (!mats.length) return '';
+
+        const seriesDefs = [
+            { key: 'latest', label: `현재 (${yc.latest && yc.latest.date || '-'})`, color: '#38bdf8', dash: '', width: 3 },
+            { key: 'w1', label: `1주 전 (${yc.w1 && yc.w1.date || '-'})`, color: '#10b981', dash: '5,4', width: 2 },
+            { key: 'm1', label: `1개월 전 (${yc.m1 && yc.m1.date || '-'})`, color: '#f59e0b', dash: '4,4', width: 2 },
+            { key: 'y1', label: `1년 전 (${yc.y1 && yc.y1.date || '-'})`, color: '#a78bfa', dash: '2,3', width: 2 }
+        ].filter(s => state.ycShow[s.key] && yc[s.key] && Array.isArray(yc[s.key].values));
+
+        const allVals = [];
+        seriesDefs.forEach(s => {
+            yc[s.key].values.forEach(v => { if (typeof v === 'number' && Number.isFinite(v)) allVals.push(v); });
+        });
+        if (!allVals.length) return '<div class="qhp-muted" style="padding:16px;">수익률 곡선 데이터가 없습니다.</div>';
+
+        const minV = Math.floor((Math.min(...allVals) - 0.25) * 4) / 4;
+        const maxV = Math.ceil((Math.max(...allVals) + 0.25) * 4) / 4;
+        const span = Math.max(0.5, maxV - minV);
+
+        const W = 820;
+        const H = 240;
+        const padL = 46;
+        const padR = 24;
+        const padT = 18;
+        const padB = 34;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+
+        const xAt = (idx) => padL + (mats.length > 1 ? (idx / (mats.length - 1)) * plotW : plotW / 2);
+        const yAt = (v) => padT + (1 - (v - minV) / span) * plotH;
+
+        const isLight = document.body.classList.contains('light-theme');
+        const gridColor = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(148, 163, 184, 0.18)';
+        const axisText = isLight ? '#334155' : '#94a3b8';
+
+        // Y-axis grid lines (5 steps)
+        let gridSvg = '';
+        for (let i = 0; i <= 4; i++) {
+            const val = minV + (span * i) / 4;
+            const y = yAt(val);
+            gridSvg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1"/>`;
+            gridSvg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisText}" font-size="11" font-weight="600">${val.toFixed(2)}%</text>`;
+        }
+
+        // X-axis maturity labels
+        let xSvg = '';
+        mats.forEach((m, idx) => {
+            const x = xAt(idx);
+            xSvg += `<text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="${axisText}" font-size="11" font-weight="700">${esc(m)}</text>`;
+        });
+
+        // Curves + points
+        let pathsSvg = '';
+        seriesDefs.forEach(s => {
+            const vals = yc[s.key].values;
+            const pts = [];
+            vals.forEach((v, idx) => {
+                if (typeof v === 'number' && Number.isFinite(v)) {
+                    pts.push({ x: xAt(idx), y: yAt(v), v, idx });
+                }
+            });
+            if (pts.length >= 2) {
+                const d = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
+                pathsSvg += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''} stroke-linecap="round" stroke-linejoin="round"/>`;
+            }
+            if (s.key === 'latest') {
+                pts.forEach(pt => {
+                    pathsSvg += `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="4" fill="${s.color}" stroke="${isLight ? '#ffffff' : '#0f172a'}" stroke-width="1.5"/>`;
+                });
+            }
+        });
+
+        // Interactive hover hit targets per maturity column
+        let hitsSvg = '';
+        const colW = plotW / Math.max(1, mats.length - 1);
+        mats.forEach((m, idx) => {
+            const x = xAt(idx);
+            const rx = Math.max(padL, x - colW / 2);
+            const rw = Math.min(W - padR - rx, colW);
+            hitsSvg += `<rect x="${rx.toFixed(1)}" y="${padT}" width="${rw.toFixed(1)}" height="${plotH}" fill="transparent" data-yc-idx="${idx}" style="cursor:crosshair;"/>`;
+        });
+
+        return `
+            <svg viewBox="0 0 ${W} ${H}" class="qhp-svg-chart" id="qhp-yc-svg" role="img" aria-label="미국 국채 1M~30Y 수익률 곡선">
+                ${gridSvg}
+                ${xSvg}
+                ${pathsSvg}
+                ${hitsSvg}
+            </svg>
+        `;
+    }
+
+    function renderYieldCurveCard(yc) {
+        const bodyRoot = document.getElementById('qh-body-root');
+        if (!bodyRoot || !yc || !Array.isArray(yc.maturities)) return;
+
+        let card = document.getElementById('qhp-yield-curve-card');
+        if (!card) {
+            card = document.createElement('section');
+            card.id = 'qhp-yield-curve-card';
+            card.className = 'qhp-card';
+            bodyRoot.insertBefore(card, bodyRoot.firstChild);
+        }
+
+        const sp10_2 = yc.spread_10y_2y;
+        const sp10_3m = yc.spread_10y_3m;
+        const isInv = !!yc.inverted;
+        const latestVals = (yc.latest && yc.latest.values) || [];
+        const y1Vals = (yc.y1 && yc.y1.values) || [];
+
+        const matPills = yc.maturities.map((m, idx) => {
+            const cur = latestVals[idx];
+            const prevY = y1Vals[idx];
+            const bpDiff = (typeof cur === 'number' && typeof prevY === 'number') ? Math.round((cur - prevY) * 100) : null;
+            return `
+                <div class="qhp-mat-cell" data-yc-cell="${idx}">
+                    <span class="qhp-mat-k">${esc(m)}</span>
+                    <strong class="qhp-mat-v">${typeof cur === 'number' ? cur.toFixed(2) + '%' : '-'}</strong>
+                    <span class="qhp-mat-d ${bpDiff != null ? (bpDiff >= 0 ? 'qhp-up' : 'qhp-down') : 'qhp-muted'}">${bpDiff != null ? (bpDiff >= 0 ? '+' : '') + bpDiff + 'bp(1Y)' : ''}</span>
+                </div>
+            `;
+        }).join('');
+
+        card.innerHTML = `
+            <div class="qhp-card-head">
+                <div>
+                    <h3 class="qhp-card-title">📐 미국 국채 수익률 곡선 (1M ~ 30Y 만기 구조)</h3>
+                    <div class="qhp-card-sub">출처: US Treasury 공식 일별 Par Yield Curve · 기준일 <strong>${esc(yc.updated || '-')}</strong></div>
+                </div>
+                <div class="qhp-badges">
+                    <span class="qhp-pill-badge ${isInv ? 'is-warn' : 'is-ok'}">
+                        10Y-2Y: ${sp10_2 != null ? (sp10_2 >= 0 ? '+' : '') + sp10_2.toFixed(2) + '%p' : '-'} (${isInv ? '역전 경보' : '정상 우상향'})
+                    </span>
+                    <span class="qhp-pill-badge is-info">
+                        10Y-3M: ${sp10_3m != null ? (sp10_3m >= 0 ? '+' : '') + sp10_3m.toFixed(2) + '%p' : '-'}
+                    </span>
+                    <button type="button" class="qhp-action-btn" id="qhp-jump-etf-comp" title="ETF 3종 거치+적립+환율 비교기로 이동">📈 ETF 3종 비교기 →</button>
+                </div>
+            </div>
+            <div class="qhp-toggle-bar">
+                <label class="qhp-chk"><input type="checkbox" data-yc-toggle="latest"${state.ycShow.latest ? ' checked' : ''}><span class="qhp-swatch" style="background:#38bdf8;"></span>현재 (${esc(yc.latest && yc.latest.date || '-')})</label>
+                <label class="qhp-chk"><input type="checkbox" data-yc-toggle="w1"${state.ycShow.w1 ? ' checked' : ''}><span class="qhp-swatch" style="background:#10b981;"></span>1주 전 (${esc(yc.w1 && yc.w1.date || '-')})</label>
+                <label class="qhp-chk"><input type="checkbox" data-yc-toggle="m1"${state.ycShow.m1 ? ' checked' : ''}><span class="qhp-swatch" style="background:#f59e0b;"></span>1개월 전 (${esc(yc.m1 && yc.m1.date || '-')})</label>
+                <label class="qhp-chk"><input type="checkbox" data-yc-toggle="y1"${state.ycShow.y1 ? ' checked' : ''}><span class="qhp-swatch" style="background:#a78bfa;"></span>1년 전 (${esc(yc.y1 && yc.y1.date || '-')})</label>
+                <span class="qhp-hover-readout" id="qhp-yc-hover-readout">차트 위에 마우스를 올리면 만기별 기간 변화를 비교합니다</span>
+            </div>
+            <div class="qhp-chart-box">${buildYieldCurveSvg(yc)}</div>
+            <div class="qhp-mat-grid">${matPills}</div>
+        `;
+
+        card.querySelectorAll('[data-yc-toggle]').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const k = chk.getAttribute('data-yc-toggle');
+                if (k) {
+                    state.ycShow[k] = !!chk.checked;
+                    renderYieldCurveCard(yc);
+                }
+            });
+        });
+
+        const jumpBtn = card.querySelector('#qhp-jump-etf-comp');
+        if (jumpBtn) {
+            jumpBtn.addEventListener('click', () => {
+                if (window.QuantHub && typeof window.QuantHub.navigate === 'function') {
+                    window.QuantHub.navigate('quant-etf-finder');
+                    setTimeout(() => {
+                        const target = document.getElementById('qhp-etf-compare-card');
+                        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 220);
+                }
+            });
+        }
+
+        const readout = card.querySelector('#qhp-yc-hover-readout');
+        card.querySelectorAll('[data-yc-idx]').forEach(rect => {
+            rect.addEventListener('mouseenter', () => {
+                const idx = Number(rect.getAttribute('data-yc-idx'));
+                if (!readout || !Number.isFinite(idx)) return;
+                const mat = yc.maturities[idx];
+                const vNow = yc.latest && yc.latest.values ? yc.latest.values[idx] : null;
+                const vW1 = yc.w1 && yc.w1.values ? yc.w1.values[idx] : null;
+                const vM1 = yc.m1 && yc.m1.values ? yc.m1.values[idx] : null;
+                const vY1 = yc.y1 && yc.y1.values ? yc.y1.values[idx] : null;
+                const fmtD = (a, b) => (typeof a === 'number' && typeof b === 'number') ? `${(a - b) >= 0 ? '+' : ''}${Math.round((a - b) * 100)}bp` : '-';
+                readout.textContent = `[${mat}] 현재 ${typeof vNow === 'number' ? vNow.toFixed(2) + '%' : '-'} · 1주전 ${fmtD(vNow, vW1)} · 1개월전 ${fmtD(vNow, vM1)} · 1년전 ${fmtD(vNow, vY1)}`;
+            });
+        });
+    }
+
+    // =========================================================================
+    // CS-08: Historical FOMC & US CPI Market Reactions Table
+    // =========================================================================
+    function renderMacroReactionsCard(mr) {
+        const bodyRoot = document.getElementById('qh-body-root');
+        if (!bodyRoot || !mr) return;
+
+        let card = document.getElementById('qhp-macro-reactions-card');
+        if (!card) {
+            card = document.createElement('section');
+            card.id = 'qhp-macro-reactions-card';
+            card.className = 'qhp-card';
+            const beatBar = document.getElementById('qh-cal-beat-summary');
+            if (beatBar && beatBar.parentNode) {
+                beatBar.parentNode.insertBefore(card, beatBar.nextSibling);
+            } else {
+                bodyRoot.appendChild(card);
+            }
+        }
+
+        const activeKey = state.mrTab === 'cpi' ? 'cpi' : 'fomc';
+        const bucket = mr[activeKey] || { count: 0, summary: {}, rows: [] };
+        const sum = bucket.summary || {};
+        const rows = Array.isArray(bucket.rows) ? bucket.rows : [];
+
+        const kpiCard = (title, obj) => {
+            const avg = obj && obj.avg != null ? `${obj.avg >= 0 ? '+' : ''}${obj.avg.toFixed(2)}%` : '-';
+            const up = obj && obj.upRate != null ? `상승확률 ${obj.upRate.toFixed(0)}%` : '';
+            const cls = obj && obj.avg != null ? (obj.avg >= 0 ? 'qhp-up' : 'qhp-down') : 'qhp-muted';
+            return `
+                <div class="qhp-kpi-mini">
+                    <span class="qhp-kpi-k">${esc(title)}</span>
+                    <strong class="qhp-kpi-v ${cls}">${avg}</strong>
+                    <span class="qhp-kpi-s">${up}</span>
+                </div>
+            `;
+        };
+
+        card.innerHTML = `
+            <div class="qhp-card-head">
+                <div>
+                    <h3 class="qhp-card-title">📊 과거 FOMC · 미국 CPI 발표 직후 실측 시장 반응</h3>
+                    <div class="qhp-card-sub">최근 ${bucket.count}회 완료 일정 기준 · 미국(+1D 발표 당일 종가) / 코스피(+1D 익영업일 종가) 인과 집계 · 기준 ${esc(mr.updated || '-')}</div>
+                </div>
+                <div class="qhp-seg-tabs" role="tablist">
+                    <button type="button" class="qhp-seg-btn${activeKey === 'fomc' ? ' active' : ''}" data-mr-tab="fomc">🏛️ FOMC 금리결정</button>
+                    <button type="button" class="qhp-seg-btn${activeKey === 'cpi' ? ' active' : ''}" data-mr-tab="cpi">🔥 미국 CPI 물가</button>
+                </div>
+            </div>
+            <div class="qhp-kpi-row">
+                ${kpiCard('🇰🇷 코스피 +1D 평균', sum.kospi_1d)}
+                ${kpiCard('🇰🇷 코스피 +5D 평균', sum.kospi_5d)}
+                ${kpiCard('🇺🇸 S&P500 +1D 평균', sum.spx_1d)}
+                ${kpiCard('🇺🇸 나스닥 +1D 평균', sum.ixic_1d)}
+                ${kpiCard('💱 원/달러 +1D 평균', sum.fx_1d)}
+            </div>
+            <div class="qhp-table-wrap">
+                <table class="qhp-table">
+                    <thead>
+                        <tr>
+                            <th>발표일</th>
+                            <th>코스피 +1D</th>
+                            <th>코스피 +5D</th>
+                            <th>S&amp;P500 +1D</th>
+                            <th>S&amp;P500 +5D</th>
+                            <th>나스닥 +1D</th>
+                            <th>원/달러 +1D</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${rows.map(r => `
+                            <tr>
+                                <td class="qhp-date-cell">${esc(r.date)}</td>
+                                <td>${fmtPctCell(r.kospi_1d)}</td>
+                                <td>${fmtPctCell(r.kospi_5d)}</td>
+                                <td>${fmtPctCell(r.spx_1d)}</td>
+                                <td>${fmtPctCell(r.spx_5d)}</td>
+                                <td>${fmtPctCell(r.ixic_1d)}</td>
+                                <td>${fmtPctCell(r.fx_1d)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            </div>
+        `;
+
+        card.querySelectorAll('[data-mr-tab]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.mrTab = btn.getAttribute('data-mr-tab') || 'fomc';
+                renderMacroReactionsCard(mr);
+            });
+        });
+    }
+
+    // =========================================================================
+    // CS-09: 3-ETF Lump-Sum + Monthly DCA + FX-Adjusted Comparator
+    // =========================================================================
+    async function fetchDailyCandles(code) {
+        const clean = String(code || '').trim().toUpperCase();
+        if (!clean) return [];
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 25000);
+        try {
+            const res = await fetch(`${getApiHost()}/api/chart/${encodeURIComponent(clean)}?periodType=dayCandle`, { signal: ctrl.signal });
+            clearTimeout(tid);
+            if (!res.ok) return [];
+            const data = await res.json();
+            const raw = Array.isArray(data.priceInfos) ? data.priceInfos : [];
+            return raw.map(item => {
+                const rawD = String(item.localDate || item.date || item.time || '');
+                const iso = /^\d{8}$/.test(rawD) ? `${rawD.slice(0, 4)}-${rawD.slice(4, 6)}-${rawD.slice(6, 8)}` : rawD.slice(0, 10);
+                const c = Number(item.closePrice ?? item.close);
+                return (iso.length === 10 && Number.isFinite(c) && c > 0) ? { date: iso, close: c } : null;
+            }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
+        } catch (e) {
+            clearTimeout(tid);
+            return [];
+        }
+    }
+
+    function simulateLumpDca(candles, fxMap, isUs, lumpMan, monthlyMan, years, currencyMode) {
+        if (!Array.isArray(candles) || candles.length < 20) return null;
+        const endDate = candles[candles.length - 1].date;
+        const endTs = Date.parse(endDate + 'T00:00:00Z');
+        const startCutoff = new Date(endTs - years * 365.25 * 86400000).toISOString().slice(0, 10);
+        const slice = candles.filter(c => c.date >= startCutoff);
+        if (slice.length < 15) return null;
+
+        let lastFx = 1350;
+        const getFx = (d) => {
+            if (fxMap && fxMap.has(d)) {
+                lastFx = fxMap.get(d);
+            }
+            return lastFx;
+        };
+
+        const applyFx = (currencyMode === 'KRW' && isUs);
+        const effPrice = (bar) => applyFx ? (bar.close * getFx(bar.date)) : bar.close;
+
+        let shares = 0;
+        let invested = 0;
+        let lastMonth = '';
+        let peakVal = 0;
+        let maxDd = 0;
+        const curve = [];
+
+        for (let i = 0; i < slice.length; i++) {
+            const bar = slice[i];
+            const px = effPrice(bar);
+            if (!(px > 0)) continue;
+            if (i === 0 && lumpMan > 0) {
+                shares += lumpMan / px;
+                invested += lumpMan;
+            }
+            const ym = bar.date.slice(0, 7);
+            if (monthlyMan > 0 && ym !== lastMonth) {
+                lastMonth = ym;
+                if (i > 0 || lumpMan === 0) {
+                    shares += monthlyMan / px;
+                    invested += monthlyMan;
+                }
+            }
+            const equity = shares * px;
+            if (equity > peakVal) peakVal = equity;
+            const dd = peakVal > 0 ? ((equity - peakVal) / peakVal) * 100 : 0;
+            if (dd < maxDd) maxDd = dd;
+            curve.push({ date: bar.date, equity, invested });
+        }
+
+        if (!curve.length || invested <= 0) return null;
+        const finalEq = curve[curve.length - 1].equity;
+        const totalRet = ((finalEq - invested) / invested) * 100;
+        const actualYears = Math.max(0.25, (Date.parse(slice[slice.length - 1].date) - Date.parse(slice[0].date)) / (365.25 * 86400000));
+        const cagr = (Math.pow(Math.max(0.01, finalEq / invested), 1 / actualYears) - 1) * 100;
+
+        return {
+            startDate: slice[0].date,
+            endDate: slice[slice.length - 1].date,
+            invested,
+            finalEquity: finalEq,
+            totalRet,
+            cagr,
+            maxDd,
+            curve,
+            fxAdjusted: applyFx
+        };
+    }
+
+    function buildEtfCompareSvg(results) {
+        const valid = results.filter(r => r && r.sim && r.sim.curve && r.sim.curve.length >= 2);
+        if (!valid.length) return '';
+
+        const W = 820;
+        const H = 220;
+        const padL = 64;
+        const padR = 20;
+        const padT = 16;
+        const padB = 30;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+
+        let minV = Infinity;
+        let maxV = -Infinity;
+        valid.forEach(r => {
+            r.sim.curve.forEach(pt => {
+                if (pt.equity < minV) minV = pt.equity;
+                if (pt.equity > maxV) maxV = pt.equity;
+                if (pt.invested < minV) minV = pt.invested;
+                if (pt.invested > maxV) maxV = pt.invested;
+            });
+        });
+        if (!Number.isFinite(minV) || !Number.isFinite(maxV)) return '';
+        const span = Math.max(1, maxV - minV);
+        const yAt = (v) => padT + (1 - (v - minV) / span) * plotH;
+
+        const isLight = document.body.classList.contains('light-theme');
+        const gridColor = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(148, 163, 184, 0.18)';
+        const axisText = isLight ? '#334155' : '#94a3b8';
+
+        let gridSvg = '';
+        for (let i = 0; i <= 4; i++) {
+            const val = minV + (span * i) / 4;
+            const y = yAt(val);
+            gridSvg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1"/>`;
+            gridSvg += `<text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="${axisText}" font-size="10.5" font-weight="600">${Math.round(val).toLocaleString('ko-KR')}만</text>`;
+        }
+
+        // Principal baseline (dashed gray) from first valid series
+        const baseCurve = valid[0].sim.curve;
+        const stepB = Math.max(1, Math.floor(baseCurve.length / 90));
+        const basePts = [];
+        for (let i = 0; i < baseCurve.length; i += stepB) {
+            const x = padL + (i / (baseCurve.length - 1)) * plotW;
+            basePts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${yAt(baseCurve[i].invested).toFixed(1)}`);
+        }
+        const lastIdx = baseCurve.length - 1;
+        basePts.push(`L${(padL + plotW).toFixed(1)},${yAt(baseCurve[lastIdx].invested).toFixed(1)}`);
+        let linesSvg = `<path d="${basePts.join(' ')}" fill="none" stroke="${axisText}" stroke-width="1.5" stroke-dasharray="4,4"/>`;
+
+        valid.forEach((r, sIdx) => {
+            const c = r.sim.curve;
+            const step = Math.max(1, Math.floor(c.length / 100));
+            const pts = [];
+            for (let i = 0; i < c.length; i += step) {
+                const x = padL + (i / (c.length - 1)) * plotW;
+                pts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${yAt(c[i].equity).toFixed(1)}`);
+            }
+            pts.push(`L${(padL + plotW).toFixed(1)},${yAt(c[c.length - 1].equity).toFixed(1)}`);
+            linesSvg += `<path d="${pts.join(' ')}" fill="none" stroke="${ETF_COLORS[sIdx % ETF_COLORS.length]}" stroke-width="2.6" stroke-linecap="round"/>`;
+        });
+
+        const dStart = baseCurve[0].date;
+        const dEnd = baseCurve[baseCurve.length - 1].date;
+        return `
+            <svg viewBox="0 0 ${W} ${H}" class="qhp-svg-chart" role="img" aria-label="ETF 3종 거치 및 적립식 수익률 비교 곡선">
+                ${gridSvg}
+                ${linesSvg}
+                <text x="${padL}" y="${H - 8}" fill="${axisText}" font-size="11" font-weight="600">${esc(dStart)}</text>
+                <text x="${W - padR}" y="${H - 8}" text-anchor="end" fill="${axisText}" font-size="11" font-weight="600">${esc(dEnd)}</text>
+            </svg>
+        `;
+    }
+
+    async function runEtfComparison() {
+        if (state.etfBusy) return;
+        const tickers = state.etfTickers.map(t => String(t || '').trim().toUpperCase()).filter(Boolean).slice(0, 3);
+        if (!tickers.length) {
+            state.etfError = '최소 1개 이상의 ETF 또는 종목 티커를 입력해 주세요.';
+            renderEtfCompareCard();
+            return;
+        }
+        state.etfBusy = true;
+        state.etfError = '';
+        renderEtfCompareCard();
+
+        try {
+            const needFx = state.etfCurrency === 'KRW' && tickers.some(isUsCode);
+            const [fxCandles, ...seriesList] = await Promise.all([
+                needFx ? fetchDailyCandles('KRW=X') : Promise.resolve([]),
+                ...tickers.map(fetchDailyCandles)
+            ]);
+            const fxMap = new Map();
+            fxCandles.forEach(b => fxMap.set(b.date, b.close));
+
+            const results = tickers.map((code, idx) => ({
+                code,
+                color: ETF_COLORS[idx % ETF_COLORS.length],
+                sim: simulateLumpDca(
+                    seriesList[idx],
+                    fxMap,
+                    isUsCode(code),
+                    Math.max(0, Number(state.etfLumpMan) || 0),
+                    Math.max(0, Number(state.etfMonthlyMan) || 0),
+                    state.etfYears,
+                    state.etfCurrency
+                )
+            }));
+
+            if (!results.some(r => r.sim)) {
+                state.etfError = '실측 일봉 시세를 불러오지 못했습니다. 티커를 확인하거나 잠시 후 다시 실행해 주세요.';
+                state.etfResult = null;
+            } else {
+                state.etfResult = results;
+            }
+        } catch (e) {
+            state.etfError = '시뮬레이션 조회 중 네트워크 오류가 발생했습니다.';
+            state.etfResult = null;
+        } finally {
+            state.etfBusy = false;
+            renderEtfCompareCard();
+        }
+    }
+
+    function renderEtfCompareCard() {
+        const bodyRoot = document.getElementById('qh-body-root');
+        if (!bodyRoot) return;
+
+        let card = document.getElementById('qhp-etf-compare-card');
+        if (!card) {
+            card = document.createElement('section');
+            card.id = 'qhp-etf-compare-card';
+            card.className = 'qhp-card';
+            bodyRoot.insertBefore(card, bodyRoot.firstChild);
+        }
+
+        const resHtml = state.etfBusy
+            ? '<div class="qhp-loading">⏳ 실측 일봉·환율 데이터를 불러와 거치+적립 수익률을 계산 중입니다...</div>'
+            : state.etfError
+                ? `<div class="qhp-err">${esc(state.etfError)}</div>`
+                : state.etfResult
+                    ? `
+                        <div class="qhp-chart-box">${buildEtfCompareSvg(state.etfResult)}</div>
+                        <div class="qhp-table-wrap">
+                            <table class="qhp-table">
+                                <thead>
+                                    <tr>
+                                        <th>ETF / 종목</th>
+                                        <th>기간</th>
+                                        <th>총 투자원금</th>
+                                        <th>최종 평가액</th>
+                                        <th>누적 수익률</th>
+                                        <th>연환산 CAGR</th>
+                                        <th>최대낙폭 MDD</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${state.etfResult.map(r => {
+                                        if (!r.sim) {
+                                            return `<tr><td><strong>${esc(r.code)}</strong></td><td colspan="6" class="qhp-muted">데이터 조회 불가</td></tr>`;
+                                        }
+                                        return `
+                                            <tr>
+                                                <td><span class="qhp-swatch" style="background:${r.color};"></span><strong>${esc(r.code)}</strong>${r.sim.fxAdjusted ? ' <span class="qhp-fx-tag">환율반영</span>' : ''}</td>
+                                                <td class="qhp-date-cell">${esc(r.sim.startDate)}~${esc(r.sim.endDate)}</td>
+                                                <td>${fmtManwon(r.sim.invested)}</td>
+                                                <td><strong>${fmtManwon(r.sim.finalEquity)}</strong></td>
+                                                <td>${fmtPctCell(r.sim.totalRet)}</td>
+                                                <td>${fmtPctCell(r.sim.cagr)}</td>
+                                                <td><span class="qhp-down">${r.sim.maxDd.toFixed(1)}%</span></td>
+                                            </tr>
+                                        `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    `
+                    : '<div class="qhp-muted" style="padding:10px 2px;">프리셋을 선택하거나 티커 3종·투자 금액을 입력한 뒤 <strong>[비교 실행]</strong>을 누르면 실측 주가와 환율을 반영해 비교합니다.</div>';
+
+        card.innerHTML = `
+            <div class="qhp-card-head">
+                <div>
+                    <h3 class="qhp-card-title">📈 ETF 3종 거치 + 적립식(DCA) · 환율 반영 수익률 비교기</h3>
+                    <div class="qhp-card-sub">실측 일봉 + USD/KRW 환율(KRW=X) 기반 · 점선=누적 투자원금</div>
+                </div>
+                <div class="qhp-presets">
+                    ${ETF_PRESETS.map((pr, idx) => `<button type="button" class="qhp-preset-btn" data-etf-preset="${idx}">${esc(pr.label)}</button>`).join('')}
+                </div>
+            </div>
+            <div class="qhp-etf-form">
+                <div class="qhp-etf-inputs">
+                    ${[0, 1, 2].map(i => `
+                        <label class="qhp-field">
+                            <span>종목 ${i + 1}</span>
+                            <input type="text" class="qhp-inp" data-etf-t="${i}" value="${esc(state.etfTickers[i] || '')}" placeholder="예: SPY / 360750">
+                        </label>
+                    `).join('')}
+                    <label class="qhp-field">
+                        <span>초기 거치(만원)</span>
+                        <input type="number" class="qhp-inp" id="qhp-etf-lump" min="0" step="100" value="${state.etfLumpMan}">
+                    </label>
+                    <label class="qhp-field">
+                        <span>월 적립(만원)</span>
+                        <input type="number" class="qhp-inp" id="qhp-etf-monthly" min="0" step="10" value="${state.etfMonthlyMan}">
+                    </label>
+                    <label class="qhp-field">
+                        <span>기간</span>
+                        <select class="qhp-inp" id="qhp-etf-years">
+                            <option value="1"${state.etfYears === 1 ? ' selected' : ''}>1년</option>
+                            <option value="3"${state.etfYears === 3 ? ' selected' : ''}>3년</option>
+                            <option value="5"${state.etfYears === 5 ? ' selected' : ''}>5년</option>
+                        </select>
+                    </label>
+                    <label class="qhp-field">
+                        <span>통화 기준</span>
+                        <select class="qhp-inp" id="qhp-etf-curr">
+                            <option value="KRW"${state.etfCurrency === 'KRW' ? ' selected' : ''}>🇰🇷 원화(환율 반영)</option>
+                            <option value="USD"${state.etfCurrency === 'USD' ? ' selected' : ''}>🇺🇸 원통화 그대로</option>
+                        </select>
+                    </label>
+                    <button type="button" class="qhp-run-btn" id="qhp-etf-run-btn"${state.etfBusy ? ' disabled' : ''}>${state.etfBusy ? '계산 중...' : '▶ 비교 실행'}</button>
+                </div>
+            </div>
+            ${resHtml}
+        `;
+
+        card.querySelectorAll('[data-etf-preset]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const idx = Number(btn.getAttribute('data-etf-preset'));
+                if (ETF_PRESETS[idx]) {
+                    state.etfTickers = ETF_PRESETS[idx].tickers.slice();
+                    runEtfComparison();
+                }
+            });
+        });
+
+        card.querySelectorAll('[data-etf-t]').forEach(inp => {
+            inp.addEventListener('input', () => {
+                const idx = Number(inp.getAttribute('data-etf-t'));
+                state.etfTickers[idx] = inp.value.trim().toUpperCase();
+            });
+        });
+
+        const lumpEl = card.querySelector('#qhp-etf-lump');
+        if (lumpEl) lumpEl.addEventListener('change', () => { state.etfLumpMan = Math.max(0, Number(lumpEl.value) || 0); });
+        const monEl = card.querySelector('#qhp-etf-monthly');
+        if (monEl) monEl.addEventListener('change', () => { state.etfMonthlyMan = Math.max(0, Number(monEl.value) || 0); });
+        const yrEl = card.querySelector('#qhp-etf-years');
+        if (yrEl) yrEl.addEventListener('change', () => { state.etfYears = Number(yrEl.value) || 3; });
+        const curEl = card.querySelector('#qhp-etf-curr');
+        if (curEl) curEl.addEventListener('change', () => { state.etfCurrency = curEl.value || 'KRW'; });
+
+        const runBtn = card.querySelector('#qhp-etf-run-btn');
+        if (runBtn) runBtn.addEventListener('click', runEtfComparison);
+    }
+
+    // =========================================================================
+    // Event Dispatcher Hook
+    // =========================================================================
+    function fetchMacroReactionsFallback() {
+        if (state.mrFallbackCache) return Promise.resolve(state.mrFallbackCache);
+        if (state.mrFetchPromise) return state.mrFetchPromise;
+        state.mrFetchPromise = fetch('data/quant_hub_calendar.json', { cache: 'default' })
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => {
+                const mr = d && d.calendar && d.calendar.macroEventReactions;
+                if (mr) state.mrFallbackCache = mr;
+                return state.mrFallbackCache;
+            })
+            .catch(() => null);
+        return state.mrFetchPromise;
+    }
+
+    function onQuantRendered(detail) {
+        const d = detail || {};
+        if (d.cache) state.lastCache = d.cache;
+        const tab = d.tab || '';
+        const cache = state.lastCache || {};
+
+        if (tab === 'quant-money-flow') {
+            const yc = cache.money_flow && cache.money_flow.treasuryYieldCurve;
+            if (yc) renderYieldCurveCard(yc);
+        } else if (tab === 'quant-calendar') {
+            const mr = (cache.calendar && cache.calendar.macroEventReactions) || state.mrFallbackCache;
+            if (mr) {
+                renderMacroReactionsCard(mr);
+            } else {
+                fetchMacroReactionsFallback().then(loaded => {
+                    if (loaded && document.getElementById('qh-body-root')) {
+                        renderMacroReactionsCard(loaded);
+                    }
+                });
+            }
+        } else if (tab === 'quant-etf-finder') {
+            renderEtfCompareCard();
+        }
+    }
+
+    window.addEventListener('dajavata:quant-rendered', (ev) => {
+        onQuantRendered(ev && ev.detail);
+    });
+
+    window.addEventListener('dajavata:theme-changed', () => {
+        const ycCard = document.getElementById('qhp-yield-curve-card');
+        if (ycCard && state.lastCache && state.lastCache.money_flow && state.lastCache.money_flow.treasuryYieldCurve) {
+            renderYieldCurveCard(state.lastCache.money_flow.treasuryYieldCurve);
+        }
+        const etfCard = document.getElementById('qhp-etf-compare-card');
+        if (etfCard) renderEtfCompareCard();
+    });
+
+    window.QuantHubProV169 = {
+        refresh: onQuantRendered,
+        runEtfComparison,
+        getState: () => ({ ...state })
+    };
+})();
