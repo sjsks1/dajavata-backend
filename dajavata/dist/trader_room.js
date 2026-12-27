@@ -1004,7 +1004,11 @@
             { key: 'dajavata_ind_bar_collapsed_v1', label: '차트 보조지표 바 접기 설정', type: 'raw' },
             { key: 'dajavata_formula_vault_v1', label: '커스텀 수식 스튜디오 저장고 (IndexedDB)', type: 'json' },
             { key: 'dajavata_multichart_v1', label: '4·6분할 멀티차트 워크스페이스 설정', type: 'json' },
-            { key: 'dajavata_books_prefs_v1', label: '투자 서재 독서 상태 · 별점 · 메모', type: 'json' }
+            { key: 'dajavata_books_prefs_v1', label: '투자 서재 독서 상태 · 별점 · 메모', type: 'json' },
+            { key: 'dajavata_cs_tabs_v1', label: '차트 스캐너 열린 종목 멀티탭', type: 'json' },
+            { key: 'dajavata_color_flags_v1', label: '관심종목 4색 우선순위 깃발', type: 'json' },
+            { key: 'dajavata_quick_bookmarks_v1', label: '트레이더 퀵 바로가기 북마크', type: 'json' },
+            { key: 'dajavata_workspace_prefs_v1', label: '화면 커스텀(OLED·차트색상·유형)', type: 'json' }
         ],
         ROLLBACK_KEY: 'dajavata_vault_rollback_v1',
         sanitizeTraderDb(rawObj) {

@@ -150,7 +150,12 @@
     const candleCache = new Map();
     const state = {
         open: false,
-        layout: 4, // 4 | 6
+        layout: 4, // 3 (1+2) | 4 (2x2) | 5 (2+3) | 6 (3x2)
+        syncCrosshair: true,
+        syncRange: true,
+        syncTf: false,
+        syncSymbol: false,
+        syncDrawings: false,
         timeframe: 'dayCandle',
         tileHeight: DEFAULT_TILE_HEIGHT,
         source: 'watchlist', // mtf | watchlist | themes | kr6 | us6 | custom
@@ -232,7 +237,12 @@
             const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) return;
             const parsed = JSON.parse(raw);
-            if (parsed && (parsed.layout === 4 || parsed.layout === 6)) state.layout = parsed.layout;
+            if (parsed && [3, 4, 5, 6].includes(parsed.layout)) state.layout = parsed.layout;
+            if (parsed && typeof parsed.syncCrosshair === 'boolean') state.syncCrosshair = parsed.syncCrosshair;
+            if (parsed && typeof parsed.syncRange === 'boolean') state.syncRange = parsed.syncRange;
+            if (parsed && typeof parsed.syncTf === 'boolean') state.syncTf = parsed.syncTf;
+            if (parsed && typeof parsed.syncSymbol === 'boolean') state.syncSymbol = parsed.syncSymbol;
+            if (parsed && typeof parsed.syncDrawings === 'boolean') state.syncDrawings = parsed.syncDrawings;
             if (parsed && parsed.timeframe) state.timeframe = normalizeTf(parsed.timeframe, 'dayCandle');
             if (parsed && parsed.tileHeight != null) state.tileHeight = clampHeight(parsed.tileHeight);
             if (parsed && parsed.indicators && typeof parsed.indicators === 'object') {
@@ -256,6 +266,11 @@
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify({
                 layout: state.layout,
+                syncCrosshair: !!state.syncCrosshair,
+                syncRange: !!state.syncRange,
+                syncTf: !!state.syncTf,
+                syncSymbol: !!state.syncSymbol,
+                syncDrawings: !!state.syncDrawings,
                 timeframe: state.timeframe,
                 tileHeight: state.tileHeight,
                 source: state.source,
@@ -295,7 +310,7 @@
 
     function buildMtfTickers(stock, layoutCount) {
         const base = stock && stock.code ? stock : getActiveScannerStock();
-        const tfs = layoutCount === 6 ? MTF_PRESET_6 : MTF_PRESET_4;
+        const tfs = (layoutCount === 6 || layoutCount === 5) ? MTF_PRESET_6 : MTF_PRESET_4;
         return MTF_PRESET_6.map((fallbackTf, idx) => ({
             code: String(base.code).trim().toUpperCase(),
             name: String(base.name || base.code),
@@ -2072,7 +2087,7 @@
                     }
                 }
                 // [v162 U-02 / v163 MTF-03] Cross-tile visible time-range sync (strict overlap guard: never jump to full range when disjoint)
-                if (state.syncCrosshair && !state._broadcastingSync && lr && Array.isArray(inst.candles) && inst.candles.length) {
+                if (state.syncRange && !state._broadcastingSync && lr && Array.isArray(inst.candles) && inst.candles.length) {
                     state._broadcastingSync = true;
                     try {
                         const i0 = Math.max(0, Math.min(inst.candles.length - 1, Math.floor(lr.from)));
@@ -3138,6 +3153,11 @@
             }
             const btn = e.target.closest('.cs-mc-swap-item');
             if (!btn) return;
+            if (state.syncSymbol) {
+                closeSwapPop();
+                applyBulkStockToAllTiles(btn.getAttribute('data-code'), btn.getAttribute('data-name'));
+                return;
+            }
             const prevTile = state.tickers[slotIdx] || {};
             state.tickers[slotIdx] = {
                 code: btn.getAttribute('data-code'),
@@ -3489,10 +3509,13 @@
             });
             rec.chart = chart;
 
+            const uxColors = (window.DajavataWorkspaceUX && typeof window.DajavataWorkspaceUX.getCandleColors === 'function')
+                ? window.DajavataWorkspaceUX.getCandleColors()
+                : { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6' };
             const cSeries = chart.addCandlestickSeries({
-                upColor: '#ef4444', downColor: '#3b82f6',
-                borderUpColor: '#ef4444', borderDownColor: '#3b82f6',
-                wickUpColor: '#ef4444', wickDownColor: '#3b82f6',
+                upColor: uxColors.up, downColor: uxColors.down,
+                borderUpColor: uxColors.upBorder, borderDownColor: uxColors.downBorder,
+                wickUpColor: uxColors.up, wickDownColor: uxColors.down,
                 priceFormat: isUs
                     ? (last.close < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
                     : { type: 'price', precision: 0, minMove: 1 }
@@ -3509,6 +3532,23 @@
             rec.ovCanvas = ovCv;
 
             applyTileIndicators(slotIdx);
+            if (state.syncDrawings && item && item.code) {
+                try {
+                    const rawDr = JSON.parse(localStorage.getItem('dajavata_user_drawings_v1') || '{}');
+                    const dList = (rawDr && rawDr.items && Array.isArray(rawDr.items[String(item.code).toUpperCase()]))
+                        ? rawDr.items[String(item.code).toUpperCase()] : [];
+                    dList.filter(d => d && !d.hidden && d.type === 'horizontal' && Number.isFinite(Number(d.price))).slice(0, 8).forEach(d => {
+                        cSeries.createPriceLine({
+                            price: Number(d.price),
+                            color: d.color || '#f59e0b',
+                            lineWidth: 1,
+                            lineStyle: 2,
+                            axisLabelVisible: true,
+                            title: d.label || '작도선'
+                        });
+                    });
+                } catch (e) {}
+            }
             chart.timeScale().fitContent();
             if (rec.overlayData) setTimeout(() => scheduleTileOverlayDraw(slotIdx), 40);
 
@@ -3586,15 +3626,24 @@
                     <span class="cs-mc-title">📺 멀티차트 워치보드</span>
                     <span class="cs-mc-badge">${state.layout}분할 LIVE</span>
                     <div class="cs-mc-seg" role="group" aria-label="분할 레이아웃">
-                        <button type="button" class="cs-mc-btn${state.layout === 4 ? ' active' : ''}" data-mc-layout="4">2×2 (4분할)</button>
-                        <button type="button" class="cs-mc-btn${state.layout === 6 ? ' active' : ''}" data-mc-layout="6">3×2 (6분할)</button>
+                        <button type="button" class="cs-mc-btn${state.layout === 3 ? ' active' : ''}" data-mc-layout="3" title="상단 대형 1 + 하단 2 (3분할)">1+2</button>
+                        <button type="button" class="cs-mc-btn${state.layout === 4 ? ' active' : ''}" data-mc-layout="4">2×2</button>
+                        <button type="button" class="cs-mc-btn${state.layout === 5 ? ' active' : ''}" data-mc-layout="5" title="상단 2 + 하단 3 (5분할)">2+3</button>
+                        <button type="button" class="cs-mc-btn${state.layout === 6 ? ' active' : ''}" data-mc-layout="6">3×2</button>
                     </div>
                     <div class="cs-mc-bulk-wrap" id="cs-mc-bulk-stock-wrap">
                         <input type="text" id="cs-mc-bulk-stock-inp" class="cs-mc-bulk-inp" placeholder="🔍 전체 차트 종목 일괄 입력 (예: 삼성전자, NVDA)..." autocomplete="off" aria-label="전체 멀티차트에 한 종목 일괄 적용">
                         <div class="cs-mc-bulk-list" id="cs-mc-bulk-stock-list" style="display:none;"></div>
                     </div>
-                    <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-ind" title="4·6분할 차트 전체에 보조지표 일괄 적용 (${ALL_IND_KEYS.length}종)">📊 지표 (${globalIndCnt})</button>
-                    <button type="button" class="cs-mc-ind-btn${state.syncCrosshair ? ' active' : ''}" id="cs-mc-btn-sync" aria-pressed="${state.syncCrosshair ? 'true' : 'false'}" title="모든 분할 차트의 시간축 줌·스크롤 및 십자선 시점을 실시간 동기화합니다">🔗 시간·십자선 동기화</button>
+                    <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-ind" title="분할 차트 전체에 보조지표 일괄 적용 (${ALL_IND_KEYS.length}종)">📊 지표 (${globalIndCnt})</button>
+                    <button type="button" class="cs-mc-ind-btn${state.syncCrosshair ? ' active' : ''}" id="cs-mc-btn-sync" aria-pressed="${state.syncCrosshair ? 'true' : 'false'}" title="모든 분할 차트의 시간축 줌·스크롤 및 십자선 시점을 실시간 동기화합니다">🔗 동기화</button>
+                    <div class="cs-mc-sync-bar" id="cs-mc-sync-bar" role="group" aria-label="멀티차트 5종 세부 동기화">
+                        <label class="cs-mc-sync-chk" title="타일 간 마우스 십자선 시점 동기화"><input type="checkbox" data-mc-sync="syncCrosshair"${state.syncCrosshair ? ' checked' : ''}>십자선</label>
+                        <label class="cs-mc-sync-chk" title="타일 간 시간축 줌·스크롤 범위 동기화"><input type="checkbox" data-mc-sync="syncRange"${state.syncRange ? ' checked' : ''}>시간범위</label>
+                        <label class="cs-mc-sync-chk" title="한 타일의 시간봉 변경 시 전체 타일 동시 변경"><input type="checkbox" data-mc-sync="syncTf"${state.syncTf ? ' checked' : ''}>시간봉</label>
+                        <label class="cs-mc-sync-chk" title="한 타일의 종목 교체 시 전체 타일 동일 종목(MTF) 적용"><input type="checkbox" data-mc-sync="syncSymbol"${state.syncSymbol ? ' checked' : ''}>종목</label>
+                        <label class="cs-mc-sync-chk" title="동일 종목 타일 간 수평 작도선 동기화 표시"><input type="checkbox" data-mc-sync="syncDrawings"${state.syncDrawings ? ' checked' : ''}>그림</label>
+                    </div>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-sig-sort" title="최근 3봉 내 매수/매도 신호가 발생한 종목을 좌상단으로 자동 우선 정렬합니다">🔥 신호 우선정렬</button>
                     <button type="button" class="cs-mc-ind-btn" id="cs-mc-btn-board-png" title="현재 4·6분할 워치보드 전체를 1장의 고해상도 PNG 브리핑 이미지로 저장합니다">📸 보드 PNG</button>
                     <div class="cs-mc-seg" role="group" aria-label="차트 높이 프리셋">
@@ -3657,7 +3706,8 @@
         `;
 
         ov.querySelectorAll('[data-mc-layout]').forEach(b => b.addEventListener('click', () => {
-            const nextLayout = Number(b.getAttribute('data-mc-layout')) === 6 ? 6 : 4;
+            const rawL = Number(b.getAttribute('data-mc-layout'));
+            const nextLayout = [3, 4, 5, 6].includes(rawL) ? rawL : 4;
             state.layout = nextLayout;
             if (state.analyzedSlot != null && state.analyzedSlot >= nextLayout) state.analyzedSlot = null;
             if (state.source === 'mtf') {
@@ -3689,16 +3739,42 @@
         const syncBtn = ov.querySelector('#cs-mc-btn-sync');
         if (syncBtn) {
             syncBtn.addEventListener('click', () => {
-                state.syncCrosshair = !state.syncCrosshair;
-                syncBtn.classList.toggle('active', state.syncCrosshair);
-                syncBtn.setAttribute('aria-pressed', state.syncCrosshair ? 'true' : 'false');
-                if (!state.syncCrosshair) {
+                const nextAll = !(state.syncCrosshair && state.syncRange);
+                state.syncCrosshair = nextAll;
+                state.syncRange = nextAll;
+                syncBtn.classList.toggle('active', nextAll);
+                syncBtn.setAttribute('aria-pressed', nextAll ? 'true' : 'false');
+                ov.querySelectorAll('[data-mc-sync="syncCrosshair"], [data-mc-sync="syncRange"]').forEach(chk => { chk.checked = nextAll; });
+                savePrefs();
+                if (!nextAll) {
                     Object.values(state.instances).forEach(inst => {
                         try { if (inst && inst.chart && typeof inst.chart.clearCrosshairPosition === 'function') inst.chart.clearCrosshairPosition(); } catch (e) {}
                     });
                 }
             });
         }
+        ov.querySelectorAll('[data-mc-sync]').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const key = chk.getAttribute('data-mc-sync');
+                if (key && Object.prototype.hasOwnProperty.call(state, key)) {
+                    state[key] = !!chk.checked;
+                    savePrefs();
+                    if (syncBtn) {
+                        const on = !!(state.syncCrosshair || state.syncRange);
+                        syncBtn.classList.toggle('active', on);
+                        syncBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+                    }
+                    if (key === 'syncDrawings') {
+                        renderGrid();
+                    }
+                    if (key === 'syncCrosshair' && !state.syncCrosshair) {
+                        Object.values(state.instances).forEach(inst => {
+                            try { if (inst && inst.chart && typeof inst.chart.clearCrosshairPosition === 'function') inst.chart.clearCrosshairPosition(); } catch (e) {}
+                        });
+                    }
+                }
+            });
+        });
         // [v150 U-04] Signal-Priority Sort (bubble tiles with recent 3-bar signals to top-left)
         const sigSortBtn = ov.querySelector('#cs-mc-btn-sig-sort');
         if (sigSortBtn) {
@@ -3731,7 +3807,7 @@
         if (boardPngBtn) {
             boardPngBtn.addEventListener('click', () => {
                 try {
-                    const cols = state.layout === 6 ? 3 : 2;
+                    const cols = (state.layout === 6 || state.layout === 5) ? 3 : 2;
                     const rows = 2;
                     const cellW = 720, cellH = 420, pad = 20, hdrH = 62;
                     const W = cols * cellW + (cols + 1) * pad;
@@ -3835,9 +3911,16 @@
             if (tfSel) {
                 tfSel.addEventListener('change', () => {
                     const nextTf = normalizeTf(tfSel.value, state.timeframe);
-                    if (state.tickers[idx]) state.tickers[idx] = { ...state.tickers[idx], tf: nextTf };
-                    savePrefs();
-                    refreshSingleTile(tileEl, idx);
+                    if (state.syncTf) {
+                        state.timeframe = nextTf;
+                        state.tickers = state.tickers.map(t => ({ ...t, tf: nextTf }));
+                        savePrefs();
+                        renderGrid();
+                    } else {
+                        if (state.tickers[idx]) state.tickers[idx] = { ...state.tickers[idx], tf: nextTf };
+                        savePrefs();
+                        refreshSingleTile(tileEl, idx);
+                    }
                 });
             }
             const tileIndBtn = tileEl.querySelector('[data-mc-tile-ind]');

@@ -1,0 +1,1437 @@
+/* ==========================================================================
+   DAJAVATA v168 Chart Workspace Pro (chart_workspace_pro.js)
+   - CS-01: Scanner Multi-Tab Strip (up to 6 tabs) + 4-Color Priority Flags
+   - CS-02: Floating Cursor Data Window + Drawings/Indicators Object Tree
+   - CS-04: Ratio Expression Candles (A/B) + Heikin-Ashi / Line / Area / Baseline + Visible High/Low Callouts
+   - CS-13: Presenter Laser Pointer Mode (auto-fading crimson beam canvas)
+   - CS-LIVE: Intraday Main Chart Lightweight Live Tick + 1s Bar-Close Countdown
+   ========================================================================== */
+(function () {
+    'use strict';
+
+    const FLAG_ORDER = ['none', 'red', 'orange', 'green', 'blue'];
+    const FLAG_META = {
+        red: { label: '🔴 즉시매매', emoji: '🔴', color: '#ef4444' },
+        orange: { label: '🟠 돌파대기', emoji: '🟠', color: '#f97316' },
+        green: { label: '🟢 보유중', emoji: '🟢', color: '#10b981' },
+        blue: { label: '🔵 장기관찰', emoji: '🔵', color: '#3b82f6' }
+    };
+
+    const DRAW_TYPE_KO = {
+        trendline: '추세선',
+        horizontal: '수평선',
+        vertical: '수직선',
+        ray: '반직선',
+        channel: '평행채널',
+        fibonacci: '피보나치',
+        rect: '박스영역',
+        circle: '원형',
+        text: '텍스트 메모',
+        brush: '자유 브러시',
+        long_pos: '롱 포지션',
+        short_pos: '숏 포지션',
+        measure: '가격·기간 측정',
+        avwap_anchor: '앵커드 VWAP'
+    };
+
+    const ws = {
+        activeFlagFilter: 'all',
+        drawerOpen: false,
+        drawerTab: 'data', // 'data' | 'objects'
+        lastHoverBar: null,
+        chartType: 'candle', // 'candle' | 'hollow' | 'heikin' | 'line' | 'area' | 'baseline'
+        altSeries: null,
+        altSeriesChart: null,
+        ratioActive: false,
+        ratioLabel: '',
+        ratioOriginalCandles: null,
+        showVisibleHL: true,
+        hlBoundChart: null,
+        hlRaf: 0,
+        laserActive: false,
+        laserPoints: [],
+        laserRaf: 0,
+        livePaused: false,
+        livePollTimer: null,
+        liveCountdownTimer: null,
+        liveInFlight: false,
+        lastLivePrice: null,
+        crosshairBoundChart: null,
+        uiMounted: false
+    };
+
+    function esc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function getUx() {
+        return window.DajavataWorkspaceUX || null;
+    }
+
+    function getCandleColors() {
+        const ux = getUx();
+        if (ux && typeof ux.getCandleColors === 'function') return ux.getCandleColors();
+        return { up: '#ef4444', down: '#3b82f6', upBorder: '#ef4444', downBorder: '#3b82f6', upText: '#ef4444', downText: '#3b82f6', mode: 'kr' };
+    }
+
+    function getScannerState() {
+        try {
+            if (window.ChartScanner && window.ChartScanner._p0TestHooks && typeof window.ChartScanner._p0TestHooks.getState === 'function') {
+                return window.ChartScanner._p0TestHooks.getState();
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    function isScannerVisible() {
+        const el = document.getElementById('chart-scanner-container');
+        return !!(el && el.style.display !== 'none' && el.offsetParent !== null);
+    }
+
+    function isUsCode(code) {
+        if (typeof window.dajavataIsUsStock === 'function') return window.dajavataIsUsStock(code);
+        const c = String(code || '').trim().toUpperCase();
+        if (/^\d{6}$/.test(c) || /^Q\d{6}$/.test(c) || /^[0-9][0-9A-Z]{5}$/.test(c)) return false;
+        return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(c);
+    }
+
+    function fmtPrice(v, isUs) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '-';
+        if (ws.ratioActive) return n.toFixed(4);
+        if (isUs) {
+            return n < 1 ? `$${n.toFixed(4)}` : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        }
+        return `${Math.round(n).toLocaleString('ko-KR')}원`;
+    }
+
+    function fmtNum(v, dec = 2) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '-';
+        return n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    }
+
+    function fmtTime(t) {
+        if (t == null) return '-';
+        if (typeof t === 'string') return t;
+        if (typeof t === 'number' && Number.isFinite(t)) {
+            const d = new Date(t * 1000);
+            const y = d.getFullYear();
+            const mo = String(d.getMonth() + 1).padStart(2, '0');
+            const da = String(d.getDate()).padStart(2, '0');
+            const hh = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            return `${y}-${mo}-${da} ${hh}:${mm}`;
+        }
+        if (typeof t === 'object' && t.year && t.month && t.day) {
+            return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+        }
+        return String(t);
+    }
+
+    function getApiHost() {
+        return (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+            ? 'http://localhost:8001'
+            : 'https://dajavata-backend.onrender.com';
+    }
+
+    // =========================================================================
+    // CS-01: Multi-Tab Strip & 4-Color Priority Flags
+    // =========================================================================
+    function syncActiveStockIntoTabs(stock) {
+        const ux = getUx();
+        if (!ux || !stock || !stock.code) return;
+        const code = String(stock.code).trim().toUpperCase();
+        const name = String(stock.name || code).trim();
+        let tabs = ux.getTabs();
+        const existing = tabs.find(t => t.code === code);
+        if (existing) {
+            existing.name = name;
+        } else {
+            if (tabs.length >= 6) {
+                const unpinnedIdx = tabs.findIndex(t => !t.pinned);
+                if (unpinnedIdx >= 0) tabs.splice(unpinnedIdx, 1);
+                else tabs.shift();
+            }
+            tabs.push({ code, name, pinned: false });
+        }
+        ux.setTabs(tabs);
+        renderTabStrip();
+    }
+
+    function renderTabStrip() {
+        const headerEl = document.getElementById('cs-stock-header');
+        if (!headerEl || !headerEl.parentNode) return;
+        let strip = document.getElementById('cwp-tab-strip');
+        if (!strip) {
+            strip = document.createElement('div');
+            strip.id = 'cwp-tab-strip';
+            strip.className = 'cwp-tab-strip';
+            strip.setAttribute('role', 'tablist');
+            strip.setAttribute('aria-label', '열린 차트 종목 멀티탭');
+            headerEl.parentNode.insertBefore(strip, headerEl);
+        }
+        const ux = getUx();
+        if (!ux) return;
+        const tabs = ux.getTabs();
+        const st = getScannerState();
+        const activeCode = String((st && st.currentStock && st.currentStock.code) || (st && st.selectedStockCode) || '').trim().toUpperCase();
+        const flags = ux.getFlags();
+
+        if (!tabs.length && activeCode) {
+            syncActiveStockIntoTabs(st.currentStock || { code: activeCode, name: activeCode });
+            return;
+        }
+        if (!tabs.length) {
+            strip.style.display = 'none';
+            return;
+        }
+        strip.style.display = 'flex';
+        strip.innerHTML = tabs.map(t => {
+            const isActive = t.code === activeCode;
+            const flag = flags[t.code];
+            const flagDot = flag ? `<span class="cwp-flag-dot-inline ${esc(flag)}" title="${esc(FLAG_META[flag] ? FLAG_META[flag].label : flag)}"></span>` : '';
+            return `
+                <div class="cwp-tab-chip${isActive ? ' active' : ''}" role="tab" aria-selected="${isActive ? 'true' : 'false'}" data-cwp-tab="${esc(t.code)}" title="${esc(t.name)} (${esc(t.code)}) · 클릭 시 즉시 전환">
+                    ${flagDot}
+                    <span>${esc(t.name)}</span>
+                    ${tabs.length > 1 ? `<button type="button" class="cwp-tab-close" data-cwp-tab-close="${esc(t.code)}" aria-label="${esc(t.name)} 탭 닫기">×</button>` : ''}
+                </div>
+            `;
+        }).join('') + `
+            <button type="button" class="cwp-tab-add" id="cwp-tab-pin-btn" title="현재 종목을 멀티탭에 고정/추가">+ 탭 고정</button>
+        `;
+
+        strip.querySelectorAll('[data-cwp-tab]').forEach(el => {
+            el.addEventListener('click', (e) => {
+                if (e.target && e.target.closest('[data-cwp-tab-close]')) return;
+                const cd = el.getAttribute('data-cwp-tab');
+                if (cd && window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
+                    window.ChartScanner.selectStock(cd);
+                }
+            });
+        });
+
+        strip.querySelectorAll('[data-cwp-tab-close]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const cd = btn.getAttribute('data-cwp-tab-close');
+                const next = ux.getTabs().filter(t => t.code !== cd);
+                ux.setTabs(next);
+                if (cd === activeCode && next.length > 0 && window.ChartScanner && typeof window.ChartScanner.selectStock === 'function') {
+                    window.ChartScanner.selectStock(next[next.length - 1].code);
+                } else {
+                    renderTabStrip();
+                }
+            });
+        });
+
+        const pinBtn = document.getElementById('cwp-tab-pin-btn');
+        if (pinBtn) {
+            pinBtn.addEventListener('click', () => {
+                const cur = getScannerState();
+                const curStock = cur && cur.currentStock;
+                if (!curStock || !curStock.code) return;
+                const list = ux.getTabs();
+                const cd = String(curStock.code).trim().toUpperCase();
+                const found = list.find(t => t.code === cd);
+                if (found) found.pinned = true;
+                else list.push({ code: cd, name: curStock.name || cd, pinned: true });
+                ux.setTabs(list);
+                renderTabStrip();
+            });
+        }
+    }
+
+    function mountFlagFilterBar() {
+        const stockList = document.getElementById('cs-stock-list');
+        if (!stockList || !stockList.parentNode) return;
+        let bar = document.getElementById('cwp-flag-bar');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'cwp-flag-bar';
+            bar.className = 'cwp-flag-bar';
+            bar.setAttribute('aria-label', '관심종목 색상 깃발 필터');
+            stockList.parentNode.insertBefore(bar, stockList);
+        }
+        const ux = getUx();
+        const flags = ux ? ux.getFlags() : {};
+        const counts = { red: 0, orange: 0, green: 0, blue: 0 };
+        Object.values(flags).forEach(c => { if (counts[c] != null) counts[c]++; });
+
+        const btns = [
+            { k: 'all', lbl: '깃발 전체' },
+            { k: 'red', lbl: `🔴 ${counts.red}` },
+            { k: 'orange', lbl: `🟠 ${counts.orange}` },
+            { k: 'green', lbl: `🟢 ${counts.green}` },
+            { k: 'blue', lbl: `🔵 ${counts.blue}` }
+        ];
+        bar.innerHTML = btns.map(b => `
+            <button type="button" class="cwp-flag-filter-btn${ws.activeFlagFilter === b.k ? ' active' : ''}" data-cwp-flag-filter="${b.k}" title="${b.k === 'all' ? '모든 종목 표시' : (FLAG_META[b.k].label + ' 필터 (종목 우클릭으로 깃발 지정)')}">${b.lbl}</button>
+        `).join('');
+
+        bar.querySelectorAll('[data-cwp-flag-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                ws.activeFlagFilter = btn.getAttribute('data-cwp-flag-filter') || 'all';
+                mountFlagFilterBar();
+                decorateStockListFlags();
+            });
+        });
+    }
+
+    function cycleStockFlag(code) {
+        const ux = getUx();
+        if (!ux || !code) return;
+        const key = String(code).trim().toUpperCase();
+        const cur = ux.getFlags()[key] || 'none';
+        const nextIdx = (FLAG_ORDER.indexOf(cur) + 1) % FLAG_ORDER.length;
+        const nextColor = FLAG_ORDER[nextIdx];
+        ux.setFlag(key, nextColor);
+        mountFlagFilterBar();
+        decorateStockListFlags();
+        renderTabStrip();
+    }
+
+    function decorateStockListFlags() {
+        const listEl = document.getElementById('cs-stock-list');
+        if (!listEl) return;
+        const ux = getUx();
+        const flags = ux ? ux.getFlags() : {};
+        const items = listEl.querySelectorAll('.cs-stock-item');
+        items.forEach(item => {
+            const code = String(item.getAttribute('data-code') || '').trim().toUpperCase();
+            if (!code) return;
+            const flag = flags[code] || 'none';
+
+            // Attach clickable flag dot button once
+            let dotBtn = item.querySelector('.cwp-flag-dot-btn');
+            if (!dotBtn) {
+                const nameEl = item.querySelector('.cs-stock-name, .cs-item-name, strong');
+                if (nameEl && nameEl.parentNode) {
+                    dotBtn = document.createElement('button');
+                    dotBtn.type = 'button';
+                    dotBtn.className = 'cwp-flag-dot-btn';
+                    dotBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        cycleStockFlag(code);
+                    });
+                    nameEl.parentNode.insertBefore(dotBtn, nameEl);
+                }
+            }
+            if (dotBtn) {
+                dotBtn.setAttribute('data-flag', flag);
+                dotBtn.textContent = flag === 'none' ? '○' : '';
+                dotBtn.title = flag === 'none'
+                    ? '클릭하여 색상 깃발 지정 (🔴즉시매매 · 🟠돌파대기 · 🟢보유중 · 🔵장기관찰)'
+                    : `${FLAG_META[flag].label} (클릭하여 변경/해제)`;
+                dotBtn.setAttribute('aria-label', dotBtn.title);
+            }
+
+            if (!item.dataset.cwpCtxBound) {
+                item.dataset.cwpCtxBound = '1';
+                item.addEventListener('contextmenu', (e) => {
+                    e.preventDefault();
+                    cycleStockFlag(code);
+                });
+            }
+
+            if (ws.activeFlagFilter === 'all') {
+                item.style.display = '';
+            } else {
+                item.style.display = (flag === ws.activeFlagFilter) ? '' : 'none';
+            }
+        });
+    }
+
+    // =========================================================================
+    // CS-04: Chart Types (Heikin-Ashi, Line, Area, Baseline), Ratio A/B & Visible H/L
+    // =========================================================================
+    function computeHeikinAshi(candles) {
+        if (!Array.isArray(candles) || !candles.length) return [];
+        const out = [];
+        let prevHaOpen = null;
+        let prevHaClose = null;
+        for (let i = 0; i < candles.length; i++) {
+            const c = candles[i];
+            const o = Number(c.open);
+            const h = Number(c.high);
+            const l = Number(c.low);
+            const cl = Number(c.close);
+            if (![o, h, l, cl].every(Number.isFinite)) continue;
+            const haClose = (o + h + l + cl) / 4;
+            const haOpen = (prevHaOpen == null) ? (o + cl) / 2 : (prevHaOpen + prevHaClose) / 2;
+            const haHigh = Math.max(h, haOpen, haClose);
+            const haLow = Math.min(l, haOpen, haClose);
+            out.push({
+                ...c,
+                open: haOpen,
+                high: haHigh,
+                low: haLow,
+                close: haClose
+            });
+            prevHaOpen = haOpen;
+            prevHaClose = haClose;
+        }
+        return out;
+    }
+
+    function clearAltSeries() {
+        if (ws.altSeries && ws.altSeriesChart) {
+            try { ws.altSeriesChart.removeSeries(ws.altSeries); } catch (e) {}
+        }
+        ws.altSeries = null;
+        ws.altSeriesChart = null;
+    }
+
+    function getActiveSourceCandles() {
+        const st = getScannerState();
+        if (!st) return [];
+        if (ws.ratioActive && Array.isArray(st._cwpRatioCandles) && st._cwpRatioCandles.length) {
+            return st._cwpRatioCandles;
+        }
+        return Array.isArray(st.currentCandles) ? st.currentCandles : [];
+    }
+
+    function applyChartTypeAndColors() {
+        const st = getScannerState();
+        if (!st || !st.chartInstance || !st.candlestickSeries) return;
+        const chart = st.chartInstance;
+        const cSer = st.candlestickSeries;
+        const colors = getCandleColors();
+        const baseCandles = getActiveSourceCandles();
+        if (!baseCandles.length) return;
+
+        clearAltSeries();
+
+        const t = ws.chartType || 'candle';
+        const hollowBtn = document.getElementById('cfs-btn-hollow-candles');
+        const isHollow = (t === 'hollow') || (hollowBtn && hollowBtn.classList.contains('active') && t === 'candle');
+
+        if (t === 'candle' || t === 'hollow' || t === 'heikin') {
+            const dataToPlot = (t === 'heikin') ? computeHeikinAshi(baseCandles) : baseCandles;
+            try {
+                cSer.applyOptions({
+                    visible: true,
+                    upColor: isHollow ? 'rgba(0,0,0,0)' : colors.up,
+                    downColor: isHollow ? 'rgba(0,0,0,0)' : colors.down,
+                    borderVisible: isHollow,
+                    borderUpColor: colors.upBorder,
+                    borderDownColor: colors.downBorder,
+                    wickUpColor: colors.up,
+                    wickDownColor: colors.down
+                });
+                cSer.setData(dataToPlot);
+            } catch (e) {}
+        } else {
+            try { cSer.applyOptions({ visible: false }); } catch (e) {}
+            const lineData = baseCandles
+                .filter(c => c && c.time != null && Number.isFinite(Number(c.close)))
+                .map(c => ({ time: c.time, value: Number(c.close) }));
+            if (lineData.length) {
+                try {
+                    if (t === 'line') {
+                        ws.altSeries = chart.addLineSeries({
+                            color: '#38bdf8',
+                            lineWidth: 2,
+                            priceLineVisible: true
+                        });
+                    } else if (t === 'area') {
+                        ws.altSeries = chart.addAreaSeries({
+                            lineColor: '#38bdf8',
+                            topColor: 'rgba(56, 189, 248, 0.34)',
+                            bottomColor: 'rgba(56, 189, 248, 0.02)',
+                            lineWidth: 2
+                        });
+                    } else if (t === 'baseline') {
+                        const midVal = lineData[Math.max(0, lineData.length - 60)].value;
+                        ws.altSeries = chart.addBaselineSeries({
+                            baseValue: { type: 'price', price: midVal },
+                            topLineColor: colors.up,
+                            topFillColor1: colors.mode === 'global' ? 'rgba(16, 185, 129, 0.28)' : 'rgba(239, 68, 68, 0.28)',
+                            topFillColor2: 'rgba(0, 0, 0, 0)',
+                            bottomLineColor: colors.down,
+                            bottomFillColor1: 'rgba(0, 0, 0, 0)',
+                            bottomFillColor2: colors.mode === 'global' ? 'rgba(239, 68, 68, 0.28)' : 'rgba(59, 130, 246, 0.28)',
+                            lineWidth: 2
+                        });
+                    }
+                    if (ws.altSeries) {
+                        ws.altSeries.setData(lineData);
+                        ws.altSeriesChart = chart;
+                    }
+                } catch (e) {}
+            }
+        }
+        scheduleVisibleHLDraw();
+    }
+
+    // Ratio Expression Candles (A / B)
+    function normDateKey(rawTime) {
+        if (typeof rawTime === 'number') return String(rawTime);
+        const s = String(rawTime || '').trim();
+        if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+        return s.slice(0, 10);
+    }
+
+    function applyRatioModeFromCompare(detail) {
+        const st = getScannerState();
+        if (!st || !st.chartInstance || !st.candlestickSeries) return;
+        const basis = (detail && detail.basis) || st.compareBasis || 'abs';
+        const cmpRaw = (detail && detail.raw) || st._cwpLastCompareRaw || [];
+        const cmpSym = (detail && detail.symbol) || st.compareSymbol || '';
+        const cmpLbl = (detail && detail.label) || st.lastCompareLabel || cmpSym;
+
+        const existingBanner = document.getElementById('cwp-ratio-banner');
+
+        if (basis !== 'ratio' || !cmpSym || !Array.isArray(cmpRaw) || cmpRaw.length < 5) {
+            if (ws.ratioActive) {
+                ws.ratioActive = false;
+                ws.ratioLabel = '';
+                st._cwpRatioCandles = null;
+                if (existingBanner) existingBanner.remove();
+                try {
+                    const isUs = isUsCode(st.currentStock && st.currentStock.code);
+                    const lastP = st.currentCandles && st.currentCandles.length ? Number(st.currentCandles[st.currentCandles.length - 1].close || 0) : 0;
+                    st.candlestickSeries.applyOptions({
+                        priceFormat: isUs
+                            ? (lastP > 0 && lastP < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
+                            : { type: 'price', precision: 0, minMove: 1 }
+                    });
+                } catch (e) {}
+                applyChartTypeAndColors();
+            }
+            return;
+        }
+
+        st._cwpLastCompareRaw = cmpRaw;
+        const mapB = new Map();
+        cmpRaw.forEach(item => {
+            if (!item) return;
+            const k = normDateKey(item.localDate || item.localDateTime || item.time || item.date);
+            const o = Number(item.openPrice ?? item.open ?? item.closePrice ?? item.close);
+            const h = Number(item.highPrice ?? item.high ?? o);
+            const l = Number(item.lowPrice ?? item.low ?? o);
+            const c = Number(item.closePrice ?? item.close ?? o);
+            if (k && Number.isFinite(c) && c > 0) {
+                mapB.set(k, { o: o > 0 ? o : c, h: h > 0 ? h : c, l: l > 0 ? l : c, c });
+            }
+        });
+
+        const mainCandles = Array.isArray(st.currentCandles) ? st.currentCandles : [];
+        const ratioBars = [];
+        for (let i = 0; i < mainCandles.length; i++) {
+            const a = mainCandles[i];
+            const k = normDateKey(a.time);
+            const b = mapB.get(k);
+            if (!b) continue;
+            const ro = Number(a.open) / b.o;
+            const rc = Number(a.close) / b.c;
+            const rh = Math.max(ro, rc, Number(a.high) / b.h);
+            const rl = Math.min(ro, rc, Number(a.low) / b.l);
+            if ([ro, rh, rl, rc].every(x => Number.isFinite(x) && x > 0)) {
+                ratioBars.push({ time: a.time, open: ro, high: rh, low: rl, close: rc, volume: a.volume || 0 });
+            }
+        }
+        if (ratioBars.length < 5) return;
+
+        ws.ratioActive = true;
+        ws.ratioLabel = `${(st.currentStock && st.currentStock.name) || st.selectedStockCode} ÷ ${cmpLbl}`;
+        st._cwpRatioCandles = ratioBars;
+
+        // Hide the secondary % overlay line while viewing pure A/B ratio candles
+        if (st.compareSeries) {
+            try { st.compareSeries.applyOptions({ visible: false }); } catch (e) {}
+        }
+        try {
+            st.candlestickSeries.applyOptions({
+                priceFormat: { type: 'price', precision: 4, minMove: 0.0001 }
+            });
+        } catch (e) {}
+
+        applyChartTypeAndColors();
+
+        // Render ratio banner above legend bar
+        const anchor = document.getElementById('cs-compare-duel-bar') || document.getElementById('cs-chart-legend-bar');
+        if (anchor && anchor.parentNode) {
+            let banner = document.getElementById('cwp-ratio-banner');
+            if (!banner) {
+                banner = document.createElement('div');
+                banner.id = 'cwp-ratio-banner';
+                banner.className = 'cwp-ratio-banner';
+                anchor.parentNode.insertBefore(banner, anchor);
+            }
+            const firstC = ratioBars[0].close;
+            const lastC = ratioBars[ratioBars.length - 1].close;
+            const pct = firstC > 0 ? ((lastC - firstC) / firstC) * 100 : 0;
+            banner.innerHTML = `
+                <span>📐 상대강도 비율 캔들: <strong>${esc(ws.ratioLabel)}</strong> (${ratioBars.length}봉 · 현재 비율 ${lastC.toFixed(4)} / 구간 ${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>
+                <button type="button" class="cwp-obj-btn" id="cwp-exit-ratio-btn">일반 캔들 복귀</button>
+            `;
+            const exitBtn = document.getElementById('cwp-exit-ratio-btn');
+            if (exitBtn) {
+                exitBtn.addEventListener('click', () => {
+                    const sel = document.getElementById('cs-compare-basis-sel');
+                    if (sel) {
+                        sel.value = 'abs';
+                        sel.dispatchEvent(new Event('change'));
+                    }
+                });
+            }
+        }
+    }
+
+    // Visible-Range High / Low Callout Canvas
+    function ensureHLCanvas() {
+        const host = document.getElementById('cs-chart-container') || document.getElementById('cs-chart-wrapper');
+        if (!host) return null;
+        let canvas = host.querySelector('.cwp-hl-canvas');
+        if (!canvas) {
+            canvas = document.createElement('canvas');
+            canvas.className = 'cwp-hl-canvas';
+            host.appendChild(canvas);
+        }
+        return canvas;
+    }
+
+    function drawVisibleHLCallouts() {
+        ws.hlRaf = 0;
+        const canvas = ensureHLCanvas();
+        if (!canvas) return;
+        const host = canvas.parentElement;
+        const dpr = window.devicePixelRatio || 1;
+        const w = host ? host.clientWidth : 0;
+        const h = host ? host.clientHeight : 0;
+        if (!w || !h) return;
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+            canvas.style.width = `${w}px`;
+            canvas.style.height = `${h}px`;
+        }
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+
+        if (!ws.showVisibleHL) return;
+        const st = getScannerState();
+        if (!st || !st.chartInstance || !st.candlestickSeries) return;
+        const candles = getActiveSourceCandles();
+        if (!candles.length) return;
+        const series = ws.altSeries || st.candlestickSeries;
+        const ts = st.chartInstance.timeScale();
+        const lr = ts.getVisibleLogicalRange();
+        if (!lr) return;
+
+        const fromIdx = Math.max(0, Math.floor(lr.from));
+        const toIdx = Math.min(candles.length - 1, Math.ceil(lr.to));
+        if (toIdx - fromIdx < 3) return;
+
+        let maxBar = null;
+        let minBar = null;
+        for (let i = fromIdx; i <= toIdx; i++) {
+            const c = candles[i];
+            if (!c) continue;
+            const hi = Number(c.high);
+            const lo = Number(c.low);
+            if (Number.isFinite(hi) && (!maxBar || hi > maxBar.val)) maxBar = { val: hi, time: c.time };
+            if (Number.isFinite(lo) && (!minBar || lo < minBar.val)) minBar = { val: lo, time: c.time };
+        }
+        const isUs = isUsCode(st.currentStock && st.currentStock.code);
+        const isLight = document.body.classList.contains('light-theme');
+        const colors = getCandleColors();
+
+        const drawTag = (bar, isHigh) => {
+            if (!bar) return;
+            const x = ts.timeToCoordinate(bar.time);
+            const y = series.priceToCoordinate(bar.val);
+            if (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y)) return;
+            if (x < 40 || x > w - 85 || y < 14 || y > h - 30) return;
+
+            const text = `${isHigh ? '▲' : '▼'} ${fmtPrice(bar.val, isUs)}`;
+            ctx.font = '700 11px Pretendard, sans-serif';
+            const tw = ctx.measureText(text).width + 12;
+            const bx = Math.min(Math.max(x + 8, 8), w - tw - 76);
+            const by = isHigh ? Math.max(6, y - 22) : Math.min(h - 46, y + 6);
+
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(bx + 4, isHigh ? by + 17 : by);
+            ctx.strokeStyle = isHigh ? colors.up : colors.down;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.fillStyle = isLight ? 'rgba(255,255,255,0.92)' : 'rgba(15,23,42,0.88)';
+            ctx.strokeStyle = isHigh ? colors.up : colors.down;
+            ctx.lineWidth = 1;
+            if (typeof ctx.roundRect === 'function') {
+                ctx.roundRect(bx, by, tw, 18, 5);
+            } else {
+                ctx.rect(bx, by, tw, 18);
+            }
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, bx + 6, by + 9.5);
+        };
+
+        drawTag(maxBar, true);
+        drawTag(minBar, false);
+    }
+
+    function scheduleVisibleHLDraw() {
+        if (ws.hlRaf) return;
+        ws.hlRaf = requestAnimationFrame(drawVisibleHLCallouts);
+    }
+
+    function bindChartSubscriptions() {
+        const st = getScannerState();
+        if (!st || !st.chartInstance) return;
+        const chart = st.chartInstance;
+
+        if (ws.hlBoundChart !== chart) {
+            ws.hlBoundChart = chart;
+            try {
+                chart.timeScale().subscribeVisibleLogicalRangeChange(scheduleVisibleHLDraw);
+            } catch (e) {}
+        }
+        if (ws.crosshairBoundChart !== chart) {
+            ws.crosshairBoundChart = chart;
+            try {
+                chart.subscribeCrosshairMove((param) => {
+                    if (!param || param.time == null) return;
+                    const candles = getActiveSourceCandles();
+                    if (!candles.length) return;
+                    const hit = candles.find(c => String(c.time) === String(param.time));
+                    if (hit) {
+                        ws.lastHoverBar = hit;
+                        if (ws.drawerOpen && ws.drawerTab === 'data') {
+                            renderDrawerBody();
+                        }
+                    }
+                });
+            } catch (e) {}
+        }
+    }
+
+    // =========================================================================
+    // CS-02: Floating Cursor Data Window & Object Tree Drawer
+    // =========================================================================
+    function computeQuickIndicatorsAt(candles, barTime) {
+        if (!Array.isArray(candles) || !candles.length) return {};
+        const idx = candles.findIndex(c => String(c.time) === String(barTime));
+        const end = idx >= 0 ? idx : candles.length - 1;
+        const calcSma = (n) => {
+            if (end + 1 < n) return null;
+            let sum = 0;
+            for (let i = end - n + 1; i <= end; i++) sum += Number(candles[i].close || 0);
+            return sum / n;
+        };
+        const calcRsi14 = () => {
+            if (end < 14) return null;
+            let gains = 0;
+            let losses = 0;
+            for (let i = 1; i <= 14; i++) {
+                const diff = Number(candles[i].close) - Number(candles[i - 1].close);
+                if (diff >= 0) gains += diff;
+                else losses -= diff;
+            }
+            let avgG = gains / 14;
+            let avgL = losses / 14;
+            for (let i = 15; i <= end; i++) {
+                const diff = Number(candles[i].close) - Number(candles[i - 1].close);
+                avgG = (avgG * 13 + (diff > 0 ? diff : 0)) / 14;
+                avgL = (avgL * 13 + (diff < 0 ? -diff : 0)) / 14;
+            }
+            if (avgL === 0) return avgG === 0 ? 50 : 100;
+            const rs = avgG / avgL;
+            return 100 - (100 / (1 + rs));
+        };
+        const prev = end > 0 ? candles[end - 1] : null;
+        return {
+            prevClose: prev ? Number(prev.close) : null,
+            ma20: calcSma(20),
+            ma60: calcSma(60),
+            ma120: calcSma(120),
+            rsi14: calcRsi14()
+        };
+    }
+
+    function renderDrawerBody() {
+        const body = document.getElementById('cwp-drawer-body');
+        if (!body) return;
+        const st = getScannerState();
+        const isUs = isUsCode(st && st.currentStock && st.currentStock.code);
+
+        if (ws.drawerTab === 'data') {
+            const candles = getActiveSourceCandles();
+            const bar = ws.lastHoverBar || (candles.length ? candles[candles.length - 1] : null);
+            if (!bar) {
+                body.innerHTML = '<div style="opacity:0.75; padding:8px 0;">차트에 마우스를 올리면 시·고·저·종·지표 값이 실시간 표시됩니다.</div>';
+                return;
+            }
+            const ind = computeQuickIndicatorsAt(candles, bar.time);
+            const chgPct = (ind.prevClose && ind.prevClose > 0)
+                ? ((Number(bar.close) - ind.prevClose) / ind.prevClose) * 100
+                : (Number(bar.open) > 0 ? ((Number(bar.close) - Number(bar.open)) / Number(bar.open)) * 100 : 0);
+            const colors = getCandleColors();
+            const chgColor = chgPct >= 0 ? colors.upText : colors.downText;
+
+            // Active formula studio summary if available
+            let extraRows = '';
+            if (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function') {
+                const activeFs = window.ChartFormulaVault.getActiveFormulas().filter(f => !window.ChartFormulaVault.isHidden(f.id));
+                if (activeFs.length) {
+                    extraRows = `<div class="cwp-obj-sec-title">활성 수식 지표 (${activeFs.length}개)</div>` +
+                        activeFs.slice(0, 6).map(f => `<div class="cwp-dw-row"><span class="cwp-dw-k">${esc(f.name || f.id)}</span><span class="cwp-dw-v">ON</span></div>`).join('');
+                }
+            }
+
+            body.innerHTML = `
+                <div class="cwp-dw-row"><span class="cwp-dw-k">시점</span><span class="cwp-dw-v">${esc(fmtTime(bar.time))}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">시가 (O)</span><span class="cwp-dw-v">${esc(fmtPrice(bar.open, isUs))}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">고가 (H)</span><span class="cwp-dw-v">${esc(fmtPrice(bar.high, isUs))}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">저가 (L)</span><span class="cwp-dw-v">${esc(fmtPrice(bar.low, isUs))}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">종가 (C)</span><span class="cwp-dw-v" style="color:${chgColor};">${esc(fmtPrice(bar.close, isUs))}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">등락률</span><span class="cwp-dw-v" style="color:${chgColor};">${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">거래량</span><span class="cwp-dw-v">${Number(bar.volume || 0).toLocaleString('ko-KR')}</span></div>
+                <div class="cwp-obj-sec-title">핵심 지표 값</div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">MA20</span><span class="cwp-dw-v">${ind.ma20 != null ? esc(fmtPrice(ind.ma20, isUs)) : '-'}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">MA60</span><span class="cwp-dw-v">${ind.ma60 != null ? esc(fmtPrice(ind.ma60, isUs)) : '-'}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">MA120</span><span class="cwp-dw-v">${ind.ma120 != null ? esc(fmtPrice(ind.ma120, isUs)) : '-'}</span></div>
+                <div class="cwp-dw-row"><span class="cwp-dw-k">Wilder RSI(14)</span><span class="cwp-dw-v">${ind.rsi14 != null ? fmtNum(ind.rsi14, 1) : '-'}</span></div>
+                ${extraRows}
+            `;
+            return;
+        }
+
+        // Tab 2: Object Tree (Drawings + Active Indicators)
+        const drawings = (st && Array.isArray(st.userDrawings)) ? st.userDrawings : [];
+        const drawHtml = drawings.length
+            ? drawings.map((d, idx) => {
+                const nm = DRAW_TYPE_KO[d.type] || d.type || '작도';
+                const pVal = Number(d.price ?? (d.p1 && d.p1.price));
+                const sub = Number.isFinite(pVal) ? ` (${fmtPrice(pVal, isUs)})` : '';
+                return `
+                    <div class="cwp-obj-row" style="${d.hidden ? 'opacity:0.55;' : ''}">
+                        <span class="cwp-obj-label" title="${esc(nm + sub)}">${idx + 1}. ${esc(nm + sub)}</span>
+                        <button type="button" class="cwp-obj-btn" data-cwp-draw-eye="${idx}" title="${d.hidden ? '표시하기' : '숨기기'}">${d.hidden ? '🙈' : '👁️'}</button>
+                        <button type="button" class="cwp-obj-btn" data-cwp-draw-del="${idx}" title="삭제">🗑</button>
+                    </div>
+                `;
+            }).join('')
+            : '<div style="opacity:0.7; padding:4px 0;">현재 종목에 수동 작도가 없습니다.</div>';
+
+        const activeFormulas = (window.ChartFormulaVault && typeof window.ChartFormulaVault.getActiveFormulas === 'function')
+            ? window.ChartFormulaVault.getActiveFormulas()
+            : [];
+        const formulaHtml = activeFormulas.length
+            ? activeFormulas.map(f => {
+                const hidden = window.ChartFormulaVault.isHidden(f.id);
+                return `
+                    <div class="cwp-obj-row" style="${hidden ? 'opacity:0.55;' : ''}">
+                        <span class="cwp-obj-label">${esc(f.name || f.id)}</span>
+                        <button type="button" class="cwp-obj-btn" data-cwp-f-eye="${esc(f.id)}" title="표시/숨김">${hidden ? '🙈' : '👁️'}</button>
+                    </div>
+                `;
+            }).join('')
+            : '<div style="opacity:0.7; padding:4px 0;">활성 커스텀 수식이 없습니다.</div>';
+
+        body.innerHTML = `
+            <div class="cwp-obj-sec-title">✏️ 수동 작도 목록 (${drawings.length}개)</div>
+            ${drawHtml}
+            <div class="cwp-obj-sec-title">🧩 활성 수식 지표 (${activeFormulas.length}개)</div>
+            ${formulaHtml}
+        `;
+
+        const api = window.ChartScanner && window.ChartScanner._workspaceApi;
+        body.querySelectorAll('[data-cwp-draw-eye]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const idx = Number(btn.getAttribute('data-cwp-draw-eye'));
+                if (!st || !Array.isArray(st.userDrawings) || !st.userDrawings[idx]) return;
+                st.userDrawings[idx].hidden = !st.userDrawings[idx].hidden;
+                if (api && typeof api.persistAndRedrawDrawings === 'function') api.persistAndRedrawDrawings();
+                renderDrawerBody();
+            });
+        });
+        body.querySelectorAll('[data-cwp-draw-del]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const idx = Number(btn.getAttribute('data-cwp-draw-del'));
+                if (!st || !Array.isArray(st.userDrawings) || !st.userDrawings[idx]) return;
+                st.userDrawings.splice(idx, 1);
+                if (api && typeof api.persistAndRedrawDrawings === 'function') api.persistAndRedrawDrawings();
+                renderDrawerBody();
+            });
+        });
+        body.querySelectorAll('[data-cwp-f-eye]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const fid = btn.getAttribute('data-cwp-f-eye');
+                if (fid && window.ChartFormulaVault && typeof window.ChartFormulaVault.toggleHidden === 'function') {
+                    window.ChartFormulaVault.toggleHidden(fid);
+                    if (window.ChartFormulaStudio && typeof window.ChartFormulaStudio.recompute === 'function') {
+                        window.ChartFormulaStudio.recompute();
+                    }
+                    renderDrawerBody();
+                }
+            });
+        });
+    }
+
+    function toggleSideDrawer(forceState) {
+        ws.drawerOpen = (typeof forceState === 'boolean') ? forceState : !ws.drawerOpen;
+        const wrapper = document.getElementById('cs-chart-wrapper');
+        const toggleBtn = document.getElementById('cwp-btn-drawer');
+        if (toggleBtn) toggleBtn.classList.toggle('active', ws.drawerOpen);
+
+        const existing = document.getElementById('cwp-side-drawer');
+        if (!ws.drawerOpen) {
+            if (existing) existing.remove();
+            return;
+        }
+        if (!wrapper) return;
+        let drawer = existing;
+        if (!drawer) {
+            drawer = document.createElement('aside');
+            drawer.id = 'cwp-side-drawer';
+            drawer.className = 'cwp-side-drawer';
+            drawer.setAttribute('aria-label', '커서 데이터 창 및 오브젝트 트리');
+            drawer.innerHTML = `
+                <div class="cwp-drawer-tabs">
+                    <button type="button" class="cwp-drawer-tab${ws.drawerTab === 'data' ? ' active' : ''}" data-cwp-dtab="data">📊 데이터 창</button>
+                    <button type="button" class="cwp-drawer-tab${ws.drawerTab === 'objects' ? ' active' : ''}" data-cwp-dtab="objects">🌳 오브젝트</button>
+                    <button type="button" class="cwp-drawer-close" id="cwp-drawer-close" aria-label="패널 닫기">✕</button>
+                </div>
+                <div class="cwp-drawer-body" id="cwp-drawer-body"></div>
+            `;
+            wrapper.appendChild(drawer);
+            drawer.querySelectorAll('[data-cwp-dtab]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    ws.drawerTab = btn.getAttribute('data-cwp-dtab') || 'data';
+                    drawer.querySelectorAll('[data-cwp-dtab]').forEach(b => b.classList.toggle('active', b === btn));
+                    renderDrawerBody();
+                });
+            });
+            const closeBtn = drawer.querySelector('#cwp-drawer-close');
+            if (closeBtn) closeBtn.addEventListener('click', () => toggleSideDrawer(false));
+        }
+        renderDrawerBody();
+    }
+
+    // =========================================================================
+    // CS-13: Presenter Laser Pointer Mode
+    // =========================================================================
+    function stopLaserMode() {
+        ws.laserActive = false;
+        ws.laserPoints = [];
+        if (ws.laserRaf) {
+            cancelAnimationFrame(ws.laserRaf);
+            ws.laserRaf = 0;
+        }
+        const cv = document.getElementById('cwp-laser-canvas');
+        if (cv) cv.remove();
+        const btn = document.getElementById('cwp-btn-laser');
+        if (btn) {
+            btn.classList.remove('active');
+            btn.setAttribute('aria-pressed', 'false');
+        }
+    }
+
+    function startLaserMode() {
+        const host = document.getElementById('cs-chart-container') || document.getElementById('cs-chart-wrapper');
+        if (!host) return;
+        ws.laserActive = true;
+        const btn = document.getElementById('cwp-btn-laser');
+        if (btn) {
+            btn.classList.add('active');
+            btn.setAttribute('aria-pressed', 'true');
+        }
+
+        let cv = document.getElementById('cwp-laser-canvas');
+        if (!cv) {
+            cv = document.createElement('canvas');
+            cv.id = 'cwp-laser-canvas';
+            cv.className = 'cwp-laser-canvas';
+            host.appendChild(cv);
+        }
+        const syncSize = () => {
+            const dpr = window.devicePixelRatio || 1;
+            const w = host.clientWidth || 1;
+            const h = host.clientHeight || 1;
+            cv.width = Math.round(w * dpr);
+            cv.height = Math.round(h * dpr);
+            cv.style.width = `${w}px`;
+            cv.style.height = `${h}px`;
+        };
+        syncSize();
+
+        let drawing = false;
+        const addPt = (e, brk) => {
+            const r = cv.getBoundingClientRect();
+            ws.laserPoints.push({ x: e.clientX - r.left, y: e.clientY - r.top, t: performance.now(), brk: !!brk });
+            if (ws.laserPoints.length > 600) ws.laserPoints.shift();
+        };
+        cv.onpointerdown = (e) => {
+            drawing = true;
+            try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+            addPt(e, true);
+        };
+        cv.onpointermove = (e) => {
+            if (!drawing) return;
+            addPt(e, false);
+        };
+        cv.onpointerup = () => { drawing = false; };
+        cv.onpointercancel = () => { drawing = false; };
+
+        const loop = () => {
+            if (!ws.laserActive) return;
+            const dpr = window.devicePixelRatio || 1;
+            const ctx = cv.getContext('2d');
+            if (ctx) {
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                ctx.clearRect(0, 0, cv.clientWidth, cv.clientHeight);
+                const now = performance.now();
+                ws.laserPoints = ws.laserPoints.filter(p => now - p.t < 2400);
+                for (let i = 1; i < ws.laserPoints.length; i++) {
+                    const p0 = ws.laserPoints[i - 1];
+                    const p1 = ws.laserPoints[i];
+                    if (p1.brk) continue;
+                    const alpha = Math.max(0, 1 - (now - p1.t) / 2400);
+                    ctx.beginPath();
+                    ctx.moveTo(p0.x, p0.y);
+                    ctx.lineTo(p1.x, p1.y);
+                    ctx.strokeStyle = `rgba(239, 68, 68, ${(alpha * 0.92).toFixed(3)})`;
+                    ctx.lineWidth = 4.5 * alpha + 1.5;
+                    ctx.lineCap = 'round';
+                    ctx.shadowColor = 'rgba(248, 113, 113, 0.95)';
+                    ctx.shadowBlur = 12;
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.moveTo(p0.x, p0.y);
+                    ctx.lineTo(p1.x, p1.y);
+                    ctx.strokeStyle = `rgba(255, 255, 255, ${(alpha * 0.85).toFixed(3)})`;
+                    ctx.lineWidth = 1.6 * alpha + 0.5;
+                    ctx.shadowBlur = 0;
+                    ctx.stroke();
+                }
+            }
+            ws.laserRaf = requestAnimationFrame(loop);
+        };
+        ws.laserRaf = requestAnimationFrame(loop);
+    }
+
+    function mountLaserButton() {
+        const tb = document.getElementById('cs-drawing-toolbar');
+        if (!tb || document.getElementById('cwp-btn-laser')) return;
+        const clearBtn = tb.querySelector('.cs-draw-btn[data-tool="clear"]');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'cwp-btn-laser';
+        btn.className = 'cs-draw-btn';
+        btn.setAttribute('data-tool', 'laser');
+        btn.setAttribute('data-tip', '발표자 레이저 포인터 (3초 뒤 자동 소멸)');
+        btn.setAttribute('aria-label', '발표자 레이저 포인터');
+        btn.setAttribute('aria-pressed', 'false');
+        btn.innerHTML = '<span style="font-size:13px; line-height:1;">🔴</span>';
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (ws.laserActive) stopLaserMode();
+            else startLaserMode();
+        });
+        if (clearBtn && clearBtn.parentNode === tb) {
+            tb.insertBefore(btn, clearBtn);
+        } else {
+            tb.appendChild(btn);
+        }
+
+        // Turn off laser when user clicks another drawing tool
+        tb.addEventListener('click', (e) => {
+            const other = e.target && e.target.closest('.cs-draw-btn');
+            if (other && other.id !== 'cwp-btn-laser' && ws.laserActive) {
+                stopLaserMode();
+            }
+        });
+    }
+
+    // =========================================================================
+    // CS-LIVE: Intraday Main Chart Lightweight Live Tick + Bar-Close Countdown
+    // =========================================================================
+    function getKstParts() {
+        const now = new Date();
+        const kst = new Date(now.getTime() + (9 * 60 + now.getTimezoneOffset()) * 60000);
+        return {
+            dow: kst.getDay(), // 0 Sun .. 6 Sat
+            hm: kst.getHours() * 60 + kst.getMinutes(),
+            sec: kst.getSeconds(),
+            ms: now.getTime()
+        };
+    }
+
+    function isMarketOpenNow(code) {
+        const { dow, hm } = getKstParts();
+        if (isUsCode(code)) {
+            // US Regular + Extended session roughly Mon 22:00 KST .. Sat 06:30 KST
+            if (dow === 0) return false;
+            if (dow === 6) return hm <= 390; // Sat until 06:30 KST
+            if (dow === 1) return hm >= 1320; // Mon from 22:00 KST
+            return hm >= 1320 || hm <= 390;
+        }
+        // KRX Regular session Mon-Fri 09:00 ~ 15:30 KST
+        if (dow === 0 || dow === 6) return false;
+        return hm >= 540 && hm <= 935;
+    }
+
+    function getTfSeconds(tf) {
+        const s = String(tf || '');
+        if (/^(\d+)m$/.test(s)) return parseInt(s, 10) * 60;
+        if (/^(\d+)h$/.test(s)) return parseInt(s, 10) * 3600;
+        return 0;
+    }
+
+    function formatBarCountdown(tf) {
+        const secSpan = getTfSeconds(tf);
+        if (!secSpan) return '';
+        const nowSec = Math.floor(Date.now() / 1000);
+        const rem = secSpan - (nowSec % secSpan);
+        const h = Math.floor(rem / 3600);
+        const m = Math.floor((rem % 3600) / 60);
+        const s = rem % 60;
+        if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function mountLiveTickPill() {
+        const hdr = document.getElementById('cs-stock-header');
+        if (!hdr) return;
+        const st = getScannerState();
+        const stock = st && st.currentStock;
+        if (!stock || !stock.code) return;
+
+        let pill = document.getElementById('cwp-live-tick-pill');
+        if (!pill) {
+            pill = document.createElement('button');
+            pill.type = 'button';
+            pill.id = 'cwp-live-tick-pill';
+            pill.className = 'cwp-live-pill';
+            pill.addEventListener('click', () => {
+                const curSt = getScannerState();
+                const cd = curSt && curSt.currentStock && curSt.currentStock.code;
+                if (!cd) return;
+                if (!isMarketOpenNow(cd)) {
+                    pollSingleActiveTick(true);
+                    return;
+                }
+                ws.livePaused = !ws.livePaused;
+                updateLivePillUi();
+                if (!ws.livePaused) pollSingleActiveTick(true);
+            });
+            const metaRow = hdr.querySelector('.cs-stock-meta, .cs-header-sub, .cs-stock-title-row') || hdr;
+            metaRow.appendChild(pill);
+        }
+        updateLivePillUi();
+    }
+
+    function updateLivePillUi() {
+        const pill = document.getElementById('cwp-live-tick-pill');
+        if (!pill) return;
+        const st = getScannerState();
+        const code = st && st.currentStock && st.currentStock.code;
+        if (!code) return;
+        const openNow = isMarketOpenNow(code);
+        const tf = (st && st.activeTimeframe) || '1D';
+        const cdTxt = openNow ? formatBarCountdown(tf) : '';
+
+        pill.classList.remove('is-idle', 'is-paused');
+        if (!openNow) {
+            pill.classList.add('is-idle');
+            pill.textContent = '⚪ 장외 대기 · ↻ 수동 갱신';
+            pill.title = '정규장 개장 시 자동으로 경량 실시간 틱 갱신이 켜집니다. 클릭 시 최신 시세를 즉시 1회 조회합니다.';
+        } else if (ws.livePaused) {
+            pill.classList.add('is-paused');
+            pill.textContent = '⏸ LIVE 틱 일시정지';
+            pill.title = '클릭하여 장중 실시간 틱 자동 갱신 재개';
+        } else {
+            const cadence = isUsCode(code) ? '15s' : '10s';
+            pill.textContent = cdTxt ? `🟢 LIVE 틱(${cadence}) · ⏱ ${cdTxt}` : `🟢 LIVE 틱(${cadence})`;
+            pill.title = '장중 활성 메인 차트 경량 실시간 틱 갱신 중 (클릭하여 일시정지)';
+        }
+    }
+
+    async function pollSingleActiveTick(forceManual) {
+        if (ws.liveInFlight) return;
+        if (document.hidden || !isScannerVisible()) return;
+        const st = getScannerState();
+        if (!st || !st.currentStock || !st.currentStock.code) return;
+        if (st.isBarReplayActive || ws.ratioActive) return;
+
+        const code = String(st.currentStock.code).trim().toUpperCase();
+        if (!forceManual && (ws.livePaused || !isMarketOpenNow(code))) return;
+
+        ws.liveInFlight = true;
+        try {
+            const isUs = isUsCode(code);
+            const ep = isUs ? '/api/stocks/realtime-us' : '/api/stocks/realtime';
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 12000);
+            const res = await fetch(`${getApiHost()}${ep}?codes=${encodeURIComponent(code)}&fresh=1`, { signal: ctrl.signal });
+            clearTimeout(tid);
+            if (!res.ok) return;
+            const json = await res.json();
+            const q = json && json.realtime && (json.realtime[code] || json.realtime[code.toLowerCase()]);
+            if (!q) return;
+
+            const livePrice = Number(q.price ?? q.close ?? q.last);
+            const liveChg = Number(q.changeRate ?? q.chg ?? q.change_pct);
+            if (!Number.isFinite(livePrice) || livePrice <= 0) return;
+
+            // Update shared quote bus
+            if (window.DajavataLiveQuotes && typeof window.DajavataLiveQuotes.upsertQuotes === 'function') {
+                const payload = {};
+                payload[code] = { price: livePrice, chg: Number.isFinite(liveChg) ? liveChg : undefined };
+                window.DajavataLiveQuotes.upsertQuotes(payload);
+            }
+
+            // Smoothly update last candle in place (zero synthetic candles — only live price on existing last bar!)
+            if (Array.isArray(st.currentCandles) && st.currentCandles.length > 0) {
+                const last = st.currentCandles[st.currentCandles.length - 1];
+                if (last && last.time != null) {
+                    const prevClose = Number(last.close);
+                    last.close = livePrice;
+                    if (livePrice > Number(last.high)) last.high = livePrice;
+                    if (livePrice < Number(last.low)) last.low = livePrice;
+
+                    if (ws.altSeries && ws.chartType !== 'candle' && ws.chartType !== 'hollow' && ws.chartType !== 'heikin') {
+                        try { ws.altSeries.update({ time: last.time, value: livePrice }); } catch (e) {}
+                    } else if (st.candlestickSeries) {
+                        if (ws.chartType === 'heikin') {
+                            const ha = computeHeikinAshi(st.currentCandles);
+                            if (ha.length) {
+                                try { st.candlestickSeries.update(ha[ha.length - 1]); } catch (e) {}
+                            }
+                        } else {
+                            try { st.candlestickSeries.update(last); } catch (e) {}
+                        }
+                    }
+
+                    // Flash header price smoothly when changed
+                    const priceEl = document.querySelector('#cs-stock-header .cs-stock-price, #cs-stock-header .cs-price-main');
+                    if (priceEl) {
+                        priceEl.textContent = fmtPrice(livePrice, isUs);
+                        if (Number.isFinite(prevClose) && livePrice !== prevClose) {
+                            priceEl.classList.remove('cwp-flash-up', 'cwp-flash-down');
+                            void priceEl.offsetWidth;
+                            priceEl.classList.add(livePrice > prevClose ? 'cwp-flash-up' : 'cwp-flash-down');
+                        }
+                    }
+                    ws.lastLivePrice = livePrice;
+                    scheduleVisibleHLDraw();
+                }
+            }
+        } catch (e) {
+            // Silent resilience on transient network abort
+        } finally {
+            ws.liveInFlight = false;
+        }
+    }
+
+    function startLiveTickLoops() {
+        if (!ws.liveCountdownTimer) {
+            ws.liveCountdownTimer = setInterval(() => {
+                if (!document.hidden && isScannerVisible()) {
+                    updateLivePillUi();
+                }
+            }, 1000);
+        }
+        if (!ws.livePollTimer) {
+            let tickCounter = 0;
+            ws.livePollTimer = setInterval(() => {
+                if (document.hidden || !isScannerVisible()) return;
+                const st = getScannerState();
+                const code = st && st.currentStock && st.currentStock.code;
+                if (!code) return;
+                tickCounter++;
+                const isUs = isUsCode(code);
+                // KR: every 10s (2 * 5s), US: every 15s (3 * 5s)
+                if ((!isUs && tickCounter % 2 === 0) || (isUs && tickCounter % 3 === 0)) {
+                    pollSingleActiveTick(false);
+                }
+            }, 5000);
+        }
+    }
+
+    // =========================================================================
+    // UI Mount inside Indicator Bar (Zero impact on QHD 1-line header!)
+    // =========================================================================
+    function mountWorkspaceInlineControls() {
+        const hollowBtn = document.getElementById('cfs-btn-hollow-candles');
+        const hostParent = (hollowBtn && hollowBtn.parentNode) || document.querySelector('#cs-chart-legend-bar .cs-ind-row:last-child');
+        if (!hostParent) return;
+        if (document.getElementById('cwp-inline-ctrl')) return;
+
+        const ux = getUx();
+        if (ux) {
+            const prefs = ux.getPrefs();
+            ws.chartType = prefs.chartType || 'candle';
+            ws.showVisibleHL = prefs.showVisibleHL !== false;
+        }
+
+        const wrap = document.createElement('span');
+        wrap.id = 'cwp-inline-ctrl';
+        wrap.className = 'cwp-inline-ctrl';
+        wrap.innerHTML = `
+            <select id="cwp-chart-type-sel" class="cwp-type-select" aria-label="차트 유형 선택" title="차트 유형 전환 (표준 캔들 · 속빈 · 하이킨아시 · 라인 · 영역 · 베이스라인)">
+                <option value="candle">📊 표준 캔들</option>
+                <option value="hollow">🕯️ 속빈 캔들</option>
+                <option value="heikin">📈 하이킨아시</option>
+                <option value="line">〰️ 라인 차트</option>
+                <option value="area">🏔️ 영역 차트</option>
+                <option value="baseline">⚖️ 베이스라인</option>
+            </select>
+            <button type="button" id="cwp-btn-hl" class="cwp-mini-pill-btn${ws.showVisibleHL ? ' active' : ''}" title="화면 가시 구간 최고가·최저가 깃발 표시">📍 고저가</button>
+            <button type="button" id="cwp-btn-drawer" class="cwp-mini-pill-btn${ws.drawerOpen ? ' active' : ''}" title="커서 데이터 창 · 그림/지표 오브젝트 트리 열기 (Alt+D)">🎛️ 데이터·트리</button>
+        `;
+
+        if (hollowBtn && hollowBtn.parentNode === hostParent) {
+            hostParent.insertBefore(wrap, hollowBtn.nextSibling);
+        } else {
+            hostParent.appendChild(wrap);
+        }
+
+        const sel = document.getElementById('cwp-chart-type-sel');
+        if (sel) {
+            sel.value = ws.chartType;
+            sel.addEventListener('change', () => {
+                ws.chartType = sel.value || 'candle';
+                if (ux) ux.setPrefs({ chartType: ws.chartType });
+                applyChartTypeAndColors();
+            });
+        }
+
+        const hlBtn = document.getElementById('cwp-btn-hl');
+        if (hlBtn) {
+            hlBtn.addEventListener('click', () => {
+                ws.showVisibleHL = !ws.showVisibleHL;
+                hlBtn.classList.toggle('active', ws.showVisibleHL);
+                if (ux) ux.setPrefs({ showVisibleHL: ws.showVisibleHL });
+                scheduleVisibleHLDraw();
+            });
+        }
+
+        const drawerBtn = document.getElementById('cwp-btn-drawer');
+        if (drawerBtn) {
+            drawerBtn.addEventListener('click', () => toggleSideDrawer());
+        }
+
+        // Add Ratio option into #cs-compare-basis-sel cleanly (without changing select width)
+        const basisSel = document.getElementById('cs-compare-basis-sel');
+        if (basisSel && !basisSel.querySelector('option[value="ratio"]')) {
+            const opt = document.createElement('option');
+            opt.value = 'ratio';
+            opt.textContent = '비교: 비율 캔들(A÷B)';
+            basisSel.appendChild(opt);
+        }
+    }
+
+    function refreshAllWorkspaceUi() {
+        mountWorkspaceInlineControls();
+        mountFlagFilterBar();
+        decorateStockListFlags();
+        renderTabStrip();
+        mountLaserButton();
+        mountLiveTickPill();
+        bindChartSubscriptions();
+        applyChartTypeAndColors();
+        if (ws.drawerOpen) renderDrawerBody();
+    }
+
+    function boot() {
+        if (ws.uiMounted) return;
+        ws.uiMounted = true;
+
+        window.addEventListener('dajavata:chart-rendered', () => {
+            ws.lastHoverBar = null;
+            const st = getScannerState();
+            if (st && st.currentStock) syncActiveStockIntoTabs(st.currentStock);
+            refreshAllWorkspaceUi();
+            if (ws.ratioActive && st && st.compareBasis === 'ratio' && st.compareSymbol) {
+                applyRatioModeFromCompare({ symbol: st.compareSymbol, basis: 'ratio', raw: st._cwpLastCompareRaw });
+            }
+        });
+
+        window.addEventListener('dajavata:compare-updated', (ev) => {
+            applyRatioModeFromCompare((ev && ev.detail) || {});
+        });
+
+        window.addEventListener('dajavata:candle-colors-changed', () => {
+            applyChartTypeAndColors();
+        });
+
+        window.addEventListener('dajavata:color-flags-changed', () => {
+            mountFlagFilterBar();
+            decorateStockListFlags();
+            renderTabStrip();
+        });
+
+        // Keyboard shortcut Alt+D for Data Window / Object Tree, ESC to exit Laser
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && ws.laserActive) {
+                stopLaserMode();
+            }
+            if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'd' || e.key === 'D')) {
+                if (isScannerVisible()) {
+                    e.preventDefault();
+                    toggleSideDrawer();
+                }
+            }
+        });
+
+        // Observe left stock list re-renders to attach flag dots cleanly
+        const observeList = () => {
+            const listEl = document.getElementById('cs-stock-list');
+            if (!listEl || listEl.dataset.cwpObserved) return;
+            listEl.dataset.cwpObserved = '1';
+            const mo = new MutationObserver(() => decorateStockListFlags());
+            mo.observe(listEl, { childList: true });
+        };
+
+        setInterval(() => {
+            if (!isScannerVisible()) return;
+            observeList();
+            if (!document.getElementById('cwp-inline-ctrl')) mountWorkspaceInlineControls();
+            if (!document.getElementById('cwp-flag-bar')) mountFlagFilterBar();
+            if (!document.getElementById('cwp-btn-laser')) mountLaserButton();
+            if (!document.getElementById('cwp-live-tick-pill')) mountLiveTickPill();
+        }, 700);
+
+        startLiveTickLoops();
+        setTimeout(refreshAllWorkspaceUi, 250);
+    }
+
+    window.ChartWorkspacePro = {
+        refreshAll: refreshAllWorkspaceUi,
+        toggleSideDrawer,
+        setChartType(t) {
+            ws.chartType = t || 'candle';
+            const sel = document.getElementById('cwp-chart-type-sel');
+            if (sel) sel.value = ws.chartType;
+            applyChartTypeAndColors();
+        },
+        toggleLaser() {
+            if (ws.laserActive) stopLaserMode();
+            else startLaserMode();
+        },
+        pollLiveTickNow: () => pollSingleActiveTick(true),
+        getState: () => ({ ...ws })
+    };
+
+    if (document.readyState !== 'loading') boot();
+    else document.addEventListener('DOMContentLoaded', boot);
+})();

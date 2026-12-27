@@ -1,0 +1,863 @@
+/* ==========================================================================
+   DAJAVATA v168 Workspace Pro & Multi-Chart Pro Styles
+   Scope: CS-01..CS-06, CS-13, CS-LIVE (Zero-Regression Additive Layer)
+   WCAG AA contrast compliant across Dark, Light, and OLED Black themes
+   ========================================================================== */
+
+/* ---------- 1. CS-05 Macro Event Countdown Pill ---------- */
+.dj-macro-cd-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.2;
+    cursor: pointer;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fde68a;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    font-variant-numeric: tabular-nums;
+}
+
+.dj-macro-cd-pill:hover {
+    background: rgba(245, 158, 11, 0.24);
+    border-color: rgba(251, 191, 36, 0.7);
+}
+
+.dj-macro-cd-pill .dj-macro-cd-time {
+    color: #fef3c7;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-weight: 800;
+}
+
+body.light-theme .dj-macro-cd-pill {
+    background: #fef3c7;
+    border-color: #d97706;
+    color: #78350f;
+}
+
+body.light-theme .dj-macro-cd-pill .dj-macro-cd-time {
+    color: #92400e;
+}
+
+/* ---------- 2. CS-06 Footer Workspace Prefs & Quick Bookmarks ---------- */
+.footer-ux-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(30, 41, 59, 0.72);
+    color: #e2e8f0;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.footer-ux-btn:hover {
+    border-color: rgba(56, 189, 248, 0.65);
+    background: rgba(30, 41, 59, 0.95);
+}
+
+body.light-theme .footer-ux-btn {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+body.light-theme .footer-ux-btn:hover {
+    background: #e2e8f0;
+    border-color: #64748b;
+}
+
+.dj-ux-pop {
+    position: fixed;
+    right: 18px;
+    bottom: 56px;
+    width: 332px;
+    max-width: calc(100vw - 24px);
+    max-height: 76vh;
+    overflow-y: auto;
+    z-index: 12500;
+    background: #0f172a;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 14px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    padding: 14px;
+    color: #e2e8f0;
+}
+
+body.light-theme .dj-ux-pop {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+    box-shadow: 0 18px 44px rgba(15, 23, 42, 0.18);
+}
+
+.dj-ux-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.dj-ux-pop-title {
+    font-size: 13px;
+    font-weight: 800;
+}
+
+.dj-ux-pop-close {
+    background: transparent;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: inherit;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.dj-ux-sec {
+    margin-bottom: 12px;
+}
+
+.dj-ux-sec-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+    margin-bottom: 6px;
+    display: block;
+}
+
+body.light-theme .dj-ux-sec-lbl {
+    color: #475569;
+}
+
+.dj-ux-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    background: rgba(30, 41, 59, 0.55);
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+body.light-theme .dj-ux-toggle-row {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+}
+
+.dj-ux-switch-btn {
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.4);
+    background: rgba(15, 23, 42, 0.8);
+    color: #e2e8f0;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.dj-ux-switch-btn.active {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+body.light-theme .dj-ux-switch-btn {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: #94a3b8;
+}
+
+body.light-theme .dj-ux-switch-btn.active {
+    background: #0369a1;
+    border-color: #0369a1;
+    color: #ffffff;
+}
+
+.dj-ux-bm-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.dj-ux-bm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: rgba(30, 41, 59, 0.78);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    color: #e2e8f0;
+    text-decoration: none;
+}
+
+.dj-ux-bm-chip:hover {
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+body.light-theme .dj-ux-bm-chip {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+.dj-ux-bm-del {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 11px;
+    padding: 0 2px;
+    line-height: 1;
+}
+
+.dj-ux-bm-del:hover {
+    color: #f87171;
+}
+
+.dj-ux-bm-add {
+    display: grid;
+    grid-template-columns: 1fr 1.35fr auto;
+    gap: 5px;
+}
+
+.dj-ux-bm-add input {
+    min-width: 0;
+    padding: 5px 7px;
+    border-radius: 6px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(15, 23, 42, 0.85);
+    color: #f8fafc;
+    font-size: 12px;
+}
+
+body.light-theme .dj-ux-bm-add input {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #0f172a;
+}
+
+.dj-ux-bm-add button {
+    padding: 5px 9px;
+    border-radius: 6px;
+    border: none;
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+/* ---------- 3. OLED Pure Black Theme (Non-Light Additive Override) ---------- */
+body.oled-black-theme:not(.light-theme) {
+    background: #000000 !important;
+    --bg-primary: #000000;
+    --bg-secondary: #050507;
+    --card-bg: #07080c;
+}
+
+body.oled-black-theme:not(.light-theme) .sidebar,
+body.oled-black-theme:not(.light-theme) .main-content,
+body.oled-black-theme:not(.light-theme) .cs-container,
+body.oled-black-theme:not(.light-theme) .cs-sidebar,
+body.oled-black-theme:not(.light-theme) .cs-chart-panel,
+body.oled-black-theme:not(.light-theme) .cs-chart-wrapper {
+    background: #000000 !important;
+}
+
+body.oled-black-theme:not(.light-theme) .cs-stock-item,
+body.oled-black-theme:not(.light-theme) .mh-card,
+body.oled-black-theme:not(.light-theme) .qh-card {
+    background: #07080d !important;
+    border-color: rgba(148, 163, 184, 0.22) !important;
+}
+
+/* ---------- 4. CS-01 Scanner Multi-Tab Strip & 4-Color Flags ---------- */
+.cwp-tab-strip {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 6px;
+    margin-bottom: 5px;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    overflow-x: auto;
+    flex-shrink: 0;
+    scrollbar-width: thin;
+}
+
+body.light-theme .cwp-tab-strip {
+    background: #f1f5f9;
+    border-color: #cbd5e1;
+}
+
+.cwp-tab-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    background: rgba(30, 41, 59, 0.65);
+    color: #cbd5e1;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.cwp-tab-chip.active {
+    background: rgba(14, 165, 233, 0.22);
+    border-color: #38bdf8;
+    color: #f8fafc;
+}
+
+body.light-theme .cwp-tab-chip {
+    background: #ffffff;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+body.light-theme .cwp-tab-chip.active {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0c4a6e;
+}
+
+.cwp-tab-close {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 11px;
+    cursor: pointer;
+    padding: 0 2px;
+    line-height: 1;
+}
+
+.cwp-tab-close:hover {
+    color: #f87171;
+}
+
+.cwp-tab-add {
+    padding: 4px 8px;
+    border-radius: 7px;
+    border: 1px dashed rgba(148, 163, 184, 0.45);
+    background: transparent;
+    color: #94a3b8;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.cwp-tab-add:hover {
+    border-color: #38bdf8;
+    color: #e2e8f0;
+}
+
+body.light-theme .cwp-tab-add {
+    color: #475569;
+    border-color: #94a3b8;
+}
+
+body.light-theme .cwp-tab-add:hover {
+    color: #0369a1;
+    border-color: #0284c7;
+}
+
+/* 4-Color Flag Filter Strip above Left Stock List */
+.cwp-flag-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px 6px;
+    flex-wrap: wrap;
+}
+
+.cwp-flag-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background: rgba(15, 23, 42, 0.55);
+    color: #cbd5e1;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.cwp-flag-filter-btn.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+body.light-theme .cwp-flag-filter-btn {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+body.light-theme .cwp-flag-filter-btn.active {
+    background: #0369a1;
+    border-color: #0369a1;
+    color: #ffffff;
+}
+
+.cwp-flag-dot-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(15, 23, 42, 0.5);
+    cursor: pointer;
+    font-size: 10px;
+    line-height: 1;
+    padding: 0;
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+
+.cwp-flag-dot-btn[data-flag="red"] { background: #ef4444; border-color: #fca5a5; }
+.cwp-flag-dot-btn[data-flag="orange"] { background: #f97316; border-color: #fdba74; }
+.cwp-flag-dot-btn[data-flag="green"] { background: #10b981; border-color: #6ee7b7; }
+.cwp-flag-dot-btn[data-flag="blue"] { background: #3b82f6; border-color: #93c5fd; }
+
+.cwp-flag-dot-inline {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.cwp-flag-dot-inline.red { background: #ef4444; }
+.cwp-flag-dot-inline.orange { background: #f97316; }
+.cwp-flag-dot-inline.green { background: #10b981; }
+.cwp-flag-dot-inline.blue { background: #3b82f6; }
+
+/* ---------- 5. CS-02 Cursor Data Window & Object Tree Drawer ---------- */
+.cwp-side-drawer {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 264px;
+    max-width: calc(100% - 64px);
+    max-height: calc(100% - 20px);
+    z-index: 42;
+    background: rgba(10, 15, 28, 0.94);
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    border-radius: 12px;
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.52);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    backdrop-filter: blur(8px);
+    color: #e2e8f0;
+}
+
+body.light-theme .cwp-side-drawer {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: #cbd5e1;
+    color: #0f172a;
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16);
+}
+
+.cwp-drawer-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.cwp-drawer-tab {
+    flex: 1;
+    padding: 5px 6px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #94a3b8;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.cwp-drawer-tab.active {
+    background: rgba(14, 165, 233, 0.2);
+    border-color: rgba(56, 189, 248, 0.5);
+    color: #f8fafc;
+}
+
+body.light-theme .cwp-drawer-tab {
+    color: #475569;
+}
+
+body.light-theme .cwp-drawer-tab.active {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0c4a6e;
+}
+
+.cwp-drawer-close {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    padding: 2px 6px;
+}
+
+.cwp-drawer-body {
+    padding: 8px 10px;
+    overflow-y: auto;
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+.cwp-dw-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 3px 0;
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.14);
+    font-variant-numeric: tabular-nums;
+}
+
+.cwp-dw-k {
+    color: #94a3b8;
+    font-weight: 600;
+}
+
+body.light-theme .cwp-dw-k {
+    color: #475569;
+}
+
+.cwp-dw-v {
+    font-weight: 800;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.cwp-obj-sec-title {
+    font-size: 11px;
+    font-weight: 800;
+    color: #38bdf8;
+    margin: 6px 0 4px;
+}
+
+body.light-theme .cwp-obj-sec-title {
+    color: #0369a1;
+}
+
+.cwp-obj-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 6px;
+    border-radius: 7px;
+    background: rgba(30, 41, 59, 0.55);
+    margin-bottom: 4px;
+}
+
+body.light-theme .cwp-obj-row {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+}
+
+.cwp-obj-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    font-weight: 600;
+}
+
+.cwp-obj-btn {
+    border: 1px solid rgba(148, 163, 184, 0.3);
+    background: transparent;
+    color: inherit;
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.cwp-obj-btn:hover {
+    border-color: #38bdf8;
+}
+
+/* ---------- 6. CS-04 Chart Type, Ratio Badge & Visible High/Low Canvas ---------- */
+.cwp-inline-ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    vertical-align: middle;
+}
+
+.cwp-type-select {
+    height: 27px;
+    padding: 0 7px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(15, 23, 42, 0.88);
+    color: #e2e8f0;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+body.light-theme .cwp-type-select {
+    background: #ffffff;
+    border-color: #94a3b8;
+    color: #0f172a;
+}
+
+.cwp-mini-pill-btn {
+    height: 27px;
+    padding: 0 8px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    background: rgba(15, 23, 42, 0.8);
+    color: #cbd5e1;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+.cwp-mini-pill-btn.active {
+    background: rgba(14, 165, 233, 0.24);
+    border-color: #38bdf8;
+    color: #f8fafc;
+}
+
+body.light-theme .cwp-mini-pill-btn {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #1e293b;
+}
+
+body.light-theme .cwp-mini-pill-btn.active {
+    background: #0369a1;
+    border-color: #0369a1;
+    color: #ffffff;
+}
+
+.cwp-ratio-banner {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    margin-bottom: 5px;
+    border-radius: 8px;
+    background: rgba(139, 92, 246, 0.18);
+    border: 1px solid rgba(167, 139, 250, 0.5);
+    color: #e9d5ff;
+    font-size: 12px;
+    font-weight: 700;
+    width: fit-content;
+}
+
+body.light-theme .cwp-ratio-banner {
+    background: #f3e8ff;
+    border-color: #7e22ce;
+    color: #581c87;
+}
+
+.cwp-hl-canvas {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 18;
+}
+
+/* ---------- 7. CS-13 Presenter Laser Canvas ---------- */
+.cwp-laser-canvas {
+    position: absolute;
+    inset: 0;
+    z-index: 38;
+    cursor: crosshair;
+    touch-action: none;
+}
+
+/* ---------- 8. CS-LIVE Intraday Live Tick Pill ---------- */
+.cwp-live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    background: rgba(16, 185, 129, 0.15);
+    color: #6ee7b7;
+    cursor: pointer;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.cwp-live-pill.is-idle {
+    border-color: rgba(148, 163, 184, 0.35);
+    background: rgba(30, 41, 59, 0.65);
+    color: #cbd5e1;
+}
+
+.cwp-live-pill.is-paused {
+    border-color: rgba(245, 158, 11, 0.5);
+    background: rgba(245, 158, 11, 0.16);
+    color: #fde68a;
+}
+
+body.light-theme .cwp-live-pill {
+    background: #dcfce7;
+    border-color: #15803d;
+    color: #14532d;
+}
+
+body.light-theme .cwp-live-pill.is-idle {
+    background: #f1f5f9;
+    border-color: #94a3b8;
+    color: #334155;
+}
+
+body.light-theme .cwp-live-pill.is-paused {
+    background: #fef3c7;
+    border-color: #b45309;
+    color: #78350f;
+}
+
+@keyframes cwpPriceFlashUp {
+    0% { background: rgba(239, 68, 68, 0.32); }
+    100% { background: transparent; }
+}
+
+@keyframes cwpPriceFlashDown {
+    0% { background: rgba(59, 130, 246, 0.32); }
+    100% { background: transparent; }
+}
+
+.cwp-flash-up {
+    border-radius: 6px;
+    animation: cwpPriceFlashUp 0.85s ease-out;
+}
+
+.cwp-flash-down {
+    border-radius: 6px;
+    animation: cwpPriceFlashDown 0.85s ease-out;
+}
+
+/* ---------- 9. CS-03 Multi-Chart Custom Grids (1+2, 2+3) & 5-Way Sync ---------- */
+.cs-mc-grid.layout-3 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.cs-mc-grid.layout-3 > .cs-mc-tile:first-child {
+    grid-column: 1 / -1;
+}
+
+.cs-mc-grid.layout-5 {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.cs-mc-grid.layout-5 > .cs-mc-tile:nth-child(1),
+.cs-mc-grid.layout-5 > .cs-mc-tile:nth-child(2) {
+    grid-column: span 3;
+}
+
+.cs-mc-grid.layout-5 > .cs-mc-tile:nth-child(3),
+.cs-mc-grid.layout-5 > .cs-mc-tile:nth-child(4),
+.cs-mc-grid.layout-5 > .cs-mc-tile:nth-child(5) {
+    grid-column: span 2;
+}
+
+.cs-mc-sync-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.68);
+    font-size: 11px;
+    font-weight: 700;
+    color: #cbd5e1;
+    flex-wrap: wrap;
+}
+
+body.light-theme .cs-mc-sync-bar {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #334155;
+}
+
+.cs-mc-sync-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.cs-mc-sync-chk input {
+    margin: 0;
+    accent-color: #0ea5e9;
+    cursor: pointer;
+}
+
+@media (max-width: 768px) {
+    .cs-mc-grid.layout-3,
+    .cs-mc-grid.layout-5 {
+        grid-template-columns: 1fr;
+    }
+
+    .cs-mc-grid.layout-3 > .cs-mc-tile:first-child,
+    .cs-mc-grid.layout-5 > .cs-mc-tile:nth-child(n) {
+        grid-column: auto;
+    }
+
+    .cwp-side-drawer {
+        width: calc(100% - 16px);
+        max-width: calc(100% - 16px);
+        right: 8px;
+    }
+
+    .dj-ux-bm-add input {
+        font-size: 16px;
+    }
+}

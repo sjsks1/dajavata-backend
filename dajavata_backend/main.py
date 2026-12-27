@@ -2209,7 +2209,7 @@ _kr_realtime_cache = {}
 _KR_REALTIME_TTL_SEC = 20.0
 
 @app.get("/api/stocks/realtime")
-def get_stocks_realtime(request: Request, codes: str):
+def get_stocks_realtime(request: Request, codes: str, fresh: int = 0):
     """
     네이버 실시간 폴링 API 프록시: 종목코드 목록(쉼표 구분)을 받아 현재가 및 당일 등락률을 실시간 반환
     (20초 종목별 메모리 캐시 + 20개 단위 청크 ThreadPoolExecutor 병렬 처리)
@@ -2228,11 +2228,12 @@ def get_stocks_realtime(request: Request, codes: str):
         return {"realtime": {}}
 
     now_ts = time.time()
+    ttl_sec = 8 if (fresh == 1 and len(code_list) == 1) else _KR_REALTIME_TTL_SEC
     realtime_map = {}
     to_fetch = []
     for c in code_list:
         hit = _kr_realtime_cache.get(c)
-        if hit and (now_ts - hit["ts"] < _KR_REALTIME_TTL_SEC):
+        if hit and (now_ts - hit["ts"] < ttl_sec):
             realtime_map[c] = hit["data"]
         else:
             to_fetch.append(c)
@@ -2304,7 +2305,7 @@ def get_stocks_realtime(request: Request, codes: str):
 _us_realtime_cache = {}
 
 @app.get("/api/stocks/realtime-us")
-def get_us_stocks_realtime(request: Request, codes: str):
+def get_us_stocks_realtime(request: Request, codes: str, fresh: int = 0):
     """
     미국 주식·ETF 실시간 시세 배치 프록시 (Yahoo Finance v8 병렬 조회 + 60초 메모리 캐시)
     -> 메인 홈 미장 히트맵 198종목, 퀀트 허브 US, 차트 스캐너 US 피드, 워치리스트 US 알림에서 공용 사용
@@ -2327,11 +2328,12 @@ def get_us_stocks_realtime(request: Request, codes: str):
         return {"realtime": {}}
 
     now_ts = time.time()
+    us_ttl_sec = 15 if (fresh == 1 and len(code_list) == 1) else 60
     out_map = {}
     to_fetch = []
     for c in code_list:
         hit = _us_realtime_cache.get(c)
-        if hit and (now_ts - hit["ts"] < 60):
+        if hit and (now_ts - hit["ts"] < us_ttl_sec):
             out_map[c] = hit["data"]
         else:
             to_fetch.append(c)

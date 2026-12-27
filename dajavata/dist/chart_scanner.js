@@ -5076,6 +5076,7 @@
 
         // 2. 사용자 인터랙티브 드로잉 렌더링
         state.userDrawings.forEach((shape, idx) => {
+            if (shape && shape.hidden) return;
             drawSingleShape(ctx, shape, false, idx === state.selectedDrawingIdx);
         });
         if (state.splitMtfEnabled && state.splitMtfSeries) {
@@ -9919,6 +9920,7 @@
         if (!compareSym || !state.chartInstance || !state.currentCandles || state.currentCandles.length < 5) {
             if (badge) badge.style.display = 'none';
             if (duelBar) duelBar.style.display = 'none';
+            try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: '', basis: state.compareBasis || 'abs', raw: [] } })); } catch (e) {}
             renderDevilsAdvocateCard(state.currentStock);
             return;
         }
@@ -10146,6 +10148,8 @@
                 periodSpan,
                 maxLagLabel
             });
+            state._cwpLastCompareRaw = raw;
+            try { window.dispatchEvent(new CustomEvent('dajavata:compare-updated', { detail: { symbol: compareSym, label: niceLabel, basis: state.compareBasis || 'abs', raw } })); } catch (e) {}
             renderDevilsAdvocateCard(state.currentStock);
         } catch (e) {
             // [P1-08] 구요청 취소/오류가 신규 비교 오버레이 배지를 덮어쓰지 않도록 시퀀스 가드
@@ -15366,6 +15370,7 @@
 
             candlestickSeries.setData(dataset.candles);
             state.candlestickSeries = candlestickSeries;
+            setTimeout(() => { try { window.dispatchEvent(new CustomEvent('dajavata:chart-rendered')); } catch (e) {} }, 20);
 
             // AI 지지선 시리즈
             if (dataset.supportLine && dataset.supportLine.length >= 2) {
@@ -16046,6 +16051,12 @@
         exportSummaryPng: (opts) => exportScannerSummaryPng(state.currentStock, opts),
         openShortcutsModal: openScannerShortcutsModal,
         __loaded: true,
+        _workspaceApi: {
+            persistAndRedrawDrawings() {
+                persistCurrentDrawings();
+                redrawDrawings();
+            }
+        },
         _p0TestHooks: {
             calculateICTSignals,
             calculateICTConcepts,
