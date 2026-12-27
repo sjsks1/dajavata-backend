@@ -3665,7 +3665,10 @@ def get_stock_chart(request: Request, code: str, periodType: str = "dayCandle"):
             raise HTTPException(status_code=404, detail="Chart data not found")
     cached = _stock_chart_cache.get(clean_key)
     is_intra = _parse_intraday_spec(periodType) is not None or periodType == "day"
-    cache_ttl = 90 if is_intra else (600 if _is_kr_market_open_kst() else 1800)
+    if clean_code.startswith("KRW-"):
+        cache_ttl = 15 if is_intra else 60
+    else:
+        cache_ttl = 90 if is_intra else (600 if _is_kr_market_open_kst() else 1800)
     if cached:
         age = now_ts - cached["ts"]
         if age < cache_ttl:
@@ -3963,13 +3966,172 @@ def _aggregate_annual_candles(bars, vol_key="volume", price_digits=4):
     return out
 
 
+def _fetch_upbit_candles_sync(code: str, periodType: str = "dayCandle") -> dict:
+    """
+    [v171] 업비트 원화 마켓(KRW-*) 100% 무료 공개 OHLCV 캔들 조회
+    - 지원 주기: 1m/3m/5m/10m/15m/30m/45m/1h/2h/4h/8h + dayCandle/weekCandle/monthCandle/yearCandle
+    - chart_scanner.js / chart_multichart.js 표준 priceInfos 스키마(localDate / localDateTime KST) 완벽 호환
+    """
+    clean = str(code or "").strip().upper()
+    pt = str(periodType or "dayCandle").strip()
+    hdrs = {"User-Agent": "Mozilla/5.0"}
+
+    def _fetch_pages(ep: str, pages: int = 2) -> list:
+        all_rows = []
+        to_param = None
+        for _ in range(pages):
+            url = f"https://api.upbit.com/v1/candles/{ep}?market={clean}&count=200"
+            if to_param:
+                url += f"&to={to_param}"
+            r = _FAST_HTTP_SESSION.get(url, headers=hdrs, timeout=8)
+            if r.status_code != 200:
+                break
+            chunk = r.json()
+            if not isinstance(chunk, list) or not chunk:
+                break
+            all_rows.extend(chunk)
+            oldest_utc = chunk[-1].get("candle_date_time_utc")
+            if not oldest_utc or len(chunk) < 200:
+                break
+            to_param = oldest_utc
+        return all_rows
+
+    spec = _parse_intraday_spec(pt)
+    is_intra = spec is not None
+    resample_n = 1
+    upbit_ep = "days"
+    pages = 2
+
+    if is_intra:
+        mins = spec[0] if isinstance(spec, tuple) else int(spec)
+        if mins in (1, 3, 5, 10, 15, 30, 60, 240):
+            upbit_ep = f"minutes/{mins}"
+            pages = 2
+        elif mins == 45:
+            upbit_ep = "minutes/15"
+            resample_n = 3
+            pages = 2
+        elif mins == 120:
+            upbit_ep = "minutes/60"
+            resample_n = 2
+            pages = 2
+        elif mins == 480:
+            upbit_ep = "minutes/240"
+            resample_n = 2
+            pages = 2
+        else:
+            upbit_ep = "minutes/60"
+            pages = 2
+    elif pt == "weekCandle":
+        upbit_ep = "weeks"
+        pages = 1
+    elif pt == "monthCandle":
+        upbit_ep = "months"
+        pages = 1
+    elif pt == "yearCandle":
+        upbit_ep = "months"
+        pages = 1
+    else:
+        upbit_ep = "days"
+        pages = 2
+
+    raw = _fetch_pages(upbit_ep, pages=pages)
+    if not raw:
+        raise HTTPException(status_code=404, detail=f"Upbit chart data not found for {clean}")
+
+    # Upbit returns newest-first -> reverse to chronological ascending & deduplicate
+    seen_k = set()
+    asc = []
+    for row in reversed(raw):
+        if not isinstance(row, dict):
+            continue
+        kst = str(row.get("candle_date_time_kst") or "")
+        if not kst or kst in seen_k:
+            continue
+        seen_k.add(kst)
+        try:
+            o = float(row.get("opening_price") or 0)
+            h = float(row.get("high_price") or 0)
+            l = float(row.get("low_price") or 0)
+            c = float(row.get("trade_price") or 0)
+            v = float(row.get("candle_acc_trade_volume") or 0)
+            o, h, l, c = _sanitize_ohlc_bar(o, h, l, c)
+            if c <= 0:
+                continue
+            asc.append({"kst": kst, "o": o, "h": h, "l": l, "c": c, "v": v})
+        except Exception:
+            continue
+
+    # Optional resampling for 45m / 2h / 8h / yearCandle
+    if is_intra and resample_n > 1 and len(asc) >= resample_n:
+        grouped = []
+        for i in range(0, len(asc), resample_n):
+            blk = asc[i:i + resample_n]
+            if not blk:
+                continue
+            grouped.append({
+                "kst": blk[0]["kst"],
+                "o": blk[0]["o"],
+                "h": max(x["h"] for x in blk),
+                "l": min(x["l"] for x in blk),
+                "c": blk[-1]["c"],
+                "v": sum(x["v"] for x in blk),
+            })
+        asc = grouped
+    elif pt == "yearCandle":
+        by_yr = {}
+        for x in asc:
+            yr = x["kst"][:4]
+            if yr not in by_yr:
+                by_yr[yr] = {"kst": f"{yr}-12-31T00:00:00", "o": x["o"], "h": x["h"], "l": x["l"], "c": x["c"], "v": x["v"]}
+            else:
+                g = by_yr[yr]
+                g["h"] = max(g["h"], x["h"])
+                g["l"] = min(g["l"], x["l"])
+                g["c"] = x["c"]
+                g["v"] += x["v"]
+        asc = [by_yr[y] for y in sorted(by_yr.keys())]
+
+    price_infos = []
+    for x in asc:
+        digits = x["kst"].replace("-", "").replace("T", "").replace(":", "")
+        if is_intra:
+            price_infos.append({
+                "localDateTime": digits[:14],
+                "openPrice": x["o"],
+                "highPrice": x["h"],
+                "lowPrice": x["l"],
+                "closePrice": x["c"],
+                "accumulatedTradingVolume": round(x["v"], 4),
+            })
+        else:
+            price_infos.append({
+                "localDate": digits[:8],
+                "openPrice": x["o"],
+                "highPrice": x["h"],
+                "lowPrice": x["l"],
+                "closePrice": x["c"],
+                "accumulatedTradingVolume": round(x["v"], 4),
+            })
+
+    return {
+        "code": clean,
+        "periodType": pt,
+        "provider": "Upbit 실시간 API",
+        "isCrypto": True,
+        "priceInfos": price_infos,
+    }
+
+
 def _fetch_stock_chart_uncached(code: str, periodType: str = "dayCandle"):
     try:
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         }
-        # 해외 주식 판별 (한국 6자리 종목코드 예: 005930, 0233A0는 국내 주식)
+        # 해외 주식 판별 (한국 6자리 종목코드 예: 005930, 0233A0는 국내 주식; KRW-*는 업비트 원화 코인)
         clean_code = code.strip().upper()
+        if clean_code.startswith("KRW-"):
+            return _fetch_upbit_candles_sync(clean_code, periodType)
         is_korean = (len(clean_code) == 6 and any(ch.isdigit() for ch in clean_code[:3])) or clean_code.isdigit()
         is_overseas = not is_korean
         if is_overseas:

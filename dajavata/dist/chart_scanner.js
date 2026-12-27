@@ -1986,7 +1986,7 @@
         } else {
             code = String(stockOrCode).trim().toUpperCase();
         }
-        if (['KOSPI', 'KOSDAQ', 'KONEX', 'KRX'].includes(market) || currency === 'KRW') return false;
+        if (code.startsWith('KRW-') || ['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'UPBIT', 'CRYPTO'].includes(market) || currency === 'KRW') return false;
         if (_CS_KR_BENCHMARKS.has(code)) return false;
         if (/^\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
         if (market === 'NASDAQ' || market === 'NYSE' || market === 'AMEX' || market === 'US MARKET' || market === 'US ETF' || market === 'NYSE/NASDAQ') return true;
@@ -2583,6 +2583,7 @@
                             <button class="cs-market-tab-btn" data-market="kospi">코스피</button>
                             <button class="cs-market-tab-btn" data-market="kosdaq">코스닥</button>
                             <button class="cs-market-tab-btn" data-market="overseas" title="미국 검색 DB (전체 티커 직접 조회 지원)">🇺🇸 미국 (${state.overseasUniverse ? state.overseasUniverse.length.toLocaleString() : '1,740'})</button>
+                            <button class="cs-market-tab-btn cs-crypto-tab-btn" data-market="crypto" title="업비트 원화 실시간 코인 (24시간 초단위 움직이는 캔들)">🪙 코인</button>
                             <button class="cs-market-tab-btn cs-wl-tab-btn" data-market="watchlist" title="내 관심종목 워치리스트 (j/k 빠른 순회)">⭐ 관심 (<span id="cs-wl-tab-cnt">${readScannerWatchlistCodes().length}</span>)</button>
                         </div>
 
@@ -7958,8 +7959,9 @@
                 marketBtns.forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
                 state.marketFilter = btn.getAttribute('data-market');
+                if (state.marketFilter === 'crypto') { loadScannerCryptoUniverse(true); }
                 updateStockList();
-                syncScannerListLiveQuotes({ onlyVisible: state.marketFilter === 'overseas' });
+                if (state.marketFilter !== 'crypto') syncScannerListLiveQuotes({ onlyVisible: state.marketFilter === 'overseas' });
             });
         });
 
@@ -10842,10 +10844,95 @@
             });
             return out;
         }
+        if (state.marketFilter === 'crypto') {
+            if (!state.cryptoUniverse || !state.cryptoUniverse.length) loadScannerCryptoUniverse(false);
+            return [...(state.cryptoUniverse || [])];
+        }
         if (state.marketFilter === 'overseas') return [...usPool];
         if (state.marketFilter === 'kospi') return state.stocksList.filter(s => s.market === 'KOSPI');
         if (state.marketFilter === 'kosdaq') return state.stocksList.filter(s => s.market === 'KOSDAQ');
         return [...state.stocksList, ...usPool.slice(0, 120)];
+    }
+
+    let _cryptoUniLoading = false;
+    function mapCryptoRowsToScannerStocks(rows) {
+        if (!Array.isArray(rows)) return [];
+        return rows.filter(r => r && r.symbol && Number(r.upbit_krw) > 0).map(r => {
+            const sym = String(r.symbol).trim().toUpperCase();
+            const px = Number(r.upbit_krw);
+            const chg = Number(r.chg_24h);
+            const volEok = Number(r.vol_24h_eok) || 0;
+            const kimp = r.kimp_pct != null && Number.isFinite(Number(r.kimp_pct)) ? `김프 ${Number(r.kimp_pct) >= 0 ? '+' : ''}${Number(r.kimp_pct).toFixed(2)}%` : '';
+            const caut = Array.isArray(r.cautions) && r.cautions.length ? ` · 🚨${r.cautions[0]}` : '';
+            return {
+                code: `KRW-${sym}`,
+                name: `${r.name_ko || sym} (${sym})`,
+                market: 'UPBIT',
+                currency: 'KRW',
+                isCrypto: true,
+                price: px,
+                changeRate: Number.isFinite(chg) ? chg : 0,
+                marcap: Math.round(volEok * 1e8),
+                strategy: 'ict-smc',
+                strategyName: '업비트 실시간',
+                theme: `업비트 원화 · 24h ${Math.round(volEok).toLocaleString()}억${kimp ? ' · ' + kimp : ''}`,
+                signalStatus: (Number.isFinite(chg) && chg < 0) ? 'warn' : 'good',
+                signalText: `🟢 24h 실시간 WS 캔들${caut}`,
+                signalBasis: 'Upbit 실시간 API',
+                stopPrice: px * 0.96,
+                targetPrice: px * 1.08,
+                briefing: {
+                    reason: `업비트 원화 마켓 실시간 코인(${sym}) · 24시간 거래대금 약 ${Math.round(volEok).toLocaleString()}억 원`,
+                    tradePlan: '실시간 WebSocket 체결 틱이 캔들에 즉시 반영됩니다. 125+ 보조지표 및 백테스트 동일 적용.',
+                    supplyFlow: kimp || '업비트 실시간 수급'
+                }
+            };
+        });
+    }
+
+    async function loadScannerCryptoUniverse(preferLive = false) {
+        if (_cryptoUniLoading) return;
+        _cryptoUniLoading = true;
+        try {
+            if (!state.cryptoUniverse || !state.cryptoUniverse.length) {
+                try {
+                    const rSnap = await fetch('data/crypto_desk_cache.json', { cache: 'default' });
+                    if (rSnap.ok) {
+                        const d = await rSnap.json();
+                        const mapped = mapCryptoRowsToScannerStocks(d && d.kimp_rows);
+                        if (mapped.length) {
+                            state.cryptoUniverse = mapped;
+                            const btn = document.querySelector('.cs-market-tab-btn[data-market="crypto"]');
+                            if (btn) btn.innerHTML = `🪙 코인 (${mapped.length})`;
+                            if (state.marketFilter === 'crypto') updateStockList({ skipAutoSelect: false });
+                        }
+                    }
+                } catch (e) {}
+            }
+            if (preferLive || !state.cryptoUniverse || !state.cryptoUniverse.length) {
+                const apiHost = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+                    ? 'http://localhost:8001'
+                    : 'https://dajavata-backend.onrender.com';
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), 14000);
+                try {
+                    const rLive = await fetch(`${apiHost}/api/crypto/desk`, { signal: ctrl.signal });
+                    clearTimeout(tid);
+                    if (rLive.ok) {
+                        const d = await rLive.json();
+                        const mapped = mapCryptoRowsToScannerStocks(d && d.kimp_rows);
+                        if (mapped.length) {
+                            state.cryptoUniverse = mapped;
+                            const btn = document.querySelector('.cs-market-tab-btn[data-market="crypto"]');
+                            if (btn) btn.innerHTML = `🪙 코인 (${mapped.length})`;
+                            if (state.marketFilter === 'crypto') updateStockList({ skipAutoSelect: true });
+                        }
+                    }
+                } catch (e) { clearTimeout(tid); }
+            }
+        } finally {
+            _cryptoUniLoading = false;
+        }
     }
 
     function updateStrategyCounts(sourceList) {
@@ -11518,7 +11605,17 @@
                 (s.name.toLowerCase().includes(query) || s.code.toLowerCase().includes(query)) && !matchedCodes.has(s.code)
             );
 
-            source = [...overseasMatches, ...universeMatches, ...existingMatches];
+            const cryptoPool = Array.isArray(state.cryptoUniverse) ? state.cryptoUniverse : [];
+            if (!cryptoPool.length && (upperQ.startsWith('KRW-') || /비트|이더|리플|솔라나|도지|테더|BTC|ETH|XRP|SOL|DOGE/.test(upperQ))) {
+                loadScannerCryptoUniverse(false);
+            }
+            const cryptoMatches = cryptoPool.filter(s =>
+                s.name.toLowerCase().includes(query) || s.code.toLowerCase().includes(query) || s.code.replace('KRW-', '').toLowerCase().includes(query)
+            ).slice(0, 25);
+            if (/^KRW-[A-Z0-9]{2,12}$/.test(upperQ) && !cryptoMatches.some(s => s.code === upperQ)) {
+                cryptoMatches.unshift(mapCryptoRowsToScannerStocks([{ symbol: upperQ.replace('KRW-', ''), name_ko: upperQ.replace('KRW-', ''), upbit_krw: 1, chg_24h: 0, vol_24h_eok: 0 }])[0]);
+            }
+            source = [...cryptoMatches, ...overseasMatches, ...universeMatches, ...existingMatches];
         }
 
         // 전략 필터 칩 실시간 집계 동기화 (미조회/가격 미확인 pending 종목은 기술적 전략 집계에서 제외)
@@ -15379,7 +15476,9 @@
                 wickDownColor: '#3b82f6',
                 priceFormat: isMainUs
                     ? (lastMainPx > 0 && lastMainPx < 1 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
-                    : { type: 'price', precision: 0, minMove: 1 }
+                    : ((stock && String(stock.code || '').toUpperCase().startsWith('KRW-') && lastMainPx > 0 && lastMainPx < 1000)
+                        ? (lastMainPx < 10 ? { type: 'price', precision: 4, minMove: 0.0001 } : { type: 'price', precision: 2, minMove: 0.01 })
+                        : { type: 'price', precision: 0, minMove: 1 })
             });
 
             candlestickSeries.setData(dataset.candles);
@@ -16196,6 +16295,7 @@
             if (scannerContainer) {
                 scannerContainer.style.display = 'none';
             }
+            try { window.dispatchEvent(new CustomEvent('dajavata:scanner-hidden')); } catch (e) {}
         },
 
         getState() {
@@ -16205,7 +16305,12 @@
         selectStock(code, optionalName = '', opts = {}) {
             if (!code) return;
             const cleanCode = String(code).trim().toUpperCase();
-            if (isOverseasStock(cleanCode)) {
+            if (cleanCode.startsWith('KRW-')) {
+                state.marketFilter = 'crypto';
+                const marketBtns = document.querySelectorAll('.cs-market-tab-btn');
+                marketBtns.forEach(b => b.classList.toggle('active', b.getAttribute('data-market') === 'crypto'));
+                if (!state.cryptoUniverse || !state.cryptoUniverse.length) loadScannerCryptoUniverse(false);
+            } else if (isOverseasStock(cleanCode)) {
                 state.marketFilter = 'overseas';
                 const marketBtns = document.querySelectorAll('.cs-market-tab-btn');
                 marketBtns.forEach(b => {

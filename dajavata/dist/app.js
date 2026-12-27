@@ -6,7 +6,7 @@ window.dajavataIsUsStock = function (stockOrCode) {
     const code = String(isObj ? (stockOrCode.code || stockOrCode.symbol || '') : (stockOrCode || '')).trim().toUpperCase();
     const market = String(isObj ? (stockOrCode.market || stockOrCode.exchange || '') : '').trim().toUpperCase();
     const currency = String(isObj ? (stockOrCode.currency || '') : '').trim().toUpperCase();
-    if (['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'KR'].includes(market) || currency === 'KRW') return false;
+    if (code.startsWith('KRW-') || ['KOSPI', 'KOSDAQ', 'KONEX', 'KRX', 'KR', 'UPBIT', 'CRYPTO'].includes(market) || currency === 'KRW') return false;
     if (['NASDAQ', 'NYSE', 'AMEX', 'US', 'NMS', 'NYQ', 'PCX', 'BTS', 'ARCA'].includes(market) || currency === 'USD') return true;
     if (/^\d{6}$/.test(code) || /^Q\d{6}$/.test(code) || /^[0-9][0-9A-Z]{5}$/.test(code)) return false;
     return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(code);

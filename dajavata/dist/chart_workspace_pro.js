@@ -57,6 +57,9 @@
         liveCountdownTimer: null,
         liveInFlight: false,
         lastLivePrice: null,
+        upbitWs: null,
+        upbitWsCode: '',
+        upbitWsConnected: false,
         crosshairBoundChart: null,
         uiMounted: false
     };
@@ -100,6 +103,10 @@
         return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(c);
     }
 
+    function isCryptoCode(code) {
+        return String(code || '').trim().toUpperCase().startsWith('KRW-');
+    }
+
     function fmtPrice(v, isUs) {
         const n = Number(v);
         if (!Number.isFinite(n)) return '-';
@@ -107,6 +114,8 @@
         if (isUs) {
             return n < 1 ? `$${n.toFixed(4)}` : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         }
+        if (n > 0 && n < 10) return `${n.toFixed(4)}원`;
+        if (n > 0 && n < 1000) return `${n.toFixed(2)}원`;
         return `${Math.round(n).toLocaleString('ko-KR')}원`;
     }
 
@@ -469,11 +478,11 @@
 
         clearAltSeries();
 
-        const t = ws.chartType || 'candle';
+        const t = (ws.chartType === 'hollow') ? 'candle' : (ws.chartType || 'candle');
         const hollowBtn = document.getElementById('cfs-btn-hollow-candles');
-        const isHollow = (t === 'hollow') || (hollowBtn && hollowBtn.classList.contains('active') && t === 'candle');
+        const isHollow = !!(hollowBtn && hollowBtn.classList.contains('active'));
 
-        if (t === 'candle' || t === 'hollow' || t === 'heikin') {
+        if (t === 'candle' || t === 'heikin') {
             const dataToPlot = (t === 'heikin') ? computeHeikinAshi(baseCandles) : baseCandles;
             try {
                 cSer.applyOptions({
@@ -1136,7 +1145,173 @@
         };
     }
 
+    function closeUpbitCandleWs() {
+        ws.upbitWsConnected = false;
+        ws.upbitWsCode = '';
+        if (ws.upbitWs) {
+            try { ws.upbitWs.onclose = null; ws.upbitWs.close(); } catch (e) {}
+            ws.upbitWs = null;
+        }
+    }
+
+    function computeCryptoBarTime(tradeTsMs, tf) {
+        const secSpan = getTfSeconds(tf);
+        const ms = Number.isFinite(tradeTsMs) && tradeTsMs > 0 ? tradeTsMs : Date.now();
+        if (secSpan > 0) {
+            // Match chart_scanner.js KR intraday epoch seconds (KST-aligned UTC epoch)
+            const sec = Math.floor(ms / 1000);
+            return Math.floor(sec / secSpan) * secSpan;
+        }
+        // Daily/Weekly/Monthly -> KST YYYY-MM-DD string
+        const kst = new Date(ms + (9 * 60 + new Date().getTimezoneOffset()) * 60000);
+        const y = kst.getFullYear();
+        const m = String(kst.getMonth() + 1).padStart(2, '0');
+        const d = String(kst.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+
+    function applyLivePriceToActiveChart(livePrice, liveChg, tradeTsMs, isCryptoTick) {
+        const st = getScannerState();
+        if (!st || !st.currentStock || !st.currentStock.code) return;
+        if (st.isBarReplayActive || ws.ratioActive) return;
+        if (!Array.isArray(st.currentCandles) || !st.currentCandles.length) return;
+
+        const code = String(st.currentStock.code).trim().toUpperCase();
+        const isUs = isUsCode(code);
+        const tf = st.activeTimeframe || '1D';
+        const isIntraday = getTfSeconds(tf) > 0;
+        let last = st.currentCandles[st.currentCandles.length - 1];
+        if (!last || last.time == null) return;
+
+        const prevClose = Number(last.close);
+
+        // For live 24/7 crypto intraday candles, smoothly roll over into a brand-new bar when the minute/hour bucket advances
+        if (isCryptoTick && isIntraday && typeof last.time === 'number') {
+            const bucketSec = computeCryptoBarTime(tradeTsMs, tf);
+            if (typeof bucketSec === 'number' && bucketSec > last.time) {
+                const newBar = { time: bucketSec, open: livePrice, high: livePrice, low: livePrice, close: livePrice, volume: 0 };
+                st.currentCandles.push(newBar);
+                last = newBar;
+            }
+        }
+
+        last.close = livePrice;
+        if (livePrice > Number(last.high)) last.high = livePrice;
+        if (livePrice < Number(last.low)) last.low = livePrice;
+
+        if (ws.altSeries && ws.chartType !== 'candle' && ws.chartType !== 'heikin') {
+            try { ws.altSeries.update({ time: last.time, value: livePrice }); } catch (e) {}
+        } else if (st.candlestickSeries) {
+            if (ws.chartType === 'heikin') {
+                const ha = computeHeikinAshi(st.currentCandles);
+                if (ha.length) {
+                    try { st.candlestickSeries.update(ha[ha.length - 1]); } catch (e) {}
+                }
+            } else {
+                try { st.candlestickSeries.update(last); } catch (e) {}
+            }
+        }
+
+        const priceEl = document.querySelector('#cs-stock-header .cs-stock-price, #cs-stock-header .cs-price-main');
+        if (priceEl) {
+            priceEl.textContent = fmtPrice(livePrice, isUs);
+            if (Number.isFinite(prevClose) && livePrice !== prevClose) {
+                priceEl.classList.remove('cwp-flash-up', 'cwp-flash-down');
+                void priceEl.offsetWidth;
+                priceEl.classList.add(livePrice > prevClose ? 'cwp-flash-up' : 'cwp-flash-down');
+            }
+        }
+        if (Number.isFinite(liveChg)) {
+            const chgEl = document.querySelector('#cs-stock-header .cs-stock-chg, #cs-stock-header .cs-change-badge');
+            if (chgEl) {
+                chgEl.textContent = `(${liveChg >= 0 ? '+' : ''}${liveChg.toFixed(2)}%)`;
+            }
+        }
+        ws.lastLivePrice = livePrice;
+        scheduleVisibleHLDraw();
+    }
+
+    function syncUpbitCandleWs() {
+        const st = getScannerState();
+        const code = String((st && st.currentStock && st.currentStock.code) || '').trim().toUpperCase();
+        const shouldRun = !!(
+            isScannerVisible() &&
+            !document.hidden &&
+            isCryptoCode(code) &&
+            !ws.livePaused &&
+            !(st && st.isBarReplayActive) &&
+            !ws.ratioActive &&
+            typeof WebSocket !== 'undefined'
+        );
+
+        if (!shouldRun) {
+            if (ws.upbitWs) closeUpbitCandleWs();
+            return;
+        }
+        if (ws.upbitWs && ws.upbitWsCode === code) return;
+
+        closeUpbitCandleWs();
+        try {
+            const sock = new WebSocket('wss://api.upbit.com/websocket/v1');
+            sock.binaryType = 'arraybuffer';
+            ws.upbitWs = sock;
+            ws.upbitWsCode = code;
+
+            sock.onopen = () => {
+                if (ws.upbitWs !== sock) {
+                    try { sock.close(); } catch (e) {}
+                    return;
+                }
+                ws.upbitWsConnected = true;
+                try {
+                    sock.send(JSON.stringify([
+                        { ticket: 'dajavata-scanner-live' },
+                        { type: 'ticker', codes: [code], isOnlyRealtime: false }
+                    ]));
+                } catch (e) {}
+                updateLivePillUi();
+            };
+
+            sock.onmessage = (ev) => {
+                if (ws.upbitWs !== sock || ws.livePaused || !isScannerVisible()) return;
+                try {
+                    let txt = '';
+                    if (ev.data instanceof ArrayBuffer) {
+                        txt = new TextDecoder('utf-8').decode(ev.data);
+                    } else if (typeof ev.data === 'string') {
+                        txt = ev.data;
+                    }
+                    if (!txt) return;
+                    const msg = JSON.parse(txt);
+                    if (String(msg.code || '').toUpperCase() !== code) return;
+                    const px = Number(msg.trade_price);
+                    const chg = Number(msg.signed_change_rate) * 100;
+                    const tsMs = Number(msg.trade_timestamp || msg.timestamp || Date.now());
+                    if (Number.isFinite(px) && px > 0) {
+                        applyLivePriceToActiveChart(px, chg, tsMs, true);
+                    }
+                } catch (e) {}
+            };
+
+            sock.onerror = () => {
+                ws.upbitWsConnected = false;
+                updateLivePillUi();
+            };
+            sock.onclose = () => {
+                if (ws.upbitWs === sock) {
+                    ws.upbitWs = null;
+                    ws.upbitWsCode = '';
+                    ws.upbitWsConnected = false;
+                    updateLivePillUi();
+                }
+            };
+        } catch (e) {
+            ws.upbitWsConnected = false;
+        }
+    }
+
     function isMarketOpenNow(code) {
+        if (isCryptoCode(code)) return true; // 24/7/365 live crypto market
         const { dow, hm } = getKstParts();
         if (isUsCode(code)) {
             // US Regular + Extended session roughly Mon 22:00 KST .. Sat 06:30 KST
@@ -1192,7 +1367,11 @@
                 }
                 ws.livePaused = !ws.livePaused;
                 updateLivePillUi();
-                if (!ws.livePaused) pollSingleActiveTick(true);
+                if (isCryptoCode(cd)) {
+                    syncUpbitCandleWs();
+                } else if (!ws.livePaused) {
+                    pollSingleActiveTick(true);
+                }
             });
             const metaRow = hdr.querySelector('.cs-stock-meta, .cs-header-sub, .cs-stock-title-row') || hdr;
             metaRow.appendChild(pill);
@@ -1219,6 +1398,10 @@
             pill.classList.add('is-paused');
             pill.textContent = '⏸ LIVE 틱 일시정지';
             pill.title = '클릭하여 장중 실시간 틱 자동 갱신 재개';
+        } else if (isCryptoCode(code)) {
+            const wsTag = ws.upbitWsConnected ? '업비트 실시간(WS)' : '업비트 연결 중';
+            pill.textContent = cdTxt ? `🟢 ${wsTag} · ⏱ ${cdTxt}` : `🟢 ${wsTag}`;
+            pill.title = '업비트 공개 WebSocket 직연결: 체결 시마다 캔들·가격선이 24시간 실시간으로 움직입니다 (클릭 시 일시정지)';
         } else {
             const cadence = isUsCode(code) ? '15s' : '10s';
             pill.textContent = cdTxt ? `🟢 LIVE 틱(${cadence}) · ⏱ ${cdTxt}` : `🟢 LIVE 틱(${cadence})`;
@@ -1234,6 +1417,10 @@
         if (st.isBarReplayActive || ws.ratioActive) return;
 
         const code = String(st.currentStock.code).trim().toUpperCase();
+        if (isCryptoCode(code)) {
+            syncUpbitCandleWs();
+            return;
+        }
         if (!forceManual && (ws.livePaused || !isMarketOpenNow(code))) return;
 
         ws.liveInFlight = true;
@@ -1261,41 +1448,7 @@
             }
 
             // Smoothly update last candle in place (zero synthetic candles — only live price on existing last bar!)
-            if (Array.isArray(st.currentCandles) && st.currentCandles.length > 0) {
-                const last = st.currentCandles[st.currentCandles.length - 1];
-                if (last && last.time != null) {
-                    const prevClose = Number(last.close);
-                    last.close = livePrice;
-                    if (livePrice > Number(last.high)) last.high = livePrice;
-                    if (livePrice < Number(last.low)) last.low = livePrice;
-
-                    if (ws.altSeries && ws.chartType !== 'candle' && ws.chartType !== 'hollow' && ws.chartType !== 'heikin') {
-                        try { ws.altSeries.update({ time: last.time, value: livePrice }); } catch (e) {}
-                    } else if (st.candlestickSeries) {
-                        if (ws.chartType === 'heikin') {
-                            const ha = computeHeikinAshi(st.currentCandles);
-                            if (ha.length) {
-                                try { st.candlestickSeries.update(ha[ha.length - 1]); } catch (e) {}
-                            }
-                        } else {
-                            try { st.candlestickSeries.update(last); } catch (e) {}
-                        }
-                    }
-
-                    // Flash header price smoothly when changed
-                    const priceEl = document.querySelector('#cs-stock-header .cs-stock-price, #cs-stock-header .cs-price-main');
-                    if (priceEl) {
-                        priceEl.textContent = fmtPrice(livePrice, isUs);
-                        if (Number.isFinite(prevClose) && livePrice !== prevClose) {
-                            priceEl.classList.remove('cwp-flash-up', 'cwp-flash-down');
-                            void priceEl.offsetWidth;
-                            priceEl.classList.add(livePrice > prevClose ? 'cwp-flash-up' : 'cwp-flash-down');
-                        }
-                    }
-                    ws.lastLivePrice = livePrice;
-                    scheduleVisibleHLDraw();
-                }
-            }
+            applyLivePriceToActiveChart(livePrice, liveChg, Date.now(), false);
         } catch (e) {
             // Silent resilience on transient network abort
         } finally {
@@ -1348,9 +1501,8 @@
         wrap.id = 'cwp-inline-ctrl';
         wrap.className = 'cwp-inline-ctrl';
         wrap.innerHTML = `
-            <select id="cwp-chart-type-sel" class="cwp-type-select" aria-label="차트 유형 선택" title="차트 유형 전환 (표준 캔들 · 속빈 · 하이킨아시 · 라인 · 영역 · 베이스라인)">
+            <select id="cwp-chart-type-sel" class="cwp-type-select" aria-label="차트 유형 선택" title="차트 유형 전환 (표준 캔들 · 하이킨아시 · 라인 · 영역 · 베이스라인 — 속빈 캔들은 좌측 버튼과 연동)">
                 <option value="candle">📊 표준 캔들</option>
-                <option value="hollow">🕯️ 속빈 캔들</option>
                 <option value="heikin">📈 하이킨아시</option>
                 <option value="line">〰️ 라인 차트</option>
                 <option value="area">🏔️ 영역 차트</option>
@@ -1359,6 +1511,13 @@
             <button type="button" id="cwp-btn-hl" class="cwp-mini-pill-btn${ws.showVisibleHL ? ' active' : ''}" title="화면 가시 구간 최고가·최저가 깃발 표시">📍 고저가</button>
             <button type="button" id="cwp-btn-drawer" class="cwp-mini-pill-btn${ws.drawerOpen ? ' active' : ''}" title="커서 데이터 창 · 그림/지표 오브젝트 트리 열기 (Alt+D)">🎛️ 데이터·트리</button>
         `;
+
+        if (hollowBtn && !hollowBtn.dataset.cwpHollowSync) {
+            hollowBtn.dataset.cwpHollowSync = '1';
+            hollowBtn.addEventListener('click', () => {
+                setTimeout(applyChartTypeAndColors, 30);
+            });
+        }
 
         if (hollowBtn && hollowBtn.parentNode === hostParent) {
             hostParent.insertBefore(wrap, hollowBtn.nextSibling);
@@ -1410,6 +1569,7 @@
         mountLiveTickPill();
         bindChartSubscriptions();
         applyChartTypeAndColors();
+        syncUpbitCandleWs();
         if (ws.drawerOpen) renderDrawerBody();
     }
 
@@ -1439,6 +1599,13 @@
             mountFlagFilterBar();
             decorateStockListFlags();
             renderTabStrip();
+        });
+
+        window.addEventListener('dajavata:scanner-hidden', closeUpbitCandleWs);
+        window.addEventListener('beforeunload', closeUpbitCandleWs);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) closeUpbitCandleWs();
+            else syncUpbitCandleWs();
         });
 
         // Keyboard shortcut Alt+D for Data Window / Object Tree, ESC to exit Laser
