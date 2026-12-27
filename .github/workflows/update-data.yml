@@ -148,7 +148,18 @@ jobs:
           if mn_p.exists():
               mn_obj = json.loads(mn_p.read_text(encoding="utf-8"))
               assert len((mn_obj.get("overnight_board") or {}).get("items") or []) >= 5, "overnight_board too small"
-          print("[CI Smoke Gate] Backend AST, split JSONs, sitemap 0-404, RSS XML & llms-full links OK")
+          # [v178 B-34] Validate crypto_desk_cache.json & split US/calendar JSONs + guide catalog
+          cd_p = dist / "data" / "crypto_desk_cache.json"
+          if cd_p.exists():
+              cd_obj = json.loads(cd_p.read_text(encoding="utf-8"))
+              assert float(cd_obj.get("usdt_krw") or 0) > 0, "crypto_desk_cache invalid usdt_krw"
+              assert len(cd_obj.get("kimp_rows") or []) >= 20, "crypto_desk_cache kimp_rows too small"
+              assert len(cd_obj.get("funding_rows") or []) >= 10, "crypto_desk_cache funding_rows too small"
+          for split_fn in ("quant_hub_us.json", "quant_hub_calendar.json"):
+              sp = dist / "data" / split_fn
+              if sp.exists():
+                  assert json.loads(sp.read_text(encoding="utf-8")), f"Empty split JSON: {split_fn}"
+          print("[CI Smoke Gate] Backend AST, split JSONs, crypto desk, sitemap 0-404, RSS XML & llms-full links OK")
           PY
 
       - name: Commit and push if changed
