@@ -10912,6 +10912,18 @@
                             state.cryptoUniverse = mapped;
                             const btn = document.querySelector('.cs-market-tab-btn[data-market="crypto"]');
                             if (btn) btn.innerHTML = `🪙 코인 (${mapped.length})`;
+                            if (state.currentStock && String(state.currentStock.code || '').startsWith('KRW-')) {
+                                const hitC = mapped.find(x => x.code === state.currentStock.code);
+                                if (hitC) {
+                                    state.currentStock.name = hitC.name;
+                                    state.currentStock.theme = hitC.theme;
+                                    state.currentStock.market = 'UPBIT';
+                                    state.currentStock.isCrypto = true;
+                                    if (state.currentStock.dailyChangeRate == null) state.currentStock.dailyChangeRate = hitC.dailyChangeRate;
+                                    const nmEl = document.querySelector('#cs-stock-header .cs-sh-name');
+                                    if (nmEl) nmEl.textContent = hitC.name;
+                                }
+                            }
                             if (state.marketFilter === 'crypto') updateStockList({ skipAutoSelect: false });
                         }
                     }
@@ -12174,6 +12186,36 @@
                 theme: '미국 나스닥/뉴욕 상장 종목'
             }, 0);
             state.overseasUniverse.unshift(stock);
+        }
+
+        // [v173] 업비트 원화 코인 딥링크 부팅 시(cryptoUniverse 로드 전)에도 UPBIT 마켓·실시간 코인 메타 유지
+        if (!stock && cleanCode.startsWith('KRW-')) {
+            const symOnly = cleanCode.replace('KRW-', '');
+            stock = {
+                code: cleanCode,
+                name: optionalName || symOnly,
+                market: 'UPBIT',
+                currency: 'KRW',
+                isCrypto: true,
+                price: 0,
+                change: 0,
+                changeRate: null,
+                dailyChangeRate: null,
+                volume: '실시간',
+                tradeAmount: '-',
+                strategy: 'ict-smc',
+                strategyName: '업비트 실시간',
+                theme: '업비트 원화 실시간 코인',
+                signalStatus: 'good',
+                signalText: '🟢 24h 실시간 WS 캔들',
+                stopPrice: 0,
+                targetPrice: 0,
+                briefing: {
+                    reason: `업비트 원화 마켓 실시간 코인(${symOnly}) 차트 및 기술적 분석`,
+                    tradePlan: '업비트 WebSocket 체결 틱이 캔들에 실시간 반영됩니다.',
+                    supplyFlow: '업비트 실시간 수급'
+                }
+            };
         }
 
         // 국내 종목이 universeStocks 로드 완료 전에 딥링크/브리핑에서 호출된 경우에도 즉시 동적 엔트리로 차트 로드 보장
